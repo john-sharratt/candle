@@ -257,7 +257,7 @@ impl ChunkedKvBacking {
                 // written in the destination's (`band_codec`), its stored
                 // values carried unchanged under the inherited palette map and
                 // outer scale.
-                let arenas = arena_state.arenas_mut();
+                let mut arenas = arena_state.slots_mut();
                 let sub_head_dim = (head_dim / N_PALETTE).max(1);
                 for (i, src_gid) in source_gids.iter().enumerate() {
                     let dst_gid = &gid_vec[i];
@@ -273,7 +273,7 @@ impl ChunkedKvBacking {
                         .unwrap_or(0);
                     if src_stride == dst_stride {
                         ChunkedKvBacking::copy_slot_bytes(
-                            arenas,
+                            &mut arenas,
                             src_gid.arena_idx(),
                             src_gid.chunk_idx(),
                             dst_gid.arena_idx(),
@@ -300,9 +300,15 @@ impl ChunkedKvBacking {
                     // map. The copy is what lets the two coexist, and it is the
                     // reason this arm is the slow path — a same-class band
                     // takes the verbatim byte copy above instead.
-                    let floats =
-                        read_band_chunk(arenas, src_gid, src_tag, !is_v, sub_head_dim, &device)?
-                            .to_owned_tensor()?;
+                    let floats = read_band_chunk(
+                        arenas.arenas(),
+                        src_gid,
+                        src_tag,
+                        !is_v,
+                        sub_head_dim,
+                        &device,
+                    )?
+                    .to_owned_tensor()?;
                     let dst_fmt = if is_v { active_v_fmt } else { active_k_fmt };
                     let dst = arenas.get_mut(&dst_gid.arena_idx()).ok_or_else(|| {
                         candle::Error::Msg(format!(

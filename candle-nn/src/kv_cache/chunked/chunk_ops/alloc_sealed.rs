@@ -223,8 +223,7 @@ impl ChunkedKvBacking {
             |s: &mut ArenaStorageState, gid: &ChunkGid, slice: &[u8], side: &str| -> Result<()> {
                 let ai = gid.arena_idx();
                 let arena = s
-                    .arenas_mut()
-                    .get_mut(&ai)
+                    .arena_mut(ai)
                     .ok_or_else(|| candle::Error::Msg(format!("{side} arena {ai} not found")))?;
                 arena.write_slot_from_bytes(gid.chunk_idx(), slice)
             };

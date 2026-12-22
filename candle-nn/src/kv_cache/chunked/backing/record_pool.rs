@@ -362,8 +362,7 @@ impl ChunkedKvBacking {
         }
         // Re-resolved rather than reusing the caller's `arena_info`: these slots did not
         // exist when that snapshot was taken, and the claims above can create an arena.
-        let needed: HashSet<usize> = gids.iter().map(|g| g.arena_idx()).collect();
-        let slot_info = self.resolve_arena_info_for(&needed)?;
+        let slot_info = self.resolve_arena_info()?;
         let mut handles: Vec<super::super::meta_pool::MetaGid> = Vec::with_capacity(chunks.len());
         // **Each handle takes a clone of the very gids its pointer words are about to be
         // filled from**, so the record cannot outlive the bands it names: the allocator

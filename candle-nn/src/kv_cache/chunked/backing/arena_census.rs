@@ -49,20 +49,6 @@ impl ChunkedKvBacking {
         self.inner.resolve_arena_info()
     }
 
-    /// Like [`Self::resolve_arena_info`] but only resolves the device pointers
-    /// for the arenas in `needed`, leaving the rest at the zero default. The
-    /// return is still a dense `arena_idx`-indexed Vec, so callers index it the
-    /// same way — they just must only read the arenas they asked for. The
-    /// per-arena `to_arena_entry` pointer resolve is the pass's dominant `other`
-    /// cost at pressure (O(num_arenas)); a reassemble only touches the handful of
-    /// dst arenas it just allocated, so this collapses it to O(touched).
-    pub fn resolve_arena_info_for(
-        &self,
-        needed: &std::collections::HashSet<usize>,
-    ) -> Result<Vec<ResolvedArenaInfo>> {
-        self.inner.resolve_arena_info_for(needed)
-    }
-
     /// Get the number of arenas in backing storage.
     pub fn arena_count(&self) -> Result<usize> {
         self.inner.storage.arena_count()
@@ -196,7 +182,7 @@ impl ChunkedKvBacking {
                 needed.insert(arena);
             }
         }
-        let info = self.resolve_arena_info_for(&needed)?;
+        let info = self.resolve_arena_info()?;
         Ok(needed
             .into_iter()
             .filter_map(|a| {

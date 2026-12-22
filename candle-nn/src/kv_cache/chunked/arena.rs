@@ -22,6 +22,8 @@ use std::sync::{Arc, OnceLock, RwLock};
 use crate::kv_cache::chunked::region_pool::RegionHandle;
 use crate::kv_cache::chunked::size_class::{class_for_format, SizeClass};
 
+use super::arena_slots::ArenaSlots;
+
 // ==================== Arena Key ====================
 
 /// Key identifying an arena by its **size class** and location.
@@ -924,9 +926,10 @@ pub(crate) struct ArenaStorageState {
     arenas: AHashMap<usize, Arena>,
     /// Every arena's resolved geometry, dense by index, as
     /// [`Self::resolved_arena_info`] built it from `arenas`. Taken by every
-    /// accessor that can change `arenas` — a `&mut` one — so it is never read
-    /// across a change; an arena's geometry is fixed at its creation, and its
-    /// own `&mut` methods write slot bytes only.
+    /// accessor that can change the arena set, so it is never read across a
+    /// change; an arena's geometry is fixed at its creation and its own `&mut`
+    /// methods write slot bytes only, so slot writers ([`Self::slots_mut`])
+    /// leave it standing.
     resolved: OnceLock<Arc<Vec<ResolvedArenaInfo>>>,
 }
 
@@ -977,22 +980,21 @@ impl ArenaStorageState {
         self.arenas.get(&idx)
     }
 
-    /// Get a mutable reference to an arena by index.
-    #[allow(dead_code)] // Used for in-place arena operations (write, resize)
-    pub(super) fn arena_mut(&mut self, idx: usize) -> Option<&mut Arena> {
-        self.resolved.take();
-        self.arenas.get_mut(&idx)
-    }
-
     /// Get all arenas as a HashMap.
     pub(super) fn arenas(&self) -> &AHashMap<usize, Arena> {
         &self.arenas
     }
 
-    /// Get all arenas as a mutable HashMap.
-    pub(super) fn arenas_mut(&mut self) -> &mut AHashMap<usize, Arena> {
-        self.resolved.take();
-        &mut self.arenas
+    /// The arena at `idx`, to write its slots; the resolved table stays
+    /// standing (an arena's geometry is fixed at its creation).
+    pub(super) fn arena_mut(&mut self, idx: usize) -> Option<&mut Arena> {
+        self.arenas.get_mut(&idx)
+    }
+
+    /// The arenas lent for slot writes: no arena can be added or removed
+    /// through them, so the resolved table stays standing.
+    pub(super) fn slots_mut(&mut self) -> ArenaSlots<'_> {
+        ArenaSlots::new(&mut self.arenas)
     }
 
     /// Check if an arena exists at the given index.

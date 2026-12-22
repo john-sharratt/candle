@@ -26,28 +26,10 @@ fn workers_for(n: usize) -> usize {
 
 /// `f` over every item, results in item order.
 pub fn map<B: Sync, T: Send>(items: &[B], f: impl Fn(&B) -> T + Sync) -> Vec<T> {
-    let workers = workers_for(items.len());
-    if items.len() < MIN_PARALLEL || workers == 1 {
-        return items.iter().map(f).collect();
-    }
-    let per = items.len().div_ceil(workers);
-    let f = &f;
-    thread::scope(|s| {
-        let handles: Vec<_> = items
-            .chunks(per)
-            .map(|group| s.spawn(move || group.iter().map(f).collect::<Vec<T>>()))
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|h| match h.join() {
-                Ok(out) => out,
-                Err(panic) => std::panic::resume_unwind(panic),
-            })
-            .collect()
-    })
+    map_owned(items.iter().collect(), f)
 }
 
-/// [`map`] over items taken by value — each layer's backing with what it is
+/// `f` over items taken by value — each layer's backing with what it is
 /// handed — results in item order.
 pub fn map_owned<B: Send, T: Send>(items: Vec<B>, f: impl Fn(B) -> T + Sync) -> Vec<T> {
     let workers = workers_for(items.len());

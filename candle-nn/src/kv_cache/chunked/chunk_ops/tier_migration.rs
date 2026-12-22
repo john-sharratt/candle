@@ -316,7 +316,7 @@ impl ChunkedKvBacking {
                 // location — so this is a byte-verbatim slot relocation.
                 debug_assert_eq!(src_key.class, cpu_key.class);
                 Self::copy_slot_bytes(
-                    s.arenas_mut(),
+                    &mut s.slots_mut(),
                     src_arena_idx,
                     src_chunk_idx,
                     new_gid.arena_idx(),
@@ -591,7 +591,7 @@ impl ChunkedKvBacking {
                 let bytes = &scratch_ref.as_slice()[off..off + len];
                 let new_gid = new_gids[&raw].clone();
                 Self::write_chunk_from_pinned_bytes(
-                    s.arenas_mut(),
+                    &mut s.slots_mut(),
                     new_gid.arena_idx(),
                     new_gid.chunk_idx(),
                     bytes,

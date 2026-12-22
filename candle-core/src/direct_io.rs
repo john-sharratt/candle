@@ -475,12 +475,90 @@ impl Drop for ReadEvent {
 #[cfg(windows)]
 pub const OVERLAPPED_IN_FLIGHT: usize = 64;
 
-/// One overlapped read in flight: its `OVERLAPPED` boxed so it does not move
-/// while the drive holds it, and the event its completion signals.
+/// Start one overlapped read of `len` bytes at `offset` into `dest` on
+/// `file`, its completion signalling `event` through `ov`.
+///
+/// # Safety
+///
+/// `dest..dest + len` and `ov` must stay valid and unmoved until the request
+/// is waited for ([`wait_overlapped`]); `len` fits a `u32`.
 #[cfg(windows)]
-struct InFlight {
+unsafe fn submit_overlapped(
+    file: &File,
+    offset: u64,
+    dest: *mut u8,
+    len: usize,
+    ov: &mut windows_sys::Win32::System::IO::OVERLAPPED,
+    event: &ReadEvent,
+) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_IO_PENDING};
+    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+
+    // SAFETY: an all-zero OVERLAPPED is its documented initial state, and
+    // writing the anonymous union's Offset/OffsetHigh is the documented way to
+    // set a request's file offset. ReadFile sets the event unsignalled as the
+    // request begins, so a reused event is not mistaken for this completion.
+    unsafe {
+        *ov = std::mem::zeroed();
+        let at = &mut ov.Anonymous.Anonymous;
+        at.Offset = offset as u32;
+        at.OffsetHigh = (offset >> 32) as u32;
+    }
+    ov.hEvent = event.0;
+    // SAFETY: the caller keeps `dest` and `ov` alive until the wait.
+    let ok = unsafe {
+        ReadFile(
+            file.as_raw_handle() as _,
+            dest,
+            len as u32,
+            std::ptr::null_mut(),
+            ov,
+        )
+    };
+    if ok == 0 {
+        let e = unsafe { GetLastError() };
+        if e != ERROR_IO_PENDING {
+            return Err(io::Error::from_raw_os_error(e as i32));
+        }
+    }
+    Ok(())
+}
+
+/// Wait for the request [`submit_overlapped`] started with `ov` on `file`:
+/// the bytes it read, refusing none (end of file) at `offset`.
+#[cfg(windows)]
+fn wait_overlapped(
+    file: &File,
+    ov: &windows_sys::Win32::System::IO::OVERLAPPED,
+    offset: u64,
+) -> io::Result<usize> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::GetOverlappedResult;
+
+    let mut got: u32 = 0;
+    // SAFETY: waits for the request submitted with `ov`, alive and unmoved
+    // since, on its own event.
+    let ok = unsafe { GetOverlappedResult(file.as_raw_handle() as _, ov, &mut got, 1) };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if got == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!("direct ReadFile returned 0 bytes at offset {offset}"),
+        ));
+    }
+    Ok(got as usize)
+}
+
+/// One of [`read_stripes_overlapped_on`]'s request slots: its `OVERLAPPED`
+/// boxed so it does not move while the drive holds it, the event its
+/// completion signals, and the stripe it is reading, if any.
+#[cfg(windows)]
+struct Slot {
     ov: Box<windows_sys::Win32::System::IO::OVERLAPPED>,
-    _event: ReadEvent,
+    event: ReadEvent,
     file: usize,
     offset: u64,
     dest: *mut u8,
@@ -488,34 +566,15 @@ struct InFlight {
 }
 
 /// Every stripe as an overlapped request from this thread, at most
-/// [`OVERLAPPED_IN_FLIGHT`] outstanding, the stripes spread over `handles`.
-/// Every request submitted is waited for before this returns, error or not:
-/// each one writes into a caller's buffer.
+/// [`OVERLAPPED_IN_FLIGHT`] outstanding through a ring of request slots made
+/// once a call, the stripes spread over `handles`. Every request submitted is
+/// waited for before this returns, error or not: each one writes into a
+/// caller's buffer.
 #[cfg(windows)]
 fn read_stripes_overlapped_on(handles: &[&File], stripes: &mut [StripeRead<'_>]) -> io::Result<()> {
-    use std::collections::VecDeque;
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_IO_PENDING};
-    use windows_sys::Win32::Storage::FileSystem::ReadFile;
-    use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
-
     // A short completion is finished synchronously from where it stopped.
-    let collect = |r: InFlight| -> io::Result<()> {
-        let handle = handles[r.file].as_raw_handle();
-        let mut got: u32 = 0;
-        // SAFETY: waits for the request submitted with `r.ov`, which is still
-        // boxed and alive, on its own event.
-        let ok = unsafe { GetOverlappedResult(handle as _, &*r.ov, &mut got, 1) };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let got = got as usize;
-        if got == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                format!("direct ReadFile returned 0 bytes at offset {}", r.offset),
-            ));
-        }
+    let collect = |r: &Slot| -> io::Result<()> {
+        let got = wait_overlapped(handles[r.file], &r.ov, r.offset)?;
         if got < r.len {
             // SAFETY: `dest..dest + len` is the caller's stripe, which outlives
             // this call; the request that wrote its head has completed.
@@ -525,15 +584,19 @@ fn read_stripes_overlapped_on(handles: &[&File], stripes: &mut [StripeRead<'_>])
         Ok(())
     };
 
-    let mut flight: VecDeque<InFlight> = VecDeque::with_capacity(OVERLAPPED_IN_FLIGHT);
+    let depth = stripes.len().min(OVERLAPPED_IN_FLIGHT);
+    let mut ring: Vec<Slot> = Vec::with_capacity(depth);
+    // Submitted and not yet collected: ring indices `head..head + live`, mod depth.
+    let (mut head, mut live) = (0usize, 0usize);
     let mut first_err: Option<io::Error> = None;
     for (i, s) in stripes.iter_mut().enumerate() {
-        if flight.len() == OVERLAPPED_IN_FLIGHT {
-            if let Some(r) = flight.pop_front() {
-                if let Err(e) = collect(r) {
-                    first_err = Some(e);
-                    break;
-                }
+        if live == depth {
+            let r = collect(&ring[head]);
+            head = (head + 1) % depth;
+            live -= 1;
+            if let Err(e) = r {
+                first_err = Some(e);
+                break;
             }
         }
         debug_alignment(s.file_offset, s.dest);
@@ -546,53 +609,51 @@ fn read_stripes_overlapped_on(handles: &[&File], stripes: &mut [StripeRead<'_>])
             }
             continue;
         }
-        let event = match ReadEvent::new() {
-            Ok(e) => e,
-            Err(e) => {
-                first_err = Some(e);
-                break;
-            }
-        };
-        // SAFETY: an all-zero OVERLAPPED is its documented initial state.
-        let mut ov: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
-        // SAFETY: writing the anonymous union's Offset/OffsetHigh is the
-        // documented way to set a request's file offset.
-        unsafe {
-            let at = &mut ov.Anonymous.Anonymous;
-            at.Offset = s.file_offset as u32;
-            at.OffsetHigh = (s.file_offset >> 32) as u32;
+        let at = (head + live) % depth;
+        if at == ring.len() {
+            let event = match ReadEvent::new() {
+                Ok(e) => e,
+                Err(e) => {
+                    first_err = Some(e);
+                    break;
+                }
+            };
+            ring.push(Slot {
+                // SAFETY: an all-zero OVERLAPPED is its documented initial state.
+                ov: Box::new(unsafe { std::mem::zeroed() }),
+                event,
+                file: 0,
+                offset: 0,
+                dest: std::ptr::null_mut(),
+                len: 0,
+            });
         }
-        ov.hEvent = event.0;
-        let dest = s.dest.as_mut_ptr();
+        let slot = &mut ring[at];
+        slot.file = file;
+        slot.offset = s.file_offset;
+        slot.dest = s.dest.as_mut_ptr();
+        slot.len = len;
         // SAFETY: the stripe and the boxed OVERLAPPED outlive the request —
-        // it is collected below before this function returns.
-        let ok = unsafe {
-            ReadFile(
-                handles[file].as_raw_handle() as _,
-                dest,
-                len as u32,
-                std::ptr::null_mut(),
-                &mut *ov,
+        // it is collected below before this function returns — and `len`
+        // fits a u32.
+        let submitted = unsafe {
+            submit_overlapped(
+                handles[file],
+                s.file_offset,
+                slot.dest,
+                len,
+                &mut slot.ov,
+                &slot.event,
             )
         };
-        if ok == 0 {
-            let e = unsafe { GetLastError() };
-            if e != ERROR_IO_PENDING {
-                first_err = Some(io::Error::from_raw_os_error(e as i32));
-                break;
-            }
+        if let Err(e) = submitted {
+            first_err = Some(e);
+            break;
         }
-        flight.push_back(InFlight {
-            ov,
-            _event: event,
-            file,
-            offset: s.file_offset,
-            dest,
-            len,
-        });
+        live += 1;
     }
-    for r in flight {
-        if let Err(e) = collect(r) {
+    for k in 0..live {
+        if let Err(e) = collect(&ring[(head + k) % depth]) {
             first_err.get_or_insert(e);
         }
     }
@@ -604,62 +665,21 @@ fn read_stripes_overlapped_on(handles: &[&File], stripes: &mut [StripeRead<'_>])
 /// its own completion only.
 #[cfg(windows)]
 fn pread_exact(file: &File, offset: u64, dest: &mut [u8]) -> io::Result<()> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_IO_PENDING};
-    use windows_sys::Win32::Storage::FileSystem::ReadFile;
-    use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
 
-    let handle = file.as_raw_handle();
     let event = ReadEvent::new()?;
+    // SAFETY: an all-zero OVERLAPPED is its documented initial state.
+    let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
     let mut total_read: usize = 0;
     while total_read < dest.len() {
         let chunk = &mut dest[total_read..];
         // Cap a single ReadFile at u32::MAX (Windows API limit).
-        let to_read = chunk.len().min(u32::MAX as usize) as u32;
+        let to_read = chunk.len().min(u32::MAX as usize);
         let pos = offset + total_read as u64;
-
-        // OVERLAPPED carries the per-call file offset and the event the
-        // completion signals.
-        let mut ov: OVERLAPPED = unsafe { std::mem::zeroed() };
-        // SAFETY: writing to the anonymous union's Offset/OffsetHigh
-        // fields is the documented way to set the per-call offset.
-        unsafe {
-            let anon = &mut ov.Anonymous.Anonymous;
-            anon.Offset = pos as u32;
-            anon.OffsetHigh = (pos >> 32) as u32;
-        }
-        ov.hEvent = event.0;
-
-        // SAFETY: `chunk` and `ov` outlive the request — GetOverlappedResult
-        // below waits for it to complete before either is touched again.
-        let ok = unsafe {
-            ReadFile(
-                handle as _,
-                chunk.as_mut_ptr(),
-                to_read,
-                std::ptr::null_mut(),
-                &mut ov,
-            )
-        };
-        if ok == 0 {
-            let e = unsafe { GetLastError() };
-            if e != ERROR_IO_PENDING {
-                return Err(io::Error::from_raw_os_error(e as i32));
-            }
-        }
-        let mut bytes_read: u32 = 0;
-        // SAFETY: waits for the request issued above on its own event.
-        let ok = unsafe { GetOverlappedResult(handle as _, &ov, &mut bytes_read, 1) };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if bytes_read == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                format!("direct ReadFile returned 0 bytes at offset {pos} (asked {to_read})"),
-            ));
-        }
-        total_read += bytes_read as usize;
+        // SAFETY: `chunk` and `ov` outlive the request — the wait below
+        // returns only once it has completed.
+        unsafe { submit_overlapped(file, pos, chunk.as_mut_ptr(), to_read, &mut ov, &event)? };
+        total_read += wait_overlapped(file, &ov, pos)?;
     }
     Ok(())
 }
@@ -1273,7 +1293,30 @@ mod tests {
     /// every destination holds exactly its sector's bytes.
     #[test]
     fn many_scrambled_stripes_each_land_their_sector() {
-        let path = tmp_path("scrambled");
+        scrambled_stripes_land("scrambled", |df, stripes| {
+            df.read_stripes_concurrent(stripes)
+        });
+    }
+
+    /// **One thread's ring of requests, reused past its depth.** The same 150
+    /// scrambled stripes from one thread on one handle, so its 64 request
+    /// slots each carry two or three reads in turn: every destination holds
+    /// exactly its sector's bytes.
+    #[cfg(windows)]
+    #[test]
+    fn one_threads_request_ring_reused_past_its_depth() {
+        scrambled_stripes_land("ring", |df, stripes| {
+            read_stripes_overlapped_on(&[&df.handles[0]], stripes)
+        });
+    }
+
+    /// 150 one-sector stripes, sector `i` into destination `(i·7) mod 150`,
+    /// read by `read`; asserts every destination holds its sector.
+    fn scrambled_stripes_land(
+        tag: &str,
+        read: impl Fn(&DirectFile, &mut [StripeRead<'_>]) -> io::Result<()>,
+    ) {
+        let path = tmp_path(tag);
         let n = 150usize;
         let mut payload = vec![0u8; n * DIRECT_IO_SECTOR];
         for (i, b) in payload.iter_mut().enumerate() {
@@ -1299,7 +1342,7 @@ mod tests {
                     dest: slots[(i * 7) % n].take().unwrap(),
                 })
                 .collect();
-            df.read_stripes_concurrent(&mut stripes).unwrap();
+            read(&df, &mut stripes).unwrap();
         }
         let got = scratch.as_slice(payload.len());
         for i in 0..n {

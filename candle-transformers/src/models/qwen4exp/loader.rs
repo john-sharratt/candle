@@ -13,7 +13,7 @@
 //!   (170 bytes at Q8_0), gathered per token.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use candle::direct_io::{
     round_up_sector, AlignedScratch, DirectFile, StripeRead, DIRECT_IO_SECTOR,
@@ -169,6 +169,9 @@ impl ExpertSource for DiskExperts {
 struct DiskPleFetch {
     file: DirectFile,
     slab: DiskSlab,
+    /// [`Self::fetch_range`]'s aligned buffer, kept across the background
+    /// fill's runs rather than allocated for each.
+    range_scratch: Mutex<AlignedScratch>,
 }
 
 impl PleRowFetch for DiskPleFetch {
@@ -209,7 +212,10 @@ impl PleRowFetch for DiskPleFetch {
         let at = self.slab.offset + (first * rec) as u64;
         let start = at / sector * sector;
         let span = round_up_sector((at - start) as usize + dst.len());
-        let mut scratch = AlignedScratch::new();
+        let mut scratch = self
+            .range_scratch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         scratch.ensure(span).map_err(candle::Error::wrap)?;
         {
             let mut stripes: Vec<StripeRead<'_>> = scratch
@@ -247,15 +253,10 @@ impl PleRowFetch for DiskPleFetch {
             }
             offsets.push(self.slab.offset + id as u64 * rec as u64);
         }
-        let plan_span = profile_span("ple:fetch:plan");
         let w = record_windows::plan(&offsets, rec, DIRECT_IO_SECTOR as u64, PLE_READ_WINDOW);
         let total: usize = w.spans.iter().map(|&(_, len)| len).sum();
-        plan_span.end();
-        let alloc_span = profile_span("ple:fetch:alloc");
         let mut scratch = AlignedScratch::new();
         scratch.ensure(total).map_err(candle::Error::wrap)?;
-        alloc_span.end();
-        let _read_span = profile_span("ple:fetch:read");
         {
             let mut rest = scratch.as_mut_slice(total);
             let mut stripes = Vec::with_capacity(w.spans.len());
@@ -345,8 +346,8 @@ impl PleSource for CachedPle {
         Some(self.cache.stats())
     }
 
-    fn rows_ready(&self, ids: &[u32]) -> bool {
-        self.warmer.ready(ids)
+    fn rows_ready(&self, prev: &[u32], tokens: &[u32], ids: &dyn Fn() -> Vec<u32>) -> bool {
+        self.warmer.ready(prev, tokens, ids)
     }
 }
 
@@ -742,6 +743,7 @@ pub(crate) fn open_cached_ple(
     let fetch = DiskPleFetch {
         file,
         slab: ple_slab,
+        range_scratch: Mutex::new(AlignedScratch::new()),
     };
     // A share of RAM that holds the whole table holds it by row, read in
     // whole from the moment it opens; a smaller one caches the rows read.

@@ -11,11 +11,11 @@
 //! not has them read here, on a thread of its own, and joins a later wave
 //! once they are — the decodes going on meanwhile.
 
-use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
+
+use ahash::RandomState;
 
 use super::ple_cache::PleRows;
 
@@ -23,7 +23,8 @@ use super::ple_cache::PleRows;
 /// chunk asked about and never asked again, a few bytes each.
 const READ_REMEMBERED: usize = 4096;
 
-/// The batches of rows asked about, by the hash of their ids.
+/// The batches of rows asked about, by the hash of the tokens they are the
+/// rows of and the window carried before them.
 #[derive(Default)]
 struct Asked {
     /// Being read now.
@@ -41,12 +42,8 @@ pub(super) struct PleWarmer {
     asked: Arc<Mutex<Asked>>,
     /// The reader thread's queue, made at the first read asked for.
     jobs: Mutex<Option<Sender<Job>>>,
-}
-
-fn key_of(ids: &[u32]) -> u64 {
-    let mut h = DefaultHasher::new();
-    ids.hash(&mut h);
-    h.finish()
+    /// Hashes a batch's tokens to its key in `asked`.
+    keys: RandomState,
 }
 
 impl PleWarmer {
@@ -55,20 +52,24 @@ impl PleWarmer {
             cache,
             asked: Arc::new(Mutex::new(Asked::default())),
             jobs: Mutex::new(None),
+            keys: RandomState::new(),
         }
     }
 
-    /// Whether `ids` can be gathered without waiting on the disk: every row
-    /// cached, or a background read of exactly these rows already finished —
-    /// what it could not leave cached the forward reads itself. Otherwise the
-    /// read is started, once, and this answers false until it ends.
-    pub(super) fn ready(&self, ids: &[u32]) -> bool {
-        if ids.is_empty() {
+    /// Whether the rows of `tokens`, after the carried window `prev`, can be
+    /// gathered without waiting on the disk: every row cached, or a
+    /// background read of exactly these rows already finished — what it could
+    /// not leave cached the forward reads itself. Otherwise the read is
+    /// started, once, and this answers false until it ends. `ids` derives the
+    /// rows, and is called only when the record cannot answer.
+    pub(super) fn ready(&self, prev: &[u32], tokens: &[u32], ids: &dyn Fn() -> Vec<u32>) -> bool {
+        if tokens.is_empty() {
             return true;
         }
         // Asked again while its read runs — every wave until it ends — this
-        // answers from the record alone, without walking the cache.
-        let key = key_of(ids);
+        // answers from the record alone: the key is the tokens' hash, so
+        // neither the rows nor the cache are walked.
+        let key = self.keys.hash_one((prev, tokens));
         {
             let mut asked = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
             if asked.reading.contains(&key) {
@@ -78,7 +79,8 @@ impl PleWarmer {
                 return true;
             }
         }
-        if self.cache.holds_all(ids) {
+        let ids = ids();
+        if self.cache.holds_all(&ids) {
             return true;
         }
         if !self
@@ -90,9 +92,7 @@ impl PleWarmer {
         {
             return false;
         }
-        let sent = self
-            .sender()
-            .is_some_and(|tx| tx.send((key, ids.to_vec())).is_ok());
+        let sent = self.sender().is_some_and(|tx| tx.send((key, ids)).is_ok());
         if !sent {
             // No reader to ask: the forward reads them, as it always could.
             self.asked
@@ -179,8 +179,25 @@ mod tests {
         let cache = Arc::new(PleRowCache::new(Counting(reads.clone()), 4, 64).unwrap());
         let warmer = PleWarmer::new(Arc::clone(&cache) as Arc<dyn PleRows>);
         let ids = [3u32, 9, 3, 12];
-        assert!(!warmer.ready(&ids), "nothing cached: read ahead");
-        assert!(until(|| warmer.ready(&ids)), "ready once read");
+        let derived = Mutex::new(0usize);
+        let rows = || {
+            *derived.lock().unwrap() += 1;
+            ids.to_vec()
+        };
+        let tokens = [40u32, 41];
+        assert!(
+            !warmer.ready(&[7], &tokens, &rows),
+            "nothing cached: read ahead"
+        );
+        assert!(
+            until(|| warmer.ready(&[7], &tokens, &rows)),
+            "ready once read"
+        );
+        assert_eq!(
+            *derived.lock().unwrap(),
+            1,
+            "asked while reading and once read, the rows are not derived again"
+        );
         assert_eq!(*reads.lock().unwrap(), 3, "each distinct row read once");
         let mut out = Vec::new();
         cache.gather(&ids, &mut out).unwrap();
@@ -190,6 +207,9 @@ mod tests {
             "the forward's gather reads nothing"
         );
         assert_eq!(out, [[3u8; 4], [9; 4], [3; 4], [12; 4]].concat());
-        assert!(warmer.ready(&[]), "no rows are always ready");
+        assert!(
+            warmer.ready(&[7], &[], &Vec::new),
+            "no rows are always ready"
+        );
     }
 }

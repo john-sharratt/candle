@@ -70,7 +70,8 @@ impl<T: Clone> PinSet<T> {
 
     /// Whether `a` and `b` share their segment index — one set, handed out
     /// twice.
-    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn ptr_eq(a: &Self, b: &Self) -> bool {
         Arc::ptr_eq(&a.segments, &b.segments)
     }
 
@@ -96,7 +97,11 @@ impl<T: Clone> PinSet<T> {
         segments.truncate(n.div_ceil(SEGMENT));
         if !n.is_multiple_of(SEGMENT) {
             if let Some(last) = segments.last_mut() {
-                Arc::make_mut(last).truncate(n % SEGMENT);
+                // A shared segment copies only the pins it keeps.
+                match Arc::get_mut(last) {
+                    Some(own) => own.truncate(n % SEGMENT),
+                    None => *last = Arc::new(last[..n % SEGMENT].to_vec()),
+                }
             }
         }
         self.len = n;
@@ -193,5 +198,21 @@ mod tests {
             !Arc::ptr_eq(&set.segments[2], &held.segments[2]),
             "the extended tail"
         );
+    }
+
+    /// **A truncate through a shared segment keeps the holder's pins and
+    /// copies only the ones it keeps**: cut to 300 while a clone holds 600,
+    /// the cut set's second segment is a fresh 44 and the clone's is still 256.
+    #[test]
+    fn a_truncate_through_a_shared_segment_copies_what_it_keeps() {
+        let mut set: PinSet<u32> = (0..600).collect();
+        let held = set.clone();
+        set.truncate(300);
+        assert_eq!(set.segments[1].len(), 44);
+        assert_eq!(set.segments[1].capacity(), 44);
+        assert_eq!(held.segments[1].len(), 256);
+        assert!(Arc::ptr_eq(&set.segments[0], &held.segments[0]));
+        assert_eq!(values(&set), (0..300).collect::<Vec<_>>());
+        assert_eq!(values(&held), (0..600).collect::<Vec<_>>());
     }
 }

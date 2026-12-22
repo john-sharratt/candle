@@ -342,11 +342,15 @@ impl GpuChunksGuard<'_> {
                 refuse_dangling(i, chunk, arena_info)?;
             }
         }
-        // The old headers the moves take, read before any entry is rewritten.
-        let old_headers: Vec<u8> = if moved.iter().any(Option::is_some) {
-            self.inner.host[..held * SLICE_HEADER_BYTES].to_vec()
-        } else {
-            Vec::new()
+        // The old headers the moves take, from the first to the last they name,
+        // read before any entry is rewritten.
+        let froms = moved.iter().flatten().copied();
+        let first_from = froms.clone().min().unwrap_or(0);
+        let old_headers: Vec<u8> = match froms.max() {
+            Some(last) => self.inner.host
+                [first_from * SLICE_HEADER_BYTES..(last + 1) * SLICE_HEADER_BYTES]
+                .to_vec(),
+            None => Vec::new(),
         };
         // The device slot is a class width at least `capacity` entries wide
         // (`resize`), so the new entries land inside it.
@@ -375,7 +379,10 @@ impl GpuChunksGuard<'_> {
             rope_base += chunk.lead;
             let write = i >= start || next_changed.next_if_eq(&i).is_some();
             if let Some(from) = (i >= start).then(|| moved[i - start]).flatten() {
-                let (s0, f0) = (i * SLICE_HEADER_BYTES, from * SLICE_HEADER_BYTES);
+                let (s0, f0) = (
+                    i * SLICE_HEADER_BYTES,
+                    (from - first_from) * SLICE_HEADER_BYTES,
+                );
                 self.inner.host[s0..s0 + SLICE_HEADER_BYTES]
                     .copy_from_slice(&old_headers[f0..f0 + SLICE_HEADER_BYTES]);
                 self.dirty_chunks.push(i);

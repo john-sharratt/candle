@@ -45,18 +45,10 @@ impl BatchedInferenceSession {
     /// [`Self::free_sequence`], keeping each layer's decode slot buffer for
     /// [`Self::create_view_replacing`].
     pub fn free_sequence_keeping_tables(&mut self, idx: usize) -> Result<DecodeTables> {
-        self.reserved.remove(&idx);
-        if idx >= self.sequences.len() {
-            candle::bail!("invalid sequence index {}", idx);
-        }
-        let freed = self
-            .backings
-            .iter()
-            .map(|backing| backing.free_sequence_keeping_table(idx))
-            .collect::<Result<Vec<_>>>()?;
+        let freed =
+            self.free_in_every_backing(idx, ChunkedKvBacking::free_sequence_keeping_table)?;
         let (tables, chunks): (Vec<_>, Vec<_>) = freed.into_iter().unzip();
         layer_parallel::drop_all(chunks);
-        self.sequences[idx] = None;
         Ok(DecodeTables(tables))
     }
 }

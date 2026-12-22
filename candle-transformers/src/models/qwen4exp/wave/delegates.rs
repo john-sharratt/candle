@@ -1177,13 +1177,16 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         let Ok(states) = self.ple.read() else {
             return true;
         };
-        let mut prev = states.get(&seq).map(|s| s.prev.clone()).unwrap_or_default();
+        let prev = states.get(&seq).map(|s| s.prev.clone()).unwrap_or_default();
         drop(states);
-        let ids: Vec<u32> = ple_row_ids(&self.model.cfg.ple, tokens, &mut prev)
-            .into_iter()
-            .flatten()
-            .collect();
-        self.model.ple_table.rows_ready(&ids)
+        let ids = || {
+            let mut window = prev.clone();
+            ple_row_ids(&self.model.cfg.ple, tokens, &mut window)
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        self.model.ple_table.rows_ready(&prev, tokens, &ids)
     }
 
     fn reset_expert_stats(&self) {

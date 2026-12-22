@@ -200,32 +200,4 @@ impl BackingInner {
     pub fn resolve_arena_info(&self) -> Result<Arc<Vec<ResolvedArenaInfo>>> {
         self.storage.read(|s| s.resolved_arena_info())
     }
-
-    /// Like [`Self::resolve_arena_info`] but only builds entries for the arena
-    /// indices in `needed` (others stay at the zero default). The provenance
-    /// pointer-resolve touches only a couple of arenas per scope, so skipping
-    /// every other arena is the bulk of that path's cost.
-    pub fn resolve_arena_info_for(
-        &self,
-        needed: &std::collections::HashSet<usize>,
-    ) -> Result<Vec<ResolvedArenaInfo>> {
-        self.storage.read(|s| {
-            let arenas = s.arenas();
-            let num_arenas = arenas.keys().max().map_or(0, |&m| m + 1);
-            let mut info = vec![
-                ResolvedArenaInfo {
-                    base_ptr: 0,
-                    chunk_byte_stride: 0,
-                    chunk_capacity: 0,
-                };
-                num_arenas
-            ];
-            for (&arena_idx, arena) in arenas.iter() {
-                if needed.contains(&arena_idx) {
-                    info[arena_idx] = arena.resolved_info();
-                }
-            }
-            info
-        })
-    }
 }

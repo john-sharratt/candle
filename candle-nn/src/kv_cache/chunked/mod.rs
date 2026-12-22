@@ -30,6 +30,7 @@
 mod alloc;
 mod arena;
 mod arena_set;
+mod arena_slots;
 /// Device work between forwards, on a bump of held ground.
 #[cfg(feature = "cuda")]
 mod aside;

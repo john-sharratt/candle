@@ -64,12 +64,13 @@ pub trait PleSource: Send + Sync {
         None
     }
 
-    /// Whether every row of `ids` is where [`Self::rows`] answers it without
-    /// a disk read; when not, the reads are started in the background so a
-    /// later ask answers yes. True for a source with no disk behind it, and
-    /// for rows a finished background read could not leave cached — the
-    /// forward then reads them itself.
-    fn rows_ready(&self, _ids: &[u32]) -> bool {
+    /// Whether every row of `tokens` after the carried window `prev` — the
+    /// rows `ids` derives — is where [`Self::rows`] answers it without a disk
+    /// read; when not, the reads are started in the background so a later
+    /// ask answers yes. True for a source with no disk behind it, and for rows
+    /// a finished background read could not leave cached — the forward then
+    /// reads them itself.
+    fn rows_ready(&self, _prev: &[u32], _tokens: &[u32], _ids: &dyn Fn() -> Vec<u32>) -> bool {
         true
     }
 }

@@ -25,6 +25,7 @@ use std::sync::Arc;
 use candle::Result;
 
 use super::ple_cache::{PleCacheStats, PleRowFetch, PleRows};
+use super::ple_misses::Misses;
 
 /// Bytes the background reader reads in one go.
 const FILL_BYTES: usize = 64 << 20;
@@ -160,9 +161,7 @@ impl<F: PleRowFetch> PleRows for ResidentTable<F> {
         let rb = self.record_bytes;
         out.clear();
         out.resize(ids.len() * rb, 0);
-        let mut missing: Vec<u32> = Vec::new();
-        let mut wants: Vec<(usize, usize)> = Vec::new();
-        let mut listed: ahash::HashMap<u32, usize> = ahash::HashMap::default();
+        let mut missing = Misses::default();
         for (pos, &id) in ids.iter().enumerate() {
             let row = id as usize;
             if row >= self.rows {
@@ -172,26 +171,15 @@ impl<F: PleRowFetch> PleRows for ResidentTable<F> {
                 out[pos * rb..(pos + 1) * rb].copy_from_slice(self.row(row));
                 continue;
             }
-            let at = *listed.entry(id).or_insert_with(|| {
-                missing.push(id);
-                missing.len() - 1
-            });
-            wants.push((pos, at));
+            missing.note(pos, id);
         }
         // A repeat of a row this gather reads is served by that read.
+        let misses = missing.ids.len();
         self.hits
-            .fetch_add((ids.len() - missing.len()) as u64, Ordering::Relaxed);
-        self.misses
-            .fetch_add(missing.len() as u64, Ordering::Relaxed);
-        if missing.is_empty() {
-            return Ok(());
-        }
-        let mut fetched = vec![0u8; missing.len() * rb];
-        self.fetch.fetch_many(&missing, &mut fetched)?;
-        for &(pos, at) in &wants {
-            out[pos * rb..(pos + 1) * rb].copy_from_slice(&fetched[at * rb..(at + 1) * rb]);
-        }
-        for (at, &id) in missing.iter().enumerate() {
+            .fetch_add((ids.len() - misses) as u64, Ordering::Relaxed);
+        self.misses.fetch_add(misses as u64, Ordering::Relaxed);
+        let fetched = missing.read(&self.fetch, rb, out)?;
+        for (at, &id) in missing.ids.iter().enumerate() {
             if self.claim(id as usize) {
                 self.publish(id as usize, &fetched[at * rb..(at + 1) * rb]);
             }

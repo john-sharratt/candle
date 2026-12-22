@@ -103,20 +103,27 @@ impl DecodeTable {
 /// the same positions before them and neither the writer: the same bands
 /// and record, the same window, the same palettes, scales and formats.
 pub(super) fn serialise_alike(a: &ChunkWindow, b: &ChunkWindow) -> bool {
-    fn same<T: PartialEq>(x: &Arc<T>, y: &Arc<T>) -> bool {
-        Arc::ptr_eq(x, y) || **x == **y
+    entries_match::<false>(a, b)
+}
+
+/// Whether `a` and `b` agree in every field a serialisation reads: the band
+/// and record allocations and the window always, and the palettes, scales
+/// and formats by pointer — or, unless `BY_POINTER`, by value too.
+fn entries_match<const BY_POINTER: bool>(a: &ChunkWindow, b: &ChunkWindow) -> bool {
+    fn same<T: PartialEq, const BY_POINTER: bool>(x: &Arc<T>, y: &Arc<T>) -> bool {
+        Arc::ptr_eq(x, y) || (!BY_POINTER && **x == **y)
     }
     a.gids.is_same_alloc(&b.gids)
         && a.usage == b.usage
         && a.lead == b.lead
         && a.offset == b.offset
         && a.meta.as_ref().map(MetaGid::raw) == b.meta.as_ref().map(MetaGid::raw)
-        && same(&a.k_pal, &b.k_pal)
-        && same(&a.v_pal, &b.v_pal)
-        && same(&a.k_scale, &b.k_scale)
-        && same(&a.v_scale, &b.v_scale)
-        && same(&a.k_fmt, &b.k_fmt)
-        && same(&a.v_fmt, &b.v_fmt)
+        && same::<_, BY_POINTER>(&a.k_pal, &b.k_pal)
+        && same::<_, BY_POINTER>(&a.v_pal, &b.v_pal)
+        && same::<_, BY_POINTER>(&a.k_scale, &b.k_scale)
+        && same::<_, BY_POINTER>(&a.v_scale, &b.v_scale)
+        && same::<_, BY_POINTER>(&a.k_fmt, &b.k_fmt)
+        && same::<_, BY_POINTER>(&a.v_fmt, &b.v_fmt)
 }
 
 /// A run of entries a freed sequence's buffer serialised that the sequence
@@ -154,23 +161,17 @@ pub(super) fn kept_runs(
     let (mut pos_old, mut pos_new) = (0u64, 0u64);
     let mut runs: Vec<KeptRun> = Vec::new();
     while i < old_limit && j < new.len() {
-        if pos_old == pos_new
-            && stale.binary_search(&i).is_err()
-            && serialise_alike(&old[i], new[j])
-        {
-            match runs.last_mut() {
-                Some(run) if run.old + run.len == i && run.new + run.len == j => run.len += 1,
-                _ => runs.push(KeptRun {
-                    new: j,
-                    old: i,
-                    len: 1,
-                }),
+        if pos_old == pos_new {
+            if stale.binary_search(&i).is_err() && serialise_alike(&old[i], new[j]) {
+                match runs.last_mut() {
+                    Some(run) if run.old + run.len == i && run.new + run.len == j => run.len += 1,
+                    _ => runs.push(KeptRun {
+                        new: j,
+                        old: i,
+                        len: 1,
+                    }),
+                }
             }
-            pos_old += u64::from(old[i].span());
-            pos_new += u64::from(new[j].span());
-            i += 1;
-            j += 1;
-        } else if pos_old == pos_new {
             pos_old += u64::from(old[i].span());
             pos_new += u64::from(new[j].span());
             i += 1;
@@ -216,18 +217,7 @@ pub(super) fn same_window(a: &ChunkWindow, b: &ChunkWindow) -> bool {
             _ => false,
         }
     }
-    a.gids.is_same_alloc(&b.gids)
-        && a.usage == b.usage
-        && a.lead == b.lead
-        && a.offset == b.offset
-        && a.meta.as_ref().map(MetaGid::raw) == b.meta.as_ref().map(MetaGid::raw)
-        && Arc::ptr_eq(&a.k_pal, &b.k_pal)
-        && Arc::ptr_eq(&a.v_pal, &b.v_pal)
-        && Arc::ptr_eq(&a.k_scale, &b.k_scale)
-        && Arc::ptr_eq(&a.v_scale, &b.v_scale)
-        && Arc::ptr_eq(&a.k_fmt, &b.k_fmt)
-        && Arc::ptr_eq(&a.v_fmt, &b.v_fmt)
-        && opt_same(&a.sig_parts, &b.sig_parts)
+    entries_match::<true>(a, b) && opt_same(&a.sig_parts, &b.sig_parts)
 }
 
 impl SequenceState {

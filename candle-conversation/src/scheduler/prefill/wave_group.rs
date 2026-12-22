@@ -135,14 +135,6 @@ impl Scheduler {
             .collect()
     }
 
-    /// Form a FRESH wave group into `wave_prefill_members`: ready dialogue
-    /// prefills in queue order up to [`Self::prefill_pass_budget`], plus — when
-    /// `include_sections` and at least one prefill is present — section chunks in
-    /// whatever of that budget the prefills left. Section chunks join
-    /// only alongside a cohort (so they co-batch a creep that is happening anyway);
-    /// with no cohort the caller uses the faster full-sweep section path instead.
-    /// Members are ordered prefills-then-sections and this order is then fixed for
-    /// the group's life (the held residual depends on a stable input order).
     /// Whether a prompt's next `advance` rows from `offset` of `tokens` may
     /// join a wave now: always with no decode running, since nothing waits
     /// on the forward but the prompt itself; beside decodes, only once the
@@ -166,6 +158,14 @@ impl Scheduler {
         self.model.prompt_rows_ready(seq, &tokens[start..end])
     }
 
+    /// Form a FRESH wave group into `wave_prefill_members`: ready dialogue
+    /// prefills in queue order up to [`Self::prefill_pass_budget`], plus — when
+    /// `include_sections` and at least one prefill is present — section chunks in
+    /// whatever of that budget the prefills left. Section chunks join
+    /// only alongside a cohort (so they co-batch a creep that is happening anyway);
+    /// with no cohort the caller uses the faster full-sweep section path instead.
+    /// Members are ordered prefills-then-sections and this order is then fixed for
+    /// the group's life (the held residual depends on a stable input order).
     pub(super) fn form_wave_group(&mut self, include_sections: bool) {
         // ── Dialogue prefills creep in bounded chunks ────────────────────────
         //

@@ -545,9 +545,9 @@ mod tests {
                 .write(|s| {
                     for idx in 0..2 {
                         let data = Tensor::zeros(bytes, DType::U8, &Device::Cpu).unwrap();
-                        s.arenas_mut().insert(
-                            idx,
+                        s.push_arena(
                             Arena::new(data, ArenaKey::new(class, ArenaLocation::Cpu), idx),
+                            idx,
                         );
                     }
                 })
@@ -614,6 +614,23 @@ mod tests {
             );
             let held = storage.read(|s| s.resolved_arena_info()).unwrap();
             assert!(Arc::ptr_eq(&pushed, &held));
+
+            // Slot writes change no arena's geometry: the table stands.
+            storage
+                .write(|s| {
+                    s.arena_mut(2).unwrap().zero_chunk_at(0).unwrap();
+                    s.slots_mut()
+                        .get_mut(&2)
+                        .unwrap()
+                        .write_slot_from_bytes(1, &[7u8; 16])
+                        .unwrap();
+                })
+                .unwrap();
+            let written = storage.read(|s| s.resolved_arena_info()).unwrap();
+            assert!(
+                Arc::ptr_eq(&pushed, &written),
+                "a slot write keeps the table"
+            );
 
             storage.write(|s| s.release_arena(2)).unwrap();
             assert!(storage

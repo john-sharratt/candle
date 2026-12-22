@@ -140,7 +140,7 @@ impl ChunkedKvBacking {
         arena_idx: usize,
         chunk_idx: usize,
     ) -> Result<()> {
-        let Some(arena) = arena_state.arenas_mut().get_mut(&arena_idx) else {
+        let Some(arena) = arena_state.arena_mut(arena_idx) else {
             return Ok(());
         };
         arena.zero_chunk_at(chunk_idx)

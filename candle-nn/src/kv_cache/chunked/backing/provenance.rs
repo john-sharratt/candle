@@ -66,13 +66,7 @@ impl ChunkedKvBacking {
             return Ok(Vec::new());
         }
 
-        // Resolve only the arenas this scope's gids actually reference (a couple),
-        // not the whole arena table — the bulk of this path's per-scope cost.
-        let needed: std::collections::HashSet<usize> = block_gids
-            .iter()
-            .flat_map(|(_, gids, _)| gids.iter().map(|&(k_ai, ..)| k_ai))
-            .collect();
-        let arena_info = self.inner.resolve_arena_info_for(&needed)?;
+        let arena_info = self.inner.resolve_arena_info()?;
         let mut out = Vec::with_capacity(block_gids.len());
         for (block_idx, head_gids, sig_parts) in block_gids {
             // Q from the bands while every (h,p) K side is R16 and GPU-backed —

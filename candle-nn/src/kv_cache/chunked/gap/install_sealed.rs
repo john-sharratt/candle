@@ -8,7 +8,6 @@
 //! hot copy it read, by lineage. A deferred block stays native in the copy,
 //! for the next gap to take.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use candle::Result;
@@ -110,11 +109,7 @@ fn catch_up_inner(
         return Ok(out);
     };
     let backing = backings[jobs[first].layer];
-    let needed: HashSet<usize> = installs
-        .iter()
-        .flat_map(|(_, g, _)| g.as_slice().iter().map(ChunkGid::arena_idx))
-        .collect();
-    let band_info = backing.resolve_arena_info_for(&needed)?;
+    let band_info = backing.resolve_arena_info()?;
     let srcs: Vec<ChunkRecordSrc<'_>> = installs
         .iter()
         .map(|(_, gids, s)| ChunkRecordSrc {

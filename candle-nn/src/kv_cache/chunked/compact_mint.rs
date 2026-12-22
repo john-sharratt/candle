@@ -281,8 +281,7 @@ impl RecordMint {
         if !self.info.contains_key(&arena) {
             // A claim can create an arena, so the miss path resolves rather than
             // assuming the pass's opening snapshot covers it.
-            let needed: HashSet<usize> = [arena].into_iter().collect();
-            let resolved = backing.resolve_arena_info_for(&needed)?;
+            let resolved = backing.resolve_arena_info()?;
             let Some(r) = resolved.get(arena) else {
                 candle::bail!(
                     "compaction minted a record in arena {arena}, which the arena table \
@@ -342,12 +341,7 @@ impl RecordMint {
         }
         // The destination bands, resolved once for the whole batch — these arenas were
         // claimed by this pass, so the plan's opening snapshot does not describe them.
-        let needed: HashSet<usize> = self
-            .queued
-            .iter()
-            .flat_map(|q| q.gids.as_slice().iter().map(|g| g.arena_idx()))
-            .collect();
-        let arena_info = backing.resolve_arena_info_for(&needed)?;
+        let arena_info = backing.resolve_arena_info()?;
         let srcs: Vec<ChunkRecordSrc<'_>> = self
             .queued
             .iter()

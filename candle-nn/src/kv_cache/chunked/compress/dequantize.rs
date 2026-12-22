@@ -328,13 +328,7 @@ pub fn dequantize_sealed_in_place(
     drop(stager_generation);
 
     // ── Reassemble per-sequence F16 SealedSequences ──────────────────
-    // Only the dst float arenas just allocated are read below — resolve just
-    // those (see the quantize path for the O(num_arenas) rationale).
-    let needed_arenas: std::collections::HashSet<usize> = new_gids_per_chunk
-        .iter()
-        .flat_map(|gids| gids.iter().map(|g| g.arena_idx()))
-        .collect();
-    let arena_infos = backing.resolve_arena_info_for(&needed_arenas)?;
+    let arena_infos = backing.resolve_arena_info()?;
     // Float chunks carry an identity palette map and unit (empty) scales.
     let mut identity_head_bytes = vec![0u8; n_kv_head * pal_bytes_per_head];
     for h in 0..n_kv_head {

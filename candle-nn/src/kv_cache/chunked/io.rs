@@ -7,6 +7,7 @@
 
 use ahash::AHashMap;
 
+use super::arena_slots::ArenaSlots;
 use super::band_codec::{band_bytes, decode_band, patch_band};
 use super::gid_pool::ChunkGid;
 use super::head_gids::GIDS_PER_HEAD;
@@ -133,7 +134,7 @@ fn palette_band<'a>(
 /// A float band is a direct typed write. A quantized band is patched in the
 /// token-oriented layout the kernels read (`band_codec::patch_band`).
 fn write_band_chunk(
-    arenas: &mut AHashMap<usize, Arena>,
+    arenas: &mut ArenaSlots<'_>,
     gid: &ChunkGid,
     tag: ArenaFormatTag,
     is_k: bool,
@@ -250,7 +251,7 @@ impl ChunkedKvBacking {
             if !is_plain_palette4(cw, head_dim, np, single_latent) {
                 return Ok(None);
             }
-            let arenas = arena_state.arenas_mut();
+            let arenas = arena_state.arenas();
 
             // Bands arrive in `(head, palette, k|v)` order — the same
             // `(h·np + p)·2 + which` flattening the walk uses — so the index
@@ -651,7 +652,7 @@ impl ChunkedKvBacking {
                     // arena borrow the writes need.
                     let bands: Vec<(super::gid_pool::ChunkGid, ArenaFormatTag)> =
                         cw.bands().map(|(g, tag)| (g.clone(), tag)).collect();
-                    let arenas = arena_state.arenas_mut();
+                    let mut arenas = arena_state.slots_mut();
                     for h in 0..n_kv_head {
                         let k_head = k_seg.narrow(1, h, 1)?.squeeze(1)?; // (1, seg, head_dim)
                         let v_head = match &v_seg {
@@ -687,7 +688,7 @@ impl ChunkedKvBacking {
                                 _ => k_band,
                             };
                             write_band_chunk(
-                                arenas,
+                                &mut arenas,
                                 k_gid,
                                 *k_tag,
                                 true,
@@ -723,7 +724,7 @@ impl ChunkedKvBacking {
                                 _ => v_band,
                             };
                             write_band_chunk(
-                                arenas,
+                                &mut arenas,
                                 v_gid,
                                 *v_tag,
                                 false,

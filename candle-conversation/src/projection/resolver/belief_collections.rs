@@ -54,14 +54,10 @@ impl Conversation {
             if n == 0 {
                 continue;
             }
-            let members_span = profile::span("beliefs:collections:members");
             let members: Vec<String> = coll.sections.iter().map(|s| s.name.clone()).collect();
-            members_span.end();
             let t_gallery = Instant::now();
-            let gallery_span = profile::span("beliefs:collections:gallery");
             let (windows, slots, sids) =
                 self.belief_gallery(&coll.name, &coll.policy.tags, &members);
-            gallery_span.end();
             let gallery_us = t_gallery.elapsed().as_micros() as u64;
             if windows.is_empty() {
                 // The belief loop has nothing to score against, so selection falls
@@ -200,7 +196,6 @@ impl Conversation {
             };
 
             let t_scan = Instant::now();
-            let _scan_span = profile::span("beliefs:collections:scan");
             let (fresh, mass_base) = scan_probe(probe);
             // Concept F: the pinned question window is a second, independent
             // scan — max-fused with the tail AFTER normalization below.
