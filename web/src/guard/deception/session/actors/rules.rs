@@ -62,7 +62,10 @@ pub fn shape(ja4h: &str) -> &str {
     ja4h.split('_').next().unwrap_or_default()
 }
 
-/// Why two attackers of `a` and `b` are one operator, by what they are.
+/// Why two attackers of `a` and `b` are one operator, by what they are: one
+/// block; or one request shape and agent; or, for a tool that sends no agent,
+/// one whole request fingerprint — the shape alone is too common a tie there,
+/// the headers' names in their order beside it are the tool's own.
 pub fn resembles(a: &Signature, b: &Signature) -> Option<&'static str> {
     if a.asn == 0 || network(a.asn) != network(b.asn) {
         return None;
@@ -73,6 +76,9 @@ pub fn resembles(a: &Signature, b: &Signature) -> Option<&'static str> {
     let (sa, sb) = (shape(&a.ja4h), shape(&b.ja4h));
     if !sa.is_empty() && sa == sb && !a.agent.is_empty() && a.agent == b.agent {
         return Some("same network, request shape and agent");
+    }
+    if !a.ja4h.is_empty() && a.ja4h == b.ja4h && a.agent.is_empty() && b.agent.is_empty() {
+        return Some("same network, request fingerprint and no agent");
     }
     None
 }
@@ -197,6 +203,43 @@ mod tests {
             OLD,
         );
         assert_eq!(resembles(&older, &first), None, "another agent");
+    }
+
+    /// **A tool that sends no agent is one operator by its whole request
+    /// fingerprint**: on 2026-12-21 a webshell prober on Azure opened six
+    /// addresses in six blocks from 09:44Z to 20:01Z, each with no user agent
+    /// and the one JA4H `ge20nn090000_28ad6989c381`, each asking
+    /// `/wp-content/plugins/hellopress/wp_filemanager.php` first, and each
+    /// opened an actor of its own and took a budget, 349 tokens. Without an
+    /// agent the shape alone is too common a tie; the headers' names in their
+    /// order beside it are the tool's own. Another order, an agent on one side
+    /// only, or another network is still another operator.
+    #[test]
+    fn a_tool_sending_no_agent_is_one_operator_by_its_whole_print() {
+        const PRINT: &str = "ge20nn090000_28ad6989c381_000000000000_000000000000";
+        let first = sig("20.14.183.0/24", 8075, PRINT, "");
+        let next = sig("132.196.93.0/24", 8075, PRINT, "");
+        assert_eq!(
+            resembles(&next, &first),
+            Some("same network, request fingerprint and no agent")
+        );
+        let reordered = sig(
+            "132.196.93.0/24",
+            8075,
+            "ge20nn090000_4f8acc5fb516_000000000000_000000000000",
+            "",
+        );
+        assert_eq!(resembles(&reordered, &first), None, "another order");
+        let curl = sig("132.196.93.0/24", 8075, PRINT, "curl/8.5.0");
+        assert_eq!(resembles(&curl, &first), None, "an agent on one side");
+        assert_eq!(resembles(&first, &curl), None, "an agent on the other");
+        let hydra = sig("85.204.70.0/24", 25369, PRINT, "");
+        assert_eq!(resembles(&hydra, &first), None, "another network");
+        let unprinted = sig("132.196.93.0/24", 8075, "", "");
+        assert_eq!(
+            resembles(&unprinted, &sig("20.14.183.0/24", 8075, "", "")),
+            None
+        );
     }
 
     /// **One operator's autonomous systems are one network**: on 2026-12-20 a

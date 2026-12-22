@@ -431,6 +431,7 @@ A client joins an actor (`session::actors`):
 | it follows a clue given to another client | yes | on that request |
 | it is in the same /24 (IPv6 /48) of the same network as another attacker | — | when its visit opens |
 | it is on the same network with the same request shape (the first part of its `ja4h`) and user agent | — | when its visit opens |
+| it sends no user agent and is on the same network with the same whole `ja4h` as another attacker that sends none | — | when its visit opens |
 | it walked the same list as another attacker on its network: five paths or more each, 60 % shared | — | when its visit closes |
 
 A **network** is an autonomous system, or every one of an operator's
@@ -450,7 +451,14 @@ headers' names: a scanner that shuffles its headers changes it on every
 request — on 2026-12-19 the Kestrel/2.0 sweeper on Google Cloud showed four
 within a minute on one agent, so each address opened as a new actor with a
 budget of its own (§4) — and the request's shape (method, version, cookie,
-referer, header count, language) beside the exact agent is what stays. Two actors found to be one merge
+referer, header count, language) beside the exact agent is what stays. A tool
+that sends no agent leaves the shape alone, too common a tie, so there the
+whole `ja4h` — the headers' names in their order — stands in for the agent: on
+2026-12-21 a webshell prober on Azure opened six addresses in six blocks over
+ten hours, each with no agent and the one print `ge20nn090000_28ad6989c381`,
+each asking the same plugin file first, and each opened an actor and took a
+budget, 349 tokens. Over every visit log since 2026-12-16 each group of
+agentless actors sharing a network and a whole print was one tool. Two actors found to be one merge
 into the older, and a `link` line records it: the actor kept, the one merged,
 the two clients and why. A client's actor is remembered a day after it was
 last seen, at most 5,000 clients, each with at most 200 paths; a restart takes
