@@ -12,6 +12,7 @@ use super::*;
 use crate::conversation::run_state;
 use crate::decoded_text::decode_text;
 use crate::projection::{SectionId, TokenRun};
+use crate::reading_adapter::arm::ReadingArm;
 use crate::scheduler::exported_state::SharedState;
 use crate::{
     CaptureQueries, CaptureValues, ChunkValues, ChunkWrite, KvSide, SlotLayout, SpanQuant,
@@ -562,6 +563,20 @@ impl ConversationEngine {
             })
             .map_err(|_| ConversationError::SchedulerGone)?;
         rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// Read every reading slot projected after this under `arm`
+    /// (`reading_adapter::arm`). Answered once the scheduler holds it.
+    pub fn set_reading_arm(&self, arm: ReadingArm) -> crate::Result<()> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::SetReadingArm {
+                arm: Box::new(arm),
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)
     }
 
     /// A fresh slot bound to nothing: no projection, no substrate write.

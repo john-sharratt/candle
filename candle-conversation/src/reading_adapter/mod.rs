@@ -35,9 +35,12 @@
 //!   moves and attention mass, sealed against fresh.
 //! - `runoff`: the first KV layer's K read by a learned matmul or a limited
 //!   prefill, scored against a fresh prefill's and decoded.
+//! - `arm`: what a reading slot's placed sections are given at read, chosen
+//!   at run time.
 //!
 //! [`Sequence`]: crate::Sequence
 
+pub mod arm;
 pub mod attention;
 pub mod breakdown;
 pub mod breakdown_report;

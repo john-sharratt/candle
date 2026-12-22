@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Context;
 use candle_conversation::files::{FileRecord, FileUnit};
+use candle_conversation::reading_adapter::arm::ReadingArm;
 use candle_conversation::reading_adapter::{Draw, OffsetsHost, ReadingPair};
 
 use super::sealed_fresh::{
@@ -149,6 +150,17 @@ impl ZendSession {
             .load_full()
             .context("the model is not loaded")?;
         state.engine.install_reading_offsets(offsets)?;
+        Ok(())
+    }
+
+    /// Read every reading slot projected after this under `arm`
+    /// (`candle_conversation::reading_adapter::arm`).
+    pub fn set_reading_arm(&self, arm: ReadingArm) -> anyhow::Result<()> {
+        let state = self
+            .inference
+            .load_full()
+            .context("the model is not loaded")?;
+        state.engine.set_reading_arm(arm)?;
         Ok(())
     }
 

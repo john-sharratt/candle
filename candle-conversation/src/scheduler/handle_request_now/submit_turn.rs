@@ -1096,6 +1096,15 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::SetReadingArm { arm, response_tx } => {
+                self.reading_arm = *arm;
+                for state in self.slot_projection_state.values_mut() {
+                    state.layer_zero = None;
+                }
+                let _ = response_tx.send(());
+                true
+            }
+
             SchedulerRequest::SealNatively {
                 sequence_id,
                 response_tx,

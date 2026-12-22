@@ -28,12 +28,17 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 
-use candle_nn::kv_cache::{ChunkValues, KvSide, SealedChunk, N_PALETTE};
+use std::sync::Arc;
 
+use candle_nn::kv_cache::{ChunkValues, ChunkedKvBacking, KvSide, SealedChunk, N_PALETTE};
+
+use super::layer_standalone::{prefill_alone, standalone_writes, LayerChunk};
+use super::layer_zero_arm::{file_restarts, quantize_flat, row_depths, stitch_by_depth};
 use super::layer_zero_parts::pass_parts;
 use super::layer_zero_rows::{chunks_to_write, FreshRows};
 use super::layer_zero_writes::{layer_zero_writes, row_chunks, rows_per_head, SlotChunk};
 use super::*;
+use crate::reading_adapter::arm::{ReadingArm, Restart};
 use crate::reading_adapter::offset::flat_dims;
 
 /// What the rewrite did to a slot.
@@ -56,6 +61,10 @@ pub(super) struct LayerZero {
     pub read_ms: u64,
     pub copy_ms: u64,
     pub install_ms: u64,
+    /// The writes laid over the layers the arm takes a standalone prefill's
+    /// parts at, and how long those layers took, their prefills included.
+    pub standalone_written: usize,
+    pub standalone_ms: u64,
 }
 
 /// A chunk's identity by its K bands: the same bands, the same key.
@@ -77,29 +86,118 @@ fn prompt_tokens(
     conversation: &Conversation,
     pieces: &[AssembledPiece],
     placed: &[PlacedPiece],
-) -> Option<(Vec<u32>, Vec<usize>)> {
+) -> Option<PromptRows> {
     let last = pieces
         .iter()
         .rposition(|p| matches!(p, AssembledPiece::Section(_)))?;
     let read = conversation.read();
-    let mut tokens = Vec::new();
-    let mut starts = Vec::new();
+    let mut rows = PromptRows::default();
     for (piece, at) in pieces[..=last].iter().zip(placed) {
         let n = at.tokens as usize;
         match piece {
-            AssembledPiece::Glue(ids) => tokens.extend_from_slice(&ids[..n.min(ids.len())]),
+            AssembledPiece::Glue(ids) => rows.tokens.extend_from_slice(&ids[..n.min(ids.len())]),
             AssembledPiece::Section(id) => {
-                starts.push(tokens.len());
                 let ids = read.section_tokens_of(*id);
-                tokens.extend_from_slice(&ids[..n.min(ids.len())]);
+                let n = n.min(ids.len());
+                rows.sections.push((*id, rows.tokens.len(), n));
+                rows.tokens.extend_from_slice(&ids[..n]);
             }
             AssembledPiece::Hole(_) => {}
             AssembledPiece::Turn { .. } | AssembledPiece::DeferredUser(_) => return None,
         }
     }
-    // Every section starts the pass's state over, as if it opened the prompt:
-    // its first KV layer's K is its own tokens' alone, wherever it is placed.
-    Some((tokens, starts))
+    Some(rows)
+}
+
+/// A slot's prompt up to its last placed section: its tokens, and each
+/// placed section's id, first row and rows placed.
+#[derive(Default)]
+struct PromptRows {
+    tokens: Vec<u32>,
+    sections: Vec<(SectionId, usize, usize)>,
+}
+
+impl PromptRows {
+    fn starts(&self) -> Vec<usize> {
+        self.sections.iter().map(|&(_, s, _)| s).collect()
+    }
+
+    /// Each prompt row's section, by its index in `sections`, and its row in
+    /// it; `None` for glue.
+    fn row_sections(&self) -> Vec<Option<(usize, usize)>> {
+        let mut out = vec![None; self.tokens.len()];
+        for (i, &(_, start, n)) in self.sections.iter().enumerate() {
+            for o in 0..n {
+                out[start + o] = Some((i, o));
+            }
+        }
+        out
+    }
+}
+
+/// The file a section's text opens naming (`file=<path>`), from its first
+/// tokens; empty when it names none.
+fn section_file(tokenizer: &tokenizers::Tokenizer, ids: &[u32]) -> String {
+    let head = tokenizer
+        .decode(&ids[..ids.len().min(64)], false)
+        .unwrap_or_default();
+    head.split("file=")
+        .nth(1)
+        .map(|rest| {
+            rest.split(|c: char| c.is_whitespace() || c == '`' || c == '"')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// The first KV layer's pass under `arm`'s restarts and start state, per
+/// head `[row·head_dim]`.
+#[allow(clippy::too_many_arguments)]
+fn arm_pass(
+    session: &mut BatchedInferenceSession,
+    model: &mut Box<dyn ManagedBatchedModel + Send>,
+    tokens: &[u32],
+    restarts: &[usize],
+    from_prompt: bool,
+    layer_end: usize,
+    pass: usize,
+    n_kv_head: usize,
+    head_dim: usize,
+) -> Result<Vec<Vec<f32>>, ConversationError> {
+    if !from_prompt || restarts.is_empty() {
+        let chunks = fresh_layer_zero(session, model, tokens, restarts, layer_end, pass)?;
+        return Ok(rows_per_head(&chunks, n_kv_head, head_dim));
+    }
+    // Every restart starts from the state the prompt ahead of the first leaves:
+    // each segment run behind that prompt again, its own rows kept.
+    let prompt = &tokens[..restarts[0]];
+    let mut out = vec![Vec::new(); n_kv_head];
+    let mut bounds = restarts.to_vec();
+    bounds.push(tokens.len());
+    if !prompt.is_empty() {
+        let chunks = fresh_layer_zero(session, model, prompt, &[], layer_end, pass)?;
+        for (h, rows) in rows_per_head(&chunks, n_kv_head, head_dim)
+            .into_iter()
+            .enumerate()
+        {
+            out[h].extend(rows);
+        }
+    }
+    for w in bounds.windows(2) {
+        let segment = &tokens[w[0]..w[1]];
+        let mut run = prompt.to_vec();
+        run.extend_from_slice(segment);
+        let chunks = fresh_layer_zero(session, model, &run, &[], layer_end, pass)?;
+        for (h, rows) in rows_per_head(&chunks, n_kv_head, head_dim)
+            .into_iter()
+            .enumerate()
+        {
+            out[h].extend_from_slice(&rows[prompt.len() * head_dim..]);
+        }
+    }
+    Ok(out)
 }
 
 /// The first KV layer's K of `tokens` run fresh on a scratch sequence, from
@@ -197,15 +295,182 @@ pub(super) fn unmask_layer_zero(
     if !ctx.model.carries_recurrent_state() || props.capture_first == 0 {
         return Ok(None);
     }
-    let Some((tokens, restarts)) = prompt_tokens(ctx.conversation, pieces, placed) else {
+    let Some(prompt) = prompt_tokens(ctx.conversation, pieces, placed) else {
         return Ok(None);
     };
-    let rows = tokens.len();
+    let arm = ctx.reading_arm.clone();
     let (n_kv_head, head_dim) = {
         let backing = &ctx.session.backings()[0];
         (backing.n_kv_head(), backing.head_dim())
     };
     let flat = flat_dims(props.rotary_pairs, head_dim);
+    let first = first_layer(ctx, &prompt, &arm, kept, &flat, n_kv_head, head_dim)?;
+    if !arm.needs_standalone() {
+        return Ok(first);
+    }
+    let began = Instant::now();
+    let written = standalone_layers(ctx, &prompt, &arm, &flat, n_kv_head, head_dim)?;
+    let mut done = first.unwrap_or(LayerZero {
+        rows: prompt.tokens.len(),
+        ran: false,
+        agreed: 0,
+        written: 0,
+        refused: 0,
+        pass_ms: 0,
+        read_ms: 0,
+        copy_ms: 0,
+        install_ms: 0,
+        standalone_written: 0,
+        standalone_ms: 0,
+    });
+    done.standalone_written = written;
+    done.standalone_ms = began.elapsed().as_millis() as u64;
+    Ok(Some(done))
+}
+
+/// Every layer `arm` takes a standalone prefill's parts at, laid over a
+/// float copy of the slot's: each placed section prefilled alone once and
+/// kept by section, and its rows written over the slot's where the arm names.
+/// The writes made.
+fn standalone_layers(
+    ctx: &mut ApplyContext<'_>,
+    prompt: &PromptRows,
+    arm: &ReadingArm,
+    flat: &[bool],
+    n_kv_head: usize,
+    head_dim: usize,
+) -> Result<usize, ConversationError> {
+    let n_layers = ctx.model.model_core_properties().num_layers;
+    let mut sections = Vec::with_capacity(prompt.sections.len());
+    for &(id, _, _) in &prompt.sections {
+        if let Some(s) = ctx.standalone.get(id) {
+            sections.push(s);
+            continue;
+        }
+        let ids = ctx.conversation.read().section_tokens_of(id);
+        let s = Arc::new(prefill_alone(
+            ctx.session,
+            ctx.model,
+            &ids,
+            n_layers,
+            ctx.max_prefill_pass_tokens,
+        )?);
+        ctx.standalone.put(id, Arc::clone(&s));
+        sections.push(s);
+    }
+    let row_sections = prompt.row_sections();
+    let rows = prompt.tokens.len();
+    let mut written = 0;
+    for layer in 0..ctx.session.backings().len() {
+        let Some(take) = arm.take(layer) else {
+            continue;
+        };
+        if sections.iter().any(|s| s.k.len() <= layer) {
+            continue;
+        }
+        let backing = &ctx.session.backings()[layer];
+        let slot = backing
+            .record_turn(ctx.parent_id.0)
+            .map_err(ConversationError::Model)?;
+        let counts: Vec<usize> = slot.chunks.iter().map(|c| c.token_count.into()).collect();
+        let Some(at) = row_chunks(&counts, rows) else {
+            return Err(ConversationError::Channel(format!(
+                "standalone: layer {layer}'s chunks do not end at the prompt's {rows} rows"
+            )));
+        };
+        let picked = SealedSequence {
+            chunks: at.iter().map(|&i| slot.chunks[i].clone()).collect(),
+            token_count: rows,
+            ..slot.clone()
+        };
+        let read = |side| {
+            backing
+                .read_sealed_values(&picked, side)
+                .map_err(ConversationError::Model)
+        };
+        let ks = if take.k_flat || take.k_rotary {
+            Some(read(KvSide::K)?)
+        } else {
+            None
+        };
+        let vs = if take.v { Some(read(KvSide::V)?) } else { None };
+        let mut first_row = 0usize;
+        let chunks: Vec<LayerChunk> = at
+            .iter()
+            .enumerate()
+            .map(|(j, &i)| {
+                let tokens = usize::from(slot.chunks[i].token_count);
+                let c = LayerChunk {
+                    index: i,
+                    first_row,
+                    tokens,
+                    k: ks.as_ref().map(|k| k[j].clone()),
+                    v: vs.as_ref().map(|v| v[j].clone()),
+                };
+                first_row += tokens;
+                c
+            })
+            .collect();
+        let writes = standalone_writes(
+            &chunks,
+            &row_sections,
+            &sections,
+            layer,
+            take,
+            flat,
+            n_kv_head,
+            head_dim,
+        );
+        let (copy, refused) = backing
+            .float_copy_with(&slot, &writes)
+            .map_err(ConversationError::Model)?;
+        install_copy(backing, ctx.parent_id, &copy)?;
+        written += writes.len() - refused;
+    }
+    Ok(written)
+}
+
+/// `copy` installed as `parent`'s layer on `backing`, chunk for chunk in the
+/// same windows, and given back its holes: a rebuilt layer reads every
+/// position at its token count until its leads are set, and every other layer
+/// — and the index — reads past them.
+fn install_copy(
+    backing: &ChunkedKvBacking,
+    parent: SequenceId,
+    copy: &SealedSequence,
+) -> Result<(), ConversationError> {
+    let parent = parent.0;
+    let (blocks, leads, pending) = backing
+        .position_leads(parent)
+        .map_err(ConversationError::Model)?;
+    backing
+        .truncate_sequence_to_blocks(parent, 0)
+        .map_err(ConversationError::Model)?;
+    backing
+        .inject_sealed_at_tail(parent, copy)
+        .map_err(ConversationError::Model)?;
+    backing
+        .set_position_leads(parent, blocks, &leads, pending)
+        .map_err(ConversationError::Model)
+}
+
+/// The first KV layer given `arm`'s pass in the flat dims, from the rows
+/// `kept` holds when they cover the prompt and from a pass that replaces them
+/// when they do not.
+#[allow(clippy::too_many_arguments)]
+fn first_layer(
+    ctx: &mut ApplyContext<'_>,
+    prompt: &PromptRows,
+    arm: &ReadingArm,
+    kept: &mut Option<FreshRows>,
+    flat: &[bool],
+    n_kv_head: usize,
+    head_dim: usize,
+) -> Result<Option<LayerZero>, ConversationError> {
+    let props = ctx.model.model_core_properties();
+    let tokens = prompt.tokens.clone();
+    let rows = tokens.len();
+    let starts = prompt.starts();
     let agreed = kept.as_ref().map_or(0, |k| k.agreement(&tokens));
     let parent = ctx.parent_id.0;
     let slot = ctx.session.backings()[0]
@@ -240,6 +505,8 @@ pub(super) fn unmask_layer_zero(
         read_ms: 0,
         copy_ms: 0,
         install_ms: 0,
+        standalone_written: 0,
+        standalone_ms: 0,
     };
     if pick.is_empty() {
         return Ok(Some(done));
@@ -247,17 +514,61 @@ pub(super) fn unmask_layer_zero(
     done.ran = !kept.as_ref().is_some_and(|k| k.covers(&tokens));
     if done.ran {
         let began = Instant::now();
+        let restarts_of = |r: Restart| -> Vec<usize> {
+            match r {
+                Restart::Never => Vec::new(),
+                Restart::Section => starts.clone(),
+                Restart::File => {
+                    let read = ctx.conversation.read();
+                    let files: Vec<String> = prompt
+                        .sections
+                        .iter()
+                        .map(|&(id, _, _)| section_file(ctx.tokenizer, &read.section_tokens_of(id)))
+                        .collect();
+                    file_restarts(&starts, &files)
+                }
+            }
+        };
+        let main = restarts_of(arm.restart);
+        let layer_end = props.capture_first + 1;
+        let budget = ctx.max_prefill_pass_tokens;
         // Nothing of the slot has changed yet, so a pass that cannot run — its
         // scratch refused the ground for its state — leaves the slot as stored
         // and the turn reads it so.
-        let pass = match fresh_layer_zero(
-            ctx.session,
-            ctx.model,
-            &tokens,
-            &restarts,
-            props.capture_first + 1,
-            ctx.max_prefill_pass_tokens,
-        ) {
+        let run = (|| -> Result<Vec<Vec<f32>>, ConversationError> {
+            let main = arm_pass(
+                ctx.session,
+                ctx.model,
+                &tokens,
+                &main,
+                arm.from_prompt,
+                layer_end,
+                budget,
+                n_kv_head,
+                head_dim,
+            )?;
+            let Some(stitch) = arm.stitch else {
+                return Ok(main);
+            };
+            let carried = arm_pass(
+                ctx.session,
+                ctx.model,
+                &tokens,
+                &[],
+                false,
+                layer_end,
+                budget,
+                n_kv_head,
+                head_dim,
+            )?;
+            let depths = row_depths(rows, &starts);
+            Ok(if stitch.restarted_head {
+                stitch_by_depth(&main, &carried, &depths, stitch.rows, head_dim)
+            } else {
+                stitch_by_depth(&carried, &main, &depths, stitch.rows, head_dim)
+            })
+        })();
+        let mut pass = match run {
             Ok(pass) => pass,
             Err(e) => {
                 tracing::warn!(
@@ -269,14 +580,16 @@ pub(super) fn unmask_layer_zero(
                 return Ok(None);
             }
         };
-        let pass = rows_per_head(&pass, n_kv_head, head_dim);
+        if let Some(q) = arm.quant {
+            quantize_flat(&mut pass, flat, head_dim, q);
+        }
         let pass_rows = pass.first().map_or(0, |h| h.len() / head_dim.max(1));
         if pass_rows != rows {
             return Err(ConversationError::Channel(format!(
                 "layer zero: the pass wrote {pass_rows} rows of the prompt's {rows}"
             )));
         }
-        let next = FreshRows::new(tokens, &pass, &flat, head_dim);
+        let next = FreshRows::new(tokens, &pass, flat, head_dim);
         *kept = Some(match kept.take() {
             Some(old) => old.replaced_by(next),
             None => next,
@@ -324,22 +637,7 @@ pub(super) fn unmask_layer_zero(
             .map(|&i| k_key(&copy.chunks[i], n_kv_head))
             .collect(),
     );
-    // The layer is rebuilt from the copy, chunk for chunk in the same windows,
-    // and given back its holes: a rebuilt layer reads every position at its
-    // token count until its leads are set, and every other layer — and the
-    // index — reads past them.
-    let (blocks, leads, pending) = backing
-        .position_leads(parent)
-        .map_err(ConversationError::Model)?;
-    backing
-        .truncate_sequence_to_blocks(parent, 0)
-        .map_err(ConversationError::Model)?;
-    backing
-        .inject_sealed_at_tail(parent, &copy)
-        .map_err(ConversationError::Model)?;
-    backing
-        .set_position_leads(parent, blocks, &leads, pending)
-        .map_err(ConversationError::Model)?;
+    install_copy(backing, ctx.parent_id, &copy)?;
     done.install_ms = began.elapsed().as_millis() as u64;
     done.written = writes.len() - refused;
     done.refused = refused;

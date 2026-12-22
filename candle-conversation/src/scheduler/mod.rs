@@ -197,6 +197,7 @@ use crate::persistence::cold_load::{
 };
 use crate::persistence::content_hash::{section_stream_id, turn_stream_id, ContentChain};
 use crate::provenance::boundaries::{BoundaryRule, BoundaryState, Step};
+use crate::reading_adapter::arm::ReadingArm;
 use crate::working_set::PoolSize;
 use crate::SectionSeal;
 // Only the K/V-digest request carries these, and it is a test-helper probe.
@@ -495,6 +496,12 @@ pub(crate) struct Scheduler {
     /// Each sealed section's per-position model state, by the section's
     /// content address — see [`section_pages`].
     pub(super) section_positional: SectionPages,
+    /// What reading slots' placed sections are given at read
+    /// ([`SchedulerRequest::SetReadingArm`]).
+    reading_arm: ReadingArm,
+    /// Placed sections prefilled alone, kept by section, for the arms that
+    /// read them.
+    standalone: projection_assembler::StandaloneCache,
     /// Batched sampler for token generation.
     sampler: BatchedSampler,
     /// The ids a decoded turn leaves out ([`Delimiters`]): none when the engine

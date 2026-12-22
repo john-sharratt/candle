@@ -9,6 +9,7 @@
 //! reports that the slot does not yet hold its segments.
 
 use super::*;
+use crate::reading_adapter::arm::ReadingArm;
 
 /// Borrowed scheduler state the assembler needs in order to run.
 ///
@@ -39,6 +40,10 @@ pub(in super::super) struct ApplyContext<'a> {
     /// brings its index rows along with its chunks. Empty for a model that
     /// carries none — see `Scheduler::section_positional`.
     pub(in super::super) section_positional: &'a SectionPages,
+    /// What the placed sections are given at read (`reading_adapter::arm`).
+    pub(in super::super) reading_arm: &'a ReadingArm,
+    /// Placed sections prefilled alone, kept by section.
+    pub(in super::super) standalone: &'a mut StandaloneCache,
 }
 
 /// A built-but-not-yet-fired gap-fill descriptor for one slot. Owned (no

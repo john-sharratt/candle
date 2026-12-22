@@ -14,6 +14,8 @@ use super::*;
 use candle_nn::kv_cache::{ChunkValues, ChunkWrite, KvSide};
 use candle_transformers::models::reading_adapter::OffsetsHost;
 
+use crate::reading_adapter::arm::ReadingArm;
+
 // ————————————————————————————————————————————————————————————————————————————
 // Scheduler request types (sent from caller threads)
 // ————————————————————————————————————————————————————————————————————————————
@@ -523,6 +525,14 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<(), ConversationError>>,
     },
 
+    /// Read every reading slot projected after it under `arm`
+    /// (`reading_adapter::arm`); no slot keeps first-KV-layer rows from
+    /// another arm.
+    SetReadingArm {
+        arm: Box<ReadingArm>,
+        response_tx: Sender<()>,
+    },
+
     /// Leave `sequence_id`'s blocks native in the gap from here on, so the only
     /// quantization its K/V takes is a [`Self::QuantizeSpans`] asked for.
     SealNatively {
@@ -942,6 +952,7 @@ impl SchedulerRequest {
             Self::ReadSectionValues { .. } => "req:read_section_values",
             Self::LayerZeroWindows { .. } => "req:layer_zero_windows",
             Self::InstallReadingOffsets { .. } => "req:install_reading_offsets",
+            Self::SetReadingArm { .. } => "req:set_reading_arm",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",
             Self::SeedRecurrentFromLineage { .. } => "req:seed_recurrent_from_lineage",

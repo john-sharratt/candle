@@ -58,6 +58,7 @@ use std::time::Instant;
 use anyhow::{bail, Context};
 use candle::Device;
 use candle_conversation::persistence::SUBSTRATE_DIR;
+use candle_conversation::reading_adapter::arm::{LayerTake, Quant, ReadingArm, Restart, Stitch};
 use candle_conversation::reading_adapter::attention::rank::{FIT_ROWS, RANKS};
 use candle_conversation::reading_adapter::attention::rope::Rotary;
 use candle_conversation::reading_adapter::attention::{measure_pair, ClassOffsets, Offsets, Tally};
@@ -169,6 +170,14 @@ struct Args {
     /// side's index and under the sealed slot's.
     #[arg(long)]
     layer_sweep: bool,
+    /// Draws the arm run decodes (zend): each through production's sealed
+    /// turn under every one of [`reading_arms`] (those named in `--arm-names`,
+    /// or all), as `arms.json`. With `--pairs 0 --held-out 0` nothing is
+    /// fitted.
+    #[arg(long, default_value_t = 0)]
+    arms: usize,
+    #[arg(long, value_delimiter = ',')]
+    arm_names: Vec<String>,
     /// Draws past the decoded ones the class offsets are fitted on; with it
     /// the offset decode decodes each draw with its sections read less their
     /// classes' fitted means (`reading_adapter::class_correct`), and no other arm.
@@ -879,6 +888,115 @@ fn fit_offsets(
     Ok((fitted, rotary))
 }
 
+/// The arm run's arms (`docs/kv_placed_unmask.md` §12.3): the first KV layer
+/// reset at every section as the control; the exact pass; the reset per file;
+/// each restart from the prompt's state; the reset's first 64 rows of a
+/// section stitched over the exact pass and the inverse; the reset through
+/// Q4_0; and each section prefilled alone, its flat K at KV layers 0–1, 0–2
+/// and every one, and its flat K and V at 0–1. Those reading the standalone
+/// prefill last, so a draw's sections are prefilled once.
+fn reading_arms(n_kv_layers: usize) -> Vec<ReadingArm> {
+    let arm = |name: &str| ReadingArm {
+        name: name.to_string(),
+        ..ReadingArm::default()
+    };
+    let alone = |name: &str, layers: usize, v: bool| ReadingArm {
+        standalone: (0..layers)
+            .map(|layer| LayerTake {
+                layer,
+                k_flat: true,
+                k_rotary: false,
+                v,
+            })
+            .collect(),
+        ..arm(name)
+    };
+    vec![
+        arm("reset"),
+        ReadingArm {
+            restart: Restart::Never,
+            ..arm("exact")
+        },
+        ReadingArm {
+            restart: Restart::File,
+            ..arm("file_reset")
+        },
+        ReadingArm {
+            from_prompt: true,
+            ..arm("prompt_reset")
+        },
+        ReadingArm {
+            stitch: Some(Stitch {
+                rows: 64,
+                restarted_head: true,
+            }),
+            ..arm("head64_reset")
+        },
+        ReadingArm {
+            stitch: Some(Stitch {
+                rows: 64,
+                restarted_head: false,
+            }),
+            ..arm("head64_exact")
+        },
+        ReadingArm {
+            quant: Some(Quant::Q4_0),
+            ..arm("reset_q4")
+        },
+        alone("alone_k01", 2, false),
+        alone("alone_k012", 3, false),
+        alone("alone_kall", n_kv_layers, false),
+        alone("alone_kv01", 2, true),
+    ]
+}
+
+/// The arm run: `n` draws, the recurrence run's, each decoded through
+/// production's sealed turn under every one of [`reading_arms`] named in
+/// `only` (all when empty), the arm set before the draw is projected; the
+/// default arm set back after.
+fn arm_run(
+    z: &ZendRun,
+    n: usize,
+    only: &[String],
+    tokens: usize,
+    seed: u64,
+) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    let arms: Vec<ReadingArm> = reading_arms(10)
+        .into_iter()
+        .filter(|a| only.is_empty() || only.iter().any(|o| *o == a.name))
+        .collect();
+    let mut each = Vec::new();
+    for (i, (req, what)) in held_draws(z, n, tokens, seed).into_iter().enumerate() {
+        let mut texts = serde_json::Map::new();
+        for arm in &arms {
+            let start = Instant::now();
+            let got = (|| -> anyhow::Result<String> {
+                restore(z, &req)?;
+                z.session.set_reading_arm(arm.clone())?;
+                Ok(z.session.sealed_half(&req)?.sealed_text())
+            })();
+            match got {
+                Ok(text) => {
+                    let shown: String = text.chars().take(OFFSET_SHOWN).collect();
+                    println!(
+                        "arm {i:>3} {:<13} {:>5.1} s {}",
+                        arm.name,
+                        start.elapsed().as_secs_f64(),
+                        shown.replace('\n', " ⏎ ")
+                    );
+                    texts.insert(arm.name.clone(), json!(text));
+                }
+                Err(e) => println!("arm {i:>3} {:<13} failed: {e:#}", arm.name),
+            }
+        }
+        println!("arm {i:>3} · {what}");
+        each.push(json!({"draw": i, "what": what, "question": req.question, "texts": texts}));
+    }
+    z.session.set_reading_arm(ReadingArm::default())?;
+    Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
+}
+
 /// The class bias end to end (`docs/kv_placed_unmask_theory.md` §4): the
 /// class offsets fitted on `fit` draws, installed in the model, and `n` other
 /// draws decoded on production's sealed path twice — the offsets removed, then
@@ -1389,7 +1507,8 @@ fn main() -> anyhow::Result<()> {
         || args.attention > 0
         || args.offset > 0
         || args.bias_verify > 0
-        || args.runoff > 0)
+        || args.runoff > 0
+        || args.arms > 0)
         && args.pairs == 0
         && args.held_out == 0;
     anyhow::ensure!(
@@ -1495,6 +1614,19 @@ fn main() -> anyhow::Result<()> {
             serde_json::to_vec_pretty(&json!({"run": run, "offset": report}))?,
         )?;
         println!("wrote {}", args.out.join("offset.json").display());
+    }
+    if args.arms > 0 {
+        let z = drawn
+            .zend
+            .as_ref()
+            .context("the arm run reads zend's knowledge base")?;
+        let report = arm_run(z, args.arms, &args.arm_names, args.verify_tokens, args.seed)?;
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(
+            args.out.join("arms.json"),
+            serde_json::to_vec_pretty(&json!({"run": run, "arms": report}))?,
+        )?;
+        println!("wrote {}", args.out.join("arms.json").display());
     }
     if args.bias_verify > 0 {
         let z = drawn
