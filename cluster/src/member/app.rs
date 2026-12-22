@@ -20,6 +20,7 @@ use tokio::time::{interval, timeout, MissedTickBehavior};
 
 use super::claims::{Check, MemberClaims, OwnClaim};
 use super::link::{Link, Links};
+use super::unordered::waits_for_records;
 use crate::clock::now_ms;
 use crate::close::{Close, CloseCode};
 use crate::coord::{CoordState, UpgradeView};
@@ -645,8 +646,9 @@ impl AppMember {
                     Some(Incoming::Stream(conn)) if upgrading => conn.reset(),
                     Some(Incoming::Stream(conn)) => match &self.replicator {
                         // Served behind the records the gateway relayed
-                        // ahead of it, so it sees what they wrote.
-                        Some(r) => {
+                        // ahead of it, so it sees what they wrote — unless
+                        // it reads none of them (`unordered`).
+                        Some(r) if waits_for_records(conn.target()) => {
                             let applied = r.applied_so_far();
                             let streams = streams.clone();
                             tokio::spawn(async move {
@@ -660,7 +662,7 @@ impl AppMember {
                                 streams(conn);
                             });
                         }
-                        None => streams(conn),
+                        _ => streams(conn),
                     },
                     Some(Incoming::Event { whole, .. }) => {
                         // Awaited: while the records waiting to be applied

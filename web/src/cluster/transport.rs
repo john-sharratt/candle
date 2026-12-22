@@ -6,6 +6,7 @@ use std::fmt;
 
 use axum::body::Body;
 use cluster::gateway::Hub;
+use cluster::member::stream_target;
 use hyper::body::Incoming;
 use hyper::client::conn::http1;
 use hyper::{Request, Response};
@@ -29,14 +30,17 @@ impl fmt::Display for Unsent {
     }
 }
 
-/// Send `req` — its URI in origin form — to `node`, a member of `app`.
+/// Send `req` — its URI in origin form — to `node`, a member of `app`. A
+/// request that reads no replicated record goes on a stream the member serves
+/// at once, not behind the records relayed ahead of it (`stream_target`).
 pub async fn send(
     hub: &Hub,
     app: &str,
     node: u64,
     req: Request<Body>,
 ) -> Result<Response<Incoming>, Unsent> {
-    let conn = hub.open(app, node, app).ok_or(Unsent::Gone)?;
+    let target = stream_target(app, req.method().as_str(), req.uri().path());
+    let conn = hub.open(app, node, target).ok_or(Unsent::Gone)?;
     let (mut sender, connection) = http1::handshake(TokioIo::new(conn))
         .await
         .map_err(Unsent::Failed)?;
