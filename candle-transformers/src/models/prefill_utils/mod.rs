@@ -58,11 +58,9 @@ use candle_kernels::paged_decode::AdapterWeightsFfi;
 #[cfg(feature = "cuda")]
 use candle_kernels::rope::RopeRungsFfi;
 #[cfg(feature = "cuda")]
-use candle_nn::kv_cache::ChunkPin;
+use candle_nn::kv_cache::{ChunkPin, PinSet};
 #[cfg(feature = "cuda")]
 use std::cell::RefCell;
-#[cfg(feature = "cuda")]
-use std::sync::Arc;
 
 use crate::models::wave_buffers::KernelOutput;
 #[cfg(feature = "cuda")]

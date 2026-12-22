@@ -42,7 +42,7 @@ use super::slot_upload_batch::SlotUploadBatch;
 use super::types::{ChunkWindow, DecodeGpuChunksSyncKind, ProvSource, SigParts};
 use super::{
     Arena, ArenaKey, ArenaStorage, ArenaStorageState, BlockTableState, ChunkMeta, ChunkPin,
-    CompressionPolicy, GpuArenaClassStats, LiveChunkRef, SealedChunk, StoragePolicy,
+    CompressionPolicy, GpuArenaClassStats, LiveChunkRef, PinSet, SealedChunk, StoragePolicy,
 };
 use crate::kv_cache::arena_table::{ArenaFormatTag, ArenaLocation, PerHeadEntry};
 use std::collections::HashSet;
@@ -103,7 +103,7 @@ pub struct DecodeSlot {
     pub chunks: usize,
     /// The pins of the chunks its headers name — held by a caller for as long
     /// as a launch it made against this buffer may still read it.
-    pub pins: Arc<Vec<ChunkPin>>,
+    pub pins: PinSet<ChunkPin>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

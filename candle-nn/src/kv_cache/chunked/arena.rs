@@ -7,7 +7,8 @@
 //! - `Arena` - A run of fixed-stride byte slots on one device
 //! - `ArenaStorage` - Collection of arenas across classes and locations
 
-use crate::kv_cache::{arena_table::ArenaLocation, KvFormat, QuantFormat};
+use crate::kv_cache::arena_table::{ArenaLocation, ResolvedArenaInfo};
+use crate::kv_cache::{KvFormat, QuantFormat};
 use ahash::AHashMap;
 // Root path, not the CUDA-gated `cuda_backend` re-export — see alloc.rs.
 #[cfg(feature = "cuda")]
@@ -15,7 +16,7 @@ use candle::wave_provenance::LeaseOrigin;
 use candle::LiveTensor;
 use candle::{DType, Result, Storage, Tensor};
 use std::hash::{Hash, Hasher};
-use std::sync::RwLock;
+use std::sync::{Arc, OnceLock, RwLock};
 
 #[cfg(feature = "cuda")]
 use crate::kv_cache::chunked::region_pool::RegionHandle;
@@ -508,6 +509,17 @@ impl Arena {
         true
     }
 
+    /// This arena's address stride and capacity for a slot table. A band's
+    /// payload length is the chunk's business, not the arena's — see
+    /// `ResolvedArenaInfo`'s "what is deliberately absent".
+    pub(super) fn resolved_info(&self) -> ResolvedArenaInfo {
+        ResolvedArenaInfo {
+            base_ptr: self.base_ptr().unwrap_or(0),
+            chunk_byte_stride: self.slot_stride() as i64,
+            chunk_capacity: self.chunks() as u32,
+        }
+    }
+
     /// Device pointer to slot 0, or `None` for a CPU arena.
     pub(super) fn base_ptr(&self) -> Option<u64> {
         if self.location != ArenaLocation::Gpu {
@@ -909,7 +921,13 @@ fn encode_bytes(src: &candle::LiveTensor<'_>) -> Result<Vec<u8>> {
 #[derive(Debug)]
 pub(crate) struct ArenaStorageState {
     /// The arenas themselves, keyed by arena index.
-    pub(super) arenas: AHashMap<usize, Arena>,
+    arenas: AHashMap<usize, Arena>,
+    /// Every arena's resolved geometry, dense by index, as
+    /// [`Self::resolved_arena_info`] built it from `arenas`. Taken by every
+    /// accessor that can change `arenas` — a `&mut` one — so it is never read
+    /// across a change; an arena's geometry is fixed at its creation, and its
+    /// own `&mut` methods write slot bytes only.
+    resolved: OnceLock<Arc<Vec<ResolvedArenaInfo>>>,
 }
 
 impl ArenaStorageState {
@@ -920,7 +938,32 @@ impl ArenaStorageState {
         // chain of ~6 rehash/grow cycles during warmup.
         Self {
             arenas: AHashMap::with_capacity(64),
+            resolved: OnceLock::new(),
         }
+    }
+
+    /// Every arena's base pointer, slot stride and slot capacity, one entry
+    /// per arena index (dense, `0..=max index`; a vacant index is zero).
+    ///
+    /// Built once per change of the arena set and shared after: a decode
+    /// step's header build asks for it on every attention layer, and walking
+    /// a deep context's arenas each time was 80 µs a layer.
+    pub(super) fn resolved_arena_info(&self) -> Arc<Vec<ResolvedArenaInfo>> {
+        Arc::clone(self.resolved.get_or_init(|| {
+            let num_arenas = self.arenas.keys().max().map_or(0, |&m| m + 1);
+            let mut info = vec![
+                ResolvedArenaInfo {
+                    base_ptr: 0,
+                    chunk_byte_stride: 0,
+                    chunk_capacity: 0,
+                };
+                num_arenas
+            ];
+            for (&arena_idx, arena) in self.arenas.iter() {
+                info[arena_idx] = arena.resolved_info();
+            }
+            Arc::new(info)
+        }))
     }
 
     /// Get the number of arenas.
@@ -937,6 +980,7 @@ impl ArenaStorageState {
     /// Get a mutable reference to an arena by index.
     #[allow(dead_code)] // Used for in-place arena operations (write, resize)
     pub(super) fn arena_mut(&mut self, idx: usize) -> Option<&mut Arena> {
+        self.resolved.take();
         self.arenas.get_mut(&idx)
     }
 
@@ -947,6 +991,7 @@ impl ArenaStorageState {
 
     /// Get all arenas as a mutable HashMap.
     pub(super) fn arenas_mut(&mut self) -> &mut AHashMap<usize, Arena> {
+        self.resolved.take();
         &mut self.arenas
     }
 
@@ -957,6 +1002,7 @@ impl ArenaStorageState {
 
     /// Truncate arenas to the given count.
     pub(super) fn truncate(&mut self, count: usize) {
+        self.resolved.take();
         self.arenas.retain(|&k, _| k < count);
     }
 
@@ -968,11 +1014,13 @@ impl ArenaStorageState {
     /// Insert a freshly created arena into storage. Slot-level allocation
     /// state lives in the [`ChunkGidPool`]; storage only owns the tensor.
     pub(super) fn push_arena(&mut self, arena: Arena, arena_idx: usize) {
+        self.resolved.take();
         self.arenas.insert(arena_idx, arena);
     }
 
     /// Release an empty arena, removing it from storage and freeing its GPU tensors.
     pub(super) fn release_arena(&mut self, arena_idx: usize) {
+        self.resolved.take();
         self.arenas.remove(&arena_idx);
     }
 

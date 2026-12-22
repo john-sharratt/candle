@@ -32,11 +32,9 @@
 //!   trunk's — that is a length skew the next wave would "heal" by truncating a
 //!   token the caller was already given.
 
-use std::sync::Arc;
-
 use candle::quantized::pinned_staging::{Generation, GpuBuf};
 use candle::{DType, Result, Tensor, D};
-use candle_nn::kv_cache::{ChunkPin, ChunkedKvBacking, DecodeSlot, KvCache};
+use candle_nn::kv_cache::{ChunkPin, ChunkedKvBacking, DecodeSlot, KvCache, PinSet};
 
 use super::batched_inference::BatchedInferenceSession;
 use super::operand_guard::{expect_dense_view, expect_dtype};
@@ -177,7 +175,7 @@ pub fn draft_walk(
     // (2026-11-30), each a one-sequence draft. Every other launch holds the
     // pins it reads across itself (`GpuChunks::pins`); the walk holds every
     // step's until its readback, the one point every launch it made has run.
-    let mut held: Vec<Arc<Vec<ChunkPin>>> = Vec::with_capacity(n * max_len);
+    let mut held: Vec<PinSet<ChunkPin>> = Vec::with_capacity(n * max_len);
     // Each sequence's buffer as the last step's headers named it, for the line
     // that says a walk re-serialised under its own launches.
     let mut slots: Vec<DecodeSlot> = Vec::new();
@@ -237,7 +235,7 @@ pub fn draft_walk(
                         );
                     }
                 }
-                held.extend(now.iter().map(|s| Arc::clone(&s.pins)));
+                held.extend(now.iter().map(|s| s.pins.clone()));
                 slots = now;
             }
 

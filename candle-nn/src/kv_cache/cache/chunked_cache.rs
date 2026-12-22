@@ -18,7 +18,7 @@ use super::*;
 /// each kind took.
 pub type SlotStateSync = (
     Vec<(u64, u32, u32)>,
-    Vec<Arc<Vec<ChunkPin>>>,
+    Vec<PinSet<ChunkPin>>,
     DecodeGpuChunkSyncStats,
 );
 

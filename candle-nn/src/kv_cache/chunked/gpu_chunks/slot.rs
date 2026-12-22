@@ -100,10 +100,12 @@ pub(crate) struct GpuChunks {
     /// while the record its headers point at was handed to another chunk.
     ///
     /// Shared, so a launch holds the set it actually read with ONE refcount
-    /// bump rather than a clone per chunk: `clear` installs a fresh vector and
+    /// bump rather than a clone per chunk: `clear` installs a fresh set and
     /// a launch still holding the old one keeps exactly the arenas its headers
-    /// point at, for as long as it needs them.
-    pub(super) pins: Arc<Vec<ChunkPin>>,
+    /// point at, for as long as it needs them. Segmented ([`PinSet`]), so a
+    /// change while a launch holds it copies the segments it touches, not
+    /// every pin.
+    pub(super) pins: PinSet<ChunkPin>,
     /// The pinned buffers an upload is copied through — two, so one can carry
     /// a copy still waiting in the stream while the next upload fills the
     /// other. See [`choose_staging`] for which one an upload takes.
@@ -141,7 +143,7 @@ impl GpuChunks {
             stale_from: None,
             stale_entries: Vec::new(),
             kept: Vec::new(),
-            pins: Arc::new(Vec::new()),
+            pins: PinSet::new(),
             staging: [Staging::empty(), Staging::empty()],
             last_upload: None,
             stays_at: vacate_epoch(),
@@ -234,8 +236,8 @@ impl GpuChunks {
         if idx >= self.n_chunks {
             return;
         }
-        if idx < self.pins.len() && !self.pins[idx].describes(chunk) {
-            Arc::make_mut(&mut self.pins)[idx] = ChunkPin::of(chunk);
+        if self.pins.get(idx).is_some_and(|pin| !pin.describes(chunk)) {
+            self.pins.set(idx, ChunkPin::of(chunk));
         }
         if self.stale_from.is_none_or(|s| idx < s) {
             self.stale_entries.push(idx);
@@ -263,8 +265,8 @@ impl GpuChunks {
 
     /// The chunks this serialisation references, for a consumer to hold across
     /// its launch. One refcount bump — see [`Self::pins`].
-    pub(crate) fn pins(&self) -> Arc<Vec<ChunkPin>> {
-        Arc::clone(&self.pins)
+    pub(crate) fn pins(&self) -> PinSet<ChunkPin> {
+        self.pins.clone()
     }
 
     /// Retire every copy this object has issued — call before the device slot
@@ -535,7 +537,7 @@ impl Clone for GpuChunks {
             stale_entries: Vec::new(),
             kept: Vec::new(),
             // Nothing is serialised here yet, so nothing is referenced.
-            pins: Arc::new(Vec::new()),
+            pins: PinSet::new(),
             // Nothing was copied out of this one; it owns no slot and no copy.
             staging: [Staging::empty(), Staging::empty()],
             last_upload: None,

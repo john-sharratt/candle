@@ -3,9 +3,8 @@
 //! Provides the same public surface as `gpu_chunks.rs` but all operations
 //! are no-ops.  Selected at compile time when the `cuda` feature is absent.
 
-use std::sync::Arc;
-
 use super::types::{ChunkWindow, KeptRun};
+use super::PinSet;
 use crate::kv_cache::arena_table::ResolvedArenaInfo;
 
 /// Everything one serialised chunk's headers dereference — the stub's form, which
@@ -98,8 +97,8 @@ impl GpuChunks {
     /// Empty, because the stub serialises nothing and so references no chunks.
     /// A consumer holding this across a launch is holding nothing, which is
     /// correct: without the feature there is no launch to outlive.
-    pub(crate) fn pins(&self) -> Arc<Vec<ChunkPin>> {
-        Arc::new(Vec::new())
+    pub(crate) fn pins(&self) -> PinSet<ChunkPin> {
+        PinSet::new()
     }
 
     /// No-op stand-in for the CUDA snapshot copy (the pinned stager itself is
@@ -134,8 +133,8 @@ impl GpuChunksGuard<'_> {
     pub(crate) fn clear(&mut self) {}
 
     /// The stub holds no pins, so it hands back none.
-    pub(crate) fn clear_detached(&mut self) -> Arc<Vec<ChunkPin>> {
-        Arc::new(Vec::new())
+    pub(crate) fn clear_detached(&mut self) -> PinSet<ChunkPin> {
+        PinSet::new()
     }
 
     pub(crate) fn rebuild_decode(

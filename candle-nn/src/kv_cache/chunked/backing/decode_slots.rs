@@ -412,7 +412,7 @@ impl ChunkedKvBacking {
         generation: &Generation,
     ) -> candle::Result<(
         Vec<(u64, u32, u32)>,
-        Vec<Arc<Vec<super::super::gpu_chunks::ChunkPin>>>,
+        Vec<PinSet<super::super::gpu_chunks::ChunkPin>>,
         DecodeGpuChunkSyncStats,
     )> {
         let n_kv_head = self.inner.n_kv_head;
@@ -446,7 +446,7 @@ impl ChunkedKvBacking {
                 pins.push(seq.gpu_chunk_pins());
                 synced
             } else {
-                pins.push(Arc::new(Vec::new()));
+                pins.push(PinSet::new());
                 ((0, 0, 0), DecodeGpuChunksSyncKind::Empty)
             };
             let elapsed = t_sync.elapsed();
@@ -515,7 +515,7 @@ impl ChunkedKvBacking {
                 _ => DecodeSlot {
                     address: 0,
                     chunks: 0,
-                    pins: Arc::new(Vec::new()),
+                    pins: PinSet::new(),
                 },
             })
             .collect())

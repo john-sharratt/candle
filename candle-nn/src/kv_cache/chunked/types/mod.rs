@@ -48,6 +48,7 @@ use super::gid_pool::ChunkGid;
 use super::gpu_chunks::{ChunkPin, GpuChunks};
 use super::head_gids::{band_tags, HeadGids};
 use super::meta_pool::MetaGid;
+use super::PinSet;
 use crate::kv_cache::arena_table::{ArenaFormatTag, ResolvedArenaInfo};
 #[cfg(feature = "cuda")]
 use candle::CudaDevice;

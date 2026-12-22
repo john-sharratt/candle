@@ -12,7 +12,8 @@
 //! - `kv_cache_pair`: the paired K and V cache an attention layer uses.
 
 use super::chunked::{
-    ChunkPin, ChunkedKvBacking, CompressionPolicy, DecodeGpuChunkSyncStats, CHUNK_SIZE, GID_STRIDE,
+    ChunkPin, ChunkedKvBacking, CompressionPolicy, DecodeGpuChunkSyncStats, PinSet, CHUNK_SIZE,
+    GID_STRIDE,
 };
 use ahash::HashMap;
 use candle::quantized::pinned_staging::Generation;
@@ -329,7 +330,7 @@ impl Cache {
     /// Returns `None` for contiguous caches.
     pub fn chunked_resolve_arena_info(
         &self,
-    ) -> Option<candle::Result<Vec<super::ResolvedArenaInfo>>> {
+    ) -> Option<candle::Result<Arc<Vec<super::ResolvedArenaInfo>>>> {
         match &self.storage {
             CacheStorage::Chunked(c) => Some(c.backing.resolve_arena_info()),
             CacheStorage::Contiguous { .. } => None,

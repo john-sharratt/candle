@@ -70,6 +70,8 @@ mod gpu_chunks;
 #[cfg(not(feature = "cuda"))]
 #[path = "gpu_chunks_dummy.rs"]
 mod gpu_chunks;
+mod pin_set;
+pub use pin_set::PinSet;
 #[cfg(all(test, feature = "cuda"))]
 mod gpu_test_lock;
 /// The growth direction's decision, split out so a trajectory can be run without

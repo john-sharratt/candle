@@ -12,6 +12,7 @@ use super::*;
 pub(super) mod pin_tests {
     use super::*;
     use crate::kv_cache::chunked::gid_pool::ChunkGid;
+    use std::sync::Arc;
 
     fn window(gids: HeadGids, meta: Option<MetaGid>) -> ChunkWindow {
         ChunkWindow {

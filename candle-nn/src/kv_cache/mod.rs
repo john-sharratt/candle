@@ -84,6 +84,7 @@ pub use chunked::wave_plan::{
     HyperWidths, LayerPhase, ModelGeometry, SharedExpertWidths, WaveBuffer, WavePlan, WaveWidth,
     BUMP_ALIGNMENT, DELTA_NET_SCAN_CHUNK, READING_ADAPTER_CLASSES, SLOT_HEADER_BYTES,
 };
+pub use chunked::PinSet;
 #[cfg(feature = "cuda")]
 pub use chunked::{
     arena_census, arena_held_bytes, arena_regions, arena_top_rank, claim_arena_slots,

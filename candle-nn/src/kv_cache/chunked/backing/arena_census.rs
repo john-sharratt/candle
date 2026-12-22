@@ -43,7 +43,9 @@ pub struct LiveBand {
 }
 
 impl ChunkedKvBacking {
-    pub fn resolve_arena_info(&self) -> Result<Vec<ResolvedArenaInfo>> {
+    /// Every arena's geometry, dense by index, shared until the arena set
+    /// next changes.
+    pub fn resolve_arena_info(&self) -> Result<Arc<Vec<ResolvedArenaInfo>>> {
         self.inner.resolve_arena_info()
     }
 

@@ -241,7 +241,7 @@ impl SequenceState {
             self.set_writer_start_idx(borrowed.len());
             return DetachedChunks {
                 chunks,
-                pins: Arc::new(Vec::new()),
+                pins: PinSet::new(),
             };
         }
         let first = first_unlike(&chunks, base_pos, borrowed, self.base_pos);
@@ -292,7 +292,7 @@ impl SequenceState {
         self.gpu_chunks.keep_runs(runs);
         DetachedChunks {
             chunks: old.into_iter().flatten().collect(),
-            pins: Arc::new(Vec::new()),
+            pins: PinSet::new(),
         }
     }
 }

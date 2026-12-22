@@ -160,8 +160,13 @@ impl GpuChunksGuard<'_> {
         // record lower moves the chunk onto the copy and leaves its gids alone — and a pin
         // naming the old record then holds the wrong slot alive while the header just
         // written names the new one, which nothing in this buffer holds.
-        if !self.inner.pins[chunk_idx].describes(chunk) {
-            Arc::make_mut(&mut self.inner.pins)[chunk_idx] = ChunkPin::of(chunk);
+        if self
+            .inner
+            .pins
+            .get(chunk_idx)
+            .is_some_and(|pin| !pin.describes(chunk))
+        {
+            self.inner.pins.set(chunk_idx, ChunkPin::of(chunk));
         }
         self.dirty_chunks.push(chunk_idx);
         Ok(())
@@ -204,7 +209,7 @@ impl GpuChunksGuard<'_> {
         // Pin what this pass is about to reference. A fresh vector, never a
         // mutation of the old one: a launch reading the previous serialisation
         // still holds that one and must keep ITS arenas, not these.
-        self.inner.pins = Arc::new(chunks.iter().map(ChunkPin::of).collect());
+        self.inner.pins = chunks.iter().map(ChunkPin::of).collect();
         // All chunks in a backing share one band count; derive it from the first.
         let n_palette = chunk_n_palette(&chunks[0], n_kv_head);
         let chunk_byte_size = token_slice_serialized_size(n_kv_head, head_dim, n_palette);
@@ -354,16 +359,15 @@ impl GpuChunksGuard<'_> {
         // leaves unchanged.
         self.inner.gen_records = None;
         // The pins follow the entries: unchanged where the entry is, re-taken
-        // for every entry written. `make_mut` copies the vector when a launch
-        // still holds it, so that launch keeps the set its headers were
+        // for every entry written. A segment a launch still holds is copied
+        // before it changes, so that launch keeps the set its headers were
         // serialised against.
-        {
-            let pins = Arc::make_mut(&mut self.inner.pins);
-            pins.truncate(start);
-            pins.extend(chunks[start..].iter().map(ChunkPin::of));
-            for &i in &changed {
-                pins[i] = ChunkPin::of(&chunks[i]);
-            }
+        self.inner.pins.truncate(start);
+        self.inner
+            .pins
+            .extend(chunks[start..].iter().map(ChunkPin::of));
+        for &i in &changed {
+            self.inner.pins.set(i, ChunkPin::of(&chunks[i]));
         }
         let mut next_changed = changed.iter().copied().peekable();
         let mut rope_base = base_pos;
@@ -464,7 +468,7 @@ impl GpuChunksGuard<'_> {
         // Release this serialisation's claim on its chunks. A launch still
         // reading the bytes holds its own reference to the same vector, so the
         // arenas it addresses stay alive until it drops.
-        self.inner.pins = Arc::new(Vec::new());
+        self.inner.pins = PinSet::new();
     }
 
     /// [`Self::clear`], handing back this serialisation's pins instead of
@@ -472,8 +476,8 @@ impl GpuChunksGuard<'_> {
     /// thousands of refcount decrements per layer — and the caller drops them
     /// beside the chunks, across threads, rather than one layer at a time under
     /// that layer's state lock.
-    pub(crate) fn clear_detached(&mut self) -> Arc<Vec<ChunkPin>> {
-        let pins = std::mem::replace(&mut self.inner.pins, Arc::new(Vec::new()));
+    pub(crate) fn clear_detached(&mut self) -> PinSet<ChunkPin> {
+        let pins = std::mem::take(&mut self.inner.pins);
         self.clear();
         pins
     }
