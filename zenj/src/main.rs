@@ -140,6 +140,9 @@ const OFFSETS: &str = include_str!("../offsets/rekordbox.txt");
 /// How long rekordbox is given to act on a probe's press before its objects
 /// are read again.
 const PROBE_SETTLE_MS: u64 = 400;
+/// The bytes on a line of a section shown in hex: a build agent's log cuts
+/// its lines at 500 characters.
+const HEX_LINE: usize = 200;
 const LOG_NAME: &str = "zenj.log";
 /// Tracks taken from each person's taste.
 const PER_PERSON: usize = 1500;
@@ -301,9 +304,12 @@ enum LibraryCmd {
         words: String,
     },
     /// What rekordbox measured of the Spotify track `id`, printed
-    /// (`ascent::measured`).
+    /// (`ascent::measured`), and its files' sections; with `section`, that
+    /// one's bytes in hex.
     Measured {
         id: String,
+        #[arg(long)]
+        section: Option<String>,
     },
     /// Each ranked song's track found in `person`'s playlist `playlist` (its
     /// name) and its timed words in LRCLIB, and when it is sung written to
@@ -423,7 +429,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
-        Some(Cmd::Library(LibraryCmd::Measured { id })) => {
+        Some(Cmd::Library(LibraryCmd::Measured { id, section })) => {
             let (share, rows) = collected(&config)?;
             let analysed = Analysed::of(&share, &rows);
             let m = analysed.measured(&id).map_err(|e| anyhow!(e))?;
@@ -442,6 +448,17 @@ fn main() -> anyhow::Result<()> {
                     .map(|s| format!("{} {}", String::from_utf8_lossy(&s.fourcc), s.len))
                     .collect();
                 println!("{}: {}", path.display(), said.join(", "));
+                let wanted = found
+                    .iter()
+                    .filter(|s| section.as_deref().map(str::as_bytes) == Some(&s.fourcc[..]));
+                for s in wanted {
+                    for line in bytes[s.at..s.at + s.len].chunks(HEX_LINE) {
+                        println!(
+                            "{}",
+                            line.iter().map(|b| format!("{b:02x}")).collect::<String>()
+                        );
+                    }
+                }
             }
             Ok(())
         }
