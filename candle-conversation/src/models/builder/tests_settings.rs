@@ -112,7 +112,7 @@ pub(super) mod selection_budget_tests {
             assert_eq!(
                 model.builder().qsa_strata,
                 StrataTokens {
-                    window: 262_144,
+                    window: 131_072,
                     recent: 8192,
                     mode: Recent::Candidate,
                     pinned: 0,

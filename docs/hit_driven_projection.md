@@ -49,7 +49,7 @@ The findings this answers are in
 | **Pinned ranges** | Declared ranges of the system prompt that every attention query attends, outside the selection budget, in their declared place. |
 | **Pool** | Whole conversations as candidates — the dialogue, its inherited lineage, and every reading provenance proposes — up to 2M / 500K / 256K tokens by card, at least 6 / 4 / 4 of each kind. Index rows only, at the sampled layers; no K/V moves until the fill places a round. |
 | **Rounds** | The carving unit: one whole turn. Every slot of rounds opens each exchange on its request and closes it on its answer. |
-| **Slot** | The pool's best rounds, K/V loaded, at most the trained window (262,144 positions) less one append's reserve, seated at compact positions and selected as one window. |
+| **Slot** | The pool's best rounds, K/V loaded, at most the trained window (262,144 positions) less one append's reserve, seated at compact positions and selected in 128K windows. |
 | **Hits** | Per round, how often the indexer selected its blocks (loaded) or would have (unloaded, the shadow scan), on a sample of the selecting layers, over every prefilled and decoded query. |
 | **Openings** | A turn's opening is prefilled once, in chunks of at most `reserve_tokens` with a boundary between them; its hits move the slot at the next boundary. |
 | **Projection** | At each projection boundary, hits move each round's score, the pool is re-chosen by conversation, and the slot by round: pins, floors, then score, each kind under its share of the room. |
@@ -215,20 +215,20 @@ selection runs at all of them.
 
 ### 6.2 The real selection
 
-The slot is one window. Unless floors alone carry it further (§7.2), it never
-exceeds `L0`, the length the indexer was trained to rank, so the strata over a dialogue's slot are `Strata::WHOLE`: one
-ranking over every candidate, the checkpoint's selection exactly, plus the
-pinned ranges forced and the query's tail. Nothing without K/V is ever named
-in a selection. The stratified windows (`StrataTokens::DEFAULT`) remain for a
-sequence that runs past `L0` outside zend's dialogue.
+The slot is ranked in `StrataTokens::DEFAULT` windows of 131,072 positions
+(`qsa_stratified_selection.md`), each spending the whole budget, plus the
+pinned ranges forced and the query's tail; a slot inside one window is the
+checkpoint's selection exactly. Nothing without K/V is ever named
+in a selection.
 
 Prefill rows and decode rows are selected alike: the wave's selection table
 holds one row per query, decode slots first, then prefill rows, and every row
 ranks the history it can see.
 
 At a sampled layer, each selected block of a loaded round is one hit for that
-round. The lowest score the selection kept is that query's **cut** at that
-layer. A row whose visible cells fit inside the budget attends all of them and
+round. The lowest score the selection kept, over every window, is that query's
+**cut** at that layer; the last window is the shortest, so past one window its
+kept scores set it. A row whose visible cells fit inside the budget attends all of them and
 ranks nothing: it has no cut, counts no hits, and keeps no query for the
 shadow scan.
 
@@ -920,8 +920,8 @@ show it.
 1. **Rotation (§4).** The minimum factor is gone from the schema, the engine
    asks, the model builder, the rung selection (`RungSelect` has no floor) and
    the identity key (`rope_key` names the schedule alone).
-2. **One window over the slot (§6.2).** `StrataTokens::DEFAULT` windows are
-   the trained window, 262,144 positions, so a slot inside it is one ranking.
+2. **Windows over the slot (§6.2).** `StrataTokens::DEFAULT` windows are
+   131,072 positions, so a slot past that is ranked in several.
 3. **Pinned ranges (§5).** `pin: true` on system-prompt items and
    `pin_tokens` in the schema, projection marks, assembler ranges, the index
    cache, the selection definition (`selection_entries`) and the selection

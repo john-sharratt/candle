@@ -50,15 +50,19 @@ impl StrataTokens {
         pinned: 0,
     };
 
-    /// What an engine runs unless told otherwise: windows of 262,144
-    /// positions — the trained window, the length a selecting checkpoint's
-    /// indexer was trained to rank — and the 8K positions nearest the query
-    /// ranked as a candidate in every window. A context inside the trained
-    /// window is one window, so this selects exactly what [`Self::WHOLE`] does
-    /// there; a deeper one is ranked a trained window at a time. Nothing is
-    /// pinned unless the engine says how much may be.
+    /// What an engine runs unless told otherwise: windows of 131,072
+    /// positions, and the 8K positions nearest the query ranked as a
+    /// candidate in every window. A context inside one window selects exactly
+    /// what [`Self::WHOLE`] does. Nothing is pinned unless the engine says how
+    /// much may be.
+    ///
+    /// **The window is the selection's, not a model's native length.** It is
+    /// the depth over which one budget still finds the dialogue's own short
+    /// text beside a knowledge base many times its size. Set to a native
+    /// window of 262,144, a dialogue at 170K was one ranking again, the
+    /// crowding the windows exist to end (`docs/qsa_stratified_selection.md`).
     pub const DEFAULT: Self = Self {
-        window: 262_144,
+        window: 131_072,
         recent: 8192,
         mode: Recent::Candidate,
         pinned: 0,
@@ -84,11 +88,11 @@ mod tests {
     use super::{Recent, StrataTokens};
 
     #[test]
-    fn the_default_is_trained_window_windows_with_an_8k_recent_candidate() {
+    fn the_default_is_128k_windows_with_an_8k_recent_candidate() {
         assert_eq!(
             StrataTokens::default(),
             StrataTokens {
-                window: 262_144,
+                window: 131_072,
                 recent: 8192,
                 mode: Recent::Candidate,
                 pinned: 0,
