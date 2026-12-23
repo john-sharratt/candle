@@ -58,7 +58,7 @@ use crate::server::serve;
 use crate::slots::{Seated, Slots, Standing};
 use crate::starting::StartLine;
 use crate::stopping::{Ending, Stopping};
-use crate::syncing::next_syncing_line;
+use crate::syncing::{next_syncing_line, Received};
 use crate::telemetry::Telemetry;
 use crate::tenant::{Leave, Reports, Stop, Tenant, TenantContext, TenantUi};
 use crate::ui::{build_id, COMMON};
@@ -355,7 +355,7 @@ pub fn run_seated(cfg: HostConfig, seats: Vec<Seat>) -> ! {
 /// (`docs/build_agent.md` §8).
 fn announce_when_ready(reports: Vec<Arc<dyn Reports>>, agent: Option<Arc<Jobs>>) {
     tokio::spawn(async move {
-        let mut synced = vec![0u64; reports.len()];
+        let mut synced = vec![Received::default(); reports.len()];
         loop {
             let mut ready = !reports.is_empty();
             for (tenant, report) in reports.iter().enumerate() {
