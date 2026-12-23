@@ -3523,6 +3523,84 @@ fn drive_section_round_trip<F>(
     );
 }
 
+/// **A section whose chunks the store no longer holds stays cold.** Its cold
+/// copy names a chunk a layer and its stream has none, as when two members
+/// seal one file at once: the load comes back empty, and installed it would
+/// place no K/V where its index page claims the whole section.
+#[test]
+fn a_section_the_store_lost_the_chunks_of_is_not_loaded_empty() {
+    use candle_conversation::persistence::content_hash::ContentHash;
+
+    let _persist = persistence_serial();
+    let Some(device) = cuda_device_or_skip() else {
+        return;
+    };
+    let tmpdir = tempfile::tempdir().unwrap();
+    let conv = open_conversation(tmpdir.path());
+    let backings = make_backings_f16(&device, QUANT_HEAD_DIM);
+    let declare = |lo: u64, name: &str| {
+        let hash = |lo| ContentHash { lo, hi: 7 };
+        conv.declare_section_stream(
+            ContentAddress {
+                prefix_hash: hash(lo),
+                section_hash: hash(lo + 1),
+            },
+            name,
+        )
+        .unwrap()
+    };
+    let (held, lost) = (SectionId::new(7_801), SectionId::new(7_802));
+    let (held_stream, lost_stream) = (declare(10, "held"), declare(20, "lost"));
+    let seed = |section, stream| {
+        seed_section_with_format(
+            &conv,
+            &backings,
+            &device,
+            section,
+            stream,
+            QUANT_HEAD_DIM,
+            N_TOKENS_PER_TURN,
+            99_000,
+            None,
+        )
+    };
+    let (held_at, lost_at) = (seed(held, held_stream), seed(lost, lost_stream));
+    // Only `held`'s chunks are written; both residences name them as their
+    // cold copy.
+    let sealed = conv.read().section_sealed_of(held).unwrap();
+    let layers = backings
+        .iter()
+        .zip(sealed.iter())
+        .map(|(b, s)| seal_to_chunk_images(b, &device, s).unwrap())
+        .collect();
+    let stored = conv
+        .persist_turn_chunks_capture(held_stream, &TurnChunkGrid::new(layers))
+        .unwrap();
+    let chunks: usize = stored.iter().map(|s| s.chunks.len()).sum();
+    conv.commit_stream_through(held_stream, chunks as u64 - 1)
+        .unwrap();
+    conv.read().install_cold(held_at, stored.clone());
+    conv.read().install_cold(lost_at, stored);
+    conv.commit_persistence().unwrap();
+    drop(sealed);
+    assert_eq!(conv.read().demote_idle_hot(0), 2);
+
+    let report = elevate_to_hot(
+        &conv,
+        &backings,
+        &device,
+        &mut WarmLiftRing::new().unwrap(),
+        &mut ColdLoadStager::new(),
+        &[held, lost],
+        &[],
+    )
+    .unwrap();
+    assert_eq!((report.cold_to_hot, report.failed), (1, 1), "{report:?}");
+    let tier = |s| conv.read().section_tier_state(s).unwrap();
+    assert!(tier(held).hot);
+    assert!(tier(lost).cold && !tier(lost).hot, "left cold");
+}
+
 #[test]
 fn section_no_compress_round_trip() {
     drive_section_round_trip::<
