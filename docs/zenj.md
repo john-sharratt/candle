@@ -504,6 +504,8 @@ a song keep their own ranks and one recording from any service is one rank.
     its Web API for some recordings, so a song whose id no row has takes the id of the row of its
     name (`ascent::listing`): that is the one its analysis is kept under. Of a song ranked in two
     mixes, each takes the row that names it, and a row naming neither goes to the one without.
+    `zenj library unlisted <person>` asks Spotify of each song the list does not show whether it
+    plays where they are.
   - The `analysis` says when a voice is in front too (`sung`, from `PVDI`, §5.4). It is heard in the
     very audio the decks play, so the cards say it before the timed words, which serve while a song
     is not analysed.

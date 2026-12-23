@@ -48,6 +48,7 @@ use effector_bridge::show::stage::now_ms;
 use mcp_server::SealedStore;
 use rtrb::RingBuffer;
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
@@ -324,6 +325,12 @@ enum LibraryCmd {
     /// knowledge base's studied.json (`ascent::studied`); run from the
     /// repository's root.
     Studied,
+    /// Each ranked song rekordbox's list did not show when it was last read
+    /// (`studied`), and whether Spotify plays it where `person` is; run from
+    /// the repository's root.
+    Unlisted {
+        person: String,
+    },
     /// Every playlist of `person`'s, with every track in it, printed: from
     /// the API, then from their export the playlists the API did not give.
     Playlists {
@@ -416,6 +423,7 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
         | Some(Cmd::Library(LibraryCmd::Recent { .. }))
         | Some(Cmd::Library(LibraryCmd::Lyrics { .. }))
+        | Some(Cmd::Library(LibraryCmd::Unlisted { .. }))
         | Some(Cmd::Library(LibraryCmd::Studied)) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
@@ -466,6 +474,9 @@ fn main() -> anyhow::Result<()> {
             runtime()?.block_on(find_lyrics(&config, &person, &playlist))
         }
         Some(Cmd::Library(LibraryCmd::Studied)) => take_in_analyses(&config),
+        Some(Cmd::Library(LibraryCmd::Unlisted { person })) => {
+            runtime()?.block_on(unlisted(&config, &person))
+        }
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
             runtime()?.block_on(playlists(&config, &person))
         }
@@ -1209,6 +1220,28 @@ async fn find_lyrics(config: &Config, person: &str, playlist: &str) -> anyhow::R
         0 => Ok(()),
         n => Err(anyhow!("{n} songs were not answered for: run it again")),
     }
+}
+
+/// `zenj library unlisted <person>`: asked by id, a second apart, once for a
+/// song however often it is ranked.
+async fn unlisted(config: &Config, person: &str) -> anyhow::Result<()> {
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    let (_, _, all) = ranked_songs(config)?;
+    let mut asked: Vec<&str> = Vec::new();
+    for s in all.iter().filter(|s| s.listed_bpm.is_none()) {
+        if asked.contains(&s.song.as_str()) {
+            continue;
+        }
+        asked.push(&s.song);
+        let Some(id) = s.id.as_deref() else {
+            println!("{}: no Spotify track known", s.song);
+            continue;
+        };
+        let playable = spotify.playable(id).await.map_err(|e| anyhow!(e))?;
+        println!("{}: {}", s.song, playable.said());
+        sleep(Duration::from_secs(1)).await;
+    }
+    Ok(())
 }
 
 /// `zenj library studied` (`ascent::studied::take_in`).

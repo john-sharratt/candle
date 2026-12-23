@@ -70,6 +70,35 @@ impl Track {
     }
 }
 
+/// Whether a track plays in the signed-in person's country.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Playable {
+    #[serde(default)]
+    is_playable: Option<bool>,
+    #[serde(default)]
+    restrictions: Option<Restriction>,
+}
+
+/// Why a track does not play: `market`, `product` or `explicit`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+struct Restriction {
+    #[serde(default, deserialize_with = "or_empty")]
+    reason: String,
+}
+
+impl Playable {
+    /// It said in words, for a list.
+    pub fn said(&self) -> String {
+        let why = self.restrictions.as_ref().map(|r| r.reason.as_str());
+        match (self.is_playable, why) {
+            (Some(true), _) => "plays".into(),
+            (Some(false), Some(why)) => format!("does not play ({why})"),
+            (Some(false), None) => "does not play".into(),
+            (None, _) => "Spotify does not say whether it plays".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct User {
     #[serde(default, deserialize_with = "or_empty")]
@@ -340,6 +369,12 @@ impl Spotify {
     pub async fn track(&self, id: &str) -> Result<Track, String> {
         self.get(&format!("{API}/tracks/{id}")).await
     }
+
+    /// Whether the track with `id` plays where the signed-in person is.
+    pub async fn playable(&self, id: &str) -> Result<Playable, String> {
+        self.get(&format!("{API}/tracks/{id}?market=from_token"))
+            .await
+    }
 }
 
 #[cfg(test)]
@@ -421,6 +456,23 @@ mod tests {
         assert_eq!(t.artists[0].name, "");
         assert_eq!((t.duration_ms, t.year()), (0, None));
         assert_eq!(page.items[0].added_by.as_ref().unwrap().id, "");
+    }
+
+    /// **A track says whether it plays, and why not**, and that it does not
+    /// say when it does not.
+    #[test]
+    fn a_track_says_whether_it_plays() {
+        let said = |json: &str| serde_json::from_str::<Playable>(json).unwrap().said();
+        assert_eq!(said(r#"{"id": "T1", "is_playable": true}"#), "plays");
+        assert_eq!(
+            said(r#"{"is_playable": false, "restrictions": {"reason": "market"}}"#),
+            "does not play (market)"
+        );
+        assert_eq!(said(r#"{"is_playable": false}"#), "does not play");
+        assert_eq!(
+            said(r#"{"id": "T1"}"#),
+            "Spotify does not say whether it plays"
+        );
     }
 
     /// **The decks' playlist is written as the API reads it**: a private
