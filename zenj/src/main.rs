@@ -10,6 +10,7 @@
 //! | `zenj library analyse` | rekordbox's analysis into the library, once it has analysed the crates |
 //! | `zenj library tag` | what Zen knows of each track: singalong, classic, its year |
 //! | `zenj library playlists <person>` | every playlist of theirs with every track in it, a line each |
+//! | `zenj library recent <person> <since>` | the songs added to their playlists since a day, and by whom, the playlist added to last first |
 //! | `zenj midi monitor` | each FLX4 message as the map names it, to check the map on the wire |
 //! | `zenj midi port` | make the virtual controller's port, list the ports MIDI 1.0 applications see, and hold it until standard input closes |
 //! | `zenj midi send <control> [at]` | send one control into the virtual controller's port |
@@ -115,7 +116,7 @@ use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::export::read_dir as read_export;
-use zenj::spotify::{listing, ordered};
+use zenj::spotify::{listing, ordered, recent};
 use zenj::spotify::{Decks, Spotify, Watch};
 use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
@@ -291,6 +292,13 @@ enum LibraryCmd {
     Playlists {
         person: String,
     },
+    /// The songs added to `person`'s playlists since `since` (a date such as
+    /// 2026-12-05), and by whom, the playlist added to last first
+    /// (`spotify::recent`).
+    Recent {
+        person: String,
+        since: String,
+    },
     /// `songs` added in order to `person`'s playlist `target` — its id, or
     /// the name of a new one — and the songs Spotify did not find
     /// (`spotify::ordered`).
@@ -362,11 +370,13 @@ fn main() -> anyhow::Result<()> {
     let config = Config::load(&args.config).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(&config.state).with_context(|| config.state.display().to_string())?;
     // The watchdog logs nothing of its own: the zenj it runs does. A
-    // playlists listing runs beside the night's zenj and leaves its log
-    // alone; a build or a rename says what Spotify answers on standard error
-    // only, so a long build shows its waits.
+    // playlists listing, or one of what was added to them, runs beside the
+    // night's zenj and leaves its log alone; a build or a rename says what
+    // Spotify answers on standard error only, so a long build shows its
+    // waits.
     match args.command {
-        Some(Cmd::Library(LibraryCmd::Playlists { .. })) => {}
+        Some(Cmd::Library(LibraryCmd::Playlists { .. }))
+        | Some(Cmd::Library(LibraryCmd::Recent { .. })) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
         | Some(Cmd::Library(LibraryCmd::Rename { .. })) => to_stderr(),
@@ -381,6 +391,9 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
             runtime()?.block_on(playlists(&config, &person))
+        }
+        Some(Cmd::Library(LibraryCmd::Recent { person, since })) => {
+            runtime()?.block_on(recently_added(&config, &person, &since))
         }
         Some(Cmd::Library(LibraryCmd::Build {
             person,
@@ -1098,6 +1111,18 @@ async fn playlists(config: &Config, person: &str) -> anyhow::Result<()> {
     }
     let mut out = io::stdout().lock();
     for line in listing::lines(&lists) {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `zenj library recent <person> <since>`: the songs added to their playlists
+/// since `since`, and by whom (`spotify::recent::lines`).
+async fn recently_added(config: &Config, person: &str, since: &str) -> anyhow::Result<()> {
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    let read = recent::read(&spotify).await.map_err(|e| anyhow!(e))?;
+    let mut out = io::stdout().lock();
+    for line in recent::lines(&read, since) {
         writeln!(out, "{line}")?;
     }
     Ok(())
