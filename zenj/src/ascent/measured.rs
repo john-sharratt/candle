@@ -4,7 +4,7 @@
 //! rekordbox's library and the rest from its analysis files; `zenj library
 //! measured <id>` prints one song's.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -146,18 +146,25 @@ impl<'a> Analysed<'a> {
         self.files.iter().any(|(stream, _)| stream == id)
     }
 
-    /// What rekordbox measured of the stream `id`; when it has none, the
-    /// streams it does have.
+    /// The analysis file of the stream `id`, its `.DAT`; when it has none,
+    /// the streams it does have.
+    pub fn file(&self, id: &str) -> Result<PathBuf, String> {
+        match self.files.iter().find(|(stream, _)| stream == id) {
+            Some((_, dat)) => Ok(file(self.share, dat)),
+            None => {
+                let ids: Vec<&str> = self.files.iter().map(|(s, _)| s.as_str()).collect();
+                Err(format!(
+                    "rekordbox has not analysed {id}; it has {} streams: {}",
+                    ids.len(),
+                    ids.join(" ")
+                ))
+            }
+        }
+    }
+
+    /// What rekordbox measured of the stream `id` ([`Analysed::file`]).
     pub fn measured(&self, id: &str) -> Result<Measured, String> {
-        let Some((_, dat)) = self.files.iter().find(|(stream, _)| stream == id) else {
-            let ids: Vec<&str> = self.files.iter().map(|(s, _)| s.as_str()).collect();
-            return Err(format!(
-                "rekordbox has not analysed {id}; it has {} streams: {}",
-                ids.len(),
-                ids.join(" ")
-            ));
-        };
-        let analysis = analyse(&file(self.share, dat))?;
+        let analysis = analyse(&self.file(id)?)?;
         Ok(Measured::of(&analysis, key(self.rows, id)))
     }
 }

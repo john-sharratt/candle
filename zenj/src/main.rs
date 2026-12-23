@@ -425,10 +425,24 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Library(LibraryCmd::Measured { id })) => {
             let (share, rows) = collected(&config)?;
-            let m = Analysed::of(&share, &rows)
-                .measured(&id)
-                .map_err(|e| anyhow!(e))?;
+            let analysed = Analysed::of(&share, &rows);
+            let m = analysed.measured(&id).map_err(|e| anyhow!(e))?;
             println!("{}", m.written());
+            // Its files too, each section by its code and length: `zenj anlz`
+            // says them whole.
+            let dat = analysed.file(&id).map_err(|e| anyhow!(e))?;
+            for ext in ["DAT", "EXT", "2EX", "3EX"] {
+                let path = dat.with_extension(ext);
+                let Ok(bytes) = fs::read(&path) else {
+                    continue;
+                };
+                let found = sections(&bytes).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+                let said: Vec<String> = found
+                    .iter()
+                    .map(|s| format!("{} {}", String::from_utf8_lossy(&s.fourcc), s.len))
+                    .collect();
+                println!("{}: {}", path.display(), said.join(", "));
+            }
             Ok(())
         }
         Some(Cmd::Library(LibraryCmd::Lyrics { person, playlist })) => {
