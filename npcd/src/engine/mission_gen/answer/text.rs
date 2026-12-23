@@ -22,6 +22,7 @@ pub(in super::super) fn text(name: &str) -> CallParam {
         shapes: Vec::new(),
         pick: Default::default(),
         pattern: None,
+        blank_is_value: false,
     }
 }
 

@@ -235,6 +235,7 @@ pub(super) fn call_tree(
                 shapes: Vec::new(),
                 pick: Default::default(),
                 pattern: None,
+                blank_is_value: false,
             })
             .collect(),
     };

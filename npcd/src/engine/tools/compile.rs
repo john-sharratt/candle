@@ -276,6 +276,7 @@ pub(super) fn stencil_param(t: &Tool, p: &Param, within: &Within) -> StencilPara
         },
         pick: pick_of(t.name, p.name),
         pattern: None,
+        blank_is_value: false,
     }
 }
 

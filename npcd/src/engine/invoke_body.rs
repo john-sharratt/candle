@@ -127,6 +127,7 @@ fn body_of(tool: &Tool, within: &Within) -> StencilParam {
         shapes: Vec::new(),
         pick: Default::default(),
         pattern: None,
+        blank_is_value: false,
     }
 }
 

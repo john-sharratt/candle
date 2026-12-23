@@ -36,6 +36,7 @@ fn text(name: &str, pick: Pick) -> Param {
         shapes: Vec::new(),
         pick,
         pattern: None,
+        blank_is_value: false,
     }
 }
 

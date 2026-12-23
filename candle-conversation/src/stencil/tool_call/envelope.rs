@@ -114,15 +114,18 @@ impl ToolCallEnvelope {
     /// [`VALUE_DELIMITER_TOKENS`], still never above the envelope's.
     ///
     /// **A required field may not be written blank**
-    /// ([`FreeTextLimits::nonblank`]); an optional one may, since leaving it
-    /// out is how it is absent and an empty value is the model's to choose.
+    /// ([`FreeTextLimits::nonblank`]), unless its schema makes empty a value
+    /// ([`Param::blank_is_value`]): held nonblank, a call that needed `""` for
+    /// a repository's root could only be written wrong, every time it was
+    /// tried. An optional one may, since leaving it out is how it is absent
+    /// and an empty value is the model's to choose.
     pub(super) fn string_limits(&self, p: &Param) -> FreeTextLimits {
         FreeTextLimits {
             forced_after: p.max_tokens.map_or(self.max_string_tokens, |m| {
                 m.saturating_add(VALUE_DELIMITER_TOKENS)
                     .min(self.max_string_tokens)
             }),
-            nonblank: p.required,
+            nonblank: p.required && !p.blank_is_value,
             ..FreeTextLimits::json_string()
         }
     }

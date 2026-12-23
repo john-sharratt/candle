@@ -56,7 +56,8 @@ mod tests {
 
     use super::*;
     use crate::tool_def;
-    use crate::tools::extract_tool_calls;
+    use crate::tools::{extract_tool_calls, tool_catalog};
+    use zend_tools::registry;
 
     /// **An overlay reaches only the grammar**: the prompt's line for a
     /// constrained tool is what its own file says.
@@ -153,6 +154,26 @@ mod tests {
             bounded, 8,
             "dns_lookup, ping_icmp, trace_route and the five searches"
         );
+    }
+
+    /// **`file_list` can be asked for a repository's root**, whose `path` its
+    /// description says is `""`: that field alone of the catalog's required
+    /// strings may be written blank, under the tool's name and its aliases.
+    #[test]
+    fn a_listing_of_the_root_can_be_written() {
+        let mut blank: Vec<String> = tool_catalog()
+            .iter()
+            .flat_map(|t| t.params.iter().map(move |p| (t, p)))
+            .filter(|(_, p)| p.required && p.blank_is_value)
+            .map(|(t, p)| format!("{}.{}", t.name, p.name))
+            .collect();
+        blank.sort();
+        let mut want: Vec<String> = std::iter::once("file_list")
+            .chain(registry::aliases("file_list").iter().copied())
+            .map(|name| format!("{name}.path"))
+            .collect();
+        want.sort();
+        assert_eq!(blank, want);
     }
 
     /// The patterns at one level of `overlay`, applied to `args`.
