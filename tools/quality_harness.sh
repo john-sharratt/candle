@@ -86,7 +86,7 @@ ask() { # $1=conv $2=out $3=question (ASCII / \uXXXX escapes only)
 
 for n in 1 2; do
     CID="walk-$LABEL-$n"
-    ask "$CID" "$STEP_DIR/battery${n}_q1.json" 'Give me a tour of the codebase — main crates, key files, and how everything connects.'
+    ask "$CID" "$STEP_DIR/battery${n}_q1.json" 'What happens when the disk fills up while a conversation is being saved?'
     ask "$CID" "$STEP_DIR/battery${n}_q2.json" 'what time is it?'
     ask "$CID" "$STEP_DIR/battery${n}_q3.json" 'what is the sqrt of 3475923874598723459872345987?'
     ask "$CID" "$STEP_DIR/battery${n}_q4.json" 'what questions did i ask during this conversation?'

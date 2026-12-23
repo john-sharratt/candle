@@ -1,4 +1,7 @@
-# docs/
+# Candle's design documents
+
+The index of `candle/docs/`. How the whole system fits together is one level up,
+in [`candle/ARCHITECTURE.md`](../ARCHITECTURE.md): read that first.
 
 Design documents for the unbounded-context inference engine, its two products
 (Zen Code / `zend`, Battle Cities), and the research programme around them.

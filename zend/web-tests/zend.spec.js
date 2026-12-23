@@ -281,13 +281,13 @@ test.describe('1.3c a reply runs on while another conversation answers', () => {
     });
     await boot(page);
     const ta = page.locator('#zend-prompt');
-    await ta.fill('Give me a tour of the codebase');
+    await ta.fill('Which tests are the slowest?');
     await ta.press('Enter');
     await expect(page.locator('.zerr')).toContainText('glue convention violated', { timeout: 5000 });
     // Past the reload that follows the turn's end.
     await page.waitForTimeout(1000);
     await expect(page.getByRole('heading', { name: /Good (Morning|Afternoon|Evening)\./ })).toHaveCount(0);
-    await expect(page.locator('.z-chatscroll').getByText('Give me a tour of the codebase')).toBeVisible();
+    await expect(page.locator('.z-chatscroll').getByText('Which tests are the slowest?')).toBeVisible();
     await expect(page.locator('.zerr')).toContainText('glue convention violated');
   });
 

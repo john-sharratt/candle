@@ -1,6 +1,6 @@
-//! Coherence integration test — runs the same multi-section
-//! "tour of the codebase" prompt the user invoked by hand, and asserts
-//! the model produced a coherent on-topic response.
+//! Coherence integration test — runs one question about the whole workspace
+//! over a multi-section projection, and asserts the model produced a
+//! coherent on-topic response.
 //!
 //! The test is intentionally **deterministic**: we drive the sampler
 //! with `SamplingConfig::argmax()` (temperature = 0, greedy decoding).
@@ -182,31 +182,31 @@ mod coherence {
         result.unwrap_or_else(|_| panic!("test timed out after {TIMEOUT_SECS}s"))
     }
 
-    /// Greedy decode on the multi-section "tour of the codebase"
+    /// Greedy decode of the error-handling question over a multi-section
     /// prompt.  A healthy K/V projection produces a long, on-topic
     /// answer; the early-EOS failure mode emits 0–2 tokens.
     ///
-    /// Loads the real model and decodes a full tour, so it runs for minutes and
+    /// Loads the real model and decodes a full answer, so it runs for minutes and
     /// is `#[ignore]`d out of the default sweep. Run it deliberately:
     /// `cargo test -p zend --features cuda --release --test coherence_integration -- --ignored`
     #[test]
     #[ignore]
-    fn codebase_tour_produces_substantial_answer() {
+    fn error_handling_question_produces_substantial_answer() {
         init_tracing();
         // Greedy / argmax — deterministic so a failure is reproducible
         // and a pass is a real "kernel + projection are healthy"
         // signal, not luck of the sampler.
         let sampling = SamplingConfig::argmax();
         let (response, token_events) = run_with_timeout(run_query(
-            "Give me a tour of the codebase — main crates, key files, \
-             and how everything connects.",
-            "test-tour",
+            "How are errors handled and reported in this code? Name the files \
+             that do it.",
+            "test-error-handling",
             Some(MAX_RESPONSE_TOKENS),
             Some(sampling),
         ));
         assert!(
             !response.trim().is_empty(),
-            "tour query produced no response — the model emitted EOS \
+            "the question produced no response — the model emitted EOS \
              before generating any content tokens, or the stream was \
              closed without any token events.  This is the canonical \
              K/V-projection regression symptom.",
@@ -214,14 +214,14 @@ mod coherence {
         assert!(
             token_events >= MIN_EXPECTED_TOKENS,
             "expected ≥ {MIN_EXPECTED_TOKENS} token events for a \
-             'tour of the codebase' reply under greedy decoding, got \
+             reply about error handling under greedy decoding, got \
              only {token_events}.  Greedy decoding is deterministic — \
              this is a real regression, not sampler noise.\n\
              Response text: {response:?}",
         );
         // On-topic sanity: greedy generation that's gone off the rails
-        // typically drifts immediately.  A healthy answer to the tour
-        // prompt should mention at least one of these words within
+        // typically drifts immediately.  A healthy answer to the
+        // question should mention at least one of these words within
         // the first MAX_RESPONSE_TOKENS tokens.  Loose check — the
         // exact wording varies across model snapshots.
         let lower = response.to_lowercase();

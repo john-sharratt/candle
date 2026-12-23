@@ -858,6 +858,15 @@ repositories was not enough on its own: a tour on 2026-12-22, every part
 fenced `file=battle-cities/…`, still read battle-cities' folder map against
 candle's tree and reported it stale.
 
+**The documents say it too.** An anchor document stands in every prompt beside
+the others', so each names its own repository in its title, says where that
+repository's reading starts, and writes those entry points with the repository in
+front (`candle/ARCHITECTURE.md`), which the file tools take. Until 2026-12-24
+candle's `AGENTS.md` was titled "Working in this repository" and never named
+`ARCHITECTURE.md`, while battle-cities' said "`docs/architecture.md` — the whole
+system on one page. Read first": a tour asked candle for that path, with
+`ARCHITECTURE.md` already placed.
+
 - **Written by its host.** The schema declares the section empty with a slot
   of its own (`min_tokens`); the daemon writes its text at startup, after the
   seed is installed and before any conversation seals the prompt

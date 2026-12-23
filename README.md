@@ -1,4 +1,6 @@
-# One Card, One Stack
+# Candle — One Card, One Stack
+
+This is the **candle** repository: an unbounded-context LLM inference engine, and the daemons built on it — `zend`, the coding assistant, and `npcd`, the minds of game characters. Start with [ARCHITECTURE.md](ARCHITECTURE.md), which maps the system to its crates and files; [docs/README.md](docs/README.md) indexes every design document, and [AGENTS.md](AGENTS.md) has the rules for working here.
 
 **Constraint-Driven Architecture for Asymptotically Stable Inference over Unbounded Agent Memory**
 
@@ -165,7 +167,7 @@ candle-core                (Tensor, Device, DType, ops)
 candle-kernels             (AOT CUDA kernels)
 ```
 
-The map from the theory to the code is [ARCHITECTURE.md](ARCHITECTURE.md).
+Every crate is a folder at candle's root. The map from the theory to the code is [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 

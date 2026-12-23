@@ -41,10 +41,10 @@ const WARM_EVERY: Duration = Duration::from_secs(15 * 60);
 /// How long the card must have run no forward to be idle.
 const IDLE_FOR: Duration = Duration::from_secs(2 * 60);
 
-/// The question read: a new conversation's, over the whole codebase, so its
-/// phases read as much of the knowledge base as a first reading does.
+/// The question read: a new conversation's, about no one file, so its phases
+/// read as much of the knowledge base as a first reading does.
 const WARM_QUESTION: &str =
-    "Give me a tour of the codebase — main crates, key files, and how everything connects.";
+    "What would fail first with ten times as many people using this at once, and why?";
 
 /// Tokens of the answer decoded after the question, so the reading's turn
 /// routes through the experts as a reply's first tokens would.

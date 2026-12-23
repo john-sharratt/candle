@@ -2,7 +2,7 @@
 //! duplication bug.
 //!
 //! Symptom (production, `/no_think`): after a *recall* turn ("what question did
-//! i ask at the start?" → "You asked, 'Give me a tour…'"), a following math
+//! i ask at the start?" → "You asked, '…'"), a following math
 //! turn ("what is 2 + 2?") reproduces the recall answer **verbatim** instead of
 //! answering.
 //!
@@ -121,7 +121,7 @@ mod replay {
             .replace('\n', " ")
     }
 
-    /// Drive the escalating math/recall ladder: a tour turn, then six rounds of
+    /// Drive the escalating math/recall ladder: an opening question, then six rounds of
     /// (math question, recall question). Returns one `(math, math_answer,
     /// recall_answer)` triple per round. The recall re-selects the whole history
     /// each round, so every round exercises reprojection over the accumulated
@@ -134,13 +134,13 @@ mod replay {
         let math = ["1 + 1", "2 + 2", "4 + 4", "6 + 6", "8 + 8", "10 + 10"];
         const RECALL_Q: &str = "what question did i ask at the start of the conversation?";
         rt.block_on(async {
-            let tour = ask(
+            let opening = ask(
                 session,
                 conv,
-                "Give me a tour of the codebase — main crates, key files, and how everything connects.",
+                "Which part of this project would be hardest to rewrite in another language, and why?",
             )
             .await;
-            eprintln!("\n===== start (tour) =====\n{tour}\n");
+            eprintln!("\n===== start =====\n{opening}\n");
             let mut out = Vec::new();
             for m in math {
                 let ma = ask(session, conv, &format!("what is {m}?")).await;
@@ -161,7 +161,7 @@ mod replay {
     fn print_ladder(label: &str, rounds: &[(String, String, String)]) -> Vec<usize> {
         let math_dup = |a: &str| -> bool {
             let l = a.to_lowercase();
-            l.contains("you asked") || l.contains("tour of the codebase")
+            l.contains("you asked") || l.contains("hardest to rewrite")
         };
         eprintln!("\n=========== ESCALATING LADDER [{label}] ===========");
         let mut bad_rounds: Vec<usize> = Vec::new();

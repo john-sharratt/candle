@@ -1612,8 +1612,8 @@ its prefill rate at present.
 
 ### 3.11 A deep tool-using conversation in live service
 
-One question to the live daemon, alone on the card: *"Give me a tour of the
-codebase — main crates, key files, and how everything connects."* It reads up to
+One question to the live daemon, alone on the card: the `Explore codebase` card of
+zend's home page, which asks for an overview of the workspace. It reads up to
 two dozen files over 3 to 22 rounds and answers at 300K–400K positions, most of
 them the knowledge base's range. **The rate is reply tokens over wall time**, from
 each round's first token to its last, relayouts and all. It is not the `tps` the

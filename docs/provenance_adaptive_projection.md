@@ -38,7 +38,7 @@ projection events:
 
 | Turn | Outcome | Projection evidence |
 |---|---|---|
-| "Give me a tour of the codebase" | Confabulated "TLS/SQL session test suite" | `structure` turns WERE selected — but they were ~27-token cluster stubs (two of ~460 tokens late in decode), drowned by the tools catalog + random scopes the model narrated as the codebase. (Earlier analysis said "zero structure turns"; the exported events corrected this — the GUI just couldn't render them, their conversation being token-less.) |
+| A request for an overview of the workspace | Confabulated "TLS/SQL session test suite" | `structure` turns WERE selected — but they were ~27-token cluster stubs (two of ~460 tokens late in decode), drowned by the tools catalog + random scopes the model narrated as the codebase. (Earlier analysis said "zero structure turns"; the exported events corrected this — the GUI just couldn't render them, their conversation being token-less.) |
 | "tell me what the ModelBuilder struct does" | "no codebase context has been provided" | Freshly selected scopes were `candle-nn/src/ops/` **lines 1275–1276 (a two-line `#[cfg]` fragment)** and `zend/src/session/` 1285–1380 (a *call site* of `.builder()`). The definition in `candle-conversation/src/models/builder/mod.rs` never surfaced. |
 | "what questions did i ask" | Dropped the first question | 12 irrelevant scope turns interleaved with 7 dialogue turns diluted self-history. |
 | Scope turns generally | Model believes the *user pasted* the code | Scope turns render as raw calibration dialogue ("Summarize `glm4/main.rs` …" + `<tool_response>`), so the model attributes them to the user. |

@@ -1,6 +1,22 @@
-# Working in this repository
+# Working in the candle repository
 
-This file is the guide for whoever works on the code in this repository.
+This file is the guide for whoever works on the code in the `candle` repository:
+the inference engine, and the daemons and tools built on it.
+
+## Where to Start
+
+| To find | Read |
+|---|---|
+| What candle is and how its parts fit: the crate stack, a request's path, the KV cache, provenance, persistence | `candle/ARCHITECTURE.md` — **read first**; its §11 says where to look for each subject |
+| The design document for a subject | `candle/docs/README.md`, the index of every document in `candle/docs/` |
+| What has been measured | `candle/docs/performance.md` |
+| What the project claims, in brief | `candle/README.md` |
+| A crate | its own folder at the repository's root: `candle/candle-core/`, `candle/candle-nn/`, `candle/candle-conversation/`, `candle/zend/`; `candle/Cargo.toml` lists them all |
+
+These paths begin with the repository's name. Every other path in this file is
+relative to candle's root. The workspace's other repositories (`battle-cities`,
+`journals`, `yenbot`) each have their own documents and their own layout: a path
+one of them gives is a path in that repository, never in candle.
 
 ## What We're Building
 
