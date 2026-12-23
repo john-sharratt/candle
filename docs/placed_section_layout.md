@@ -1082,7 +1082,7 @@ by §7's throughput test.
 | Provenance by section | The gallery's signatures per member stream, the scan's candidates | Each section a candidate under its `SectionKey`; `cases: file` pools one candidate, now a section |
 | Calibration by section | `calibrate/count.rs`, profiles, prompts, the seal | Counts from the section's tokens; votes by a section scan id; one frame; the draft sees the section behind what it was sealed behind, told its lines (`calibrate/framing.rs`) |
 | Mandatory sections | The tools collection's mandatory members (`SectionCollection::mandatory`) as the model | A mandatory set in the files splice; the seed chain removed |
-| Residency | `elevate_to_hot`, the tier migration, the region pool | Promotes ranked sections, every layer's index rows with them, without placing them |
+| Residency | `elevate_to_hot`, the tier migration, the region pool | Promotes ranked sections held in RAM, every layer's index rows with them, without placing them; one on disk alone is lifted by the step that admits it (a boundary reading the redo log for every resident held the wave thread 0.15–2.2 s, BlackWorld 2026-12-23) |
 | Hit rates per step | `qwen4exp/hits.rs`, `qsa_hits.cu`, `qsa_shadow.cu`, the mapped hit summary | A section is a round; `take` every step; the rate computed on the host |
 | Birth-ordered dialogue and journal | The fill, reprojection, `held_turn`; the YaRN rungs chosen by reach | No re-choice or renumbering within a request; whole requests pruned between them |
 
