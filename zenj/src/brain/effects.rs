@@ -8,6 +8,7 @@
 //! runtime — Zen and the services awaited, the scenario on the blocking
 //! pool — while a simulated night's run in its virtual time (`sim`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -16,6 +17,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 
+use super::studying::{Desk, Studied};
 use crate::ascent::Question;
 use crate::conductor::Command;
 use crate::deck::browser::{Browser, Row, Vtables};
@@ -36,6 +38,7 @@ use crate::rekordbox::scenario::target::Target;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
 use crate::rekordbox::spotify_log::Refusals;
+use crate::rekordbox::study::{study, Streams, FILE};
 use crate::zen::Zen;
 
 /// When Zen has answered a pick: its answer, or why there is none.
@@ -67,6 +70,10 @@ pub trait Effects: Send + Sync {
     /// Every playlist of `source` read into the inventory; `done` with how
     /// many were read.
     fn survey(&self, source: Source, done: Done);
+    /// The songs of `what`'s playlist that rekordbox has not analysed loaded
+    /// one at a time until it has, those of `first` before the others
+    /// (`rekordbox::study`); `done` with what came of it, hours later.
+    fn study(&self, what: Studied, first: Vec<Song>, done: Done);
     /// `source`'s `playlist` opened and read; `done` with its rows.
     fn rows(&self, source: Source, playlist: String, done: Listed);
 }
@@ -101,6 +108,8 @@ pub struct World {
     pub chains: Vec<DeckChains>,
     /// The tracks Spotify refused, as rekordbox logs them.
     pub refusals: Refusals,
+    /// rekordbox's `share` folder, where its analysis files are.
+    pub share: PathBuf,
 }
 
 impl World {
@@ -135,26 +144,65 @@ impl World {
         done: Box<dyn FnOnce(Result<T, String>) + Send>,
         work: impl FnOnce(&mut MidiHands<LiveKeys>) -> Result<T, String> + Send + 'static,
     ) {
-        let (vt, commands) = (self.keys.clone(), self.commands.clone());
-        let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
-        let (hands, chains) = (self.hands.clone(), self.chains.clone());
-        let (exe, refusals) = (self.exe.clone(), self.refusals.clone());
-        tokio::task::spawn_blocking(move || {
-            let worked = take(&hands, who, WAIT).and_then(|_held| {
-                let clearing = Arc::new(Mutex::new(Clearing::of(&exe)));
-                let kept = inventory.clone();
-                World::midi(vt, chains, commands, kept, clearing.clone(), refusals)
-                    .and_then(|mut h| work(&mut h))
-                    .map_err(|e| {
-                        clearing
-                            .lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .explain(e)
-                    })
-            });
-            keep(&inventory, &path);
-            done(worked);
+        let worker = self.worker();
+        tokio::task::spawn_blocking(move || done(worker.run(who, work)));
+    }
+
+    fn worker(&self) -> Worker {
+        Worker {
+            keys: self.keys.clone(),
+            commands: self.commands.clone(),
+            inventory: self.inventory.clone(),
+            inventory_path: self.inventory_path.clone(),
+            hands: self.hands.clone(),
+            chains: self.chains.clone(),
+            exe: self.exe.clone(),
+            refusals: self.refusals.clone(),
+        }
+    }
+}
+
+/// The browse keys taken up for a piece of work, on whatever thread does it:
+/// the world's own, to hand to one.
+pub struct Worker {
+    keys: Option<Vtables>,
+    commands: Sender<Command>,
+    inventory: Arc<Mutex<Inventory>>,
+    inventory_path: PathBuf,
+    hands: PathBuf,
+    chains: Vec<DeckChains>,
+    exe: String,
+    refusals: Refusals,
+}
+
+impl Worker {
+    /// `work`, named `who`, done with the browse keys while it holds
+    /// rekordbox's hands, the inventory kept after it. It blocks.
+    pub fn run<T>(
+        &self,
+        who: &str,
+        work: impl FnOnce(&mut MidiHands<LiveKeys>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let worked = take(&self.hands, who, WAIT).and_then(|_held| {
+            let clearing = Arc::new(Mutex::new(Clearing::of(&self.exe)));
+            World::midi(
+                self.keys.clone(),
+                self.chains.clone(),
+                self.commands.clone(),
+                self.inventory.clone(),
+                clearing.clone(),
+                self.refusals.clone(),
+            )
+            .and_then(|mut h| work(&mut h))
+            .map_err(|e| {
+                clearing
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .explain(e)
+            })
         });
+        keep(&self.inventory, &self.inventory_path);
+        worked
     }
 }
 
@@ -236,6 +284,21 @@ impl Effects for World {
         self.with_keys("a survey", done, move |h| {
             let read = h.survey(source).map_err(|f| f.to_string())?;
             Ok(surveyed(source, &read))
+        });
+    }
+
+    fn study(&self, what: Studied, first: Vec<Song>, done: Done) {
+        let mut desk = Desk {
+            what,
+            worker: self.worker(),
+            share: self.share.clone(),
+            streams: self.hands.join(FILE),
+            files: HashMap::new(),
+        };
+        // Hours long, so a thread of its own and none of the pool's.
+        thread::spawn(move || {
+            let kept = Streams::load(&desk.streams);
+            done(kept.and_then(|s| study(&mut desk, &first, s)));
         });
     }
 

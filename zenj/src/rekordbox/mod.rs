@@ -10,7 +10,8 @@
 //! window pictured ([`shot`]), its screen read and clicked for what neither
 //! MIDI nor its memory reaches ([`screen`]), and its preferences set while it
 //! is closed ([`settings`]); its log read for the tracks Spotify refuses
-//! ([`spotify_log`]); one routine at a time on its keys and screen
+//! ([`spotify_log`]); a playlist's songs loaded one by one to be analysed
+//! ([`study`]); one routine at a time on its keys and screen
 //! ([`hands_lock`]).
 
 pub mod analysis;
@@ -28,6 +29,7 @@ pub mod settings;
 pub mod shot;
 pub mod spotify_log;
 pub mod sqlcipher;
+pub mod study;
 pub mod wal;
 
 pub use analysis::{analyse, Analysis};

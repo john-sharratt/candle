@@ -25,6 +25,7 @@ use super::rekordbox::Rekordbox;
 use super::scenario::{SimEyes, SimHands};
 use crate::ascent::Question;
 use crate::brain::effects::{surveyed, Answered, Done, Effects, Listed, Prepared, Stocked};
+use crate::brain::studying::Studied;
 use crate::deck::browser::Row;
 use crate::deck::tree::same_name;
 use crate::music::Profile;
@@ -253,6 +254,11 @@ impl Effects for SimEffects {
                 done(Ok(surveyed(source, &read)));
             }),
         );
+    }
+
+    /// The simulated rekordbox's songs are analysed as they come.
+    fn study(&self, _what: Studied, _first: Vec<Song>, done: Done) {
+        done(Ok("done: 0 of 0 songs studied".into()));
     }
 
     /// The playlist opened and its rows read, as long as a load's fetch.

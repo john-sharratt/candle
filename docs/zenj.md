@@ -210,6 +210,15 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    title and artist — the alias kept so a deck streaming by it is named. rekordbox analyses a stream
    when it is first loaded, once its analysis settings are answered (BPM/grid, key and phrase,
    not asked again).
+6. **Studying a playlist.** rekordbox analyses a stream only by streaming it, and Spotify limits how
+   much an account streams, so a playlist is studied slowly (`rekordbox::study`, `brain::studying`;
+   `zenj_survey {source: spotify, playlist}`). Each song with no analysis is loaded to deck 2, the
+   ranking's high-priority songs first, and stays until its phrases and its sound are written, then
+   30 s pass before the next and 4 min after every 25. Nothing is loaded while a deck plays. When
+   Spotify refuses (`rekordbox::spotify_log`) nothing is asked for 30 min, then an hour, then two
+   hours at a time, the same song each time; six refusals in a row end the study. Asked again it goes on where
+   it was: the ids rekordbox streams a playlist's songs by are kept in `streams.json` beside the
+   library.
 
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else
@@ -1286,7 +1295,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_screen` | rekordbox's screen read and worked (§6.4): `read` its words with their boxes, `look` at a region at full size, `click` a point or the words named, `wheel`, `type`, `key`; posted to its window, the pointer unmoved; over the 30 ms rule, as it draws and reads windows |
 | `zenj_inventory` | what rekordbox's browser holds, as the browse keys read it (§6.2): each source's playlists with their rows' count, or the rows a query's words find, each with the target that loads it |
 | `zenj_load` | a song loaded to deck 1 or 2 by where it is — a target, `Spotify/NYE 2027/Rihanna` — or by words the inventory finds; answered once the deck shows it, a deck that plays refused; over the 30 ms rule, as a playlist takes seconds to fetch |
-| `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; answered as it starts, its outcome an event |
+| `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; or one Spotify `playlist` studied, its songs loaded one by one to be analysed (§4.1), until `stop`; answered as it starts, its outcome an event |
 | `zenj_playlist` | a playlist played through strictly as listed, from row `from` (§5.4), in place of the choosing; needs a person's yes (`confirmed`), as it makes ZenJ the DJ; `stop` lets it go; answered once its rows are read, over the 30 ms rule |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,

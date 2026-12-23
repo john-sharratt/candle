@@ -24,6 +24,7 @@
 //! | [`tidal`] | The audio's catalogue and ZenJ's playlists |
 //! | [`next`] | *NYE Next*, the next track, on Spotify and TIDAL |
 //! | [`library`] | The tracks ZenJ plays from, built ahead of the night |
+//! | [`lyrics`] | A song's words and when each line is sung |
 //! | [`live`] | What the night looks like now, for the tools and screens |
 //! | [`tools`] | The tools on the `/mcp` surface |
 //! | [`http`] | The routes: tools, status, events, keep's guard |
@@ -49,6 +50,7 @@ pub mod library;
 pub mod lights;
 pub mod link;
 pub mod live;
+pub mod lyrics;
 pub mod midi;
 pub mod mixer;
 pub mod music;

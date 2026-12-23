@@ -5,7 +5,9 @@
 //! plan for the pair ([`transition`]) with the point the next enters from
 //! ([`entry`]), and how the next is loaded ([`steer`]); the afternoon's
 //! ambience before the doors ([`ambience`]); and a playlist played through
-//! in its own order in place of the choosing ([`play_through`]).
+//! in its own order in place of the choosing ([`play_through`]). Ahead of the
+//! night, a playlist studied: its songs loaded for rekordbox to analyse
+//! ([`studying`]).
 
 pub mod ambience;
 pub mod budget;
@@ -20,4 +22,5 @@ pub mod play_through;
 pub mod run;
 pub mod shortlist;
 pub mod steer;
+pub mod studying;
 pub mod transition;

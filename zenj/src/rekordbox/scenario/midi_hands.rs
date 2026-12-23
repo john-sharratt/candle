@@ -831,29 +831,46 @@ impl<K: Keys> MidiHands<K> {
     /// The row `target` names among `rows`, its playlist's as opened, or
     /// among those still coming in: waited for as long as they grow, each
     /// page within [`PAGE_MS`] of the last.
-    fn arriving(&mut self, target: &Target, mut rows: Vec<Row>) -> Result<Row, Fault> {
+    fn arriving(&mut self, target: &Target, rows: Vec<Row>) -> Result<Row, Fault> {
+        let holds = |rows: &[Row]| pick(rows, &target.song).is_ok();
+        let rows = self.grown(target.source, &target.playlist, rows, &holds)?;
+        pick(&rows, &target.song)
+            .cloned()
+            .map_err(|e| Fault::NotFound(format!("{target}: {e}")))
+    }
+
+    /// Every row of `source`'s `playlist`: opened, and its pages waited for
+    /// until no more come.
+    pub fn every_row(&mut self, source: Source, playlist: &str) -> Result<Vec<Row>, Fault> {
+        let rows = self.open(source, playlist)?;
+        self.grown(source, playlist, rows, &|_| false)
+    }
+
+    /// The rows of `source`'s `playlist`, open and showing `rows`, as they
+    /// come in: until `enough` of them, or until no page follows the last
+    /// within [`PAGE_MS`].
+    fn grown(
+        &mut self,
+        source: Source,
+        playlist: &str,
+        mut rows: Vec<Row>,
+        enough: &dyn Fn(&[Row]) -> bool,
+    ) -> Result<Vec<Row>, Fault> {
         let (mut since, mut waited) = (Instant::now(), 0);
-        loop {
-            let picked = pick(&rows, &target.song).cloned();
-            match picked {
-                Ok(r) => return Ok(r),
-                Err(e) if waited >= PAGE_MS || since.elapsed().as_millis() >= PAGE_MS.into() => {
-                    return Err(Fault::NotFound(format!("{target}: {e}")));
-                }
-                Err(_) => {}
-            }
+        while !enough(&rows) && waited < PAGE_MS && since.elapsed() < Duration::from_millis(PAGE_MS)
+        {
             self.keys.wait(POLL_MS);
             waited += POLL_MS;
             let l = self.look(true)?;
-            let here = same_name(&l.place, &target.playlist);
+            let here = same_name(&l.place, playlist);
             if let Some(b) = l.list.filter(|b| here && b.rows.len() > rows.len()) {
                 rows = b.rows;
                 (since, waited) = (Instant::now(), 0);
-                let (source, playlist) = (target.source, &target.playlist);
                 self.inventory()
                     .read(source, playlist, rows.clone(), now_ms());
             }
         }
+        Ok(rows)
     }
 
     /// Forward on the tree's cursor, on the item at `path`: into its list,

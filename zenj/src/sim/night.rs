@@ -178,6 +178,7 @@ pub fn run(setup: Setup) -> Outcome {
         events: events.clone(),
         live: Arc::new(ArcSwap::from_pointee(Live::default())),
         effects: effects.clone(),
+        studying: Arc::new(Mutex::new(None)),
         browser: browser.clone(),
         stocked: Arc::new(Mutex::new(None)),
         prepared: Arc::new(Mutex::new(None)),

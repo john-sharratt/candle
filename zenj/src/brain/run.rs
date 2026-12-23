@@ -23,7 +23,9 @@ use super::night::{Booked, Booking, Night, Request, Seen};
 use super::play_through::{Deck, PlayThrough, Step, View};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
+use super::studying::Studied;
 use super::transition::{plan, Pair};
+use crate::ascent::Priority;
 use crate::conductor::loader::Meant;
 use crate::conductor::{Command, Quant, State as ConductorState};
 use crate::control::Button;
@@ -113,6 +115,18 @@ pub enum Ask {
         source: Source,
         reply: oneshot::Sender<String>,
     },
+    /// The songs of `source`'s `playlist` rekordbox has not analysed loaded
+    /// one by one until it has (`rekordbox::study`): answered as it starts,
+    /// each song and its end an event.
+    Study {
+        source: Source,
+        playlist: String,
+        reply: oneshot::Sender<String>,
+    },
+    /// The study stopped, after the song it is on.
+    StudyStop {
+        reply: oneshot::Sender<String>,
+    },
     /// `source`'s `playlist` played through from row `from`, strictly as
     /// listed, in place of the night's choosing: answered once its rows are
     /// read, ZenJ given the decks.
@@ -146,6 +160,8 @@ pub struct Brain {
     /// Zen asked, *NYE Next* stocked and the browser made ready: the
     /// world's, or a simulated night's (`effects`).
     pub effects: Arc<dyn Effects>,
+    /// The study under way, when one is: set to stop it.
+    pub studying: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// rekordbox's browser as its memory shows it (`deck::browser`).
     pub browser: Arc<ArcSwap<Option<Browser>>>,
     /// The track *NYE Next* was last stocked with, once the services answered.
@@ -412,6 +428,23 @@ impl Brain {
                     self.effects.survey(source, done);
                 }
             },
+            Ask::Study {
+                source,
+                playlist,
+                reply,
+            } => {
+                let _ = reply.send(self.study(source, playlist));
+            }
+            Ask::StudyStop { reply } => {
+                let said = match &*locked(&self.studying) {
+                    Some(stop) => {
+                        stop.store(true, Ordering::SeqCst);
+                        "the study stops after the song it is on"
+                    }
+                    None => "no playlist is being studied",
+                };
+                let _ = reply.send(said.to_string());
+            }
             Ask::Playlist {
                 source,
                 playlist,
@@ -577,6 +610,54 @@ impl Brain {
             }
         }
         true
+    }
+
+    /// `source`'s `playlist` begun to be studied, the ranking's songs of
+    /// high priority before the others; what is answered. One at a time.
+    fn study(&self, source: Source, playlist: String) -> String {
+        let mut studying = locked(&self.studying);
+        if studying.is_some() {
+            return "a playlist is being studied already".into();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        *studying = Some(stop.clone());
+        let first = self
+            .night
+            .ranking
+            .iter()
+            .flat_map(|r| r.tracks())
+            .filter(|t| t.priority == Priority::High)
+            .filter_map(|t| {
+                let (artists, title) = t.song.split_once(" – ")?;
+                Some(Song {
+                    title: title.into(),
+                    artists: artists.split(", ").map(str::to_string).collect(),
+                })
+            })
+            .collect();
+        let name = format!("{}/{playlist}", source.name());
+        let (under_way, events) = (self.studying.clone(), self.events.clone());
+        let what = Studied {
+            source,
+            playlist,
+            snapshot: self.snapshot.clone(),
+            events: self.events.clone(),
+            stop,
+        };
+        let of = name.clone();
+        let done: Done = Box::new(move |came| {
+            *locked(&under_way) = None;
+            match came {
+                Ok(line) => events.push(Kind::Rekordbox, format!("{of}: {line}")),
+                Err(e) => events.push(Kind::Fault, format!("{of}: {e}")),
+            };
+        });
+        drop(studying);
+        self.effects.study(what, first, done);
+        format!(
+            "studying {name}: each song rekordbox has not analysed is loaded to deck 2 in turn, \
+             about a minute each; zenj_events says how it goes"
+        )
     }
 
     /// Mix the track waiting on the other deck into the one on air: the plan
