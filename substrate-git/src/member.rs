@@ -505,10 +505,51 @@ fn failed_packs(synced: &Synced) -> Option<String> {
     ))
 }
 
-/// Whether `store` holds every branch the log names, where the log has it.
+/// Whether `store` is loaded: it holds every branch the log names
+/// ([`loaded`]).
 fn whole(store: &Store, shared: &SharedSubstrate) -> anyhow::Result<bool> {
     let log = branches(shared, store.name())?;
-    Ok(!log.is_empty() && store.record()? == log)
+    let record = store.record()?;
+    let state = loaded(&record, &log);
+    if state == Loaded::Behind {
+        tracing::info!(
+            repo = store.name(),
+            "repository loaded behind the log: every branch is held, some at an earlier \
+             commit; the follower moves them as their packs arrive"
+        );
+    }
+    Ok(state != Loaded::No)
+}
+
+/// How a store's branches (`record`) stand to the log's (`log`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loaded {
+    /// Every branch where the log has it.
+    Current,
+    /// Every branch the log names is held, some at an earlier commit: the
+    /// packs of the log's newest commits are still arriving. A branch moves
+    /// only once every pack the log lists is held, so on a member catching up
+    /// while another keeps writing packs the newest one is always in flight,
+    /// and waiting for it held WhiteWorld's load at `candle: 190 of 191 packs`
+    /// for as long as BlackWorld wrote (2026-12-23). What it holds is a whole
+    /// history the log once named; the follower takes the rest.
+    Behind,
+    /// A branch the log names is not held at all, or the log names none.
+    No,
+}
+
+/// [`Loaded`] for `record` against `log`.
+pub fn loaded(record: &BTreeMap<RefName, Oid>, log: &BTreeMap<RefName, Oid>) -> Loaded {
+    if log.is_empty() {
+        return Loaded::No;
+    }
+    if record == log {
+        return Loaded::Current;
+    }
+    match log.keys().all(|name| record.contains_key(name)) {
+        true => Loaded::Behind,
+        false => Loaded::No,
+    }
 }
 
 fn follow(inner: Arc<Inner>, stopped: Arc<dyn Fn() -> bool + Send + Sync>) {
@@ -588,5 +629,30 @@ mod tests {
         let said = failed_packs(&synced).unwrap();
         assert!(said.starts_with("2 pack(s) cannot be taken"), "{said}");
         assert!(said.ends_with("pack ab: bad"), "{said}");
+    }
+
+    fn refs(pairs: &[(&str, &str)]) -> BTreeMap<RefName, Oid> {
+        pairs
+            .iter()
+            .map(|(n, o)| (RefName::parse(n).unwrap(), Oid::parse(o).unwrap()))
+            .collect()
+    }
+
+    /// **Every branch held is loaded, current or behind; one missing is
+    /// not**: the log's main at a newer commit than the store's loads behind,
+    /// a branch the store lacks does not load, and a log naming none never
+    /// does.
+    #[test]
+    fn a_store_holding_every_branch_is_loaded_even_behind() {
+        let a = "1111111111111111111111111111111111111111";
+        let b = "2222222222222222222222222222222222222222";
+        let log = refs(&[("refs/heads/main", b), ("refs/heads/x", a)]);
+        assert_eq!(loaded(&log, &log), Loaded::Current);
+        let behind = refs(&[("refs/heads/main", a), ("refs/heads/x", a)]);
+        assert_eq!(loaded(&behind, &log), Loaded::Behind);
+        let lacking = refs(&[("refs/heads/main", b)]);
+        assert_eq!(loaded(&lacking, &log), Loaded::No);
+        assert_eq!(loaded(&BTreeMap::new(), &log), Loaded::No);
+        assert_eq!(loaded(&behind, &BTreeMap::new()), Loaded::No);
     }
 }
