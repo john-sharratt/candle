@@ -132,13 +132,18 @@ system_prompt:
   # between the intro and the first tool JSON, no blank line
   # between the last tool JSON and the outro.
   #
-  # Items flagged `pin: true` — the persona, the journal's introduction and the
-  # journal — are attended whole by every selecting query, outside its budget,
-  # so who the model is and what it has written down are read at every depth
-  # (docs/hit_driven_projection.md §5). Whole pins first; the journal's entries
-  # newest first, as far as `pin_tokens` allows. The tool catalog is not
-  # pinned: forcing a span costs every query its cells.
-  pin_tokens: 1024
+  # Items flagged `pin: true` — the persona and the dials' instructions, the
+  # role, the history and grounding stances, the journal's introduction, the
+  # tools overview, and the journal — are attended whole by every selecting
+  # query, outside its budget, so who the model is, how it works, how it calls
+  # its tools and what it has written down are read at every depth
+  # (docs/hit_driven_projection.md §5): unpinned, they compete for the query's
+  # 2,048 positions with a knowledge base of ~145K. Whole
+  # pins first, each that fits — a coder's rules (~2,400) do not, and stay
+  # selected; the journal's entries newest first, as far as `pin_tokens`
+  # allows. The tool catalog's signatures are not pinned: forcing a span costs
+  # every query its cells.
+  pin_tokens: 2560
   items:
     - kind: template
       id: system_open
@@ -235,6 +240,7 @@ system_prompt:
         # `none`.
         - kind: selector
           id: reasoning_stance
+          pin: true
           default: tools
           # 61 today.
           min_tokens: 128
@@ -296,6 +302,7 @@ system_prompt:
         # (`ThinkMode::eot_budget`, 2048 vs 4096).
         - kind: selector
           id: thinking_effort
+          pin: true
           default: balanced
           # `exhaustive`, the longest, takes ~75.
           min_tokens: 160
@@ -318,6 +325,7 @@ system_prompt:
 
         - kind: selector
           id: response_length
+          pin: true
           default: standard
           # `comprehensive`, the longest, takes ~35.
           min_tokens: 96
@@ -350,6 +358,7 @@ system_prompt:
       nodes:
         - kind: selector
           id: role
+          pin: true
           default: generic
           # The node's slot (docs/placed_section_layout.md §3.1c): the coder's
           # rules, the longest option, take ~2400.
@@ -462,6 +471,7 @@ system_prompt:
       nodes:
         - kind: selector
           id: driven
+          pin: true
           default: attended
           # The node's slot: `alone` takes ~150.
           min_tokens: 384
@@ -482,6 +492,7 @@ system_prompt:
     # contents, is `grounding`'s.
     - kind: section
       id: history_stance
+      pin: true
       content: |+
         Earlier turns here are your own work with the user, even where they appear
         condensed or summarised, so build on what you already read, found and decided
@@ -507,6 +518,7 @@ system_prompt:
     # tool" and did. The tool-aware remedy therefore says the tools EXECUTE.
     - kind: section
       id: grounding
+      pin: true
       depends_on_configured: tools
       # Its slot (docs/placed_section_layout.md §3.1c): 426 today.
       min_tokens: 768
@@ -538,6 +550,7 @@ system_prompt:
 
     - kind: section
       id: grounding_no_tools
+      pin: true
       depends_on_unconfigured: tools
       # ~40 today.
       min_tokens: 96
@@ -607,6 +620,7 @@ system_prompt:
 
     - kind: section
       id: tools_overview
+      pin: true
       # Gated on the tools collection being CONFIGURED, not on what it selected.
       #
       # This prose and the catalog summary beside it are the generic half of the

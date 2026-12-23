@@ -13,7 +13,7 @@ use super::*;
 #[cfg(test)]
 pub(super) mod projection_schema_tests {
     use super::build_projection_builder;
-    use candle_conversation::projection::{SelectionRule, WorkingSetShare};
+    use candle_conversation::projection::{Pin, SelectionRule, WorkingSetShare};
     use host::substrate_views::system_prompt_labels;
     use std::collections::HashMap;
     use std::path::Path;
@@ -517,9 +517,31 @@ pub(super) mod projection_schema_tests {
             ),
             (77_520, 6_460, 19_380, 38_760, 503_880)
         );
-        // The persona and the journal are pinned, within 1,024 positions.
+        // The persona, the working rules, the tools overview and the journal
+        // are pinned, within 2,560 positions.
         assert!(!schema.system_prompt.pins.is_empty());
-        assert_eq!(schema.system_prompt.pins.tokens, 1024);
+        assert_eq!(schema.system_prompt.pins.tokens, 2560);
+        for name in [
+            "history_stance",
+            "grounding",
+            "journal_intro",
+            "tools_overview",
+        ] {
+            let id = schema
+                .system_prompt
+                .items
+                .iter()
+                .find_map(|i| match i {
+                    SystemPromptItem::Section(s) if s.name == name => Some(s.id),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{name} is a section"));
+            assert_eq!(
+                schema.system_prompt.pins.pin_of(&schema.system_prompt, id),
+                Pin::Whole,
+                "{name} is pinned"
+            );
+        }
 
         let tools = schema
             .system_prompt

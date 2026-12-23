@@ -134,9 +134,14 @@ at every selecting layer, whatever its score.
 - **Declared in the schema.** A system-prompt item carries `pin: true` — a
   section, a section-tree node (every branch's variant of it) or a collection
   (every member, as it stands at each projection) — and `system_prompt:
-  pin_tokens:` bounds them. zend flags `persona`, `journal_intro` and
-  `journal`; the tool catalog is not pinned, and is selected by score as it
-  is today. Projection marks each emitted section with its pin
+  pin_tokens:` bounds them. zend flags the persona and the dials'
+  instructions (`reasoning_stance`, `thinking_effort`, `response_length`),
+  the `role` and `driven` options, `history_stance`, both grounding variants,
+  `journal_intro`, `journal` and `tools_overview`: the short text that says
+  how the model works, which beside a knowledge base of ~145K has to win a
+  seat among a query's 2,048 to be read at all. The tools' signatures are not
+  pinned, and are selected by score. Projection marks each emitted section
+  with its pin
   (`ResolvedSection::pin`, `projection/pins.rs`).
 - **Pinned in place.** A pin marks where an item already is; it never moves it.
   System-prompt sections are sealed after the sections above them, so the slot
@@ -157,27 +162,25 @@ at every selecting layer, whatever its score.
   block ranges (`PinRow`).
 - **Bounded by `pin_tokens`.** The journal section grows by a line per
   stretch of the conversation, so the pinned total is not known at load.
-  `pin_tokens` (zend: 1,024) bounds it: every whole pin that fits — the
-  persona, the journal's introduction — then the journal's entries newest
+  `pin_tokens` (zend: 2,560) bounds it: every whole pin that fits, in order
+  (~1,600 in a dialogue; a coder's ~2,400 of role rules do not fit, and are
+  selected by score), then the journal's entries newest
   first until one does not fit (`within_budget`); older entries stay in the
   slot, selected by score. The engine sizes every selection row and its union
   buffer for twice `pin_tokens` in blocks — every pinned section is its own
   sealed page and can end on a short block — plus one straddling block per range
   (`StrataTokens::pinned`, `Strata::pin_blocks`, `max_entries_for`); a row
-  whose pins cover more — ragged section pages can — gives up the front of
-  its last pinned range, the oldest journal entries, and is never refused
-  (it is built inside a forward). The engine's bound is the largest any
+  whose pins cover more gives up the front of its last pinned range, and is
+  never refused (it is built inside a forward). The engine's bound is the largest any
   tenant asks; a sequence that declares pins on an engine bounded at zero is
   warned of at the declaration.
-- **At most `MAX_PINS` ranges, the growing one last.** The pinned items' places
-  are fixed by the schema's declared order, and a collection's members sit
-  together, so the number of disjoint ranges is known at construction:
-  adjacent pinned items make one range, and a schema whose pins fall into more
-  than `MAX_PINS` (4) ranges is refused (`InvalidPins`). A pinned collection
-  is the one pin that grows, so it must be the last pinned item, or the schema
-  is refused; that is what makes "the front of the last range" its oldest
-  members. zend's pins are two ranges: the persona, and the journal's
-  introduction with the journal behind it.
+- **At most `MAX_PINS` (4) ranges a row.** Adjacent pinned items make one
+  range; past four, the two nearest are joined across the gap between them
+  until four remain (`coalesce_ranges`). An item's slot leaves a hole behind
+  its text, which splits ranges in positions, but a hole holds no index
+  blocks, so joining across one attends nothing more. zend's gaps between
+  pinned items are holes, a coder's role rules and the journal's older
+  entries aside.
 - **The slot is the model's trained window.** There is no `slot_tokens`: the
   slot is `L0` as the engine reports it for its model, so the two cannot
   disagree. The working set's shares and `reserve_tokens` are checked against
