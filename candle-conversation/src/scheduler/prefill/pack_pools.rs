@@ -12,6 +12,8 @@
 
 use super::*;
 
+use candle_transformers::models::expert_lre::PipelineStats;
+
 /// [`Scheduler::frontier_holder`]'s answer when a KV arena stands on the top region.
 pub(in super::super) const KV_POOLS: &str = "the KV pools";
 
@@ -296,15 +298,21 @@ impl Scheduler {
 
     /// Whether anything would take the ground a lower frontier opens
     /// ([`PoolShape::frontier_is_wanted`]): what the wave loop's routine pass
-    /// runs for. Relief and a refused tier, which are short of ground, do not
-    /// ask.
-    fn lower_frontier_is_wanted(&self) -> bool {
+    /// runs for, and an idle settle's. Relief and a refused tier, which are
+    /// short of ground, do not ask.
+    ///
+    /// **The zone's extent is read as the pipeline thread last published it.**
+    /// This is asked on every iteration of the wave loop, and the settled read
+    /// ([`ManagedBatchedModel::expert_stats`]) waits for that thread to drain
+    /// what it holds: up to 1.7 s of a two-second window.
+    pub(in super::super) fn lower_frontier_is_wanted(&self) -> bool {
         let Some(stats) = self.session.kv_region_stats() else {
             return true;
         };
         let zone_full = self
             .model
-            .expert_stats()
+            .expert_stats_shared()
+            .map(|shared| PipelineStats::snapshot(&shared))
             .is_some_and(|s| s.zone_max_bytes > 0 && s.zone_bytes >= s.zone_max_bytes);
         let shape = PoolShape {
             live: stats.live,

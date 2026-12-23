@@ -143,8 +143,13 @@ impl Scheduler {
         let mut arenas_released = self.session.release_empty_arenas().unwrap_or(0);
         // Lower the frontier as far as the tenants standing at it allow: each pass is
         // whichever tenant holds the frontier now, until none could move it — the
-        // gate's own answer, which a pass that made no progress closes behind it.
+        // gate's own answer, which a pass that made no progress closes behind it —
+        // and only while something would take the ground: a reply's next round
+        // waits behind these passes.
         for _ in 0..MAX_FRONTIER_PASSES {
+            if !self.lower_frontier_is_wanted() {
+                break;
+            }
             match self.ground_pass() {
                 None => break,
                 Some((shape, FrontierPass::SpanTenants)) => self.pack_span_tenants_judged(shape),
