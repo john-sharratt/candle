@@ -25,6 +25,7 @@ use candle_transformers::models::model_pack::SourceRecord;
 use candle_transformers::models::model_pack::{ModelPack, OVERRIDE_ROLE};
 use sha2::{Digest, Sha256};
 
+use super::conversions::known_sha256;
 use super::fingerprint::file_digest;
 
 /// The files a model is loaded from.
@@ -54,6 +55,10 @@ impl WeightFiles {
     /// int8 mode and its sections' layout differ between machines — while the
     /// model it holds does not, and a substrate written on one machine must open
     /// on the others. Only the header is read, so this costs milliseconds.
+    ///
+    /// **A source published at several widths goes in as the one it is known
+    /// by** (`super::conversions`), so a card running the wider file opens the
+    /// substrate the narrower one wrote.
     pub fn digest(&self) -> io::Result<[u8; 32]> {
         self.digest_of(b"weights v2\0", |_| true)
     }
@@ -88,7 +93,7 @@ impl WeightFiles {
             hasher.update(b"source\0");
             hasher.update(s.role.as_bytes());
             hasher.update(b"\0");
-            hasher.update(s.sha256.as_bytes());
+            hasher.update(known_sha256(&s.sha256).as_bytes());
             hasher.update(b"\0");
         }
         for (name, dir) in &self.adapters {
@@ -304,6 +309,49 @@ mod tests {
             WeightFiles::single(&a).digest().unwrap(),
             WeightFiles::single(&b).digest().unwrap()
         );
+    }
+
+    /// **The Q8_0 Qwen4-35B opens the substrates the Q4_K_M one wrote.** Both
+    /// packs — trunk, draft head and StyleTune's head — have the weights and
+    /// trunk digests every zend and npcd substrate records, so neither a wider
+    /// card nor a mixed cluster starts a new one. One source from outside the
+    /// conversions is another model.
+    #[test]
+    fn a_wider_conversion_has_the_digests_its_substrates_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str, shas: [&str; 3]| {
+            let roles = ["checkpoint", "mtp", "override:output.weight"];
+            let sources: Vec<SourceRecord> = roles
+                .iter()
+                .zip(shas)
+                .map(|(role, sha)| SourceRecord {
+                    sha256: sha.into(),
+                    ..source(role, 'a')
+                })
+                .collect();
+            let p = dir.path().join(name);
+            write_pack_header(&p, &sources, &[]);
+            let w = WeightFiles::single(p);
+            (hex(&w.digest().unwrap()), hex(&w.trunk_digest().unwrap()))
+        };
+        let recorded = (
+            "c7e432716e633518d9957e0137d25d55695308e15da8567045c868564755ea9f".to_string(),
+            "1e1a8cba6a3e924b62ab2e99014fffa9cf49251269800fe6574ff90de1abcb8e".to_string(),
+        );
+        let q4 = [
+            "15de1f950864ffa55ab2dcfe1da06addb69cff87e83538afed2165024d329e05",
+            "81a51bab19ea053589b42350408b6b0d8248fb49ee410c2f8d028791db90a780",
+            "466989f2b687903e2220b1df43beb188091c5fd135ff067e2fe1b1f84571900b",
+        ];
+        let q8 = [
+            "5bfd1e957ebb901c1737ba6253f1fa1aa4bf1047355a06c4903d48028eb3580f",
+            "44d2cfd56bbfc06edadb1252c1cac610a91fd341d169e42ee2e3b831b3d599c3",
+            "2a3194e54ccf9e352656d1716f3f9d3a94a1112f039460d154c8f88d79cf5851",
+        ];
+        assert_eq!(at("q4", q4), recorded);
+        assert_eq!(at("q8", q8), recorded);
+        let other = "ab".repeat(32);
+        assert_ne!(at("other", [&other, q8[1], q8[2]]).1, recorded.1);
     }
 
     #[test]

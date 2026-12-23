@@ -747,6 +747,18 @@ the pack's bytes: a pack is built per card — its int8 mode and its sections' l
 differ between machines — while the model it holds does not. Only the pack's header is
 read, so the identity costs milliseconds whatever the model's size.
 
+**One release at several widths is one model.** Flash-Next's rungs are named by the
+release they are prepared from, whatever expert width a card takes
+(`engine_model_digest`). A release packed from published files has a file per width,
+so its conversions are named, file by file, by SHA-256 (`models/identity/conversions.rs`),
+and each goes into both digests as the group's first: the one its substrates were
+first written under. The weights are the same release's, rounded less or more, and
+K/V written at one width is read at another. Nothing is inferred from a name or a
+repository; a file outside the groups is another model. The same first conversion is
+what a prompt names the model by (`ModelView::release`): the prompt is the front of
+every sealed section's prefix, and a name that moved with the width would seal the
+whole knowledge base again.
+
 *Replaced design:* the first design fingerprinted each GGUF file by its header, its
 length and sixteen sampled 64 KiB windows of tensor data. The pack records the
 sources' full digests already, so the key takes those.

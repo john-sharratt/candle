@@ -12,11 +12,13 @@ use candle::quantized::gguf_file::Content;
 use candle::quantized::Int8Mode;
 use candle::Device;
 use candle_transformers::models::deepseek4::DEEPSEEK_V4;
+use candle_transformers::models::expert_twins::qwen4_35b_expert_twins;
 use candle_transformers::models::model_pack::keys::VERSION_KEY;
 use candle_transformers::models::model_pack::{
     cache_root, existing_pack, local_label, local_rev, model_pack, Fetched, LocalFetch, ModelPack,
     PackFamily, PackRequest, SourceFetch, SourceRef, MTP_ROLE, OVERRIDE_ROLE,
 };
+use candle_transformers::models::quant_ladder::device_vram_gib;
 use candle_transformers::models::quantized_qwen38_moe::prepared_engine_pack;
 use candle_transformers::models::qwen35::quantized_weights::undersized_gates;
 use std::path::{Path, PathBuf};
@@ -83,15 +85,23 @@ pub(crate) fn pack_mode(arch: ModelArch, device: &Device) -> Option<Int8Mode> {
 }
 
 /// The request for a spec's own checkpoint and the tensors it takes from
-/// others — everything but a gate donor, which [`resolve_spec`] decides on.
-pub(crate) fn spec_request(spec: &ModelSpec, device: &Device) -> PackRequest {
+/// others — everything but a gate donor, which [`resolve_spec`] decides on. A
+/// routed Qwen4's experts take the width `device`'s card holds
+/// ([`qwen4_35b_expert_twins`]); Flash-Next, the other of its arch, is prepared
+/// at its rung and never requested here.
+pub(crate) fn spec_request(spec: &ModelSpec, device: &Device) -> candle::Result<PackRequest> {
+    let twins = match (spec.arch, device) {
+        (ModelArch::Qwen4Exp, Device::Cuda(_)) => qwen4_35b_expert_twins(device_vram_gib(device)?),
+        _ => None,
+    };
     let mut request = PackRequest::of(
         pack_family(spec.arch),
         (&spec.model_repo, &spec.model_rev, &spec.model_filename),
         (&spec.tokenizer_repo, &spec.tokenizer_rev),
         pack_mode(spec.arch, device),
     )
-    .with_tokenizer_file(&spec.tokenizer_file);
+    .with_tokenizer_file(&spec.tokenizer_file)
+    .with_expert_twins(twins);
     if let Some((repo, rev, file)) = &spec.draft_head {
         request = request.with_source(MTP_ROLE, (repo, rev, file));
     }
@@ -101,7 +111,7 @@ pub(crate) fn spec_request(spec: &ModelSpec, device: &Device) -> PackRequest {
             (&t.repo, &t.revision, &t.filename),
         );
     }
-    request
+    Ok(request)
 }
 
 /// A fetch that answers tokenizers from one local file, and everything else
@@ -223,7 +233,7 @@ pub(crate) fn resolve_spec(
             .map_err(ConversationError::Model)?;
         return ResolvedModel::open(pack);
     }
-    let base = spec_request(spec, device);
+    let base = spec_request(spec, device).map_err(ConversationError::Model)?;
     let request = match &spec.gate_donor {
         None => base,
         Some((repo, rev, file)) => {
@@ -285,7 +295,7 @@ mod tests {
     #[test]
     fn a_specs_head_and_borrowed_tensors_are_sources() {
         let spec = Model::Qwen4_35B_A3B_StyleTune.preset_spec();
-        let r = spec_request(&spec, &Device::Cpu);
+        let r = spec_request(&spec, &Device::Cpu).unwrap();
         let got: Vec<(&str, &str, &str, &str)> = r
             .sources
             .iter()

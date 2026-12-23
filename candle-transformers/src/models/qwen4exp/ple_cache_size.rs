@@ -18,13 +18,22 @@ use candle::vram::total_physical_ram;
 /// One part in this many of host RAM is the PLE row cache's.
 pub const PLE_CACHE_SHARE: u64 = 12;
 
+/// A table of at most one part in this many of host RAM is held whole
+/// (`super::ple_resident`): held, no row is ever read off the drive by a step,
+/// which is worth more of the machine than a cache of the same table is.
+pub const PLE_RESIDENT_SHARE: u64 = 8;
+
 /// §0.1's figure, the smallest arena: 2 GiB.
 pub const PLE_CACHE_MIN: u64 = 2 << 30;
 
 /// The arena on a machine of `total` bytes of host RAM for a table of
-/// `table` bytes: [`PLE_CACHE_SHARE`]th of the RAM, at least
+/// `table` bytes: the table where the machine holds it whole
+/// ([`PLE_RESIDENT_SHARE`]), else [`PLE_CACHE_SHARE`]th of the RAM, at least
 /// [`PLE_CACHE_MIN`], at most the table.
 pub fn ple_cache_bytes_for(total: u64, table: u64) -> u64 {
+    if table <= total / PLE_RESIDENT_SHARE {
+        return table;
+    }
     (total / PLE_CACHE_SHARE).max(PLE_CACHE_MIN).min(table)
 }
 
@@ -56,5 +65,20 @@ mod tests {
         assert_eq!(ple_cache_bytes_for(16 * GIB, table), PLE_CACHE_MIN);
         assert_eq!(ple_cache_bytes_for(0, table), PLE_CACHE_MIN);
         assert_eq!(ple_cache_bytes_for(186 * GIB, GIB), GIB);
+    }
+
+    /// **BlackWorld holds Qwen4-35B's whole Q8_0 table.** Its 160 million rows
+    /// of 136 bytes, 20.3 GiB, are past a twelfth of its RAM and within an
+    /// eighth; WhiteWorld caches the same table.
+    #[test]
+    fn an_eighth_of_the_machine_holds_a_table_whole() {
+        let table = 160_000_000 * 136;
+        assert_eq!(ple_cache_bytes_for(186 * GIB, table), table);
+        assert_eq!(ple_cache_bytes_for(64 * GIB, table), 64 * GIB / 12);
+        assert_eq!(ple_cache_bytes_for(8 * table, table), table);
+        assert_eq!(
+            ple_cache_bytes_for(8 * table - 8, table),
+            (8 * table - 8) / 12
+        );
     }
 }

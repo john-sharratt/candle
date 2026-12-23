@@ -187,7 +187,7 @@ pub(crate) fn build_qwen35(
     } else {
         let layers: Vec<(usize, ExpertNames)> =
             expert_layers.iter().map(|l| (0, l.clone())).collect();
-        Some(expert_section(sources, &layers, mode, cuda)?.0)
+        Some(expert_section(sources, &layers, mode, request.expert_twins, cuda)?.0)
     };
     let layers = if dense {
         Some(layer_section(

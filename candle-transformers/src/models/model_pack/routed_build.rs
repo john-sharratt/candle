@@ -134,7 +134,13 @@ pub(crate) fn build_routed(
         composition.take(sources, *i, &spec.tensor)?;
     }
 
-    let (section, _) = expert_section(sources, &layers, mode, cuda_of(device)?)?;
+    let (section, _) = expert_section(
+        sources,
+        &layers,
+        mode,
+        request.expert_twins,
+        cuda_of(device)?,
+    )?;
     let out = dir.join(request.file_name(mode, None));
     write_pack(
         PackBuild {

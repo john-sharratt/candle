@@ -37,6 +37,8 @@
 #[cfg(feature = "cuda")]
 use super::page_pressure::{press, PAGE_PRESSURE_BYTES};
 #[cfg(feature = "cuda")]
+use crate::models::expert_twins::ExpertTwins;
+#[cfg(feature = "cuda")]
 use candle::Result;
 
 /// Per-layer geometry: shapes, dtypes, and repacked byte sizes.
@@ -72,10 +74,14 @@ pub(crate) struct LayerGeometry {
 /// model loader needs the answer **before** the cache exists: the weight zone's
 /// slot size comes from these repacked byte counts, and the zone has to be sized
 /// and its floor installed before a single expert is uploaded into it.
+///
+/// `twins` names the KO formats every layer's projections take in place of the
+/// source dtype's own twin.
 #[cfg(feature = "cuda")]
 pub(crate) fn layer_geometries(
     host_refs: &[Vec<super::types::MmapExpertRef>],
     int8mode: candle::quantized::Int8Mode,
+    twins: Option<ExpertTwins>,
 ) -> Result<Vec<LayerGeometry>> {
     let mut geoms: Vec<LayerGeometry> = Vec::with_capacity(host_refs.len());
     for layer in host_refs {
@@ -87,9 +93,10 @@ pub(crate) fn layer_geometries(
                 Ok(d)
             }
         };
-        let gate_dtype = tko(r.gate_dtype)?;
-        let up_dtype = tko(r.up_dtype)?;
-        let down_dtype = tko(r.down_dtype)?;
+        let (gate_dtype, up_dtype, down_dtype) = match twins {
+            Some(t) => (t.gate, t.up, t.down),
+            None => (tko(r.gate_dtype)?, tko(r.up_dtype)?, tko(r.down_dtype)?),
+        };
         let gate_repacked_size =
             candle::quantized::repacked_size_bytes(r.gate_shape[0], r.gate_shape[1], gate_dtype)?;
         let up_repacked_size =

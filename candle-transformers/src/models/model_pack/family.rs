@@ -12,6 +12,7 @@ use crate::models::expert_lre::pack::section_len;
 use crate::models::expert_lre::section::{
     geometries_of, open_section, section_header, write_section,
 };
+use crate::models::expert_twins::ExpertTwins;
 use crate::models::layer_stream::section::open_layer_section;
 use crate::models::qwen35::pack_build::{build_qwen35, qwen35_narrowing};
 use candle::quantized::gguf_file::Content;
@@ -36,11 +37,13 @@ pub(crate) fn cuda_of(device: &Device) -> Result<&CudaDevice> {
 /// The layers of one checkpoint all name the same source; a draft head
 /// published apart names its sidecar for the head's block. Every layer must
 /// hold the same number of experts, whichever file it comes from — the section
-/// is one grid.
+/// is one grid. `twins` names the formats every layer is repacked to in place
+/// of its own source's.
 pub(crate) fn expert_section<'a>(
     sources: &'a [MappedSource],
     layers: &[(usize, ExpertNames)],
     mode: Int8Mode,
+    twins: Option<ExpertTwins>,
     cuda: &'a CudaDevice,
 ) -> Result<(Section<'a>, HashSet<String>)> {
     let mut refs = Vec::with_capacity(layers.len());
@@ -62,7 +65,7 @@ pub(crate) fn expert_section<'a>(
         mmaps.push(&src.mmap[..]);
     }
     let blocks: Vec<u32> = layers.iter().map(|(_, l)| l.block).collect();
-    let header = section_header(&refs, &blocks, mode, cuda)?;
+    let header = section_header(&refs, &blocks, mode, twins, cuda)?;
     let len = section_len(&header);
     let names: HashSet<String> = layers
         .iter()
@@ -83,7 +86,7 @@ pub(crate) fn expert_section<'a>(
                 );
             }
         };
-        write_section(w, header, &mmaps, &refs, mode, cuda, Some(&progress))
+        write_section(w, header, &mmaps, &refs, cuda, Some(&progress))
     });
     Ok((Section { len, write }, names))
 }

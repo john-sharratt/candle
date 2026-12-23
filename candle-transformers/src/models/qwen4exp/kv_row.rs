@@ -20,9 +20,9 @@ use candle_nn::kv_cache::{
 /// against `Q2_KO`'s edge costs `Q3_KO` some ratio and cannot cost it validity;
 /// `Q2_KO` keeps it too. Every wider format runs the row derived on `Q4_KO`.
 ///
-/// Qwen4-35B is published at one quantization, whose 4-bit experts take
-/// `Q4_KO` in Performance and `Q5_KO` in Precision; its row is placed against
-/// the narrower twin's edge, so it holds on every card.
+/// Qwen4-35B runs one row at every width: it is placed against the edge of
+/// `Q4_KO` experts, narrower than any card takes (`expert_twins`), so it holds
+/// on every card.
 pub fn kv_factors_for(release: Release, format: GgmlDType) -> KvErrorThresholdFactors {
     match (release, format) {
         (Release::Qwen4_35B, _) => QWEN4_35B_KV_FACTORS,
@@ -57,11 +57,11 @@ mod tests {
         }
     }
 
-    /// Qwen4-35B runs its own row at either twin of its experts — never
+    /// Qwen4-35B runs its own row at every width of its experts — never
     /// Flash-Next's, whichever format the card picks.
     #[test]
     fn qwen4_35b_takes_its_own_row_at_every_format() {
-        for f in [GgmlDType::Q4_KO, GgmlDType::Q5_KO] {
+        for f in [GgmlDType::Q4_KO, GgmlDType::Q5_KO, GgmlDType::Q8_KO] {
             assert_eq!(
                 row(kv_factors_for(Release::Qwen4_35B, f)),
                 row(QWEN4_35B_KV_FACTORS),

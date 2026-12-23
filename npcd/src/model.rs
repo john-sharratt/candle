@@ -27,7 +27,7 @@
 //! The published GGUFs, packed: nothing is prepared ahead of the machine
 //! (`ModelSpec::prepared_from_source` is false). The first start builds the
 //! model pack from the base GGUF, its MTP sidecar and StyleTune's head, with the
-//! experts repacked to the card's KO twin; every load after that copies from the
+//! experts repacked to the width the card takes; every load after that copies from the
 //! pack alone.
 
 use candle_conversation::models::Model;
@@ -137,8 +137,8 @@ mod tests {
     fn the_preset_reads_its_checkpoint_with_the_styletune_head() {
         let s = MODEL.preset_spec();
         assert!(!s.prepared_from_source);
-        assert_eq!(s.model_filename, "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf");
-        assert_eq!(quant_of(&s.model_filename), "Q4_K_M");
+        assert_eq!(s.model_filename, "Qwen4-35B-A3B-Uncensored-Q8_0.gguf");
+        assert_eq!(quant_of(&s.model_filename), "Q8_0");
         assert_eq!(s.tensor_overrides.len(), 1);
     }
 

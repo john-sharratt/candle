@@ -6,16 +6,18 @@
 //! hyper-connections in place of layer norms. It is **not** a new architecture —
 //! its GGUF declares `general.architecture = "qwen4exp"` and loads through the
 //! same [`ModelArch::Qwen4Exp`] engine as Qwen3.8-Flash-Next, at a smaller
-//! geometry (40 layers vs 48, hidden 2048 vs 2560, PLE 128-wide Q5_0 vs
-//! 160-wide Q8_0). `docs/qwen4_35b_a3b.md` is authoritative for this work.
+//! geometry (40 layers vs 48, hidden 2048 vs 2560, PLE 128-wide vs 160-wide).
+//! `docs/qwen4_35b_a3b.md` is authoritative for this work.
 //!
 //! # Packed from the published files, not prepared
 //!
 //! Unlike Flash-Next — whose engine GGUF is assembled locally with the experts
-//! imported to `Q4_KO` — these are published Q4_K_M GGUFs, built once into a
-//! routed pack (`model_pack::routed_build`): the experts written as their KO
-//! twin at the card's mode, every other tensor carried over as stored, the
-//! draft head folded in. The pack is the only file the engine reads afterwards;
+//! imported to `Q4_KO` — these are published Q8_0 GGUFs, built once into a
+//! routed pack (`model_pack::routed_build`): the experts written in the KO
+//! formats the card takes (`expert_twins::qwen4_35b_expert_twins`), every other
+//! tensor carried over as stored, the draft head folded in. A substrate knows
+//! them by the Q4_K_M files it was first written under
+//! (`super::identity`'s conversions), so it opens at either width. The pack is the only file the engine reads afterwards;
 //! the downloads are released once it is built. So
 //! [`ModelSpec::prepared_from_source`] is `false` and the coordinates below name
 //! files the hub actually publishes, revision-pinned.
@@ -52,29 +54,29 @@ const PROMPT: &str = "You are a helpful, accurate, and concise assistant.";
 pub const QWEN4_35B_A3B_UNCENSORED: (&str, &str, &str, u64) = (
     "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF",
     "81a0b3d826fcfb27cdc3a04ee91df94218a451d7",
-    "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
-    36_007_915_296,
+    "Qwen4-35B-A3B-Uncensored-Q8_0.gguf",
+    59_402_710_592,
 );
 
 /// The release's NextN / MTP draft head, as the uncensored base's own repo
 /// publishes it at the pinned commit: one block (`blk.40`, a full-attention
-/// block with its own 256 experts and indexer) stored like the trunk — Q4_K
-/// gate/up and Q6_K down — beside copies of the trunk's embedding and LM head,
+/// block with its own 256 experts and indexer) stored like the trunk, at Q8_0,
+/// beside copies of the trunk's embedding and LM head,
 /// declaring `block_count 41`, `nextn_predict_layers 1`. The pack folds it in as
 /// the block past the trunk (`model_pack::draft_head`), and its experts join the
 /// trunk's grid at the trunk's slot geometry. `(repo, rev, filename)`.
 pub const QWEN4_35B_MTP: (&str, &str, &str) = (
     QWEN4_35B_A3B_UNCENSORED.0,
     QWEN4_35B_A3B_UNCENSORED.1,
-    "mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
+    "mtp-Qwen4-35B-A3B-Uncensored-Q8_0.gguf",
 );
 
 /// StyleTune's conversion, for its retrained `output.weight` head alone (the one
-/// tensor that differs from the base). mradermacher's static Q4_K_M, pinned.
+/// tensor that differs from the base). mradermacher's static Q8_0, pinned.
 pub const QWEN4_35B_A3B_STYLETUNE: (&str, &str, &str) = (
     "mradermacher/Qwen4-35B-A3B-StyleTune-GGUF",
     "a89643225e47a77d13295aa3eb3ef0e1728c0cc3",
-    "Qwen4-35B-A3B-StyleTune.Q4_K_M.gguf",
+    "Qwen4-35B-A3B-StyleTune.Q8_0.gguf",
 );
 
 /// The GGUF tensor name of the LM head StyleTune retrains, and the only tensor a
@@ -125,8 +127,8 @@ pub const QWEN4_35B_VISION: PinnedPack = PinnedPack {
 ///
 /// Resident footprint is the dense block plus the streaming expert working set,
 /// the same shape that runs a 35B-A3B sub-24 GB through the three-tier expert
-/// cache; the 36 GB file is mostly the Q5_0 PLE table, read only through its
-/// row cache and never resident.
+/// cache; a third of the 59 GB file is the PLE table, read through host RAM and
+/// never on the card.
 pub(super) fn qwen4_35b_a3b_uncensored() -> ModelSpec {
     // The lineage dialect, as Flash-Next and the Qwen3.6 hybrid use: ChatML's
     // turn markers, with thinking suppressed by an already-closed think block
@@ -170,8 +172,8 @@ pub(super) fn qwen4_35b_a3b_uncensored() -> ModelSpec {
 ///
 /// Every tensor is the uncensored base's except `output.weight`, which is read
 /// from StyleTune's own GGUF through [`ModelSpec::tensor_overrides`] — the same
-/// head-graft `npcd`'s Qwen3.6 hybrid uses, which also avoids a second 36 GB
-/// download and gives StyleTune the base's sidecars (its own conversion carries
+/// head-graft `npcd`'s Qwen3.6 hybrid uses, which also gives StyleTune the
+/// base's sidecars (its own conversion carries
 /// no MTP). The head has the trunk's shape, which is all a tensor override
 /// requires; the pack build takes it in its own stored format.
 pub(super) fn qwen4_35b_a3b_styletune() -> ModelSpec {
@@ -221,7 +223,7 @@ mod tests {
             Some((
                 "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF".into(),
                 "81a0b3d826fcfb27cdc3a04ee91df94218a451d7".into(),
-                "mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf".into()
+                "mtp-Qwen4-35B-A3B-Uncensored-Q8_0.gguf".into()
             )),
             "the trunk's own repo publishes its draft head, at the trunk's commit"
         );

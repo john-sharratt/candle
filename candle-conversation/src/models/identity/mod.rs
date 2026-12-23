@@ -15,12 +15,17 @@
 //! by the whole-file SHA-256 of every source their model pack records
 //! ([`WeightFiles::digest`]), read from the pack's header, so a refused start
 //! costs milliseconds rather than a model load.
+//!
+//! The published widths of one release that a substrate reads as one model are
+//! named, file by file, in [`conversions`].
 
+mod conversions;
 mod fingerprint;
 mod key;
 mod rope_key;
 mod weight_files;
 
+pub use conversions::release_file;
 pub use fingerprint::file_digest;
 pub use key::{KeyBeforeTrunk, LegacySpec, ModelIdentity, ModelKey, RecordedModel};
 pub use rope_key::rope_key;
