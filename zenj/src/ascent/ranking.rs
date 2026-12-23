@@ -205,10 +205,15 @@ impl Ranking {
     /// `p`'s rank, when the ranking names its song: the rank of its mix,
     /// else the song's first.
     pub fn rank_of(&self, p: &Profile) -> Option<u32> {
-        let first = p.artists.first()?;
+        self.rank_named(p.artists.first()?, &p.title)
+    }
+
+    /// The rank of `title` by `first`, its first artist, as `rank_of` finds
+    /// it.
+    pub fn rank_named(&self, first: &str, title: &str) -> Option<u32> {
         self.by_title
-            .get(&exact(first, &p.title))
-            .or_else(|| self.by_name.get(&name(first, &p.title)))
+            .get(&exact(first, title))
+            .or_else(|| self.by_name.get(&name(first, title)))
             .copied()
     }
 

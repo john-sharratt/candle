@@ -6,6 +6,10 @@ they are placed whole in the order given and never scanned.
 
 - `songs.yaml` — **the file to edit**: whose each song is, its priority, its
   tempo, key and energy, and notes for Zen. Its fields are listed at its top.
+- `studied.json` — what is measured of every ranked song: rekordbox's tempo,
+  key, grid, phrases and loudness, and when it is sung. ZenJ writes it
+  (`zenj library lyrics`, `zenj library studied`); not edited, and not named
+  in a request.
 - `craft.md` — how to read the ranking and the cards, and how to choose.
   Written by hand. It names the ranks of midnight, the trance end and the
   end of the night, which move when songs are added; a test fails until it

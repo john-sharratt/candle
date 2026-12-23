@@ -53,8 +53,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
-use zenj::ascent::measured::measured;
-use zenj::ascent::{place, Ranking};
+use zenj::ascent::measured::Analysed;
+use zenj::ascent::studied::{self, identify, take_in, Studied};
+use zenj::ascent::{place, songs, Ranking};
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
 use zenj::brain::effects::{surveyed, World};
@@ -91,6 +92,9 @@ use zenj::lights::reactions::Reactions;
 use zenj::lights::watch::watch_hands;
 use zenj::link::{self, LinkView};
 use zenj::live::Live;
+use zenj::lyrics;
+use zenj::lyrics::gather::gather;
+use zenj::lyrics::lrclib::Lrclib;
 use zenj::midi::{ports, service, Map, Message, Out, Reading, Sink};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
@@ -107,7 +111,7 @@ use zenj::rekordbox::collection::Collection;
 use zenj::rekordbox::control::{put_in, Rekordbox};
 use zenj::rekordbox::hands_lock;
 use zenj::rekordbox::mapping::{self, Mapping};
-use zenj::rekordbox::masterdb::{contents, decrypt_to};
+use zenj::rekordbox::masterdb::{contents, decrypt_to, Content};
 use zenj::rekordbox::process::running;
 use zenj::rekordbox::scenario::inventory::Inventory;
 use zenj::rekordbox::scenario::keys::Keys as _;
@@ -115,6 +119,7 @@ use zenj::rekordbox::scenario::live_keys::{LiveKeys, Press};
 use zenj::rekordbox::scenario::midi_hands::MidiHands;
 use zenj::rekordbox::scenario::target::{self, Target};
 use zenj::rekordbox::spotify_log::Refusals;
+use zenj::rekordbox::study::{self, Streams};
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
@@ -293,12 +298,23 @@ enum LibraryCmd {
     Rows {
         words: String,
     },
-    /// What rekordbox measured of the Spotify track `id`, as one line for
-    /// its `analysis` in the knowledge base's songs.yaml
+    /// What rekordbox measured of the Spotify track `id`, printed
     /// (`ascent::measured`).
     Measured {
         id: String,
     },
+    /// Each ranked song's track found in `person`'s playlist `playlist` (its
+    /// name) and its timed words in LRCLIB, and when it is sung written to
+    /// the knowledge base's studied.json (`ascent::studied`); run from the
+    /// repository's root.
+    Lyrics {
+        person: String,
+        playlist: String,
+    },
+    /// Every analysis this machine's rekordbox has of a ranked song written
+    /// to the knowledge base's studied.json (`ascent::studied`); run from
+    /// the repository's root.
+    Studied,
     /// Every playlist of `person`'s, with every track in it, printed: from
     /// the API, then from their export the playlists the API did not give.
     Playlists {
@@ -389,7 +405,9 @@ fn main() -> anyhow::Result<()> {
     match args.command {
         Some(Cmd::Ascent)
         | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
-        | Some(Cmd::Library(LibraryCmd::Recent { .. })) => {}
+        | Some(Cmd::Library(LibraryCmd::Recent { .. }))
+        | Some(Cmd::Library(LibraryCmd::Lyrics { .. }))
+        | Some(Cmd::Library(LibraryCmd::Studied)) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
         | Some(Cmd::Library(LibraryCmd::Rename { .. })) => to_stderr(),
@@ -403,14 +421,17 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Library(LibraryCmd::Measured { id })) => {
-            let plain = config.state.join("master.plain.db");
-            decrypt_to(&config.rekordbox.dir.join("master.db"), &plain).map_err(|e| anyhow!(e))?;
-            let rows = contents(&plain).map_err(|e| anyhow!(e))?;
-            let share = config.rekordbox.dir.join("share");
-            let m = measured(&share, &rows, &id).map_err(|e| anyhow!(e))?;
-            println!("analysis: {}", m.written());
+            let (share, rows) = collected(&config)?;
+            let m = Analysed::of(&share, &rows)
+                .measured(&id)
+                .map_err(|e| anyhow!(e))?;
+            println!("{}", m.written());
             Ok(())
         }
+        Some(Cmd::Library(LibraryCmd::Lyrics { person, playlist })) => {
+            runtime()?.block_on(find_lyrics(&config, &person, &playlist))
+        }
+        Some(Cmd::Library(LibraryCmd::Studied)) => take_in_analyses(&config),
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
             runtime()?.block_on(playlists(&config, &person))
         }
@@ -1105,6 +1126,67 @@ async fn sign_in(config: &Config, name: &str) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow!(e))?;
     println!("Signed in as {name}.");
+    Ok(())
+}
+
+/// rekordbox's `share` folder on this machine, and its library's rows.
+fn collected(config: &Config) -> anyhow::Result<(PathBuf, Vec<Content>)> {
+    let plain = config.state.join("master.plain.db");
+    decrypt_to(&config.rekordbox.dir.join("master.db"), &plain).map_err(|e| anyhow!(e))?;
+    let rows = contents(&plain).map_err(|e| anyhow!(e))?;
+    Ok((config.rekordbox.dir.join("share"), rows))
+}
+
+/// The knowledge base's folder, its ranking, and what is studied of each of
+/// its songs.
+fn ranked_songs(config: &Config) -> anyhow::Result<(PathBuf, Ranking, Vec<Studied>)> {
+    let dir = PathBuf::from(&config.kb);
+    let ranking = Ranking::load(&dir, &config.kb).map_err(|e| anyhow!(e))?;
+    let was = studied::load(&dir).map_err(|e| anyhow!(e))?;
+    let songs = studied::ranked(&ranking, was);
+    Ok((dir, ranking, songs))
+}
+
+/// `zenj library lyrics <person> <playlist>` (`lyrics::gather`).
+async fn find_lyrics(config: &Config, person: &str, playlist: &str) -> anyhow::Result<()> {
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    let (dir, ranking, mut all) = ranked_songs(config)?;
+    let list = spotify
+        .playlists()
+        .await
+        .map_err(|e| anyhow!(e))?
+        .into_iter()
+        .find(|p| p.name == playlist)
+        .ok_or_else(|| anyhow!("{person} has no playlist {playlist:?}"))?;
+    let items = spotify.items(&list.id).await.map_err(|e| anyhow!(e))?;
+    let tracks: Vec<_> = items.into_iter().filter_map(|i| i.track).collect();
+    let wanted = songs::load(&dir).map_err(|e| anyhow!(e))?;
+    for song in identify(&mut all, &ranking, &wanted, &tracks) {
+        println!("{song}: not in {playlist}");
+    }
+    let lrclib = Lrclib::new().map_err(|e| anyhow!(e))?;
+    let kept = config.state.join(lyrics::store::FILE);
+    let failed = gather(&lrclib, &mut all, &kept, |line| println!("{line}"))
+        .await
+        .map_err(|e| anyhow!(e))?;
+    studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
+    println!("{}", studied::said(&all));
+    match failed.len() {
+        0 => Ok(()),
+        n => Err(anyhow!("{n} songs were not answered for: run it again")),
+    }
+}
+
+/// `zenj library studied` (`ascent::studied::take_in`).
+fn take_in_analyses(config: &Config) -> anyhow::Result<()> {
+    let (dir, _, mut all) = ranked_songs(config)?;
+    let (share, rows) = collected(config)?;
+    let streams = Streams::load(&config.state.join(study::FILE)).map_err(|e| anyhow!(e))?;
+    for e in take_in(&mut all, &Analysed::of(&share, &rows), &streams) {
+        println!("{e}");
+    }
+    studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
+    println!("{}", studied::said(&all));
     Ok(())
 }
 

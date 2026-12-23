@@ -8,8 +8,9 @@
 //!
 //! What people want of the night is a file they write, `songs.yaml`
 //! ([`songs`]): ZenJ reads whose each song is and its priority from it, and
-//! `zenj ascent` works it into the ranking and the cards ([`place`]). It keeps
-//! what rekordbox measured of a song too ([`measured`]).
+//! `zenj ascent` works it into the ranking and the cards ([`place`]). What is
+//! measured of each song — rekordbox's analysis ([`measured`]) and when it is
+//! sung — is in `studied.json`, which ZenJ writes ([`studied`]).
 //!
 //! The question is pure and tested to the character.
 
@@ -23,6 +24,7 @@ pub mod question;
 pub mod ranking;
 pub mod shape;
 pub mod songs;
+pub mod studied;
 
 pub use card::Voice;
 pub use pace::{pace, Pace};

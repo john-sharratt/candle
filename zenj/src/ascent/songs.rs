@@ -3,7 +3,8 @@
 //! and its priority, which leans the shortlist (`brain::shortlist`) and is
 //! said in the question; and the facts `zenj ascent` works into the ranking
 //! and the song's card ([`super::place`]). A field it does not name is
-//! refused, so a mistyped one is found when it is read.
+//! refused, so a mistyped one is found when it is read. What is measured of a
+//! song is not here but in `studied.json` ([`super::studied`]).
 
 use std::collections::HashSet;
 use std::fs;
@@ -12,7 +13,6 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::card::Voice;
-use super::measured::Measured;
 use crate::music::Camelot;
 
 /// The file's name in the knowledge base.
@@ -29,7 +29,7 @@ pub enum Priority {
 }
 
 /// One song's line.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Song {
     /// `Artist, Artist – Title`, as the ranking writes it.
@@ -60,9 +60,6 @@ pub struct Song {
     /// What Zen should know when it chooses.
     #[serde(default)]
     pub notes: Option<String>,
-    /// What rekordbox measured of it.
-    #[serde(default)]
-    pub analysis: Option<Measured>,
 }
 
 impl Song {
@@ -152,7 +149,6 @@ mod tests {
                 people: vec!["yen".into(), "john".into()],
                 priority: Priority::High,
                 notes: Some("Loud.".into()),
-                analysis: None,
             }
         );
         assert_eq!(songs[0].whose(), "Yen and John");

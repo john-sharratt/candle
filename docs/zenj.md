@@ -481,14 +481,23 @@ a song keep their own ranks and one recording from any service is one rank.
   near the pace; every rank after it moves; and each song's card says what the file does. Running
   it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
   the checked-in ranking is not what the file makes.
-- **What rekordbox measured of a song is kept in `songs.yaml` too**, as its `analysis`
-  (`ascent::measured`): the tempo and its range over the grid, the key, the first and last beats, the
-  mood, the phrases, the cues, the beat its voice or melody comes in on, and the three bands and the
-  held mids bar by bar. `zenj library measured <spotify id>`, run where rekordbox is, prints it: the
-  key from the stream's library row, the rest from its analysis files, which hold no key. The song's
-  own `key` stays the published one, and the two can differ (*Voices In My Head*: 10B published, 7A
-  heard — D major and D minor). The id is rekordbox's: Spotify may stream a song under another than
-  the playlist's, and an id it has not analysed is answered with the ids it has.
+- **What is measured of every ranked song is in `studied.json`** (`ascent::studied`), which ZenJ
+  writes and no one edits: its Spotify id and length, its `analysis` and its `vocals`.
+  - The `analysis` (`ascent::measured`) is rekordbox's: the tempo and its range over the grid, the
+    key, the first and last beats, the mood, the phrases, the cues, the beat its voice or melody comes
+    in on, and the three bands and the held mids bar by bar. `zenj library studied`, run where
+    rekordbox is, takes in every ranked song it has analysed — the study of a playlist (§4.1) is what
+    makes them: the key from the stream's library row, the rest from its analysis files, which hold no
+    key. The `key` of `songs.yaml` stays the published one, and the two can differ (*Voices In My
+    Head*: 10B published, 7A heard — D major and D minor). `zenj library measured <spotify id>` prints
+    one stream's.
+  - The `vocals` say when a song is sung, in milliseconds: the stretches, when each line begins, and
+    each time the line it comes back to most is sung. They come from timed words
+    (`zenj library lyrics <person> <playlist>`, `lyrics`), found in LRCLIB, a free database anyone may
+    search without an account, one song every couple of seconds. An entry is taken only when its length
+    is within 3 s of our track's, since another edit's times are wrong; a song with none of its length
+    says so in `words`. **The words themselves are never in the repository**: they are their writers',
+    and stay in `lyrics.json` in ZenJ's data folder.
 - **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
   also on John's own. The rest are in the ranking with no lean.
 - **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.20) is worth less

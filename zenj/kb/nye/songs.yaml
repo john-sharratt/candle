@@ -19,12 +19,23 @@
 #              or left out: no lean. Yen's songs that are on one of John's own
 #              playlists too, or were in the ranking already, are high.
 #   notes      anything Zen should know when it chooses; it goes on the card
-#   analysis   what rekordbox measured, printed by `zenj library measured <id>`
-#              where rekordbox runs (<id> as rekordbox streams it, which can
-#              be another than the song's here): tempo and how far it wanders,
-#              the key it hears, phrases ([kind, first beat, end beat]), cues,
-#              where the voice or melody comes in, and the loudness of each
-#              band, two hex digits a bar. Not written by hand.
+#
+# What rekordbox measured of each song, and when it is sung, is in studied.json,
+# which ZenJ writes.
+
+# Songs of the ranking that the playlist NYE Ascent has under another name or
+# in another version: the track that is played.
+- {song: "Kelly – Home Alone", id: 4UDQEazTqhCICqssWtMZEO}
+- {song: "Mobb Deep – Shook Ones (Part II)", id: 33ZXjLCpiINn8eQIDYEPTD}
+- {song: "Lauryn Hill – Lost Ones", id: 24iKTPwNoLLUQ0shp8r9rb}
+- {song: "Pendulum – The Island (Steve Angello & AN21 & Max Vangeli Remix)", id: 1Thv8uCYzyOFC7PME9J936}
+- {song: "Avicii – Levels", id: 5UqCQaDshqbIk3pkhy4Pjg}
+- {song: "Florence And The Machine – You've Got The Love (Mark Knight Remix)", id: 244AvzGQ4Ksa5637JQu5Gy}
+- {song: "Dash Berlin, Emma Hewitt – Waiting", id: 72RRJIo4JeJgzZLWVBmTgt}
+- {song: "Ferry Corsten pres. Gouryella – Neba", id: 4ZK8vbkuvGevH9Voaw56iI}
+- {song: "Delerium – Silence", id: 6ERSDo9QS3aHBrayMtoOJ4}
+- {song: "Felix Da Housecat, Miss Kittin – Silver Screen Shower Scene (Alexander Delanois Private Mix)", id: 4pLQGLLDP7gC5UQKyLeic6}
+- {song: "Age Of Love – Age Of Love (Cosmic Gate Remix)", id: 6R84ZlQF7gGkPB6o3GLZXB}
 
 # Yen's songs that the ranking already held.
 - {song: "Donell Jones – U Know What's Up", id: 5PMKzsUsTpZZGsCcJBuhP2, priority: high, bpm: 103, key: 1A, for: [yen]}
@@ -38,14 +49,7 @@
 - {song: "Regard – Ride It", id: 2tnVG71enUj33Ic2nFN6kZ, priority: high, for: [yen]}
 - {song: "Zombie Nation – Kernkraft 400 (DJ Gius Remix)", id: 7g8cjrj0sXScNE727685JE, priority: high, bpm: 140, key: 2B, energy: 0.85, voice: instrumental, singalong: true, for: [yen]}
 - {song: "Underworld – Born Slippy (Nuxx) (Radio Edit)", id: 7xQYVjs4wZNdCwO0EeAWMC, priority: high, bpm: 140, key: 6B, energy: 0.85, voice: vocal, for: [yen]}
-- {song: "Anyma, Argy, Son of Son – Voices In My Head", id: 7pS1ts9rfwuSOMu2kZkBZ7, priority: high, bpm: 128, key: 10B, for: [yen],
-    analysis: {"bpm":128.0,"bpm_range":[128.0,128.0],"key":"7A","first_beat_ms":58.0,"last_beat_ms":145839,"mood":"high","energy":0.83,
-    "phrases":[["intro",0,24],["chorus",24,56],["chorus",56,88],["down",88,112],["down",112,136],["up",136,168],["up",168,208],["chorus",208,272],["outro",272,304]],
-    "cues":[],"arrives":24,
-    "levels":{"low":"0000050700000b0b05060a0b060412110d0f13130f0a0f0c0d0d101201000000000004020100040301010f1011161a1f2224031207070a0a07070c0f1414100f1415141214150f1014141310000000",
-    "mid":"0a0c12130d0345464646464545114546464945454633332e2d2a20120501070606061918120e1c1c140d25282f292f2a30281620464645454646463241414647424145324241464742414530020000",
-    "high":"0d1520251906272928272828271f292b2d312a2c2b2632323234363212050d0d0d0c20231d1a25261f1a3434383a3f3d3c3d1d282b2b302f2b2b28282d2d312f2d2e32372e2c322f2e2f312f020000",
-    "held":"0b0c12130d0345464647464543114645454946464536332e2d291f120501060506051719120d1b1c150e24282f292f292f281420464646474646463341424746424345314142464643414630010000"}}}
+- {song: "Anyma, Argy, Son of Son – Voices In My Head", id: 7pS1ts9rfwuSOMu2kZkBZ7, priority: high, bpm: 128, key: 10B, for: [yen]}
 - {song: "Tiësto – Adagio For Strings", id: 487ie4UsWJaJLICX7GDBN3, priority: high, for: [yen]}
 
 # Yen's songs, the coolest end.

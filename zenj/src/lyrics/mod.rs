@@ -3,8 +3,10 @@
 //! the LRC text it keeps ([`lrc`]), and kept by Spotify id in ZenJ's data
 //! folder ([`store`]). The words are their writers', so they stay there: the
 //! knowledge base checked in beside ZenJ holds only the times
-//! (`ascent::studied`).
+//! (`ascent::studied`). Every ranked song's are found in one slow run
+//! ([`gather`]).
 
+pub mod gather;
 pub mod lrc;
 pub mod lrclib;
 pub mod store;
