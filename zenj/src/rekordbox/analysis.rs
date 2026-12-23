@@ -25,6 +25,9 @@ pub struct Analysis {
     pub last_beat_ms: u32,
     /// What it sounds like beat by beat, from the `.2EX`'s waveform.
     pub sound: Sound,
+    /// The stretches a voice is in front, in milliseconds, from the `.2EX`;
+    /// none when it was analysed without vocal detection.
+    pub sung: Option<Vec<(u32, u32)>>,
 }
 
 /// The file `anlz` — as the library writes it, `/PIONEER/USBANLZ/…` — names
@@ -56,8 +59,8 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
         None
     };
     // A track plans without its sound: the waveform only sharpens the entry.
-    let sound = read(&dat.with_extension("2EX"))
-        .map(|a| Sound::of(&a.bands, &grid))
+    let (sound, sung) = read(&dat.with_extension("2EX"))
+        .map(|a| (Sound::of(&a.bands, &grid), a.voice.map(|v| v.sung())))
         .unwrap_or_default();
     let bpm_range = main
         .beats
@@ -66,6 +69,7 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
     Ok(Analysis {
         bpm_range,
         sound,
+        sung,
         grid,
         cues: main.hot_cues(first_ms, grid.ms_per_beat()),
         mood: phrases.as_ref().map(|p| p.mood),
@@ -78,6 +82,7 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
 #[cfg(test)]
 mod tests {
     use super::super::anlz::build;
+    use super::super::vocal::build::voice;
     use super::*;
     use crate::music::sound::BeatSound;
 
@@ -127,10 +132,13 @@ mod tests {
         cols.extend(vec![(10, 150, 30); 75]);
         fs::write(
             dat.with_extension("2EX"),
-            build::file(&[build::bands(&cols)]),
+            build::file(&[build::bands(&cols), voice(&[(100, 0), (100, 4)])]),
         )
         .unwrap();
-        let sound = analyse(&dat).unwrap().sound;
+        assert_eq!(both.sung, None, "no vocal detection");
+        let whole = analyse(&dat).unwrap();
+        assert_eq!(whole.sung, Some(vec![(4_644, 9_288)]));
+        let sound = whole.sound;
         assert_eq!(
             sound.beats,
             vec![

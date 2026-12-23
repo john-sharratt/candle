@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 
 use super::card::{facts, is_sound, Facts, Voice};
 use super::place::{sound_line, tempo_line, UNKNOWN};
-use super::studied::{Studied, Vocals, Words};
+use super::studied::{Studied, Words};
 use crate::music::Camelot;
 
 /// What the line of when a song is sung starts with.
@@ -24,12 +24,20 @@ fn clock(ms: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// When a song is sung: its first and last word, and its longest breaks in
-/// the order they come.
-fn voice_line(v: &Vocals) -> Option<String> {
-    let (first, last) = (v.sung.first()?, v.sung.last()?);
-    let mut breaks: Vec<(u32, u32)> = v
-        .sung
+/// The stretches a song is sung: as rekordbox heard them in the audio the
+/// decks play, else as its timed words have them.
+fn stretches(s: &Studied) -> Option<&[(u32, u32)]> {
+    let heard = s.analysis.as_ref().and_then(|m| m.sung.as_deref());
+    heard
+        .filter(|sung| !sung.is_empty())
+        .or(s.vocals.as_ref().map(|v| v.sung.as_slice()))
+}
+
+/// When a song is sung over `sung`: where the voice first comes in and last
+/// ends, and its longest breaks in the order they come.
+fn voice_line(sung: &[(u32, u32)]) -> Option<String> {
+    let (first, last) = (sung.first()?, sung.last()?);
+    let mut breaks: Vec<(u32, u32)> = sung
         .windows(2)
         .map(|w| (w[0].1, w[1].0))
         .filter(|(from, to)| to - from >= BREAK_MS)
@@ -89,7 +97,7 @@ pub fn heard(card: &str, s: &Studied) -> String {
             true => tempo_line(now.bpm, now.key),
             false => line.into(),
         });
-        out.extend(s.vocals.as_ref().and_then(voice_line));
+        out.extend(stretches(s).and_then(voice_line));
         if new_sound {
             out.extend(sound_line(&now, singalong));
         }
@@ -99,7 +107,30 @@ pub fn heard(card: &str, s: &Studied) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::studied::Vocals;
     use super::*;
+
+    /// **What rekordbox heard is said before the timed words**, which serve
+    /// when it heard no voice.
+    #[test]
+    fn the_heard_voice_comes_before_the_words() {
+        let mut s = sung(&[(12_400, 60_000)]);
+        let analysed = |stretches: &str| {
+            serde_json::from_str(&format!(
+                "{{\"bpm\":128.0,\"bpm_range\":[128.0,128.0],\"key\":null,\"first_beat_ms\":0.0,\
+                 \"last_beat_ms\":9,\"mood\":null,\"energy\":0.5,\"phrases\":[],\"cues\":[],\
+                 \"arrives\":null,\"sung\":{stretches},\
+                 \"levels\":{{\"low\":\"\",\"mid\":\"\",\"high\":\"\",\"held\":\"\"}}}}"
+            ))
+            .unwrap()
+        };
+        s.analysis = Some(analysed("[[14000,62000]]"));
+        assert!(heard(CARD, &s).contains("\nVoice: comes in at 0:14, ends at 1:02.\n"));
+        for none in ["[]", "null"] {
+            s.analysis = Some(analysed(none));
+            assert!(heard(CARD, &s).contains("\nVoice: comes in at 0:12, ends at 1:00.\n"));
+        }
+    }
 
     const CARD: &str = "# A – B\n\nNYE Ascent rank #1 of 1, house.\nTempo unknown. Key unknown.\nNo research on file: only its rank and stage are known.\n";
 

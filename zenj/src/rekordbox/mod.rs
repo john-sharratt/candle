@@ -30,6 +30,7 @@ pub mod shot;
 pub mod spotify_log;
 pub mod sqlcipher;
 pub mod study;
+pub mod vocal;
 pub mod wal;
 
 pub use analysis::{analyse, Analysis};

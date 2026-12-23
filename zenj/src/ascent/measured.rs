@@ -94,6 +94,9 @@ pub struct Measured {
     /// The first beat of the first bar whose every beat holds its mids: where
     /// its voice or its melody comes in.
     pub arrives: Option<u32>,
+    /// The stretches a voice is in front, in milliseconds from its start, as
+    /// rekordbox's vocal detection hears it; none when that was off.
+    pub sung: Option<Vec<(u32, u32)>>,
     pub levels: Levels,
 }
 
@@ -110,6 +113,7 @@ impl Measured {
             phrases: a.phrases.iter().map(|p| (p.kind, p.start, p.end)).collect(),
             cues: a.cues.iter().map(|c| (c.pad, c.beat)).collect(),
             arrives: a.sound.arrives(0),
+            sung: a.sung.clone(),
             levels: Levels::of(&a.sound.beats),
         }
     }
@@ -117,7 +121,7 @@ impl Measured {
     /// It as JSON, the phrases, the cues and each band on lines of their own.
     pub fn written(&self) -> String {
         let mut out = serde_json::to_string(self).unwrap_or_default();
-        for field in ["phrases", "cues", "levels", "mid", "high", "held"] {
+        for field in ["phrases", "cues", "sung", "levels", "mid", "high", "held"] {
             let field = format!("\"{field}\":");
             out = out.replacen(&format!(",{field}"), &format!(",\n    {field}"), 1);
         }
@@ -218,6 +222,7 @@ mod tests {
             path: None,
             last_beat_ms: 3525,
             sound: Sound::from_beats(beats),
+            sung: Some(vec![(2_025, 4_000)]),
         };
         let m = Measured::of(&a, Camelot::parse("Dm"));
         let written = m.written();
@@ -226,6 +231,7 @@ mod tests {
             r#"{"bpm":120.0,"bpm_range":[119.5,120.5],"key":"7A","first_beat_ms":25.0,"last_beat_ms":3525,"mood":"high","energy":0.74,
     "phrases":[["intro",0,4],["chorus",4,8]],
     "cues":[[2,4.0]],"arrives":4,
+    "sung":[[2025,4000]],
     "levels":{"low":"10ff",
     "mid":"20c8",
     "high":"0864",

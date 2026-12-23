@@ -8,9 +8,11 @@
 //! | `PCOB` | DAT | the cue points, memory and hot (`PCPT` entries) |
 //! | `PSSI` | EXT | the phrases, masked since rekordbox 6 |
 //! | `PWV7` | 2EX | the three-band detail waveform: 150 columns a second, each mid, high, low |
+//! | `PVDI` | 2EX | how surely a voice is heard, through the track ([`super::vocal`]) |
 //!
 //! Layouts after Deep Symmetry's `crate-digger` analysis.
 
+use super::vocal::Voice;
 use crate::music::sound::Column;
 use crate::music::{HotCue, Phrase, PhraseKind};
 
@@ -59,6 +61,8 @@ pub struct Anlz {
     ///
     /// [`COLUMNS_PER_SECOND`]: crate::music::sound::COLUMNS_PER_SECOND
     pub bands: Vec<Column>,
+    /// Where a voice is heard; none when vocal detection was off.
+    pub voice: Option<Voice>,
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
@@ -234,6 +238,7 @@ pub fn parse(file: &[u8]) -> Result<Anlz, String> {
             b"PCOB" => out.cues.extend(cues(tag).unwrap_or_default()),
             b"PSSI" => out.phrases = phrases(tag),
             b"PWV7" => out.bands = bands(tag).unwrap_or_default(),
+            b"PVDI" => out.voice = Voice::read(tag),
             _ => {}
         }
     }

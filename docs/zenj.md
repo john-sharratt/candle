@@ -503,6 +503,9 @@ a song keep their own ranks and one recording from any service is one rank.
     (`deck::listed`). It serves until the song is analysed. Spotify gives rekordbox another id than
     its Web API for some recordings, so a song whose id no row has takes the id of the row of its
     name (`ascent::listing`): that is the one its analysis is kept under.
+  - The `analysis` says when a voice is in front too (`sung`, from `PVDI`, §5.4). It is heard in the
+    very audio the decks play, so the cards say it before the timed words, which serve while a song
+    is not analysed.
   - `zenj ascent` puts it on the cards, where Zen reads it (`ascent::heard`): the tempo and key where
     none was published, whether the song is sung, and a line saying when — `Voice: comes in at 0:12,
     ends at 3:04; silent 1:30–2:05.`
@@ -615,12 +618,13 @@ research agree on:
   only strike them — a clap or a snare is a few columns of a beat — so a beat's held mids, the
   median of its columns' mids, carry what plays over the drums. A beat is silent under a quarter of
   the track's typical loudness, full from 60% of its fullest held mids, clean when neither; the
-  track arrives on the first bar whose every beat is full. rekordbox's own vocal positions are not
-  stored: it draws its vocal line at display time (`VocalPositionFullBuilder`) against per-track
-  thresholds kept in `PWVC`, three values rising together across tracks — sensitivities, not bands;
-  measured on the library's tracks, mids over them fire on claps and stay quiet through whole bars
-  of held mids, so zenj does not use them. `zenj anlz <ANLZ0000.DAT>` prints a track's sound bar by bar with each beat's
-  verdict. Entry points fall every four bars and on every phrase, up to the arrival — or, with no
+  track arrives on the first bar whose every beat is full. The `.2EX`'s `PWVC` is no help: its three
+  values rise together across tracks — sensitivities, not bands — and mids over them fire on claps
+  and stay quiet through whole bars of held mids. A track analysed with vocal detection on (§6.4)
+  also has `PVDI` there: 21.5 values a second from 0 to 4, how surely a voice is heard
+  (`rekordbox::vocal`, found 2026-12-24 on 7.2.20). It goes to the ranked songs' cards (§5.2);
+  the entry point is still judged from the bands. `zenj anlz <ANLZ0000.DAT>` prints a track's sound
+  bar by bar with each beat's verdict. Entry points fall every four bars and on every phrase, up to the arrival — or, with no
   sound read, the end of the intro. Warming up, the earliest clean point is taken,
   the track's whole lead-in under the outro; at the peak (the night's target energy 0.7 or more)
   the latest, the shortest run to where the track arrives. A silent lead-in is never looped. With no
