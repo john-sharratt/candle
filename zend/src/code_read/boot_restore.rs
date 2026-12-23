@@ -16,11 +16,14 @@ use candle_conversation::files::names::chunk_name;
 use candle_conversation::{RecordedChain, RecordedMember};
 
 use super::*;
+use crate::files::sealing_build::{sealed_by_newer, this_build};
 use crate::files::FILES_COLLECTION;
 
-/// The chain a record names, as a restore takes it.
-fn chain_of_record(record: &FileRecord) -> RecordedChain {
+/// The chain a record names, as a restore takes it: at the addresses it names
+/// when a newer build than this one sealed it (`files::sealing_build`).
+pub(super) fn chain_of_record(record: &FileRecord) -> RecordedChain {
     RecordedChain {
+        as_recorded: sealed_by_newer(record, this_build()),
         members: record
             .chunks
             .iter()
@@ -123,6 +126,7 @@ mod tests {
                     member: member(5, 700),
                 },
             ],
+            sealed_by: this_build(),
         };
         let chain = chain_of_record(&record);
         assert_eq!(
@@ -135,6 +139,15 @@ mod tests {
                 ("candle/a.rs@ab12#1-200", member(3, 0).address, 2900),
                 ("candle/a.rs@ab12#201-260", member(5, 0).address, 700),
             ]
+        );
+        assert!(!chain.as_recorded, "this build's own record is checked");
+        let newer = FileRecord {
+            sealed_by: this_build() + 1,
+            ..record
+        };
+        assert!(
+            chain_of_record(&newer).as_recorded,
+            "a newer build's is taken as it stands"
         );
     }
 }

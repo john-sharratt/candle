@@ -95,6 +95,7 @@ mod tests {
                 lang: "rs".into(),
                 branches: vec!["main".into()],
                 chunks: vec![chunk(1, 10, 30), chunk(11, 20, 12)],
+                sealed_by: 0,
             },
         )
         .unwrap();

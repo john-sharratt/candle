@@ -52,6 +52,12 @@ pub struct RecordedMember {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecordedChain {
     pub members: Vec<RecordedMember>,
+    /// Restore the members at the addresses the record names, whatever prompt
+    /// they were sealed behind: a record a newer build sealed, which a member
+    /// still running an older build takes as it stands rather than sealing the
+    /// file again behind its own prompt (`docs/provenance_system_collection.md`
+    /// §12 D15).
+    pub as_recorded: bool,
 }
 
 /// One chain's walk: the members it has installed, and whether it is still
@@ -96,7 +102,7 @@ impl Sequence {
                     continue;
                 };
                 let t_check = Instant::now();
-                let restorable = self.restorable(&prefix, &prompt, walk, member);
+                let restorable = self.restorable(&prefix, &prompt, walk, member, chain.as_recorded);
                 check += t_check.elapsed();
                 let Some((stream_id, tokens)) = restorable else {
                     walk.alive = false;
@@ -178,19 +184,24 @@ impl Sequence {
     /// The stream and tokens of `member`, the next of `walk`'s chain, when it
     /// is persisted at the address the collection's frame gives it and its
     /// stream holds the tokens that address names. `prompt` is the chain every
-    /// member's address starts with ([`Sequence::address_start`]).
+    /// member's address starts with ([`Sequence::address_start`]). `as_recorded`
+    /// takes the address the record names without asking the frame for it
+    /// ([`RecordedChain::as_recorded`]).
     fn restorable(
         &self,
         prefix: &MembersPrefix,
         prompt: &ContentChain,
         walk: &Walk,
         member: &RecordedMember,
+        as_recorded: bool,
     ) -> Option<(StreamId, TokenBuffer)> {
-        let through = walk.through + member.tokens;
-        let past_prompt = prefix.addressed_past_prompt(through, &walk.installed);
-        let chain = chain_on(&self.substrate, prompt.clone(), &past_prompt).prefix();
-        if shared_section_prefix(chain) != member.address.prefix_hash {
-            return None;
+        if !as_recorded {
+            let through = walk.through + member.tokens;
+            let past_prompt = prefix.addressed_past_prompt(through, &walk.installed);
+            let chain = chain_on(&self.substrate, prompt.clone(), &past_prompt).prefix();
+            if shared_section_prefix(chain) != member.address.prefix_hash {
+                return None;
+            }
         }
         let stream = section_stream_id(member.address);
         if !self.substrate.section_stream_is_persisted(stream) {

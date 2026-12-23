@@ -11,6 +11,7 @@ use candle_conversation::files::{Chunk, ChunkRecord, FileRecord, FileUnit, Membe
 use candle_conversation::projection::SectionId;
 use candle_conversation::{MemberSpec, SealedMember, Sequence};
 
+use super::sealing_build::this_build;
 use super::sections::sections;
 use super::FILES_COLLECTION;
 
@@ -58,6 +59,7 @@ pub fn record_of(source: &FileSource<'_>, chunks: &[Chunk], sealed: &[SealedMemb
                 },
             })
             .collect(),
+        sealed_by: this_build(),
     }
 }
 

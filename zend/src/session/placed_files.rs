@@ -136,6 +136,7 @@ mod tests {
             chunks: [span(1, 200), span(201, 400), span(401, 600)]
                 .map(|lines| ChunkRecord { lines, member })
                 .to_vec(),
+            sealed_by: 0,
         }
     }
 

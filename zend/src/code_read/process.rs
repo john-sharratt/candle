@@ -12,7 +12,9 @@ use super::*;
 use candle_conversation::files::FileRecord;
 use candle_conversation::projection::PrefixItem;
 
+use super::boot_restore::chain_of_record;
 use crate::files::lead::lead_of;
+use crate::files::sealing_build::{sealed_by_newer, this_build};
 use crate::files::{replaced_members, FILES_COLLECTION};
 use crate::ingest_holdoff;
 
@@ -132,6 +134,32 @@ pub(super) fn process_one_file(
         lang: extension_of(&file.path),
         branches: &file.branches,
     };
+    // **A newer build's seal is restored as it stands** (`files::sealing_build`):
+    // sealed again here behind this build's prompt, its record would replace
+    // the newer one, whose members the newer build would then seal again.
+    if let Some(prior) = records::of_path(&conversation, &file.path)
+        .into_iter()
+        .find(|r| r.content_key == job.key && sealed_by_newer(r, this_build()))
+    {
+        match base.restore_member_chains(FILES_COLLECTION, &[chain_of_record(&prior)]) {
+            Ok(whole) if whole.first() == Some(&true) => {
+                tracing::debug!(
+                    target: "zend::code_read::ingest",
+                    file = %file.path,
+                    sealed_by = prior.sealed_by,
+                    "restored a newer build's seal of the file as it stands",
+                );
+                ctx.retrieval.mark_stale();
+                return Ok(());
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(
+                target: "zend::code_read::ingest",
+                file = %file.path,
+                "restoring a newer build's seal failed; sealed here instead: {e}",
+            ),
+        }
+    }
     // Sealed behind its repository's listing, so each section is computed
     // as a part of that repository (`files::lead`).
     let lead = lead_of(&conversation, &file.path, &file.branches);

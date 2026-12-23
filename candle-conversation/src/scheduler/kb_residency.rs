@@ -6,8 +6,9 @@
 //! the range during the request, those the shadow scan read since the last
 //! boundary first. Each resident section's index pages are held in the slot's
 //! pool at the sampled layers — the rows the shadow scan rates it by at every
-//! step — and its K/V is lifted hot, so the step that admits it places it
-//! without a PCIe or redo-log wait. The lift is priced as a rebuild's is: below
+//! step — and its K/V is lifted hot from RAM, so the step that admits it places
+//! it without a PCIe wait; a section whose K/V is on disk alone is lifted by the
+//! step that admits it, never at a boundary. The lift is priced as a rebuild's is: below
 //! the decode floor the pages are pooled and the K/V stays where it is. The
 //! pages come from the sections' page cache (`section_pages`), never the log:
 //! on a model the shadow scan rates sections for, a section whose page this
@@ -122,8 +123,19 @@ impl Scheduler {
             }
         }
         drop(items);
-        // Their K/V, while the decodes keep their weights.
-        let ids: Vec<SectionId> = residents.iter().map(|r| r.id).collect();
+        // Their K/V, while the decodes keep their weights — **from RAM only**.
+        // A resident section whose K/V is on disk alone is lifted by the step
+        // that admits it: read from the redo log here, at every boundary, the
+        // lift held the wave thread 0.15-2.2 s for sections most of which never
+        // entered (BlackWorld, 2026-12-23, 189 residents after a restart).
+        let ids: Vec<SectionId> = {
+            let read = conversation.read();
+            residents
+                .iter()
+                .map(|r| r.id)
+                .filter(|&id| read.section_tier_state(id).is_some_and(|t| t.hot || t.warm))
+                .collect()
+        };
         let lift = self.projection_lift(conversation, &ids, &[]);
         let lifted = self.decode_floor_holds_after(lift);
         if lifted {
