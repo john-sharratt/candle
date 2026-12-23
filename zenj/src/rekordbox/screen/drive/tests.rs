@@ -182,7 +182,7 @@ fn a_dialog_is_read_and_closed_by_escape() {
         "Update",
         &["A new version is out"],
         true,
-        &["Later"],
+        &["Update now"],
     ));
     assert_eq!(
         d.ready().map(|_| ()),
@@ -191,11 +191,12 @@ fn a_dialog_is_read_and_closed_by_escape() {
             text: vec![
                 "Update".into(),
                 "A new version is out".into(),
-                "Later".into()
+                "Update now".into()
             ]
         })
     );
     assert_eq!(d.dismiss(), Ok(vec!["Update".to_string()]));
+    assert_eq!(d.ui.answered, ["Escape"]);
     assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
 }
 
@@ -240,6 +241,63 @@ fn what_rekordbox_opens_with_is_cleared() {
     assert_eq!(d.ui.answered, ["Yes"]);
 }
 
+/// **rekordbox at work is waited out, never cancelled**: the STEMS data
+/// downloading, whose one button is Cancel; one that takes longer than a
+/// caller waits is said, and left to go on.
+#[test]
+fn rekordbox_at_work_is_waited_out() {
+    let mut d = drive();
+    let mut works = Dialog::new(
+        "Downloading STEMS Engine",
+        &["73629696 / 146251127[Bytes]"],
+        true,
+        &["Cancel"],
+    );
+    works.modal = true;
+    works.lasts = Some(5);
+    d.ui.dialogs.push(works.clone());
+    assert_eq!(d.dismiss(), Ok(vec![]));
+    works.lasts = None;
+    d.ui.dialogs.push(works);
+    assert_eq!(
+        d.dismiss(),
+        Err(Fault::Unready(
+            "rekordbox is at work: Downloading STEMS Engine / 73629696 / 146251127[Bytes] / Cancel"
+                .into()
+        ))
+    );
+    assert!(d.ui.answered.is_empty());
+}
+
+/// **A notice with no cross is closed by its button**, read `0K`: asked to
+/// close, it took rekordbox with it.
+#[test]
+fn a_notice_with_no_cross_is_closed_by_its_button() {
+    let mut d = drive();
+    d.ui.dialogs.push(Dialog::new(
+        "iTunes xml notice",
+        &["Settings must be configured to display the iTunes library."],
+        false,
+        &["0K"],
+    ));
+    assert_eq!(d.dismiss(), Ok(vec!["iTunes xml notice".to_string()]));
+    assert!(d.ui.running);
+    assert_eq!(d.ui.answered, ["0K"]);
+}
+
+/// **A notice that another source's icon shows is closed, and the search for
+/// the source goes on.**
+#[test]
+fn a_notice_on_the_way_to_a_source_is_closed() {
+    let mut d = drive();
+    d.ui.dialog_at_click = Some((
+        1,
+        Dialog::new("iTunes xml notice", &["iTunes Library"], false, &["OK"]),
+    ));
+    assert!(d.source(Source::Tidal).is_ok());
+    assert_eq!(d.ui.answered, ["OK"]);
+}
+
 /// **A modal dialog behind another is closed first**: the one in front does
 /// not go, so the one that holds it up is tried.
 #[test]
@@ -275,12 +333,13 @@ fn a_dialog_with_only_exit_is_left_and_said() {
 }
 
 /// **A dialog that comes up mid-way stops the command** (I58): it comes up
-/// at the second click; the command says it, and does not click on.
+/// as a folder is opened; the command says it, and does not click on.
 #[test]
 fn a_dialog_mid_way_stops_the_command() {
     let mut d = drive();
+    d.source(Source::Tidal).unwrap();
     d.ui.dialog_at_click = Some((
-        2,
+        d.ui.clicks + 1,
         Dialog::new("Sign in", &["Sign in to TIDAL"], true, &["Cancel"]),
     ));
     let r = d.open_playlist(Source::Tidal, "NYE Next");

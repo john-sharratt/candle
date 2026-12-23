@@ -16,12 +16,14 @@
 //! | [`keys`] | the keys pressed and memory looked at, by the MIDI hands |
 //! | [`midi_hands`] | the browse keys as hands, steered by memory |
 //! | [`live_keys`] | rekordbox's own keys and memory |
+//! | [`clearing`] | rekordbox's dialogs closed before each key |
 //! | [`screen_hands`] | the screen's commands as hands |
 //! | [`runner`] | a scenario's goals reached in order, judged, retried |
 //! | [`load`] | the browser made ready to load the next track |
 //! | [`target`] | a song named by where it is: `Spotify/NYE 2027/Rihanna` |
 //! | [`inventory`] | every source's playlists and rows, as the hands read them |
 
+pub mod clearing;
 pub mod eyes;
 #[cfg(test)]
 pub mod fake_keys;

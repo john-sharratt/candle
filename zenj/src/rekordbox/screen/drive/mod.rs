@@ -57,7 +57,17 @@ const SAFE: [&str; 7] = ["OK", "Close", "Cancel", "Later", "Not now", "Skip", "N
 /// theirs, and the button that answers them: `No` to the STEMS data switches
 /// stems off, which a mix mutes voices with (§5.3), and leaving the analysis
 /// settings leaves a stream unanalysed.
-const ANSWERS: [(&str, &str); 2] = [("STEMS Engine", "Yes"), ("Analysis Setting", "OK")];
+const ANSWERS: [(&str, &str); 2] = [
+    ("No data for STEMS Engine", "Yes"),
+    ("Analysis Setting", "OK"),
+];
+/// Words of a dialog that shows rekordbox at work and goes when it is done:
+/// waited out, since its button cancels the work.
+const BUSY: [&str; 2] = ["Downloading", "Preparing"];
+/// How long one is waited out, between looks and in all: within what a
+/// caller waits for an answer. What is left goes on by itself.
+const BUSY_LOOK_MS: u64 = 1000;
+const BUSY_MS: u64 = 15_000;
 /// The button that quits rekordbox, never pressed; a dialog with it and no
 /// safe one is not closed either, since its cross may quit too.
 const QUITS: &str = "Exit";
@@ -187,27 +197,30 @@ fn said(v: &View, d: &Shown) -> Fault {
 
 /// Where dialog `d` of `v` has a button of one of `words`. A button is a line
 /// of its own, its words those asked for exactly: "No" is not found inside
-/// another word.
+/// another word. An O is read as a nought at times (`0K`, BlackWorld,
+/// 2026-12-23), so the two are one.
 fn button(v: &View, d: &Shown, words: &[&str]) -> Option<(i32, i32)> {
+    let word = |s: &str| plain(s).replace('0', "o");
     v.read
         .lines
         .iter()
         .filter(|l| inside(d.at, l.at))
-        .find(|l| words.iter().any(|w| plain(w) == plain(&l.text)))
+        .find(|l| words.iter().any(|w| word(w) == word(&l.text)))
         .map(|l| l.at.centre())
+}
+
+/// Whether dialog `d` of `v` has `words` in its title or on it.
+fn holds(v: &View, d: &Shown, words: &str) -> bool {
+    std::iter::once(&d.title)
+        .chain(&text_in(v, d.at))
+        .any(|t| plain(t).contains(&plain(words)))
 }
 
 /// The button that answers dialog `d` of `v`, if it is one of [`ANSWERS`].
 fn answer(v: &View, d: &Shown) -> Option<&'static str> {
-    let said = text_in(v, d.at);
-    let holds = |words: &str| {
-        std::iter::once(&d.title)
-            .chain(&said)
-            .any(|t| plain(t).contains(&plain(words)))
-    };
     ANSWERS
         .iter()
-        .find(|(words, _)| holds(words))
+        .find(|(words, _)| holds(v, d, words))
         .map(|(_, with)| *with)
 }
 
@@ -280,7 +293,7 @@ impl<U: Ui> Drive<U> {
     pub fn dismiss(&mut self) -> Result<Vec<String>, Fault> {
         let mut closed = Vec::new();
         for _ in 0..DIALOGS {
-            let v = self.view()?;
+            let v = self.idle()?;
             let up: Vec<Shown> = dialogs(&v.windows).into_iter().cloned().collect();
             if up.is_empty() {
                 return Ok(closed);
@@ -310,6 +323,27 @@ impl<U: Ui> Drive<U> {
         Err(Fault::NoEffect("closing rekordbox's dialogs".into()))
     }
 
+    /// The screen with no dialog showing rekordbox at work ([`BUSY`]), each
+    /// waited out; one still up after [`BUSY_MS`] is said.
+    fn idle(&mut self) -> Result<View, Fault> {
+        let mut waited = 0;
+        loop {
+            let v = self.view()?;
+            let works = dialogs(&v.windows)
+                .into_iter()
+                .find(|d| BUSY.iter().any(|w| holds(&v, d, w)))
+                .map(|d| text_in(&v, d.at).join(" / "));
+            let Some(works) = works else {
+                return Ok(v);
+            };
+            if waited >= BUSY_MS {
+                return Err(Fault::Unready(format!("rekordbox is at work: {works}")));
+            }
+            self.ui.wait(BUSY_LOOK_MS);
+            waited += BUSY_LOOK_MS;
+        }
+    }
+
     /// Dialog `d` of `v` answered by its button `with`: it has gone, or no
     /// longer asks — rekordbox may put what follows in the same window.
     fn answer_with(&mut self, v: &View, d: &Shown, with: &str) -> Result<(), Fault> {
@@ -325,23 +359,27 @@ impl<U: Ui> Drive<U> {
         }
     }
 
-    /// Dialog `d` of `v` closed: by its cross, else by Escape, else by a
-    /// button that closes without harm. One with none of them, or whose cross
-    /// may quit rekordbox, is a fault.
+    /// Dialog `d` of `v` closed: by its cross when it has one, else by a
+    /// button that closes without harm, else by Escape. One that none of them
+    /// closes, or whose cross may quit rekordbox, is a fault.
     fn shut(&mut self, v: &View, d: &Shown) -> Result<(), Fault> {
         let safe = button(v, d, &SAFE);
         if safe.is_none() && button(v, d, &[QUITS]).is_some() {
             return Err(said(v, d));
         }
-        self.ui.close(d).map_err(Fault::Ui)?;
-        if self.gone(d)? {
-            return Ok(());
+        if d.cross {
+            self.ui.close(d).map_err(Fault::Ui)?;
+            if self.gone(d)? {
+                return Ok(());
+            }
+        }
+        if let Some(at) = safe {
+            self.click(at)?;
+            if self.gone(d)? {
+                return Ok(());
+            }
         }
         self.ui.escape(d).map_err(Fault::Ui)?;
-        if self.gone(d)? {
-            return Ok(());
-        }
-        self.click(safe.ok_or_else(|| said(v, d))?)?;
         match self.gone(d)? {
             true => Ok(()),
             false => Err(said(v, d)),
@@ -428,7 +466,14 @@ impl<U: Ui> Drive<U> {
             for _ in 0..2 {
                 self.click(at)?;
                 self.ui.wait(SETTLE_MS);
-                let v = self.ready()?;
+                // Another source's icon may show a notice, as iTunes' does.
+                let v = match self.ready() {
+                    Err(Fault::Dialog { .. }) => {
+                        self.dismiss()?;
+                        self.ready()?
+                    }
+                    v => v?,
+                };
                 let after = Browser::of(&v.read).tree;
                 if let Some(v) = self.showing(v, source)? {
                     self.icons.insert(source, at);

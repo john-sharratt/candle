@@ -66,8 +66,11 @@ pub struct Dialog {
     pub says: Vec<String>,
     /// Whether Escape closes it.
     pub escape: bool,
-    /// Whether the cross in its title bar closes it.
+    /// Whether it has a cross in its title bar, which closes it. One without
+    /// asked to close quits rekordbox, as on BlackWorld.
     pub cross: bool,
+    /// How many waits it goes after by itself, showing rekordbox at work.
+    pub lasts: Option<u32>,
     /// Whether it holds the others up: they take nothing, and Escape is its.
     pub modal: bool,
     pub at: Rect,
@@ -81,6 +84,7 @@ impl Dialog {
             says: says.iter().map(|s| s.to_string()).collect(),
             escape,
             cross: false,
+            lasts: None,
             modal: false,
             at: DIALOG_AT,
             buttons: buttons.iter().map(|s| s.to_string()).collect(),
@@ -380,12 +384,14 @@ impl Fake {
                 title: d.title.clone(),
                 class: "JUCE".into(),
                 at: d.at,
+                cross: d.cross,
             })
             .collect();
         out.push(Shown {
             title: self.title.clone(),
             class: "JUCE".into(),
             at: Rect::new(0, 0, 2575, 1388),
+            cross: true,
         });
         out
     }
@@ -530,6 +536,7 @@ impl Ui for Fake {
     }
 
     fn close(&mut self, d: &Shown) -> Result<(), String> {
+        self.running &= d.cross;
         let n = self.taker(d.at);
         if let Some(n) = n.filter(|n| self.dialogs[*n].at == d.at && self.dialogs[*n].cross) {
             self.dialogs.remove(n);
@@ -553,7 +560,12 @@ impl Ui for Fake {
         Ok(())
     }
 
-    fn wait(&mut self, _ms: u64) {}
+    fn wait(&mut self, _ms: u64) {
+        for d in &mut self.dialogs {
+            d.lasts = d.lasts.map(|n| n.saturating_sub(1));
+        }
+        self.dialogs.retain(|d| d.lasts != Some(0));
+    }
 
     fn read_closely(&mut self, _view: &View, r: Rect) -> Result<Read, String> {
         let mut read = self.read(true);

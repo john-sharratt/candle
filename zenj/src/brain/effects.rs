@@ -23,6 +23,7 @@ use crate::deck::offsets::DeckChains;
 use crate::music::Profile;
 use crate::next::{Next, Source};
 use crate::rekordbox::hands_lock::{take, WAIT};
+use crate::rekordbox::scenario::clearing::Clearing;
 use crate::rekordbox::scenario::eyes::Memory;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::inventory::Inventory;
@@ -32,7 +33,6 @@ use crate::rekordbox::scenario::midi_hands::{MidiHands, Surveyed};
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::screen_hands::ScreenHands;
 use crate::rekordbox::scenario::target::Target;
-use crate::rekordbox::screen::dialogs::{dialogs, shown};
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
 use crate::zen::Zen;
@@ -101,14 +101,17 @@ pub struct World {
 }
 
 impl World {
-    /// The browse keys, steered by rekordbox's memory.
+    /// The browse keys, steered by rekordbox's memory, its dialogs cleared
+    /// before each.
     fn midi(
         vt: Option<Vtables>,
         chains: Vec<DeckChains>,
         commands: Sender<Command>,
         inventory: Arc<Mutex<Inventory>>,
+        clearing: Arc<Mutex<Clearing>>,
     ) -> Result<MidiHands<LiveKeys>, String> {
         let press: Press = Box::new(move |b| {
+            clearing.lock().unwrap_or_else(|p| p.into_inner()).clear();
             commands
                 .send(Command::Press(b))
                 .map_err(|_| "the conductor has stopped".to_string())
@@ -134,32 +137,20 @@ impl World {
         let exe = self.exe.clone();
         tokio::task::spawn_blocking(move || {
             let worked = take(&hands, who, WAIT).and_then(|_held| {
-                let blocked = cleared(&exe).err();
-                World::midi(vt, chains, commands, inventory.clone())
+                let clearing = Arc::new(Mutex::new(Clearing::of(&exe)));
+                World::midi(vt, chains, commands, inventory.clone(), clearing.clone())
                     .and_then(|mut h| work(&mut h))
-                    .map_err(|e| match blocked {
-                        Some(why) => format!("{e} ({why})"),
-                        None => e,
+                    .map_err(|e| {
+                        clearing
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .explain(e)
                     })
             });
             keep(&inventory, &path);
             done(worked);
         });
     }
-}
-
-/// Any dialog of rekordbox's closed, since none lets a browse key through;
-/// why not, if one stays. The screen is worked only when Windows lists a
-/// dialog, so the keys alone still serve while the desktop is locked.
-fn cleared(exe: &str) -> Result<(), String> {
-    if dialogs(&shown(exe)?).is_empty() {
-        return Ok(());
-    }
-    let closed = Drive::new(Screen::new(exe))
-        .dismiss()
-        .map_err(|f| f.to_string())?;
-    tracing::info!(?closed, "rekordbox's dialogs closed");
-    Ok(())
 }
 
 /// `inventory` kept at `path`; a fault said.
@@ -211,7 +202,8 @@ impl Effects for World {
             };
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
             let goals = ready_to_load(source, &song);
-            let ran = match World::midi(vt, chains, commands, inventory.clone()) {
+            let clearing = Arc::new(Mutex::new(Clearing::of(&screen.drive.ui.exe)));
+            let ran = match World::midi(vt, chains, commands, inventory.clone(), clearing) {
                 Ok(mut midi) => run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait),
                 Err(e) => {
                     tracing::warn!("the browse keys cannot be steered ({e}): the screen alone");

@@ -15,6 +15,10 @@ pub struct Shown {
     pub title: String,
     pub class: String,
     pub at: Rect,
+    /// Whether it has a title bar with a cross. One without must not be asked
+    /// to close: rekordbox took that of a notice of its own as its own, and
+    /// quit (BlackWorld, 2026-12-23).
+    pub cross: bool,
 }
 
 /// The main window's title.
@@ -43,11 +47,16 @@ pub fn dialogs(windows: &[Shown]) -> Vec<&Shown> {
 
 #[cfg(windows)]
 mod windows_list {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowTextW};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetWindowLongW, GetWindowTextW, GWL_STYLE, WS_CAPTION, WS_SYSMENU,
+    };
 
     use super::super::super::process::id_of;
     use super::super::desktop::windows_of;
     use super::Shown;
+
+    /// The style of a window with a title bar and its cross.
+    const CROSSED: u32 = WS_CAPTION | WS_SYSMENU;
 
     /// rekordbox's visible windows, the topmost first, with their titles.
     pub fn shown(exe: &str) -> Result<Vec<Shown>, String> {
@@ -57,7 +66,7 @@ mod windows_list {
             .map(|(hwnd, at)| {
                 // SAFETY: a window found a moment ago, read into buffers sized
                 // for the calls; one gone since reads as empty.
-                let (title, class) = unsafe {
+                let (title, class, style) = unsafe {
                     let mut t = [0u16; 256];
                     let tn = GetWindowTextW(hwnd, t.as_mut_ptr(), t.len() as i32).max(0) as usize;
                     let mut c = [0u16; 128];
@@ -65,9 +74,15 @@ mod windows_list {
                     (
                         String::from_utf16_lossy(&t[..tn]),
                         String::from_utf16_lossy(&c[..cn]),
+                        GetWindowLongW(hwnd, GWL_STYLE) as u32,
                     )
                 };
-                Shown { title, class, at }
+                Shown {
+                    title,
+                    class,
+                    at,
+                    cross: style & CROSSED == CROSSED,
+                }
             })
             .collect())
     }
@@ -92,6 +107,7 @@ mod tests {
             title: title.into(),
             class: "JUCE_1a233720b02".into(),
             at,
+            cross: true,
         }
     }
 
