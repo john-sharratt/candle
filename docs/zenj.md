@@ -954,7 +954,9 @@ and `click` the whole desktop's, so it can be studied and answered. `zenj screen
 rekordbox's preferences are a plain XML file (`rekordbox6/rekordbox3.settings`, `<VALUE name="…"
 val="…"/>` lines) that ZenJ sets while rekordbox is closed (`rekordbox::settings`), as it puts its
 MIDI mapping in: stems on (`TrackSeparationEnable`, off on BlackWorld as found, which the stem
-fallback of §5.3 needs). Ableton Link's switch is not among them, so it is the screen's.
+fallback of §5.3 needs), and the analysis of every track loaded to cover its tempo, its phrases and
+where it is sung (`trackAnalysisSettingsBpm`, `…SongStruct`, `…VocalDetect`; the last off as
+found). Ableton Link's switch is not among them, so it is the screen's.
 
 For the browser in memory — where its source, its tree's selection and its list's rows are kept, so a
 night needs no screen at all — `zenj offsets find <class> [depth]` lists every global of rekordbox's

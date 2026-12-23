@@ -287,7 +287,7 @@ mod tests {
         assert!(
             c.rekordbox
                 .program
-                .ends_with("rekordbox 7.2.19/rekordbox.exe"),
+                .ends_with("rekordbox 7.2.20/rekordbox.exe"),
             "the release the offsets are for: {}",
             c.rekordbox.program.display()
         );

@@ -10,8 +10,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What ZenJ has rekordbox open with: its stems on, which the entry loop's
-/// stem mutes need (§5.3).
-pub const WANTED: [(&str, &str); 1] = [("TrackSeparationEnable", "1")];
+/// stem mutes need (§5.3); and every track it loads measured whole — its
+/// tempo and grid, its phrases, and where it is sung.
+pub const WANTED: [(&str, &str); 4] = [
+    ("TrackSeparationEnable", "1"),
+    ("trackAnalysisSettingsBpm", "1"),
+    ("trackAnalysisSettingsSongStruct", "1"),
+    ("trackAnalysisSettingsVocalDetect", "1"),
+];
 
 /// The settings file beside rekordbox's MIDI mappings folder
 /// (`rekordbox6/MidiMappings`).
