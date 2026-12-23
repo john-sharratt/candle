@@ -26,8 +26,9 @@
 //! - `writer_tail`: the snapshot of writer-owned chunks kept across a rebuild.
 //!
 //! - `tests_bands`, `tests_front_evict`, `tests_sealed_tail`, `tests_slot_count`,
-//!   `tests_writer_region`: tests for the band tags, eviction, trimming, the
-//!   slot-count check and the writer boundary.
+//!   `tests_stale_pins`, `tests_writer_region`: tests for the band tags,
+//!   eviction, trimming, the slot-count check, the pins a stale mark lets go of
+//!   and the writer boundary.
 
 // Constants
 
@@ -174,6 +175,8 @@ mod tests_front_evict;
 mod tests_sealed_tail;
 #[cfg(test)]
 mod tests_slot_count;
+#[cfg(all(test, feature = "cuda"))]
+mod tests_stale_pins;
 #[cfg(test)]
 mod tests_writer_region;
 mod writer_region;

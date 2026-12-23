@@ -317,7 +317,16 @@ impl Scheduler {
                     continue;
                 }
                 match state.pending_mask.take() {
-                    Some(StepMask::Branch(set)) => configs[i].constrain_to(&set),
+                    Some(StepMask::Branch(set)) => {
+                        configs[i].constrain_to(&set);
+                        // Where the turn chooses between another call and
+                        // ending (`stencil::GoAgain`).
+                        configs[i].nudge = state
+                            .stencil
+                            .as_ref()
+                            .and_then(|d| d.nudge())
+                            .map(|n| n.clone().for_slot(id.0));
+                    }
                     Some(StepMask::Free {
                         opens_value,
                         barred,

@@ -49,8 +49,8 @@ use crate::scheduler::{Scheduler, SchedulerRequest, SettleReport};
 use crate::sequence_handle::SequenceId;
 use crate::stencil::{
     compile, compile_steps_tail, compile_think_tree, compile_tool_call_loop, held_branches,
-    held_branches_first, HeldRules, HeldValues, HfVocab, NeverTwice, OpeningCall, StencilTree,
-    ThinkMode, ThinkSteerEnvelope, TokenBytes, TokenId, ToolCallEnvelope, ToolSpec,
+    held_branches_first, GoAgain, HeldRules, HeldValues, HfVocab, NeverTwice, OpeningCall,
+    StencilTree, ThinkMode, ThinkSteerEnvelope, TokenBytes, TokenId, ToolCallEnvelope, ToolSpec,
     TriggerRegistry, ValueHolds,
 };
 use crate::tenant_rank::TenantRank;

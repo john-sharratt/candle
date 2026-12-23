@@ -23,7 +23,7 @@ use crate::line_ends::line_end_token_ids;
 use crate::models::Dialect;
 use crate::persistence::BoundSubstrate;
 use crate::projection::{CorruptTurnPolicy, LayerId};
-use crate::stencil::AllowedSet;
+use crate::stencil::{AllowedSet, Nudge};
 use crate::tenant_rank::TenantRank;
 use crate::token_buffer::TokenBuffer;
 use crate::tree::ConversationTreeConfig;

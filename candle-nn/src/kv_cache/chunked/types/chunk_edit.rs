@@ -9,9 +9,9 @@
 //! marked stale from it. Nothing here serialises or uploads: the next sync
 //! re-serialises what was marked, under the arena table it resolves, before
 //! anything reads the buffer. An entry changed in place takes its pin onto the
-//! chunk as it now stands at once, so the ground it named before goes back as
-//! soon as nothing else holds it; an entry past a stale mark keeps its pin
-//! until the sync re-takes it.
+//! chunk as it now stands at once, and every entry past a stale mark lets go
+//! of its pin with the mark, for the sync to take afresh, so the ground an edit
+//! drops goes back as soon as nothing else holds it.
 //!
 //! The writer's lengths are the one change that marks nothing. The decode
 //! kernel advances its writer entry's length on the device itself, and a commit

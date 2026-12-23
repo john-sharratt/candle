@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::driver::StencilDriver;
+use super::go_again::GoAgain;
 use super::held_arms::HeldBranches;
 use super::held_values::HeldValues;
 use super::never_twice::NeverTwice;
@@ -40,6 +41,9 @@ struct Binding {
     values: Option<Arc<HeldValues>>,
     /// The tools a walk calls at most once (see [`TriggerRegistry::never_twice`]).
     never_twice: Option<Arc<NeverTwice>>,
+    /// What nudges a walk toward another call (see
+    /// [`TriggerRegistry::go_again`]).
+    go_again: Option<Arc<GoAgain>>,
 }
 
 impl Binding {
@@ -52,6 +56,7 @@ impl Binding {
             unreasoned: None,
             values: None,
             never_twice: None,
+            go_again: None,
         }
     }
 }
@@ -204,6 +209,18 @@ impl TriggerRegistry {
         out
     }
 
+    /// A copy of this registry in which every walk `token` starts is nudged
+    /// toward another call by `rule` ([`StencilDriver::go_again`]). An unbound
+    /// `token` leaves the registry as it is.
+    #[must_use]
+    pub fn go_again(&self, token: TokenId, rule: Arc<GoAgain>) -> Self {
+        let mut out = self.clone();
+        if let Some(binding) = out.by_token.get_mut(&token) {
+            binding.go_again = Some(rule);
+        }
+        out
+    }
+
     /// The tree `token` starts, when it is a trigger.
     pub fn tree_for(&self, token: TokenId) -> Option<&Arc<StencilTree>> {
         self.by_token.get(&token).map(|b| &b.tree)
@@ -262,6 +279,9 @@ impl TriggerRegistry {
             }
             if let Some(tools) = &b.never_twice {
                 driver.never_twice(Arc::clone(tools));
+            }
+            if let Some(rule) = &b.go_again {
+                driver.go_again(Arc::clone(rule));
             }
             driver
         })

@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use super::go_again::{GoAgain, Nudge};
 use super::held_arms::HeldBranches;
 use super::held_values::HeldValues;
 use super::mask::AllowedSet;
@@ -41,6 +42,10 @@ pub struct StencilDriver {
     never_twice: Option<Arc<NeverTwice>>,
     /// The branch being written under a hold, if one is.
     hold: Option<ArmHold>,
+    /// What nudges the turn toward another call ([`Self::go_again`]).
+    go_again: Option<Arc<GoAgain>>,
+    /// The nudge on the step last returned ([`Self::nudge`]).
+    nudge: Option<Nudge>,
 }
 
 impl StencilDriver {
@@ -53,7 +58,22 @@ impl StencilDriver {
             held: None,
             never_twice: None,
             hold: None,
+            go_again: None,
+            nudge: None,
         }
+    }
+
+    /// Nudge the turn toward another call by `rule` at each choice between
+    /// one and ending ([`GoAgain`]).
+    pub fn go_again(&mut self, rule: Arc<GoAgain>) {
+        self.go_again = Some(rule);
+    }
+
+    /// The nudge the step last returned by [`Self::step`] is drawn under:
+    /// `Some` only at the first token of a choice between another call and
+    /// ending the turn, with both on offer.
+    pub fn nudge(&self) -> Option<&Nudge> {
+        self.nudge.as_ref()
     }
 
     /// Hold out of every name branch a tool of `tools` the walk has already
@@ -168,6 +188,7 @@ impl StencilDriver {
     /// run and calls `step` again; after `Branch`/`Free` it samples a token under
     /// the constraint and feeds it back via [`accept`](Self::accept).
     pub fn step(&mut self) -> StepMask {
+        self.nudge = None;
         loop {
             match self.session.next_action() {
                 StencilAction::Prefill(toks) => {
@@ -190,6 +211,7 @@ impl StencilDriver {
                         }
                         self.hold = None;
                     }
+                    self.nudge = self.nudge_on(&set);
                     return StepMask::Branch(set);
                 }
                 StencilAction::FreeDecode {
@@ -210,6 +232,16 @@ impl StencilDriver {
                 }
             }
         }
+    }
+
+    /// The nudge on a masked step offering `set`: the rule's, at the first
+    /// token of a choice that `set` leaves open. A branch a hold narrows is
+    /// the hold's and takes none.
+    fn nudge_on(&self, set: &AllowedSet) -> Option<Nudge> {
+        let rule = self.go_again.as_ref()?;
+        let (node, _) = self.session.in_branch().filter(|&(_, at_root)| at_root)?;
+        rule.at(self.tree(), node, self.session.named_tools())
+            .filter(|n| n.decides(set.tokens()))
     }
 
     /// At a masked step: keep the hold on the branch the cursor is in, drop one

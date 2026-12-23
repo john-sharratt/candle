@@ -34,6 +34,7 @@ pub(super) mod tests {
                     temperature: temperature as f64,
                 },
             ),
+            nudge: None,
         }
     }
 
@@ -64,6 +65,31 @@ pub(super) mod tests {
             finish_allow_row(allow_row(vec![3, 4], 0.0), AllowResult::Index(2)).is_err(),
             "a position past the list is refused, not wrapped"
         );
+    }
+
+    /// **A nudge weighs the draw**: at 35% going on, 1,000 rows draw it about
+    /// 350 times; nudged by 2 it is 80%, and about 800.
+    #[test]
+    fn a_nudge_weighs_the_draw() {
+        let drawn = |nudge: Option<Nudge>| {
+            (0..1_000u64)
+                .filter(|&seed| {
+                    let row = AllowRow {
+                        processor: LogitsProcessor::from_sampling(
+                            seed,
+                            candle_transformers::generation::Sampling::All { temperature: 1.0 },
+                        ),
+                        nudge: nudge.clone(),
+                        ..allow_row(vec![3, 4], 1.0)
+                    };
+                    finish_allow_row(row, AllowResult::Probs(vec![0.35, 0.65])).unwrap() == 3
+                })
+                .count()
+        };
+        let own = drawn(None);
+        let nudged = drawn(Some(Nudge::toward(&[3], 2.0)));
+        assert!((300..400).contains(&own), "{own}");
+        assert!((750..850).contains(&nudged), "{nudged}");
     }
 
     /// **A bitmap binds its own row on the kernel path.** In one dispatch a row

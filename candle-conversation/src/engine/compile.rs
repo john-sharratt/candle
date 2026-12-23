@@ -324,6 +324,20 @@ impl ConversationEngine {
         Arc::new(triggers.never_twice(trigger, Arc::new(once)))
     }
 
+    /// `triggers` with every turn nudged by `rule` toward another tool call
+    /// where it chooses between one and ending ([`GoAgain`]). `triggers`
+    /// without a tool call come back as they are.
+    pub fn go_again(
+        &self,
+        triggers: &Arc<TriggerRegistry>,
+        rule: Arc<GoAgain>,
+    ) -> Arc<TriggerRegistry> {
+        match self.core.tokenizer.token_to_id("<tool_call>") {
+            Some(trigger) => Arc::new(triggers.go_again(trigger, rule)),
+            None => Arc::clone(triggers),
+        }
+    }
+
     /// `triggers` with an answer that ends written on into its `Steps:`
     /// section ([`compile_steps_tail`]): one line per step of `steps`, each
     /// held to an outcome, and the turn closed by the grammar. Fewer than two

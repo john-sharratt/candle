@@ -282,6 +282,12 @@ pub struct SamplingConfig {
     /// itself: see the decode loop's `step_configs`.
     pub unpenalized_step: bool,
 
+    /// The nudge this step's allow-list is weighed by, at a choice between
+    /// another tool call and ending the turn ([`crate::stencil::GoAgain`]).
+    /// Set on one step's own copy of the config, by the grammar. A greedy row
+    /// reads back its pick and no probabilities, and takes it unweighed.
+    pub nudge: Option<Nudge>,
+
     // ── RNG ────────────────────────────────────────────────────────────
     /// RNG seed for reproducible sampling.
     pub seed: u64,
@@ -360,6 +366,7 @@ impl Default for SamplingConfig {
             stencil: Vec::new(),
             allowed_bits: None,
             unpenalized_step: false,
+            nudge: None,
             seed: 42,
             mode_sampling: None,
             think_mode: None,
