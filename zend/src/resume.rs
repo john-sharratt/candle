@@ -394,12 +394,15 @@ mod tests {
         let history = vec![
             msg(Role::User, "first question", false),
             msg(Role::Assistant, "answer", false),
-            msg(Role::User, "Give me a tour", false),
+            msg(Role::User, "Rename the login page", false),
             msg(Role::Assistant, "<tool_call>read</tool_call>", false),
             msg(Role::User, "<tool_response>…</tool_response>", true),
             msg(Role::Assistant, "<tool_call>list</tool_call>", false),
         ];
-        assert_eq!(opening_message(&history).as_deref(), Some("Give me a tour"));
+        assert_eq!(
+            opening_message(&history).as_deref(),
+            Some("Rename the login page")
+        );
         assert_eq!(opening_message(&[]), None);
     }
 
@@ -409,22 +412,22 @@ mod tests {
     fn a_request_is_cut_off_only_while_its_calls_are_unanswered() {
         let calls = |t: &str| t.contains("<tool_call>");
         let mut history = vec![
-            msg(Role::User, "Give me a tour", false),
+            msg(Role::User, "Rename the login page", false),
             msg(Role::Assistant, "<tool_call>read</tool_call>", false),
             msg(Role::User, "<tool_response>…</tool_response>", true),
             msg(Role::Assistant, "<tool_call>list</tool_call>", false),
         ];
         assert_eq!(
             cut_off_request(&history, calls).as_deref(),
-            Some("Give me a tour")
+            Some("Rename the login page")
         );
         history.push(msg(Role::User, "<tool_response>…</tool_response>", true));
         assert_eq!(
             cut_off_request(&history, calls).as_deref(),
-            Some("Give me a tour"),
+            Some("Rename the login page"),
             "its results landed and no answer followed"
         );
-        history.push(msg(Role::Assistant, "Here is the tour.", false));
+        history.push(msg(Role::Assistant, "It is renamed.", false));
         assert_eq!(cut_off_request(&history, calls), None, "the request ended");
     }
 

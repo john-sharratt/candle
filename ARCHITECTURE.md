@@ -1,6 +1,6 @@
-# Architecture
+# Candle architecture
 
-This document describes the system architecture of this repository: an
+This document describes the system architecture of the `candle` repository: an
 **unbounded-context LLM inference engine** built as a heavily modified fork of
 [Hugging Face Candle](https://github.com/huggingface/candle). It is not a
 description of upstream Candle. Upstream Candle is a tensor library; this fork
@@ -15,7 +15,9 @@ The canonical technical report is [`docs/unbounded_agents.md`](docs/unbounded_ag
 [`docs/unbounded_agents_v1.md`](docs/unbounded_agents_v1.md)); the root
 [`README.md`](README.md) is a condensed summary, and every measured figure is
 in [`docs/performance.md`](docs/performance.md). This document is the map between that theory and the actual crates,
-modules, and files.
+modules, and files. The design documents behind each section are indexed in
+[`docs/README.md`](docs/README.md), and the rules for working in candle are in
+[`AGENTS.md`](AGENTS.md).
 
 ---
 

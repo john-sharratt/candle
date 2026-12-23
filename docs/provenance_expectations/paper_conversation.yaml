@@ -12,8 +12,8 @@
 top_k: 10
 
 messages:
-  # a — a tour: broad structure, nothing deep.
-  - starts: "Give me a tour of the codebase"
+  # a — what the project is and what carries it: broad structure, nothing deep.
+  - starts: "What does this project do that other inference engines don't"
     should:
       - candle/README.md
       - candle/ARCHITECTURE.md

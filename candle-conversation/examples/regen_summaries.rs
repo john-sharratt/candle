@@ -93,18 +93,14 @@ fn repo_fixture() -> Vec<(&'static str, &'static str)> {
 fn dialogue_fixture() -> Vec<(&'static str, &'static str)> {
     vec![
         (
-            "Give me a tour of the codebase — main crates, key files, and how everything connects.",
-            "This workspace is `candle`, a Rust ML library. The top-level `Cargo.toml` is a \
-             workspace with 11 members; the real work lives in the `candle-*` crates. \
-             `candle-core` holds `Tensor`, `Device`, and `DType`. `candle-nn` has the neural \
-             layers and the KV-cache system. `candle-transformers` has the batched-inference \
-             models. `candle-kernels` holds the CUDA kernels. Runnable demos live in \
-             `candle-examples`.",
+            "How long does the photo server's nightly backup take, and where does it go?",
+            "It takes about 47 minutes. It starts at 02:30, copies 310 GB from `/srv/photos` to \
+             the NAS named `attic`, and keeps the last 14 nights. Its log is \
+             `/var/log/photo-backup.log`, and a failed run mails the owner at 06:00.",
         ),
         (
             "What question did I ask at the start of this conversation?",
-            "You asked for a tour of the codebase — its main crates, key files, and how \
-             everything connects.",
+            "You asked how long the photo server's nightly backup takes and where it goes.",
         ),
         (
             "We're planning a 9-day trip to Kyoto in April with a 3200 dollar budget for two \

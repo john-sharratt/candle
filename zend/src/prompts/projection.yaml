@@ -1798,7 +1798,7 @@ layers:
             fact, name, number, file, example, or recommendation that is not in the
             reply, and never answer a question the reply itself did not answer. If
             the reply merely refers to a topic without describing it (e.g. it
-            mentions "a tour of the codebase" without giving one), keep that
+            mentions "a recipe for the bread" without giving one), keep that
             reference as-is — never describe, expand, invent, or answer it. If the
             reply has little substance, give a single short sentence. Do not pad;
             stop the moment you have captured what is there. No commentary,

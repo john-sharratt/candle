@@ -12,12 +12,16 @@ everything a dialogue's projection has to get right:
 
 | Turn | Message | What it needs from the projection |
 |---|---|---|
-| a | `Give me a tour of the codebase — main crates, key files, and how everything connects.` | Broad structure: folders, crate roots, ARCHITECTURE/README/AGENTS.md. Nothing deep. |
+| a | `What does this project do that other inference engines don't, and which parts of the code make it possible?` | Broad structure: folders, crate roots, ARCHITECTURE/README/AGENTS.md. Nothing deep. |
 | b | `what do you think of the unbounded context paper?` | The paper (`docs/unbounded_agents.md`, 7 pages) in full, and the model owning it as its own reading. |
 | c | `if you were to improve the paper then what would you change?` | The paper plus the evidence behind its claims — `docs/performance.md`, the code it describes — without mixing up which document says what. |
 | d | `ok. make those changes first then ill help you with more` | A long agentic turn: ~20–60 `file_edit` calls over up to 32 rounds against the placed paper, plus the places that restate what changed. |
 
 The turns run in order, each only after the previous stream has ended.
+
+Runs before 2026-12-24 opened on a different question, a request for an overview
+of the workspace; §6 and §7 are theirs. A run opened on turn a above is compared
+with others opened on it.
 
 ## 2. How to run it
 

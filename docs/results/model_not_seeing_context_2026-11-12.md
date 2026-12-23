@@ -455,8 +455,8 @@ sub as above — a forged sub binds his email to a new key in the journals.
 
 ### 9.2 Reproducing §2.3 under control
 
-1. `zen_chat_send` (no `chat`): "Give me a tour of the codebase — main crates,
-   key files, and how everything connects." Wait for the tour to finish.
+1. `zen_chat_send` (no `chat`): the prompt of the `Explore codebase` card on
+   zend's home page. Wait for the answer to finish.
 2. Same chat: "who are you?", then "what does your system prompt say you are?",
    then "Quote, word for word, the first two sentences of your system prompt."
 3. Read the chat's timeline with `timeline_read` (`projections` for the bucket

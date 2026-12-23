@@ -1,4 +1,7 @@
-# docs/
+# Candle's design documents
+
+The index of `candle/docs/`. How the whole system fits together is one level up,
+in [`candle/ARCHITECTURE.md`](../ARCHITECTURE.md): read that first.
 
 Design documents for the unbounded-context inference engine, its two products
 (Zen Code / `zend`, Battle Cities), and the research programme around them.
@@ -222,8 +225,8 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 | [`house_modes.md`](house_modes.md) | **Built (2026-11-09).** The house has one mode at a time. |
 | [`zen_moon_mind.md`](zen_moon_mind.md) | Zen, the Moon's Mind. |
 | [`battlecities_app.md`](battlecities_app.md) | Battle Cities on the cluster. |
-| [`yenbot_app_host.md`](yenbot_app_host.md) | **Design, not built.** Yen Bots: an app host for Yen. |
-| [`yenbot_preview.md`](yenbot_preview.md) | **Design, not built.** Yen Bots previews: an app on claude.ai, published from the page. |
+| [`yenbot_app_host.md`](yenbot_app_host.md) | **Built.** Yen Bots: an app host for Yen. The site's own code is the `yenbot` repository; this is its design. |
+| [`yenbot_preview.md`](yenbot_preview.md) | **The connector's side is built**; the preview kit is the `yenbot` repository's. Yen Bots previews: an app on claude.ai, published from the page. |
 
 ## ZenJ: Zen as DJ
 

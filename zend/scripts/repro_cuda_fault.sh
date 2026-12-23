@@ -30,7 +30,7 @@ ZEND_BIN="${ZEND_BIN:-target/release/zend.exe}"
 PORT="${PORT:-80}"
 BASE="http://127.0.0.1:${PORT}"
 READY_TIMEOUT="${READY_TIMEOUT:-1800}"
-PROMPT="${PROMPT:-Give me a tour of the codebase: main crates, key files, and how everything connects.}"
+PROMPT="${PROMPT:-Which settings can be changed without a restart, and which cannot?}"
 OUT="$(mktemp -t zend_harness.XXXX.log)"
 LOG="${WS}/substrate/zend.log"
 
