@@ -1,6 +1,6 @@
 //! One place in a reserved range: a section, or the hole one left.
 
-use crate::files::key::SectionKey;
+use crate::files::key::{FileKey, SectionKey};
 
 /// A section placed in a range.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +11,11 @@ pub struct Entry {
     /// A mandatory section (`files::mandatory`): in scope from the opening,
     /// it never leaves and never slides out.
     pub mandatory: bool,
+    /// The file it is a section of: a file's placed sections stand together,
+    /// in line order (`docs/placed_section_layout.md` §3.2).
+    pub file: FileKey,
+    /// Its first line in the file, which orders it among its file's sections.
+    pub first: u32,
 }
 
 /// One place in a range.
@@ -50,6 +55,8 @@ mod tests {
             key: SectionKey(1),
             tokens: 40,
             mandatory: false,
+            file: FileKey(7),
+            first: 201,
         };
         assert_eq!(Place::Section(e).positions(), 40);
         assert_eq!(Place::Hole(12).positions(), 12);

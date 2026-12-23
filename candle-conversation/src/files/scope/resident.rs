@@ -48,10 +48,7 @@ mod tests {
     use super::*;
 
     fn c(key: u64, tokens: usize) -> Candidate {
-        Candidate {
-            key: SectionKey(key),
-            tokens,
-        }
+        Candidate::alone(SectionKey(key), tokens)
     }
 
     /// **Residency is twice the range less what is placed, the read sections
@@ -61,7 +58,7 @@ mod tests {
     #[test]
     fn residency_is_twice_the_range_the_read_sections_first() {
         let mut s = RangeScope::new(50);
-        s.enter(SectionKey(1), 30, false);
+        s.enter(c(1, 30), false);
         let ranked = [c(1, 30), c(2, 20), c(3, 25), c(4, 40), c(5, 10)];
         let got = resident(&s, &ranked, |k| k.0 == 4);
         assert_eq!(got, vec![c(4, 40), c(2, 20), c(5, 10)]);

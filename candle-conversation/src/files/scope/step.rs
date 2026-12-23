@@ -13,13 +13,33 @@ use std::collections::HashMap;
 
 use super::bars::Bars;
 use super::range_scope::RangeScope;
-use crate::files::key::SectionKey;
+use crate::files::key::{FileKey, SectionKey};
 
-/// A section that may enter: its key and its positions.
+/// A section that may enter: its key, its positions, and where it sits in its
+/// file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub key: SectionKey,
     pub tokens: usize,
+    /// The file it is a section of.
+    pub file: FileKey,
+    /// Its first line in the file.
+    pub first: u32,
+}
+
+impl Candidate {
+    /// A section that is a file of its own: the file keyed as the section,
+    /// line 1. What a test of the range's moves that are not a file's places
+    /// its sections as.
+    #[cfg(test)]
+    pub fn alone(key: SectionKey, tokens: usize) -> Candidate {
+        Candidate {
+            key,
+            tokens,
+            file: FileKey(key.0),
+            first: 1,
+        }
+    }
 }
 
 /// What one decision changed.
@@ -54,7 +74,7 @@ impl RangeScope {
             if self.holds(c.key) || c.tokens > self.positions.saturating_sub(self.used()) {
                 continue;
             }
-            if self.enter(c.key, c.tokens, is_mandatory).is_some() {
+            if self.enter(*c, is_mandatory).is_some() {
                 change.entered.push(c.key);
             }
         }
@@ -92,7 +112,7 @@ impl RangeScope {
             // A section entered earlier this step ranks by the value it entered
             // at, its momentum not yet holding it.
             let ranked = |k: SectionKey| entered.get(&k).copied().or_else(|| score(k));
-            if let Some(slid) = self.enter_over(c.key, c.tokens, value, ranked, &locked) {
+            if let Some(slid) = self.enter_over(c, value, ranked, &locked) {
                 entered.insert(c.key, value);
                 change.entered.push(c.key);
                 change.slid.extend(slid);
@@ -107,10 +127,7 @@ mod tests {
     use super::*;
 
     fn c(key: u64, tokens: usize) -> Candidate {
-        Candidate {
-            key: SectionKey(key),
-            tokens,
-        }
+        Candidate::alone(SectionKey(key), tokens)
     }
 
     fn keys(s: &RangeScope) -> Vec<u64> {

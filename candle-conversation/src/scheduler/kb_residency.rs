@@ -78,6 +78,8 @@ impl Scheduler {
                     Some(Candidate {
                         key: *k,
                         tokens: h.tokens,
+                        file: h.file,
+                        first: h.lines.first,
                     })
                 })
                 .collect();
@@ -108,6 +110,8 @@ impl Scheduler {
                 key: c.key,
                 id: *id,
                 tokens: c.tokens,
+                file: c.file,
+                first: c.first,
                 pages,
             });
         }

@@ -53,7 +53,7 @@ mod tests {
 
     use super::*;
     use crate::files::lead::Lead;
-    use crate::files::scope::RangeScope;
+    use crate::files::scope::{Candidate, RangeScope};
     use crate::files::FileKey;
     use crate::projection::GroupId;
 
@@ -64,7 +64,7 @@ mod tests {
     fn placed(keys: &[u64]) -> FilesSet {
         let mut scope = RangeScope::new(1000);
         for &k in keys {
-            scope.enter(SectionKey(k), 10, false);
+            scope.enter(Candidate::alone(SectionKey(k), 10), false);
         }
         let mut set = FilesSet::default();
         set.set_scope(scope);

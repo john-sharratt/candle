@@ -54,6 +54,7 @@ impl EvictWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::scope::Candidate;
 
     const BARS: Bars = Bars {
         entry: 800.0,
@@ -67,9 +68,9 @@ mod tests {
     #[test]
     fn a_section_leaves_after_its_steps_under_the_bar() {
         let mut s = RangeScope::new(100);
-        s.enter(SectionKey(9), 10, true);
-        s.enter(SectionKey(1), 20, false);
-        s.enter(SectionKey(2), 20, false);
+        s.enter(Candidate::alone(SectionKey(9), 10), true);
+        s.enter(Candidate::alone(SectionKey(1), 20), false);
+        s.enter(Candidate::alone(SectionKey(2), 20), false);
         let low =
             |low: u64| move |k: SectionKey| if k.0 == low || k.0 == 9 { 100.0 } else { 700.0 };
         let mut w = EvictWatch::default();

@@ -186,11 +186,17 @@ in all of them, whatever the dials, the tools mode or the journal hold.
 
 ### 3.2 Order, growth and removal
 
-**The range is held in relevance order, always**: the strongest section at
-the top, beside the question (*Lost in the Middle*: a long context's start and
-end are read best; the end is what the question is nearest), each weaker one
-further from it. Nothing is exempt — the mandatory seed files are ordered like
-every other section, and sink back from the question as they stop being read.
+**The range is held by file, in relevance order, always**: a file's placed
+sections stand together in **line order** — its earliest lines furthest from
+the question, its last nearest — as section *k* is sealed directly above
+sections 1…*k*−1 (§3.5b), and the **files** are ordered by significance: the
+file whose strongest section is strongest at the top, beside the question
+(*Lost in the Middle*: a long context's start and end are read best; the end
+is what the question is nearest), each weaker file further from it. A file
+ranks by its strongest section, so a large file of mildly read sections does
+not outrank one read hard in one place. Nothing is exempt — the mandatory seed
+files are ordered like every other file, and sink back from the question as
+they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`).
 
 - **The first token reads the best order there is.** A new question is read
   twice (`docs/hit_driven_projection.md` §7.4). The first reading prefills it
@@ -227,12 +233,12 @@ every other section, and sink back from the question as they stop being read.
   they swing past any margin step to step — on BlackWorld (2026-12-22) a
   codebase tour's range was laid out again on 315 of a minute's 366 changing
   steps, every one unengaged, each a rebuild of the slot. Engaged, the order
-  moves, so a section the decode locks onto is drawn to the top
+  moves, so a file the decode locks onto is drawn to the top
   within a few steps and stays there while it is read, and one it stops
-  reading sinks back over several. A section passes the one above it only
-  when its momentum beats that one's by more than `REORDER_SHARE` (5%) of the
-  range's attention — the placed sections' momenta summed — so neighbours a
-  hair apart do not trade places step after step: the mildly read sections'
+  reading sinks back over several. A file passes the one above it only
+  when its strongest section's momentum beats that one's by more than
+  `REORDER_SHARE` (5%) of the range's attention — the placed sections' momenta
+  summed — so neighbours a hair apart do not trade places step after step: the mildly read sections'
   shares, 3–6% each, swing by two hundredths a step, and at a 2% margin the
   range was laid out again on nearly every step. A projection lays the range
   out by the same rule, margin and locks (`FilesSet::reorder_range`): ordered
@@ -240,29 +246,38 @@ every other section, and sink back from the question as they stop being read.
   a deep thinking turn, ~420 relayouts a minute (BlackWorld, 2026-12-22). Any
   change is laid onto the slot at the next wave (§4.4); positions are applied
   at read time, so moving a sealed section costs no prefill.
-- **The nucleus of the range's attention is locked to its positions.** The
-  placed sections' momenta are taken as shares of their sum — the range's
-  attention, normalized to 1 (`files/scope/nucleus.rs`). The nucleus at `p`
-  is the fewest strongest sections that together hold `p` of it: one section
-  when the decode reads one hard, several when it reads several. A section
-  locks when it enters the nucleus at `P_LOCK` (0.5), at the share it holds
-  then, and stays locked while within the one at `P_UNLOCK` (0.7), so one on
-  the edge does not flip in and out, and while it keeps `KEEP_OF_LOCKED`
-  (half) of the share it locked at: with only the wider nucleus to hold it, a
+- **The nucleus of the range's attention is locked to its positions, by
+  file.** Each placed file's momentum is its placed sections' momenta summed,
+  and the files' momenta are taken as shares of their sum — the range's
+  attention, normalized to 1 (`files/scope/nucleus.rs`,
+  `FilesSet::placed_file_momenta`). The nucleus at `p` is the fewest strongest
+  files that together hold `p` of it: one file when the decode reads one hard,
+  several when it reads several, and a file read across several sections
+  locks as readily as one read hard in one. A file locks — every placed
+  section of it, at the file's share (`FilesSet::relock`) — when it enters the
+  nucleus at `P_LOCK` (0.5), at the share it holds then, and stays locked
+  while within the one at `P_UNLOCK` (0.7), so one on the edge does not flip
+  in and out, and while it keeps `KEEP_OF_LOCKED` (half) of the share it
+  locked at: with only the wider nucleus to hold it, a
   section that locked beside the question held that seat at 5% of the
   range's attention while one at 19% sat below it (BlackWorld, 2026-11-28). While the range is read, on the mean, no more than the selection reads
   the whole slot, nothing is locked: a share of almost nothing would lock the
   largest of it. A share is a proportion of what the range is read with,
   whatever the prompt's length, the selection's budget or the model, so the
-  two proportions hold on every one. A locked section keeps the positions it
-  stands at, so its K/V — and the relative distances the decode is reading
-  it across — do not move under the reading (`RangeScope::reorder_locked`).
+  two proportions hold on every one. A locked file keeps the top its highest
+  section stands at, so its K/V — and the relative distances the decode is
+  reading it across — do not move under the reading
+  (`RangeScope::reorder_locked`). A locked file that gains a section takes it
+  in line order: one earlier in the file goes below its sections and moves
+  nothing; one later goes above them and moves them down by its tokens, the
+  file's top kept; a locked file that grows into the next locked one moves
+  that one down too.
   A step reorders around the locks it starts with and only then locks again,
-  so a section the decode has just begun to read hard climbs first and locks
+  so a file the decode has just begun to read hard climbs first and locks
   where it arrives. Everything else moves around it: the
-  unlocked sections, in relevance order, fill the gaps between the locked
-  ones from the top down, the strongest that fit into each and a section too
-  big for one going on to the next, and the rest lie packed below the last
+  unlocked files, in relevance order and each whole, fill the gaps between the
+  locked ones from the top down, the strongest that fit into each and a file
+  too big for one going on to the next, and the rest lie packed below the last
   locked one. A section that leaves beside a locked one leaves a hole that
   nothing slides into, so the range fragments while sections are locked; a
   strongly read newcomer fills the gap nearest the question it fits and
@@ -354,9 +369,9 @@ files set's scan momentum.
   one run — so no bar is set on it. Every decision is taken on shares of the
   range's: what locks (above), the reorder margin, and the step's bars
   (`Bars::knowledge_base`, `FilesSet::step_bars`). A resident section enters
-  at a rate that would hold the share of the weakest locked section — it
-  would be among what the range is read by — or an even share when none is
-  locked; its shadow rate is out of the shadow scan's queries, so it says how
+  at a rate that would hold the share of the weakest locked file — it
+  would be among what the range is read by — or an even share of the placed
+  files when none is locked; its shadow rate is out of the shadow scan's queries, so it says how
   strongly it would be read if placed. A placed section counts a step toward
   leaving under a quarter of an even share, `EVICT_OF_EVEN`, and leaves after
   64 such steps.
@@ -480,12 +495,12 @@ earlier sections immediately below it.
   read as the continuation of the file, so what a function means in light of
   the types above it is in its K/V. Losing that is judged worse than what
   the next point costs.
-- **The order of placement can break a file's relative positions.** Sections
-  enter the range by hit rate (§3.4), not by line order, so two
-  sections of one file can be placed in an order or at a distance other than
-  the one they were sealed at. This is accepted and measured: §7's tests
-  includes a question that needs two sections of one file placed out of line
-  order.
+- **A file's placed sections keep their line order.** Sections enter the
+  range by hit rate (§3.4), but a file's placed sections always stand
+  together, in line order (§3.2), so each sits above the file's earlier
+  sections as it was sealed. Only a section between two placed ones that is
+  not itself placed changes their distance: section 5 placed above section 2
+  stands where section 3 was sealed.
 - **Between files there is no cross-reasoning at ingest.** It is built where
   the conversation reads them together — in the turns, and above all in the
   thinking blocks, which are decoded over the placed sections and run through
@@ -591,6 +606,27 @@ key accordingly: the files set holds each section's momentum, kind and file
 (`files/set.rs`), the fill places sections strongest first, each that fits
 (`files/fill.rs`), a pin names sections, and a file the turn read withholds
 all its sections.
+
+**Sections promote in groups** (decided 2026-12-23; not built). A section that
+enters brings the sections that make up the part of the file it belongs to,
+so a read of one heading's text is not cut from the rest of that heading:
+
+- **Markdown:** the largest heading subtree around the entering section —
+  its `##` with every subsection, else its `###`, and so on — whose sections
+  together fit the group cap.
+- **Code:** the file's head — its first section, the module doc, `use` lines
+  and leading types — whenever a later section of the file is placed, and the
+  rest of an `impl` or `mod` block that spans sections.
+- **The cap** is an eighth of the readings budget (≈ 6.5K tokens at a 52K
+  cap); a group over it brings the entering section, the head and the
+  sections next to it alone, so a hit never places a whole large file.
+- A group enters on its strongest member's rate, priced at its total
+  tokens; its members leave one by one on their own rates, and a code file's
+  head stays while any section of its file is placed.
+
+The heading and item structure each needs is the file's parts' (`doc-units`),
+known at ingest, so each record carries every section's enclosing groups as
+section ranges, outermost first.
 
 ### 3.5d Calibration per section
 

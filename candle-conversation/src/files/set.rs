@@ -328,18 +328,59 @@ impl FilesSet {
         })
     }
 
-    /// Lock this step's sections ([`relock`]): the nucleus of the placed
-    /// sections' momenta, those locked before kept while within the wider one
-    /// and holding half the share they locked at, none while the range is not
-    /// `engaged`.
-    pub fn relock(&mut self, engaged: bool) {
-        let momenta = self.placed_momenta();
-        self.locked = relock(&self.locked, &momenta, engaged);
-        // A held lead is locked wherever the momenta leave it, at its share.
-        if let Some(lead) = self.lead.filter(|l| self.places(l.section)) {
-            let share = shares(&momenta).get(&lead.section).copied().unwrap_or(0.0);
-            self.locked.insert(lead.section, share);
+    /// Every placed file with a hit momentum this question — its placed
+    /// sections' momenta summed, its share of the range's attention — in the
+    /// order the files' highest sections stand.
+    pub fn placed_file_momenta(&self) -> Vec<(FileKey, f32)> {
+        let Some(scope) = self.scope.as_ref() else {
+            return Vec::new();
+        };
+        let mut out: Vec<(FileKey, f32)> = Vec::new();
+        for e in scope.sections() {
+            let Some(m) = self.hits.score(e.key) else {
+                continue;
+            };
+            match out.iter_mut().find(|(f, _)| *f == e.file) {
+                Some((_, sum)) => *sum += m,
+                None => out.push((e.file, m)),
+            }
         }
+        out
+    }
+
+    /// Lock this step's files ([`relock`]): the nucleus of the placed files'
+    /// momenta, those locked before kept while within the wider one and
+    /// holding half the share they locked at, none while the range is not
+    /// `engaged`. Every placed section of a locked file is locked at the
+    /// file's share, so the file keeps its place (`RangeScope::reorder_locked`).
+    pub fn relock(&mut self, engaged: bool) {
+        let Some(scope) = self.scope.as_ref() else {
+            self.locked.clear();
+            return;
+        };
+        let file_of: HashMap<SectionKey, FileKey> =
+            scope.sections().map(|e| (e.key, e.file)).collect();
+        let was: BTreeMap<FileKey, f32> = self
+            .locked
+            .iter()
+            .filter_map(|(k, &at)| file_of.get(k).map(|&f| (f, at)))
+            .collect();
+        let files = self.placed_file_momenta();
+        let locked = relock(&was, &files, engaged);
+        let mut out: BTreeMap<SectionKey, f32> = scope
+            .sections()
+            .filter_map(|e| locked.get(&e.file).map(|&at| (e.key, at)))
+            .collect();
+        // A held lead is locked wherever the momenta leave it, at its file's
+        // share.
+        if let Some(lead) = self.lead.filter(|l| self.places(l.section)) {
+            let share = file_of
+                .get(&lead.section)
+                .and_then(|f| shares(&files).get(f).copied())
+                .unwrap_or(0.0);
+            out.insert(lead.section, share);
+        }
+        self.locked = out;
     }
 
     /// Lead with `lead` (`super::lead`): the next first reading puts it first
@@ -373,16 +414,19 @@ impl FilesSet {
         held.is_some()
     }
 
-    /// The share of the range's attention the weakest locked section holds —
+    /// The share of the range's attention the weakest locked file holds —
     /// what a section entering must hold to be among what the range is read
-    /// by — or an even share when none is locked; 0 for a range nothing in
-    /// which has a momentum.
+    /// by — or an even share of the placed files when none is locked; 0 for a
+    /// range nothing in which has a momentum.
     pub fn edge_share(&self) -> f32 {
-        let momenta = self.placed_momenta();
-        let share = shares(&momenta);
-        self.locked
-            .keys()
-            .filter_map(|k| share.get(k).copied())
+        let share = shares(&self.placed_file_momenta());
+        let Some(scope) = self.scope.as_ref() else {
+            return 0.0;
+        };
+        scope
+            .sections()
+            .filter(|e| self.locked.contains_key(&e.key))
+            .filter_map(|e| share.get(&e.file).copied())
             .min_by(f32::total_cmp)
             .unwrap_or(match share.len() {
                 0 => 0.0,
@@ -628,7 +672,7 @@ mod tests {
         // Placed, it is locked whatever the momenta's nucleus says.
         let mut scope = RangeScope::new(1_000);
         for k in [lead_key, a, b] {
-            scope.enter(k, 10, false);
+            scope.enter(Candidate::alone(k, 10), false);
         }
         set.set_scope(scope);
         set.relock(false);
@@ -712,7 +756,7 @@ mod tests {
     fn a_new_question_compacts_the_range() {
         let mut scope = RangeScope::new(100);
         for (k, t) in [(1, 30), (2, 20), (3, 10)] {
-            scope.enter(SectionKey(k), t, false);
+            scope.enter(Candidate::alone(SectionKey(k), t), false);
         }
         scope.leave(SectionKey(2));
         let mut set = FilesSet::default();
@@ -728,8 +772,8 @@ mod tests {
     #[test]
     fn an_evicted_section_stays_out_until_the_next_question() {
         let mut scope = RangeScope::new(100);
-        scope.enter(SectionKey(1), 30, false);
-        scope.enter(SectionKey(2), 20, false);
+        scope.enter(Candidate::alone(SectionKey(1), 30), false);
+        scope.enter(Candidate::alone(SectionKey(2), 20), false);
         let mut set = FilesSet::default();
         set.set_scope(scope);
         assert!(set.evict(&[SectionKey(1)]));
@@ -771,26 +815,13 @@ mod tests {
     #[test]
     fn a_step_admits_over_the_bar_but_not_the_evicted() {
         let mut scope = RangeScope::new(100);
-        scope.enter(SectionKey(1), 30, false);
+        scope.enter(Candidate::alone(SectionKey(1), 30), false);
         let mut set = FilesSet::default();
         set.set_scope(scope);
         Arc::make_mut(&mut set.members).insert(SectionKey(4), standing(500.0, 9));
         set.evicted.insert(SectionKey(3));
         set.withhold([FileKey(9)]);
-        let candidates = [
-            Candidate {
-                key: SectionKey(2),
-                tokens: 20,
-            },
-            Candidate {
-                key: SectionKey(3),
-                tokens: 20,
-            },
-            Candidate {
-                key: SectionKey(4),
-                tokens: 20,
-            },
-        ];
+        let candidates = [2, 3, 4].map(|k| Candidate::alone(SectionKey(k), 20));
         let change = set.admit(|_| 900.0, &candidates, &BARS);
         assert_eq!(change.entered, vec![SectionKey(2)]);
         assert!(set.places(SectionKey(2)) && !set.places(SectionKey(3)));
@@ -805,10 +836,10 @@ mod tests {
     fn a_section_pushed_out_stays_out_until_the_next_question() {
         let (a, b) = (SectionKey(1), SectionKey(2));
         let mut scope = RangeScope::new(50);
-        scope.enter(a, 30, false);
+        scope.enter(Candidate::alone(a, 30), false);
         let mut set = FilesSet::default();
         set.set_scope(scope);
-        let c = |key, tokens| Candidate { key, tokens };
+        let c = Candidate::alone;
         let change = set.admit(|_| 900.0, &[c(b, 40)], &BARS);
         assert_eq!(change.slid, vec![a]);
         let again = set.admit(|_| 900.0, &[c(a, 30)], &BARS);
@@ -857,7 +888,7 @@ mod tests {
         ]);
         let mut scope = RangeScope::new(1_000);
         for k in [a, b, c] {
-            scope.enter(k, 10, false);
+            scope.enter(Candidate::alone(k, 10), false);
         }
         set.set_scope(scope);
         let top_first = |set: &FilesSet| -> Vec<SectionKey> {
@@ -904,6 +935,52 @@ mod tests {
         assert!(set.locked.is_empty());
     }
 
+    /// **A file locks on its sections' summed share, and every section of it
+    /// with it**: file 7's a and b read at 300 each and file 8's c at 400.
+    /// As sections, c (40%) would lead the nucleus; as files, file 7 holds 60%
+    /// and alone reaches half, so a and b lock at 0.6 and c does not. The
+    /// edge is the weakest locked file's share, 0.6. The range sits by file,
+    /// each ranked by its strongest section: file 8 (c, 400) at the top, then
+    /// file 7 (300) in line order, b (lines 201) above a (lines 1).
+    #[test]
+    fn a_file_locks_on_its_summed_share() {
+        let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
+        let mut set = FilesSet::default();
+        set.choose(&[
+            (a, FileKey(7), kind(1)),
+            (b, FileKey(7), kind(1)),
+            (c, FileKey(8), kind(1)),
+        ]);
+        let mut scope = RangeScope::new(1_000);
+        let at = |key, file, first| Candidate {
+            key,
+            tokens: 10,
+            file: FileKey(file),
+            first,
+        };
+        for cand in [at(c, 8, 1), at(a, 7, 1), at(b, 7, 201)] {
+            scope.enter(cand, false);
+        }
+        set.set_scope(scope);
+        set.observe_hits(&HashMap::from([(a, 300.0), (b, 300.0), (c, 400.0)]));
+        assert_eq!(
+            set.placed_file_momenta(),
+            vec![(FileKey(8), 400.0), (FileKey(7), 600.0)]
+        );
+        assert!(set.reorder(true));
+        set.relock(true);
+        assert_eq!(set.locked, BTreeMap::from([(a, 0.6), (b, 0.6)]));
+        assert_eq!(set.edge_share(), 0.6);
+        let top_first: Vec<SectionKey> = set
+            .scope
+            .as_ref()
+            .unwrap()
+            .sections()
+            .map(|e| e.key)
+            .collect();
+        assert_eq!(top_first, vec![c, b, a]);
+    }
+
     /// **A projection's range is ordered by the step's margin.** a, b, c top
     /// first, read at 500, 510 and 0: b beats a by 10, under the margin of
     /// 5% of the range's 1010 (50.5), so the range a projection lays out
@@ -921,7 +998,7 @@ mod tests {
         ]);
         let mut scope = RangeScope::new(1_000);
         for k in [a, b, c] {
-            scope.enter(k, 10, false);
+            scope.enter(Candidate::alone(k, 10), false);
         }
         let top_first = |s: &RangeScope| s.sections().map(|e| e.key).collect::<Vec<_>>();
         assert_eq!(top_first(&scope), vec![a, b, c]);
@@ -953,7 +1030,7 @@ mod tests {
             (SectionKey(4), FileKey(8), kind(2)),
         ]);
         let mut scope = RangeScope::new(1_000);
-        scope.enter(a, 10, false);
+        scope.enter(Candidate::alone(a, 10), false);
         set.set_scope(scope);
         set.withhold([FileKey(7)]);
         assert_eq!(set.ranked(kind(1)), vec![(a, 1000.0), (c, 500.0)]);
@@ -972,7 +1049,7 @@ mod tests {
         let mut held = FilesSet::default();
         held.choose(&[(a, FileKey(7), kind(1))]);
         let mut scope = RangeScope::new(1_000);
-        scope.enter(a, 10, false);
+        scope.enter(Candidate::alone(a, 10), false);
         held.set_scope(scope);
 
         let mut step = held.clone();
@@ -1006,7 +1083,7 @@ mod tests {
         set.choose(&sections);
         let mut scope = RangeScope::new(1_000_000);
         for i in 0..300 {
-            scope.enter(SectionKey(i), 100, false);
+            scope.enter(Candidate::alone(SectionKey(i), 100), false);
         }
         set.set_scope(scope);
         let t = Instant::now();

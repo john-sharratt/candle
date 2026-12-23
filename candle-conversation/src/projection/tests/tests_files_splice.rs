@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::files::names::chunk_name;
-use crate::files::scope::RangeScope;
+use crate::files::scope::{Candidate, RangeScope};
 use crate::files::{
     ChunkRecord, FileKey, FileUnit, FilesPin, LineSpan, MandatoryFiles, MemberRef, PlacedFile,
     SectionKey, SectionStanding,
@@ -123,8 +123,24 @@ fn resolver(
     }
     if !placed.is_empty() {
         let mut scope = RangeScope::new(usize::MAX / 2);
-        for s in placed.into_iter().flat_map(|f| sections_of(records, f)) {
-            scope.enter(s, 100, false);
+        for f in placed {
+            let first = |s: SectionKey| {
+                let r = records
+                    .iter()
+                    .find(|r| r.key() == f)
+                    .expect("a placed file");
+                let i = r.section_keys().iter().position(|&k| k == s).unwrap();
+                r.chunks[i].lines.first
+            };
+            for s in sections_of(records, f) {
+                let c = Candidate {
+                    key: s,
+                    tokens: 100,
+                    file: f,
+                    first: first(s),
+                };
+                scope.enter(c, false);
+            }
         }
         set.set_scope(scope);
     }
@@ -145,11 +161,12 @@ fn ids(segments: &[ProjectionSegment]) -> Vec<SectionId> {
         .collect()
 }
 
-/// **The opening places the strongest section at the top of the range,
-/// nearest the question, and each after it in front** (`docs/placed_section_
-/// layout.md` §3.4): b (900) at the top, a's first section (800) in front of
-/// it, a's second in front of that — so from the front of the range to its
-/// top the prompt reads a 401-600, a 1-200, b, nothing between them.
+/// **The opening places the strongest file at the top of the range, nearest
+/// the question, and each file's sections together in line order**
+/// (`docs/placed_section_layout.md` §3.2): b (900) at the top, a (800) in
+/// front of it, its first lines furthest from the question — so from the
+/// front of the range to its top the prompt reads a 1-200, a 401-600, b,
+/// nothing between them.
 #[test]
 fn the_opening_places_the_strongest_at_the_top() {
     let b = Builder::from_yaml(YAML).unwrap();
@@ -172,13 +189,13 @@ fn the_opening_places_the_strongest_at_the_top() {
             file: fa.key(),
             chunks: vec![
                 LineSpan {
+                    first: 1,
+                    last: 200
+                },
+                LineSpan {
                     first: 401,
                     last: 600
                 },
-                LineSpan {
-                    first: 1,
-                    last: 200
-                }
             ],
         }
     );
@@ -189,16 +206,16 @@ fn the_opening_places_the_strongest_at_the_top() {
                 "candle/a.rs",
                 "b",
                 LineSpan {
-                    first: 401,
-                    last: 600
+                    first: 1,
+                    last: 200
                 }
             )],
             m[&chunk_name(
                 "candle/a.rs",
                 "b",
                 LineSpan {
-                    first: 1,
-                    last: 200
+                    first: 401,
+                    last: 600
                 }
             )],
             m[&chunk_name("candle/b.rs", "b", LineSpan { first: 1, last: 50 })],
@@ -207,15 +224,14 @@ fn the_opening_places_the_strongest_at_the_top() {
     let scope = splice.scope.expect("a free knowledge base keeps its range");
     assert_eq!(
         scope.sections().map(|e| e.key).collect::<Vec<_>>(),
-        vec![fb.section_key(0), fa.section_key(0), fa.section_key(1)]
+        vec![fb.section_key(0), fa.section_key(1), fa.section_key(0)]
     );
 }
 
 /// **A pinned knowledge base holds its one file whole, or nothing**: pinned
 /// to a, a's every section is placed under a cap that holds none of it, in
-/// relevance order — its first section (100) beside the question, its second
-/// (99.999) in front — b is left out though stronger; pinned empty, nothing is
-/// placed.
+/// line order — its first section in front, its second beside the question —
+/// b is left out though stronger; pinned empty, nothing is placed.
 #[test]
 fn a_pinned_knowledge_base_holds_its_file_whole_or_nothing() {
     let b = Builder::from_yaml(YAML).unwrap();
@@ -238,16 +254,16 @@ fn a_pinned_knowledge_base_holds_its_file_whole_or_nothing() {
                 "candle/a.rs",
                 "b",
                 LineSpan {
-                    first: 201,
-                    last: 260
+                    first: 1,
+                    last: 200
                 }
             )],
             m[&chunk_name(
                 "candle/a.rs",
                 "b",
                 LineSpan {
-                    first: 1,
-                    last: 200
+                    first: 201,
+                    last: 260
                 }
             )],
         ]
@@ -432,8 +448,8 @@ fn the_mandatory_files_open_a_free_knowledge_base() {
 /// rest** (`docs/placed_section_layout.md` §3.2): scanned, a (900) sits
 /// beside the question over the mandatory m (10); the first reading's index
 /// read m's sections at 800 and 700 and a's at 100, so the opening lays a at
-/// the front and m's first section beside the question, as the first decode
-/// step would.
+/// the front and m beside the question, its sections in line order — its
+/// second, its last lines, at the top — as the first decode step would.
 #[test]
 fn the_first_reading_orders_the_opening_the_seed_among_the_rest() {
     let b = Builder::from_yaml(YAML).unwrap();
@@ -462,8 +478,8 @@ fn the_first_reading_orders_the_opening_the_seed_among_the_rest() {
     assert_eq!(read.order(), vec![fa.key(), fm.key()]);
     assert_eq!(
         read.sections,
-        vec![fa.section_key(0), fm.section_key(1), fm.section_key(0)],
-        "front to top: m's first section, read most, beside the question"
+        vec![fa.section_key(0), fm.section_key(0), fm.section_key(1)],
+        "front to top: a, then m in line order beside the question"
     );
 }
 

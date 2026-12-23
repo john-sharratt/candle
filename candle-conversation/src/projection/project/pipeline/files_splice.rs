@@ -4,10 +4,11 @@
 //!
 //! Each kind's sections are chosen under the kind's share of the room
 //! ([`choose`]), strongest first. The sections of every kind, the mandatory
-//! files among them, then sit in relevance order by the set's order score —
-//! the index's hit momentum this question, the scan's momentum for a section
-//! the index has not read — the strongest at the top beside the question,
-//! each weaker one further away.
+//! files among them, then sit by file — each file's sections together in line
+//! order — and the files in relevance order by their strongest section's order
+//! score — the index's hit momentum this question, the scan's momentum for a
+//! section the index has not read — the strongest at the top beside the
+//! question, each weaker one further away.
 //! Every section carries its own heading, closing line and, short of its
 //! file's end, the cut marker, so nothing is placed between them.
 //!
@@ -107,6 +108,8 @@ pub(crate) fn files_splice<R: ContentResolver>(
         Some(Candidate {
             key,
             tokens: record.chunks[i].member.tokens as usize,
+            file: record.key(),
+            first: record.chunks[i].lines.first,
         })
     };
     // Pinned, the pinned sections held in relevance order like a free range's
@@ -233,10 +236,10 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 scope.open(&mandatory_sections, &picked);
             } else {
                 for c in &mandatory_sections {
-                    scope.enter(c.key, c.tokens, true);
+                    scope.enter(*c, true);
                 }
                 for c in &picked {
-                    scope.enter(c.key, c.tokens, false);
+                    scope.enter(*c, false);
                 }
             }
             // The first token reads the range in relevance order: strongest

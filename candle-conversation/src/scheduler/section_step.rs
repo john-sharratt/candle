@@ -97,10 +97,7 @@ pub(super) fn step_sections(
             .kb_resident
             .iter()
             .filter(|r| !scope.holds(r.key) && rates.contains_key(&r.key))
-            .map(|r| Candidate {
-                key: r.key,
-                tokens: r.tokens,
-            })
+            .map(|r| r.candidate())
             .collect();
         // The placed sections this step read at or over its entry bar: used,
         // for any pending experience record that ranked them.

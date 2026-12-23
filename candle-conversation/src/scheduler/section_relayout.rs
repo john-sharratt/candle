@@ -191,6 +191,7 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::scope::Candidate;
     use crate::files::{FileKey, LineSpan};
 
     fn held(id: u32, tokens: usize, file: u64, first: u32, last: u32) -> HeldSection {
@@ -207,9 +208,9 @@ mod tests {
     #[test]
     fn the_placed_files_run_front_to_top() {
         let mut scope = RangeScope::new(100);
-        scope.enter(SectionKey(1), 30, false);
-        scope.enter(SectionKey(2), 20, false);
-        scope.enter(SectionKey(3), 10, false);
+        for (k, t) in [(1, 30), (2, 20), (3, 10)] {
+            scope.enter(Candidate::alone(SectionKey(k), t), false);
+        }
         let held = HashMap::from([
             (SectionKey(1), held(41, 30, 8, 1, 50)),
             (SectionKey(2), held(42, 20, 7, 51, 90)),
@@ -238,9 +239,9 @@ mod tests {
     #[test]
     fn the_range_lays_out_front_to_top_an_unheld_section_a_hole() {
         let mut scope = RangeScope::new(100);
-        scope.enter(SectionKey(1), 30, false);
-        scope.enter(SectionKey(2), 20, false);
-        scope.enter(SectionKey(3), 10, false);
+        for (k, t) in [(1, 30), (2, 20), (3, 10)] {
+            scope.enter(Candidate::alone(SectionKey(k), t), false);
+        }
         scope.leave(SectionKey(2));
         let held = HashMap::from([(SectionKey(1), held(41, 30, 7, 1, 30))]);
         let got: Vec<(char, u64)> = range_layout(&scope, &held)

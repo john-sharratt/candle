@@ -1,5 +1,7 @@
-//! Which placed sections the index is reading, as shares of the range's
-//! attention (`docs/placed_section_layout.md` §3.2, §3.4).
+//! Which placed files the index is reading, as shares of the range's
+//! attention (`docs/placed_section_layout.md` §3.2, §3.4). The rules hold for
+//! any key: the files set locks files, each a file's placed sections' momenta
+//! summed; the doc below says "section" for whatever is keyed.
 //!
 //! Each placed section's hit momentum — its per-block hit rate, averaged step
 //! to step — is taken as a share of the range's: the momenta normalized to sum
@@ -20,8 +22,7 @@
 //! largest of it.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-
-use crate::files::key::SectionKey;
+use std::hash::Hash;
 
 /// The share of the range's attention whose sections lock.
 pub const P_LOCK: f32 = 0.5;
@@ -47,8 +48,9 @@ pub const REORDER_SHARE: f32 = 0.05;
 /// toward leaving: a quarter of `1 / n`.
 pub const EVICT_OF_EVEN: f32 = 0.25;
 
-/// `momenta` taken as shares of their sum; empty when they sum to nothing.
-pub fn shares(momenta: &[(SectionKey, f32)]) -> HashMap<SectionKey, f32> {
+/// `momenta` — of sections, or of files — taken as shares of their sum; empty
+/// when they sum to nothing.
+pub fn shares<K: Copy + Eq + Hash>(momenta: &[(K, f32)]) -> HashMap<K, f32> {
     let total: f32 = momenta.iter().map(|&(_, m)| m.max(0.0)).sum();
     if total <= 0.0 {
         return HashMap::new();
@@ -62,9 +64,9 @@ pub fn shares(momenta: &[(SectionKey, f32)]) -> HashMap<SectionKey, f32> {
 /// The smallest set of `momenta`'s strongest sections (ties by key) whose
 /// shares reach `p`, the one that crosses it included; empty when the momenta
 /// sum to nothing.
-pub fn nucleus(momenta: &[(SectionKey, f32)], p: f32) -> BTreeSet<SectionKey> {
+pub fn nucleus<K: Copy + Ord + Hash>(momenta: &[(K, f32)], p: f32) -> BTreeSet<K> {
     let share = shares(momenta);
-    let mut ranked: Vec<(SectionKey, f32)> = share.into_iter().collect();
+    let mut ranked: Vec<(K, f32)> = share.into_iter().collect();
     ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     let mut out = BTreeSet::new();
     let mut held = 0.0;
@@ -83,17 +85,17 @@ pub fn nucleus(momenta: &[(SectionKey, f32)], p: f32) -> BTreeSet<SectionKey> {
 /// Otherwise those of `was` still within the nucleus at [`P_UNLOCK`] and
 /// holding [`KEEP_OF_LOCKED`] of the share they locked at keep it, and the
 /// rest of the nucleus at [`P_LOCK`] lock at the share they hold now.
-pub fn relock(
-    was: &BTreeMap<SectionKey, f32>,
-    momenta: &[(SectionKey, f32)],
+pub fn relock<K: Copy + Ord + Hash>(
+    was: &BTreeMap<K, f32>,
+    momenta: &[(K, f32)],
     engaged: bool,
-) -> BTreeMap<SectionKey, f32> {
+) -> BTreeMap<K, f32> {
     if !engaged {
         return BTreeMap::new();
     }
     let share = shares(momenta);
     let window = nucleus(momenta, P_UNLOCK);
-    let mut out: BTreeMap<SectionKey, f32> = was
+    let mut out: BTreeMap<K, f32> = was
         .iter()
         .filter(|(k, &at)| {
             window.contains(k) && share.get(k).is_some_and(|&s| s >= KEEP_OF_LOCKED * at)
@@ -109,6 +111,7 @@ pub fn relock(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files::key::SectionKey;
 
     fn k(n: u64) -> SectionKey {
         SectionKey(n)
