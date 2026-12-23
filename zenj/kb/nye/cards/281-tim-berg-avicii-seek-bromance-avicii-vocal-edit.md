@@ -3,5 +3,5 @@
 NYE Ascent rank #281 of 443, dance / edm.
 Tempo 126 BPM. Key unknown.
 Energy 0.80; a vocal; a sing-along.
-Asked for by Yen, at high priority.
+Asked for by Yen.
 Placed in the ranking from songs.yaml.

@@ -37,6 +37,9 @@ pub const ARTIST_GAP: usize = 2;
 pub const PEAK: f32 = 0.65;
 /// How far the energy may rise from one track to the next in the wind-down.
 pub const WIND_DOWN_RISE: f32 = 0.05;
+/// The same into a ranked song: the ranks bring the night down there, which
+/// [`WRONG_WAY`] judges, and neighbours differ by a tenth.
+pub const RANKED_RISE: f32 = 0.15;
 /// How many ranks a step along the ranking may go the wrong way.
 pub const WRONG_WAY: u32 = 20;
 
@@ -173,7 +176,11 @@ impl Check for Choices {
                         );
                     }
                 }
-                if m.phase == Phase::WindDown && p.energy > q.energy + WIND_DOWN_RISE {
+                let rise = match walking {
+                    true => RANKED_RISE,
+                    false => WIND_DOWN_RISE,
+                };
+                if m.phase == Phase::WindDown && p.energy > q.energy + rise {
                     fail(
                         Rule::WindDownRise,
                         format!("energy {:.2} up to {:.2} into {t}", q.energy, p.energy),

@@ -378,7 +378,7 @@ mod tests {
         );
         assert_eq!(
             q.user,
-            "It is 23:25. The night is at #346; it should reach about #382 by midnight, 9 tracks away, with 36 unplayed tracks between, so the next track should be about #350 (+4 places).
+            "It is 23:25. The night is at #346; it should reach about #382 by midnight, 12 tracks away, with 36 unplayed tracks between, so the next track should be about #349 (+3 places).
 Played before it, most recent last:
   #311 David Guetta – Memories (energy 0.80, vocal)
   #325 La Roux – In For The Kill (energy 0.80, vocal)
@@ -388,14 +388,14 @@ Playing: Alex M.O.R.P.H. – An Angel's Love (#346) (energy 0.80, vocal).
 That is 5 high-energy tracks (0.80 or more) in a row.
 Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#440, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#415, 6 published NYE sets).
 Shortlist, each against the playing track:
-1. Armin van Buuren – This Is What It Feels Like — #348, +2 places, 2 behind the pace; tempo -3.0%, rides; key unknown
-2. BT, Adam K – Tomahawk — #349, +3 places, 1 behind the pace; tempo -3.0%, rides; key unknown
-3. Andain – Beautiful Things — #355, +9 places, 5 ahead of the pace; tempo -2.2%, rides; key unknown
-4. Dennis Sheperd, Cold Blue – Fallen Angel — #360, +14 places, 10 ahead of the pace; tempo unknown; key unknown
-5. W&W – Impact (MaRLo Remix) — #352, +6 places, 2 ahead of the pace; tempo unknown; key unknown
-6. Ferry Corsten, Armin van Buuren – Brute — #368, +22 places, 18 ahead of the pace; tempo +1.5%, rides; key unknown
-7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) — #350, +4 places, on the pace; tempo unknown; key unknown
-8. OceanLab – Satellite (Original Above & Beyond Mix) — #365, +19 places, 15 ahead of the pace; tempo unknown; key unknown
+1. Armin van Buuren – This Is What It Feels Like — #348, +2 places, 1 behind the pace; tempo -3.0%, rides; key unknown
+2. BT, Adam K – Tomahawk — #349, +3 places, on the pace; tempo -3.0%, rides; key unknown
+3. Andain – Beautiful Things — #355, +9 places, 6 ahead of the pace; tempo -2.2%, rides; key unknown
+4. Dennis Sheperd, Cold Blue – Fallen Angel — #360, +14 places, 11 ahead of the pace; tempo unknown; key unknown
+5. W&W – Impact (MaRLo Remix) — #352, +6 places, 3 ahead of the pace; tempo unknown; key unknown
+6. Ferry Corsten, Armin van Buuren – Brute — #368, +22 places, 19 ahead of the pace; tempo +1.5%, rides; key unknown
+7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) — #350, +4 places, 1 ahead of the pace; tempo unknown; key unknown
+8. OceanLab – Satellite (Original Above & Beyond Mix) — #365, +19 places, 16 ahead of the pace; tempo unknown; key unknown
 Each track's card in the knowledge base says the rest.
 "
         );
@@ -443,21 +443,21 @@ Each track's card in the knowledge base says the rest.
         );
         assert_eq!(
             q.user,
-            "It is 23:00. The night is at #258; it should reach about #382 by midnight, 15 tracks away, with 124 unplayed tracks between, so the next track should be about #266 (+8 places).
+            "It is 23:00. The night is at #258; it should reach about #382 by midnight, 20 tracks away, with 124 unplayed tracks between, so the next track should be about #264 (+6 places).
 Playing: Avicii – Hey Brother (#258) (energy 0.85, vocal).
 Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#440, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#415, 6 published NYE sets).
 The room said:
   John: floor's getting a bit empty
   Yen: my feet hurt, play something we can sing to
 Shortlist, each against the playing track:
-1. VIZE, Alan Walker, Edward Artemyev – Space Melody (Edward Artemyev) — #282, +24 places, 16 ahead of the pace; tempo +2.4%, rides; key same key
-2. Shouse, David Guetta – Love Tonight (David Guetta Extended Remix) — #208, -50 places, 58 behind the pace (the wrong way); tempo +0.8%, rides; key compatible (-1, a settle)
-3. Swedish House Mafia – Don't You Worry Child — #261, +3 places, 5 behind the pace; tempo +3.2%, rides; key clash
-4. Calvin Harris – Feel So Close — #283, +25 places, 17 ahead of the pace; tempo +2.4%, rides; key clash
-5. David Guetta, Sia – Titanium (Alesso Remix) — #272, +14 places, 6 ahead of the pace; tempo unknown; key unknown
-6. The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix) — #271, +13 places, 5 ahead of the pace; tempo +0.8%, rides; key clash
-7. Rihanna – We Found Love — #287, +29 places, 21 ahead of the pace; tempo +2.4%, rides; key clash
-8. Kideko – The Jam — #255, -3 places, 11 behind the pace (the wrong way); tempo -0.8%, rides; key clash
+1. VIZE, Alan Walker, Edward Artemyev – Space Melody (Edward Artemyev) — #282, +24 places, 18 ahead of the pace; tempo +2.4%, rides; key same key
+2. Shouse, David Guetta – Love Tonight (David Guetta Extended Remix) — #208, -50 places, 56 behind the pace (the wrong way); tempo +0.8%, rides; key compatible (-1, a settle)
+3. Swedish House Mafia – Don't You Worry Child — #261, +3 places, 3 behind the pace; tempo +3.2%, rides; key clash
+4. Calvin Harris – Feel So Close — #283, +25 places, 19 ahead of the pace; tempo +2.4%, rides; key clash
+5. David Guetta, Sia – Titanium (Alesso Remix) — #272, +14 places, 8 ahead of the pace; tempo unknown; key unknown
+6. The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix) — #271, +13 places, 7 ahead of the pace; tempo +0.8%, rides; key clash
+7. Rihanna – We Found Love — #287, +29 places, 23 ahead of the pace; tempo +2.4%, rides; key clash
+8. Kideko – The Jam — #255, -3 places, 9 behind the pace (the wrong way); tempo -0.8%, rides; key clash
 Each track's card in the knowledge base says the rest.
 "
         );
@@ -489,7 +489,7 @@ Each track's card in the knowledge base says the rest.
         );
         assert_eq!(
             q.user,
-            "It is 00:38. The night is at #436; it is the hour after midnight, but only 4 tracks at the trance end (#371 to #443) are unplayed for 6 tracks until 1:00, so the hold reaches down to #327. Walk there evenly: the next track should be about #427 (-9 places).
+            "It is 00:38. The night is at #436; it is the hour after midnight, but only 4 tracks at the trance end (#371 to #443) are unplayed for 8 tracks until 1:00, so the hold reaches down to #325. Walk there evenly: the next track should be about #427 (-9 places).
 Played before it, most recent last:
   #415 Tiësto – Adagio For Strings (energy 0.85, instrumental)
   #408 Delerium – Silence (energy 0.75, vocal)
@@ -525,12 +525,12 @@ Each track's card in the knowledge base says the rest.
     #[test]
     fn a_high_priority_song_says_whose_it_is() {
         let r = nye();
-        let c = cands(&r, 399, &[402]);
+        let c = cands(&r, 412, &[415]);
         let q = ask(
             &r,
             &Scene {
                 clock: (0, 20),
-                here: 399,
+                here: 412,
                 history: &[],
                 played: &[],
                 notes: &[],
@@ -541,7 +541,7 @@ Each track's card in the knowledge base says the rest.
         );
         assert!(
             q.user.contains(
-                "1. Darude – Sandstorm — #402, +3 places, on the pace (Yen's song, high priority); tempo"
+                "1. Tiësto – Adagio For Strings — #415, +3 places, on the pace (Yen's song, high priority); tempo"
             ),
             "{}",
             q.user

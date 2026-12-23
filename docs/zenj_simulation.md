@@ -17,7 +17,7 @@ track landing on the beat. What a night must never do, the judge (§5) refuses:
 | Music | something audible from the first track to the end, but for a gap of at most one beat; never too loud, never a murmur through the party, never a jump in level |
 | Transitions | never more than two decks heard; two only in tempo and in phase, in the same time or half or double it; never both basslines up, never two clashing keys; each start on the outgoing's bar and phrase; no blend past 64 bars |
 | Decks | never a track run out with nothing ready behind it; never a loop held for 64 bars; nothing after the set's end |
-| The set | no track twice, nor the same song under another id; no artist again within three; the energy near the curve, stepping by moods and tempos; nothing peak-time before the doors; never rising through the wind-down. A night walking a ranking: along it, never more than 20 ranks the wrong way, its stages' tempo leaps cut in, never two in a row |
+| The set | no track twice, nor the same song under another id; no artist again within three; the energy near the curve, stepping by moods and tempos; nothing peak-time before the doors; never rising through the wind-down. A night walking a ranking: along it, rising no more than 0.15 into a song of the wind-down, never more than 20 ranks the wrong way, its stages' tempo leaps cut in, never two in a row |
 | The afternoon | R&B only, at the background's level, until the doors |
 | Midnight | the midnight track's drop on midnight's beat |
 | Faults | none said by ZenJ; Automix never taken over |

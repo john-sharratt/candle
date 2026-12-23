@@ -36,6 +36,10 @@ clash, or a tempo too far to blend, must be cut in on a phrase: fine now and
 then for a good reason, never by default. An unknown key is a risk, not a
 clash.
 
+Songs are not played in full when they beat-mix: the next comes in over the
+end of a chorus, once the song has had two minutes. A pair that cannot blend
+plays the first song to its outro, so a good mix also keeps the night moving.
+
 Keys are on the Camelot wheel: the same key, one step either way on the same
 letter, or the same number across A and B mix cleanly. Two steps up is a
 bold energy boost. Anything else clashes.
@@ -65,13 +69,13 @@ the person who asked by name.
 
 ## Songs at high priority
 
-Some songs were asked for ahead of the night: the shortlist marks each one
-"high priority" and says whose song it is. Lean toward them. When one is near
-the pace, take it over a track that is not marked, even one that mixes a
-little better. It is a lean, not a rule: a high-priority song never justifies
-a big leap or a step the wrong way on its own, and one saved for midnight
-still waits. Notes on its card say when it suits. A promise due now comes
-before it.
+Some songs are favourites John and Yen share: the shortlist marks each one
+"high priority". A great mix comes first: a track that rides and is in key is
+taken over a high-priority one that clashes or is too far in tempo. Between
+tracks that mix about as well and are near the pace, take the high-priority
+one. It never justifies a big leap or a step the wrong way on its own, and
+one saved for midnight still waits. Notes on its card say when it suits. A
+promise due now comes before it.
 
 ## What has played
 

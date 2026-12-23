@@ -81,6 +81,36 @@ pub struct Pair<'a> {
     /// The channel level the next comes in at: full, or the ambience's
     /// background before the doors.
     pub level: f32,
+    /// Whether the playing track may be left before its outro, for a next
+    /// that blends ([`early_out`]).
+    pub early: bool,
+}
+
+/// How far into a track it may first be left early, in milliseconds: long
+/// enough to have been heard.
+pub const HEARD_MS: f64 = 120_000.0;
+
+/// Where `track` may be left before its outro: the end of the first chorus
+/// to finish past `earliest` and past [`HEARD_MS`]. The crowd has had what
+/// it came for, and what follows a chorus is thinner, so the next lies over
+/// it. None when no chorus is left to end there.
+pub fn early_out(track: &Profile, earliest: f64) -> Option<u32> {
+    let from = earliest.max(track.grid.beat_at(HEARD_MS));
+    track
+        .phrases
+        .windows(2)
+        .filter(|w| w[0].kind == PhraseKind::Chorus && w[1].kind != PhraseKind::Chorus)
+        .map(|w| w[1].start)
+        .find(|&b| b as f64 >= from)
+}
+
+/// The length of a blend that leaves `track` early at `start`: over before
+/// its next chorus, 16 bars at most, in whole phrases.
+fn early_len(track: &Profile, start: u32) -> u32 {
+    let clear = track
+        .phrase_from(PhraseKind::Chorus, start)
+        .map_or(left_after(track, start), |p| p.start - start);
+    (clear / PHRASE * PHRASE).clamp(BLEND_MIN, BLEND_DEFAULT)
 }
 
 /// How far apart two tempos are, allowing half and double time.
@@ -319,13 +349,26 @@ fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
 
 /// The plan for `pair`.
 pub fn plan(pair: &Pair<'_>) -> Plan {
-    let (style, why) = style(pair);
-    let room = match style {
-        Style::Blend => BLEND_DEFAULT,
-        _ => 8,
+    let (style, mut why) = style(pair);
+    let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
+    let early = match pair.early && style == Style::Blend && gap <= TEMPO_BLEND {
+        true => early_out(pair.from, pair.now + LEAD),
+        false => None,
     };
-    let start = out_point(pair.from, pair.now + LEAD, room);
-    let len = blend_len(pair.from, start);
+    let (start, len) = match early {
+        Some(start) => {
+            why = format!("they beat-mix: out after the chorus, {why}");
+            (start, early_len(pair.from, start))
+        }
+        None => {
+            let room = match style {
+                Style::Blend => BLEND_DEFAULT,
+                _ => 8,
+            };
+            let start = out_point(pair.from, pair.now + LEAD, room);
+            (start, blend_len(pair.from, start))
+        }
+    };
     let enter = match style {
         Style::Blend => Enter::Looped(entry(pair.to, len, pair.night)),
         _ => Enter::Run(0),
@@ -638,6 +681,74 @@ mod tests {
             now,
             night: 0.5,
             level: 1.0,
+            early: false,
+        }
+    }
+
+    /// A 128 BPM song of verses and choruses: its second chorus ends at
+    /// beat 256, two minutes in, its third at 384.
+    fn song() -> Profile {
+        use PhraseKind::*;
+        track(
+            "song",
+            128.0,
+            "8A",
+            0.6,
+            448,
+            &[
+                (Intro, 0, 32),
+                (Up, 32, 96),
+                (Chorus, 96, 128),
+                (Up, 128, 192),
+                (Chorus, 192, 224),
+                (Chorus, 224, 256),
+                (Down, 256, 288),
+                (Up, 288, 320),
+                (Chorus, 320, 384),
+                (Outro, 384, 448),
+            ],
+        )
+    }
+
+    /// **A song that beat-mixes is left before its end**: at the first
+    /// chorus's end past two minutes, the blend over before its next chorus;
+    /// a next armed later leaves it at the chorus after.
+    #[test]
+    fn a_pair_that_beat_mixes_leaves_the_song_early() {
+        let (a, b) = (song(), club("b", 126.0, "8A", 0.6));
+        assert_eq!(
+            [0.0, 256.0, 257.0, 385.0].map(|beat| early_out(&a, beat)),
+            [Some(256), Some(256), Some(384), None]
+        );
+        let early = |now| Pair {
+            early: true,
+            ..pair(&a, &b, now)
+        };
+        let p = plan(&early(0.0));
+        assert_eq!((p.style, p.start, p.end), (Style::Blend, 256.0, 320.0));
+        assert_eq!(
+            p.why,
+            "they beat-mix: out after the chorus, outro over intro (same keys)"
+        );
+        assert_eq!(plan(&early(230.0)).start, 384.0);
+        assert_eq!(plan(&pair(&a, &b, 0.0)).start, 384.0, "may not be left");
+    }
+
+    /// **A song the next cannot be beat-mixed with plays to its outro**: a
+    /// clash of keys, and a tempo too far.
+    #[test]
+    fn a_pair_that_does_not_beat_mix_plays_the_song_out() {
+        let a = song();
+        for b in [
+            club("clash", 128.0, "2B", 0.6),
+            club("far", 95.0, "8A", 0.6),
+        ] {
+            let p = plan(&Pair {
+                early: true,
+                ..pair(&a, &b, 0.0)
+            });
+            assert_ne!(p.style, Style::Blend);
+            assert_eq!(p.start, 384.0);
         }
     }
 

@@ -212,6 +212,7 @@ mod tests {
             now,
             night: 0.8,
             level: 1.0,
+            early: false,
         }
     }
 

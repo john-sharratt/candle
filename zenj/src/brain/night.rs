@@ -17,11 +17,11 @@ use super::curve::Curve;
 use super::landing::land;
 use super::midnight::locked;
 use super::shortlist::{shortlist, Moment, Paced, Scored, SHORTLIST, TEMPO_MAX};
-use super::transition::{plan, tempo_gap, Pair};
+use super::transition::{early_out, plan, tempo_gap, Pair, LEAD};
 use crate::ascent::pace::minutes;
 use crate::ascent::{pace, Ranking};
 use crate::deck::Snapshot;
-use crate::library::matching::same_song;
+use crate::library::matching::{normal, same_song};
 use crate::library::Library;
 use crate::music::{PhraseKind, Profile, Sound, TrackId};
 use crate::plan::Plan;
@@ -190,6 +190,31 @@ impl Night {
         Some(now + Duration::milliseconds(left as i64))
     }
 
+    /// Whether the playing track may be left before its outro: from the
+    /// doors, when the floor is danced on, and never the midnight track,
+    /// which plays out.
+    fn leaves_early(&self, now: DateTime<Local>) -> bool {
+        !self.ambience.holds(now)
+            && self.on_air.as_ref().map(|(_, t)| t) != self.midnight_track.as_ref()
+    }
+
+    /// When the next track would come in over the playing one if they
+    /// beat-mix: where it may be left early, else its end.
+    pub fn leaves_at(&self, s: &Snapshot, now: DateTime<Local>) -> Option<DateTime<Local>> {
+        let ends = self.ends_at(s, now)?;
+        let (deck, _) = self.on_air.as_ref()?;
+        let d = s.deck(*deck)?;
+        let t = self.playing()?;
+        let beat = t.grid.beat_at(d.position_ms);
+        match early_out(t, beat + LEAD).filter(|_| self.leaves_early(now)) {
+            Some(out) => {
+                let ms = (f64::from(out) - beat) * 60_000.0 / f64::from(d.bpm.max(1.0));
+                Some(ends.min(now + Duration::milliseconds(ms as i64)))
+            }
+            None => Some(ends),
+        }
+    }
+
     fn recent_artists(&self) -> Vec<String> {
         self.played
             .iter()
@@ -219,21 +244,47 @@ impl Night {
         Some(pace(now, here, &done, r.shape()).want)
     }
 
-    /// Whether `c`'s song has played tonight under another id: another
+    /// Whether a track's song has played tonight under another id: another
     /// file of it, or another mix the ranking holds at a rank of its own.
-    fn sung(&self, c: &Profile) -> bool {
-        self.played
+    /// The titles heard are read once, for every track asked of.
+    fn sung(&self) -> impl Fn(&Profile) -> bool + '_ {
+        let mut heard: HashMap<String, Vec<&Profile>> = HashMap::new();
+        for p in self
+            .played
             .iter()
-            .filter(|(id, _)| *id != c.id)
             .filter_map(|(id, _)| self.library.get(id))
-            .any(|p| same_song(&p.title, &p.artist_line(), &c.title, &c.artists))
+        {
+            heard.entry(normal(&p.title)).or_default().push(p);
+        }
+        move |c| {
+            heard.get(&normal(&c.title)).is_some_and(|l| {
+                l.iter().any(|p| {
+                    p.id != c.id && same_song(&p.title, &p.artist_line(), &c.title, &c.artists)
+                })
+            })
+        }
     }
 
     /// The shortlist for the track after the playing one, which plays at
-    /// `when`. The midnight track, once chosen, waits for its run-in, and a
-    /// track that would leave it stranded is not offered; a song heard
-    /// tonight is not offered again under another id.
-    pub fn shortlist(&self, when: DateTime<Local>, landing: f32) -> Vec<Scored> {
+    /// `when` if they beat-mix and at `ends` if not. The midnight track, once
+    /// chosen, waits for its run-in, and a track that would leave it stranded
+    /// from either is not offered; a song heard tonight is not offered again
+    /// under another id, nor any mix of the one kept for midnight, unless it
+    /// was asked for.
+    pub fn shortlist(
+        &self,
+        when: DateTime<Local>,
+        ends: DateTime<Local>,
+        landing: f32,
+    ) -> Vec<Scored> {
+        let sung = self.sung();
+        let kept = self.kept_for_midnight(when);
+        let is_kept = |c: &Profile| {
+            kept.as_ref().is_some_and(|m| {
+                (m.id == c.id || same_song(&m.title, &m.artist_line(), &c.title, &c.artists))
+                    && !self.requests.iter().any(|r| r.track == c.id)
+            })
+        };
         let candidates: Vec<Profile> = self
             .library
             .playable()
@@ -241,8 +292,10 @@ impl Night {
             .filter(|c| {
                 !self.refused.contains(&c.id)
                     && !(when < self.midnight && self.midnight_track.as_ref() == Some(&c.id))
-                    && !self.sung(c)
+                    && !sung(c)
+                    && !is_kept(c)
                     && !self.strands_midnight(c, when)
+                    && !self.strands_midnight(c, ends)
             })
             .collect();
         let requests: HashMap<TrackId, f32> = self
@@ -352,17 +405,34 @@ impl Night {
         if self.midnight_track.is_some() || !locked(now, self.midnight) || now >= self.midnight {
             return None;
         }
+        let pick = self.midnight_pick()?.id;
+        self.midnight_track = Some(pick.clone());
+        Some(pick)
+    }
+
+    /// The song kept for midnight while the night walks its ranking up to
+    /// it: the midnight track, or the one that would be chosen now.
+    fn kept_for_midnight(&self, when: DateTime<Local>) -> Option<Profile> {
+        self.ranking.as_ref().filter(|_| when < self.midnight)?;
+        match &self.midnight_track {
+            Some(m) => self.library.get(m).cloned(),
+            None => self.midnight_pick(),
+        }
+    }
+
+    /// The track the run-in's lock would take for midnight now.
+    fn midnight_pick(&self) -> Option<Profile> {
         let after = self.playing()?;
         let target = self.curve.target(self.midnight);
         let next = self.next.as_ref().map(|n| &n.track);
         let walking = self.ranking.is_some();
-        let pick = self
-            .library
+        let sung = self.sung();
+        self.library
             .playable()
             .into_iter()
             .filter(|c| {
                 !self.played_set.contains(&c.id)
-                    && !self.sung(c)
+                    && !sung(c)
                     && !self.refused.contains(&c.id)
                     && c.id != after.id
                     && Some(&c.id) != next
@@ -383,9 +453,7 @@ impl Night {
                             .total_cmp(&(b.energy - target).abs())
                     })
                     .then_with(|| a.id.cmp(&b.id))
-            })?;
-        self.midnight_track = Some(pick.id.clone());
-        Some(pick.id)
+            })
     }
 
     /// The midnight track while it is still to play, and when it must start
@@ -462,6 +530,7 @@ impl Night {
             now: beat,
             night: self.curve.target(now),
             level: self.ambience.level_at(now),
+            early: self.leaves_early(now),
         };
         let mut p = plan(&pair);
         // The incoming's level is the one the hour asks for when it comes
@@ -511,10 +580,12 @@ mod tests {
     use chrono::{NaiveDate, TimeZone};
 
     use super::*;
+    use crate::ascent::ranking::fixture::nye;
     use crate::brain::curve::PointCfg;
     use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
     use crate::music::track::fixture::club;
+    use crate::music::{Phrase, PhraseKind};
     use crate::plan::Move;
 
     fn at(h: u32, m: u32) -> DateTime<Local> {
@@ -607,10 +678,10 @@ mod tests {
         n.library = Library::new(tracks);
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
         n.see(&on("a", 0.0), at(22, 0));
-        assert!(ids(n.shortlist(at(22, 2), 0.5)).contains(&"c2".to_string()));
+        assert!(ids(n.shortlist(at(22, 2), at(22, 2), 0.5)).contains(&"c2".to_string()));
         n.see(&on("c", 0.0), at(22, 5));
         n.see(&on("a", 0.0), at(22, 10));
-        assert!(!ids(n.shortlist(at(22, 12), 0.5)).contains(&"c2".to_string()));
+        assert!(!ids(n.shortlist(at(22, 12), at(22, 12), 0.5)).contains(&"c2".to_string()));
     }
 
     /// **A new track on air is played once, and clears the next if it was
@@ -637,6 +708,71 @@ mod tests {
         );
     }
 
+    /// **The next is timed for where the playing song may be left**: a's
+    /// second chorus ends at beat 288, 135 s in at 128 BPM. Before the
+    /// doors, and as the midnight track, it plays to its end.
+    #[test]
+    fn a_song_is_left_after_its_chorus_from_the_doors() {
+        use PhraseKind::*;
+        let mut n = night();
+        let mut a = analysed("a", 128.0, "8A", 0.6);
+        a.phrases = [
+            (Intro, 0, 32),
+            (Up, 32, 224),
+            (Chorus, 224, 288),
+            (Down, 288, 480),
+        ]
+        .into_iter()
+        .map(|(kind, start, end)| Phrase { kind, start, end })
+        .collect();
+        a.duration_ms = 225_000;
+        n.library = Library::new(vec![a]);
+        let from = |t: DateTime<Local>, s| Some(t + Duration::seconds(s));
+        n.see(&on("a", 0.0), at(19, 0));
+        assert_eq!(n.leaves_at(&on("a", 0.0), at(19, 0)), from(at(19, 0), 225));
+        let party = at(22, 0);
+        assert_eq!(n.leaves_at(&on("a", 0.0), party), from(party, 135));
+        assert_eq!(
+            n.leaves_at(&on("a", 130_000.0), party),
+            from(party, 95),
+            "too late to arm by the chorus's end"
+        );
+        n.midnight_track = Some(TrackId("a".into()));
+        assert_eq!(n.leaves_at(&on("a", 0.0), party), from(party, 225));
+    }
+
+    /// **No mix of the song kept for midnight plays before it**: with
+    /// Silence (#408) the biggest anthem, its remix (#288) is not offered on
+    /// the way up, unless someone asks for it.
+    #[test]
+    fn the_midnight_song_is_not_spent_on_a_remix() {
+        let r = nye();
+        let song = |rank: u32| {
+            let (artists, title) = r.get(rank).unwrap().song.split_once(" – ").unwrap();
+            let mut p = analysed(&format!("r{rank}"), 128.0, "8A", 0.8);
+            p.title = title.to_string();
+            p.artists = artists.split(", ").map(str::to_string).collect();
+            p
+        };
+        let mut n = night();
+        n.library = Library::new([285, 288, 289, 408].map(song).to_vec());
+        n.ranking = Some(Arc::new(r));
+        n.see(&on("r285", 0.0), at(22, 0));
+        let ids = |n: &Night| -> Vec<String> {
+            let list = n.shortlist(at(22, 2), at(22, 4), 0.5);
+            list.into_iter().map(|s| s.id.0).collect()
+        };
+        assert_eq!(ids(&n), ["r289"]);
+        n.request(Request {
+            track: TrackId("r288".into()),
+            by: "yen".into(),
+            note: String::new(),
+            urgency: 1.0,
+            now: false,
+        });
+        assert!(ids(&n).contains(&"r288".to_string()));
+    }
+
     /// **The shortlist leaves out what has played; a request leads it, and
     /// a "now" request is next at once.**
     #[test]
@@ -644,7 +780,7 @@ mod tests {
         let mut n = night();
         n.see(&on("a", 0.0), at(22, 0));
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
-        let l = ids(n.shortlist(at(22, 2), 0.5));
+        let l = ids(n.shortlist(at(22, 2), at(22, 2), 0.5));
         assert!(!l.contains(&"a".to_string()));
         n.request(Request {
             track: TrackId("c".into()),
@@ -653,7 +789,7 @@ mod tests {
             urgency: 1.0,
             now: false,
         });
-        assert_eq!(ids(n.shortlist(at(22, 2), 0.5))[0], "c");
+        assert_eq!(ids(n.shortlist(at(22, 2), at(22, 2), 0.5))[0], "c");
         n.request(Request {
             track: TrackId("b".into()),
             by: "john".into(),
@@ -676,12 +812,12 @@ mod tests {
         let mut n = night();
         n.see(&on("a", 0.0), at(22, 0));
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
-        assert!(ids(n.shortlist(at(22, 2), 0.5)).contains(&"c".to_string()));
+        assert!(ids(n.shortlist(at(22, 2), at(22, 2), 0.5)).contains(&"c".to_string()));
         assert!(!n.refuse(&TrackId("c".into())), "c is not the next");
         n.choose(TrackId("c".into()), "x".into());
         assert!(n.refuse(&TrackId("c".into())));
         assert_eq!(n.next, None);
-        assert!(!ids(n.shortlist(at(22, 2), 0.5)).contains(&"c".to_string()));
+        assert!(!ids(n.shortlist(at(22, 2), at(22, 2), 0.5)).contains(&"c".to_string()));
 
         n.midnight_track = Some(TrackId("m".into()));
         let near = at(23, 58);

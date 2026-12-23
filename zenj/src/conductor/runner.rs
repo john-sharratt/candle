@@ -309,6 +309,7 @@ mod tests {
             now: 100.0,
             night: 0.5,
             level: 1.0,
+            early: false,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();
@@ -372,6 +373,7 @@ mod tests {
             now: 100.0,
             night: 0.5,
             level: 1.0,
+            early: false,
         });
         let step = |at, act| Step { at, act };
         p.steps = vec![
@@ -419,6 +421,7 @@ mod tests {
             now: 100.0,
             night: 0.5,
             level: 1.0,
+            early: false,
         });
         p.steps = vec![Step {
             at: 104.0,
@@ -461,6 +464,7 @@ mod tests {
             now: 100.0,
             night: 0.5,
             level: 1.0,
+            early: false,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();

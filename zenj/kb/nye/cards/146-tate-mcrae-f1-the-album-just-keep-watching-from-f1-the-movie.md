@@ -3,5 +3,5 @@
 NYE Ascent rank #146 of 443, pop / disco.
 Tempo 130 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
 Energy 0.80; a vocal.
-Asked for by Yen, at high priority.
+Asked for by Yen.
 Placed in the ranking from songs.yaml.

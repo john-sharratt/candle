@@ -10,8 +10,10 @@ use std::collections::HashSet;
 
 use super::shape::Shape;
 
-/// Minutes a track is taken to play, for the tracks left until a goal.
-pub const TRACK_MIN: i64 = 4;
+/// Minutes a track is taken to play, for the tracks left until a goal: one
+/// that beat-mixes with the next is left after a chorus from two minutes in,
+/// one that does not plays to its outro.
+pub const TRACK_MIN: i64 = 3;
 
 /// `hh:mm` as minutes of the night: from midnight before it, an hour
 /// before noon counted on into the next day.
@@ -136,29 +138,29 @@ mod tests {
     }
 
     /// **Before midnight the night walks to #250**, the unplayed tracks
-    /// spread over the tracks left: at 23:56 one track is left.
+    /// spread over the tracks left: at 23:57 one track is left.
     #[test]
     fn before_midnight_the_night_walks_to_250() {
-        let p = pace(minutes(23, 56), 249, &done([249]), &OF_307);
+        let p = pace(minutes(23, 57), 249, &done([249]), &OF_307);
         assert_eq!(
             p.say,
             "it should reach about #250 by midnight, 1 tracks away, with 1 unplayed track between, so the next track should be about #250 (+1 places)."
         );
         assert_eq!((p.goal, p.want), (Some(250), 250));
-        // At 20:40 from #21: 200 minutes is 50 tracks for 229 ranks.
+        // At 20:40 from #21: 200 minutes is 67 tracks for 229 ranks.
         let p = pace(minutes(20, 40), 21, &done([21]), &OF_307);
-        assert_eq!(p.want, 26);
-        assert_eq!(p.left, 50);
+        assert_eq!(p.want, 24);
+        assert_eq!(p.left, 67);
     }
 
     /// **The pace counts only the unplayed**: with everything to #216
-    /// played at 23:25, 34 ranks are left for 9 tracks.
+    /// played at 23:25, 34 ranks are left for 12 tracks.
     #[test]
     fn the_pace_counts_only_the_unplayed() {
         let p = pace(minutes(23, 25), 216, &done(1..=216), &OF_307);
         assert_eq!(
             p.say,
-            "it should reach about #250 by midnight, 9 tracks away, with 34 unplayed tracks between, so the next track should be about #220 (+4 places)."
+            "it should reach about #250 by midnight, 12 tracks away, with 34 unplayed tracks between, so the next track should be about #219 (+3 places)."
         );
         assert_eq!(p.toward.first(), Some(&217));
         let p = pace(
@@ -179,7 +181,7 @@ mod tests {
         assert_eq!(p.want, 300);
         assert_eq!(
             p.say,
-            "it is the hour after midnight, so the next track should stay between #240 and #307: 67 unplayed tracks there for 6 tracks until 1:00."
+            "it is the hour after midnight, so the next track should stay between #240 and #307: 67 unplayed tracks there for 8 tracks until 1:00."
         );
         let played = done(
             (200..=261)
@@ -191,7 +193,7 @@ mod tests {
         let p = pace(minutes(0, 38), 300, &played, &OF_307);
         assert_eq!(
             p.say,
-            "it is the hour after midnight, but only 4 tracks at the trance end (#240 to #307) are unplayed for 6 tracks until 1:00, so the hold reaches down to #198. Walk there evenly: the next track should be about #292 (-8 places)."
+            "it is the hour after midnight, but only 4 tracks at the trance end (#240 to #307) are unplayed for 8 tracks until 1:00, so the hold reaches down to #196. Walk there evenly: the next track should be about #292 (-8 places)."
         );
     }
 
@@ -201,7 +203,7 @@ mod tests {
         let p = pace(minutes(1, 20), 165, &done([165]), &OF_307);
         assert_eq!(
             p.say,
-            "it should reach about #40 by the end at 3:00, 25 tracks away, with 125 unplayed tracks between, so the next track should be about #160 (-5 places)."
+            "it should reach about #40 by the end at 3:00, 34 tracks away, with 125 unplayed tracks between, so the next track should be about #161 (-4 places)."
         );
     }
 }

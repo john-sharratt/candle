@@ -607,6 +607,7 @@ impl Brain {
             now: beat,
             night: self.night.curve.target(Local::now()),
             level: self.night.ambience.level_at(Local::now()),
+            early: true,
         });
         let line = format!(
             "{} → {}: {} from beat {:.0} to {:.0}, in {:.0} s — {}",
@@ -1010,16 +1011,18 @@ impl Brain {
                     }
                 }
             }
-            // The next is chosen for when the playing track ends; past the
-            // set's end there is none, and the last track rings out.
-            let when = ends.unwrap_or(now);
+            // The next is chosen for when the playing track may be left. One
+            // that lasts to the set's end is the last: nothing follows it,
+            // and it rings out.
+            let when = self.night.leaves_at(&snap, now).unwrap_or(now);
+            let closes = ends.unwrap_or(now) >= self.night.end;
             if self.night.next.is_none()
                 && asking.is_none()
                 && self.night.playing().is_some()
-                && when < self.night.end
+                && !closes
             {
                 let landing = f32::from_bits(self.landing.load(Ordering::Relaxed));
-                let list = self.night.shortlist(when, landing);
+                let list = self.night.shortlist(when, ends.unwrap_or(when), landing);
                 if !list.is_empty() && late {
                     self.settle(&list, Err("no time to ask: the next is late".into()), now);
                 } else if !list.is_empty() {
@@ -1032,7 +1035,7 @@ impl Brain {
                     };
                 }
             }
-            if when >= self.night.end && self.night.next.is_none() {
+            if closes && self.night.next.is_none() && asking.is_none() {
                 if let Some((_, track)) = self.night.on_air.clone() {
                     if last.as_ref() != Some(&track) {
                         self.events.push_at(

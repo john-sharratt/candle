@@ -3,5 +3,5 @@
 NYE Ascent rank #149 of 443, house.
 Tempo 121 BPM. Key 10A; mixes cleanly with 10A, 9A, 11A, 10B.
 Energy 0.65; a vocal; a sing-along.
-Asked for by Yen, at high priority.
+Asked for by Yen.
 Placed in the ranking from songs.yaml.

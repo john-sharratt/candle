@@ -157,6 +157,7 @@ fn the_afternoon_then_the_ranking_to_the_end() {
         Vec::new(),
     );
     let line = timeline(&o, &lib, &r);
+    println!("{line}");
     assert!(o.played.len() >= 13 * 8, "too few tracks:\n{}", set(&o));
     assert_clean(&o);
     let after_doors: Vec<Option<u32>> = ranks(&o, &lib, &r)
@@ -170,9 +171,11 @@ fn the_afternoon_then_the_ranking_to_the_end() {
     );
 }
 
-/// **The night leans to the high-priority songs**, with no Zen: they are a
-/// third of the ranking and more than half of what the party plays, the
-/// night clean and still at the trance end after midnight.
+/// **The night leans to the high-priority songs**, with no Zen: through the
+/// R&B and hip hop, where most of them are, on the way up, they are half as
+/// many again of what plays as of what the ranking holds there; the night
+/// clean and still at the trance end after midnight. And its songs that
+/// beat-mix are left early: they average under three and a half minutes.
 #[test]
 fn the_night_leans_to_the_high_priority_songs() {
     let r = ranking();
@@ -191,19 +194,24 @@ fn the_night_leans_to_the_high_priority_songs() {
         .into_iter()
         .filter_map(|(_, x)| x)
         .collect();
-    let high = played
+    let is_high = |x: u32| r.get(x).is_some_and(|t| t.priority == Priority::High);
+    let share = |of: &[u32]| of.iter().filter(|x| is_high(**x)).count() as f64 / of.len() as f64;
+    let first: Vec<u32> = (1..=r.shape().end).collect();
+    let up: Vec<u32> = played
         .iter()
-        .filter(|x| r.get(**x).is_some_and(|t| t.priority == Priority::High))
-        .count();
+        .copied()
+        .take_while(|x| *x <= r.shape().end)
+        .collect();
+    let (high, ranked) = (share(&up), share(&first));
+    let minutes = 420.0 / played.len() as f64;
     println!(
-        "{high} of {} played are high priority\n{line}",
-        played.len()
+        "{} played, {minutes:.2} minutes each; the first {}: {high:.2} high priority against {ranked:.2} ranked there; {} in all\n{line}",
+        played.len(),
+        up.len(),
+        played.iter().filter(|x| is_high(**x)).count()
     );
-    assert!(
-        2 * high > played.len(),
-        "{high} of {}:\n{line}",
-        played.len()
-    );
+    assert!(high > 1.5 * ranked, "{high:.2} of {ranked:.2}:\n{line}");
+    assert!(minutes < 3.5, "{minutes:.2} minutes each:\n{line}");
     let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
     assert!(at_0010 >= r.shape().peak_lo, "{line}");
 }

@@ -414,7 +414,7 @@ An **energy curve** over the night, from the start time to the end, with fixed p
 - **The afternoon.** Before the doors the night is ambience (`ambience` in `zenj.yaml`: R&B from
   14:00, at fader 0.4, until 20:00): the shortlist keeps to its tags, and each incoming comes in at
   the level of the hour its blend starts in, so the blend that opens the party brings it in at full.
-- **The end.** At `end` (03:00) no next is chosen; the last track rings out (`Command::Last`) and
+- **The end.** Over a track that lasts to `end` (03:00) no next is chosen; that last track rings out (`Command::Last`) and
   the watchdog lets it.
 - **Moments** John or Yen ask for ("Yen's song at 22:30").
 - **Zen's last words.** *"It is time for the end of time"*, Zen's line from Battle Cities' Phase 20
@@ -438,9 +438,11 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    from the curve's target energy at the moment it will play, not played tonight, no same artist
    within N tracks, request priority, taste weight (liked by both above one), and similarity to what
    is landing well now. Hard rules leave a candidate out: an energy step over 0.2 from the playing
-   track; while the curve falls, any rise over 0.02, or a fall below the curve's target by more than
+   track; while the curve falls, any rise over 0.02 (0.12 walking a ranking, whose neighbours differ
+   by a tenth and whose ranks bring the night down), or a fall below the curve's target by more than
    0.1; before the doors, anything not tagged as the ambience asks; a song already played tonight
-   under another id (another file of it, or another mix). A track that leads nowhere — fewer than
+   under another id (another file of it, or another mix); and, walking a ranking up to midnight, any
+   mix of the song that would be the midnight track, unless it was asked for. A track that leads nowhere — fewer than
    three others could follow it on a blend — is left out while one that leads on is offered, unless
    it was asked for. The music never stops: when the rules leave nothing (or, walking a ranking,
    nothing that leads on), the ones that keep the mix smooth give way — a step too far in tempo or
@@ -470,12 +472,17 @@ a song keep their own ranks and one recording from any service is one rank.
   near the pace; every rank after it moves; and each song's card says what the file does. Running
   it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
   the checked-in ranking is not what the file makes.
-- **A high priority is a lean** (`shortlist::W_WANTED`): it is worth ten ranks of the pace, so the
-  song is taken over its neighbours but not at the price of the walk, and under a request. It counts
-  in the afternoon too. The question marks it "Yen's song, high priority", and the craft guide says
-  to lean toward it. Yen's 149 songs are a third of the ranking, and in a simulated party more than
-  half of what plays (`tests/ascent.rs`).
-- **The pace** (`ascent::pace`): a track is taken to last four minutes and only unplayed ranks count.
+- **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
+  also on John's own. The rest are in the ranking with no lean.
+- **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.20) is worth less
+  than a tempo that rides or a key that matches (`W_TEMPO` and `W_KEY`, 0.25 each), and under a
+  request (0.35); the pace (`W_PACE`, 0.60) is over them all. So between songs that mix alike the
+  shared favourite is taken, and it is passed over for a song that mixes well where it does not. It
+  counts in the afternoon too. The question marks it "Yen's song, high priority", and the craft guide
+  says the same. In a simulated party the shared songs are twice the share of what plays through
+  the R&B and hip hop, where most of them are, as of the ranking there (`tests/ascent.rs`).
+- **The pace** (`ascent::pace`): a track is taken to last three minutes, since one that beat-mixes
+  with the next is left early (§5.3), and only unplayed ranks count.
   Its goals are places in the ranking's own stages (`ascent::shape`), so added songs move the ranks
   and not the night: until midnight it walks 46% of the way into the trance (#382); from midnight to
   1:00 it holds from 36.5% into the trance to the top (#371–#443); from 1:00 it walks back to the
@@ -544,6 +551,13 @@ From both tracks' phrase maps and the energy step between them:
 - **length** in bars, and the moves within it: when B's fader rises, when the bass swaps, when A's
   fader falls, which effect and when;
 - any **sample** fired, and on which beat.
+
+**A song is not played in full when the next can be beat-mixed** (`transition::early_out`). From the
+doors, when the pair blends and their tempos are within 8%, the playing track is left at the end of
+the first run of choruses past its second minute, and the blend is over before its next chorus, 16
+bars at most. A pair that does not beat-mix plays the song out to its outro. So do the afternoon's
+songs, the midnight track, and the night's last: a song that lasts to the set's end is not followed.
+The next is chosen for when the playing track may be left (`Night::leaves_at`).
 
 The plan is data — a list of `(bar, beat, action)` — written before it runs. So it can be shown,
 logged, overridden, and replayed in tests with no party and no rekordbox.
