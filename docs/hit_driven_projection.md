@@ -280,11 +280,20 @@ rounds' index rows.
   kept, the query's position, its candidate blocks and its tail cells, which
   the selection kernel writes per row. The hit count's own launch copies them
   into slot `position mod 64` of the sequence's kept-query buffer, so decode
-  and prefill launch nothing for it. A boundary's read of the counters
-  (`take_hits`) asks for a scan; the first wave after it scores the kept
-  queries against every unloaded window at each sampled layer, in one launch
-  over the wave's asking sequences, before that layer's count writes the next
-  stride's queries over them.
+  and prefill launch nothing for it. A read of the counters (`take_hits`) asks
+  for a scan; the first wave after it that finds twelve queries kept scores them
+  against every unloaded window at each sampled layer, in one launch over the
+  wave's asking sequences, before that layer's count writes the next stride's
+  queries over them.
+- **Twelve queries, not one step's.** The knowledge base reads the counters at
+  every decode step (`docs/placed_section_layout.md` §3.4), and a step keeps
+  three or four queries. The kernel walks a window's keys once per query on one
+  block of its grid, so a step's few queries leave the card almost idle for as
+  long as a full stride takes: scanned at every step, a codebase tour's pool cost
+  9 ms at each of the three layers, 27 of the step's 54 ms (BlackWorld,
+  2026-12-24). Waiting for twelve (`SCAN_QUERIES`) scans every fourth or fifth
+  step and scores the same queries, so what the scan finds enters that much later
+  at most.
 - **A prefill keeps its last 64 rows.** A prefilled opening or chunk keeps the
   queries of its last 64 positions, as many as a decoded stride, and only
   those enter the shadow scan. They are the queries nearest the reply, whose
@@ -886,8 +895,8 @@ had said it is read back as something it said
   logged per boundary.
 - **No K/V for the pool.** Only a placed round moves K/V: from warm at PCIe
   speed, from cold a boundary late.
-- **Shadow scan.** One launch per sampled layer on the first wave after a
-  boundary: up to 64 queries per layer against the unloaded keys, about
+- **Shadow scan.** One launch per sampled layer on the first wave after a read
+  that finds twelve queries kept (§6.3): up to 64 queries per layer against the unloaded keys, about
   680 MB a sequence at a 2M pool. A stride reads those keys once for all its
   queries, against once per token if it ran in the forward.
 - **Ingest.** One read per reply makes a reading take one reply per page:

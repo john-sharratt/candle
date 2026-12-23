@@ -51,6 +51,7 @@ use crate::models::decode_diag::{self, RawSelection};
 use crate::models::delta_net::mix::SeqSpan;
 use crate::models::delta_net::RecurrentCompaction;
 use crate::models::operand_guard::{expect_dense, expect_dense_dtype};
+use crate::models::profile::gpu_span;
 use crate::models::qsa_selection::QsaSelection;
 use crate::models::selection_strata::Recent;
 use crate::models::wave_buffers::{wave_empty_ticketed, wave_from_vec_ticketed};

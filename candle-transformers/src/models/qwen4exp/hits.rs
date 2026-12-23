@@ -7,8 +7,9 @@
 //! reads ([`super::shadow`]). At every sampled layer, the selection's chosen
 //! blocks — and the rows that chose them — are counted into the sequence's
 //! counters by one batched launch (`qsa_hits.cu`), which also keeps the
-//! stride's last queries for the scan. The first wave after a boundary scores
-//! those kept queries against the pooled rows before it counts its own. After
+//! stride's last queries for the scan. Once the counters have been read, the
+//! first wave to find enough of them kept (`SCAN_QUERIES`) scores those queries
+//! against the pooled rows before it counts its own. After
 //! the wave's last sampled layer a second launch publishes the counters into a
 //! mapped block ([`super::hit_summary`]), which the projection reads at its
 //! next boundary without waiting on the device (AGENTS hot-path invariant 3).
@@ -110,8 +111,9 @@ struct Counts {
 }
 
 /// The stride's kept queries: written by every wave's count, scanned by the
-/// first wave after a boundary. Outlives a redeclaration — the boundary that
-/// asks for the scan is the one that declares the pool it scans.
+/// first wave after a read that finds enough of them ([`scan_due`]). Outlives a
+/// redeclaration — the boundary that asks for the scan is the one that declares
+/// the pool it scans.
 #[cfg(feature = "cuda")]
 #[derive(Debug)]
 struct Stride {
@@ -121,11 +123,32 @@ struct Stride {
     shape: KeepShape,
     /// Per sampled layer, the slots this stride wrote.
     kept: Vec<u64>,
-    /// A boundary read the counters: the next wave scans.
+    /// The counters were read: the next wave that finds [`SCAN_QUERIES`] kept
+    /// scans.
     asked: bool,
     /// The wave under way scans: latched from `asked` at its first sampled
     /// layer, so every layer of one wave scans or none does.
     due: bool,
+}
+
+/// The kept queries a scan waits for.
+///
+/// **A scan costs the same for one query as for many.** It is a block of the
+/// grid per query and window, each walking its window's keys, so the few
+/// queries of one decode step occupy a few of the card's processors for as long
+/// as a full stride would. Scanned at every step, a codebase tour's pool —
+/// twice the range — took 9 ms at each of the three sampled layers, half of
+/// every step (BlackWorld, 2026-12-24). Every query is still scored: a stride
+/// holds [`KEEP_SLOTS`] and this is reached in four or five steps, so what the
+/// scan finds enters that much later at most.
+#[cfg(feature = "cuda")]
+const SCAN_QUERIES: u32 = 12;
+
+/// Whether a wave scans: the counters were read since the last scan, and the
+/// first sampled layer's `kept` slots hold enough queries to be worth one.
+#[cfg(feature = "cuda")]
+fn scan_due(asked: bool, kept: u64) -> bool {
+    asked && kept.count_ones() >= SCAN_QUERIES
 }
 
 #[cfg(feature = "cuda")]
@@ -368,7 +391,8 @@ impl SeqHits {
     }
 
     /// What has been counted since the last read, as far as the device has
-    /// published it, and ask the next wave to scan the stride's kept queries.
+    /// published it, and ask for a scan of the stride's kept queries: the next
+    /// wave that finds enough of them runs it.
     ///
     /// Reads the mapped summary the device last finished writing: no copy,
     /// no wait. Counts still in flight are in the next read.
@@ -645,8 +669,8 @@ pub fn count_hits(
         if first {
             sets.push(cnt_ptr);
             if layer == 0 {
-                h.stride.due = h.stride.asked;
-                h.stride.asked = false;
+                h.stride.due = scan_due(h.stride.asked, h.stride.kept[layer]);
+                h.stride.asked &= !h.stride.due;
             }
             let mask = h.stride.kept[layer];
             if h.stride.due {
@@ -825,6 +849,19 @@ mod tests {
         assert_eq!(kept_slots(66, 3), (1 << 63) | 0b11);
         assert_eq!(kept_slots(1000, 900), u64::MAX);
         assert_eq!(kept_slots(1000, 64), u64::MAX);
+    }
+
+    /// **A scan waits for twelve kept queries, and for a read.** Four steps of
+    /// three positions make them; a full stride is due at once.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn a_scan_waits_for_enough_queries() {
+        let after = |steps: usize| (0..steps).fold(0, |m, s| m | kept_slots(3 * (s + 1), 3));
+        assert!(!scan_due(true, 0));
+        assert!(!scan_due(true, after(3)), "nine kept");
+        assert!(scan_due(true, after(4)), "twelve kept");
+        assert!(scan_due(true, u64::MAX));
+        assert!(!scan_due(false, u64::MAX), "nothing read the counters");
     }
 
     #[cfg(feature = "cuda")]

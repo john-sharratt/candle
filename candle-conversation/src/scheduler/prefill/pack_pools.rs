@@ -268,7 +268,14 @@ impl Scheduler {
         // Each part is charged to the window's compaction split, so the band
         // says which pass it went to.
         let t_gate = Instant::now();
-        let pass = self.frontier_pass();
+        let pass = match self.lower_frontier_is_wanted() {
+            true => self.frontier_pass(),
+            // No pass is coming, so the persistence thread waits for none.
+            false => {
+                candle_nn::kv_cache::clear_compaction_waiting();
+                None
+            }
+        };
         self.wave_stats.compaction_split.gate(t_gate.elapsed());
         match pass {
             None => 0,
@@ -285,6 +292,27 @@ impl Scheduler {
                 packed
             }
         }
+    }
+
+    /// Whether anything would take the ground a lower frontier opens
+    /// ([`PoolShape::frontier_is_wanted`]): what the wave loop's routine pass
+    /// runs for. Relief and a refused tier, which are short of ground, do not
+    /// ask.
+    fn lower_frontier_is_wanted(&self) -> bool {
+        let Some(stats) = self.session.kv_region_stats() else {
+            return true;
+        };
+        let zone_full = self
+            .model
+            .expert_stats()
+            .is_some_and(|s| s.zone_max_bytes > 0 && s.zone_bytes >= s.zone_max_bytes);
+        let shape = PoolShape {
+            live: stats.live,
+            frontier: stats.live_watermark,
+            sparse: 0,
+            tenant_sparse: 0,
+        };
+        shape.frontier_is_wanted(stats.total, zone_full)
     }
 
     /// The pass that could lower the frontier now, and the pools' shape it would

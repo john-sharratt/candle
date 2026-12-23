@@ -445,6 +445,14 @@ it, and still gates it, is `candle-conversation/examples/kv_fragmentation.rs`.
   until one finishes inside its budget (at most four): the next chance is the next
   wave-loop iteration, which spans a decode quantum and its housekeeping, and a
   burst's remainder stood that long at 70% on the 30B probe.
+- **And only while something would take the ground.** Holes below the frontier are
+  claimed as readily as ground above it, so a lower frontier serves the weight zone,
+  while it can grow, and the wave tier, which must stand above it. With the zone at its
+  limit — every expert resident — the wave loop's pass waits until less than a quarter
+  of the KV side's regions stands above the frontier
+  (`PoolShape::frontier_is_wanted`). On BlackWorld (2026-12-23) a codebase tour ran 71
+  passes, 9.4 s of its 205, for ground nobody took. Relief and a refused tier, which
+  are short of ground, pack as before.
 - **And not again over ground the last pass could not improve.** A pass — either
   kind — that ends with the frontier where it began holds the gate shut until
   something is freed beneath the frontier: a new hole, or an arena gone sparser
