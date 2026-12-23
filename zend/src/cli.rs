@@ -484,16 +484,16 @@ mod tests {
         assert!(Cli::try_parse_from(["zend", "--max-depth", "0"]).is_err());
     }
 
-    /// With no `--qsa-*` flags zend runs the default — trained-window windows
-    /// and an 8K recent candidate, so a slot inside the trained window is one
-    /// ranking; `0` and `0` is the checkpoint's own selection, and each flag
-    /// replaces its own part. The pinned bound is the schema's, not a flag's.
+    /// With no `--qsa-*` flags zend runs the default — 128K-position windows
+    /// and an 8K recent candidate; `0` and `0` is the checkpoint's own
+    /// selection, and each flag replaces its own part. The pinned bound is the
+    /// schema's, not a flag's.
     #[test]
-    fn the_qsa_flags_default_to_the_trained_window_strata() {
+    fn the_qsa_flags_default_to_the_128k_strata() {
         assert_eq!(
             parse(&[]).qsa_strata(),
             StrataTokens {
-                window: 262_144,
+                window: 131_072,
                 recent: 8192,
                 mode: Recent::Candidate,
                 pinned: 0,

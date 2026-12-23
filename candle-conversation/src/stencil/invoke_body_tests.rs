@@ -53,6 +53,7 @@ fn body_tree(schema: &Value, v: &TestVocab) -> Arc<StencilTree> {
             shapes: Vec::new(),
             pick: Default::default(),
             pattern: None,
+            blank_is_value: false,
         }],
     };
     let spec = compile_action_loop(&[tool], &ToolCallEnvelope::qwen3(), 1, "<|im_end|>", None)

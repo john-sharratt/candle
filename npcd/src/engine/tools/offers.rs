@@ -168,6 +168,7 @@ fn declared_shapes(t: &Tool, param: &str, within: &Within) -> Vec<(String, Vec<S
                     shapes: Vec::new(),
                     pick: Pick::None,
                     pattern: None,
+                    blank_is_value: false,
                 })
                 .collect();
             (job.clone(), fields)

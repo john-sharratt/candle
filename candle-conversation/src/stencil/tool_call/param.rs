@@ -89,6 +89,12 @@ pub struct Param {
     /// value is held to token by token ([`super::value_rule::ValueRule`]).
     #[serde(default)]
     pub pattern: Option<String>,
+    /// `string`: empty is a value the tool acts on — the schema says so with
+    /// an explicit `minLength: 0`, as `file_list`'s `path` does, whose `""`
+    /// is the repository's root. A required string without it may not be
+    /// written blank (`ToolCallEnvelope::string_limits`).
+    #[serde(default)]
+    pub blank_is_value: bool,
 }
 
 /// One tool: a name and an ordered parameter list.
@@ -259,6 +265,7 @@ pub(super) fn merge_variants(arms: &[&Value], root: &Value, depth: usize) -> Opt
         shapes: Vec::new(),
         pick: Pick::None,
         pattern: None,
+        blank_is_value: false,
     })
 }
 
@@ -523,6 +530,8 @@ pub(super) fn param_of(schema: &Value, root: &Value) -> Param {
         shapes: Vec::new(),
         pick: Pick::None,
         pattern,
+        blank_is_value: ty == ParamType::String
+            && schema.get("minLength").and_then(Value::as_u64) == Some(0),
     }
 }
 

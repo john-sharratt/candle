@@ -13,6 +13,10 @@
 # legitimately carries escapes gets none: `run_command`'s `args`, a file's text,
 # code, a SQL query, a regular expression. Case-insensitive input says so with
 # `(?i)`, as the executor folds it.
+#
+# One entry gives instead of taking: the grammar lets no required string be
+# written blank, and `minLength: 0` says this one may be, as empty is a value
+# its tool acts on.
 
 code_run:
   properties:
@@ -112,6 +116,12 @@ file_read:
       pattern: '[A-Za-z0-9_-]{4}'
     lines:
       pattern: '[1-9][0-9]{0,6}(-[1-9][0-9]{0,6})?'
+
+# `path: ""` is the repository's root, as the tool's own description says.
+file_list:
+  properties:
+    path:
+      minLength: 0
 
 file_image:
   definitions:

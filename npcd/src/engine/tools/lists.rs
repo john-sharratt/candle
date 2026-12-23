@@ -45,6 +45,7 @@ pub fn line_item() -> StencilParam {
         shapes: Vec::new(),
         pick: Pick::None,
         pattern: Some(LINE.to_string()),
+        blank_is_value: false,
     }
 }
 

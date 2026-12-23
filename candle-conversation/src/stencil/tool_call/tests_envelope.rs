@@ -469,6 +469,37 @@ pub(super) mod tests {
         assert_eq!(nonblank, [false, true]);
     }
 
+    /// **A required string whose schema says `minLength: 0` may be written
+    /// blank**: `file_list`'s `path`, whose `""` is the repository's root.
+    /// One with `minLength: 1`, or none, may not. Back to front, as above.
+    #[test]
+    fn a_required_string_with_min_length_zero_may_be_blank() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "minLength": 1},
+                "path": {"type": "string", "minLength": 0},
+                "text": {"type": "string"},
+            },
+            "required": ["repo", "path", "text"],
+        });
+        let tool = ToolSpec::from_json_schema("file_list", &schema);
+        let nonblank: Vec<bool> = compile_tool_call_tree(&[tool], &ToolCallEnvelope::qwen3())
+            .unwrap()
+            .nodes
+            .iter()
+            .filter_map(|n| match n {
+                NodeSpec::FreeText {
+                    term: Terminator::JsonStringValue,
+                    limits,
+                    ..
+                } => Some(limits.nonblank),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(nonblank, [true, false, true]);
+    }
+
     /// The envelope the action loop uses: `close` carries no turn terminator,
     /// because the finishing arm does.
     pub(in super::super) fn loop_env() -> ToolCallEnvelope {
