@@ -1610,6 +1610,40 @@ tokens, expert hits are at 20–42%, and the prefill group never exceeds one
 sequence (`seqs max=1`). That one-sequence limit, not the forward's size, holds
 its prefill rate at present.
 
+### 3.11 A deep tool-using conversation in live service
+
+One question to the live daemon, alone on the card: *"Give me a tour of the
+codebase — main crates, key files, and how everything connects."* It reads up to
+two dozen files over 3 to 22 rounds and answers at 300K–400K positions, most of
+them the knowledge base's range. **The rate is reply tokens over wall time**, from
+each round's first token to its last, relayouts and all. It is not the `tps` the
+turn log prints, which divides by the forwards' launch time and read 112–285 on
+these runs. Each tour writes what it chooses to, so the rate compares builds and
+the length of a run does not.
+
+**RTX PRO 5000 Blackwell 72 GB**, Qwen4-35B-A3B StyleTune, 2026-12-23/24, one run
+a row, single-stream decode.
+
+| Build | Experts | Tour s | Reply tokens | Decode t/s | ms a verify step | Mean context |
+|---|---|---:|---:|---:|---:|---:|
+| 6578 (`6eb6db127`) | Q5/Q5/Q6 | 204.9 | 5,669 | 32.3 | 71.7 | 360K |
+| 6584 (`466be13d5`) | Q8 | 143.5 | 4,384 | 39.1 | 63.0 | 368K |
+| 6592 (`e638d77c3`) | Q8 | 63.0 | 3,722 | 67.9 | 37.1 | 308K |
+| 6593 (`2259e3775`) | Q8 | 49.0 | 2,999 | 68.7 | 39.0 | 296K |
+| 6594 (`32e92cc22`) | Q8 | 89.2 | 5,448 | 65.5 | 37.8 | 334K |
+| 6594 (`32e92cc22`) | Q8 | 113.6 | 6,542 | 66.5 | 37.6 | 332K |
+
+**The shadow scan was the step's largest cost.** It scored one step's three or
+four queries at every step, at 9 ms a sampled layer: 27 of a deep step's 54 ms on a
+profiled build. From 6592 it waits for twelve (`docs/hit_driven_projection.md`
+§6.3). At 24 a profiled build decoded at 65.9 t/s against 60.1 and 62.2 at twelve,
+and what the scan finds enters the range twice as late. The rest is packing the KV
+pools only while something takes the ground, 9.4 s of the first row's tour
+(`docs/vram_span_partition.md` §6), and a relayout's new view taking the old one's
+windows where they stood, 16 ms to 10.
+
+The Q8 experts cost no speed: every one stands on the card at either width.
+
 ---
 
 ## 4. Limits and open items
