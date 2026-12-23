@@ -150,9 +150,8 @@ pub(in super::super) fn fold_part(parts: &mut Vec<HitPart>, keys: &[RoundKey], h
 /// Each declared section's rate in `hits`, a read of the declaration whose
 /// rounds are `keys`, on the 0–1000 band (`files::scope::band`): the share of
 /// its blocks the queries selected — a placed section's out of the
-/// selection's queries, a pooled one's (declared once per index page, its
-/// pages summed) out of the shadow scan's. Its blocks divide it out, so a long
-/// section does not out-vote a short one; the decisions take the rates as
+/// selection's queries, a pooled one's out of the shadow scan's. Its blocks
+/// divide it out, so a long section does not out-vote a short one; the decisions take the rates as
 /// shares of the range's (`files::scope::nucleus`), which divides out the
 /// prompt's length, the selection's budget and the model. A section declared
 /// as both reads as placed, the selection's own reading. A section none of

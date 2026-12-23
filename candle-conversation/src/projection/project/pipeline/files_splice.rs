@@ -268,8 +268,10 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 for c in &mandatory_sections {
                     scope.enter(*c, true);
                 }
+                // Mid-answer, what the decode is reading holds its place
+                // against what enters; a new question has locked nothing.
                 for c in &picked {
-                    scope.enter(*c, false);
+                    scope.enter_locked(*c, |k| set.keeps_place(k));
                 }
             }
             // The first token reads the range in relevance order: strongest

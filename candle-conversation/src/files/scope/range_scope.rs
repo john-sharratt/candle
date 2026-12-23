@@ -93,12 +93,42 @@ impl RangeScope {
     /// question first. `None`, and nothing changed, when it cannot fit even
     /// with every place that may go gone, or it is already placed.
     pub fn enter(&mut self, c: Candidate, mandatory: bool) -> Option<Vec<SectionKey>> {
+        self.enter_past(c, mandatory, |_| false)
+    }
+
+    /// [`Self::enter`] beside `locked` sections: room is made only in front of
+    /// the lowest locked one, since a place that went above it would move it
+    /// up, and a section that would push another locked file down does not
+    /// enter ([`Self::grows_into_locked`]).
+    pub fn enter_locked(
+        &mut self,
+        c: Candidate,
+        locked: impl Fn(SectionKey) -> bool,
+    ) -> Option<Vec<SectionKey>> {
+        if self.grows_into_locked(&c, &locked) {
+            return None;
+        }
+        self.enter_past(c, false, locked)
+    }
+
+    /// Enter `c` in front, the places in front of the lowest `locked` section
+    /// leaving from the front to make its room.
+    fn enter_past(
+        &mut self,
+        c: Candidate,
+        mandatory: bool,
+        locked: impl Fn(SectionKey) -> bool,
+    ) -> Option<Vec<SectionKey>> {
         if self.holds(c.key) {
             return None;
         }
         let free = self.positions.saturating_sub(self.used());
-        let movable: usize = self
+        let kept = self
             .places
+            .iter()
+            .rposition(|p| p.section().is_some_and(|e| locked(e.key)))
+            .map_or(0, |at| at + 1);
+        let movable: usize = self.places[kept..]
             .iter()
             .filter(|p| p.section().is_none_or(|e| !e.mandatory))
             .map(Place::positions)
@@ -124,13 +154,38 @@ impl RangeScope {
         Some(out)
     }
 
+    /// Whether `c` would grow its own file, one of the `locked`, into the next
+    /// locked file below it, which would then have to move down
+    /// ([`Self::reorder_locked`]).
+    fn grows_into_locked(&self, c: &Candidate, locked: impl Fn(SectionKey) -> bool) -> bool {
+        // Each file's top, tokens and whether it is locked.
+        let mut files: HashMap<FileKey, (usize, usize, bool)> = HashMap::new();
+        let mut at = 0;
+        for p in &self.places {
+            if let Place::Section(e) = p {
+                let f = files.entry(e.file).or_insert((at, 0, false));
+                f.1 += e.tokens;
+                f.2 |= locked(e.key);
+            }
+            at += p.positions();
+        }
+        let Some(&(top, tokens, true)) = files.get(&c.file) else {
+            return false;
+        };
+        files
+            .iter()
+            .filter(|(f, &(at, _, pinned))| **f != c.file && pinned && at > top)
+            .any(|(_, &(at, _, _))| top + tokens + c.tokens > at)
+    }
+
     /// Enter `c` of score `value` at its file's place by `score` among the
     /// sections `locked` leaves free to move ([`Self::reorder_locked`]), and
     /// return the sections it pushed out, furthest from the question first. A
     /// full range makes room from its front, but only past what scores under
     /// `value`: holes and weaker sections go, a mandatory section, a locked
     /// one or one at least as strong stops it. `None`, and nothing changed,
-    /// when it cannot make room so, or it is already placed.
+    /// when it cannot make room so, when it would push another locked file
+    /// down ([`Self::grows_into_locked`]), or when it is already placed.
     pub fn enter_over(
         &mut self,
         c: Candidate,
@@ -138,7 +193,7 @@ impl RangeScope {
         score: impl Fn(SectionKey) -> Option<f32>,
         locked: impl Fn(SectionKey) -> bool,
     ) -> Option<Vec<SectionKey>> {
-        if self.holds(c.key) {
+        if self.holds(c.key) || self.grows_into_locked(&c, &locked) {
             return None;
         }
         let mut free = self.positions.saturating_sub(self.used());
@@ -703,12 +758,13 @@ mod tests {
         assert_eq!(offsets(&s), vec![(2, 0), (0, 10), (1, 20), (3, 30)]);
     }
 
-    /// **A locked file that grows into the next locked one moves it down**:
-    /// file 7's a (10) at 0 and file 8's b (10) at 10, both locked. File 7's
-    /// c (lines 401, 10) enters above a: a moves to 10 and b to 20, the order
-    /// kept.
+    /// **An entry that would push the next locked file down stays out**: file
+    /// 7's a (10) at 0 and file 8's b (10) at 10, both locked. File 7's c
+    /// (lines 401, 10) has no room between them and does not enter, by a step
+    /// or a boundary, and nothing moves. File 9's d enters below them; with b
+    /// unlocked, c enters above a and b goes below.
     #[test]
-    fn a_growing_locked_file_moves_the_next_locked_one_down() {
+    fn an_entry_never_pushes_a_locked_file_down() {
         let mut s = RangeScope::new(100);
         s.enter(of(0, 7, 1, 10), false);
         s.enter(of(1, 8, 1, 10), false);
@@ -720,10 +776,40 @@ mod tests {
             })
         };
         let lock = |k: SectionKey| k.0 < 2;
+        let c = of(2, 7, 401, 10);
+        assert_eq!(s.enter_over(c, 5_000.0, score, lock), None);
+        assert_eq!(s.enter_locked(c, lock), None);
+        assert_eq!(offsets(&s), vec![(0, 0), (1, 10)]);
         assert_eq!(
-            s.enter_over(of(2, 7, 401, 10), 500.0, score, lock),
+            s.enter_over(of(3, 9, 1, 10), 5_000.0, score, lock),
             Some(vec![])
         );
-        assert_eq!(offsets(&s), vec![(2, 0), (0, 10), (1, 20)]);
+        assert_eq!(offsets(&s), vec![(0, 0), (1, 10), (3, 20)]);
+        assert_eq!(s.enter_over(c, 5_000.0, score, |k| k.0 == 0), Some(vec![]));
+        assert_eq!(offsets(&s), vec![(2, 0), (0, 10), (1, 20), (3, 30)]);
+    }
+
+    /// **A boundary's entry makes room in front of the locked sections only**:
+    /// a 60-range of a (20), b (20, locked) and c (20). d (20) pushes c out;
+    /// e (30) would need b's room or a's, whose going would move b up, and
+    /// does not enter, where with nothing locked it does.
+    #[test]
+    fn a_boundarys_entry_leaves_the_locked_where_they_stand() {
+        let mut s = RangeScope::new(60);
+        for k in 0..3 {
+            s.enter(alone(k, 20), false);
+        }
+        let lock_b = |k: SectionKey| k.0 == 1;
+        assert_eq!(
+            s.enter_locked(alone(3, 20), lock_b),
+            Some(vec![SectionKey(2)])
+        );
+        assert_eq!(offsets(&s), vec![(0, 0), (1, 20), (3, 40)]);
+        assert_eq!(s.enter_locked(alone(4, 30), lock_b), None);
+        assert_eq!(offsets(&s), vec![(0, 0), (1, 20), (3, 40)]);
+        assert_eq!(
+            s.enter_locked(alone(4, 30), |_| false),
+            Some(vec![SectionKey(3), SectionKey(1)])
+        );
     }
 }

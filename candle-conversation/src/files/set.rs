@@ -88,6 +88,12 @@ pub struct FilesSet {
     /// nucleus of the range's attention ([`Self::relock`]) — each with the
     /// share it locked at. Emptied by a new question.
     pub locked: BTreeMap<SectionKey, f32>,
+    /// The sections locked at the last step the range was engaged. A step that
+    /// reads the range no more than the rest of the slot locks nothing, and
+    /// the range goes in and out of it from one step to the next, so these
+    /// hold their places until an engaged step locks again
+    /// ([`Self::keeps_place`]). Emptied by a new question.
+    pub last_locked: BTreeSet<SectionKey>,
     /// The question's first reading chose the set's members by the three
     /// phases ([`Self::choose`]): they stand until the next question, and no
     /// scan feeds the set meanwhile. Cleared by a new question.
@@ -120,6 +126,15 @@ fn order_score(
 ) -> Option<f32> {
     hits.score(section)
         .or_else(|| members.get(&section).map(|s| s.momentum / 1000.0))
+}
+
+/// [`FilesSet::keeps_place`], over the set's parts.
+fn keeps_place(
+    locked: &BTreeMap<SectionKey, f32>,
+    last_locked: &BTreeSet<SectionKey>,
+    section: SectionKey,
+) -> bool {
+    locked.contains_key(&section) || last_locked.contains(&section)
 }
 
 impl FilesSet {
@@ -280,6 +295,7 @@ impl FilesSet {
         self.evicted.clear();
         self.hits = Momentum::default();
         self.locked.clear();
+        self.last_locked.clear();
         self.chosen = false;
         self.by_experience.clear();
         if let Some(scope) = self.scope.as_mut() {
@@ -356,6 +372,7 @@ impl FilesSet {
     pub fn relock(&mut self, engaged: bool) {
         let Some(scope) = self.scope.as_ref() else {
             self.locked.clear();
+            self.last_locked.clear();
             return;
         };
         let file_of: HashMap<SectionKey, FileKey> =
@@ -380,7 +397,17 @@ impl FilesSet {
                 .unwrap_or(0.0);
             out.insert(lead.section, share);
         }
+        if engaged {
+            self.last_locked = out.keys().copied().collect();
+        }
         self.locked = out;
+    }
+
+    /// Whether `section` holds its place against what enters the range and
+    /// what reorders around it: locked now, or at the last step the range was
+    /// engaged.
+    pub fn keeps_place(&self, section: SectionKey) -> bool {
+        keeps_place(&self.locked, &self.last_locked, section)
     }
 
     /// Lead with `lead` (`super::lead`): the next first reading puts it first
@@ -410,6 +437,7 @@ impl FilesSet {
         if let Some(lead) = held {
             // Its lock was the hold's: the next relock decides it afresh.
             self.locked.remove(&lead.section);
+            self.last_locked.remove(&lead.section);
         }
         held.is_some()
     }
@@ -452,9 +480,10 @@ impl FilesSet {
     /// withheld since the candidates were chosen. One an entry pushed out of a
     /// full range has left as an evicted one has, and stays out until the next
     /// question too, so two sections over the bar never trade places step
-    /// after step. A section that enters brings its `groups` entry — the other
-    /// sections of its part of the file (`files::groups`) — each not evicted
-    /// and of a file not withheld.
+    /// after step. None cuts or moves a file the decode is reading
+    /// ([`Self::keeps_place`]). A section that enters brings its `groups`
+    /// entry — the other sections of its part of the file (`files::groups`) —
+    /// each not evicted and of a file not withheld.
     pub fn admit(
         &mut self,
         rate: impl Fn(SectionKey) -> f32,
@@ -468,11 +497,12 @@ impl FilesSet {
         let (evicted, withheld) = (&self.evicted, &self.withheld);
         let may = |c: &Candidate| !evicted.contains(&c.key) && !withheld.contains(&c.file);
         let open: Vec<Candidate> = candidates.iter().filter(|c| may(c)).copied().collect();
-        let (hits, members, locked) = (&self.hits, &self.members, &self.locked);
+        let (hits, members) = (&self.hits, &self.members);
+        let (locked, last_locked) = (&self.locked, &self.last_locked);
         let change = scope.admit(
             rate,
             |k| order_score(hits, members, k),
-            |k| locked.contains_key(&k),
+            |k| keeps_place(locked, last_locked, k),
             |k| {
                 groups
                     .get(&k)
@@ -512,8 +542,8 @@ impl FilesSet {
 
     /// [`Self::reorder`]'s rule over `scope`, a range a projection lays out
     /// from this set's: the margin is [`REORDER_SHARE`] of `scope`'s own
-    /// placed sections' hit momentum, and the [`Self::locked`] sections keep
-    /// their positions; whether anything moved.
+    /// placed sections' hit momentum, and the sections that keep their places
+    /// ([`Self::keeps_place`]) do not move; whether anything moved.
     ///
     /// **A projection orders by the step's rule, not afresh.** Laid out with
     /// no margin, a range whose sections sit a hair apart came out in a new
@@ -527,12 +557,7 @@ impl FilesSet {
             .filter_map(|e| self.hits.score(e.key))
             .sum();
         let margin = REORDER_SHARE * total;
-        let (hits, members, locked) = (&self.hits, &self.members, &self.locked);
-        scope.reorder_locked(
-            |k| order_score(hits, members, k),
-            margin,
-            |k| locked.contains_key(&k),
-        )
+        scope.reorder_locked(|k| self.order_score(k), margin, |k| self.keeps_place(k))
     }
 
     /// `section`'s scan momentum in the set — what the fill chooses by — or
@@ -868,6 +893,40 @@ mod tests {
         assert!(again.entered.is_empty(), "a stays out this request");
         set.clear_withheld();
         assert!(!set.evicted.contains(&a));
+    }
+
+    /// **A file the decode is reading is never pushed out by an entry, nor
+    /// while the range is briefly read no more than the rest**: in a 50-range
+    /// a (30, read at 600) locks. An unengaged step unlocks it, and b (40),
+    /// read far harder, still does not enter; c (20) enters below it. Under a
+    /// new question a holds nothing, and b pushes both out.
+    #[test]
+    fn an_entry_never_pushes_out_a_file_the_decode_was_reading() {
+        let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
+        let mut scope = RangeScope::new(50);
+        scope.enter(Candidate::alone(a, 30), false);
+        let mut set = FilesSet::default();
+        set.set_scope(scope);
+        set.observe_hits(&HashMap::from([(a, 600.0)]));
+        set.relock(true);
+        assert!(set.locked.contains_key(&a));
+        set.relock(false);
+        assert!(set.locked.is_empty());
+        assert!(set.keeps_place(a));
+        let none = HashMap::new();
+        let big = [Candidate::alone(b, 40)];
+        assert_eq!(
+            set.admit(|_| 5_000.0, &big, &none, &BARS),
+            StepChange::default()
+        );
+        let change = set.admit(|_| 5_000.0, &[Candidate::alone(c, 20)], &none, &BARS);
+        assert_eq!(change.entered, vec![c]);
+        assert!(change.slid.is_empty());
+        assert!(set.places(a));
+        set.clear_withheld();
+        assert!(!set.keeps_place(a));
+        let change = set.admit(|_| 5_000.0, &big, &none, &BARS);
+        assert_eq!(change.slid, vec![c, a]);
     }
 
     /// **Only a free set is scanned**: a pinned set — sections named, or
