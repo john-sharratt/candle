@@ -37,7 +37,7 @@ use crate::line_ends::ends_a_line;
 use crate::penalty_counts::{count_table_ptr, PenaltyTables, SparseCounts};
 use crate::sampler_args::{refuse_nonfinite, split_readback, ArgPack};
 use crate::scheduler::profile;
-use crate::stencil::ban;
+use crate::stencil::{ban, Nudge};
 use crate::token_buffer::TokenBuffer;
 use candle::cuda_backend::{CudaStorageSlice, Held};
 use candle::row_sampler::{typical_accepts_row, SeqDials, TypicalAcceptance};

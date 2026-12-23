@@ -22,6 +22,7 @@ pub(super) struct PendingAllowList {
     pub(super) banned_n: usize,
     pub(super) processor: LogitsProcessor,
     pub(super) pending: PendingSample,
+    pub(super) nudge: Option<Nudge>,
 }
 
 /// A stencil-constrained row waiting for the dispatch that runs every such row
@@ -37,6 +38,34 @@ pub(super) struct AllowRow {
     pub(super) temperature: f32,
     /// Holds the RNG the host half draws from.
     pub(super) processor: LogitsProcessor,
+    /// What the probabilities are weighed by before the draw
+    /// ([`SamplingConfig::nudge`]).
+    pub(super) nudge: Option<Nudge>,
+}
+
+/// `probs`, one per token of `allow`, weighed by `nudge` for the draw. The
+/// share that goes on to another call, before and after.
+fn weigh(nudge: &Nudge, allow: &[u32], probs: &mut [f32]) -> (f32, f32) {
+    // A probability that is not a number fails the draw, which reports it.
+    match probs.iter().all(|p| p.is_finite()) {
+        true => nudge.weigh(allow, probs),
+        false => (f32::NAN, f32::NAN),
+    }
+}
+
+/// Record a weighed choice: the model's own odds of another call, the odds it
+/// was drawn at, and what it drew.
+fn record_choice(nudge: &Nudge, (before, after): (f32, f32), token: u32) {
+    tracing::debug!(
+        target: "candle_conversation::stencil::go_again",
+        slot = nudge.slot,
+        calls = nudge.calls,
+        own = before,
+        nudged = after,
+        log_odds = nudge.log_odds,
+        goes_on = nudge.goes_on(token),
+        "a turn chose between another call and ending",
+    );
 }
 
 /// What the device half of an allow-list row read back.
@@ -90,11 +119,14 @@ pub(super) fn finish_allow_row(row: AllowRow, result: AllowResult) -> candle::Re
         allow,
         banned,
         mut processor,
+        nudge,
         ..
     } = row;
+    let mut odds = None;
     let local = match result {
         AllowResult::Index(i) => i,
-        AllowResult::Probs(p) => {
+        AllowResult::Probs(mut p) => {
+            odds = nudge.as_ref().map(|n| weigh(n, &allow, &mut p));
             let n = p.len();
             let probs = Tensor::from_vec(p, n, &Device::Cpu)?;
             // A handle, not a copy: read only if the sample fails.
@@ -107,12 +139,16 @@ pub(super) fn finish_allow_row(row: AllowRow, result: AllowResult) -> candle::Re
                 })? as usize
         }
     };
-    allow.get(local).copied().ok_or_else(|| {
+    let token = allow.get(local).copied().ok_or_else(|| {
         candle::Error::Msg(format!(
             "allow-list row: picked position {local} of a {}-token list",
             allow.len()
         ))
-    })
+    })?;
+    if let (Some(nudge), Some(odds)) = (&nudge, odds) {
+        record_choice(nudge, odds, token);
+    }
+    Ok(token)
 }
 
 /// A stencil-constrained row that could not be sampled, with what decides why:
@@ -169,6 +205,7 @@ impl BatchedSampler {
             banned,
             temperature: config.temperature,
             processor: LogitsProcessor::from_sampling(seed, config_to_sampling(config)),
+            nudge: config.nudge.clone(),
         }
     }
 
@@ -319,6 +356,7 @@ impl BatchedSampler {
             banned_n,
             processor,
             pending,
+            nudge: config.nudge.clone(),
         })
     }
 
@@ -330,7 +368,17 @@ impl BatchedSampler {
             banned_n,
             mut processor,
             pending,
+            nudge,
         } = row;
+        let mut odds = None;
+        let pending = match (pending, &nudge) {
+            (PendingSample::Probs(p), Some(nudge)) => {
+                let mut probs: Vec<f32> = p.to_vec1()?;
+                odds = Some(weigh(nudge, &allow, &mut probs));
+                PendingSample::Probs(Tensor::from_vec(probs, allow.len(), &Device::Cpu)?)
+            }
+            (pending, _) => pending,
+        };
         // A handle, read only on a failure: the sample's own readback is the
         // only one a row that succeeds pays.
         let probs = match &pending {
@@ -341,7 +389,11 @@ impl BatchedSampler {
             let non_finite = probs.as_ref().map_or(0, non_finite_count);
             allow_sample_failure(e, &allow, banned_n, non_finite)
         })? as usize;
-        Ok(allow[local])
+        let token = allow[local];
+        if let (Some(nudge), Some(odds)) = (&nudge, odds) {
+            record_choice(nudge, odds, token);
+        }
+        Ok(token)
     }
 }
 

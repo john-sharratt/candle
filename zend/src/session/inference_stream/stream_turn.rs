@@ -747,7 +747,15 @@ pub(in super::super) fn run_inference_stream(
             // grammar is blocking work, and none of it reads the journal: it
             // runs on the blocking pool while the journal is carried, and
             // `triggers_ms` is what is left of it once the journal is.
-            let base = round_triggers(&state, think_mode, tools_mode, &withheld);
+            // A calibration run's rounds call as the model chooses; every
+            // other conversation's are nudged past a lone read
+            // (`docs/stencil_tree.md` §9.4).
+            let held = round_triggers(&state, think_mode, tools_mode, &withheld);
+            let base = match start.run.is_some() {
+                true => held,
+                false => state.engine.go_again(&held, toward_another_read()),
+            };
+            let unheld = Arc::clone(&base);
             let (hold_state, seen, held_files) =
                 (Arc::clone(&state), cs.seen.clone(), Arc::clone(&cs.files));
             let holding = tokio::task::spawn_blocking(move || {
@@ -779,7 +787,7 @@ pub(in super::super) fn run_inference_stream(
                 Ok(triggers) => triggers,
                 Err(e) => {
                     tracing::warn!(conv_id = %conv_id, "holding a round's values panicked: {e}");
-                    round_triggers(&state, think_mode, tools_mode, &withheld)
+                    unheld
                 }
             };
             let triggers_ms = t_triggers.elapsed().as_millis() as u64;

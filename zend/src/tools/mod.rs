@@ -11,6 +11,7 @@
 //! - `call`: finds the calls in a response, outside its reasoning.
 //! - `catalog`: the tool catalog in the prompt and the specs the grammar compiles.
 //! - `dispatch`: runs a round of calls and formats their results.
+//! - `reading`: the tools a turn is nudged to follow with another call.
 //! - `tool_host`: the per-mode contexts and their conversation-bound file stores.
 //! - `tests_calls`: tests for call extraction.
 //! - `tests_dispatch`: tests for dispatch scope and resumed rounds.
@@ -89,6 +90,7 @@ const CONVENTIONAL_DEFAULTS: [&str; 2] = ["main", "master"];
 mod call;
 mod catalog;
 mod dispatch;
+mod reading;
 #[cfg(test)]
 mod tests_calls;
 #[cfg(test)]
@@ -100,5 +102,6 @@ mod tool_host;
 pub use call::*;
 pub use catalog::*;
 pub use dispatch::*;
+pub use reading::toward_another_read;
 
 // ── Tests ─────────────────────────────────────────────────────────────────────

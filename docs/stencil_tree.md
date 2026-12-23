@@ -1042,6 +1042,36 @@ the heading and, for each step, `N. <its words> — `. Each line is held to
 ends at its newline. A section the model was only asked to write was left out
 of 3 answers in 8 (`docs/archived/zen_coding_challenge_fixes.md` Cause 3).
 
+### 9.4 A nudge toward another call
+
+After each call the loop offers two ways on: open another call, or end the
+turn. A turn that planned several reads could write one and end, though its
+reasoning had just said to make them together, and the rounds after it copied
+the first: of 13 codebase tours (BlackWorld, 2026-12-23), every one whose first
+round made one call past its note went on at about one a round, and every one
+that made more kept batching.
+
+`GoAgain` (`stencil/go_again.rs`) adds log-odds to going on at that choice
+(`TriggerRegistry::go_again`):
+
+- **Easing.** The full nudge after the first call, then 0.6, 0.3 and 0.1 of
+  it, and none from the fifth.
+- **Log-odds, so a close choice is tipped and a settled one stands.** At 2, a
+  35% chance of ending falls to 7%, and a 99.9% one to 99.3%.
+- **Only after calls that read** (`zend/src/tools/reading.rs`). A turn's calls
+  are written before any result is seen, so once one changes something nothing
+  is added for the rest of the turn.
+- **What the grammar chose is not counted**: the journal note a round opens on
+  (§9.1).
+- **Not in a calibration run**, whose rounds call as the model chooses.
+
+The choice is a two-token allow-list, whose probabilities the host already
+reads back to draw from, so the nudge is applied there
+(`batched_sampler/allow_list.rs`) and costs no launch. Each choice logs the
+model's own odds beside the ones drawn at
+(`candle_conversation::stencil::go_again`), those past the easing included. A
+greedy row reads back its pick alone and takes it as it is.
+
 ---
 
 ## 10. Scheduler integration
