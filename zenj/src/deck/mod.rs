@@ -21,6 +21,7 @@ pub mod lamps;
 pub mod listed;
 pub mod map;
 pub mod memory;
+pub mod mixes;
 pub mod offsets;
 pub mod players;
 pub mod probe;

@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 
-use super::goal::{Goal, Song};
-use crate::deck::browser::{Browser, Row};
-use crate::library::matching::same_song;
+use super::goal::Goal;
+use crate::deck::browser::Browser;
+use crate::deck::mixes::row_of;
 
 /// What judges whether a goal holds.
 pub trait Eyes {
@@ -25,18 +25,14 @@ impl Eyes for Blind {
     }
 }
 
-/// Whether `row` is `song`.
-fn is(row: &Row, song: &Song) -> bool {
-    same_song(&row.title, &row.artist, &song.title, &song.artists)
-}
-
 /// Whether `goal` holds in the browser `b`, as far as it can tell.
 pub fn judge(b: &Browser, goal: &Goal) -> Option<bool> {
     match goal {
         Goal::Holds { playlist, song, .. } => {
-            Some(b.playlist == *playlist && b.rows.iter().any(|r| is(r, song)))
+            let row = row_of(&b.rows, &song.title, &song.artists);
+            Some(b.playlist == *playlist && row.is_some())
         }
-        Goal::Selected(song) => Some(b.selected_row().is_some_and(|r| is(r, song))),
+        Goal::Selected(song) => Some(b.selects(&song.title, &song.artists)),
         Goal::NoDialog | Goal::Source(_) | Goal::LinkOn => None,
     }
 }
@@ -54,7 +50,9 @@ impl Eyes for Memory {
 
 #[cfg(test)]
 mod tests {
+    use super::super::goal::Song;
     use super::*;
+    use crate::deck::browser::Row;
 
     fn song(title: &str, artist: &str) -> Song {
         Song {

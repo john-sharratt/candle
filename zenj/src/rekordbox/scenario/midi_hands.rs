@@ -40,8 +40,8 @@ use super::target::{pick, Target};
 use crate::control::{Button, Control};
 use crate::deck::browser::Row;
 use crate::deck::display::TOP;
+use crate::deck::mixes::{is_song, row_of};
 use crate::deck::tree::{route, same_name, Item, Route};
-use crate::library::matching::same_song;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::Fault;
 use crate::rekordbox::spotify_log::{newly, WHY};
@@ -168,10 +168,6 @@ fn source_named(name: &str) -> Option<Source> {
     [Source::Spotify, Source::Tidal]
         .into_iter()
         .find(|s| same_name(s.name(), name))
-}
-
-fn is(row: &Row, song: &Song) -> bool {
-    same_song(&row.title, &row.artist, &song.title, &song.artists)
 }
 
 /// What a key or a look failed at, as a fault: rekordbox gone mid-routine
@@ -676,7 +672,7 @@ impl<K: Keys> MidiHands<K> {
             same_name(&l.place, playlist)
                 && l.list
                     .as_ref()
-                    .is_some_and(|b| b.rows.iter().any(|r| is(r, song)))
+                    .is_some_and(|b| row_of(&b.rows, &song.title, &song.artists).is_some())
         };
         Ok(self.shows(within, true, &held)?.is_some())
     }
@@ -779,7 +775,7 @@ impl<K: Keys> MidiHands<K> {
             return Err(Fault::NotFound(format!("the list of {place}")));
         };
         let rows = l.list.as_ref().map(|b| b.rows.clone()).unwrap_or_default();
-        let Some(want) = rows.iter().position(|r| is(r, song)) else {
+        let Some(want) = row_of(&rows, &song.title, &song.artists) else {
             return Err(Fault::NotFound(format!("\"{}\" on {place}", song.title)));
         };
         // With none selected, the first down selects the first row.
@@ -1027,11 +1023,12 @@ impl<K: Keys> MidiHands<K> {
     /// The selected row, `song`, on `deck` (`load`); `before` is the last
     /// refusal before it.
     fn put_on(&mut self, deck: u8, song: &Song, before: &Option<String>) -> Result<(), Fault> {
+        let l = self.look(true)?;
+        let rows = l.list.as_ref().map(|b| b.rows.clone()).unwrap_or_default();
         let on = |l: &Look| {
             l.deck(deck)
-                .is_some_and(|(t, a)| same_song(t, a, &song.title, &song.artists))
+                .is_some_and(|(t, a)| is_song(&rows, t, a, &song.title, &song.artists))
         };
-        let l = self.look(true)?;
         if on(&l) {
             return Ok(());
         }
@@ -1048,7 +1045,7 @@ impl<K: Keys> MidiHands<K> {
             }
         }
         match l.list.as_ref().and_then(|b| b.selected_row()) {
-            Some(r) if is(r, song) => {}
+            Some(r) if is_song(&rows, &r.title, &r.artist, &song.title, &song.artists) => {}
             Some(r) => {
                 return Err(Fault::NotFound(format!(
                     "\"{}\" selected: {} — {} is",
@@ -1311,6 +1308,23 @@ mod tests {
             h.keys.pressed,
             [BrowseBack, BrowseUp, BrowseUp, BrowseUp, BrowseForward]
         );
+    }
+
+    /// **Each mix of a song loads as itself**, whichever is listed first,
+    /// and a deck holding one mix does not hold the other.
+    #[test]
+    fn each_mix_of_a_song_loads_as_itself() {
+        let mut h = hands();
+        let levels = |mix: &str| row(&format!("Levels - {mix}"), "Avicii");
+        let place = |(name, _): &&mut (String, Vec<Row>)| name == "Super Chill";
+        let (_, playlists) = &mut h.keys.sources[1];
+        playlists.iter_mut().find(place).unwrap().1 =
+            vec![levels("Original Version"), levels("Radio Edit")];
+        for (n, mix) in [(1, "Radio Edit"), (0, "Original Version")] {
+            let t = parse(&format!("Spotify/Super Chill/#{n}")).unwrap();
+            h.load_target(&t, 2).unwrap();
+            assert_eq!(deck(&h, 2), Some(format!("Levels - {mix}").as_str()));
+        }
     }
 
     /// **A song named by where it is goes to its deck**: the row picked by

@@ -218,7 +218,9 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    Spotify refuses (`rekordbox::spotify_log`) nothing is asked for 30 min, then an hour, then two
    hours at a time, the same song each time; six refusals in a row end the study. Asked again it goes on where
    it was: the ids rekordbox streams a playlist's songs by are kept in `streams.json` beside the
-   library.
+   library. A playlist can hold two mixes of a song, so a song's row is the one of its very title
+   where there is one, and another mix only where there is none (`deck::mixes`); a song kept under
+   the stream of another row is studied again.
 
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else

@@ -73,6 +73,16 @@ impl Streams {
     pub fn of<'a>(&'a self, id: &'a str) -> &'a str {
         self.0.get(id).map_or(id, String::as_str)
     }
+
+    /// Every song kept as streamed by the id of another of `rows` let go:
+    /// that stream is the other song's. Whether any was.
+    fn part(&mut self, rows: &[Row]) -> bool {
+        let ids: HashSet<&str> = rows.iter().filter_map(|r| stream_id(&r.path)).collect();
+        let had = self.0.len();
+        self.0
+            .retain(|id, stream| id == stream || !ids.contains(stream.as_str()));
+        self.0.len() != had
+    }
 }
 
 /// What a study works on: rekordbox, its analysis files and the clock.
@@ -154,6 +164,9 @@ fn arrived(g: &mut impl Ground, id: &str, before: &HashSet<String>) -> Result<Op
 /// came of it, or why it ended early.
 pub fn study(g: &mut impl Ground, first: &[Song], mut streams: Streams) -> Result<String, String> {
     let rows = g.rows()?;
+    if streams.part(&rows) {
+        g.keep(&streams)?;
+    }
     let done = g.analysed();
     let todo = order(&rows, first, &streams, &done);
     let all = todo.len();
@@ -325,6 +338,21 @@ mod tests {
             study(&mut again, &first, f.kept),
             Ok("done: 0 of 0 songs studied".into())
         );
+    }
+
+    /// **A song kept under another's stream is studied again**: the stream is
+    /// the other's.
+    #[test]
+    fn a_song_kept_under_anothers_stream_is_studied_again() {
+        let mut f = fake(&["a", "b", "c"], vec![Ok("b")]);
+        f.analysed = ["a", "x"].map(String::from).into();
+        let kept = [("b", "a"), ("c", "x")].map(|(k, v)| (k.to_string(), v.to_string()));
+        let right = BTreeMap::from([kept[1].clone()]);
+        assert_eq!(
+            study(&mut f, &[], Streams(kept.into())),
+            Ok("done: 1 of 1 songs studied".into())
+        );
+        assert_eq!((f.loaded, f.kept.0), (vec![1], right));
     }
 
     /// **A refusal waits long, longer each time, then the same song is asked

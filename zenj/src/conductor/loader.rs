@@ -27,7 +27,6 @@ use std::time::{Duration, Instant};
 use crate::control::Button;
 use crate::deck::browser::Browser;
 use crate::deck::Snapshot;
-use crate::library::matching::same_song;
 use crate::music::TrackId;
 use crate::rekordbox::spotify_log::{newly, WHY};
 
@@ -77,7 +76,8 @@ impl Load {
     }
 
     /// Why "load" must not be pressed, as rekordbox's memory shows its
-    /// browser: nothing selected, or a row that is another song. A browser
+    /// browser: nothing selected, or a row that is another song, or another
+    /// mix of it than the one listed beside it (`deck::mixes`). A browser
     /// that cannot be read says nothing against it.
     fn refused(&self, browser: Option<&Browser>) -> Option<String> {
         let b = browser?;
@@ -87,13 +87,7 @@ impl Load {
                 b.playlist
             ));
         };
-        (!same_song(
-            &row.title,
-            &row.artist,
-            &self.meant.title,
-            &self.meant.artists,
-        ))
-        .then(|| {
+        (!b.selects(&self.meant.title, &self.meant.artists)).then(|| {
             format!(
                 "rekordbox's list has {} — {} selected, not {}",
                 row.artist, row.title, self.meant.title
