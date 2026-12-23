@@ -1228,6 +1228,9 @@ fn take_in_analyses(config: &Config) -> anyhow::Result<()> {
         println!("{e}");
     }
     studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
+    for line in studied::unanalysed(&all) {
+        println!("{line}");
+    }
     println!("{}", studied::said(&all));
     Ok(())
 }

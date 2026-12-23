@@ -190,6 +190,24 @@ pub fn said(studied: &[Studied]) -> String {
     )
 }
 
+/// Each song of `studied` rekordbox has not analysed, once however often it
+/// is ranked, and whether its list of the playlist shows it: one it does not
+/// show cannot be studied from there.
+pub fn unanalysed(studied: &[Studied]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in studied.iter().filter(|s| s.analysis.is_none()) {
+        let why = match s.listed_bpm {
+            Some(_) => "listed, and not analysed",
+            None => "not listed",
+        };
+        let line = format!("{}: {why}", s.song);
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    out
+}
+
 /// `studied` as the file has it: an array, each song's vocals and each part
 /// of its analysis on lines of their own.
 fn written(studied: &[Studied]) -> String {
@@ -305,6 +323,25 @@ mod tests {
         let all = ranked(&nye(), vec![known.clone()]);
         let held: Vec<&Studied> = all.iter().filter(|s| s.song == song).collect();
         assert_eq!(held, [&known, &known]);
+    }
+
+    /// **A song not analysed is named once**, and whether it is listed.
+    #[test]
+    fn songs_not_analysed_are_named() {
+        let song = |name: &str, listed_bpm: Option<f32>| Studied {
+            song: name.into(),
+            listed_bpm,
+            ..Studied::default()
+        };
+        let all = [
+            song("A – B", None),
+            song("C – D", Some(120.0)),
+            song("A – B", None),
+        ];
+        assert_eq!(
+            unanalysed(&all),
+            ["A – B: not listed", "C – D: listed, and not analysed"]
+        );
     }
 
     /// **A song's track is the one `songs.yaml` names, else the one of its
