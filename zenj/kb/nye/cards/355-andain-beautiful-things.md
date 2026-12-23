@@ -2,7 +2,6 @@
 
 NYE Ascent rank #355 of 443, trance / techno.
 Tempo 131 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
-Voice: comes in at 0:08, ends at 3:01; silent 1:56–2:05.
 Energy 0.60; holds it; a vocal (female, verses+hook); a sing-along.
 Set position: build, sunset.
 Fit for an NYE party: 0.5 of 1.

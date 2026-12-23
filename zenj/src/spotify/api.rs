@@ -83,6 +83,31 @@ impl Track {
             self.year().map_or("-".into(), |y| y.to_string()),
         )
     }
+
+    /// The track a line of [`Self::said`] says, its length to the second;
+    /// none of any other line.
+    pub fn heard(line: &str) -> Option<Track> {
+        let mut parts = line.trim_end().split('\t');
+        let id = parts.next().filter(|id| *id != "-")?;
+        let (artists, name) = parts.next()?.split_once(" — ")?;
+        let (minutes, seconds) = parts.next()?.split_once(':')?;
+        let seconds = minutes.parse::<u64>().ok()? * 60 + seconds.parse::<u64>().ok()?;
+        Some(Track {
+            id: Some(id.to_string()),
+            name: name.to_string(),
+            artists: artists
+                .split(", ")
+                .map(|a| Artist {
+                    name: a.to_string(),
+                })
+                .collect(),
+            duration_ms: seconds * 1000,
+            external_ids: ExternalIds::default(),
+            album: Album {
+                release_date: parts.next().filter(|y| *y != "-").map(str::to_string),
+            },
+        })
+    }
 }
 
 /// Whether a track plays in the signed-in person's country.
@@ -519,6 +544,21 @@ mod tests {
             search(&[("limit", "10"), ("q", "Tiësto & co")]).unwrap(),
             "https://api.spotify.com/v1/search?type=track&limit=10&q=Ti%C3%ABsto+%26+co"
         );
+    }
+
+    /// **A search's line reads back as its track**, and a line of anything
+    /// else as none.
+    #[test]
+    fn a_searchs_line_reads_back() {
+        let line = "T1\tSean Tyas, Darren Porter — Lift - Darren Porter Remix\t7:05\t2014";
+        let t = Track::heard(line).unwrap();
+        assert_eq!(t.said(), line);
+        assert_eq!((t.artists.len(), t.duration_ms), (2, 425_000));
+        let undated = "T1\tA — B\t0:59\t-";
+        assert_eq!(Track::heard(undated).unwrap().said(), undated);
+        for other in ["# Sean Tyas Lift", "T1\tplays", "-\tA — B\t0:59\t2014", ""] {
+            assert_eq!(Track::heard(other), None, "{other}");
+        }
     }
 
     /// **The decks' playlist is written as the API reads it**: a private

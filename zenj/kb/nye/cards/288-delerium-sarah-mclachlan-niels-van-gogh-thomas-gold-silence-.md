@@ -2,7 +2,6 @@
 
 NYE Ascent rank #288 of 443, dance / edm.
 Tempo 128 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
-Voice: comes in at 0:07, ends at 2:55; silent 1:19–1:51.
 a vocal.
 Played in 12 published NYE sets, the anthem measure: 2003-12-31 - Tiësto @ Mobile Home, Sydney; 2003-12-31 - Tiësto @ New Years Eve Party, Together, Melbourne; 2004-12-31 - Tiësto @ Godskitchen NYE Party, Hollywood Palladium, Los Angeles; ….
 DJs have played it straight after: Tiësto – Traffic (Sied van Riel Remix) (#414, 2004-12-31 - Tiësto @ Godskitchen NYE Party, Hollywood Palladium, Los Angeles); Anyma, Argy, Son of Son – Voices In My Head (#413, 2026-01-01 - Azotti - End Of Year Countdown 2025).

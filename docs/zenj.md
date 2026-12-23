@@ -502,7 +502,9 @@ one recording from any service is one rank.
     (`zenj library lyrics <person> <playlist>`, `lyrics`), found in LRCLIB, a free database anyone may
     search without an account, one song every couple of seconds. An entry is taken only when its length
     is within 3 s of our track's, since another edit's times are wrong; a song with none of its length
-    says so in `words`. **The words themselves are never in the repository**: they are their writers',
+    says so in `words`. `zenj library lyrics-found <file>` does it without asking Spotify anything, for
+    the songs `songs.yaml` gives a track by its id, reading the tracks from a file of what
+    `zenj library search` printed. **The words themselves are never in the repository**: they are their writers',
     and stay in `lyrics.json` in ZenJ's data folder.
   - The `listed_bpm` is the tempo rekordbox's list of the playlist shows, which a Spotify song has
     before it is ever loaded; `zenj library studied` reads it from the playlist open in rekordbox

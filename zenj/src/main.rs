@@ -126,6 +126,7 @@ use zenj::rekordbox::study::{self, Streams};
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
+use zenj::spotify::api::Track;
 use zenj::spotify::export::read_dir as read_export;
 use zenj::spotify::{listing, ordered, recent};
 use zenj::spotify::{Decks, Spotify, Watch};
@@ -320,6 +321,12 @@ enum LibraryCmd {
         person: String,
         playlist: String,
     },
+    /// `lyrics` for the songs `songs.yaml` gives a track by its id, each
+    /// track read from `found`, a file of what `search` printed: Spotify is
+    /// not asked.
+    LyricsFound {
+        found: PathBuf,
+    },
     /// Every analysis this machine's rekordbox has of a ranked song, and the
     /// tempo the playlist open in it shows for each, written to the
     /// knowledge base's studied.json (`ascent::studied`); run from the
@@ -434,6 +441,7 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
         | Some(Cmd::Library(LibraryCmd::Recent { .. }))
         | Some(Cmd::Library(LibraryCmd::Lyrics { .. }))
+        | Some(Cmd::Library(LibraryCmd::LyricsFound { .. }))
         | Some(Cmd::Library(LibraryCmd::Unlisted { .. }))
         | Some(Cmd::Library(LibraryCmd::Voices))
         | Some(Cmd::Library(LibraryCmd::Search { .. }))
@@ -485,6 +493,9 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::Library(LibraryCmd::Lyrics { person, playlist })) => {
             runtime()?.block_on(find_lyrics(&config, &person, &playlist))
+        }
+        Some(Cmd::Library(LibraryCmd::LyricsFound { found })) => {
+            runtime()?.block_on(find_lyrics_of(&config, &found))
         }
         Some(Cmd::Library(LibraryCmd::Studied)) => take_in_analyses(&config),
         Some(Cmd::Library(LibraryCmd::Voices)) => {
@@ -1218,7 +1229,6 @@ fn ranked_songs(config: &Config) -> anyhow::Result<(PathBuf, Ranking, Vec<Studie
 /// `zenj library lyrics <person> <playlist>` (`lyrics::gather`).
 async fn find_lyrics(config: &Config, person: &str, playlist: &str) -> anyhow::Result<()> {
     let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
-    let (dir, ranking, mut all) = ranked_songs(config)?;
     let list = spotify
         .playlists()
         .await
@@ -1228,9 +1238,30 @@ async fn find_lyrics(config: &Config, person: &str, playlist: &str) -> anyhow::R
         .ok_or_else(|| anyhow!("{person} has no playlist {playlist:?}"))?;
     let items = spotify.items(&list.id).await.map_err(|e| anyhow!(e))?;
     let tracks: Vec<_> = items.into_iter().filter_map(|i| i.track).collect();
+    words_of(config, &tracks, playlist).await
+}
+
+/// `zenj library lyrics-found <found>`: the tracks of the file that
+/// `songs.yaml` names, since a search gives other recordings of a song too.
+async fn find_lyrics_of(config: &Config, found: &Path) -> anyhow::Result<()> {
+    let wanted = songs::load(Path::new(&config.kb)).map_err(|e| anyhow!(e))?;
+    let named: BTreeSet<&str> = wanted.iter().filter_map(|s| s.id.as_deref()).collect();
+    let text = fs::read_to_string(found).with_context(|| found.display().to_string())?;
+    let tracks: Vec<Track> = text
+        .lines()
+        .filter_map(Track::heard)
+        .filter(|t| t.id.as_deref().is_some_and(|id| named.contains(id)))
+        .collect();
+    words_of(config, &tracks, &found.display().to_string()).await
+}
+
+/// Each ranked song given its track of `tracks`, which `source` holds, and
+/// its words sought (`lyrics::gather`).
+async fn words_of(config: &Config, tracks: &[Track], source: &str) -> anyhow::Result<()> {
+    let (dir, ranking, mut all) = ranked_songs(config)?;
     let wanted = songs::load(&dir).map_err(|e| anyhow!(e))?;
-    for song in identify(&mut all, &ranking, &wanted, &tracks) {
-        println!("{song}: not in {playlist}");
+    for song in identify(&mut all, &ranking, &wanted, tracks) {
+        println!("{song}: not in {source}");
     }
     let lrclib = Lrclib::new().map_err(|e| anyhow!(e))?;
     let kept = config.state.join(lyrics::store::FILE);

@@ -2,7 +2,7 @@
 
 NYE Ascent rank #111 of 443, hip hop.
 Tempo 104 BPM. Key 3B (C# major); mixes cleanly with 3B, 2B, 4B, 3A.
-Voice: comes in at 0:27, ends at 3:52.
+Voice: comes in at 0:12, ends at 4:27.
 Energy 0.80; lifts the room; a vocal (male, rap, throughout); a sing-along.
 Set position: build, peak, singalong-moment.
 Fit for an NYE party: 0.8 of 1.
