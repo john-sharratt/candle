@@ -335,6 +335,13 @@ enum LibraryCmd {
     Unlisted {
         person: String,
     },
+    /// The tracks Spotify's search gives first for each of `words`, or, of a
+    /// track id, whether it plays where `person` is; it stops at Spotify's
+    /// first refusal, naming the words it had come to.
+    Search {
+        person: String,
+        words: Vec<String>,
+    },
     /// Every playlist of `person`'s, with every track in it, printed: from
     /// the API, then from their export the playlists the API did not give.
     Playlists {
@@ -429,6 +436,7 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Lyrics { .. }))
         | Some(Cmd::Library(LibraryCmd::Unlisted { .. }))
         | Some(Cmd::Library(LibraryCmd::Voices))
+        | Some(Cmd::Library(LibraryCmd::Search { .. }))
         | Some(Cmd::Library(LibraryCmd::Studied)) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
@@ -488,6 +496,9 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::Library(LibraryCmd::Unlisted { person })) => {
             runtime()?.block_on(unlisted(&config, &person))
+        }
+        Some(Cmd::Library(LibraryCmd::Search { person, words })) => {
+            runtime()?.block_on(search(&config, &person, &words))
         }
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
             runtime()?.block_on(playlists(&config, &person))
@@ -1252,6 +1263,25 @@ async fn unlisted(config: &Config, person: &str) -> anyhow::Result<()> {
         let playable = spotify.playable(id).await.map_err(|e| anyhow!(e))?;
         println!("{}: {}", s.song, playable.said());
         sleep(Duration::from_secs(1)).await;
+    }
+    Ok(())
+}
+
+/// `zenj library search <person> <words>…`: a search every three seconds.
+async fn search(config: &Config, person: &str, words: &[String]) -> anyhow::Result<()> {
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    for w in words {
+        if ordered::is_id(w) {
+            let playable = spotify.playable(w).await.map_err(|e| anyhow!("{w}: {e}"))?;
+            println!("{w}\t{}", playable.said());
+        } else {
+            let hits = spotify.hits(w).await.map_err(|e| anyhow!("{w}: {e}"))?;
+            println!("# {w}");
+            for t in hits {
+                println!("{}", t.said());
+            }
+        }
+        sleep(Duration::from_secs(3)).await;
     }
     Ok(())
 }
