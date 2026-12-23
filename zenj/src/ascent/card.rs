@@ -3,14 +3,18 @@
 //! its tempo, its key, its energy and voice, and how many published NYE sets
 //! played it. The card is what Zen reads too, so ZenJ and Zen see one track.
 
+use serde::Deserialize;
+
 use crate::music::Camelot;
 
 /// A track's voice, as its card says it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Voice {
     Vocal,
     Instrumental,
     /// The card says neither.
+    #[serde(skip)]
     Unknown,
 }
 
@@ -64,7 +68,7 @@ pub fn facts(text: &str) -> Facts {
 }
 
 /// Whether `line` is the card's sound line: its energy, role and voice.
-fn is_sound(line: &str) -> bool {
+pub(super) fn is_sound(line: &str) -> bool {
     let l = line.to_lowercase();
     l.starts_with("energy ")
         || l.starts_with("a vocal")

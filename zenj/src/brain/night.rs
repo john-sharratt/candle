@@ -18,7 +18,7 @@ use super::landing::land;
 use super::midnight::locked;
 use super::shortlist::{shortlist, Moment, Paced, Scored, SHORTLIST, TEMPO_MAX};
 use super::transition::{plan, tempo_gap, Pair};
-use crate::ascent::pace::{minutes, PEAK_LO};
+use crate::ascent::pace::minutes;
 use crate::ascent::{pace, Ranking};
 use crate::deck::Snapshot;
 use crate::library::matching::same_song;
@@ -216,7 +216,7 @@ impl Night {
             .unwrap_or(0);
         let done: HashSet<u32> = played.into_iter().chain([here]).collect();
         let now = minutes(when.hour(), when.minute());
-        Some(pace(now, here, &done, r.len()).want)
+        Some(pace(now, here, &done, r.shape()).want)
     }
 
     /// Whether `c`'s song has played tonight under another id: another
@@ -271,12 +271,14 @@ impl Night {
             requests: &requests,
             budget: &self.budget,
             landing,
+            wishes: self.ranking.as_deref(),
             pace: self
                 .ranking
                 .as_deref()
                 .zip(self.want(when))
                 .map(|(ranking, want)| Paced { ranking, want }),
             leapt,
+            cut: false,
         };
         shortlist(&candidates, &m, SHORTLIST)
     }
@@ -335,7 +337,7 @@ impl Night {
             return 0;
         };
         r.rank_of(c)
-            .filter(|x| *x >= PEAK_LO)
+            .filter(|x| *x >= r.shape().peak_lo)
             .and_then(|x| r.get(x))
             .map_or(0, |t| t.sets + 1)
     }

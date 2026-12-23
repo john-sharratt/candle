@@ -11,6 +11,7 @@
 //! | `zenj library tag` | what Zen knows of each track: singalong, classic, its year |
 //! | `zenj library playlists <person>` | every playlist of theirs with every track in it, a line each |
 //! | `zenj library recent <person> <since>` | the songs added to their playlists since a day, and by whom, the playlist added to last first |
+//! | `zenj ascent` | the knowledge base's `songs.yaml` worked into its ranking and cards |
 //! | `zenj midi monitor` | each FLX4 message as the map names it, to check the map on the wire |
 //! | `zenj midi port` | make the virtual controller's port, list the ports MIDI 1.0 applications see, and hold it until standard input closes |
 //! | `zenj midi send <control> [at]` | send one control into the virtual controller's port |
@@ -52,7 +53,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
-use zenj::ascent::Ranking;
+use zenj::ascent::{place, Ranking};
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
 use zenj::brain::effects::{surveyed, World};
@@ -148,6 +149,9 @@ enum Cmd {
     Login { account: String },
     #[command(subcommand)]
     Library(LibraryCmd),
+    /// Work the knowledge base's songs.yaml into its ranking and its cards
+    /// (`ascent::place`); run from the repository's root.
+    Ascent,
     #[command(subcommand)]
     Midi(MidiCmd),
     /// Send each virtual control on Enter, for rekordbox's MIDI LEARN.
@@ -375,7 +379,8 @@ fn main() -> anyhow::Result<()> {
     // Spotify answers on standard error only, so a long build shows its
     // waits.
     match args.command {
-        Some(Cmd::Library(LibraryCmd::Playlists { .. }))
+        Some(Cmd::Ascent)
+        | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
         | Some(Cmd::Library(LibraryCmd::Recent { .. })) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
@@ -410,6 +415,13 @@ fn main() -> anyhow::Result<()> {
             playlist,
             name,
         })) => runtime()?.block_on(rename_playlist(&config, &person, &playlist, &name)),
+        Some(Cmd::Ascent) => {
+            println!(
+                "{}",
+                place::run(Path::new(&config.kb)).map_err(|e| anyhow!(e))?
+            );
+            Ok(())
+        }
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
         Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),

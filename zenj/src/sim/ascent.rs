@@ -91,22 +91,22 @@ mod tests {
         let people = vec!["john".to_string()];
         let lib = library(&r, 1, &people);
         assert_eq!(lib, library(&r, 1, &people));
-        assert!(lib.len() > 290 && lib.len() < 307, "{}", lib.len());
+        assert!(lib.len() > 420 && lib.len() < 443, "{}", lib.len());
         assert!(lib.iter().all(|p| p.anlz.is_some()));
-        let shivers = lib.iter().find(|p| p.id.0 == "nye249").unwrap();
+        let shivers = lib.iter().find(|p| p.id.0 == "nye381").unwrap();
         assert_eq!(shivers.artists, ["Armin van Buuren"]);
         assert_eq!(shivers.title, "Shivers");
         assert_eq!((shivers.grid.bpm, shivers.energy), (135.0, 0.8));
         assert_eq!(shivers.tags, ["trance"]);
-        assert_eq!(r.rank_of(shivers), Some(249));
-        let kelly = lib.iter().find(|p| p.id.0 == "nye013").unwrap();
+        assert_eq!(r.rank_of(shivers), Some(381));
+        let kelly = lib.iter().find(|p| p.id.0 == "nye049").unwrap();
         assert_eq!(
             (kelly.grid.bpm, kelly.energy, kelly.key),
             (95.0, 0.45, None)
         );
         assert!(
-            !lib.iter().any(|p| p.id.0 == "nye088"),
-            "Regard – Ride It is #74's"
+            !lib.iter().any(|p| p.id.0 == "nye183"),
+            "Regard – Ride It is #165's"
         );
     }
 }

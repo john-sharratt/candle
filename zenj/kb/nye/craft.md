@@ -6,14 +6,14 @@ does.
 
 ## The night
 
-The night's music is one ranked list, *NYE Ascent*, of 307 songs: #1 is the
-coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #307 the hardest
+The night's music is one ranked list, *NYE Ascent*, of 443 songs: #1 is the
+coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #443 the hardest
 trance. Where the night is in the ranking is its mood.
 
-- Until midnight the night climbs toward trance, reaching about #250 at
+- Until midnight the night climbs toward trance, reaching about #382 at
   midnight.
-- From midnight to 1:00 AM it holds near the trance end, #240 to #307.
-- From 1:00 AM it walks back toward R&B, reaching about #40 at the end, 3:00
+- From midnight to 1:00 AM it holds near the trance end, #371 to #443.
+- From 1:00 AM it walks back toward R&B, reaching about #113 at the end, 3:00
   AM.
 
 The question gives the pace: where the next track should be, worked out from
@@ -62,6 +62,16 @@ lists every promise. One not yet due waits, even when it is on the shortlist.
 One that is due is kept at the first good chance: when it is on the shortlist
 and the step is the right way, take it even well ahead of the pace, and greet
 the person who asked by name.
+
+## Songs at high priority
+
+Some songs were asked for ahead of the night: the shortlist marks each one
+"high priority" and says whose song it is. Lean toward them. When one is near
+the pace, take it over a track that is not marked, even one that mixes a
+little better. It is a lean, not a rule: a high-priority song never justifies
+a big leap or a step the wrong way on its own, and one saved for midnight
+still waits. Notes on its card say when it suits. A promise due now comes
+before it.
 
 ## What has played
 

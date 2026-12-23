@@ -135,6 +135,20 @@ impl Camelot {
         d.min(12 - d)
     }
 
+    /// The other keys it mixes cleanly with: a step down the wheel, a step
+    /// up, and its relative.
+    pub fn neighbours(self) -> [Camelot; 3] {
+        let step = |by: u8| Camelot {
+            number: (self.number - 1 + by) % 12 + 1,
+            minor: self.minor,
+        };
+        let relative = Camelot {
+            minor: !self.minor,
+            ..self
+        };
+        [step(11), step(1), relative]
+    }
+
     /// How `next` sits after `self`.
     pub fn fit(self, next: Camelot) -> KeyFit {
         let steps = self.steps(next);
@@ -160,6 +174,14 @@ mod tests {
 
     fn c(t: &str) -> Camelot {
         Camelot::parse(t).unwrap_or_else(|| panic!("{t}"))
+    }
+
+    /// **A key's neighbours wrap round the wheel, and each mixes with it.**
+    #[test]
+    fn a_keys_neighbours_mix_with_it() {
+        assert_eq!(c("12A").neighbours(), [c("11A"), c("1A"), c("12B")]);
+        assert_eq!(c("1B").neighbours(), [c("12B"), c("2B"), c("1A")]);
+        assert!(c("7A").neighbours().iter().all(|n| c("7A").fit(*n).mixes()));
     }
 
     /// **Every key lands on its place on the wheel**, in both modes, however

@@ -133,6 +133,7 @@ mod tests {
             request: 0.0,
             owed: 0.0,
             like_now: 0.0,
+            wanted: 0.0,
         }
     }
 

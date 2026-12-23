@@ -2,16 +2,18 @@
 //! stage — joined with each rank's card (`cards/NNN-*.md`) and the facts on
 //! it. A library track is found in it by its first artist and its title, as
 //! the ranking names them: its exact title first, since the ranking may hold
-//! two mixes of a song at two ranks (*Silence*, an EDM remix at #169 and the
-//! trance original at #274); else its title stripped of what services dress
+//! two mixes of a song at two ranks (*Silence*, an EDM remix and the trance
+//! original); else its title stripped of what services dress
 //! it in, so the same song from any service is one rank — the first that
-//! names it.
+//! names it. Whose song it is and its priority are `songs.yaml`'s.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
 use super::card::{facts, Voice};
+use super::shape::Shape;
+use super::songs::{self, Priority, Song};
 use crate::library::matching::normal;
 use crate::music::{Camelot, Profile};
 
@@ -31,12 +33,16 @@ pub struct Ranked {
     pub sets: u32,
     /// Its card's path in the repository, `zenj/kb/nye/cards/249-….md`.
     pub card: String,
+    /// Whose song it is, as the config names people.
+    pub people: Vec<String>,
+    pub priority: Priority,
 }
 
 /// The night's ranking, rank 1 first.
 #[derive(Debug, Clone, Default)]
 pub struct Ranking {
     tracks: Vec<Ranked>,
+    shape: Shape,
     /// Each rank by its first artist and exact title.
     by_title: HashMap<String, u32>,
     /// Each song's first rank by its first artist and normal title.
@@ -88,12 +94,15 @@ fn exact(first_artist: &str, title: &str) -> String {
 
 impl Ranking {
     /// The ranking from `ranking_md` and each rank's card as `(path, text)`,
-    /// the knowledge base being at `kb` in the repository.
+    /// the knowledge base being at `kb` in the repository, with what people
+    /// want of `songs`, each of which it must rank.
     pub fn parse(
         kb: &str,
         ranking_md: &str,
         cards: &[(String, String)],
+        songs: &[Song],
     ) -> Result<Ranking, String> {
+        let wanted: HashMap<&str, &Song> = songs.iter().map(|s| (s.song.as_str(), s)).collect();
         let card_of: HashMap<u32, &(String, String)> = cards
             .iter()
             .filter_map(|c| {
@@ -124,7 +133,10 @@ impl Ranking {
             let title = song.split_once(" – ").map_or(song, |(_, t)| t);
             r.by_name.entry(name(song, title)).or_insert(rank);
             r.by_title.entry(exact(song, title)).or_insert(rank);
+            let want = wanted.get(song);
             r.tracks.push(Ranked {
+                people: want.map(|s| s.people.clone()).unwrap_or_default(),
+                priority: want.map(|s| s.priority).unwrap_or_default(),
                 rank,
                 song: song.to_string(),
                 stage: stage.to_string(),
@@ -139,6 +151,16 @@ impl Ranking {
         if r.tracks.is_empty() {
             return Err("ranking.md ranks nothing".into());
         }
+        if let Some(s) = songs
+            .iter()
+            .find(|s| !r.tracks.iter().any(|t| t.song == s.song))
+        {
+            return Err(format!(
+                "ranking.md does not rank {}, which songs.yaml names: run `zenj ascent`",
+                s.song
+            ));
+        }
+        r.shape = Shape::of(&r.tracks)?;
         Ok(r)
     }
 
@@ -156,7 +178,12 @@ impl Ranking {
                 cards.push((format!("{kb}/cards/{file}"), read(&e.path())?));
             }
         }
-        Ranking::parse(kb, &md, &cards)
+        Ranking::parse(kb, &md, &cards, &songs::load(dir)?)
+    }
+
+    /// The night's shape in its ranks.
+    pub fn shape(&self) -> &Shape {
+        &self.shape
     }
 
     pub fn len(&self) -> u32 {
@@ -213,11 +240,11 @@ mod tests {
     #[test]
     fn the_checked_in_ranking_reads_whole() {
         let r = nye();
-        assert_eq!(r.len(), 307);
+        assert_eq!(r.len(), 443);
         assert_eq!(
-            r.get(249),
+            r.get(381),
             Some(&Ranked {
-                rank: 249,
+                rank: 381,
                 song: "Armin van Buuren – Shivers".into(),
                 stage: "trance / techno".into(),
                 bpm: Some(135.0),
@@ -225,12 +252,41 @@ mod tests {
                 energy: Some(0.8),
                 voice: Voice::Vocal,
                 sets: 1,
-                card: "zenj/kb/nye/cards/249-armin-van-buuren-shivers.md".into(),
+                card: "zenj/kb/nye/cards/381-armin-van-buuren-shivers.md".into(),
+                people: Vec::new(),
+                priority: Priority::Normal,
             })
         );
         assert_eq!(r.get(1).map(|t| t.stage.as_str()), Some("r&b / soul"));
-        assert_eq!(r.get(308), None);
+        assert_eq!(r.get(444), None);
         assert_eq!(r.get(0), None);
+        assert_eq!(
+            *r.shape(),
+            Shape {
+                top: 443,
+                midnight: 382,
+                peak_lo: 371,
+                end: 113,
+                saved_from: 329,
+            }
+        );
+        let adagio = r.get(415).unwrap();
+        assert_eq!(adagio.song, "Tiësto – Adagio For Strings");
+        assert_eq!(
+            (&adagio.people[..], adagio.priority),
+            (&["yen".to_string()][..], Priority::High)
+        );
+    }
+
+    /// **The craft guide names the night's shape as it is measured**, since
+    /// Zen reads the ranks there.
+    #[test]
+    fn the_craft_guide_names_the_shape() {
+        let craft = include_str!("../../kb/nye/craft.md");
+        let s = *nye().shape();
+        for rank in [s.top, s.midnight, s.peak_lo, s.end] {
+            assert!(craft.contains(&format!("#{rank}")), "#{rank}");
+        }
     }
 
     /// **A library track is found by its first artist and title**, however
@@ -241,26 +297,26 @@ mod tests {
         let mut t = club("x", 136.0, "10A", 0.85);
         t.artists = vec!["Ferry Corsten".into(), "Armin van Buuren".into()];
         t.title = "Brute".into();
-        assert_eq!(r.rank_of(&t), Some(237));
+        assert_eq!(r.rank_of(&t), Some(368));
         t.artists = vec!["Above & Beyond".into(), "Zoë Johnston".into()];
         t.title = "Quicksand (Don't Go)".into();
-        assert_eq!(r.rank_of(&t), Some(240));
+        assert_eq!(r.rank_of(&t), Some(372));
         t.artists = vec!["Avicii".into()];
         t.title = "Levels - Original Version".into();
-        assert_eq!(r.rank_of(&t), Some(107));
+        assert_eq!(r.rank_of(&t), Some(207));
         t.title = "Levels".into();
-        assert_eq!(r.rank_of(&t), Some(142), "each mix at its own rank");
+        assert_eq!(r.rank_of(&t), Some(253), "each mix at its own rank");
         t.title = "Levels (Radio Edit)".into();
         assert_eq!(
             r.rank_of(&t),
-            Some(107),
+            Some(207),
             "another mix: the song's first rank"
         );
         t.artists = vec!["Delerium".into()];
         t.title = "Silence".into();
-        assert_eq!(r.rank_of(&t), Some(274));
+        assert_eq!(r.rank_of(&t), Some(408));
         t.title = "Silence - Niels van Gogh vs Thomas Gold Remix [Radio Edit]".into();
-        assert_eq!(r.rank_of(&t), Some(169));
+        assert_eq!(r.rank_of(&t), Some(288));
         t.title = "Not A Song".into();
         assert_eq!(r.rank_of(&t), None);
     }

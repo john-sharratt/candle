@@ -1,23 +1,31 @@
 //! The night's ranking, *NYE Ascent* (`docs/zenj.md` §5.2), and the question
 //! Zen picks the next track from: the knowledge base checked in beside ZenJ
-//! (`zenj/kb/nye`) read into a [`Ranking`], where the night should be in it
-//! ([`pace`]), how each candidate sits against the playing track ([`fit`]),
-//! the question itself and the knowledge-base sections it names
-//! ([`question`]), and the request's body and Zen's answer ([`pick`]).
+//! (`zenj/kb/nye`) read into a [`Ranking`], the night's [`shape`] in it and
+//! where the night should be ([`pace`]), how each candidate sits against the
+//! playing track ([`fit`]), the question itself and the knowledge-base
+//! sections it names ([`question`]), and the request's body and Zen's answer
+//! ([`pick`]).
 //!
-//! Everything here is pure and tested to the character against the
-//! question battle-mind's `music/nye/pick_test/gen_kb.pl` writes for the
-//! same scene: ZenJ asks Zen exactly what was tested.
+//! What people want of the night is a file they write, `songs.yaml`
+//! ([`songs`]): ZenJ reads whose each song is and its priority from it, and
+//! `zenj ascent` works it into the ranking and the cards ([`place`]).
+//!
+//! The question is pure and tested to the character.
 
 pub mod card;
 pub mod fit;
 pub mod pace;
 pub mod pick;
+pub mod place;
 pub mod question;
 pub mod ranking;
+pub mod shape;
+pub mod songs;
 
 pub use card::Voice;
 pub use pace::{pace, Pace};
 pub use pick::{read, Picked};
 pub use question::{ask, Candidate, Promise, Question, Scene};
 pub use ranking::{Ranked, Ranking};
+pub use shape::Shape;
+pub use songs::Priority;

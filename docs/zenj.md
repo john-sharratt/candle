@@ -440,8 +440,12 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    is landing well now. Hard rules leave a candidate out: an energy step over 0.2 from the playing
    track; while the curve falls, any rise over 0.02, or a fall below the curve's target by more than
    0.1; before the doors, anything not tagged as the ambience asks; a song already played tonight
-   under another id (another file of it, or another mix). The top eight, with their scores, go to
-   Zen.
+   under another id (another file of it, or another mix). A track that leads nowhere — fewer than
+   three others could follow it on a blend — is left out while one that leads on is offered, unless
+   it was asked for. The music never stops: when the rules leave nothing (or, walking a ranking,
+   nothing that leads on), the ones that keep the mix smooth give way — a step too far in tempo or
+   key is cut in, and a track may lie under the falling curve. The top eight, with their scores, go
+   to Zen.
 2. **Zen chooses.** It reads the shortlist with what only it has — the conversation, the moment, the
    note on a request, who has not heard one of theirs in a while — and picks one of it. It says why in
    one line for John, and one line for the room. The reason goes into the journal; the room's line
@@ -452,17 +456,31 @@ never felt. If Zen does not answer in time (30 s — a night's first pick pins i
 up to 20 s), or answers out of form, the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
-`kb` in `zenj.yaml`). From the doors the party walks one ranked list of 307 songs, #1 the coolest
-R&B to #307 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
+`kb` in `zenj.yaml`). From the doors the party walks one ranked list of 443 songs, #1 the coolest
+R&B to #443 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
 tempo, key, energy, voice, the published NYE sets that played it and what they played beside it)
 and the craft of choosing among them (`craft.md`). A library track is found in it by its first
 artist and exact title, else by its title as services dress it (`ascent::ranking`), so two mixes of
 a song keep their own ranks and one recording from any service is one rank.
 
+- **What people want of it is one file, `songs.yaml`** (`ascent::songs`), a line per song, edited by
+  hand: whose it is (`for`), its `priority`, its tempo, key, energy and voice, and notes for Zen.
+  `zenj ascent` (`ascent::place`) works it into the ranking and the cards: a song with a `stage` is
+  placed there, the stage's added songs spread evenly through it by energy so that one is always
+  near the pace; every rank after it moves; and each song's card says what the file does. Running
+  it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
+  the checked-in ranking is not what the file makes.
+- **A high priority is a lean** (`shortlist::W_WANTED`): it is worth ten ranks of the pace, so the
+  song is taken over its neighbours but not at the price of the walk, and under a request. It counts
+  in the afternoon too. The question marks it "Yen's song, high priority", and the craft guide says
+  to lean toward it. Yen's 149 songs are a third of the ranking, and in a simulated party more than
+  half of what plays (`tests/ascent.rs`).
 - **The pace** (`ascent::pace`): a track is taken to last four minutes and only unplayed ranks count.
-  Until midnight the night walks toward #250; from midnight to 1:00 it holds #240–#307; from 1:00 it
-  walks back to #40 by 3:00. What is left is spread over the time left, giving the rank the next
-  should be near (*want*).
+  Its goals are places in the ranking's own stages (`ascent::shape`), so added songs move the ranks
+  and not the night: until midnight it walks 46% of the way into the trance (#382); from midnight to
+  1:00 it holds from 36.5% into the trance to the top (#371–#443); from 1:00 it walks back to the
+  last of the hip hop (#113) by 3:00. What is left is spread over the time left, giving the rank the
+  next should be near (*want*).
 - **The shortlist walks it.** While the night walks its ranking, a track the ranking does not hold is
   out (`Out::Unranked`), and the pace's fit — 1 at the want, falling to 0 twenty ranks off — takes
   the energy term's place at twice its weight. The ranking's stages lie at their own tempos and
