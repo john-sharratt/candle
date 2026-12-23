@@ -37,6 +37,7 @@ use candle_conversation::persistence::elevate::{elevate_to_hot, evict_from_hot};
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::persistence::thread::PersistenceThread;
 use candle_conversation::persistence::transfer::seal_to_chunk_images;
+use candle_conversation::persistence::warm_asks::WarmUnit;
 use candle_conversation::persistence::warm_ledger::WarmLedger;
 use candle_conversation::projection::{
     Conversation, GroupId, LayerId, SectionId, TimelineAllocator, TimelineId, TurnIndex, TurnKey,
@@ -316,7 +317,7 @@ fn turn_state(conv: &Conversation, key: TurnKey) -> TierState {
 /// Give a reloaded turn its warm copy the way a running daemon does: a turn
 /// with a cold copy never takes one from hot (`pending_warm` skips it — the log
 /// already holds those bytes), so it is warmed from the log on request
-/// (`Conversation::warm_turns_from_cold`) while it holds the cold copy alone.
+/// (`Conversation::warm_from_cold`) while it holds the cold copy alone.
 /// The next elevate then reads warm.
 fn warm_from_cold(conv: &Conversation, backings: &[ChunkedKvBacking], key: TurnKey) {
     assert_eq!(
@@ -328,8 +329,8 @@ fn warm_from_cold(conv: &Conversation, backings: &[ChunkedKvBacking], key: TurnK
         },
         "{key:?} is warmed from the log while it holds only its cold copy"
     );
-    let warmed = conv.warm_turns_from_cold(backings, &[key], u64::MAX);
-    assert_eq!(warmed.turns, 1, "{key:?} warmed from the log: {warmed:?}");
+    let warmed = conv.warm_from_cold(backings, &[WarmUnit::Turn(key)], u64::MAX);
+    assert_eq!(warmed.units, 1, "{key:?} warmed from the log: {warmed:?}");
 }
 
 /// Quantize the seeded turn the way the scheduler's gap does
@@ -626,8 +627,8 @@ fn full_cold_warm_hot_round_trip() {
 /// **Cold → warm on request, then warm → hot, byte for byte.**
 ///
 /// Turns reloaded cold-only are warmed from the log without touching the
-/// device (`Conversation::warm_turns_from_cold`, what
-/// `PersistenceTrigger::warm_turns` runs at the next pass): each lands
+/// device (`Conversation::warm_from_cold`, what
+/// `PersistenceTrigger::warm` runs at the next pass): each lands
 /// warm + cold and not hot. Asked again they are skipped; asked with no room
 /// they are dropped. The warm copies then lift to hot through the warm path,
 /// and the bytes equal those the turns were sealed with.
@@ -692,15 +693,16 @@ fn cold_to_warm_on_request_round_trip() {
     }
 
     // No room: every turn is dropped, none touched.
-    let none = conv.warm_turns_from_cold(&backings, &turn_keys, 0);
-    assert_eq!((none.turns, none.dropped), (0, N_TURNS));
+    let units: Vec<WarmUnit> = turn_keys.iter().map(|&k| WarmUnit::Turn(k)).collect();
+    let none = conv.warm_from_cold(&backings, &units, 0);
+    assert_eq!((none.units, none.dropped), (0, N_TURNS));
     for &key in &turn_keys {
         assert!(!turn_state(&conv, key).warm, "nothing warmed without room");
     }
 
-    let warmed = conv.warm_turns_from_cold(&backings, &turn_keys, u64::MAX);
+    let warmed = conv.warm_from_cold(&backings, &units, u64::MAX);
     assert_eq!(
-        warmed.turns, N_TURNS,
+        warmed.units, N_TURNS,
         "every cold-only turn warmed: {warmed:?}"
     );
     assert_eq!((warmed.failed, warmed.dropped, warmed.skipped), (0, 0, 0));
@@ -713,9 +715,9 @@ fn cold_to_warm_on_request_round_trip() {
         );
     }
 
-    let again = conv.warm_turns_from_cold(&backings, &turn_keys, u64::MAX);
+    let again = conv.warm_from_cold(&backings, &units, u64::MAX);
     assert_eq!(
-        (again.turns, again.skipped),
+        (again.units, again.skipped),
         (0, N_TURNS),
         "a warm turn is skipped"
     );
@@ -794,9 +796,10 @@ fn cold_to_warm_skips_a_retired_turn() {
         "the retired turn keeps its cold reference"
     );
 
-    let warmed = conv.warm_turns_from_cold(&backings, &turn_keys, u64::MAX);
+    let units: Vec<WarmUnit> = turn_keys.iter().map(|&k| WarmUnit::Turn(k)).collect();
+    let warmed = conv.warm_from_cold(&backings, &units, u64::MAX);
     assert_eq!(
-        (warmed.turns, warmed.skipped, warmed.failed, warmed.dropped),
+        (warmed.units, warmed.skipped, warmed.failed, warmed.dropped),
         (N_TURNS - 1, 1, 0, 0),
         "the retired turn skipped, the rest warmed: {warmed:?}"
     );
@@ -3458,6 +3461,65 @@ fn drive_section_round_trip<F>(
         &reference,
         &restored_bytes,
         &format!("{label}: cold-load round-trip"),
+    );
+
+    // Warmed from the log off the device, then lifted: the way a knowledge-base
+    // section resident on a slot enters its range.
+    assert_eq!(
+        conv.read().demote_idle_hot(0),
+        1,
+        "{label}: the idle section's hot copy goes",
+    );
+    let tier = conv.read().section_tier_state(section).unwrap();
+    assert!(
+        tier.cold && !tier.hot && !tier.warm,
+        "{label}: cold-only once evicted, got {tier:?}",
+    );
+    let elsewhere = conv.warm_from_cold(
+        &backings,
+        &[WarmUnit::Section(section, StreamId::default())],
+        u64::MAX,
+    );
+    assert_eq!(
+        (elsewhere.units, elsewhere.skipped),
+        (0, 1),
+        "{label}: another stream's section by this id is skipped",
+    );
+    let warmed = conv.warm_from_cold(
+        &backings,
+        &[WarmUnit::Section(section, stream_id)],
+        u64::MAX,
+    );
+    assert_eq!(
+        (warmed.units, warmed.failed, warmed.dropped, warmed.skipped),
+        (1, 0, 0, 0),
+        "{label}: the section warmed from the log",
+    );
+    let tier = conv.read().section_tier_state(section).unwrap();
+    assert!(
+        tier.cold && tier.warm && !tier.hot,
+        "{label}: warm and cold, not hot, got {tier:?}",
+    );
+    let mut ring = WarmLiftRing::new().unwrap();
+    let report = elevate_to_hot(
+        &conv,
+        &backings,
+        &device,
+        &mut ring,
+        &mut stager,
+        &[section],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        (report.warm_to_hot, report.cold_to_hot),
+        (1, 0),
+        "{label}: the lift read RAM, not the log",
+    );
+    assert_section_bytes_eq(
+        &reference,
+        &snapshot_section_bytes_at(&conv, &backings, &device, section),
+        &format!("{label}: cold → warm → hot"),
     );
 }
 

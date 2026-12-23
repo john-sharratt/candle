@@ -105,46 +105,47 @@ impl Substrate {
 
     /// A step of `target`'s range. When `placed_read` — the step counted the
     /// selection's queries, so it says how the placed sections were read — its
-    /// hit `rates` fold into the hit momentum. `leaving` leave the range until
-    /// the next question ([`FilesSet::evict`]), `candidates` whose rate would
-    /// hold the lock's edge enter it at their rank, each bringing its `groups`
-    /// entry ([`FilesSet::admit`], [`FilesSet::step_bars`]), and, while it is
-    /// `engaged`, the range is
-    /// ordered by the momentum around the sections locked so far, strongest
-    /// beside the question ([`FilesSet::reorder`]). Only then are the locks taken again from the
-    /// range's shares of attention, none while it is not `engaged`
-    /// ([`FilesSet::relock`]): a section the decode has just begun to read
-    /// hard climbs first and locks where it arrives. Whether its layout
-    /// changed.
+    /// hit `rates` fold into the hit momentum. `relock`, when a projection has
+    /// ordered the range since the locks were taken and says whether the range
+    /// is engaged, takes them again where its files now stand
+    /// ([`FilesSet::relock`]). `candidates` whose rate would hold the lock's
+    /// edge then enter the range's empty positions, each bringing its `groups`
+    /// entry ([`FilesSet::admit`], [`FilesSet::step_bars`]). How many entered.
     pub fn files_step(
         &mut self,
         target: TimelineId,
         rates: &HashMap<SectionKey, f32>,
         placed_read: bool,
-        engaged: bool,
-        leaving: &[SectionKey],
+        relock: Option<bool>,
         candidates: &[Candidate],
         groups: &HashMap<SectionKey, Vec<Candidate>>,
-    ) -> bool {
+    ) -> usize {
         let Some(set) = self.files_sets.get_mut(&target) else {
-            return false;
+            return 0;
         };
         let set = Arc::make_mut(set);
         if placed_read {
             set.observe_hits(rates);
         }
-        let left = set.evict(leaving);
-        let bars = set.step_bars(rates);
-        let rate = |k: SectionKey| rates.get(&k).copied().unwrap_or(0.0);
-        let entered = set.admit(rate, candidates, groups, &bars);
-        // The range in relevance order by the index's momentum, strongest
-        // beside the question, while the range is engaged
-        // (`docs/placed_section_layout.md` §3.2).
-        let moved = set.reorder(engaged);
-        if placed_read {
+        if let Some(engaged) = relock {
             set.relock(engaged);
         }
-        left || !entered.is_empty() || moved
+        let bars = set.step_bars(rates);
+        let rate = |k: SectionKey| rates.get(&k).copied().unwrap_or(0.0);
+        set.admit(rate, candidates, groups, &bars).len()
+    }
+
+    /// A reprojection boundary of `target`'s range, ahead of the projection
+    /// that orders it: `leaving` leave until the next question
+    /// ([`FilesSet::evict`]), and the weakest go until there is room for what
+    /// the steps before the next boundary bring ([`FilesSet::make_room`]). How
+    /// many left.
+    pub fn files_clear_room(&mut self, target: TimelineId, leaving: &[SectionKey]) -> usize {
+        let Some(set) = self.files_sets.get_mut(&target) else {
+            return 0;
+        };
+        let set = Arc::make_mut(set);
+        set.evict(leaving) + set.make_room()
     }
 
     /// Keep `files`, read by `target`'s turn, from being placed until its

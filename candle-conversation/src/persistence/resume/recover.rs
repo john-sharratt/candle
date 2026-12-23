@@ -75,7 +75,38 @@ pub fn recover_turn_grid(
 ) -> Result<TurnChunkGrid> {
     let stream_id = super::super::content_hash::turn_stream_id(decl.timeline_id, decl.turn_index);
     let chunks_per_layer = (decl.block_end - decl.block_start) as usize;
+    recover_stream_grid(p, substrate, stream_id, chunks_per_layer, n_layers)
+}
 
+/// Recover a prompt section's KV chunk grid from the log, as
+/// [`recover_turn_grid`] recovers a turn's. A section's declaration names no
+/// block span, so its chunks a layer are its stream's over `n_layers`; a
+/// stream they do not divide is refused.
+pub fn recover_section_grid(
+    p: &mut SubstratePersistence,
+    substrate: &Substrate,
+    stream_id: StreamId,
+    n_layers: usize,
+) -> Result<TurnChunkGrid> {
+    let chunks = substrate.stream_of(stream_id).map_or(0, |s| s.chunks.len());
+    if n_layers == 0 || !chunks.is_multiple_of(n_layers) {
+        return Err(PersistenceError::Corrupt(format!(
+            "recover_section_grid: stream {stream_id:?} has {chunks} chunks not divisible by \
+             {n_layers} layers"
+        )));
+    }
+    recover_stream_grid(p, substrate, stream_id, chunks / n_layers, n_layers)
+}
+
+/// The `L × C` grid of `stream_id`'s chunks, `chunks_per_layer` a layer, every
+/// payload read from the log.
+fn recover_stream_grid(
+    p: &mut SubstratePersistence,
+    substrate: &Substrate,
+    stream_id: StreamId,
+    chunks_per_layer: usize,
+    n_layers: usize,
+) -> Result<TurnChunkGrid> {
     // Snapshot per-chunk token_count from the substrate's stream
     // index before the `&mut p` read below — we need it to assemble
     // `ChunkImage`s once the batched read returns.  The chunk index →

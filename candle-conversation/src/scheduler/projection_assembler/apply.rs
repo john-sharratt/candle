@@ -88,6 +88,22 @@ pub(in super::super) struct GapFillPlan {
     /// the slot's contents and a later reprojection must not treat it as
     /// already built.
     pub complete: bool,
+    /// Where the build's time went.
+    pub split: BuildSplit,
+}
+
+/// A segment build's time by what it did, in microseconds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in super::super) struct BuildSplit {
+    /// Aligning the pieces with the slot's and cutting it to the kept ones.
+    pub cut: u64,
+    /// Splicing the changed pieces in and out where they stand.
+    pub splice: u64,
+    /// Walking the rest onto the tail.
+    pub walk: u64,
+    /// Declaring the layout to the model: the prompt, the pins, and the rounds
+    /// whose hits it counts.
+    pub declare: u64,
 }
 
 /// One glue island's plan entry — see [`GapFillPlan::islands`].
@@ -172,6 +188,7 @@ pub(super) fn fire_only(plan: &GapFillPlan) -> GapFillPlan {
         n_glue_tokens: plan.n_glue_tokens,
         islands: Vec::new(),
         complete: plan.complete,
+        split: BuildSplit::default(),
     }
 }
 

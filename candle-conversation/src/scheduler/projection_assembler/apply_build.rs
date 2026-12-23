@@ -21,6 +21,7 @@ pub(in super::super) fn apply_segments_build(
     new_segments: &[ProjectionSegment],
 ) -> Result<GapFillPlan, ConversationError> {
     let parent_id = ctx.parent_id;
+    let t_start = Instant::now();
 
     // 1. Snapshot the writer tail (in-flight decode chunks).
     // What the slot held before the rebuild takes it apart. The rebuild is
@@ -181,6 +182,10 @@ pub(in super::super) fn apply_segments_build(
     cut_slot(ctx, &held_records, plan.cut_after)?;
     cut_span.end();
     let cut_us = t_cut.elapsed().as_micros() as u64;
+    let mut split = BuildSplit {
+        cut: t_start.elapsed().as_micros() as u64,
+        ..BuildSplit::default()
+    };
     let mut index_drift = IndexDrift::after_cut(ctx, parent_id);
     let t_splice = Instant::now();
     let splice_span = profile::span("apply:splice_edits");
@@ -195,6 +200,8 @@ pub(in super::super) fn apply_segments_build(
         )
     });
     let splice_us = t_splice.elapsed().as_micros() as u64;
+    split.splice = splice_us;
+    let t_walk = Instant::now();
     let mut prefix_h = records
         .last()
         .map_or_else(DefaultHasher::new, |r| r.prefix_h.clone());
@@ -544,6 +551,8 @@ pub(in super::super) fn apply_segments_build(
         );
     }
 
+    split.walk = t_walk.elapsed().as_micros() as u64;
+    let t_declare = Instant::now();
     // Where the system prompt ends, for a model whose selection treats it apart
     // (a stratified QSA selection ranks it in every window). Read from the
     // placement records before an incomplete assembly clears them.
@@ -635,6 +644,7 @@ pub(in super::super) fn apply_segments_build(
         }
     }
     prompt_span.end();
+    split.declare = t_declare.elapsed().as_micros() as u64;
 
     let complete = walker.skipped_turns == 0 && walker.skipped_sections == 0;
     // A slot missing a piece its list names does not hold what the list
@@ -656,5 +666,6 @@ pub(in super::super) fn apply_segments_build(
         n_glue_tokens: walker.n_glue_tokens,
         islands,
         complete,
+        split,
     })
 }

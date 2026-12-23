@@ -198,6 +198,7 @@ pub(in super::super) fn apply_segments_finish(
         n_glue_tokens,
         islands,
         complete: _,
+        split: _,
     } = plan;
     // The glue tokens were already logged into the slot_tokens debug view at
     // their interleaved positions during the walk (`reserve_glue_island`).

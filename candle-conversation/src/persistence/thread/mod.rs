@@ -38,9 +38,9 @@ use super::held_groups::{drain_in_held_groups, HeldDrain};
 use super::resume::TurnChunkGrid;
 use super::streams::StreamId;
 use super::transfer::seal_to_chunk_images;
-use super::warm_asks::WarmAsks;
+use super::warm_asks::{WarmAsks, WarmUnit};
 use super::warm_ledger::WarmShare;
-use crate::projection::{Conversation, MaintenanceOp, TurnKey};
+use crate::projection::{Conversation, MaintenanceOp};
 use crate::scheduler::phase_ring::{
     migrate_sample, mix_due, push_idle_migrate, push_migrate, push_mix,
 };

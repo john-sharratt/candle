@@ -10,8 +10,7 @@
 use std::time::{Duration, Instant};
 
 use super::thread::PersistenceTrigger;
-
-use crate::projection::TurnKey;
+use super::warm_asks::WarmUnit;
 
 /// The id of the attachment an engine is built with; every later one takes the
 /// next.
@@ -61,17 +60,17 @@ impl PersistenceTriggers {
         }
     }
 
-    /// Ask every attached persistence thread to bring `turns` from cold into
-    /// warm ([`PersistenceTrigger::warm_turns`]). A turn names no attachment,
-    /// so each thread gets the whole list and warms only what its own
-    /// substrate holds: a turn another substrate owns has no tier there and
-    /// is skipped at a lookup's cost.
-    pub fn warm_turns(&self, turns: Vec<TurnKey>) {
-        if turns.is_empty() {
+    /// Ask every attached persistence thread to bring `units` from cold into
+    /// warm ([`PersistenceTrigger::warm`]). A unit names no attachment, so each
+    /// thread gets the whole list and warms only what its own substrate holds:
+    /// one another substrate owns has no tier there, or another stream
+    /// ([`WarmUnit`]), and is skipped at a lookup's cost.
+    pub fn warm(&self, units: Vec<WarmUnit>) {
+        if units.is_empty() {
             return;
         }
         for (_, t) in &self.members {
-            t.warm_turns(turns.clone());
+            t.warm(units.clone());
         }
     }
 

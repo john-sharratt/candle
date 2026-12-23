@@ -1141,6 +1141,14 @@ impl Scheduler {
         let build_ms = t_build.elapsed().as_millis() as u64;
         self.reproject_census
             .add_since(ReprojectPart::Build, t_build);
+        for (part, us) in [
+            (ReprojectPart::Cut, plan.split.cut),
+            (ReprojectPart::Splice, plan.split.splice),
+            (ReprojectPart::Walk, plan.split.walk),
+            (ReprojectPart::Declare, plan.split.declare),
+        ] {
+            self.reproject_census.add(part, us);
+        }
         // The rebuild stands: the old view's tables, parked until `complete`
         // carves the new view, let go of every window nothing else holds, so
         // the ground the rebuild let go of is free through the glue wave

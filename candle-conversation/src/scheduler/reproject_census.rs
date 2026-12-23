@@ -57,8 +57,16 @@ pub(crate) enum Part {
     Elevate,
     /// Other conversations kept whole.
     Whole,
-    /// The apply's segment build.
+    /// The apply's segment build, of which the next four are parts.
     Build,
+    /// The pieces aligned with the slot's, and the slot cut to the kept ones.
+    Cut,
+    /// The changed pieces spliced in and out where they stand.
+    Splice,
+    /// The rest walked onto the tail.
+    Walk,
+    /// The layout declared to the model.
+    Declare,
     /// The shared gap-fill wave this reprojection waited on.
     Glue,
     /// The apply finished.
@@ -70,7 +78,7 @@ pub(crate) enum Part {
 }
 
 impl Part {
-    const ALL: [Part; 23] = [
+    const ALL: [Part; 27] = [
         Part::Probe,
         Part::Score,
         Part::Hits,
@@ -90,6 +98,10 @@ impl Part {
         Part::Elevate,
         Part::Whole,
         Part::Build,
+        Part::Cut,
+        Part::Splice,
+        Part::Walk,
+        Part::Declare,
         Part::Glue,
         Part::Finish,
         Part::Inject,
@@ -117,6 +129,10 @@ impl Part {
             Part::Elevate => "elevate",
             Part::Whole => "whole",
             Part::Build => "build",
+            Part::Cut => "cut",
+            Part::Splice => "splice",
+            Part::Walk => "walk",
+            Part::Declare => "declare",
             Part::Glue => "glue",
             Part::Finish => "finish",
             Part::Inject => "inject",
@@ -255,8 +271,8 @@ mod tests {
         );
         assert_eq!(
             apply,
-            "window_s=60 elevate_ms=0.0 whole_ms=0.0 build_ms=0.0 glue_ms=0.0 \
-             finish_ms=0.0 inject_ms=0.0 view_ms=4.0"
+            "window_s=60 elevate_ms=0.0 whole_ms=0.0 build_ms=0.0 cut_ms=0.0 \
+             splice_ms=0.0 walk_ms=0.0 declare_ms=0.0 glue_ms=0.0 finish_ms=0.0 inject_ms=0.0 view_ms=4.0"
         );
     }
 
