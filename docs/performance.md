@@ -1632,6 +1632,7 @@ a row, single-stream decode.
 | 6593 (`2259e3775`) | Q8 | 49.0 | 2,999 | 68.7 | 39.0 | 296K |
 | 6594 (`32e92cc22`) | Q8 | 89.2 | 5,448 | 65.5 | 37.8 | 334K |
 | 6594 (`32e92cc22`) | Q8 | 113.6 | 6,542 | 66.5 | 37.6 | 332K |
+| 6597 (`cdfce21d9`) | Q8 | 100.4 | 5,595 | 68.9 | 35.6 | 355K |
 
 **The shadow scan was the step's largest cost.** It scored one step's three or
 four queries at every step, at 9 ms a sampled layer: 27 of a deep step's 54 ms on a
