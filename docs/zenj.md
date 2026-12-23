@@ -498,6 +498,9 @@ a song keep their own ranks and one recording from any service is one rank.
     is within 3 s of our track's, since another edit's times are wrong; a song with none of its length
     says so in `words`. **The words themselves are never in the repository**: they are their writers',
     and stay in `lyrics.json` in ZenJ's data folder.
+  - `zenj ascent` puts it on the cards, where Zen reads it (`ascent::heard`): the tempo and key where
+    none was published, whether the song is sung, and a line saying when — `Voice: comes in at 0:12,
+    ends at 3:04; silent 1:30–2:05.`
 - **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
   also on John's own. The rest are in the ranking with no lean.
 - **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.20) is worth less

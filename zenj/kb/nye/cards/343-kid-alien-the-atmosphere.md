@@ -2,6 +2,7 @@
 
 NYE Ascent rank #343 of 443, trance / techno.
 Tempo 130.8 BPM. Key unknown.
+Voice: comes in at 1:00, ends at 5:55; silent 1:57–2:58, 4:27–4:39, 4:42–5:53.
 Energy 0.80; lifts the room; instrumental.
 Set position: build, peak.
 Fit for an NYE party: 0.6 of 1.

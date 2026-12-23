@@ -2,5 +2,6 @@
 
 NYE Ascent rank #151 of 443, house.
 Tempo unknown. Key unknown.
+Voice: comes in at 0:07, ends at 2:12; silent 0:51–1:26.
+a vocal.
 Played in 1 published NYE set, the anthem measure: 2010-12-31 - Sebastian Ingrosso @ Sensation - Celebrate Life, Düsseldorf, Germany.
-No research on file: only its rank and stage are known.

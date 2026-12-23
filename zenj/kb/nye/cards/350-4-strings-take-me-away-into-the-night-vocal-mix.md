@@ -2,7 +2,8 @@
 
 NYE Ascent rank #350 of 443, trance / techno.
 Tempo unknown. Key unknown.
+Voice: comes in at 2:19, ends at 5:53; silent 3:02–4:24, 5:07–5:27.
+a vocal.
 Played in 4 published NYE sets, the anthem measure: 2003-12-31 - VA - Global DJ Broadcast (New Year's Eve Special); 2016-01-01 - Gabriel & Dresden - End Of Year Countdown; 2018-12-31 - Andrew Rayel @ Mothership Insomniac Countdown NYE; ….
 DJs have played it straight after: Cosmic Gate – Exploration Of Space (#409, 2018-12-31 - Andrew Rayel @ Mothership Insomniac Countdown NYE).
 DJs have followed it with: Andain – Beautiful Things (#355, 2003-12-31 - VA - Global DJ Broadcast (New Year's Eve Special)); OceanLab – Satellite (Original Above & Beyond Mix) (#365, 2017-12-31 - James Dymond @ FSOE 500, Brooklyn Hangar, NYC).
-No research on file: only its rank and stage are known.

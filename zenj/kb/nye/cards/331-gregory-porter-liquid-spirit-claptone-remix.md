@@ -2,5 +2,6 @@
 
 NYE Ascent rank #331 of 443, trance / techno.
 Tempo unknown. Key unknown.
+Voice: comes in at 1:02, ends at 4:45; silent 1:04–1:33, 1:36–2:06, 2:40–2:52, 2:55–3:57, 4:30–4:44.
+a vocal.
 Played in 1 published NYE set, the anthem measure: 2023-12-31 - Majestic - KISS NYE.
-No research on file: only its rank and stage are known.

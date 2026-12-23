@@ -2,6 +2,7 @@
 
 NYE Ascent rank #127 of 443, pop / disco.
 Tempo unknown. Key unknown.
+Voice: comes in at 0:55, ends at 2:18; silent 1:55–2:03.
 Energy 0.80; lifts the room; a vocal (male, female, choir, throughout); a sing-along.
 Set position: singalong-moment, peak.
 Fit for an NYE party: 0.8 of 1.

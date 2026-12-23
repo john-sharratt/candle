@@ -94,12 +94,15 @@ impl Studied {
 /// The songs of `ranking` in its order, each as `was` has it; a song the
 /// ranking no longer names is let go.
 pub fn ranked(ranking: &Ranking, was: Vec<Studied>) -> Vec<Studied> {
-    let mut was: HashMap<String, Studied> = was.into_iter().map(|s| (s.song.clone(), s)).collect();
+    let mut held: HashMap<String, Studied> = HashMap::new();
+    for s in was {
+        held.entry(s.song.clone()).or_insert(s);
+    }
     ranking
         .tracks()
         .iter()
         .map(|t| {
-            was.remove(&t.song).unwrap_or_else(|| Studied {
+            held.get(&t.song).cloned().unwrap_or_else(|| Studied {
                 song: t.song.clone(),
                 ..Studied::default()
             })
@@ -284,6 +287,20 @@ mod tests {
         assert_eq!(load(dir.path()), Ok(Vec::new()));
         save(dir.path(), &all).unwrap();
         assert_eq!(load(dir.path()), Ok(all));
+    }
+
+    /// **A song the ranking holds at two ranks is studied at both.**
+    #[test]
+    fn a_song_ranked_twice_keeps_what_is_known_at_both() {
+        let song = "Regard – Ride It";
+        let known = Studied {
+            song: song.into(),
+            id: Some("ride".into()),
+            ..Studied::default()
+        };
+        let all = ranked(&nye(), vec![known.clone()]);
+        let held: Vec<&Studied> = all.iter().filter(|s| s.song == song).collect();
+        assert_eq!(held, [&known, &known]);
     }
 
     /// **A song's track is the one `songs.yaml` names, else the one of its

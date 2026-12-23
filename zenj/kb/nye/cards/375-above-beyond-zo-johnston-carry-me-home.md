@@ -2,6 +2,7 @@
 
 NYE Ascent rank #375 of 443, trance / techno.
 Tempo unknown. Key unknown.
+Voice: comes in at 0:34, ends at 4:09; silent 1:05–1:18, 2:48–3:14.
+a vocal.
 Played in 1 published NYE set, the anthem measure: 2025-12-31 - Suncatcher - End Of Year Countdown 2025.
 DJs have played it straight after: Above & Beyond, Zoë Johnston – Quicksand (Don't Go) (#372, 2025-12-31 - Suncatcher - End Of Year Countdown 2025).
-No research on file: only its rank and stage are known.

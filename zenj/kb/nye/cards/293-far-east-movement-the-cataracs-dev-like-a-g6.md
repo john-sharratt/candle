@@ -2,5 +2,6 @@
 
 NYE Ascent rank #293 of 443, dance / edm.
 Tempo unknown. Key unknown.
+Voice: comes in at 0:01, ends at 3:35.
+a vocal.
 Played in 2 published NYE sets, the anthem measure: 2010-12-31 - Jaguar Skills @ Toolroom Knights NYE, Ministry Of Sound, London; 2011-01-01 - Dimitri Vegas & Like Mike, Philip @ NYE, La Rocca, Lier (Smash The House (S02 E15).
-No research on file: only its rank and stage are known.

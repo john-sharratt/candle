@@ -2,7 +2,7 @@
 
 NYE Ascent rank #412 of 443, trance / techno.
 Tempo unknown. Key unknown.
-Energy 0.80; lifts the room; a sing-along.
+Energy 0.80; instrumental; a sing-along.
 Set position: build, peak.
 Fit for an NYE party: 0.6 of 1.
 Played in 2 published NYE sets, the anthem measure: 2009-12-31 - Dirty South @ Sensation - The Ocean Of White, Melbourne; 2012-12-31 - Atmozfears @ Freaqshow - The Twisted New Year's Celebration, Ziggo Dome, Amsterdam.

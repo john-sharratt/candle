@@ -2,5 +2,5 @@
 
 NYE Ascent rank #233 of 443, dance / edm.
 Tempo unknown. Key unknown.
+instrumental.
 Played in 1 published NYE set, the anthem measure: 2023-12-31 - Teenage Mutants @ Hippie New Year, Ritter Butzke, Berlin.
-No research on file: only its rank and stage are known.

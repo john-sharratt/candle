@@ -2,6 +2,8 @@
 
 NYE Ascent rank #30 of 443, r&b / soul.
 Tempo 97 BPM. Key 3A; mixes cleanly with 3A, 2A, 4A, 3B.
+Voice: comes in at 0:03, ends at 3:57.
+a vocal.
 Played in 1 published NYE set, the anthem measure: 2023-12-31 - Matchstick - KISSTORY NYE.
 DJs have played it straight after: Jagged Edge – Where the Party At (#90, 2023-12-31 - Matchstick - KISSTORY NYE).
 DJs have followed it with: SWV – Right Here (#99, 2023-12-31 - Matchstick - KISSTORY NYE).

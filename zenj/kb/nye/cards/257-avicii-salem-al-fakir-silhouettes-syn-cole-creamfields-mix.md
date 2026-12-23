@@ -2,6 +2,7 @@
 
 NYE Ascent rank #257 of 443, dance / edm.
 Tempo unknown. Key unknown.
+Voice: comes in at 0:03, ends at 2:37; silent 0:47–1:49.
+a vocal.
 Played in 1 published NYE set, the anthem measure: 2011-12-31 - Avicii @ New Years Eve, Pier 94, NYC.
 DJs have followed it with: Armin van Buuren, Laura V – Drowning (#406, 2011-12-31 - Avicii @ New Years Eve, Pier 94, NYC).
-No research on file: only its rank and stage are known.

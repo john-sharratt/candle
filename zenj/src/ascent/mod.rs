@@ -10,12 +10,14 @@
 //! ([`songs`]): ZenJ reads whose each song is and its priority from it, and
 //! `zenj ascent` works it into the ranking and the cards ([`place`]). What is
 //! measured of each song — rekordbox's analysis ([`measured`]) and when it is
-//! sung — is in `studied.json`, which ZenJ writes ([`studied`]).
+//! sung — is in `studied.json`, which ZenJ writes ([`studied`]), and goes on
+//! the cards ([`heard`]).
 //!
 //! The question is pure and tested to the character.
 
 pub mod card;
 pub mod fit;
+pub mod heard;
 pub mod measured;
 pub mod pace;
 pub mod pick;

@@ -2,5 +2,5 @@
 
 NYE Ascent rank #332 of 443, trance / techno.
 Tempo unknown. Key unknown.
+a vocal.
 Played in 1 published NYE set, the anthem measure: 2012-12-31 - Deniz Koyu @ Dada Land - New Years Eve 2013, Dada Land Compound, Brooklyn.
-No research on file: only its rank and stage are known.

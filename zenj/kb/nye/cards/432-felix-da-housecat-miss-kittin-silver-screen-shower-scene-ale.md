@@ -2,5 +2,6 @@
 
 NYE Ascent rank #432 of 443, trance / techno.
 Tempo unknown. Key unknown.
+Voice: comes in at 0:15, ends at 4:25; silent 0:39–1:19, 1:35–2:06, 3:02–3:34, 3:50–4:09.
+a vocal.
 Played in 2 published NYE sets, the anthem measure: 2003-12-31 - 2 Many DJ's @ Partynight, Radio 538; 2002-12-31 - VA @ NYE - Donegall Square, Belfast - Essential Mix.
-No research on file: only its rank and stage are known.

@@ -2,5 +2,6 @@
 
 NYE Ascent rank #65 of 443, hip hop.
 Tempo unknown. Key unknown.
+Voice: comes in at 0:01, ends at 4:29.
+a vocal.
 Played in 4 published NYE sets, the anthem measure: 1999-12-31 - DJ Zinc @ World Dance NYE, 3 Mills Studios; 1999-12-31 - Zinc @ One Nation - The Millennium Celebration, Rex Music Arena, London; 2000-12-31 - Zinc @ The Sanctuary, Milton Keynes; ….
-No research on file: only its rank and stage are known.

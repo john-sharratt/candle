@@ -2,6 +2,7 @@
 
 NYE Ascent rank #264 of 443, dance / edm.
 Tempo 140 BPM. Key 2B; mixes cleanly with 2B, 1B, 3B, 2A.
+Voice: comes in at 0:13, ends at 1:49; silent 0:21–1:35.
 Energy 0.85; instrumental; a sing-along.
 Played in 10 published NYE sets, the anthem measure: 2009-12-31 - Laidback Luke @ Sensation - Wicked Wonderland, Esprit Arena, Düsseldorf; 2010-12-31 - Fedde Le Grand @ Sensation - Celebrate Life, Düsseldorf, Germany; 2011-01-01 - Dimitri Vegas & Like Mike, Philip @ NYE, La Rocca, Lier (Smash The House (S02 E15); ….
 DJs have followed it with: Everything But The Girl, Todd Terry – Missing (Todd Terry Club Mix) (#158, 2010-12-31 - Fedde Le Grand @ Sensation - Celebrate Life, Düsseldorf, Germany); Rank 1 – Airwave (Radio Vocal Edit) (#361, 1999-12-31 - Tiësto @ Energy 2000, Beursgebouw, Eindhoven).

@@ -2,6 +2,6 @@
 
 NYE Ascent rank #392 of 443, trance / techno.
 Tempo unknown. Key unknown.
+instrumental.
 Played in 1 published NYE set, the anthem measure: 2017-12-31 - Fady & Mina @ FSOE 500, Brooklyn Hangar, NYC.
 DJs have followed it with: Andain – Beautiful Things (#355, 2017-12-31 - Fady & Mina @ FSOE 500, Brooklyn Hangar, NYC).
-No research on file: only its rank and stage are known.

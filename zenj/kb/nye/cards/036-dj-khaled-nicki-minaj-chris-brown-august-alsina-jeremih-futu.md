@@ -2,6 +2,7 @@
 
 NYE Ascent rank #36 of 443, r&b / soul.
 Tempo 81 BPM. Key 6B; mixes cleanly with 6B, 5B, 7B, 6A.
+Voice: comes in at 0:03, ends at 5:15.
 Energy 0.55; a vocal.
 Asked for by Yen.
 Placed in the ranking from songs.yaml.

@@ -9,7 +9,8 @@
 //! whole, and each card under its rank's name with every rank it says. A
 //! placed song's card says it was ([`PLACED`]), which is how a second run
 //! knows it: it is taken out and placed afresh, so running twice changes
-//! nothing, and a song deleted from the file leaves the ranking.
+//! nothing, and a song deleted from the file leaves the ranking. Last, each
+//! card is given what was measured of its song ([`super::heard`]).
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -17,13 +18,15 @@ use std::fs;
 use std::path::Path;
 
 use super::card::{facts, is_sound, Facts, Voice};
+use super::heard::heard;
 use super::songs::{self, Priority, Song};
+use super::studied::{self, Studied};
 use crate::music::Camelot;
 
 /// The line of a card this module placed in the ranking.
 pub const PLACED: &str = "Placed in the ranking from songs.yaml.";
 /// The line of a card nothing was known for.
-const UNKNOWN: &str = "No research on file: only its rank and stage are known.";
+pub const UNKNOWN: &str = "No research on file: only its rank and stage are known.";
 /// What a card's line of the file's wishes starts with.
 const ASKED: &str = "Asked for by ";
 const NOTES: &str = "Notes: ";
@@ -95,7 +98,7 @@ fn rows(kb: &Kb) -> Result<Vec<Row>, String> {
 }
 
 /// A card's tempo and key line.
-fn tempo_line(bpm: Option<f32>, key: Option<Camelot>) -> String {
+pub fn tempo_line(bpm: Option<f32>, key: Option<Camelot>) -> String {
     let tempo = bpm.map_or("unknown".to_string(), |b| format!("{b} BPM"));
     let key = key.map_or("Key unknown.".to_string(), |k| {
         let near = k.neighbours().map(|n| n.to_string()).join(", ");
@@ -105,7 +108,7 @@ fn tempo_line(bpm: Option<f32>, key: Option<Camelot>) -> String {
 }
 
 /// A card's sound line; none when nothing of it is known.
-fn sound_line(f: &Facts, singalong: bool) -> Option<String> {
+pub fn sound_line(f: &Facts, singalong: bool) -> Option<String> {
     let mut s = Vec::new();
     if let Some(e) = f.energy {
         s.push(format!("Energy {e:.2}"));
@@ -243,8 +246,8 @@ fn renumbered(
     out
 }
 
-/// `kb` with `songs` worked into it.
-pub fn place(kb: &Kb, songs: &[Song]) -> Result<Kb, String> {
+/// `kb` with `songs` worked into it, and what is `studied` of each song.
+pub fn place(kb: &Kb, songs: &[Song], studied: &[Studied]) -> Result<Kb, String> {
     let mut own: Vec<Row> = rows(kb)?
         .into_iter()
         .filter(|r| !r.card.lines().any(|l| l == PLACED))
@@ -330,9 +333,13 @@ pub fn place(kb: &Kb, songs: &[Song]) -> Result<Kb, String> {
     for (i, r) in all.iter().enumerate() {
         let rank = i + 1;
         let _ = writeln!(ranking, "{rank}. {} ({})", r.song, r.stage);
+        let card = match studied.iter().find(|s| s.song == r.song) {
+            Some(s) => heard(&r.card, s),
+            None => r.card.clone(),
+        };
         cards.push((
             format!("{rank:03}-{}.md", slug(&r.song)),
-            renumbered(&r.card, rank, all.len(), &r.stage, &now),
+            renumbered(&card, rank, all.len(), &r.stage, &now),
         ));
     }
     Ok(Kb { ranking, cards })
@@ -375,7 +382,7 @@ fn put(path: &Path, text: &str) -> Result<(), String> {
 pub fn run(dir: &Path) -> Result<String, String> {
     let songs = songs::load(dir)?;
     let was = read(dir)?;
-    let now = place(&was, &songs)?;
+    let now = place(&was, &songs, &studied::load(dir)?)?;
     let folder = dir.join("cards");
     let old: HashMap<&str, &str> = was
         .cards
@@ -411,6 +418,7 @@ pub fn run(dir: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ascent::studied::{Vocals, Words};
 
     fn card(song: &str, rest: &str) -> String {
         format!("# {song}\n\nNYE Ascent rank #9 of 9, x.\n{rest}")
@@ -448,6 +456,7 @@ mod tests {
                 "- {song: \"E – Loud\", stage: hip hop, bpm: 104.5, key: 8A, energy: 0.7, voice: vocal, singalong: true, for: [yen], priority: high, notes: \"Hers.\"}\n\
                  - {song: \"D – Élan!\", stage: hip hop, energy: 0.3}\n",
             ),
+            &[],
         )
         .unwrap();
         assert_eq!(
@@ -485,6 +494,7 @@ mod tests {
                 "- {song: \"A – One\", bpm: 94, key: 12A, energy: 0.6, voice: vocal, for: [yen], priority: high}\n\
                  - {song: \"B – Two\", for: [john]}\n",
             ),
+            &[],
         )
         .unwrap();
         assert_eq!(out.ranking, kb().ranking);
@@ -506,18 +516,30 @@ mod tests {
         let yaml = songs(
             "- {song: \"D – New\", stage: house, energy: 0.3}\n- {song: \"B – Two\", for: [yen]}\n",
         );
-        let bare = place(&kb(), &[]).unwrap();
-        let once = place(&kb(), &yaml).unwrap();
+        let studied = [Studied {
+            song: "D – New".into(),
+            words: Some(Words::Timed),
+            vocals: Some(Vocals {
+                sung: vec![(12_000, 60_000)],
+                ..Vocals::default()
+            }),
+            ..Studied::default()
+        }];
+        let bare = place(&kb(), &[], &studied).unwrap();
+        let once = place(&kb(), &yaml, &studied).unwrap();
         assert_ne!(once, bare);
-        assert_eq!(place(&once, &yaml).unwrap(), once);
-        assert_eq!(place(&once, &[]).unwrap(), bare);
+        assert!(once.cards[2]
+            .1
+            .contains("\nVoice: comes in at 0:12, ends at 1:00.\nEnergy 0.30; a vocal.\n"));
+        assert_eq!(place(&once, &yaml, &studied).unwrap(), once);
+        assert_eq!(place(&once, &[], &studied).unwrap(), bare);
     }
 
     /// **A song's stage is where it goes, so one not ranked needs one and
     /// one ranked has none.**
     #[test]
     fn a_stage_is_for_a_song_not_yet_ranked() {
-        let err = |y: &str| place(&kb(), &songs(y)).unwrap_err();
+        let err = |y: &str| place(&kb(), &songs(y), &[]).unwrap_err();
         assert_eq!(
             err("- {song: \"A – One\", stage: house}"),
             "A – One: the ranking holds it already, so it names no stage"
@@ -538,7 +560,8 @@ mod tests {
     fn the_checked_in_ranking_is_up_to_date() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("kb").join("nye");
         let kb = read(&dir).unwrap();
-        let now = place(&kb, &songs::load(&dir).unwrap()).unwrap();
+        let (songs, studied) = (songs::load(&dir).unwrap(), studied::load(&dir).unwrap());
+        let now = place(&kb, &songs, &studied).unwrap();
         assert!(now == kb, "run `zenj ascent` and commit what it writes");
     }
 }

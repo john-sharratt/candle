@@ -2,6 +2,7 @@
 
 NYE Ascent rank #80 of 443, hip hop.
 Tempo 87 BPM. Key unknown.
+Voice: comes in at 0:00, ends at 4:16.
 Energy 0.65; a vocal; a sing-along.
 Asked for by Yen, at high priority.
 Placed in the ranking from songs.yaml.

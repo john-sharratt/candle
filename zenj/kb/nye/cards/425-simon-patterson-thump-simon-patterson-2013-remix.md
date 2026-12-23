@@ -2,5 +2,5 @@
 
 NYE Ascent rank #425 of 443, trance / techno.
 Tempo unknown. Key unknown.
+instrumental.
 Played in 1 published NYE set, the anthem measure: 2013-12-31 - Indecent Noise - End Of Year Countdown (2 Hour Megamix).
-No research on file: only its rank and stage are known.
