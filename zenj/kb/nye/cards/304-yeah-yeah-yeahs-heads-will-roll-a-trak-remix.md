@@ -1,8 +1,8 @@
 # Yeah Yeah Yeahs – Heads Will Roll (A-Trak Remix)
 
 NYE Ascent rank #304 of 443, dance / edm.
-Tempo unknown. Key unknown.
-Voice: comes in at 0:14, ends at 3:39; silent 2:09–2:25.
+Tempo 131.98 BPM. Key 1A; mixes cleanly with 1A, 12A, 2A, 1B.
+Voice: comes in at 0:18, ends at 3:40; silent 1:40–2:25.
 a vocal.
 Played in 5 published NYE sets, the anthem measure: 2012-12-31 - Annie Mac @ Channel 4 House Party NYE; 2023-12-31 - Steve Smart - KISSTORY NYE; 2023-12-31 - Flight Facilities @ Beyond The Valley, Austalia; ….
 DJs have played it straight after: Rihanna – We Found Love (#287, 2012-12-31 - Annie Mac @ Channel 4 House Party NYE).

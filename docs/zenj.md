@@ -510,7 +510,10 @@ a song keep their own ranks and one recording from any service is one rank.
     plays where they are.
   - The `analysis` says when a voice is in front too (`sung`, from `PVDI`, §5.4). It is heard in the
     very audio the decks play, so the cards say it before the timed words, which serve while a song
-    is not analysed.
+    is not analysed. rekordbox misses a voice that is sampled or put through a machine, so where less
+    than 70% of the words' time was heard, the card has the song sung whenever either says so: silence
+    said wrongly lets two voices meet. `zenj library voices` compares the two (`ascent::agree`) and
+    names the songs they disagree on — 87 of 332 on 2026-12-24.
   - `zenj ascent` puts it on the cards, where Zen reads it (`ascent::heard`): the tempo and key where
     none was published, whether the song is sung, and a line saying when — `Voice: comes in at 0:12,
     ends at 3:04; silent 1:30–2:05.`

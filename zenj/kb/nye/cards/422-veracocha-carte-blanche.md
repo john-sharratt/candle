@@ -1,7 +1,7 @@
 # Veracocha – Carte Blanche
 
 NYE Ascent rank #422 of 443, trance / techno.
-Tempo unknown. Key unknown.
+Tempo 140.03 BPM. Key 3A; mixes cleanly with 3A, 2A, 4A, 3B.
 instrumental.
 Played in 4 published NYE sets, the anthem measure: 2012-12-31 - Frank Kvitta @ NYE, La Cova, Barcelona; 2012-12-31 - Markus Schulz @ New Year's Eve, Avalon, Hollywood; 2025-12-31 - Ferry Corsten - Resonation Radio 266 (2-Hour New Years Eve Special); ….
 DJs have played it straight after: Armin van Buuren – Blue Fear (Orjan Nilsen Remix) (#438, 2012-12-31 - Markus Schulz @ New Year's Eve, Avalon, Hollywood).

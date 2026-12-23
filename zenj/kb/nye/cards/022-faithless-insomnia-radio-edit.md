@@ -1,8 +1,8 @@
 # Faithless – Insomnia (Radio Edit)
 
 NYE Ascent rank #22 of 443, r&b / soul.
-Tempo unknown. Key unknown.
-Voice: comes in at 0:45, ends at 3:28; silent 1:54–2:04, 3:05–3:26.
+Tempo 127.08 BPM. Key 10A; mixes cleanly with 10A, 9A, 11A, 10B.
+Voice: comes in at 0:31, ends at 3:28; silent 0:36–0:45, 3:05–3:19.
 a vocal.
 Played in 18 published NYE sets, the anthem measure: 2002-12-31 - Carl Cox, Chris Liebing @ Enigma, Paris; 2007-12-31 - Axwell @ Sensation White, LTU Arena, Düsseldorf; 2008-12-31 - Grant Smillie & John Course @ Sensation - The Oak Of Love, Melbourne; ….
 DJs have played it straight after: Armand Van Helden – You Don't Know Me (#213, 2023-12-31 - Flight Facilities @ Beyond The Valley, Austalia); Eric Prydz – Pjanoo (Radio Edit) (#232, 2023-12-31 - Steve Smart - KISSTORY NYE).

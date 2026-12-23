@@ -1,8 +1,8 @@
 # Regard – Ride It
 
 NYE Ascent rank #183 of 443, house.
-Tempo unknown. Key unknown.
-Voice: comes in at 0:04, ends at 2:33; silent 0:49–1:05, 2:03–2:16.
+Tempo 118 BPM. Key 7A; mixes cleanly with 7A, 6A, 8A, 7B.
+Voice: comes in at 0:07, ends at 2:34; silent 0:49–1:06, 2:02–2:16.
 Energy 0.60; a vocal; a sing-along.
 Set position: sunset, closer.
 Fit for an NYE party: 0.6 of 1.

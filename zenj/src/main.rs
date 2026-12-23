@@ -57,7 +57,7 @@ use winit::event_loop::EventLoop;
 use zenj::ascent::listing::take_rows;
 use zenj::ascent::measured::Analysed;
 use zenj::ascent::studied::{self, identify, take_in, Studied};
-use zenj::ascent::{place, songs, Ranking};
+use zenj::ascent::{agree, place, songs, Ranking};
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
 use zenj::brain::effects::{surveyed, World};
@@ -325,6 +325,10 @@ enum LibraryCmd {
     /// knowledge base's studied.json (`ascent::studied`); run from the
     /// repository's root.
     Studied,
+    /// How far the voice rekordbox heard in each ranked song agrees with the
+    /// song's timed words, and the songs they disagree on (`ascent::agree`);
+    /// run from the repository's root.
+    Voices,
     /// Each ranked song rekordbox's list did not show when it was last read
     /// (`studied`), and whether Spotify plays it where `person` is; run from
     /// the repository's root.
@@ -424,6 +428,7 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Recent { .. }))
         | Some(Cmd::Library(LibraryCmd::Lyrics { .. }))
         | Some(Cmd::Library(LibraryCmd::Unlisted { .. }))
+        | Some(Cmd::Library(LibraryCmd::Voices))
         | Some(Cmd::Library(LibraryCmd::Studied)) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
@@ -474,6 +479,13 @@ fn main() -> anyhow::Result<()> {
             runtime()?.block_on(find_lyrics(&config, &person, &playlist))
         }
         Some(Cmd::Library(LibraryCmd::Studied)) => take_in_analyses(&config),
+        Some(Cmd::Library(LibraryCmd::Voices)) => {
+            let (_, _, all) = ranked_songs(&config)?;
+            for line in agree::said(&all) {
+                println!("{line}");
+            }
+            Ok(())
+        }
         Some(Cmd::Library(LibraryCmd::Unlisted { person })) => {
             runtime()?.block_on(unlisted(&config, &person))
         }

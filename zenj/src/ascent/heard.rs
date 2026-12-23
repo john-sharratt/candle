@@ -6,6 +6,7 @@
 
 use std::cmp::Reverse;
 
+use super::agree::stretches;
 use super::card::{facts, is_sound, Facts, Voice};
 use super::place::{sound_line, tempo_line, UNKNOWN};
 use super::studied::{Studied, Words};
@@ -22,15 +23,6 @@ const BREAKS: usize = 6;
 fn clock(ms: u32) -> String {
     let s = ms / 1000;
     format!("{}:{:02}", s / 60, s % 60)
-}
-
-/// The stretches a song is sung: as rekordbox heard them in the audio the
-/// decks play, else as its timed words have them.
-fn stretches(s: &Studied) -> Option<&[(u32, u32)]> {
-    let heard = s.analysis.as_ref().and_then(|m| m.sung.as_deref());
-    heard
-        .filter(|sung| !sung.is_empty())
-        .or(s.vocals.as_ref().map(|v| v.sung.as_slice()))
 }
 
 /// When a song is sung over `sung`: where the voice first comes in and last
@@ -97,7 +89,7 @@ pub fn heard(card: &str, s: &Studied) -> String {
             true => tempo_line(now.bpm, now.key),
             false => line.into(),
         });
-        out.extend(stretches(s).and_then(voice_line));
+        out.extend(voice_line(&stretches(s)));
         if new_sound {
             out.extend(sound_line(&now, singalong));
         }

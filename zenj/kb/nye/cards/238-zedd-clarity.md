@@ -2,7 +2,7 @@
 
 NYE Ascent rank #238 of 443, dance / edm.
 Tempo 128 BPM. Key 4B (A-flat major); mixes cleanly with 4B, 3B, 5B, 4A.
-Voice: comes in at 0:09, ends at 4:15; silent 1:08–1:39, 1:53–2:02, 3:00–3:29.
+Voice: comes in at 0:09, ends at 4:16; silent 1:10–1:39, 3:02–3:30.
 Energy 0.80; lifts the room; a vocal (female, verses+hook); a sing-along.
 Set position: peak, singalong-moment.
 Fit for an NYE party: 0.9 of 1.

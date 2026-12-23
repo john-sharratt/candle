@@ -1,6 +1,6 @@
 # Andrew Rayel – Last Summer (Andrew Rayel & DRYM Club Mix)
 
 NYE Ascent rank #391 of 443, trance / techno.
-Tempo unknown. Key unknown.
+Tempo 107 BPM. Key 9B; mixes cleanly with 9B, 8B, 10B, 9A.
+Voice: comes in at 0:03, ends at 2:45.
 Played in 1 published NYE set, the anthem measure: 2018-12-31 - Andrew Rayel @ Mothership Insomniac Countdown NYE.
-No research on file: only its rank and stage are known.

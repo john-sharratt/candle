@@ -392,10 +392,10 @@ Shortlist, each against the playing track:
 2. BT, Adam K – Tomahawk — #349, +3 places, on the pace; tempo -3.0%, rides; key unknown
 3. Andain – Beautiful Things — #355, +9 places, 6 ahead of the pace; tempo -2.2%, rides; key unknown
 4. Dennis Sheperd, Cold Blue – Fallen Angel — #360, +14 places, 11 ahead of the pace; tempo unknown; key unknown
-5. W&W – Impact (MaRLo Remix) — #352, +6 places, 3 ahead of the pace; tempo unknown; key unknown
+5. W&W – Impact (MaRLo Remix) — #352, +6 places, 3 ahead of the pace; tempo +0.7%, rides; key unknown
 6. Ferry Corsten, Armin van Buuren – Brute — #368, +22 places, 19 ahead of the pace; tempo +1.5%, rides; key unknown
-7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) — #350, +4 places, 1 ahead of the pace; tempo unknown; key unknown
-8. OceanLab – Satellite (Original Above & Beyond Mix) — #365, +19 places, 16 ahead of the pace; tempo unknown; key unknown
+7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) — #350, +4 places, 1 ahead of the pace; tempo +3.0%, rides; key unknown
+8. OceanLab – Satellite (Original Above & Beyond Mix) — #365, +19 places, 16 ahead of the pace; tempo +4.5%, rides; key unknown
 Each track's card in the knowledge base says the rest.
 "
         );
@@ -454,7 +454,7 @@ Shortlist, each against the playing track:
 2. Shouse, David Guetta – Love Tonight (David Guetta Extended Remix) — #208, -50 places, 56 behind the pace (the wrong way); tempo +0.8%, rides; key compatible (-1, a settle)
 3. Swedish House Mafia – Don't You Worry Child — #261, +3 places, 3 behind the pace; tempo +3.2%, rides; key clash
 4. Calvin Harris – Feel So Close — #283, +25 places, 19 ahead of the pace; tempo +2.4%, rides; key clash
-5. David Guetta, Sia – Titanium (Alesso Remix) — #272, +14 places, 8 ahead of the pace; tempo unknown; key unknown
+5. David Guetta, Sia – Titanium (Alesso Remix) — #272, +14 places, 8 ahead of the pace; tempo +0.8%, rides; key compatible (-1, a settle)
 6. The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix) — #271, +13 places, 7 ahead of the pace; tempo +0.8%, rides; key clash
 7. Rihanna – We Found Love — #287, +29 places, 23 ahead of the pace; tempo +2.4%, rides; key clash
 8. Kideko – The Jam — #255, -3 places, 9 behind the pace (the wrong way); tempo -0.8%, rides; key clash
@@ -496,12 +496,12 @@ Played before it, most recent last:
   #440 Push – Universal Nation (Tiësto Techrave Mix) (instrumental)
 Playing: Sean Tyas – Lift (Darren Porter Remix) (#436).
 Shortlist, each against the playing track:
-1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) — #442, +6 places, 15 behind the pace (the wrong way); tempo unknown; key unknown
-2. Nicky Romero – Toulouse — #427, -9 places, on the pace; tempo unknown; key unknown
-3. Missy Elliott – Get Ur Freak On - Edit — #443, +7 places, 16 behind the pace (the wrong way); tempo unknown; key unknown
-4. Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix) — #395, -41 places, 32 ahead of the pace; tempo unknown; key unknown
-5. High Contrast – If We Ever — #328, -108 places, 99 ahead of the pace; tempo unknown; key unknown
-6. La Roux – In For The Kill — #325, -111 places, 102 ahead of the pace; tempo unknown; key unknown
+1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) — #442, +6 places, 15 behind the pace (the wrong way); tempo +19.8%, must be cut in; key clash
+2. Nicky Romero – Toulouse — #427, -9 places, on the pace; tempo +11.3%, must be cut in; key clash
+3. Missy Elliott – Get Ur Freak On - Edit — #443, +7 places, 16 behind the pace (the wrong way); tempo -22.9% at half time, must be cut in; key clash
+4. Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix) — #395, -41 places, 32 ahead of the pace; tempo +19.1%, must be cut in; key clash
+5. High Contrast – If We Ever — #328, -108 places, 99 ahead of the pace; tempo -24.8% at half time, must be cut in; key same key
+6. La Roux – In For The Kill — #325, -111 places, 102 ahead of the pace; tempo +30.4%, must be cut in; key clash
 Each track's card in the knowledge base says the rest.
 "
         );

@@ -1,8 +1,8 @@
 # Big Pun – Still Not a Player
 
 NYE Ascent rank #121 of 443, pop / disco.
-Tempo unknown. Key unknown.
-Voice: comes in at 0:07, ends at 3:49.
+Tempo 94.03 BPM. Key 11B; mixes cleanly with 11B, 10B, 12B, 11A.
+Voice: comes in at 0:08, ends at 3:56.
 Energy 0.60; holds it; a vocal (rap, male, throughout); a sing-along.
 Set position: build, singalong-moment.
 Fit for an NYE party: 0.6 of 1.
