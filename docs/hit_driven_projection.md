@@ -49,7 +49,7 @@ The findings this answers are in
 | **Pinned ranges** | Declared ranges of the system prompt that every attention query attends, outside the selection budget, in their declared place. |
 | **Pool** | Whole conversations as candidates — the dialogue, its inherited lineage, and every reading provenance proposes — up to 2M / 500K / 256K tokens by card, at least 6 / 4 / 4 of each kind. Index rows only, at the sampled layers; no K/V moves until the fill places a round. |
 | **Rounds** | The carving unit: one whole turn. Every slot of rounds opens each exchange on its request and closes it on its answer. |
-| **Slot** | The pool's best rounds, K/V loaded, at most the trained window (262,144 positions) less one append's reserve, seated at compact positions and selected in 128K windows. |
+| **Slot** | The pool's best rounds, K/V loaded, at most the trained window (262,144 positions) less one append's reserve, seated at compact positions and selected in 256K windows. |
 | **Hits** | Per round, how often the indexer selected its blocks (loaded) or would have (unloaded, the shadow scan), on a sample of the selecting layers, over every prefilled and decoded query. |
 | **Openings** | A turn's opening is prefilled once, in chunks of at most `reserve_tokens` with a boundary between them; its hits move the slot at the next boundary. |
 | **Projection** | At each projection boundary, hits move each round's score, the pool is re-chosen by conversation, and the slot by round: pins, floors, then score, each kind under its share of the room. |
@@ -215,7 +215,7 @@ selection runs at all of them.
 
 ### 6.2 The real selection
 
-The slot is ranked in `StrataTokens::DEFAULT` windows of 131,072 positions
+The slot is ranked in `StrataTokens::DEFAULT` windows of 262,144 positions
 (`qsa_stratified_selection.md`), each spending the whole budget, plus the
 pinned ranges forced and the query's tail; a slot inside one window is the
 checkpoint's selection exactly. Nothing without K/V is ever named
@@ -921,7 +921,7 @@ show it.
    asks, the model builder, the rung selection (`RungSelect` has no floor) and
    the identity key (`rope_key` names the schedule alone).
 2. **Windows over the slot (§6.2).** `StrataTokens::DEFAULT` windows are
-   131,072 positions, so a slot past that is ranked in several.
+   262,144 positions, so a slot past that is ranked in several.
 3. **Pinned ranges (§5).** `pin: true` on system-prompt items and
    `pin_tokens` in the schema, projection marks, assembler ranges, the index
    cache, the selection definition (`selection_entries`) and the selection

@@ -1224,7 +1224,7 @@ mod tests {
         );
         assert_eq!(
             Strata::from_tokens(StrataTokens::DEFAULT, 4),
-            strata(32_768, 2048, Recent::Candidate)
+            strata(65_536, 2048, Recent::Candidate)
         );
         let ragged = StrataTokens {
             window: 10,

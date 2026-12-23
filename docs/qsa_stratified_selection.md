@@ -52,17 +52,20 @@ oracle, the kernel and the gates all take that path unchanged.
 ## The default
 
 Every engine runs `StrataTokens::DEFAULT` unless told otherwise: windows of
-131,072 positions and an 8K recent span, in Candidate mode. It was tuned on
-Flash-Next, recalling at a 294–394K production prompt at about +15%
+262,144 positions and an 8K recent span, in Candidate mode, so a context under
+that is one ranking.
+
+**131,072 is Flash-Next's tuned window**, recalling at a 294–394K production
+prompt at about +15%
 decode (`docs/results/qsa_stratified_selection_2026-10-06.md`). Forced mode
 recalled too, but confused its reasoning after a tool call, at +93% decode.
 
-**The window does not follow a model's native length.** Set to Flash-Next's
-262,144 (2026-11-13 to 2026-12-23), every context under that was one ranking:
-a dialogue at 170K spent one budget over a ~145K knowledge base and its own
-turns together, the competition the windows exist to end. The windows walk
-from block 0, so the last one holds the dialogue, and at 170K it ranks ~39K
-positions rather than all of them.
+**On Qwen4-35B-A3B 131,072 cost 11% of decode and showed no clear gain**
+(BlackWorld, 2026-12-23): at a ~170K dialogue the step went from 9.99 to
+11.10 ms, and codebase tours that batched their tool calls from 5 of 8 to 6 of
+8. Recall of the dialogue's own earlier turns, what the windows recovered on
+Flash-Next, was not measured. The windows walk from block 0, so at 170K the
+last one holds the dialogue and ranks ~39K positions.
 
 The setting belongs to the engine, not to one architecture.
 `StrataTokens` lives in `candle-transformers/src/models/selection_strata.rs`.
@@ -72,7 +75,7 @@ blocks at its own ratio and checks it against its kernel. A model whose
 attention reads every position has no candidates to divide, and takes it as
 nothing.
 
-Below one window's depth (131,072 positions) the default selects exactly what
+Below one window's depth (262,144 positions) the default selects exactly what
 `WHOLE` does, because the prompt and the recent span are then inside the only
 window. The model
 itself still loads at `WHOLE`, so the forward gates, which drive the model
@@ -83,9 +86,7 @@ without an engine, measure the checkpoint's own selection.
 Cost: `windows × 513` blocks attended instead of 513. At 294K with the 128K
 windows measured below that is 3 × 513, plus 2,048 forced blocks in Forced mode.
 That is about 6.2K cells in Candidate mode and 14.4K cells in Forced mode,
-against a dense read of 294K. A 170K context is two windows. The decode kernel
-spreads a row's entries over up to 256 splits of 8 (`launch.cuh`), so two
-windows' entries, ~1,030 beside the pins, still take each split one pass.
+against a dense read of 294K. At the default window a 294K context is two.
 
 ## Where it lives
 
