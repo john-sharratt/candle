@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::measured::{Analysed, Measured};
 use super::ranking::Ranking;
 use super::songs::Song;
+use crate::library::streams::stream_id;
 use crate::lyrics::lrc::{hook, parse as lines_of, starts, sung};
 use crate::lyrics::store::Found;
 use crate::rekordbox::study::Streams;
@@ -72,6 +73,9 @@ pub struct Studied {
     /// The Spotify track it is.
     pub id: Option<String>,
     pub length_ms: Option<u64>,
+    /// The tempo rekordbox's list of the playlist shows for it, which it has
+    /// before any analysis: that of the `analysis` is the measured one.
+    pub listed_bpm: Option<f32>,
     pub words: Option<Words>,
     pub vocals: Option<Vocals>,
     pub analysis: Option<Measured>,
@@ -173,13 +177,28 @@ pub fn take_in(studied: &mut [Studied], analysed: &Analysed<'_>, streams: &Strea
     failed
 }
 
+/// Each of `studied` given the tempo the open playlist's rows show for it:
+/// `listed`, each row's path and tempo (`deck::listed`).
+pub fn take_tempos(studied: &mut [Studied], listed: &[(String, f32)]) {
+    let tempos: HashMap<&str, f32> = listed
+        .iter()
+        .filter_map(|(path, bpm)| Some((stream_id(path)?, *bpm)))
+        .collect();
+    for s in studied {
+        if let Some(bpm) = s.id.as_deref().and_then(|id| tempos.get(id)) {
+            s.listed_bpm = Some(*bpm);
+        }
+    }
+}
+
 /// How many of `studied` have what, said in a line.
 pub fn said(studied: &[Studied]) -> String {
     let n = |f: fn(&Studied) -> bool| studied.iter().filter(|s| f(s)).count();
     format!(
-        "{} songs: {} analysed, {} with timed words, {} instrumental, {} with an id",
+        "{} songs: {} analysed, {} with a tempo listed, {} with timed words, {} instrumental, {} with an id",
         studied.len(),
         n(|s| s.analysis.is_some()),
+        n(|s| s.listed_bpm.is_some()),
         n(|s| s.words == Some(Words::Timed)),
         n(|s| s.words == Some(Words::Instrumental)),
         n(|s| s.id.is_some()),
@@ -259,7 +278,7 @@ mod tests {
         });
         assert_eq!(
             written(&[s.clone()]),
-            "[\n{\"song\":\"A – B\",\"id\":null,\"length_ms\":null,\"words\":\"timed\",\n  \
+            "[\n{\"song\":\"A – B\",\"id\":null,\"length_ms\":null,\"listed_bpm\":null,\"words\":\"timed\",\n  \
              \"vocals\":{\"sung\":[[1000,3000],[9000,13000]],\"lines\":[1000,9000,10500],\
              \"hook\":[1000,9000,10500]},\n  \"analysis\":null}\n]\n"
         );
@@ -287,6 +306,20 @@ mod tests {
         assert_eq!(load(dir.path()), Ok(Vec::new()));
         save(dir.path(), &all).unwrap();
         assert_eq!(load(dir.path()), Ok(all));
+    }
+
+    /// **A song takes the tempo its row shows**, and keeps it when a list
+    /// without it is read.
+    #[test]
+    fn a_song_takes_the_tempo_listed() {
+        let of = |id: &str| Studied {
+            id: Some(id.into()),
+            ..Studied::default()
+        };
+        let mut all = [of("a"), of("b"), Studied::default()];
+        take_tempos(&mut all, &[("spotify:track:b".into(), 126.5)]);
+        take_tempos(&mut all, &[("spotify:track:c".into(), 80.0)]);
+        assert_eq!(all.map(|s| s.listed_bpm), [None, Some(126.5), None]);
     }
 
     /// **A song the ranking holds at two ranks is studied at both.**

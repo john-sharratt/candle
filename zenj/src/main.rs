@@ -54,7 +54,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
 use zenj::ascent::measured::Analysed;
-use zenj::ascent::studied::{self, identify, take_in, Studied};
+use zenj::ascent::studied::{self, identify, take_in, take_tempos, Studied};
 use zenj::ascent::{place, songs, Ranking};
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
@@ -70,6 +70,7 @@ use zenj::deck::display::{self, DISPLAY};
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
+use zenj::deck::listed::tempos;
 use zenj::deck::map::{fields, map, SPAN};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
 use zenj::deck::offsets::{self, DeckChains, Offsets};
@@ -311,9 +312,10 @@ enum LibraryCmd {
         person: String,
         playlist: String,
     },
-    /// Every analysis this machine's rekordbox has of a ranked song written
-    /// to the knowledge base's studied.json (`ascent::studied`); run from
-    /// the repository's root.
+    /// Every analysis this machine's rekordbox has of a ranked song, and the
+    /// tempo the playlist open in it shows for each, written to the
+    /// knowledge base's studied.json (`ascent::studied`); run from the
+    /// repository's root.
     Studied,
     /// Every playlist of `person`'s, with every track in it, printed: from
     /// the API, then from their export the playlists the API did not give.
@@ -1185,9 +1187,24 @@ fn take_in_analyses(config: &Config) -> anyhow::Result<()> {
     for e in take_in(&mut all, &Analysed::of(&share, &rows), &streams) {
         println!("{e}");
     }
+    match open_tempos(config)? {
+        Some(listed) => take_tempos(&mut all, &listed),
+        None => println!("no playlist is open in rekordbox: no tempo read from its list"),
+    }
     studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
     println!("{}", studied::said(&all));
     Ok(())
+}
+
+/// The tempos of the playlist open in rekordbox (`deck::listed`); none when
+/// it is closed or shows none.
+fn open_tempos(config: &Config) -> anyhow::Result<Option<Vec<(String, f32)>>> {
+    let Ok(process) = MemProcess::open(EXE) else {
+        return Ok(None);
+    };
+    let vtables = browser_vtables(&executable(config)?);
+    let found = vtables.and_then(|vt| browser::search(&process, &vt));
+    Ok(found.and_then(|f| tempos(&process, &f)))
 }
 
 /// `zenj library playlists <person>`: every playlist of theirs with every

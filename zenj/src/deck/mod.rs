@@ -18,6 +18,7 @@ pub mod find;
 pub mod heap;
 pub mod known;
 pub mod lamps;
+pub mod listed;
 pub mod map;
 pub mod memory;
 pub mod offsets;

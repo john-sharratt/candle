@@ -1,7 +1,8 @@
 //! A card given what was measured of its song ([`super::studied`]): the tempo
 //! and the key rekordbox heard, where the card knows none — a published one
-//! stands — whether it is sung, and a line saying when ([`VOICE`]), so Zen
-//! knows how long a mix has before two voices meet.
+//! stands, and the tempo its list shows serves until it is measured —
+//! whether it is sung, and a line saying when ([`VOICE`]), so Zen knows how
+//! long a mix has before two voices meet.
 
 use std::cmp::Reverse;
 
@@ -55,8 +56,10 @@ fn voice_line(v: &Vocals) -> Option<String> {
 pub fn heard(card: &str, s: &Studied) -> String {
     let had = facts(card);
     let measured = s.analysis.as_ref();
+    // The listed tempo on a card gives way to the measured one.
+    let published = had.bpm.filter(|_| had.bpm != s.listed_bpm);
     let now = Facts {
-        bpm: had.bpm.or(measured.map(|m| m.bpm)),
+        bpm: published.or(measured.map(|m| m.bpm)).or(s.listed_bpm),
         key: had
             .key
             .or(measured.and_then(|m| Camelot::parse(m.key.as_deref()?))),
@@ -142,6 +145,17 @@ mod tests {
         assert!(heard(CARD, &s).contains("\nTempo 128 BPM. Key 7A; mixes cleanly with 7A, "));
         let known = CARD.replace("Tempo unknown", "Tempo 126 BPM");
         assert!(heard(&known, &s).contains("\nTempo 126 BPM. Key 7A; "));
+        let listed = Studied {
+            listed_bpm: Some(127.5),
+            ..Studied::default()
+        };
+        let card = heard(CARD, &listed);
+        assert!(card.contains("\nTempo 127.5 BPM. Key unknown.\n"));
+        let both = Studied {
+            listed_bpm: Some(127.5),
+            ..s
+        };
+        assert!(heard(&card, &both).contains("\nTempo 128 BPM. Key 7A; "));
         assert_eq!(heard(CARD, &Studied::default()), CARD);
     }
 }

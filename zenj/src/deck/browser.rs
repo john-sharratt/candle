@@ -10,7 +10,7 @@
 //! browse::BrowseListViewer         +30 ──► what it is in: a browse::LowerContainer for the browser's own
 //! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · a juce::Array of [db::RowDataTrack*]
 //!                                  (data · room · how many), at +128 in one view, +258 in another
-//! db::RowDataTrack                 +20 title · +98 path · +D0 artist
+//! db::RowDataTrack                 +20 title · +98 path · +D0 artist · +3A8 tempo (`listed`)
 //! djplay::DisplayDataManager       +290 the open playlist's name, in its list (`display`)
 //! ```
 //!
@@ -60,7 +60,7 @@ const VIEW_SPAN: usize = 0x600;
 const ARRAY_CAPACITY: usize = 0x8;
 const ARRAY_SIZE: usize = 0xC;
 const ROW_TITLE: usize = 0x20;
-const ROW_PATH: usize = 0x98;
+pub(super) const ROW_PATH: usize = 0x98;
 const ROW_ARTIST: usize = 0xD0;
 /// What the viewer of the browser's own list, and no other list's, is in.
 const OWN: &str = "browse::LowerContainer";
@@ -249,9 +249,9 @@ pub fn selected(mem: &dyn Memory, f: &Found) -> Option<usize> {
     (0..rows).contains(&s).then_some(s as usize)
 }
 
-/// The list's rows, in its order; none when they cannot be vouched for — a
-/// slot that is not a `RowDataTrack`, a count past reason.
-pub fn rows(mem: &dyn Memory, f: &Found) -> Option<Vec<Row>> {
+/// The list's `RowDataTrack`s, in its order; none when they cannot be
+/// vouched for — a slot that is not one, a count past reason.
+pub(super) fn objects(mem: &dyn Memory, f: &Found) -> Option<Vec<usize>> {
     let n = usize::try_from(i32_at(mem, f.rows + ARRAY_SIZE)?).ok()?;
     if n > ROWS_MAX {
         return None;
@@ -260,9 +260,17 @@ pub fn rows(mem: &dyn Memory, f: &Found) -> Option<Vec<Row>> {
     (0..n)
         .map(|i| {
             let r = mem.read_u64(data + i * 8).ok()? as usize;
-            if class_of(mem, r)?.as_str() != ROW {
-                return None;
-            }
+            (class_of(mem, r)? == ROW).then_some(r)
+        })
+        .collect()
+}
+
+/// The list's rows, in its order; none when they cannot be vouched for
+/// ([`objects`]).
+pub fn rows(mem: &dyn Memory, f: &Found) -> Option<Vec<Row>> {
+    objects(mem, f)?
+        .into_iter()
+        .map(|r| {
             Some(Row {
                 title: text(mem, r + ROW_TITLE)?,
                 artist: text(mem, r + ROW_ARTIST)?,
@@ -366,7 +374,7 @@ pub fn run(vt: Vtables, out: Arc<ArcSwap<Option<Browser>>>, stop: Arc<AtomicBool
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::deck::memory::fake::Image;
     use crate::deck::rtti::build::object;
@@ -379,6 +387,8 @@ mod tests {
     const OTHER_VIEW: usize = 0x2101_0000;
     const DISPLAY_AT: usize = 0x2200_0000;
     const DATA: usize = 0x2300_0000;
+    /// The first row; each other is 0x10000 on.
+    pub(in crate::deck) const ROWS_AT: usize = 0x2400_0000;
     const VIEWER: usize = 0x2500_0000;
     const OTHER_VIEWER: usize = 0x2501_0000;
     const CONTAINER: usize = 0x2600_0000;
@@ -395,7 +405,7 @@ mod tests {
     /// NYE 2027's three rows, the second selected; the related tracks
     /// panel's list, of three rows too, in its own viewer and that in the
     /// panel, and its filter view of the same rows beside them.
-    fn image() -> Image {
+    pub(in crate::deck) fn image() -> Image {
         let mut m = Image::at(BASE);
         let row_vt = 0x1_4500_3010;
         let rows = [
@@ -405,7 +415,7 @@ mod tests {
         ];
         let mut data = Vec::new();
         for (i, (title, artist, path)) in rows.iter().enumerate() {
-            let r = 0x2400_0000 + i * 0x10_000;
+            let r = ROWS_AT + i * 0x10_000;
             object(
                 &mut m,
                 ".?AVRowDataTrack@db@@",
@@ -462,7 +472,7 @@ mod tests {
         m
     }
 
-    fn found(m: &Image) -> Found {
+    pub(in crate::deck) fn found(m: &Image) -> Found {
         find(
             m,
             &[OTHER_LIST, LIST_AT],
