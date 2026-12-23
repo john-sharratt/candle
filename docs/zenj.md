@@ -472,9 +472,11 @@ up to 20 s), or answers out of form, the shortlist's top entry is taken and the 
 `kb` in `zenj.yaml`). From the doors the party walks one ranked list of 443 songs, #1 the coolest
 R&B to #443 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
 tempo, key, energy, voice, the published NYE sets that played it and what they played beside it)
-and the craft of choosing among them (`craft.md`). A library track is found in it by its first
-artist and exact title, else by its title as services dress it (`ascent::ranking`), so two mixes of
-a song keep their own ranks and one recording from any service is one rank.
+and the craft of choosing among them (`craft.md`). A library track is found in it by its Spotify
+id where `songs.yaml` names the track a song is played as — which is how a substitute for a song
+Spotify does not have stands at that song's rank — else by its first artist and exact title, else by
+its title as services dress it (`ascent::ranking`), so two mixes of a song keep their own ranks and
+one recording from any service is one rank.
 
 - **What people want of it is one file, `songs.yaml`** (`ascent::songs`), a line per song, edited by
   hand: whose it is (`for`), its `priority`, its tempo, key, energy and voice, and notes for Zen.
@@ -484,7 +486,9 @@ a song keep their own ranks and one recording from any service is one rank.
   it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
   the checked-in ranking is not what the file makes.
 - **What is measured of every ranked song is in `studied.json`** (`ascent::studied`), which ZenJ
-  writes and no one edits: its Spotify id and length, its `analysis` and its `vocals`.
+  writes and no one edits: its Spotify id and length, its `analysis` and its `vocals`. A song given
+  another recording in `songs.yaml` (an `id` whose track is of another length) lets go of what was
+  known of the last one, and is studied afresh.
   - The `analysis` (`ascent::measured`) is rekordbox's: the tempo and its range over the grid, the
     key, the first and last beats, the mood, the phrases, the cues, the beat its voice or melody comes
     in on, and the three bands and the held mids bar by bar. `zenj library studied`, run where

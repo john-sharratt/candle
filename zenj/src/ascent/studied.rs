@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::mem::take;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +64,10 @@ impl Vocals {
     }
 }
 
+/// How far apart, in milliseconds, the lengths of two tracks of one recording
+/// can be.
+const SAME_RECORDING_MS: u64 = 1000;
+
 /// One song; what is not known yet is none.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,6 +96,24 @@ impl Studied {
             Found::Missing => (Words::Missing, None),
         };
         (self.words, self.vocals) = (Some(words), vocals);
+    }
+
+    /// The track it is played as: `t`. What was known of a track of another
+    /// length is of another recording and is let go; Spotify's two ids for
+    /// one recording give the same length, and what is known stays.
+    fn play(&mut self, t: &Track) {
+        let other = self.id != t.id
+            && self
+                .length_ms
+                .is_some_and(|ms| ms.abs_diff(t.duration_ms) > SAME_RECORDING_MS);
+        if other {
+            *self = Studied {
+                song: take(&mut self.song),
+                ..Studied::default()
+            };
+        }
+        self.id = t.id.clone();
+        self.length_ms = Some(t.duration_ms);
     }
 }
 
@@ -144,10 +167,7 @@ pub fn identify(
     let mut without = Vec::new();
     for s in studied {
         match by_song.get(s.song.as_str()) {
-            Some(t) => {
-                s.id = t.id.clone();
-                s.length_ms = Some(t.duration_ms);
-            }
+            Some(t) => s.play(t),
             None if s.id.is_none() => without.push(s.song.clone()),
             None => {}
         }
@@ -374,5 +394,41 @@ mod tests {
             (Some("shiver".into()), Some(3))
         );
         assert_eq!(without.len(), 441);
+    }
+
+    /// **A song given another recording lets go of what was known of the
+    /// last one**; the same recording under another id keeps it.
+    #[test]
+    fn another_recording_starts_unstudied() {
+        let known = Studied {
+            song: "A – B".into(),
+            id: Some("edit".into()),
+            length_ms: Some(180_000),
+            listed_bpm: Some(128.0),
+            words: Some(Words::Timed),
+            vocals: Some(Vocals::default()),
+            analysis: None,
+        };
+        let mut s = known.clone();
+        s.play(&track("relinked", &["A"], "B", 180_400));
+        assert_eq!(
+            s,
+            Studied {
+                id: Some("relinked".into()),
+                length_ms: Some(180_400),
+                ..known.clone()
+            }
+        );
+        let mut s = known;
+        s.play(&track("extended", &["A"], "B (Extended)", 360_000));
+        assert_eq!(
+            s,
+            Studied {
+                song: "A – B".into(),
+                id: Some("extended".into()),
+                length_ms: Some(360_000),
+                ..Studied::default()
+            }
+        );
     }
 }

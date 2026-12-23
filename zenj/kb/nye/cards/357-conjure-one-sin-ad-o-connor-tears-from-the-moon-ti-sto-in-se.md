@@ -2,7 +2,7 @@
 
 NYE Ascent rank #357 of 443, trance / techno.
 Tempo 102.81 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
-Voice: comes in at 0:09, ends at 4:07; silent 2:55–3:18.
+Voice: comes in at 1:39, ends at 5:26; silent 2:35–3:03, 4:04–4:20, 4:30–5:16.
 a vocal.
 Played in 3 published NYE sets, the anthem measure: 2003-12-31 - Tiësto @ Mobile Home, Sydney; 2003-12-31 - Tiësto @ New Years Eve Party, Together, Melbourne; 2025-12-31 - Keith Bowden - End Of Year Countdown 2025.
 DJs have played it straight after: Delerium, Sarah McLachlan, Niels Van Gogh, Thomas Gold – Silence - Niels van Gogh vs Thomas Gold Remix [Radio Edit] (#288, 2025-12-31 - Keith Bowden - End Of Year Countdown 2025).

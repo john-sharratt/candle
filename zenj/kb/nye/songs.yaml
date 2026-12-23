@@ -28,14 +28,95 @@
 - {song: "Kelly – Home Alone", id: 4UDQEazTqhCICqssWtMZEO}
 - {song: "Mobb Deep – Shook Ones (Part II)", id: 33ZXjLCpiINn8eQIDYEPTD}
 - {song: "Lauryn Hill – Lost Ones", id: 24iKTPwNoLLUQ0shp8r9rb}
-- {song: "Pendulum – The Island (Steve Angello & AN21 & Max Vangeli Remix)", id: 1Thv8uCYzyOFC7PME9J936}
 - {song: "Avicii – Levels", id: 5UqCQaDshqbIk3pkhy4Pjg}
-- {song: "Florence And The Machine – You've Got The Love (Mark Knight Remix)", id: 244AvzGQ4Ksa5637JQu5Gy}
 - {song: "Dash Berlin, Emma Hewitt – Waiting", id: 72RRJIo4JeJgzZLWVBmTgt}
 - {song: "Ferry Corsten pres. Gouryella – Neba", id: 4ZK8vbkuvGevH9Voaw56iI}
 - {song: "Delerium – Silence", id: 6ERSDo9QS3aHBrayMtoOJ4}
-- {song: "Felix Da Housecat, Miss Kittin – Silver Screen Shower Scene (Alexander Delanois Private Mix)", id: 4pLQGLLDP7gC5UQKyLeic6}
-- {song: "Age Of Love – Age Of Love (Cosmic Gate Remix)", id: 6R84ZlQF7gGkPB6o3GLZXB}
+
+# The version ranked, chosen by hand: Spotify's search gives another first. The
+# extended one where there is one, for its longer way in and out.
+- {song: "Ginuwine – Pony (Ride It Mix)", id: 6UZqg3wA3PxEVs2RC6zSJn}
+- {song: "Binary Finary – 1998", id: 0ZcJZSx8cZndVwZrudIFy9}
+- {song: "CHVRCHES – Leave A Trace", id: 2oGiiiJtmSYQIaRbUcVqNJ}
+- {song: "Taylor Swift – Cruel Summer", id: 1BxfuPKGuaTgP7aM0Bbdwr}
+- {song: "London Grammar – Sights (Dennis Ferrer Remix)", id: 0bTNizzSKGEVvAEZoF7Rr8}
+- {song: "Everything But The Girl, Todd Terry – Missing (Todd Terry Club Mix)", id: 12JS8jXv0pcLAke3nIyejB}
+- {song: "Hot Natured – Benediction", id: 4ga1T4iuB6bYtMmGixf8Dh}
+- {song: "Klangkarussell – Sonnentanz", id: 4YRvb9B8cgvhst11qk8CKn}
+- {song: "London Grammar – Hey Now (Arty Remix)", id: 4kaqizkr7cp8YLsWmf5l9b}
+- {song: "Blake Baxter, Abe Duque – What Happened? (DJ Glen Remix)", id: 5XThMmgoe7hZU56knOSJye}
+- {song: "Ed Sheeran – Shivers", id: 50nfwKoDiSYg8zOCREWAm5}
+- {song: "Röyksopp – What Else Is There? (ARTBAT Remix)", id: 2j2xHXHZgMf5o8SRpIEjVQ}
+- {song: "Kings Of Tomorrow, Julie McKnight – Finally (Sonny Fodera Remix)", id: 0C9g0CfwzksBEVvBbQhvme}
+- {song: "Calvin Harris, Tom Grennan – By Your Side (Felix Jaehn Remix)", id: 16zNh8y0J3A4eWI9CZD6cd}
+- {song: "Empire Of The Sun – We Are The People (Adam Sellouk Remix)", id: 4nfg4PaSADvWaBRjTrfFll}
+- {song: "Rebūke, Konstantin Sibold, ZAC, CARMEE – Along Came Polly (Konstantin Sibold, ZAC, CARMEE Remix)", id: 5EkSIWWEX7zkFTtSO28vT7}
+- {song: "Cleptomaniacs – All I Do (Bump & Flex Dance Floor Dub)", id: 3ZJxtaNUgues9p6UInG2nz}
+- {song: "NTO – Gamma", id: 0oIbkBXuNKpRGrePp7cAeo}
+- {song: "Robyn – Hang With Me (Avicii Exclusive Club Mix)", id: 0R6O9YXB7meO8nzmilP7jx}
+- {song: "Pendulum – The Island (Steve Angello & AN21 & Max Vangeli Remix)", id: 2RS9TJTiHvg0guy8hSmiAF}
+- {song: "Icona Pop, Charli XCX – I Love It (SICK INDIVIDUALS Remix)", id: 7yRAh6hXWz62xa6VS9AGoE}
+- {song: "Avicii, Salem Al Fakir – Silhouettes (Syn Cole Creamfields Mix)", id: 5UNSifwmQaJMCGYAxr91Mh}
+- {song: "The Temper Trap – Sweet Disposition (Axwell & Dirty South Remix)", id: 37QHzpoSsBNjXKqNCXafUd}
+- {song: "James Blunt – Dangerous (Deniz Koyu & Johan Wedel Remix)", id: 60MCrQNuYIPoXeIyggVaPq}
+- {song: "Sebastian Ingrosso, Alesso – Calling (Original Instrumental Mix)", id: 7s3Vi58HqObDDapEngBMnp}
+- {song: "The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix)", id: 6ncIQAyVDdHePrHc8HxIjv}
+- {song: "David Guetta, Sia – Titanium (Alesso Remix)", id: 73TU1voolT9RHWGLOHyM0J}
+- {song: "Avicii, Andreas Moe – Fade Into Darkness (Albin Myers Remix)", id: 7kNHkhjsRq9u1OTiC0ZPWE}
+- {song: "Adrian Lux – Teenage Crime (Axwell & Henrik B Remode)", id: 6GCTCFmYnB5ls3V5PzNgz0}
+- {song: "The Chemical Brothers, Chris Lake – Galvanize (Chris Lake Extended Mix)", id: 7Ki6lQlcAW565EsHfP8U7S}
+- {song: "Calvin Harris – Summer (Extended Mix)", id: 1xweD94ZrIv1pu6TPJCES9}
+- {song: "Yeah Yeah Yeahs – Heads Will Roll (A-Trak Remix)", id: 0p2qNdhn1uMTAG4gk0INUH}
+- {song: "Florence And The Machine – You've Got The Love (Mark Knight Remix)", id: 70m0QxEfeSeeYlqDbZ1e6a}
+- {song: "Shogun – Space Odyssey (Mix Cut) - Original Mix", id: 64Py6VvKiSszG8mQhpmhJN}
+- {song: "Markus Schulz, Dakota – Terrace 5 a.m. (Markus Schulz presents Dakota) (Mix Cut) - Album Mix", id: 1aDTqbgWczDmpUsMHqwyMM}
+- {song: "Benny Benassi – House Music (Autoerotique Explode The Club Remix)", id: 4DVjV6pfw29xOBMlO8LIJE}
+- {song: "High Contrast – If We Ever", id: 33LQ2hkSecs8ax6Bz2t9D8}
+- {song: "Armin van Buuren – In and out of Love", id: 18Ffw8gKfSBm2SL7ZnOx47}
+- {song: "Grace – Not Over Yet (Max Graham vs Protoculture Remix)", id: 3xvnLVW4fBLyTrkpJZQM5K}
+- {song: "Gareth Emery, Ashley Wallbridge – Mansion", id: 2Qny25zdEuzoc4uXfHtFWF}
+- {song: "Kid Alien – The Atmosphere", id: 59xLAhwiw0mRssWgSPJk7T}
+- {song: "Alex M.O.R.P.H. – An Angel's Love", id: 3sVrXqvmEbXGiraK1S4GJZ}
+- {song: "BT, Adam K – Tomahawk", id: 4WIXiJVpULdTIVDtOANKwG}
+- {song: "W&W – Impact (MaRLo Remix)", id: 0sVOyGfVHLqdSEILzSGnbZ}
+- {song: "Grube & Hovsepian – Torque (Klauss Goulart Remix)", id: 1POfQuJ4lDlJgVINT7KodX}
+- {song: "Mr. Sam vs. Fred Baker present As One – Forever Waiting", id: 4AJB9Z6F2JWt4qUax0YBpv}
+- {song: "Conjure One, Sinéad O'Connor – Tears From The Moon (Tiësto In Search of Sunrise Remix)", id: 2qMyQtnh5VL4lqrKQ5s2ht}
+- {song: "The Roc Project, Tina Arena – Never (Tiësto Remix vs. Filterheadz Remix)", id: 66zoybzyV8tdhzuKtsXE1w}
+- {song: "Dennis Sheperd, Cold Blue – Fallen Angel", id: 5rM7VtBF9rHhdE9JJvieBL}
+- {song: "Dash Berlin – Better Half Of Me (Club Mix)", id: 5TVLA78ydTVEAQv94jzzBs}
+- {song: "Ferry Corsten – Punk (Arty Rock'n'Rolla Remix)", id: 0Eavq3diu6GJNfNQmwt9vb}
+- {song: "Ferry Corsten, Armin van Buuren – Brute", id: 4UBEFPLHHIQ7e2vdaBI6Pp}
+- {song: "Above & Beyond, Richard Bedford – On My Way To Heaven (Above & Beyond Club Mix)", id: 6q6c6ALyf9wESfvyrHVPq6}
+- {song: "Above & Beyond, Richard Bedford – Northern Soul (Ilan Bluestone Remix)", id: 6tTsCyyxXtl0N94Y6zNvwy}
+- {song: "Re:Locate, Robert Nickson – Resource (Re:Locate vs Robert Nickson) (Mix Cut) - Original Mix", id: 5mg4R2JHluR0jLgymmItsh}
+- {song: "Mike Koglin, Genix – Helion", id: 4tebiePuqYnUhwaBVxD7Pu}
+- {song: "Andrew Rayel – Last Summer (Andrew Rayel & DRYM Club Mix)", id: 6uHLXv68q86VYUw9U71S9O}
+- {song: "Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix)", id: 1dXIsA5Ayw6XNpNq0bcTBq}
+- {song: "Craig Connelly, Christina Novelli – Black Hole", id: 3FfHmdyJUj06FAwtNSqOKL}
+- {song: "Susana – Home", id: 67u1uEFcnpkaefvHNYiA6V}
+- {song: "Tiësto – Traffic (Sied van Riel Remix)", id: 4mqz7deou0jaX0vfGy1lXJ}
+- {song: "Gareth Emery – Tokyo (Pixel Cheese Mix / Ben Gold Remix)", id: 7qQUQblXpziz2TqnCTjUcp}
+- {song: "Paul van Dyk, Plumb – I Don't Deserve You (Giuseppe Ottaviani Remix)", id: 6ESd2OIF63fy1WeE8rbAIB}
+- {song: "Lana Del Rey, Anyma – Say Yes To Heaven (Anyma Remix)", id: 6YzWNNWyxVGC0eczvuUtmF}
+- {song: "Giuseppe Ottaviani, Aly & Fila – Brilliant People", id: 1LlqbBZzcLTuwK6EPKTzPg}
+- {song: "Markus Schulz – Fly To Colors (Carl B Remix)", id: 6XtwSGUhvMd7IAalWUsPDB}
+- {song: "Simon Patterson – Thump (Simon Patterson 2013 Remix)", id: 3I53UvcvUQilJyBUzCHP68}
+- {song: "Nicky Romero – Toulouse", id: 4AtYl1l9JI3x5Sb9SuOBIL}
+- {song: "Orjan Nilsen – Down The Line", id: 1yyf89Xx5ctfAHZgioTwSn}
+- {song: "Jorn van Deynhoven – Six Zero Zero", id: 5nfVUOJpppWZnXlYGktTtj}
+- {song: "Armin van Buuren – Who's Afraid Of 138?! (Photographer Remix)", id: 3KBveZFn13Nh4A4PKO4ssA}
+- {song: "Felix Da Housecat, Miss Kittin – Silver Screen Shower Scene (Alexander Delanois Private Mix)", id: 1moZ4fo3GgmtPah70TA80H}
+- {song: "Sean Tyas – Lift (Darren Porter Remix)", id: 6tZQ4bE8gRSFIEt8nZx5uL}
+- {song: "Armin van Buuren – Blue Fear (Orjan Nilsen Remix)", id: 7D0dnA8flJlmu9MMURRFAt}
+- {song: "Age Of Love – Age Of Love (Cosmic Gate Remix)", id: 6XliNkDMvNCbJ2dJjgdvp3}
+- {song: "Cosmic Gate – Fire Wire (Andrew Bayer Remix)", id: 3v1BIVTujPxL1PXjTvZp2c}
+
+# Substitutes: the song ranked is not on Spotify, and another stands in its
+# place.
+- {song: "Fatman Scoop, Crooklyn Clan – Where U @?", id: 2jGUAB6hKlzK0pZmZpQ02g, notes: "Played as Fatman Scoop's Be Faithful."}
+- {song: "David Guetta, Avicii, Florence + The Machine – Sunshine Spectrum (Avicii Bootleg)", id: 4EXgXu4iV7yB7NBNef6heo, notes: "Played as Florence + The Machine's Spectrum (Calvin Harris Remix)."}
+- {song: "Sander van Doorn, Fatboy Slim – Slap My Star On 69 (Mark Sixma Mashup)", id: 42BBBnUhe01JGQjsE7nJ3g, notes: "Played as Fatboy Slim's Star 69."}
 
 # Yen's songs that the ranking already held.
 - {song: "Donell Jones – U Know What's Up", id: 5PMKzsUsTpZZGsCcJBuhP2, priority: high, bpm: 103, key: 1A, for: [yen]}
