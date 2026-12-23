@@ -12,6 +12,10 @@
 //! not that, a tour (2026-12-22) still read battle-cities' folder map against
 //! candle's tree and called it stale.
 //!
+//! It names no tool, since a turn with none reads it too: saying how "a file
+//! tool" names a file, it had such a turn reach for one. How a file tool takes
+//! a repository is said by the persona of a turn that has tools.
+//!
 //! Written at startup from the repositories and the seed, so it changes only
 //! when they do; the section is sealed by its content, prefilled again only
 //! then, and its slot keeps the knowledge base where it stands. The members
@@ -81,8 +85,7 @@ pub fn render(entries: &[MapEntry]) -> String {
     };
     let mut out = format!(
         "# Workspace\n\nThe workspace holds {holds}, each with files of its own: a path is \
-         relative to its repository, and a file tool names the repository as `repo` and the \
-         path inside it as `path`. A file speaks only for its own repository: what it says a \
+         relative to its repository. A file speaks only for its own repository: what it says a \
          project is, holds or runs is true there and nowhere else, so files that seem to \
          disagree may simply describe different repositories.\n\n"
     );
@@ -258,7 +261,7 @@ mod tests {
     }
 
     /// **The map names each repository, what it is and its main files**, and
-    /// how a file tool names a file in it.
+    /// no tool.
     #[test]
     fn the_map_names_each_repository_and_its_main_files() {
         let entries = vec![
@@ -276,8 +279,7 @@ mod tests {
         assert_eq!(
             render(&entries),
             "# Workspace\n\nThe workspace holds 2 repositories, each with files of its own: a \
-             path is relative to its repository, and a file tool names the repository as `repo` \
-             and the path inside it as `path`. A file speaks only for its own repository: what \
+             path is relative to its repository. A file speaks only for its own repository: what \
              it says a project is, holds or runs is true there and nowhere else, so files that \
              seem to disagree may simply describe different repositories.\n\n- `candle`: One Card, One Stack\n  Main files: \
              `README.md`, `AGENTS.md`.\n- `journals`\n"

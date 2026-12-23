@@ -242,6 +242,52 @@ fn install_tool_catalog_leaves_static_sections_untouched() {
     }
 }
 
+/// **A turn with no tools is told so where the tools would stand**: the section
+/// emits only when the turn's catalog is empty, after `</tools>` and ahead of
+/// the workspace map, and the two slots sum to 1,024 positions, so the
+/// knowledge base behind them stands where it stood. It opens no call block,
+/// which would teach the form it denies.
+#[test]
+fn a_turn_with_no_tools_is_told_so_where_the_tools_would_stand() {
+    let builder = build_test_projection();
+    let items = &builder.schema().system_prompt.items;
+    let tools = items
+        .iter()
+        .find_map(|it| match it {
+            SystemPromptItem::Collection(c) if c.name == "tools" => Some(c.id),
+            _ => None,
+        })
+        .expect("a tools collection");
+    let at = |name: &str| {
+        items
+            .iter()
+            .position(|it| matches!(it, SystemPromptItem::Section(s) if s.name == name))
+            .unwrap_or_else(|| panic!("no section {name:?}"))
+    };
+    let section = |name: &str| match &items[at(name)] {
+        SystemPromptItem::Section(s) => s,
+        _ => unreachable!("found as a section"),
+    };
+    let none = section("tools_none");
+    assert_eq!(none.depends_on_unconfigured, Some(tools));
+    assert_eq!(
+        (none.depends_on, none.depends_on_configured),
+        (None, None),
+        "nothing else gates it"
+    );
+    assert_eq!(at("tools_none"), at("tools_close") + 1);
+    assert_eq!(at("workspace_map"), at("tools_none") + 1);
+    assert_eq!(
+        none.min_tokens + section("workspace_map").min_tokens,
+        1024,
+        "the knowledge base does not move"
+    );
+    assert!(none
+        .content
+        .starts_with("# Tools\n\nYou have no tools for this answer:"));
+    assert!(!none.content.contains("<tool") && !none.content.contains('`'));
+}
+
 /// Every turn — ingested or live — is sealed under the dialogue persona.
 /// Ingested turns are borrowed into dialogue projections, and borrowed K/V
 /// carries the framing it was computed under: turns sealed under a second,

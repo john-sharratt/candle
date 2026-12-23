@@ -517,7 +517,8 @@ pub(super) mod projection_schema_tests {
             ),
             (77_520, 6_460, 19_380, 38_760, 503_880)
         );
-        // The persona, the working rules, the tools overview and the journal
+        // The persona, the working rules, the tools overview or the notice
+        // that there are none, and the journal
         // are pinned, within 2,560 positions.
         assert!(!schema.system_prompt.pins.is_empty());
         assert_eq!(schema.system_prompt.pins.tokens, 2560);
@@ -526,6 +527,7 @@ pub(super) mod projection_schema_tests {
             "grounding",
             "journal_intro",
             "tools_overview",
+            "tools_none",
         ] {
             let id = schema
                 .system_prompt

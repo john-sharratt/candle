@@ -798,17 +798,36 @@ system_prompt:
       dialect: tool_block_close
       depends_on: tools
 
+    # Where the tools stand when a turn has some: what a turn whose tools dial
+    # is `none` reads in their place (docs/placed_section_layout.md §3.5i).
+    # Left unsaid, the model supposed it had tools it was not being shown and
+    # wrote calls nothing could run, in formats of its own, since the call
+    # marker is banned on such a turn: 45 of 120 battery answers (2026-12-24).
+    - kind: section
+      id: tools_none
+      pin: true
+      depends_on_unconfigured: tools
+      # Its slot: ~80 today. With the map's it takes the 1,024 positions the
+      # map's took alone, so the knowledge base stands where it stood.
+      min_tokens: 256
+      content: |+
+        # Tools
+
+        You have no tools for this answer: you cannot search, open, read or run anything, and a call you write is never answered. A tool described in a file is part of that repository, not one of yours. Answer now from what is in front of you, and say plainly which part of the answer you cannot see.
+
     # ── The workspace map (docs/placed_section_layout.md §3.5h) ──
     # Each repository the workspace holds, what its README says it is, and its
     # main files — written at startup by `zend::files::workspace_map` from the
     # repositories and the seed, and empty here. Sealed by its text, so it is
     # prefilled again only when that changes; its slot keeps the knowledge base
     # where it stands as the workspace grows, and the knowledge base's files are
-    # addressed behind their recorded frame (§3.5g), never behind the map.
+    # addressed behind their recorded frame (§3.5g), never behind the map. It
+    # stands on every turn, tools or none, so it names no tool: how a file tool
+    # takes a repository is the `assistant` persona's to say.
     - kind: section
       id: workspace_map
-      # Its slot: ~300 today for four repositories.
-      min_tokens: 1024
+      # Its slot: ~350 today for four repositories.
+      min_tokens: 768
       content: ""
 
     # ── The knowledge base (docs/placed_section_layout.md §3.1, §3.5b–§3.5c) ──

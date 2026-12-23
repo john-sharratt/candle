@@ -159,7 +159,7 @@ anything after the tree. zend sizes each at about twice its longest form today
 — persona 576 (273), reasoning stance 128 (61), effort 160 (~75), length 96
 (~35), role 4096 (the coder's ~2400), `driven` 384 (~150), grounding 768
 (426), the no-tools grounding 96 (~40), the journal intro 576 (~300), the tool
-overview 768 (444). A section whose text
+overview 768 (444), the no-tools notice 256 (~80), the workspace map 768 (~350). A section whose text
 outgrows its minimum is warned of at a conversation's creation: everything
 after it has moved, and what was sealed behind its old slot is stale.
 
@@ -849,9 +849,8 @@ described one project made of both.
 
 **So a section just ahead of `# Knowledge Base` maps the workspace**
 (`workspace_map` in `projection.yaml`, written by
-`zend::files::workspace_map`): how a file tool names a file — the repository
-as `repo`, the path inside it as `path` — and that a file speaks only for its
-own repository, so files that seem to disagree may describe different ones;
+`zend::files::workspace_map`): that a path is relative to its repository, and
+that a file speaks only for its own repository, so files that seem to disagree may describe different ones;
 then each repository by name, what its README's title and opening paragraph
 say it is, and its main files, the seed's anchor documents. Naming the
 repositories was not enough on its own: a tour on 2026-12-22, every part
@@ -877,6 +876,35 @@ system on one page. Read first": a tour asked candle for that path, with
 - **Readdresses nothing.** The slot keeps everything after the map where it
   stands while the text fits, and the knowledge base's files are addressed
   behind their recorded frame (§3.5g), never behind the map.
+
+### 3.5i A turn with no tools is told so
+
+A turn whose tools dial is `none` was shown no tools and told nothing about
+them: its persona and its grounding only leave them out. The model took the gap
+for an oversight. "I don't have explicit tool definitions shown, but presumably
+there are file read/search tools available", it reasoned, and since the call
+marker is banned on such a turn it wrote calls in formats of its own, a few with
+invented results: 45 of the 120 answers of the light battery of 2026-12-24.
+
+The knowledge base was not the cause. The battery's arm with no files at all
+reached for a tool in 30 of 37 answers, against 45 of 120 with them. Asked 32
+direct questions under prompts that differ in one piece, no files in any:
+
+| System prompt | Reached for a tool |
+|---|---|
+| "You are a helpful assistant." | 2 of 32 |
+| the no-tools persona, stance and grounding | 12 of 32 |
+| the same and the workspace map, as it stood | 26 of 32 |
+| the same, the map's words about file tools taken out | 21 of 32 |
+| the same and the map as it stood, told it has no tools | 1 of 32 |
+
+**So the section `tools_none` stands where the tools would**, after `</tools>`,
+gated `depends_on_unconfigured: tools`: it says the turn has no tools, that a
+tool described in a file is the repository's and not the turn's, and to answer
+from what is in view, saying which part is not. It speaks of "this answer", not
+the conversation, whose other turns may have tools. The map names no tool, since
+it stands on every turn. The section's slot was taken out of the map's, so the
+knowledge base stands where it stood and no file is read at a new position.
 
 ### 3.6 Two orders: by relevance and by birth
 
