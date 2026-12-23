@@ -31,7 +31,7 @@
 - {song: "Avicii – Levels", id: 5UqCQaDshqbIk3pkhy4Pjg}
 - {song: "Dash Berlin, Emma Hewitt – Waiting", id: 72RRJIo4JeJgzZLWVBmTgt}
 - {song: "Ferry Corsten pres. Gouryella – Neba", id: 4ZK8vbkuvGevH9Voaw56iI}
-- {song: "Delerium – Silence", id: 6ERSDo9QS3aHBrayMtoOJ4}
+- {song: "Delerium – Silence", id: 08GQtNmMniTmNvW2tlPLPl}
 
 # The version ranked, chosen by hand: Spotify's search gives another first. The
 # extended one where there is one, for its longer way in and out.
@@ -112,6 +112,75 @@
 - {song: "Age Of Love – Age Of Love (Cosmic Gate Remix)", id: 6XliNkDMvNCbJ2dJjgdvp3}
 - {song: "Cosmic Gate – Fire Wire (Andrew Bayer Remix)", id: 3v1BIVTujPxL1PXjTvZp2c}
 
+# The extended mix of a song ranked by its radio edit or its plain name: the
+# same mix with its longer way in and out, a sung song's still sung.
+- {song: "Faithless – Insomnia (Radio Edit)", id: 4WAQc8xXKNinvCyV7SFt8D}
+- {song: "Montell Jordan – This Is How We Do It", id: 1poBO3pO6fkqPYG6n8J5cX}
+- {song: "Boney M. – Rasputin", id: 5jkFvD4UJrmdoezzT1FRoP}
+- {song: "Lionel Richie – All Night Long (All Night)", id: 3iEhpm51ZQ6HETqQ06Doky}
+- {song: "MK, Dom Dolla – Rhyme Dust", id: 1Aear2ZAGLvWWaPSuuGSNN}
+- {song: "Swedish House Mafia, Tinie Tempah – Miami 2 Ibiza", id: 2WllqX54FAK6Ejm74fa6Tu}
+- {song: "Basement Jaxx – Red Alert", id: 1lLacHBitnE9H4bdN3CefH}
+- {song: "Gorgon City, Vaults – All Four Walls", id: 5CGGivAphfUvN1FPvOmdyT}
+- {song: "Kungs, Cookin' On 3 Burners – This Girl", id: 5D1swG82nVVngZLHOLbe0V}
+- {song: "Ben Pearce – What I Might Do", id: 18Z9AEVQBtEXecEFoCc5N2}
+- {song: "CamelPhat, Elderbrook – Cola", id: 4VNlKYBs79XVz6W8cHeS2B}
+- {song: "Coldplay, Robin Schulz – A Sky Full of Stars - Robin Schulz Edit", id: 67X1qaDvAeH6vsG5iFiOyp}
+- {song: "Nightcrawlers – Push the Feeling On (Mk Dub Revisited Edit)", id: 1ZlBJ2hnetMFowruMhpVRY}
+- {song: "Supermode – Tell Me Why", id: 0zxUWZsgb9HX4WGYvUGkYF}
+- {song: "BURNS – Talamanca", id: 2aGkM4dYqBcL9cgPvtrUmd}
+- {song: "Lana Del Rey, Cedric Gervais – Summertime Sadness (Cedric Gervais Remix)", id: 1JuJhLRJJoO9BKNcbO4QkU}
+- {song: "Armand Van Helden – You Don't Know Me", id: 6j7Fdvi61J0qwjqh1OPeFM}
+- {song: "Mark Knight, Armand Van Helden – The Music Began To Play", id: 0eepN66rJdbYZ4IpGHJzNn}
+- {song: "Eric Prydz – Pjanoo (Radio Edit)", id: 0noVd1VU93X8TEZMmpR3yN}
+- {song: "Armin van Buuren – Therapy", id: 3SvboXI8aEsluY6hXrXu6y}
+- {song: "Whitney Houston – I Wanna Dance with Somebody (Who Loves Me)", id: 0t2GXtDTY7Vw9YtF5g89ON}
+- {song: "Sebastian Ingrosso, Tommy Trash – Reload", id: 2nBjdS6PwPpKPtg5IKHf3q}
+- {song: "Avicii – Hey Brother", id: 4f1PgGgzxo6fHH98jt1cK0}
+- {song: "Swedish House Mafia – Don't You Worry Child", id: 6o3HCF2T2iy8QkNxauobSn}
+- {song: "Alesso, Tove Lo – Heroes (We Could Be)", id: 3kxVcluB9F1EnOsWP6Lexh}
+- {song: "Swedish House Mafia – Save The World", id: 5gxAQAoVkOMQ6BRepBOKev}
+- {song: "Axwell, Sebastian Ingrosso, Steve Angello, Laidback Luke, Deborah Cox – Leave the World Behind", id: 73jg7bVVMpht7GF1QYVkl5}
+- {song: "Swedish House Mafia, Knife Party – Antidote", id: 5tEABkoXM42o2cigQwB5Zp}
+- {song: "Calvin Harris – Feel So Close", id: 0K40h9LfEW12p7kk35vT1Y}
+- {song: "Armin van Buuren, AVIAN GRAYS, Jordan Shaw – Something Real", id: 03jKddOqIOCyz5NNjh2DlP}
+- {song: "Rihanna – We Found Love", id: 00tsFy2o81n6eerZwgCwN0}
+- {song: "Delerium, Sarah McLachlan, Niels Van Gogh, Thomas Gold – Silence - Niels van Gogh vs Thomas Gold Remix [Radio Edit]", id: 64O2TXTlmmhYW5xDFo2GOx}
+- {song: "Michael Calfan – Resurrection (Axwell Re-Cut Club Version)", id: 6byaKxMUNVLoODRQfkqalx}
+- {song: "Gareth Emery, Christina Novelli – Concrete Angel", id: 4bNnvgvIT1kmE4fHaMOQdR}
+- {song: "Above & Beyond, Justine Suissa – Bigger Than All Of Us (Above & Beyond Club Mix)", id: 3FftKEMK35EcP0eQ9ezXAa}
+- {song: "Armin van Buuren – This Is What It Feels Like", id: 5TLaXbz0hm7fU8fcS0bzyB}
+- {song: "4 Strings – Take Me Away (Into the Night) (Vocal Mix)", id: 7qPdQj8fmjU4xJbqdYYTU5}
+- {song: "Andain – Beautiful Things", id: 1WOCm5zJr1opYMnej9qaBQ}
+- {song: "OceanLab – Satellite (Original Above & Beyond Mix)", id: 2xF5vsm3k0S4dVyIhLD5w3}
+- {song: "Sharam – PATT (Party All The Time) (Adam Beyer, Layton Giordani & Green Velvet Remix)", id: 0u41lLNlRavKKpLjWtrgMd}
+- {song: "Ferry Corsten – Radio Crash", id: 60BJh3vfwz8PIkH4vCLuwq}
+- {song: "Above & Beyond, Zoë Johnston – Quicksand (Don't Go)", id: 4IKSDXPVvUCJrIKpxrJAHj}
+- {song: "Sebastian Brandt – Ashes", id: 21KciQARcxrdutUcLI2tLH}
+- {song: "Above & Beyond, Zoë Johnston – Carry Me Home", id: 5zhxdllezMFJ37zBI6yeZE}
+- {song: "Orjan Nilsen – Between The Rays (Original Mix)", id: 7okWVxsFpSn99C3562wHmo}
+- {song: "Gaia – Status Excessu D", id: 1GMVe4pEN9EIpQfLJwRVSK}
+- {song: "Armin van Buuren – Shivers", id: 2puJRo8uTCdER0MUyXGFsb}
+- {song: "Motorcycle – As The Rush Comes", id: 1oWS4MT8yp7oUYCPmHsO5H}
+- {song: "Richard Durand – Sugarphoria", id: 44OUNMvjtP1FfJFvytoOZ0}
+- {song: "Markus Schulz – The New World", id: 2M0rfixI3cXV6CgtmgH0Ys}
+- {song: "Tinlicker, Robert Miles – Children (Edit Mix)", id: 6pEcWlCkpDEsh4LFja27A2}
+- {song: "System F – Solstice", id: 5QHC5XyyLnwjk4F8xVNewF}
+- {song: "Orjan Nilsen – Viking", id: 6XYay0R3Yi5XoNeqtPtmHf}
+- {song: "Armin van Buuren – Blah Blah Blah", id: 186gfZVHcmNYRJR2Gi7qPy}
+- {song: "RAM – RAMelia (Tribute To Amelia)", id: 1Da5kabhTEe6dT3FxRlgk4}
+- {song: "cassö, RAYE, D-Block Europe – Prada", id: 3nE36V8HdO9aOFV2zwlkDm}
+- {song: "Paul van Dyk – For An Angel", id: 2g2ObG4CPkpOSKLqffImGn}
+- {song: "Cosmic Gate – Exploration Of Space", id: 2Z0ear957HxdQZKc9uqDWj}
+- {song: "Rank 1 – L.E.D. There Be Light", id: 7GaEB6uDIJCbDbT2vsaSUr}
+- {song: "Veracocha – Carte Blanche", id: 2PhPJ9vuzmEqcI5cy0YZSS}
+- {song: "Simon Patterson, Lucy Pullin – The One", id: 7EXuFTdnLpXYD2gy3E6XnX}
+- {song: "Three Drives On A Vinyl – Greece 2000", id: 7pe7JWmS5Ek4pOiKcSU25H}
+- {song: "Richard Durand, Clara Yates – Million Stars", id: 1OjHrdzcLEhtjlTRUtOa6b}
+- {song: "Ferry Corsten, Cosmic Gate – Event Horizon", id: 1Ca5wBcr0iuB8iKMClvin9}
+- {song: "Markus Schulz – Remember This", id: 1RBnfaRyHBTNIIZJOWgGu6}
+- {song: "Push – Universal Nation (Tiësto Techrave Mix)", id: 4FNMvk8y6OVGiUzCg9SFIn, notes: "Played as the extended original: Tiësto's mix is not on Spotify."}
+
 # Substitutes: the song ranked is not on Spotify, and another stands in its
 # place.
 - {song: "Fatman Scoop, Crooklyn Clan – Where U @?", id: 2jGUAB6hKlzK0pZmZpQ02g, notes: "Played as Fatman Scoop's Be Faithful."}
@@ -122,16 +191,16 @@
 - {song: "Donell Jones – U Know What's Up", id: 5PMKzsUsTpZZGsCcJBuhP2, priority: high, bpm: 103, key: 1A, for: [yen]}
 - {song: "Ruff Endz – No More", id: 2WfhlEjoUII31H6imnQdvF, priority: high, bpm: 97, key: 3A, for: [yen]}
 - {song: "Tatyana Ali – Daydreamin'", id: 0ALJZXgutuN6F680E8lQPs, priority: high, for: [yen]}
-- {song: "SWV – Right Here", id: 7tUEDtHchueeUJTfEFEhii, priority: high, bpm: 94, key: 8A, for: [yen]}
+- {song: "SWV – Right Here", id: 4mKOsyXehMiOgcfGkVuQIa, priority: high, bpm: 94, key: 8A, for: [yen]}
 - {song: "2Pac – Changes", id: 1ofhfV90EnYhEr7Un2fWiv, priority: high, for: [yen]}
 - {song: "TLC – No Scrubs", id: 1KGi9sZVMeszgZOWivFpxs, priority: high, for: [yen]}
 - {song: "Crystal Waters – Gypsy Woman (La Da Dee)", id: 4UJ1AKSbXAbPlPVFe66wK7, priority: high, bpm: 120, key: 7A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
 - {song: "The Prodigy – Firestarter", id: 79CUrU5o2KAVDTNm4x3eGU, priority: high, bpm: 141.5, key: 1B, energy: 0.9, voice: vocal, for: [yen]}
 - {song: "Regard – Ride It", id: 2tnVG71enUj33Ic2nFN6kZ, priority: high, for: [yen]}
-- {song: "Zombie Nation – Kernkraft 400 (DJ Gius Remix)", id: 7g8cjrj0sXScNE727685JE, priority: high, bpm: 140, key: 2B, energy: 0.85, voice: instrumental, singalong: true, for: [yen]}
+- {song: "Zombie Nation – Kernkraft 400 (DJ Gius Remix)", id: 7hcVw6ZIwMYzupN5LFbAkV, priority: high, bpm: 140, key: 2B, energy: 0.85, voice: instrumental, singalong: true, for: [yen]}
 - {song: "Underworld – Born Slippy (Nuxx) (Radio Edit)", id: 7xQYVjs4wZNdCwO0EeAWMC, priority: high, bpm: 140, key: 6B, energy: 0.85, voice: vocal, for: [yen]}
 - {song: "Anyma, Argy, Son of Son – Voices In My Head", id: 7pS1ts9rfwuSOMu2kZkBZ7, priority: high, bpm: 128, key: 10B, for: [yen]}
-- {song: "Tiësto – Adagio For Strings", id: 487ie4UsWJaJLICX7GDBN3, priority: high, for: [yen]}
+- {song: "Tiësto – Adagio For Strings", id: 6TnnyFi6wLxV74NFpgNX0r, priority: high, for: [yen]}
 
 # Yen's songs, the coolest end.
 - {song: "Ready For The World – Love You Down", id: 6JYPFIVXYL3MkKfEfRSovu, priority: high, stage: r&b / soul, bpm: 65, key: 9A, energy: 0.4, voice: vocal, singalong: true, for: [yen]}
@@ -153,9 +222,9 @@
 - {song: "Olivia Dean – Man I Need", id: 1qbmS6ep2hbBRaEZFpn7BX, stage: r&b / soul, bpm: 119, key: 3B, energy: 0.55, voice: vocal, singalong: true, for: [yen]}
 - {song: "Kehlani – Folded", id: 6sTlzpJaFGkFQ4BNccmbW9, stage: r&b / soul, bpm: 136, key: 3B, energy: 0.5, voice: vocal, singalong: true, for: [yen]}
 - {song: "Desmond Dennis, SJ3 – Can You Stand the Rain", id: 2hNH4kcuVs9sKV7fWY1ELw, stage: r&b / soul, bpm: 73, key: 4A, energy: 0.3, voice: vocal, for: [yen], notes: "A slow cover of New Edition's song, which Yen also asked for: play one of the two."}
-- {song: "New Edition – Can You Stand The Rain", id: 1vbe9sh7U9vdMceAhitWr2, stage: r&b / soul, bpm: 143, key: 4B, energy: 0.35, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
+- {song: "New Edition – Can You Stand The Rain", id: 1BAjT9ZkfMXerkzWvBiTjb, stage: r&b / soul, bpm: 143, key: 4B, energy: 0.35, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
 - {song: "Hi-Five – I Like the Way (The Kissing Game)", id: 0u16RbrSY7DWF3WAr0aaZ3, stage: r&b / soul, bpm: 104, key: 3B, energy: 0.6, voice: vocal, singalong: true, for: [yen]}
-- {song: "Ralph Tresvant – Sensitivity", id: 3wY9vnTmLC4XVHHbbFmgj0, priority: high, stage: r&b / soul, bpm: 97, key: 3B, energy: 0.5, voice: vocal, for: [yen]}
+- {song: "Ralph Tresvant – Sensitivity", id: 4fSygt88o80IT33A1dbj3U, priority: high, stage: r&b / soul, bpm: 97, key: 3B, energy: 0.5, voice: vocal, for: [yen]}
 - {song: "Force M.D.'s – Tender Love", id: 6D527hFJzl1vWSzosEbyQk, stage: r&b / soul, bpm: 143, key: 4B, energy: 0.25, voice: vocal, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
 - {song: "Ciara, Chris Brown – How We Roll", id: 1m0qZIhHH1v0gKogp6l34W, stage: r&b / soul, bpm: 96, key: 1A, energy: 0.6, voice: vocal, for: [yen]}
 - {song: "Trey Songz – Can't Help but Wait", id: 5k3VjTwIsOjQ2woGz3Yx71, stage: r&b / soul, bpm: 95, key: 1A, energy: 0.5, voice: vocal, singalong: true, for: [yen]}
@@ -216,7 +285,7 @@
 - {song: "Prince Royce – Corazón Sin Cara", id: 0u4N6w5lBw5xMrzJitRWUo, stage: pop / disco, bpm: 127, key: 1B, energy: 0.55, voice: vocal, for: [yen], notes: "Bachata, in Spanish."}
 - {song: "DJ Goja, Jason Derulo, Melody – Mi Chico - Official - Jason Derulo x Melody", id: 6c2ZcdXHkEFdsNArdJXrHX, stage: pop / disco, energy: 0.7, voice: vocal, for: [yen]}
 - {song: "MIN – Trên Tình Bạn Dưới Tình Yêu", id: 46DiCDUqxQMUU6fSpBvSRG, stage: pop / disco, bpm: 109, key: 7A, energy: 0.7, voice: vocal, singalong: true, for: [yen], notes: "Vietnamese pop."}
-- {song: "Janet Jackson, Luther Vandross, Bell Biv DeVoe, Ralph Tresvant – The Best Things In Life Are Free - Classic 7\" With Rap", id: 2YPfGRDRBBd48PXIbmlgO4, stage: pop / disco, bpm: 121, key: 11B, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
+- {song: "Janet Jackson, Luther Vandross, Bell Biv DeVoe, Ralph Tresvant – The Best Things In Life Are Free - Classic 7\" With Rap", id: 5EAL72gNL9Sgcxmmzm3HHm, stage: pop / disco, bpm: 121, key: 11B, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
 - {song: "The Kid LAROI, Justin Bieber – STAY (with Justin Bieber)", id: 567e29TDzLwZwfDuEpGTwo, stage: pop / disco, bpm: 170, key: 3B, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
 - {song: "Tate McRae – greedy", id: 3rUGC1vUpkDG9CZFHMur1t, stage: pop / disco, bpm: 111, key: 11A, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
 - {song: "Tate McRae, F1 The Album – Just Keep Watching (From F1® The Movie)", id: 2yWlGEgEfPot0lv3OAjuG3, stage: pop / disco, bpm: 130, key: 8A, energy: 0.8, voice: vocal, for: [yen]}
@@ -233,23 +302,23 @@
 - {song: "VENDØME – Tell Me", id: 5SgcnKyNY4Y62u9kjqOm3X, stage: house, energy: 0.7, for: [yen]}
 - {song: "Mizmo – Hello (The Sun Is Up Where Are You)", id: 3RzMm7UF45THfWav8wVdQa, stage: house, energy: 0.7, for: [yen]}
 - {song: "The Second Voice – LET ME BE", id: 3Ggrf13afYb41oxbnpafPR, stage: house, energy: 0.65, for: [yen]}
-- {song: "Sonny Fodera, Jazzy, D.O.D – Somedays", id: 3wo3d0I5H8KjkwGvnz8WbB, stage: house, bpm: 128, key: 9A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
-- {song: "CeCe Peniston – Finally", id: 0uqvSVhGgQTIdj9G51vhvv, stage: house, bpm: 120, key: 9B, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
+- {song: "Sonny Fodera, Jazzy, D.O.D – Somedays", id: 1UDQDsMW3UdZBj0aqZK5gs, stage: house, bpm: 128, key: 9A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
+- {song: "CeCe Peniston – Finally", id: 4ittLrABpdawPHaAstBMHw, stage: house, bpm: 120, key: 9B, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
 - {song: "HUGEL, Ultra Naté – Movin' To The Sun", id: 25DgjoTlKK8KjstM4cZ8L2, stage: house, energy: 0.75, voice: vocal, for: [yen]}
 - {song: "HUGEL, SOLTO (FR) – Jamaican (Bam Bam)", id: 7e4zDInS6tA2jwzphvs2Ay, stage: house, energy: 0.75, voice: vocal, for: [yen]}
 - {song: "HUGEL, Topic, Arash, Daecolm – I Adore You (feat. Daecolm)", id: 5nPbKG04fhLkIAjcPFaZq7, stage: house, bpm: 120, key: 10A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
 - {song: "Craig David – Rewind", id: 5hultE7GeExA3RkTvtsear, priority: high, stage: house, bpm: 130, key: 10A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
-- {song: "Robin S, StoneBridge, Nick Nice – Show Me Love - Radio Mix", id: 1WFb55zIByQCLBI0nlVo5g, stage: house, bpm: 120, key: 7B, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
+- {song: "Robin S, StoneBridge, Nick Nice – Show Me Love - Radio Mix", id: 7nmvwosdapB8Bro5uIM7n2, stage: house, bpm: 120, key: 7B, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
 - {song: "Mylo – Drop the Pressure", id: 0IVVCvZYhPEWzAvp6ZMhUh, stage: house, energy: 0.8, voice: vocal, for: [yen]}
-- {song: "Daft Punk – One More Time - Radio Edit", id: 0ijhkvBpA7OBlY4clWSUZw, stage: house, bpm: 123, key: 10B, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
-- {song: "Roger Sanchez – Another Chance - Radio Edit", id: 0EoGXXi91KSqAIY7SSgizW, stage: house, bpm: 130, key: 5B, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
+- {song: "Daft Punk – One More Time - Radio Edit", id: 0DiWol3AO6WpXZgp0goxAV, stage: house, bpm: 123, key: 10B, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
+- {song: "Roger Sanchez – Another Chance - Radio Edit", id: 08fMRujpKhEDTanKN9l2ud, stage: house, bpm: 130, key: 5B, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
 
 # Yen's songs, dance.
 - {song: "The Chemical Brothers, Q-Tip – Galvanize", id: 4bz7uB4edifWKJXSDxwHcs, priority: high, stage: dance / edm, bpm: 104, key: 9B, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
-- {song: "Dimitri Vegas & Like Mike, Tiësto, Dido, W&W – Thank You (Not So Bad)", id: 09CnYHiZ5jGT1wr1TXJ9Zt, stage: dance / edm, bpm: 150, key: 1B, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
+- {song: "Dimitri Vegas & Like Mike, Tiësto, Dido, W&W – Thank You (Not So Bad)", id: 1snDbD1L2yTSgRvyG3aNH8, stage: dance / edm, bpm: 150, key: 1B, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
 - {song: "Alan Walker – Faded", id: 7gHs73wELdeycvS48JfIos, priority: high, stage: dance / edm, bpm: 90, key: 2B, energy: 0.65, voice: vocal, singalong: true, for: [yen]}
 - {song: "Martin Garrix, Bebe Rexha – In the Name of Love", id: 23L5CiUhw2jV1OIMwthR3S, stage: dance / edm, bpm: 134, key: 9A, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
-- {song: "Tim Berg, Avicii – Seek Bromance - Avicii Vocal Edit", id: 7tSO7DrrYpiMXX3zM4b3oM, stage: dance / edm, bpm: 126, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
+- {song: "Tim Berg, Avicii – Seek Bromance - Avicii Vocal Edit", id: 3qWgapwjvSqFI3w5gftxj8, stage: dance / edm, bpm: 126, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
 - {song: "Mochiii, Domino – Cánh Hoa Héo Tàn - Domino Remix", id: 5cY01Gpd3FrBbgGmOtSsyW, stage: dance / edm, bpm: 136, key: 3A, energy: 0.75, voice: vocal, for: [yen], notes: "Vietnamese, remixed for the floor."}
 - {song: "Mochiii, Zenky – Hạt Mưa Vương Vấn - Zenky Remix", id: 6jjor8PTgh4zQQY6hcW2fL, stage: dance / edm, energy: 0.75, voice: vocal, for: [yen], notes: "Vietnamese, remixed for the floor."}
 - {song: "Hoàng Thùy Linh, Cukak – See Tình - Cukak Remix", id: 2QqUfCa7GbxQm6gB3K4hhi, stage: dance / edm, bpm: 128, key: 5A, energy: 0.8, voice: vocal, singalong: true, for: [yen], notes: "Vietnamese, and known far outside Vietnam."}
@@ -258,8 +327,8 @@
 - {song: "The Prodigy – Breathe", id: 0Ja4hLKiUSw01E01pJ1yGr, stage: dance / edm, bpm: 130, key: 11B, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
 - {song: "Bomfunk MC's – Freestyler", id: 47xLbuUdmD03ATrke934S1, stage: dance / edm, bpm: 164, key: 10A, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
 - {song: "Clean Bandit, Elley Duhé – Don't Leave Me Lonely", id: 4uZKz3TLaSEY4vVb86jyAp, stage: dance / edm, bpm: 140, key: 11A, energy: 0.7, voice: vocal, for: [yen]}
-- {song: "Tiësto, Dimitri Vegas & Like Mike, Gabry Ponte – Mockingbird", id: 2x4JC9TxW2LACuuxbsncfG, stage: dance / edm, bpm: 155, key: 11A, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
-- {song: "Calvin Harris, Kelis – Bounce (feat. Kelis) - Radio Edit", id: 36cmM3MBMWWCFIiQ90U4J8, stage: dance / edm, bpm: 128, key: 7A, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
+- {song: "Tiësto, Dimitri Vegas & Like Mike, Gabry Ponte – Mockingbird", id: 7r7tlR9XzxJhaWxCmcakFy, stage: dance / edm, bpm: 155, key: 11A, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
+- {song: "Calvin Harris, Kelis – Bounce (feat. Kelis) - Radio Edit", id: 5t55aiK3plRbnXRcn20ImW, stage: dance / edm, bpm: 128, key: 7A, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
 - {song: "Wynter Gordon – Dirty Talk", id: 0MX8RxbgtZWRGZRE0Z6zNS, stage: dance / edm, bpm: 130, key: 1B, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
 - {song: "Major Lazer, AFROJACK, Vybz Kartel – Pon De Floor", id: 6z01Kn3lQuXdGZ4xK2pj9f, stage: dance / edm, energy: 0.85, voice: vocal, for: [yen]}
 - {song: "Daniel Bedingfield, D'N'D Productions – Gotta Get Thru This - D'N'D Radio Edit", id: 4wIOMZhMekKeDs0jRIbTxb, stage: dance / edm, bpm: 134, key: 6A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
@@ -275,8 +344,8 @@
 # Yen's songs, the trance end.
 - {song: "Anyma, Rebūke – Syren", id: 3hGXZKj3lYKKRQtKE8XN55, stage: trance / techno, bpm: 125, key: 3A, energy: 0.8, voice: instrumental, for: [yen]}
 - {song: "Anyma, LISA – Bad Angel (with LISA)", id: 4QR40LqFAbMdabh4AoZJGZ, stage: trance / techno, bpm: 128, key: 4A, energy: 0.8, voice: vocal, for: [yen]}
-- {song: "Robert Miles – Children", id: 4wtR6HB3XekEengMX17cpc, priority: high, stage: trance / techno, bpm: 137, key: 8B, energy: 0.75, voice: instrumental, for: [yen]}
+- {song: "Robert Miles – Children", id: 7cEkyAXkwXCxTR3IKE0XHu, priority: high, stage: trance / techno, bpm: 137, key: 8B, energy: 0.75, voice: instrumental, for: [yen]}
 - {song: "Alice Deejay – Better Off Alone", id: 4u4JMXuhg94qU88lzeiiuq, stage: trance / techno, bpm: 137, key: 1A, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
 - {song: "Interactive – Forever Young", id: 4o1Vxxh1L1Bbpmu94UOcvI, stage: trance / techno, bpm: 160, key: 8B, energy: 0.9, voice: vocal, singalong: true, for: [yen]}
 - {song: "Scooter – The Logical Song (Radio Edit)", id: 1kYsjscGQNV581Q1Jyk1Us, stage: trance / techno, energy: 0.9, voice: vocal, singalong: true, for: [yen]}
-- {song: "Darude – Sandstorm", id: 3dxDj8pDPlIHCIrUPXuCeG, stage: trance / techno, bpm: 136, key: 10A, energy: 0.9, voice: instrumental, singalong: true, for: [yen]}
+- {song: "Darude – Sandstorm", id: 3gyYkQZkgJ3skbCmseIK7P, stage: trance / techno, bpm: 136, key: 10A, energy: 0.9, voice: instrumental, singalong: true, for: [yen]}
