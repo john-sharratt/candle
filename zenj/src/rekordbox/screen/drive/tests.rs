@@ -214,26 +214,49 @@ fn a_dialog_is_closed_by_a_safe_button() {
 }
 
 /// **What rekordbox opens with is cleared** (A6), as on BlackWorld
-/// 2026-12-23: the tutorial by its cross, nothing in it clicked; the STEMS
-/// data answered `Yes`, though Escape and `No` would close it, since both
-/// switch stems off.
+/// 2026-12-23: the STEMS data's question is modal, so the tutorial in front
+/// of it takes nothing until it is answered — `Yes`, and never by the Escape
+/// meant for the tutorial, since that and `No` switch stems off; then the
+/// tutorial by its cross, nothing in it clicked.
 #[test]
 fn what_rekordbox_opens_with_is_cleared() {
     let mut d = drive();
-    d.ui.dialogs.push(Dialog::new(
-        "INFO",
+    let mut stems = Dialog::new(
+        "",
         &["No data for STEMS Engine.", "Do you want to download it?"],
         true,
         &["Yes", "No"],
-    ));
+    );
+    stems.modal = true;
+    stems.at = Rect::new(1700, 60, 866, 336);
+    d.ui.dialogs.push(stems);
     let mut tutorial = Dialog::new("Tutorial", &["rekordbox tutorial"], false, &["2. Mix"]);
     tutorial.cross = true;
     d.ui.dialogs.push(tutorial);
     assert_eq!(
         d.dismiss(),
-        Ok(vec!["Tutorial".to_string(), "INFO".to_string()])
+        Ok(vec!["".to_string(), "Tutorial".to_string()])
     );
     assert_eq!(d.ui.answered, ["Yes"]);
+}
+
+/// **A modal dialog behind another is closed first**: the one in front does
+/// not go, so the one that holds it up is tried.
+#[test]
+fn a_modal_dialog_behind_another_is_closed() {
+    let mut d = drive();
+    let mut asks = Dialog::new("Analysis", &["Analysing"], false, &["OK"]);
+    asks.modal = true;
+    asks.at = Rect::new(1700, 60, 866, 336);
+    d.ui.dialogs.push(asks);
+    let mut tutorial = Dialog::new("Tutorial", &["rekordbox tutorial"], false, &["2. Mix"]);
+    tutorial.cross = true;
+    d.ui.dialogs.push(tutorial);
+    assert_eq!(
+        d.dismiss(),
+        Ok(vec!["Analysis".to_string(), "Tutorial".to_string()])
+    );
+    assert_eq!(d.ui.answered, ["OK"]);
 }
 
 /// **A dialog whose only way out is Exit is left, and said** (A6): rekordbox

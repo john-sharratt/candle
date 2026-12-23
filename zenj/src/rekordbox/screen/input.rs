@@ -90,8 +90,9 @@ mod windows_input {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, PostMessageW, SetForegroundWindow, ShowWindow,
-        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
+        GetWindowThreadProcessId, IsIconic, PostMessageW, SetForegroundWindow, SetWindowPos,
+        ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
         WM_CLOSE,
     };
 
@@ -120,6 +121,8 @@ mod windows_input {
 
     /// How long rekordbox is given to come to the front.
     const RAISED_WITHIN: Duration = Duration::from_millis(600);
+    /// The most windows cleared from over one point.
+    const COVERS: usize = 6;
 
     /// `exe`'s window at screen point (`x`, `y`) brought to the front, as a
     /// click on its taskbar button would, and what shows there checked: a
@@ -134,21 +137,27 @@ mod windows_input {
             .into_iter()
             .find(|(_, r)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
             .ok_or_else(|| format!("no rekordbox window at {x},{y}"))?;
-        front(hwnd);
-        let start = Instant::now();
-        while shows(exe, x, y).is_err() {
-            if start.elapsed() >= RAISED_WITHIN {
-                uncover(exe, x, y)?;
-                front(hwnd);
-                return shows(exe, x, y);
+        for _ in 0..COVERS {
+            front(hwnd);
+            let start = Instant::now();
+            while start.elapsed() < RAISED_WITHIN {
+                if shows(exe, x, y).is_ok() {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(30));
             }
-            thread::sleep(Duration::from_millis(30));
+            uncover(exe, x, y)?;
         }
-        Ok(())
+        front(hwnd);
+        shows(exe, x, y)
     }
 
     /// `hwnd` brought to the front, restored if minimised, and given the
-    /// keyboard.
+    /// keyboard. Windows may refuse a background process the foreground, and
+    /// then leaves the window where it lay — under ZenJ's own full-screen
+    /// window, on BlackWorld — so it is first put above every other by its
+    /// place in the stack, which needs no leave: among the windows kept on
+    /// top, and at once back among the rest, at their head.
     pub(crate) fn front(hwnd: HWND) {
         // SAFETY: a window found a moment ago, and the foreground window's
         // thread; each call fails, harmlessly, on a window gone since. The
@@ -156,6 +165,10 @@ mod windows_input {
         unsafe {
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
+            }
+            for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                let as_it_is = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                SetWindowPos(hwnd, place, 0, 0, 0, 0, as_it_is);
             }
             let front = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
             let me = GetCurrentThreadId();
@@ -189,9 +202,16 @@ mod windows_input {
 
     /// Escape pressed in the window `title` of `exe`'s, brought to the front
     /// and not clicked: a click in its middle would press what lies there.
+    /// Not pressed when Windows gives that window no keyboard: another would
+    /// take it.
     pub fn escape_in(exe: &str, title: &str, at: Rect) -> Result<(), String> {
-        front(window(exe, title, at)?);
-        escape()
+        let hwnd = window(exe, title, at)?;
+        front(hwnd);
+        // SAFETY: a query with no pointers.
+        match unsafe { GetForegroundWindow() } == hwnd {
+            true => escape(),
+            false => Ok(()),
+        }
     }
 
     /// The window `title` of `exe`'s asked to close, as the cross in its

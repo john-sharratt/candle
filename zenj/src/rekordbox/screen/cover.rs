@@ -139,8 +139,6 @@ mod windows_cover {
 
     /// How long a window is given to go once it is cleared.
     const GONE_WITHIN: Duration = Duration::from_millis(1200);
-    /// The most windows cleared for one point.
-    const MOST: usize = 6;
 
     /// `hwnd` as a cover.
     fn cover(hwnd: HWND) -> Cover {
@@ -265,54 +263,49 @@ mod windows_cover {
         }
     }
 
-    /// What covers `exe` at screen point (`x`, `y`) cleared, a window at a
-    /// time; what was cleared, or the window that stays and why.
-    pub fn uncover(exe: &str, x: i32, y: i32) -> Result<Vec<Cover>, String> {
-        let mut cleared: Vec<Cover> = Vec::new();
-        for _ in 0..MOST {
-            if clear(exe, x, y) {
-                return Ok(cleared);
-            }
-            let top = root_at(x, y);
-            let mut front = over(exe)?;
-            // Only what shows at the point is in the way, or the dialog of
-            // Windows' own it is the dim layer of: a program's window over
-            // another part of rekordbox is left where it is.
-            let here = cover(top);
-            match dims(&here) {
-                true => {
-                    front.retain(|(_, c)| c.pid != id() && way(c, id()) != Way::Minimise);
-                }
-                false => front.retain(|(h, _)| *h == top),
-            }
-            if front.is_empty() {
-                front.push((top, here));
-            }
-            let covers: Vec<Cover> = front.iter().map(|(_, c)| c.clone()).collect();
-            let c = first(&covers).expect("one at least").clone();
-            let hwnd = front
-                .iter()
-                .find(|(_, f)| *f == c)
-                .map(|(h, _)| *h)
-                .expect("found among them");
-            let w = way(&c, id());
-            act(hwnd, w).map_err(|why| format!("{} covers rekordbox: {why}", c.said()))?;
-            let start = Instant::now();
-            while stands(hwnd) && !clear(exe, x, y) {
-                if start.elapsed() >= GONE_WITHIN {
-                    return Err(format!(
-                        "{} covers rekordbox and did not go ({w:?})",
-                        c.said()
-                    ));
-                }
-                thread::sleep(Duration::from_millis(40));
-            }
-            tracing::info!(window = c.said(), way = ?w, "cleared from in front of rekordbox");
-            cleared.push(c);
+    /// The window that covers `exe` at screen point (`x`, `y`) cleared, or
+    /// why it stays. What it covered may be another's: rekordbox is raised
+    /// again after it.
+    pub fn uncover(exe: &str, x: i32, y: i32) -> Result<(), String> {
+        if clear(exe, x, y) {
+            return Ok(());
         }
-        Err(format!(
-            "{MOST} windows were cleared from in front of rekordbox and more came"
-        ))
+        let top = root_at(x, y);
+        let mut front = over(exe)?;
+        // Only what shows at the point is in the way, or the dialog of
+        // Windows' own it is the dim layer of: a program's window over
+        // another part of rekordbox is left where it is.
+        let here = cover(top);
+        match dims(&here) {
+            true => {
+                front.retain(|(_, c)| c.pid != id() && way(c, id()) != Way::Minimise);
+            }
+            false => front.retain(|(h, _)| *h == top),
+        }
+        if front.is_empty() {
+            front.push((top, here));
+        }
+        let covers: Vec<Cover> = front.iter().map(|(_, c)| c.clone()).collect();
+        let c = first(&covers).expect("one at least").clone();
+        let hwnd = front
+            .iter()
+            .find(|(_, f)| *f == c)
+            .map(|(h, _)| *h)
+            .expect("found among them");
+        let w = way(&c, id());
+        act(hwnd, w).map_err(|why| format!("{} covers rekordbox: {why}", c.said()))?;
+        let start = Instant::now();
+        while stands(hwnd) && !clear(exe, x, y) {
+            if start.elapsed() >= GONE_WITHIN {
+                return Err(format!(
+                    "{} covers rekordbox and did not go ({w:?})",
+                    c.said()
+                ));
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        tracing::info!(window = c.said(), way = ?w, "cleared from in front of rekordbox");
+        Ok(())
     }
 }
 

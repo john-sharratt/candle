@@ -162,11 +162,11 @@ fn command(exe: &str, what: &str, args: &Value) -> Option<Answer> {
     })
 }
 
-/// Whether `args` ask for the whole desktop, not rekordbox's windows alone.
+/// Whether `args` ask for the whole desktop, not rekordbox's windows alone:
+/// `true`, or the word, as a caller holding an older definition sends it.
 fn of_desktop(args: &Value) -> bool {
     args.get("desktop")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
+        .is_some_and(|d| d.as_bool().unwrap_or(d.as_str() == Some("true")))
 }
 
 /// A click where `args` say on what stands in front of rekordbox.

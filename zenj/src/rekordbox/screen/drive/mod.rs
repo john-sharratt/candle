@@ -177,6 +177,40 @@ fn text_in(view: &View, r: Rect) -> Vec<String> {
         .collect()
 }
 
+/// Dialog `d` of `v` as a fault: its title and its words.
+fn said(v: &View, d: &Shown) -> Fault {
+    Fault::Dialog {
+        title: d.title.clone(),
+        text: text_in(v, d.at),
+    }
+}
+
+/// Where dialog `d` of `v` has a button of one of `words`. A button is a line
+/// of its own, its words those asked for exactly: "No" is not found inside
+/// another word.
+fn button(v: &View, d: &Shown, words: &[&str]) -> Option<(i32, i32)> {
+    v.read
+        .lines
+        .iter()
+        .filter(|l| inside(d.at, l.at))
+        .find(|l| words.iter().any(|w| plain(w) == plain(&l.text)))
+        .map(|l| l.at.centre())
+}
+
+/// The button that answers dialog `d` of `v`, if it is one of [`ANSWERS`].
+fn answer(v: &View, d: &Shown) -> Option<&'static str> {
+    let said = text_in(v, d.at);
+    let holds = |words: &str| {
+        std::iter::once(&d.title)
+            .chain(&said)
+            .any(|t| plain(t).contains(&plain(words)))
+    };
+    ANSWERS
+        .iter()
+        .find(|(words, _)| holds(words))
+        .map(|(_, with)| *with)
+}
+
 /// Whether `r` begins inside `of`.
 fn inside(of: Rect, r: Rect) -> bool {
     r.x >= of.x && r.y >= of.y && r.x < of.x + of.w && r.y < of.y + of.h
@@ -238,65 +272,80 @@ impl<U: Ui> Drive<U> {
         Ok(!dialogs(&v.windows).into_iter().any(|x| x == d))
     }
 
-    /// Every dialog in front closed; their titles. One of [`ANSWERS`] is
-    /// answered; another is closed by its cross, else by Escape, else by a
-    /// button that closes without harm. One with none of them is a fault.
+    /// Every dialog in front closed; their titles. A modal one holds the
+    /// others up — their crosses do nothing, and Escape meant for one of them
+    /// is the modal one's — so those of [`ANSWERS`] are answered before any
+    /// other is touched, and of the rest each is tried until one goes. None
+    /// that goes is a fault, the frontmost's.
     pub fn dismiss(&mut self) -> Result<Vec<String>, Fault> {
         let mut closed = Vec::new();
         for _ in 0..DIALOGS {
             let v = self.view()?;
-            let Some(d): Option<Shown> = dialogs(&v.windows).first().map(|d| (*d).clone()) else {
+            let up: Vec<Shown> = dialogs(&v.windows).into_iter().cloned().collect();
+            if up.is_empty() {
                 return Ok(closed);
-            };
-            let said = text_in(&v, d.at);
-            // A button is a line of its own, its words those asked for
-            // exactly: "No" is not found inside another word.
-            let button = |words: &[&str]| {
-                v.read
-                    .lines
-                    .iter()
-                    .filter(|l| inside(d.at, l.at))
-                    .find(|l| words.iter().any(|w| plain(w) == plain(&l.text)))
-                    .map(|l| l.at.centre())
-            };
-            let holds = |words: &str| {
-                std::iter::once(&d.title)
-                    .chain(&said)
-                    .any(|t| plain(t).contains(&plain(words)))
-            };
-            let answer = ANSWERS.iter().find(|(words, _)| holds(words));
-            let safe = button(&SAFE);
-            let stuck = Fault::Dialog {
-                title: d.title.clone(),
-                text: said.clone(),
-            };
-            let done = if let Some((_, with)) = answer {
-                self.click(button(&[with]).ok_or(stuck.clone())?)?;
-                self.gone(&d)?
-            } else if safe.is_none() && button(&[QUITS]).is_some() {
-                return Err(stuck);
-            } else {
-                self.ui.close(&d).map_err(Fault::Ui)?;
-                let mut gone = self.gone(&d)?;
-                if !gone {
-                    self.ui.escape(&d).map_err(Fault::Ui)?;
-                    gone = self.gone(&d)?;
-                }
-                if !gone {
-                    self.click(safe.ok_or(stuck)?)?;
-                    gone = self.gone(&d)?;
-                }
-                gone
-            };
-            if !done {
-                return Err(Fault::NoEffect(format!(
-                    "closing the dialog \"{}\"",
-                    d.title
-                )));
             }
-            closed.push(d.title.clone());
+            if let Some((d, with)) = up.iter().find_map(|d| Some((d, answer(&v, d)?))) {
+                self.answer_with(&v, d, with)?;
+                closed.push(d.title.clone());
+                continue;
+            }
+            let mut stays = None;
+            let mut went = None;
+            for d in &up {
+                match self.shut(&v, d) {
+                    Ok(()) => {
+                        went = Some(d.title.clone());
+                        break;
+                    }
+                    Err(f) => stays = stays.or(Some(f)),
+                }
+            }
+            match (went, stays) {
+                (Some(title), _) => closed.push(title),
+                (None, Some(f)) => return Err(f),
+                (None, None) => break,
+            }
         }
         Err(Fault::NoEffect("closing rekordbox's dialogs".into()))
+    }
+
+    /// Dialog `d` of `v` answered by its button `with`: it has gone, or no
+    /// longer asks — rekordbox may put what follows in the same window.
+    fn answer_with(&mut self, v: &View, d: &Shown, with: &str) -> Result<(), Fault> {
+        self.click(button(v, d, &[with]).ok_or_else(|| said(v, d))?)?;
+        self.ui.wait(SETTLE_MS);
+        let after = self.view()?;
+        let asks = dialogs(&after.windows)
+            .into_iter()
+            .any(|x| x == d && answer(&after, x).is_some());
+        match asks {
+            false => Ok(()),
+            true => Err(said(v, d)),
+        }
+    }
+
+    /// Dialog `d` of `v` closed: by its cross, else by Escape, else by a
+    /// button that closes without harm. One with none of them, or whose cross
+    /// may quit rekordbox, is a fault.
+    fn shut(&mut self, v: &View, d: &Shown) -> Result<(), Fault> {
+        let safe = button(v, d, &SAFE);
+        if safe.is_none() && button(v, d, &[QUITS]).is_some() {
+            return Err(said(v, d));
+        }
+        self.ui.close(d).map_err(Fault::Ui)?;
+        if self.gone(d)? {
+            return Ok(());
+        }
+        self.ui.escape(d).map_err(Fault::Ui)?;
+        if self.gone(d)? {
+            return Ok(());
+        }
+        self.click(safe.ok_or_else(|| said(v, d))?)?;
+        match self.gone(d)? {
+            true => Ok(()),
+            false => Err(said(v, d)),
+        }
     }
 
     /// Whether `view` shows `source`'s tree; signed out is a fault. The

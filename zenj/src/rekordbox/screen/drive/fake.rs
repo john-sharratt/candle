@@ -68,6 +68,9 @@ pub struct Dialog {
     pub escape: bool,
     /// Whether the cross in its title bar closes it.
     pub cross: bool,
+    /// Whether it holds the others up: they take nothing, and Escape is its.
+    pub modal: bool,
+    pub at: Rect,
     pub buttons: Vec<String>,
 }
 
@@ -78,6 +81,8 @@ impl Dialog {
             says: says.iter().map(|s| s.to_string()).collect(),
             escape,
             cross: false,
+            modal: false,
+            at: DIALOG_AT,
             buttons: buttons.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -101,7 +106,7 @@ pub struct Fake {
     pub focus: Option<String>,
     pub selected: Option<String>,
     pub dialogs: Vec<Dialog>,
-    /// Each dialog's button pressed, in turn.
+    /// Each dialog's button pressed, or the Escape it took, in turn.
     pub answered: Vec<String>,
     /// A dialog that comes up at the given click.
     pub dialog_at_click: Option<(u32, Dialog)>,
@@ -337,31 +342,33 @@ impl Fake {
             lines.push(line(t, TITLE_X, y));
             lines.push(line(a, ARTIST_X, y));
         }
-        // A dialog hides what lies behind it.
-        if !self.dialogs.is_empty() {
-            let d = DIALOG_AT;
+        for d in &self.dialogs {
+            // A dialog hides what lies behind it.
+            let r = d.at;
             lines.retain(|l| {
-                l.at.x + l.at.w < d.x
-                    || l.at.x > d.x + d.w
-                    || l.at.y + l.at.h < d.y
-                    || l.at.y > d.y + d.h
+                l.at.x + l.at.w < r.x
+                    || l.at.x > r.x + r.w
+                    || l.at.y + l.at.h < r.y
+                    || l.at.y > r.y + r.h
             });
-        }
-        // Dialogs stand in one place, the last up hiding those before it.
-        if let Some(d) = self.dialogs.last() {
-            lines.push(line(&d.title, DIALOG_AT.x + 400, DIALOG_AT.y + 20));
+            lines.push(line(&d.title, r.x + 400, r.y + 20));
             for (i, s) in d.says.iter().enumerate() {
-                lines.push(line(s, DIALOG_AT.x + 100, DIALOG_AT.y + 70 + 30 * i as i32));
+                lines.push(line(s, r.x + 100, r.y + 70 + 30 * i as i32));
             }
             for (i, b) in d.buttons.iter().enumerate() {
-                lines.push(line(
-                    b,
-                    DIALOG_AT.x + 300 + 150 * i as i32,
-                    DIALOG_AT.y + 290,
-                ));
+                lines.push(line(b, r.x + 300 + 150 * i as i32, r.y + 290));
             }
         }
         Read { lines }
+    }
+
+    /// The dialog that takes what is done to the one at `at`, by its place
+    /// in `dialogs`: that one, unless a modal one is up.
+    fn taker(&self, at: Rect) -> Option<usize> {
+        self.dialogs
+            .iter()
+            .rposition(|d| d.modal)
+            .or_else(|| self.dialogs.iter().rposition(|d| d.at == at))
     }
 
     fn windows(&self) -> Vec<Shown> {
@@ -372,7 +379,7 @@ impl Fake {
             .map(|d| Shown {
                 title: d.title.clone(),
                 class: "JUCE".into(),
-                at: DIALOG_AT,
+                at: d.at,
             })
             .collect();
         out.push(Shown {
@@ -385,14 +392,21 @@ impl Fake {
 
     /// What a click at (`x`, `y`) does, when it takes.
     fn act(&mut self, x: i32, y: i32) {
-        if let Some(d) = self.dialogs.last() {
+        if !self.dialogs.is_empty() {
+            let on = self.dialogs.iter().rposition(|d| {
+                x >= d.at.x && x < d.at.x + d.at.w && y >= d.at.y && y < d.at.y + d.at.h
+            });
+            let Some(n) = on.filter(|n| self.taker(self.dialogs[*n].at) == Some(*n)) else {
+                return;
+            };
+            let d = &self.dialogs[n];
             let hit = d.buttons.iter().enumerate().find(|(i, b)| {
-                let r = line(b, DIALOG_AT.x + 300 + 150 * *i as i32, DIALOG_AT.y + 290).at;
+                let r = line(b, d.at.x + 300 + 150 * *i as i32, d.at.y + 290).at;
                 x >= r.x && x <= r.x + r.w && (y - r.y).abs() <= 8
             });
             if let Some((_, b)) = hit {
                 self.answered.push(b.clone());
-                self.dialogs.pop();
+                self.dialogs.remove(n);
             }
             return;
         }
@@ -515,16 +529,18 @@ impl Ui for Fake {
         Ok(())
     }
 
-    fn close(&mut self, _d: &Shown) -> Result<(), String> {
-        if self.dialogs.last().is_some_and(|d| d.cross) {
-            self.dialogs.pop();
+    fn close(&mut self, d: &Shown) -> Result<(), String> {
+        let n = self.taker(d.at);
+        if let Some(n) = n.filter(|n| self.dialogs[*n].at == d.at && self.dialogs[*n].cross) {
+            self.dialogs.remove(n);
         }
         Ok(())
     }
 
-    fn escape(&mut self, _d: &Shown) -> Result<(), String> {
-        if self.dialogs.last().is_some_and(|d| d.escape) {
-            self.dialogs.pop();
+    fn escape(&mut self, d: &Shown) -> Result<(), String> {
+        if let Some(n) = self.taker(d.at).filter(|n| self.dialogs[*n].escape) {
+            self.answered.push("Escape".into());
+            self.dialogs.remove(n);
         }
         Ok(())
     }
