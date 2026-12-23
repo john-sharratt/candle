@@ -269,6 +269,25 @@ fn rekordbox_at_work_is_waited_out() {
     assert!(d.ui.answered.is_empty());
 }
 
+/// **A dialog with its progress on it is at work whatever it says**, and one
+/// that only speaks of a percentage is not.
+#[test]
+fn progress_is_work_whatever_it_says() {
+    let mut d = drive();
+    let mut works = Dialog::new("", &["Reading your crates", "67%"], true, &["Cancel"]);
+    works.lasts = Some(3);
+    d.ui.dialogs.push(works);
+    assert_eq!(d.dismiss(), Ok(vec![]));
+    d.ui.dialogs.push(Dialog::new(
+        "Offer",
+        &["Save 50% on a plan"],
+        false,
+        &["Later"],
+    ));
+    assert_eq!(d.dismiss(), Ok(vec!["Offer".to_string()]));
+    assert_eq!(d.ui.answered, ["Later"]);
+}
+
 /// **A notice with no cross is closed by its button**, read `0K`: asked to
 /// close, it took rekordbox with it.
 #[test]

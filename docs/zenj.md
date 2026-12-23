@@ -722,9 +722,9 @@ with the next track, makes the browser ready — dialogs closed, *NYE Next* open
 `rekordbox.source` and holding the track, the track's row selected — by the scenario's runner, the
 browse keys first and the screen for what they cannot do (§6.2, *Scenarios*), and then sends the
 loader (`conductor::loader`), which first reads in rekordbox's
-memory which row is selected (`deck::browser`: the `browse::CustomTableListBox` named "TrackList",
-+40 the selected row, +30 the rows; its rows the `browse::BrowseColumnFilterView`'s array at +128 of
-`db::RowDataTrack`, title +20, artist +D0, path +98; the playlist's name at
+memory which row is selected (`deck::browser`: the browser's own `browse::CustomTableListBox`,
++130 the selected row, +120 the rows; its rows the array in its viewer's
+`browse::BrowseColumnFilterView` of `db::RowDataTrack`, title +20, artist +D0, path +98; the playlist's name at
 `djplay::DisplayDataManager` +290 — all found by class) and presses only while it is the song
 meant, so a click that missed or a list scrolled fails the load instead of loading another track;
 then presses "load to deck *n*" and
@@ -789,16 +789,22 @@ top's name, the source's while in its tree, the playlist's while in its list.
 - **A list is read once its own rows are in** (`MidiHands::open`). The place names a playlist entered
   before its rows are fetched; until they are, memory holds the list before it, and "load" takes from
   that (seen: The Pact asked for, Rihanna loaded). So rows are taken once they differ from the last
-  list's and have stayed as they are for 300 ms, within 8 s of wall clock; a playlist with no tracks
-  fails then, since a list memory does not hold costs a heap search of a second or more each look.
-- **The related tracks panel's list is a "TrackList" too** (`deck::browser`). It keeps the rows it
-  last showed, whole and consistent, while the browser shows another playlist: on BlackWorld it held
-  2000's R&B Party's 50 rows while John NYE's 41 were open, and a reader that kept the first list it
-  found read R&B Party for every TIDAL playlist after. What tells them apart is what each is inside —
-  a list's `juce::Component` is at +270, a component's parent at +30 (this JUCE keeps five texts
-  before it) — the panel's list below a `browse::BrowseRelatedTracksView`, the browser's below a
-  `browse::BrowseAutomixBrowseView`. A list inside the panel is never the browser's. `zenj browser`
-  shows each list's components up to the browser's main view when it cannot tell.
+  list's and have stayed as they are for 300 ms, within 30 s of wall clock — the first list after
+  rekordbox opens showed nothing for more than 8 s; a playlist with no tracks fails then, since a list
+  memory does not hold costs a heap search of a second or more each look. A long playlist comes in by
+  pages (NYE 2027: 40 rows, then all 192), so a song not on the rows in is waited for while they grow,
+  each page within 8 s of the last, before it is said not to be there.
+- **rekordbox keeps some ten lists of the browser's class, all named "TrackList"** (`deck::browser`):
+  the palettes', the sub-browser's, the automix's, the related tracks panel's. The panel's keeps the
+  rows it last showed, whole and consistent, while the browser shows another playlist: on BlackWorld
+  it held 2000's R&B Party's 50 rows while John NYE's 41 were open. What tells the browser's own
+  apart is what it is in: a list is a `juce::Component`, its name at +8 and its parent, its viewer, at
+  +30 (this JUCE keeps five texts before it), and the browser's viewer alone is in a
+  `browse::LowerContainer`. Every offset is into the list's own object, 360 hex bytes long. Read past
+  its end, the name and parent were the next object's on the heap: right by chance while two lists lay
+  side by side, and on 2026-12-23, with an environment block after it, the browser's list was not
+  found though 192 rows were on screen. `zenj browser` shows every list with what it is in when it
+  cannot tell.
 - **At the top nothing shows the source under the cursor**, so a source is found by peeking: forward
   into it, read its name, back out, on to the next. Where each lies is remembered.
 
@@ -908,7 +914,7 @@ a fault naming what was missing — never a click on a guess:
 | Command | Does | Checked by |
 |---|---|---|
 | `ready` | rekordbox up, no dialog in front | the main window titled `rekordbox` (not the splash's `welcom`), no other window but tooltips (`dialogs`, from Windows' window list, no picture read) |
-| `dismiss` | every dialog closed: by its cross when its title bar has one — a notice without one, asked to close, quit rekordbox (BlackWorld, 2026-12-23) — else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own), else Escape. One that shows rekordbox at work (`Downloading`, `Preparing`) is waited out up to 15 s, since its button cancels the work. Two are answered instead, since leaving them is a wrong answer: the download of the STEMS engine's data `Yes` (`No` switches stems off, which a mix mutes voices with, §5.3), and the analysis settings `OK`. They are answered before any other is touched: a modal dialog holds the others up, and an Escape meant for one of them is its. Of the rest each is tried until one goes. The browse keys dismiss before every press (`scenario::clearing`), as none passes a dialog and they bring some up: peeking into iTunes on the way to Spotify shows a notice | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
+| `dismiss` | every dialog closed: by its cross when its title bar has one — a notice without one, asked to close, quit rekordbox (BlackWorld, 2026-12-23) — else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own), else Escape. One that shows rekordbox at work (`Downloading`, `Preparing`, `Loading`, or a percentage alone on a line) is waited out up to 15 s, since its button cancels the work. Two are answered instead, since leaving them is a wrong answer: the download of the STEMS engine's data `Yes` (`No` switches stems off, which a mix mutes voices with, §5.3), and the analysis settings `OK`. They are answered before any other is touched: a modal dialog holds the others up, and an Escape meant for one of them is its. Of the rest each is tried until one goes. The browse keys dismiss before every press (`scenario::clearing`), as none passes a dialog and they bring some up: peeking into iTunes on the way to Spotify shows a notice | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
 | `source` | the browser on Spotify or TIDAL | Spotify by its tabs — `Your Library`, `Made to DJ`, `Recents` across the top in place of a root, two of them read at one height, since the selected one is drawn white on blue and a reading has no word of it (BlackWorld, 2026-12-03); TIDAL by its tree's root (`▼ Tidal` read as `V Tidal` counts), the tree scrolled to its top first, as rekordbox keeps each source scrolled where it was left. Found by clicking the source strip's icons in turn — the longest run at one pitch down the browser's left edge — and remembered; a root beside `Log in` is the source signed out — the strip between root and list read again on its own when a whole look misses the small boxed button |
 | `open` | a playlist open: Spotify → its Your Library tab → it; TIDAL → My Collection → Playlists → it | Spotify's tab clicked where it is read, or placed by the pitch of the two read; each TIDAL folder opened by selecting it and the right arrow; the tree scrolled to a name not showing; the list's title `NAME (N Tracks)` |
 | `refresh` | a playlist read again from the service | left — for its folder, or Spotify's Made to DJ tab — and opened again: a streaming list is fetched as it is opened; the two buttons beside a source's root are its account's, and the circular one asks to log in with another account, so neither is clicked |

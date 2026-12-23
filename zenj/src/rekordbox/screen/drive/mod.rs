@@ -62,8 +62,9 @@ const ANSWERS: [(&str, &str); 2] = [
     ("Analysis Setting", "OK"),
 ];
 /// Words of a dialog that shows rekordbox at work and goes when it is done:
-/// waited out, since its button cancels the work.
-const BUSY: [&str; 2] = ["Downloading", "Preparing"];
+/// waited out, since its button cancels the work. One with its progress on
+/// it (`67%`) is at work whatever it says.
+const BUSY: [&str; 3] = ["Downloading", "Preparing", "Loading"];
 /// How long one is waited out, between looks and in all: within what a
 /// caller waits for an answer. What is left goes on by itself.
 const BUSY_LOOK_MS: u64 = 1000;
@@ -216,6 +217,16 @@ fn holds(v: &View, d: &Shown, words: &str) -> bool {
         .any(|t| plain(t).contains(&plain(words)))
 }
 
+/// Whether dialog `d` of `v` shows rekordbox at work: one of [`BUSY`], or a
+/// line that is a percentage alone.
+fn works(v: &View, d: &Shown) -> bool {
+    let progress = |t: &String| {
+        let n = t.trim().strip_suffix('%').map(str::trim);
+        n.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    BUSY.iter().any(|w| holds(v, d, w)) || text_in(v, d.at).iter().any(progress)
+}
+
 /// The button that answers dialog `d` of `v`, if it is one of [`ANSWERS`].
 fn answer(v: &View, d: &Shown) -> Option<&'static str> {
     ANSWERS
@@ -329,15 +340,15 @@ impl<U: Ui> Drive<U> {
         let mut waited = 0;
         loop {
             let v = self.view()?;
-            let works = dialogs(&v.windows)
+            let at_work = dialogs(&v.windows)
                 .into_iter()
-                .find(|d| BUSY.iter().any(|w| holds(&v, d, w)))
+                .find(|d| works(&v, d))
                 .map(|d| text_in(&v, d.at).join(" / "));
-            let Some(works) = works else {
+            let Some(what) = at_work else {
                 return Ok(v);
             };
             if waited >= BUSY_MS {
-                return Err(Fault::Unready(format!("rekordbox is at work: {works}")));
+                return Err(Fault::Unready(format!("rekordbox is at work: {what}")));
             }
             self.ui.wait(BUSY_LOOK_MS);
             waited += BUSY_LOOK_MS;

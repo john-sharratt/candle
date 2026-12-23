@@ -453,19 +453,6 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
-/// Where in an object of class `name` each of its vtables lies, the start
-/// among them.
-fn bases(exe: &Pe, name: &str) -> Vec<u32> {
-    let mut offsets: Vec<u32> = classes(exe, name)
-        .into_iter()
-        .filter(|c| c.name == name)
-        .map(|c| c.offset)
-        .collect();
-    offsets.sort_unstable();
-    offsets.dedup();
-    offsets
-}
-
 /// The browser's classes in rekordbox's executable `exe`: none when it
 /// names no track list or rows.
 fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
@@ -477,7 +464,6 @@ fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
     };
     Some(BrowserVtables {
         list: vtable(LIST)?,
-        list_bases: bases(exe, LIST),
         rows: vtable(ROWS)?,
         display: vtable(DISPLAY),
         tree: classes(exe, TREE_ITEMS)
@@ -681,7 +667,6 @@ fn browser_watch(
             .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 512))
             .collect()
     };
-    let list_bases = bases(&exe, LIST);
     let tree_classes: HashMap<u64, String> = classes(&exe, TREE_ITEMS)
         .into_iter()
         .filter(|c| c.offset == 0 && c.name.starts_with(TREE_SPACE))
@@ -689,7 +674,7 @@ fn browser_watch(
         .collect();
     let shown = RefCell::new(Vec::<String>::new());
     let say = |when: &str| {
-        let lists = browser::at_bases(&objects(LIST), &list_bases);
+        let lists = objects(LIST);
         let views = objects(ROWS);
         let displays = objects(DISPLAY);
         let line = match browser::find(&process, &lists, &views, &displays)

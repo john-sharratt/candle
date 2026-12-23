@@ -57,8 +57,14 @@ const LOAD_SHOWS_MS: u64 = 4000;
 /// How long a track loaded may take to be analysed: a stream is fetched
 /// whole first.
 const ANALYSED_MS: u64 = 30_000;
-/// How long an opened playlist may take to fetch its rows.
-const ROWS_MS: u64 = 8000;
+/// How long an opened playlist may take to fetch its rows: the first after
+/// rekordbox opens showed none after 8 s (BlackWorld, 2026-12-23).
+const ROWS_MS: u64 = 30_000;
+/// How long a folder just opened may take to make its items.
+const ITEMS_MS: u64 = 8000;
+/// How long the next page of a playlist's rows may take after the last: a
+/// long one comes in by pages, 40 rows of 192 first.
+const PAGE_MS: u64 = 8000;
 /// How long a move is let settle where memory does not show it.
 const SETTLE_MS: u64 = 300;
 /// The most presses on their way that memory has not shown yet: a batch of
@@ -404,7 +410,7 @@ impl<K: Keys> MidiHands<K> {
     /// driven there by the rows memory shows between them (`drive`); a
     /// closed folder on the way opened, and the source's other tab passed
     /// into when the tab memory holds has no such item. A folder just opened
-    /// whose items are not made yet is given [`ROWS_MS`] to make them before
+    /// whose items are not made yet is given [`ITEMS_MS`] to make them before
     /// forward is pressed on it again, which would close it.
     fn reach_playlist(&mut self, source: Source, path: &[String]) -> Result<(), Fault> {
         let name = source.name();
@@ -451,7 +457,7 @@ impl<K: Keys> MidiHands<K> {
                 // Opened, its items still to be made.
                 Route::Open if opened && on(&tree).is_some_and(|(_, open)| open) => {
                     opened = false;
-                    self.shows(ROWS_MS, false, &moved)?;
+                    self.shows(ITEMS_MS, false, &moved)?;
                 }
                 Route::Open => {
                     let was = on(&tree);
@@ -658,16 +664,16 @@ impl<K: Keys> MidiHands<K> {
         }
     }
 
-    /// Whether the list of `playlist` comes to hold `song` while its rows
-    /// are fetched.
-    fn rows_hold(&mut self, playlist: &str, song: &Song) -> Result<bool, Fault> {
+    /// Whether the list of `playlist` comes to hold `song` within `within`,
+    /// while its rows are fetched.
+    fn rows_hold(&mut self, playlist: &str, song: &Song, within: u64) -> Result<bool, Fault> {
         let held = |l: &Look| {
             same_name(&l.place, playlist)
                 && l.list
                     .as_ref()
                     .is_some_and(|b| b.rows.iter().any(|r| is(r, song)))
         };
-        Ok(self.shows(ROWS_MS, true, &held)?.is_some())
+        Ok(self.shows(within, true, &held)?.is_some())
     }
 
     /// `source`'s `playlist` open, its list holding `song`: opened afresh —
@@ -676,7 +682,7 @@ impl<K: Keys> MidiHands<K> {
     fn holds(&mut self, source: Source, playlist: &str, song: &Song) -> Result<(), Fault> {
         let place = self.look(false)?.place;
         if same_name(&place, playlist) {
-            if self.rows_hold(playlist, song)? {
+            if self.rows_hold(playlist, song, PAGE_MS)? {
                 return Ok(());
             }
             self.back_from(&place)?;
@@ -684,7 +690,7 @@ impl<K: Keys> MidiHands<K> {
             self.walk(-1)?;
         }
         self.playlist(source, playlist)?;
-        match self.rows_hold(playlist, song)? {
+        match self.rows_hold(playlist, song, ROWS_MS)? {
             true => Ok(()),
             false => Err(Fault::NotFound(format!("\"{}\" on {playlist}", song.title))),
         }
@@ -807,9 +813,7 @@ impl<K: Keys> MidiHands<K> {
     /// and loaded. The row loaded.
     pub fn load_target(&mut self, target: &Target, deck: u8) -> Result<Row, Fault> {
         let rows = self.open(target.source, &target.playlist)?;
-        let row = pick(&rows, &target.song)
-            .map_err(|e| Fault::NotFound(format!("{target}: {e}")))?
-            .clone();
+        let row = self.arriving(target, rows)?;
         let song = Song {
             title: row.title.clone(),
             artists: vec![row.artist.clone()],
@@ -817,6 +821,34 @@ impl<K: Keys> MidiHands<K> {
         self.select(&song)?;
         self.load(deck, &song)?;
         Ok(row)
+    }
+
+    /// The row `target` names among `rows`, its playlist's as opened, or
+    /// among those still coming in: waited for as long as they grow, each
+    /// page within [`PAGE_MS`] of the last.
+    fn arriving(&mut self, target: &Target, mut rows: Vec<Row>) -> Result<Row, Fault> {
+        let (mut since, mut waited) = (Instant::now(), 0);
+        loop {
+            let picked = pick(&rows, &target.song).cloned();
+            match picked {
+                Ok(r) => return Ok(r),
+                Err(e) if waited >= PAGE_MS || since.elapsed().as_millis() >= PAGE_MS.into() => {
+                    return Err(Fault::NotFound(format!("{target}: {e}")));
+                }
+                Err(_) => {}
+            }
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
+            let l = self.look(true)?;
+            let here = same_name(&l.place, &target.playlist);
+            if let Some(b) = l.list.filter(|b| here && b.rows.len() > rows.len()) {
+                rows = b.rows;
+                (since, waited) = (Instant::now(), 0);
+                let (source, playlist) = (target.source, &target.playlist);
+                self.inventory()
+                    .read(source, playlist, rows.clone(), now_ms());
+            }
+        }
     }
 
     /// Forward on the tree's cursor, on the item at `path`: into its list,
@@ -1390,6 +1422,27 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             Fault::NotFound("\"Nowhere\" in Spotify".into()).to_string()
+        );
+    }
+
+    /// **A song on a later page of its playlist is waited for**: the first
+    /// two rows show long enough to be taken for all of them, and the song
+    /// is the fourth. One on no page is named, with every row looked at.
+    #[test]
+    fn a_song_on_a_later_page_is_waited_for() {
+        let mut h = hands();
+        h.keys.page = (2, 40);
+        let t = |s: &str| parse(s).unwrap();
+        let r = h.load_target(&t("Spotify/NYE 2027/Poison"), 1).unwrap();
+        assert_eq!(r.title, "Poison");
+        assert_eq!(deck(&h, 1), Some("Poison"));
+        h.keys.page = (2, 40);
+        assert_eq!(
+            h.load_target(&t("Spotify/NYE 2027/Nowhere"), 2)
+                .unwrap_err()
+                .to_string(),
+            Fault::NotFound("Spotify/NYE 2027/Nowhere: no row of 4 holds \"Nowhere\"".into())
+                .to_string()
         );
     }
 

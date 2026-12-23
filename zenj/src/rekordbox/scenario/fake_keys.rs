@@ -73,6 +73,9 @@ pub struct Fake {
     presses: u32,
     /// The rows the last look showed, and the looks they are still shown.
     shown: (Vec<Row>, u32),
+    /// How many rows an open list's first page holds, and the looks into a
+    /// list that show it alone.
+    pub page: (usize, u32),
 }
 
 pub fn row(title: &str, artist: &str) -> Row {
@@ -147,6 +150,7 @@ impl Fake {
             stops_after: None,
             presses: 0,
             shown: (Vec::new(), 0),
+            page: (0, 0),
         }
     }
 
@@ -326,13 +330,17 @@ impl Keys for Fake {
 
     fn look(&mut self, list: bool) -> Result<Look, String> {
         self.alive()?;
-        let rows = match self.shown.1 {
+        let mut rows = match self.shown.1 {
             0 => self.rows().to_vec(),
             _ => {
                 self.shown.1 -= 1;
                 self.shown.0.clone()
             }
         };
+        if list && self.level == 2 && self.page.1 > 0 {
+            self.page.1 -= 1;
+            rows.truncate(self.page.0);
+        }
         if self.level == 2 {
             self.shown.0 = rows.clone();
         }

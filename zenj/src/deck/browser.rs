@@ -5,24 +5,27 @@
 //! (BlackWorld, 7.2.19, 2026-12-03):
 //!
 //! ```text
-//! browse::CustomTableListBox "TrackList" (+278)
-//!                                  +30 rows · +40 the selected row · +98 ──► a base inside its BrowseListViewer
+//! browse::CustomTableListBox       +8 "TrackList" · +30 ──► its BrowseListViewer
+//!                                  +120 rows · +130 the selected row
+//! browse::BrowseListViewer         +30 ──► what it is in: a browse::LowerContainer for the browser's own
 //! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · a juce::Array of [db::RowDataTrack*]
 //!                                  (data · room · how many), at +128 in one view, +258 in another
 //! db::RowDataTrack                 +20 title · +98 path · +D0 artist
 //! djplay::DisplayDataManager       +290 the open playlist's name, in its list (`display`)
 //! ```
 //!
-//! Other filter views may hold the very same rows (the sub-browser's, the
-//! related tracks'), so the list's rows are the view whose viewer is the
-//! list's own model — the model's pointer taken back to its object's start
-//! by its run-time type information (`rtti::whole`) — and the array is
-//! found in the view by its shape, the list's count held, its first a row.
-//! The related tracks panel's list is a "TrackList" as well, and keeps the
-//! rows it last showed while the browser shows another playlist, so a list
-//! inside a `browse::BrowseRelatedTracksView` — its `juce::Component` at
-//! +270, a component's parent at +30 — is never the browser's. A selection
-//! past the
+//! rekordbox keeps some ten lists of this class, all named "TrackList" — the
+//! palettes', the sub-browser's, the related tracks', which keeps the rows
+//! it last showed while the browser shows another playlist. The browser's
+//! own is told by what it is in, never by its name: a list, like every
+//! `juce::Component`, starts with its texts and has its parent at +30, its
+//! viewer, and the browser's viewer alone is in a `browse::LowerContainer`.
+//! Every offset is into the list's own object, which is 360 bytes (hex)
+//! long: what lies past it is another object's, and which one is chance.
+//!
+//! Other filter views may hold the very same rows, so the list's rows are
+//! the view of its own viewer, and the array is found in the view by its
+//! shape, the list's count held, its first a row. A selection past the
 //! rows, or a row that is not a `RowDataTrack`, reads as none — never as
 //! another row.
 
@@ -40,20 +43,14 @@ use super::heap::words;
 use super::memory::{Memory, Process};
 use super::players::Vtables as PlayerVtables;
 use super::reader::EXE;
-use super::rtti::{class_of, whole};
+use super::rtti::class_of;
 use super::texts::text;
 
 pub const LIST: &str = "browse::CustomTableListBox";
 pub const ROWS: &str = "browse::BrowseColumnFilterView";
 pub const ROW: &str = "db::RowDataTrack";
-/// The track lists' component name.
-const TRACK_LIST: &str = "TrackList";
-const LIST_NAME: usize = 0x278;
-/// The list's model: its `browse::BrowseListViewer`, pointed at by a base
-/// inside it, which its rows' view points at whole.
-const LIST_VIEWER: usize = 0x98;
-const LIST_ROWS: usize = 0x30;
-const LIST_SELECTED: usize = 0x40;
+const LIST_ROWS: usize = 0x120;
+const LIST_SELECTED: usize = 0x130;
 const VIEW_VIEWER: usize = 0x30;
 /// How far into a filter view its rows' array is looked for: it lies at
 /// +128 in one view and +258 in another of the same class.
@@ -65,19 +62,15 @@ const ARRAY_SIZE: usize = 0xC;
 const ROW_TITLE: usize = 0x20;
 const ROW_PATH: usize = 0x98;
 const ROW_ARTIST: usize = 0xD0;
-/// The related tracks panel, whose list is a "TrackList" too.
-const RELATED: &str = "browse::BrowseRelatedTracksView";
-/// The list's `juce::Component`, from the base its fields are read at: its
-/// name, at +8 in it, is the list's +278.
-const LIST_COMPONENT: usize = 0x270;
-/// A `juce::Component`'s name, parent and bounds in its parent: its five
-/// texts (name, id, title, description, help) come first.
+/// What the viewer of the browser's own list, and no other list's, is in.
+const OWN: &str = "browse::LowerContainer";
+/// A `juce::Component`'s name, id, parent and bounds in its parent: its
+/// five texts (name, id, title, description, help) come first.
 const COMPONENT_NAME: usize = 0x8;
+const COMPONENT_ID: usize = 0x10;
 const COMPONENT_PARENT: usize = 0x30;
 const COMPONENT_BOUNDS: usize = 0x38;
-/// How many of a component's words [`explain`] shows, and of how many
-/// components it is inside.
-const COMPONENT_WORDS: usize = 40;
+/// Of how many of the components a list is inside [`explain`] tells.
 const ANCESTORS: usize = 8;
 /// The most rows a list is read for.
 const ROWS_MAX: usize = 5000;
@@ -138,93 +131,74 @@ fn rows_array(mem: &dyn Memory, view: usize, count: i32) -> Option<usize> {
     })
 }
 
-/// The rows' array of `list`: in the filter view whose viewer is the list's
-/// model, of the list's count.
-fn rows_of(mem: &dyn Memory, list: usize, views: &[usize]) -> Option<usize> {
+/// The component the component `c` is in.
+fn parent(mem: &dyn Memory, c: usize) -> Option<usize> {
+    mem.read_u64(c + COMPONENT_PARENT)
+        .ok()
+        .filter(|&p| p >= 0x10000)
+        .map(|p| p as usize)
+}
+
+/// The viewer of the list `l` when it is the browser's own: the one in a
+/// [`OWN`].
+fn own(mem: &dyn Memory, l: usize) -> Option<usize> {
+    let viewer = parent(mem, l)?;
+    (class_of(mem, parent(mem, viewer)?).as_deref() == Some(OWN)).then_some(viewer)
+}
+
+/// The rows' array of `list`: in the filter view of its `viewer`, of the
+/// list's count.
+fn rows_of(mem: &dyn Memory, list: usize, viewer: usize, views: &[usize]) -> Option<usize> {
     let count = i32_at(mem, list + LIST_ROWS).filter(|&n| n > 0)?;
-    let model = mem.read_u64(list + LIST_VIEWER).ok()? as usize;
-    let viewer = whole(mem, model)? as u64;
     let mut matching = views
         .iter()
         .copied()
-        .filter(|&v| mem.read_u64(v + VIEW_VIEWER).ok() == Some(viewer))
+        .filter(|&v| mem.read_u64(v + VIEW_VIEWER).ok() == Some(viewer as u64))
         .filter_map(|v| rows_array(mem, v, count));
     let rows = matching.next()?;
     matching.next().is_none().then_some(rows)
 }
 
-/// The component `c` and those it is inside, at most [`ANCESTORS`] of them.
-fn ancestors(mem: &dyn Memory, c: usize) -> impl Iterator<Item = usize> + '_ {
-    iter::successors(Some(c), move |&c| {
-        mem.read_u64(c + COMPONENT_PARENT)
-            .ok()
-            .filter(|&p| p >= 0x10000)
-            .map(|p| p as usize)
-    })
-    .take(ANCESTORS)
-}
-
-/// Whether the list `l` is the related tracks panel's: a component inside
-/// a `browse::BrowseRelatedTracksView`, not the browser's own.
-fn related(mem: &dyn Memory, l: usize) -> bool {
-    ancestors(mem, l + LIST_COMPONENT).any(|c| class_of(mem, c).as_deref() == Some(RELATED))
-}
-
-/// The component `c` and those it is inside, a line each: its class, name,
-/// bounds in its parent, and its first [`COMPONENT_WORDS`] words.
+/// The component `c` and those it is inside, at most [`ANCESTORS`] of them,
+/// a line each: its class, name, id and bounds in its parent.
 fn ancestry(mem: &dyn Memory, c: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    for (depth, c) in ancestors(mem, c).enumerate() {
-        let bounds: Vec<i32> = (0..4)
-            .filter_map(|i| i32_at(mem, c + COMPONENT_BOUNDS + i * 4))
-            .collect();
-        let words: Vec<String> = (0..COMPONENT_WORDS)
-            .map(|i| {
-                let w = mem.read_u64(c + i * 8).unwrap_or(0);
-                format!("{w:x}")
-            })
-            .collect();
-        out.push(format!(
-            "  {:width$}{c:#x} {:?} {:?} bounds {bounds:?}\n  {:width$}  {}",
-            "",
-            class_of(mem, c),
-            text(mem, c + COMPONENT_NAME),
-            "",
-            words.join(" "),
-            width = depth * 2
-        ));
-    }
-    out
+    iter::successors(Some(c), |&c| parent(mem, c))
+        .take(ANCESTORS)
+        .enumerate()
+        .map(|(depth, c)| {
+            let bounds: Vec<i32> = (0..4)
+                .filter_map(|i| i32_at(mem, c + COMPONENT_BOUNDS + i * 4))
+                .collect();
+            format!(
+                "  {:width$}{c:#x} {} {:?} {:?} bounds {bounds:?}",
+                "",
+                class_of(mem, c).unwrap_or_default(),
+                text(mem, c + COMPONENT_NAME).unwrap_or_default(),
+                text(mem, c + COMPONENT_ID).unwrap_or_default(),
+                width = depth * 2
+            )
+        })
+        .collect()
 }
 
-/// Why [`find`] finds what it does: each list by its name, if it has one,
-/// those named
-/// "TrackList" with their count, model and the viewer it is taken back to,
-/// and each view of that viewer with the rows' array found in it — a line
-/// each.
+/// Why [`find`] finds what it does: each list with its count, its selection,
+/// whether it is the browser's own and what it is in, and each view of its
+/// viewer with the rows' array found in it — a line each.
 pub fn explain(mem: &dyn Memory, lists: &[usize], views: &[usize]) -> Vec<String> {
     let mut out = vec![format!("{} lists, {} views", lists.len(), views.len())];
     for &l in lists {
-        let name = text(mem, l + LIST_NAME);
-        if name.as_deref() != Some(TRACK_LIST) {
-            if let Some(n) = name.filter(|n| !n.is_empty()) {
-                out.push(format!("list {l:#x}: named {n:?}"));
-            }
-            continue;
-        }
         let count = i32_at(mem, l + LIST_ROWS);
-        let model = mem.read_u64(l + LIST_VIEWER).ok();
-        let viewer = model.and_then(|m| whole(mem, m as usize));
         out.push(format!(
-            "list {l:#x}: count {count:?}, selected {:?}, model {model:#x?}, viewer {viewer:#x?}",
-            i32_at(mem, l + LIST_SELECTED)
+            "list {l:#x}: count {count:?}, selected {:?}, the browser's own: {}",
+            i32_at(mem, l + LIST_SELECTED),
+            own(mem, l).is_some()
         ));
-        out.extend(ancestry(mem, l + LIST_COMPONENT));
+        out.extend(ancestry(mem, l));
+        let viewer = parent(mem, l).map(|v| v as u64);
         for &v in views {
-            let of = mem.read_u64(v + VIEW_VIEWER).ok();
-            if of.is_some() && of == viewer.map(|w| w as u64) {
+            if viewer.is_some() && mem.read_u64(v + VIEW_VIEWER).ok() == viewer {
                 let array = count.and_then(|n| rows_array(mem, v, n));
-                out.push(format!("  view {v:#x}: its rows' array {array:#x?}"));
+                out.push(format!("  view {v:#x}: its rows' array {array:x?}"));
             }
         }
     }
@@ -232,11 +206,8 @@ pub fn explain(mem: &dyn Memory, lists: &[usize], views: &[usize]) -> Vec<String
 }
 
 /// Of the objects `lists`, `views` and `displays` of their classes, the
-/// track lists, each with its rows' array and the display data: the lists
-/// named "TrackList" whose model a filter view shows with an array of its
-/// rows, but for the related tracks panel's ([`related`]): it is a
-/// "TrackList" too, and keeps the rows it last showed, whole, while the
-/// browser shows another playlist (BlackWorld, 2026-12-03).
+/// browser's own lists ([`own`]) that hold rows, each with its rows' array
+/// and the display data.
 fn candidates(
     mem: &dyn Memory,
     lists: &[usize],
@@ -247,12 +218,10 @@ fn candidates(
     lists
         .iter()
         .copied()
-        .filter(|&l| text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST))
-        .filter(|&l| !related(mem, l))
         .filter_map(|list| {
             Some(Found {
                 list,
-                rows: rows_of(mem, list, views)?,
+                rows: rows_of(mem, list, own(mem, list)?, views)?,
                 display,
             })
         })
@@ -318,14 +287,10 @@ pub fn read(mem: &dyn Memory, f: &Found) -> Option<Browser> {
     })
 }
 
-/// The browser's classes' vtables' RVAs in rekordbox's executable, and
-/// where in a list object each of its class's bases lies.
+/// The browser's classes' vtables' RVAs in rekordbox's executable.
 #[derive(Debug, Clone)]
 pub struct Vtables {
     pub list: u32,
-    /// The list class's vtables' offsets into its objects: the list's
-    /// fields are read from one of its bases, not from its start.
-    pub list_bases: Vec<u32>,
     pub rows: u32,
     pub display: Option<u32>,
     /// The browse tree's item classes (`deck::tree`): its sources',
@@ -334,15 +299,6 @@ pub struct Vtables {
     /// The decks' players' (`deck::players`): whether a deck the browser
     /// would load plays.
     pub players: Option<PlayerVtables>,
-}
-
-/// Each of `objects` at each of `bases`: the places a list's fields may be
-/// read from, the base its name stands in telling which.
-pub fn at_bases(objects: &[usize], bases: &[u32]) -> Vec<usize> {
-    objects
-        .iter()
-        .flat_map(|&o| bases.iter().map(move |&b| o + b as usize))
-        .collect()
 }
 
 /// How often the selection is read; the rows are read every [`ROWS_EVERY`]
@@ -367,7 +323,7 @@ pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
     let of = |rva: u32| words(process, (base + rva as usize) as u64, OBJECTS);
     find(
         process,
-        &at_bases(&of(vt.list), &vt.list_bases),
+        &of(vt.list),
         &of(vt.rows),
         &vt.display.map(of).unwrap_or_default(),
     )
@@ -413,7 +369,7 @@ pub fn run(vt: Vtables, out: Arc<ArcSwap<Option<Browser>>>, stop: Arc<AtomicBool
 mod tests {
     use super::*;
     use crate::deck::memory::fake::Image;
-    use crate::deck::rtti::build::{base_of, object};
+    use crate::deck::rtti::build::object;
     use crate::deck::texts::TEXT_MAX;
 
     const BASE: usize = 0x1_4000_0000;
@@ -425,9 +381,8 @@ mod tests {
     const DATA: usize = 0x2300_0000;
     const VIEWER: usize = 0x2500_0000;
     const OTHER_VIEWER: usize = 0x2501_0000;
-    const RELATED_AT: usize = 0x2600_0000;
-    /// Where in a viewer its list-model base lies.
-    const MODEL: usize = 0x128;
+    const CONTAINER: usize = 0x2600_0000;
+    const RELATED_AT: usize = 0x2601_0000;
 
     /// A text `t` at `at`, pointed at from `from`.
     fn put(m: &mut Image, from: usize, at: usize, t: &str) {
@@ -438,8 +393,8 @@ mod tests {
     }
 
     /// NYE 2027's three rows, the second selected; the related tracks
-    /// panel's list box, also a "TrackList" of three rows, inside its view
-    /// by way of a viewer, and its filter view of the same rows beside them.
+    /// panel's list, of three rows too, in its own viewer and that in the
+    /// panel, and its filter view of the same rows beside them.
     fn image() -> Image {
         let mut m = Image::at(BASE);
         let row_vt = 0x1_4500_3010;
@@ -465,26 +420,14 @@ mod tests {
             data.extend((r as u64).to_le_bytes());
         }
         m.write(DATA, &data);
-        // Each list's model is a base 0x128 into its viewer.
-        let viewer_vt = 0x1_4500_4010;
-        base_of(
+        object(
             &mut m,
-            ".?AVBrowseListViewer@browse@@",
+            ".?AVLowerContainer@browse@@",
             0x700_4000,
             0x1_4600_4000,
-            viewer_vt,
-            VIEWER + MODEL,
-            MODEL as u32,
+            0x1_4500_4010,
+            CONTAINER,
         );
-        m.pointer(OTHER_VIEWER + MODEL, viewer_vt);
-        for (l, viewer) in [(LIST_AT, VIEWER), (OTHER_LIST, OTHER_VIEWER)] {
-            put(&mut m, l + LIST_NAME, l + 0x8000, "TrackList");
-            m.pointer(l + LIST_VIEWER, viewer + MODEL);
-            m.write(l + LIST_ROWS, &3i32.to_le_bytes());
-            m.write(l + LIST_SELECTED, &1i32.to_le_bytes());
-        }
-        // The related tracks panel's list is inside its view, by way of a
-        // component of another class.
         object(
             &mut m,
             ".?AVBrowseRelatedTracksView@browse@@",
@@ -493,9 +436,19 @@ mod tests {
             0x1_4500_5010,
             RELATED_AT,
         );
-        let between = RELATED_AT + 0x1_0000;
-        m.pointer(OTHER_LIST + LIST_COMPONENT + COMPONENT_PARENT, between);
-        m.pointer(between + COMPONENT_PARENT, RELATED_AT);
+        // The panel is in the same container as the browser's viewer: what
+        // the viewer is in, not what is further out, tells them apart.
+        m.pointer(RELATED_AT + COMPONENT_PARENT, CONTAINER);
+        for (l, viewer, of) in [
+            (LIST_AT, VIEWER, CONTAINER),
+            (OTHER_LIST, OTHER_VIEWER, RELATED_AT),
+        ] {
+            put(&mut m, l + COMPONENT_NAME, l + 0x8000, "TrackList");
+            m.pointer(l + COMPONENT_PARENT, viewer);
+            m.pointer(viewer + COMPONENT_PARENT, of);
+            m.write(l + LIST_ROWS, &3i32.to_le_bytes());
+            m.write(l + LIST_SELECTED, &1i32.to_le_bytes());
+        }
         // Both views hold the same rows, as the sub-browser holds the
         // playlist the browser shows: only the viewer tells them apart. Each
         // keeps its array where rekordbox's do, at +258 and +128.
@@ -520,7 +473,7 @@ mod tests {
     }
 
     /// **The track list's rows are the array in the view of its own
-    /// model**, found by its shape wherever in the view it lies, whatever
+    /// viewer**, found by its shape wherever in the view it lies, whatever
     /// other track lists and views of the same rows stand beside them.
     #[test]
     fn the_track_list_and_its_rows_are_found() {
@@ -536,36 +489,35 @@ mod tests {
     }
 
     /// **The related tracks panel's list is never the browser's**: it holds
-    /// rows of the list's count in a view of its own model too, and only
-    /// what it is inside tells it apart — taken out of its view, the two
-    /// lists are no telling which.
+    /// rows of the list's count in a view of its own viewer too, and only
+    /// what that viewer is in tells it apart — with both in the browser's
+    /// container, the two lists are no telling which.
     #[test]
     fn the_related_tracks_list_is_passed_over() {
         let mut m = image();
-        assert!(related(&m, OTHER_LIST));
-        assert!(!related(&m, LIST_AT));
-        let between = RELATED_AT + 0x1_0000;
-        m.write(between + COMPONENT_PARENT, &0u64.to_le_bytes());
-        assert!(!related(&m, OTHER_LIST));
+        assert_eq!(own(&m, OTHER_LIST), None);
+        assert_eq!(own(&m, LIST_AT), Some(VIEWER));
+        m.pointer(OTHER_VIEWER + COMPONENT_PARENT, CONTAINER);
+        assert_eq!(own(&m, OTHER_LIST), Some(OTHER_VIEWER));
         let lists = [OTHER_LIST, LIST_AT];
         assert_eq!(find(&m, &lists, &[OTHER_VIEW, VIEW], &[DISPLAY_AT]), None);
     }
 
-    /// **A list object is tried at each of its class's bases**: the list
-    /// rekordbox keeps 0xF0 into its object is found from the object's
-    /// start.
+    /// **A list is read from its own object alone**: what follows it on the
+    /// heap — here an environment block, as rekordbox's had — changes
+    /// nothing.
     #[test]
-    fn a_list_is_found_at_its_base() {
-        let m = image();
-        assert_eq!(
-            at_bases(&[0x100, 0x2000], &[0, 0xF0]),
-            [0x100, 0x1F0, 0x2000, 0x20F0]
+    fn what_follows_a_list_on_the_heap_changes_nothing() {
+        const LIST_SIZE: usize = 0x360;
+        let mut m = image();
+        put(
+            &mut m,
+            LIST_AT + LIST_SIZE + COMPONENT_NAME,
+            LIST_AT + 0x9000,
+            "OS=Windows_NT",
         );
-        let lists = at_bases(&[OTHER_LIST - 0xF0, LIST_AT - 0xF0], &[0, 0xF0]);
-        assert_eq!(
-            find(&m, &lists, &[OTHER_VIEW, VIEW], &[DISPLAY_AT]),
-            Some(found(&m))
-        );
+        m.pointer(LIST_AT + LIST_SIZE + COMPONENT_PARENT, RELATED_AT);
+        assert_eq!(found(&m).list, LIST_AT);
     }
 
     /// **The browser reads as rekordbox shows it**: the playlist, its rows in
