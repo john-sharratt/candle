@@ -38,7 +38,14 @@
 - {song: "Regard – Ride It", id: 2tnVG71enUj33Ic2nFN6kZ, priority: high, for: [yen]}
 - {song: "Zombie Nation – Kernkraft 400 (DJ Gius Remix)", id: 7g8cjrj0sXScNE727685JE, priority: high, bpm: 140, key: 2B, energy: 0.85, voice: instrumental, singalong: true, for: [yen]}
 - {song: "Underworld – Born Slippy (Nuxx) (Radio Edit)", id: 7xQYVjs4wZNdCwO0EeAWMC, priority: high, bpm: 140, key: 6B, energy: 0.85, voice: vocal, for: [yen]}
-- {song: "Anyma, Argy, Son of Son – Voices In My Head", id: 7pS1ts9rfwuSOMu2kZkBZ7, priority: high, bpm: 128, key: 10B, for: [yen]}
+- {song: "Anyma, Argy, Son of Son – Voices In My Head", id: 7pS1ts9rfwuSOMu2kZkBZ7, priority: high, bpm: 128, key: 10B, for: [yen],
+    analysis: {"bpm":128.0,"bpm_range":[128.0,128.0],"key":"7A","first_beat_ms":58.0,"last_beat_ms":145839,"mood":"high","energy":0.83,
+    "phrases":[["intro",0,24],["chorus",24,56],["chorus",56,88],["down",88,112],["down",112,136],["up",136,168],["up",168,208],["chorus",208,272],["outro",272,304]],
+    "cues":[],"arrives":24,
+    "levels":{"low":"0000050700000b0b05060a0b060412110d0f13130f0a0f0c0d0d101201000000000004020100040301010f1011161a1f2224031207070a0a07070c0f1414100f1415141214150f1014141310000000",
+    "mid":"0a0c12130d0345464646464545114546464945454633332e2d2a20120501070606061918120e1c1c140d25282f292f2a30281620464645454646463241414647424145324241464742414530020000",
+    "high":"0d1520251906272928272828271f292b2d312a2c2b2632323234363212050d0d0d0c20231d1a25261f1a3434383a3f3d3c3d1d282b2b302f2b2b28282d2d312f2d2e32372e2c322f2e2f312f020000",
+    "held":"0b0c12130d0345464647464543114645454946464536332e2d291f120501060506051719120d1b1c150e24282f292f292f281420464646474646463341424746424345314142464643414630010000"}}}
 - {song: "Tiësto – Adagio For Strings", id: 487ie4UsWJaJLICX7GDBN3, priority: high, for: [yen]}
 
 # Yen's songs, the coolest end.
