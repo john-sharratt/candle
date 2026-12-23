@@ -27,6 +27,7 @@ pub(in super::super) struct KbResident {
     pub(in super::super) tokens: usize,
     pub(in super::super) file: FileKey,
     pub(in super::super) first: u32,
+    pub(in super::super) head: bool,
     pub(in super::super) pages: Vec<(usize, PieceKey)>,
 }
 
@@ -38,6 +39,7 @@ impl KbResident {
             tokens: self.tokens,
             file: self.file,
             first: self.first,
+            head: self.head,
         }
     }
 }
@@ -82,6 +84,7 @@ mod tests {
                 tokens: 70,
                 file: FileKey(1),
                 first: 1,
+                head: false,
                 pages: vec![(40, p), (30, q)],
             },
             KbResident {
@@ -90,6 +93,7 @@ mod tests {
                 tokens: 20,
                 file: FileKey(2),
                 first: 1,
+                head: false,
                 pages: vec![(20, r)],
             },
         ];

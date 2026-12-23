@@ -104,6 +104,7 @@ mod tests {
             branches: vec!["main".into()],
             chunks,
             sealed_by: 0,
+            groups: None,
         }
     }
 

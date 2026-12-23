@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::groups::SectionGroups;
 use super::key::{FileKey, LineSpan, SectionKey};
 use crate::persistence::record::CustomObjectPayload;
 use crate::persistence::streams::ContentAddress;
@@ -66,6 +67,12 @@ pub struct FileRecord {
     /// D15).
     #[serde(default)]
     pub sealed_by: u32,
+    /// The parts of the file that span more than one section, which promote
+    /// together (`docs/placed_section_layout.md` §3.5c); `None` for a record
+    /// written before ingest computed them, until the branch pass reads the
+    /// file again and writes them in (`zend::code_read::group_records`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub groups: Option<SectionGroups>,
 }
 
 impl FileRecord {
@@ -113,6 +120,30 @@ impl FileRecord {
     /// The tokens every section of the record holds.
     pub fn tokens(&self) -> u32 {
         self.chunks.iter().map(|c| c.member.tokens).sum::<u32>()
+    }
+
+    /// The sections that enter with section `i` under `cap` tokens, in line
+    /// order, `i` among them ([`SectionGroups::with`]); `i` alone for a
+    /// record that carries no groups.
+    pub fn group_of(&self, i: usize, cap: usize) -> Vec<usize> {
+        match &self.groups {
+            Some(g) => {
+                let tokens: Vec<usize> = self
+                    .chunks
+                    .iter()
+                    .map(|c| c.member.tokens as usize)
+                    .collect();
+                g.with(i, &tokens, cap)
+            }
+            None => vec![i],
+        }
+    }
+
+    /// Whether section `i` is its file's head, kept while any other section
+    /// of the file is placed: a code file's first section, when the file has
+    /// more than one.
+    pub fn is_head(&self, i: usize) -> bool {
+        i == 0 && self.chunks.len() > 1 && self.groups.as_ref().is_some_and(|g| g.head)
     }
 }
 
@@ -171,6 +202,10 @@ mod tests {
                 },
             ],
             sealed_by: 6540,
+            groups: Some(SectionGroups {
+                head: true,
+                runs: vec![],
+            }),
         }
     }
 
@@ -186,7 +221,7 @@ mod tests {
         assert_eq!(
             json,
             format!(
-                r#"{{"content_key":"v1:candle/a.rs@ab12","path":"candle/a.rs","blob":"ab12","unit":"file","lines":260,"lang":"rs","branches":["main"],"chunks":[{{"lines":{{"first":1,"last":200}},"member":{{"address":{},"tokens":2900}}}},{{"lines":{{"first":201,"last":260}},"member":{{"address":{},"tokens":700}}}}],"sealed_by":6540}}"#,
+                r#"{{"content_key":"v1:candle/a.rs@ab12","path":"candle/a.rs","blob":"ab12","unit":"file","lines":260,"lang":"rs","branches":["main"],"chunks":[{{"lines":{{"first":1,"last":200}},"member":{{"address":{},"tokens":2900}}}},{{"lines":{{"first":201,"last":260}},"member":{{"address":{},"tokens":700}}}}],"sealed_by":6540,"groups":{{"head":true,"runs":[]}}}}"#,
                 address(3),
                 address(5)
             )
@@ -282,6 +317,27 @@ mod tests {
         let mut obj = record().to_object();
         obj.blob.as_object_mut().unwrap().remove("sealed_by");
         assert_eq!(FileRecord::from_object(&obj).unwrap().sealed_by, 0);
+    }
+
+    /// **A record written before groups were computed reads as carrying
+    /// none**, writes no `groups` field, and each of its sections enters
+    /// alone; one that carries them names its head.
+    #[test]
+    fn a_record_without_groups_places_each_section_alone() {
+        let mut obj = record().to_object();
+        obj.blob.as_object_mut().unwrap().remove("groups");
+        let bare = FileRecord::from_object(&obj).unwrap();
+        assert_eq!(bare.groups, None);
+        assert!(!serde_json::to_string(&bare.to_object().blob)
+            .unwrap()
+            .contains("groups"));
+        assert_eq!(bare.group_of(1, 10_000), vec![1]);
+        assert!(!bare.is_head(0));
+        let r = record();
+        assert_eq!(r.group_of(1, 10_000), vec![0, 1]);
+        assert_eq!(r.group_of(1, 3_000), vec![1], "the head does not fit");
+        assert!(r.is_head(0));
+        assert!(!r.is_head(1));
     }
 
     /// A tombstone, or another prefix's object, is no record.

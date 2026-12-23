@@ -7,11 +7,14 @@
 //! calibration follows.
 
 use candle_conversation::files::names::chunk_name;
-use candle_conversation::files::{Chunk, ChunkRecord, FileRecord, FileUnit, MemberRef};
+use candle_conversation::files::{
+    Chunk, ChunkRecord, FileRecord, FileUnit, LineSpan, MemberRef, SectionGroups,
+};
 use candle_conversation::projection::SectionId;
 use candle_conversation::{MemberSpec, SealedMember, Sequence};
 
 use super::sealing_build::this_build;
+use super::section_groups::section_groups;
 use super::sections::sections;
 use super::FILES_COLLECTION;
 
@@ -38,8 +41,14 @@ pub fn member_specs(path: &str, blob: &str, chunks: &[Chunk]) -> Vec<MemberSpec>
         .collect()
 }
 
-/// The record of `source`, its `chunks` sealed as `sealed`, in the same order.
-pub fn record_of(source: &FileSource<'_>, chunks: &[Chunk], sealed: &[SealedMember]) -> FileRecord {
+/// The record of `source`, its `chunks` sealed as `sealed`, in the same order,
+/// the parts of it that promote together `groups`.
+pub fn record_of(
+    source: &FileSource<'_>,
+    chunks: &[Chunk],
+    sealed: &[SealedMember],
+    groups: SectionGroups,
+) -> FileRecord {
     FileRecord {
         content_key: source.content_key.to_string(),
         path: source.path.to_string(),
@@ -60,6 +69,19 @@ pub fn record_of(source: &FileSource<'_>, chunks: &[Chunk], sealed: &[SealedMemb
             })
             .collect(),
         sealed_by: this_build(),
+        groups: Some(groups),
+    }
+}
+
+/// The parts of `text` — the file or folder `source` names, cut into
+/// `chunks` — that promote together; a folder's listing has none.
+pub fn groups_of(source: &FileSource<'_>, text: &str, chunks: &[Chunk]) -> SectionGroups {
+    match source.unit {
+        FileUnit::Folder => SectionGroups::default(),
+        FileUnit::File => {
+            let spans: Vec<LineSpan> = chunks.iter().map(|c| c.lines).collect();
+            section_groups(source.path, text, &spans)
+        }
     }
 }
 
@@ -76,7 +98,8 @@ pub fn ingest_text(
     let sealed = base
         .seal_members(FILES_COLLECTION, lead, &specs)
         .map_err(|e| anyhow::anyhow!("sealing {}: {e}", source.path))?;
-    Ok(record_of(source, &chunks, &sealed))
+    let groups = groups_of(source, text, &chunks);
+    Ok(record_of(source, &chunks, &sealed, groups))
 }
 
 #[cfg(test)]
@@ -145,8 +168,13 @@ mod tests {
             lang: "rs",
             branches: &branches,
         };
-        let record = record_of(&source, &chunks, &sealed);
+        let groups = SectionGroups {
+            head: true,
+            runs: Vec::new(),
+        };
+        let record = record_of(&source, &chunks, &sealed, groups.clone());
         assert_eq!(record.lines, 260);
+        assert_eq!(record.groups, Some(groups));
         assert_eq!(
             record.chunks,
             vec![

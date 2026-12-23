@@ -127,6 +127,7 @@ mod tests {
                 },
             ],
             sealed_by: this_build(),
+            groups: None,
         };
         let chain = chain_of_record(&record);
         assert_eq!(

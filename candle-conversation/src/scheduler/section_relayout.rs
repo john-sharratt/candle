@@ -200,6 +200,7 @@ mod tests {
             tokens,
             file: FileKey(file),
             lines: LineSpan { first, last },
+            head: false,
         }
     }
 

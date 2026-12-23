@@ -80,6 +80,7 @@ impl Scheduler {
                         tokens: h.tokens,
                         file: h.file,
                         first: h.lines.first,
+                        head: h.head,
                     })
                 })
                 .collect();
@@ -112,6 +113,7 @@ impl Scheduler {
                 tokens: c.tokens,
                 file: c.file,
                 first: c.first,
+                head: c.head,
                 pages,
             });
         }

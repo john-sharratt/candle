@@ -5,6 +5,7 @@
 //! - [`key`] — what names a file ([`FileKey`]) and a run of its lines
 //!   ([`LineSpan`], [`ChunkKey`]);
 //! - [`chunk`] — a section of a file: the lines it holds and its text;
+//! - [`groups`] — the sections of a file that promote together;
 //! - [`mandatory`] — the files every free knowledge base places whole;
 //! - [`scope`] — a reserved range's placed sections in the order they
 //!   entered, and the per-step decisions that change them;
@@ -15,6 +16,7 @@ pub mod band;
 pub mod chunk;
 pub mod experience_table;
 pub mod fill;
+pub mod groups;
 pub mod key;
 pub mod lead;
 pub mod mandatory;
@@ -30,6 +32,7 @@ pub mod stream_name;
 
 pub use band::KNOWLEDGE_BAND;
 pub use chunk::Chunk;
+pub use groups::{SectionGroups, SectionRun, GROUP_SHARE};
 pub use key::{content_key, ChunkKey, FileKey, LineSpan, SectionKey};
 pub use lead::{Lead, LEAD_HOLD_TOKENS};
 pub use mandatory::{leaves_room, mandatory_records, MandatoryFiles};

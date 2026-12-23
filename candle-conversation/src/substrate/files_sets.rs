@@ -107,8 +107,9 @@ impl Substrate {
     /// selection's queries, so it says how the placed sections were read — its
     /// hit `rates` fold into the hit momentum. `leaving` leave the range until
     /// the next question ([`FilesSet::evict`]), `candidates` whose rate would
-    /// hold the lock's edge enter it at their rank ([`FilesSet::admit`],
-    /// [`FilesSet::step_bars`]), and, while it is `engaged`, the range is
+    /// hold the lock's edge enter it at their rank, each bringing its `groups`
+    /// entry ([`FilesSet::admit`], [`FilesSet::step_bars`]), and, while it is
+    /// `engaged`, the range is
     /// ordered by the momentum around the sections locked so far, strongest
     /// beside the question ([`FilesSet::reorder`]). Only then are the locks taken again from the
     /// range's shares of attention, none while it is not `engaged`
@@ -123,6 +124,7 @@ impl Substrate {
         engaged: bool,
         leaving: &[SectionKey],
         candidates: &[Candidate],
+        groups: &HashMap<SectionKey, Vec<Candidate>>,
     ) -> bool {
         let Some(set) = self.files_sets.get_mut(&target) else {
             return false;
@@ -134,7 +136,7 @@ impl Substrate {
         let left = set.evict(leaving);
         let bars = set.step_bars(rates);
         let rate = |k: SectionKey| rates.get(&k).copied().unwrap_or(0.0);
-        let entered = set.admit(rate, candidates, &bars);
+        let entered = set.admit(rate, candidates, groups, &bars);
         // The range in relevance order by the index's momentum, strongest
         // beside the question, while the range is engaged
         // (`docs/placed_section_layout.md` §3.2).

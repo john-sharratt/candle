@@ -25,6 +25,8 @@ pub struct Candidate {
     pub file: FileKey,
     /// Its first line in the file.
     pub first: u32,
+    /// Its file's head ([`super::Entry::head`]).
+    pub head: bool,
 }
 
 impl Candidate {
@@ -38,6 +40,7 @@ impl Candidate {
             tokens,
             file: FileKey(key.0),
             first: 1,
+            head: false,
         }
     }
 }
@@ -86,12 +89,15 @@ impl RangeScope {
     /// sections' momentum, a candidate's own or its rate when it has none — a
     /// full range making room only past weaker sections, and never moving or
     /// cutting a `locked` one ([`RangeScope::enter_over`]); a section pushed
-    /// out this step does not come back in it.
+    /// out this step does not come back in it. **A section that enters brings
+    /// its `group`** (`files::groups`): each of the other sections of its part
+    /// of the file enters behind it on its value, each that makes room so.
     pub fn admit(
         &mut self,
         rate: impl Fn(SectionKey) -> f32,
         score: impl Fn(SectionKey) -> Option<f32>,
         locked: impl Fn(SectionKey) -> bool,
+        group: impl Fn(SectionKey) -> Vec<Candidate>,
         candidates: &[Candidate],
         bars: &Bars,
     ) -> StepChange {
@@ -112,10 +118,22 @@ impl RangeScope {
             // A section entered earlier this step ranks by the value it entered
             // at, its momentum not yet holding it.
             let ranked = |k: SectionKey| entered.get(&k).copied().or_else(|| score(k));
-            if let Some(slid) = self.enter_over(c, value, ranked, &locked) {
-                entered.insert(c.key, value);
-                change.entered.push(c.key);
-                change.slid.extend(slid);
+            let Some(slid) = self.enter_over(c, value, ranked, &locked) else {
+                continue;
+            };
+            entered.insert(c.key, value);
+            change.entered.push(c.key);
+            change.slid.extend(slid);
+            for m in group(c.key) {
+                if self.holds(m.key) || change.slid.contains(&m.key) {
+                    continue;
+                }
+                let ranked = |k: SectionKey| entered.get(&k).copied().or_else(|| score(k));
+                if let Some(slid) = self.enter_over(m, value, ranked, &locked) {
+                    entered.insert(m.key, value);
+                    change.entered.push(m.key);
+                    change.slid.extend(slid);
+                }
             }
         }
         change
@@ -173,6 +191,7 @@ mod tests {
             rate,
             momentum,
             |_| false,
+            |_| Vec::new(),
             &[c(3, 10), c(4, 20), c(5, 5)],
             &Bars::DEFAULT,
         );
@@ -194,7 +213,14 @@ mod tests {
             2 => Some(820.0),
             _ => None,
         };
-        let change = s.admit(|_| 810.0, momentum, |_| false, &[c(3, 10)], &Bars::DEFAULT);
+        let change = s.admit(
+            |_| 810.0,
+            momentum,
+            |_| false,
+            |_| Vec::new(),
+            &[c(3, 10)],
+            &Bars::DEFAULT,
+        );
         assert!(change.entered.is_empty());
         assert_eq!(keys(&s), vec![1, 2]);
     }
@@ -220,12 +246,92 @@ mod tests {
             4 => 950.0,
             _ => 0.0,
         };
-        let change = s.admit(rate, momentum, locked, &[c(3, 40)], &Bars::DEFAULT);
+        let none = |_| Vec::new();
+        let change = s.admit(rate, momentum, locked, none, &[c(3, 40)], &Bars::DEFAULT);
         assert_eq!(change.entered, vec![SectionKey(3)]);
         assert_eq!(change.slid, vec![SectionKey(2)]);
         assert_eq!(keys(&s), vec![1, 3], "a keeps the top; c below it");
-        let held = s.admit(rate, momentum, locked, &[c(4, 45)], &Bars::DEFAULT);
+        let held = s.admit(rate, momentum, locked, none, &[c(4, 45)], &Bars::DEFAULT);
         assert!(held.entered.is_empty(), "d would need a's room");
         assert_eq!(keys(&s), vec![1, 3]);
+    }
+
+    /// A section of file 7 starting at line `first`.
+    fn of7(key: u64, tokens: usize, first: u32) -> Candidate {
+        Candidate {
+            key: SectionKey(key),
+            tokens,
+            file: FileKey(7),
+            first,
+            head: false,
+        }
+    }
+
+    /// **A section that enters brings its group, which stands with it in line
+    /// order**: in a 100-range holding a (30, 500), file 7's section 2 (lines
+    /// 201-, 900) enters and brings 1 (lines 1-) and 3 (lines 401-), 20 each,
+    /// file 7 standing above a in line order.
+    #[test]
+    fn a_section_that_enters_brings_its_group() {
+        let mut s = RangeScope::new(100);
+        s.open(&[], &[c(1, 30)]);
+        let momentum = |k: SectionKey| (k.0 == 1).then_some(500.0);
+        let group = |k: SectionKey| match k.0 {
+            12 => vec![of7(11, 20, 1), of7(13, 20, 401)],
+            _ => Vec::new(),
+        };
+        let change = s.admit(
+            |_| 900.0,
+            momentum,
+            |_| false,
+            group,
+            &[of7(12, 20, 201)],
+            &Bars::DEFAULT,
+        );
+        assert_eq!(
+            change.entered,
+            vec![SectionKey(12), SectionKey(11), SectionKey(13)]
+        );
+        assert!(change.slid.is_empty());
+        assert_eq!(
+            keys(&s),
+            vec![13, 12, 11, 1],
+            "file 7 in line order, top first"
+        );
+        // A group member that cannot make room past a stronger section is
+        // left: 22 (10, 850) enters into the 10 left; its 23 (20) would have
+        // to cut a (860) or 22 itself, and does not enter.
+        let group = |k: SectionKey| match k.0 {
+            22 => vec![Candidate {
+                key: SectionKey(23),
+                tokens: 20,
+                file: FileKey(8),
+                first: 201,
+                head: false,
+            }],
+            _ => Vec::new(),
+        };
+        let weak = Candidate {
+            key: SectionKey(22),
+            tokens: 10,
+            file: FileKey(8),
+            first: 1,
+            head: false,
+        };
+        let momentum = |k: SectionKey| match k.0 {
+            1 => Some(860.0),
+            11..=13 => Some(900.0),
+            _ => None,
+        };
+        let change = s.admit(
+            |_| 850.0,
+            momentum,
+            |_| false,
+            group,
+            &[weak],
+            &Bars::DEFAULT,
+        );
+        assert_eq!(change.entered, vec![SectionKey(22)]);
+        assert!(s.holds(SectionKey(1)));
     }
 }

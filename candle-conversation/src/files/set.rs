@@ -452,32 +452,32 @@ impl FilesSet {
     /// withheld since the candidates were chosen. One an entry pushed out of a
     /// full range has left as an evicted one has, and stays out until the next
     /// question too, so two sections over the bar never trade places step
-    /// after step.
+    /// after step. A section that enters brings its `groups` entry — the other
+    /// sections of its part of the file (`files::groups`) — each not evicted
+    /// and of a file not withheld.
     pub fn admit(
         &mut self,
         rate: impl Fn(SectionKey) -> f32,
         candidates: &[Candidate],
+        groups: &HashMap<SectionKey, Vec<Candidate>>,
         bars: &Bars,
     ) -> StepChange {
         let Some(scope) = self.scope.as_mut() else {
             return StepChange::default();
         };
-        let open: Vec<Candidate> = candidates
-            .iter()
-            .filter(|c| !self.evicted.contains(&c.key))
-            .filter(|c| {
-                !self
-                    .members
-                    .get(&c.key)
-                    .is_some_and(|s| self.withheld.contains(&s.file))
-            })
-            .copied()
-            .collect();
+        let (evicted, withheld) = (&self.evicted, &self.withheld);
+        let may = |c: &Candidate| !evicted.contains(&c.key) && !withheld.contains(&c.file);
+        let open: Vec<Candidate> = candidates.iter().filter(|c| may(c)).copied().collect();
         let (hits, members, locked) = (&self.hits, &self.members, &self.locked);
         let change = scope.admit(
             rate,
             |k| order_score(hits, members, k),
             |k| locked.contains_key(&k),
+            |k| {
+                groups
+                    .get(&k)
+                    .map_or_else(Vec::new, |g| g.iter().filter(|c| may(c)).copied().collect())
+            },
             &open,
             bars,
         );
@@ -821,11 +821,32 @@ mod tests {
         Arc::make_mut(&mut set.members).insert(SectionKey(4), standing(500.0, 9));
         set.evicted.insert(SectionKey(3));
         set.withhold([FileKey(9)]);
-        let candidates = [2, 3, 4].map(|k| Candidate::alone(SectionKey(k), 20));
-        let change = set.admit(|_| 900.0, &candidates, &BARS);
+        let mut candidates = [2, 3, 4].map(|k| Candidate::alone(SectionKey(k), 20));
+        candidates[2].file = FileKey(9);
+        let change = set.admit(|_| 900.0, &candidates, &HashMap::new(), &BARS);
         assert_eq!(change.entered, vec![SectionKey(2)]);
         assert!(set.places(SectionKey(2)) && !set.places(SectionKey(3)));
         assert!(!set.places(SectionKey(4)));
+    }
+
+    /// **A section that enters brings its group, but not a member an eviction
+    /// sent out this request**: 2 brings 5 and 6 of its file; 6 was evicted.
+    #[test]
+    fn a_step_brings_the_group_but_not_its_evicted() {
+        let mut set = FilesSet::default();
+        set.set_scope(RangeScope::new(100));
+        set.evicted.insert(SectionKey(6));
+        let of = |k: u64, first: u32| Candidate {
+            key: SectionKey(k),
+            tokens: 10,
+            file: FileKey(7),
+            first,
+            head: false,
+        };
+        let groups = HashMap::from([(SectionKey(2), vec![of(5, 1), of(6, 401)])]);
+        let change = set.admit(|_| 900.0, &[of(2, 201)], &groups, &BARS);
+        assert_eq!(change.entered, vec![SectionKey(2), SectionKey(5)]);
+        assert!(!set.places(SectionKey(6)));
     }
 
     /// **A section a full range pushed out stays out until the next
@@ -840,9 +861,10 @@ mod tests {
         let mut set = FilesSet::default();
         set.set_scope(scope);
         let c = Candidate::alone;
-        let change = set.admit(|_| 900.0, &[c(b, 40)], &BARS);
+        let none = HashMap::new();
+        let change = set.admit(|_| 900.0, &[c(b, 40)], &none, &BARS);
         assert_eq!(change.slid, vec![a]);
-        let again = set.admit(|_| 900.0, &[c(a, 30)], &BARS);
+        let again = set.admit(|_| 900.0, &[c(a, 30)], &none, &BARS);
         assert!(again.entered.is_empty(), "a stays out this request");
         set.clear_withheld();
         assert!(!set.evicted.contains(&a));
@@ -957,6 +979,7 @@ mod tests {
             tokens: 10,
             file: FileKey(file),
             first,
+            head: false,
         };
         for cand in [at(c, 8, 1), at(a, 7, 1), at(b, 7, 201)] {
             scope.enter(cand, false);

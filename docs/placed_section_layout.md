@@ -607,7 +607,7 @@ key accordingly: the files set holds each section's momentum, kind and file
 (`files/fill.rs`), a pin names sections, and a file the turn read withholds
 all its sections.
 
-**Sections promote in groups** (decided 2026-12-23; not built). A section that
+**Sections promote in groups** (`files/groups.rs`). A section that
 enters brings the sections that make up the part of the file it belongs to,
 so a read of one heading's text is not cut from the rest of that heading:
 
@@ -625,8 +625,31 @@ so a read of one heading's text is not cut from the rest of that heading:
   head stays while any section of its file is placed.
 
 The heading and item structure each needs is the file's parts' (`doc-units`),
-known at ingest, so each record carries every section's enclosing groups as
-section ranges, outermost first.
+known at ingest, so each record carries its groups (`FileRecord::groups`):
+whether its first section is a head, and every part spanning more than one
+section as a run of section indices, an outer run before those inside it
+(`zend/src/files/section_groups.rs`). A code part is a run of units under one
+enclosing item at any depth — an `impl`'s methods, a `mod`'s items — or one
+item split across units. A record written before groups were computed carries
+none, and each of its sections enters alone until the branch pass reads its
+file again at its commit and writes them in, nothing sealed again
+(`zend/src/code_read/record_groups.rs`); a file of one section needs none.
+
+Where it acts:
+
+- **the projection's fill** prices each ranked section with its group
+  (`files/fill.rs`): the whole group when it fits what the kind has left, the
+  section alone when only it does; the members stand at the section's
+  momentum, so the range takes them with it, in line order;
+- **the range keeps the cap** (`RangeScope::group_cap`), set by the projection
+  as an eighth of the readings kind's cap;
+- **a decode step** looks up the group of each resident section over the entry
+  bar (`scheduler/entering_groups.rs`) — the members this process holds and the
+  range does not place — and one that enters brings them behind it on its
+  value, each that makes room so (`RangeScope::admit`); a member evicted this
+  request, or of a withheld file, stays out;
+- **the eviction watch** does not watch a head while another section of its
+  file is placed (`scope/watch.rs`).
 
 ### 3.5d Calibration per section
 

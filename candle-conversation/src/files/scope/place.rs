@@ -16,6 +16,10 @@ pub struct Entry {
     pub file: FileKey,
     /// Its first line in the file, which orders it among its file's sections.
     pub first: u32,
+    /// Its file's head — a code file's first section — which stays while any
+    /// other section of its file is placed (`docs/placed_section_layout.md`
+    /// §3.5c).
+    pub head: bool,
 }
 
 /// One place in a range.
@@ -57,6 +61,7 @@ mod tests {
             mandatory: false,
             file: FileKey(7),
             first: 201,
+            head: false,
         };
         assert_eq!(Place::Section(e).positions(), 40);
         assert_eq!(Place::Hole(12).positions(), 12);

@@ -3,7 +3,9 @@
 //! `docs/placed_section_layout.md` §3.5c).
 //!
 //! Each kind's sections are chosen under the kind's share of the room
-//! ([`choose`]), strongest first. The sections of every kind, the mandatory
+//! ([`choose`]), strongest first, each bringing the rest of its part of its
+//! file under an eighth of the readings budget (`files::groups`), which the
+//! range keeps as its group cap for the decode's steps. The sections of every kind, the mandatory
 //! files among them, then sit by file — each file's sections together in line
 //! order — and the files in relevance order by their strongest section's order
 //! score — the index's hit momentum this question, the scan's momentum for a
@@ -26,7 +28,7 @@ use crate::files::fill::choose;
 use crate::files::names::chunk_name;
 use crate::files::scope::{Candidate, Place, RangeScope};
 use crate::files::{
-    mandatory_records, FileKey, FileRecord, FilesPin, LineSpan, PlacedFile, SectionKey,
+    mandatory_records, FileKey, FileRecord, FilesPin, LineSpan, PlacedFile, SectionKey, GROUP_SHARE,
 };
 
 /// The sections a projection places and the segments they are placed as.
@@ -110,6 +112,7 @@ pub(crate) fn files_splice<R: ContentResolver>(
             tokens: record.chunks[i].member.tokens as usize,
             file: record.key(),
             first: record.chunks[i].lines.first,
+            head: record.is_head(i),
         })
     };
     // Pinned, the pinned sections held in relevance order like a free range's
@@ -161,6 +164,27 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 .collect();
             // A path the mandatory files hold is no candidate of any kind.
             let held: HashSet<&str> = paths.iter().map(String::as_str).collect();
+            // What a section brings (`files::groups`): the rest of its part of
+            // its file under an eighth of the readings budget, each section
+            // held here and not evicted this request.
+            let group_cap = kind_cap(WorkingSetShare::Readings) / GROUP_SHARE;
+            let part_of = |key: SectionKey| -> Vec<(SectionKey, usize)> {
+                let Some((record, i)) = index(key) else {
+                    return Vec::new();
+                };
+                record
+                    .group_of(i, group_cap)
+                    .into_iter()
+                    .filter(|&j| j != i)
+                    .map(|j| {
+                        (
+                            record.section_key(j),
+                            record.chunks[j].member.tokens as usize,
+                        )
+                    })
+                    .filter(|(k, _)| !set.evicted.contains(k) && member(*k).is_some())
+                    .collect()
+            };
             let mut picked: Vec<(SectionKey, f32)> = Vec::new();
             for group in schema
                 .layers
@@ -184,8 +208,10 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 let chosen = choose(
                     &held_order(&ranked, |k| set.places(k)),
                     tokens_of,
+                    part_of,
                     kind_cap(share),
                 );
+                let chosen_keys: HashSet<SectionKey> = chosen.iter().map(|(k, _)| *k).collect();
                 // What the kind ranked and what of it was placed: the first
                 // question when a file a question asks about is not placed.
                 tracing::debug!(
@@ -200,15 +226,17 @@ pub(crate) fn files_splice<R: ContentResolver>(
                         .map(|(k, m)| {
                             let (path, i) = index(*k)
                                 .map_or_else(|| ("?".to_string(), 0), |(r, i)| (r.path.clone(), i));
-                            let mark = if chosen.contains(k) { "+" } else { "" };
+                            let mark = if chosen_keys.contains(k) { "+" } else { "" };
                             format!("{mark}{path}#{i}:{m:.0}")
                         })
                         .collect::<Vec<_>>()
                         .join(" "),
                     "the knowledge base's kind ranked (+ placed), strongest first"
                 );
-                for s in chosen {
-                    picked.push((s, momentum.get(&s).copied().unwrap_or(0.0)));
+                // A group's members stand at their section's momentum, so the
+                // range takes them with it.
+                for (s, at) in chosen {
+                    picked.push((s, momentum.get(&s).copied().unwrap_or(0.0).max(at)));
                 }
             }
             picked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -223,6 +251,8 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 Some(s) if s.positions == positions => s.clone(),
                 _ => RangeScope::new(positions),
             };
+            // The decode's steps bring groups under the same cap.
+            scope.group_cap = group_cap;
             // A placed section this process no longer holds leaves the range.
             let gone: Vec<SectionKey> = scope
                 .sections()

@@ -137,6 +137,7 @@ mod tests {
                 .map(|lines| ChunkRecord { lines, member })
                 .to_vec(),
             sealed_by: 0,
+            groups: None,
         }
     }
 

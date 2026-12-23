@@ -24,6 +24,11 @@ use crate::files::key::{FileKey, SectionKey};
 pub struct RangeScope {
     /// The range's positions.
     pub positions: usize,
+    /// The most tokens a section's group brings with it
+    /// (`docs/placed_section_layout.md` §3.5c): an eighth of the readings
+    /// budget, set by the projection that lays the range out; 0, so each
+    /// section enters alone, for a range no projection gave one.
+    pub group_cap: usize,
     /// The places, top first: the first is nearest the question.
     places: Vec<Place>,
 }
@@ -50,6 +55,7 @@ impl RangeScope {
     pub fn new(positions: usize) -> Self {
         Self {
             positions,
+            group_cap: 0,
             places: Vec::new(),
         }
     }
@@ -360,6 +366,7 @@ fn entry_of(c: Candidate, mandatory: bool) -> Entry {
         mandatory,
         file: c.file,
         first: c.first,
+        head: c.head,
     }
 }
 
@@ -378,6 +385,7 @@ mod tests {
             tokens,
             file: FileKey(file),
             first,
+            head: false,
         }
     }
 

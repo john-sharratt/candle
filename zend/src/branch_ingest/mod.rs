@@ -22,7 +22,7 @@ pub mod walk;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use candle_conversation::files::MandatoryFiles;
+use candle_conversation::files::{FileRecord, MandatoryFiles};
 use candle_conversation::projection::{GroupId, TimelineId};
 use candle_conversation::Sequence;
 use zend_vfs::Workspace;
@@ -238,6 +238,22 @@ impl BranchIngest {
             .collect();
         let held = still_held(&committed, &p.tombstone);
         code_read::retie_records(ctx.engine, layer.name, &held, &branches);
+        let job_of = |f: &&FileItem| FileJob {
+            path: f.file.path.clone(),
+            blob: f.file.blob.clone(),
+            language: f.file.language,
+            at: Some(f.at.clone()),
+            branches: f.branches.clone(),
+        };
+        // A record written before ingest computed its file's groups has them
+        // written in, its file read again at its commit and nothing sealed
+        // (`docs/placed_section_layout.md` §3.5c).
+        let mut ungrouped = code_read::ungrouped(ctx.engine);
+        let grouping: Vec<(FileJob, FileRecord)> = files
+            .iter()
+            .filter_map(|f| ungrouped.remove(&f.key).map(|r| (job_of(f), r)))
+            .collect();
+        code_read::group_records(ctx, &grouping);
         // A file recorded but not sealed in this process — recorded before a
         // restart, or by another member — is sealed here too: its members are
         // restored from their streams (§12 D15). The plan queues only what no
@@ -257,14 +273,8 @@ impl BranchIngest {
             p.queued
                 .iter()
                 .chain(&unsealed)
-                .map(|&i| files[i])
-                .map(|f| FileJob {
-                    path: f.file.path.clone(),
-                    blob: f.file.blob.clone(),
-                    language: f.file.language,
-                    at: Some(f.at.clone()),
-                    branches: f.branches.clone(),
-                })
+                .map(|&i| &files[i])
+                .map(job_of)
                 .collect(),
             |j| j.path.as_str(),
         );

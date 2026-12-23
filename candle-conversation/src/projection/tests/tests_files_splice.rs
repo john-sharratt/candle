@@ -9,7 +9,7 @@ use crate::files::names::chunk_name;
 use crate::files::scope::{Candidate, RangeScope};
 use crate::files::{
     ChunkRecord, FileKey, FileUnit, FilesPin, LineSpan, MandatoryFiles, MemberRef, PlacedFile,
-    SectionKey, SectionStanding,
+    SectionGroups, SectionKey, SectionRun, SectionStanding,
 };
 use crate::persistence::content_hash::ContentHash;
 use crate::persistence::streams::ContentAddress;
@@ -76,6 +76,7 @@ fn record(path: &str, spans: &[(u32, u32)]) -> FileRecord {
             })
             .collect(),
         sealed_by: 0,
+        groups: None,
     }
 }
 
@@ -138,6 +139,7 @@ fn resolver(
                     tokens: 100,
                     file: f,
                     first: first(s),
+                    head: false,
                 };
                 scope.enter(c, false);
             }
@@ -226,6 +228,47 @@ fn the_opening_places_the_strongest_at_the_top() {
         scope.sections().map(|e| e.key).collect::<Vec<_>>(),
         vec![fb.section_key(0), fa.section_key(1), fa.section_key(0)]
     );
+}
+
+/// **A ranked section brings its group, and the range keeps the group cap**
+/// (`docs/placed_section_layout.md` §3.5c): only a's last section ranks; a
+/// is code — its head 0 — with an `impl` over sections 2-3, so the opening
+/// places 0, 2 and 3, not 1, in line order. The cap is an eighth of the
+/// readings' 10,000.
+#[test]
+fn a_ranked_section_brings_its_group() {
+    let b = Builder::from_yaml(YAML).unwrap();
+    let mut fa = record(
+        "candle/a.rs",
+        &[(1, 100), (101, 200), (201, 300), (301, 400)],
+    );
+    fa.groups = Some(SectionGroups {
+        head: true,
+        runs: vec![SectionRun { first: 2, last: 3 }],
+    });
+    let fb = record("candle/b.rs", &[(1, 50)]);
+    let records = [fa.clone(), fb.clone()];
+    let (mut mock, _) = resolver(&b, &records, &[(fb.key(), 900.0)], vec![]);
+    let set = mock.files.as_mut().unwrap();
+    let standing = SectionStanding {
+        momentum: 950.0,
+        kind: b.id_for_group("scopes").unwrap(),
+        file: fa.key(),
+    };
+    Arc::make_mut(&mut set.members).insert(fa.section_key(3), standing);
+    let splice = files_splice(b.schema(), &mock, |_| 10_000, true, true);
+    let scope = splice.scope.expect("a free knowledge base keeps its range");
+    assert_eq!(scope.group_cap, 1_250);
+    assert_eq!(
+        scope.sections().map(|e| e.key).collect::<Vec<_>>(),
+        vec![
+            fa.section_key(3),
+            fa.section_key(2),
+            fa.section_key(0),
+            fb.section_key(0)
+        ]
+    );
+    assert!(scope.entry(fa.section_key(0)).unwrap().head);
 }
 
 /// **A pinned knowledge base holds its one file whole, or nothing**: pinned

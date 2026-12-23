@@ -15,6 +15,8 @@
 //! - [`records`] — the file records in the substrate;
 //! - [`replaced_members`] — the members a file's new seal replaced, released
 //!   once its record is written;
+//! - [`section_groups`] — the parts of a file spanning more than one
+//!   section, which promote together;
 //! - [`sections`] — a file cut where `file_read` pages it, each section its
 //!   read;
 //! - [`seed`] — the seed every conversation opens on, rendered from the
@@ -34,6 +36,7 @@ pub mod member_sweep;
 pub mod records;
 pub mod replaced_members;
 pub mod sealing_build;
+pub mod section_groups;
 pub mod sections;
 pub mod seed;
 pub mod tool_free;

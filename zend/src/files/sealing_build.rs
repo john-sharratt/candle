@@ -40,6 +40,7 @@ mod tests {
             branches: vec!["main".into()],
             chunks: Vec::new(),
             sealed_by: build,
+            groups: None,
         }
     }
 

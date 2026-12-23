@@ -19,6 +19,8 @@ pub(in super::super) struct HeldSection {
     pub(in super::super) tokens: usize,
     pub(in super::super) file: FileKey,
     pub(in super::super) lines: LineSpan,
+    /// Whether it is its file's head ([`FileRecord::is_head`]).
+    pub(in super::super) head: bool,
 }
 
 /// Each of `wanted` this process holds a member for, by its key.
@@ -51,6 +53,7 @@ pub(in super::super) fn held_sections(
                 tokens: c.member.tokens as usize,
                 file: record.key(),
                 lines: c.lines,
+                head: record.is_head(i),
             },
         );
     }
@@ -113,6 +116,7 @@ mod tests {
                 })
                 .collect(),
             sealed_by: 0,
+            groups: None,
         }
     }
 
@@ -149,6 +153,7 @@ mod tests {
                     tokens: 101,
                     file: a.key(),
                     lines: a.chunks[1].lines,
+                    head: false,
                 }
             )])
         );

@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 
 use candle_transformers::models::batched_inference::ManagedBatchedModel;
 
+use super::entering_groups::entering_groups;
 use super::projection_assembler::{fold_part, section_rates, selection_rate, SlotState};
 use super::reprojection::ReprojectionPolicy;
 use super::SequenceId;
@@ -59,7 +60,7 @@ pub(super) fn step_sections(
     let placed_read = hits.queries > 0;
     fold_part(&mut state.unread_hits, &state.hit_keys, hits);
     let target = policy.target.timeline;
-    let (leaving, candidates, bars, engaged, read_hard) = {
+    let (leaving, candidates, groups, bars, engaged, read_hard) = {
         let read = policy.substrate.read();
         let Some(set) = read.files_set_of(target) else {
             return false;
@@ -99,6 +100,16 @@ pub(super) fn step_sections(
             .filter(|r| !scope.holds(r.key) && rates.contains_key(&r.key))
             .map(|r| r.candidate())
             .collect();
+        // What each section over the entry bar brings with it if it enters:
+        // its part of its file (`files::groups`), looked up only for those.
+        let groups = entering_groups(
+            &read,
+            scope,
+            candidates
+                .iter()
+                .filter(|c| rates[&c.key] >= bars.entry)
+                .map(|c| c.key),
+        );
         // The placed sections this step read at or over its entry bar: used,
         // for any pending experience record that ranked them.
         let read_hard: Vec<SectionKey> = match placed_read {
@@ -109,7 +120,7 @@ pub(super) fn step_sections(
                 .collect(),
             false => Vec::new(),
         };
-        (leaving, candidates, bars, engaged, read_hard)
+        (leaving, candidates, groups, bars, engaged, read_hard)
     };
     state.experience.mark_used(read_hard);
     let read: HashSet<SectionKey> = candidates
@@ -119,9 +130,17 @@ pub(super) fn step_sections(
         .collect();
     state.kb_read.extend(read);
     // Every rated section's momentum takes this step, what orders the range.
-    let changed = policy
-        .substrate
-        .update(|s| s.files_step(target, &rates, placed_read, engaged, &leaving, &candidates));
+    let changed = policy.substrate.update(|s| {
+        s.files_step(
+            target,
+            &rates,
+            placed_read,
+            engaged,
+            &leaving,
+            &candidates,
+            &groups,
+        )
+    });
     state.kb_steps += 1;
     if changed {
         state.layout_owed = true;

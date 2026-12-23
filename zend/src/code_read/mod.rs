@@ -14,6 +14,7 @@
 //! - `ingest`: the worker pool and the upload path.
 //! - `ingest_rate`: the pace of the ingest.
 //! - `process`: sealing one file and writing its record.
+//! - `record_groups`: the groups written into the records that predate them.
 //! - `reading`: the prompt, tools and grammar a dialogue's file reads run on.
 //! - `tests_code_read`: tests of the reading rules.
 
@@ -53,8 +54,10 @@ mod chains;
 mod config;
 mod ingest;
 mod process;
+mod record_groups;
 
 pub use chains::*;
 pub use config::*;
 pub use ingest::*;
 use process::*;
+pub use record_groups::{group_records, ungrouped};

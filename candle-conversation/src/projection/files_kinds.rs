@@ -77,6 +77,7 @@ mod tests {
                 member,
             }],
             sealed_by: 0,
+            groups: None,
         }
     }
 

@@ -2,7 +2,8 @@
 //! §3.4): each step, a placed section whose hit rate is under the eviction
 //! bar counts the step against it, one at or over it starts again, and one
 //! that has stayed under for [`Bars::evict_steps`] steps leaves. Mandatory
-//! sections are never watched.
+//! sections are never watched, nor a file's head while any other section of
+//! its file is placed.
 //!
 //! The counts are the decode's own, kept beside the slot and never on the
 //! substrate: a step that changes no layout publishes nothing.
@@ -10,8 +11,9 @@
 use std::collections::HashMap;
 
 use super::bars::Bars;
+use super::place::Entry;
 use super::range_scope::RangeScope;
-use crate::files::key::SectionKey;
+use crate::files::key::{FileKey, SectionKey};
 
 /// The steps each placed section has stayed under the eviction bar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -30,7 +32,14 @@ impl EvictWatch {
     ) -> Vec<SectionKey> {
         let mut leaving = Vec::new();
         let mut watched: HashMap<SectionKey, u32> = HashMap::new();
-        for e in scope.sections().filter(|e| !e.mandatory) {
+        // A file's head stays while any other section of its file is placed
+        // (`docs/placed_section_layout.md` §3.5c): it is not watched.
+        let mut placed: HashMap<FileKey, usize> = HashMap::new();
+        for e in scope.sections() {
+            *placed.entry(e.file).or_default() += 1;
+        }
+        let kept_head = |e: &Entry| e.head && placed.get(&e.file).is_some_and(|&n| n > 1);
+        for e in scope.sections().filter(|e| !e.mandatory && !kept_head(e)) {
             let steps = match rate(e.key) < bars.evict {
                 true => self.below.get(&e.key).copied().unwrap_or(0) + 1,
                 false => 0,
@@ -89,5 +98,33 @@ mod tests {
             0,
             "a mandatory one is never watched"
         );
+    }
+
+    /// **A file's head stays while another section of its file is placed,
+    /// and leaves on its own rate once it is the last**: head h and section b
+    /// of file 7, both under the bar; b leaves after its steps, h is not
+    /// watched until then, and leaves after its own.
+    #[test]
+    fn a_head_stays_while_its_file_is_placed() {
+        let of7 = |key: u64, first: u32, head: bool| Candidate {
+            key: SectionKey(key),
+            tokens: 10,
+            file: FileKey(7),
+            first,
+            head,
+        };
+        let mut s = RangeScope::new(100);
+        s.enter(of7(1, 1, true), false);
+        s.enter(of7(2, 201, false), false);
+        let mut w = EvictWatch::default();
+        let low = |_: SectionKey| 100.0;
+        assert!(w.observe(&s, low, &BARS).is_empty());
+        assert!(w.observe(&s, low, &BARS).is_empty());
+        assert_eq!(w.observe(&s, low, &BARS), vec![SectionKey(2)]);
+        assert_eq!(w.steps_below(SectionKey(1)), 0, "the head is not watched");
+        s.leave(SectionKey(2));
+        assert!(w.observe(&s, low, &BARS).is_empty());
+        assert!(w.observe(&s, low, &BARS).is_empty());
+        assert_eq!(w.observe(&s, low, &BARS), vec![SectionKey(1)]);
     }
 }

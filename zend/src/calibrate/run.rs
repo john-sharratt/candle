@@ -1258,6 +1258,7 @@ mod tests {
                 })
                 .collect(),
             sealed_by: 0,
+            groups: None,
         }
     }
 
