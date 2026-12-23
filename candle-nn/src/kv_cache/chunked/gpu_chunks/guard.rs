@@ -143,14 +143,15 @@ impl GpuChunksGuard<'_> {
         // alone; only a genuine re-gid pays `make_mut`'s copy, and only while a
         // launch is still holding the old set.
         //
-        // The pins are written by the same pass that writes the bytes, so one
-        // per live entry is an invariant, not an expectation. Say so here rather
-        // than index into a short vector: an entry with no pin is a serialised
-        // record whose arena nothing is holding, which surfaces as a freed arena
-        // under a running kernel.
-        if self.inner.pins.len() != current_n {
+        // The pins are written by the same pass that writes the bytes and cut by
+        // the stale mark, so one per entry below it is an invariant, not an
+        // expectation. Say so here rather than index into a short vector: an
+        // entry with no pin is a serialised record whose arena nothing is
+        // holding, which surfaces as a freed arena under a running kernel.
+        let pinned = self.inner.stale_from.unwrap_or(current_n);
+        if self.inner.pins.len() != pinned {
             candle::bail!(
-                "update_chunk: {} pins for {current_n} serialised chunks — the \
+                "update_chunk: {} pins for {pinned} current entries of {current_n} — the \
                  slot-state buffer and its chunk references diverged",
                 self.inner.pins.len()
             );
@@ -333,7 +334,7 @@ impl GpuChunksGuard<'_> {
         }
         // Refused before anything changes, so a refusal leaves the buffer and
         // its marks as they stood. A moved entry names the chunk its old entry
-        // did, which that entry's pin has held live since.
+        // did, which the list has held live since.
         for &i in &changed {
             refuse_dangling(i, &chunks[i], arena_info)?;
         }

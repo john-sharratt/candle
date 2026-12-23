@@ -1084,7 +1084,10 @@ writes exists:
   from a quantize or a compaction, a record attached) marks its own entry
   alone. The marks are made by the chunk list's own edits
   (`types/chunk_list.rs`, `types/chunk_edit.rs`), so no caller can change a
-  chunk without saying so. Only an edit that moves every chunk (a prepend, a
+  chunk without saying so. The table's pins past the mark go with it: a
+  reprojection's parent stands marked while its view decodes, and a dropped
+  chunk held by its table alone is ground no compaction can find a holder
+  for. Only an edit that moves every chunk (a prepend, a
   front drain, a whole replacement) re-serialises the table. Clearing it on every
   edit made each re-layout cost the slot's depth on every attention layer of
   the next forward: on BlackWorld (2026-12-21) a 220K-position slot

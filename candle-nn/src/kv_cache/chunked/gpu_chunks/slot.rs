@@ -82,7 +82,8 @@ pub(crate) struct GpuChunks {
     /// serialising it again. A later edit that reaches into a run cuts it
     /// back; any serialisation and `clear` empty it.
     pub(super) kept: Vec<KeptRun>,
-    /// The chunks this serialisation REFERENCES, held alive by their gids.
+    /// The chunks this serialisation REFERENCES, held alive by their gids: one
+    /// per entry below [`Self::stale_from`], or per live entry with no mark.
     ///
     /// A serialised slot-state is a page table: its records name arena base
     /// pointers, so the arenas behind them must outlive every launch that reads
@@ -174,10 +175,21 @@ impl GpuChunks {
     /// moves down, so several edits before one sync leave the lowest. A buffer
     /// holding nothing has no prefix to keep — its next sync rebuilds it — so
     /// it is left as it is.
+    ///
+    /// **The pins past the mark go with it.** Nothing reads those entries
+    /// again before the next sync writes them and takes their pins afresh, and
+    /// a header an extend moves names a chunk the host list holds. A slot can
+    /// stand marked for as long as another decodes in its place — a
+    /// reprojection's parent does — and a chunk the edit dropped, held by a pin
+    /// here alone, is ground no compaction can find a holder for: every pass
+    /// copies it again and reclaims nothing. A launch still reading the
+    /// previous serialisation is ahead, on its stream, of whatever next writes
+    /// the ground.
     pub(crate) fn mark_stale_from(&mut self, idx: usize) {
         if self.n_chunks != 0 {
             let idx = idx.min(self.n_chunks);
             self.stale_from = Some(self.stale_from.map_or(idx, |s| s.min(idx)));
+            self.pins.truncate(idx);
             self.cut_kept_from(idx);
         }
     }
@@ -229,9 +241,9 @@ impl GpuChunks {
     /// (`make_mut` copies the vector it shares), so it keeps the ground its
     /// headers name.
     ///
-    /// An entry at or past the stale mark is re-serialised by the extend
-    /// already, and a buffer holding nothing is rebuilt by its next sync, so
-    /// neither is recorded.
+    /// An entry at or past the stale mark holds no pin and is re-serialised by
+    /// the extend already, and a buffer holding nothing is rebuilt by its next
+    /// sync, so neither is recorded.
     pub(crate) fn mark_entry_stale(&mut self, idx: usize, chunk: &ChunkWindow) {
         if idx >= self.n_chunks {
             return;
