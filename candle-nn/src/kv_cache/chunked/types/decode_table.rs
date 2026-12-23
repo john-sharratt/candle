@@ -187,6 +187,26 @@ pub(super) fn kept_runs(
     runs
 }
 
+/// Where each entry of the new list, in order, stood in the old one: moved by
+/// what the last of `runs` at or before it moved, and at its own index before
+/// the first.
+///
+/// A section entering or leaving the knowledge base's range moves every later
+/// chunk along the list by its own chunks, so looked for at its own index none
+/// of them is found, and the whole list behind the change is cloned.
+fn stood_at(runs: &[KeptRun]) -> impl Iterator<Item = usize> + '_ {
+    let mut next = 0usize;
+    (0usize..).map(move |k| {
+        while runs.get(next).is_some_and(|r| r.new <= k) {
+            next += 1;
+        }
+        match next.checked_sub(1).map(|i| runs[i]) {
+            Some(r) => r.old + (k - r.new),
+            None => k,
+        }
+    })
+}
+
 /// The first index at which `old` and `new` do not serialise alike, or the
 /// shorter length when one is a prefix of the other; zero when the slots'
 /// base positions differ, since every entry's position does.
@@ -249,7 +269,8 @@ impl SequenceState {
     /// take, to drop.
     ///
     /// **The freed view's windows are taken where they are the parent's
-    /// own**, index for index ([`same_window`]), and only the rest cloned:
+    /// own** ([`same_window`]), each looked for at the index it stood at
+    /// ([`stood_at`]), and only the rest cloned:
     /// a reprojection's new view borrows the parent the old one borrowed,
     /// spliced past a range, so cloned whole the list cost every window's
     /// eight reference counts going up while the freed view's went down — at
@@ -315,14 +336,14 @@ impl SequenceState {
         let mut old: Vec<Option<ChunkWindow>> = chunks.into_iter().map(Some).collect();
         let list: Vec<ChunkWindow> = borrowed
             .iter()
-            .enumerate()
-            .map(|(k, &b)| {
+            .zip(stood_at(&runs))
+            .map(|(&b, at)| {
                 let theirs = old
-                    .get(k)
+                    .get(at)
                     .and_then(Option::as_ref)
                     .is_some_and(|o| same_window(o, b));
                 match theirs {
-                    true => old[k].take().unwrap_or_else(|| b.clone()),
+                    true => old[at].take().unwrap_or_else(|| b.clone()),
                     false => b.clone(),
                 }
             })
@@ -336,5 +357,24 @@ impl SequenceState {
             chunks: old.into_iter().flatten().collect(),
             pins: PinSet::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **An entry is looked for where it stood.** Two chunks came in at index
+    /// 3: what stood at 3 and 4 is at 5 and 6. One chunk then left: what is at
+    /// 7 onwards stood at 6 onwards. Before the first run, and with none, an
+    /// entry is where it was.
+    #[test]
+    fn an_entry_is_looked_for_where_it_stood() {
+        let run = |new, old, len| KeptRun { new, old, len };
+        let runs = [run(5, 3, 2), run(7, 6, 3)];
+        let at: Vec<usize> = stood_at(&runs).take(10).collect();
+        assert_eq!(at, [0, 1, 2, 3, 4, 3, 4, 6, 7, 8]);
+        let none: Vec<usize> = stood_at(&[]).take(3).collect();
+        assert_eq!(none, [0, 1, 2]);
     }
 }

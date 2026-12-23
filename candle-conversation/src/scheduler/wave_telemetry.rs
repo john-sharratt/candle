@@ -106,9 +106,10 @@ impl Scheduler {
             ),
             _ => (None, None),
         };
-        let resident_experts = self
-            .model
-            .expert_stats()
+        // One read for the window: it settles the pipeline thread.
+        let expert_stats = self.model.expert_stats();
+        let resident_experts = expert_stats
+            .as_ref()
             .map_or(0, |s| s.resident_vram_bytes as u64);
         let vram = vram_bands(total, free, context, pool_reserved, span, resident_experts);
         // Active-work counts at this wave for the slots panel.
@@ -122,7 +123,7 @@ impl Scheduler {
         if let Some(t) = &trades {
             self.admission_verdicts.add(t);
         }
-        let experts = self.model.expert_stats().map(|s| ExpertCounters::of(&s));
+        let experts = expert_stats.as_ref().map(ExpertCounters::of);
         self.experts_missed = missed_since(experts, self.experts_seen);
         self.experts_seen = experts;
         self.wave_stats.flush(

@@ -58,10 +58,28 @@ pub(super) enum FrontierPass {
     SpanTenants,
 }
 
+/// One part in this many of the KV side's regions standing clear above the
+/// frontier is ample for the wave tier and the next claims.
+const CLEAR_SHARE: usize = 4;
+
 impl PoolShape {
     /// Free regions stranded below the frontier.
     pub fn holes(&self) -> usize {
         self.frontier.saturating_sub(self.live)
+    }
+
+    /// Whether ground a pass opens above the frontier has a taker, of the KV
+    /// side's `total` regions: the weight side while its zone can still grow, or
+    /// the wave tier and the next claims once less than a [`CLEAR_SHARE`]th of
+    /// the regions stands clear.
+    ///
+    /// **A zone holding every weight takes nothing.** Holes below the frontier
+    /// are claimed as readily as ground above it, so a lower frontier is worth
+    /// a pass's copies and its rewrite of every holder only to something that
+    /// must stand above it. On BlackWorld (2026-12-23), every expert resident, a
+    /// codebase tour ran 71 passes over 9.4 s of its 205 for ground nobody took.
+    pub fn frontier_is_wanted(&self, total: usize, zone_full: bool) -> bool {
+        !zone_full || total.saturating_sub(self.frontier) * CLEAR_SHARE < total
     }
 
     /// The pass that could lower this frontier, given `kv_top`, the highest region
@@ -236,6 +254,27 @@ mod tests {
             !stall.holds(FrontierPass::SpanTenants, sparser),
             "sparser: reopened"
         );
+    }
+
+    /// **A frontier nobody wants lowered is left where it is.** With the weight
+    /// zone full, a pass is wanted only once less than a quarter of the KV side's
+    /// regions stands above the frontier; a zone that can grow always wants one.
+    #[test]
+    fn a_lower_frontier_is_wanted_by_a_growing_zone_or_a_tight_tier() {
+        let at = |frontier| PoolShape {
+            live: 1_000,
+            frontier,
+            sparse: 100,
+            tenant_sparse: 0,
+        };
+        assert!(!at(1_200).frontier_is_wanted(2_000, true));
+        assert!(
+            !at(1_500).frontier_is_wanted(2_000, true),
+            "a quarter clear"
+        );
+        assert!(at(1_501).frontier_is_wanted(2_000, true));
+        assert!(at(2_000).frontier_is_wanted(2_000, true));
+        assert!(at(1_200).frontier_is_wanted(2_000, false));
     }
 
     /// A KV arena at the frontier with enough air is the KV pass's; one with too

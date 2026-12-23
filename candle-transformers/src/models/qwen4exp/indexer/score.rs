@@ -395,6 +395,7 @@ impl IndexCache {
             candle::bail!("qsa paged score runs on CUDA");
         };
         let stream = cuda.cuda_stream();
+        let _g = gpu_span("q4e:qsa_score", &device);
         candle::set_kernel_breadcrumb("run_qsa_score_paged", file!(), line!());
         unsafe {
             run_qsa_score_paged(

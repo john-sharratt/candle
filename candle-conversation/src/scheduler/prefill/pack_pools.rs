@@ -12,6 +12,8 @@
 
 use super::*;
 
+use candle_transformers::models::expert_lre::PipelineStats;
+
 /// [`Scheduler::frontier_holder`]'s answer when a KV arena stands on the top region.
 pub(in super::super) const KV_POOLS: &str = "the KV pools";
 
@@ -268,7 +270,14 @@ impl Scheduler {
         // Each part is charged to the window's compaction split, so the band
         // says which pass it went to.
         let t_gate = Instant::now();
-        let pass = self.frontier_pass();
+        let pass = match self.lower_frontier_is_wanted() {
+            true => self.frontier_pass(),
+            // No pass is coming, so the persistence thread waits for none.
+            false => {
+                candle_nn::kv_cache::clear_compaction_waiting();
+                None
+            }
+        };
         self.wave_stats.compaction_split.gate(t_gate.elapsed());
         match pass {
             None => 0,
@@ -285,6 +294,33 @@ impl Scheduler {
                 packed
             }
         }
+    }
+
+    /// Whether anything would take the ground a lower frontier opens
+    /// ([`PoolShape::frontier_is_wanted`]): what the wave loop's routine pass
+    /// runs for, and an idle settle's. Relief and a refused tier, which are
+    /// short of ground, do not ask.
+    ///
+    /// **The zone's extent is read as the pipeline thread last published it.**
+    /// This is asked on every iteration of the wave loop, and the settled read
+    /// ([`ManagedBatchedModel::expert_stats`]) waits for that thread to drain
+    /// what it holds: up to 1.7 s of a two-second window.
+    pub(in super::super) fn lower_frontier_is_wanted(&self) -> bool {
+        let Some(stats) = self.session.kv_region_stats() else {
+            return true;
+        };
+        let zone_full = self
+            .model
+            .expert_stats_shared()
+            .map(|shared| PipelineStats::snapshot(&shared))
+            .is_some_and(|s| s.zone_max_bytes > 0 && s.zone_bytes >= s.zone_max_bytes);
+        let shape = PoolShape {
+            live: stats.live,
+            frontier: stats.live_watermark,
+            sparse: 0,
+            tenant_sparse: 0,
+        };
+        shape.frontier_is_wanted(stats.total, zone_full)
     }
 
     /// The pass that could lower the frontier now, and the pools' shape it would

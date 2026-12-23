@@ -80,11 +80,18 @@ impl OriginApplied {
         let mut lo = start;
         let mut hi = end;
         let mut added = true;
-        // Absorb every range that overlaps or touches `lo..=hi`.
+        // Absorb every range that overlaps or touches `lo..=hi`. The ranges
+        // are apart and in order, so from the last that starts by `hi + 1`
+        // back, the first that ends short of `lo` ends the walk: every one
+        // below it ends lower still. Walked from the bottom, each insert
+        // passed every range under it: a member opening a store another wrote
+        // inserts every record of it, and three million over 124,000 ranges
+        // took six minutes (BlackWorld's record numbers, 2026-12-24).
         let touching: Vec<(u64, u64)> = self
             .above
             .range(..=hi.saturating_add(1))
-            .filter(|(s, e)| **e + 1 >= lo && **s <= hi.saturating_add(1))
+            .rev()
+            .take_while(|(_, e)| e.saturating_add(1) >= lo)
             .map(|(s, e)| (*s, *e))
             .collect();
         for (s, e) in touching {
@@ -279,6 +286,8 @@ impl AppliedSet {
 mod tests {
     use super::*;
 
+    use std::collections::BTreeSet;
+
     fn parts(o: &OriginApplied) -> (u64, Vec<(u64, u64)>) {
         (o.through(), o.ranges_above().collect())
     }
@@ -298,6 +307,57 @@ mod tests {
         assert!(o.insert(3));
         assert_eq!(parts(&o), (5, vec![]));
         assert!(!o.insert(4), "already covered");
+    }
+
+    /// **Any order of inserts covers what was inserted**, against a set of the
+    /// numbers themselves: ranges that overlap, touch, fall inside one another
+    /// and join several at once, and what each insert answers.
+    #[test]
+    fn ranges_inserted_in_any_order_cover_what_a_plain_set_holds() {
+        for seed in 1..=40u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut next = |below: u64| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state % below
+            };
+            let mut o = OriginApplied::default();
+            let mut plain = BTreeSet::new();
+            for _ in 0..120 {
+                let start = 1 + next(300);
+                let end = start + next(12);
+                let mut fresh = false;
+                for q in start..=end {
+                    fresh |= plain.insert(q);
+                }
+                assert_eq!(o.insert_range(start, end), fresh, "seed {seed}");
+                for q in 1..=320 {
+                    assert_eq!(o.contains(q), plain.contains(&q), "seed {seed} at {q}");
+                }
+                // Apart and in order, none touching the next or `through`.
+                let mut floor = o.through();
+                for (s, e) in o.ranges_above() {
+                    assert!(s > floor + 1 && e >= s, "seed {seed}");
+                    floor = e;
+                }
+            }
+        }
+    }
+
+    /// **An insert among many ranges looks only at its neighbours.** 200,000
+    /// ranges, each a number apart, built from the bottom up: walked whole at
+    /// every insert, that is twenty billion steps.
+    #[test]
+    fn many_ranges_are_built_at_once() {
+        let mut o = OriginApplied::default();
+        for i in 1..=200_000u64 {
+            assert!(o.insert(2 * i + 1));
+        }
+        assert_eq!(o.through(), 0);
+        assert_eq!(o.ranges_above().count(), 200_000);
+        assert!(o.insert_range(1, 400_001));
+        assert_eq!(parts(&o), (400_001, vec![]));
     }
 
     /// What a range leaves uncovered: below `through` nothing, then each gap

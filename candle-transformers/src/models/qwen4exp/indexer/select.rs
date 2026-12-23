@@ -364,6 +364,7 @@ impl SelectionTable {
         let n_ptr = (n_ptr as *mut u32).wrapping_add(row_base);
         let u_ptr = (u_ptr as *mut u32).wrapping_add(row_base * CUT_WORDS);
         let s = &self.strata;
+        let _g = gpu_span("q4e:qsa_topk", scores.device());
         candle::set_kernel_breadcrumb("run_qsa_topk_entries", file!(), line!());
         unsafe {
             run_qsa_topk_entries(

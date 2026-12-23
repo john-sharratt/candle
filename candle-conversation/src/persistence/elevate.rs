@@ -247,6 +247,24 @@ pub fn elevate_to_hot(
                         continue;
                     }
                 };
+                // **A load shorter than its cold copy says is not the section.**
+                // The store reads what the section's stream holds now, and a
+                // stream with no chunk records reads as an empty sequence
+                // (`load_stream_into_hot`). Installed, an empty copy places no K/V
+                // while its index page claims the whole section, and the select
+                // reads positions nothing wrote. Left cold, the projection passes
+                // over the section, page and all.
+                if hot_sealed.iter().any(|s| s.chunks.len() < chunks_per_layer) {
+                    tracing::warn!(
+                        ?sid,
+                        chunks_per_layer,
+                        loaded = hot_sealed.iter().map(|s| s.chunks.len()).min(),
+                        "elevate_to_hot: the store holds fewer of a section's chunks than its \
+                         cold copy names — leaving it cold"
+                    );
+                    report.failed += 1;
+                    continue;
+                }
                 let bytes_for_item: u64 = cold_entry
                     .cold
                     .iter()

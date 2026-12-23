@@ -30,6 +30,7 @@ use super::indexer::u32_ptr;
 use super::key_q8::blocks;
 use super::resident_page::ResidentPage;
 use crate::models::held_tensor::held_empty;
+use crate::models::profile::gpu_span;
 use crate::models::wave_buffers::upload_into;
 
 /// One run of a pooled round's unloaded rows at one layer: the page, the rows
@@ -165,6 +166,7 @@ pub fn launch(jobs: &[ShadowJob<'_>], geom: &ShadowGeometry, device: &Device) ->
     if jobs.is_empty() {
         return Ok(());
     }
+    let _g = gpu_span("q4e:qsa_shadow", device);
     let tables: Vec<(Vec<i64>, Vec<u32>)> = jobs
         .iter()
         .map(|j| j.rows.descriptors(geom.head_dim))
