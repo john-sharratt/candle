@@ -226,22 +226,15 @@ they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`
   After that each step moves it a quarter of the way toward its rate
   (`MOMENTUM_KEEP` 0.75). A new question starts it afresh
   (`FilesSet::clear_withheld`), so the last question's reading does not hold
-  the order for this one. After every step the range is ordered by it
-  (`files_step`) while the range is engaged — read, on the mean, more than
-  the selection reads the whole slot (below). Unengaged, the order stands:
-  the shares are a share of almost nothing, as they are for the lock, and
-  they swing past any margin step to step — on BlackWorld (2026-12-22) a
-  codebase tour's range was laid out again on 315 of a minute's 366 changing
-  steps, every one unengaged, each a rebuild of the slot. Engaged, the order
-  moves, so a file the decode locks onto is drawn to the top
-  within a few steps and stays there while it is read, and one it stops
-  reading sinks back over several. A file passes the one above it only
+  the order for this one. Each reprojection boundary's projection orders the
+  range by it (`FilesSet::reorder_range`), so a file the decode locks onto is
+  drawn to the top at the next boundary and stays there while it is read, and
+  one it stops reading sinks back over several. A file passes the one above it only
   when its strongest section's momentum beats that one's by more than
   `REORDER_SHARE` (5%) of the range's attention — the placed sections' momenta
   summed — so neighbours a hair apart do not trade places step after step: the mildly read sections'
   shares, 3–6% each, swing by two hundredths a step, and at a 2% margin the
-  range was laid out again on nearly every step. A projection lays the range
-  out by the same rule, margin and locks (`FilesSet::reorder_range`): ordered
+  range was laid out again on nearly every step. Ordered
   with no margin, two neighbours traded places at nearly every projection of
   a deep thinking turn, ~420 relayouts a minute (BlackWorld, 2026-12-22). Any
   change is laid onto the slot at the next wave (§4.4); positions are applied
@@ -270,7 +263,7 @@ they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`
   (`RangeScope::reorder_locked`). A locked file that gains a section takes it
   in line order: one earlier in the file goes below its sections and moves
   nothing; one later goes above them and moves them down by its tokens, the
-  file's top kept. A section that would push the next locked file down does
+  file's top kept, when the next boundary orders the range. A section that would push the next locked file down does
   not enter while both are locked (`RangeScope::grows_into_locked`).
   **A lock outlives the steps that read the range little.** The range goes in
   and out of being read more than the slot from one step to the next — on
@@ -278,7 +271,7 @@ they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`
   such step locks nothing. So the files locked at the last step it was read
   keep their places against every entry and reorder until a step reads it
   again and locks afresh, or a new question comes (`FilesSet::keeps_place`).
-  A step reorders around the locks it starts with and only then locks again,
+  A boundary reorders around the locks it starts with, and the step after it locks again,
   so a file the decode has just begun to read hard climbs first and locks
   where it arrives. Everything else moves around it: the
   unlocked files, in relevance order and each whole, fill the gaps between the
@@ -288,8 +281,8 @@ they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`
   nothing slides into, so the range fragments while sections are locked; a
   strongly read newcomer fills the gap nearest the question it fits and
   locks there itself. An entry never cuts a locked file, nor moves one it is
-  not a section of: at a step (`RangeScope::enter_over`), and at a boundary's fill
-  mid-answer, which makes its room in front of the lowest locked section
+  not a section of: at a step it takes empty positions alone
+  (`RangeScope::enter_free`), and a boundary's fill mid-answer makes its room in front of the lowest locked section
   (`RangeScope::enter_locked`). A section unlocks once its momentum falls under the bar, and the next
   reorder closes the range up around what is still locked. Without the lock,
   per-step rates swing widely and a step moves a section a quarter of the way
@@ -301,15 +294,31 @@ they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`
   mild band and flipped it in and out of the lock, and the band's scale moved
   with the selection's (16–25) within one run. The opening is not locked: it
   is ordered whole by the first reading.
-- **A section that comes into scope** enters at its rank by its momentum, or
-  its step rate when it has none yet.
-- **A section that falls out of scope** is removed; the next reorder closes
-  its hole. Its pages stay in the pool, so the shadow scan
-  (`docs/hit_driven_projection.md` §7.2) can bring it back at its rank.
-- **A full range makes room from its front**, the end furthest from the
-  question: an entry pushes out the weakest sections there, and only those
-  weaker than itself — a mandatory section, or one at least as strong, stops
-  it (`RangeScope::enter_over`).
+- **What the decode asks for arrives at once, and space is cleared for it
+  ahead.** A section that comes into scope at a step enters the range's empty
+  positions, in front of everything placed, on that step
+  (`RangeScope::enter_free`): nothing placed moves or leaves for it, and it is
+  readable from the next step. The next boundary's projection takes it to its
+  rank. Everything else a step decides waits for that boundary, whose
+  projection lays the range out anyway (`scheduler/section_step.rs`):
+  - a section that fell out of scope leaves then, and the projection's order
+    closes its hole;
+  - **a sixteenth of the range is kept empty** (`ROOM_SHARE`): the weakest
+    sections by momentum leave, as evicted ones do, until it is
+    (`FilesSet::make_room`), so a full range gives up a little each cadence
+    rather than one section for each that arrives. None the decode is reading
+    goes, nor a mandatory one, nor a file's head before its file;
+  - the range is ordered, and the step after it takes the locks where the
+    files then stand.
+
+  One that finds no room waits for the next boundary, 64 tokens at most.
+
+  *Replaced design:* every step's leaving, entry and reorder was laid out at the
+  next wave, and an entry into a full range pushed the weakest out. A codebase
+  tour's 360K-position range filled, and was laid out again 454 times in 4.5
+  minutes at 107 ms each, a fifth of the turn: 144 of the changes only
+  reordered what stood, and 55 only took something out (BlackWorld,
+  2026-12-23).
 
 The cost is the one the earlier append-only order avoided: a reorder moves
 placed sections under a reply, so a decoded token's distance to a section can
@@ -365,10 +374,11 @@ files set's scan momentum.
   section would need a running maximum in both kernels; the rate needs
   none.
 - **Per decode step.** At each step a section that is resident (§3.5) and out
-  of scope **enters** when its rate crosses the entry bar, at its rank
-  (§3.2), and the range is ordered by momentum. A section in scope
-  **leaves** when its rate has stayed below the eviction bar for **64
-  consecutive steps** — one reprojection cadence — and leaves a hole.
+  of scope **enters** the range's empty positions when its rate crosses the
+  entry bar (§3.2). A section in scope whose rate has stayed below the
+  eviction bar for **64 consecutive steps** — one reprojection cadence —
+  **leaves** at the next boundary, whose projection orders the range by
+  momentum.
 - **The bars are shares of the range's attention, so they hold
   everywhere.** A section's rate is the share of its blocks the queries
   selected, on the 0–1000 band (`section_rates`); its blocks divide out its
@@ -389,10 +399,10 @@ files set's scan momentum.
   no substrate version. A section that leaves is evicted on the files set
   (`FilesSet::evict`), stays out until the next question even where its
   momentum would choose it. A resident section (§3.5) out of scope whose
-  shadow rate reaches the entry bar enters at its rank (`FilesSet::admit`); a
-  section an entry pushes out of a full range's front has left as an evicted
+  shadow rate reaches the entry bar enters (`FilesSet::admit`); a
+  section a boundary cleared for room has left as an evicted
   one has, and stays out until the next question too, so two sections over
-  the bar never trade places step after step. Any change is laid onto
+  the bar never trade places boundary after boundary. An entry is laid onto
   the slot at the next wave (§4.4,
   `scheduler/section_step.rs`). Placed sections are declared to the model
   as hit rounds of their own (`RoundKey::of_section`), so a step's read
@@ -450,8 +460,12 @@ the next boundary makes them resident. Each
 resident section's index page — a section seals one, bare, over all its
 tokens, where a turn's payload frames one per record — is held in the slot's
 pool under the key it is placed by, and declared as one pooled round, so the
-shadow scan rates it at every step; its K/V is lifted hot when the decode floor holds
-after the lift, and it is protected from relief eviction while it stays
+shadow scan rates it at every step. Its K/V waits in RAM: a section held on
+disk alone is asked of the store's thread, which reads it into the warm tier
+off the wave thread, 24 a boundary (`kb_residency`, `PersistenceTrigger::warm`),
+and the step that admits it lifts it at the link's speed. Lifted to the card at
+the boundary instead, every resident was copied for the few that enter. One
+already on the card is protected from relief eviction while it stays
 resident. On a model the shadow scan rates sections for, a section whose
 page this process does not hold could never enter at a step, so it is not
 resident; it enters only by a boundary's fill.
@@ -863,7 +877,7 @@ in how the range fills and when anything leaves.
 
 | Rule | Order | Fills | Changes | Leaves |
 |---|---|---|---|---|
-| **By relevance** (§3.1–§3.5) | Its rank by momentum, strongest at the top | Strongest at the top, reordered every decode step | At any step, mid-request included | At a step, the next reorder closing its hole |
+| **By relevance** (§3.1–§3.5) | Its rank by momentum, strongest at the top | Strongest at the top, reordered every boundary | An entry at any step, into empty positions; the rest at a boundary | At a boundary, whose reorder closes its hole |
 | **By birth** (§3.7) | When it was written | Bottom up, each new piece after the newest | Appends only, during a request | Only between requests, the oldest first |
 
 What every piece of provenance is, today and under this design:
@@ -1132,8 +1146,9 @@ writes exists:
   (`projection_assembler::apply::lay_leads`), never carried through a
   splice. A re-layout declined below the decode floor
   stays owed and is asked again at the next drain. A slot with no assembly
-  on record is reprojected whole. A resident section holds its K/V and its index rows on
-  the device (§3.5), so an entry moves no bytes across PCIe.
+  on record is reprojected whole. A resident section holds its index rows on the device
+  and its K/V in RAM (§3.5), so an entry moves its own K/V across PCIe and reads
+  no disk.
 
 The cost is host time on a step whose layout changes: re-serialising the
 chunk tables of each full-attention layer, placing the section's index pages
@@ -1153,7 +1168,7 @@ by §7's throughput test.
 | Provenance by section | The gallery's signatures per member stream, the scan's candidates | Each section a candidate under its `SectionKey`; `cases: file` pools one candidate, now a section |
 | Calibration by section | `calibrate/count.rs`, profiles, prompts, the seal | Counts from the section's tokens; votes by a section scan id; one frame; the draft sees the section behind what it was sealed behind, told its lines (`calibrate/framing.rs`) |
 | Mandatory sections | The tools collection's mandatory members (`SectionCollection::mandatory`) as the model | A mandatory set in the files splice; the seed chain removed |
-| Residency | `elevate_to_hot`, the tier migration, the region pool | Promotes ranked sections held in RAM, every layer's index rows with them, without placing them; one on disk alone is lifted by the step that admits it (a boundary reading the redo log for every resident held the wave thread 0.15–2.2 s, BlackWorld 2026-12-23) |
+| Residency | `elevate_to_hot`, the tier migration, the region pool | Keeps ranked sections' index rows on the device and their K/V in RAM without placing them; one on disk alone is read into RAM by the store's thread (a boundary reading the redo log for every resident held the wave thread 0.15–2.2 s, BlackWorld 2026-12-23) |
 | Hit rates per step | `qwen4exp/hits.rs`, `qsa_hits.cu`, `qsa_shadow.cu`, the mapped hit summary | A section is a round; `take` every step; the rate computed on the host |
 | Birth-ordered dialogue and journal | The fill, reprojection, `held_turn`; the YaRN rungs chosen by reach | No re-choice or renumbering within a request; whole requests pruned between them |
 

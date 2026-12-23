@@ -95,6 +95,13 @@ pub(in super::super) struct SlotState {
     pub(in super::super) kb_rounds: HashMap<TimelineId, SectionKey>,
     /// The steps each placed section has stayed under the eviction bar.
     pub(in super::super) evict_watch: EvictWatch,
+    /// The placed sections the watch has had leave since the last boundary:
+    /// they leave the range at the next, whose projection lays it out anyway.
+    pub(in super::super) kb_leaving: Vec<SectionKey>,
+    /// Whether the range's locks were taken on the order it stands in. A
+    /// boundary's projection orders it, and the next step that says how its
+    /// sections were read takes them again.
+    pub(in super::super) kb_locks_taken: bool,
     /// The decode steps that have rated the range, for the slot's life.
     pub(in super::super) kb_steps: u64,
     /// The knowledge-base sections kept resident beside the range, chosen at
@@ -514,6 +521,8 @@ impl SlotState {
             // its residency is its own pool's, chosen at its first boundary.
             kb_rounds: HashMap::new(),
             evict_watch: EvictWatch::default(),
+            kb_leaving: Vec::new(),
+            kb_locks_taken: false,
             kb_steps: 0,
             kb_resident: Vec::new(),
             kb_read: HashSet::new(),

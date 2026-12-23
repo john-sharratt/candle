@@ -9,9 +9,12 @@
 //! question ([`RangeScope::reorder`]). A section enters **in front** —
 //! immediately below the lowest placed — and the next reorder takes it to its
 //! file. A section that leaves leaves a hole where it stood, closed by the next
-//! reorder. A full range makes room from its front: the places furthest from
-//! the question that may go, holes and sections alike, leave. A mandatory
-//! section never leaves, but is ordered like any other.
+//! reorder. A decode step's entry takes empty positions alone
+//! ([`RangeScope::enter_free`]), which each boundary clears of the weakest
+//! sections ([`RangeScope::make_room`]). A boundary's fill of a full range
+//! makes room from its front: the places furthest from the question that may
+//! go, holes and sections alike, leave. A mandatory section never leaves, but
+//! is ordered like any other.
 
 use std::collections::HashMap;
 
@@ -178,55 +181,59 @@ impl RangeScope {
             .any(|(_, &(at, _, _))| top + tokens + c.tokens > at)
     }
 
-    /// Enter `c` of score `value` at its file's place by `score` among the
-    /// sections `locked` leaves free to move ([`Self::reorder_locked`]), and
-    /// return the sections it pushed out, furthest from the question first. A
-    /// full range makes room from its front, but only past what scores under
-    /// `value`: holes and weaker sections go, a mandatory section, a locked
-    /// one or one at least as strong stops it. `None`, and nothing changed,
-    /// when it cannot make room so, when it would push another locked file
-    /// down ([`Self::grows_into_locked`]), or when it is already placed.
-    pub fn enter_over(
-        &mut self,
-        c: Candidate,
-        value: f32,
-        score: impl Fn(SectionKey) -> Option<f32>,
-        locked: impl Fn(SectionKey) -> bool,
-    ) -> Option<Vec<SectionKey>> {
-        if self.holds(c.key) || self.grows_into_locked(&c, &locked) {
-            return None;
+    /// Enter `c` in the empty positions in front of every placed section, so
+    /// nothing placed moves and nothing leaves; whether it did. It waits when
+    /// it does not fit them, and when it would push a locked file down at the
+    /// next reorder ([`Self::grows_into_locked`]).
+    pub fn enter_free(&mut self, c: Candidate, locked: impl Fn(SectionKey) -> bool) -> bool {
+        let fits = c.tokens <= self.positions.saturating_sub(self.used());
+        if !fits || self.holds(c.key) || self.grows_into_locked(&c, locked) {
+            return false;
         }
-        let mut free = self.positions.saturating_sub(self.used());
-        let mut cut = self.places.len();
-        while c.tokens > free {
-            let at = cut.checked_sub(1)?;
-            let p = &self.places[at];
-            if let Some(e) = p.section() {
-                if e.mandatory || locked(e.key) || score(e.key).unwrap_or(0.0) >= value {
-                    return None;
-                }
-            }
-            free += p.positions();
-            cut = at;
-        }
-        let kept = self.places.clone();
-        let out: Vec<SectionKey> = self
-            .places
-            .drain(cut..)
-            .rev()
-            .filter_map(|p| p.section().map(|e| e.key))
-            .collect();
         self.places.push(Place::Section(entry_of(c, false)));
-        let rank = |k: SectionKey| if k == c.key { Some(value) } else { score(k) };
-        match self.laid_out(rank, 0.0, &locked) {
-            Some(places) => self.places = places,
-            // Locked files leave no room for the entry in its file's order.
-            None => {
-                self.places = kept;
-                return None;
+        true
+    }
+
+    /// The weakest sections leave, by `score` (one with none counts as 0),
+    /// until `room` positions stand clear of sections; the ones that left,
+    /// weakest first. A mandatory section stays, one that `keeps` its place
+    /// stays, and so does a file's head while another section of its file is
+    /// placed. Of two as weak, the one further from the question goes first.
+    pub fn make_room(
+        &mut self,
+        room: usize,
+        score: impl Fn(SectionKey) -> Option<f32>,
+        keeps: impl Fn(SectionKey) -> bool,
+    ) -> Vec<SectionKey> {
+        let mut out = Vec::new();
+        loop {
+            let held: usize = self.sections().map(|e| e.tokens).sum();
+            if self.positions.saturating_sub(held) >= room {
+                return out;
             }
+            let mut of_file: HashMap<FileKey, usize> = HashMap::new();
+            for e in self.sections() {
+                *of_file.entry(e.file).or_default() += 1;
+            }
+            // Front to top, so the first of equals is the furthest from the
+            // question.
+            let weakest = self
+                .places
+                .iter()
+                .rev()
+                .filter_map(Place::section)
+                .filter(|e| !e.mandatory && !keeps(e.key) && !(e.head && of_file[&e.file] > 1))
+                .min_by(|a, b| {
+                    let of = |e: &Entry| score(e.key).unwrap_or(0.0);
+                    of(a).total_cmp(&of(b))
+                })
+                .map(|e| e.key);
+            let Some(key) = weakest else {
+                return out;
+            };
+            self.leave(key);
+            out.push(key);
         }
-        Some(out)
     }
 
     /// `key` leaves and its positions become a hole, merged with a hole
@@ -746,23 +753,69 @@ mod tests {
         let lock_a = |k: SectionKey| k.0 == 0;
         assert!(!s.reorder_locked(score, 50.0, lock_a));
         assert_eq!(offsets(&s), vec![(0, 0), (3, 10)]);
-        assert_eq!(
-            s.enter_over(of(1, 7, 1, 10), 50.0, score, lock_a),
-            Some(vec![])
-        );
+        assert!(s.enter_free(of(1, 7, 1, 10), lock_a));
+        assert_eq!(offsets(&s), vec![(0, 0), (3, 10), (1, 20)], "in front");
+        assert!(s.reorder_locked(score, 50.0, lock_a), "then to its file");
         assert_eq!(offsets(&s), vec![(0, 0), (1, 10), (3, 20)]);
-        assert_eq!(
-            s.enter_over(of(2, 7, 401, 10), 50.0, score, lock_a),
-            Some(vec![])
-        );
+        assert!(s.enter_free(of(2, 7, 401, 10), lock_a));
+        assert!(s.reorder_locked(score, 50.0, lock_a));
         assert_eq!(offsets(&s), vec![(2, 0), (0, 10), (1, 20), (3, 30)]);
+    }
+
+    /// **An entry takes empty positions, and nothing placed moves or leaves
+    /// for it**: in a 50-range of a (20) and b (20), c (15) waits and d (10)
+    /// enters in front of both.
+    #[test]
+    fn an_entry_takes_empty_positions_alone() {
+        let mut s = RangeScope::new(50);
+        s.enter(alone(0, 20), false);
+        s.enter(alone(1, 20), false);
+        assert!(!s.enter_free(alone(2, 15), |_| false));
+        assert_eq!(offsets(&s), vec![(0, 0), (1, 20)]);
+        assert!(s.enter_free(alone(3, 10), |_| false));
+        assert_eq!(offsets(&s), vec![(0, 0), (1, 20), (3, 40)]);
+        assert!(!s.enter_free(alone(3, 10), |_| false), "already placed");
+    }
+
+    /// **Room is made of the weakest that may leave, and no more than is
+    /// asked**: a 100-range filled by m (mandatory, 1), a (900), l (locked,
+    /// 2), h (3, a file's head) with r (500, the head's file), and w (4), 20
+    /// positions each but h and w's 10. Asked for 10, w alone leaves: m, l and
+    /// h stay though each is weaker. Asked for 25, r goes next, and with it
+    /// gone the head may go too, but 30 is clear and it stays.
+    #[test]
+    fn room_is_made_of_the_weakest_that_may_leave() {
+        let mut s = RangeScope::new(100);
+        s.enter(alone(0, 20), true);
+        s.enter(alone(1, 20), false);
+        s.enter(alone(2, 20), false);
+        s.enter(
+            Candidate {
+                head: true,
+                ..of(3, 7, 1, 10)
+            },
+            false,
+        );
+        s.enter(of(4, 7, 201, 20), false);
+        s.enter(alone(5, 10), false);
+        let score = |k: SectionKey| Some([1.0, 900.0, 2.0, 3.0, 500.0, 4.0][k.0 as usize]);
+        let locked = |k: SectionKey| k.0 == 2;
+        assert_eq!(s.make_room(10, score, locked), vec![SectionKey(5)]);
+        assert!(s.make_room(10, score, locked).is_empty(), "clear already");
+        assert_eq!(s.make_room(25, score, locked), vec![SectionKey(4)]);
+        assert_eq!(keys(&s), vec![0, 1, 2, 3]);
+        assert_eq!(
+            s.make_room(100, score, locked),
+            vec![SectionKey(3), SectionKey(1)],
+            "what may not leave stays, however much is asked"
+        );
     }
 
     /// **An entry that would push the next locked file down stays out**: file
     /// 7's a (10) at 0 and file 8's b (10) at 10, both locked. File 7's c
     /// (lines 401, 10) has no room between them and does not enter, by a step
-    /// or a boundary, and nothing moves. File 9's d enters below them; with b
-    /// unlocked, c enters above a and b goes below.
+    /// or a boundary. File 9's d enters below them; with b unlocked, c enters
+    /// and the next reorder takes it above a, b going below.
     #[test]
     fn an_entry_never_pushes_a_locked_file_down() {
         let mut s = RangeScope::new(100);
@@ -777,15 +830,14 @@ mod tests {
         };
         let lock = |k: SectionKey| k.0 < 2;
         let c = of(2, 7, 401, 10);
-        assert_eq!(s.enter_over(c, 5_000.0, score, lock), None);
+        assert!(!s.enter_free(c, lock));
         assert_eq!(s.enter_locked(c, lock), None);
         assert_eq!(offsets(&s), vec![(0, 0), (1, 10)]);
-        assert_eq!(
-            s.enter_over(of(3, 9, 1, 10), 5_000.0, score, lock),
-            Some(vec![])
-        );
+        assert!(s.enter_free(of(3, 9, 1, 10), lock));
         assert_eq!(offsets(&s), vec![(0, 0), (1, 10), (3, 20)]);
-        assert_eq!(s.enter_over(c, 5_000.0, score, |k| k.0 == 0), Some(vec![]));
+        let lock_a = |k: SectionKey| k.0 == 0;
+        assert!(s.enter_free(c, lock_a));
+        assert!(s.reorder_locked(score, 50.0, lock_a));
         assert_eq!(offsets(&s), vec![(2, 0), (0, 10), (1, 20), (3, 30)]);
     }
 

@@ -533,16 +533,16 @@ pub(super) fn run_pass(
         //
         // After the purge, so an ask never pushes the tier past its share and
         // the next pass's purge never sheds what this one just warmed. Every
-        // turn read here is cold-backed by construction, so a later purge may
+        // unit read here is cold-backed by construction, so a later purge may
         // drop it again without loss.
         if !asked.is_empty() {
             let room = target.saturating_sub(conversation.read().warm_resident_bytes());
-            let warmed = conversation.warm_turns_from_cold(backings, &asked, room);
-            if warmed.turns > 0 || warmed.failed > 0 || warmed.dropped > 0 {
+            let warmed = conversation.warm_from_cold(backings, &asked, room);
+            if warmed.units > 0 || warmed.failed > 0 || warmed.dropped > 0 {
                 tracing::debug!(
                     target: "candle_conversation::persistence::tier",
                     asked = asked.len(),
-                    warmed = warmed.turns,
+                    warmed = warmed.units,
                     mib = warmed.bytes / (1024 * 1024),
                     skipped = warmed.skipped,
                     dropped = warmed.dropped,

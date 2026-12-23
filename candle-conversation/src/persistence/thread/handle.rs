@@ -22,7 +22,7 @@ pub struct PersistenceTrigger {
     /// Live drain gauges, stamped by the persistence loop each pass. The
     /// scheduler polls them to throttle admission off a leading signal.
     pub(super) backlog: BacklogGauge,
-    /// Turns asked to be brought from cold into warm ([`Self::warm_turns`]).
+    /// Units asked to be brought from cold into warm ([`Self::warm`]).
     pub(super) warm_asks: WarmAsks,
 }
 
@@ -36,19 +36,19 @@ impl PersistenceTrigger {
         let _ = self.tx.try_send(());
     }
 
-    /// Ask the persistence thread to bring `turns` from cold into warm,
+    /// Ask the persistence thread to bring `units` from cold into warm,
     /// without placing them hot (`docs/kv_quantize_in_the_gap.md` §5). Returns
-    /// at once: the next pass reads each listed turn that holds only a cold
+    /// at once: the next pass reads each listed unit that holds only a cold
     /// copy from the log into the warm tier, within this substrate's share of
-    /// the warm budget, and drops what does not fit. A turn already warm or
-    /// hot is skipped, so sending a whole list again costs a lookup a turn.
-    /// Nothing reports back; a turn's tier is read as usual
-    /// (`Substrate::turn_tier_state`).
-    pub fn warm_turns(&self, turns: Vec<TurnKey>) {
-        if turns.is_empty() {
+    /// the warm budget, and drops what does not fit. A unit already warm or
+    /// hot is skipped, so sending a whole list again costs a lookup a unit.
+    /// Nothing reports back; a unit's tier is read as usual
+    /// (`Substrate::turn_tier_state`, `Substrate::section_tier_state`).
+    pub fn warm(&self, units: Vec<WarmUnit>) {
+        if units.is_empty() {
             return;
         }
-        self.warm_asks.ask(turns);
+        self.warm_asks.ask(units);
         self.fire();
     }
 

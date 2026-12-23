@@ -282,7 +282,7 @@ pub(super) mod tests {
     /// identities still matched. Losing the record costs one full rebuild.
     #[test]
     fn a_failed_glue_fill_forgets_the_pieces_its_assembly_placed() {
-        use projection_assembler::{GapFillPlan, PlacedPiece};
+        use projection_assembler::{BuildSplit, GapFillPlan, PlacedPiece};
 
         let (_tx, rx) = flume::bounded(16);
         let mut sched = Scheduler::new(
@@ -322,6 +322,7 @@ pub(super) mod tests {
             n_glue_tokens: 2,
             islands: Vec::new(),
             complete: true,
+            split: BuildSplit::default(),
         });
 
         assert!(sched
