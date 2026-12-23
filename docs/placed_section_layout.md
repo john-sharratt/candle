@@ -270,8 +270,14 @@ they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`
   (`RangeScope::reorder_locked`). A locked file that gains a section takes it
   in line order: one earlier in the file goes below its sections and moves
   nothing; one later goes above them and moves them down by its tokens, the
-  file's top kept; a locked file that grows into the next locked one moves
-  that one down too.
+  file's top kept. A section that would push the next locked file down does
+  not enter while both are locked (`RangeScope::grows_into_locked`).
+  **A lock outlives the steps that read the range little.** The range goes in
+  and out of being read more than the slot from one step to the next — on
+  BlackWorld (2026-12-23) two consecutive samples in five differed — and each
+  such step locks nothing. So the files locked at the last step it was read
+  keep their places against every entry and reorder until a step reads it
+  again and locks afresh, or a new question comes (`FilesSet::keeps_place`).
   A step reorders around the locks it starts with and only then locks again,
   so a file the decode has just begun to read hard climbs first and locks
   where it arrives. Everything else moves around it: the
@@ -281,8 +287,10 @@ they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`
   locked one. A section that leaves beside a locked one leaves a hole that
   nothing slides into, so the range fragments while sections are locked; a
   strongly read newcomer fills the gap nearest the question it fits and
-  locks there itself. An entry never cuts or moves a locked section. A
-  section unlocks once its momentum falls under the bar, and the next
+  locks there itself. An entry never cuts a locked file, nor moves one it is
+  not a section of: at a step (`RangeScope::enter_over`), and at a boundary's fill
+  mid-answer, which makes its room in front of the lowest locked section
+  (`RangeScope::enter_locked`). A section unlocks once its momentum falls under the bar, and the next
   reorder closes the range up around what is still locked. Without the lock,
   per-step rates swing widely and a step moves a section a quarter of the way
   to its rate, so the margin rarely held: the range was reordered, and the
@@ -439,9 +447,10 @@ reading's choice fills the range, so what is resident beyond it comes from the
 reasoning: each reasoning window's three phases join the files they place to
 the set at the top of its order (`docs/provenance_selection_v2.md` §3.1), and
 the next boundary makes them resident. Each
-resident section's index pages are held in the slot's pool and declared as
-pooled rounds under the section's round (one per page), so the shadow scan
-rates it at every step; its K/V is lifted hot when the decode floor holds
+resident section's index page — a section seals one, bare, over all its
+tokens, where a turn's payload frames one per record — is held in the slot's
+pool under the key it is placed by, and declared as one pooled round, so the
+shadow scan rates it at every step; its K/V is lifted hot when the decode floor holds
 after the lift, and it is protected from relief eviction while it stays
 resident. On a model the shadow scan rates sections for, a section whose
 page this process does not hold could never enter at a step, so it is not

@@ -1131,6 +1131,8 @@ mod tests {
 
     pub(super) mod idle_telemetry;
 
+    pub(super) mod kb_residency_pages;
+
     pub(super) mod positional_ledger;
 
     pub(super) mod refused_decode_tier;

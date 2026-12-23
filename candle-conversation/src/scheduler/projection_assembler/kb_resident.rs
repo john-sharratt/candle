@@ -2,10 +2,9 @@
 //! how the hit declaration names them (`docs/placed_section_layout.md` §3.4,
 //! §3.5).
 //!
-//! A resident section out of scope is one pooled round per index page, each
-//! under the section's round ([`RoundKey::of_section`]), so the shadow scan
-//! rates it at every step and the step's read sums its pages back into one
-//! rate (`section_rates`).
+//! A section is sealed whole, with one index page over all its tokens, so a
+//! resident section out of scope is one pooled round under the section's round
+//! ([`RoundKey::of_section`]), and the shadow scan rates it at every step.
 
 use std::collections::HashSet;
 
@@ -18,8 +17,8 @@ use crate::projection::rounds::RoundKey;
 use crate::projection::SectionId;
 
 /// One resident section: its key, its member, its tokens, its file and first
-/// line, and its index pages — each page's token width and key — in token
-/// order.
+/// line, and the key of its index page — `None` where the slot's pool holds
+/// none, so the shadow scan does not rate it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct KbResident {
     pub(in super::super) key: SectionKey,
@@ -28,7 +27,7 @@ pub(in super::super) struct KbResident {
     pub(in super::super) file: FileKey,
     pub(in super::super) first: u32,
     pub(in super::super) head: bool,
-    pub(in super::super) pages: Vec<(usize, PieceKey)>,
+    pub(in super::super) page: Option<PieceKey>,
 }
 
 impl KbResident {
@@ -53,13 +52,14 @@ pub(in super::super) fn kb_pooled_rounds(
     let mut keys = Vec::new();
     let mut rounds = Vec::new();
     for r in resident.iter().filter(|r| !placed.contains(&r.key)) {
-        for &(width, piece) in &r.pages {
-            keys.push(RoundKey::of_section(r.key));
-            rounds.push(PooledRound {
-                piece,
-                positions: 0..width,
-            });
-        }
+        let Some(piece) = r.page else {
+            continue;
+        };
+        keys.push(RoundKey::of_section(r.key));
+        rounds.push(PooledRound {
+            piece,
+            positions: 0..r.tokens,
+        });
     }
     (keys, rounds)
 }
@@ -68,50 +68,29 @@ pub(in super::super) fn kb_pooled_rounds(
 mod tests {
     use super::*;
 
-    /// **A resident section out of scope is one pooled round per page, each
-    /// under its section's round; a placed one is not pooled.**
+    /// **A resident section out of scope is one pooled round over its tokens;
+    /// a placed one, or one with no page pooled, is none.**
     #[test]
-    fn a_resident_section_is_one_pooled_round_per_page() {
-        let (p, q, r) = (
-            PieceKey::of(b"a page 0"),
-            PieceKey::of(b"a page 1"),
-            PieceKey::of(b"b page 0"),
-        );
-        let resident = [
-            KbResident {
-                key: SectionKey(1),
-                id: SectionId::new(11),
-                tokens: 70,
-                file: FileKey(1),
-                first: 1,
-                head: false,
-                pages: vec![(40, p), (30, q)],
-            },
-            KbResident {
-                key: SectionKey(2),
-                id: SectionId::new(12),
-                tokens: 20,
-                file: FileKey(2),
-                first: 1,
-                head: false,
-                pages: vec![(20, r)],
-            },
-        ];
+    fn a_resident_section_is_one_pooled_round() {
+        let (p, q) = (PieceKey::of(b"a page"), PieceKey::of(b"b page"));
+        let of = |key: u64, tokens: usize, page: Option<PieceKey>| KbResident {
+            key: SectionKey(key),
+            id: SectionId::new(10 + key as u32),
+            tokens,
+            file: FileKey(key),
+            first: 1,
+            head: false,
+            page,
+        };
+        let resident = [of(1, 70, Some(p)), of(2, 20, Some(q)), of(3, 30, None)];
         let (keys, rounds) = kb_pooled_rounds(&resident, &HashSet::from([SectionKey(2)]));
-        let a = RoundKey::of_section(SectionKey(1));
-        assert_eq!(keys, vec![a, a]);
+        assert_eq!(keys, vec![RoundKey::of_section(SectionKey(1))]);
         assert_eq!(
             rounds,
-            vec![
-                PooledRound {
-                    piece: p,
-                    positions: 0..40
-                },
-                PooledRound {
-                    piece: q,
-                    positions: 0..30
-                },
-            ]
+            vec![PooledRound {
+                piece: p,
+                positions: 0..70
+            }]
         );
     }
 }

@@ -12,8 +12,10 @@
 
 use std::time::{Duration, Instant};
 
+use candle_transformers::models::piece_key::PieceKey;
+
 use super::*;
-use crate::index_pages::StoredPages;
+use crate::index_pages::{self, StoredPages};
 
 /// Hot bytes lifting `sections` and `turns` would claim: the warm and cold
 /// units among them that are not resident, at the sizes `elevate_to_hot`
@@ -58,22 +60,24 @@ impl Scheduler {
         turns: &[TurnKey],
     ) -> u64 {
         let kv = incoming_hot_bytes(conversation, sections, turns);
-        let price = |stored: &StoredPages| -> u64 {
-            let Ok(pages) = crate::index_pages::decode(stored.bytes()) else {
+        let price = |page: &[u8], key: &PieceKey| -> u64 {
+            self.model.positional_lift_bytes(page, key).unwrap_or(0) as u64
+        };
+        // A turn's payload frames a page per record; a section's is one page.
+        let price_turn = |stored: &StoredPages| -> u64 {
+            let Ok(pages) = index_pages::decode(stored.bytes()) else {
                 return 0;
             };
             pages
                 .iter()
                 .zip(stored.page_keys())
-                .map(|((_, page), key)| {
-                    self.model.positional_lift_bytes(page, key).unwrap_or(0) as u64
-                })
+                .map(|((_, page), key)| price(page, key))
                 .sum()
         };
         let mut index = 0u64;
         for t in turns {
             if let Some(stored) = conversation.turn_index_page_in_memory(t.timeline, t.index) {
-                index += price(&stored);
+                index += price_turn(&stored);
             }
         }
         let read = conversation.read();
@@ -82,7 +86,7 @@ impl Scheduler {
                 .section_stream(s)
                 .and_then(|stream| self.section_positional.get(stream))
             {
-                index += price(stored);
+                index += price(stored.bytes(), &stored.whole_key());
             }
         }
         kv + index

@@ -477,12 +477,13 @@ pub(super) mod tests {
             Ok(())
         }
 
-        /// Reads only its own format, as a push does.
+        /// Reads only its own format, as a push does, and prices a page at its
+        /// length.
         fn positional_lift_bytes(&self, page: &[u8], _key: &PieceKey) -> candle::Result<usize> {
             if !page.starts_with(TOY_PAGE) {
                 candle::bail!("toy page: a format this double does not read");
             }
-            Ok(0)
+            Ok(page.len())
         }
 
         fn splice_positional_state(

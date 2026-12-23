@@ -4,8 +4,8 @@
 //! The range's sections stand beside twice their positions in resident ones
 //! (`files::scope::resident`): the target's strongest sections that may enter
 //! the range during the request, those the shadow scan read since the last
-//! boundary first. Each resident section's index pages are held in the slot's
-//! pool at the sampled layers — the rows the shadow scan rates it by at every
+//! boundary first. Each resident section's index page — a section seals one,
+//! over all its tokens — is held in the slot's pool at the sampled layers — the rows the shadow scan rates it by at every
 //! step — and its K/V is lifted hot from RAM, so the step that admits it places
 //! it without a PCIe wait; a section whose K/V is on disk alone is lifted by the
 //! step that admits it, never at a boundary. The lift is priced as a rebuild's is: below
@@ -24,7 +24,7 @@ use super::projection_assembler::{held_sections, KbResident};
 use super::Scheduler;
 use crate::files::scope::{resident, Candidate};
 use crate::files::{FilesPin, SectionKey};
-use crate::index_pages::{self, StoredPages};
+use crate::index_pages::StoredPages;
 use crate::projection::{Conversation, SectionId, TimelineId};
 use crate::sequence_handle::SequenceId;
 
@@ -95,18 +95,16 @@ impl Scheduler {
         let mut items: Vec<(&[u8], PieceKey)> = Vec::new();
         let mut keep: Vec<PieceKey> = Vec::new();
         for (c, id, page) in &chosen {
-            let mut pages = Vec::new();
-            if let Some(stored) = page {
-                if let Ok(framed) = index_pages::decode(stored.bytes()) {
-                    for ((width, bytes), key) in framed.into_iter().zip(stored.page_keys()) {
-                        pages.push((width, *key));
-                        keep.push(*key);
-                        if !pooled.contains(key) {
-                            items.push((bytes, *key));
-                        }
-                    }
+            // A section's payload is one page, the key it is placed under too,
+            // so a pooled section shares its rows with a placed one.
+            let page = page.as_ref().map(|stored| {
+                let key = stored.whole_key();
+                keep.push(key);
+                if !pooled.contains(&key) {
+                    items.push((stored.bytes(), key));
                 }
-            }
+                key
+            });
             residents.push(KbResident {
                 key: c.key,
                 id: *id,
@@ -114,7 +112,7 @@ impl Scheduler {
                 file: c.file,
                 first: c.first,
                 head: c.head,
-                pages,
+                page,
             });
         }
         if !items.is_empty() {
@@ -124,7 +122,7 @@ impl Scheduler {
                      scan does not rate them this request");
                 keep.clear();
                 for r in &mut residents {
-                    r.pages.clear();
+                    r.page = None;
                 }
             }
         }
