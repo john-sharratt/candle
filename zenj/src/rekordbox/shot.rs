@@ -81,8 +81,9 @@ mod windows {
 
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi::{
-        CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
-        ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+        GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT,
+        DIB_RGB_COLORS, HDC, SRCCOPY,
     };
     use windows_sys::Win32::Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -90,6 +91,7 @@ mod windows {
         GW_OWNER,
     };
 
+    use super::super::screen::pixels::Rect;
     use super::{from_bgra, Shot};
 
     /// `PW_RENDERFULLCONTENT`: what the GPU draws, too.
@@ -142,22 +144,56 @@ mod windows {
 
     /// Window `hwnd`, drawn by itself into a bitmap and read.
     pub(crate) fn picture(hwnd: HWND) -> Result<Shot, String> {
+        // SAFETY: the window's place is read into a live `RECT`.
+        let r = unsafe {
+            let mut r: RECT = std::mem::zeroed();
+            match GetWindowRect(hwnd, &mut r) {
+                0 => return Err("rekordbox's window has no size".into()),
+                _ => r,
+            }
+        };
+        drawn(r.right - r.left, r.bottom - r.top, |dc, _| {
+            // SAFETY: `dc` holds the bitmap `drawn` made for the call.
+            unsafe { PrintWindow(hwnd, dc, FULL_CONTENT) != 0 }
+        })
+    }
+
+    /// The part of the desktop at `at` as it shows, whatever windows it
+    /// shows.
+    pub(crate) fn desktop(at: Rect) -> Result<Shot, String> {
+        drawn(at.w, at.h, |dc, screen| {
+            // SAFETY: `dc` holds the bitmap `drawn` made for the call, and
+            // `screen` is the desktop's.
+            unsafe {
+                BitBlt(
+                    dc,
+                    0,
+                    0,
+                    at.w,
+                    at.h,
+                    screen,
+                    at.x,
+                    at.y,
+                    SRCCOPY | CAPTUREBLT,
+                ) != 0
+            }
+        })
+    }
+
+    /// A bitmap `w` by `h` that `draw` fills — given its context and the
+    /// screen's — and read.
+    fn drawn(w: i32, h: i32, draw: impl FnOnce(HDC, HDC) -> bool) -> Result<Shot, String> {
+        if w <= 0 || h <= 0 {
+            return Err("there is nothing of that size to picture".into());
+        }
         // SAFETY: every GDI object made here is checked, selected out and
         // deleted before return; the buffer is sized for the bitmap read.
         unsafe {
-            let mut r: RECT = std::mem::zeroed();
-            if GetWindowRect(hwnd, &mut r) == 0 {
-                return Err("rekordbox's window has no size".into());
-            }
-            let (w, h) = (r.right - r.left, r.bottom - r.top);
-            if w <= 0 || h <= 0 {
-                return Err("rekordbox's window has no size".into());
-            }
             let screen = GetDC(null_mut());
             let dc = CreateCompatibleDC(screen);
             let bitmap = CreateCompatibleBitmap(screen, w, h);
             let old = SelectObject(dc, bitmap);
-            let drawn = PrintWindow(hwnd, dc, FULL_CONTENT) != 0;
+            let drawn = draw(dc, screen);
             let mut info: BITMAPINFO = std::mem::zeroed();
             info.bmiHeader = BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -184,10 +220,10 @@ mod windows {
             DeleteDC(dc);
             ReleaseDC(null_mut(), screen);
             if !drawn {
-                return Err("rekordbox's window would not draw itself".into());
+                return Err("Windows would not draw it".into());
             }
             if rows != h {
-                return Err(format!("{rows} of rekordbox's {h} rows were read"));
+                return Err(format!("{rows} of the picture's {h} rows were read"));
             }
             Ok(from_bgra(w as usize, h as usize, bgra))
         }
@@ -195,7 +231,7 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub(crate) use windows::picture;
+pub(crate) use windows::{desktop, picture};
 
 /// rekordbox's main window, pictured, if `exe` runs.
 #[cfg(windows)]

@@ -12,9 +12,11 @@ use tokio::task;
 use super::{Answer, Dj, Tool};
 use crate::next::Source;
 use crate::rekordbox::hands_lock::{take, WAIT};
+use crate::rekordbox::screen::cover::{covering, Cover};
+use crate::rekordbox::screen::desktop::whole;
 use crate::rekordbox::screen::drive::ui::Screen as DriveScreen;
 use crate::rekordbox::screen::drive::{root, Drive, Fault};
-use crate::rekordbox::screen::input::{click, press, type_text, wheel, Key};
+use crate::rekordbox::screen::input::{click, click_desktop, press, type_text, wheel, Key};
 use crate::rekordbox::screen::ocr::{recognize, Read};
 use crate::rekordbox::screen::pixels::{crop, Rect};
 use crate::rekordbox::screen::{capture, Screen};
@@ -27,9 +29,10 @@ impl Tool for ScreenTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "rekordbox's screen on BlackWorld, read and worked for what MIDI and its memory do not reach (the Link button, the browser's sources and playlists, the search field). The commands, each checked on the screen after it acts: `ready` (rekordbox up, no dialog in front), `dismiss` (close dialogs by Escape or a harmless button, never Exit), `source` (the browser on `source`: spotify or tidal), `open` (the `playlist` of `source` open), `refresh` (the source's lists read again), `rows` (the open list's rows), `select` (the row `text`, by `artist` too), `link` and `link_on` (Ableton Link's button, clicked only when off). The primitives: `read` gives the words on it, each with its box; `look` pictures it, or a part of it at full size; `click` clicks a point or the words named; `wheel` turns the mouse wheel at a point; `type` types text into the field at a point; `key` presses a key there. Points and boxes are the picture's pixels, rekordbox's windows together as they show. Clicks, the wheel and keys are real input: the pointer moves to the point for the click and back at once, and a point another window covers is refused.",
+            "description": "rekordbox's screen on BlackWorld, read and worked for what MIDI and its memory do not reach (the Link button, the browser's sources and playlists, the search field). The commands, each checked on the screen after it acts: `ready` (rekordbox up, no dialog in front), `dismiss` (close dialogs by their cross, Escape or a harmless button, never Exit; the STEMS data is answered Yes), `source` (the browser on `source`: spotify or tidal), `open` (the `playlist` of `source` open), `refresh` (the source's lists read again), `rows` (the open list's rows), `select` (the row `text`, by `artist` too), `link` and `link_on` (Ableton Link's button, clicked only when off). The primitives: `read` gives the words on it, each with its box; `look` pictures it, or a part of it at full size; `click` clicks a point or the words named; `wheel` turns the mouse wheel at a point; `type` types text into the field at a point; `key` presses a key there. Points and boxes are the picture's pixels, rekordbox's windows together as they show. Clicks, the wheel and keys are real input: the pointer moves to the point for the click and back at once, and what covers rekordbox there is cleared first: a program's window minimised, Windows' own flyout or dialog left by Escape, never a sign-in or an administrator's prompt. For what stands in front of rekordbox, `covers` lists it, and `desktop` true makes `look`, `read` and `click` the whole desktop's: look at it before clicking it.",
             "inputSchema": {"type": "object", "properties": {
-                "act": {"type": "string", "enum": ["ready", "dismiss", "source", "open", "refresh", "rows", "select", "link", "link_on", "read", "look", "click", "wheel", "type", "key"]},
+                "act": {"type": "string", "enum": ["ready", "dismiss", "source", "open", "refresh", "rows", "select", "link", "link_on", "covers", "read", "look", "click", "wheel", "type", "key"]},
+                "desktop": {"type": "boolean", "description": "For look, read and click: the whole desktop, every program's windows, not rekordbox's alone."},
                 "source": {"type": "string", "enum": ["spotify", "tidal"], "description": "For source, open and refresh: the service."},
                 "playlist": {"type": "string", "description": "For open: the playlist's name."},
                 "artist": {"type": "string", "description": "For select: the row's artist, to tell titles apart."},
@@ -159,13 +162,48 @@ fn command(exe: &str, what: &str, args: &Value) -> Option<Answer> {
     })
 }
 
+/// Whether `args` ask for the whole desktop, not rekordbox's windows alone.
+fn of_desktop(args: &Value) -> bool {
+    args.get("desktop")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// A click where `args` say on what stands in front of rekordbox.
+fn click_in_front(args: &Value) -> Result<Answer, String> {
+    let screen = whole()?;
+    let (x, y) = match args.get("text").and_then(Value::as_str) {
+        Some(t) => read_of(&screen, region(args))?
+            .find(t)
+            .first()
+            .ok_or_else(|| format!("\"{t}\" was not read on the desktop"))?
+            .centre(),
+        None => point(args).ok_or("click needs x and y, or text")?,
+    };
+    let (sx, sy) = screen.on_screen(x, y);
+    let on = click_desktop(sx, sy)?;
+    Ok(Answer::ok(format!("clicked {x},{y} on {}", on.said())))
+}
+
 /// The act `args` names, on the screen of the rekordbox running as `exe`.
 pub fn act(exe: &str, args: &Value) -> Result<Answer, String> {
     let what = args.get("act").and_then(Value::as_str).unwrap_or("");
     if let Some(a) = command(exe, what, args) {
         return Ok(a);
     }
-    let screen = capture(exe)?;
+    if what == "covers" {
+        let front = covering(exe)?;
+        return Ok(Answer::ok(match front.is_empty() {
+            true => "nothing stands in front of rekordbox".to_string(),
+            false => front.iter().map(Cover::said).collect::<Vec<_>>().join("\n"),
+        }));
+    }
+    let screen = match (of_desktop(args), what) {
+        (true, "click") => return click_in_front(args),
+        (true, "read" | "look") => whole()?,
+        (true, _) => return Err(format!("{what} is rekordbox's alone, not the desktop's")),
+        (false, _) => capture(exe)?,
+    };
     let at_point = || point(args).ok_or_else(|| format!("{what} needs x and y"));
     match what {
         "read" => {
@@ -249,7 +287,7 @@ pub fn act(exe: &str, args: &Value) -> Result<Answer, String> {
 fn reads_only(args: &Value) -> bool {
     matches!(
         args.get("act").and_then(Value::as_str),
-        Some("read" | "look")
+        Some("read" | "look" | "covers")
     )
 }
 
@@ -291,6 +329,8 @@ mod tests {
             "rekordbox is not running"
         );
         assert!(reads_only(&json!({"act": "look"})));
+        assert!(reads_only(&json!({"act": "covers"})));
+        assert!(!reads_only(&json!({"act": "click", "desktop": true})));
         assert!(!reads_only(&json!({"act": "click", "x": 1, "y": 1})));
         assert!(!reads_only(&json!({"act": "open"})));
     }

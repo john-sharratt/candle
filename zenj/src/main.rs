@@ -53,6 +53,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
+use zenj::ascent::measured::measured;
 use zenj::ascent::{place, Ranking};
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
@@ -291,6 +292,12 @@ enum LibraryCmd {
     Rows {
         words: String,
     },
+    /// What rekordbox measured of the Spotify track `id`, as one line for
+    /// its `analysis` in the knowledge base's songs.yaml
+    /// (`ascent::measured`).
+    Measured {
+        id: String,
+    },
     /// Every playlist of `person`'s, with every track in it, printed: from
     /// the API, then from their export the playlists the API did not give.
     Playlists {
@@ -394,6 +401,12 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
+        Some(Cmd::Library(LibraryCmd::Measured { id })) => {
+            let share = config.rekordbox.dir.join("share");
+            let m = measured(&share, &id).map_err(|e| anyhow!(e))?;
+            println!("analysis: {}", serde_json::to_string(&m)?);
+            Ok(())
+        }
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
             runtime()?.block_on(playlists(&config, &person))
         }

@@ -12,6 +12,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::card::Voice;
+use super::measured::Measured;
 use crate::music::Camelot;
 
 /// The file's name in the knowledge base.
@@ -59,6 +60,9 @@ pub struct Song {
     /// What Zen should know when it chooses.
     #[serde(default)]
     pub notes: Option<String>,
+    /// What rekordbox measured of it.
+    #[serde(default)]
+    pub analysis: Option<Measured>,
 }
 
 impl Song {
@@ -148,6 +152,7 @@ mod tests {
                 people: vec!["yen".into(), "john".into()],
                 priority: Priority::High,
                 notes: Some("Loud.".into()),
+                analysis: None,
             }
         );
         assert_eq!(songs[0].whose(), "Yen and John");

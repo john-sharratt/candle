@@ -32,6 +32,7 @@ use crate::rekordbox::scenario::midi_hands::{MidiHands, Surveyed};
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::screen_hands::ScreenHands;
 use crate::rekordbox::scenario::target::Target;
+use crate::rekordbox::screen::dialogs::{dialogs, shown};
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
 use crate::zen::Zen;
@@ -130,14 +131,35 @@ impl World {
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
         let (hands, chains) = (self.hands.clone(), self.chains.clone());
+        let exe = self.exe.clone();
         tokio::task::spawn_blocking(move || {
             let worked = take(&hands, who, WAIT).and_then(|_held| {
-                World::midi(vt, chains, commands, inventory.clone()).and_then(|mut h| work(&mut h))
+                let blocked = cleared(&exe).err();
+                World::midi(vt, chains, commands, inventory.clone())
+                    .and_then(|mut h| work(&mut h))
+                    .map_err(|e| match blocked {
+                        Some(why) => format!("{e} ({why})"),
+                        None => e,
+                    })
             });
             keep(&inventory, &path);
             done(worked);
         });
     }
+}
+
+/// Any dialog of rekordbox's closed, since none lets a browse key through;
+/// why not, if one stays. The screen is worked only when Windows lists a
+/// dialog, so the keys alone still serve while the desktop is locked.
+fn cleared(exe: &str) -> Result<(), String> {
+    if dialogs(&shown(exe)?).is_empty() {
+        return Ok(());
+    }
+    let closed = Drive::new(Screen::new(exe))
+        .dismiss()
+        .map_err(|f| f.to_string())?;
+    tracing::info!(?closed, "rekordbox's dialogs closed");
+    Ok(())
 }
 
 /// `inventory` kept at `path`; a fault said.

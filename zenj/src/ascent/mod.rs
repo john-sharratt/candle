@@ -8,12 +8,14 @@
 //!
 //! What people want of the night is a file they write, `songs.yaml`
 //! ([`songs`]): ZenJ reads whose each song is and its priority from it, and
-//! `zenj ascent` works it into the ranking and the cards ([`place`]).
+//! `zenj ascent` works it into the ranking and the cards ([`place`]). It keeps
+//! what rekordbox measured of a song too ([`measured`]).
 //!
 //! The question is pure and tested to the character.
 
 pub mod card;
 pub mod fit;
+pub mod measured;
 pub mod pace;
 pub mod pick;
 pub mod place;

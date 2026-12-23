@@ -4,8 +4,9 @@
 //! on, a dialog read and closed. Each command reads the screen after it acts
 //! and is satisfied only by what it sees; an action that did not take is
 //! tried once more; what cannot be done is a [`Fault`] that names what was
-//! missing — never a click on a guess. A dialog is closed only by Escape or
-//! by a button that cancels or confirms: never `Exit`.
+//! missing — never a click on a guess. A dialog is closed by its cross, by
+//! Escape or by a button that cancels or confirms, one whose harmless-looking
+//! way out is a wrong answer is answered, and `Exit` is never pressed.
 //!
 //! | Module | Concern |
 //! |---|---|
@@ -52,6 +53,16 @@ const SCROLLS: u32 = 10;
 const NOTCHES: i32 = 3;
 /// The words of a dialog's buttons that close it without harm.
 const SAFE: [&str; 7] = ["OK", "Close", "Cancel", "Later", "Not now", "Skip", "No"];
+/// Dialogs whose harmless-looking way out is a wrong answer, by words of
+/// theirs, and the button that answers them: `No` to the STEMS data switches
+/// stems off, which a mix mutes voices with (§5.3), and leaving the analysis
+/// settings leaves a stream unanalysed.
+const ANSWERS: [(&str, &str); 2] = [("STEMS Engine", "Yes"), ("Analysis Setting", "OK")];
+/// The button that quits rekordbox, never pressed; a dialog with it and no
+/// safe one is not closed either, since its cross may quit too.
+const QUITS: &str = "Exit";
+/// The most dialogs closed at once: rekordbox opens with four.
+const DIALOGS: usize = 8;
 /// How far apart in height two words may be and lie on one line.
 const ROW_HEIGHT: i32 = 6;
 /// The share of the window's height the top bar lies in.
@@ -166,6 +177,11 @@ fn text_in(view: &View, r: Rect) -> Vec<String> {
         .collect()
 }
 
+/// Whether `r` begins inside `of`.
+fn inside(of: Rect, r: Rect) -> bool {
+    r.x >= of.x && r.y >= of.y && r.x < of.x + of.w && r.y < of.y + of.h
+}
+
 /// The middle of a line, to click.
 fn centre(l: &Line) -> (i32, i32) {
     l.at.centre()
@@ -215,44 +231,64 @@ impl<U: Ui> Drive<U> {
         Ok(v)
     }
 
-    /// Every dialog in front closed — by Escape, else by a button that
-    /// closes without harm; their titles. A dialog with neither is a fault.
+    /// Whether dialog `d` has gone, once rekordbox has had time to act.
+    fn gone(&mut self, d: &Shown) -> Result<bool, Fault> {
+        self.ui.wait(SETTLE_MS);
+        let v = self.view()?;
+        Ok(!dialogs(&v.windows).into_iter().any(|x| x == d))
+    }
+
+    /// Every dialog in front closed; their titles. One of [`ANSWERS`] is
+    /// answered; another is closed by its cross, else by Escape, else by a
+    /// button that closes without harm. One with none of them is a fault.
     pub fn dismiss(&mut self) -> Result<Vec<String>, Fault> {
         let mut closed = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..DIALOGS {
             let v = self.view()?;
             let Some(d): Option<Shown> = dialogs(&v.windows).first().map(|d| (*d).clone()) else {
                 return Ok(closed);
             };
-            let (cx, cy) = d.at.centre();
-            self.ui.key(cx, cy, Key::Escape).map_err(Fault::Ui)?;
-            self.ui.wait(SETTLE_MS);
-            let after = self.view()?;
-            if !dialogs(&after.windows).iter().any(|x| **x == d) {
-                closed.push(d.title.clone());
-                continue;
-            }
-            // A button is a line of its own, its words those of a safe one
+            let said = text_in(&v, d.at);
+            // A button is a line of its own, its words those asked for
             // exactly: "No" is not found inside another word.
-            let inside = |r: Rect| {
-                r.x >= d.at.x && r.y >= d.at.y && r.x < d.at.x + d.at.w && r.y < d.at.y + d.at.h
+            let button = |words: &[&str]| {
+                v.read
+                    .lines
+                    .iter()
+                    .filter(|l| inside(d.at, l.at))
+                    .find(|l| words.iter().any(|w| plain(w) == plain(&l.text)))
+                    .map(|l| l.at.centre())
             };
-            let button = after
-                .read
-                .lines
-                .iter()
-                .filter(|l| inside(l.at))
-                .find(|l| SAFE.iter().any(|w| plain(w) == plain(&l.text)))
-                .map(|l| l.at);
-            let Some(b) = button else {
-                return Err(Fault::Dialog {
-                    title: d.title.clone(),
-                    text: text_in(&after, d.at),
-                });
+            let holds = |words: &str| {
+                std::iter::once(&d.title)
+                    .chain(&said)
+                    .any(|t| plain(t).contains(&plain(words)))
             };
-            self.click(b.centre())?;
-            self.ui.wait(SETTLE_MS);
-            if dialogs(&self.view()?.windows).iter().any(|x| **x == d) {
+            let answer = ANSWERS.iter().find(|(words, _)| holds(words));
+            let safe = button(&SAFE);
+            let stuck = Fault::Dialog {
+                title: d.title.clone(),
+                text: said.clone(),
+            };
+            let done = if let Some((_, with)) = answer {
+                self.click(button(&[with]).ok_or(stuck.clone())?)?;
+                self.gone(&d)?
+            } else if safe.is_none() && button(&[QUITS]).is_some() {
+                return Err(stuck);
+            } else {
+                self.ui.close(&d).map_err(Fault::Ui)?;
+                let mut gone = self.gone(&d)?;
+                if !gone {
+                    self.ui.escape(&d).map_err(Fault::Ui)?;
+                    gone = self.gone(&d)?;
+                }
+                if !gone {
+                    self.click(safe.ok_or(stuck)?)?;
+                    gone = self.gone(&d)?;
+                }
+                gone
+            };
+            if !done {
                 return Err(Fault::NoEffect(format!(
                     "closing the dialog \"{}\"",
                     d.title

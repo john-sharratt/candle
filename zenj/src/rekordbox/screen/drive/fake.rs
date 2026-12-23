@@ -66,6 +66,8 @@ pub struct Dialog {
     pub says: Vec<String>,
     /// Whether Escape closes it.
     pub escape: bool,
+    /// Whether the cross in its title bar closes it.
+    pub cross: bool,
     pub buttons: Vec<String>,
 }
 
@@ -75,6 +77,7 @@ impl Dialog {
             title: title.into(),
             says: says.iter().map(|s| s.to_string()).collect(),
             escape,
+            cross: false,
             buttons: buttons.iter().map(|s| s.to_string()).collect(),
         }
     }
@@ -98,6 +101,8 @@ pub struct Fake {
     pub focus: Option<String>,
     pub selected: Option<String>,
     pub dialogs: Vec<Dialog>,
+    /// Each dialog's button pressed, in turn.
+    pub answered: Vec<String>,
     /// A dialog that comes up at the given click.
     pub dialog_at_click: Option<(u32, Dialog)>,
     /// How many clicks to come do not take.
@@ -164,6 +169,7 @@ impl Fake {
             focus: None,
             selected: None,
             dialogs: Vec::new(),
+            answered: Vec::new(),
             dialog_at_click: None,
             drop: 0,
             link: true,
@@ -341,7 +347,8 @@ impl Fake {
                     || l.at.y > d.y + d.h
             });
         }
-        for d in &self.dialogs {
+        // Dialogs stand in one place, the last up hiding those before it.
+        if let Some(d) = self.dialogs.last() {
             lines.push(line(&d.title, DIALOG_AT.x + 400, DIALOG_AT.y + 20));
             for (i, s) in d.says.iter().enumerate() {
                 lines.push(line(s, DIALOG_AT.x + 100, DIALOG_AT.y + 70 + 30 * i as i32));
@@ -383,7 +390,8 @@ impl Fake {
                 let r = line(b, DIALOG_AT.x + 300 + 150 * *i as i32, DIALOG_AT.y + 290).at;
                 x >= r.x && x <= r.x + r.w && (y - r.y).abs() <= 8
             });
-            if hit.is_some() {
+            if let Some((_, b)) = hit {
+                self.answered.push(b.clone());
                 self.dialogs.pop();
             }
             return;
@@ -497,17 +505,26 @@ impl Ui for Fake {
     fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String> {
         self.click(x, y)?;
         match key {
-            Key::Escape => {
-                if self.dialogs.last().is_some_and(|d| d.escape) {
-                    self.dialogs.pop();
-                }
-            }
             Key::Right if self.dialogs.is_empty() => {
                 if let Some(f) = self.focus.clone() {
                     self.expanded.insert(f);
                 }
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, _d: &Shown) -> Result<(), String> {
+        if self.dialogs.last().is_some_and(|d| d.cross) {
+            self.dialogs.pop();
+        }
+        Ok(())
+    }
+
+    fn escape(&mut self, _d: &Shown) -> Result<(), String> {
+        if self.dialogs.last().is_some_and(|d| d.escape) {
+            self.dialogs.pop();
         }
         Ok(())
     }

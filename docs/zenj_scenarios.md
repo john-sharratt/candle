@@ -15,12 +15,12 @@ run yet; *not built* means no code meets it; *none yet* that code meets it with 
 | # | Scenario | Met by | Fake test | Live |
 |---|---|---|---|---|
 | 1 | rekordbox in front | screen `ready`: the main window titled `rekordbox`, no dialog | `drive::tests::not_running_or_starting_is_said` | 2026-12-03: `ready` → "rekordbox ready: 1 windows" |
-| 2 | covered by another window | raised as its taskbar button would; a point still covered is refused naming the window | none yet | not tried |
+| 2 | covered by another window | raised as its taskbar button would; what still covers the point cleared — minimised, left by Escape, or a dim layer hidden — but a sign-in, an administrator's prompt and ZenJ's own screens, which are named | `screen::cover::each_window_is_cleared_its_own_way`, `a_guard_and_our_own_are_left`, `a_dim_layer_goes_after_its_dialog` | not tried |
 | 3 | minimised | an iconic window is restored before it is raised | none yet | not tried |
 | 4 | not running | `ready` says so | `drive::tests::not_running_or_starting_is_said` | fake only |
 | 5 | still starting (`welcom` splash) | `ready` says so | `drive::tests::not_running_or_starting_is_said` | fake only |
 | 6 | startup error (rekordboxAgent) | a dialog whose only way out is `Exit` is left and said | `drive::tests::a_dialog_with_only_exit_is_left_and_said` | fake only |
-| 7 | other modal dialogs | `dismiss`: Escape, else a safe button | `drive::tests::a_dialog_is_read_and_closed_by_escape`, `a_dialog_is_closed_by_a_safe_button`, `scenario::runner::a_dialog_in_the_way_is_closed` | fake only |
+| 7 | other modal dialogs | `dismiss`: its cross, Escape, else a safe button; the STEMS data answered `Yes`, the analysis settings `OK` | `drive::tests::what_rekordbox_opens_with_is_cleared`, `a_dialog_is_read_and_closed_by_escape`, `a_dialog_is_closed_by_a_safe_button`, `scenario::runner::a_dialog_in_the_way_is_closed` | fake only |
 | 8 | tooltips widen the picture | a tooltip is told from a dialog by its window | `screen::dialogs::a_dialog_is_told_from_the_main_window_and_a_tooltip` | fake only |
 | 9 | window moved or resized | windows are laid where they stand, every look | `screen::desktop::windows_lie_where_they_stand` | fake only |
 | 10 | desktop locked, asleep or disconnected | refused before any picture or input; keys work on | `screen::session::only_an_active_unlocked_session_shows_rekordbox` | 2026-12-03: a build job's disconnected session refused; keys loaded decks through it |

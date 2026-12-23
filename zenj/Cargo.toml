@@ -111,6 +111,9 @@ windows-sys  = { version = "0.59", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     # rekordbox's windows seen in real pixels (`rekordbox::screen::desktop`).
     "Win32_UI_HiDpi",
+    # Whether a window in front of rekordbox is drawn or cloaked
+    # (`rekordbox::screen::cover`).
+    "Win32_Graphics_Dwm",
     # Where Windows MIDI Services' API is loaded from (`midi::service::sdk`).
     "Win32_System_LibraryLoader",
     # Whether rekordbox's screen is drawn: the session connected, its desktop

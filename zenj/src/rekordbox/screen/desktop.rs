@@ -154,6 +154,29 @@ pub fn capture(exe: &str) -> Result<Screen, String> {
     Ok(composite(&drawn))
 }
 
+/// The whole desktop as it shows, every monitor and every program's window:
+/// for what stands in front of rekordbox.
+#[cfg(windows)]
+pub fn whole() -> Result<Screen, String> {
+    use super::super::shot::desktop;
+    use super::input::desk;
+    use super::session::present;
+    present()?;
+    real_pixels();
+    let d = desk();
+    Ok(Screen {
+        left: d.left,
+        top: d.top,
+        shot: desktop(Rect::new(d.left, d.top, d.width, d.height))?,
+    })
+}
+
+/// rekordbox runs on Windows here: elsewhere there is no desktop of its.
+#[cfg(not(windows))]
+pub fn whole() -> Result<Screen, String> {
+    Err("rekordbox is not running".into())
+}
+
 /// rekordbox runs on Windows here: elsewhere there is nothing to picture.
 #[cfg(not(windows))]
 pub fn capture(_exe: &str) -> Result<Screen, String> {

@@ -13,6 +13,8 @@ use crate::music::{Grid, HotCue, Phrase, Sound};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Analysis {
     pub grid: Grid,
+    /// The slowest and the fastest tempo of the grid's beats.
+    pub bpm_range: (f32, f32),
     pub phrases: Vec<Phrase>,
     pub cues: Vec<HotCue>,
     /// The phrase analysis's mood: 1 high, 2 mid, 3 low.
@@ -57,7 +59,12 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
     let sound = read(&dat.with_extension("2EX"))
         .map(|a| Sound::of(&a.bands, &grid))
         .unwrap_or_default();
+    let bpm_range = main
+        .beats
+        .iter()
+        .fold((bpm, bpm), |(lo, hi), b| (lo.min(b.bpm), hi.max(b.bpm)));
     Ok(Analysis {
+        bpm_range,
         sound,
         grid,
         cues: main.hot_cues(first_ms, grid.ms_per_beat()),
@@ -100,6 +107,7 @@ mod tests {
         assert_eq!(only_dat.cues, vec![HotCue { pad: 2, beat: 8.0 }]);
         assert!(only_dat.phrases.is_empty() && only_dat.mood.is_none());
         assert_eq!(only_dat.last_beat_ms, 1000);
+        assert_eq!(only_dat.bpm_range, (120.0, 120.0));
         assert_eq!(only_dat.path, None);
 
         fs::write(

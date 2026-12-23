@@ -7,10 +7,16 @@
 //! so a pointer already gone home clicks there — then goes back; a key
 //! goes to rekordbox once a click has given it the keyboard. Real input lands
 //! on whatever window shows at the point, so rekordbox is brought to the front
-//! first, and a point still covered after that is refused.
+//! first, what still covers it there is cleared ([`super::cover`]), and a
+//! point covered after that is refused.
 //! Points are the screen's (`desktop::Screen`).
 
 use serde::{Deserialize, Serialize};
+
+#[cfg(not(windows))]
+use super::cover::Cover;
+#[cfg(not(windows))]
+use super::pixels::Rect;
 
 /// A key that is not text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,11 +76,12 @@ pub fn absolute(x: i32, y: i32, d: Desk) -> (i32, i32) {
 #[cfg(windows)]
 mod windows_input {
     use std::mem::size_of;
+    use std::process::id;
     use std::ptr::null_mut;
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::Foundation::{HWND, POINT};
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -82,21 +89,24 @@ mod windows_input {
         MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        BringWindowToTop, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
-        GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
-        ShowWindow, WindowFromPoint, GA_ROOT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
+        BringWindowToTop, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW,
+        GetWindowThreadProcessId, IsIconic, PostMessageW, SetForegroundWindow, ShowWindow,
+        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
+        WM_CLOSE,
     };
 
     use super::super::super::process::id_of;
-    use super::super::desktop::{real_pixels, windows_of};
+    use super::super::cover::{at as at_point, uncover, way, Cover, Way};
+    use super::super::desktop::windows_of;
+    use super::super::pixels::Rect;
     use super::super::session::present;
     use super::{absolute, Desk, Key};
 
     /// One wheel notch.
     const NOTCH: i32 = 120;
 
-    fn desk() -> Desk {
+    /// The desktop of this session's monitors.
+    pub fn desk() -> Desk {
         // SAFETY: metrics queries with no pointers.
         unsafe {
             Desk {
@@ -124,9 +134,25 @@ mod windows_input {
             .into_iter()
             .find(|(_, r)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
             .ok_or_else(|| format!("no rekordbox window at {x},{y}"))?;
-        // SAFETY: rekordbox's window, found a moment ago, and the foreground
-        // window's thread; each call fails, harmlessly, on a window gone
-        // since. The input joined is let go before return.
+        front(hwnd);
+        let start = Instant::now();
+        while shows(exe, x, y).is_err() {
+            if start.elapsed() >= RAISED_WITHIN {
+                uncover(exe, x, y)?;
+                front(hwnd);
+                return shows(exe, x, y);
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
+    /// `hwnd` brought to the front, restored if minimised, and given the
+    /// keyboard.
+    pub(crate) fn front(hwnd: HWND) {
+        // SAFETY: a window found a moment ago, and the foreground window's
+        // thread; each call fails, harmlessly, on a window gone since. The
+        // input joined is let go before return.
         unsafe {
             if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
@@ -140,44 +166,74 @@ mod windows_input {
                 AttachThreadInput(me, front, 0);
             }
         }
-        let start = Instant::now();
-        loop {
-            match shows(exe, x, y) {
-                Ok(()) => return Ok(()),
-                Err(e) if start.elapsed() >= RAISED_WITHIN => return Err(e),
-                Err(_) => thread::sleep(Duration::from_millis(30)),
-            }
-        }
     }
 
     /// That `exe`'s window is what shows at screen point (`x`, `y`).
     fn shows(exe: &str, x: i32, y: i32) -> Result<(), String> {
-        real_pixels();
         let pid = id_of(exe).ok_or("rekordbox is not running")?;
-        // SAFETY: lookups by point and handle, into buffers sized for them;
-        // a window gone meanwhile gives a null handle, pid 0 or no text,
-        // which are refused or left empty.
-        let (owner, title, class) = unsafe {
-            let top = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
-            let mut owner = 0u32;
-            GetWindowThreadProcessId(top, &mut owner);
-            let mut t = [0u16; 128];
-            let tn = GetWindowTextW(top, t.as_mut_ptr(), t.len() as i32).max(0) as usize;
-            let mut c = [0u16; 128];
-            let cn = GetClassNameW(top, c.as_mut_ptr(), c.len() as i32).max(0) as usize;
-            (
-                owner,
-                String::from_utf16_lossy(&t[..tn]),
-                String::from_utf16_lossy(&c[..cn]),
-            )
-        };
-        match owner == pid {
+        let c = at_point(x, y);
+        match c.pid == pid {
             true => Ok(()),
             false => Err(format!(
-                "{x},{y} shows another window than rekordbox's — \"{title}\" ({class}, process \
-                 {owner}): rekordbox is covered there"
+                "{x},{y} shows another window than rekordbox's — {}: rekordbox is covered there",
+                c.said()
             )),
         }
+    }
+
+    /// Escape pressed, to whatever window holds the keyboard.
+    pub(crate) fn escape() -> Result<(), String> {
+        let k = Key::Escape.code();
+        send(&[key(k, 0, 0), key(k, 0, KEYEVENTF_KEYUP)])
+    }
+
+    /// Escape pressed in the window `title` of `exe`'s, brought to the front
+    /// and not clicked: a click in its middle would press what lies there.
+    pub fn escape_in(exe: &str, title: &str, at: Rect) -> Result<(), String> {
+        front(window(exe, title, at)?);
+        escape()
+    }
+
+    /// The window `title` of `exe`'s asked to close, as the cross in its
+    /// title bar asks it.
+    pub fn close(exe: &str, title: &str, at: Rect) -> Result<(), String> {
+        let hwnd = window(exe, title, at)?;
+        // SAFETY: a message posted to a window found a moment ago.
+        match unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } {
+            0 => Err(format!("\"{title}\" could not be asked to close")),
+            _ => Ok(()),
+        }
+    }
+
+    /// `exe`'s visible window titled `title` standing at `at`.
+    fn window(exe: &str, title: &str, at: Rect) -> Result<HWND, String> {
+        let pid = id_of(exe).ok_or("rekordbox is not running")?;
+        windows_of(pid)
+            .into_iter()
+            .find(|(h, r)| {
+                let mut t = [0u16; 256];
+                // SAFETY: the title read into a buffer sized for the call.
+                let n = unsafe { GetWindowTextW(*h, t.as_mut_ptr(), t.len() as i32) }.max(0);
+                *r == at && String::from_utf16_lossy(&t[..n as usize]) == title
+            })
+            .map(|(h, _)| h)
+            .ok_or_else(|| format!("rekordbox's window \"{title}\" has gone"))
+    }
+
+    /// A left click at screen point (`x`, `y`) on whatever window shows
+    /// there, for one in front of rekordbox that a look at the desktop
+    /// showed — never one a person must answer ([`super::super::cover`]).
+    pub fn click_desktop(x: i32, y: i32) -> Result<Cover, String> {
+        let c = at_point(x, y);
+        if let Way::Leave(why) = way(&c, id()) {
+            return Err(format!("{} is not clicked: {why}", c.said()));
+        }
+        let press = [
+            mouse(0, 0, 0, MOUSEEVENTF_LEFTDOWN),
+            mouse(0, 0, 0, MOUSEEVENTF_LEFTUP),
+        ];
+        at(x, y, &press, HELD)?;
+        Ok(c)
     }
 
     fn mouse(dx: i32, dy: i32, data: i32, flags: u32) -> INPUT {
@@ -306,7 +362,24 @@ mod windows_input {
 }
 
 #[cfg(windows)]
-pub use windows_input::{click, press, type_text, wheel};
+pub use windows_input::{click, click_desktop, close, desk, escape_in, press, type_text, wheel};
+#[cfg(windows)]
+pub(crate) use windows_input::{escape, front};
+
+#[cfg(not(windows))]
+pub fn click_desktop(_x: i32, _y: i32) -> Result<Cover, String> {
+    Err("rekordbox is not running".into())
+}
+
+#[cfg(not(windows))]
+pub fn close(_exe: &str, _title: &str, _at: Rect) -> Result<(), String> {
+    Err("rekordbox is not running".into())
+}
+
+#[cfg(not(windows))]
+pub fn escape_in(_exe: &str, _title: &str, _at: Rect) -> Result<(), String> {
+    Err("rekordbox is not running".into())
+}
 
 #[cfg(not(windows))]
 pub fn click(_exe: &str, _x: i32, _y: i32, _double: bool) -> Result<(), String> {

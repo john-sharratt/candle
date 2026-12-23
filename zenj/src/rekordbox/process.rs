@@ -116,6 +116,16 @@ mod windows {
 
     /// The id of the first process whose executable is `exe`.
     pub fn id_of(exe: &str) -> Option<u32> {
+        find(|_, name| name.eq_ignore_ascii_case(exe)).map(|(id, _)| id)
+    }
+
+    /// The executable of process `pid`.
+    pub fn name_of(pid: u32) -> Option<String> {
+        find(|id, _| id == pid).map(|(_, name)| name)
+    }
+
+    /// The first process `wanted` says is it, by its id and its executable.
+    fn find(wanted: impl Fn(u32, &str) -> bool) -> Option<(u32, String)> {
         // SAFETY: a snapshot handle is checked before use and closed after;
         // the entry is sized as the API requires.
         unsafe {
@@ -128,8 +138,9 @@ mod windows {
             let mut found = None;
             if Process32FirstW(snap, &mut entry) != 0 {
                 loop {
-                    if wide_name(&entry.szExeFile).eq_ignore_ascii_case(exe) {
-                        found = Some(entry.th32ProcessID);
+                    let name = wide_name(&entry.szExeFile);
+                    if wanted(entry.th32ProcessID, &name) {
+                        found = Some((entry.th32ProcessID, name));
                         break;
                     }
                     if Process32NextW(snap, &mut entry) == 0 {
@@ -183,7 +194,7 @@ mod windows {
 #[cfg(windows)]
 use windows::ask_to_close;
 #[cfg(windows)]
-pub use windows::id_of;
+pub use windows::{id_of, name_of};
 
 /// rekordbox runs on Windows here: elsewhere there is no process to find.
 #[cfg(not(windows))]

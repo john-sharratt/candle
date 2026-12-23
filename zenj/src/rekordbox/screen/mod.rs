@@ -8,6 +8,7 @@
 //!
 //! | Module | Concern |
 //! |---|---|
+//! | [`cover`] | another program's window, or Windows' own, cleared from in front of rekordbox |
 //! | [`desktop`] | every rekordbox window, pictured where it stands |
 //! | [`dialogs`] | rekordbox's dialogs, from the window list, no picture read |
 //! | [`drive`] | the higher commands: a source, a playlist, a refresh, a row, Link, a dialog |
@@ -17,6 +18,7 @@
 //! | [`pixels`] | crops, enlargement, brightness, PNG references |
 //! | [`session`] | whether the screen is drawn and takes input: connected, unlocked |
 
+pub mod cover;
 pub mod desktop;
 pub mod dialogs;
 pub mod drive;

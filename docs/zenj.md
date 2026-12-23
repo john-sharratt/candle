@@ -472,6 +472,11 @@ a song keep their own ranks and one recording from any service is one rank.
   near the pace; every rank after it moves; and each song's card says what the file does. Running
   it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
   the checked-in ranking is not what the file makes.
+- **What rekordbox measured of a song is kept in `songs.yaml` too**, as its `analysis`
+  (`ascent::measured`): the tempo and its range over the grid, the first and last beats, the mood,
+  the phrases, the cues, the beat its voice or melody comes in on, and the three bands and the held
+  mids bar by bar. `zenj library measured <spotify id>`, run where rekordbox is, prints it from the
+  analysis files. They hold no key: a stream's is in none of them.
 - **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
   also on John's own. The rest are in the ranking with no lean.
 - **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.20) is worth less
@@ -887,7 +892,13 @@ Automation tree names a few buttons and the browser's column headers but no row,
   that gives rekordbox the keyboard. Real input lands on whatever window shows at the point, so
   rekordbox's window is brought to the front first, as a click on its taskbar button would (the
   foreground window's input joined for that moment, since a background process is not let take the
-  front by itself); a point still covered after that is refused, naming the window that covers it.
+  front by itself).
+- **Uncovered.** What still stands over the point is cleared as a person would clear it (`cover`): a
+  program's window, or a folder's, minimised; a flyout or a dialog of Windows' own left by Escape,
+  which declines it; the layer Windows dims the screen with (`Shell_SystemDim`) after the dialog it
+  lies under, and hidden when it is alone, left behind (it covered all of BlackWorld's rekordbox on
+  2026-12-23). Each is logged. A sign-in or an administrator's prompt is a person's to answer, and
+  ZenJ's own screens are theirs: neither is touched, and the point is refused naming the window.
 
 On those primitives stand the commands (`rekordbox::screen::drive`), each satisfied only by what
 the screen shows after it acts, an action that did not take tried once more, and what cannot be done
@@ -896,7 +907,7 @@ a fault naming what was missing — never a click on a guess:
 | Command | Does | Checked by |
 |---|---|---|
 | `ready` | rekordbox up, no dialog in front | the main window titled `rekordbox` (not the splash's `welcom`), no other window but tooltips (`dialogs`, from Windows' window list, no picture read) |
-| `dismiss` | every dialog closed: Escape, else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own) | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
+| `dismiss` | every dialog closed: by its cross, else Escape, else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own). Two are answered instead, since leaving them is a wrong answer: the download of the STEMS engine's data `Yes` (`No` switches stems off, which a mix mutes voices with, §5.3), and the analysis settings `OK`. A song loaded, a playlist read and a survey dismiss first, as no browse key passes a dialog | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
 | `source` | the browser on Spotify or TIDAL | Spotify by its tabs — `Your Library`, `Made to DJ`, `Recents` across the top in place of a root, two of them read at one height, since the selected one is drawn white on blue and a reading has no word of it (BlackWorld, 2026-12-03); TIDAL by its tree's root (`▼ Tidal` read as `V Tidal` counts), the tree scrolled to its top first, as rekordbox keeps each source scrolled where it was left. Found by clicking the source strip's icons in turn — the longest run at one pitch down the browser's left edge — and remembered; a root beside `Log in` is the source signed out — the strip between root and list read again on its own when a whole look misses the small boxed button |
 | `open` | a playlist open: Spotify → its Your Library tab → it; TIDAL → My Collection → Playlists → it | Spotify's tab clicked where it is read, or placed by the pitch of the two read; each TIDAL folder opened by selecting it and the right arrow; the tree scrolled to a name not showing; the list's title `NAME (N Tracks)` |
 | `refresh` | a playlist read again from the service | left — for its folder, or Spotify's Made to DJ tab — and opened again: a streaming list is fetched as it is opened; the two buttons beside a source's root are its account's, and the circular one asks to log in with another account, so neither is clicked |
@@ -914,7 +925,9 @@ the list, loading, the top bar, recovery — is listed in `docs/zenj_scenarios.m
 holding it against the fake and what the real rekordbox showed.
 
 `zenj_screen` exposes all of it: the commands by name, and the primitives `read` and `look` (a region
-at full size), `click` at a point or on words named, `wheel`, `type` and `key`; `zenj screen
+at full size), `click` at a point or on words named, `wheel`, `type` and `key`. For a window it does
+not know, `covers` lists what stands in front of rekordbox, and `desktop: true` makes `look`, `read`
+and `click` the whole desktop's, so it can be studied and answered. `zenj screen
 '<json>'` runs the same acts from the command line.
 
 rekordbox's preferences are a plain XML file (`rekordbox6/rekordbox3.settings`, `<VALUE name="…"

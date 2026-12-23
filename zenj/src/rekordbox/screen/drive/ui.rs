@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::super::super::shot::Shot;
 use super::super::desktop::{capture, Screen as Pictured};
 use super::super::dialogs::{shown, Shown};
-use super::super::input::{click, press, wheel, Key};
+use super::super::input::{click, close, escape_in, press, wheel, Key};
 use super::super::ocr::{recognize, Read};
 use super::super::pixels::{crop, Rect};
 
@@ -32,6 +32,12 @@ pub trait Ui {
     fn click(&mut self, x: i32, y: i32) -> Result<(), String>;
     /// A key, to what holds the keyboard, after a click at (`x`, `y`).
     fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String>;
+    /// The dialog `d` of the last look asked to close, as the cross in its
+    /// title bar asks it.
+    fn close(&mut self, d: &Shown) -> Result<(), String>;
+    /// Escape, to the dialog `d` of the last look, brought to the front and
+    /// not clicked: a click in its middle would press what lies there.
+    fn escape(&mut self, d: &Shown) -> Result<(), String>;
     /// The wheel turned `notches` at (`x`, `y`): up when positive.
     fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<(), String>;
     /// Time for rekordbox to act on what it was given.
@@ -58,6 +64,12 @@ impl Screen {
 
     fn on_screen(&self, x: i32, y: i32) -> (i32, i32) {
         (self.origin.0 + x, self.origin.1 + y)
+    }
+
+    /// Where window `d` of the last look stands on the screen.
+    fn placed(&self, d: &Shown) -> Rect {
+        let (x, y) = self.on_screen(d.at.x, d.at.y);
+        Rect::new(x, y, d.at.w, d.at.h)
     }
 }
 
@@ -88,6 +100,14 @@ impl Ui for Screen {
     fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String> {
         let (sx, sy) = self.on_screen(x, y);
         press(&self.exe, sx, sy, key)
+    }
+
+    fn close(&mut self, d: &Shown) -> Result<(), String> {
+        close(&self.exe, &d.title, self.placed(d))
+    }
+
+    fn escape(&mut self, d: &Shown) -> Result<(), String> {
+        escape_in(&self.exe, &d.title, self.placed(d))
     }
 
     fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<(), String> {

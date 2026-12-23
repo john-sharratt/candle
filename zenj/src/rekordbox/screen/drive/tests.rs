@@ -213,6 +213,29 @@ fn a_dialog_is_closed_by_a_safe_button() {
     assert!(d.ui.dialogs.is_empty());
 }
 
+/// **What rekordbox opens with is cleared** (A6), as on BlackWorld
+/// 2026-12-23: the tutorial by its cross, nothing in it clicked; the STEMS
+/// data answered `Yes`, though Escape and `No` would close it, since both
+/// switch stems off.
+#[test]
+fn what_rekordbox_opens_with_is_cleared() {
+    let mut d = drive();
+    d.ui.dialogs.push(Dialog::new(
+        "INFO",
+        &["No data for STEMS Engine.", "Do you want to download it?"],
+        true,
+        &["Yes", "No"],
+    ));
+    let mut tutorial = Dialog::new("Tutorial", &["rekordbox tutorial"], false, &["2. Mix"]);
+    tutorial.cross = true;
+    d.ui.dialogs.push(tutorial);
+    assert_eq!(
+        d.dismiss(),
+        Ok(vec!["Tutorial".to_string(), "INFO".to_string()])
+    );
+    assert_eq!(d.ui.answered, ["Yes"]);
+}
+
 /// **A dialog whose only way out is Exit is left, and said** (A6): rekordbox
 /// is never quit to close a dialog.
 #[test]
