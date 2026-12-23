@@ -211,10 +211,23 @@ impl Ranking {
     /// The rank of `title` by `first`, its first artist, as `rank_of` finds
     /// it.
     pub fn rank_named(&self, first: &str, title: &str) -> Option<u32> {
-        self.by_title
-            .get(&exact(first, title))
-            .or_else(|| self.by_name.get(&name(first, title)))
-            .copied()
+        self.rank_titled(first, title)
+            .or_else(|| self.by_name.get(&name(first, title)).copied())
+    }
+
+    /// The rank of the very mix `title` names, by `first`.
+    pub fn rank_titled(&self, first: &str, title: &str) -> Option<u32> {
+        self.by_title.get(&exact(first, title)).copied()
+    }
+
+    /// Every mix the ranking has of the song `title` by `first`, in rank
+    /// order.
+    pub fn mixes(&self, first: &str, title: &str) -> impl Iterator<Item = &Ranked> {
+        let wanted = name(first, title);
+        self.tracks.iter().filter(move |t| {
+            let title = t.song.split_once(" – ").map_or("", |(_, title)| title);
+            name(&t.song, title) == wanted
+        })
     }
 
     /// A path of the knowledge base in the repository.

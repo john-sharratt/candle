@@ -18,12 +18,9 @@ pub fn take_rows(studied: &mut [Studied], ranking: &Ranking, rows: &[Listed]) ->
         .iter()
         .filter_map(|l| Some((stream_id(&l.row.path)?, l)))
         .collect();
-    let named = |l: &Listed| {
-        let rank = l
-            .row
-            .artist
-            .split(", ")
-            .find_map(|a| ranking.rank_named(a, &l.row.title))?;
+    let titled = |l: &Listed| {
+        let mut artists = l.row.artist.split(", ");
+        let rank = artists.find_map(|a| ranking.rank_titled(a, &l.row.title))?;
         ranking.get(rank).map(|r| r.song.as_str())
     };
     let mut met: HashMap<String, &str> = HashMap::new();
@@ -32,28 +29,40 @@ pub fn take_rows(studied: &mut [Studied], ranking: &Ranking, rows: &[Listed]) ->
             met.insert(s.song.clone(), id);
         }
     }
-    let mut strays = Vec::new();
-    for l in rows {
-        let Some(id) = stream_id(&l.row.path) else {
-            continue;
-        };
-        if met.values().any(|m| *m == id) {
-            continue;
+    let mut left: Vec<(&str, &Listed)> = rows
+        .iter()
+        .filter_map(|l| Some((stream_id(&l.row.path)?, l)))
+        .filter(|(id, _)| !met.values().any(|m| m == id))
+        .collect();
+    left.retain(
+        |(id, l)| match titled(l).filter(|song| !met.contains_key(*song)) {
+            Some(song) => met.insert(song.into(), id).is_some(),
+            None => true,
+        },
+    );
+    // What is left is another mix than the ranking writes: the first mix of
+    // its song still without a row takes it.
+    left.retain(|(id, l)| {
+        let song = l
+            .row
+            .artist
+            .split(", ")
+            .flat_map(|a| ranking.mixes(a, &l.row.title))
+            .find(|r| !met.contains_key(&r.song));
+        match song {
+            Some(r) => met.insert(r.song.clone(), id).is_some(),
+            None => true,
         }
-        match named(l).filter(|song| !met.contains_key(*song)) {
-            Some(song) => {
-                met.insert(song.into(), id);
-            }
-            None => strays.push(format!("{} – {}", l.row.artist, l.row.title)),
-        }
-    }
+    });
     for s in studied {
         if let Some(id) = met.get(&s.song) {
             s.id = Some(id.to_string());
             s.listed_bpm = by_id[id].bpm.or(s.listed_bpm);
         }
     }
-    strays
+    left.iter()
+        .map(|(_, l)| format!("{} – {}", l.row.artist, l.row.title))
+        .collect()
 }
 
 #[cfg(test)]
@@ -72,6 +81,25 @@ mod tests {
             },
             bpm: Some(bpm),
         }
+    }
+
+    /// **A song ranked in two mixes takes two rows**: each mix the row that
+    /// names it, whichever is listed first, and the other row goes to the mix
+    /// still without one.
+    #[test]
+    fn two_mixes_of_a_song_take_a_row_each() {
+        let r = nye();
+        let mut all = ranked(&r, Vec::new());
+        let gogh = "Silence - Niels van Gogh vs Thomas Gold Remix [Radio Edit]";
+        let sunrise = "Silence - (Dj Tiësto's in Search of Sunrise Edit)";
+        let rows = [
+            row("sunrise", "Delerium, Sarah McLachlan", sunrise, 130.0),
+            row("gogh", "Delerium, Sarah McLachlan", gogh, 128.0),
+        ];
+        assert!(take_rows(&mut all, &r, &rows).is_empty());
+        assert_eq!(all[287].id.as_deref(), Some("gogh"));
+        assert_eq!(all[407].id.as_deref(), Some("sunrise"));
+        assert_eq!(all[407].song, "Delerium – Silence");
     }
 
     /// **A song is its id's row, else the row of its name, whose id it
