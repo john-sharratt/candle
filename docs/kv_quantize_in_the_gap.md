@@ -616,7 +616,9 @@ scale whichever gap quantizes them.
 - **Read from cold into warm.** `PersistenceTrigger::warm` asks the
   persistence thread to bring a list of turns and sections from the log into the
   warm tier, without placing them hot: best-effort, skipping one already warm or
-  hot, and dropping what does not fit the thread's share. The knowledge base's
+  hot, taking the place of the tier's oldest copies up to 1 GiB a pass
+  (`ASKED_ROOM`: a tier at its share has no room of its own to give), and
+  dropping what does not fit that. The knowledge base's
   resident sections are warmed this way (`docs/placed_section_layout.md` §3.5),
   so one a step later admits lifts at the link's speed rather than the disk's.
 - **Holding while copying.** The copy holds the quantized blocks' `ChunkGid`s

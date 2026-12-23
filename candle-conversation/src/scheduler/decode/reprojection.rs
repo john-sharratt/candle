@@ -248,12 +248,18 @@ impl Scheduler {
         // reported as a delta: how many expert activations this forward routed,
         // how many were VRAM-resident (hits) vs fetched by the expert GEMMs'
         // workers from pinned memory or the stager (misses), and how well
-        // the Markov predictor pre-staged them. `None` on dense models.
-        let expert_before = self.model.expert_stats();
+        // the Markov predictor pre-staged them. `None` on dense models — and
+        // where no plan holds glue, since no forward runs: each read settles
+        // the pipeline thread, which most relayouts would wait on for nothing.
+        let fires = glue_total > 0;
+        let expert_before = match fires {
+            true => self.model.expert_stats(),
+            false => None,
+        };
         // With `--features profile`, drain the kernel-span accumulators built up
         // by decode waves since the last drain, so the post-forward snapshot
         // attributes spans to this glue forward alone.
-        if cfg!(feature = "profile") {
+        if cfg!(feature = "profile") && fires {
             let decode_spans = self.model.snapshot_profiles();
             if !decode_spans.entries.is_empty() {
                 tracing::debug!(
@@ -297,13 +303,15 @@ impl Scheduler {
             t_fire.elapsed().as_micros() as u64,
             std::sync::atomic::Ordering::Relaxed,
         );
-        if let (Some(before), Some(after)) = (expert_before, self.model.expert_stats()) {
-            Self::log_glue_expert_telemetry(&before, &after, glue_ms, glue_total);
+        if let Some(before) = expert_before {
+            if let Some(after) = self.model.expert_stats() {
+                Self::log_glue_expert_telemetry(&before, &after, glue_ms, glue_total);
+            }
         }
         // Kernel-span breakdown of the glue forward — populated only when built
         // with `--features profile` (snapshot also clears the accumulators, so
         // each wave reports its own spans).
-        if cfg!(feature = "profile") {
+        if cfg!(feature = "profile") && fires {
             let glue_spans = self.model.snapshot_profiles();
             if !glue_spans.entries.is_empty() {
                 tracing::debug!(
