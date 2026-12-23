@@ -76,12 +76,22 @@ pub fn open(program: &Path, exe: &str) -> Result<String, String> {
         )
     })?;
     match until(|| running(exe), OPEN_WITHIN) {
-        true => Ok("rekordbox is open".into()),
+        true => Ok(format!("{} is open", release(program))),
         false => Err(format!(
             "rekordbox was started and has not appeared within {} seconds",
             OPEN_WITHIN.as_secs()
         )),
     }
+}
+
+/// The release `program` is, by the folder it is installed in — each release
+/// has its own, `rekordbox 7.2.20` — so what was opened is on the record.
+fn release(program: &Path) -> &str {
+    program
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .unwrap_or("rekordbox")
 }
 
 /// Ask the running `exe` to close through its windows, and wait for it to go;
@@ -313,6 +323,15 @@ mod tests {
         let start = Instant::now();
         assert!(!until(|| false, Duration::from_millis(300)));
         assert!(start.elapsed() >= Duration::from_millis(300));
+    }
+
+    /// **What was opened is named by its release**: two are installed side by
+    /// side, and the config says which.
+    #[test]
+    fn what_is_opened_is_named_by_its_release() {
+        let program = "C:/Program Files/rekordbox/rekordbox 7.2.20/rekordbox.exe";
+        assert_eq!(release(Path::new(program)), "rekordbox 7.2.20");
+        assert_eq!(release(Path::new("rekordbox.exe")), "rekordbox");
     }
 
     /// **A program that cannot be started says so**, naming where it was
