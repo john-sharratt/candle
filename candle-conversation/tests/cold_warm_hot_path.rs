@@ -3524,9 +3524,9 @@ fn drive_section_round_trip<F>(
 }
 
 /// **A section whose chunks the store no longer holds stays cold.** Its cold
-/// copy names a chunk a layer and its stream has none, as when two members
-/// seal one file at once: the load comes back empty, and installed it would
-/// place no K/V where its index page claims the whole section.
+/// copy names a chunk a layer and its stream has none: the load comes back
+/// empty, and installed it would place no K/V where its index page claims the
+/// whole section.
 #[test]
 fn a_section_the_store_lost_the_chunks_of_is_not_loaded_empty() {
     use candle_conversation::persistence::content_hash::ContentHash;

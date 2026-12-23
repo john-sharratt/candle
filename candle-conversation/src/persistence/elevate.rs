@@ -250,12 +250,10 @@ pub fn elevate_to_hot(
                 // **A load shorter than its cold copy says is not the section.**
                 // The store reads what the section's stream holds now, and a
                 // stream with no chunk records reads as an empty sequence
-                // (`load_stream_into_hot`). Two members sealing one file at once
-                // can leave it so while their copies are settled; installed, the
-                // empty copy placed no K/V while its index page claimed the whole
-                // section, and the select read positions nothing wrote:
-                // CUDA_ERROR_ILLEGAL_ADDRESS (BlackWorld, 2026-12-24). Left cold,
-                // the projection passes over the section, page and all.
+                // (`load_stream_into_hot`). Installed, an empty copy places no K/V
+                // while its index page claims the whole section, and the select
+                // reads positions nothing wrote. Left cold, the projection passes
+                // over the section, page and all.
                 if hot_sealed.iter().any(|s| s.chunks.len() < chunks_per_layer) {
                     tracing::warn!(
                         ?sid,
