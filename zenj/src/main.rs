@@ -53,8 +53,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
+use zenj::ascent::listing::take_rows;
 use zenj::ascent::measured::Analysed;
-use zenj::ascent::studied::{self, identify, take_in, take_tempos, Studied};
+use zenj::ascent::studied::{self, identify, take_in, Studied};
 use zenj::ascent::{place, songs, Ranking};
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
@@ -70,7 +71,7 @@ use zenj::deck::display::{self, DISPLAY};
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
-use zenj::deck::listed::tempos;
+use zenj::deck::listed::{listed, Listed};
 use zenj::deck::map::{fields, map, SPAN};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
 use zenj::deck::offsets::{self, DeckChains, Offsets};
@@ -1181,30 +1182,34 @@ async fn find_lyrics(config: &Config, person: &str, playlist: &str) -> anyhow::R
 
 /// `zenj library studied` (`ascent::studied::take_in`).
 fn take_in_analyses(config: &Config) -> anyhow::Result<()> {
-    let (dir, _, mut all) = ranked_songs(config)?;
+    let (dir, ranking, mut all) = ranked_songs(config)?;
+    match open_rows(config)? {
+        Some(open) => {
+            for stray in take_rows(&mut all, &ranking, &open) {
+                println!("{stray}: listed, and no ranked song");
+            }
+        }
+        None => println!("no playlist is open in rekordbox: nothing read from its list"),
+    }
     let (share, rows) = collected(config)?;
     let streams = Streams::load(&config.state.join(study::FILE)).map_err(|e| anyhow!(e))?;
     for e in take_in(&mut all, &Analysed::of(&share, &rows), &streams) {
         println!("{e}");
-    }
-    match open_tempos(config)? {
-        Some(listed) => take_tempos(&mut all, &listed),
-        None => println!("no playlist is open in rekordbox: no tempo read from its list"),
     }
     studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
     println!("{}", studied::said(&all));
     Ok(())
 }
 
-/// The tempos of the playlist open in rekordbox (`deck::listed`); none when
-/// it is closed or shows none.
-fn open_tempos(config: &Config) -> anyhow::Result<Option<Vec<(String, f32)>>> {
+/// The rows of the playlist open in rekordbox with their tempos
+/// (`deck::listed`); none when it is closed or shows none.
+fn open_rows(config: &Config) -> anyhow::Result<Option<Vec<Listed>>> {
     let Ok(process) = MemProcess::open(EXE) else {
         return Ok(None);
     };
     let vtables = browser_vtables(&executable(config)?);
     let found = vtables.and_then(|vt| browser::search(&process, &vt));
-    Ok(found.and_then(|f| tempos(&process, &f)))
+    Ok(found.and_then(|f| listed(&process, &f)))
 }
 
 /// `zenj library playlists <person>`: every playlist of theirs with every

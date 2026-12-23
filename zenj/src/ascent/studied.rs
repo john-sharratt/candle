@@ -16,7 +16,6 @@ use serde::{Deserialize, Serialize};
 use super::measured::{Analysed, Measured};
 use super::ranking::Ranking;
 use super::songs::Song;
-use crate::library::streams::stream_id;
 use crate::lyrics::lrc::{hook, parse as lines_of, starts, sung};
 use crate::lyrics::store::Found;
 use crate::rekordbox::study::Streams;
@@ -177,20 +176,6 @@ pub fn take_in(studied: &mut [Studied], analysed: &Analysed<'_>, streams: &Strea
     failed
 }
 
-/// Each of `studied` given the tempo the open playlist's rows show for it:
-/// `listed`, each row's path and tempo (`deck::listed`).
-pub fn take_tempos(studied: &mut [Studied], listed: &[(String, f32)]) {
-    let tempos: HashMap<&str, f32> = listed
-        .iter()
-        .filter_map(|(path, bpm)| Some((stream_id(path)?, *bpm)))
-        .collect();
-    for s in studied {
-        if let Some(bpm) = s.id.as_deref().and_then(|id| tempos.get(id)) {
-            s.listed_bpm = Some(*bpm);
-        }
-    }
-}
-
 /// How many of `studied` have what, said in a line.
 pub fn said(studied: &[Studied]) -> String {
     let n = |f: fn(&Studied) -> bool| studied.iter().filter(|s| f(s)).count();
@@ -306,20 +291,6 @@ mod tests {
         assert_eq!(load(dir.path()), Ok(Vec::new()));
         save(dir.path(), &all).unwrap();
         assert_eq!(load(dir.path()), Ok(all));
-    }
-
-    /// **A song takes the tempo its row shows**, and keeps it when a list
-    /// without it is read.
-    #[test]
-    fn a_song_takes_the_tempo_listed() {
-        let of = |id: &str| Studied {
-            id: Some(id.into()),
-            ..Studied::default()
-        };
-        let mut all = [of("a"), of("b"), Studied::default()];
-        take_tempos(&mut all, &[("spotify:track:b".into(), 126.5)]);
-        take_tempos(&mut all, &[("spotify:track:c".into(), 80.0)]);
-        assert_eq!(all.map(|s| s.listed_bpm), [None, Some(126.5), None]);
     }
 
     /// **A song the ranking holds at two ranks is studied at both.**

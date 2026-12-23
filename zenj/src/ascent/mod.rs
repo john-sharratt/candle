@@ -18,6 +18,7 @@
 pub mod card;
 pub mod fit;
 pub mod heard;
+pub mod listing;
 pub mod measured;
 pub mod pace;
 pub mod pick;

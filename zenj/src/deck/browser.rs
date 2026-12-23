@@ -60,7 +60,7 @@ const VIEW_SPAN: usize = 0x600;
 const ARRAY_CAPACITY: usize = 0x8;
 const ARRAY_SIZE: usize = 0xC;
 const ROW_TITLE: usize = 0x20;
-pub(super) const ROW_PATH: usize = 0x98;
+const ROW_PATH: usize = 0x98;
 const ROW_ARTIST: usize = 0xD0;
 /// What the viewer of the browser's own list, and no other list's, is in.
 const OWN: &str = "browse::LowerContainer";
@@ -268,16 +268,16 @@ pub(super) fn objects(mem: &dyn Memory, f: &Found) -> Option<Vec<usize>> {
 /// The list's rows, in its order; none when they cannot be vouched for
 /// ([`objects`]).
 pub fn rows(mem: &dyn Memory, f: &Found) -> Option<Vec<Row>> {
-    objects(mem, f)?
-        .into_iter()
-        .map(|r| {
-            Some(Row {
-                title: text(mem, r + ROW_TITLE)?,
-                artist: text(mem, r + ROW_ARTIST)?,
-                path: text(mem, r + ROW_PATH)?,
-            })
-        })
-        .collect()
+    objects(mem, f)?.into_iter().map(|r| row(mem, r)).collect()
+}
+
+/// The row the `RowDataTrack` at `r` is.
+pub(super) fn row(mem: &dyn Memory, r: usize) -> Option<Row> {
+    Some(Row {
+        title: text(mem, r + ROW_TITLE)?,
+        artist: text(mem, r + ROW_ARTIST)?,
+        path: text(mem, r + ROW_PATH)?,
+    })
 }
 
 /// Where the browse keys are (`display::place`): the open playlist's name

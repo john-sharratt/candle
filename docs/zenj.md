@@ -500,7 +500,9 @@ a song keep their own ranks and one recording from any service is one rank.
     and stay in `lyrics.json` in ZenJ's data folder.
   - The `listed_bpm` is the tempo rekordbox's list of the playlist shows, which a Spotify song has
     before it is ever loaded; `zenj library studied` reads it from the playlist open in rekordbox
-    (`deck::listed`). It serves until the song is analysed.
+    (`deck::listed`). It serves until the song is analysed. Spotify gives rekordbox another id than
+    its Web API for some recordings, so a song whose id no row has takes the id of the row of its
+    name (`ascent::listing`): that is the one its analysis is kept under.
   - `zenj ascent` puts it on the cards, where Zen reads it (`ascent::heard`): the tempo and key where
     none was published, whether the song is sung, and a line saying when — `Voice: comes in at 0:12,
     ends at 3:04; silent 1:30–2:05.`
