@@ -280,9 +280,9 @@ pub enum Model {
     /// Qwen4-35B-A3B Uncensored — Qwen's first open-weight Qwen4 (2026-12-03),
     /// 35 B total, ~3 B active, arch `qwen4exp` at a 40-layer/hidden-2048
     /// geometry. An abliteration of stock Qwen4-35B-A3B, packed from the
-    /// published Q4_K_M with its MTP sidecar folded in as the draft head
-    /// (experts repacked to their KO twin at load, the Q5_0 PLE table read
-    /// through its row cache). The base trunk of both Qwen4 presets.
+    /// published Q8_0 with its MTP sidecar folded in as the draft head (experts
+    /// repacked to the width the card takes, the PLE table read through host
+    /// RAM). The base trunk of both Qwen4 presets.
     Qwen4_35B_A3B_Uncensored,
 
     /// Qwen4-35B-A3B StyleTune — the uncensored base's trunk under StyleTune's

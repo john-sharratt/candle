@@ -104,7 +104,7 @@ pub struct Qwen4ExpGpu {
     pub release: Release,
     pub device: Device,
     /// `[vocab, hidden]` in the checkpoint's own format, resident — Flash-Next's
-    /// Q8_0 table is 644 MiB and Qwen4-35B's Q4_K one 286 MiB, where a widened
+    /// Q8_0 table is 644 MiB and Qwen4-35B's 515 MiB, where a widened
     /// BF16 copy of the first took 1,212 MiB from the expert zone.
     pub embed: DeviceEmbedding,
     pub layers: Vec<GpuLayer>,
@@ -311,7 +311,7 @@ impl Qwen4ExpGpu {
         // never stands on the card a second time beside its dense copy — the
         // largest tensor the load reads, which the load headroom therefore
         // leaves out (`load_headroom_bytes`).
-        // Q8_0 on Qwen3.8-Flash-Next, Q4_K on Qwen4-35B's Q4_K_M release; the
+        // Q8_0 on both releases' pinned files, and Q4_K on a Q4_K_M one; the
         // gather kernel reads either as shipped (`DeviceEmbedding::new` refuses
         // any other format by name).
         let embed = {

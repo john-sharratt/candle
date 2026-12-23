@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+use candle_conversation::models::identity::release_file;
 use candle_conversation::models::{Model, ModelSpec};
 use serde::Serialize;
 
@@ -41,9 +42,12 @@ impl ModelView {
     }
 
     /// The model as a prompt names it: the checkpoint's file name without its
-    /// extension.
+    /// extension — of a checkpoint published at several widths, the one it is
+    /// known by (`candle_conversation::models::identity::release_file`), so a
+    /// card running a wider file writes the same prompt, and every section
+    /// sealed behind it stands.
     pub fn release(&self) -> &str {
-        release_name(&self.name)
+        release_name(release_file(&self.name))
     }
 }
 
@@ -68,6 +72,23 @@ mod tests {
         assert_eq!(v.repo, spec.model_repo);
         assert_eq!(v.name, spec.model_filename);
         assert_eq!(v.bytes, spec.model_bytes);
+    }
+
+    /// **The prompt's name for Qwen4-35B is the one its sections were sealed
+    /// behind**, whichever width is loaded; the view still names the file.
+    #[test]
+    fn a_wider_checkpoint_keeps_its_name_in_a_prompt() {
+        let v = ModelView {
+            name: "Qwen4-35B-A3B-Uncensored-Q8_0.gguf".into(),
+            repo: String::new(),
+            bytes: 0,
+        };
+        assert_eq!(v.release(), "Qwen4-35B-A3B-Uncensored-Q4_K_M");
+        let serving = Model::Qwen4_35B_A3B_StyleTune.preset_spec();
+        assert_eq!(
+            ModelView::of(&serving).release(),
+            "Qwen4-35B-A3B-Uncensored-Q4_K_M"
+        );
     }
 
     /// A prompt names the release, not the file: the extension goes, and the

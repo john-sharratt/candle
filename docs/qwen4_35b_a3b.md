@@ -58,7 +58,7 @@ QSA), every layer MoE, hyper-connections in place of layer norms.
 | GDN heads | 32 value, 16 key, head_dim 128 |
 | experts | 256 routed, top-8, + 1 shared; expert ff 512 |
 | QSA indexer | 4 heads × 128, top-k 2048, compress ratio 4 |
-| PLE n-gram | 16 heads × **128**, ~160 M rows, **Q5_0** (88 bytes/row) in the pinned Uncensored Q4_K_M, injected at layer 2 (1-based `ple_layer_ids`) |
+| PLE n-gram | 16 heads × **128**, ~160 M rows, **Q8_0** (136 bytes/row) in the pinned Uncensored Q8_0, Q5_0 (88 bytes/row) in its Q4_K_M, injected at layer 2 (1-based `ple_layer_ids`) |
 | MTP | 1 NextN layer, in a **sidecar GGUF** |
 | rope | theta 1e7, sections [11, 11, 10], partial 0.25 |
 | vocab / context | 248 320 / 1 048 576 |
@@ -97,7 +97,8 @@ The two `hc_*_down_inject` tensors are nearly free: the loader already stacks
 
 ### 2. PLE n-gram table — per-format gather, 128-wide
 
-The pinned Uncensored Q4_K_M table is **Q5_0, 128 elements per row** (88 bytes:
+The Uncensored Q8_0 table is **Q8_0, 128 elements per row** (136 bytes, ~22 GB),
+and its Q4_K_M's is **Q5_0** at the same width (88 bytes:
 4 blocks of 32 at 22 — f16 `d`, u32 high-bits, 16 low-nibble bytes), ~14 GB. The
 device gather ([`ple_gather_dequant.cu`](../candle-kernels/src/simple/ple_gather_dequant.cu))
 once read only **Q8_0, 160-wide** (170-byte records), and the loader gate
@@ -108,7 +109,7 @@ Decision: **teach the kernel the on-disk format** rather than requant at prepare
 (the table is read only through its row cache, never resident). The gather kernel
 carries one decode path per format — Q8_0, and Q5_0 (low nibble | high bit − 16,
 × `d`, mirroring ggml `dequantize_row_q5_0`) — the record geometry is per-model
-(160-wide Q8_0 for Flash-Next, 128-wide Q5_0 for the Uncensored Q4_K_M), and the
+(160-wide for Flash-Next, 128-wide for Qwen4-35B), and the
 loader gate accepts either. Each kernel is pinned bit-for-bit against its CPU codec
 in `ple_cache` tests.
 
@@ -120,12 +121,12 @@ code 20 is unknown), and that file is what the format is added against.
 ### 3. MTP drafter — a sidecar GGUF
 
 The NextN head is a separate file
-(`mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf`, same repo and revision as the
+(`mtp-Qwen4-35B-A3B-Uncensored-Q8_0.gguf`, same repo and revision as the
 trunk), not `blk.{num_layers}` of the main file. The sidecar declares
 `qwen4exp.block_count = 41` and `nextn_predict_layers = 1` and carries only
 `blk.40.*` plus its own `token_embd`/`output`; the trunk declares 40 blocks and no
-head. Its experts are stored like the trunk's (Q4_K gate/up, Q6_K down), so they
-take the same KO-twin slot geometry.
+head. Its experts are stored like the trunk's (Q8_0), so they take the same slot
+geometry.
 
 `ModelSpec::draft_head` names the sidecar, and `pack_source::spec_request` hands
 it to the pack build as the `mtp` source role. The build folds it in
@@ -149,18 +150,41 @@ Include it (NPCs may consume images). The tower is an unmodified Qwen3-VL ViT
 (27 layers, hidden 1152, patch 16, merge 2), with a Q8_0/F16 `mmproj`. Wire it
 through `qwen_vision` as Flash-Next's `FLASH_NEXT_VISION` does.
 
-### 5. Weights at the file's own formats
+### 5. The Q8_0 checkpoint, and each card's expert width
 
-The checkpoint stores its dense weights at several formats, and the engine reads
-each one as stored. Nothing is requantized at prepare to suit a loader:
+Both presets are packed from the **Q8_0** files: the trunk, its draft head and
+StyleTune's head. The dense weights are read as stored, and only the routed
+experts are repacked, to the width the card holds
+(`models::expert_twins::qwen4_35b_expert_twins`):
+
+| Card | gate / up / down | A slot | All 10,496 experts |
+|---|---|---|---|
+| 64 GiB and up | `Q8_KO` / `Q8_KO` / `Q8_KO` | 3.24 MB | 34 GB, every one on the card |
+| under 64 GiB | `Q5_KO` / `Q5_KO` / `Q6_KO` | 2.20 MB | 23 GB, streamed |
+
+A narrower width is one rounding of the Q8_0 weights. Packed from the Q4_K_M
+file, the same 5-bit slot held 4-bit weights rounded a second time: the bytes of
+one width and the precision of the other. The formats are part of the pack's
+file name (`….precision.q5q5q6.pack.gguf`), so a pack at another width is
+another pack.
 
 | Tensor | Stored | Read through |
 |---|---|---|
-| `token_embd` | Q4_K (286 MiB) | the embed gather kernel's Q4_K arm (`embed_gather_dequant.cu`), pinned bit for bit against the ordinary dequantize |
-| `output` | Q6_K | its KO twin |
-| `attn_qkv_gate` / `ssm_beta_alpha` | Q6_K / BF16 | split per §1, then stacked per format |
-| `attn_q`, `attn_k` / `attn_v` | Q4_K / Q6_K | stacked per format |
-| routed experts | Q4_K gate/up, Q6_K down | the expert section, KO twins (`Q4_KO` Performance / `Q5_KO` Precision for the 4-bit pair) |
+| `token_embd` | Q8_0 (515 MiB) | the embed gather kernel (`embed_gather_dequant.cu`), pinned bit for bit against the ordinary dequantize |
+| `output` | Q8_0 | its KO twin |
+| `attn_qkv_gate` / `ssm_beta_alpha` | Q8_0 / BF16 | split per §1, then stacked per format |
+| `attn_q`, `attn_k`, `attn_v` | Q8_0 | stacked |
+| routed experts | Q8_0 | the expert section, at the card's width |
+
+**A substrate the Q4_K_M model wrote opens under this one, and none is written
+again** (`docs/shared_model_host.md` §4.1): the Q8_0 files are named as
+conversions of the Q4_K_M ones (`models/identity/conversions.rs`), so the weights
+and trunk digests are the ones every substrate records, and a prompt goes on
+naming the model `Qwen4-35B-A3B-Uncensored-Q4_K_M`. A member on either width
+joins the same cluster. K/V sealed under the Q4_K_M weights is read as it is, and
+takes the wider weights' precision when it is next sealed. It is a wider step than
+Flash-Next's rungs, which share a Q8_0 trunk and differ in their experts alone:
+here the attention projections move from 4 and 6 bits to 8 too.
 
 A projection group whose members are stored at different formats cannot be one
 stacked matrix of one dtype. `stacked_proj::same_format_runs` splits the group
@@ -269,13 +293,13 @@ elevated run).
 
 On **WhiteWorld, off-cluster** (it is `npcd`'s machine): `/stop/motherd`, run a
 standalone `motherd` on a scratch config (no `clusters`/`cluster_name`/
-`group_key`, unused ports and data dirs) pointed at the Q4_K_M GGUF, smoke a
+`group_key`, unused ports and data dirs), smoke a
 prompt, `/start/motherd`. Nothing replicates. Diff the oracle against llama.cpp
 on the same prompt before trusting decode.
 
-Footprint: Q4_K_M is 36 GB on disk, but ~14 GB of that is the Q5_0 PLE table
-(160 M rows × 88 bytes), never on the card. It is read through the row cache,
-a twelfth of host RAM (`qwen4exp::ple_cache_size`); on a machine whose twelfth
+Footprint: Q8_0 is 59 GB on disk, but ~22 GB of that is the PLE table
+(160 M rows × 136 bytes), never on the card. It is read through the row cache,
+a twelfth of host RAM (`qwen4exp::ple_cache_size`); on a machine whose eighth
 holds the whole table — BlackWorld's 186 GiB — the table is held in RAM by row
 instead (`qwen4exp::ple_resident`), read in one sequential pass from the moment
 it opens, so after a restart no step waits on a row for longer than that pass
@@ -301,7 +325,7 @@ drive answered scattered reads at ~6k a second against the pair's ~25k,
 
 1. Fused split (gap 1) — oracle loader, then engine loader. Unit-tested.
 2. PLE gather (gap 2) — loader gate + record geometry, then a kernel decode path
-   per on-disk format (Q8_0 for Flash-Next, Q5_0 for the pinned Q4_K_M).
+   per on-disk format (Q8_0 and Q5_0).
 3. MTP sidecar (gap 3) — folded into the pack by the routed build.
 4. Vision (gap 4).
 5. Register both models; add a 40-layer/35B config parse test.

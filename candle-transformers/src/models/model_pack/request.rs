@@ -1,6 +1,7 @@
 //! What a caller asks for, and the file name the answer lives under.
 
 use super::provenance::SourceRecord;
+use crate::models::expert_twins::ExpertTwins;
 #[cfg(feature = "cuda")]
 use crate::models::latent_moe::Arch;
 use candle::quantized::Int8Mode;
@@ -107,6 +108,10 @@ pub struct PackRequest {
     /// one [`Int8Mode::auto_sized`] picks for this checkpoint on the device that
     /// loads it ([`Self::mode_for`]).
     pub int8_mode: Option<Int8Mode>,
+    /// The formats a routed checkpoint's experts are repacked to, or `None` for
+    /// their stored formats' own twins at the pack's mode. Part of the pack's
+    /// file name, so a pack at other formats is another pack.
+    pub expert_twins: Option<ExpertTwins>,
 }
 
 /// The name a mode takes in a pack's file name.
@@ -134,7 +139,14 @@ impl PackRequest {
             tokenizer_rev: tokenizer_rev.into(),
             tokenizer_file: TOKENIZER_FILE.into(),
             int8_mode,
+            expert_twins: None,
         }
+    }
+
+    /// This request with its experts repacked to `twins`.
+    pub fn with_expert_twins(mut self, twins: Option<ExpertTwins>) -> Self {
+        self.expert_twins = twins;
+        self
     }
 
     /// This request with its tokenizer read from `file` within the tokenizer's
@@ -212,12 +224,17 @@ impl PackRequest {
             .unwrap_or_else(|| Int8Mode::auto_sized(device, checkpoint_bytes as usize))
     }
 
-    /// The pack's file name at numeric mode `mode` and layer narrowing `narrow`.
+    /// The pack's file name at numeric mode `mode` and layer narrowing `narrow`,
+    /// its expert twins between them where the request names any.
     pub fn file_name(&self, mode: Int8Mode, narrow: Option<usize>) -> String {
         let mode = mode_name(mode);
+        let twins = self
+            .expert_twins
+            .map(|t| format!(".{}", t.tag()))
+            .unwrap_or_default();
         match narrow {
-            Some(n) => format!("{}.{mode}.n{n}.pack.gguf", self.stem()),
-            None => format!("{}.{mode}.pack.gguf", self.stem()),
+            Some(n) => format!("{}.{mode}{twins}.n{n}.pack.gguf", self.stem()),
+            None => format!("{}.{mode}{twins}.pack.gguf", self.stem()),
         }
     }
 
@@ -246,6 +263,7 @@ impl PackRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use candle::quantized::GgmlDType;
 
     fn request() -> PackRequest {
         PackRequest {
@@ -259,7 +277,25 @@ mod tests {
             tokenizer_rev: "main".into(),
             tokenizer_file: TOKENIZER_FILE.into(),
             int8_mode: Some(Int8Mode::Performance),
+            expert_twins: None,
         }
+    }
+
+    /// Expert twins name the pack, and a request owns only its own: neither the
+    /// checkpoint's own twins nor another card's formats answer for them.
+    #[test]
+    fn expert_twins_name_the_pack() {
+        let own = request();
+        let twins = ExpertTwins {
+            gate: GgmlDType::Q5_KO,
+            up: GgmlDType::Q5_KO,
+            down: GgmlDType::Q6_KO,
+        };
+        let narrowed = request().with_expert_twins(Some(twins));
+        let name = narrowed.file_name(PERF, None);
+        assert_eq!(name, "Qwen3-30B-A3B-Q4_K_M.performance.q5q5q6.pack.gguf");
+        assert!(narrowed.owns(&name) && !own.owns(&name));
+        assert!(!narrowed.owns(&own.file_name(PERF, None)));
     }
 
     const PERF: Int8Mode = Int8Mode::Performance;

@@ -12,6 +12,7 @@ use super::pack::{pairs_in, ExpertPack, LayerSpans, PackHeader, PackWriter, Proj
 use super::pinned::{layer_geometries, LayerGeometry};
 use super::slot_image::{repack_expert_projections, slot_bytes_for, slot_offsets};
 use super::types::MmapExpertRef;
+use crate::models::expert_twins::ExpertTwins;
 use crate::models::repack_fingerprint::{pair_fingerprint, prints_for};
 use candle::direct_io::round_up_sector;
 use candle::quantized::Int8Mode;
@@ -20,7 +21,8 @@ use std::io::Write;
 use std::path::Path;
 
 /// The section header for a checkpoint whose MoE layers are `host_refs`, block
-/// `blocks[i]` for layer `i`, repacked for `int8mode` by this build.
+/// `blocks[i]` for layer `i`, repacked for `int8mode` by this build — into
+/// `twins` where the request names them.
 ///
 /// Known before a byte is repacked — the geometry is a function of shapes and
 /// target dtypes, and the fingerprints of a reference matrix — so a model pack
@@ -29,6 +31,7 @@ pub(crate) fn section_header(
     host_refs: &[Vec<MmapExpertRef>],
     blocks: &[u32],
     int8mode: Int8Mode,
+    twins: Option<ExpertTwins>,
     device: &CudaDevice,
 ) -> Result<PackHeader> {
     if int8mode == Int8Mode::Off {
@@ -48,7 +51,7 @@ pub(crate) fn section_header(
     if host_refs.iter().any(|l| l.len() != experts_per_layer) {
         candle::bail!("expert section: MoE layers disagree on their expert count");
     }
-    let geoms = layer_geometries(host_refs, int8mode)?;
+    let geoms = layer_geometries(host_refs, int8mode, twins)?;
     let slot_bytes = slot_bytes_for(&geoms);
     let mut layers = Vec::with_capacity(geoms.len());
     for ((g, refs), &block) in geoms.iter().zip(host_refs).zip(blocks) {
@@ -105,7 +108,6 @@ pub(crate) fn write_section<W: Write + ?Sized>(
     header: PackHeader,
     mmaps: &[&[u8]],
     host_refs: &[Vec<MmapExpertRef>],
-    int8mode: Int8Mode,
     device: &CudaDevice,
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<u64> {
@@ -116,7 +118,9 @@ pub(crate) fn write_section<W: Write + ?Sized>(
             mmaps.len()
         );
     }
-    let geoms = layer_geometries(host_refs, int8mode)?;
+    // The header is what every record is laid out by, so the geometry is read
+    // back off it.
+    let geoms = geometries_of(&header)?;
     let total = header.total_experts();
     let per_layer = header.experts_per_layer as usize;
     let t0 = std::time::Instant::now();

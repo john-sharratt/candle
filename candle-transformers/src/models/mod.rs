@@ -80,6 +80,7 @@ pub mod eva2;
 // of it is CUDA.
 #[cfg(feature = "cuda")]
 pub mod expert_lre;
+pub mod expert_twins;
 pub mod falcon;
 pub mod fastvit;
 pub mod flux;
