@@ -103,6 +103,7 @@ mod tests {
             lang: "rs".into(),
             branches: vec!["main".into()],
             chunks,
+            sealed_by: 0,
         }
     }
 

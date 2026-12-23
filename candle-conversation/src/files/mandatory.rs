@@ -91,6 +91,7 @@ mod tests {
                     tokens,
                 },
             }],
+            sealed_by: 0,
         }
     }
 

@@ -58,6 +58,14 @@ pub struct FileRecord {
     pub branches: Vec<String>,
     /// The sections in line order, each sealed behind the ones before it.
     pub chunks: Vec<ChunkRecord>,
+    /// The build count of the member that sealed the sections, 0 when not
+    /// known. During a rollout two builds can seal the knowledge base behind
+    /// different prompts, so a member running an older build than the one
+    /// that wrote a record restores the record's sections as they stand
+    /// instead of sealing its own (`docs/provenance_system_collection.md` §12
+    /// D15).
+    #[serde(default)]
+    pub sealed_by: u32,
 }
 
 impl FileRecord {
@@ -162,6 +170,7 @@ mod tests {
                     member: member(5, 700),
                 },
             ],
+            sealed_by: 6540,
         }
     }
 
@@ -177,7 +186,7 @@ mod tests {
         assert_eq!(
             json,
             format!(
-                r#"{{"content_key":"v1:candle/a.rs@ab12","path":"candle/a.rs","blob":"ab12","unit":"file","lines":260,"lang":"rs","branches":["main"],"chunks":[{{"lines":{{"first":1,"last":200}},"member":{{"address":{},"tokens":2900}}}},{{"lines":{{"first":201,"last":260}},"member":{{"address":{},"tokens":700}}}}]}}"#,
+                r#"{{"content_key":"v1:candle/a.rs@ab12","path":"candle/a.rs","blob":"ab12","unit":"file","lines":260,"lang":"rs","branches":["main"],"chunks":[{{"lines":{{"first":1,"last":200}},"member":{{"address":{},"tokens":2900}}}},{{"lines":{{"first":201,"last":260}},"member":{{"address":{},"tokens":700}}}}],"sealed_by":6540}}"#,
                 address(3),
                 address(5)
             )
@@ -264,6 +273,15 @@ mod tests {
         let copy = time(&read_from_a_copy);
         let in_place = time(&FileRecord::from_object);
         println!("{BENCH_RECORDS} records: from a copy {copy:.2} ms, in place {in_place:.2} ms");
+    }
+
+    /// **A record written before builds were named reads as sealed by build
+    /// 0**, which every build is newer than.
+    #[test]
+    fn a_record_without_its_builder_reads_as_build_zero() {
+        let mut obj = record().to_object();
+        obj.blob.as_object_mut().unwrap().remove("sealed_by");
+        assert_eq!(FileRecord::from_object(&obj).unwrap().sealed_by, 0);
     }
 
     /// A tombstone, or another prefix's object, is no record.

@@ -75,6 +75,7 @@ fn record(path: &str, spans: &[(u32, u32)]) -> FileRecord {
                 member: member(100),
             })
             .collect(),
+        sealed_by: 0,
     }
 }
 

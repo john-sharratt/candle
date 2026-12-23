@@ -1257,6 +1257,7 @@ mod tests {
                     member: member(t),
                 })
                 .collect(),
+            sealed_by: 0,
         }
     }
 

@@ -187,6 +187,7 @@ mod tests {
                     tokens: 100,
                 },
             }],
+            sealed_by: 0,
         }
     }
 

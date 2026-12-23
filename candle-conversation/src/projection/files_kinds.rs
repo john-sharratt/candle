@@ -76,6 +76,7 @@ mod tests {
                 lines: LineSpan { first: 1, last: 1 },
                 member,
             }],
+            sealed_by: 0,
         }
     }
 

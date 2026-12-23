@@ -115,6 +115,7 @@ mod tests {
                 lines: LineSpan { first: 1, last: 3 },
                 member,
             }],
+            sealed_by: 0,
         }
     }
 

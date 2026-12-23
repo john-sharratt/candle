@@ -33,6 +33,7 @@ pub mod listing_shown;
 pub mod member_sweep;
 pub mod records;
 pub mod replaced_members;
+pub mod sealing_build;
 pub mod sections;
 pub mod seed;
 pub mod tool_free;

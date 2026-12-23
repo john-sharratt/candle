@@ -221,6 +221,7 @@ mod tests {
                     tokens: 10,
                 },
             }],
+            sealed_by: 0,
         }
     }
 
