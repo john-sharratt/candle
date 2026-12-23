@@ -16,6 +16,7 @@ use crate::events::Events;
 use crate::hands::{Combos, Hands};
 use crate::midi::{Map, Message, Sink};
 use crate::mixer::Mixer;
+use crate::rekordbox::spotify_log::Refusals;
 
 /// A port that keeps what it is sent.
 struct Kept(Arc<Mutex<Vec<Message>>>);
@@ -43,6 +44,7 @@ fn a_key_the_brain_presses_goes_out() {
         commands: received,
         snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind("none"))),
         browser: Arc::new(ArcSwap::from_pointee(None)),
+        refusals: Refusals::of(&dir),
         state: Arc::new(ArcSwap::from_pointee(State::default())),
         events: Arc::new(Events::new()),
         hands: Hands::new(Combos::default()),

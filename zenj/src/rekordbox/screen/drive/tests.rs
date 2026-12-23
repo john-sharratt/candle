@@ -288,6 +288,26 @@ fn progress_is_work_whatever_it_says() {
     assert_eq!(d.ui.answered, ["Later"]);
 }
 
+/// **rekordbox's preferences left open are closed, not waited out**, though
+/// they speak of loading.
+#[test]
+fn preferences_left_open_are_closed() {
+    let mut d = drive();
+    let mut preferences = Dialog::new(
+        "Preferences",
+        &[
+            "Enable the STEMS Function",
+            "Reset the MUTE/SOLO state while loading",
+        ],
+        false,
+        &["Reset to defaults"],
+    );
+    preferences.cross = true;
+    d.ui.dialogs.push(preferences);
+    assert_eq!(d.dismiss(), Ok(vec!["Preferences".to_string()]));
+    assert!(d.ui.running);
+}
+
 /// **A notice with no cross is closed by its button**, read `0K`: asked to
 /// close, it took rekordbox with it.
 #[test]

@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
 
 use super::mapping::Mapping;
-use super::process::{close, open, refuse_close, running};
+use super::process::{close, finish, open, refuse_close, running};
 use super::settings::{beside, put, WANTED};
 use crate::events::{Events, Kind};
 use crate::live::Live;
@@ -90,6 +90,7 @@ impl Rekordbox {
         let events = self.events.clone();
         let done = spawn_blocking(move || match act {
             Act::Open => {
+                finish(&exe)?;
                 // rekordbox reads its mappings as it starts: the ZenJ port's
                 // is put in while it is still closed.
                 if let Some(m) = mapping.filter(|_| !running(&exe)) {

@@ -114,6 +114,9 @@ pub trait Keys {
     /// as reading it may cost a search of the heap. [`STOPPED`] once
     /// rekordbox has ended.
     fn look(&mut self, list: bool) -> Result<Look, String>;
+    /// The last track Spotify refused, as rekordbox logged it
+    /// (`rekordbox::spotify_log`); none when it has refused none lately.
+    fn refused(&mut self) -> Option<String>;
     /// `ms` milliseconds let pass.
     fn wait(&mut self, ms: u64);
 }

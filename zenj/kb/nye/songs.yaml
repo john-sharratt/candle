@@ -20,10 +20,11 @@
 #              playlists too, or were in the ranking already, are high.
 #   notes      anything Zen should know when it chooses; it goes on the card
 #   analysis   what rekordbox measured, printed by `zenj library measured <id>`
-#              where rekordbox runs: tempo and how far it wanders, phrases
-#              ([kind, first beat, end beat]), cues, where the voice or melody
-#              comes in, and the loudness of each band, two hex digits a bar.
-#              Not written by hand.
+#              where rekordbox runs (<id> as rekordbox streams it, which can
+#              be another than the song's here): tempo and how far it wanders,
+#              the key it hears, phrases ([kind, first beat, end beat]), cues,
+#              where the voice or melody comes in, and the loudness of each
+#              band, two hex digits a bar. Not written by hand.
 
 # Yen's songs that the ranking already held.
 - {song: "Donell Jones – U Know What's Up", id: 5PMKzsUsTpZZGsCcJBuhP2, priority: high, bpm: 103, key: 1A, for: [yen]}

@@ -114,6 +114,7 @@ use zenj::rekordbox::scenario::keys::Keys as _;
 use zenj::rekordbox::scenario::live_keys::{LiveKeys, Press};
 use zenj::rekordbox::scenario::midi_hands::MidiHands;
 use zenj::rekordbox::scenario::target::{self, Target};
+use zenj::rekordbox::spotify_log::Refusals;
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
@@ -402,9 +403,12 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Library(LibraryCmd::Measured { id })) => {
+            let plain = config.state.join("master.plain.db");
+            decrypt_to(&config.rekordbox.dir.join("master.db"), &plain).map_err(|e| anyhow!(e))?;
+            let rows = contents(&plain).map_err(|e| anyhow!(e))?;
             let share = config.rekordbox.dir.join("share");
-            let m = measured(&share, &id).map_err(|e| anyhow!(e))?;
-            println!("analysis: {}", serde_json::to_string(&m)?);
+            let m = measured(&share, &rows, &id).map_err(|e| anyhow!(e))?;
+            println!("analysis: {}", m.written());
             Ok(())
         }
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
@@ -551,7 +555,8 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
     let path = config.inventory_path();
     let inventory = Arc::new(Mutex::new(Inventory::load(&path).map_err(|e| anyhow!(e))?));
     let chains = offsets_of(config)?.decks;
-    let keys = LiveKeys::open(vt, chains, press).map_err(|e| anyhow!(e))?;
+    let refusals = Refusals::of(&config.rekordbox.dir);
+    let keys = LiveKeys::open(vt, chains, press, refusals).map_err(|e| anyhow!(e))?;
     let mut hands = MidiHands::new(keys, inventory.clone());
     let mut failed = 0;
     for (i, step) in steps.iter().enumerate() {
@@ -1314,7 +1319,7 @@ fn library_rows(config: &Config, words: &str) -> anyhow::Result<()> {
 
 /// `zenj library analyse`: rekordbox's analysis landed on the library — by
 /// its rows for files and TIDAL streams, by its analysis files for Spotify
-/// streams, which it keeps no row of.
+/// streams, whose rows it keeps without a title it can be matched by.
 async fn analyse_library(config: &Config) -> anyhow::Result<()> {
     let mut lib = Library::load(&config.library_path()).map_err(|e| anyhow!(e))?;
     let plain = config.state.join("master.plain.db");
@@ -1668,6 +1673,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             commands: cmd_rx,
             snapshot: snapshot.clone(),
             browser: browser.clone(),
+            refusals: Refusals::of(&config.rekordbox.dir),
             state: conductor_state.clone(),
             events: events.clone(),
             hands: Hands::new(config.midi.combos.clone()),
@@ -1964,6 +1970,7 @@ async fn serve(
             inventory_path: config.inventory_path(),
             hands: config.state.clone(),
             chains,
+            refusals: Refusals::of(&config.rekordbox.dir),
         }),
         browser,
         stocked: Arc::new(Mutex::new(None)),

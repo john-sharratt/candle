@@ -107,7 +107,8 @@ modes:
   - Opening starts rekordbox's executable (`zenj.yaml` `rekordbox.program`) in the console session
     `zenj` runs in, the only one with the desktop.
   - Closing asks its windows to close, so it saves its library first. It is never killed
-    (`zenj/src/rekordbox/process.rs`).
+    (`zenj/src/rekordbox/process.rs`). Its windows go first and its process some half a minute later,
+    so a close waited out says it is closing, and an open waits for the old one to go.
   - Each wait ends inside the bus's 30 s.
 
 ## 4. BlackWorld is not reserved for the decks

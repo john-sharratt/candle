@@ -35,6 +35,7 @@ use crate::rekordbox::scenario::screen_hands::ScreenHands;
 use crate::rekordbox::scenario::target::Target;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
+use crate::rekordbox::spotify_log::Refusals;
 use crate::zen::Zen;
 
 /// When Zen has answered a pick: its answer, or why there is none.
@@ -98,6 +99,8 @@ pub struct World {
     /// Each deck's chains, from deck 1, for the browse keys' looks: whether
     /// a track loaded is analysed, and where each deck plays.
     pub chains: Vec<DeckChains>,
+    /// The tracks Spotify refused, as rekordbox logs them.
+    pub refusals: Refusals,
 }
 
 impl World {
@@ -109,6 +112,7 @@ impl World {
         commands: Sender<Command>,
         inventory: Arc<Mutex<Inventory>>,
         clearing: Arc<Mutex<Clearing>>,
+        refusals: Refusals,
     ) -> Result<MidiHands<LiveKeys>, String> {
         let press: Press = Box::new(move |b| {
             clearing.lock().unwrap_or_else(|p| p.into_inner()).clear();
@@ -118,7 +122,7 @@ impl World {
         });
         let vt = vt.ok_or("rekordbox's executable names no browser classes")?;
         Ok(MidiHands::new(
-            LiveKeys::open(vt, chains, press)?,
+            LiveKeys::open(vt, chains, press, refusals)?,
             inventory,
         ))
     }
@@ -134,11 +138,12 @@ impl World {
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
         let (hands, chains) = (self.hands.clone(), self.chains.clone());
-        let exe = self.exe.clone();
+        let (exe, refusals) = (self.exe.clone(), self.refusals.clone());
         tokio::task::spawn_blocking(move || {
             let worked = take(&hands, who, WAIT).and_then(|_held| {
                 let clearing = Arc::new(Mutex::new(Clearing::of(&exe)));
-                World::midi(vt, chains, commands, inventory.clone(), clearing.clone())
+                let kept = inventory.clone();
+                World::midi(vt, chains, commands, kept, clearing.clone(), refusals)
                     .and_then(|mut h| work(&mut h))
                     .map_err(|e| {
                         clearing
@@ -192,6 +197,7 @@ impl Effects for World {
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
         let (hands, chains) = (self.hands.clone(), self.chains.clone());
+        let refusals = self.refusals.clone();
         tokio::task::spawn_blocking(move || {
             let _held = match take(&hands, "the night's browser", WAIT) {
                 Ok(h) => h,
@@ -203,7 +209,8 @@ impl Effects for World {
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
             let goals = ready_to_load(source, &song);
             let clearing = Arc::new(Mutex::new(Clearing::of(&screen.drive.ui.exe)));
-            let ran = match World::midi(vt, chains, commands, inventory.clone(), clearing) {
+            let kept = inventory.clone();
+            let ran = match World::midi(vt, chains, commands, kept, clearing, refusals) {
                 Ok(mut midi) => run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait),
                 Err(e) => {
                     tracing::warn!("the browse keys cannot be steered ({e}): the screen alone");

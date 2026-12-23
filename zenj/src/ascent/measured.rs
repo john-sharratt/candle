@@ -1,8 +1,8 @@
 //! What rekordbox measured of a song, as `songs.yaml` keeps it: its grid, how
-//! far its tempo wanders, its phrases, its cues and its three bands bar by
-//! bar. `zenj library measured <id>` reads it from rekordbox's analysis files
-//! and prints it as one line of JSON, which YAML reads as it stands, for the
-//! song's `analysis`.
+//! far its tempo wanders, its key, its phrases, its cues and its three bands
+//! bar by bar. `zenj library measured <id>` reads the key from rekordbox's
+//! library and the rest from its analysis files, and prints it as JSON over a
+//! few lines, which YAML reads as it stands, for the song's `analysis`.
 
 use std::path::Path;
 
@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::library::energy::estimate;
 use crate::library::streams::found;
 use crate::music::sound::BeatSound;
-use crate::music::PhraseKind;
+use crate::music::{Camelot, PhraseKind};
 use crate::rekordbox::analysis::{analyse, file, Analysis};
+use crate::rekordbox::masterdb::Content;
 
 /// Beats in a bar of the levels.
 const BAR: usize = 4;
@@ -77,6 +78,9 @@ pub struct Measured {
     /// The slowest and the fastest tempo on its grid: apart when the song
     /// was not played to a click.
     pub bpm_range: (f32, f32),
+    /// Its key on the Camelot wheel, `8A`, as rekordbox hears it: the song's
+    /// own `key` is the published one, and the two may differ.
+    pub key: Option<String>,
     pub first_beat_ms: f64,
     /// When its last beat falls.
     pub last_beat_ms: u32,
@@ -93,11 +97,12 @@ pub struct Measured {
     pub levels: Levels,
 }
 
-impl From<&Analysis> for Measured {
-    fn from(a: &Analysis) -> Measured {
+impl Measured {
+    fn of(a: &Analysis, key: Option<Camelot>) -> Measured {
         Measured {
             bpm: a.grid.bpm,
             bpm_range: a.bpm_range,
+            key: key.map(|k| k.to_string()),
             first_beat_ms: a.grid.first_beat_ms,
             last_beat_ms: a.last_beat_ms,
             mood: a.mood.and_then(Mood::of),
@@ -108,11 +113,23 @@ impl From<&Analysis> for Measured {
             levels: Levels::of(&a.sound.beats),
         }
     }
+
+    /// It as `songs.yaml` has it: JSON, the phrases, the cues and each band
+    /// on lines of their own.
+    pub fn written(&self) -> String {
+        let mut out = serde_json::to_string(self).unwrap_or_default();
+        for field in ["phrases", "cues", "levels", "mid", "high", "held"] {
+            let field = format!("\"{field}\":");
+            out = out.replacen(&format!(",{field}"), &format!(",\n    {field}"), 1);
+        }
+        out
+    }
 }
 
 /// What rekordbox measured of the Spotify stream `id`, from its analysis
-/// files under `share`; when it has none, the streams it does have.
-pub fn measured(share: &Path, id: &str) -> Result<Measured, String> {
+/// files under `share` and its row of the library's `rows`; when it has none,
+/// the streams it does have.
+pub fn measured(share: &Path, rows: &[Content], id: &str) -> Result<Measured, String> {
     let all = found(share);
     let Some((_, dat)) = all.iter().find(|(stream, _)| stream == id) else {
         let ids: Vec<&str> = all.iter().map(|(stream, _)| stream.as_str()).collect();
@@ -122,12 +139,19 @@ pub fn measured(share: &Path, id: &str) -> Result<Measured, String> {
             ids.join(" ")
         ));
     };
-    Ok(Measured::from(&analyse(&file(share, dat))?))
+    Ok(Measured::of(&analyse(&file(share, dat))?, key(rows, id)))
+}
+
+/// The key the row of stream `id` has, when rekordbox has one for it.
+fn key(rows: &[Content], id: &str) -> Option<Camelot> {
+    let row = rows.iter().find(|r| r.spotify_id() == Some(id))?;
+    Camelot::parse(row.key.as_deref()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ascent::songs::parse;
     use crate::music::{Grid, HotCue, Phrase, Sound};
 
     fn beat(low: u8, mid: u8, high: u8, held: u8) -> BeatSound {
@@ -139,10 +163,10 @@ mod tests {
         }
     }
 
-    /// **A song's analysis is one line that reads back as itself**: four
-    /// quiet beats, then a full bar at beat 4.
+    /// **A song's analysis is written over a few lines that read back as
+    /// itself**: four quiet beats, then a full bar at beat 4.
     #[test]
-    fn an_analysis_is_one_line() {
+    fn an_analysis_reads_back_as_written() {
         let mut beats = vec![beat(16, 32, 8, 0); 4];
         beats.extend([beat(255, 200, 100, 160); 4]);
         let a = Analysis {
@@ -169,16 +193,46 @@ mod tests {
             last_beat_ms: 3525,
             sound: Sound::from_beats(beats),
         };
-        let m = Measured::from(&a);
-        let line = serde_json::to_string(&m).unwrap();
+        let m = Measured::of(&a, Camelot::parse("Dm"));
+        let written = m.written();
         assert_eq!(
-            line,
-            "{\"bpm\":120.0,\"bpm_range\":[119.5,120.5],\"first_beat_ms\":25.0,\
-             \"last_beat_ms\":3525,\"mood\":\"high\",\"energy\":0.74,\
-             \"phrases\":[[\"intro\",0,4],[\"chorus\",4,8]],\"cues\":[[2,4.0]],\"arrives\":4,\
-             \"levels\":{\"low\":\"10ff\",\"mid\":\"20c8\",\"high\":\"0864\",\"held\":\"00a0\"}}"
+            written,
+            r#"{"bpm":120.0,"bpm_range":[119.5,120.5],"key":"7A","first_beat_ms":25.0,"last_beat_ms":3525,"mood":"high","energy":0.74,
+    "phrases":[["intro",0,4],["chorus",4,8]],
+    "cues":[[2,4.0]],"arrives":4,
+    "levels":{"low":"10ff",
+    "mid":"20c8",
+    "high":"0864",
+    "held":"00a0"}}"#
         );
-        assert_eq!(serde_yaml::from_str::<Measured>(&line).unwrap(), m);
+        assert_eq!(serde_yaml::from_str::<Measured>(&written).unwrap(), m);
+        let songs = parse(&format!("- {{song: \"A – B\", analysis: {written}}}\n")).unwrap();
+        assert_eq!(songs[0].analysis.as_ref(), Some(&m));
+    }
+
+    /// **A stream's key is its row's**, found by its id: the row's title may
+    /// be encrypted. A stream with no row, or none heard, has none.
+    #[test]
+    fn a_streams_key_is_its_rows() {
+        let row = |path: &str, key: Option<&str>| Content {
+            id: "1".into(),
+            title: "$A7:v1:x".into(),
+            artist: "$A7:v1:y".into(),
+            bpm: 128.0,
+            key: key.map(str::to_string),
+            length_s: 146,
+            isrc: None,
+            folder_path: path.into(),
+            anlz: None,
+            year: None,
+        };
+        let rows = [
+            row("spotify:track:a1", None),
+            row("spotify:track:b2", Some("Dm")),
+        ];
+        assert_eq!(key(&rows, "b2"), Camelot::parse("7A"));
+        assert_eq!(key(&rows, "a1"), None);
+        assert_eq!(key(&rows, "c3"), None);
     }
 
     /// **A song rekordbox has not analysed is said so.**
@@ -186,7 +240,7 @@ mod tests {
     fn a_song_not_analysed_is_said() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            measured(dir.path(), "x1").unwrap_err(),
+            measured(dir.path(), &[], "x1").unwrap_err(),
             "rekordbox has not analysed x1; it has 0 streams: "
         );
     }

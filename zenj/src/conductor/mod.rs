@@ -45,6 +45,7 @@ use crate::midi::{Map, Message, Sink, Touch};
 use crate::mixer::Mixer;
 use crate::music::{Grid, TrackId};
 use crate::plan::{Move, Plan, Step as PlanStep, Style};
+use crate::rekordbox::spotify_log::Refusals;
 
 /// How often the conductor looks.
 pub const TICK: Duration = Duration::from_millis(2);
@@ -119,6 +120,8 @@ pub struct Conductor {
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     /// rekordbox's browser as its memory shows it (`deck::browser`).
     pub browser: Arc<ArcSwap<Option<Browser>>>,
+    /// The tracks Spotify refused, as rekordbox logs them.
+    pub refusals: Refusals,
     pub state: Arc<ArcSwap<State>>,
     pub events: Arc<Events>,
     pub hands: Hands,
@@ -319,7 +322,8 @@ impl Conductor {
 
         if let Some(l) = d.load.as_mut() {
             let browser = self.browser.load();
-            match l.step(now, &snap, browser.as_ref().as_ref()) {
+            let refusal = || self.refusals.last();
+            match l.step(now, &snap, browser.as_ref().as_ref(), &refusal) {
                 Step::Press(buttons) => {
                     let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
                     self.send(&sends);

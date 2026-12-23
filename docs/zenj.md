@@ -203,9 +203,9 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
 5. **Analysis.** rekordbox analyses the TIDAL tracks: BPM, key, beat grid, phrases. ZenJ reads that
    analysis from rekordbox's library, read-only, through the `rbox` crate (`master.db` and the ANLZ
    files: `PQTZ` beat grid, `PCOB` cues, phrase tags), matched to its track by ISRC, then TIDAL id.
-   A Spotify stream has no row of rekordbox's (BlackWorld, 2026-12-03): its analysis is found by
-   its file, whose path tag names the stream (`spotify:track:<id>`, `library::streams`), and the
-   id resolved to the library's track — its own Spotify id, or, as rekordbox and the Web API can
+   A Spotify stream's row names it only by its path (`spotify:track:<id>`), its title and artist
+   encrypted or blank (BlackWorld, 2026-12-23), so no row is matched to a track by name: its analysis
+   is found by its file, whose path tag names the stream too (`library::streams`), and the id resolved to the library's track — its own Spotify id, or, as rekordbox and the Web API can
    give one recording different ids, the track Spotify gives for rekordbox's id, by ISRC, then
    title and artist — the alias kept so a deck streaming by it is named. rekordbox analyses a stream
    when it is first loaded, once its analysis settings are answered (BPM/grid, key and phrase,
@@ -473,10 +473,13 @@ a song keep their own ranks and one recording from any service is one rank.
   it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
   the checked-in ranking is not what the file makes.
 - **What rekordbox measured of a song is kept in `songs.yaml` too**, as its `analysis`
-  (`ascent::measured`): the tempo and its range over the grid, the first and last beats, the mood,
-  the phrases, the cues, the beat its voice or melody comes in on, and the three bands and the held
-  mids bar by bar. `zenj library measured <spotify id>`, run where rekordbox is, prints it from the
-  analysis files. They hold no key: a stream's is in none of them.
+  (`ascent::measured`): the tempo and its range over the grid, the key, the first and last beats, the
+  mood, the phrases, the cues, the beat its voice or melody comes in on, and the three bands and the
+  held mids bar by bar. `zenj library measured <spotify id>`, run where rekordbox is, prints it: the
+  key from the stream's library row, the rest from its analysis files, which hold no key. The song's
+  own `key` stays the published one, and the two can differ (*Voices In My Head*: 10B published, 7A
+  heard — D major and D minor). The id is rekordbox's: Spotify may stream a song under another than
+  the playlist's, and an id it has not analysed is answered with the ids it has.
 - **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
   also on John's own. The rest are in the ranking with no lean.
 - **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.20) is worth less
@@ -729,8 +732,18 @@ memory which row is selected (`deck::browser`: the browser's own `browse::Custom
 meant, so a click that missed or a list scrolled fails the load instead of loading another track;
 then presses "load to deck *n*" and
 **reads the deck state** (§4.2) to confirm the deck holds the intended track; not there in 4 s, "load"
-is pressed again, at most twice. A failed load sends the brain back to the screen. The preparation
-mends whatever state the browser was left in — another source, another playlist, a closed folder —
+is pressed again, at most twice — unless Spotify has refused the track. A failed load sends the
+brain back to the screen.
+
+**A track Spotify refuses is asked for once** (`rekordbox::spotify_log`). Spotify limits how many
+tracks an account streams, and past it a load leaves the deck empty, just as a press lost on its way
+does; nothing on the screen or in memory tells them apart. rekordbox's own log does
+(`rekordbox6/Spotify.log`, `DOWNLOAD_ERROR_RATE_LIMITED`). Pressing again only asks Spotify again:
+on BlackWorld on 2026-12-23 six loads became 18 refusals. So the last refusal logged is noted before
+"load" is pressed, by the night's loader and the browse keys alike, and a new one ends the load,
+saying why. How long the limit lasts is not said: the log's `remainingSec` is always 0.
+
+**The preparation** mends whatever state the browser was left in — another source, another playlist, a closed folder —
 and a dialog rekordbox raises partway (the analysis settings a first streamed track asks for, a
 source's notice) is closed and the way taken again, three times at most. A preparation that fails —
 the session disconnected or locked, say — is said and tried again 30 s later. With a person on the
@@ -789,11 +802,12 @@ top's name, the source's while in its tree, the playlist's while in its list.
 - **A list is read once its own rows are in** (`MidiHands::open`). The place names a playlist entered
   before its rows are fetched; until they are, memory holds the list before it, and "load" takes from
   that (seen: The Pact asked for, Rihanna loaded). So rows are taken once they differ from the last
-  list's and have stayed as they are for 300 ms, within 30 s of wall clock — the first list after
-  rekordbox opens showed nothing for more than 8 s; a playlist with no tracks fails then, since a list
-  memory does not hold costs a heap search of a second or more each look. A long playlist comes in by
-  pages (NYE 2027: 40 rows, then all 192), so a song not on the rows in is waited for while they grow,
-  each page within 8 s of the last, before it is said not to be there.
+  list's and have stayed as they are for 300 ms, within 60 s of wall clock — the first list after
+  rekordbox opens showed nothing for more than 30 s (BlackWorld, 2026-12-23); a playlist with no
+  tracks fails then, since a list memory does not hold costs a heap search of a second or more each
+  look. A long playlist comes in by pages (NYE 2027, just after rekordbox opened: 20 rows every 10 s),
+  so a song not on the rows in is waited for while they grow, each page within 20 s of the last,
+  before it is said not to be there. A playlist found open already gets 8 s, then is opened afresh.
 - **rekordbox keeps some ten lists of the browser's class, all named "TrackList"** (`deck::browser`):
   the palettes', the sub-browser's, the automix's, the related tracks panel's. The panel's keeps the
   rows it last showed, whole and consistent, while the browser shows another playlist: on BlackWorld
@@ -914,7 +928,7 @@ a fault naming what was missing — never a click on a guess:
 | Command | Does | Checked by |
 |---|---|---|
 | `ready` | rekordbox up, no dialog in front | the main window titled `rekordbox` (not the splash's `welcom`), no other window but tooltips (`dialogs`, from Windows' window list, no picture read) |
-| `dismiss` | every dialog closed: by its cross when its title bar has one — a notice without one, asked to close, quit rekordbox (BlackWorld, 2026-12-23) — else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own), else Escape. One that shows rekordbox at work (`Downloading`, `Preparing`, `Loading`, or a percentage alone on a line) is waited out up to 15 s, since its button cancels the work. Two are answered instead, since leaving them is a wrong answer: the download of the STEMS engine's data `Yes` (`No` switches stems off, which a mix mutes voices with, §5.3), and the analysis settings `OK`. They are answered before any other is touched: a modal dialog holds the others up, and an Escape meant for one of them is its. Of the rest each is tried until one goes. The browse keys dismiss before every press (`scenario::clearing`), as none passes a dialog and they bring some up: peeking into iTunes on the way to Spotify shows a notice | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
+| `dismiss` | every dialog closed: by its cross when its title bar has one — a notice without one, asked to close, quit rekordbox (BlackWorld, 2026-12-23) — else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own), else Escape. One that shows rekordbox at work (a line beginning `Downloading`, `Preparing` or `Loading`, or a percentage alone on a line) is waited out up to 15 s, since its button cancels the work; the words further into a line say something else, as the preferences' "Reset the MUTE/SOLO state while loading" does. Two are answered instead, since leaving them is a wrong answer: the download of the STEMS engine's data `Yes` (`No` switches stems off, which a mix mutes voices with, §5.3), and the analysis settings `OK`. They are answered before any other is touched: a modal dialog holds the others up, and an Escape meant for one of them is its. Of the rest each is tried until one goes. The browse keys dismiss before every press (`scenario::clearing`), as none passes a dialog and they bring some up: peeking into iTunes on the way to Spotify shows a notice | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
 | `source` | the browser on Spotify or TIDAL | Spotify by its tabs — `Your Library`, `Made to DJ`, `Recents` across the top in place of a root, two of them read at one height, since the selected one is drawn white on blue and a reading has no word of it (BlackWorld, 2026-12-03); TIDAL by its tree's root (`▼ Tidal` read as `V Tidal` counts), the tree scrolled to its top first, as rekordbox keeps each source scrolled where it was left. Found by clicking the source strip's icons in turn — the longest run at one pitch down the browser's left edge — and remembered; a root beside `Log in` is the source signed out — the strip between root and list read again on its own when a whole look misses the small boxed button |
 | `open` | a playlist open: Spotify → its Your Library tab → it; TIDAL → My Collection → Playlists → it | Spotify's tab clicked where it is read, or placed by the pitch of the two read; each TIDAL folder opened by selecting it and the right arrow; the tree scrolled to a name not showing; the list's title `NAME (N Tracks)` |
 | `refresh` | a playlist read again from the service | left — for its folder, or Spotify's Made to DJ tab — and opened again: a streaming list is fetched as it is opened; the two buttons beside a source's root are its account's, and the circular one asks to log in with another account, so neither is clicked |

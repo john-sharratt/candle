@@ -44,6 +44,7 @@ use crate::deck::tree::{route, same_name, Item, Route};
 use crate::library::matching::same_song;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::Fault;
+use crate::rekordbox::spotify_log::{newly, WHY};
 
 /// How often memory is looked at while a key's effect is waited for.
 const POLL_MS: u64 = 50;
@@ -58,13 +59,17 @@ const LOAD_SHOWS_MS: u64 = 4000;
 /// whole first.
 const ANALYSED_MS: u64 = 30_000;
 /// How long an opened playlist may take to fetch its rows: the first after
-/// rekordbox opens showed none after 8 s (BlackWorld, 2026-12-23).
-const ROWS_MS: u64 = 30_000;
+/// rekordbox opens showed none after 30 s (BlackWorld, 2026-12-23).
+const ROWS_MS: u64 = 60_000;
+/// How long a playlist found open may take to show a song before it is
+/// opened afresh.
+const AFRESH_MS: u64 = 8000;
 /// How long a folder just opened may take to make its items.
 const ITEMS_MS: u64 = 8000;
 /// How long the next page of a playlist's rows may take after the last: a
-/// long one comes in by pages, 40 rows of 192 first.
-const PAGE_MS: u64 = 8000;
+/// long one comes in by pages, 20 rows every 10 s just after rekordbox opens
+/// (BlackWorld, 2026-12-23).
+const PAGE_MS: u64 = 20_000;
 /// How long a move is let settle where memory does not show it.
 const SETTLE_MS: u64 = 300;
 /// The most presses on their way that memory has not shown yet: a batch of
@@ -682,7 +687,7 @@ impl<K: Keys> MidiHands<K> {
     fn holds(&mut self, source: Source, playlist: &str, song: &Song) -> Result<(), Fault> {
         let place = self.look(false)?.place;
         if same_name(&place, playlist) {
-            if self.rows_hold(playlist, song, PAGE_MS)? {
+            if self.rows_hold(playlist, song, AFRESH_MS)? {
                 return Ok(());
             }
             self.back_from(&place)?;
@@ -975,11 +980,14 @@ impl<K: Keys> MidiHands<K> {
     /// for longer (`docs/zenj_scenarios.md`, 48). A deck that holds it
     /// already is left as it is; a deck that plays another is refused, as is
     /// one holding a song whose play its player does not say — rekordbox
-    /// loads a playing deck and plays the new song at once.
+    /// loads a playing deck and plays the new song at once. A track Spotify
+    /// refuses is said and not pressed again (`rekordbox::spotify_log`).
     pub fn load(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
-        self.put_on(deck, song)?;
+        let before = self.keys.refused();
+        self.put_on(deck, song, &before)?;
         let analysed = |l: &Look| l.analysed(deck);
         if self.shows(ANALYSED_MS, false, &analysed)?.is_none() {
+            self.given(&before)?;
             return Err(Fault::Unready(format!(
                 "deck {deck} holds \"{}\" and shows no tempo within {} s: rekordbox has not \
                  analysed it",
@@ -990,8 +998,18 @@ impl<K: Keys> MidiHands<K> {
         Ok(())
     }
 
-    /// The selected row, `song`, on `deck` (`load`).
-    fn put_on(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
+    /// Whether Spotify has given what was asked of it since `before`, the last
+    /// refusal then: a refusal logged since is the fault.
+    fn given(&mut self, before: &Option<String>) -> Result<(), Fault> {
+        match newly(before, &self.keys.refused()) {
+            true => Err(Fault::Refused(WHY.into())),
+            false => Ok(()),
+        }
+    }
+
+    /// The selected row, `song`, on `deck` (`load`); `before` is the last
+    /// refusal before it.
+    fn put_on(&mut self, deck: u8, song: &Song, before: &Option<String>) -> Result<(), Fault> {
         let on = |l: &Look| {
             l.deck(deck)
                 .is_some_and(|(t, a)| same_song(t, a, &song.title, &song.artists))
@@ -1027,8 +1045,18 @@ impl<K: Keys> MidiHands<K> {
                 )))
             }
         }
-        self.press_until(Button::Load(deck), LOAD_SHOWS_MS, false, &on)
-            .map(|_| ())
+        let load = Button::Load(deck);
+        for _ in 0..PRESSES {
+            self.press(load)?;
+            if self.shows(LOAD_SHOWS_MS, false, &on)?.is_some() {
+                return Ok(());
+            }
+            self.given(before)?;
+        }
+        Err(Fault::NoEffect(format!(
+            "{} pressed {PRESSES} times",
+            Control::Button(load)
+        )))
     }
 }
 
@@ -1173,6 +1201,25 @@ mod tests {
              has not analysed it"
         );
         assert_eq!(deck(&h, 2), Some("Poison"), "on the deck all the same");
+    }
+
+    /// **A track Spotify refuses is asked for once**: the load says why and
+    /// is not pressed again, and a refusal from before it is not taken for
+    /// its own.
+    #[test]
+    fn a_track_spotify_refuses_is_asked_for_once() {
+        let mut h = hands();
+        h.keys.refuses = true;
+        let poison = song("Poison", "Adam Sellouk");
+        for asked in 1..=2 {
+            let failed = load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap_err();
+            assert_eq!(failed, Fault::Refused(WHY.into()));
+            assert_eq!(h.keys.refusals, asked);
+        }
+        assert_eq!(deck(&h, 2), None);
+        h.keys.refuses = false;
+        load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap();
+        assert_eq!(deck(&h, 2), Some("Poison"));
     }
 
     /// **rekordbox crashing mid-routine ends it** (scenario 59): wherever

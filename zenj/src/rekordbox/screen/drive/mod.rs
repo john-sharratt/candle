@@ -61,9 +61,9 @@ const ANSWERS: [(&str, &str); 2] = [
     ("No data for STEMS Engine", "Yes"),
     ("Analysis Setting", "OK"),
 ];
-/// Words of a dialog that shows rekordbox at work and goes when it is done:
-/// waited out, since its button cancels the work. One with its progress on
-/// it (`67%`) is at work whatever it says.
+/// What a line of a dialog that shows rekordbox at work begins with: it goes
+/// when it is done, so it is waited out, since its button cancels the work.
+/// One with its progress on it (`67%`) is at work whatever it says.
 const BUSY: [&str; 3] = ["Downloading", "Preparing", "Loading"];
 /// How long one is waited out, between looks and in all: within what a
 /// caller waits for an answer. What is left goes on by itself.
@@ -94,7 +94,8 @@ pub enum Fault {
     SignedOut(String),
     /// What was done and did not take, twice.
     NoEffect(String),
-    /// What is never done, and why: a deck on air is not loaded.
+    /// What is not done, and why: a deck on air is never loaded, a track its
+    /// service refuses is not asked for again.
     Refused(String),
     /// What was done and is not ready in time: a track loaded and not
     /// analysed.
@@ -217,14 +218,17 @@ fn holds(v: &View, d: &Shown, words: &str) -> bool {
         .any(|t| plain(t).contains(&plain(words)))
 }
 
-/// Whether dialog `d` of `v` shows rekordbox at work: one of [`BUSY`], or a
-/// line that is a percentage alone.
+/// Whether dialog `d` of `v` shows rekordbox at work: a line that begins with
+/// one of [`BUSY`] or is a percentage alone. One further into a line says
+/// something else: rekordbox's preferences have "Reset the MUTE/SOLO state
+/// while loading" on them.
 fn works(v: &View, d: &Shown) -> bool {
+    let busy = |t: &String| BUSY.iter().any(|w| plain(t).starts_with(&plain(w)));
     let progress = |t: &String| {
         let n = t.trim().strip_suffix('%').map(str::trim);
         n.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
     };
-    BUSY.iter().any(|w| holds(v, d, w)) || text_in(v, d.at).iter().any(progress)
+    busy(&d.title) || text_in(v, d.at).iter().any(|t| busy(t) || progress(t))
 }
 
 /// The button that answers dialog `d` of `v`, if it is one of [`ANSWERS`].

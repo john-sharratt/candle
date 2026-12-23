@@ -46,6 +46,7 @@ use crate::midi::{Map, Reading, Touch};
 use crate::mixer::Mixer;
 use crate::music::{Profile, TrackId};
 use crate::rekordbox::collection::Collection;
+use crate::rekordbox::spotify_log::Refusals;
 
 /// How often the brain looks, as on a real night.
 pub const BRAIN_EVERY: Duration = Duration::from_millis(500);
@@ -159,6 +160,7 @@ pub fn run(setup: Setup) -> Outcome {
         commands: received,
         snapshot: snapshot.clone(),
         browser: browser.clone(),
+        refusals: Refusals::of(&setup.collection),
         state: state.clone(),
         events: events.clone(),
         hands: Hands::new(Combos::default()),

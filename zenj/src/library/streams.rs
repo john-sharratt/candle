@@ -1,7 +1,8 @@
-//! Spotify streams' analysis (§4.1, step 5): rekordbox keeps no library row
-//! for a Spotify stream it analyses — only the analysis files, whose path tag
-//! names the stream, `spotify:track:<id>` (BlackWorld, 2026-12-03). So the
-//! analysis folder is walked for them, and each stream's id is resolved to
+//! Spotify streams' analysis (§4.1, step 5): rekordbox keeps a Spotify
+//! stream's title and artist encrypted in its library row, or blank, so a row
+//! matches no track by name; its analysis files name the stream in their path
+//! tag, `spotify:track:<id>` (BlackWorld, 2026-12-23). So the analysis folder
+//! is walked for them, and each stream's id is resolved to
 //! the library track it is: the track's own Spotify id, an alias found
 //! before, or — rekordbox and Spotify's Web API can give one recording
 //! different ids — the track Spotify gives for that id, by its ISRC, else by

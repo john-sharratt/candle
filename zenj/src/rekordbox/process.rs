@@ -14,9 +14,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// How long an opened rekordbox has to appear as a process.
-pub const OPEN_WITHIN: Duration = Duration::from_secs(25);
+pub const OPEN_WITHIN: Duration = Duration::from_secs(8);
 
-/// How long a rekordbox asked to close has to go: it saves its library first.
+/// How long a rekordbox still closing has to go before another is opened:
+/// with [`OPEN_WITHIN`], inside the bus's longest.
+pub const FINISH_WITHIN: Duration = Duration::from_secs(20);
+
+/// How long a rekordbox asked to close has to go: it saves its library
+/// first, its windows gone long before it is (BlackWorld, 2026-12-23: 35 to
+/// 60 s in all).
 pub const CLOSE_WITHIN: Duration = Duration::from_secs(25);
 
 /// How often a wait looks.
@@ -37,8 +43,24 @@ pub fn refuse_close(playing: bool, force: bool) -> Option<String> {
     })
 }
 
+/// A rekordbox that runs with no window — still closing, or only starting —
+/// waited for until it has gone or shows one; why another cannot be opened
+/// yet when it does neither.
+pub fn finish(exe: &str) -> Result<(), String> {
+    let settled = || id_of(exe).is_none_or(|pid| windows_of(pid) > 0);
+    match until(settled, FINISH_WITHIN) {
+        true => Ok(()),
+        false => Err(format!(
+            "rekordbox runs and has shown no window for {} seconds: it is still closing. Ask \
+             again once it has gone",
+            FINISH_WITHIN.as_secs()
+        )),
+    }
+}
+
 /// Open `program`, rekordbox's executable, unless `exe` already runs; the
-/// line saying what came of it.
+/// line saying what came of it. One still closing runs too: it is waited out
+/// first ([`finish`]).
 pub fn open(program: &Path, exe: &str) -> Result<String, String> {
     if running(exe) {
         return Ok("rekordbox is already open".into());
@@ -71,9 +93,19 @@ pub fn close(exe: &str) -> Result<String, String> {
     if ask_to_close(pid) == 0 {
         return Err("rekordbox shows no window to close".into());
     }
-    match until(|| !running(exe), CLOSE_WITHIN) {
-        true => Ok("rekordbox is closed".into()),
-        false => Err(format!(
+    until(|| !running(exe), CLOSE_WITHIN);
+    closed(id_of(exe).map(windows_of))
+}
+
+/// What came of asking rekordbox to close, by the windows it still shows
+/// once waited for; none when it has gone.
+fn closed(windows: Option<usize>) -> Result<String, String> {
+    match windows {
+        None => Ok("rekordbox is closed".into()),
+        Some(0) => Ok(
+            "rekordbox is closing: its windows have gone and it is still saving its library".into(),
+        ),
+        Some(_) => Err(format!(
             "rekordbox was asked to close and is still open after {} seconds — it may be \
              asking something on its screen",
             CLOSE_WITHIN.as_secs()
@@ -155,12 +187,14 @@ mod windows {
 
     struct Asking {
         pid: u32,
-        asked: usize,
+        /// Whether each window is asked to close, or only counted.
+        close: bool,
+        found: usize,
     }
 
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        // SAFETY: `lparam` is the `Asking` `ask_to_close` lent for the
-        // duration of the enumeration.
+        // SAFETY: `lparam` is the `Asking` `windows` lent for the duration of
+        // the enumeration.
         let asking = unsafe { &mut *(lparam as *mut Asking) };
         let mut pid = 0u32;
         // SAFETY: `hwnd` is a window the enumeration handed over.
@@ -171,9 +205,9 @@ mod windows {
             if pid == asking.pid
                 && IsWindowVisible(hwnd) != 0
                 && GetWindow(hwnd, GW_OWNER).is_null()
-                && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0
+                && (!asking.close || PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0)
             {
-                asking.asked += 1;
+                asking.found += 1;
             }
         }
         1
@@ -182,17 +216,30 @@ mod windows {
     /// Post a close to each visible top-level window of process `pid`; how
     /// many were asked.
     pub fn ask_to_close(pid: u32) -> usize {
-        let mut asking = Asking { pid, asked: 0 };
+        windows(pid, true)
+    }
+
+    /// How many visible top-level windows process `pid` has.
+    pub fn windows_of(pid: u32) -> usize {
+        windows(pid, false)
+    }
+
+    fn windows(pid: u32, close: bool) -> usize {
+        let mut asking = Asking {
+            pid,
+            close,
+            found: 0,
+        };
         // SAFETY: `each` reads `asking` only while `EnumWindows` runs.
         unsafe {
             EnumWindows(Some(each), &mut asking as *mut Asking as LPARAM);
         }
-        asking.asked
+        asking.found
     }
 }
 
 #[cfg(windows)]
-use windows::ask_to_close;
+use windows::{ask_to_close, windows_of};
 #[cfg(windows)]
 pub use windows::{id_of, name_of};
 
@@ -204,6 +251,11 @@ pub fn id_of(_exe: &str) -> Option<u32> {
 
 #[cfg(not(windows))]
 fn ask_to_close(_pid: u32) -> usize {
+    0
+}
+
+#[cfg(not(windows))]
+fn windows_of(_pid: u32) -> usize {
     0
 }
 
@@ -230,6 +282,29 @@ mod tests {
         let exe = "zenj-no-such-process.exe";
         assert!(!running(exe));
         assert_eq!(close(exe), Ok("rekordbox is already closed".into()));
+        assert_eq!(finish(exe), Ok(()));
+    }
+
+    /// **One whose windows have gone is closing; one that still shows a
+    /// window may be asking something.**
+    #[test]
+    fn one_with_no_window_left_is_closing() {
+        assert_eq!(closed(None), Ok("rekordbox is closed".into()));
+        assert_eq!(
+            closed(Some(0)),
+            Ok(
+                "rekordbox is closing: its windows have gone and it is still saving its library"
+                    .into()
+            )
+        );
+        assert_eq!(
+            closed(Some(1)),
+            Err(
+                "rekordbox was asked to close and is still open after 25 seconds — it may be \
+                 asking something on its screen"
+                    .into()
+            )
+        );
     }
 
     #[test]

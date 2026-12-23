@@ -13,6 +13,11 @@
 //! click that missed, a list scrolled or a hand on the browser is a failed
 //! load, never another track on the deck.
 //!
+//! A track Spotify refuses leaves the deck as a press lost does, and every
+//! press asks for it again though the limit it was refused for stands: before
+//! "load" is pressed again rekordbox's log is asked for a refusal since the
+//! first press (`rekordbox::spotify_log`), and one ends the load.
+//!
 //! A deck that plays is never loaded: rekordbox keeps a deck playing through
 //! a load, so the new track would start at once on a deck left playing past
 //! its end (BlackWorld, 2026-12-03).
@@ -24,6 +29,7 @@ use crate::deck::browser::Browser;
 use crate::deck::Snapshot;
 use crate::library::matching::same_song;
 use crate::music::TrackId;
+use crate::rekordbox::spotify_log::{newly, WHY};
 
 /// How long a load may take to show on the deck.
 pub const SHOWS_WITHIN: Duration = Duration::from_secs(4);
@@ -54,6 +60,8 @@ pub struct Load {
     pub meant: Meant,
     tries: u32,
     pressed_at: Option<Instant>,
+    /// The last track Spotify had refused when "load" was first pressed.
+    before: Option<String>,
 }
 
 impl Load {
@@ -64,6 +72,7 @@ impl Load {
             meant,
             tries: 0,
             pressed_at: None,
+            before: None,
         }
     }
 
@@ -93,8 +102,15 @@ impl Load {
     }
 
     /// The next step at `now`, given what the reader shows and what the
-    /// browser's memory says is selected.
-    pub fn step(&mut self, now: Instant, s: &Snapshot, browser: Option<&Browser>) -> Step {
+    /// browser's memory says is selected; `refusal` gives the last track
+    /// Spotify refused, asked only about a press.
+    pub fn step(
+        &mut self,
+        now: Instant,
+        s: &Snapshot,
+        browser: Option<&Browser>,
+        refusal: &dyn Fn() -> Option<String>,
+    ) -> Step {
         let deck = s.deck(self.deck);
         let held = deck.and_then(|d| d.track.as_ref());
         if held == Some(&self.track) {
@@ -109,6 +125,7 @@ impl Load {
         let pressing = match self.pressed_at {
             None => true,
             Some(at) if now.duration_since(at) < SHOWS_WITHIN => return Step::Waiting,
+            Some(_) if newly(&self.before, &refusal()) => return Step::Failed(WHY.into()),
             Some(_) => self.tries < RETRIES,
         };
         if pressing {
@@ -118,6 +135,7 @@ impl Load {
         }
         match self.pressed_at {
             None => {
+                self.before = refusal();
                 self.pressed_at = Some(now);
                 Step::Press(vec![Button::Load(self.deck)])
             }
@@ -172,6 +190,11 @@ mod tests {
         }
     }
 
+    /// Spotify refusing nothing.
+    fn given() -> Option<String> {
+        None
+    }
+
     fn load() -> Load {
         Load::new(2, TrackId("want".into()), meant())
     }
@@ -198,36 +221,56 @@ mod tests {
         let t0 = Instant::now();
         let mut l = load();
         let s = holding(Some("other"), false);
-        assert_eq!(l.step(t0, &s, None), Step::Press(vec![Button::Load(2)]));
-        assert_eq!(l.step(t0 + Duration::from_secs(1), &s, None), Step::Waiting);
+        assert_eq!(
+            l.step(t0, &s, None, &given),
+            Step::Press(vec![Button::Load(2)])
+        );
+        assert_eq!(
+            l.step(t0 + Duration::from_secs(1), &s, None, &given),
+            Step::Waiting
+        );
         for i in 1..=RETRIES {
+            let late = t0 + SHOWS_WITHIN * i + Duration::from_millis(1);
             assert_eq!(
-                l.step(t0 + SHOWS_WITHIN * i + Duration::from_millis(1), &s, None),
+                l.step(late, &s, None, &given),
                 Step::Press(vec![Button::Load(2)])
             );
         }
         assert_eq!(
-            l.step(t0 + SHOWS_WITHIN * 4, &s, None),
+            l.step(t0 + SHOWS_WITHIN * 4, &s, None, &given),
             Step::Failed("deck 2 holds other, not want, after 3 tries".into())
         );
         assert_eq!(
-            l.step(t0, &holding(Some("want"), false), None),
+            l.step(t0, &holding(Some("want"), false), None, &given),
             Step::Loaded
         );
         let mut l = load();
         let unnamed = holding(None, false);
-        l.step(t0, &unnamed, None);
+        l.step(t0, &unnamed, None, &given);
         for i in 1..=RETRIES {
-            l.step(
-                t0 + SHOWS_WITHIN * i + Duration::from_millis(1),
-                &unnamed,
-                None,
-            );
+            let late = t0 + SHOWS_WITHIN * i + Duration::from_millis(1);
+            l.step(late, &unnamed, None, &given);
         }
         assert_eq!(
-            l.step(t0 + SHOWS_WITHIN * 4, &unnamed, None),
+            l.step(t0 + SHOWS_WITHIN * 4, &unnamed, None, &given),
             Step::Failed("deck 2 holds nothing it can name, not want, after 3 tries".into())
         );
+    }
+
+    /// **A track Spotify refuses is asked for once**, and one refused before
+    /// the load says nothing of it.
+    #[test]
+    fn a_track_spotify_refuses_is_asked_for_once() {
+        let t0 = Instant::now();
+        let late = t0 + SHOWS_WITHIN + Duration::from_millis(1);
+        let s = holding(Some("other"), false);
+        let old = || Some("an old refusal".to_string());
+        let new = || Some("a new refusal".to_string());
+        let mut l = load();
+        let press = Step::Press(vec![Button::Load(2)]);
+        assert_eq!(l.step(t0, &s, None, &old), press);
+        assert_eq!(l.clone().step(late, &s, None, &old), press);
+        assert_eq!(l.step(late, &s, None, &new), Step::Failed(WHY.into()));
     }
 
     /// **"Load" is pressed only while rekordbox's memory has the song meant
@@ -238,15 +281,15 @@ mod tests {
         let t0 = Instant::now();
         let s = holding(Some("other"), false);
         assert_eq!(
-            load().step(t0, &s, Some(&browser(Some(0)))),
+            load().step(t0, &s, Some(&browser(Some(0))), &given),
             Step::Press(vec![Button::Load(2)])
         );
         assert_eq!(
-            load().step(t0, &s, Some(&browser(Some(1)))),
+            load().step(t0, &s, Some(&browser(Some(1))), &given),
             Step::Failed("rekordbox's list has Alfa Romero — Odyssey selected, not Poison".into())
         );
         assert_eq!(
-            load().step(t0, &s, Some(&browser(None))),
+            load().step(t0, &s, Some(&browser(None)), &given),
             Step::Failed("nothing is selected in rekordbox's list (NYE 2027)".into())
         );
     }
@@ -257,22 +300,23 @@ mod tests {
         let t0 = Instant::now();
         let mut l = load();
         let why = Step::Failed("deck 2 plays: a track loaded onto it would start at once".into());
-        assert_eq!(l.step(t0, &holding(Some("other"), true), None), why);
+        assert_eq!(l.step(t0, &holding(Some("other"), true), None, &given), why);
         let mut l = load();
         assert!(matches!(
-            l.step(t0, &holding(Some("other"), false), None),
+            l.step(t0, &holding(Some("other"), false), None, &given),
             Step::Press(_)
         ));
         assert_eq!(
             l.step(
                 t0 + Duration::from_secs(1),
                 &holding(Some("other"), true),
-                None
+                None,
+                &given
             ),
             why
         );
         assert_eq!(
-            l.step(t0, &holding(Some("want"), true), None),
+            l.step(t0, &holding(Some("want"), true), None, &given),
             Step::Loaded,
             "the track there already, playing, is loaded"
         );

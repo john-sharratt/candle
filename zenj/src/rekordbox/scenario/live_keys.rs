@@ -27,6 +27,7 @@ use crate::deck::players::{self, held, plays, Held};
 use crate::deck::reader::EXE;
 use crate::deck::state::{BPM_RANGE, SAMPLE_RATE};
 use crate::deck::tree::{item, roots, same_name, Item};
+use crate::rekordbox::spotify_log::Refusals;
 
 /// The least time between searches of the heap for the list or the tree.
 const RESEARCH: Duration = Duration::from_secs(1);
@@ -45,6 +46,8 @@ pub struct LiveKeys {
     /// tempo and its position.
     chains: Vec<DeckChains>,
     press: Press,
+    /// The tracks Spotify refused, as rekordbox logs them.
+    refusals: Refusals,
     display: Option<usize>,
     found: Option<Found>,
     searched: Option<Instant>,
@@ -60,13 +63,20 @@ pub struct LiveKeys {
 
 impl LiveKeys {
     /// rekordbox's running process, its browser's classes `vt`, each deck's
-    /// tempo and position read through `chains`, keys pressed by `press`.
-    pub fn open(vt: Vtables, chains: Vec<DeckChains>, press: Press) -> Result<LiveKeys, String> {
+    /// tempo and position read through `chains`, keys pressed by `press`, and
+    /// the tracks Spotify refuses read from `refusals`.
+    pub fn open(
+        vt: Vtables,
+        chains: Vec<DeckChains>,
+        press: Press,
+        refusals: Refusals,
+    ) -> Result<LiveKeys, String> {
         Ok(LiveKeys {
             process: Process::open(EXE).map_err(|e| e.to_string())?,
             vt,
             chains,
             press,
+            refusals,
             display: None,
             found: None,
             searched: None,
@@ -222,6 +232,10 @@ impl Keys for LiveKeys {
             analysed,
             position_ms,
         })
+    }
+
+    fn refused(&mut self) -> Option<String> {
+        self.refusals.last()
     }
 
     fn wait(&mut self, ms: u64) {

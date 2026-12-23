@@ -9,7 +9,8 @@
 //! the deck reader's globals are found in each release ([`binary`]), its
 //! window pictured ([`shot`]), its screen read and clicked for what neither
 //! MIDI nor its memory reaches ([`screen`]), and its preferences set while it
-//! is closed ([`settings`]); one routine at a time on its keys and screen
+//! is closed ([`settings`]); its log read for the tracks Spotify refuses
+//! ([`spotify_log`]); one routine at a time on its keys and screen
 //! ([`hands_lock`]).
 
 pub mod analysis;
@@ -25,6 +26,7 @@ pub mod scenario;
 pub mod screen;
 pub mod settings;
 pub mod shot;
+pub mod spotify_log;
 pub mod sqlcipher;
 pub mod wal;
 

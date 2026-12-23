@@ -76,6 +76,10 @@ pub struct Fake {
     /// How many rows an open list's first page holds, and the looks into a
     /// list that show it alone.
     pub page: (usize, u32),
+    /// Whether Spotify refuses the tracks loaded: the deck stays as it was.
+    pub refuses: bool,
+    /// How many it has refused.
+    pub refusals: u32,
 }
 
 pub fn row(title: &str, artist: &str) -> Row {
@@ -151,6 +155,8 @@ impl Fake {
             presses: 0,
             shown: (Vec::new(), 0),
             page: (0, 0),
+            refuses: false,
+            refusals: 0,
         }
     }
 
@@ -299,6 +305,7 @@ impl Fake {
                     self.selected.insert(key, s);
                 }
             }
+            (_, Button::Load(_)) if self.refuses => self.refusals += 1,
             (_, Button::Load(d)) => {
                 let rows = match self.shown.1 {
                     0 => self.rows(),
@@ -365,6 +372,10 @@ impl Keys for Fake {
             // The fake keep no clock: where a deck plays is not read.
             position_ms: Vec::new(),
         })
+    }
+
+    fn refused(&mut self) -> Option<String> {
+        (self.refusals > 0).then(|| format!("refusal {}", self.refusals))
     }
 
     fn wait(&mut self, _ms: u64) {}
