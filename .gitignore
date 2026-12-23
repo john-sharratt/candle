@@ -110,6 +110,17 @@ zend/examples/provenance_queries.json
 /walk/
 # Local nsys/ncu capture datasets (GB-scale, machine-specific).
 /profiles/
+# Cargo output of the profiling build, kept beside `target/`.
+/target-profile/
+
+# A battery's raw telemetry, gigabytes a run, and the table a figure is drawn
+# from it. A run's answers and its report are committed, by name.
+/docs/results/battery_128*/telemetry.jsonl
+/docs/results/battery_128*/fig_*_telemetry.csv
+
+# Conversations exported from a live substrate for the selection replays: the
+# text of real chats, and this repository is public.
+/candle-conversation/tests/selection_replay_data/
 
 # Local model overrides — which checkpoint and which LoRA adapters this machine
 # actually runs, replacing what the presets declare. Deliberately not in the
