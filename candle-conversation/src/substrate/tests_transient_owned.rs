@@ -493,6 +493,41 @@ pub(super) mod tests {
         );
     }
 
+    /// **A name resolves while its section can be read.** With its generation
+    /// ended the resident copy still serves; once every resident copy is shed
+    /// the name finds nothing; and the stream declared
+    /// again is found under it again.
+    #[test]
+    fn a_name_stops_resolving_once_its_ended_section_has_no_copy() {
+        let mut sub = Substrate::new();
+        let name = "candle/src/@aa#1-9";
+        declare_section(&mut sub, 401, "shared/files/candle/src/@aa#1-9");
+        let (section, r) = install_owned(&mut sub, owner(1), name, 401);
+
+        // Shed with its stream standing: cold, and lifted when it is wanted.
+        sub.residences.take_warm(r);
+        sub.residences.take_hot(r);
+        assert_eq!(sub.owned_section_named(owner(1), name), Some(section));
+
+        sub.install_warm(r, vec![minimal_sealed_layer()]);
+        sub.retire_section_generation(StreamId(401));
+        assert_eq!(
+            sub.owned_section_named(owner(1), name),
+            Some(section),
+            "the resident copy serves on"
+        );
+
+        sub.residences.take_warm(r);
+        assert_eq!(sub.owned_section_named(owner(1), name), None);
+
+        declare_section(&mut sub, 401, "shared/files/candle/src/@aa#1-9");
+        assert_eq!(
+            sub.owned_section_named(owner(1), name),
+            Some(section),
+            "a later generation stands"
+        );
+    }
+
     /// **Releasing a shared section ends only this conversation's hold**: its
     /// entry and claim go, its stream is not ended — another conversation's
     /// section on the same stream keeps its resident K/V — and nothing is handed
