@@ -28,8 +28,12 @@ SemitoneDown,SemitoneDown,Button,9029,0,1,,,,,,,,,deck.semitone_down
 TempoReset,TempoReset,Button,901D,0,1,,,,,,,,,deck.tempo_reset
 TempoIncMedium,TempoIncMedium,Button,9022,0,1,,,,,,,,Fast,deck.tempo_up
 TempoDecMedium,TempoDecMedium,Button,9023,0,1,,,,,,,,Fast,deck.tempo_down
-Jump4Prev,Jump4Prev,Button,901E,0,1,,,,,,,,Fast,deck.jump_back
-Jump4Fwd,Jump4Fwd,Button,901F,0,1,,,,,,,,Fast,deck.jump_forward
+Jump1Prev,Jump1Prev,Button,902A,0,1,,,,,,,,Fast,deck.jump_back_1
+Jump1Fwd,Jump1Fwd,Button,902B,0,1,,,,,,,,Fast,deck.jump_forward_1
+Jump4Prev,Jump4Prev,Button,901E,0,1,,,,,,,,Fast,deck.jump_back_4
+Jump4Fwd,Jump4Fwd,Button,901F,0,1,,,,,,,,Fast,deck.jump_forward_4
+Jump16Prev,Jump16Prev,Button,902C,0,1,,,,,,,,Fast,deck.jump_back_16
+Jump16Fwd,Jump16Fwd,Button,902D,0,1,,,,,,,,Fast,deck.jump_forward_16
 TrackPrev,TrackPrev,Button,9020,0,1,,,,,,,,,deck.track_prev
 TrackNext,TrackNext,Button,9021,0,1,,,,,,,,,deck.track_next
 HeadphoneCue,HeadphoneCue,Button,9054,0,1,,,9054,0,1,,,,deck.headphone_cue

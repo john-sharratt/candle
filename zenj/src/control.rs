@@ -82,9 +82,9 @@ pub enum Button {
     SemitoneUp(u8),
     SemitoneDown(u8),
     TempoReset(u8),
-    /// Four beats back, or forward.
-    JumpBack(u8),
-    JumpForward(u8),
+    /// Back, or forward, by one of [`JUMPS`].
+    JumpBack(u8, u8),
+    JumpForward(u8, u8),
     /// The previous track of the list loaded, or the next.
     TrackPrev(u8),
     TrackNext(u8),
@@ -108,6 +108,9 @@ pub enum Button {
     FxBeatUp,
     FxBeatDown,
 }
+
+/// The beats of rekordbox's beat jumps ZenJ presses, longest first.
+pub const JUMPS: [u8; 3] = [16, 4, 1];
 
 /// Any control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -169,8 +172,8 @@ impl Button {
             | Button::SemitoneUp(d)
             | Button::SemitoneDown(d)
             | Button::TempoReset(d)
-            | Button::JumpBack(d)
-            | Button::JumpForward(d)
+            | Button::JumpBack(d, _)
+            | Button::JumpForward(d, _)
             | Button::TrackPrev(d)
             | Button::TrackNext(d)
             | Button::HeadphoneCue(d)
@@ -254,7 +257,7 @@ impl fmt::Display for Control {
 type DeckButton = fn(u8) -> Button;
 
 /// The name each of a deck's further buttons goes by after `deckN.`.
-const DECK_BUTTONS: [(&str, DeckButton); 28] = [
+const DECK_BUTTONS: [(&str, DeckButton); 32] = [
     ("master", Button::Master),
     ("jump_start", Button::JumpToStart),
     ("reloop", Button::Reloop),
@@ -272,8 +275,12 @@ const DECK_BUTTONS: [(&str, DeckButton); 28] = [
     ("semitone_up", Button::SemitoneUp),
     ("semitone_down", Button::SemitoneDown),
     ("tempo_reset", Button::TempoReset),
-    ("jump_back", Button::JumpBack),
-    ("jump_forward", Button::JumpForward),
+    ("jump_back_1", |d| Button::JumpBack(d, 1)),
+    ("jump_forward_1", |d| Button::JumpForward(d, 1)),
+    ("jump_back_4", |d| Button::JumpBack(d, 4)),
+    ("jump_forward_4", |d| Button::JumpForward(d, 4)),
+    ("jump_back_16", |d| Button::JumpBack(d, 16)),
+    ("jump_forward_16", |d| Button::JumpForward(d, 16)),
     ("track_prev", Button::TrackPrev),
     ("track_next", Button::TrackNext),
     ("headphone_cue", Button::HeadphoneCue),

@@ -44,6 +44,10 @@ pub struct Runner {
     rides: Vec<Ride>,
     /// The seeks under way.
     seeks: Vec<Seek>,
+    /// The beat each deck was sought to: where it enters.
+    entries: BTreeMap<u8, f64>,
+    /// The start due next: its beat and its deck.
+    start: Option<(f64, u8)>,
     /// What each knob was last sent.
     sent: BTreeMap<Knob, f32>,
 }
@@ -51,12 +55,18 @@ pub struct Runner {
 impl Runner {
     /// Arm `plan`; nothing before `now` (the playing deck's beat) runs.
     pub fn new(plan: Plan, now: f64) -> Runner {
+        let start = plan.steps.iter().find_map(|s| match s.act {
+            Move::Start { deck } if s.at > now => Some((s.at, deck)),
+            _ => None,
+        });
         Runner {
             plan,
             ran_to: now,
             ramps: Vec::new(),
             rides: Vec::new(),
             seeks: Vec::new(),
+            entries: BTreeMap::new(),
+            start,
             sent: BTreeMap::new(),
         }
     }
@@ -110,6 +120,7 @@ impl Runner {
             && self.ramps.is_empty()
             && self.rides.is_empty()
             && self.seeks.is_empty()
+            && self.start.is_none()
     }
 
     /// Where `knob` is: where this plan last sent it, else where ZenJ last
@@ -135,6 +146,19 @@ impl Runner {
         self.sent.insert(knob, to);
         hands.moved(knob, to);
         out.push(Send::Set(knob, to));
+    }
+
+    /// The part of a beat `d` stands past the beat it enters on, short of it
+    /// when negative: a seek goes by whole beats, and a track's file starts
+    /// part way through one. Started that much later than its step, it is in
+    /// phase already, and beat sync has no nearest beat to choose.
+    fn off(&self, d: u8, deck: &Snapshot) -> f64 {
+        let entry = self.entries.get(&d);
+        let beat = deck.deck(d).and_then(|x| x.beat);
+        match (entry, beat) {
+            (Some(entry), Some(beat)) if (beat - entry).abs() < 1.0 => beat - entry,
+            _ => 0.0,
+        }
     }
 
     /// The sends due as the playing deck reaches `beat`, `lead` beats early
@@ -186,11 +210,6 @@ impl Runner {
                     });
                 }
                 Move::Press { button } if zenj => out.push(Send::Press(button)),
-                Move::Start { deck: d } if zenj => {
-                    if !deck.deck(d).is_some_and(|x| x.playing) {
-                        out.push(Send::Press(Button::Play(d)));
-                    }
-                }
                 Move::Stop { deck: d } if zenj => {
                     if deck.deck(d).is_some_and(|x| x.playing) {
                         out.push(Send::Press(Button::Play(d)));
@@ -214,6 +233,7 @@ impl Runner {
                 }
                 Move::Seek { deck: d, beat } if zenj => {
                     self.seeks.retain(|s| s.deck != d);
+                    self.entries.insert(d, f64::from(beat));
                     self.seeks.push(Seek::new(d, beat as f64, now));
                 }
                 Move::Loop { deck: d, beats } if zenj => {
@@ -267,6 +287,14 @@ impl Runner {
                     }
                 }
                 _ => {}
+            }
+        }
+        if let Some((at, d)) = self.start {
+            if to >= at + self.off(d, deck) {
+                self.start = None;
+                if zenj && !deck.deck(d).is_some_and(|x| x.playing) {
+                    out.push(Send::Press(Button::Play(d)));
+                }
             }
         }
         let ramps = std::mem::take(&mut self.ramps);
@@ -575,6 +603,50 @@ mod tests {
         );
         assert_eq!(r.rest(2, &mut h), []);
         assert!(r.waiting(207.0) && !r.waiting(208.0));
+    }
+
+    /// **A deck cued part of a beat off starts so much off its step**: 0.4
+    /// of a beat past its entry, 0.4 late; 0.4 short of it, early; a deck far
+    /// from its entry, on the step.
+    #[test]
+    fn a_deck_cued_off_the_beat_starts_as_much_off() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let starts = |cued: f64| -> f64 {
+            let mut p = plan(&Pair {
+                from: &a,
+                from_deck: 1,
+                to: &a,
+                to_deck: 2,
+                now: 100.0,
+                night: 0.5,
+                level: 1.0,
+                early: false,
+            });
+            p.steps = vec![
+                Step {
+                    at: 104.0,
+                    act: Move::Seek { deck: 2, beat: 32 },
+                },
+                Step {
+                    at: 120.0,
+                    act: Move::Start { deck: 2 },
+                },
+            ];
+            let mut s = snapshot(true, false, 128.0);
+            s.decks[1].beat = Some(cued);
+            let (mut r, mut h) = (Runner::new(p, 100.0), mixing());
+            (1000..1300)
+                .map(|n| f64::from(n) / 10.0)
+                .find(|&beat| {
+                    r.tick(beat, 0.0, &s, &mut h)
+                        .contains(&Send::Press(Button::Play(2)))
+                })
+                .expect("started")
+        };
+        assert_eq!(starts(32.0), 120.0);
+        assert_eq!(starts(32.375), 120.4);
+        assert_eq!(starts(31.625), 119.7);
+        assert_eq!(starts(-2.0), 120.0);
     }
 
     /// **An entry loop is the auto loop doubled to length**, set only when

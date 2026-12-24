@@ -17,7 +17,7 @@ pub const SCREEN_MAX: usize = 60;
 /// The longest reason: one sentence.
 pub const REASON_MAX: usize = 300;
 /// What a pick's answer may take.
-pub const MAX_TOKENS: u32 = 200;
+pub const MAX_TOKENS: u32 = 400;
 
 /// Who Zen is in this job, and where its craft is written.
 pub const SYSTEM: &str = "You are Zen, the DJ at John and Yen's New Year's Eve house party. \
@@ -72,17 +72,35 @@ pub struct Picked {
 }
 
 /// Zen's answer `text` to a question of `offers`; `None` when it names no
-/// offer.
+/// offer. An answer cut off part way, its reason running past what it may
+/// take, is still a pick: its number, and as much of its reason as came.
 pub fn read(text: &str, offers: usize) -> Option<Picked> {
-    let start = text.find('{')?;
-    let end = text.rfind('}')?;
-    let mut p: Picked = serde_json::from_str(text.get(start..=end)?).ok()?;
+    let text = text.get(text.find('{')?..)?;
+    let whole = text
+        .rfind('}')
+        .and_then(|end| serde_json::from_str::<Picked>(&text[..=end]).ok());
+    let mut p = whole.or_else(|| cut_off(text))?;
     if !(1..=offers).contains(&p.pick) {
         return None;
     }
     p.reason = p.reason.trim().to_string();
     p.screen = p.screen.trim().to_string();
     Some(p)
+}
+
+/// The pick of an answer cut off within its reason or its screen line, which
+/// is then left out rather than shown in part.
+fn cut_off(text: &str) -> Option<Picked> {
+    let (_, rest) = text.split_once("\"pick\":")?;
+    let (pick, rest) = rest.split_once(',')?;
+    let (_, rest) = rest.split_once("\"reason\":")?;
+    let reason = rest.trim_start().strip_prefix('"')?;
+    let end = reason.find("\", \"screen\"").unwrap_or(reason.len());
+    Some(Picked {
+        pick: pick.trim().parse().ok()?,
+        reason: reason[..end].to_string(),
+        screen: String::new(),
+    })
 }
 
 #[cfg(test)]
@@ -105,7 +123,7 @@ mod tests {
         assert_eq!(
             b.to_string(),
             format!(
-                r#"{{"model":"zen-code","conv_id":"mcp:1f4a71d405ec76da:zenj/2026-12-31","stream":false,"think":false,"tools":"none","max_tokens":200,"knowledge_base":["candle/zenj/kb/nye/ranking.md","candle/zenj/kb/nye/craft.md"],"response_format":{{"type":"json_schema","json_schema":{{"name":"pick","schema":{{"type":"object","properties":{{"pick":{{"type":"integer","minimum":1,"maximum":3}},"reason":{{"type":"string","maxLength":300}},"screen":{{"type":"string","maxLength":60}}}},"required":["pick","reason","screen"]}}}}}},"messages":[{{"role":"system","content":{}}},{{"role":"user","content":"U"}}]}}"#,
+                r#"{{"model":"zen-code","conv_id":"mcp:1f4a71d405ec76da:zenj/2026-12-31","stream":false,"think":false,"tools":"none","max_tokens":400,"knowledge_base":["candle/zenj/kb/nye/ranking.md","candle/zenj/kb/nye/craft.md"],"response_format":{{"type":"json_schema","json_schema":{{"name":"pick","schema":{{"type":"object","properties":{{"pick":{{"type":"integer","minimum":1,"maximum":3}},"reason":{{"type":"string","maxLength":300}},"screen":{{"type":"string","maxLength":60}}}},"required":["pick","reason","screen"]}}}}}},"messages":[{{"role":"system","content":{}}},{{"role":"user","content":"U"}}]}}"#,
                 serde_json::to_string(SYSTEM).unwrap()
             )
         );
@@ -125,6 +143,18 @@ mod tests {
                 reason: "Adagio is the anthem.".into(),
                 screen: "Here it comes, the big one".into(),
             })
+        );
+        assert_eq!(
+            read(
+                r#"{"pick": 3, "reason": "The only one that rides.", "screen": "Felix, sing)"#,
+                3
+            ),
+            Some(Picked {
+                pick: 3,
+                reason: "The only one that rides.".into(),
+                screen: String::new(),
+            }),
+            "cut off in its screen line"
         );
         for nothing in [
             r#"{"pick": 4, "reason": "", "screen": ""}"#,

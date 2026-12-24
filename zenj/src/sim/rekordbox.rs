@@ -258,8 +258,13 @@ impl Rekordbox {
             Button::TempoUp(n) => self.deck(n).into_iter().for_each(|d| d.tempo_step(true)),
             Button::TempoDown(n) => self.deck(n).into_iter().for_each(|d| d.tempo_step(false)),
             Button::TempoReset(n) => self.deck(n).into_iter().for_each(|d| d.tempo_fader(0.5)),
-            Button::JumpForward(n) => self.deck(n).into_iter().for_each(|d| d.jump(true)),
-            Button::JumpBack(n) => self.deck(n).into_iter().for_each(|d| d.jump(false)),
+            Button::JumpForward(n, by) => {
+                self.deck(n).into_iter().for_each(|d| d.jump(f64::from(by)))
+            }
+            Button::JumpBack(n, by) => self
+                .deck(n)
+                .into_iter()
+                .for_each(|d| d.jump(-f64::from(by))),
             Button::JumpToStart(n) => self.deck(n).into_iter().for_each(|d| d.position_ms = 0.0),
             Button::AutoLoop(n) => self.deck(n).into_iter().for_each(|d| d.auto_loop()),
             Button::LoopDouble(n) => self.deck(n).into_iter().for_each(|d| d.loop_double()),
