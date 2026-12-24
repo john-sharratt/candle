@@ -11,6 +11,7 @@
 //! | Module | Concern |
 //! |---|---|
 //! | [`browser`] | the tree, the open list's title and its rows, from one reading |
+//! | [`search`] | a service searched by its own field, and the results' rows clicked |
 //! | [`strip`] | the source icons' column, from the picture |
 //! | [`lit`] | whether a label is drawn lit |
 //! | [`ui`] | the screen the commands read and work |
@@ -20,6 +21,7 @@
 
 pub mod browser;
 pub mod lit;
+pub mod search;
 pub mod strip;
 pub mod ui;
 

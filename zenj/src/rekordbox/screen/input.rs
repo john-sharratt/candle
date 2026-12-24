@@ -357,20 +357,44 @@ mod windows_input {
         at(x, y, &turn, HELD)
     }
 
-    /// `text` typed into the field at screen point (`x`, `y`), clicked first
-    /// so it holds the keyboard.
-    pub fn type_text(exe: &str, x: i32, y: i32, text: &str) -> Result<(), String> {
-        click(exe, x, y, false)?;
-        let keys: Vec<INPUT> = text
-            .encode_utf16()
+    /// The keys that type `text`.
+    fn typed(text: &str) -> Vec<INPUT> {
+        text.encode_utf16()
             .flat_map(|u| {
                 [
                     key(0, u, KEYEVENTF_UNICODE),
                     key(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
                 ]
             })
-            .collect();
-        send(&keys)
+            .collect()
+    }
+
+    /// `text` typed into the field at screen point (`x`, `y`), clicked first
+    /// so it holds the keyboard.
+    pub fn type_text(exe: &str, x: i32, y: i32, text: &str) -> Result<(), String> {
+        click(exe, x, y, false)?;
+        send(&typed(text))
+    }
+
+    /// The codes of Ctrl and A, which together select all a field holds.
+    const CONTROL: u16 = 0x11;
+    const LETTER_A: u16 = 0x41;
+
+    /// What the field at screen point (`x`, `y`) holds replaced by `text`,
+    /// and Enter pressed.
+    pub fn enter_text(exe: &str, x: i32, y: i32, text: &str) -> Result<(), String> {
+        click(exe, x, y, false)?;
+        send(&[
+            key(CONTROL, 0, 0),
+            key(LETTER_A, 0, 0),
+            key(LETTER_A, 0, KEYEVENTF_KEYUP),
+            key(CONTROL, 0, KEYEVENTF_KEYUP),
+        ])?;
+        thread::sleep(HANDLED);
+        send(&typed(text))?;
+        thread::sleep(HANDLED);
+        let enter = Key::Enter.code();
+        send(&[key(enter, 0, 0), key(enter, 0, KEYEVENTF_KEYUP)])
     }
 
     /// `k` pressed and let go in rekordbox, at screen point (`x`, `y`)
@@ -382,7 +406,9 @@ mod windows_input {
 }
 
 #[cfg(windows)]
-pub use windows_input::{click, click_desktop, close, desk, escape_in, press, type_text, wheel};
+pub use windows_input::{
+    click, click_desktop, close, desk, enter_text, escape_in, press, type_text, wheel,
+};
 #[cfg(windows)]
 pub(crate) use windows_input::{escape, front};
 
@@ -408,6 +434,11 @@ pub fn click(_exe: &str, _x: i32, _y: i32, _double: bool) -> Result<(), String> 
 
 #[cfg(not(windows))]
 pub fn wheel(_exe: &str, _x: i32, _y: i32, _notches: i32) -> Result<(), String> {
+    Err("rekordbox is not running".into())
+}
+
+#[cfg(not(windows))]
+pub fn enter_text(_exe: &str, _x: i32, _y: i32, _text: &str) -> Result<(), String> {
     Err("rekordbox is not running".into())
 }
 

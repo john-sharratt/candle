@@ -374,6 +374,10 @@ impl Keys for Fake {
         })
     }
 
+    fn listed(&mut self) -> Option<Browser> {
+        self.look(true).ok()?.list
+    }
+
     fn refused(&mut self) -> Option<String> {
         (self.refusals > 0).then(|| format!("refusal {}", self.refusals))
     }

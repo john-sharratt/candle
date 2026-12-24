@@ -535,6 +535,10 @@ impl Ui for Fake {
         Ok(())
     }
 
+    fn enter(&mut self, _x: i32, _y: i32, _text: &str) -> Result<(), String> {
+        Err("this rekordbox has no search".into())
+    }
+
     fn close(&mut self, d: &Shown) -> Result<(), String> {
         self.running &= d.cross;
         let n = self.taker(d.at);
