@@ -312,13 +312,46 @@ mod tests {
         assert!(v.is_empty(), "{}", v.join("\n"));
     }
 
+    /// **The described battery asks for the direct questions' functions without
+    /// naming one**: the same answer files and expected items under the same
+    /// numbers, and no question spelling its function, or a word of an answer.
+    #[test]
+    fn the_described_battery_names_no_function() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/dependency_battery");
+        let described = Battery::load(&dir.join("battery_described.yaml")).unwrap();
+        let v = violations(&described, &repo());
+        assert!(v.is_empty(), "{}", v.join("\n"));
+        let named = Battery::load(&dir.join("battery.yaml")).unwrap();
+        let direct: Vec<&Question> = named
+            .questions
+            .iter()
+            .filter(|q| q.category == "direct")
+            .collect();
+        assert_eq!(direct.len(), described.questions.len());
+        for (d, x) in direct.iter().zip(&described.questions) {
+            assert_eq!(d.id[1..], x.id[1..]);
+            assert_eq!((&d.expect, &d.files), (&x.expect, &x.files), "{}", x.id);
+            let function = d
+                .question
+                .split_once("function `")
+                .and_then(|(_, rest)| rest.split_once('`'))
+                .map(|(name, _)| name)
+                .unwrap();
+            assert!(!x.question.contains(function), "{} names it", x.id);
+        }
+    }
+
     /// **Every committed question still has the answer it was written
     /// against**: each expected item in one of its answer files, each direct
     /// question's function in every one of them outside their tests.
     #[test]
     fn the_batteries_answers_are_still_in_their_files() {
         let mut v = Vec::new();
-        for name in ["battery.yaml", "battery_depth1.yaml"] {
+        for name in [
+            "battery.yaml",
+            "battery_depth1.yaml",
+            "battery_described.yaml",
+        ] {
             let path = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("examples/dependency_battery")
                 .join(name);

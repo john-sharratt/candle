@@ -16,11 +16,9 @@
 //!   ([`qwen_knowledge`]): the system prompt's `# Knowledge Base`, each file
 //!   under `## The content from <path>:` in a fence.
 //!
-//! The user message's instruction is P1's in all five
-//! (`prompt::RETRIEVED_PREFIX`).
+//! The user message is the question alone in all five, as P1's is.
 
 use crate::arms::Arm;
-use crate::prompt::RETRIEVED_PREFIX;
 use crate::rag::context::{first_chars, header, Packed, BUDGET_CHARS, CHARS_PER_TOKEN};
 
 /// The persona every probe's system prompt opens with: the daemon's own first
@@ -97,7 +95,7 @@ pub fn qwen_knowledge(packed: &Packed) -> String {
 
 /// `(system, user)` for `question` under `arm`, `packed` its files.
 pub fn messages(arm: Arm, question: &str, packed: &Packed) -> (String, String) {
-    let user = format!("{RETRIEVED_PREFIX}\n\n{question}");
+    let user = question.to_string();
     let files = packed.text.as_str();
     match arm {
         Arm::Q1 => (format!("{PERSONA}\n\n{}", qwen_knowledge(packed)), user),
@@ -125,12 +123,11 @@ mod tests {
     }
     const PERSONA_TEXT: &str = "You are Zen, an AI coding assistant running on \
          Qwen3.8-Flash-Next, working in the prog workspace, which holds one or more repositories.";
-    const USER: &str = "Answer from the files above and what you know of the repository — call \
-         no tool. If you do not know, say so.\n\nWhere?";
+    const USER: &str = "Where?";
 
     /// **S1 and S2 carry the files inside the system prompt, M1 in a system
-    /// block of their own, U1 in the user message**; the instruction and the
-    /// question are the same in all.
+    /// block of their own, U1 in the user message**; the question is
+    /// the same in all.
     #[test]
     fn each_probe_places_the_files_where_it_says() {
         let inside =
