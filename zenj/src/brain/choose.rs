@@ -43,7 +43,7 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
     if now < night.ambience.until {
         return Err("before the doors".into());
     }
-    let playing = night.playing().ok_or("nothing known is playing")?;
+    let playing = &night.sounding().ok_or("nothing known is playing")?;
     let here = r
         .rank_of(playing)
         .ok_or("the playing track is not in the ranking")?;

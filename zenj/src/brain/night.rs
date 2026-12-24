@@ -114,6 +114,9 @@ pub struct Night {
     /// never offered again.
     refused: HashSet<TrackId>,
     requested_ids: HashSet<TrackId>,
+    /// The semitones each track was brought in off its own key by the last
+    /// plan armed for it.
+    nudged: HashMap<TrackId, i8>,
     pub on_air: Option<(u8, TrackId)>,
     pub next: Option<Next>,
     pub requests: Vec<Request>,
@@ -143,6 +146,7 @@ impl Night {
             played_set: HashSet::new(),
             refused: HashSet::new(),
             requested_ids: HashSet::new(),
+            nudged: HashMap::new(),
             on_air: None,
             next: None,
             requests: Vec::new(),
@@ -159,6 +163,7 @@ impl Night {
         self.played.clear();
         self.played_set.clear();
         self.refused.clear();
+        self.nudged.clear();
         self.on_air = None;
         self.next = None;
         self.budget = self.budget.fresh();
@@ -200,6 +205,24 @@ impl Night {
     /// The playing track, when the reader names one the library holds.
     pub fn playing(&self) -> Option<&Profile> {
         self.on_air.as_ref().and_then(|(_, t)| self.library.get(t))
+    }
+
+    /// `plan` is armed: the key its next comes in at is remembered.
+    pub fn armed(&mut self, plan: &Plan) {
+        self.nudged.insert(plan.to.clone(), plan.nudged());
+    }
+
+    /// `p` in the key it is heard in: its own, or a semitone off where it was
+    /// brought in so.
+    pub fn keyed(&self, mut p: Profile) -> Profile {
+        let by = self.nudged.get(&p.id).copied().unwrap_or(0);
+        p.key = p.key.map(|k| k.shifted(by));
+        p
+    }
+
+    /// The playing track, in the key it is heard in.
+    pub fn sounding(&self) -> Option<Profile> {
+        Some(self.keyed(self.playing()?.clone()))
     }
 
     /// When the playing track ends, from where its deck is.
@@ -337,8 +360,9 @@ impl Night {
             (Some(now), Some(before)) => tempo_gap(before.grid.bpm, now.grid.bpm) > TEMPO_MAX,
             _ => false,
         };
+        let after = self.sounding();
         let m = Moment {
-            after: self.playing(),
+            after: after.as_ref(),
             target: self.curve.target(when),
             falling: self.curve.target(when) < self.curve.target(when - Duration::minutes(10)),
             tags: self.ambience.tags_at(when),
@@ -445,7 +469,7 @@ impl Night {
 
     /// The track the run-in's lock would take for midnight now.
     fn midnight_pick(&self) -> Option<Profile> {
-        let after = self.playing()?;
+        let after = self.sounding()?;
         let target = self.curve.target(self.midnight);
         let next = self.next.as_ref().map(|n| &n.track);
         let walking = self.ranking.is_some();
@@ -463,7 +487,7 @@ impl Night {
                     && (walking
                         || tempo_gap(after.grid.bpm, c.grid.bpm) <= TEMPO_MAX
                             && match (after.key, c.key) {
-                                (Some(x), Some(y)) => x.fit(y).mixes(),
+                                (Some(x), Some(y)) => x.blends(y),
                                 _ => true,
                             })
             })
@@ -555,7 +579,7 @@ impl Night {
         sound: Sound,
     ) -> Option<Plan> {
         let (deck, _) = self.on_air.as_ref()?;
-        let from = self.voiced(self.playing()?.clone());
+        let from = self.voiced(self.sounding()?);
         let next = self.next.as_ref()?;
         let to = self.voiced(Profile {
             sound,

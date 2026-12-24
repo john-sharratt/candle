@@ -48,6 +48,7 @@ pub fn key(playing: Option<Camelot>, next: Option<Camelot>) -> String {
         (11, true) => "compatible (-1, a settle)",
         (2, true) => "bold (+2, an energy boost)",
         (10, true) => "bold (-2, a drop in energy)",
+        _ if a.nudge(b).is_some() => "compatible (brought in a semitone off)",
         _ => "clash",
     }
     .into()
@@ -86,7 +87,11 @@ mod tests {
         assert_eq!(key(k("1A"), k("12A")), "compatible (-1, a settle)");
         assert_eq!(key(k("3B"), k("5B")), "bold (+2, an energy boost)");
         assert_eq!(key(k("3B"), k("1B")), "bold (-2, a drop in energy)");
-        assert_eq!(key(k("3B"), k("10A")), "clash");
+        assert_eq!(
+            key(k("3B"), k("10A")),
+            "compatible (brought in a semitone off)"
+        );
+        assert_eq!(key(k("3B"), k("9A")), "clash");
         assert_eq!(key(k("3B"), None), "unknown");
     }
 }

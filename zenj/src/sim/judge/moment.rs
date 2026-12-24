@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Local};
 
 use super::phase::Phase;
-use crate::music::{Profile, TrackId};
+use crate::music::{Camelot, Profile, TrackId};
 use crate::sim::rekordbox::Rekordbox;
 
 /// A deck's level in the master over which it is heard.
@@ -32,6 +32,8 @@ pub struct Seen {
     pub bpm: f32,
     /// The track's own tempo.
     pub own_bpm: f32,
+    /// The key it is heard in: its track's, shifted as the deck is.
+    pub key: Option<Camelot>,
     pub beat: f64,
     pub position_ms: f64,
     pub duration_ms: f64,
@@ -104,6 +106,11 @@ impl<'a> Moment<'a> {
                     low: rb.low(n),
                     bpm: d.bpm,
                     own_bpm: d.grid.bpm,
+                    key: d
+                        .track
+                        .as_ref()
+                        .and_then(|t| rb.library.get(t)?.key)
+                        .map(|k| k.shifted(d.shift)),
                     beat: d.beat(),
                     position_ms: d.position_ms,
                     duration_ms: d.duration_ms,
@@ -225,6 +232,7 @@ mod tests {
             low: 1.0,
             bpm,
             own_bpm: bpm,
+            key: None,
             beat,
             position_ms: 0.0,
             duration_ms: 0.0,

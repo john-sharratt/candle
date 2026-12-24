@@ -36,6 +36,8 @@ pub struct Deck {
     /// time, as beat sync chose it when it took hold.
     pub octave: f64,
     pub key_lock: bool,
+    /// Semitones its key is shifted from its track's own.
+    pub shift: i8,
     pub looping: Option<Loop>,
     /// The last loop left, for reloop.
     pub last_loop: Option<Loop>,
@@ -61,6 +63,7 @@ impl Default for Deck {
             sync: false,
             octave: 1.0,
             key_lock: false,
+            shift: 0,
             looping: None,
             last_loop: None,
             fader: 0.0,
@@ -80,6 +83,7 @@ impl Deck {
         self.duration_ms = p.duration_ms as f64;
         self.position_ms = p.grid.first_beat_ms;
         self.bpm = p.grid.bpm;
+        self.shift = 0;
         self.looping = None;
         self.last_loop = None;
     }

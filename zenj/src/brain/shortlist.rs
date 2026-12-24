@@ -55,6 +55,9 @@ pub const PACE_SPAN: f32 = 20.0;
 /// a high priority.
 const W_TEMPO: f32 = 0.25;
 const W_KEY: f32 = 0.25;
+/// The key fit of a clash a semitone puts right: under every key that mixes
+/// as it is, over a lift.
+const NUDGED: f32 = 0.7;
 const W_ENERGY: f32 = 0.30;
 /// The pace's weight, in the energy's place: the ranking is the night's
 /// shape, so it leads the taste and the balance.
@@ -200,7 +203,7 @@ fn stepped(c: &Profile, after: &Profile, m: &Moment<'_>) -> Option<Out> {
             return Some(Out::Tempo);
         }
         if let (Some(x), Some(y)) = (after.key, c.key) {
-            if !x.fit(y).mixes() {
+            if !x.blends(y) {
                 return Some(Out::Key);
             }
         }
@@ -257,6 +260,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         Some(a) => (
             (1.0 - tempo_gap(a.grid.bpm, c.grid.bpm) / TEMPO_MAX).max(0.0),
             match (a.key, c.key) {
+                (Some(x), Some(y)) if x.nudge(y).is_some() => NUDGED,
                 (Some(x), Some(y)) => x.fit(y).score(),
                 _ => 0.5,
             },

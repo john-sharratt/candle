@@ -149,6 +149,38 @@ impl Camelot {
         [step(11), step(1), relative]
     }
 
+    /// The key `semitones` up from this one, or down.
+    pub fn shifted(self, semitones: i8) -> Camelot {
+        // A semitone is seven steps round the wheel, as a fifth is seven
+        // semitones.
+        let number = i32::from(self.number) - 1 + 7 * i32::from(semitones);
+        Camelot {
+            number: number.rem_euclid(12) as u8 + 1,
+            minor: self.minor,
+        }
+    }
+
+    /// The semitone, up or down, that takes a `next` that does not mix with
+    /// this key to one that does, the better fit first; none when it mixes as
+    /// it is, or a semitone does not reach.
+    pub fn nudge(self, next: Camelot) -> Option<i8> {
+        if self.fit(next).mixes() {
+            return None;
+        }
+        [1, -1]
+            .into_iter()
+            .map(|by| (self.fit(next.shifted(by)), by))
+            .filter(|(fit, _)| fit.mixes())
+            .min_by_key(|(fit, _)| *fit)
+            .map(|(_, by)| by)
+    }
+
+    /// Whether `next` can be blended over this key, as it is or a semitone
+    /// off.
+    pub fn blends(self, next: Camelot) -> bool {
+        self.fit(next).mixes() || self.nudge(next).is_some()
+    }
+
     /// How `next` sits after `self`.
     pub fn fit(self, next: Camelot) -> KeyFit {
         let steps = self.steps(next);
@@ -222,6 +254,32 @@ mod tests {
         }
         assert_eq!(c("G#m"), c("Abm"), "enharmonic");
         assert_eq!(c("C#"), c("Db"));
+    }
+
+    /// **A semitone is a semitone**: A minor up is B flat minor, down G sharp
+    /// minor, and twelve of them are the same key.
+    #[test]
+    fn a_key_is_shifted_by_semitones() {
+        assert_eq!(c("Am").shifted(1), c("Bbm"));
+        assert_eq!(c("Am").shifted(-1), c("G#m"));
+        assert_eq!(c("C").shifted(2), c("D"));
+        assert_eq!(c("12B").shifted(1), c("7B"));
+        assert_eq!(c("5A").shifted(12), c("5A"));
+    }
+
+    /// **A semitone takes many a clash to a key that mixes**, by the better
+    /// of the two when both do; one it does not reach stays a clash, and a
+    /// key that mixes is left where it is.
+    #[test]
+    fn a_clash_is_nudged_where_a_semitone_reaches() {
+        let a = c("8A");
+        let to = |t: &str| a.nudge(c(t));
+        assert_eq!([to("8A"), to("9A"), to("8B")], [None; 3], "mixes as it is");
+        assert_eq!([to("1A"), to("3A")], [Some(1), Some(-1)], "to the same key");
+        assert_eq!([to("2A"), to("12A")], [Some(1), Some(1)], "a step off");
+        assert_eq!([to("1B"), to("3B")], [Some(1), Some(-1)], "the relative");
+        assert_eq!([to("10A"), to("11A"), to("2B")], [None; 3]);
+        assert!(a.blends(c("3B")) && a.blends(c("9A")) && !a.blends(c("11A")));
     }
 
     #[test]

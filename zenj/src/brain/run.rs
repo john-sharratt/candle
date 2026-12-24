@@ -41,6 +41,7 @@ use crate::hands::Holder;
 use crate::live::{DeckView, Live, LoopView, NextView};
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
+use crate::plan::Plan;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::target::Wanted;
 
@@ -437,11 +438,12 @@ impl Brain {
             }
             Ask::Mix { reply } => {
                 let said = match self.mix_now() {
-                    Ok((line, next)) => {
+                    Ok((line, plan)) => {
                         self.events.push_at(now, Kind::Transition, line.clone());
+                        self.night.armed(&plan);
                         self.night
-                            .choose(next.clone(), "asked to be mixed now".into());
-                        self.mixing = Some(next);
+                            .choose(plan.to.clone(), "asked to be mixed now".into());
+                        self.mixing = Some(plan.to);
                         line
                     }
                     Err(why) => why,
@@ -712,8 +714,8 @@ impl Brain {
 
     /// Mix the track waiting on the other deck into the one on air: the plan
     /// for the pair as rekordbox knows them, armed, and the decks ZenJ's.
-    /// What it is in one line, and the track mixed in.
-    fn mix_now(&self) -> Result<(String, TrackId), String> {
+    /// What it is in one line, and the plan.
+    fn mix_now(&self) -> Result<(String, Plan), String> {
         let snap = self.snapshot.load_full();
         if let Some(why) = &snap.blind {
             return Err(format!("the decks cannot be read: {why}"));
@@ -731,6 +733,7 @@ impl Brain {
             Some(self.night.voiced(p))
         };
         let from = profile(&air.track).ok_or("the track on air is not known")?;
+        let from = self.night.keyed(from);
         let to = profile(&next.track).ok_or("the waiting track is not known")?;
         let p = plan(&Pair {
             from: &from,
@@ -757,8 +760,8 @@ impl Brain {
             (air.number, from.grid, from.duration_ms),
             (next.number, to.grid, to.duration_ms),
         ]));
-        let _ = self.commands.send(Command::Arm(p));
-        Ok((line, to.id))
+        let _ = self.commands.send(Command::Arm(p.clone()));
+        Ok((line, p))
     }
 
     /// Start asking Zen to choose from `list`, or say why it is not asked.
@@ -1335,6 +1338,7 @@ impl Brain {
                                 Kind::Transition,
                                 format!("{} at beat {:.0}: {}", p.style.name(), p.start, p.why),
                             );
+                            self.night.armed(&p);
                             let _ = self.commands.send(Command::Arm(p));
                             *armed_for = Some(next.track.clone());
                         }

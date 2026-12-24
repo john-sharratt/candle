@@ -32,6 +32,8 @@ pub enum Move {
     /// Key lock a deck if rekordbox does not light it as locked, so a tempo
     /// matched to another's leaves its key where it is.
     KeyLock { deck: u8 },
+    /// Put a cued deck's key `semitones` from its track's own, up or down.
+    Nudge { deck: u8, semitones: i8 },
     /// Ride a deck's tempo to `bpm`, evenly over `seconds` of wall time —
     /// slowly enough not to be heard — by stepping it up or down until the
     /// tempo the reader sees follows. Timed by the clock, not the beat: the
@@ -110,6 +112,17 @@ impl Plan {
     /// The steps due after beat `from` up to and including `to`.
     pub fn due(&self, from: f64, to: f64) -> impl Iterator<Item = &Step> {
         self.steps.iter().filter(move |s| s.at > from && s.at <= to)
+    }
+
+    /// How many semitones from its own key the next is brought in at.
+    pub fn nudged(&self) -> i8 {
+        self.steps
+            .iter()
+            .find_map(|s| match s.act {
+                Move::Nudge { semitones, .. } => Some(semitones),
+                _ => None,
+            })
+            .unwrap_or(0)
     }
 
     /// The beat of the plan's first step: when it must be armed by.

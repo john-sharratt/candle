@@ -107,28 +107,58 @@ pub struct Pair<'a> {
 /// How far into a track it may first be left early, in milliseconds: long
 /// enough to have been heard.
 pub const HEARD_MS: f64 = 120_000.0;
+/// How far into a track that beat-mixes it is left at the latest, where a
+/// phrase nobody sings from comes before that.
+const LONGEST_MS: f64 = 210_000.0;
 
 /// Where `track` may be left before its outro: the end of the first chorus
 /// to finish past `earliest` and past [`HEARD_MS`]. The crowd has had what
 /// it came for, and what follows a chorus is thinner, so the next lies over
 /// it. When it is still sung there, the next phrase nobody sings from for
 /// four bars is taken instead, or four bars into one; with none near, the
-/// chorus's end stands and the voice is turned out ([`hush`]). None when no chorus
-/// is left to end there.
+/// chorus's end stands and the voice is turned out ([`hush`]). When that chorus
+/// ends, or the outro starts, past [`LONGEST_MS`], the last phrase before then
+/// that nobody sings from is taken. None when no chorus is left to end there.
 pub fn early_out(track: &Profile, earliest: f64) -> Option<u32> {
     let from = earliest.max(track.grid.beat_at(HEARD_MS));
+    let late = track.grid.beat_at(LONGEST_MS);
+    let chorus = chorus_out(track, from);
+    let leaves = chorus.unwrap_or_else(|| out_point(track, earliest, BLEND_DEFAULT));
+    let within = |b: f64| b >= from && b <= late;
+    let sooner = || {
+        track
+            .phrases
+            .iter()
+            .rev()
+            .filter(|p| p.kind != PhraseKind::Chorus)
+            .map(|p| p.start)
+            .find(|&b| within(f64::from(b)) && quiet(track, b))
+    };
+    match f64::from(leaves) > late {
+        true => sooner().or(chorus),
+        false => chorus,
+    }
+}
+
+/// Whether nobody sings in `track` for four bars from beat `b`.
+fn quiet(track: &Profile, b: u32) -> bool {
+    !(b..b + QUIET).any(|x| track.sound.sings(x))
+}
+
+/// The end of the first chorus of `track` to finish at `from` or after, or
+/// the quiet place just after it ([`early_out`]).
+fn chorus_out(track: &Profile, from: f64) -> Option<u32> {
     let end = track
         .phrases
         .windows(2)
         .filter(|w| w[0].kind == PhraseKind::Chorus && w[1].kind != PhraseKind::Chorus)
         .map(|w| w[1].start)
         .find(|&b| b as f64 >= from)?;
-    let quiet = |b: u32| !(b..b + QUIET).any(|x| track.sound.sings(x));
-    if quiet(end) {
+    if quiet(track, end) {
         return Some(end);
     }
     let last = (end + OUT_AFTER).min(track.beats().saturating_sub(BLEND_MIN));
-    let near = |b: &u32| (end..=last).contains(b) && quiet(*b);
+    let near = |b: &u32| (end..=last).contains(b) && quiet(track, *b);
     let open = || {
         track
             .phrases
@@ -284,6 +314,17 @@ pub fn style(pair: &Pair<'_>) -> (Style, String) {
     }
     if keys.is_some_and(|k| !k.mixes()) {
         let (x, y) = (a.key.unwrap(), b.key.unwrap());
+        if let Some(by) = x.nudge(y) {
+            let way = match by > 0 {
+                true => "up",
+                false => "down",
+            };
+            let is = y.shifted(by);
+            return (
+                Style::Blend,
+                format!("{x} → {y} clash: brought in a semitone {way}, in {is}"),
+            );
+        }
         return (
             Style::Drums,
             format!("{x} → {y} clash: its drums first, its melody once the other is gone"),
@@ -399,9 +440,11 @@ fn mids_back(style: Style, enter: &Enter, half: f64) -> Option<f64> {
 /// neither is stretched by the whole gap. The playing track rides to the
 /// midpoint before the next comes in, arriving as it starts; the next, synced
 /// to it, plays at the midpoint while they overlap (`len` beats — a blend,
-/// an echo's tail, a cut's) and rides back to its own tempo once alone. Each ride moves a BPM every eight bars, or as fast as the beats
-/// before the start allow. None for a pair under a BPM apart, or matched at
-/// half or double time.
+/// an echo's tail, a cut's) and rides back to its own tempo once alone.
+/// Each ride moves a BPM every eight bars, or as fast as the beats before the
+/// start allow; the ride back takes half the next track at most, so a short
+/// one is at its own tempo in time to be mixed out of. None for a pair under
+/// a BPM apart, or matched at half or double time.
 fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
     let (a, b) = (pair.from.grid.bpm, pair.to.grid.bpm);
     if (a - b).abs() < RIDE_MIN || (b / a - 1.0).abs() > TEMPO_RIDE {
@@ -409,7 +452,7 @@ fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
     }
     let mid = (a + b) / 2.0;
     let from = (s - ride_beats(a - mid)).max(first_bar(pair.now)).min(s);
-    let after = ride_beats(mid - b);
+    let after = ride_beats(mid - b).min(f64::from(pair.to.beats()) / 2.0);
     let mut out = vec![at(
         s + len,
         Move::Ride {
@@ -549,6 +592,14 @@ pub fn build(
             },
         ),
     ];
+    // Two melodies laid together: one that clashes comes in a semitone off.
+    let nudge = match (style, pair.from.key, pair.to.key) {
+        (Style::Blend, Some(x), Some(y)) => x.nudge(y),
+        _ => None,
+    };
+    if let Some(semitones) = nudge {
+        steps.insert(1, at(s - 16.0, Move::Nudge { deck: b, semitones }));
+    }
     // Sought, and looped, after the key lock, before it is synced.
     steps.splice(1..1, entering(enter, b, s));
     let end = match style {
@@ -927,6 +978,28 @@ mod tests {
         assert_eq!(out(&[(192, 448)]), Some(256), "sung throughout");
     }
 
+    /// **A long song is left before three and a half minutes**: one at 120
+    /// whose first chorus to end past two minutes ends at beat 520 is left
+    /// at the last phrase before beat 420 nobody sings from; sung over from
+    /// every one, at its chorus's end.
+    #[test]
+    fn a_long_song_is_left_sooner() {
+        use PhraseKind::*;
+        let phrases = [
+            (Intro, 0, 32),
+            (Up, 32, 320),
+            (Down, 320, 384),
+            (Chorus, 384, 520),
+            (Outro, 520, 600),
+        ];
+        let long = track("long", 120.0, "8A", 0.6, 600, &phrases);
+        assert_eq!(early_out(&long, 0.0), Some(320));
+        assert_eq!(early_out(&long, 330.0), Some(520));
+        let sound = long.sound.clone().sung(&[(150_000, 200_000)], &long.grid);
+        let sung = Profile { sound, ..long };
+        assert_eq!(early_out(&sung, 0.0), Some(520));
+    }
+
     /// **A voice still up at the swap is turned out past the last line it
     /// finishes before it**, or at the swap when it sings all the way there,
     /// and the mids are back once the deck has stopped; one that is quiet at
@@ -1043,6 +1116,19 @@ mod tests {
                 }
             ),
             "from the next bar"
+        );
+        let short = Profile {
+            duration_ms: 50_000,
+            ..club("s", 120.0, "8A", 0.6)
+        };
+        assert_eq!(
+            rides(&plan(&pair(&a, &short, 0.0)))[1].1,
+            Move::Ride {
+                deck: 2,
+                bpm: 120.0,
+                seconds: seconds(f64::from(short.beats()) / 2.0, 124.0, 120.0)
+            },
+            "over half a short track"
         );
         let close = club("c", 127.5, "8A", 0.6);
         assert!(rides(&plan(&pair(&a, &close, 0.0))).is_empty());
@@ -1243,8 +1329,8 @@ mod tests {
 
     /// **An echo out meets in the middle too**: a next 8.6% slower is
     /// synced, so the playing one rides half way down before the start and
-    /// the next, alone after the echo's tail, rides on to its own tempo —
-    /// neither heard more than 4.3% off its own.
+    /// the next, alone after the echo's tail, rides on to its own tempo over
+    /// half its 255 beats — neither heard more than 4.3% off its own.
     #[test]
     fn an_echo_out_rides_like_a_blend() {
         let (a, b) = (no_outro(), no_intro(117.0));
@@ -1271,11 +1357,34 @@ mod tests {
                     Move::Ride {
                         deck: 2,
                         bpm: 117.0,
-                        seconds: 176.0 * 60.0 / 119.75
+                        seconds: 127.5 * 60.0 / 119.75
                     }
                 ),
             ]
         );
+    }
+
+    /// **A clash a semitone puts right is a blend**: the next's key is moved
+    /// after its key lock, before it starts; two keys that mix are left as
+    /// they are.
+    #[test]
+    fn a_clash_a_semitone_reaches_is_blended() {
+        let a = club("a", 128.0, "8A", 0.5);
+        let p = plan(&pair(&a, &club("c", 128.0, "3B", 0.5), 0.0));
+        assert_eq!(p.style, Style::Blend);
+        assert_eq!(p.why, "8A → 3B clash: brought in a semitone down, in 8B");
+        let place = |m: &Move| p.steps.iter().position(|s| s.act == *m).unwrap();
+        let nudge = Move::Nudge {
+            deck: 2,
+            semitones: -1,
+        };
+        assert!(place(&nudge) > place(&Move::KeyLock { deck: 2 }));
+        assert_eq!(
+            (p.steps[place(&nudge)].at, p.nudged()),
+            (p.start - 16.0, -1)
+        );
+        let same = plan(&pair(&a, &club("b", 128.0, "9A", 0.5), 0.0));
+        assert_eq!((same.style, same.nudged()), (Style::Blend, 0));
     }
 
     /// **Keys that clash are mixed on the drums**: the next comes in with its
@@ -1285,12 +1394,12 @@ mod tests {
     #[test]
     fn a_clash_comes_in_on_its_drums() {
         let a = club("a", 128.0, "8A", 0.5);
-        let clash = club("c", 128.0, "3B", 0.5);
+        let clash = club("c", 128.0, "2B", 0.5);
         let p = plan(&pair(&a, &clash, 0.0));
         assert_eq!((p.style, p.start, p.end), (Style::Drums, 224.0, 256.0));
         assert_eq!(
             p.why,
-            "8A → 3B clash: its drums first, its melody once the other is gone"
+            "8A → 2B clash: its drums first, its melody once the other is gone"
         );
         let set = |deck, band, to| Move::Set {
             knob: Knob::Eq(deck, band),

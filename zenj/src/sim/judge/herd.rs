@@ -151,7 +151,7 @@ impl Check for Herd {
         let clash = pair
             .filter(|(a, b)| a.level > KEYED && b.level > KEYED && !a.drums && !b.drums)
             .and_then(|(a, b)| {
-                let (ka, kb) = (m.profile(a)?.key?, m.profile(b)?.key?);
+                let (ka, kb) = (a.key?, b.key?);
                 (ka.fit(kb) == KeyFit::Clash).then(|| format!("{ka} and {kb}"))
             });
         if let Some(k) = &clash {
@@ -225,6 +225,19 @@ mod tests {
         r.rb.decks[0].playing = false;
         r.run(1_000.0);
         assert!(told(r).is_empty());
+    }
+
+    /// **A key is judged as it is heard**: a clash shifted a semitone to a
+    /// key that mixes is none.
+    #[test]
+    fn a_shifted_key_is_judged_as_heard() {
+        let mut r = rig(["8A", "3B", "8A"], [120.0; 3]);
+        r.play(2, "b");
+        r.rb.decks[1].eq[2] = 0.0;
+        r.rb.decks[1].fader = 1.0;
+        r.rb.decks[1].shift = -1;
+        r.run(14_000.0);
+        assert_eq!(told(r), Vec::<String>::new());
     }
 
     /// **Drums have no key**: a next whose keys clash is no clash while its

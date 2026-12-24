@@ -78,6 +78,9 @@ pub enum Button {
     KeyLock(u8),
     KeySync(u8),
     KeyReset(u8),
+    /// The key a semitone up, or down.
+    SemitoneUp(u8),
+    SemitoneDown(u8),
     TempoReset(u8),
     /// Four beats back, or forward.
     JumpBack(u8),
@@ -163,6 +166,8 @@ impl Button {
             | Button::KeyLock(d)
             | Button::KeySync(d)
             | Button::KeyReset(d)
+            | Button::SemitoneUp(d)
+            | Button::SemitoneDown(d)
             | Button::TempoReset(d)
             | Button::JumpBack(d)
             | Button::JumpForward(d)
@@ -249,7 +254,7 @@ impl fmt::Display for Control {
 type DeckButton = fn(u8) -> Button;
 
 /// The name each of a deck's further buttons goes by after `deckN.`.
-const DECK_BUTTONS: [(&str, DeckButton); 26] = [
+const DECK_BUTTONS: [(&str, DeckButton); 28] = [
     ("master", Button::Master),
     ("jump_start", Button::JumpToStart),
     ("reloop", Button::Reloop),
@@ -264,6 +269,8 @@ const DECK_BUTTONS: [(&str, DeckButton); 26] = [
     ("key_lock", Button::KeyLock),
     ("key_sync", Button::KeySync),
     ("key_reset", Button::KeyReset),
+    ("semitone_up", Button::SemitoneUp),
+    ("semitone_down", Button::SemitoneDown),
     ("tempo_reset", Button::TempoReset),
     ("jump_back", Button::JumpBack),
     ("jump_forward", Button::JumpForward),

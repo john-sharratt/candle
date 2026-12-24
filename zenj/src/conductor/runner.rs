@@ -236,6 +236,18 @@ impl Runner {
                         out.push(Send::Press(Button::KeyLock(d)));
                     }
                 }
+                Move::Nudge { deck: d, semitones } if zenj => {
+                    // Off a deck in a blend already: its key jumping is heard.
+                    if deck.deck(d).is_some_and(|x| !x.playing) {
+                        let step = match semitones > 0 {
+                            true => Button::SemitoneUp(d),
+                            false => Button::SemitoneDown(d),
+                        };
+                        // From its own key, wherever a plan let go of left it.
+                        out.push(Send::Press(Button::KeyReset(d)));
+                        out.extend((0..semitones.abs()).map(|_| Send::Press(step)));
+                    }
+                }
                 Move::Own { deck: d } if zenj => {
                     if deck.deck(d).is_some_and(|x| x.lamps.sync) {
                         out.push(Send::Press(Button::Sync(d)));
@@ -490,12 +502,54 @@ mod tests {
         assert_eq!(r.tick(108.0, 0.0, &s, &mut h), []);
     }
 
+    /// **The cued next's key is moved from its own**: reset, then a press a
+    /// semitone, after its key lock; a deck already playing is left alone.
+    #[test]
+    fn a_cued_next_is_nudged_from_its_own_key() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let b = club("b", 128.0, "3B", 0.6);
+        let sent = |playing| {
+            let p = plan(&Pair {
+                from: &a,
+                from_deck: 1,
+                to: &b,
+                to_deck: 2,
+                now: 100.0,
+                night: 0.5,
+                level: 1.0,
+                early: false,
+            });
+            let s = snapshot(true, playing, 128.0);
+            let sends = Runner::new(p, 100.0).tick(208.0, 0.0, &s, &mut mixing());
+            let key = [
+                Button::KeyLock(2),
+                Button::KeyReset(2),
+                Button::SemitoneUp(2),
+                Button::SemitoneDown(2),
+            ];
+            let pressed = |s: &Send| match s {
+                Send::Press(b) if key.contains(b) => Some(*b),
+                _ => None,
+            };
+            sends.iter().filter_map(pressed).collect::<Vec<Button>>()
+        };
+        assert_eq!(
+            sent(false),
+            [
+                Button::KeyLock(2),
+                Button::KeyReset(2),
+                Button::SemitoneDown(2),
+            ]
+        );
+        assert_eq!(sent(true), [Button::KeyLock(2)]);
+    }
+
     /// **A plan let go of part way rests the EQ of the deck that plays on**:
     /// what it left off rest on that deck, once, and nothing of the other's.
     #[test]
     fn a_plan_let_go_rests_the_deck_that_plays_on() {
         let a = club("a", 128.0, "8A", 0.6);
-        let clash = club("c", 128.0, "3B", 0.6);
+        let clash = club("c", 128.0, "2B", 0.6);
         let mut r = Runner::new(
             plan(&Pair {
                 from: &a,

@@ -252,6 +252,9 @@ impl Rekordbox {
                 .deck(n)
                 .into_iter()
                 .for_each(|d| d.key_lock = !d.key_lock),
+            Button::KeyReset(n) => self.deck(n).into_iter().for_each(|d| d.shift = 0),
+            Button::SemitoneUp(n) => self.deck(n).into_iter().for_each(|d| d.shift += 1),
+            Button::SemitoneDown(n) => self.deck(n).into_iter().for_each(|d| d.shift -= 1),
             Button::TempoUp(n) => self.deck(n).into_iter().for_each(|d| d.tempo_step(true)),
             Button::TempoDown(n) => self.deck(n).into_iter().for_each(|d| d.tempo_step(false)),
             Button::TempoReset(n) => self.deck(n).into_iter().for_each(|d| d.tempo_fader(0.5)),

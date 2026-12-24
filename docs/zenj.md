@@ -645,7 +645,8 @@ connects to the decks, and Zen is asked on a conversation of the rehearsal's own
 From both tracks' phrase maps and the energy step between them:
 
 - **out point** in the playing track and **in point** in the next, on phrase boundaries;
-- **style**: blend with a bass and treble swap (the common case), drums in for two keys that clash,
+- **style**: blend with a bass and treble swap (the common case), drums in for two keys that clash and
+  that a semitone does not put right,
   cut on a lift in energy, echo-out, filter sweep;
 - **length** in bars, and the moves within it: when B's fader rises, when the bass swaps, when A's
   fader falls, which effect and when;
@@ -656,7 +657,9 @@ doors, when the pair is laid together (a blend, or drums in) and their tempos ar
 playing track is left at the end of the first run of choruses past its second minute, and the mix is
 over before its next chorus, 16 bars at most. When it is still sung at the chorus's end, it is left
 instead at the next phrase nobody sings from for four bars, or four bars into one, up to 64 beats
-on; with neither, at the chorus's end. A pair that does not beat-mix plays the song out to its outro. So do the afternoon's
+on; with neither, at the chorus's end. When all of that lies past three and a half minutes, it is
+left at the last phrase before then, no chorus, that nobody sings from, where there is one: a song
+whose choruses end late would else be played nearly whole. A pair that does not beat-mix plays the song out to its outro. So do the afternoon's
 songs, the midnight track, and the night's last: a song that lasts to the set's end is not followed.
 The next is chosen for when the playing track may be left (`Night::leaves_at`).
 
@@ -729,21 +732,29 @@ research agree on:
   side a person last left it on, and rekordbox takes that side on when it opens. The next is always
   synced (`Move::Match`), at an equal tempo too, since the sync is what lays its beats on the playing
   one's; the playing deck is made the master first when it is not.
-- **Keys that clash meet on the drums** (`Style::Drums`). B comes in with its mids
+- **A clash a semitone puts right is blended** (`Camelot::nudge`, `Move::Nudge`). The cued next is
+  moved a semitone up or down, unheard, when that takes its key to one that mixes: 11 of the 24 keys
+  mix with a playing one so, against 4 as they are. Its key is reset first, then `SemitoneUp` or
+  `SemitoneDown` pressed (rekordbox's key shift, which works on a Spotify track; seen on the decks
+  2026-12-24). The song keeps that key to its end, since a shift is heard, and the track after it is
+  chosen and mixed against the key it is heard in (`Night::sounding`). On the shortlist such a key is
+  worth 0.7, under every key that mixes as it is.
+- **Keys that clash beyond that meet on the drums** (`Style::Drums`). B comes in with its mids
   out, so there is no key to clash with; bass and treble swap on the phrase; A's mids are out a bar
   after it; and B's melody comes in as they go, or as its loop is left when that had to have them out.
   16 bars at most. The midnight track has no loop to
   hold it back, so a clash there is echoed out, B in whole on the one.
 - **Tempo and key barely move.** In those mixes 86.1% of tempo changes were under 5% and only 2.5% of
-  tracks were transposed. The next is synced and key locked (`Move::KeyLock`, pressed only when
-  rekordbox's lamp says it is off). A pair up to 8% apart in tempo is blended: 94.5% of those tempo
+  tracks were transposed, so a key is moved only out of a clash, and by one semitone. The next is
+  synced and key locked (`Move::KeyLock`, pressed only when rekordbox's lamp says it is off). A pair up to 8% apart in tempo is blended: 94.5% of those tempo
   changes were under 10%, and key lock keeps the stretched track's key. A pair further apart is not
   blended but swept.
 - **Meet in the middle.** A pair a BPM or more apart is not stretched by the whole gap: the two meet
   at the midpoint (`Move::Ride`, `conductor::ride`). The playing deck rides to it over the beats before
   the blend, arriving as the next starts; the next, synced, plays at the midpoint through the blend;
-  once alone it rides back to its own tempo. An echo out or a cut syncs its next too, so it rides
-  the same way, its overlap being the echo's tail or the cut's; only a sweep's next comes in at its
+  once alone it rides back to its own tempo, over half its length at most: no mix is planned until the
+  last is over, and a two-minute song ridden back at the usual pace would end first.
+  An echo out or a cut syncs its next too, so it rides the same way, its overlap being the echo's tail or the cut's; only a sweep's next comes in at its
   own tempo. A ride moves a BPM every eight bars, slow enough that a
   dancefloor does not notice — or as fast as the beats left before the start allow. It steps
   rekordbox's tempo up and down (`TempoIncMedium`, `TempoDecMedium`), so it needs no knowledge of the

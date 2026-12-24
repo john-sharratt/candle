@@ -43,6 +43,8 @@ controls:
   deck1.key_lock:      {channel: 0, note: 0x1A}
   deck1.key_sync:      {channel: 0, note: 0x1B}
   deck1.key_reset:     {channel: 0, note: 0x1C}
+  deck1.semitone_up:   {channel: 0, note: 0x28}
+  deck1.semitone_down: {channel: 0, note: 0x29}
   deck1.tempo_reset:   {channel: 0, note: 0x1D}
   deck1.jump_back:     {channel: 0, note: 0x1E}
   deck1.jump_forward:  {channel: 0, note: 0x1F}
@@ -92,6 +94,8 @@ controls:
   deck2.key_lock:      {channel: 1, note: 0x1A}
   deck2.key_sync:      {channel: 1, note: 0x1B}
   deck2.key_reset:     {channel: 1, note: 0x1C}
+  deck2.semitone_up:   {channel: 1, note: 0x28}
+  deck2.semitone_down: {channel: 1, note: 0x29}
   deck2.tempo_reset:   {channel: 1, note: 0x1D}
   deck2.jump_back:     {channel: 1, note: 0x1E}
   deck2.jump_forward:  {channel: 1, note: 0x1F}
