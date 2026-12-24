@@ -27,6 +27,24 @@ impl fmt::Display for Target {
     }
 }
 
+/// A song asked for on a deck: by where it is, or as the row selected in the
+/// list rekordbox shows — a file of its own collection, which no source's
+/// playlist holds, is asked for so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wanted {
+    At(Target),
+    Selected,
+}
+
+impl fmt::Display for Wanted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Wanted::At(t) => t.fmt(f),
+            Wanted::Selected => f.write_str("the row selected"),
+        }
+    }
+}
+
 /// `s` read as a target.
 pub fn parse(s: &str) -> Result<Target, String> {
     let shape = || format!("{s:?}: a target is <source>/<playlist>/<song>");

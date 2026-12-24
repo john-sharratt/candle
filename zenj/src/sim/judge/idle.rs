@@ -1,8 +1,8 @@
 //! Decks running to idle: no deck heard played out to its track's end
 //! before the set's last; the deck on air never near its end with nothing
 //! ready on another; no loop held on air for long; no deck left alone with a
-//! stem muted; and after the set's end
-//! nothing new started, the last track let ring out.
+//! band of its EQ turned; and after the set's end nothing new started, the
+//! last track let ring out.
 
 use std::collections::HashSet;
 
@@ -22,12 +22,13 @@ pub const LOOP_BARS: f64 = 64.0;
 /// How long after the set's end music may still be heard: the last
 /// track's tail.
 pub const RING_OUT: i64 = 15;
-/// Bars a deck may be heard alone with a stem muted: the moment before the
-/// next is up, or after the playing one is gone.
-pub const MUTED_BARS: f64 = 4.0;
+/// Bars a deck may be heard alone with a band of its EQ turned: the last of
+/// a blend, the next on the drums it is looped on and the playing one all but
+/// gone.
+pub const THIN_BARS: f64 = 8.0;
 
 pub struct Idle {
-    muted: [Episode; 4],
+    thin: [Episode; 4],
     end: DateTime<Local>,
     was_heard: [bool; 4],
     /// Every track heard.
@@ -41,7 +42,7 @@ pub struct Idle {
 impl Idle {
     pub fn new(end: DateTime<Local>) -> Idle {
         Idle {
-            muted: Default::default(),
+            thin: Default::default(),
             end,
             was_heard: [false; 4],
             heard: HashSet::new(),
@@ -93,14 +94,14 @@ impl Check for Idle {
                 });
             }
             let alone = d.heard() && m.heard().count() == 1;
-            if let Some(s) = self.muted[i].step(
-                alone && d.muted,
+            if let Some(s) = self.thin[i].step(
+                alone && d.thin,
                 m.at,
                 m.phase,
                 m.step_ms,
-                MUTED_BARS * bar_ms,
+                THIN_BARS * bar_ms,
             ) {
-                out.push(left_muted(d.number, s, bar_ms));
+                out.push(left_thin(d.number, s, bar_ms));
             }
         }
 
@@ -175,23 +176,23 @@ impl Check for Idle {
                 });
             }
         }
-        for (i, e) in self.muted.iter_mut().enumerate() {
+        for (i, e) in self.thin.iter_mut().enumerate() {
             let bar_ms = 4.0 * m.decks[i].ms_per_beat();
-            if let Some(s) = e.close(MUTED_BARS * bar_ms) {
-                out.push(left_muted(i as u8 + 1, s, bar_ms));
+            if let Some(s) = e.close(THIN_BARS * bar_ms) {
+                out.push(left_thin(i as u8 + 1, s, bar_ms));
             }
         }
     }
 }
 
-/// Deck `n` heard alone with a stem muted over `s`.
-fn left_muted(n: u8, s: Span, bar_ms: f64) -> Failure {
+/// Deck `n` heard alone with a band of its EQ turned over `s`.
+fn left_thin(n: u8, s: Span, bar_ms: f64) -> Failure {
     Failure {
         at: s.from,
         phase: s.phase,
-        rule: Rule::LeftMuted,
+        rule: Rule::LeftThin,
         what: format!(
-            "deck {n} played alone with a stem muted for {:.0} bars",
+            "deck {n} played alone with its EQ turned for {:.0} bars",
             s.ms / bar_ms
         ),
     }
@@ -214,7 +215,7 @@ mod tests {
                         | Rule::Unready
                         | Rule::StuckLoop
                         | Rule::AfterEnd
-                        | Rule::LeftMuted
+                        | Rule::LeftThin
                 )
             })
             .map(|f| f.to_string())
@@ -238,24 +239,24 @@ mod tests {
         );
     }
 
-    /// **A stem still muted on the deck alone on air is told**, once past
-    /// four bars (8 s at 120 BPM); three bars of it is a mix's tail.
+    /// **Mids still out on the deck alone on air are told**, once past eight
+    /// bars (16 s at 120 BPM); seven of it is a mix's tail.
     #[test]
-    fn a_stem_left_muted() {
+    fn mids_left_out() {
         let mut r = Rig::new(vec![club("a", 120.0, "8A", 0.5)], at(22, 0));
         r.play(1, "a");
         r.run(4_000.0);
-        r.rb.decks[0].muted = [true, false];
-        r.run(6_000.0);
-        r.rb.decks[0].muted = [false; 2];
+        r.rb.decks[0].eq[1] = 0.2;
+        r.run(14_000.0);
+        r.rb.decks[0].eq[1] = 0.5;
         r.run(2_000.0);
-        r.rb.decks[0].muted = [true, false];
-        r.run(10_000.0);
-        r.rb.decks[0].muted = [false; 2];
+        r.rb.decks[0].eq[1] = 0.2;
+        r.run(20_000.0);
+        r.rb.decks[0].eq[1] = 0.5;
         r.run(1_000.0);
         assert_eq!(
             told(r),
-            ["22:00:12.005 [the party] left muted: deck 1 played alone with a stem muted for 5 bars"]
+            ["22:00:20.005 [the party] left thin: deck 1 played alone with its EQ turned for 10 bars"]
         );
     }
 

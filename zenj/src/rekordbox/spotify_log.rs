@@ -7,6 +7,9 @@
 //! 23 Dec 2026 10:05:27pm: Connection: DOWNLOAD_ERROR_RATE_LIMITED: spotify:track:… remainingSec=0
 //! ```
 //!
+//! or, with the song fetched whole and its key not given (2026-12-24),
+//! `DOWNLOAD_ERROR: … error=4`, as the screen says "Track Loading Error".
+//!
 //! Every press asks Spotify again while it is refusing, so a load refused is
 //! not pressed again. rekordbox keeps the file to about a
 //! megabyte by cutting its start, so a place in it is no mark of what is new:
@@ -16,14 +19,19 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-/// What a line that says a track was refused holds.
-const REFUSED: &str = "DOWNLOAD_ERROR_RATE_LIMITED";
+/// What a line that says a track was not given holds.
+const REFUSED: &str = "DOWNLOAD_ERROR";
+/// What one refused for the streaming limit holds.
+const LIMITED: &str = "DOWNLOAD_ERROR_RATE_LIMITED";
 /// How much of the log's end is read: the lines of some minutes.
 const TAIL: u64 = 64 * 1024;
 
-/// What a load refused is said to be.
+/// What a load refused for the limit is said to be.
 pub const WHY: &str =
     "Spotify says the account is past its track streaming limit, so it was not asked again";
+/// What a load Spotify failed for any other reason is said to be.
+pub const FAILED: &str =
+    "Spotify did not give the track (rekordbox: \"Track Loading Error\"), so it was not asked again";
 
 /// The log, asked for the refusals in it.
 #[derive(Debug, Clone)]
@@ -57,9 +65,14 @@ fn last_in(log: &str) -> Option<&str> {
     log.lines().rev().find(|l| l.contains(REFUSED))
 }
 
-/// Whether `now` is a refusal that `before` was not.
-pub fn newly(before: &Option<String>, now: &Option<String>) -> bool {
-    now.is_some() && now != before
+/// Why the track was not given, when `now` is a refusal that `before` was
+/// not: [`WHY`] or [`FAILED`].
+pub fn newly(before: &Option<String>, now: &Option<String>) -> Option<&'static str> {
+    let line = now.as_ref().filter(|_| now != before)?;
+    Some(match line.contains(LIMITED) {
+        true => WHY,
+        false => FAILED,
+    })
 }
 
 #[cfg(test)]
@@ -99,9 +112,24 @@ mod tests {
     #[test]
     fn a_refusal_is_new_once() {
         let (a, b) = (Some(FIRST.to_string()), Some(SECOND.to_string()));
-        assert!(newly(&None, &a));
-        assert!(newly(&a, &b));
-        assert!(!newly(&b, &b));
-        assert!(!newly(&a, &None));
+        assert_eq!(newly(&None, &a), Some(WHY));
+        assert_eq!(newly(&a, &b), Some(WHY));
+        assert_eq!(newly(&b, &b), None);
+        assert_eq!(newly(&a, &None), None);
+    }
+
+    /// **A track whose key Spotify does not give is refused too**, and said to
+    /// be that, not the limit (BlackWorld, 2026-12-24).
+    #[test]
+    fn a_key_not_given_is_a_refusal() {
+        let log = "24 Dec 2026 10:33:30pm: Error - Could not fetch note: [KeyFetchError]\n\
+                   24 Dec 2026 10:33:30pm: Connection: DOWNLOAD_ERROR: spotify:track:a error=4\n\
+                   24 Dec 2026 10:33:30pm: Track Loading Error:spotify:track:a\n";
+        let line = last_in(log).map(str::to_string);
+        assert_eq!(
+            line.as_deref(),
+            Some("24 Dec 2026 10:33:30pm: Connection: DOWNLOAD_ERROR: spotify:track:a error=4")
+        );
+        assert_eq!(newly(&None, &line), Some(FAILED));
     }
 }

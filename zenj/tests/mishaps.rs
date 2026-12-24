@@ -104,6 +104,30 @@ fn a_next_never_listed_is_given_up_when_late() {
     );
 }
 
+/// **The track on air plays out before the next is mixed in**: the next is
+/// started cold, and music is heard again within seconds.
+#[test]
+fn a_track_played_out_is_followed_cold() {
+    // Before the next has reached its deck.
+    let befalls = || at(21, 10, 4);
+    let o = nye(
+        3,
+        at(21, 0, 0),
+        at(21, 40, 0),
+        &[(befalls(), Mishap::ToTheEnd)],
+    );
+    let cold = o
+        .log
+        .iter()
+        .find(|(_, line)| line.contains("nothing on air: "))
+        .unwrap_or_else(|| panic!("not started cold:\n{}", o.verdict));
+    let after = (cold.0 - befalls()).num_seconds();
+    assert!((1..=30).contains(&after), "started {after} s after");
+    let next = o.played.iter().find(|p| p.at > befalls()).unwrap();
+    assert!((next.at - cold.0).num_seconds() < 5, "heard at {}", next.at);
+    assert_eq!(o.verdict.of(Rule::Silence).len(), 1, "{}", o.verdict);
+}
+
 /// **Sync dropped on every deck**: the next blend syncs its decks again.
 #[test]
 fn sync_dropped_is_taken_again() {

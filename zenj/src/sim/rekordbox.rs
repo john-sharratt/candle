@@ -138,7 +138,7 @@ impl Rekordbox {
     }
 
     /// The row selected in the open playlist.
-    fn selected_track(&self) -> Option<TrackId> {
+    pub fn selected_track(&self) -> Option<TrackId> {
         let list = self.playlists.get(self.open.as_ref()?)?;
         list.get(self.selected?).cloned()
     }
@@ -244,14 +244,6 @@ impl Rekordbox {
             Button::AutoLoop(n) => self.deck(n).into_iter().for_each(|d| d.auto_loop()),
             Button::LoopDouble(n) => self.deck(n).into_iter().for_each(|d| d.loop_double()),
             Button::LoopHalf(n) => self.deck(n).into_iter().for_each(|d| d.loop_half()),
-            Button::StemVocal(n) => self
-                .deck(n)
-                .into_iter()
-                .for_each(|d| d.muted[0] = !d.muted[0]),
-            Button::StemInst(n) => self
-                .deck(n)
-                .into_iter()
-                .for_each(|d| d.muted[1] = !d.muted[1]),
             Button::Reloop(n) => self.deck(n).into_iter().for_each(|d| d.reloop()),
             Button::Automix => self.automix = !self.automix,
             Button::Sampler(slot) => self.samples.push(slot),

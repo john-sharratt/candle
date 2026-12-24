@@ -28,7 +28,7 @@ use crate::control::Button;
 use crate::deck::browser::Browser;
 use crate::deck::Snapshot;
 use crate::music::TrackId;
-use crate::rekordbox::spotify_log::{newly, WHY};
+use crate::rekordbox::spotify_log::newly;
 
 /// How long a load may take to show on the deck.
 pub const SHOWS_WITHIN: Duration = Duration::from_secs(4);
@@ -119,8 +119,12 @@ impl Load {
         let pressing = match self.pressed_at {
             None => true,
             Some(at) if now.duration_since(at) < SHOWS_WITHIN => return Step::Waiting,
-            Some(_) if newly(&self.before, &refusal()) => return Step::Failed(WHY.into()),
-            Some(_) => self.tries < RETRIES,
+            Some(_) => {
+                if let Some(why) = newly(&self.before, &refusal()) {
+                    return Step::Failed(why.into());
+                }
+                self.tries < RETRIES
+            }
         };
         if pressing {
             if let Some(why) = self.refused(browser) {
@@ -157,6 +161,7 @@ mod tests {
     use crate::deck::browser::Row;
     use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
+    use crate::rekordbox::spotify_log::FAILED;
 
     fn holding(track: Option<&str>, playing: bool) -> Snapshot {
         Snapshot {
@@ -264,7 +269,7 @@ mod tests {
         let press = Step::Press(vec![Button::Load(2)]);
         assert_eq!(l.step(t0, &s, None, &old), press);
         assert_eq!(l.clone().step(late, &s, None, &old), press);
-        assert_eq!(l.step(late, &s, None, &new), Step::Failed(WHY.into()));
+        assert_eq!(l.step(late, &s, None, &new), Step::Failed(FAILED.into()));
     }
 
     /// **"Load" is pressed only while rekordbox's memory has the song meant

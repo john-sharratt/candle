@@ -34,7 +34,7 @@ use crate::rekordbox::scenario::load::ready_to_load;
 use crate::rekordbox::scenario::midi_hands::{MidiHands, Surveyed};
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::screen_hands::ScreenHands;
-use crate::rekordbox::scenario::target::Target;
+use crate::rekordbox::scenario::target::Wanted;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
 use crate::rekordbox::spotify_log::Refusals;
@@ -61,12 +61,12 @@ pub trait Effects: Send + Sync {
     /// *NYE Next* holding `track` alone; `done` once the services answered —
     /// never, when no service keeps it.
     fn stock(&self, track: Profile, done: Stocked);
-    /// rekordbox's browser made ready to load `song`; `done` with how it
-    /// went.
-    fn prepare(&self, song: Song, done: Prepared);
-    /// The song `target` names loaded to `deck` through the browser;
-    /// `done` with the row loaded.
-    fn load(&self, target: Target, deck: u8, done: Done);
+    /// rekordbox's browser made ready to load `song` from `playlist`; `done`
+    /// with how it went.
+    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared);
+    /// The song `wanted` loaded to `deck` through the browser; `done` with
+    /// the row loaded.
+    fn load(&self, wanted: Wanted, deck: u8, done: Done);
     /// Every playlist of `source` read into the inventory; `done` with how
     /// many were read.
     fn survey(&self, source: Source, done: Done);
@@ -237,7 +237,7 @@ impl Effects for World {
         });
     }
 
-    fn prepare(&self, song: Song, done: Prepared) {
+    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared) {
         let (exe, source) = (self.exe.clone(), self.source);
         let eyes = Memory {
             browser: self.browser.clone(),
@@ -255,7 +255,7 @@ impl Effects for World {
                 drive: Drive::new(Screen::new(exe)),
             };
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
-            let goals = ready_to_load(source, &song);
+            let goals = ready_to_load(source, playlist, &song);
             let clearing = Arc::new(Mutex::new(Clearing::of(&screen.drive.ui.exe)));
             let kept = inventory.clone();
             let ran = match World::midi(vt, chains, commands, kept, clearing, refusals) {
@@ -270,11 +270,15 @@ impl Effects for World {
         });
     }
 
-    fn load(&self, target: Target, deck: u8, done: Done) {
+    fn load(&self, wanted: Wanted, deck: u8, done: Done) {
         self.with_keys("a load", done, move |h| {
-            let row = h.load_target(&target, deck).map_err(|f| f.to_string())?;
+            let row = match &wanted {
+                Wanted::At(target) => h.load_target(target, deck),
+                Wanted::Selected => h.load_showing(deck),
+            }
+            .map_err(|f| f.to_string())?;
             Ok(format!(
-                "{target} to deck {deck}: {} — {}",
+                "{wanted} to deck {deck}: {} — {}",
                 row.artist, row.title
             ))
         });

@@ -5,7 +5,6 @@
 //! a test against a recorded trace with no rekordbox.
 
 use std::collections::BTreeMap;
-use std::mem::take;
 use std::time::Instant;
 
 use super::ride::Ride;
@@ -22,8 +21,6 @@ pub enum Send {
     Press(Button),
 }
 
-/// Two tempos closer than this are one.
-const SAME_BPM: f32 = 0.05;
 /// The least change a ramp sends: one 7-bit step.
 const STEP: f32 = 1.0 / 127.0;
 
@@ -49,8 +46,6 @@ pub struct Runner {
     seeks: Vec<Seek>,
     /// What each knob was last sent.
     sent: BTreeMap<Knob, f32>,
-    /// The stems it has muted and not yet brought back.
-    muted: Vec<Button>,
 }
 
 impl Runner {
@@ -63,15 +58,50 @@ impl Runner {
             rides: Vec::new(),
             seeks: Vec::new(),
             sent: BTreeMap::new(),
-            muted: Vec::new(),
         }
     }
 
-    /// The presses that bring back every stem it muted, for a plan let go of
-    /// part way: a stem's button mutes it and brings it back alike, and
-    /// nothing else would press it again.
-    pub fn unmute(&mut self) -> Vec<Send> {
-        take(&mut self.muted).into_iter().map(Send::Press).collect()
+    /// `deck`'s EQ and filter put back at rest where this plan left them off
+    /// it, for a plan let go of part way for another that `deck` plays under:
+    /// the other sets only its next deck's.
+    pub fn rest(&mut self, deck: u8, hands: &mut Hands) -> Vec<Send> {
+        let off: Vec<Knob> = self
+            .sent
+            .iter()
+            .filter(|(k, at)| {
+                matches!(k, Knob::Eq(d, _) | Knob::Filter(d) if *d == deck) && **at != k.rest()
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        let mut out = Vec::new();
+        for k in off {
+            self.set(k, k.rest(), hands, &mut out);
+        }
+        out
+    }
+
+    /// The beat the plan runs by, as `snap` has it: its playing deck's, which
+    /// rekordbox may make another's follower part way through a blend; the
+    /// plan's end once that deck has stopped under it with the next one
+    /// playing, so what was left of the plan is done at once; and the deck on
+    /// air's after its end.
+    pub fn beat(&self, snap: &Snapshot) -> Option<f64> {
+        let plays = |n| snap.deck(n).filter(|d| d.playing);
+        if self.ran_to < self.plan.end {
+            if let Some(d) = plays(self.plan.from_deck) {
+                return d.beat;
+            }
+            if plays(self.plan.to_deck).is_some() {
+                return Some(self.plan.end);
+            }
+        }
+        snap.on_air().and_then(|d| d.beat)
+    }
+
+    /// Whether the plan has moved nothing on the mixer yet at `beat`: a deck
+    /// silent then is silent by no doing of the plan's.
+    pub fn waiting(&self, beat: f64) -> bool {
+        beat < self.plan.start - 16.0
     }
 
     /// Whether every step has run, and every ramp, ride and seek arrived.
@@ -135,7 +165,11 @@ impl Runner {
         let zenj = hands.holder() == Holder::Zenj;
         for (at, act) in due {
             match act {
-                Move::Set { knob, to } => self.set(knob, to, hands, &mut out),
+                // A knob put somewhere is no longer on its way elsewhere.
+                Move::Set { knob, to } => {
+                    self.ramps.retain(|r| r.knob != knob);
+                    self.set(knob, to, hands, &mut out);
+                }
                 Move::Ramp {
                     knob,
                     to: target,
@@ -151,15 +185,7 @@ impl Runner {
                         beats: beats.max(f64::EPSILON),
                     });
                 }
-                Move::Press { button } if zenj => {
-                    if matches!(button, Button::StemVocal(_) | Button::StemInst(_)) {
-                        match self.muted.iter().position(|b| *b == button) {
-                            Some(i) => drop(self.muted.remove(i)),
-                            None => self.muted.push(button),
-                        }
-                    }
-                    out.push(Send::Press(button));
-                }
+                Move::Press { button } if zenj => out.push(Send::Press(button)),
                 Move::Start { deck: d } if zenj => {
                     if !deck.deck(d).is_some_and(|x| x.playing) {
                         out.push(Send::Press(Button::Play(d)));
@@ -217,12 +243,15 @@ impl Runner {
                     out.push(Send::Press(Button::TempoReset(d)));
                 }
                 Move::Match { deck: d } if zenj => {
-                    let master = deck.deck(self.plan.from_deck).map(|x| x.bpm);
-                    let this = deck.deck(d).map(|x| x.bpm);
-                    if let (Some(m), Some(t)) = (master, this) {
-                        if (m - t).abs() > SAME_BPM {
-                            out.push(Send::Press(Button::Sync(d)));
-                        }
+                    // The deck on air leads: beat sync starts a deck on the
+                    // master's beat, which no press of play is close enough
+                    // to, equal as the two tempos may be.
+                    let from = self.plan.from_deck;
+                    if deck.deck(from).is_some_and(|x| !x.lamps.master) {
+                        out.push(Send::Press(Button::Master(from)));
+                    }
+                    if deck.deck(d).is_some_and(|x| !x.lamps.sync) {
+                        out.push(Send::Press(Button::Sync(d)));
                     }
                 }
                 _ => {}
@@ -300,8 +329,10 @@ mod tests {
             looping: None,
             lamps: Lamps::default(),
         };
+        let mut a = deck(1, a_playing, 128.0);
+        a.lamps.master = true;
         Snapshot {
-            decks: vec![deck(1, a_playing, 128.0), deck(2, b_playing, b_bpm)],
+            decks: vec![a, deck(2, b_playing, b_bpm)],
             master: Some(1),
             blind: None,
         }
@@ -349,6 +380,8 @@ mod tests {
                 Send::Set(Knob::Fader(2), 0.0),
                 Send::Set(Knob::Filter(2), 0.5),
                 Send::Set(Knob::Eq(2, Band::High), 0.2),
+                Send::Set(Knob::Eq(2, Band::Mid), 0.5),
+                Send::Set(Knob::Crossfader, 0.5),
                 Send::Set(Knob::Eq(2, Band::Low), 0.0),
             ]
         );
@@ -370,6 +403,15 @@ mod tests {
         );
         let end = r.tick(256.0, 0.0, &s, &mut h);
         assert!(end.contains(&Send::Set(Knob::Fader(1), 0.0)));
+        let mids: Vec<&Send> = end
+            .iter()
+            .filter(|s| matches!(s, Send::Set(Knob::Eq(1, Band::Mid), _)))
+            .collect();
+        assert_eq!(
+            mids,
+            [&Send::Set(Knob::Eq(1, Band::Mid), 0.5)],
+            "at rest for the track after, its ramp over"
+        );
         assert!(
             end.contains(&Send::Press(Button::Play(1))),
             "stopped: it was playing"
@@ -381,10 +423,77 @@ mod tests {
         assert!(r.done());
     }
 
-    /// **A plan let go of part way brings back the stems it muted**: those
-    /// still muted, once, and none it had brought back itself.
+    /// **A plan runs by its playing deck's beat**, whichever deck rekordbox
+    /// has made the master; to its end at once when that deck runs out under
+    /// it; and by the deck on air after its end.
     #[test]
-    fn a_plan_let_go_brings_its_stems_back() {
+    fn a_plan_runs_by_its_playing_decks_beat() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let b = club("b", 128.0, "8A", 0.6);
+        let p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &b,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+            level: 1.0,
+            early: false,
+        });
+        let end = p.end;
+        let mut r = Runner::new(p, 100.0);
+        let mut s = snapshot(true, true, 128.0);
+        s.decks[0].beat = Some(230.0);
+        s.decks[1].beat = Some(6.0);
+        s.master = Some(2);
+        assert_eq!(r.beat(&s), Some(230.0));
+        s.decks[0].playing = false;
+        assert_eq!(r.beat(&s), Some(end), "run out");
+        s.decks[1].playing = false;
+        assert_eq!(r.beat(&s), None, "nothing on air");
+        s.decks[1].playing = true;
+        r.tick(end, 0.0, &s, &mut mixing());
+        assert_eq!(r.beat(&s), Some(6.0), "over: the deck on air's");
+    }
+
+    /// **A next is synced whatever its tempo, once**: the deck on air made
+    /// the master when it is not, the next's sync pressed at an equal tempo
+    /// too, and neither pressed when rekordbox lights it already.
+    #[test]
+    fn a_next_is_synced_at_an_equal_tempo() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let mut p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &a,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+            level: 1.0,
+            early: false,
+        });
+        let step = |at| Step {
+            at,
+            act: Move::Match { deck: 2 },
+        };
+        p.steps = vec![step(104.0), step(108.0)];
+        let mut r = Runner::new(p, 100.0);
+        let mut h = mixing();
+        let mut s = snapshot(true, false, 128.0);
+        s.decks[0].lamps.master = false;
+        assert_eq!(
+            r.tick(104.0, 0.0, &s, &mut h),
+            [Send::Press(Button::Master(1)), Send::Press(Button::Sync(2))]
+        );
+        s.decks[0].lamps.master = true;
+        s.decks[1].lamps.sync = true;
+        assert_eq!(r.tick(108.0, 0.0, &s, &mut h), []);
+    }
+
+    /// **A plan let go of part way rests the EQ of the deck that plays on**:
+    /// what it left off rest on that deck, once, and nothing of the other's.
+    #[test]
+    fn a_plan_let_go_rests_the_deck_that_plays_on() {
         let a = club("a", 128.0, "8A", 0.6);
         let clash = club("c", 128.0, "3B", 0.6);
         let mut r = Runner::new(
@@ -402,16 +511,16 @@ mod tests {
         );
         let mut h = mixing();
         r.tick(208.0, 0.0, &snapshot(true, false, 128.0), &mut h);
+        assert_eq!(r.rest(1, &mut h), []);
         assert_eq!(
-            r.unmute(),
+            r.rest(2, &mut h),
             [
-                Send::Press(Button::StemVocal(2)),
-                Send::Press(Button::StemInst(2))
+                Send::Set(Knob::Eq(2, Band::Mid), 0.5),
+                Send::Set(Knob::Eq(2, Band::Low), 0.5),
             ]
         );
-        assert_eq!(r.unmute(), []);
-        r.tick(230.0, 0.0, &snapshot(true, true, 128.0), &mut h);
-        assert_eq!(r.unmute(), []);
+        assert_eq!(r.rest(2, &mut h), []);
+        assert!(r.waiting(207.0) && !r.waiting(208.0));
     }
 
     /// **An entry loop is the auto loop doubled to length**, set only when

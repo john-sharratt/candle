@@ -1,12 +1,14 @@
 //! The brain's loop (§2): per track, and per second when the room asks. It
 //! sees what the reader sees, chooses the next track — the shortlist put to
 //! Zen, or the shortlist's best when Zen is late — keeps *NYE Next* stocked
-//! with it, and in Assist and ZenJ has the conductor load it and, in ZenJ,
-//! arms the transition. While a playlist is played through
+//! with it for a person, and in Assist and ZenJ has the conductor load it,
+//! from the ranking's playlist when it is ranked, and, in ZenJ, arms the
+//! transition. While a playlist is played through
 //! (`brain::play_through`), its rows are loaded and mixed in their order in
 //! place of the choosing. It never touches MIDI: everything it does to the
 //! decks is a command to the conductor.
 
+use std::collections::HashSet;
 use std::mem::take;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
@@ -25,6 +27,7 @@ use super::shortlist::Scored;
 use super::steer::{steer, Steer};
 use super::studying::{Of, Studied};
 use super::transition::{plan, Pair};
+use crate::ascent::ranking::PLAYLIST as RANKED;
 use crate::ascent::Priority;
 use crate::clock;
 use crate::conductor::loader::Meant;
@@ -38,7 +41,7 @@ use crate::live::{DeckView, Live, LoopView, NextView};
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
 use crate::rekordbox::scenario::goal::Song;
-use crate::rekordbox::scenario::target::Target;
+use crate::rekordbox::scenario::target::Wanted;
 
 /// How often the brain looks.
 pub const PERIOD: Duration = Duration::from_millis(500);
@@ -48,6 +51,11 @@ pub const PREPARE_AGAIN: Duration = Duration::from_secs(30);
 /// before it is given up for another (§7.3): a load through the browser
 /// takes seconds, and 32 bars at 128 BPM are a minute.
 pub const LATE_GRACE: Duration = Duration::from_secs(15);
+/// How near its end a deck that stopped has played its track out.
+pub const RAN_OUT: TimeDelta = TimeDelta::seconds(1);
+/// How long a next started cold has to be seen playing before it is started
+/// again.
+pub const START_AGAIN: Duration = Duration::from_secs(5);
 
 /// `m`'s value, a poisoned lock's as it was left.
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -109,10 +117,10 @@ pub enum Ask {
     Mix {
         reply: oneshot::Sender<String>,
     },
-    /// The song `target` names loaded to `deck` through the browser,
-    /// whoever has the decks: answered once it is on the deck, or why not.
+    /// The song `wanted` loaded to `deck` through the browser, whoever has
+    /// the decks: answered once it is on the deck, or why not.
     Load {
-        target: Target,
+        wanted: Wanted,
         deck: u8,
         reply: oneshot::Sender<String>,
     },
@@ -173,6 +181,12 @@ pub struct Brain {
     pub browser: Arc<ArcSwap<Option<Browser>>>,
     /// The track *NYE Next* was last stocked with, once the services answered.
     pub stocked: Arc<Mutex<Option<TrackId>>>,
+    /// The ranked tracks the browser could not be made ready for from the
+    /// ranking's playlist: *NYE Next* is stocked with them.
+    pub unlisted: Arc<Mutex<HashSet<TrackId>>>,
+    /// The tracks it could not be made ready for from *NYE Next* either: once
+    /// late, one is given up without waiting.
+    pub unready: Arc<Mutex<HashSet<TrackId>>>,
     /// The track the screen last made the browser ready for, until a load
     /// is sent for it.
     pub prepared: Arc<Mutex<Option<TrackId>>>,
@@ -429,7 +443,7 @@ impl Brain {
                 let _ = reply.send(said);
             }
             Ask::Load {
-                target,
+                wanted,
                 deck,
                 reply,
             } => {
@@ -439,9 +453,9 @@ impl Brain {
                         let _ = reply.send(no);
                     }
                     None => {
-                        let what = format!("{target} to deck {deck}");
+                        let what = format!("{wanted} to deck {deck}");
                         let done = browsed(&self.preparing, &self.events, what, Some(reply));
-                        self.effects.load(target, deck, done);
+                        self.effects.load(wanted, deck, done);
                     }
                 }
             }
@@ -582,7 +596,7 @@ impl Brain {
                 let done = browsed(&self.preparing, &self.events, what, None);
                 let (through, events) = (self.through.clone(), self.events.clone());
                 self.effects.load(
-                    target,
+                    Wanted::At(target),
                     deck,
                     Box::new(move |r| {
                         let ok = r.is_ok();
@@ -781,15 +795,25 @@ impl Brain {
     fn steer(&self, track: &TrackId) -> Steer {
         let stocked = locked(&self.stocked).as_ref() == Some(track);
         let prepared = locked(&self.prepared).as_ref() == Some(track);
-        steer(stocked, prepared)
+        steer(self.listed(track) || stocked, prepared)
+    }
+
+    /// Whether `track` is loaded from the ranking's playlist: it is ranked,
+    /// and has not been found missing there.
+    fn listed(&self, track: &TrackId) -> bool {
+        let ranked = || {
+            let p = self.known.profile(track)?;
+            self.night.ranking.as_ref()?.rank_of(&p)
+        };
+        !locked(&self.unlisted).contains(track) && ranked().is_some()
     }
 
     /// rekordbox's browser made ready to load `track`, unless that is under
     /// way: the load scenario's goals (`rekordbox::scenario::load`) — no
-    /// dialog, the source, *NYE Next* open and holding the track, its row
-    /// selected — reached by the screen's hands and judged by rekordbox's
-    /// memory. A fault is said, and the next look tries again after
-    /// [`PREPARE_AGAIN`].
+    /// dialog, the source, the playlist it is on open and holding it, its row
+    /// selected — reached by the hands and judged by rekordbox's memory. A
+    /// fault is said, and the next look tries again after [`PREPARE_AGAIN`]
+    /// — a ranked track from *NYE Next*, at once it is stocked.
     fn prepare(&self, track: &TrackId) {
         if self.preparing.swap(true, Ordering::SeqCst) {
             return;
@@ -803,12 +827,17 @@ impl Brain {
             self.preparing.clone(),
             self.events.clone(),
         );
+        let (playlist, missed) = match self.listed(track) {
+            true => (RANKED, self.unlisted.clone()),
+            false => (NEXT, self.unready.clone()),
+        };
         let (track, title) = (track.clone(), p.title.clone());
         let song = Song {
             title: p.title,
             artists: p.artists,
         };
         self.effects.prepare(
+            playlist,
             song,
             Box::new(move |done| {
                 match done {
@@ -816,11 +845,15 @@ impl Brain {
                         *locked(&prepared) = Some(track);
                         events.push(
                             Kind::Transition,
-                            format!("{title} ready to load from {NEXT}"),
+                            format!("{title} ready to load from {playlist}"),
                         );
                     }
                     Err(f) => {
-                        events.push(Kind::Fault, format!("{title} is not ready to load: {f}"));
+                        locked(&missed).insert(track);
+                        events.push(
+                            Kind::Fault,
+                            format!("{title} is not ready to load from {playlist}: {f}"),
+                        );
                     }
                 }
                 preparing.store(false, Ordering::SeqCst);
@@ -970,6 +1003,7 @@ impl Brain {
             prepared_at,
             last,
             late_for,
+            started,
         } = l;
         {
             let snap = self.snapshot.load_full();
@@ -1032,7 +1066,8 @@ impl Brain {
 
             // The next: forced, or chosen.
             let ends = self.night.ends_at(&snap, now);
-            if let Some((track, why)) = self.night.forced(now, ends) {
+            let leaves = self.night.leaves_at(&snap, now);
+            if let Some((track, why)) = self.night.forced(now, leaves, ends) {
                 if self.night.next.as_ref().map(|n| &n.track) != Some(&track) {
                     self.events.push_at(
                         now,
@@ -1074,10 +1109,20 @@ impl Brain {
             // Late (§7.3): a next not on its deck within [`LATE_GRACE`] of
             // the watchdog saying so is given up for one that can be, chosen
             // at once; a choice still with Zen is taken from the shortlist.
-            let late = cond.holder == Holder::Zenj
-                && cond.late.is_some()
+            // The track played to its end with nothing mixed in is later still:
+            // the next is started cold as soon as it is on its deck. A deck
+            // stopped before its end was stopped by somebody, and stays so.
+            let ran_out = cond.holder == Holder::Zenj
                 && snap.blind.is_none()
-                && snap.on_air().is_some_and(|d| d.playing);
+                && !snap.decks.iter().any(|d| d.playing)
+                && last.is_none()
+                && now < self.night.end
+                && ends.is_some_and(|e| e <= now + RAN_OUT);
+            let late = ran_out
+                || cond.holder == Holder::Zenj
+                    && cond.late.is_some()
+                    && snap.blind.is_none()
+                    && snap.on_air().is_some_and(|d| d.playing);
             if !late {
                 *late_for = None;
             }
@@ -1103,10 +1148,31 @@ impl Brain {
                         }
                     };
                     if loaded {
-                        if cond.armed.is_none() {
+                        let pressed = started.as_ref().is_some_and(|(t, since)| {
+                            *t == next.track && at.duration_since(*since) < START_AGAIN
+                        });
+                        if ran_out && !pressed {
+                            *started = Some((next.track.clone(), at));
+                            self.events.push_at(
+                                now,
+                                Kind::Fault,
+                                format!(
+                                    "nothing on air: {} started on deck {idle}",
+                                    self.title(&next.track)
+                                ),
+                            );
+                            let _ = self.commands.send(Command::Start(idle));
+                            *armed_for = Some(next.track.clone());
+                        } else if !ran_out && cond.armed.is_none() {
                             *armed_for = None;
                         }
-                    } else if waited >= LATE_GRACE && self.night.refuse(&next.track) {
+                    } else if (waited >= LATE_GRACE
+                        || locked(&self.unready).contains(&next.track))
+                        // The browser is one cursor: while it is made ready for
+                        // this next, another would only wait behind it.
+                        && !self.preparing.load(Ordering::SeqCst)
+                        && self.night.refuse(&next.track)
+                    {
                         self.events.push_at(
                             now,
                             Kind::Fault,
@@ -1126,7 +1192,7 @@ impl Brain {
             // The next is chosen for when the playing track may be left. One
             // that lasts to the set's end is the last: nothing follows it,
             // and it rings out.
-            let when = self.night.leaves_at(&snap, now).unwrap_or(now);
+            let when = leaves.unwrap_or(now);
             let closes = ends.unwrap_or(now) >= self.night.end;
             if self.night.next.is_none()
                 && asking.is_none()
@@ -1173,9 +1239,14 @@ impl Brain {
 
             // Stocked, loaded, armed.
             if let Some(next) = self.night.next.clone() {
-                if stocked.as_ref() != Some(&next.track) {
+                // *NYE Next* is a person's place to find the next, and ours for
+                // what the ranking's playlist does not hold.
+                let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
+                let needed = !ours || !self.listed(&next.track);
+                if needed && stocked.as_ref() != Some(&next.track) {
                     self.stock(&next.track);
                     *stocked = Some(next.track.clone());
+                    *prepared_at = None;
                 }
                 let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
                 let idle = idle_deck(on_air);
@@ -1183,7 +1254,6 @@ impl Brain {
                     .loaded
                     .iter()
                     .any(|(d, t)| *d == idle && *t == next.track);
-                let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
                 if ours && !loaded && cond.loading.is_none() && !*sent {
                     match self.steer(&next.track) {
                         Steer::Wait => {}
@@ -1267,6 +1337,8 @@ pub struct Loop {
     last: Option<TrackId>,
     /// The next the watchdog found late, and since when (§7.3).
     late_for: Option<(TrackId, Instant)>,
+    /// The next started with nothing on air, and when.
+    started: Option<(TrackId, Instant)>,
 }
 
 #[cfg(test)]

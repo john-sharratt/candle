@@ -13,7 +13,8 @@
 use std::cmp::Reverse;
 
 use super::transition::{
-    build, first_bar, ride_beats, seconds, style, Enter, Pair, BLEND_MAX, BLEND_MIN, LEAD,
+    build, first_bar, ride_beats, seconds, seek_lead, style, Enter, Pair, BLEND_MAX, BLEND_MIN,
+    LEAD,
 };
 use crate::plan::{Move, Plan, Step, Style};
 
@@ -53,16 +54,43 @@ struct Way {
 
 /// What a way is timed by: the playing track at `bpm` on beat `now`, the
 /// ride starting on beat `ride_at`, the next's own tempo `own`, synced to
-/// the playing one or at its own.
+/// the playing one or at its own, and blended to its drop or left alone
+/// [`TAIL`] beats in.
 struct Clock {
     now: f64,
     bpm: f32,
     ride_at: f64,
     own: f32,
     synced: bool,
+    blended: bool,
 }
 
 impl Clock {
+    /// The seconds the next takes over `run` beats from its start, the
+    /// playing track at `to`: at the tempo it is synced to while the two
+    /// play, then, left alone short of its drop, riding to its own.
+    fn run_seconds(&self, run: u32, to: f32) -> f64 {
+        let next = match self.synced {
+            true => synced(to, self.own),
+            false => self.own,
+        };
+        let (per_second, own) = (next as f64 / 60.0, self.own as f64 / 60.0);
+        let tail = TAIL as f64 * 60.0 / to as f64;
+        let alone = run as f64 - tail * per_second;
+        if self.blended || alone <= 0.0 || (next - self.own).abs() <= STILL {
+            return run as f64 / per_second;
+        }
+        let ridden = ride_beats(next - self.own);
+        let ride = seconds(ridden, next, self.own);
+        if alone >= ridden {
+            return tail + ride + (alone - ridden) / own;
+        }
+        // The drop comes while it is still riding: `alone` beats at a tempo
+        // that changes by `pull` a second.
+        let pull = (own - per_second) / ride;
+        tail + ((per_second * per_second + 2.0 * pull * alone).sqrt() - per_second) / pull
+    }
+
     /// The seconds from now to the drop, the playing track nudged to
     /// `to`; `None` when the ride would not be over by the way's start.
     fn to_drop(&self, w: Way, to: f32) -> Option<f64> {
@@ -75,15 +103,11 @@ impl Clock {
         if after < 0.0 {
             return None;
         }
-        let next = match self.synced {
-            true => synced(to, self.own),
-            false => self.own,
-        };
         Some(
             (self.ride_at - self.now) * 60.0 / self.bpm as f64
                 + ride
                 + after * 60.0 / to as f64
-                + w.run as f64 * 60.0 / next as f64,
+                + self.run_seconds(w.run, to),
         )
     }
 
@@ -137,8 +161,9 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
         ride_at: first_bar(pair.now),
         own: pair.to.grid.bpm,
         synced: style != Style::FilterSweep,
+        blended: style == Style::Blend,
     };
-    let blended = style == Style::Blend;
+    let blended = clock.blended;
     let total = pair.from.beats();
     let runs: Vec<u32> = (0..=drop)
         .rev()
@@ -158,7 +183,8 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
                 true => run,
                 false => TAIL,
             };
-            if start + tail > total {
+            let sought = pair.now + seek_lead(drop - run);
+            if start + tail > total || f64::from(start) < sought {
                 continue;
             }
             let w = Way { start, run };
@@ -315,6 +341,26 @@ mod tests {
         let off = played(&l.plan, &to, 100.3, 134.0, 64) - secs;
         assert!(off.abs() * 136.0 / 60.0 < 0.1, "{off} s off");
         assert!(l.plan.why.ends_with("timed so the drop lands on midnight"));
+    }
+
+    /// **The next's ride to its own tempo is timed too**: echoed out of a
+    /// track at 134, a next of 136 plays 8 beats at 134, 64 riding, and the
+    /// rest at 136; blended, all of them at 134.
+    #[test]
+    fn the_ride_after_an_echo_out_is_timed() {
+        let clock = |blended| Clock {
+            now: 0.0,
+            bpm: 134.0,
+            ride_at: 4.0,
+            own: 136.0,
+            synced: true,
+            blended,
+        };
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-3, "{a} for {b}");
+        near(clock(false).run_seconds(208, 134.0), 92.0265);
+        near(clock(false).run_seconds(40, 134.0), 17.8570);
+        near(clock(true).run_seconds(67, 134.0), 30.0);
+        near(clock(false).run_seconds(4, 134.0), 1.7910);
     }
 
     /// **Too little time for any nudge to reach it**: the drop as near as

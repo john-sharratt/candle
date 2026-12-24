@@ -22,7 +22,8 @@ pub enum Move {
     Start { deck: u8 },
     /// Stop a deck if it is playing.
     Stop { deck: u8 },
-    /// Sync a deck to the master if its tempo differs from the master's.
+    /// Sync a deck's tempo and beat to the deck on air, made the master, if
+    /// rekordbox does not light it as synced.
     Match { deck: u8 },
     /// Play a deck at its track's own tempo: its beat sync off if lit, its
     /// tempo fader reset — for a next too far in tempo to meet the playing

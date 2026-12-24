@@ -45,7 +45,7 @@ use crate::deck::tree::{route, same_name, Item, Route};
 use crate::library::streams::stream_id;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::Fault;
-use crate::rekordbox::spotify_log::{newly, WHY};
+use crate::rekordbox::spotify_log::newly;
 
 /// How often memory is looked at while a key's effect is waited for.
 const POLL_MS: u64 = 50;
@@ -1071,6 +1071,18 @@ impl<K: Keys> MidiHands<K> {
         Err(Fault::NoEffect(NOTHING.into()))
     }
 
+    /// Whatever row is selected in the list showing loaded to `deck`; the
+    /// row.
+    pub fn load_showing(&mut self, deck: u8) -> Result<Row, Fault> {
+        let row = self
+            .keys
+            .listed()
+            .and_then(|b| b.selected_row().cloned())
+            .ok_or_else(|| Fault::NotFound("a row selected in the list showing".into()))?;
+        self.load_selected(deck, &row)?;
+        Ok(row)
+    }
+
     /// The selected row of the list showing, `row`, loaded to `deck` as
     /// [`MidiHands::load`] loads a playlist's. Pressed even when the deck
     /// shows a song so titled: that may be another recording.
@@ -1105,8 +1117,8 @@ impl<K: Keys> MidiHands<K> {
     /// refusal then: a refusal logged since is the fault.
     fn given(&mut self, before: &Option<String>) -> Result<(), Fault> {
         match newly(before, &self.keys.refused()) {
-            true => Err(Fault::Refused(WHY.into())),
-            false => Ok(()),
+            Some(why) => Err(Fault::Refused(why.into())),
+            None => Ok(()),
         }
     }
 
@@ -1182,6 +1194,7 @@ mod tests {
     use crate::rekordbox::scenario::load::ready_to_load;
     use crate::rekordbox::scenario::runner::run;
     use crate::rekordbox::scenario::target::parse;
+    use crate::rekordbox::spotify_log::FAILED;
 
     fn song(title: &str, artist: &str) -> Song {
         Song {
@@ -1306,7 +1319,7 @@ mod tests {
         let poison = song("Poison", "Adam Sellouk");
         for asked in 1..=2 {
             let failed = load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap_err();
-            assert_eq!(failed, Fault::Refused(WHY.into()));
+            assert_eq!(failed, Fault::Refused(FAILED.into()));
             assert_eq!(h.keys.refusals, asked);
         }
         assert_eq!(deck(&h, 2), None);
@@ -1435,6 +1448,20 @@ mod tests {
             )
             .to_string()
         );
+    }
+
+    /// **The row selected in the list showing goes to a deck as it is**, no
+    /// key but the load pressed.
+    #[test]
+    fn the_row_selected_is_loaded() {
+        let mut h = hands();
+        h.load_target(&parse("Spotify/NYE 2027/Rihanna").unwrap(), 2)
+            .unwrap();
+        let before = h.keys.pressed.len();
+        let r = h.load_showing(1).unwrap();
+        assert_eq!(r.title, "Love Without Tragedy");
+        assert_eq!(deck(&h, 1), Some("Love Without Tragedy"));
+        assert_eq!(h.keys.pressed[before..], [Button::Load(1)]);
     }
 
     /// **A survey reads every playlist of both a source's tabs into the
@@ -1643,7 +1670,7 @@ mod tests {
     fn the_runner_makes_the_browser_ready_by_keys() {
         let mut h = hands();
         let pact = song("The Pact", "Anyma");
-        let goals = ready_to_load(Source::Spotify, &pact);
+        let goals = ready_to_load(Source::Spotify, "NYE Next", &pact);
         assert!(run(&goals[1..], &Blind, &mut [&mut h], &|_| {}).is_ok());
         assert_eq!(h.keys.place(), "NYE Next");
         let b = h.keys.look(true).unwrap().list.unwrap();
