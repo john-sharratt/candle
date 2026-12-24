@@ -17,7 +17,7 @@
 pub mod book;
 pub mod file;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -50,12 +50,20 @@ const GREETED_FOR: Duration = Duration::from_secs(24 * 3_600);
 /// The most clients remembered as met.
 const MOST_GREETED: usize = 50_000;
 
+/// A client met with a known fingerprint.
+struct Met {
+    /// The campaign it was learned for.
+    campaign: String,
+    /// When it was said so, unix seconds.
+    at: u64,
+}
+
 struct State {
     book: Book,
     /// Whether a campaign changed since the file was written.
     dirty: bool,
-    /// When each client met with a known fingerprint was said so, unix seconds.
-    greeted: HashMap<Key, u64>,
+    /// Each client met with a known fingerprint in the last day.
+    greeted: HashMap<Key, Met>,
 }
 
 /// The campaigns, and where they are kept.
@@ -117,19 +125,38 @@ impl Campaigns {
         let mut s = self.lock();
         let known = s.book.known(prints)?;
         let first = match s.greeted.get(&key) {
-            Some(at) => now.saturating_sub(*at) >= GREETED_FOR.as_secs(),
+            Some(met) => now.saturating_sub(met.at) >= GREETED_FOR.as_secs(),
             None => true,
         };
         if first {
             if s.greeted.len() >= MOST_GREETED {
                 let horizon = now.saturating_sub(GREETED_FOR.as_secs());
-                s.greeted.retain(|_, at| *at > horizon);
+                s.greeted.retain(|_, met| met.at > horizon);
             }
             if s.greeted.len() < MOST_GREETED {
-                s.greeted.insert(key, now);
+                let met = Met {
+                    campaign: known.campaign.clone(),
+                    at: now,
+                };
+                s.greeted.insert(key, met);
             }
         }
         Some((known, first))
+    }
+
+    /// Every client that spends `campaign`'s token budget (§8b): its issuers
+    /// and exits, and each client met with its fingerprint in the last day,
+    /// since an exit carries the print before it carries anyone's token.
+    pub fn clients(&self, campaign: &str) -> HashSet<Key> {
+        let s = self.lock();
+        let mut clients = s.book.clients(campaign);
+        clients.extend(
+            s.greeted
+                .iter()
+                .filter(|(_, met)| met.campaign == campaign)
+                .map(|(k, _)| *k),
+        );
+        clients
     }
 
     /// Write the campaigns to their file at unix `now` if one changed,
@@ -139,7 +166,7 @@ impl Campaigns {
         let campaigns = {
             let mut s = self.lock();
             let horizon = now.saturating_sub(GREETED_FOR.as_secs());
-            s.greeted.retain(|_, at| *at > horizon);
+            s.greeted.retain(|_, met| met.at > horizon);
             let forgot = s.book.forget(now);
             if !s.dirty && !forgot {
                 return;
@@ -200,6 +227,31 @@ mod tests {
     fn a_time_is_written_in_utc() {
         assert_eq!(utc(1_797_620_569), "2026-12-18T19:02:49Z");
         assert_eq!(utc(0), "1970-01-01T00:00:00Z");
+    }
+
+    /// **A campaign's budget is spent by its issuers, its exits and whoever
+    /// is met with its fingerprint**; a client that carried another print is
+    /// none of them, and one met a day ago is let go.
+    #[test]
+    fn a_client_met_by_the_print_is_the_campaigns() {
+        let c = Campaigns::default();
+        for n in 1..=LEARNED_AT {
+            c.replay(&replaying(n));
+        }
+        let mut theirs: HashSet<Key> = (1..=LEARNED_AT).map(|n| replaying(n).exit).collect();
+        theirs.insert(replaying(1).issuer);
+        assert_eq!(c.clients("actor-0000000a"), theirs);
+        let met = Key::V4(0xcb00_7163);
+        c.known(met, &[H], 5_000).unwrap();
+        assert!(c
+            .known(Key::V4(0xcb00_7164), &["ge11nn05enus_other"], 5_000)
+            .is_none());
+        let mut with_met = theirs.clone();
+        with_met.insert(met);
+        assert_eq!(c.clients("actor-0000000a"), with_met);
+        assert_eq!(c.clients("actor-0000000b"), HashSet::new());
+        c.keep(5_000 + GREETED_FOR.as_secs());
+        assert_eq!(c.clients("actor-0000000a"), theirs);
     }
 
     /// **A client met with a known fingerprint is said so once a day.**

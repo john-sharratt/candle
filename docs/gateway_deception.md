@@ -143,7 +143,8 @@ show what the client does and to trace a token it hands on, and too few to be
 worth harvesting. The ops assistant and its MCP server (§10, §10a) still answer
 a spent client: an agent talking is the observation, and they mint nothing. The
 door still reads every request for tokens, so a spent client bringing one back
-is logged as any other.
+is logged as any other. A client met by a campaign's fingerprint spends the
+campaign's budget besides its own actor's (§8b).
 
 **Why not at the TCP level.** The cheapest tarpit of all advertises a zero
 receive window or drips a byte at a time below HTTP. It cannot be used here:
@@ -524,6 +525,19 @@ that never resemble the harvester. So a harvest is first-class
   deceive a request that did nothing: a fingerprint is shared by every client
   of the same HTTP stack, and through Cloudflare by every visitor of the same
   browser.
+- **Met on the campaign's budget.** A request deceived while carrying a learned
+  fingerprint draws on one budget of sixty-four tokens (§4) shared by its own
+  actor, the campaign's issuers and exits, and every client met with the
+  campaign's fingerprint in the last day (`Campaigns::clients`); once it is
+  spent, the client is refused plainly. A residential exit carries the print
+  before it carries anyone's token, so until then it is an actor of its own: on
+  2026-12-23 the 12-18 campaign came back, its harvester was held to 64 tokens,
+  and its exits took 1,019 more, 965 of them after the gateway had logged that
+  exit as carrying the print. Sharing the budget links nobody — a print is no
+  proof of one operator — and touches no client that is not already being
+  deceived; an unrelated scanner with the same print gets the plain refusal
+  sooner. Who was met is held in memory, and is met again at its next request
+  after a restart.
 - **Never learned from, never applied to** a signed-in caller, the
   household, an address in Cloudflare's ranges (its prints are Cloudflare's),
   or a client whose last visit read as a person's (§9, remembered a day): such
