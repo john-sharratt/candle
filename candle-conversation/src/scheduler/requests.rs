@@ -10,6 +10,7 @@
 //! gap. The prefill backlog is the sum of the queued and in-flight units that
 //! have not yet run, and it is read by the large-batch trigger.
 
+use super::section_heads::HeadRoot;
 use super::*;
 use candle_nn::kv_cache::KvSide;
 
@@ -586,6 +587,14 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<Option<ExportedState>, ConversationError>>,
     },
 
+    /// Read the knowledge base of `conversation`'s substrate behind `root`: the
+    /// heads of the sections its range places are computed behind that prompt
+    /// (`section_heads`). Fire-and-forget; a later one replaces it.
+    SetHeadRoot {
+        conversation: Conversation,
+        root: HeadRoot,
+    },
+
     /// Recover a previously-persisted section directly from the redo
     /// log instead of running a fresh prefill.  Used when an ingest
     /// caller has computed a section's content-addressed stream id
@@ -912,6 +921,7 @@ impl SchedulerRequest {
             Self::SeedRecurrentFromLineage { .. } => "req:seed_recurrent_from_lineage",
             Self::MemoryCatchUp { .. } => "req:memory_catch_up",
             Self::BranchCheckpointPass { .. } => "req:branch_checkpoint_pass",
+            Self::SetHeadRoot { .. } => "req:set_head_root",
             Self::RestoreSection { .. } => "req:restore_section",
             Self::RestoreSections { .. } => "req:restore_sections",
             Self::RetireSections { .. } => "req:retire_sections",

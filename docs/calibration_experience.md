@@ -53,22 +53,21 @@ reasoning finds and uses is kept as **experience** that live reprojections draw 
 **One change from production.** A section's question is asked as a normal conversation under
 the production projection, with that section **forced in at top-1** of the first reading's order.
 
-**What top-1 means, and only at the opening.** The range is held in relevance order with the
-strongest section at the top, the seat beside the question and nearest the decoded tokens
+**What top-1 means, and only at the opening.** The opening's sections enter with the
+strongest at the top, the seat beside the question and nearest the decoded tokens
 (`placed_section_layout.md` §3.2). The run's section is its **lead**:
 - **Placed.** At the question's first reading the lead is added to the three phases' choice
   (`choose_first_reading_files`), ahead of everything chosen. A full range makes room from its
   far end, as any entry does.
 - **At the top.** After the first reading's rates seed the hit momentum
   (`Substrate::files_read_first`), the lead takes the highest momentum there, above every
-  rated section's. The opening, ordered whole by momentum, puts it beside the question. The
-  sections the three phases chose fill the rest of the range in their own order, the gaps
-  around it included.
+  rated section's. The opening's sections enter in order of momentum, which puts it beside the
+  question, the others in front of it.
 - **Held through the start of the thinking.** From the opening through the first N = 128 decoded
-  tokens of the thinking block, the lead stays locked at the top, beside the question. The first
-  steps would otherwise reorder it by rates taken before the model has begun reasoning about it.
+  tokens of the thinking block, the lead stays locked in the range. The first
+  steps would otherwise send it out by rates taken before the model has begun reasoning about it.
   The early reasoning window (`reasoning_widen::EARLY_REASONING`, 64 tokens) falls inside the
-  hold: what it brings in fills around the lead, which stays where it is. While held:
+  hold: what it brings in enters after the lead, which stays where it is. While held:
   - its momentum folds as any section's, so it is released at the momentum the decode gave it;
   - no step counts toward its eviction.
 - **Ordinary from then on.** It is neither pinned nor mandatory:

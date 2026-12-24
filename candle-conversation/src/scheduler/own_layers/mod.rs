@@ -29,6 +29,7 @@ mod span;
 mod splice;
 
 pub(super) use prefill::{OwnPrefill, OwnSection};
+pub(super) use refusal::waits_for_ground;
 pub(super) use span::own_layer_end;
 pub(crate) use span::OWN_KV_LAYERS;
 pub(super) use splice::splice_own_layers;

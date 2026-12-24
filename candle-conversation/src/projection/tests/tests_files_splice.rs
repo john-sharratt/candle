@@ -145,6 +145,8 @@ fn resolver(
             }
         }
         set.set_scope(scope);
+        // Placed by the last question: this projection opens the next one's.
+        set.opened = false;
     }
     let mut mock = MockResolver::new();
     mock.files = Some(set);
@@ -326,12 +328,11 @@ fn a_pinned_knowledge_base_holds_its_file_whole_or_nothing() {
     assert!(empty.scope.is_none(), "an empty pin keeps no range");
 }
 
-/// **Pinned files sit in relevance order, not the pin's**: a pinned in
-/// front of b, but a (900) stronger than b (100), so a takes the top beside
-/// the question and b the front; with no momentum to rank them the pin's
-/// order stands, its last file at the top.
+/// **Pinned files sit in the pin's order, whatever ranks them**: a pinned in
+/// front of b keeps the front though stronger, and b stands beside the
+/// question.
 #[test]
-fn pinned_files_sit_in_relevance_order() {
+fn pinned_files_sit_in_the_pins_order() {
     let b = Builder::from_yaml(YAML).unwrap();
     let fa = record("candle/a.rs", &[(1, 10)]);
     let fb = record("candle/b.rs", &[(1, 10)]);
@@ -342,21 +343,40 @@ fn pinned_files_sit_in_relevance_order() {
         &[(fa.key(), 900.0), (fb.key(), 100.0)],
         vec![],
     );
-    let pin = FilesPin::Only([fa.section_keys(), fb.section_keys()].concat());
-    mock.files.as_mut().unwrap().pin = pin.clone();
+    mock.files.as_mut().unwrap().pin =
+        FilesPin::Only([fa.section_keys(), fb.section_keys()].concat());
     let splice = files_splice(b.schema(), &mock, |_| 0, true, true);
-    assert_eq!(splice.order(), vec![fb.key(), fa.key()]);
+    assert_eq!(splice.order(), vec![fa.key(), fb.key()]);
     let chunk = |path: &str| m[&chunk_name(path, "b", LineSpan { first: 1, last: 10 })];
     assert_eq!(
         ids(&splice.segments),
-        vec![chunk("candle/b.rs"), chunk("candle/a.rs")]
+        vec![chunk("candle/a.rs"), chunk("candle/b.rs")]
     );
-    let (mut unranked, _) = resolver(&b, &records, &[], vec![]);
-    unranked.files.as_mut().unwrap().pin = pin;
-    assert_eq!(
-        files_splice(b.schema(), &unranked, |_| 0, true, true).order(),
-        vec![fa.key(), fb.key()]
+}
+
+/// **Of a pin larger than the range, the files nearest the question are
+/// placed**: a, b and c at 100 tokens each in a 250-token range — a, the
+/// furthest, is left out, and b and c keep the pin's order.
+#[test]
+fn a_pin_larger_than_the_range_keeps_what_is_nearest_the_question() {
+    let yaml = YAML.replace(
+        "  sections:\n    - id: alpha\n      content: \"alpha\"\n",
+        concat!(
+            "  items:\n",
+            "    - kind: section\n      id: alpha\n      content: \"alpha\"\n",
+            "    - kind: collection\n      name: files\n",
+            "      selection: { kind: always_visible }\n",
+            "      range: { tokens: 250 }\n      sections: []\n",
+        ),
     );
+    let b = Builder::from_yaml(&yaml).unwrap();
+    let [fa, fb, fc] = ["a", "b", "c"].map(|f| record(&format!("candle/{f}.rs"), &[(1, 10)]));
+    let records = [fa.clone(), fb.clone(), fc.clone()];
+    let (mut mock, _) = resolver(&b, &records, &[], vec![]);
+    mock.files.as_mut().unwrap().pin =
+        FilesPin::Only(records.iter().flat_map(FileRecord::section_keys).collect());
+    let splice = files_splice(b.schema(), &mock, |_| 0, true, true);
+    assert_eq!(splice.order(), vec![fb.key(), fc.key()]);
 }
 
 /// **A pinned knowledge base is placed for a target whose layer declares no
@@ -427,11 +447,11 @@ layers:
     assert_eq!(sections[at + 1], first, "the file follows files_open");
 }
 
-/// **Kept sections and newcomers alike sit by relevance**: a at the top and
-/// b in front of it, b now stronger, and c, new and strongest — c takes the
-/// top, then b, then a at the front.
+/// **What is placed keeps its place and a newcomer enters beside the
+/// question**: a in front of b, a now the stronger, and c, new and weakest — c
+/// still stands last, and neither a nor b is passed (`docs/section_heads.md`).
 #[test]
-fn kept_sections_and_newcomers_sit_by_relevance() {
+fn a_newcomer_enters_after_what_is_placed() {
     let b = Builder::from_yaml(YAML).unwrap();
     let fa = record("candle/a.rs", &[(1, 10)]);
     let fb = record("candle/b.rs", &[(1, 10)]);
@@ -440,7 +460,7 @@ fn kept_sections_and_newcomers_sit_by_relevance() {
     let (mock, _) = resolver(
         &b,
         &records,
-        &[(fa.key(), 100.0), (fb.key(), 900.0), (fc.key(), 950.0)],
+        &[(fa.key(), 900.0), (fb.key(), 500.0), (fc.key(), 100.0)],
         vec![fa.key(), fb.key()],
     );
     assert_eq!(
@@ -450,9 +470,9 @@ fn kept_sections_and_newcomers_sit_by_relevance() {
 }
 
 /// **The mandatory files open a free knowledge base, whole and outside the
-/// caps, ordered like the rest, and the seed dial leaves them out**: m, bigger
-/// than the cap, is placed whole but, weaker than a, at the front, a's one
-/// section (under a 150-token cap) at the top; with the dial off, a alone; on a
+/// caps, at the range's front, and the seed dial leaves them out**: m, bigger
+/// than the cap, is placed whole at the front, a's one section (under a
+/// 150-token cap) beside the question; with the dial off, a alone; on a
 /// turn with no tools, the tool-free files alone, so m, which mentions tools,
 /// is left out. A pinned knowledge base holds its pin alone.
 #[test]
@@ -487,47 +507,57 @@ fn the_mandatory_files_open_a_free_knowledge_base() {
     assert_eq!(pinned.order(), vec![fa.key()]);
 }
 
-/// **The question's first reading orders the opening, the seed among the
-/// rest** (`docs/placed_section_layout.md` §3.2): scanned, a (900) sits
-/// beside the question over the mandatory m (10); the first reading's index
-/// read m's sections at 800 and 700 and a's at 100, so the opening lays a at
-/// the front and m beside the question, its sections in line order — its
-/// second, its last lines, at the top — as the first decode step would.
+/// **The question's first reading orders what it opens on, after the
+/// mandatory files** (`docs/placed_section_layout.md` §3.2): scanned, b (900)
+/// sits beside the question over a (500); the first reading's index read a's
+/// sections at 800 and 700, m's at 900 and b's at 100, so a stands beside the
+/// question in line order, b in front of it, and m at the range's front, where
+/// it stands for every conversation.
 #[test]
-fn the_first_reading_orders_the_opening_the_seed_among_the_rest() {
+fn the_first_reading_orders_the_opening_after_the_mandatory() {
     let b = Builder::from_yaml(YAML).unwrap();
-    let fm = record("candle/README.md", &[(1, 200), (201, 300)]);
-    let fa = record("candle/a.rs", &[(1, 10)]);
-    let records = [fm.clone(), fa.clone()];
-    let (mut mock, _) = resolver(&b, &records, &[(fm.key(), 10.0), (fa.key(), 900.0)], vec![]);
+    let fm = record("candle/README.md", &[(1, 100)]);
+    let fa = record("candle/a.rs", &[(1, 200), (201, 300)]);
+    let fb = record("candle/b.rs", &[(1, 10)]);
+    let records = [fm.clone(), fa.clone(), fb.clone()];
+    let (mut mock, _) = resolver(
+        &b,
+        &records,
+        &[(fa.key(), 500.0), (fb.key(), 900.0)],
+        vec![],
+    );
     mock.mandatory_files = MandatoryFiles {
         with_tools: vec!["candle/README.md".into()],
         without_tools: Vec::new(),
     };
     assert_eq!(
-        files_splice(b.schema(), &mock, |_| 150, true, true).order(),
-        vec![fm.key(), fa.key()],
+        files_splice(b.schema(), &mock, |_| 10_000, true, true).order(),
+        vec![fm.key(), fa.key(), fb.key()],
         "by the scan alone"
     );
     let rates: HashMap<SectionKey, f32> = [
-        (fm.section_key(0), 800.0),
-        (fm.section_key(1), 700.0),
-        (fa.section_key(0), 100.0),
+        (fa.section_key(0), 800.0),
+        (fa.section_key(1), 700.0),
+        (fm.section_key(0), 900.0),
+        (fb.section_key(0), 100.0),
     ]
     .into_iter()
     .collect();
     mock.files.as_mut().unwrap().observe_hits(&rates);
-    let read = files_splice(b.schema(), &mock, |_| 150, true, true);
-    assert_eq!(read.order(), vec![fa.key(), fm.key()]);
+    let read = files_splice(b.schema(), &mock, |_| 10_000, true, true);
     assert_eq!(
         read.sections,
-        vec![fa.section_key(0), fm.section_key(0), fm.section_key(1)],
-        "front to top: a, then m in line order beside the question"
+        vec![
+            fm.section_key(0),
+            fb.section_key(0),
+            fa.section_key(0),
+            fa.section_key(1)
+        ]
     );
 }
 
 /// **A file's sections compete apart** (`docs/placed_section_layout.md`
-/// §3.5c): a's first section (900) takes the top, b (500) enters in front of
+/// §3.5c): a's first section (900) takes the top, b (500) stands in front of
 /// it, and a's second (100) no longer fits the 200-token cap — the placed
 /// runs are b, a, and each names only what it placed.
 #[test]

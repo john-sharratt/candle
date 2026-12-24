@@ -37,13 +37,6 @@ pub const P_UNLOCK: f32 = 0.7;
 /// seat at 5% of the range's attention while one at 19% sat below it.
 pub const KEEP_OF_LOCKED: f32 = 0.5;
 
-/// How far an unlocked section's share must pass the one above it before it
-/// takes its place: a twentieth of the range's attention. The mildly read
-/// sections' shares, 3–6% each, swing by two hundredths a step on BlackWorld
-/// (2026-11-28), and at that margin the range was laid out again on nearly
-/// every step.
-pub const REORDER_SHARE: f32 = 0.05;
-
 /// The share of an even split under which a placed section counts a step
 /// toward leaving: a quarter of `1 / n`.
 pub const EVICT_OF_EVEN: f32 = 0.25;

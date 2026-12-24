@@ -167,12 +167,11 @@ Admission into the lock and release from it work as follows:
 | Nucleus to lock | `P_LOCK` 0.5 | The smallest set of sections holding half the attention locks |
 | Nucleus to stay | `P_UNLOCK` 0.7 | A locked section stays while it is within the 0.7 nucleus |
 | Share kept | `KEEP_OF_LOCKED` 0.5 | ...and while it holds at least half the share it locked at |
-| Reorder margin | `REORDER_SHARE` 0.05 | Unlocked sections swap only past a 5% share difference |
 | Eviction | `EVICT_OF_EVEN` 0.25 | A placed section under a quarter of an even share (`1/n`) counts a step toward leaving; a candidate enters only at a rate that would hold the weakest locked share |
 | Engagement | — | Nothing locks unless the mean placed rate is at least the step's chance rate |
 
-Code: `candle-conversation/src/files/scope/nucleus.rs` and `range_scope.rs`
-(`reorder_locked`). Built in 5aa6b4941, a1ee94d4b, 8555b5473 and b38b1272a.
+A locked section keeps its place against eviction; nothing placed is reordered
+(`docs/section_heads.md`). Code: `candle-conversation/src/files/scope/nucleus.rs`. Built in 5aa6b4941, a1ee94d4b, 8555b5473 and b38b1272a.
 
 **Normalization of small kinds.** A file's score is read against the spread
 of its own extension's scores (`kind_z`). A kind with fewer than eight

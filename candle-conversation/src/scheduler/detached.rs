@@ -136,6 +136,7 @@ impl SchedulerRequest {
             | Self::ArenaReverse { .. }
             | Self::ArenaForward { .. }
             | Self::BranchCheckpointPass { .. }
+            | Self::SetHeadRoot { .. }
             | Self::RestoreSection { .. }
             | Self::RestoreSections { .. }
             | Self::RetireSections { .. }
@@ -165,6 +166,7 @@ impl SchedulerRequest {
             Self::NewSequence { conversation, .. }
             | Self::NewEphemeralSequence { conversation, .. }
             | Self::ResumeSequence { conversation, .. }
+            | Self::SetHeadRoot { conversation, .. }
             | Self::RestoreSection { conversation, .. }
             | Self::RestoreSections { conversation, .. }
             | Self::RetireSections { conversation, .. }

@@ -186,146 +186,66 @@ in all of them, whatever the dials, the tools mode or the journal hold.
 
 ### 3.2 Order, growth and removal
 
-**The range is held by file, in relevance order, always**: a file's placed
-sections stand together in **line order** — its earliest lines furthest from
-the question, its last nearest — as section *k* is sealed directly above
-sections 1…*k*−1 (§3.5b), and the **files** are ordered by significance: the
-file whose strongest section is strongest at the top, beside the question
-(*Lost in the Middle*: a long context's start and end are read best; the end
-is what the question is nearest), each weaker file further from it. A file
-ranks by its strongest section, so a large file of mildly read sections does
-not outrank one read hard in one place. Nothing is exempt — the mandatory seed
-files are ordered like every other file, and sink back from the question as
-they stop being read (`files/scope/range_scope.rs`, `RangeScope::reorder_locked`).
+**What enters goes in beside the question, after everything placed, and nothing
+placed is passed or reordered** (`files/scope/range_scope.rs`). Each placed
+section is read under a **head**, its first tokens computed behind what is
+placed before it (`docs/section_heads.md`). Appending makes a newcomer the only
+section whose head has to be computed; an order that moved would have each
+section behind the change computed again.
 
-- **The first token reads the best order there is.** A new question is read
-  twice (`docs/hit_driven_projection.md` §7.4). The first reading prefills it
-  against the range as it stands, the mandatory files among the placed
-  sections, and the index's hits on each section are **the range's first
-  step**: their rates are taken whole into the files set's hit momentum
-  (`Substrate::files_read_first`). The opening projection then orders the
-  range by that momentum before the second prefill (`files_splice`,
-  `FilesSet::order_score`, `RangeScope::reorder`). So the second prefill and
-  the first decoded token already read the order the first decode step would
-  give, with the section the question read most beside it, and the first
-  steps move only what the decode reads differently. A section the index has
-  not read this question is ordered by its scan momentum (the provenance
-  scan's fold, §3.4), taken off its 0–1000 band into 0–1, so nearly every
-  section the index reads ranks above it. A pinned knowledge base — a
-  test's or a calibration's frame, or the files a chat request names
-  (`knowledge_base`) — is never scanned (`FilesSet::scanned`): the pin says
-  what is placed and its sections never leave, the pin's own order stands
-  for a section the index has not read, its last section beside the
-  question, and the index's rates order the rest, so it too opens with the
-  question's strongest beside it and costs no scan of the corpus.
-- **The decode reorders it every step.** Each section's **hit momentum** is
-  an exponential average of its hit rate (§3.4), held on the
-  files set beside the range (`FilesSet::hits`, `files/scope/momentum.rs`). A
-  section's first rate this question is taken whole, from the first reading
-  or else from the first step that rates it, so the order locks on at once.
-  After that each step moves it a quarter of the way toward its rate
-  (`MOMENTUM_KEEP` 0.75). A new question starts it afresh
-  (`FilesSet::clear_withheld`), so the last question's reading does not hold
-  the order for this one. Each reprojection boundary's projection orders the
-  range by it (`FilesSet::reorder_range`), so a file the decode locks onto is
-  drawn to the top at the next boundary and stays there while it is read, and
-  one it stops reading sinks back over several. A file passes the one above it only
-  when its strongest section's momentum beats that one's by more than
-  `REORDER_SHARE` (5%) of the range's attention — the placed sections' momenta
-  summed — so neighbours a hair apart do not trade places step after step: the mildly read sections'
-  shares, 3–6% each, swing by two hundredths a step, and at a 2% margin the
-  range was laid out again on nearly every step. Ordered
-  with no margin, two neighbours traded places at nearly every projection of
-  a deep thinking turn, ~420 relayouts a minute (BlackWorld, 2026-12-22). Any
-  change is laid onto the slot at the next wave (§4.4); positions are applied
-  at read time, so moving a sealed section costs no prefill.
-- **The nucleus of the range's attention is locked to its positions, by
-  file.** Each placed file's momentum is its placed sections' momenta summed,
-  and the files' momenta are taken as shares of their sum — the range's
-  attention, normalized to 1 (`files/scope/nucleus.rs`,
-  `FilesSet::placed_file_momenta`). The nucleus at `p` is the fewest strongest
-  files that together hold `p` of it: one file when the decode reads one hard,
-  several when it reads several, and a file read across several sections
-  locks as readily as one read hard in one. A file locks — every placed
-  section of it, at the file's share (`FilesSet::relock`) — when it enters the
-  nucleus at `P_LOCK` (0.5), at the share it holds then, and stays locked
-  while within the one at `P_UNLOCK` (0.7), so one on the edge does not flip
-  in and out, and while it keeps `KEEP_OF_LOCKED` (half) of the share it
-  locked at: with only the wider nucleus to hold it, a
-  section that locked beside the question held that seat at 5% of the
-  range's attention while one at 19% sat below it (BlackWorld, 2026-11-28). While the range is read, on the mean, no more than the selection reads
-  the whole slot, nothing is locked: a share of almost nothing would lock the
-  largest of it. A share is a proportion of what the range is read with,
-  whatever the prompt's length, the selection's budget or the model, so the
-  two proportions hold on every one. A locked file keeps the top its highest
-  section stands at, so its K/V — and the relative distances the decode is
-  reading it across — do not move under the reading
-  (`RangeScope::reorder_locked`). A locked file that gains a section takes it
-  in line order: one earlier in the file goes below its sections and moves
-  nothing; one later goes above them and moves them down by its tokens, the
-  file's top kept, when the next boundary orders the range. A section that would push the next locked file down does
-  not enter while both are locked (`RangeScope::grows_into_locked`).
-  **A lock outlives the steps that read the range little.** The range goes in
-  and out of being read more than the slot from one step to the next — on
-  BlackWorld (2026-12-23) two consecutive samples in five differed — and each
-  such step locks nothing. So the files locked at the last step it was read
-  keep their places against every entry and reorder until a step reads it
-  again and locks afresh, or a new question comes (`FilesSet::keeps_place`).
-  A boundary reorders around the locks it starts with, and the step after it locks again,
-  so a file the decode has just begun to read hard climbs first and locks
-  where it arrives. Everything else moves around it: the
-  unlocked files, in relevance order and each whole, fill the gaps between the
-  locked ones from the top down, the strongest that fit into each and a file
-  too big for one going on to the next, and the rest lie packed below the last
-  locked one. A section that leaves beside a locked one leaves a hole that
-  nothing slides into, so the range fragments while sections are locked; a
-  strongly read newcomer fills the gap nearest the question it fits and
-  locks there itself. An entry never cuts a locked file, nor moves one it is
-  not a section of: at a step it takes empty positions alone
-  (`RangeScope::enter_free`), and a boundary's fill mid-answer makes its room in front of the lowest locked section
-  (`RangeScope::enter_locked`). A section unlocks once its momentum falls under the bar, and the next
-  reorder closes the range up around what is still locked. Without the lock,
-  per-step rates swing widely and a step moves a section a quarter of the way
-  to its rate, so the margin rarely held: the range was reordered, and the
-  slot rebuilt, on nearly every step (BlackWorld, 2026-11-28). The
-  proportions are measured: a range there held one to five sections read
-  hard, together a third to three fifths of its attention, a band of five to
-  ten read mildly, and a long tail; a bar on the band itself hovered in the
-  mild band and flipped it in and out of the lock, and the band's scale moved
-  with the selection's (16–25) within one run. The opening is not locked: it
-  is ordered whole by the first reading.
-- **What the decode asks for arrives at once, and space is cleared for it
-  ahead.** A section that comes into scope at a step enters the range's empty
-  positions, in front of everything placed, on that step
-  (`RangeScope::enter_free`): nothing placed moves or leaves for it, and it is
-  readable from the next step. The next boundary's projection takes it to its
-  rank. Everything else a step decides waits for that boundary, whose
-  projection lays the range out anyway (`scheduler/section_step.rs`):
-  - a section that fell out of scope leaves then, and the projection's order
-    closes its hole;
-  - **a sixteenth of the range is kept empty** (`ROOM_SHARE`): the weakest
-    sections by momentum leave, as evicted ones do, until it is
-    (`FilesSet::make_room`), so a full range gives up a little each cadence
-    rather than one section for each that arrives. None the decode is reading
-    goes, nor a mandatory one, nor a file's head before its file;
-  - the range is ordered, and the step after it takes the locks where the
-    files then stand.
+- **The range from its front**: its empty positions as a hole, the mandatory
+  files in their declared order, then the sections in the order they entered,
+  the last beside the question. A sealed section's rows are rotated where they
+  are read, so the hole growing or shrinking moves no K/V.
+- **Sections that enter together sit by file**, each file's in line order, the
+  file whose strongest section is strongest nearest the question
+  (`RangeScope::fill`). A section of a file already placed enters after it, not
+  into it: every section carries its own heading.
+- **The opening is ordered by the first reading.** A new question is read twice
+  (`docs/hit_driven_projection.md` §7.4). The first reading's rates are taken
+  whole into the files set's hit momentum (`Substrate::files_read_first`), and
+  the opening projection's picks enter in that order, a section the index has
+  not read this question ranked by its scan momentum below nearly all it has
+  (`FilesSet::order_score`). What the last question placed keeps its place, and
+  leaves only for room.
+- **A pinned knowledge base** — a test's, a calibration's frame, or the files a
+  chat request names (`knowledge_base`) — is never scanned
+  (`FilesSet::scanned`). It stands in the pin's own order, the last beside the
+  question, and its sections never leave.
+- **What the decode asks for arrives at once.** A section that comes into scope
+  at a step enters what is free on that step and is readable from the next.
+  Nothing leaves for it.
+- **What leaves is the weakest.** Each section's **hit momentum** is an
+  exponential average of its hit rate (§3.4; `files/scope/momentum.rs`): its
+  first rate this question taken whole, then a quarter of the way toward its
+  rate each step (`MOMENTUM_KEEP` 0.75), started afresh by a new question. At
+  each reprojection boundary a section that fell out of scope leaves, and the
+  weakest go until a sixteenth of the range is free (`ROOM_SHARE`,
+  `FilesSet::make_room`), so a full range gives up a little each cadence. A
+  boundary's own picks send out the weakest that is neither picked nor read for
+  what does not fit, at the opening alone; after it only what a tool asked for
+  enters at a boundary, and the rest of the set waits to be read
+  (`FilesSet::fill_range`). A mandatory section never leaves,
+  nor a file's head before its file. The range then closes over the holes.
+- **What the decode is reading is locked in.** Each placed file's momentum is
+  its sections' summed, taken as a share of the range's
+  (`files/scope/nucleus.rs`). The nucleus at `p` is the fewest strongest files
+  that together hold `p` of it. A file locks when it enters the nucleus at
+  `P_LOCK` (0.5), and stays locked while within the one at `P_UNLOCK` (0.7) and
+  holding half the share it locked at (`KEEP_OF_LOCKED`). While the range is
+  read, on the mean, no more than the selection reads the whole slot, nothing
+  locks; the files locked at the last step it was read keep their places until
+  a step reads it again (`FilesSet::keeps_place`). A locked file never leaves.
 
-  One that finds no room waits for the next boundary, 64 tokens at most.
-
-  *Replaced design:* every step's leaving, entry and reorder was laid out at the
-  next wave, and an entry into a full range pushed the weakest out. A codebase
-  tour's 360K-position range filled, and was laid out again 454 times in 4.5
-  minutes at 107 ms each, a fifth of the turn: 144 of the changes only
-  reordered what stood, and 55 only took something out (BlackWorld,
-  2026-12-23).
-
-The cost is the one the earlier append-only order avoided: a reorder moves
-placed sections under a reply, so a decoded token's distance to a section can
-change between steps. The margin keeps that to the moves relevance calls for.
-The momentum's rate and margin are the formula's two knobs and are tuned by
-measurement; the behaviour — strongest beside the question, reacting from the
-first step — is the design.
+*Replaced design:* the range was held strongest beside the question and
+reordered at every boundary, a newcomer entering at the far end and climbing to
+its rank, a margin and position locks keeping neighbours from trading places.
+It read each section as it was sealed, so an order cost nothing to change. With
+heads it would cost nearly all of them: 73–83% of an order survived a relayout
+counted from the question's end and 3–20% counted from the front (BlackWorld,
+2026-12-24). An answer file with its head is
+read farthest from the question as well as beside it (`docs/section_heads.md`
+§5).
 
 ### 3.3 Per layer
 
@@ -443,7 +363,7 @@ is a position range.
 provenance proposes the scan set from the unbounded corpus, the index
 reduces it to what is kept hot, and the index places the projection from the
 hot set. A member leaving the projection stays resident while it still ranks,
-so it can come back in front (§3.2) at the next step at device speed; one
+so it can come back (§3.2) at the next step at device speed; one
 leaving the resident set keeps its index rows while it stays scanned, so the
 shadow scan can still raise it.
 
@@ -914,7 +834,7 @@ in how the range fills and when anything leaves.
 
 | Rule | Order | Fills | Changes | Leaves |
 |---|---|---|---|---|
-| **By relevance** (§3.1–§3.5) | Its rank by momentum, strongest at the top | Strongest at the top, reordered every boundary | An entry at any step, into empty positions; the rest at a boundary | At a boundary, whose reorder closes its hole |
+| **By relevance** (§3.1–§3.5) | When it entered, those entering together strongest at the top | Appended beside the question | An entry at any step, into what is free; the rest at a boundary | At a boundary, the weakest by momentum; the range closes over its hole |
 | **By birth** (§3.7) | When it was written | Bottom up, each new piece after the newest | Appends only, during a request | Only between requests, the oldest first |
 
 What every piece of provenance is, today and under this design:
@@ -1101,9 +1021,9 @@ assigns it.
 ### 4.2 The index window
 
 Each layer's `IndexCache` places injected pages at a position, and the page
-list must ascend and not overlap (`PagedIndex::new`). Placing in front means
-**inserting at the start** of the list, which keeps it ascending; a hole is
-already legal. The candidate walk ("rows wholly below this query") reads
+list must ascend and not overlap (`PagedIndex::new`). A section entering beside
+the question is **inserted after** the range's last page, which keeps it
+ascending; a hole is already legal. The candidate walk ("rows wholly below this query") reads
 positions off the pages, so a query above the range sees every placed page in
 every layer. Per-layer scope means each layer's window holds its own pages.
 
@@ -1276,6 +1196,9 @@ context. A placed section's two contexts still differ in three ways:
   is sealed behind the sections before it, and the fill places sections
   without them (§3.5c).
 
+**The answer is `docs/section_heads.md`**: the first 1,024 tokens of each placed
+section are computed as the range's sections are read one after another. What follows is the record of the fault it answers.
+
 **It is the K/V alone, not the recurrence.** The deciding test is the
 sealed-fresh `reseal` arm (`docs/results/calibration_review_2026-12-04/README.md`
 §5). On one 52,724-token prompt, with production's recurrence, which never runs
@@ -1359,9 +1282,8 @@ carried:
 - **An edit from a placed section.** An edit made from a placed section by
   its part anchor and relative line numbers lands where it should, checked
   against the file.
-- **Order and throughput.** The placement record shows the range in
-  relevance order at every step — the section a question is about drawn to
-  the top within a few steps, the others sinking back — and no dialogue turn
+- **Order and throughput.** The placement record shows each newcomer beside
+  the question and nothing placed passed, and no dialogue turn
   or journal entry leaves within a request; no readback on the per-token path
   (`AGENTS.md` invariants 3–4); decode throughput within noise of today's.
 
@@ -1378,8 +1300,9 @@ carried:
   below the lowest placed one and kept its place, so no decoded token's
   distance to a section ever changed — but a section's place recorded when it
   came into scope, not its rank, and the seed held the top whatever was read.
-  The range now reorders every step by momentum, with a margin against
-  flapping (§3.2), as Attention Sorting reorders between passes.
+  The range was then reordered by momentum, as Attention Sorting reorders
+  between passes, and is append-only again now that each section's head is
+  computed where it is read (§3.2): what leaves is still chosen by momentum.
 - **Selective recompute** (CacheBlend). Recomputes the tokens whose sealed K/V
   deviates most from a full prefill. Complementary rather than an
   alternative: it is the most promising lever on §6.

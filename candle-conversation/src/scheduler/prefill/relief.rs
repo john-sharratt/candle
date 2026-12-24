@@ -479,7 +479,10 @@ impl Scheduler {
 
         let t = std::time::Instant::now();
         let mut report = crate::substrate::EvictionReport { count: 0, bytes: 0 };
-        let mut remaining = target_bytes;
+        // The section heads no slot at work places go first: they are kept only
+        // for a conversation that has not come yet.
+        report.bytes += self.shed_heads();
+        let mut remaining = target_bytes.saturating_sub(report.bytes);
         for conv in self.distinct_substrates() {
             if remaining == 0 {
                 break;

@@ -30,6 +30,9 @@ pub(in super::super) struct SlotState {
     /// an in-flight prefill/decode is attending. Lives on `SlotState` so it
     /// inherits the slot's lifecycle (removal + fork re-keying) for free.
     pub(in super::super) working_set: SlotWorkingSet,
+    /// The head each placed knowledge-base section is read under
+    /// (`section_heads`): kept while the section stays placed.
+    pub(in super::super) heads: PlacedHeads,
     /// The working set the current one replaced, held until this slot's next
     /// projection replaces it in turn ([`Self::set_working_set`]). Pinned with
     /// the current one, so a sealed unit this slot's projection dropped stays
@@ -499,6 +502,7 @@ impl SlotState {
         Self {
             pending_user_part: None,
             working_set: self.working_set.clone(),
+            heads: self.heads.clone(),
             // What the fork's own projections drop is the fork's to hold.
             previous_working_set: SlotWorkingSet::default(),
             glue_islands: self.glue_islands.clone(),
