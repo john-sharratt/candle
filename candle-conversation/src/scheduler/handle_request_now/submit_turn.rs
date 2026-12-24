@@ -1050,6 +1050,7 @@ impl Scheduler {
                 kv,
                 index,
                 own_chunks,
+                own_layers,
                 kept_side,
                 response_tx,
             } => {
@@ -1060,6 +1061,7 @@ impl Scheduler {
                     kv,
                     index,
                     &own_chunks,
+                    own_layers,
                     kept_side,
                 ));
                 true

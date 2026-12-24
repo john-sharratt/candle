@@ -21,6 +21,11 @@ pub struct TransplantFrom {
     /// and last tokens — computed in the prompt's context, the rest of it as
     /// sealed. Empty takes every chunk.
     pub own_chunks: Vec<usize>,
+    /// The KV layers `own_chunks` are kept on: those below this one, every
+    /// layer above taking the capture's. A layer's K/V depends on no layer
+    /// above it, so the slot then holds what a prefill run through the lowest
+    /// layers alone would leave. `None` keeps them on every layer.
+    pub own_layers: Option<usize>,
     /// With `kv`, the side every chunk it takes keeps of the slot's own: the
     /// patching run's split (`docs/kv_reading_adapter.md` §4) — the slot's own
     /// K under the capture's V tells the damage V carries, its own V under the

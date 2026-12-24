@@ -315,6 +315,7 @@ impl ConversationEngine {
                         kv: t.kv,
                         index: t.index,
                         own_chunks: t.own_chunks,
+                        own_layers: t.own_layers,
                         kept_side: t.kept_side,
                         response_tx: tx,
                     })

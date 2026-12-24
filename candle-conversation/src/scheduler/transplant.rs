@@ -134,11 +134,21 @@ pub(super) fn side_kept_chunks(
     Ok((out, whole))
 }
 
+/// The chunks KV layer `layer` keeps of the slot's own: `own` on the layers
+/// below `own_layers`, none above; `own` on every layer when `None`.
+pub(super) fn own_on_layer(own: &[usize], own_layers: Option<usize>, layer: usize) -> &[usize] {
+    match own_layers {
+        Some(n) if layer >= n => &[],
+        _ => own,
+    }
+}
+
 impl Scheduler {
     /// Give `slot`, holding the first `prompt_tokens` of the captured slot's
     /// prompt in the same windows, the capture's K/V for them (`kv`), its
     /// index pages for them (`index`), or both. With `kv`, the chunks
-    /// `own_chunks` names keep the slot's own K/V, and with `kept_side` every
+    /// `own_chunks` names keep the slot's own K/V on the KV layers below
+    /// `own_layers` ([`own_on_layer`]), and with `kept_side` every
     /// other keeps the slot's own side of it. The capture stays until it is
     /// released ([`SchedulerRequest::ReleaseCapture`]), so one described slot
     /// can be given to as many slots as ask for it.
@@ -151,6 +161,7 @@ impl Scheduler {
         kv: bool,
         index: bool,
         own_chunks: &[usize],
+        own_layers: Option<usize>,
         kept_side: Option<KvSide>,
     ) -> Result<(), ConversationError> {
         let cap = self
@@ -159,7 +170,8 @@ impl Scheduler {
             .ok_or_else(|| ConversationError::Channel(format!("no capture {capture}")))?;
         if kv {
             let backings = self.session.backings();
-            for (backing, sealed) in backings.iter().zip(&cap.layers) {
+            for (layer, (backing, sealed)) in backings.iter().zip(&cap.layers).enumerate() {
+                let own_chunks = own_on_layer(own_chunks, own_layers, layer);
                 let widths: Vec<usize> = sealed
                     .chunks
                     .iter()
@@ -297,6 +309,23 @@ mod tests {
         let none = mixed_chunks(&captured, &ours, 3, &[], window).unwrap();
         let names: Vec<&str> = none.iter().map(|c| c.0).collect();
         assert_eq!(names, vec!["c0", "c1", "c2"]);
+    }
+
+    /// **The kept chunks are the slot's own on the lowest layers alone** when
+    /// a count of layers is given, and on every layer when none is.
+    #[test]
+    fn the_kept_chunks_stop_at_the_layer_named() {
+        let own = [0, 4];
+        let kept = |layers: Option<usize>| -> Vec<usize> {
+            (0..4)
+                .map(|l| own_on_layer(&own, layers, l).len())
+                .collect()
+        };
+        assert_eq!(kept(None), vec![2, 2, 2, 2]);
+        assert_eq!(kept(Some(0)), vec![0, 0, 0, 0]);
+        assert_eq!(kept(Some(1)), vec![2, 0, 0, 0]);
+        assert_eq!(kept(Some(3)), vec![2, 2, 2, 0]);
+        assert_eq!(kept(Some(9)), vec![2, 2, 2, 2]);
     }
 
     /// **A kept chunk past the prompt, or in another window, is refused.**
