@@ -132,6 +132,11 @@ pub struct SealedFreshReq {
     /// As [`Self::anchor_head`], each section's last this many tokens.
     #[serde(default)]
     pub anchor_tail: usize,
+    /// The KV layers the anchors keep their fresh K/V on: those below this
+    /// one, as a prefill of the anchors through the lowest layers alone would
+    /// leave them. Absent keeps it on every layer.
+    #[serde(default)]
+    pub anchor_layers: Option<usize>,
     /// With the sealed K/V transplanted, the side every chunk keeps of the
     /// fresh prefill's own: the patching run (`docs/kv_reading_adapter.md`
     /// §4). Fresh K under the sealed V decodes what the damage V carries does;
@@ -917,6 +922,7 @@ impl SealedHalf {
                 index: req.fresh_index == Source::Sealed,
                 live_tail: req.live_tail,
                 own_chunks,
+                own_layers: req.anchor_layers,
                 kept_side: req.keep_fresh.map(Side::kv),
             });
         let one_pass = req.fresh_recurrent == Recurrent::Fresh

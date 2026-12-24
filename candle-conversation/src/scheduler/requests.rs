@@ -478,7 +478,8 @@ pub(crate) enum SchedulerRequest {
     /// slot's prompt in the same chunk windows — that slot's K/V for them
     /// (`kv`), its index pages for them (`index`), or both, from the capture
     /// its description named. With `kv`, the chunks `own_chunks` names keep
-    /// the slot's own K/V, and every other keeps the slot's own `kept_side`
+    /// the slot's own K/V on the KV layers below `own_layers` — every layer
+    /// when `None` — and every other keeps the slot's own `kept_side`
     /// when one is named. The capture stays for further transplants until it
     /// is released.
     Transplant {
@@ -488,6 +489,7 @@ pub(crate) enum SchedulerRequest {
         kv: bool,
         index: bool,
         own_chunks: Vec<usize>,
+        own_layers: Option<usize>,
         kept_side: Option<KvSide>,
         response_tx: Sender<Result<(), ConversationError>>,
     },

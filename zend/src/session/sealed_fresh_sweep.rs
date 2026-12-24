@@ -21,6 +21,11 @@ pub struct AnchorSweepReq {
     pub heads: Vec<usize>,
     /// The tails swept, in tokens.
     pub tails: Vec<usize>,
+    /// The depths swept: the anchors kept fresh on this many of the lowest KV
+    /// layers ([`SealedFreshReq::anchor_layers`]). Empty keeps them on every
+    /// layer.
+    #[serde(default)]
+    pub layers: Vec<usize>,
 }
 
 /// One cell of the grid, against the reference.
@@ -28,6 +33,8 @@ pub struct AnchorSweepReq {
 pub struct AnchorCell {
     pub head: usize,
     pub tail: usize,
+    /// The lowest KV layers the anchors were kept on; `None` for every layer.
+    pub layers: Option<usize>,
     /// Chunks kept from the fresh prefill.
     pub anchored_chunks: usize,
     /// What the anchored fresh side decoded.
@@ -59,6 +66,14 @@ pub fn grid(heads: &[usize], tails: &[usize]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The depths of a sweep: each of `layers`, or every layer when none is asked.
+pub fn depths(layers: &[usize]) -> Vec<Option<usize>> {
+    if layers.is_empty() {
+        return vec![None];
+    }
+    layers.iter().map(|&n| Some(n)).collect()
+}
+
 /// The characters `a` and `b` share before they part.
 pub fn common_prefix_chars(a: &str, b: &str) -> usize {
     a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count()
@@ -82,22 +97,26 @@ impl ZendSession {
             ..req.base.clone()
         })?;
         let mut cells = Vec::new();
-        for (head, tail) in grid(&req.heads, &req.tails) {
-            let run = half.fresh(&SealedFreshReq {
-                fresh_kv: Source::Sealed,
-                anchor_head: head,
-                anchor_tail: tail,
-                ..req.base.clone()
-            })?;
-            let agrees_for = common_prefix_chars(&run.fresh_text, &reference.fresh_text);
-            cells.push(AnchorCell {
-                head,
-                tail,
-                anchored_chunks: run.anchored_chunks,
-                same_as_reference: run.fresh_text == reference.fresh_text,
-                agrees_for,
-                text: run.fresh_text,
-            });
+        for layers in depths(&req.layers) {
+            for (head, tail) in grid(&req.heads, &req.tails) {
+                let run = half.fresh(&SealedFreshReq {
+                    fresh_kv: Source::Sealed,
+                    anchor_head: head,
+                    anchor_tail: tail,
+                    anchor_layers: layers,
+                    ..req.base.clone()
+                })?;
+                let agrees_for = common_prefix_chars(&run.fresh_text, &reference.fresh_text);
+                cells.push(AnchorCell {
+                    head,
+                    tail,
+                    layers,
+                    anchored_chunks: run.anchored_chunks,
+                    same_as_reference: run.fresh_text == reference.fresh_text,
+                    agrees_for,
+                    text: run.fresh_text,
+                });
+            }
         }
         Ok(AnchorSweep {
             sealed_text: half.sealed_text(),
@@ -123,6 +142,13 @@ mod tests {
         assert!(grid(&[], &[1]).is_empty());
     }
 
+    /// **No depth asked is every layer, once.**
+    #[test]
+    fn no_depth_asked_is_every_layer() {
+        assert_eq!(depths(&[]), vec![None]);
+        assert_eq!(depths(&[1, 4]), vec![Some(1), Some(4)]);
+    }
+
     /// **The shared prefix counts characters up to the first that differs.**
     #[test]
     fn the_shared_prefix_stops_at_the_first_difference() {
@@ -136,11 +162,12 @@ mod tests {
     #[test]
     fn the_sweep_reads_its_grid_beside_the_base_request() {
         let req: AnchorSweepReq = serde_json::from_str(
-            r#"{"question":"q","n":8,"file":"a/b","heads":[0,32],"tails":[64]}"#,
+            r#"{"question":"q","n":8,"file":"a/b","heads":[0,32],"tails":[64],"layers":[1,2]}"#,
         )
         .unwrap();
         assert_eq!(req.heads, vec![0, 32]);
         assert_eq!(req.tails, vec![64]);
+        assert_eq!(req.layers, vec![1, 2]);
         assert_eq!(req.base.file.as_deref(), Some("a/b"));
     }
 }

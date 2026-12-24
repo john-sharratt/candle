@@ -387,6 +387,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// **A member sealed again after its generation is retired is read by the
+    /// scan again.** Retired, it has no window; declared, sealed and written
+    /// again, its window is the new seal's, in this process and in the next.
+    #[test]
+    fn a_retired_member_sealed_again_is_scanned_again() {
+        let dir = tmp_dir("resealed");
+        let stream = {
+            let conv = open(&dir);
+            let stream = seal(&conv);
+            conv.persist_section_chunks(stream, &grid()).unwrap();
+            assert_eq!(conv.read().wide_sig_window(stream).unwrap().len(), 3);
+
+            conv.retire_section_generation(stream, "test").unwrap();
+            assert!(conv.read().wide_sig_window(stream).is_none());
+
+            assert_eq!(seal(&conv), stream);
+            conv.persist_section_chunks(stream, &grid()).unwrap();
+            assert_eq!(conv.read().readable_sig_window(stream).unwrap().len(), 3);
+            conv.flush_writer();
+            stream
+        };
+        let reopened = open(&dir);
+        assert_eq!(
+            reopened.read().readable_sig_window(stream).unwrap().len(),
+            3
+        );
+        assert!(reopened.section_stream_is_persisted(stream));
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **As above, for a member an earlier process sealed**: the generation
+    /// retired is one read back from the log.
+    #[test]
+    fn a_reloaded_member_retired_and_sealed_again_is_scanned_again() {
+        let dir = tmp_dir("reloaded-resealed");
+        let stream = {
+            let conv = open(&dir);
+            let stream = seal(&conv);
+            conv.persist_section_chunks(stream, &grid()).unwrap();
+            conv.flush_writer();
+            stream
+        };
+        {
+            let conv = open(&dir);
+            assert!(conv.section_stream_is_persisted(stream));
+            conv.retire_section_generation(stream, "test").unwrap();
+            assert!(!conv.section_stream_is_persisted(stream));
+            assert_eq!(seal(&conv), stream);
+            conv.persist_section_chunks(stream, &grid()).unwrap();
+            assert_eq!(conv.read().readable_sig_window(stream).unwrap().len(), 3);
+            conv.flush_writer();
+        }
+        let reopened = open(&dir);
+        assert!(reopened.section_stream_is_persisted(stream));
+        assert_eq!(
+            reopened.read().readable_sig_window(stream).unwrap().len(),
+            3
+        );
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// **The held map keeps a later seal's signatures over a failed write's.**
     #[test]
     fn a_failed_write_does_not_displace_a_later_seal() {
