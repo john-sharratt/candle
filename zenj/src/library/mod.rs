@@ -3,11 +3,13 @@
 //! crates it is filed in ([`crates`]) and those crates on Spotify
 //! ([`spotify_crates`]), what Zen knows of it ([`tags`]), the kept library
 //! ([`store`]), and the passes that build it ahead of the night ([`sync`]),
-//! a Spotify stream's analysis found by its file ([`streams`]).
+//! a Spotify stream's analysis found by its file ([`streams`]), the night's
+//! ranked songs filed without a sync ([`ranked`]).
 
 pub mod crates;
 pub mod energy;
 pub mod matching;
+pub mod ranked;
 pub mod spotify_crates;
 pub mod store;
 pub mod streams;

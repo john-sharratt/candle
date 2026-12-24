@@ -46,7 +46,8 @@ pub struct Ranked {
 pub struct Ranking {
     tracks: Vec<Ranked>,
     shape: Shape,
-    /// Each rank by the Spotify track `songs.yaml` says is played there.
+    /// Each rank by the Spotify track `songs.yaml` says is played there, or
+    /// that was studied for it.
     by_id: HashMap<String, u32>,
     /// Each rank by its first artist and exact title.
     by_title: HashMap<String, u32>,
@@ -194,13 +195,17 @@ impl Ranking {
         Ok(r)
     }
 
-    /// When each ranked song is sung, from what was `studied` of it.
+    /// Which track each ranked song is, and when it is sung, from what was
+    /// `studied` of it.
     fn hear(&mut self, studied: &[Studied]) {
         let of: HashMap<&str, &Studied> = studied.iter().map(|s| (s.song.as_str(), s)).collect();
         for t in &self.tracks {
             let Some(s) = of.get(t.song.as_str()) else {
                 continue;
             };
+            if let Some(id) = &s.id {
+                self.by_id.entry(id.clone()).or_insert(t.rank);
+            }
             let (Some(length), sung) = (s.length_ms, stretches(s)) else {
                 continue;
             };
@@ -239,7 +244,7 @@ impl Ranking {
         &self.tracks
     }
 
-    /// `p`'s rank: the one `songs.yaml` gives its Spotify track, else, when
+    /// `p`'s rank: the one its Spotify track is played at, else, when
     /// the ranking names its song, the rank of its mix, else the song's
     /// first.
     pub fn rank_of(&self, p: &Profile) -> Option<u32> {

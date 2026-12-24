@@ -238,6 +238,14 @@ Spotify stream names it by its id or alias (`spotify:track:<id>`, §4.2). Only a
 chosen for the night (`Library::playable`), so a Spotify crate is analysed in rekordbox before the
 night as a TIDAL one is.
 
+**The night's ranked songs are filed without a sync** (`zenj library ranked`, `library::ranked`): a sync
+files what people like most, asks Spotify for every track and rewrites the crates, and a song ranked
+for the night need be on nobody's list. With the playlist open in rekordbox, each ranked song with an
+id and an analysis is a track of the library: named as rekordbox lists it, which is what a load looks
+for, its grid, phrases and cues the analysis's, its energy its card's, tagged with its stage's names and
+liked by those `songs.yaml` says it is for. ZenJ reads the library at its start, so it is restarted
+after.
+
 TIDAL is driven through its official API v2 (`openapi.tidal.com/v2`, JSON:API, user login with
 OAuth; scopes `playlists.read`, `playlists.write`, `search.read`, `collection.read`). There is no
 maintained Rust client, so `zenj` has its own small one, written against TIDAL's published OpenAPI

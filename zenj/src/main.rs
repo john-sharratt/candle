@@ -86,7 +86,8 @@ use zenj::events::{Events, Kind};
 use zenj::hands::Hands;
 use zenj::http::router;
 use zenj::library::crates::crates_of;
-use zenj::library::streams::analyse_streams;
+use zenj::library::ranked::{file_ranked, Analyses};
+use zenj::library::streams::{analyse_streams, found as found_streams};
 use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{spotify_crates, tags, Library};
 use zenj::lights::decks::view;
@@ -300,6 +301,11 @@ enum OffsetsCmd {
 enum LibraryCmd {
     Sync,
     Analyse,
+    /// The night's ranked songs filed in the library with rekordbox's
+    /// analysis of each, named as the playlist open in rekordbox lists them
+    /// (`library::ranked`); run from the repository's root. Spotify is not
+    /// asked.
+    Ranked,
     /// Ask Zen what it knows of each track not yet tagged.
     Tag,
     /// rekordbox's library rows whose title or artist holds `words`, as the
@@ -490,6 +496,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Login { account }) => runtime()?.block_on(sign_in(&config, &account)),
         Some(Cmd::Library(LibraryCmd::Sync)) => runtime()?.block_on(sync(&config)),
         Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
+        Some(Cmd::Library(LibraryCmd::Ranked)) => file_ranked_songs(&config),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Library(LibraryCmd::Measured { id, section })) => {
@@ -1430,6 +1437,36 @@ fn take_in_analyses(config: &Config) -> anyhow::Result<()> {
         println!("{line}");
     }
     println!("{}", studied::said(&all));
+    Ok(())
+}
+
+/// `zenj library ranked` (`library::ranked`).
+fn file_ranked_songs(config: &Config) -> anyhow::Result<()> {
+    let (_, ranking, all) = ranked_songs(config)?;
+    let rows = open_rows(config)?.ok_or_else(|| {
+        anyhow!("open the night's playlist in rekordbox: its rows name the songs")
+    })?;
+    let mut lib = Library::load(&config.library_path()).map_err(|e| anyhow!(e))?;
+    let share = config.rekordbox.dir.join("share");
+    let streams = Streams::load(&config.state.join(study::FILE)).map_err(|e| anyhow!(e))?;
+    let analyses = Analyses {
+        share: &share,
+        files: &found_streams(&share),
+        streams: &streams,
+    };
+    let done = file_ranked(&mut lib, &all, &ranking, &rows, &analyses, &config.names());
+    lib.save(&config.library_path()).map_err(|e| anyhow!(e))?;
+    for line in done.waiting.iter().chain(&done.failed) {
+        println!("{line}");
+    }
+    println!(
+        "{} ranked songs filed, {} waiting, {} failed; {} of the library's {} tracks can be played",
+        done.analysed,
+        done.waiting.len(),
+        done.failed.len(),
+        lib.playable().len(),
+        lib.tracks.len()
+    );
     Ok(())
 }
 
