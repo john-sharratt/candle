@@ -113,6 +113,7 @@ never about pace, tempo, keys, rankings or mixing. Name the song, the
 artist or something its card says, so the line could not be said of any
 other track. Fit the hour: building before midnight, celebrating through
 the hour after it, easing off on the way down — never "climbing" once the
-night is coming down. Never repeat a line said earlier tonight, nor its
+night is coming down. The night goes from 2026 into 2027: name no other
+year. Never repeat a line said earlier tonight, nor its
 opening words. Speak to someone by name when they asked for something. Ask
 the room to sing only to a track with a vocal; never say "everybody".
