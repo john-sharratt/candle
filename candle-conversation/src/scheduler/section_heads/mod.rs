@@ -27,6 +27,8 @@ mod prefill;
 pub(super) mod runs;
 pub(super) mod store;
 
+use std::time::Duration;
+
 pub(crate) use build::HeadRoot;
 pub(super) use chain::headed_stamp;
 pub(super) use runs::HeadRuns;
@@ -40,3 +42,7 @@ pub(super) const HEAD_TOKENS: usize = 1024;
 /// The lowest KV layers a head is computed on: every one the 35B's trunk
 /// reads. Its eleventh is the drafter's own.
 pub(super) const HEAD_KV_LAYERS: usize = 10;
+
+/// How long after a layout last asked after a slot's heads they are still
+/// needed, idle or not: longer than a turn is laid out again or admitted in.
+pub(super) const HEADS_REST: Duration = Duration::from_secs(60);

@@ -20,7 +20,8 @@ use crate::error::ConversationError;
 use crate::files::scope::{Place, RangeScope};
 use crate::files::{PlacedFile, SectionKey};
 use crate::projection::{
-    files_relayout, ProjectionSegment, ResolvedSection, SealedKind, SectionId, TurnKey,
+    files_relayout, Conversation, ProjectionSegment, ResolvedSection, SealedKind, SectionId,
+    TurnKey,
 };
 use crate::sequence_handle::SequenceId;
 
@@ -71,6 +72,25 @@ pub(super) fn placed_runs(
 }
 
 impl Scheduler {
+    /// What `view_id`'s slot is about to be laid out from, for the heads of the
+    /// layouts one drain owes to be read together
+    /// ([`Self::read_together`]): its slot, its substrate and its range as the
+    /// files set holds it. `None` for a view with no turn or range.
+    pub(super) fn relayout_ask(
+        &self,
+        view_id: SequenceId,
+    ) -> Option<(SequenceId, Conversation, Vec<ProjectionSegment>)> {
+        let policy = self.turn_reading(view_id)?.policy;
+        let slot = self.turn_views.get(&view_id)?.parent_id;
+        let segments = {
+            let read = policy.substrate.read();
+            let scope = read.files_set_of(policy.target.timeline)?.scope.as_ref()?;
+            let wanted: HashSet<SectionKey> = scope.sections().map(|e| e.key).collect();
+            range_layout(scope, &held_sections(&read, &wanted))
+        };
+        Some((slot, policy.substrate.clone(), segments))
+    }
+
     /// Lay `view_id`'s slot out again for the range its files set holds now:
     /// the rebuild a reprojection runs ([`Self::reproject_rebuild`]) over the
     /// slot's last segments with the range rewritten, its projection event

@@ -45,6 +45,14 @@ pub(in super::super) struct HeadRuns {
 }
 
 impl HeadRuns {
+    /// Whether `slot` has a run the next section is read on by, not one that
+    /// has read [`RUN_SECTIONS`].
+    pub(super) fn reads_on(&self, slot: SequenceId) -> bool {
+        self.slots
+            .get(&slot)
+            .is_some_and(|(run, _)| run.chain.streams().len() < RUN_SECTIONS)
+    }
+
     /// The slots with a run.
     pub(super) fn slots(&self) -> impl Iterator<Item = SequenceId> + '_ {
         self.slots.keys().copied()

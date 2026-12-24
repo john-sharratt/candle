@@ -33,6 +33,8 @@ pub(in super::super) struct SlotState {
     /// The head each placed knowledge-base section is read under
     /// (`section_heads`): kept while the section stays placed.
     pub(in super::super) heads: PlacedHeads,
+    /// When a layout last asked after them.
+    pub(in super::super) heads_asked: Option<Instant>,
     /// The working set the current one replaced, held until this slot's next
     /// projection replaces it in turn ([`Self::set_working_set`]). Pinned with
     /// the current one, so a sealed unit this slot's projection dropped stays
@@ -503,6 +505,7 @@ impl SlotState {
             pending_user_part: None,
             working_set: self.working_set.clone(),
             heads: self.heads.clone(),
+            heads_asked: self.heads_asked,
             // What the fork's own projections drop is the fork's to hold.
             previous_working_set: SlotWorkingSet::default(),
             glue_islands: self.glue_islands.clone(),

@@ -11,6 +11,10 @@
 //! that ends inside a chunk ends its pass, and the next starts a chunk of its
 //! own: every head keeps the chunk windows its section was sealed in.
 //!
+//! **Several runs read side by side.** The conversations that owe a layout at one
+//! drain each bring a section or two, and a forward costs nearly the same for
+//! two sections as for sixteen, so their runs ride one pass, each a row of it.
+//!
 //! Each pass's heads are quantized into the store and the run given the store's
 //! copies, so a kept run holds no rows of its own.
 
@@ -23,7 +27,7 @@ use super::overlay::{head_extent, leading};
 use super::runs::Run;
 use super::store::PlacedHeads;
 
-/// One section riding the pass being put together.
+/// One section riding a pass.
 struct Riding {
     placed: Placed,
     stored: Arc<Vec<SealedSequence>>,
@@ -32,28 +36,55 @@ struct Riding {
     tokens: usize,
 }
 
+/// One run, the sections it is to read, and the heads it has named.
+pub(super) struct Lane {
+    pub(super) run: Run,
+    pub(super) conversation: Conversation,
+    pub(super) level: u8,
+    pub(super) sections: Vec<Placed>,
+    pub(super) heads: PlacedHeads,
+    /// How many of `sections` have ridden.
+    pub(super) read: usize,
+}
+
 impl Scheduler {
-    /// Read the heads of `sections` on `run`, in order, naming each in `heads`
-    /// once it is held.
-    pub(super) fn read_heads(
-        &mut self,
-        run: &mut Run,
-        conversation: &Conversation,
-        level: u8,
-        sections: &[Placed],
-        heads: &mut PlacedHeads,
-    ) -> Result<(), Unmade> {
-        let budget = self.prefill_pass_budget();
-        let mut riding: Vec<Riding> = Vec::new();
-        for &placed in sections {
-            let stored = sealed_of(conversation, placed.id)?;
-            let ids = conversation.read().section_tokens_of(placed.id);
-            let (chunks, tokens) = stored.first().map_or((0, 0), head_extent);
-            let rows: usize = riding.iter().map(|r| r.tokens).sum();
-            if rows + tokens > budget {
-                self.read_pass(run, level, &mut riding, heads)?;
+    /// Read every lane's sections, in each lane's order, naming each in the
+    /// lane's heads once it is held.
+    pub(super) fn read_lanes(&mut self, lanes: &mut [Lane]) -> Result<(), Unmade> {
+        loop {
+            let mut left = self.prefill_pass_budget();
+            let mut riding: Vec<Vec<Riding>> = Vec::with_capacity(lanes.len());
+            for lane in lanes.iter_mut() {
+                riding.push(self.board(lane, &mut left, riding.iter().all(Vec::is_empty))?);
             }
-            riding.push(Riding {
+            if riding.iter().all(Vec::is_empty) {
+                return Ok(());
+            }
+            self.read_pass(lanes, riding)?;
+        }
+    }
+
+    /// The next of `lane`'s sections the pass takes, `left` the tokens it has
+    /// room for: until one ends inside a chunk, and the first of an empty pass
+    /// (`first`) whatever its size.
+    fn board(
+        &self,
+        lane: &mut Lane,
+        left: &mut usize,
+        mut first: bool,
+    ) -> Result<Vec<Riding>, Unmade> {
+        let mut out = Vec::new();
+        while let Some(&placed) = lane.sections.get(lane.read) {
+            let stored = sealed_of(&lane.conversation, placed.id)?;
+            let ids = lane.conversation.read().section_tokens_of(placed.id);
+            let (chunks, tokens) = stored.first().map_or((0, 0), head_extent);
+            if tokens > *left && !first {
+                break;
+            }
+            first = false;
+            *left = left.saturating_sub(tokens);
+            lane.read += 1;
+            out.push(Riding {
                 placed,
                 stored,
                 ids,
@@ -61,82 +92,102 @@ impl Scheduler {
                 tokens,
             });
             if tokens % CHUNK_SIZE != 0 {
-                self.read_pass(run, level, &mut riding, heads)?;
+                break;
             }
         }
-        self.read_pass(run, level, &mut riding, heads)
+        Ok(out)
     }
 
-    /// One pass over the heads `riding`, which it empties.
-    fn read_pass(
-        &mut self,
-        run: &mut Run,
-        level: u8,
-        riding: &mut Vec<Riding>,
-        heads: &mut PlacedHeads,
-    ) -> Result<(), Unmade> {
-        if riding.is_empty() {
-            return Ok(());
-        }
-        let seq = run.seq.0;
+    /// One pass over the sections each lane has `riding`.
+    fn read_pass(&mut self, lanes: &mut [Lane], riding: Vec<Vec<Riding>>) -> Result<(), Unmade> {
         let (kv_layers, layer_end) = self.head_layers();
-        // What stands is not written into: the pass starts a chunk of its own.
-        self.session.trim_empty_tail_chunks(seq)?;
-        self.session.seal_writer_boundary(seq)?;
-        let first = self.session.sequence_block_count(seq).unwrap_or(0);
-        for r in riding.iter() {
-            for (backing, rows) in self
-                .session
-                .backings()
-                .iter()
-                .zip(r.stored.iter())
-                .skip(kv_layers)
-            {
-                backing.inject_sealed_at_tail(seq, &leading(rows, r.chunks, r.tokens))?;
+        let mut firsts = Vec::with_capacity(lanes.len());
+        let (mut seqs, mut inputs, mut widths) = (Vec::new(), Vec::new(), Vec::new());
+        for (lane, riding) in lanes.iter().zip(&riding) {
+            let seq = lane.run.seq.0;
+            if riding.is_empty() {
+                firsts.push(0);
+                continue;
             }
+            // What stands is not written into: the pass starts a chunk of its
+            // own.
+            self.session.trim_empty_tail_chunks(seq)?;
+            self.session.seal_writer_boundary(seq)?;
+            firsts.push(self.session.sequence_block_count(seq).unwrap_or(0));
+            for r in riding {
+                for (backing, rows) in self
+                    .session
+                    .backings()
+                    .iter()
+                    .zip(r.stored.iter())
+                    .skip(kv_layers)
+                {
+                    backing.inject_sealed_at_tail(seq, &leading(rows, r.chunks, r.tokens))?;
+                }
+            }
+            let ids: Vec<u32> = riding
+                .iter()
+                .flat_map(|r| r.ids[..r.tokens].iter().copied())
+                .collect();
+            inputs.push(Tensor::new(ids.as_slice(), &Device::Cpu).and_then(|t| t.unsqueeze(0))?);
+            seqs.push(seq);
+            widths.push(ids.len());
         }
-        let ids: Vec<u32> = riding
-            .iter()
-            .flat_map(|r| r.ids[..r.tokens].iter().copied())
-            .collect();
-        let mut residual = self.model.claim_residual(&self.session, ids.len())?;
-        let input = Tensor::new(ids.as_slice(), &Device::Cpu).and_then(|t| t.unsqueeze(0))?;
+        let mut residual = self
+            .model
+            .claim_residual(&self.session, widths.iter().sum())?;
         self.model.forward_wave(
             &mut self.session,
             &[],
             &[],
-            &[seq],
-            &[input],
+            &seqs,
+            &inputs,
             &[],
             &[],
             0,
             layer_end,
             Some(&mut residual),
         )?;
-        self.session.advance_sequence(seq, ids.len())?;
-        self.session.trim_empty_tail_chunks(seq)?;
-        self.session.seal_writer_boundary(seq)?;
+        for (&seq, &width) in seqs.iter().zip(&widths) {
+            self.session.advance_sequence(seq, width)?;
+            self.session.trim_empty_tail_chunks(seq)?;
+            self.session.seal_writer_boundary(seq)?;
+        }
+        for ((lane, riding), first) in lanes.iter_mut().zip(riding).zip(firsts) {
+            self.keep_read(lane, riding, first, kv_layers)?;
+        }
+        Ok(())
+    }
 
-        // Where each head's chunks stand on the run, and the ones to keep.
+    /// Hold the heads `lane`'s run read from block `first` on, and give the run
+    /// the store's copies in place of its own rows.
+    fn keep_read(
+        &mut self,
+        lane: &mut Lane,
+        riding: Vec<Riding>,
+        first: usize,
+        kv_layers: usize,
+    ) -> Result<(), Unmade> {
+        let seq = lane.run.seq.0;
         let mut at = first;
         let mut read: Vec<(SectionId, HeadKey, Range<usize>)> = Vec::with_capacity(riding.len());
         let mut made: Vec<(HeadKey, Vec<SealedSequence>)> = Vec::new();
-        for r in riding.drain(..) {
+        for r in riding {
             let blocks = at..at + r.chunks;
             at = blocks.end;
-            let key = run.chain.read(r.placed.stream, r.placed.held);
+            let key = lane.run.chain.read(r.placed.stream, r.placed.held);
             if !self.section_heads.holds(key) && made.iter().all(|(k, _)| *k != key) {
                 made.push((key, self.rows_of(seq, blocks.clone(), kv_layers, r.tokens)?));
             }
             read.push((r.placed.id, key, blocks));
         }
-        self.keep_heads(level, made)?;
+        self.keep_heads(lane.level, made)?;
         for (id, key, blocks) in read {
             let head = self.section_heads.get(key).unwrap_or_default();
             for (backing, rows) in self.session.backings().iter().zip(head) {
                 backing.splice_sequence_blocks(seq, blocks.start, blocks.end, rows)?;
             }
-            heads.insert(id, key);
+            lane.heads.insert(id, key);
         }
         Ok(())
     }

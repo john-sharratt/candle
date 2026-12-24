@@ -144,6 +144,14 @@ impl Scheduler {
         // view's `DecodeState` into the in-flight; does NOT fire the forward. A
         // re-layout prepares the same rebuild over the slot's last segments.
         let mut inflights: Vec<ReprojectInFlight> = Vec::new();
+        // The sections the re-layouts bring are read in shared passes first.
+        let t_relayouts = Instant::now();
+        let laid_out = relayouts.len();
+        let asks: Vec<_> = relayouts
+            .iter()
+            .filter_map(|&v| self.relayout_ask(v))
+            .collect();
+        self.read_together(&asks);
         let work = pending
             .into_iter()
             .map(|v| (v, false))
@@ -187,12 +195,15 @@ impl Scheduler {
             }
         }
         // The batch: every front's scan side by side, then each one's selection.
-        // A drain that prepared nothing — every view finished, read first or
-        // laid out alone — was no batch, and starts no cool-off.
+        // A drain that prepared nothing — every view finished or read first —
+        // was no batch, and starts no cool-off. One of re-layouts alone was:
+        // what comes due in the cool-off after it reads its sections together.
         if !fronts.is_empty() {
             let t_batch = Instant::now();
             prepared.extend(self.prepare_fronts(fronts));
             self.reprojection_cooloff.ran(t_batch, Instant::now());
+        } else if laid_out > 0 {
+            self.reprojection_cooloff.ran(t_relayouts, Instant::now());
         }
         for (view_id, prepared) in prepared {
             match prepared {
