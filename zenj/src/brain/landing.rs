@@ -1,8 +1,10 @@
 //! The midnight leg (§5.1): the plan that lands the midnight track's drop
 //! on 00:00:00, as a DJ times a countdown. The handover starts on a phrase
 //! of the playing track; the midnight track runs straight from a bar of its
-//! own to its drop, with no entry loop to hold it back, and when blended the
-//! blend ends on the drop, so the drop comes in alone and with its bass.
+//! own to its drop, with no entry loop to hold it back. When blended the
+//! blend ends on the drop, or, out of a track that is over before then, ahead
+//! of it, the midnight track's own build leading there: either way the drop
+//! comes in alone and with its bass.
 //! The beats from now to the drop rarely fill the seconds to midnight at
 //! the playing tempo, so the playing track is nudged, by a ride of at most
 //! [`NUDGE`], to the tempo at which they do. Of the phrases and entry bars
@@ -13,8 +15,8 @@
 use std::cmp::Reverse;
 
 use super::transition::{
-    build, first_bar, ride_beats, seconds, seek_lead, style, Enter, Pair, BLEND_MAX, BLEND_MIN,
-    LEAD,
+    build, first_bar, ride_beats, seconds, seek_lead, style, Enter, Pair, BLEND_DEFAULT, BLEND_MAX,
+    BLEND_MIN, LEAD,
 };
 use crate::plan::{Move, Plan, Step, Style};
 
@@ -45,39 +47,66 @@ fn synced(master: f32, own: f32) -> f32 {
 }
 
 /// One way to carry the drop: the playing track's phrase the next starts
-/// on, and the beats the next runs from there to its drop.
+/// on, the beats the next runs from there to its drop, and the playing
+/// track's beats the two are heard together for.
 #[derive(Debug, Clone, Copy)]
 struct Way {
     start: u32,
     run: u32,
+    together: u32,
+}
+
+impl Way {
+    /// The way from `start` over `run` beats out of a track of `total`:
+    /// `blended` to the drop, or, further from it than a blend lasts, for as
+    /// long as the playing track has left, [`BLEND_DEFAULT`] at most; else
+    /// heard together for [`TAIL`]. `None` when the playing track is over
+    /// before that.
+    fn new(start: u32, run: u32, total: u32, blended: bool) -> Option<Way> {
+        let left = total.checked_sub(start)?;
+        let together = match blended {
+            true if run <= BLEND_MAX => run,
+            true => (left / BLEND_MIN * BLEND_MIN).clamp(BLEND_MIN, BLEND_DEFAULT),
+            false => TAIL,
+        };
+        (together <= left).then_some(Way {
+            start,
+            run,
+            together,
+        })
+    }
+
+    /// Whether the next runs on alone to its drop.
+    fn alone(&self) -> bool {
+        self.run > self.together
+    }
 }
 
 /// What a way is timed by: the playing track at `bpm` on beat `now`, the
-/// ride starting on beat `ride_at`, the next's own tempo `own`, synced to
-/// the playing one or at its own, and blended to its drop or left alone
-/// [`TAIL`] beats in.
+/// ride starting on beat `ride_at`, and the next's own tempo `own`, synced
+/// to the playing one or at its own.
 struct Clock {
     now: f64,
     bpm: f32,
     ride_at: f64,
     own: f32,
     synced: bool,
-    blended: bool,
 }
 
 impl Clock {
-    /// The seconds the next takes over `run` beats from its start, the
+    /// The seconds the next takes from its start to its drop on way `w`, the
     /// playing track at `to`: at the tempo it is synced to while the two
     /// play, then, left alone short of its drop, riding to its own.
-    fn run_seconds(&self, run: u32, to: f32) -> f64 {
+    fn run_seconds(&self, w: Way, to: f32) -> f64 {
+        let run = w.run;
         let next = match self.synced {
             true => synced(to, self.own),
             false => self.own,
         };
         let (per_second, own) = (next as f64 / 60.0, self.own as f64 / 60.0);
-        let tail = TAIL as f64 * 60.0 / to as f64;
+        let tail = w.together as f64 * 60.0 / to as f64;
         let alone = run as f64 - tail * per_second;
-        if self.blended || alone <= 0.0 || (next - self.own).abs() <= STILL {
+        if !w.alone() || alone <= 0.0 || (next - self.own).abs() <= STILL {
             return run as f64 / per_second;
         }
         let ridden = ride_beats(next - self.own);
@@ -107,7 +136,7 @@ impl Clock {
             (self.ride_at - self.now) * 60.0 / self.bpm as f64
                 + ride
                 + after * 60.0 / to as f64
-                + self.run_seconds(w.run, to),
+                + self.run_seconds(w, to),
         )
     }
 
@@ -137,12 +166,12 @@ impl Clock {
     }
 }
 
-/// The beats of `run` from `start` of the playing track, and from `drop -
-/// run` of the next, that both are sung on.
+/// The beats the two are heard together for on way `w`, the next from its
+/// beat `drop - run`, that both are sung on.
 fn clash(pair: &Pair<'_>, w: Way, drop: u32) -> u32 {
     let both =
         |b: &u32| pair.from.sound.sings(w.start + b) && pair.to.sound.sings(drop - w.run + b);
-    (0..w.run).filter(both).count() as u32
+    (0..w.together).filter(both).count() as u32
 }
 
 /// The plan that lands `drop`, a beat of the next, `secs` from now, the
@@ -161,33 +190,31 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
         ride_at: first_bar(pair.now),
         own: pair.to.grid.bpm,
         synced: style != Style::FilterSweep,
-        blended: style == Style::Blend,
     };
-    let blended = clock.blended;
+    let blended = style == Style::Blend;
     let total = pair.from.beats();
     let runs: Vec<u32> = (0..=drop)
         .rev()
         .step_by(4)
         .map(|enter| drop - enter)
-        .filter(|&run| !blended || (BLEND_MIN..=BLEND_MAX).contains(&run))
+        .filter(|&run| !blended || run >= BLEND_MIN)
         .collect();
-    // The way that lands with the fewest voices together, then the least
-    // nudge; failing that, the one that misses by least.
+    // Of the ways that land, a blend that ends on the drop before one ahead
+    // of it, then the fewest voices together, then the least nudge; failing
+    // that, the one that misses by least.
+    let ahead = |w: &Way| Reverse(blended && w.alone());
     let mut best: Option<(Way, f32, f64, u32)> = None;
     for start in pair.from.boundaries() {
         if (start as f64) < pair.now + LEAD {
             continue;
         }
         for &run in &runs {
-            let tail = match blended {
-                true => run,
-                false => TAIL,
-            };
-            let sought = pair.now + seek_lead(drop - run);
-            if start + tail > total || f64::from(start) < sought {
+            if f64::from(start) < pair.now + seek_lead(drop - run) {
                 continue;
             }
-            let w = Way { start, run };
+            let Some(w) = Way::new(start, run, total, blended) else {
+                continue;
+            };
             let Some((to, miss)) = clock.tempo(w, secs) else {
                 continue;
             };
@@ -198,11 +225,19 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
             let better = best.is_none_or(|(b, t, m, v)| {
                 (
                     -miss,
+                    ahead(&w),
                     Reverse(voices),
                     -(to - bpm).abs(),
                     run,
                     Reverse(start),
-                ) > (-m, Reverse(v), -(t - bpm).abs(), b.run, Reverse(b.start))
+                ) > (
+                    -m,
+                    ahead(&b),
+                    Reverse(v),
+                    -(t - bpm).abs(),
+                    b.run,
+                    Reverse(b.start),
+                )
             });
             if better {
                 best = Some((w, to, miss, voices));
@@ -215,7 +250,8 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
         true => format!("{why}; timed so the drop lands on midnight"),
         false => format!("{why}; as near midnight as the nudge allows"),
     };
-    let mut plan = build(pair, style, why, w.start, w.run, &Enter::Run(drop - w.run));
+    let enter = Enter::Run(drop - w.run);
+    let mut plan = build(pair, style, why, w.start, w.together, &enter);
     if (to - bpm).abs() > STILL {
         plan.steps.push(Step {
             at: clock.ride_at,
@@ -250,8 +286,8 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::music::track::fixture::club;
-    use crate::music::Profile;
+    use crate::music::track::fixture::{club, track};
+    use crate::music::{PhraseKind, Profile};
 
     fn pair<'a>(from: &'a Profile, to: &'a Profile, now: f64) -> Pair<'a> {
         Pair {
@@ -298,9 +334,51 @@ mod tests {
             beat += tempo / 60.0 * dt;
             t += dt;
         }
-        let next = synced(tempo as f32, to.grid.bpm) as f64;
-        let run = drop as f64 - enter.unwrap_or(0.0);
-        t - (beat - plan.start) * 60.0 / tempo + run * 60.0 / next
+        // The next, synced until the blend is over, then ridden to its own.
+        let mut next = synced(tempo as f32, to.grid.bpm) as f64;
+        let own = plan.steps.iter().find_map(|s| match s.act {
+            Move::Ride {
+                deck: 2,
+                bpm,
+                seconds,
+            } => Some((bpm as f64 - next, seconds)),
+            _ => None,
+        });
+        let over = t + (plan.end - beat) * 60.0 / tempo;
+        let mut heard = enter.unwrap_or(0.0) + (beat - plan.start) * next / tempo;
+        let first = next;
+        while heard < drop as f64 {
+            if let Some((by, secs)) = own.filter(|_| t >= over) {
+                next = first + by * ((t - over) / secs).min(1.0);
+            }
+            heard += next / 60.0 * dt;
+            t += dt;
+        }
+        t - (heard - drop as f64) * 60.0 / next
+    }
+
+    /// **A track that is over long before midnight still lands it**: blended
+    /// out of one 115 s long, the next runs on alone through its build to a
+    /// drop 448 beats in, 230 s from now, and played out step by step is on
+    /// it within a tenth of a beat of midnight.
+    #[test]
+    fn a_track_over_before_midnight_is_blended_ahead_of_the_drop() {
+        use PhraseKind::*;
+        let from = club("from", 134.0, "8A", 0.8);
+        let phrases = [
+            (Intro, 0, 64),
+            (Up, 64, 448),
+            (Chorus, 448, 576),
+            (Outro, 576, 640),
+        ];
+        let to = track("to", 136.0, "8A", 0.85, 640, &phrases);
+        let l = land(&pair(&from, &to, 0.0), 134.0, 230.0, 448).unwrap();
+        assert!(l.lands, "{l:?}");
+        assert_eq!(l.plan.style, Style::Blend);
+        assert!(l.plan.end - l.plan.start >= 16.0);
+        assert!(l.plan.end <= 256.0, "over with the playing track");
+        let off = played(&l.plan, &to, 0.0, 134.0, 448) - 230.0;
+        assert!(off.abs() * 136.0 / 60.0 < 0.1, "{off} s off");
     }
 
     /// **The drop lands on the second, the handover on a phrase**: a 134
@@ -348,19 +426,26 @@ mod tests {
     /// rest at 136; blended, all of them at 134.
     #[test]
     fn the_ride_after_an_echo_out_is_timed() {
-        let clock = |blended| Clock {
+        let clock = Clock {
             now: 0.0,
             bpm: 134.0,
             ride_at: 4.0,
             own: 136.0,
             synced: true,
-            blended,
+        };
+        let runs = |run, together| {
+            let w = Way {
+                start: 0,
+                run,
+                together,
+            };
+            clock.run_seconds(w, 134.0)
         };
         let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-3, "{a} for {b}");
-        near(clock(false).run_seconds(208, 134.0), 92.0265);
-        near(clock(false).run_seconds(40, 134.0), 17.8570);
-        near(clock(true).run_seconds(67, 134.0), 30.0);
-        near(clock(false).run_seconds(4, 134.0), 1.7910);
+        near(runs(208, TAIL), 92.0265);
+        near(runs(40, TAIL), 17.8570);
+        near(runs(67, 67), 30.0);
+        near(runs(4, TAIL), 1.7910);
     }
 
     /// **Too little time for any nudge to reach it**: the drop as near as
@@ -399,6 +484,7 @@ mod tests {
         let w = |l: &Landing| Way {
             start: l.plan.start as u32,
             run: (l.plan.end - l.plan.start) as u32,
+            together: (l.plan.end - l.plan.start) as u32,
         };
         let sung =
             |from: u32, to: u32| [((from as f64 * 468.75) as u32, (to as f64 * 468.75) as u32)];

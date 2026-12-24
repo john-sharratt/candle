@@ -61,7 +61,9 @@ fn toward(here: u32, to: u32, done: &HashSet<u32>) -> Vec<u32> {
     r.into_iter().filter(|x| !done.contains(x)).collect()
 }
 
-fn walk(here: u32, goal: u32, left: i64, what: &str, done: &HashSet<u32>) -> Pace {
+/// The pace from `here` to `goal`, reached by `what`, `off` minutes away.
+fn walk(here: u32, goal: u32, off: i64, what: &str, done: &HashSet<u32>) -> Pace {
+    let left = ceil_div(off, TRACK_MIN).max(1);
     let u = toward(here, goal, done);
     let per = u.len() as f64 / if left == 0 { 1 } else { left } as f64;
     let i = ((per + 0.5) as usize).max(1);
@@ -70,7 +72,8 @@ fn walk(here: u32, goal: u32, left: i64, what: &str, done: &HashSet<u32>) -> Pac
         false => u[i.min(u.len()) - 1],
     };
     let say = format!(
-        "it should reach about #{goal} by {what}, {left} tracks away, with {} unplayed track{} between, so the next track should be about #{want} ({:+} places).",
+        "it should reach about #{goal} by {what}, {off} minutes and {left} track{} away, with {} unplayed track{} between, so the next track should be about #{want} ({:+} places).",
+        if left == 1 { "" } else { "s" },
         u.len(),
         if u.len() == 1 { "" } else { "s" },
         i64::from(want) - i64::from(here)
@@ -92,8 +95,7 @@ pub fn pace(now: i64, here: u32, done: &HashSet<u32>, shape: &Shape) -> Pace {
     let midnight = minutes(0, 0);
     let one = minutes(1, 0);
     if now < midnight {
-        let left = ceil_div(midnight - now, TRACK_MIN);
-        return walk(here, shape.midnight, left, "midnight", done);
+        return walk(here, shape.midnight, midnight - now, "midnight", done);
     }
     if now < one {
         let left = ceil_div(one - now, TRACK_MIN);
@@ -116,7 +118,7 @@ pub fn pace(now: i64, here: u32, done: &HashSet<u32>, shape: &Shape) -> Pace {
             .and_then(|i| high.get(i))
             .copied()
             .unwrap_or(1);
-        let mut w = walk(here, floor, left, "1:00", done);
+        let mut w = walk(here, floor, one - now, "1:00", done);
         w.say = format!(
             "it is the hour after midnight, but only {peak} tracks at the trance end (#{peak_lo} to #{top}) are unplayed for {left} tracks until 1:00, so the hold reaches down to #{floor}. Walk there evenly: the next track should be about #{} ({:+} places).",
             w.want,
@@ -124,8 +126,8 @@ pub fn pace(now: i64, here: u32, done: &HashSet<u32>, shape: &Shape) -> Pace {
         );
         return w;
     }
-    let left = ceil_div(minutes(3, 0) - now, TRACK_MIN).max(1);
-    walk(here, shape.end, left, "the end at 3:00", done)
+    let off = (minutes(3, 0) - now).max(0);
+    walk(here, shape.end, off, "the end at 3:00", done)
 }
 
 #[cfg(test)]
@@ -144,7 +146,7 @@ mod tests {
         let p = pace(minutes(23, 57), 249, &done([249]), &OF_307);
         assert_eq!(
             p.say,
-            "it should reach about #250 by midnight, 1 tracks away, with 1 unplayed track between, so the next track should be about #250 (+1 places)."
+            "it should reach about #250 by midnight, 3 minutes and 1 track away, with 1 unplayed track between, so the next track should be about #250 (+1 places)."
         );
         assert_eq!((p.goal, p.want), (Some(250), 250));
         // At 20:40 from #21: 200 minutes is 67 tracks for 229 ranks.
@@ -160,7 +162,7 @@ mod tests {
         let p = pace(minutes(23, 25), 216, &done(1..=216), &OF_307);
         assert_eq!(
             p.say,
-            "it should reach about #250 by midnight, 12 tracks away, with 34 unplayed tracks between, so the next track should be about #219 (+3 places)."
+            "it should reach about #250 by midnight, 35 minutes and 12 tracks away, with 34 unplayed tracks between, so the next track should be about #219 (+3 places)."
         );
         assert_eq!(p.toward.first(), Some(&217));
         let p = pace(
@@ -203,7 +205,7 @@ mod tests {
         let p = pace(minutes(1, 20), 165, &done([165]), &OF_307);
         assert_eq!(
             p.say,
-            "it should reach about #40 by the end at 3:00, 34 tracks away, with 125 unplayed tracks between, so the next track should be about #161 (-4 places)."
+            "it should reach about #40 by the end at 3:00, 100 minutes and 34 tracks away, with 125 unplayed tracks between, so the next track should be about #161 (-4 places)."
         );
     }
 }

@@ -431,8 +431,10 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   **The leg that lands the drop** (`brain::landing`) is timed as a DJ times a countdown. The
   handover starts on a phrase of the playing track, never past its end; the midnight track runs
   straight from a bar of its own (sought there, `Move::Seek`) to its drop, with no entry loop to
-  hold it back, and when blended the blend ends on the drop, so the drop comes in alone and with its
-  bass. The beats from now to the drop rarely fill the seconds to midnight at the playing tempo, so
+  hold it back. When blended the blend ends on the drop; out of a track that is over before then it
+  ends sooner, over at most 64 beats, and the midnight track's own build leads to its drop. Either
+  way the drop comes in alone and with its bass. A blend that ends on the drop is taken before one
+  that does not. The beats from now to the drop rarely fill the seconds to midnight at the playing tempo, so
   the playing track is nudged by a ride of at most 2% — and no more than it can ride before the
   handover — to the tempo at which they do; of the phrases and entry bars that could carry the drop,
   the one landing it with the least nudge is taken, or, when none can, the one missing by least,
@@ -658,9 +660,11 @@ playing track is left at the end of the first run of choruses past its second mi
 over before its next chorus, 16 bars at most. When it is still sung at the chorus's end, it is left
 instead at the next phrase nobody sings from for four bars, or four bars into one, up to 64 beats
 on; with neither, at the chorus's end. When all of that lies past three and a half minutes, it is
-left at the last phrase before then, no chorus, that nobody sings from, where there is one: a song
-whose choruses end late would else be played nearly whole. A pair that does not beat-mix plays the song out to its outro. So do the afternoon's
-songs, the midnight track, and the night's last: a song that lasts to the set's end is not followed.
+left at the last phrase before then that nobody sings from, one that is no chorus before one that is:
+a song whose choruses end late would else be played nearly whole. One sung over every phrase is
+waited on to four minutes, and past them left at the last phrase before three and a half with its
+voice turned out: 42 of the 441 songs measured had no other way out before 3:35. A pair that
+does not beat-mix plays the song out to its outro. So do the afternoon's songs, the midnight track, and the night's last: a song that lasts to the set's end is not followed.
 The next is chosen for when the playing track may be left (`Night::leaves_at`).
 
 The plan is data — a list of `(bar, beat, action)` — written before it runs. So it can be shown,
@@ -715,7 +719,8 @@ research agree on:
   more that, once left, the run from the entry point to its arrival ends as the blend does, and is
   left half way through its last pass (`Move::ExitLoop`, pressed only while the loop lamp is lit,
   since the same button relooped a deck not looping), its mids back with it. The blend lasts the
-  playing track's outro, however short the next one's lead-in.
+  playing track's outro, however short the next one's lead-in, or 16 bars at most out of a track
+  with no outro there.
 - **One bassline, one set of hats.** The next comes in with its bass out and its treble down, and
   both swap in one move, A's out and B's in together, on the phrase boundary nearest half way. Two
   basslines at once is the common way a blend turns to mud, and two sets of hats the way it turns to

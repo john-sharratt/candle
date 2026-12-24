@@ -25,7 +25,7 @@
 
 use super::entry::{entry, Entry};
 use crate::control::{Band, Button, Knob};
-use crate::music::{PhraseKind, Profile};
+use crate::music::{Phrase, PhraseKind, Profile};
 use crate::plan::{Move, Plan, Step, Style};
 
 /// The fewest beats between now and the transition's start: time to load,
@@ -36,7 +36,7 @@ pub const LEAD: f64 = 32.0;
 pub const BLEND_MIN: u32 = 16;
 pub const BLEND_MAX: u32 = 128;
 /// A blend's length when neither track's phrases say: 16 bars.
-const BLEND_DEFAULT: u32 = 64;
+pub const BLEND_DEFAULT: u32 = 64;
 /// A phrase, in beats: what a blend's length and its bass swap land on.
 const PHRASE: u32 = 16;
 /// Where a track's highs stand while the other's are up, and where the
@@ -110,6 +110,8 @@ pub const HEARD_MS: f64 = 120_000.0;
 /// How far into a track that beat-mixes it is left at the latest, where a
 /// phrase nobody sings from comes before that.
 const LONGEST_MS: f64 = 210_000.0;
+/// Past which a track is not waited on for a phrase nobody sings from.
+const LATEST_MS: f64 = 240_000.0;
 
 /// Where `track` may be left before its outro: the end of the first chorus
 /// to finish past `earliest` and past [`HEARD_MS`]. The crowd has had what
@@ -118,26 +120,29 @@ const LONGEST_MS: f64 = 210_000.0;
 /// four bars is taken instead, or four bars into one; with none near, the
 /// chorus's end stands and the voice is turned out ([`hush`]). When that chorus
 /// ends, or the outro starts, past [`LONGEST_MS`], the last phrase before then
-/// that nobody sings from is taken. None when no chorus is left to end there.
+/// that nobody sings from is taken, one that is no chorus before one that is;
+/// with none, and that end past [`LATEST_MS`], the last phrase before then,
+/// its voice turned out. None when no chorus is left to end there.
 pub fn early_out(track: &Profile, earliest: f64) -> Option<u32> {
     let from = earliest.max(track.grid.beat_at(HEARD_MS));
     let late = track.grid.beat_at(LONGEST_MS);
     let chorus = chorus_out(track, from);
     let leaves = chorus.unwrap_or_else(|| out_point(track, earliest, BLEND_DEFAULT));
     let within = |b: f64| b >= from && b <= late;
-    let sooner = || {
-        track
-            .phrases
-            .iter()
-            .rev()
-            .filter(|p| p.kind != PhraseKind::Chorus)
+    // The last phrase to start before then that `suits`.
+    let sooner = |suits: &dyn Fn(&Phrase) -> bool| {
+        let mut back = track.phrases.iter().rev();
+        back.find(|p| within(f64::from(p.start)) && suits(p))
             .map(|p| p.start)
-            .find(|&b| within(f64::from(b)) && quiet(track, b))
     };
-    match f64::from(leaves) > late {
-        true => sooner().or(chorus),
-        false => chorus,
+    if f64::from(leaves) <= late {
+        return chorus;
     }
+    let sung = f64::from(leaves) > track.grid.beat_at(LATEST_MS);
+    sooner(&|p| p.kind != PhraseKind::Chorus && quiet(track, p.start))
+        .or_else(|| sooner(&|p| quiet(track, p.start)))
+        .or_else(|| sooner(&|_| sung))
+        .or(chorus)
 }
 
 /// Whether nobody sings in `track` for four bars from beat `b`.
@@ -240,22 +245,17 @@ fn left_after(track: &Profile, start: u32) -> u32 {
 }
 
 /// The blend's length: the playing track's outro, within bounds, in whole
-/// phrases once there are two and whole bars below; with no phrases to go
-/// by, [`BLEND_DEFAULT`]; and no longer than the track has left. The next
+/// phrases once there are two and whole bars below; with no outro there,
+/// [`BLEND_DEFAULT`]; and no longer than the track has left. The next
 /// track's entry loop fills it, however short its lead-in.
 fn blend_len(from: &Profile, start: u32) -> u32 {
-    let outro = from
+    let len = from
         .phrases
         .iter()
         .find(|p| p.start == start && p.kind == PhraseKind::Outro)
-        .map(|p| p.beats())
-        .unwrap_or(left_after(from, start));
-    let len = match from.phrases.is_empty() {
-        true => BLEND_DEFAULT,
-        false => outro,
-    }
-    .min(left_after(from, start))
-    .clamp(BLEND_MIN, BLEND_MAX);
+        .map_or(BLEND_DEFAULT, |p| p.beats())
+        .min(left_after(from, start))
+        .clamp(BLEND_MIN, BLEND_MAX);
     match len >= 2 * PHRASE {
         true => len / PHRASE * PHRASE,
         false => len / 4 * 4,
@@ -980,8 +980,8 @@ mod tests {
 
     /// **A long song is left before three and a half minutes**: one at 120
     /// whose first chorus to end past two minutes ends at beat 520 is left
-    /// at the last phrase before beat 420 nobody sings from; sung over from
-    /// every one, at its chorus's end.
+    /// at the last phrase before beat 420 nobody sings from, or, sung over
+    /// from every one, at the last of them.
     #[test]
     fn a_long_song_is_left_sooner() {
         use PhraseKind::*;
@@ -994,10 +994,46 @@ mod tests {
         ];
         let long = track("long", 120.0, "8A", 0.6, 600, &phrases);
         assert_eq!(early_out(&long, 0.0), Some(320));
-        assert_eq!(early_out(&long, 330.0), Some(520));
+        assert_eq!(early_out(&long, 330.0), Some(384), "a chorus unsung");
+        assert_eq!(early_out(&long, 390.0), Some(520), "no phrase left");
         let sound = long.sound.clone().sung(&[(150_000, 200_000)], &long.grid);
         let sung = Profile { sound, ..long };
-        assert_eq!(early_out(&sung, 0.0), Some(520));
+        assert_eq!(early_out(&sung, 0.0), Some(384));
+    }
+
+    /// **One sung all the way is waited on for four minutes**: with its
+    /// chorus's end past them it is left at the last phrase before three and
+    /// a half, short of them at that end.
+    #[test]
+    fn a_song_sung_throughout_is_left_on_a_phrase() {
+        use PhraseKind::*;
+        let sung = |end| {
+            let phrases = [(Up, 0, 320), (Chorus, 320, end), (Outro, end, 600)];
+            let t = track("s", 120.0, "8A", 0.6, 600, &phrases);
+            let sound = t.sound.clone().sung(&[(0, 300_000)], &t.grid);
+            early_out(&Profile { sound, ..t }, 0.0)
+        };
+        assert_eq!(sung(520), Some(320));
+        assert_eq!(sung(460), Some(460));
+    }
+
+    /// **Out of a track with no outro a blend lasts 16 bars**, not all the
+    /// track has left; its outro is laid over whole.
+    #[test]
+    fn a_track_with_no_outro_is_blended_over_16_bars() {
+        use PhraseKind::*;
+        let ends = |kind| {
+            track(
+                "a",
+                128.0,
+                "8A",
+                0.8,
+                486,
+                &[(Up, 0, 352), (kind, 352, 486)],
+            )
+        };
+        assert_eq!(blend_len(&ends(Chorus), 352), 64);
+        assert_eq!(blend_len(&ends(Outro), 352), 128);
     }
 
     /// **A voice still up at the swap is turned out past the last line it

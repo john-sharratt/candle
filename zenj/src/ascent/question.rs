@@ -378,7 +378,7 @@ mod tests {
         );
         assert_eq!(
             q.user,
-            "It is 23:25. The night is at #346; it should reach about #382 by midnight, 12 tracks away, with 36 unplayed tracks between, so the next track should be about #349 (+3 places).
+            "It is 23:25. The night is at #346; it should reach about #382 by midnight, 35 minutes and 12 tracks away, with 36 unplayed tracks between, so the next track should be about #349 (+3 places).
 Played before it, most recent last:
   #311 David Guetta – Memories (energy 0.80, vocal)
   #325 La Roux – In For The Kill (energy 0.80, vocal)
@@ -443,7 +443,7 @@ Each track's card in the knowledge base says the rest.
         );
         assert_eq!(
             q.user,
-            "It is 23:00. The night is at #258; it should reach about #382 by midnight, 20 tracks away, with 124 unplayed tracks between, so the next track should be about #264 (+6 places).
+            "It is 23:00. The night is at #258; it should reach about #382 by midnight, 60 minutes and 20 tracks away, with 124 unplayed tracks between, so the next track should be about #264 (+6 places).
 Playing: Avicii – Hey Brother (#258) (energy 0.85, vocal).
 Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#440, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#415, 6 published NYE sets).
 The room said:
