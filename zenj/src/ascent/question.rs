@@ -187,11 +187,16 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             d => d,
         },
     };
+    // Said outright: a line for the room is of the year it is read in.
+    let year = match minutes(s.clock.0, s.clock.1) >= minutes(0, 0) {
+        true => ", and the new year is already here",
+        false => "",
+    };
     let mut u = String::new();
     let _ = writeln!(
         u,
-        "It is {:02}:{:02}. The night is at #{}; {}",
-        s.clock.0, s.clock.1, s.here, pc.say
+        "It is {:02}:{:02}{}. The night is at #{}; {}",
+        s.clock.0, s.clock.1, year, s.here, pc.say
     );
     for n in s.notes {
         let _ = writeln!(u, "{n}");
@@ -489,7 +494,7 @@ Each track's card in the knowledge base says the rest.
         );
         assert_eq!(
             q.user,
-            "It is 00:38. The night is at #436; it is the hour after midnight, but only 4 tracks at the trance end (#371 to #443) are unplayed for 8 tracks until 1:00, so the hold reaches down to #325. Walk there evenly: the next track should be about #427 (-9 places).
+            "It is 00:38, and the new year is already here. The night is at #436; it is the hour after midnight, but only 4 tracks at the trance end (#371 to #443) are unplayed for 8 tracks until 1:00, so the hold reaches down to #325. Walk there evenly: the next track should be about #427 (-9 places).
 Played before it, most recent last:
   #415 Tiësto – Adagio For Strings (energy 0.85, instrumental)
   #408 Delerium – Silence (energy 0.75, vocal)

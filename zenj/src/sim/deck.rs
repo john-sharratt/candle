@@ -9,8 +9,8 @@ use crate::music::{Grid, Profile, TrackId};
 pub const TEMPO_RANGE: f32 = 0.10;
 /// One press of a tempo button, as a share of the track's own tempo.
 pub const TEMPO_STEP: f32 = 0.0005;
-/// The beats of a beat jump and of an auto loop.
-pub const JUMP_BEATS: f64 = 4.0;
+/// The beats of an auto loop.
+pub const LOOP_BEATS: f64 = 4.0;
 
 /// A loop: from `start_ms`, `len_ms` long, in milliseconds of the track.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -74,14 +74,15 @@ impl Default for Deck {
 }
 
 impl Deck {
-    /// `p` loaded, cued at its first beat, at its own tempo; still playing
-    /// when it was, as rekordbox goes on through a load.
+    /// `p` loaded, cued where its file starts, before its first downbeat, at
+    /// its own tempo; still playing when it was, as rekordbox goes on through
+    /// a load.
     pub fn load(&mut self, p: &Profile) {
         self.loads += 1;
         self.track = Some(p.id.clone());
         self.grid = p.grid;
         self.duration_ms = p.duration_ms as f64;
-        self.position_ms = p.grid.first_beat_ms;
+        self.position_ms = 0.0;
         self.bpm = p.grid.bpm;
         self.shift = 0;
         self.looping = None;
@@ -127,23 +128,22 @@ impl Deck {
         self.bpm += if up { step } else { -step };
     }
 
-    /// A beat jump forward or back.
-    pub fn jump(&mut self, forward: bool) {
-        let by = JUMP_BEATS * self.grid.ms_per_beat();
-        self.position_ms += if forward { by } else { -by };
+    /// A beat jump of `beats`, back when negative.
+    pub fn jump(&mut self, beats: f64) {
+        self.position_ms += beats * self.grid.ms_per_beat();
         self.position_ms = self.position_ms.clamp(0.0, self.duration_ms);
     }
 
-    /// The auto loop: four beats from the beat it stands on, or out of the
+    /// The auto loop: four beats from the beat nearest, quantized, or out of the
     /// loop it plays.
     pub fn auto_loop(&mut self) {
         match self.looping.take() {
             Some(l) => self.last_loop = Some(l),
             None => {
-                let start = self.grid.ms_at(self.beat().floor());
+                let start = self.grid.ms_at(self.beat().round());
                 self.looping = Some(Loop {
                     start_ms: start,
-                    len_ms: JUMP_BEATS * self.grid.ms_per_beat(),
+                    len_ms: LOOP_BEATS * self.grid.ms_per_beat(),
                 });
             }
         }
@@ -224,8 +224,8 @@ mod tests {
         assert!(!d.playing);
     }
 
-    /// **The tempo fader spans ±10 %, a button a step; a jump is four
-    /// beats; a loop doubles, is left, and is gone back into.**
+    /// **The tempo fader spans ±10 %, a button a step; a jump is so
+    /// many beats; a loop doubles, is left, and is gone back into.**
     #[test]
     fn the_decks_controls() {
         let mut d = loaded();
@@ -235,7 +235,8 @@ mod tests {
         d.tempo_step(true);
         assert!((d.bpm - 120.06).abs() < 1e-4);
         d.position_ms = 10_000.0;
-        d.jump(true);
+        d.jump(5.0);
+        d.jump(-1.0);
         assert_eq!(d.position_ms, 12_000.0);
         d.auto_loop();
         d.loop_double();

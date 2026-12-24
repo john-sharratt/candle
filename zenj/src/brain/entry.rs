@@ -24,6 +24,8 @@ pub const PEAK: f32 = 0.7;
 pub const LOOPS: [u32; 3] = [LONG, 8, SHORT];
 const LONG: u32 = 16;
 const SHORT: u32 = 4;
+/// A bar, in beats.
+const BAR: u32 = 4;
 /// How many times over a clean loop shorter than four bars may come round.
 pub const REPEATS: u32 = 4;
 /// Where entry points may fall, in beats: every four bars, and every phrase.
@@ -105,7 +107,10 @@ fn clean(to: &Profile, at: u32, beats: u32) -> bool {
 pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
     let limit = arrival(to, 0, len);
     let mut points: Vec<u32> = (0..limit).step_by(GRID as usize).collect();
-    points.extend(to.phrases.iter().map(|p| p.start).filter(|&s| s < limit));
+    // On a bar: a song that opens on a pickup has its intro mapped from a
+    // beat within one.
+    let bar = |s: &u32| *s < limit && s.is_multiple_of(BAR);
+    points.extend(to.phrases.iter().map(|p| p.start).filter(bar));
     points.sort_unstable();
     points.dedup();
     let fits = |at: u32| {
@@ -193,7 +198,7 @@ mod tests {
     use crate::ascent::ranking::fixture::nye;
     use crate::ascent::studied;
     use crate::music::sound::BeatSound;
-    use crate::music::track::fixture::club;
+    use crate::music::track::fixture::{club, track};
     use crate::music::Grid;
     use crate::music::Sound;
 
@@ -228,6 +233,21 @@ mod tests {
             sound: Sound::from_beats(beats),
             ..club("b", 128.0, "8A", 0.6)
         }
+    }
+
+    /// **An entry is on a bar**: a song that opens on a pickup, its intro
+    /// mapped from beat 1, is entered on its first downbeat.
+    #[test]
+    fn an_entry_is_on_a_bar() {
+        let t = track(
+            "t",
+            136.0,
+            "11A",
+            0.9,
+            968,
+            &[(PhraseKind::Intro, 1, 8), (PhraseKind::Chorus, 8, 968)],
+        );
+        assert_eq!(entry(&t, 64, PEAK).at, 0);
     }
 
     /// **A clean loop before the track arrives, as the night wants it**:

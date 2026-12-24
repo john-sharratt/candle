@@ -27,10 +27,40 @@ use crate::library::Library;
 use crate::music::{PhraseKind, Profile, Sound, TrackId};
 use crate::plan::Plan;
 
-/// The beat the midnight track's drop is on: its first chorus, else beat 64.
+/// The beat the midnight track's drop is on: the chorus that ends its
+/// longest break — a stretch of [`BREAK`] beats or more with no chorus and a
+/// down phrase in it, past its first chorus, so its intro is none — else its
+/// first chorus, else beat 64.
 pub fn drop_beat(t: &Profile) -> u32 {
-    t.phrase_from(PhraseKind::Chorus, 0).map_or(64, |p| p.start)
+    let first = t.phrase_from(PhraseKind::Chorus, 0).map(|p| p.start);
+    // The beat the last chorus was over, and whether one down phrase came
+    // since.
+    let (mut over, mut down) = (None, false);
+    let mut best: Option<(u32, u32)> = None;
+    for p in &t.phrases {
+        match p.kind {
+            PhraseKind::Chorus => {
+                if let Some(since) = over.filter(|_| down) {
+                    let long = p.start.saturating_sub(since);
+                    if long >= BREAK && best.is_none_or(|(b, _)| long > b) {
+                        best = Some((long, p.start));
+                    }
+                }
+                (over, down) = (Some(p.end), false);
+            }
+            PhraseKind::Down => down = true,
+            _ => {}
+        }
+    }
+    best.map(|(_, start)| start).or(first).unwrap_or(64)
 }
+
+/// The shortest a break is, in beats: under 16 bars the floor hardly rests.
+const BREAK: u32 = 64;
+
+/// The most of the midnight track heard before its drop, in beats, when the
+/// track before it lasts: the end of its break and its build.
+pub const RUN_IN: u32 = 256;
 
 /// How long past the midnight track's start the track before it must still
 /// play, for the handover to be made out of it.
@@ -41,9 +71,11 @@ pub const HANDOVER: Duration = Duration::minutes(1);
 /// starts on.
 const LASTS: Duration = Duration::seconds(30);
 
-/// When `t` must start for its drop to land on `midnight`.
+/// When `t` must start, [`RUN_IN`] beats before its drop or at its first,
+/// for the drop to land on `midnight`.
 fn starts_for(t: &Profile, midnight: DateTime<Local>) -> DateTime<Local> {
-    midnight - Duration::milliseconds((drop_beat(t) as f64 * t.grid.ms_per_beat()) as i64)
+    let run = f64::from(drop_beat(t).min(RUN_IN));
+    midnight - Duration::milliseconds((run * t.grid.ms_per_beat()) as i64)
 }
 
 /// How many of the conversation's lines Zen is shown.
@@ -566,6 +598,25 @@ impl Night {
         p
     }
 
+    /// How late the midnight track's drop comes, in seconds, early when
+    /// negative, as it plays on `snap` at `now`; none when it does not play.
+    pub fn drop_late(&self, snap: &Snapshot, now: DateTime<Local>) -> Option<f64> {
+        let m = self.midnight_track.as_ref()?;
+        let drop = f64::from(drop_beat(self.library.get(m)?));
+        let deck = snap
+            .decks
+            .iter()
+            .find(|d| d.playing && d.track.as_ref() == Some(m))?;
+        let left = (drop - deck.beat?) * 60.0 / f64::from(deck.bpm.max(1.0));
+        Some((now - self.midnight).num_milliseconds() as f64 / 1000.0 + left)
+    }
+
+    /// Whether `track` is the midnight track with midnight still to come: its
+    /// plan is the leg that lands the drop.
+    pub fn lands(&self, track: &TrackId, now: DateTime<Local>) -> bool {
+        self.midnight_track.as_ref() == Some(track) && now < self.midnight
+    }
+
     /// The plan from the playing track to the next, on `next_deck`, at the
     /// playing deck's `beat` now, the next one sounding as `sound` (read from
     /// its analysis, which the library does not keep). For the midnight
@@ -607,7 +658,7 @@ impl Night {
             pair.level = level;
             p = plan(&pair);
         }
-        if self.midnight_track.as_ref() == Some(&next.track) && now < self.midnight {
+        if self.lands(&next.track, now) {
             let secs = (self.midnight - now).num_microseconds()? as f64 / 1e6;
             match land(&pair, bpm, secs, drop_beat(&to)) {
                 Some(l) => p = l.plan,
@@ -647,7 +698,7 @@ mod tests {
     use crate::brain::curve::PointCfg;
     use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
-    use crate::music::track::fixture::club;
+    use crate::music::track::fixture::{club, track};
     use crate::music::{Phrase, PhraseKind};
     use crate::plan::Move;
 
@@ -912,6 +963,51 @@ mod tests {
         n.choose(TrackId("m".into()), "the midnight track".into());
         assert!(n.refuse(&TrackId("m".into())));
         assert_eq!(n.forced(near, None, ends), None);
+    }
+
+    /// **The drop is the chorus out of the longest break**: *Silence*'s, as
+    /// rekordbox maps it, is beat 1024, not the 448 its first chorus starts
+    /// on nor the 1248 a bar without one leads to; with no break, the first
+    /// chorus; with none, beat 64.
+    #[test]
+    fn the_drop_is_out_of_the_longest_break() {
+        use PhraseKind::*;
+        let drop = |phrases: &[(PhraseKind, u32, u32)]| {
+            drop_beat(&track("t", 138.0, "8A", 0.9, 1600, phrases))
+        };
+        let silence = [
+            (Intro, 0, 96),
+            (Up, 96, 448),
+            (Chorus, 448, 832),
+            (Down, 832, 864),
+            (Up, 864, 960),
+            (Down, 960, 992),
+            (Up, 992, 1024),
+            (Chorus, 1024, 1216),
+            (Up, 1216, 1248),
+            (Chorus, 1248, 1504),
+            (Outro, 1504, 1600),
+        ];
+        assert_eq!(drop(&silence), 1024);
+        assert_eq!(drop(&silence[..3]), 448);
+        assert_eq!(drop(&[(Down, 0, 32), (Chorus, 32, 64)]), 32);
+        assert_eq!(drop(&silence[..2]), 64);
+    }
+
+    /// **How late the drop comes is told**: 64 beats in at 128 BPM is m's
+    /// drop; heard 4 beats short of it at midnight it is 1.9 s late.
+    #[test]
+    fn how_late_the_drop_comes_is_told() {
+        let mut n = night();
+        assert_eq!(n.drop_late(&on("m", 0.0), n.midnight), None);
+        n.midnight_track = Some(TrackId("m".into()));
+        let mut s = on("m", 0.0);
+        s.decks[0].beat = Some(60.0);
+        assert_eq!(n.drop_late(&s, n.midnight), Some(1.875));
+        let after = n.midnight + Duration::milliseconds(1_875);
+        s.decks[0].beat = Some(68.0);
+        assert_eq!(n.drop_late(&s, after), Some(0.0));
+        assert_eq!(n.drop_late(&on("a", 0.0), after), None);
     }
 
     /// **The midnight track is forced when the playing one would run past

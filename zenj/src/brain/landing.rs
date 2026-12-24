@@ -14,6 +14,7 @@
 
 use std::cmp::Reverse;
 
+use super::night::RUN_IN;
 use super::transition::{
     build, first_bar, ride_beats, seconds, seek_lead, style, Enter, Pair, BLEND_DEFAULT, BLEND_MAX,
     BLEND_MIN, LEAD,
@@ -200,9 +201,14 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
         .filter(|&run| !blended || run >= BLEND_MIN)
         .collect();
     // Of the ways that land, a blend that ends on the drop before one ahead
-    // of it, then the fewest voices together, then the least nudge; failing
-    // that, the one that misses by least.
-    let ahead = |w: &Way| Reverse(blended && w.alone());
+    // of it, and one unblended with the build heard, and little but it,
+    // before others; then the fewest voices together, then the least nudge;
+    // failing that, the one that misses by least.
+    let build_up = BLEND_DEFAULT.min(drop)..=RUN_IN;
+    let fits = |w: &Way| match blended {
+        true => !w.alone(),
+        false => build_up.contains(&w.run),
+    };
     let mut best: Option<(Way, f32, f64, u32)> = None;
     for start in pair.from.boundaries() {
         if (start as f64) < pair.now + LEAD {
@@ -225,14 +231,14 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
             let better = best.is_none_or(|(b, t, m, v)| {
                 (
                     -miss,
-                    ahead(&w),
+                    fits(&w),
                     Reverse(voices),
                     -(to - bpm).abs(),
                     run,
                     Reverse(start),
                 ) > (
                     -m,
-                    ahead(&b),
+                    fits(&b),
                     Reverse(v),
                     -(t - bpm).abs(),
                     b.run,

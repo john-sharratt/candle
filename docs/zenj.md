@@ -416,7 +416,9 @@ direct voice. A camera is not in scope for New Year's Eve.
 An **energy curve** over the night, from the start time to the end, with fixed points:
 
 - **Midnight.** The midnight track and its drop are chosen ahead (Zen proposes, John confirms). If
-  its drop is bar *n*, it must start at 00:00:00 − *n* bars at its tempo, so the plan works backwards:
+  its drop — the chorus out of its longest break, 16 bars or more past its first chorus with a down
+  phrase in it, else its first chorus — is found, and it starts at most 64 bars before it: coming in
+  *n* bars before its drop it must start at 00:00:00 − *n* bars at its tempo, so the plan works backwards:
   the track before it must reach its outro then, and so on for the last four or five tracks. From
   23:40 the run-in is locked and only a person can change it. If no one has chosen the midnight
   track by the lock, the brain chooses it then: of the unplayed tracks with a chorus to drop on
@@ -434,11 +436,15 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   hold it back. When blended the blend ends on the drop; out of a track that is over before then it
   ends sooner, over at most 64 beats, and the midnight track's own build leads to its drop. Either
   way the drop comes in alone and with its bass. A blend that ends on the drop is taken before one
-  that does not. The beats from now to the drop rarely fill the seconds to midnight at the playing tempo, so
+  that does not; unblended, a run of 8 to 64 bars, the build heard and little but it, before others.
+  The beats from now to the drop rarely fill the seconds to midnight at the playing tempo, so
   the playing track is nudged by a ride of at most 2% — and no more than it can ride before the
   handover — to the tempo at which they do; of the phrases and entry bars that could carry the drop,
   the one landing it with the least nudge is taken, or, when none can, the one missing by least,
-  and the plan says so. With no phrase of the playing track left to start on, the plan is the
+  and the plan says so. The leg is timed again every 45 s until 96 beats before its handover, as a DJ
+  goes on trimming to the clock: a tempo or a beat read a little off when it was planned adds up over
+  the minutes (1.5 to 2 s in a rehearsal on the decks). At midnight the events say how far off it the
+  drop landed. With no phrase of the playing track left to start on, the plan is the
   pair's own and says the drop cannot land.
 - **The afternoon.** Before the doors the night is ambience (`ambience` in `zenj.yaml`: R&B from
   14:00, at fader 0.4, until 20:00): the shortlist keeps to its tags, and each incoming comes in at
@@ -600,6 +606,9 @@ Zen is asked through the gateway's `/v1/chat/completions`, as the service `zenj`
 as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools and
 no thinking, on one conversation for the night (`mcp:<zenj's key>:zenj/2026-12-31`, the night
 named in `zenj.yaml`). Every choice and its reason therefore stays in Zen's memory of the night.
+A conversation zend fails a turn on (a 500: one archived, its state gone) fails every turn after, so
+ZenJ asks again at once on a fresh one, `…-2`, and goes on with it; each question carries what has
+played.
 The id names ZenJ as its owner: zend opens a conversation to a caller below an admin only when
 its id names them (`zend/src/mcp/ownership.rs`), and `service:zenj` is a user, so a plain id is
 answered `404`. The key is made once on BlackWorld, **before the
@@ -710,9 +719,16 @@ research agree on:
   a track streamed from Spotify (7.2.20, found on the decks 2026-12-24), so a stem's button does
   nothing there. rekordbox's EQ is set to ISOLATOR (Preferences > Controller > Mixer), which takes a
   band right out at its lowest; set to EQ it leaves some of it.
-- **The entry loop.** The cued deck is moved to the entry point by its beat jumps (`Move::Seek`,
-  `conductor::seek`, pressed until the reader sees it there, the first jump measuring the jump's
-  size), its loop set there — rekordbox's 4-beat auto loop, doubled to two bars or four while they are
+- **On the bar.** rekordbox cues a song where its file starts, up to three beats and a part of one
+  before its first downbeat, and beat sync brings a starting deck onto the nearest beat, not the bar.
+  So every deck that enters is moved to the beat it enters on, the song's first included, by rekordbox's
+  beat jumps of 16, 4 and 1 (`Move::Seek`, `conductor::seek`, each the longest that does not pass it,
+  pressed until the reader sees the deck there), and entry points fall on bars alone. The part of a
+  beat left over is made up at the start: a deck 0.4 of a beat past its entry is started 0.4 late, one
+  short of it early (`Runner::off`), so sync has no nearest beat to get wrong. The simulation loads a
+  song where its file starts, and its judge fails a night for one song started off another's bar.
+- **The entry loop.** The cued deck's
+  loop is set at its entry point — rekordbox's 4-beat auto loop, doubled to two bars or four while they are
   clean (`Move::Loop`) — before the deck is synced and its tempo matched. No loop under four bars comes
   round more than four times: a longer one is taken where there is one, and four bars with the
   mids out are halved to one for the last passes, the way a DJ builds. It plays the loop so many passes
@@ -818,7 +834,7 @@ use, Automix's `AutoMixStartStop`. In those files column 0 (`#name`) is the reko
 column 1 the hardware control it is on (`Forward,Browse+Press`; `TapBpm,HeadphoneCue+Shift`); the
 ZenJ file gives both the same id. The map drives, per deck, play, cue, sync, master, track start,
 loops (in, out, auto, reloop, active, half, double, move), quantize, slip, reverse, key lock, key
-sync and reset, tempo and its reset, beat jump, previous and next track, headphone cue, hot cues 1–8,
+sync and reset, tempo and its reset, beat jumps of 1, 4 and 16, previous and next track, headphone cue, hot cues 1–8,
 the fader, trim, EQs and colour filter; and the crossfader, the beat FX (on, select, beat up and
 down, level), the sampler's 16 slots and volume, the browser (up, down, forward, back, load) and
 Automix. The basic loopback, which would make one

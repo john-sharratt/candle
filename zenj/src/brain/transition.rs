@@ -369,29 +369,26 @@ pub enum Enter {
 
 /// How long before the next starts its deck is sought to beat `from`, in
 /// beats of the playing track: over by the time it is synced, sixteen beats
-/// before, the seek going by jumps of four beats, five a second at least.
+/// before, the seek going by jumps of sixteen beats and then shorter, five a
+/// second at least.
 pub fn seek_lead(from: u32) -> f64 {
-    24.0 + f64::from(from.saturating_sub(64) / 8)
+    24.0 + f64::from(from / 32)
 }
 
 /// The moves that bring deck `b` in as `enter` says, the next starting at
-/// `s`: the cued deck sought to where it enters; looped, its loop set there
-/// before it is synced and left half way through its last pass.
+/// `s`: the cued deck sought to where it enters, be that its first beat, as
+/// rekordbox cues it where its file starts, off its bars; looped, its loop
+/// set there before it is synced and left half way through its last pass.
 fn entering(enter: &Enter, b: u8, s: f64) -> Vec<Step> {
-    let mut out = Vec::new();
     let from = match enter {
         Enter::Looped(e) => e.at,
         Enter::Run(beat) => *beat,
     };
-    if from > 0 {
-        out.push(at(
-            s - seek_lead(from),
-            Move::Seek {
-                deck: b,
-                beat: from,
-            },
-        ));
-    }
+    let seek = Move::Seek {
+        deck: b,
+        beat: from,
+    };
+    let mut out = vec![at(s - seek_lead(from), seek)];
     let Enter::Looped(e) = enter else {
         return out;
     };
@@ -1201,6 +1198,7 @@ mod tests {
                         seconds: seconds(32.0, 128.0, 127.0)
                     }
                 ),
+                (200.0, Move::Seek { deck: 2, beat: 0 }),
                 (208.0, Move::KeyLock { deck: 2 }),
                 (208.0, Move::Loop { deck: 2, beats: 16 }),
                 (208.0, Move::Match { deck: 2 }),
@@ -1600,13 +1598,14 @@ mod tests {
             ]
         );
         assert_eq!(
-            moves(&p)[..3],
+            moves(&p)[..4],
             [
+                (200.0, Move::Seek { deck: 2, beat: 0 }),
                 (208.0, Move::KeyLock { deck: 2 }),
                 (208.0, Move::Loop { deck: 2, beats: 16 }),
                 (208.0, Move::Match { deck: 2 }),
             ],
-            "looped before it is synced"
+            "sought, then looped, before it is synced"
         );
     }
 
@@ -1657,7 +1656,7 @@ mod tests {
         assert_eq!(
             steps,
             vec![
-                (200.0, Move::Seek { deck: 2, beat: 48 }),
+                (199.0, Move::Seek { deck: 2, beat: 48 }),
                 (208.0, Move::Loop { deck: 2, beats: 4 }),
                 (238.0, Move::ExitLoop { deck: 2 }),
             ]
@@ -1701,11 +1700,15 @@ mod tests {
                 .collect()
         };
         assert_eq!(run(16), [(200.0, Move::Seek { deck: 2, beat: 16 })]);
-        assert_eq!(run(0), [], "run from its cue: no moves");
         assert_eq!(
-            run(280),
-            [(173.0, Move::Seek { deck: 2, beat: 280 })],
-            "seventy jumps, begun sooner"
+            run(0),
+            [(200.0, Move::Seek { deck: 2, beat: 0 })],
+            "its file starts before its first downbeat"
+        );
+        assert_eq!(
+            run(896),
+            [(172.0, Move::Seek { deck: 2, beat: 896 })],
+            "fifty-six jumps, begun sooner"
         );
     }
 

@@ -46,8 +46,12 @@ controls:
   deck1.semitone_up:   {channel: 0, note: 0x28}
   deck1.semitone_down: {channel: 0, note: 0x29}
   deck1.tempo_reset:   {channel: 0, note: 0x1D}
-  deck1.jump_back:     {channel: 0, note: 0x1E}
-  deck1.jump_forward:  {channel: 0, note: 0x1F}
+  deck1.jump_back_1:     {channel: 0, note: 0x2A}
+  deck1.jump_forward_1:  {channel: 0, note: 0x2B}
+  deck1.jump_back_4:     {channel: 0, note: 0x1E}
+  deck1.jump_forward_4:  {channel: 0, note: 0x1F}
+  deck1.jump_back_16:    {channel: 0, note: 0x2C}
+  deck1.jump_forward_16: {channel: 0, note: 0x2D}
   deck1.track_prev:    {channel: 0, note: 0x20}
   deck1.track_next:    {channel: 0, note: 0x21}
   deck1.headphone_cue: {channel: 0, note: 0x54}
@@ -97,8 +101,12 @@ controls:
   deck2.semitone_up:   {channel: 1, note: 0x28}
   deck2.semitone_down: {channel: 1, note: 0x29}
   deck2.tempo_reset:   {channel: 1, note: 0x1D}
-  deck2.jump_back:     {channel: 1, note: 0x1E}
-  deck2.jump_forward:  {channel: 1, note: 0x1F}
+  deck2.jump_back_1:     {channel: 1, note: 0x2A}
+  deck2.jump_forward_1:  {channel: 1, note: 0x2B}
+  deck2.jump_back_4:     {channel: 1, note: 0x1E}
+  deck2.jump_forward_4:  {channel: 1, note: 0x1F}
+  deck2.jump_back_16:    {channel: 1, note: 0x2C}
+  deck2.jump_forward_16: {channel: 1, note: 0x2D}
   deck2.track_prev:    {channel: 1, note: 0x20}
   deck2.track_next:    {channel: 1, note: 0x21}
   deck2.headphone_cue: {channel: 1, note: 0x54}
