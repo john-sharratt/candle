@@ -443,7 +443,8 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   the one landing it with the least nudge is taken, or, when none can, the one missing by least,
   and the plan says so. The leg is timed again every 45 s until 96 beats before its handover, as a DJ
   goes on trimming to the clock: a tempo or a beat read a little off when it was planned adds up over
-  the minutes (1.5 to 2 s in a rehearsal on the decks). With no phrase of the playing track left to start on, the plan is the
+  the minutes (1.5 to 2 s in a rehearsal on the decks). At midnight the events say how far off it the
+  drop landed. With no phrase of the playing track left to start on, the plan is the
   pair's own and says the drop cannot land.
 - **The afternoon.** Before the doors the night is ambience (`ambience` in `zenj.yaml`: R&B from
   14:00, at fader 0.4, until 20:00): the shortlist keeps to its tags, and each incoming comes in at

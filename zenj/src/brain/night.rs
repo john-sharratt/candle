@@ -598,6 +598,19 @@ impl Night {
         p
     }
 
+    /// How late the midnight track's drop comes, in seconds, early when
+    /// negative, as it plays on `snap` at `now`; none when it does not play.
+    pub fn drop_late(&self, snap: &Snapshot, now: DateTime<Local>) -> Option<f64> {
+        let m = self.midnight_track.as_ref()?;
+        let drop = f64::from(drop_beat(self.library.get(m)?));
+        let deck = snap
+            .decks
+            .iter()
+            .find(|d| d.playing && d.track.as_ref() == Some(m))?;
+        let left = (drop - deck.beat?) * 60.0 / f64::from(deck.bpm.max(1.0));
+        Some((now - self.midnight).num_milliseconds() as f64 / 1000.0 + left)
+    }
+
     /// Whether `track` is the midnight track with midnight still to come: its
     /// plan is the leg that lands the drop.
     pub fn lands(&self, track: &TrackId, now: DateTime<Local>) -> bool {
@@ -979,6 +992,22 @@ mod tests {
         assert_eq!(drop(&silence[..3]), 448);
         assert_eq!(drop(&[(Down, 0, 32), (Chorus, 32, 64)]), 32);
         assert_eq!(drop(&silence[..2]), 64);
+    }
+
+    /// **How late the drop comes is told**: 64 beats in at 128 BPM is m's
+    /// drop; heard 4 beats short of it at midnight it is 1.9 s late.
+    #[test]
+    fn how_late_the_drop_comes_is_told() {
+        let mut n = night();
+        assert_eq!(n.drop_late(&on("m", 0.0), n.midnight), None);
+        n.midnight_track = Some(TrackId("m".into()));
+        let mut s = on("m", 0.0);
+        s.decks[0].beat = Some(60.0);
+        assert_eq!(n.drop_late(&s, n.midnight), Some(1.875));
+        let after = n.midnight + Duration::milliseconds(1_875);
+        s.decks[0].beat = Some(68.0);
+        assert_eq!(n.drop_late(&s, after), Some(0.0));
+        assert_eq!(n.drop_late(&on("a", 0.0), after), None);
     }
 
     /// **The midnight track is forced when the playing one would run past
