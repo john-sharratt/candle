@@ -6,7 +6,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::rekordbox::Rekordbox;
-use crate::library::matching::same_song;
+use crate::deck::mixes::row_of;
 use crate::rekordbox::scenario::eyes::{judge, Eyes};
 use crate::rekordbox::scenario::goal::Goal;
 use crate::rekordbox::scenario::hands::Hands;
@@ -64,13 +64,9 @@ impl Hands for SimHands {
                 let b = rb
                     .browser()
                     .ok_or_else(|| Fault::NotFound("an open playlist".into()))?;
-                let i = b
-                    .rows
-                    .iter()
-                    .position(|r| same_song(&r.title, &r.artist, &song.title, &song.artists))
-                    .ok_or_else(|| {
-                        Fault::NotFound(format!("the row \"{}\" in the open list", song.title))
-                    })?;
+                let i = row_of(&b.rows, &song.title, &song.artists).ok_or_else(|| {
+                    Fault::NotFound(format!("the row \"{}\" in the open list", song.title))
+                })?;
                 rb.selected = Some(i);
                 Ok(())
             }

@@ -13,7 +13,7 @@ pub const NEAR: f64 = 0.25;
 /// The least time between jumps: the beat a jump made is read before the
 /// next.
 pub const JUMP_GAP: Duration = Duration::from_millis(120);
-/// How long a seek may take before it is let go.
+/// How long a seek goes on with the deck not moving before it is let go.
 pub const GIVE_UP: Duration = Duration::from_secs(8);
 
 /// One deck on its way to beat `to`.
@@ -21,7 +21,8 @@ pub const GIVE_UP: Duration = Duration::from_secs(8);
 pub struct Seek {
     pub deck: u8,
     pub to: f64,
-    start: Instant,
+    /// When it began, or the deck was last seen moved by a jump.
+    moved: Instant,
     /// The last jump: when, and the beat before it.
     jumped: Option<(Instant, f64)>,
     /// How far one jump moves the deck, once seen.
@@ -33,7 +34,7 @@ impl Seek {
         Seek {
             deck,
             to,
-            start,
+            moved: start,
             jumped: None,
             size: None,
         }
@@ -42,17 +43,20 @@ impl Seek {
     /// The button to press at `now`, with the deck at `beat`, if any; and
     /// whether the seek is over.
     pub fn look(&mut self, beat: f64, now: Instant) -> (Option<Button>, bool) {
-        if now.duration_since(self.start) >= GIVE_UP {
-            return (None, true);
-        }
         if let Some((at, before)) = self.jumped {
+            let moved = (beat - before).abs();
+            if moved > 0.01 {
+                self.moved = now;
+            }
             if now.duration_since(at) < JUMP_GAP {
                 return (None, false);
             }
-            let moved = (beat - before).abs();
-            if self.size.is_none() && moved > 0.01 {
-                self.size = Some(moved);
+            if moved > 0.01 {
+                self.size.get_or_insert(moved);
             }
+        }
+        if now.duration_since(self.moved) >= GIVE_UP {
+            return (None, true);
         }
         let off = self.to - beat;
         // There, or as near as a whole jump can bring it.
@@ -80,7 +84,7 @@ mod tests {
         let mut s = Seek::new(2, to, t0);
         let mut beat = from;
         let mut presses = 0;
-        for i in 0..200 {
+        for i in 0..400 {
             let now = t0 + Duration::from_millis(i * 50);
             match s.look(beat, now) {
                 (Some(Button::JumpForward(2)), _) => {
@@ -105,6 +109,7 @@ mod tests {
     fn a_seek_jumps_to_its_beat() {
         assert_eq!(seek(0.0, 64.0, 4.0), (16, 64.0, true));
         assert_eq!(seek(96.0, 64.0, 16.0), (2, 64.0, true));
+        assert_eq!(seek(0.0, 280.0, 4.0), (70, 280.0, true), "over 8 s of it");
         assert_eq!(seek(64.0, 64.0, 4.0), (0, 64.0, true));
     }
 

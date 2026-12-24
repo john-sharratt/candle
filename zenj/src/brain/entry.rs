@@ -8,13 +8,13 @@
 //! track's whole lead-in under the outro. At the peak, the latest: the
 //! shortest run to where the track arrives, the energy straight in. A silent
 //! lead-in is never looped. A track with no clean point enters at the last
-//! phrase before it arrives with its vocal and instrument stems muted for the
-//! loop, which leaves its drums clean wherever it is.
+//! phrase before it arrives with its mids turned out for the loop, which
+//! leaves its drums clean wherever it is.
 //!
 //! A bar repeated is soon heard as one, so the longest clean loop is taken,
 //! and one that would come round more than [`REPEATS`] times over gives way to
-//! four bars of drums, the stems muted, halved to a bar only for what is left
-//! to fill at the end: the way a DJ tightens a loop into a change.
+//! four bars with the mids out, halved to a bar only for what is left to fill
+//! at the end: the way a DJ tightens a loop into a change.
 
 use crate::music::{Phrase, PhraseKind, Profile};
 
@@ -42,8 +42,9 @@ pub struct Entry {
     /// Halved to a bar after its `passes`, how many passes of that bar are
     /// played beyond the first; none for a loop left at its length.
     pub halved: Option<u32>,
-    /// Whether the loop plays with the vocal and instrument stems muted.
-    pub stems: bool,
+    /// Whether the loop plays with the mids turned out: its voice and its
+    /// melody down, its drums left.
+    pub mids_out: bool,
 }
 
 impl Entry {
@@ -126,7 +127,7 @@ pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
                 beats,
                 passes,
                 halved: None,
-                stems: false,
+                mids_out: false,
             };
         }
         return muted(at, arrival(to, at, len) - at, len);
@@ -168,7 +169,7 @@ fn muted(at: u32, run: u32, len: u32) -> Entry {
         beats,
         passes,
         halved,
-        stems: true,
+        mids_out: true,
     };
     if run >= len && in_blend(LONG, len) {
         return entry(LONG, 1, None);
@@ -246,7 +247,7 @@ mod tests {
                 beats: 16,
                 passes: 1,
                 halved: None,
-                stems: false
+                mids_out: false
             },
             "the silent lead-in is not looped"
         );
@@ -280,7 +281,7 @@ mod tests {
                 beats: 4,
                 passes: 2,
                 halved: None,
-                stems: false
+                mids_out: false
             }
         );
         let e = entry(&t, 64, 0.5);
@@ -291,7 +292,7 @@ mod tests {
                 beats: 16,
                 passes: 3,
                 halved: Some(2),
-                stems: true
+                mids_out: true
             }
         );
         assert_eq!((e.held(), e.exit()), (56, 58));
@@ -304,7 +305,7 @@ mod tests {
     /// **The voice waits for the blend to end**: a song sung from beat 20
     /// over its drums is looped before that until the 64 beats of the blend
     /// are over, though its waveform is not full until 64; one sung from its
-    /// first beat has its voice muted until the blend's last two beats.
+    /// first beat has its mids out until the blend's last two beats.
     #[test]
     fn the_voice_waits_for_the_blend_to_end() {
         let sung = |from_ms, to_ms| {
@@ -313,10 +314,10 @@ mod tests {
             Profile { sound, ..t }
         };
         let e = entry(&sung(9_375, 20_000), 64, 0.5);
-        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 16, 3, false));
+        assert_eq!((e.at, e.beats, e.passes, e.mids_out), (0, 16, 3, false));
         assert!(e.held() + 20 >= 64);
         let e = entry(&sung(0, 20_000), 64, 0.5);
-        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 16, 3, true));
+        assert_eq!((e.at, e.beats, e.passes, e.mids_out), (0, 16, 3, true));
         assert_eq!((e.halved, e.exit()), (Some(3), 62));
     }
 
@@ -350,7 +351,7 @@ mod tests {
                 let exit = e.exit();
                 assert!(exit < len, "{}: held past {len} beats: {e:?}", s.song);
                 let heard =
-                    (0..len - 2).find(|&x| !(e.stems && x < exit) && t.sound.sings(e.plays(x)));
+                    (0..len - 2).find(|&x| !(e.mids_out && x < exit) && t.sound.sings(e.plays(x)));
                 assert_eq!(heard, None, "{} into {len} beats: {e:?}", s.song);
                 let round = e
                     .halved
@@ -367,19 +368,19 @@ mod tests {
     fn one_bar_when_more_are_not_clean() {
         let t = sounding(&[(DRUMS, 10), (FULL, 1), (DRUMS, 53)]);
         let e = entry(&t, 32, PEAK);
-        assert_eq!((e.at, e.beats, e.stems), (48, 16, false));
+        assert_eq!((e.at, e.beats, e.mids_out), (48, 16, false));
         let e = entry(&t, 32, 0.5);
-        assert_eq!((e.at, e.beats, e.stems), (0, 8, false));
+        assert_eq!((e.at, e.beats, e.mids_out), (0, 8, false));
         let t = sounding(&[(FULL, 3), (DRUMS, 17), (FULL, 1), (DRUMS, 43)]);
         let e = entry(&t, 32, 0.5);
-        assert_eq!((e.at, e.beats, e.stems), (16, 4, false), "{e:?}");
+        assert_eq!((e.at, e.beats, e.mids_out), (16, 4, false), "{e:?}");
     }
 
-    /// **No clean point mutes the stems**: full all the way to the arrival
+    /// **No clean point turns the mids out**: full all the way to the arrival
     /// but for single beats, the last phrase before it is looped four bars
-    /// with its vocal and instruments muted.
+    /// with its mids out.
     #[test]
-    fn no_clean_point_mutes_the_stems() {
+    fn no_clean_point_turns_the_mids_out() {
         let mut runs = Vec::new();
         for _ in 0..16 {
             runs.extend([(FULL, 3), (DRUMS, 1)]);
@@ -392,7 +393,7 @@ mod tests {
                 beats: 16,
                 passes: 1,
                 halved: None,
-                stems: true
+                mids_out: true
             }
         );
     }

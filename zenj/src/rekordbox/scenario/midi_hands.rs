@@ -1643,7 +1643,7 @@ mod tests {
     fn the_runner_makes_the_browser_ready_by_keys() {
         let mut h = hands();
         let pact = song("The Pact", "Anyma");
-        let goals = ready_to_load(Source::Spotify, &pact);
+        let goals = ready_to_load(Source::Spotify, "NYE Next", &pact);
         assert!(run(&goals[1..], &Blind, &mut [&mut h], &|_| {}).is_ok());
         assert_eq!(h.keys.place(), "NYE Next");
         let b = h.keys.look(true).unwrap().list.unwrap();

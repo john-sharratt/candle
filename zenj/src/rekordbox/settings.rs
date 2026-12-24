@@ -1,17 +1,17 @@
 //! rekordbox's preferences, as it keeps them (`rekordbox6/rekordbox3.settings`):
 //! an XML file of `<VALUE name="…" val="…"/>` lines under `<PROPERTIES>`,
 //! read when rekordbox opens and written when it closes. ZenJ sets the few it
-//! needs — stems on, the stem buttons muting, Link — while rekordbox is
-//! closed, as it puts its MIDI mapping in, so rekordbox opens set. A value is
-//! changed on its own line; one rekordbox has not written yet is added before
-//! the file's end; every other byte is left as it was.
+//! needs ([`WANTED`]) while rekordbox is closed, as it puts its MIDI mapping
+//! in, so rekordbox opens set. A value is changed on its own line; one
+//! rekordbox has not written yet is added before the file's end; every other
+//! byte is left as it was.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// What ZenJ has rekordbox open with: its stems on, which the entry loop's
-/// stem mutes need (§5.3); and every track it loads measured whole — its
-/// tempo and grid, its phrases, and where it is sung.
+/// What ZenJ has rekordbox open with: its stems on, for a person at the
+/// decks, on the tracks it separates; and every track it loads measured
+/// whole — its tempo and grid, its phrases, and where it is sung.
 pub const WANTED: [(&str, &str); 4] = [
     ("TrackSeparationEnable", "1"),
     ("trackAnalysisSettingsBpm", "1"),

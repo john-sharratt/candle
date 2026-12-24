@@ -12,6 +12,10 @@ use crate::sim::rekordbox::Rekordbox;
 
 /// A deck's level in the master over which it is heard.
 pub const HEARD: f32 = 0.05;
+/// The mid EQ under which a deck's melody is not heard.
+pub const MIDS_OUT: f32 = 0.05;
+/// How far a band of the EQ may stand from its middle and be at rest.
+pub const OFF_REST: f32 = 0.05;
 
 /// One deck as the judge sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -32,10 +36,10 @@ pub struct Seen {
     pub position_ms: f64,
     pub duration_ms: f64,
     pub looping: bool,
-    /// Whether its instruments are muted, which leaves it no key.
+    /// Whether its mids are out, which leaves its drums and no key.
     pub drums: bool,
-    /// Whether any of its stems is muted.
-    pub muted: bool,
+    /// Whether any band of its EQ is off its rest.
+    pub thin: bool,
 }
 
 impl Seen {
@@ -104,8 +108,8 @@ impl<'a> Moment<'a> {
                     position_ms: d.position_ms,
                     duration_ms: d.duration_ms,
                     looping: d.looping.is_some(),
-                    drums: d.muted[1],
-                    muted: d.muted != [false; 2],
+                    drums: d.eq[1] < MIDS_OUT,
+                    thin: d.eq.iter().any(|b| (b - 0.5).abs() > OFF_REST),
                 }
             })
             .collect();
@@ -226,7 +230,7 @@ mod tests {
             duration_ms: 0.0,
             looping: false,
             drums: false,
-            muted: false,
+            thin: false,
         };
         let (slow, fast) = (deck(62.0, 20.5), deck(124.0, 41.0));
         assert_eq!(octave(&slow, &fast), 2.0);

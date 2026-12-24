@@ -28,6 +28,8 @@ pub enum Mishap {
     FaderDown,
     /// The deck on air stopped.
     Stop,
+    /// The deck on air put a second before its track's end.
+    ToTheEnd,
     /// Sync dropped on every deck.
     SyncOff,
     /// *NYE Next* emptied by the service.
@@ -77,6 +79,12 @@ impl Mishap {
                     rb.decks[i].playing = false;
                 }
             }
+            Mishap::ToTheEnd => {
+                if let Some(i) = air {
+                    rb.decks[i].looping = None;
+                    rb.decks[i].position_ms = rb.decks[i].duration_ms - 1_000.0;
+                }
+            }
             Mishap::SyncOff => rb.decks.iter_mut().for_each(|d| d.sync = false),
             Mishap::LostPlaylist => {
                 rb.playlists.insert(NAME.into(), Vec::new());
@@ -114,6 +122,9 @@ mod tests {
         let d = &rb.decks[2];
         assert_eq!((d.playing, d.fader, d.bpm), (true, 1.0, 126.0));
         assert!((d.beat() - 0.25).abs() < 1e-9);
+        Mishap::ToTheEnd.befall(&mut rb);
+        let d = &rb.decks[2];
+        assert_eq!(d.position_ms, d.duration_ms - 1_000.0);
         Mishap::Stop.befall(&mut rb);
         assert!(!rb.decks[2].playing, "deck 3 was on air");
         Mishap::LostLoad.befall(&mut rb);

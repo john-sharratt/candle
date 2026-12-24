@@ -36,6 +36,11 @@ pub fn drop_beat(t: &Profile) -> u32 {
 /// play, for the handover to be made out of it.
 pub const HANDOVER: Duration = Duration::minutes(1);
 
+/// How long past the midnight track's start the playing track must last to
+/// be the one before it: the length of an outro, whose phrase the handover
+/// starts on.
+const LASTS: Duration = Duration::seconds(30);
+
 /// When `t` must start for its drop to land on `midnight`.
 fn starts_for(t: &Profile, midnight: DateTime<Local>) -> DateTime<Local> {
     midnight - Duration::milliseconds((drop_beat(t) as f64 * t.grid.ms_per_beat()) as i64)
@@ -496,18 +501,24 @@ impl Night {
         c.id != m && when < starts && ends + HANDOVER > starts && ends < starts + HANDOVER
     }
 
-    /// The forced next, ahead of any choice: the midnight track when its
-    /// run-in is due, a track booked for now, or a "now" request.
+    /// The forced next, ahead of any choice, the playing track left at
+    /// `leaves` at the soonest and at `ends` at the latest: the midnight
+    /// track when its run-in is due, a track booked for now, or a "now"
+    /// request.
     pub fn forced(
         &self,
         now: DateTime<Local>,
+        leaves: Option<DateTime<Local>>,
         ends: Option<DateTime<Local>>,
     ) -> Option<(TrackId, String)> {
         if let (Some((m, starts)), Some(ends)) = (self.midnight_due(), ends) {
-            // The track before it hands over at `starts`. Another comes
-            // between only when it has a handover's time on air before
-            // then; else the playing one is the track before.
-            if ends + HANDOVER > starts && now < self.midnight {
+            // The track before it hands over at `starts`: the playing one,
+            // when it lasts till then. One that does not would drop midnight
+            // early, so another comes between — unless none is chosen and it
+            // would not have a handover's time on air.
+            let lasts = ends >= starts + LASTS;
+            let too_late = self.next.is_none() && leaves.unwrap_or(ends) + HANDOVER > starts;
+            if (lasts || too_late) && now < self.midnight {
                 return Some((m, "the midnight track".into()));
             }
         }
@@ -870,10 +881,13 @@ mod tests {
         n.midnight_track = Some(TrackId("m".into()));
         let near = at(23, 58);
         let ends = Some(near + Duration::seconds(150));
-        assert_eq!(n.forced(near, ends).map(|f| f.0), Some(TrackId("m".into())));
+        assert_eq!(
+            n.forced(near, None, ends).map(|f| f.0),
+            Some(TrackId("m".into()))
+        );
         n.choose(TrackId("m".into()), "the midnight track".into());
         assert!(n.refuse(&TrackId("m".into())));
-        assert_eq!(n.forced(near, ends), None);
+        assert_eq!(n.forced(near, None, ends), None);
     }
 
     /// **The midnight track is forced when the playing one would run past
@@ -886,26 +900,33 @@ mod tests {
         // m's drop is beat 64 at 128 BPM: it starts 30 s before midnight.
         let early = at(23, 50);
         assert_eq!(
-            n.forced(early, Some(early + Duration::minutes(2))),
+            n.forced(early, None, Some(early + Duration::minutes(2))),
             None,
             "ten minutes out"
         );
         let near = at(23, 58);
         assert_eq!(
-            n.forced(near, Some(near + Duration::seconds(20))),
+            n.forced(near, None, Some(near + Duration::seconds(20))),
             None,
             "the playing one ends 70 s before m's start: another has a handover's time"
         );
         assert_eq!(
-            n.forced(near, Some(near + Duration::seconds(40)))
+            n.forced(near, None, Some(near + Duration::seconds(40)))
                 .map(|f| f.0),
             Some(TrackId("m".into())),
             "it ends 50 s before m's start: no other has a handover's time"
         );
+        let soon = Some(near + Duration::seconds(20));
         assert_eq!(
-            n.forced(near, Some(near + Duration::seconds(150)))
+            n.forced(near, soon, Some(near + Duration::seconds(100))),
+            None,
+            "it ends 10 s past m's start, too soon to hand over, and may be left for another"
+        );
+        assert_eq!(
+            n.forced(near, soon, Some(near + Duration::seconds(150)))
                 .map(|f| f.0),
-            Some(TrackId("m".into()))
+            Some(TrackId("m".into())),
+            "it lasts till m's start"
         );
         // A track that would end in the run-in's dead zone is never offered.
         let c = n.library.get(&TrackId("c".into())).unwrap().clone();
@@ -1033,7 +1054,7 @@ mod tests {
         });
         assert!(n.due(at(22, 29)).is_empty());
         assert_eq!(
-            n.forced(at(22, 31), None).map(|f| f.0),
+            n.forced(at(22, 31), None, None).map(|f| f.0),
             Some(TrackId("c".into()))
         );
         assert_eq!(n.due(at(22, 31)), vec![Booked::Sample(3)]);

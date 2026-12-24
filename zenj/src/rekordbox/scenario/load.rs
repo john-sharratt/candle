@@ -1,22 +1,23 @@
 //! The browser made ready to load the next track (§6.2): no dialog in
-//! front, the source the decks play from, *NYE Next* open on it and holding
-//! the track — read again from the service until it does, as a change made
-//! through its API shows a moment later — and the track's row selected: the
-//! row the conductor's "load" puts on the deck. Whatever state the browser
-//! was left in is mended on the way, each goal reached only when it does
-//! not already hold.
+//! front, the source the decks play from, the playlist the track is on open
+//! and holding it — read again from the service until it does, as a change
+//! made to *NYE Next* through its API shows a moment later — and the track's
+//! row selected: the row the conductor's "load" puts on the deck. Whatever
+//! state the browser was left in is mended on the way, each goal reached only
+//! when it does not already hold.
 
 use super::goal::{Goal, Song};
-use crate::next::{Source, NAME};
+use crate::next::Source;
 
-/// The goals that make the browser ready to load `song` from `source`.
-pub fn ready_to_load(source: Source, song: &Song) -> Vec<Goal> {
+/// The goals that make the browser ready to load `song` from `source`'s
+/// `playlist`.
+pub fn ready_to_load(source: Source, playlist: &str, song: &Song) -> Vec<Goal> {
     vec![
         Goal::NoDialog,
         Goal::Source(source),
         Goal::Holds {
             source,
-            playlist: NAME.into(),
+            playlist: playlist.into(),
             song: song.clone(),
         },
         Goal::Selected(song.clone()),
@@ -26,6 +27,7 @@ pub fn ready_to_load(source: Source, song: &Song) -> Vec<Goal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::next::NAME;
     use crate::rekordbox::scenario::eyes::Blind;
     use crate::rekordbox::scenario::runner::run;
     use crate::rekordbox::scenario::screen_hands::ScreenHands;
@@ -46,7 +48,7 @@ mod tests {
     }
 
     fn ready(h: &mut ScreenHands<Fake>, source: Source, s: &Song) -> Result<(), String> {
-        run(&ready_to_load(source, s), &Blind, &mut [h], &|_| {})
+        run(&ready_to_load(source, NAME, s), &Blind, &mut [h], &|_| {})
     }
 
     /// **The browser is made ready from wherever it was**: a dialog closed,

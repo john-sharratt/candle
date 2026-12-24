@@ -61,9 +61,9 @@ pub trait Effects: Send + Sync {
     /// *NYE Next* holding `track` alone; `done` once the services answered —
     /// never, when no service keeps it.
     fn stock(&self, track: Profile, done: Stocked);
-    /// rekordbox's browser made ready to load `song`; `done` with how it
-    /// went.
-    fn prepare(&self, song: Song, done: Prepared);
+    /// rekordbox's browser made ready to load `song` from `playlist`; `done`
+    /// with how it went.
+    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared);
     /// The song `target` names loaded to `deck` through the browser;
     /// `done` with the row loaded.
     fn load(&self, target: Target, deck: u8, done: Done);
@@ -237,7 +237,7 @@ impl Effects for World {
         });
     }
 
-    fn prepare(&self, song: Song, done: Prepared) {
+    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared) {
         let (exe, source) = (self.exe.clone(), self.source);
         let eyes = Memory {
             browser: self.browser.clone(),
@@ -255,7 +255,7 @@ impl Effects for World {
                 drive: Drive::new(Screen::new(exe)),
             };
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
-            let goals = ready_to_load(source, &song);
+            let goals = ready_to_load(source, playlist, &song);
             let clearing = Arc::new(Mutex::new(Clearing::of(&screen.drive.ui.exe)));
             let kept = inventory.clone();
             let ran = match World::midi(vt, chains, commands, kept, clearing, refusals) {

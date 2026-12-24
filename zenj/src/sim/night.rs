@@ -29,6 +29,7 @@ use super::judge::Judge;
 use super::mishap::Befalls;
 use super::rekordbox::Rekordbox;
 use super::sink::SimSink;
+use crate::ascent::ranking::PLAYLIST;
 use crate::ascent::Ranking;
 use crate::brain::ambience::{tagged, Ambience};
 use crate::brain::budget::Budget;
@@ -79,7 +80,8 @@ pub struct Setup {
     /// What goes wrong, and when.
     pub mishaps: Vec<Befalls>,
     /// The streamed playlists rekordbox's browser shows, by name: the
-    /// tracks each lists, in order.
+    /// tracks each lists, in order. The ranking's own is there with every
+    /// ranked track of the library, unless it is given here.
     pub playlists: BTreeMap<String, Vec<TrackId>>,
     /// What the tools ask of the brain, and when.
     pub asks: Vec<Asked>,
@@ -129,6 +131,16 @@ fn locked(rb: &Mutex<Rekordbox>) -> MutexGuard<'_, Rekordbox> {
 /// The night `setup` describes, run.
 pub fn run(setup: Setup) -> Outcome {
     let rb = Arc::new(Mutex::new(Rekordbox::new(setup.library.clone())));
+    if let Some(r) = &setup.ranking {
+        let mut ranked: Vec<(u32, TrackId)> = setup
+            .library
+            .iter()
+            .filter_map(|p| Some((r.rank_of(p)?, p.id.clone())))
+            .collect();
+        ranked.sort();
+        let rows = ranked.into_iter().map(|(_, id)| id).collect();
+        locked(&rb).playlists.insert(PLAYLIST.into(), rows);
+    }
     locked(&rb).playlists.extend(setup.playlists);
     let library = Library::new(setup.library.clone());
     let known = Arc::new(Known::new(
@@ -181,6 +193,8 @@ pub fn run(setup: Setup) -> Outcome {
         studying: Arc::new(Mutex::new(None)),
         browser: browser.clone(),
         stocked: Arc::new(Mutex::new(None)),
+        unlisted: Arc::default(),
+        unready: Arc::default(),
         prepared: Arc::new(Mutex::new(None)),
         preparing: Arc::new(AtomicBool::new(false)),
         landing: Arc::new(AtomicU32::new(0.5f32.to_bits())),

@@ -1,6 +1,6 @@
 //! When each track comes in: a deck started under another heard starts on
-//! that one's bar and at one of its phrases' starts, and the two are heard
-//! together no longer than a long blend.
+//! that one's bar and at one of its phrases' starts, or a four-bar phrase
+//! into one, and the two are heard together no longer than a long blend.
 
 use super::episode::Episode;
 use super::failure::{Failure, Rule};
@@ -11,6 +11,8 @@ use super::Check;
 pub const BAR_SLACK: f64 = 0.25;
 /// How far from a phrase's start of the playing track, in beats.
 pub const PHRASE_SLACK: f64 = 1.0;
+/// The least a phrase is, in beats: four bars.
+pub const PHRASE: f64 = 16.0;
 /// Bars two tracks may be heard together.
 pub const BLEND_BARS: f64 = 64.0;
 
@@ -24,6 +26,22 @@ pub struct Blend {
 fn bar_apart(a: f64, b: f64) -> f64 {
     let d = (a - b).rem_euclid(4.0);
     d.min(4.0 - d)
+}
+
+/// How far `beat` stands from a phrase's start, `bounds` being the starts,
+/// or from a four-bar phrase within one, counted from its start.
+fn phrase_apart(bounds: &[u32], beat: f64) -> f64 {
+    let near = bounds
+        .iter()
+        .map(|&b| (beat - f64::from(b)).abs())
+        .fold(f64::MAX, f64::min);
+    let within = bounds
+        .iter()
+        .map(|&b| beat - f64::from(b))
+        .filter(|&since| since >= 0.0)
+        .fold(f64::MAX, f64::min)
+        .rem_euclid(PHRASE);
+    near.min(within).min(PHRASE - within)
 }
 
 impl Blend {
@@ -75,18 +93,14 @@ impl Check for Blend {
                     ),
                 });
             }
-            let near = q
-                .boundaries()
-                .iter()
-                .map(|&b| (o.beat - f64::from(b)).abs())
-                .fold(f64::MAX, f64::min);
+            let near = phrase_apart(&q.boundaries(), o.beat);
             if near > PHRASE_SLACK {
                 out.push(Failure {
                     at: m.at,
                     phase: m.phase,
                     rule: Rule::OffPhrase,
                     what: format!(
-                        "{} started on beat {:.1} of {}, {near:.1} beats from a phrase's start",
+                        "{} started on beat {:.1} of {}, {near:.1} beats from a phrase",
                         p.title, o.beat, q.title
                     ),
                 });
@@ -115,8 +129,20 @@ impl Check for Blend {
 #[cfg(test)]
 mod tests {
     use super::super::failure::Rule;
+    use super::phrase_apart;
     use crate::music::track::fixture::{club, track};
     use crate::sim::judge::tests::{at, Rig};
+
+    /// **A phrase's start, and every four bars from it, is on the phrase**,
+    /// phrases that are not whole fours of bars included.
+    #[test]
+    fn four_bars_into_a_phrase_is_on_it() {
+        let apart = |beat| phrase_apart(&[0, 52, 116], beat);
+        assert_eq!(
+            [0.0, 16.0, 36.0, 52.0, 68.0, 76.0].map(apart),
+            [0.0, 0.0, 4.0, 0.0, 0.0, 8.0]
+        );
+    }
 
     fn told(r: Rig) -> Vec<String> {
         r.verdict()
@@ -169,7 +195,7 @@ mod tests {
             told(r),
             [
                 "22:00:20.750 [the party] off the bar: b title started 1.49 beats off the bar of a title",
-                "22:00:20.750 [the party] off the phrase: b title started on beat 41.5 of a title, 9.5 beats from a phrase's start",
+                "22:00:20.750 [the party] off the phrase: b title started on beat 41.5 of a title, 6.5 beats from a phrase",
                 "22:00:20.750 [the party] long blend: decks 1 and 2 heard together for 70 bars",
             ]
         );

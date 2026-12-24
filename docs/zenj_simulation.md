@@ -60,7 +60,8 @@ syncs to house at 124, that octave held while it stays synced however the master
 tempo buttons a ride presses, each a step; "load to deck *n*", which puts the browser's selected row
 on a stopped deck 2 s later and refuses a playing one as rekordbox would play it at once, and is
 refused while a dialog is open. Its browser holds the playlists — *NYE Next* among them, fed by the
-simulated service — with a selection the hands set.
+simulated service, and on a night walking a ranking the ranking's own with every ranked track — with a
+selection the hands set. It has no stems, as rekordbox has none for a streamed track.
 
 What is heard of each deck is its level: fader × its crossfader side (full to the middle) × its EQ,
 the bands weighted as a mix's energy lies (low 0.5, mid 0.3, high 0.2, each at rest 1.0) × the filter's
@@ -102,8 +103,8 @@ each failure carries its time and phase.
 
 Each rule is a `Check` in a file of its own: `sound` (silence, too loud, too quiet, volume jump),
 `tempo` (pitched off the track's own tempo, a tempo lurch), `herd` (more than two decks, trainwreck,
-bass clash, key clash — a deck with only its drums up is in no key), `idle` (ran out, unready, stuck
-loop, a stem left muted on the deck alone on air for four bars, after the end), `choices` (repeat, same
+bass clash, key clash — a deck with its mids out is in no key), `idle` (ran out, unready, stuck
+loop, a band of the EQ left turned on the deck alone on air for eight bars, after the end), `choices` (repeat, same
 song, same artist, off the curve, mood swing, tempo leap, wrong way, early peak, wind-down rise; on a
 night walking a ranking a ranked track is judged by its step along it, not by the curve), `blend` (off the
 bar, off the phrase, long blend), `midnight`, `ambience` (genre, over the background). A condition that
@@ -117,7 +118,7 @@ and the night tests print, under each, what ZenJ said in the half minute before 
 ## 6. Mishaps (`sim::mishap`)
 
 What goes wrong on a real night, befalling the simulated rekordbox at a given time: a load lost, a
-dialog in the way, the tempo knocked, the fader pulled down, the deck on air stopped, sync turned off,
+dialog in the way, the tempo knocked, the fader pulled down, the deck on air stopped, the deck on air put at its track's end, sync turned off,
 *NYE Next* gone, a track started by hand, Automix taken, a next that will not load, a next the service
 never lists. Each is a test (`tests/mishaps.rs`): those ZenJ recovers from leave the night clean;
 those no DJ can undo are caught by the rule that names them. The two nexts are given up for others

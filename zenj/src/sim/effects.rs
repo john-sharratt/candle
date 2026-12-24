@@ -206,7 +206,7 @@ impl Effects for SimEffects {
         );
     }
 
-    fn prepare(&self, song: Song, done: Prepared) {
+    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared) {
         let rb = self.rekordbox.clone();
         self.after(
             PREPARE_MS,
@@ -214,7 +214,7 @@ impl Effects for SimEffects {
                 let eyes = SimEyes(rb.clone());
                 let mut hands = SimHands(rb);
                 done(run(
-                    &ready_to_load(Source::Spotify, &song),
+                    &ready_to_load(Source::Spotify, playlist, &song),
                     &eyes,
                     &mut [&mut hands],
                     &|_| {},

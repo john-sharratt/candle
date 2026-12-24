@@ -2349,6 +2349,8 @@ async fn serve(
         studying: Arc::new(Mutex::new(None)),
         browser,
         stocked: Arc::new(Mutex::new(None)),
+        unlisted: Arc::default(),
+        unready: Arc::default(),
         prepared: Arc::new(Mutex::new(None)),
         preparing: Arc::new(AtomicBool::new(false)),
         landing,

@@ -91,7 +91,8 @@ pub enum Button {
     TempoUp(u8),
     TempoDown(u8),
     /// One of the deck's stems — its vocal, its instruments, its bass, its
-    /// drums — muted, or back: what makes any loop a clean one.
+    /// drums — muted, or back. rekordbox separates none of a track it streams
+    /// from Spotify.
     StemVocal(u8),
     StemInst(u8),
     StemBass(u8),

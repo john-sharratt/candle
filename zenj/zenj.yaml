@@ -115,7 +115,6 @@ zen:
   host: code.tokera.com
   key_file: web/secrets/zenj.key
   night: 2026-12-31
-  deadline_s: 30
 
 screens:
   presets: D:/zenj/presets

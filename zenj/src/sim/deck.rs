@@ -43,8 +43,6 @@ pub struct Deck {
     pub fader: f32,
     pub eq: [f32; 3],
     pub filter: f32,
-    /// Its stems muted: vocal, instruments.
-    pub muted: [bool; 2],
 }
 
 impl Default for Deck {
@@ -68,7 +66,6 @@ impl Default for Deck {
             fader: 0.0,
             eq: [0.5; 3],
             filter: 0.5,
-            muted: [false; 2],
         }
     }
 }

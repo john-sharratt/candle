@@ -57,7 +57,7 @@ const NOTCHES: i32 = 3;
 const SAFE: [&str; 7] = ["OK", "Close", "Cancel", "Later", "Not now", "Skip", "No"];
 /// Dialogs whose harmless-looking way out is a wrong answer, by words of
 /// theirs, and the button that answers them: `No` to the STEMS data switches
-/// stems off, which a mix mutes voices with (§5.3), and leaving the analysis
+/// stems off, which a person at the decks may want, and leaving the analysis
 /// settings leaves a stream unanalysed.
 const ANSWERS: [(&str, &str); 2] = [
     ("No data for STEMS Engine", "Yes"),

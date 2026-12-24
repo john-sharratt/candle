@@ -30,14 +30,13 @@ pub struct ZenCfg {
     /// The night the conversation is kept for, `2026-12-31`: the conversation
     /// itself is [`conv_id`] of it.
     pub night: String,
-    /// How long a choice may take.
-    #[serde(default = "default_deadline")]
-    pub deadline_s: u64,
 }
 
-fn default_deadline() -> u64 {
-    30
-}
+/// How long a choice may take. A pick is asked as the playing track comes on
+/// air, minutes before its answer is needed, and the first of a night opens
+/// its conversation, half a minute's work; when the next is needed sooner the
+/// brain takes the shortlist's best without waiting (`brain::run`).
+pub const DEADLINE: Duration = Duration::from_secs(90);
 
 pub struct Zen {
     cfg: ZenCfg,
@@ -107,10 +106,6 @@ impl Zen {
         })
     }
 
-    pub fn deadline(&self) -> Duration {
-        Duration::from_secs(self.cfg.deadline_s)
-    }
-
     /// The conversation the night is kept on; a rehearsal's is its own, so
     /// the night's never remembers what was only rehearsed.
     pub fn conversation(&self) -> String {
@@ -153,9 +148,9 @@ impl Zen {
                 false => Err(format!("{url}: {status}: {text}")),
             }
         };
-        let text = tokio::time::timeout(self.deadline(), call)
+        let text = tokio::time::timeout(DEADLINE, call)
             .await
-            .map_err(|_| format!("Zen did not answer within {} s", self.cfg.deadline_s))??;
+            .map_err(|_| format!("Zen did not answer within {} s", DEADLINE.as_secs()))??;
         answer(&text)
     }
 }

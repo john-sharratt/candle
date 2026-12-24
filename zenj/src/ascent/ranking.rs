@@ -20,6 +20,9 @@ use super::studied::{self, Studied};
 use crate::library::matching::{normal, LENGTH_SLACK_MS};
 use crate::music::{Camelot, Profile};
 
+/// The playlist holding every ranked song, as rekordbox's browser lists it.
+pub const PLAYLIST: &str = "NYE Ascent";
+
 /// One ranked track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ranked {

@@ -13,7 +13,9 @@
 //! | [`seek`] | a cued deck moved to the beat its track enters from |
 //! | [`loader`] | a load, confirmed |
 //! | [`watchdog`] | when the next is late |
+//! | [`channel`] | when the deck on air is not heard |
 
+pub mod channel;
 pub mod loader;
 #[cfg(test)]
 mod press_tests;
@@ -33,10 +35,11 @@ use arc_swap::ArcSwap;
 use rtrb::Consumer;
 use serde::{Deserialize, Serialize};
 
+use self::channel::{open, Channel};
 use self::loader::{Load, Meant, Step};
 use self::runner::{Runner, Send};
 use self::watchdog::{fault, Watched};
-use crate::control::{Button, Control};
+use crate::control::{Band, Button, Control, Knob};
 use crate::deck::browser::Browser;
 use crate::deck::Snapshot;
 use crate::events::{Events, Kind};
@@ -80,6 +83,9 @@ pub enum Command {
     Hand(Holder),
     /// Fire sampler slot `slot`.
     Sample { slot: u8, when: Quant },
+    /// `deck` started with nothing on air: any plan let go, its EQ at rest
+    /// and its way to the master open.
+    Start(u8),
     /// `track` is the set's last: it rings out to its end, and the
     /// watchdog lets it.
     Last(TrackId),
@@ -148,6 +154,8 @@ pub struct Doing {
     pending: Vec<Pending>,
     walk: Option<Runner>,
     last_bar: Option<i64>,
+    /// Whether the deck on air is heard.
+    channel: Channel,
     /// The set's last track, once the brain has said which.
     last: Option<TrackId>,
 }
@@ -175,10 +183,42 @@ impl Conductor {
         }
     }
 
-    /// The plan let go of part way, the stems it muted brought back.
-    fn let_go(&mut self, d: &mut Doing) {
-        if let Some(mut r) = d.runner.take() {
-            self.send(&r.unmute());
+    /// ZenJ given the decks: the crossfader in the middle, wherever a hand
+    /// left it, unless two decks play across it — a mix under way, whose
+    /// plan moves it.
+    fn take_mixer(&mut self, snap: &Snapshot) {
+        if snap.decks.iter().filter(|d| d.playing).count() < 2 {
+            self.put(&[(Knob::Crossfader, 0.5)]);
+        }
+    }
+
+    /// Each knob put where it says, those a person holds left alone.
+    fn put(&mut self, knobs: &[(Knob, f32)]) {
+        let mut sends = Vec::new();
+        for &(k, to) in knobs {
+            if self.hands.may_move(k) {
+                self.hands.moved(k, to);
+                sends.push(Send::Set(k, to));
+            }
+        }
+        self.send(&sends);
+    }
+
+    /// A bar's look at whether the deck on air is heard, while ZenJ mixes and
+    /// no plan is moving the mixer: one that is not has its way to the master
+    /// opened.
+    fn hear(&mut self, d: &mut Doing, snap: &Snapshot, beat: f64) {
+        let mixing = d.runner.as_ref().is_some_and(|r| !r.waiting(beat));
+        if mixing || self.hands.holder() != Holder::Zenj {
+            return d.channel.clear();
+        }
+        if let Some(n) = d.channel.bar(snap) {
+            self.events.push(
+                Kind::Fault,
+                format!("deck {n} plays unheard: its way to the master opened"),
+            );
+            let held = self.hands.held(Knob::Fader(n));
+            self.put(&open(n, held));
         }
     }
 
@@ -238,7 +278,7 @@ impl Conductor {
                     );
                 }
                 Some(Change::HandedBack) => {
-                    self.let_go(d);
+                    d.runner = None;
                     d.walk = self.walk_back(beat);
                     self.events
                         .push(Kind::Hands, "the decks are a person's again");
@@ -249,6 +289,7 @@ impl Conductor {
                 }
                 Some(Change::Asked(m)) => {
                     self.hands.set_holder(m);
+                    self.take_mixer(&snap);
                     self.events
                         .push(Kind::Hands, format!("{} asked for on the pads", m.name()));
                     self.publish(|s| s.holder = m);
@@ -265,7 +306,12 @@ impl Conductor {
                 Ok(Command::Arm(plan)) => {
                     let at = on_air.as_ref().and_then(|d| d.beat).unwrap_or(0.0);
                     let line = format!("{} → {} ({})", plan.from, plan.to, plan.style.name());
-                    self.let_go(d);
+                    // One let go of part way leaves the deck that plays on
+                    // with its EQ at rest.
+                    if let Some(mut r) = d.runner.take() {
+                        let rested = r.rest(plan.from_deck, &mut self.hands);
+                        self.send(&rested);
+                    }
                     d.runner = Some(Runner::new(plan, at));
                     self.publish(|s| s.armed = Some(line));
                 }
@@ -280,10 +326,11 @@ impl Conductor {
                 Ok(Command::Tracks(t)) => d.tracks = t,
                 Ok(Command::Hand(m)) => {
                     if m == Holder::Human && self.hands.holder() != Holder::Human {
-                        self.let_go(d);
+                        d.runner = None;
                         d.walk = self.walk_back(beat);
                     } else {
                         self.hands.set_holder(m);
+                        self.take_mixer(&snap);
                     }
                     self.publish(|s| {
                         s.holder = m;
@@ -297,6 +344,16 @@ impl Conductor {
                     when,
                     from: beat.unwrap_or(0.0),
                 }),
+                Ok(Command::Start(deck)) => {
+                    d.runner = None;
+                    let rest = [Band::High, Band::Mid, Band::Low].map(|b| (Knob::Eq(deck, b), 0.5));
+                    self.put(&rest);
+                    self.put(&open(deck, None));
+                    if !snap.deck(deck).is_some_and(|x| x.playing) {
+                        self.send(&[Send::Press(Button::Play(deck))]);
+                    }
+                    self.publish(|s| s.armed = None);
+                }
                 Ok(Command::Last(track)) => d.last = Some(track),
                 Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
                 Err(TryRecvError::Empty) => break,
@@ -317,7 +374,8 @@ impl Conductor {
             self.hands.set_holder(Holder::Human);
         }
 
-        if let (Some(r), Some(b)) = (d.runner.as_mut(), beat) {
+        let planned = d.runner.as_ref().and_then(|r| r.beat(&snap));
+        if let (Some(r), Some(b)) = (d.runner.as_mut(), planned) {
             let sends = r.tick_at(b, self.lead_beats, &snap, &mut self.hands, now);
             self.send(&sends);
             if r.done() {
@@ -381,6 +439,7 @@ impl Conductor {
                     .as_ref()
                     .is_some_and(|a| a.track.is_some() && a.track == d.last);
                 self.bar(&snap, &d.tracks, d.runner.is_some(), last);
+                self.hear(d, &snap, b);
             }
         } else if !d.pending.is_empty() && self.hands.holder() != Holder::Human {
             for p in take(&mut d.pending) {

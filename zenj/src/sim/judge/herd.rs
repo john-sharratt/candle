@@ -228,16 +228,16 @@ mod tests {
     }
 
     /// **Drums have no key**: a next whose keys clash is no clash while its
-    /// instruments are muted, and one once they are back.
+    /// mids are out, and one once they are back.
     #[test]
     fn a_deck_on_its_drums_has_no_key() {
         let mut r = rig(["8A", "2B", "8A"], [120.0; 3]);
         r.play(2, "b");
         r.rb.decks[1].eq[2] = 0.0;
         r.rb.decks[1].fader = 1.0;
-        r.rb.decks[1].muted = [true; 2];
+        r.rb.decks[1].eq[1] = 0.0;
         r.run(8_000.0);
-        r.rb.decks[1].muted = [false; 2];
+        r.rb.decks[1].eq[1] = 0.5;
         r.run(6_000.0);
         r.rb.decks[0].playing = false;
         r.run(1_000.0);

@@ -424,9 +424,9 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   and key mix with the one playing (a ranking's stages lie apart in tempo, and the run-in sweeps
   across) — the biggest anthem at the trance end when the night walks a ranking (§5.2 — the most
   published NYE sets, rank 240 or above), then the one nearest midnight's energy. It is next once
-  another could not come between: once the playing track ends later than a minute before its
-  start. Until then the shortlist leaves out any track that would end inside that minute either
-  side of its start, too late to leave another a minute on air and too soon to hand over to it
+  the playing track lasts to its start and an outro's 30 s past it, or once another could not come
+  between: once the playing track cannot be left a minute before that start. Until then the
+  shortlist leaves out any track that would end inside that minute either side of its start, too late to leave another a minute on air and too soon to hand over to it
   itself, so the run-in never strands it.
   **The leg that lands the drop** (`brain::landing`) is timed as a DJ times a countdown. The
   handover starts on a phrase of the playing track, never past its end; the midnight track runs
@@ -482,8 +482,9 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    goes on the screens.
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
-never felt. If Zen does not answer in time (30 s — a night's first pick pins its knowledge base cold,
-up to 20 s), or answers out of form, the shortlist's top entry is taken and the reason says why.
+never felt. If Zen does not answer in time (`zen::DEADLINE`, 90 s: a night's first pick pins its knowledge
+base cold and has taken more than 30 s), when the next is late (§7.3), or when it answers out of form,
+the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
 `kb` in `zenj.yaml`). From the doors the party walks one ranked list of 443 songs, #1 the coolest
@@ -697,17 +698,19 @@ research agree on:
   the track's whole lead-in under the outro; at the peak (the night's target energy 0.7 or more)
   the latest, the shortest run to where the track arrives. A silent lead-in is never looped. With no
   sound read, a point inside the intro counts as clean. A track with no clean point enters at the
-  last phrase before it arrives with its vocal and instrument stems muted for the loop
-  (`ActivePartVocal`, `ActivePartInst`, rekordbox's ACTIVE STEM set to MUTE), leaving its drums.
+  last phrase before it arrives with its mids turned out for the loop, which takes its voice and its
+  melody down and leaves its drums. The mid EQ, and not rekordbox's stems: STEMS is not available for
+  a track streamed from Spotify (7.2.20, found on the decks 2026-12-24), so a stem's button does
+  nothing there.
 - **The entry loop.** The cued deck is moved to the entry point by its beat jumps (`Move::Seek`,
   `conductor::seek`, pressed until the reader sees it there, the first jump measuring the jump's
   size), its loop set there — rekordbox's 4-beat auto loop, doubled to two bars or four while they are
   clean (`Move::Loop`) — before the deck is synced and its tempo matched. No loop under four bars comes
-  round more than four times: a longer one is taken where there is one, and four bars of drums left by
-  muted stems are halved to one for the last passes, the way a DJ builds. It plays the loop so many passes
+  round more than four times: a longer one is taken where there is one, and four bars with the
+  mids out are halved to one for the last passes, the way a DJ builds. It plays the loop so many passes
   more that, once left, the run from the entry point to its arrival ends as the blend does, and is
   left half way through its last pass (`Move::ExitLoop`, pressed only while the loop lamp is lit,
-  since the same button relooped a deck not looping), its stems back with it. The blend lasts the
+  since the same button relooped a deck not looping), its mids back with it. The blend lasts the
   playing track's outro, however short the next one's lead-in.
 - **One bassline, one set of hats.** The next comes in with its bass out and its treble down, and
   both swap in one move, A's out and B's in together, on the phrase boundary nearest half way. Two
@@ -715,13 +718,20 @@ research agree on:
   hiss.
 - **Space for the incoming track.** After the swap, A's mids give way as its fader comes down. Once A
   is stopped its EQ goes back to rest for the track after.
-- **No line is faded out in the middle.** A voice of A's still up at the swap has its stem muted past
-  the last line it finishes before it, or at the swap when it sings all the way there; the stem is
-  back once A has stopped. A plan dropped half way — the decks handed back, another armed — brings
-  back every stem it muted (`conductor::runner::unmute`).
-- **Keys that clash meet on the drums** (`Style::Drums`). B comes in with its voice and instruments
-  muted, so there is no key to clash with; bass and treble swap on the phrase; A's mids are out a bar
-  after it; and B's melody is back when A stops. 16 bars at most. The midnight track has no loop to
+- **No line is faded out in the middle.** A voice of A's still up at the swap has its mids turned out
+  past the last line it finishes before it, or at the swap when it sings all the way there; they are
+  back once A has stopped. A plan dropped half way for another puts the EQ of the deck that plays on
+  back to rest (`Runner::rest`); one dropped as the decks are handed back is walked back (§6.3). A
+  knob set where it belongs lets go of any ramp still moving it.
+- **Every plan sets the mixer it needs.** Before the next starts its plan puts the crossfader in the
+  middle, and the next's three bands where the style wants them: the FLX4's own crossfader keeps the
+  side a person last left it on, and rekordbox takes that side on when it opens. The next is always
+  synced (`Move::Match`), at an equal tempo too, since the sync is what lays its beats on the playing
+  one's; the playing deck is made the master first when it is not.
+- **Keys that clash meet on the drums** (`Style::Drums`). B comes in with its mids
+  out, so there is no key to clash with; bass and treble swap on the phrase; A's mids are out a bar
+  after it; and B's melody comes in as they go, or as its loop is left when that had to have them out.
+  16 bars at most. The midnight track has no loop to
   hold it back, so a clash there is echoed out, B in whole on the one.
 - **Tempo and key barely move.** In those mixes 86.1% of tempo changes were under 5% and only 2.5% of
   tracks were transposed. The next is synced and key locked (`Move::KeyLock`, pressed only when
@@ -813,11 +823,18 @@ The FLX4's message map is taken from Pioneer's published MIDI message list and c
 
 ### 6.2 Closed-loop loading
 
-The next track sits alone on *NYE Next*, kept on both services so the decks can play from either
-(`next`): a private Spotify playlist of the first person's (`spotify::decks`), found by its name or
+**A ranked song is loaded from the ranking's own playlist**, *NYE Ascent* (`ascent::ranking::PLAYLIST`),
+which rekordbox's browser holds open all night: only its row is to be selected, a matter of seconds,
+and no service is asked anything. Loaded through *NYE Next* the first three nexts of the first
+rehearsal took 19 s, 92 s and never came (2026-12-24): the playlist's change reaches rekordbox when
+its service pleases. A ranked song the browser could not be made ready for there goes by *NYE Next*
+for the rest of the night, as does a song the ranking does not hold.
+
+*NYE Next* holds the next track alone, for a person at the decks and for those, kept on both services
+so the decks can play from either (`next`): a private Spotify playlist of the first person's (`spotify::decks`), found by its name or
 made the first time, its items replaced with the next track (`PUT /playlists/{id}/items`); and
 ZenJ's TIDAL playlist of the same name (`tidal::decks`), made by the library's sync, emptied and the
-next track added. Each is stocked whenever the brain chooses a track, a track with no id on that
+next track added. Each is stocked whenever the brain chooses a track to go by it, a track with no id on that
 service found by its ISRC, and a service not signed in is said once at start and left out. Which one
 rekordbox's browser takes the next track from is the config's `rekordbox.source` (`spotify`, the
 default, or `tidal`). Writing the Spotify one needs the `playlist-modify-private` scope, so the
@@ -829,8 +846,8 @@ shows after it, never assumed (*The browse keys, steered by memory*, below). "Lo
 takes the row selected in the list. What the keys cannot reach — a dialog, Ableton Link — is the
 screen's (§6.4).
 
-So while ZenJ or Assist holds the decks the brain (`brain::steer`) waits until *NYE Next* is stocked
-with the next track, makes the browser ready — dialogs closed, *NYE Next* open on
+So while ZenJ or Assist holds the decks the brain (`brain::steer`) waits until a playlist holds
+the next track, makes the browser ready — dialogs closed, that playlist open on
 `rekordbox.source` and holding the track, the track's row selected — by the scenario's runner, the
 browse keys first and the screen for what they cannot do (§6.2, *Scenarios*), and then sends the
 loader (`conductor::loader`), which first reads in rekordbox's
@@ -859,7 +876,7 @@ the session disconnected or locked, say — is said and tried again 30 s later. 
 decks the screen is not touched.
 
 **Scenarios name states, not gestures** (`rekordbox::scenario`). The load's preparation is a list of
-goals — no dialog in front, the source, *NYE Next* open and holding the track, its row selected
+goals — no dialog in front, the source, the track's playlist open and holding it, its row selected
 (`scenario::load`) — that a runner reaches in order (`scenario::runner`): each goal is first
 judged by rekordbox's memory (`scenario::eyes`: the browser's playlist, rows and selection), left
 alone when it holds, otherwise handed to each pair of hands in turn and judged again after; hands
@@ -982,7 +999,7 @@ mode (`docs/house_modes.md`), of which the decks are one part — each visible o
 
 | Hands | Entered | ZenJ does |
 |---|---|---|
-| **Human** | any touch on the FLX4 | keeps *NYE Next* stocked and the next track profiled; never touches a deck that is on air |
+| **Human** | any touch on the FLX4 | keeps *NYE Next* stocked with the next and the next track profiled; never touches a deck that is on air |
 | **Assist** | explicitly: a pad combination or "help me" to Zen | also loads the next track on the idle deck and cues its in point |
 | **ZenJ** | explicitly: a pad combination or "take over" to Zen | mixes: the brain chooses, the conductor plays the plan |
 
@@ -1062,8 +1079,8 @@ and `click` the whole desktop's, so it can be studied and answered. `zenj screen
 
 rekordbox's preferences are a plain XML file (`rekordbox6/rekordbox3.settings`, `<VALUE name="…"
 val="…"/>` lines) that ZenJ sets while rekordbox is closed (`rekordbox::settings`), as it puts its
-MIDI mapping in: stems on (`TrackSeparationEnable`, off on BlackWorld as found, which the stem
-fallback of §5.3 needs), and the analysis of every track loaded to cover its tempo, its phrases and
+MIDI mapping in: stems on (`TrackSeparationEnable`, off on BlackWorld as found: for a person at the
+decks, on the tracks that are not Spotify's), and the analysis of every track loaded to cover its tempo, its phrases and
 where it is sung (`trackAnalysisSettingsBpm`, `…SongStruct`, `…VocalDetect`; the last off as
 found). Ableton Link's switch is not among them, so it is the screen's.
 
@@ -1139,7 +1156,20 @@ loaded and its plan is armed. If not, the next is late: the conductor says so on
 (`late`, shown by `zenj_now`) for as long as it stands, and says when it is ready again. The brain
 recovers: a next not on its deck within 15 s of being found late (`LATE_GRACE`) is given up, never
 offered again, and another is chosen at once from the shortlist — no time to ask Zen — loaded and
-armed. A next that is loaded but not armed is armed again.
+armed; one the browser could not be made ready for already is given up as soon as it is late. It is
+not given up while the browser is being made ready for it: the browser is one cursor,
+and another next would only wait behind it. A next that is loaded but not armed is armed again.
+
+**The track ran out.** When the track on air plays to its end with nothing mixed in, the next is
+started cold as soon as it is on its deck (`Command::Start`: its EQ at rest, its way to the master
+open), and one not yet chosen is chosen at once. A deck stopped before its track's end was stopped by
+somebody, and is left alone.
+
+**A deck that plays unheard** (`conductor::channel`). A crossfader or a fader left down silences a
+deck that plays, and nothing else here would notice. While ZenJ mixes and no plan moves the mixer, a
+deck on air whose on-air lamp is out for two bars has its way opened — crossfader in the middle,
+filter open, fader up — and it is said. The crossfader is put in the middle as ZenJ is given the
+decks, too.
 
 ### 7.4 The ladder
 
