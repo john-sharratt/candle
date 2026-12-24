@@ -1,0 +1,454 @@
+# The direct questions of battery.yaml, each describing its function instead of
+# naming it: the same functions, answer files and expected items under the same
+# numbers (`x07` is `d07`). A question that spells a function's name is answered
+# by any search for the word; these are answered only by finding what does the
+# thing described, so the two sets side by side say how much of a side's score is
+# the name. Written from each function's own documentation, before any run.
+#
+# Asked with `run --battery <this file>`, into an answers file of its own.
+
+categories: { described: 43 }
+
+questions:
+  - id: x01
+    category: described
+    question: >-
+      In the candle-conversation crate, one function gives back the ids of a conversation tree's opening instructions, none before those are set. Which source file defines it, and which source files call it outside of tests?
+    expect: ["conversation_tree.rs", "conversation/sequence_state.rs"]
+    files:
+      - candle-conversation/src/tree/conversation_tree.rs
+      - candle-conversation/src/conversation/sequence_state.rs
+    names_file: false
+
+  - id: x02
+    category: described
+    question: >-
+      In the candle-conversation crate, one function reads which provenance group a stored record's key belongs to, and nothing for a key of any other kind. Which source file defines it, and which source files call it outside of tests?
+    expect: ["chunk_exclusion/records.rs", "marking_dead.rs"]
+    files:
+      - candle-conversation/src/provenance/chunk_exclusion/records.rs
+      - candle-conversation/src/substrate/marking_dead.rs
+    names_file: false
+
+  - id: x03
+    category: described
+    question: >-
+      In the candle-nn crate, one function says what number format the feed-forward block's intermediate buffers are carried in, F16 being widened to BF16. Which source file defines it, and which source files call it outside of tests?
+    expect: ["wave_plan/geometry.rs", "carve.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/wave_plan/geometry.rs
+      - candle-nn/src/kv_cache/chunked/wave_plan/carve.rs
+    names_file: false
+
+  - id: x04
+    category: described
+    question: >-
+      In the zend crate, one function flips one projection layer off or on while the daemon runs, for diagnosis only and forgotten at a restart. Which source file defines it, and which source files call it outside of tests?
+    expect: ["substrate_view_routes.rs", "api/substrate.rs", "tools/layer_toggle.rs"]
+    files:
+      - zend/src/session/substrate_view_routes.rs
+      - zend/src/api/substrate.rs
+      - zend/src/mcp/tools/layer_toggle.rs
+    names_file: false
+
+  - id: x05
+    category: described
+    question: >-
+      In the zend crate, one function ends every stored record of a calibration's answers, with its rows, and counts how many it ended. Which source file defines it, and which source files call it outside of tests?
+    expect: ["retire_replies.rs", "calibrate/run.rs"]
+    files:
+      - zend/src/calibrate/retire_replies.rs
+      - zend/src/calibrate/run.rs
+    names_file: false
+
+  - id: x06
+    category: described
+    question: >-
+      In the zend crate, one function finds the default branch of each git repository in the workspace, leaving out and logging any whose branches cannot be read. Which source file defines it, and which source files call it outside of tests?
+    expect: ["conv_branches.rs", "load/startup.rs"]
+    files:
+      - zend/src/conv_branches.rs
+      - zend/src/session/load/startup.rs
+    names_file: false
+
+  - id: x07
+    category: described
+    question: >-
+      In the zend crate, one function puts away a finished helper that the MCP connector started, distilling it but keeping its journal's text as evidence. Which source file defines it, and which source files call it outside of tests?
+    expect: ["session/conversations.rs", "archiving.rs", "workers/run.rs"]
+    files:
+      - zend/src/session/conversations.rs
+      - zend/src/mcp/archiving.rs
+      - zend/src/mcp/workers/run.rs
+    names_file: false
+
+  - id: x08
+    category: described
+    question: >-
+      In the candle-transformers crate, one function marks that a new test setup is starting while expert choices are being recorded, and resets the count of passes. Which source file defines it, and which source files call it outside of tests?
+    expect: ["routing_capture.rs", "utils/run.rs"]
+    files:
+      - candle-transformers/src/models/routing_capture.rs
+      - candle-transformers/src/models/batch_test/utils/run.rs
+    names_file: false
+
+  - id: x09
+    category: described
+    question: >-
+      In the candle-conversation crate, one function looks up every live conversation whose custom fields hold a given key and value, so that an ingest can skip what is already there. Which source file defines it, and which source files call it outside of tests?
+    expect: ["resolver/metadata.rs", "sequence_history.rs", "engine/metadata.rs"]
+    files:
+      - candle-conversation/src/projection/resolver/metadata.rs
+      - candle-conversation/src/conversation/sequence_history.rs
+      - candle-conversation/src/engine/metadata.rs
+    names_file: false
+
+  - id: x10
+    category: described
+    question: >-
+      In the candle-conversation crate, one function goes through every live saved state of a prompt variant, giving each one's stream and its place in the log. Which source file defines it, and which source files call it outside of tests?
+    expect: ["apply_records.rs", "branch_checkpoints.rs", "worklist.rs"]
+    files:
+      - candle-conversation/src/substrate/apply_records.rs
+      - candle-conversation/src/persistence/compaction/branch_checkpoints.rs
+      - candle-conversation/src/persistence/maintenance/worklist.rs
+    names_file: false
+
+  - id: x11
+    category: described
+    question: >-
+      In the candle-conversation crate, one function derives the storage id of the recurrent state left by a whole system prompt, from the prompt's content rather than its section numbers. Which source file defines it, and which source files call it outside of tests?
+    expect: ["content_hash.rs", "record/mod.rs", "resolver/recurrent_state.rs"]
+    files:
+      - candle-conversation/src/persistence/content_hash.rs
+      - candle-conversation/src/persistence/record/mod.rs
+      - candle-conversation/src/projection/resolver/recurrent_state.rs
+    names_file: false
+
+  - id: x12
+    category: described
+    question: >-
+      In the candle-conversation crate, one function lists the tokens that would close a required text value while it is still empty, so that they can be left out of the draw. Which source file defines it, and which source files call it outside of tests?
+    expect: ["stencil/tree.rs", "stencil/session.rs"]
+    files:
+      - candle-conversation/src/stencil/tree.rs
+      - candle-conversation/src/stencil/session.rs
+    names_file: false
+
+  - id: x13
+    category: described
+    question: >-
+      In the candle-conversation crate, one function updates the K/V copies that were dropped but are still queued to be freed, after a compaction has moved their chunks. Which source file defines it, and which source files call it outside of tests?
+    expect: ["residence.rs", "pack_pools.rs"]
+    files:
+      - candle-conversation/src/substrate/residence.rs
+      - candle-conversation/src/scheduler/prefill/pack_pools.rs
+    names_file: false
+
+  - id: x14
+    category: described
+    question: >-
+      In the candle-transformers crate, one function gathers one decoding session's corpus rows when the compressor's projection was already done for the whole batch, leaving the pooling for later. Which source file defines it, and which source files call it outside of tests?
+    expect: ["kernel_attention.rs", "sweep_wave.rs"]
+    files:
+      - candle-transformers/src/models/latent_moe/kernel_attention.rs
+      - candle-transformers/src/models/latent_moe/wave/sweep_wave.rs
+    names_file: false
+
+  - id: x15
+    category: described
+    question: >-
+      In the candle-transformers crate, one function tells where a sequence's live end begins in the sparse-attention index, after everything that was placed as whole pages. Which source file defines it, and which source files call it outside of tests?
+    expect: ["indexer/cache.rs", "indexer/score.rs"]
+    files:
+      - candle-transformers/src/models/qwen4exp/indexer/cache.rs
+      - candle-transformers/src/models/qwen4exp/indexer/score.rs
+    names_file: false
+
+  - id: x16
+    category: described
+    question: >-
+      In the candle-transformers crate, one function builds the batch test's opening message for one numbered session, with a person's name filled in, as token ids. Which source file defines it, and which source files call it outside of tests?
+    expect: ["utils/params.rs", "recurrent_gates.rs"]
+    files:
+      - candle-transformers/src/models/batch_test/utils/params.rs
+      - candle-transformers/src/models/qwen35/recurrent_gates.rs
+    names_file: false
+
+  - id: x17
+    category: described
+    question: >-
+      In the candle-conversation crate, one function decides whether a conversation is deleted for good, which is to say tombstoned and never distilled. Which source file defines it, and which source files call it outside of tests?
+    expect: ["dominance.rs", "remote/adopt.rs", "replicated_state.rs"]
+    files:
+      - candle-conversation/src/substrate/dominance.rs
+      - candle-conversation/src/persistence/remote/adopt.rs
+      - candle-conversation/src/substrate/replicated_state.rs
+    names_file: false
+
+  - id: x18
+    category: described
+    question: >-
+      In the candle-transformers crate, one function counts the rows a streaming compressor is holding for a group that is not complete yet. Which source file defines it, and which source files call it outside of tests?
+    expect: ["incremental.rs", "sweep_wave.rs"]
+    files:
+      - candle-transformers/src/models/latent_moe/compressor/incremental.rs
+      - candle-transformers/src/models/latent_moe/wave/sweep_wave.rs
+    names_file: false
+
+  - id: x19
+    category: described
+    question: >-
+      In the candle-transformers crate, one function unpacks chosen token rows from the 1,024-wide 8-bit operand layout for the CPU to compute experts on. Which source file defines it, and which source files call it outside of tests?
+    expect: ["kernel/act.rs", "gpu_parity.rs", "cpu_pool/service.rs"]
+    files:
+      - candle-transformers/src/models/expert_lre/cpu_pool/kernel/act.rs
+      - candle-transformers/src/models/expert_lre/cpu_pool/gpu_parity.rs
+      - candle-transformers/src/models/expert_lre/cpu_pool/service.rs
+    names_file: false
+
+  - id: x20
+    category: described
+    question: >-
+      In the host crate, one function waits, for a limited time, until the replies still being streamed to gateways are finished before a shutdown closes them. Which source file defines it, and which source files call it outside of tests?
+    expect: ["host/src/cluster/mod.rs", "host/src/run.rs"]
+    files:
+      - host/src/cluster/mod.rs
+      - host/src/run.rs
+    names_file: false
+
+  - id: x21
+    category: described
+    question: >-
+      In the zend-tools crate, one function returns every open session on another machine's file system that the tools are holding. Which source file defines it, and which source files call it outside of tests?
+    expect: ["sessions.rs", "remote_fs/list.rs", "remote_fs/open.rs"]
+    files:
+      - zend-tools/src/state/sessions.rs
+      - zend-tools/src/tools/remote_fs/list.rs
+      - zend-tools/src/tools/remote_fs/open.rs
+    names_file: false
+
+  - id: x22
+    category: described
+    question: >-
+      In the candle-nn crate, one function tells the shared memory span how many regions the K/V side should keep free. Which source file defines it, and which source files call it outside of tests?
+    expect: ["kv_negotiation.rs", "scheduler_loop.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/region_pool/kv_negotiation.rs
+      - candle-conversation/src/scheduler/run/scheduler_loop.rs
+    names_file: false
+
+  - id: x23
+    category: described
+    question: >-
+      In the candle-nn crate, one function measures K/V quantization errors, picks the winning formats and sums them up all on the GPU, handing back a result that is still on its way. Which source file defines it, and which source files call it outside of tests?
+    expect: ["gpu/sampler.rs", "sampled_selection/sampler.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/sampled_selection/gpu/sampler.rs
+      - candle-nn/src/kv_cache/chunked/sampled_selection/sampler.rs
+    names_file: false
+
+  - id: x24
+    category: described
+    question: >-
+      In the candle-core crate, one function makes printed tensors show all their elements instead of a shortened view. Which source file defines it, and which source files call it outside of tests?
+    expect: ["display.rs", "tensor-tools/src/main.rs"]
+    files:
+      - candle-core/src/display.rs
+      - tensor-tools/src/main.rs
+    names_file: false
+
+  - id: x25
+    category: described
+    question: >-
+      In the candle-transformers crate, one function makes a streaming compressor that works in the sparse-attention component's own key space. Which source file defines it, and which source files call it outside of tests?
+    expect: ["latent_moe/indexer.rs", "kernel_attention.rs"]
+    files:
+      - candle-transformers/src/models/latent_moe/indexer.rs
+      - candle-transformers/src/models/latent_moe/kernel_attention.rs
+    names_file: false
+
+  - id: x26
+    category: described
+    question: >-
+      In the candle-transformers crate, one function prices how much of the device span the residual rows of a forward will take, counted in whole region-sized blocks and not in the rows' own bytes. Which source file defines it, and which source files call it outside of tests?
+    expect: ["residual_rows/arena.rs", "delegates.rs"]
+    files:
+      - candle-transformers/src/models/residual_rows/arena.rs
+      - candle-transformers/src/models/qwen4exp/wave/delegates.rs
+    names_file: false
+
+  - id: x27
+    category: described
+    question: >-
+      In the zend crate, one function prepares a tool's parameter description for constrained decoding, with that tool's overlay applied. Which source file defines it, and which source files call it outside of tests?
+    expect: ["tool_constraints.rs", "tools/catalog.rs"]
+    files:
+      - zend/src/tool_constraints.rs
+      - zend/src/tools/catalog.rs
+    names_file: false
+
+  - id: x28
+    category: described
+    question: >-
+      In the zend crate, one function puts replacement or added passages into half of a conversation turn, each at its own offset. Which source file defines it, and which source files call it outside of tests?
+    expect: ["splice.rs", "session/diag.rs"]
+    files:
+      - zend/src/session/diag/splice.rs
+      - zend/src/session/diag.rs
+    names_file: false
+
+  - id: x29
+    category: described
+    question: >-
+      In the zend-tools crate, one function looks up an API access token by its name in the user's credentials document. Which source file defines it, and which source files call it outside of tests?
+    expect: ["state/secrets.rs", "http_session/open.rs"]
+    files:
+      - zend-tools/src/state/secrets.rs
+      - zend-tools/src/tools/http_session/open.rs
+    names_file: false
+
+  - id: x30
+    category: described
+    question: >-
+      In the candle-nn crate, one function releases a K/V slot but gives its block table back to the caller, so that a long conversation's layers can be dropped together. Which source file defines it, and which source files call it outside of tests?
+    expect: ["alloc.rs", "sequences.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/sequence_ops/alloc.rs
+      - candle-transformers/src/models/batched_inference/sequences.rs
+    names_file: false
+
+  - id: x31
+    category: described
+    question: >-
+      In the zend crate, one function sets up what a chat round's tools may see, hiding the memory's own repository from anyone who is not an admin. Which source file defines it, and which source files call it outside of tests?
+    expect: ["tool_host.rs", "stream_turn.rs"]
+    files:
+      - zend/src/tools/tool_host.rs
+      - zend/src/session/inference_stream/stream_turn.rs
+    names_file: false
+
+  - id: x32
+    category: described
+    question: >-
+      In the candle-nn crate, one function tells whether K/V is being copied between memory tiers at this moment, so that duplicate work can wait. Which source file defines it, and which source files call it outside of tests?
+    expect: ["migrate_flight.rs", "section_finish.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/migrate_flight.rs
+      - candle-conversation/src/scheduler/section_finish.rs
+    names_file: false
+
+  - id: x33
+    category: described
+    question: >-
+      In the candle-nn crate, one function recognises the error raised when a forward's temporary memory had no room to be placed. Which source file defines it, and which source files call it outside of tests?
+    expect: ["refusals.rs", "failure.rs", "prefill_cohort.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/backing/refusals.rs
+      - candle-conversation/src/scheduler/decode/failure.rs
+      - candle-conversation/src/scheduler/run/prefill_cohort.rs
+    names_file: false
+
+  - id: x34
+    category: described
+    question: >-
+      In the zend crate, one function rebuilds the repositories as one conversation left them, uncommitted changes included, for the connector's file tools to read. Which source file defines it, and which source files call it outside of tests?
+    expect: ["workspace_tools.rs", "tools/files.rs"]
+    files:
+      - zend/src/session/workspace_tools.rs
+      - zend/src/mcp/tools/files.rs
+    names_file: false
+
+  - id: x35
+    category: described
+    question: >-
+      In the candle-nn crate, one function adds up what one chain of a forward's temporary buffers costs, including what is lost to alignment. Which source file defines it, and which source files call it outside of tests?
+    expect: ["wave_plan/plan.rs", "qwen35/draft.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/wave_plan/plan.rs
+      - candle-transformers/src/models/qwen35/draft.rs
+    names_file: false
+
+  - id: x36
+    category: described
+    question: >-
+      In the cluster crate, one function decides whether a joining member that has just been sent missing records has to request them once more before it may serve. Which source file defines it, and which source files call it outside of tests?
+    expect: ["replicate/catchup.rs", "receive.rs"]
+    files:
+      - cluster/src/replicate/catchup.rs
+      - cluster/src/replicate/receive.rs
+    names_file: false
+
+  - id: x37
+    category: described
+    question: >-
+      In the candle-nn crate, one function launches, over paged K/V, the GPU measurement of the quantization error of every candidate format. Which source file defines it, and which source files call it outside of tests?
+    expect: ["error_surface.rs", "sampled_selection/workflow.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/sampled_selection/gpu/error_surface.rs
+      - candle-nn/src/kv_cache/chunked/sampled_selection/workflow.rs
+    names_file: false
+
+  - id: x38
+    category: described
+    question: >-
+      In the candle-core crate, one function writes one tensor's values into another along the first dimension, starting at a given row. Which source file defines it, and which source files call it outside of tests?
+    expect: ["tensor/indexing.rs", "backprop.rs"]
+    files:
+      - candle-core/src/tensor/indexing.rs
+      - candle-core/src/backprop.rs
+    names_file: false
+
+  - id: x39
+    category: described
+    question: >-
+      In the cluster crate, one function lets a caller subscribe to every claim and release of the cluster's exclusive holds from then on. Which source file defines it, and which source files call it outside of tests?
+    expect: ["replicate/lease.rs", "authority/driver.rs", "substrate-git/src/member.rs", "ingest_lease.rs"]
+    files:
+      - cluster/src/replicate/lease.rs
+      - npcd/src/authority/driver.rs
+      - substrate-git/src/member.rs
+      - zend/src/ingest_lease.rs
+    names_file: false
+
+  - id: x40
+    category: described
+    question: >-
+      In the web crate, one function supplies made-up figures on how full each part of a game character's mind is, for the demonstration pages. Which source file defines it, and which source files call it outside of tests?
+    expect: ["data.rs", "npcd/api.rs"]
+    files:
+      - web/src/mock/npcd/data.rs
+      - web/src/mock/npcd/api.rs
+    names_file: false
+
+  - id: x41
+    category: described
+    question: >-
+      In the cluster crate, one function builds the key prefix under which members' approvals of one app's build are stored. Which source file defines it, and which source files call it outside of tests?
+    expect: ["upgrade/decisions.rs", "member/app.rs", "candidate.rs", "runtime/commands.rs"]
+    files:
+      - cluster/src/upgrade/decisions.rs
+      - cluster/src/member/app.rs
+      - cluster/src/upgrade/runtime/candidate.rs
+      - cluster/src/upgrade/runtime/commands.rs
+    names_file: false
+
+  - id: x42
+    category: described
+    question: >-
+      In the cluster crate, one function announces that work another member had let go of is now held whole on this one, and repeats it at each joining until it is claimed again. Which source file defines it, and which source files call it outside of tests?
+    expect: ["member/app.rs", "src/handover.rs"]
+    files:
+      - cluster/src/member/app.rs
+      - zend/src/handover.rs
+    names_file: false
+
+  - id: x43
+    category: described
+    question: >-
+      In the zend-tools crate, one function picks the language label for a Markdown code block from a file's extension. Which source file defines it, and which source files call it outside of tests?
+    expect: ["file/render.rs", "file/edit.rs"]
+    files:
+      - zend-tools/src/tools/file/render.rs
+      - zend-tools/src/tools/file/edit.rs
+    names_file: false

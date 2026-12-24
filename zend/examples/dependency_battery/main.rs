@@ -36,6 +36,11 @@
 //!   between the two needs no control arm;
 //! - recall with an answer file placed and without.
 //!
+//! **The direct questions name their function**, which a search for the word
+//! answers. `battery_described.yaml` asks for the same functions by what they
+//! do, and is run beside the battery, `--battery` naming it, into a file of its
+//! own.
+//!
 //! The full battery — every arm, three runs, about eleven hours — is for
 //! confirming what the light one shows, the contrasts (C1 − B1 needs B1 on the
 //! same build) and any figure the paper quotes.
@@ -284,6 +289,21 @@ fn vocabulary(repo: &Path) -> anyhow::Result<HashSet<String>> {
     Ok(vocab)
 }
 
+/// What of `repo` holds the questions with their answers, and so is no source
+/// for them: this example's folder, whose batteries list what each question
+/// expects and whose tests quote them; every results folder under
+/// `docs/results`; the expectations the provenance gates score by; and the
+/// `battery` asked and the folder its `results` go to, wherever they are.
+fn answer_keys(repo: &Path, battery: &Path, results: &Path) -> Vec<PathBuf> {
+    vec![
+        repo.join("zend/examples/dependency_battery"),
+        repo.join("docs/results"),
+        repo.join("docs/provenance_expectations"),
+        battery.to_path_buf(),
+        results.to_path_buf(),
+    ]
+}
+
 /// R1's files block for each of `questions`, from `repo` indexed without
 /// `exclude` — the battery, whose `expect` lists are its answers, and the
 /// folder its results go to.
@@ -360,7 +380,7 @@ async fn main() -> anyhow::Result<()> {
             let retrieval = if arms.iter().any(|(a, _)| *a == Arm::R1) {
                 retrieval(
                     &repo,
-                    &[battery_path.clone(), results_dir.clone()],
+                    &answer_keys(&repo, &battery_path, &results_dir),
                     &questions,
                 )?
             } else {
@@ -376,7 +396,10 @@ async fn main() -> anyhow::Result<()> {
                     .map(str::to_string)
                     .context("the repository's folder name")?;
                 Some(Arc::new(run::Selection {
-                    files: Retriever::build(&repo, &[battery_path.clone(), results_dir.clone()])?,
+                    files: Retriever::build(
+                        &repo,
+                        &answer_keys(&repo, &battery_path, &results_dir),
+                    )?,
                     repo: name,
                 }))
             } else {
