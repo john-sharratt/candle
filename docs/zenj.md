@@ -509,7 +509,8 @@ one recording from any service is one rank.
     each time the line it comes back to most is sung. They come from timed words
     (`zenj library lyrics <person> <playlist>`, `lyrics`), found in LRCLIB, a free database anyone may
     search without an account, one song every couple of seconds. An entry is taken only when its length
-    is within 3 s of our track's, since another edit's times are wrong; a song with none of its length
+    is within 3 s of our track's, since another edit's times are wrong; as a search answers with twenty
+    entries at most, ours is asked for by its length first (`lyrics::lrclib`); a song with none of its length
     says so in `words`. `zenj library lyrics-found <file>` does it without asking Spotify anything, for
     the songs `songs.yaml` gives a track by its id, reading the tracks from a file of what
     `zenj library search` printed. **The words themselves are never in the repository**: they are their writers',

@@ -1,21 +1,30 @@
 //! LRCLIB (`lrclib.net`): searched by a song's title and artist, no account
 //! needed. It holds many entries of one song, some of another edit, whose
 //! times are all wrong for ours: only one as long as our recording is taken
-//! ([`choose`]).
+//! ([`choose`]). A search answers with twenty at most, so of a song with many
+//! entries ours is asked for by its length as well.
 
 use std::time::Duration;
 
+use reqwest::StatusCode;
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
+use tokio::time::sleep;
+
 use super::store::Found;
-use crate::library::matching::{normal, same_song, LENGTH_SLACK_MS};
+use crate::library::matching::{same_song, LENGTH_SLACK_MS};
 
 const SEARCH: &str = "https://lrclib.net/api/search";
+/// The one entry of a title, an artist and a length, or 404.
+const GET: &str = "https://lrclib.net/api/get";
 /// What it is asked as: the program, and nothing of whose it is.
 const AGENT: &str = concat!("zenj/", env!("CARGO_PKG_VERSION"));
 const WITHIN: Duration = Duration::from_secs(30);
 /// Tries of one search, the wait after each longer.
 const TRIES: u32 = 4;
+/// The pause between two questions of one song.
+const PAUSE: Duration = Duration::from_millis(500);
 
 /// One entry, as a search answers it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -106,22 +115,21 @@ impl Lrclib {
         Ok(Lrclib { http })
     }
 
-    async fn search(&self, title: &str, artist: &str) -> Result<Vec<Entry>, String> {
+    /// What `question` is answered with; none when there is no such entry.
+    async fn ask<T: DeserializeOwned>(&self, question: &Question) -> Result<Option<T>, String> {
         let mut why = String::new();
         for tried in 0..TRIES {
             if tried > 0 {
-                tokio::time::sleep(Duration::from_secs(5 << tried)).await;
+                sleep(Duration::from_secs(5 << tried)).await;
             }
-            let asked = self
-                .http
-                .get(SEARCH)
-                .query(&[("track_name", title), ("artist_name", artist)])
-                .send()
-                .await
-                .and_then(|r| r.error_for_status());
+            let asked = self.http.get(question.url).query(&question.of).send().await;
             match asked {
-                Ok(r) => match r.json().await {
-                    Ok(entries) => return Ok(entries),
+                Ok(r) if r.status() == StatusCode::NOT_FOUND => return Ok(None),
+                Ok(r) => match r.error_for_status() {
+                    Ok(r) => match r.json().await {
+                        Ok(answer) => return Ok(Some(answer)),
+                        Err(e) => why = e.to_string(),
+                    },
                     Err(e) => why = e.to_string(),
                 },
                 Err(e) => why = e.to_string(),
@@ -130,25 +138,82 @@ impl Lrclib {
         Err(format!("LRCLIB did not answer: {why}"))
     }
 
-    /// What LRCLIB has of `song`: searched by its title as given, then by it
-    /// bare of its version, under each of its first two artists, until its
-    /// timed words are found; else the most any search said.
+    /// What LRCLIB has of `song`: each of its [`questions`] asked until its
+    /// timed words are found, and what all the answers together say.
     pub async fn find(&self, song: &Sought) -> Result<Found, String> {
-        let bare = normal(&song.title);
-        let mut best = Found::Missing;
-        for artist in song.artists.iter().take(2) {
-            for title in [song.title.as_str(), bare.as_str()] {
-                let found = choose(song, &self.search(title, artist).await?);
-                if matches!(found, Found::Timed { .. } | Found::Instrumental) {
-                    return Ok(found);
-                }
-                if best == Found::Missing || matches!(found, Found::OtherLength { .. }) {
-                    best = found;
-                }
+        let mut entries: Vec<Entry> = Vec::new();
+        for (n, q) in questions(song).iter().enumerate() {
+            if n > 0 {
+                sleep(PAUSE).await;
+            }
+            match q.url {
+                GET => entries.extend(self.ask::<Entry>(q).await?),
+                _ => entries.extend(self.ask::<Vec<Entry>>(q).await?.unwrap_or_default()),
+            }
+            let found = choose(song, &entries);
+            if matches!(found, Found::Timed { .. }) {
+                return Ok(found);
             }
         }
-        Ok(best)
+        Ok(choose(song, &entries))
     }
+}
+
+/// `title` without its version: nothing in brackets, nothing after ` - `. Its
+/// apostrophes stay, as LRCLIB finds no `lover s` in `Lover's`.
+fn bare(title: &str) -> String {
+    let title = title.split(" - ").next().unwrap_or_default();
+    let mut depth = 0u32;
+    let mut out = String::with_capacity(title.len());
+    for c in title.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            c if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// One question to LRCLIB: where it is asked, and what of.
+#[derive(Debug, Clone, PartialEq)]
+struct Question {
+    url: &'static str,
+    of: Vec<(&'static str, String)>,
+}
+
+/// What is asked of `song`, under each of its first two artists: its title as
+/// given and bare of its version, by our length and then of any, and last its
+/// words wherever an entry has them.
+fn questions(song: &Sought) -> Vec<Question> {
+    let mut titles = vec![song.title.clone()];
+    let bare = bare(&song.title);
+    if bare != song.title {
+        titles.push(bare.clone());
+    }
+    let seconds = ((song.length_ms + 500) / 1000).to_string();
+    let mut out = Vec::new();
+    for artist in song.artists.iter().take(2) {
+        for title in &titles {
+            let named = vec![
+                ("track_name", title.clone()),
+                ("artist_name", artist.clone()),
+            ];
+            let mut long = named.clone();
+            long.push(("duration", seconds.clone()));
+            out.push(Question { url: GET, of: long });
+            out.push(Question {
+                url: SEARCH,
+                of: named,
+            });
+        }
+        out.push(Question {
+            url: SEARCH,
+            of: vec![("q", format!("{artist} {bare}"))],
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -210,6 +275,36 @@ mod tests {
         assert_eq!(choose(&song(), &[e.clone()]), Found::Instrumental);
         e.track_name = "100% Pure Love".into();
         assert_eq!(choose(&song(), &[e]), Found::Missing);
+    }
+
+    /// **A song is asked for by its length first**, then among all its
+    /// title and artist bring, then by its words alone.
+    #[test]
+    fn a_song_is_asked_for_by_its_length_first() {
+        let q = |url, of: &[(&'static str, &str)]| Question {
+            url,
+            of: of.iter().map(|(k, v)| (*k, v.to_string())).collect(),
+        };
+        let (full, bare) = ("Gypsy Woman (La Da Dee)", "Gypsy Woman");
+        let by = ("artist_name", "Crystal Waters");
+        let long = ("duration", "226");
+        assert_eq!(
+            questions(&song()),
+            [
+                q(GET, &[("track_name", full), by, long]),
+                q(SEARCH, &[("track_name", full), by]),
+                q(GET, &[("track_name", bare), by, long]),
+                q(SEARCH, &[("track_name", bare), by]),
+                q(SEARCH, &[("q", "Crystal Waters Gypsy Woman")]),
+            ]
+        );
+    }
+
+    /// **A bare title keeps its apostrophes** and loses its version.
+    #[test]
+    fn a_bare_title_keeps_its_apostrophes() {
+        assert_eq!(bare("A Lover's Holiday (Loshmi Edit)"), "A Lover's Holiday");
+        assert_eq!(bare("Promises [Mix Cut] - Myon Mix"), "Promises");
     }
 
     /// **An answer is read as LRCLIB writes it**, nulls and fields not used
