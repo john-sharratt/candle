@@ -7,6 +7,7 @@
 //! real one.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
 
 use super::deck::Deck as SimDeck;
 use crate::control::{Band, Button, Control, Knob};
@@ -81,6 +82,13 @@ pub struct Rekordbox {
     pub unlist_next: bool,
     /// The track the service never lists, once one is.
     pub unlisted: Option<TrackId>,
+    /// How long Spotify still gives no song, in milliseconds: a load is
+    /// refused.
+    pub withheld_ms: f64,
+    /// The last refusal, as rekordbox's log has it.
+    pub refused: Arc<Mutex<Option<String>>>,
+    /// How many loads were refused.
+    pub refusals: u32,
 }
 
 impl Rekordbox {
@@ -105,6 +113,9 @@ impl Rekordbox {
             broken: None,
             unlist_next: false,
             unlisted: None,
+            withheld_ms: 0.0,
+            refused: Arc::default(),
+            refusals: 0,
         }
     }
 
@@ -210,6 +221,12 @@ impl Rekordbox {
                 if selected.is_some() && selected == self.broken {
                     return;
                 }
+                if self.withheld_ms > 0.0 {
+                    self.refusals += 1;
+                    let line = format!("{}: DOWNLOAD_ERROR: error=4", self.refusals);
+                    *self.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
+                    return;
+                }
                 if let (false, Some(t)) = (self.dialog, selected) {
                     self.loading.retain(|l| l.deck != n);
                     self.loading.push(Loading {
@@ -271,6 +288,7 @@ impl Rekordbox {
             d.advance(ms);
         }
         self.hand_master();
+        self.withheld_ms = (self.withheld_ms - ms).max(0.0);
         let mut landed = Vec::new();
         self.loading.retain_mut(|l| {
             l.left_ms -= ms;

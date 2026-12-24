@@ -5,7 +5,7 @@
 
 mod common;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, TimeDelta};
 use common::{at, nye};
 use zenj::music::TrackId;
 use zenj::sim::judge::failure::{Rule, Verdict};
@@ -102,6 +102,28 @@ fn a_next_never_listed_is_given_up_when_late() {
         Mishap::Unlisted,
         "is not on its deck in time: another instead",
     );
+}
+
+/// **Spotify gives no songs for twelve minutes**: a handful of loads asked for,
+/// not one after another; the track on air held in a loop when none has come
+/// by its end; never silent; and mixed on from once songs are given again.
+#[test]
+fn spotify_giving_nothing_is_ridden_out() {
+    let o = with(Mishap::Withheld(12));
+    let said = |what: &str| -> Vec<DateTime<Local>> {
+        let held = o.log.iter().filter(|(_, line)| line.contains(what));
+        held.map(|(at, _)| *at).collect()
+    };
+    let asked = said("a load failed: Spotify did not give the track").len();
+    assert!((2..=6).contains(&asked), "{asked} loads asked for");
+    assert_eq!(said("is held in a loop until one is").len(), 1);
+    let again = said("Spotify gives songs again");
+    assert_eq!(again.len(), 1);
+    assert!(again[0] >= befalls() + TimeDelta::minutes(12));
+    let after = o.played.iter().find(|p| p.at > again[0]);
+    let after = after.unwrap_or_else(|| panic!("nothing after:\n{}", o.verdict));
+    assert!(after.at - again[0] < TimeDelta::minutes(2), "{}", after.at);
+    assert!(o.verdict.of(Rule::Silence).is_empty(), "{}", o.verdict);
 }
 
 /// **The track on air plays out before the next is mixed in**: the next is

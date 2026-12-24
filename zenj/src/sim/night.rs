@@ -172,7 +172,7 @@ pub fn run(setup: Setup) -> Outcome {
         commands: received,
         snapshot: snapshot.clone(),
         browser: browser.clone(),
-        refusals: Refusals::of(&setup.collection),
+        refusals: Refusals::Said(locked(&rb).refused.clone()),
         state: state.clone(),
         events: events.clone(),
         hands: Hands::new(Combos::default()),

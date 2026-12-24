@@ -945,10 +945,10 @@ impl Brain {
                 style: c.armed.clone(),
             }),
             None => self.night.next.as_ref().map(|n| {
-                let t = self.night.track(&n.track);
+                let t = self.known.profile(&n.track);
                 NextView {
-                    title: t.map(|t| t.title.clone()).unwrap_or_default(),
-                    artist: t.map(|t| t.artist_line()).unwrap_or_default(),
+                    title: t.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
+                    artist: t.as_ref().map(|t| t.artist_line()).unwrap_or_default(),
                     why: n.why.clone(),
                     requested_by: n.requested_by.clone(),
                     style: c.armed.clone(),
@@ -1273,16 +1273,17 @@ impl Brain {
             if let Some(next) = self.night.next.clone() {
                 // *NYE Next* is a person's place to find the next, and ours for
                 // what the ranking's playlist does not hold.
+                // One on its deck already is to be found by nobody.
                 let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
-                let needed = !ours || !self.listed(&next.track);
+                let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
+                let idle = idle_deck(on_air);
+                let loaded = holds(&cond, &snap, idle, &next.track);
+                let needed = !loaded && (!ours || !self.listed(&next.track));
                 if needed && stocked.as_ref() != Some(&next.track) {
                     self.stock(&next.track);
                     *stocked = Some(next.track.clone());
                     *prepared_at = None;
                 }
-                let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
-                let idle = idle_deck(on_air);
-                let loaded = holds(&cond, &snap, idle, &next.track);
                 if loaded && outage.over() {
                     self.events
                         .push_at(now, Kind::Next, "Spotify gives songs again");

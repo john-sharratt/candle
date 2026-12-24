@@ -701,7 +701,8 @@ research agree on:
   last phrase before it arrives with its mids turned out for the loop, which takes its voice and its
   melody down and leaves its drums. The mid EQ, and not rekordbox's stems: STEMS is not available for
   a track streamed from Spotify (7.2.20, found on the decks 2026-12-24), so a stem's button does
-  nothing there.
+  nothing there. rekordbox's EQ is set to ISOLATOR (Preferences > Controller > Mixer), which takes a
+  band right out at its lowest; set to EQ it leaves some of it.
 - **The entry loop.** The cued deck is moved to the entry point by its beat jumps (`Move::Seek`,
   `conductor::seek`, pressed until the reader sees it there, the first jump measuring the jump's
   size), its loop set there — rekordbox's 4-beat auto loop, doubled to two bars or four while they are
@@ -1150,7 +1151,7 @@ music.
 | A request is not on TIDAL | Answered, not dropped: "not on TIDAL — closest: …" on the screen and in the chat |
 | Deck reader is blind (§4.2) | ZenJ mixes nothing while it is; the deck on air plays on, and ZenJ mixes again once the reader sees |
 | A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
-| Spotify gives no songs (§6.2, `brain::outage`) | The first song not given is given up for another; from the second in a row the next is kept, and asked for again after 20 s, 1, 3 and then every 10 minutes until one loads |
+| Spotify gives no songs (§6.2, `brain::outage`) | The first song not given is given up for another; from the second in a row the next is kept, and asked for again after 20 s, 1, 3 and then every 10 minutes until one loads; the track on air is held in a loop meanwhile (§7.3) |
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
@@ -1172,6 +1173,10 @@ and another next would only wait behind it. A next that is loaded but not armed 
 started cold as soon as it is on its deck (`Command::Start`: its EQ at rest, its way to the master
 open), and one not yet chosen is chosen at once. A deck stopped before its track's end was stopped by
 somebody, and is left alone.
+
+**The track on air held** (`conductor::hold`). With ZenJ mixing, no plan armed and 24 bars left, the
+track on air is looped over four bars, begun on a phrase of four, until a plan is armed; then the
+loop is left and the track plays on into the blend. The set's last track plays out.
 
 **A deck that plays unheard** (`conductor::channel`). A crossfader or a fader left down silences a
 deck that plays, and nothing else here would notice. While ZenJ mixes and no plan moves the mixer, a

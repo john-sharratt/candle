@@ -18,6 +18,7 @@
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// What a line that says a track was not given holds.
 const REFUSED: &str = "DOWNLOAD_ERROR";
@@ -33,25 +34,30 @@ pub const WHY: &str =
 pub const FAILED: &str =
     "Spotify did not give the track (rekordbox: \"Track Loading Error\"), so it was not asked again";
 
-/// The log, asked for the refusals in it.
+/// The refusals, asked for the last.
 #[derive(Debug, Clone)]
-pub struct Refusals {
-    log: PathBuf,
+pub enum Refusals {
+    /// Read from rekordbox's log.
+    Log(PathBuf),
+    /// Said by a simulated rekordbox, as a line of the log would.
+    Said(Arc<Mutex<Option<String>>>),
 }
 
 impl Refusals {
     /// Of the rekordbox whose library is in `library`
     /// (`%APPDATA%/Pioneer/rekordbox`): its log is in `rekordbox6` beside it.
     pub fn of(library: &Path) -> Refusals {
-        Refusals {
-            log: library.with_file_name("rekordbox6").join("Spotify.log"),
-        }
+        Refusals::Log(library.with_file_name("rekordbox6").join("Spotify.log"))
     }
 
     /// The last refusal logged, its whole line; none when the log holds none
     /// lately or cannot be read.
     pub fn last(&self) -> Option<String> {
-        let mut f = File::open(&self.log).ok()?;
+        let log = match self {
+            Refusals::Log(log) => log,
+            Refusals::Said(line) => return line.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        };
+        let mut f = File::open(log).ok()?;
         let from = f.metadata().ok()?.len().saturating_sub(TAIL);
         f.seek(SeekFrom::Start(from)).ok()?;
         let mut end = Vec::new();

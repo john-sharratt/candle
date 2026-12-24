@@ -13,9 +13,11 @@
 //! | [`seek`] | a cued deck moved to the beat its track enters from |
 //! | [`loader`] | a load, confirmed |
 //! | [`watchdog`] | when the next is late |
+//! | [`hold`] | the deck on air looped while no next is ready |
 //! | [`channel`] | when the deck on air is not heard |
 
 pub mod channel;
+pub mod hold;
 pub mod loader;
 #[cfg(test)]
 mod press_tests;
@@ -36,12 +38,13 @@ use rtrb::Consumer;
 use serde::{Deserialize, Serialize};
 
 use self::channel::{open, Channel};
+use self::hold::Hold;
 use self::loader::{Load, Meant, Step};
 use self::runner::{Runner, Send};
 use self::watchdog::{fault, Watched};
 use crate::control::{Band, Button, Control, Knob};
 use crate::deck::browser::Browser;
-use crate::deck::Snapshot;
+use crate::deck::{Deck, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::{Change, Hands, Holder};
 use crate::midi::{Map, Message, Sink, Touch};
@@ -160,6 +163,8 @@ pub struct Doing {
     channel: Channel,
     /// The set's last track, once the brain has said which.
     last: Option<TrackId>,
+    /// The deck on air looped while no next is ready.
+    hold: Hold,
 }
 
 impl Conductor {
@@ -182,6 +187,31 @@ impl Conductor {
                     .push(Kind::Fault, format!("the virtual controller: {e}"));
                 self.out = None;
             }
+        }
+    }
+
+    fn press(&mut self, buttons: Vec<Button>) {
+        let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
+        self.send(&sends);
+    }
+
+    /// `air` looped near its end while ZenJ mixes and no plan is armed for
+    /// it (`hold`).
+    fn keep_going(&mut self, d: &mut Doing, air: &Deck) {
+        if self.hands.holder() != Holder::Zenj || d.runner.is_some() || d.walk.is_some() {
+            d.hold.planned();
+            return;
+        }
+        let Some((n, grid, ms)) = d.tracks.iter().find(|t| t.0 == air.number) else {
+            return;
+        };
+        let held = d.hold.hold(air, grid, *ms);
+        if !held.is_empty() {
+            self.events.push(
+                Kind::Fault,
+                format!("no next is ready: deck {n} is held in a loop until one is"),
+            );
+            self.press(held);
         }
     }
 
@@ -314,6 +344,8 @@ impl Conductor {
                         let rested = r.rest(plan.from_deck, &mut self.hands);
                         self.send(&rested);
                     }
+                    let freed = d.hold.release(|n| snap.deck(n).cloned());
+                    self.press(freed);
                     d.runner = Some(Runner::new(plan, at));
                     self.publish(|s| s.armed = Some(line));
                 }
@@ -394,10 +426,7 @@ impl Conductor {
             let step = l.step(now, &snap, browser.as_ref().as_ref(), &refusal);
             let withheld = matches!(step, Step::Withheld(_));
             match step {
-                Step::Press(buttons) => {
-                    let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
-                    self.send(&sends);
-                }
+                Step::Press(buttons) => self.press(buttons),
                 Step::Waiting => {}
                 Step::Loaded => {
                     let (deck, track) = (l.deck, l.track.clone());
@@ -437,12 +466,15 @@ impl Conductor {
             for p in due {
                 self.send(&[Send::Press(Button::Sampler(p.slot))]);
             }
+            let last = on_air
+                .as_ref()
+                .is_some_and(|a| a.track.is_some() && a.track == d.last);
+            if let (Some(air), false) = (&on_air, last) {
+                self.keep_going(d, air);
+            }
             let bar = (b / 4.0).floor() as i64;
             if d.last_bar != Some(bar) {
                 d.last_bar = Some(bar);
-                let last = on_air
-                    .as_ref()
-                    .is_some_and(|a| a.track.is_some() && a.track == d.last);
                 self.bar(&snap, &d.tracks, d.runner.is_some(), last);
                 self.hear(d, &snap, b);
             }
