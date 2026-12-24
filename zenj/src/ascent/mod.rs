@@ -15,6 +15,7 @@
 //!
 //! The question is pure and tested to the character.
 
+pub mod agree;
 pub mod card;
 pub mod fit;
 pub mod heard;

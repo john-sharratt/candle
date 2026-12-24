@@ -141,20 +141,35 @@ pub async fn build(spotify: &Spotify, target: &str, rows: &[Row]) -> Result<Buil
 }
 
 /// `playlist` (its id) made exactly `rows`, in order: what it held before is
-/// replaced, so a list built in parts or added to twice comes out whole.
+/// replaced, so a list built in parts or added to twice comes out whole. An
+/// error says what the playlist holds ([`cut_short`]).
 pub async fn refill(spotify: &Spotify, playlist: &str, rows: &[Row]) -> Result<Built, String> {
     if !is_id(playlist) {
         return Err(format!("{playlist:?} is not a playlist id"));
     }
     let (ids, missing) = found(spotify, rows).await?;
+    let mut placed = 0;
     for (how, chunk) in calls(&ids, true) {
-        put(spotify, playlist, how, chunk).await?;
+        put(spotify, playlist, how, chunk)
+            .await
+            .map_err(|e| cut_short(placed, ids.len(), &e))?;
+        placed += chunk.len();
     }
     Ok(Built {
         playlist: playlist.to_string(),
-        placed: ids.len(),
+        placed,
         missing,
     })
+}
+
+/// What a refill refused with `err` after `placed` of `of` songs leaves: a
+/// playlist untouched when the first call was refused, since that is the one
+/// that replaces what it held, and a playlist cut short after it.
+fn cut_short(placed: usize, of: usize, err: &str) -> String {
+    match placed {
+        0 => format!("the playlist is as it was: {err}"),
+        n => format!("the playlist holds only the first {n} of {of} songs, refill it again: {err}"),
+    }
 }
 
 /// The tracks `rows` name, in order and each once, and the songs the search
@@ -313,6 +328,19 @@ mod tests {
         );
         let edge = format!("{url}: 429 Too Many Requests: retry after 900s: ");
         assert_eq!(wait_after(0, &edge), Ok(Duration::from_secs(900)));
+    }
+
+    /// **A refused refill says whether the playlist was touched.**
+    #[test]
+    fn a_refused_refill_says_what_is_left() {
+        assert_eq!(
+            cut_short(0, 441, "429: wait"),
+            "the playlist is as it was: 429: wait"
+        );
+        assert_eq!(
+            cut_short(200, 441, "429: wait"),
+            "the playlist holds only the first 200 of 441 songs, refill it again: 429: wait"
+        );
     }
 
     /// **A refill replaces with its first hundred and adds the rest; a

@@ -38,10 +38,11 @@ use super::inventory::Inventory;
 use super::keys::{in_list, Keys, Look, STOPPED};
 use super::target::{pick, Target};
 use crate::control::{Button, Control};
-use crate::deck::browser::Row;
+use crate::deck::browser::{Browser, Row};
 use crate::deck::display::TOP;
 use crate::deck::mixes::{is_song, row_of};
 use crate::deck::tree::{route, same_name, Item, Route};
+use crate::library::streams::stream_id;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::Fault;
 use crate::rekordbox::spotify_log::{newly, WHY};
@@ -145,6 +146,15 @@ enum Entered {
 }
 
 /// Now, in milliseconds since 1970.
+/// Why a song a search did not bring is not loaded.
+pub const ABSENT: &str = "none of the search's results is this recording";
+/// What a search that brought no results is said as.
+pub const NOTHING: &str = "the search, which brought no results,";
+/// How long a search is given, and how long its results stay as they are
+/// before a song not among them is taken as absent.
+const SEARCH_MS: u64 = 20_000;
+const RESULTS_STEADY_MS: u64 = 3000;
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -178,6 +188,22 @@ fn fault(why: String) -> Fault {
         true => Fault::NotRunning(why),
         false => Fault::Ui(why),
     }
+}
+
+/// Whether deck `deck` may be loaded, as `l` shows it: never one that plays,
+/// or that holds a song whose play its player does not say.
+fn free(l: &Look, deck: u8) -> Result<(), Fault> {
+    let Some((title, artist)) = l.deck(deck) else {
+        return Ok(());
+    };
+    let why = match l.plays(deck) {
+        Some(false) => return Ok(()),
+        Some(true) => "plays",
+        None => "holds a song whose play its player does not say",
+    };
+    Err(Fault::Refused(format!(
+        "deck {deck} {why} ({artist} — {title}): a deck on air is never loaded"
+    )))
 }
 
 impl<K: Keys> MidiHands<K> {
@@ -998,17 +1024,81 @@ impl<K: Keys> MidiHands<K> {
     pub fn load(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
         let before = self.keys.refused();
         self.put_on(deck, song, &before)?;
+        self.analysed(deck, &song.title, &before)
+    }
+
+    /// Deck `deck`'s tempo waited for, `title` loaded on it.
+    fn analysed(&mut self, deck: u8, title: &str, before: &Option<String>) -> Result<(), Fault> {
         let analysed = |l: &Look| l.analysed(deck);
         if self.shows(ANALYSED_MS, false, &analysed)?.is_none() {
-            self.given(&before)?;
+            self.given(before)?;
             return Err(Fault::Unready(format!(
-                "deck {deck} holds \"{}\" and shows no tempo within {} s: rekordbox has not \
+                "deck {deck} holds \"{title}\" and shows no tempo within {} s: rekordbox has not \
                  analysed it",
-                song.title,
                 ANALYSED_MS / 1000
             )));
         }
         Ok(())
+    }
+
+    /// The list showing, wherever the keys are.
+    pub fn listed(&mut self) -> Option<Browser> {
+        self.keys.listed()
+    }
+
+    /// The row streamed as `id` among a search's results, `before` the list
+    /// it was made over: [`ABSENT`] once results are in without it.
+    pub fn result(&mut self, id: &str, before: Option<&Browser>) -> Result<Row, Fault> {
+        let start = Instant::now();
+        let (mut last, mut still, mut waited) = (Vec::new(), 0, 0);
+        while waited < SEARCH_MS && start.elapsed() < Duration::from_millis(SEARCH_MS) {
+            let rows = self.keys.listed().map(|b| b.rows).unwrap_or_default();
+            if let Some(r) = rows.iter().find(|r| stream_id(&r.path) == Some(id)) {
+                return Ok(r.clone());
+            }
+            let new = !rows.is_empty() && before.map(|b| &b.rows) != Some(&rows);
+            still = match new && rows == last {
+                true => still + POLL_MS,
+                false => 0,
+            };
+            if still >= RESULTS_STEADY_MS {
+                return Err(Fault::Refused(ABSENT.into()));
+            }
+            last = rows;
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
+        }
+        Err(Fault::NoEffect(NOTHING.into()))
+    }
+
+    /// The selected row of the list showing, `row`, loaded to `deck` as
+    /// [`MidiHands::load`] loads a playlist's. Pressed even when the deck
+    /// shows a song so titled: that may be another recording.
+    pub fn load_selected(&mut self, deck: u8, row: &Row) -> Result<(), Fault> {
+        let before = self.keys.refused();
+        let l = self.look(false)?;
+        free(&l, deck)?;
+        let list = self.keys.listed();
+        if list.as_ref().and_then(|b| b.selected_row()) != Some(row) {
+            return Err(Fault::NotFound(format!("\"{}\" selected", row.title)));
+        }
+        let on = |l: &Look| l.deck(deck).is_some_and(|(t, _)| *t == row.title);
+        let namesake = on(&l);
+        let load = Button::Load(deck);
+        for _ in 0..PRESSES {
+            self.press(load)?;
+            if namesake {
+                self.keys.wait(LOAD_SHOWS_MS);
+            }
+            if self.shows(LOAD_SHOWS_MS, false, &on)?.is_some() {
+                return self.analysed(deck, &row.title, &before);
+            }
+            self.given(&before)?;
+        }
+        Err(Fault::NoEffect(format!(
+            "{} pressed {PRESSES} times",
+            Control::Button(load)
+        )))
     }
 
     /// Whether Spotify has given what was asked of it since `before`, the last
@@ -1032,18 +1122,7 @@ impl<K: Keys> MidiHands<K> {
         if on(&l) {
             return Ok(());
         }
-        if let Some((title, artist)) = l.deck(deck) {
-            let why = match l.plays(deck) {
-                Some(false) => None,
-                Some(true) => Some("plays"),
-                None => Some("holds a song whose play its player does not say"),
-            };
-            if let Some(why) = why {
-                return Err(Fault::Refused(format!(
-                    "deck {deck} {why} ({artist} — {title}): a deck on air is never loaded"
-                )));
-            }
-        }
+        free(&l, deck)?;
         match l.list.as_ref().and_then(|b| b.selected_row()) {
             Some(r) if is_song(&rows, &r.title, &r.artist, &song.title, &song.artists) => {}
             Some(r) => {

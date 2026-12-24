@@ -1,7 +1,7 @@
 # Cassian, YOTTO, Da Hool – Love Parade
 
 NYE Ascent rank #410 of 443, trance / techno.
-Tempo unknown. Key unknown.
+Tempo 128 BPM. Key 7A; mixes cleanly with 7A, 6A, 8A, 7B.
 Energy 0.85; lifts the room; a vocal (chopped samples, hook only); a sing-along.
 Set position: peak.
 Fit for an NYE party: 0.8 of 1.

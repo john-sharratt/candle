@@ -68,6 +68,46 @@ impl Track {
     pub fn year(&self) -> Option<u16> {
         self.album.release_date.as_deref()?.get(..4)?.parse().ok()
     }
+
+    /// It in a line: its id, artists and title, length and year.
+    pub fn said(&self) -> String {
+        let artists: Vec<&str> = self.artists.iter().map(|a| a.name.as_str()).collect();
+        let seconds = self.duration_ms / 1000;
+        format!(
+            "{}\t{} — {}\t{}:{:02}\t{}",
+            self.id.as_deref().unwrap_or("-"),
+            artists.join(", "),
+            self.name,
+            seconds / 60,
+            seconds % 60,
+            self.year().map_or("-".into(), |y| y.to_string()),
+        )
+    }
+
+    /// The track a line of [`Self::said`] says, its length to the second;
+    /// none of any other line.
+    pub fn heard(line: &str) -> Option<Track> {
+        let mut parts = line.trim_end().split('\t');
+        let id = parts.next().filter(|id| *id != "-")?;
+        let (artists, name) = parts.next()?.split_once(" — ")?;
+        let (minutes, seconds) = parts.next()?.split_once(':')?;
+        let seconds = minutes.parse::<u64>().ok()? * 60 + seconds.parse::<u64>().ok()?;
+        Some(Track {
+            id: Some(id.to_string()),
+            name: name.to_string(),
+            artists: artists
+                .split(", ")
+                .map(|a| Artist {
+                    name: a.to_string(),
+                })
+                .collect(),
+            duration_ms: seconds * 1000,
+            external_ids: ExternalIds::default(),
+            album: Album {
+                release_date: parts.next().filter(|y| *y != "-").map(str::to_string),
+            },
+        })
+    }
 }
 
 /// Whether a track plays in the signed-in person's country.
@@ -160,6 +200,12 @@ struct Snapshot {
 #[derive(Debug, Deserialize)]
 struct Found {
     tracks: Page<Track>,
+}
+
+/// The address of a search for tracks, asking `with`.
+fn search(with: &[(&str, &str)]) -> Result<String, String> {
+    let url = reqwest::Url::parse_with_params(&format!("{API}/search?type=track"), with);
+    url.map(String::from).map_err(|e| e.to_string())
 }
 
 /// The body that makes a private playlist.
@@ -319,13 +365,18 @@ impl Spotify {
 
     /// The first track Spotify's search gives for `query`, if any.
     pub async fn find(&self, query: &str) -> Result<Option<Track>, String> {
-        let url = reqwest::Url::parse_with_params(
-            &format!("{API}/search"),
-            &[("type", "track"), ("limit", "1"), ("q", query)],
-        )
-        .map_err(|e| e.to_string())?;
-        let found: Found = self.get(url.as_str()).await?;
+        let found: Found = self.get(&search(&[("limit", "1"), ("q", query)])?).await?;
         Ok(found.tracks.items.into_iter().next())
+    }
+
+    /// The ten tracks Spotify's search gives first for `query`, the most a
+    /// development-mode app is given. Asking for those of the person's
+    /// country alone needs a scope ZenJ has not got: [`Spotify::playable`]
+    /// says it of one track.
+    pub async fn hits(&self, query: &str) -> Result<Vec<Track>, String> {
+        let asked = [("limit", "10"), ("q", query)];
+        let found: Found = self.get(&search(&asked)?).await?;
+        Ok(found.tracks.items)
     }
 
     async fn all<T: DeserializeOwned>(&self, first: String) -> Result<Vec<T>, String> {
@@ -473,6 +524,41 @@ mod tests {
             said(r#"{"id": "T1"}"#),
             "Spotify does not say whether it plays"
         );
+    }
+
+    /// **A search's track is said in a line**, and is asked for by its words.
+    #[test]
+    fn a_searchs_track_is_said_in_a_line() {
+        let found: Found = serde_json::from_str(
+            r#"{"tracks": {"items": [
+                {"id": "T1", "name": "Lift - Darren Porter Remix", "duration_ms": 425999,
+                 "artists": [{"name": "Sean Tyas"}, {"name": "Darren Porter"}],
+                 "album": {"release_date": "2014-05-01"}}], "next": null}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            found.tracks.items[0].said(),
+            "T1\tSean Tyas, Darren Porter — Lift - Darren Porter Remix\t7:05\t2014"
+        );
+        assert_eq!(
+            search(&[("limit", "10"), ("q", "Tiësto & co")]).unwrap(),
+            "https://api.spotify.com/v1/search?type=track&limit=10&q=Ti%C3%ABsto+%26+co"
+        );
+    }
+
+    /// **A search's line reads back as its track**, and a line of anything
+    /// else as none.
+    #[test]
+    fn a_searchs_line_reads_back() {
+        let line = "T1\tSean Tyas, Darren Porter — Lift - Darren Porter Remix\t7:05\t2014";
+        let t = Track::heard(line).unwrap();
+        assert_eq!(t.said(), line);
+        assert_eq!((t.artists.len(), t.duration_ms), (2, 425_000));
+        let undated = "T1\tA — B\t0:59\t-";
+        assert_eq!(Track::heard(undated).unwrap().said(), undated);
+        for other in ["# Sean Tyas Lift", "T1\tplays", "-\tA — B\t0:59\t2014", ""] {
+            assert_eq!(Track::heard(other), None, "{other}");
+        }
     }
 
     /// **The decks' playlist is written as the API reads it**: a private

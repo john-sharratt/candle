@@ -82,6 +82,7 @@ pub fn library(r: &Ranking, seed: u64, people: &[String]) -> Vec<Profile> {
 mod tests {
     use super::*;
     use crate::ascent::ranking::fixture::nye;
+    use crate::music::Camelot;
 
     /// **Each ranked song is one analysed track at its rank**, its facts
     /// from its card or its stage, the same for the same seed.
@@ -102,8 +103,11 @@ mod tests {
         let kelly = lib.iter().find(|p| p.id.0 == "nye049").unwrap();
         assert_eq!(
             (kelly.grid.bpm, kelly.energy, kelly.key),
-            (95.0, 0.45, None)
+            (99.51, 0.45, Camelot::parse("11A"))
         );
+        // Fallen Angel, which Spotify does not play and nothing measured.
+        let fallen = lib.iter().find(|p| p.id.0 == "nye360").unwrap();
+        assert_eq!((fallen.grid.bpm, fallen.key), (134.0, None));
         assert!(
             !lib.iter().any(|p| p.id.0 == "nye183"),
             "Regard – Ride It is #165's"

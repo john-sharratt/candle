@@ -1,0 +1,298 @@
+//! A song loaded from rekordbox's own search of Spotify, whatever playlists
+//! hold it: the words searched for on the screen (`screen::drive::search`),
+//! the result with the song's very id picked from the rows memory shows, its
+//! row clicked until memory says it is the one selected, and "load" pressed.
+//! A result that is the same song by name is another recording of it, so
+//! none but the id's own is taken.
+
+use super::keys::Keys;
+use super::midi_hands::MidiHands;
+use crate::deck::browser::Row;
+use crate::library::streams::stream_id;
+use crate::next::Source;
+use crate::rekordbox::screen::drive::search::Grid;
+use crate::rekordbox::screen::drive::ui::Ui;
+use crate::rekordbox::screen::drive::{Drive, Fault};
+
+/// The clicks and turns of the list a row is reached in.
+const ROUNDS: u32 = 40;
+/// Notches turned at a time.
+const NOTCHES: i32 = 3;
+
+/// The song streamed as `id`, among the results for `words`, loaded to
+/// `deck`: its row. [`super::midi_hands::ABSENT`] when no result is it.
+pub fn load_found<K: Keys, U: Ui>(
+    hands: &mut MidiHands<K>,
+    screen: &mut Drive<U>,
+    words: &str,
+    id: &str,
+    deck: u8,
+) -> Result<Row, Fault> {
+    let before = hands.listed();
+    screen.search(Source::Spotify, words)?;
+    let row = hands.result(id, before.as_ref())?;
+    choose(hands, screen, id)?;
+    hands.load_selected(deck, &row)?;
+    Ok(row)
+}
+
+/// The row of `id` selected: a row clicked, and from the one memory says that
+/// was, the way to it — by the rows' pitch while it shows, else by the wheel.
+fn choose<K: Keys, U: Ui>(
+    hands: &mut MidiHands<K>,
+    screen: &mut Drive<U>,
+    id: &str,
+) -> Result<(), Fault> {
+    let g: Grid = screen.grid()?;
+    let mut y = g.first;
+    for _ in 0..ROUNDS {
+        screen.click_row(&g, y)?;
+        let Some(list) = hands.listed() else {
+            continue;
+        };
+        let want = (list.rows.iter()).position(|r| stream_id(&r.path) == Some(id));
+        let (Some(at), Some(want)) = (list.selected, want) else {
+            continue;
+        };
+        if at == want {
+            return Ok(());
+        }
+        let to = i64::from(y) + (want as i64 - at as i64) * i64::from(g.pitch);
+        match i32::try_from(to) {
+            Ok(to) if (g.first..=g.last).contains(&to) => y = to,
+            _ if want > at => screen.turn(&g, -NOTCHES)?,
+            _ => screen.turn(&g, NOTCHES)?,
+        }
+    }
+    Err(Fault::NoEffect(format!(
+        "choosing the result {id}, in {ROUNDS} rounds"
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::control::Button;
+    use crate::deck::browser::Browser;
+    use crate::rekordbox::scenario::keys::Look;
+    use crate::rekordbox::scenario::midi_hands::{ABSENT, NOTHING};
+    use crate::rekordbox::screen::dialogs::Shown;
+    use crate::rekordbox::screen::drive::browser::fixture::line;
+    use crate::rekordbox::screen::drive::ui::View;
+    use crate::rekordbox::screen::input::Key;
+    use crate::rekordbox::screen::ocr::Read;
+    use crate::rekordbox::screen::pixels::Rect;
+
+    /// Rows showing at once, where the first is and how far apart they are.
+    const SHOWN: usize = 9;
+    const TOP_Y: i32 = 700;
+    const PITCH: i32 = 19;
+    /// Rows a notch turns.
+    const TURN: i32 = 2;
+
+    /// rekordbox with a playlist open: its search, its list, its deck 2.
+    #[derive(Default)]
+    struct State {
+        title: String,
+        rows: Vec<Row>,
+        /// What a search brings.
+        results: Vec<Row>,
+        searched: Vec<String>,
+        top: usize,
+        selected: Option<usize>,
+        deck: Option<(String, String)>,
+        plays: bool,
+        loads: usize,
+    }
+
+    #[derive(Clone)]
+    struct Fake(Rc<RefCell<State>>);
+
+    impl Ui for Fake {
+        fn look(&mut self) -> Result<View, String> {
+            let s = self.0.borrow();
+            let mut lines = vec![
+                line(&[("Your", 99, 632, 30), ("Library", 135, 632, 46)]),
+                line(&[
+                    ("Made", 206, 632, 35),
+                    ("to", 245, 632, 12),
+                    ("DJ", 262, 632, 22),
+                ]),
+                line(&[("Spotify", 90, 657, 41)]),
+                line(&[(s.title.as_str(), 348, 645, 60)]),
+                // What an earlier search left, scrolled up to the arrow.
+                line(&[("*alamanca", 1530, 645, 80), ("Mix", 1690, 645, 30)]),
+                line(&[
+                    ("#", 419, 670, 7),
+                    ("Preview", 494, 670, 48),
+                    ("Artwork", 744, 670, 46),
+                    ("Track", 844, 670, 32),
+                    ("Title", 880, 670, 24),
+                    ("Artist", 1004, 670, 32),
+                ]),
+            ];
+            for (i, r) in s.rows.iter().skip(s.top).take(SHOWN).enumerate() {
+                let y = TOP_Y + i as i32 * PITCH;
+                lines.push(line(&[(r.title.as_str(), 842, y, 60)]));
+            }
+            Ok(View {
+                read: Read { lines },
+                windows: vec![Shown {
+                    title: "rekordbox".into(),
+                    class: "JUCE".into(),
+                    at: Rect::new(0, 0, 1828, 1082),
+                    cross: true,
+                }],
+                ..View::default()
+            })
+        }
+
+        fn click(&mut self, x: i32, y: i32) -> Result<(), String> {
+            let mut s = self.0.borrow_mut();
+            if x < 300 {
+                s.title = "Spotify".into();
+                return Ok(());
+            }
+            let n = (y - TOP_Y) / PITCH;
+            s.selected = Some(s.top + n as usize);
+            Ok(())
+        }
+
+        fn key(&mut self, _: i32, _: i32, _: Key) -> Result<(), String> {
+            Err("no key is pressed".into())
+        }
+
+        fn enter(&mut self, x: i32, _: i32, text: &str) -> Result<(), String> {
+            let mut s = self.0.borrow_mut();
+            // Between the arrow at its left and the cross at its right.
+            assert!((1545..1735).contains(&x) && s.title == "Spotify");
+            s.searched.push(text.into());
+            s.rows = s.results.clone();
+            (s.top, s.selected) = (0, None);
+            Ok(())
+        }
+
+        fn close(&mut self, _: &Shown) -> Result<(), String> {
+            Err("no dialog".into())
+        }
+
+        fn escape(&mut self, _: &Shown) -> Result<(), String> {
+            Err("no dialog".into())
+        }
+
+        fn wheel(&mut self, _: i32, _: i32, notches: i32) -> Result<(), String> {
+            let mut s = self.0.borrow_mut();
+            let most = s.rows.len().saturating_sub(SHOWN) as i32;
+            s.top = (s.top as i32 - notches * TURN).clamp(0, most) as usize;
+            Ok(())
+        }
+
+        fn wait(&mut self, _: u64) {}
+
+        fn read_closely(&mut self, _: &View, _: Rect) -> Result<Read, String> {
+            Ok(Read::default())
+        }
+    }
+
+    impl Keys for Fake {
+        fn press(&mut self, b: Button) -> Result<(), String> {
+            let mut s = self.0.borrow_mut();
+            assert_eq!(b, Button::Load(2));
+            let r = s.rows[s.selected.unwrap()].clone();
+            s.deck = Some((r.title, r.artist));
+            s.loads += 1;
+            Ok(())
+        }
+
+        fn look(&mut self, _: bool) -> Result<Look, String> {
+            let s = self.0.borrow();
+            Ok(Look {
+                place: "Spotify".into(),
+                decks: vec![None, s.deck.clone()],
+                playing: vec![Some(false), Some(s.plays)],
+                analysed: vec![false, s.deck.is_some()],
+                ..Look::default()
+            })
+        }
+
+        fn listed(&mut self) -> Option<Browser> {
+            let s = self.0.borrow();
+            Some(Browser {
+                playlist: s.title.clone(),
+                rows: s.rows.clone(),
+                selected: s.selected,
+            })
+        }
+
+        fn refused(&mut self) -> Option<String> {
+            None
+        }
+
+        fn wait(&mut self, _: u64) {}
+    }
+
+    fn rows(from: usize, n: usize) -> Vec<Row> {
+        (from..from + n)
+            .map(|i| Row {
+                title: format!("Mix{i}"),
+                artist: "Supermode".into(),
+                path: format!("spotify:track:id{i}"),
+            })
+            .collect()
+    }
+
+    fn rekordbox() -> Fake {
+        Fake(Rc::new(RefCell::new(State {
+            title: "NYE".into(),
+            rows: rows(900, 3),
+            results: rows(0, 40),
+            ..State::default()
+        })))
+    }
+
+    fn load(f: &Fake, id: &str) -> Result<Row, Fault> {
+        let mut hands = MidiHands::new(f.clone(), Arc::default());
+        load_found(&mut hands, &mut Drive::new(f.clone()), "Supermode", id, 2)
+    }
+
+    /// **The result with the song's id is loaded**, whether it shows or is
+    /// further down the list.
+    #[test]
+    fn the_result_with_the_id_is_loaded() {
+        for n in [0, 3, 31, 39] {
+            let f = rekordbox();
+            assert_eq!(load(&f, &format!("id{n}")), Ok(rows(n, 1)[0].clone()));
+            let s = f.0.borrow();
+            assert_eq!(s.deck, Some((format!("Mix{n}"), "Supermode".into())));
+            assert_eq!((s.loads, s.searched.join("|")), (1, "Supermode".into()));
+        }
+    }
+
+    /// **A search that brings nothing is said to**: it is not a fault of
+    /// rekordbox's, and other words may.
+    #[test]
+    fn a_search_that_brings_nothing_is_said() {
+        let f = rekordbox();
+        f.0.borrow_mut().results.clear();
+        assert_eq!(load(&f, "id2"), Err(Fault::NoEffect(NOTHING.into())));
+        assert_eq!(f.0.borrow().loads, 0);
+    }
+
+    /// **No other recording is loaded for one the search does not bring**,
+    /// and none onto a deck that plays.
+    #[test]
+    fn another_recording_is_never_loaded() {
+        let f = rekordbox();
+        assert_eq!(load(&f, "elsewhere"), Err(Fault::Refused(ABSENT.into())));
+        assert_eq!(f.0.borrow().loads, 0);
+        let f = rekordbox();
+        f.0.borrow_mut().deck = Some(("On Air".into(), "Someone".into()));
+        f.0.borrow_mut().plays = true;
+        assert!(matches!(load(&f, "id1"), Err(Fault::Refused(_))));
+        assert_eq!(f.0.borrow().loads, 0);
+    }
+}

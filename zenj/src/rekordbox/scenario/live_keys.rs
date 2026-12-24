@@ -234,6 +234,10 @@ impl Keys for LiveKeys {
         })
     }
 
+    fn listed(&mut self) -> Option<Browser> {
+        self.list()
+    }
+
     fn refused(&mut self) -> Option<String> {
         self.refusals.last()
     }

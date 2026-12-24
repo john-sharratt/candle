@@ -1,11 +1,12 @@
 //! The ranking as ZenJ reads it: `ranking.md`'s lines — each rank's song and
 //! stage — joined with each rank's card (`cards/NNN-*.md`) and the facts on
-//! it. A library track is found in it by its first artist and its title, as
-//! the ranking names them: its exact title first, since the ranking may hold
-//! two mixes of a song at two ranks (*Silence*, an EDM remix and the trance
-//! original); else its title stripped of what services dress
-//! it in, so the same song from any service is one rank — the first that
-//! names it. Whose song it is and its priority are `songs.yaml`'s.
+//! it. A library track is found in it by its Spotify id where `songs.yaml`
+//! names the track a song is played as; else by its first artist and its
+//! title, as the ranking names them: its exact title first, since the ranking
+//! may hold two mixes of a song at two ranks (*Silence*, an EDM remix and the
+//! trance original); else its title stripped of what services dress it in, so
+//! the same song from any service is one rank — the first that names it.
+//! Whose song it is and its priority are `songs.yaml`'s.
 
 use std::collections::HashMap;
 use std::fs;
@@ -43,6 +44,8 @@ pub struct Ranked {
 pub struct Ranking {
     tracks: Vec<Ranked>,
     shape: Shape,
+    /// Each rank by the Spotify track `songs.yaml` says is played there.
+    by_id: HashMap<String, u32>,
     /// Each rank by its first artist and exact title.
     by_title: HashMap<String, u32>,
     /// Each song's first rank by its first artist and normal title.
@@ -134,6 +137,9 @@ impl Ranking {
             r.by_name.entry(name(song, title)).or_insert(rank);
             r.by_title.entry(exact(song, title)).or_insert(rank);
             let want = wanted.get(song);
+            if let Some(id) = want.and_then(|s| s.id.clone()) {
+                r.by_id.entry(id).or_insert(rank);
+            }
             r.tracks.push(Ranked {
                 people: want.map(|s| s.people.clone()).unwrap_or_default(),
                 priority: want.map(|s| s.priority).unwrap_or_default(),
@@ -202,14 +208,18 @@ impl Ranking {
         &self.tracks
     }
 
-    /// `p`'s rank, when the ranking names its song: the rank of its mix,
-    /// else the song's first.
+    /// `p`'s rank: the one `songs.yaml` gives its Spotify track, else, when
+    /// the ranking names its song, the rank of its mix, else the song's
+    /// first.
     pub fn rank_of(&self, p: &Profile) -> Option<u32> {
-        self.rank_named(p.artists.first()?, &p.title)
+        let given = p.spotify_id.as_ref().and_then(|id| self.by_id.get(id));
+        given
+            .copied()
+            .or_else(|| self.rank_named(p.artists.first()?, &p.title))
     }
 
-    /// The rank of `title` by `first`, its first artist, as `rank_of` finds
-    /// it.
+    /// The rank of `title` by `first`, its first artist: of its mix, else of
+    /// the song's first.
     pub fn rank_named(&self, first: &str, title: &str) -> Option<u32> {
         self.rank_titled(first, title)
             .or_else(|| self.by_name.get(&name(first, title)).copied())
@@ -337,6 +347,20 @@ mod tests {
         assert_eq!(r.rank_of(&t), Some(288));
         t.title = "Not A Song".into();
         assert_eq!(r.rank_of(&t), None);
+    }
+
+    /// **A track `songs.yaml` names by its id has that song's rank, whatever
+    /// it is titled**: a substitute stands where the song it replaces is
+    /// ranked. The same title under another id is found by name alone.
+    #[test]
+    fn a_track_given_by_its_id_has_its_songs_rank() {
+        let r = nye();
+        let mut t = club("x", 128.0, "8A", 0.8);
+        t.artists = vec!["Fatboy Slim".into()];
+        t.title = "Star 69".into();
+        assert_eq!(r.rank_of(&t), None);
+        t.spotify_id = Some("42BBBnUhe01JGQjsE7nJ3g".into());
+        assert_eq!(r.rank_of(&t), Some(351));
     }
 
     #[test]

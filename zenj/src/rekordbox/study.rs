@@ -22,6 +22,7 @@ use crate::deck::browser::Row;
 use crate::library::matching::same_song;
 use crate::library::streams::stream_id;
 use crate::rekordbox::scenario::goal::Song;
+use crate::rekordbox::scenario::midi_hands::ABSENT;
 
 /// The pause after each song.
 const PAUSE_S: u64 = 30;
@@ -196,6 +197,12 @@ pub fn study(g: &mut impl Ground, first: &[Song], mut streams: Streams) -> Resul
                     return Ok(ended(studied, "stopped"));
                 }
                 continue;
+            }
+            // rekordbox did as asked, and its search does not bring the song.
+            Err(e) if e.contains(ABSENT) => {
+                (refused, failed) = (0, 0);
+                g.say(format!("{name}: not studied: {ABSENT}"));
+                missed.push(name);
             }
             Err(e) => {
                 failed += 1;
@@ -393,6 +400,17 @@ mod tests {
             study(&mut f, &[], Streams::default()),
             Ok("stopped: 1 of 2 songs studied".into())
         );
+    }
+
+    /// **Songs a search does not bring are named and passed over**, however
+    /// many in a row.
+    #[test]
+    fn a_song_not_found_ends_no_study() {
+        let no = || Err(format!("refused: {ABSENT}"));
+        let answers = vec![no(), no(), no(), no(), no(), Ok("f")];
+        let mut f = fake(&["a", "b", "c", "d", "e", "f"], answers);
+        let said = study(&mut f, &[], Streams::default()).unwrap();
+        assert!(said.starts_with("done: 1 of 6 songs studied; not: Someone — Song a; "));
     }
 
     /// **A song whose analysis never shows is waited for, then named.**

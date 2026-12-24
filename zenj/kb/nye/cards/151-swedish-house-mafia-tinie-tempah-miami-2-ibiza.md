@@ -1,7 +1,7 @@
 # Swedish House Mafia, Tinie Tempah – Miami 2 Ibiza
 
 NYE Ascent rank #151 of 443, house.
-Tempo unknown. Key unknown.
+Tempo 125 BPM. Key 6A; mixes cleanly with 6A, 5A, 7A, 6B.
 Voice: comes in at 0:07, ends at 2:12; silent 0:51–1:26.
 a vocal.
 Played in 1 published NYE set, the anthem measure: 2010-12-31 - Sebastian Ingrosso @ Sensation - Celebrate Life, Düsseldorf, Germany.

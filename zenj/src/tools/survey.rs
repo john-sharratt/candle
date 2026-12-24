@@ -1,7 +1,8 @@
 //! `zenj_survey`: every playlist of a source read into the inventory
 //! (`MidiHands::survey`): each opened by the browse keys and its rows read,
-//! the browser busy meanwhile. Or, with `playlist`, that one studied: each of
-//! its songs rekordbox has not analysed loaded in turn until it has
+//! the browser busy meanwhile. Or, with `playlist`, that one studied, or with
+//! `songs`, those, found by rekordbox's own search of Spotify: each of the
+//! songs rekordbox has not analysed loaded in turn until it has
 //! (`rekordbox::study`), over hours, until `stop`. Answered as it starts;
 //! what came of it is an event (`zenj_events`).
 
@@ -9,6 +10,8 @@ use serde_json::{json, Value};
 
 use super::{text, Answer, Dj, Tool};
 use crate::brain::run::Ask;
+use crate::brain::studying::Of;
+use crate::deck::browser::Row;
 use crate::next::Source;
 
 pub struct SurveyTool;
@@ -19,14 +22,36 @@ impl Tool for SurveyTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
+            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. With `songs` in place of a playlist, study those, each found by rekordbox's own search of Spotify and taken only when its very id is among the results. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
             "inputSchema": {"type": "object", "properties": {
                 "source": {"type": "string", "enum": ["spotify", "tidal"]},
                 "playlist": {"type": "string", "description": "Study this playlist's songs instead of reading every playlist: its name, e.g. NYE Ascent."},
+                "songs": {"type": "array", "description": "Study these songs, whatever playlist holds them.", "items": {"type": "object", "properties": {
+                    "id": {"type": "string", "description": "Its Spotify track id."},
+                    "artist": {"type": "string", "description": "Its artists, parted by commas."},
+                    "title": {"type": "string", "description": "Its title as Spotify has it, its mix with it."}
+                }, "required": ["id", "artist", "title"]}},
                 "stop": {"type": "boolean", "description": "Stop the study under way."}
             }, "required": ["source"]},
         })
     }
+}
+
+/// `songs` as the rows a study is of.
+fn songs_of(songs: &Value) -> Result<Vec<Row>, String> {
+    let row = |s: &Value| {
+        let has = |k: &str| s.get(k)?.as_str().filter(|t| !t.is_empty());
+        Some(Row {
+            title: has("title")?.into(),
+            artist: has("artist")?.into(),
+            path: format!("spotify:track:{}", has("id")?),
+        })
+    };
+    songs
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .and_then(|a| a.iter().map(row).collect())
+        .ok_or_else(|| "`songs` is a list, each with its id, artist and title".into())
 }
 
 pub async fn call(dj: &Dj, args: &Value) -> Answer {
@@ -39,17 +64,20 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
     if args.get("stop").and_then(Value::as_bool) == Some(true) {
         return dj.ask(|reply| Ask::StudyStop { reply }).await;
     }
+    if let Some(songs) = args.get("songs") {
+        let of = match (source, songs_of(songs)) {
+            (Source::Tidal, _) => return Answer::error("only Spotify's songs are studied"),
+            (_, Err(e)) => return Answer::error(e),
+            (_, Ok(rows)) => Of::Songs(rows),
+        };
+        return dj.ask(|reply| Ask::Study { source, of, reply }).await;
+    }
     match text(args, "playlist") {
         // Only a Spotify stream's analysis is found by its id.
         Ok(_) if source == Source::Tidal => Answer::error("only a Spotify playlist is studied"),
         Ok(playlist) => {
-            let playlist = playlist.to_string();
-            dj.ask(|reply| Ask::Study {
-                source,
-                playlist,
-                reply,
-            })
-            .await
+            let of = Of::Playlist(playlist.to_string());
+            dj.ask(|reply| Ask::Study { source, of, reply }).await
         }
         Err(_) => dj.ask(|reply| Ask::Survey { source, reply }).await,
     }
@@ -82,6 +110,32 @@ mod tests {
         brain.await.unwrap();
     }
 
+    /// **Songs named are studied by their ids**; one without an id is said.
+    #[tokio::test]
+    async fn songs_named_are_studied() {
+        let (dj, mut rx) = dj();
+        let bad = json!({"source": "spotify", "songs": [{"artist": "A", "title": "T"}]});
+        assert!(call(&dj, &bad).await.is_error);
+        let brain = tokio::spawn(async move {
+            match rx.recv().await.unwrap() {
+                Ask::Study { of, reply, .. } => {
+                    let row = Row {
+                        title: "T".into(),
+                        artist: "A".into(),
+                        path: "spotify:track:x1".into(),
+                    };
+                    assert_eq!(of, Of::Songs(vec![row]));
+                    reply.send("studying".into()).unwrap();
+                }
+                _ => panic!(),
+            }
+        });
+        let songs = json!([{"id": "x1", "artist": "A", "title": "T"}]);
+        let ask = json!({"source": "spotify", "songs": songs});
+        assert_eq!(call(&dj, &ask).await, Answer::ok("studying"));
+        brain.await.unwrap();
+    }
+
     /// **A playlist named is studied, and a study is stopped**; TIDAL's are
     /// not studied.
     #[tokio::test]
@@ -91,10 +145,8 @@ mod tests {
         assert!(call(&dj, &tidal).await.is_error);
         let brain = tokio::spawn(async move {
             match rx.recv().await.unwrap() {
-                Ask::Study {
-                    playlist, reply, ..
-                } => {
-                    assert_eq!(playlist, "NYE Ascent");
+                Ask::Study { of, reply, .. } => {
+                    assert_eq!(of, Of::Playlist("NYE Ascent".into()));
                     reply.send("studying".into()).unwrap();
                 }
                 _ => panic!(),

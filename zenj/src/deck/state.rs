@@ -112,10 +112,8 @@ pub fn anlz_key(path: &str) -> Option<String> {
 /// What the reader needs of the library: the track an audio file is, and its
 /// grid.
 pub trait Tracks {
-    fn by_path(&self, path: &str) -> Option<(TrackId, Grid)>;
-    /// The track rekordbox's player shows as `song`, when its path names
-    /// none.
-    fn by_song(&self, song: &Song) -> Option<(TrackId, Grid)>;
+    /// The track loaded from `path`, which rekordbox's player shows as `song`.
+    fn loaded(&self, path: &str, song: Option<&Song>) -> Option<(TrackId, Grid)>;
 }
 
 /// One deck's history between samples: its last position, when its loop
@@ -162,11 +160,7 @@ impl Judge {
             // unnamed — a stream rekordbox has not written into its library
             // yet — not a reading to disbelieve.
             let track = loaded
-                .then(|| {
-                    tracks
-                        .by_path(&raw.path)
-                        .or_else(|| raw.song.as_ref().and_then(|s| tracks.by_song(s)))
-                })
+                .then(|| tracks.loaded(&raw.path, raw.song.as_ref()))
                 .flatten();
             // A stopped deck reads a tempo of 0 until rekordbox has analysed
             // what was just loaded on it.
@@ -240,21 +234,20 @@ mod tests {
     struct Lib(HashMap<String, (TrackId, Grid)>);
 
     impl Tracks for Lib {
-        fn by_path(&self, path: &str) -> Option<(TrackId, Grid)> {
-            self.0.get(path).cloned()
-        }
-
         /// The library knows "Voices In My Head" by its title alone.
-        fn by_song(&self, song: &Song) -> Option<(TrackId, Grid)> {
-            (song.title == "Voices In My Head").then(|| {
-                (
-                    TrackId("voices".into()),
-                    Grid {
-                        bpm: 128.0,
-                        first_beat_ms: 0.0,
-                    },
-                )
-            })
+        fn loaded(&self, path: &str, song: Option<&Song>) -> Option<(TrackId, Grid)> {
+            let voices = || {
+                song.filter(|s| s.title == "Voices In My Head").map(|_| {
+                    (
+                        TrackId("voices".into()),
+                        Grid {
+                            bpm: 128.0,
+                            first_beat_ms: 0.0,
+                        },
+                    )
+                })
+            };
+            self.0.get(path).cloned().or_else(voices)
         }
     }
 

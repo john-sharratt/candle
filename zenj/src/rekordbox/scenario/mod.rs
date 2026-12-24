@@ -20,6 +20,7 @@
 //! | [`screen_hands`] | the screen's commands as hands |
 //! | [`runner`] | a scenario's goals reached in order, judged, retried |
 //! | [`load`] | the browser made ready to load the next track |
+//! | [`search`] | a song found by rekordbox's own search of Spotify, loaded |
 //! | [`target`] | a song named by where it is: `Spotify/NYE 2027/Rihanna` |
 //! | [`inventory`] | every source's playlists and rows, as the hands read them |
 
@@ -36,4 +37,5 @@ pub mod load;
 pub mod midi_hands;
 pub mod runner;
 pub mod screen_hands;
+pub mod search;
 pub mod target;

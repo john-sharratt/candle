@@ -221,6 +221,12 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    library. A playlist can hold two mixes of a song, so a song's row is the one of its very title
    where there is one, and another mix only where there is none (`deck::mixes`); a song kept under
    the stream of another row is studied again.
+   Songs in no playlist are studied by their ids (`zenj_survey {source: spotify, songs}`): with
+   Spotify's root chosen, the field beside the list's title searches Spotify itself (BlackWorld,
+   7.2.20, 2026-12-24), so each is searched for by its artists and title, then by its first artist
+   and bare title, and the result whose path has its very id is clicked, checked in memory and
+   loaded (`scenario::search`). No other result is taken: it is another recording. A song the
+   search does not bring is named and passed over.
 
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else
@@ -355,8 +361,10 @@ Each deck's `rbxfrm::DjPlayerState`, found the same way and matched to its playe
 into it (+30), says whether it plays (+10, 0 or 1) and where, in samples (+14) — read directly,
 over rekordbox's play lamp. A thread of its own reads them every 20 ms; each song is matched to its
 deck by its path,
-the one the deck's chain reads, and a deck whose path no library names is named by its song's
-title and artist. What is read is checked: a player that is no longer a `UiPlayer` sends the
+the one the deck's chain reads. A deck whose path ZenJ's library does not name is named by its
+song's title and artist, since rekordbox's own row of a stream keeps both sealed (`$A7:v1:…`), which
+is read as no name; it is the library's track of that title only when the two are as long, within
+3 s, so an extended mix is never taken for its radio edit (`deck::known`). What is read is checked: a player that is no longer a `UiPlayer` sends the
 thread back to the heap, a song that is not a `SongInfo` is no song.
 
 ### 4.3 Track profiles
@@ -472,9 +480,11 @@ up to 20 s), or answers out of form, the shortlist's top entry is taken and the 
 `kb` in `zenj.yaml`). From the doors the party walks one ranked list of 443 songs, #1 the coolest
 R&B to #443 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
 tempo, key, energy, voice, the published NYE sets that played it and what they played beside it)
-and the craft of choosing among them (`craft.md`). A library track is found in it by its first
-artist and exact title, else by its title as services dress it (`ascent::ranking`), so two mixes of
-a song keep their own ranks and one recording from any service is one rank.
+and the craft of choosing among them (`craft.md`). A library track is found in it by its Spotify
+id where `songs.yaml` names the track a song is played as — which is how a substitute for a song
+Spotify does not have stands at that song's rank — else by its first artist and exact title, else by
+its title as services dress it (`ascent::ranking`), so two mixes of a song keep their own ranks and
+one recording from any service is one rank.
 
 - **What people want of it is one file, `songs.yaml`** (`ascent::songs`), a line per song, edited by
   hand: whose it is (`for`), its `priority`, its tempo, key, energy and voice, and notes for Zen.
@@ -484,7 +494,9 @@ a song keep their own ranks and one recording from any service is one rank.
   it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
   the checked-in ranking is not what the file makes.
 - **What is measured of every ranked song is in `studied.json`** (`ascent::studied`), which ZenJ
-  writes and no one edits: its Spotify id and length, its `analysis` and its `vocals`.
+  writes and no one edits: its Spotify id and length, its `analysis` and its `vocals`. A song given
+  another recording in `songs.yaml` (an `id` whose track is of another length) lets go of what was
+  known of the last one, and is studied afresh.
   - The `analysis` (`ascent::measured`) is rekordbox's: the tempo and its range over the grid, the
     key, the first and last beats, the mood, the phrases, the cues, the beat its voice or melody comes
     in on, and the three bands and the held mids bar by bar. `zenj library studied`, run where
@@ -498,7 +510,9 @@ a song keep their own ranks and one recording from any service is one rank.
     (`zenj library lyrics <person> <playlist>`, `lyrics`), found in LRCLIB, a free database anyone may
     search without an account, one song every couple of seconds. An entry is taken only when its length
     is within 3 s of our track's, since another edit's times are wrong; a song with none of its length
-    says so in `words`. **The words themselves are never in the repository**: they are their writers',
+    says so in `words`. `zenj library lyrics-found <file>` does it without asking Spotify anything, for
+    the songs `songs.yaml` gives a track by its id, reading the tracks from a file of what
+    `zenj library search` printed. **The words themselves are never in the repository**: they are their writers',
     and stay in `lyrics.json` in ZenJ's data folder.
   - The `listed_bpm` is the tempo rekordbox's list of the playlist shows, which a Spotify song has
     before it is ever loaded; `zenj library studied` reads it from the playlist open in rekordbox
@@ -507,10 +521,13 @@ a song keep their own ranks and one recording from any service is one rank.
     name (`ascent::listing`): that is the one its analysis is kept under. Of a song ranked in two
     mixes, each takes the row that names it, and a row naming neither goes to the one without.
     `zenj library unlisted <person>` asks Spotify of each song the list does not show whether it
-    plays where they are.
+    plays where they are, and `zenj library search <person> <words>…` what it has instead.
   - The `analysis` says when a voice is in front too (`sung`, from `PVDI`, §5.4). It is heard in the
     very audio the decks play, so the cards say it before the timed words, which serve while a song
-    is not analysed.
+    is not analysed. rekordbox misses a voice that is sampled or put through a machine, so where less
+    than 70% of the words' time was heard, the card has the song sung whenever either says so: silence
+    said wrongly lets two voices meet. `zenj library voices` compares the two (`ascent::agree`) and
+    names the songs they disagree on — 87 of 332 on 2026-12-24.
   - `zenj ascent` puts it on the cards, where Zen reads it (`ascent::heard`): the tempo and key where
     none was published, whether the song is sung, and a line saying when — `Voice: comes in at 0:12,
     ends at 3:04; silent 1:30–2:05.`
@@ -1321,7 +1338,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_screen` | rekordbox's screen read and worked (§6.4): `read` its words with their boxes, `look` at a region at full size, `click` a point or the words named, `wheel`, `type`, `key`; posted to its window, the pointer unmoved; over the 30 ms rule, as it draws and reads windows |
 | `zenj_inventory` | what rekordbox's browser holds, as the browse keys read it (§6.2): each source's playlists with their rows' count, or the rows a query's words find, each with the target that loads it |
 | `zenj_load` | a song loaded to deck 1 or 2 by where it is — a target, `Spotify/NYE 2027/Rihanna` — or by words the inventory finds; answered once the deck shows it, a deck that plays refused; over the 30 ms rule, as a playlist takes seconds to fetch |
-| `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; or one Spotify `playlist` studied, its songs loaded one by one to be analysed (§4.1), until `stop`; answered as it starts, its outcome an event |
+| `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; or one Spotify `playlist`, or the `songs` given by id, studied, each loaded one by one to be analysed (§4.1), until `stop`; answered as it starts, its outcome an event |
 | `zenj_playlist` | a playlist played through strictly as listed, from row `from` (§5.4), in place of the choosing; needs a person's yes (`confirmed`), as it makes ZenJ the DJ; `stop` lets it go; answered once its rows are read, over the 30 ms rule |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,

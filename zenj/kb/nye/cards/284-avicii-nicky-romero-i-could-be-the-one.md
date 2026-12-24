@@ -1,7 +1,7 @@
 # Avicii, Nicky Romero – I Could Be The One
 
 NYE Ascent rank #284 of 443, dance / edm.
-Tempo 128 BPM. Key unknown.
+Tempo 128 BPM. Key 11A; mixes cleanly with 11A, 10A, 12A, 11B.
 Voice: comes in at 0:08, ends at 3:26; silent 0:40–1:08, 1:25–1:53, 2:40–3:08.
 Energy 0.85; lifts the room; a vocal (female, hook only); a sing-along.
 Set position: peak, singalong-moment.

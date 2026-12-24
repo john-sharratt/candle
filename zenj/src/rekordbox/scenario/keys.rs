@@ -114,6 +114,9 @@ pub trait Keys {
     /// as reading it may cost a search of the heap. [`STOPPED`] once
     /// rekordbox has ended.
     fn look(&mut self, list: bool) -> Result<Look, String>;
+    /// The list showing, wherever the keys are: a search's results are in no
+    /// playlist, and the keys stay in the tree beside them.
+    fn listed(&mut self) -> Option<Browser>;
     /// The last track Spotify refused, as rekordbox logged it
     /// (`rekordbox::spotify_log`); none when it has refused none lately.
     fn refused(&mut self) -> Option<String>;

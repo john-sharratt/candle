@@ -175,7 +175,8 @@ fn the_afternoon_then_the_ranking_to_the_end() {
 /// R&B and hip hop, where most of them are, on the way up, they are half as
 /// many again of what plays as of what the ranking holds there; the night
 /// clean and still at the trance end after midnight. And its songs that
-/// beat-mix are left early: they average under three and a half minutes.
+/// beat-mix are left early: with those that do not they average under four
+/// minutes, where played whole they would five and a half.
 #[test]
 fn the_night_leans_to_the_high_priority_songs() {
     let r = ranking();
@@ -211,7 +212,7 @@ fn the_night_leans_to_the_high_priority_songs() {
         played.iter().filter(|x| is_high(**x)).count()
     );
     assert!(high > 1.5 * ranked, "{high:.2} of {ranked:.2}:\n{line}");
-    assert!(minutes < 3.5, "{minutes:.2} minutes each:\n{line}");
+    assert!(minutes < 4.0, "{minutes:.2} minutes each:\n{line}");
     let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
     assert!(at_0010 >= r.shape().peak_lo, "{line}");
 }

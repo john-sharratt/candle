@@ -171,7 +171,7 @@ pub struct Worker {
     inventory_path: PathBuf,
     hands: PathBuf,
     chains: Vec<DeckChains>,
-    exe: String,
+    pub exe: String,
     refusals: Refusals,
 }
 

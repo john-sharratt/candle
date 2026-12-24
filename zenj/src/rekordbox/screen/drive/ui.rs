@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::super::super::shot::Shot;
 use super::super::desktop::{capture, Screen as Pictured};
 use super::super::dialogs::{shown, Shown};
-use super::super::input::{click, close, escape_in, press, wheel, Key};
+use super::super::input::{click, close, enter_text, escape_in, press, wheel, Key};
 use super::super::ocr::{recognize, Read};
 use super::super::pixels::{crop, Rect};
 
@@ -32,6 +32,8 @@ pub trait Ui {
     fn click(&mut self, x: i32, y: i32) -> Result<(), String>;
     /// A key, to what holds the keyboard, after a click at (`x`, `y`).
     fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String>;
+    /// What the field at (`x`, `y`) holds replaced by `text`, and Enter.
+    fn enter(&mut self, x: i32, y: i32, text: &str) -> Result<(), String>;
     /// The dialog `d` of the last look asked to close, as the cross in its
     /// title bar asks it.
     fn close(&mut self, d: &Shown) -> Result<(), String>;
@@ -100,6 +102,11 @@ impl Ui for Screen {
     fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String> {
         let (sx, sy) = self.on_screen(x, y);
         press(&self.exe, sx, sy, key)
+    }
+
+    fn enter(&mut self, x: i32, y: i32, text: &str) -> Result<(), String> {
+        let (sx, sy) = self.on_screen(x, y);
+        enter_text(&self.exe, sx, sy, text)
     }
 
     fn close(&mut self, d: &Shown) -> Result<(), String> {

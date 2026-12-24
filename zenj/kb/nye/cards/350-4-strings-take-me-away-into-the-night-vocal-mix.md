@@ -1,7 +1,7 @@
 # 4 Strings – Take Me Away (Into the Night) (Vocal Mix)
 
 NYE Ascent rank #350 of 443, trance / techno.
-Tempo unknown. Key unknown.
+Tempo 138 BPM. Key 2A; mixes cleanly with 2A, 1A, 3A, 2B.
 Voice: comes in at 2:19, ends at 5:53; silent 3:02–4:24, 5:07–5:27.
 a vocal.
 Played in 4 published NYE sets, the anthem measure: 2003-12-31 - VA - Global DJ Broadcast (New Year's Eve Special); 2016-01-01 - Gabriel & Dresden - End Of Year Countdown; 2018-12-31 - Andrew Rayel @ Mothership Insomniac Countdown NYE; ….

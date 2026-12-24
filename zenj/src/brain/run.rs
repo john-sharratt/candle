@@ -23,7 +23,7 @@ use super::night::{Booked, Booking, Night, Request, Seen};
 use super::play_through::{Deck, PlayThrough, Step, View};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
-use super::studying::Studied;
+use super::studying::{Of, Studied};
 use super::transition::{plan, Pair};
 use crate::ascent::Priority;
 use crate::conductor::loader::Meant;
@@ -115,12 +115,12 @@ pub enum Ask {
         source: Source,
         reply: oneshot::Sender<String>,
     },
-    /// The songs of `source`'s `playlist` rekordbox has not analysed loaded
-    /// one by one until it has (`rekordbox::study`): answered as it starts,
-    /// each song and its end an event.
+    /// The songs `of` a playlist of `source`, or named, that rekordbox has
+    /// not analysed loaded one by one until it has (`rekordbox::study`):
+    /// answered as it starts, each song and its end an event.
     Study {
         source: Source,
-        playlist: String,
+        of: Of,
         reply: oneshot::Sender<String>,
     },
     /// The study stopped, after the song it is on.
@@ -428,12 +428,8 @@ impl Brain {
                     self.effects.survey(source, done);
                 }
             },
-            Ask::Study {
-                source,
-                playlist,
-                reply,
-            } => {
-                let _ = reply.send(self.study(source, playlist));
+            Ask::Study { source, of, reply } => {
+                let _ = reply.send(self.study(source, of));
             }
             Ask::StudyStop { reply } => {
                 let said = match &*locked(&self.studying) {
@@ -612,12 +608,12 @@ impl Brain {
         true
     }
 
-    /// `source`'s `playlist` begun to be studied, the ranking's songs of
+    /// The songs `of` `source` begun to be studied, the ranking's songs of
     /// high priority before the others; what is answered. One at a time.
-    fn study(&self, source: Source, playlist: String) -> String {
+    fn study(&self, source: Source, of: Of) -> String {
         let mut studying = locked(&self.studying);
         if studying.is_some() {
-            return "a playlist is being studied already".into();
+            return "a study is under way already".into();
         }
         let stop = Arc::new(AtomicBool::new(false));
         *studying = Some(stop.clone());
@@ -635,21 +631,24 @@ impl Brain {
                 })
             })
             .collect();
-        let name = format!("{}/{playlist}", source.name());
+        let name = match &of {
+            Of::Playlist(playlist) => format!("{}/{playlist}", source.name()),
+            Of::Songs(songs) => format!("{} songs of {}", songs.len(), source.name()),
+        };
         let (under_way, events) = (self.studying.clone(), self.events.clone());
         let what = Studied {
             source,
-            playlist,
+            of,
             snapshot: self.snapshot.clone(),
             events: self.events.clone(),
             stop,
         };
-        let of = name.clone();
+        let whose = name.clone();
         let done: Done = Box::new(move |came| {
             *locked(&under_way) = None;
             match came {
-                Ok(line) => events.push(Kind::Rekordbox, format!("{of}: {line}")),
-                Err(e) => events.push(Kind::Fault, format!("{of}: {e}")),
+                Ok(line) => events.push(Kind::Rekordbox, format!("{whose}: {line}")),
+                Err(e) => events.push(Kind::Fault, format!("{whose}: {e}")),
             };
         });
         drop(studying);
