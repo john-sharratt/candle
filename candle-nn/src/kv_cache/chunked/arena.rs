@@ -523,11 +523,18 @@ impl Arena {
     }
 
     /// Device pointer to slot 0, or `None` for a CPU arena.
+    ///
+    /// The region's own base, a host field, and never the slab tensor's pointer
+    /// asked of the device: that takes a lease of the device's stream, which
+    /// waits while another thread's segment records. Every thread's resolved
+    /// arena table is built from this under the storage's lock, so a persistence
+    /// thread waiting there for a segment held the table the recording thread
+    /// needed to end it, and both stood until the lease was refused.
     pub(super) fn base_ptr(&self) -> Option<u64> {
-        if self.location != ArenaLocation::Gpu {
-            return None;
-        }
-        Self::extract_tensor_ptr(&self.data)
+        #[cfg(feature = "cuda")]
+        return self.region.as_ref().map(|r| r.base());
+        #[cfg(not(feature = "cuda"))]
+        return None;
     }
 
     /// Device pointer to slot `chunk_idx`, or `None` for a CPU arena or an
@@ -749,30 +756,6 @@ impl Arena {
         let bytes = encode_bytes(&src.flatten_all()?)?;
         let host = Tensor::from_slice(&bytes, bytes.len(), self.data.device())?;
         self.write_slot_bytes_at(chunk_idx, elem_offset * dtype.size_in_bytes(), &host)
-    }
-
-    /// Helper to extract the raw device pointer from a byte slab.
-    /// Returns None if the tensor is not on CUDA.
-    #[cfg(feature = "cuda")]
-    fn extract_tensor_ptr(t: &Tensor) -> Option<u64> {
-        use candle::backend::BackendStorage;
-        use candle::cuda_backend::cudarc::driver::DevicePtr;
-
-        let (storage, layout) = t.storage_and_layout();
-        let cuda_storage = match &*storage {
-            candle::Storage::Cuda(c) => c,
-            _ => return None,
-        };
-        let stream = cuda_storage.device().cuda_stream();
-        let slice = cuda_storage.as_cuda_slice::<u8>().ok()?;
-        let slice = slice.slice(layout.start_offset()..);
-        let (ptr, _guard) = slice.device_ptr(&stream);
-        Some(ptr)
-    }
-
-    #[cfg(not(feature = "cuda"))]
-    fn extract_tensor_ptr(_t: &Tensor) -> Option<u64> {
-        None
     }
 
     /// Get the [`ArenaKey`] for this arena.
