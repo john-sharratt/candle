@@ -951,6 +951,11 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::SetHeadRoot { conversation, root } => {
+                self.set_head_root(conversation.substrate_ref(), root);
+                true
+            }
+
             SchedulerRequest::MemoryCatchUp {
                 sequence_id,
                 tokens,

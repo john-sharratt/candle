@@ -67,6 +67,7 @@ use crate::scheduler::pool_linger::PoolLinger;
 use crate::scheduler::pooled_rounds::{pooled_rounds, PoolPages};
 use crate::scheduler::profile;
 use crate::scheduler::projection_identity::section_content_stamp;
+use crate::scheduler::section_heads::{headed_stamp, HeadStore, PlacedHeads};
 use crate::scheduler::section_pages::SectionPages;
 use crate::sequence_handle::SequenceId;
 use crate::substrate::Substrate;

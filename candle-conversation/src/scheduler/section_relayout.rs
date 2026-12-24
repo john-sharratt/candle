@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn the_placed_files_run_front_to_top() {
         let mut scope = RangeScope::new(100);
-        for (k, t) in [(1, 30), (2, 20), (3, 10)] {
+        for (k, t) in [(3, 10), (2, 20), (1, 30)] {
             scope.enter(Candidate::alone(SectionKey(k), t), false);
         }
         let held = HashMap::from([
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn the_range_lays_out_front_to_top_an_unheld_section_a_hole() {
         let mut scope = RangeScope::new(100);
-        for (k, t) in [(1, 30), (2, 20), (3, 10)] {
+        for (k, t) in [(3, 10), (2, 20), (1, 30)] {
             scope.enter(Candidate::alone(SectionKey(k), t), false);
         }
         scope.leave(SectionKey(2));

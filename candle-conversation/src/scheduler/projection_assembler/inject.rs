@@ -41,6 +41,15 @@ pub(super) fn inject_sealed_section(
             return Ok(());
         }
     };
+    // Its head, when it has one, in place of its lowest layers' first tokens
+    // (`section_heads`).
+    let sealed = match ctx.heads.get(&sid) {
+        Some(&key) => ctx
+            .section_heads
+            .over(key, &sealed)
+            .map_err(ConversationError::Channel)?,
+        None => sealed,
+    };
     let what = InjectedPiece::Section(sid);
     let Some(injected) = place_sealed(ctx, walker, &sealed, &what)? else {
         walker.skipped_sections += 1;

@@ -294,13 +294,21 @@ impl Scheduler {
             // heaviest single step in the handler, and the one that scales with
             // how much context the projection chose.
             let _g = profile::span("drain:apply_projection");
+            if let Some(conversation) = self.slot_conversations.get(&parent_id).cloned() {
+                self.place_heads(parent_id, &conversation, &projected_segments);
+            }
             match self.apply_projection(parent_id, BlockCount(0), &projected_segments) {
                 Ok(complete) => {
                     if complete && !withdrew {
+                        let heads = self.heads_of(parent_id);
                         built = self.slot_conversations.get(&parent_id).map(|c| {
                             let read = c.read();
                             submit_identity(&projected_segments, |id| {
-                                section_content_stamp(&read.section_tokens_of(id))
+                                headed_stamp(
+                                    &heads,
+                                    id,
+                                    section_content_stamp(&read.section_tokens_of(id)),
+                                )
                             })
                         });
                     }

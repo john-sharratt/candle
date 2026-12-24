@@ -21,6 +21,11 @@ impl SubstrateRef {
         ptr::eq(self.0.as_ptr(), Arc::as_ptr(&conversation.inner))
     }
 
+    /// Whether both name one substrate.
+    pub(crate) fn same(&self, other: &SubstrateRef) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+
     /// Whether every handle on the substrate has gone, so nothing can name it
     /// again.
     pub(crate) fn is_gone(&self) -> bool {

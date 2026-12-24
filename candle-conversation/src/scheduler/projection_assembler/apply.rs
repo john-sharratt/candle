@@ -39,6 +39,11 @@ pub(in super::super) struct ApplyContext<'a> {
     /// brings its index rows along with its chunks. Empty for a model that
     /// carries none — see `Scheduler::section_positional`.
     pub(in super::super) section_positional: &'a SectionPages,
+    /// The heads the slot's placed sections are read under
+    /// ([`SlotState::heads`] names each one's).
+    pub(in super::super) section_heads: &'a HeadStore,
+    /// The slot's [`SlotState::heads`] as this assembly reads them.
+    pub(in super::super) heads: PlacedHeads,
 }
 
 /// A built-but-not-yet-fired gap-fill descriptor for one slot. Owned (no

@@ -1,0 +1,169 @@
+//! A head laid over its section's stored layers.
+//!
+//! Every layer of a placed section must cut its rows into the same chunk
+//! windows (`assert_sealed_layers_aligned`), so a head covers whole chunks of
+//! the section and is refused where its own windows differ.
+
+use std::sync::Arc;
+
+use candle_nn::kv_cache::SealedSequence;
+use candle_transformers::models::sealed_injection::reconcile_sealed_prefix;
+
+use super::HEAD_TOKENS;
+
+/// `sealed`, a section's layers, each holding the same chunks. A record can
+/// carry a trailing empty chunk on some layers alone, which an injection drops
+/// and a splice would keep, every later chunk of those layers then one index
+/// further on than the rest. Refused when the layers part over rows.
+pub(super) fn aligned(
+    sealed: Arc<Vec<SealedSequence>>,
+) -> Result<Arc<Vec<SealedSequence>>, String> {
+    let Some(cut) = reconcile_sealed_prefix(&sealed) else {
+        return Ok(sealed);
+    };
+    let rows =
+        |s: &SealedSequence| -> usize { s.chunks.iter().map(|c| usize::from(c.token_count)).sum() };
+    match sealed.iter().zip(&cut).find(|(s, c)| rows(s) != rows(c)) {
+        Some((s, c)) => Err(format!(
+            "its layers cut its rows apart, {} of {} in common",
+            rows(c),
+            rows(s)
+        )),
+        None => Ok(Arc::new(cut)),
+    }
+}
+
+/// How much of a section its head covers: the chunks from its front that hold
+/// at least [`HEAD_TOKENS`] tokens, or all of them, and the tokens they hold.
+pub(super) fn head_extent(stored: &SealedSequence) -> (usize, usize) {
+    let mut tokens = 0;
+    for (i, c) in stored.chunks.iter().enumerate() {
+        if tokens >= HEAD_TOKENS {
+            return (i, tokens);
+        }
+        tokens += usize::from(c.token_count);
+    }
+    (stored.chunks.len(), tokens)
+}
+
+/// The first `chunks` chunks of `stored`, holding `tokens` tokens.
+pub(super) fn leading(stored: &SealedSequence, chunks: usize, tokens: usize) -> SealedSequence {
+    SealedSequence {
+        chunks: stored.chunks[..chunks].to_vec(),
+        token_count: tokens,
+        chunk_size: stored.chunk_size,
+        location: stored.location,
+    }
+}
+
+/// `stored`, a section's layers, with `head` — its lowest layers' first chunks
+/// — in place of theirs. Refused, naming the first chunk the two part at, when
+/// they cut the section apart.
+pub(super) fn headed(
+    stored: &[SealedSequence],
+    head: &[SealedSequence],
+) -> Result<Vec<SealedSequence>, String> {
+    if head.len() > stored.len() {
+        return Err(format!(
+            "a head of {} layers for a section sealed on {}",
+            head.len(),
+            stored.len()
+        ));
+    }
+    let mut out = stored.to_vec();
+    for (layer, (mine, theirs)) in head.iter().zip(out.iter_mut()).enumerate() {
+        let apart = mine.chunks.iter().enumerate().find(|(i, c)| {
+            theirs
+                .chunks
+                .get(*i)
+                .is_none_or(|t| (t.offset, t.token_count) != (c.offset, c.token_count))
+        });
+        if let Some((i, c)) = apart {
+            return Err(format!(
+                "KV layer {layer}: a head's chunk {i} holds {} token(s) at {}, the section's {:?}",
+                c.token_count,
+                c.offset,
+                theirs.chunks.get(i).map(|t| (t.offset, t.token_count)),
+            ));
+        }
+        theirs.chunks[..mine.chunks.len()].clone_from_slice(&mine.chunks);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use candle_nn::kv_cache::{ArenaLocation, SealedChunk};
+
+    use super::*;
+    use crate::substrate::residence::own_device_frees;
+
+    fn layer(base: i64, widths: &[u16]) -> SealedSequence {
+        SealedSequence {
+            chunks: widths
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| SealedChunk::for_test(base + i as i64, w))
+                .collect(),
+            token_count: widths.iter().map(|&w| usize::from(w)).sum(),
+            chunk_size: 32,
+            location: ArenaLocation::Gpu,
+        }
+    }
+
+    fn raws(s: &SealedSequence) -> Vec<i64> {
+        s.chunks
+            .iter()
+            .map(|c| c.gids.as_slice()[0].raw())
+            .collect()
+    }
+
+    /// **An empty chunk some layers end in is dropped, and rows are not**: on
+    /// BlackWorld (2026-12-24) one such chunk, spliced back, left three layers
+    /// 21 rows longer than the rest and every head after it refused.
+    #[test]
+    fn an_empty_tail_chunk_is_dropped_and_rows_are_not() {
+        own_device_frees();
+        let out = aligned(Arc::new(vec![layer(1, &[32, 5, 0]), layer(9, &[32, 5])])).unwrap();
+        assert_eq!(out[0].chunks.len(), 2);
+        assert_eq!(out[1].chunks.len(), 2);
+        assert!(aligned(Arc::new(vec![layer(1, &[32, 5]), layer(9, &[32])])).is_err());
+    }
+
+    /// **A head covers whole chunks**: thirty-two of 32 tokens of a longer
+    /// section, and the whole of a shorter one, its partial chunk included.
+    #[test]
+    fn a_head_covers_whole_chunks() {
+        own_device_frees();
+        assert_eq!(head_extent(&layer(0, &[32; 40])), (32, 1024));
+        assert_eq!(head_extent(&layer(0, &[32, 32, 9])), (3, 73));
+        assert_eq!(head_extent(&layer(0, &[32; 16])), (16, 512));
+        assert_eq!(head_extent(&layer(0, &[])), (0, 0));
+    }
+
+    /// **The head's chunks stand in front of the section's on its layers
+    /// alone**; the rest of those layers, and every layer above, are the
+    /// section's.
+    #[test]
+    fn a_head_stands_on_its_layers_alone() {
+        own_device_frees();
+        let stored = [layer(100, &[32, 32, 5]), layer(200, &[32, 32, 5])];
+        let head = [layer(900, &[32, 32])];
+        let out = headed(&stored, &head).unwrap();
+        assert_eq!(raws(&out[0]), vec![900, 901, 102]);
+        assert_eq!(raws(&out[1]), vec![200, 201, 202]);
+        assert_eq!(out[0].token_count, 69);
+    }
+
+    /// **A head cut apart from its section is refused**, and so is one of more
+    /// layers than the section has.
+    #[test]
+    fn a_head_cut_apart_is_refused() {
+        own_device_frees();
+        let stored = [layer(100, &[32, 5])];
+        assert!(headed(&stored, &[layer(900, &[31])]).is_err());
+        assert!(headed(&stored, &[layer(900, &[32, 5, 1])]).is_err());
+        let two = [layer(1, &[32]), layer(2, &[32])];
+        assert!(headed(&stored, &two).is_err());
+    }
+}

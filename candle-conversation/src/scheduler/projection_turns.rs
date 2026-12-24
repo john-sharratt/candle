@@ -110,6 +110,7 @@ impl Scheduler {
             None
         };
         let state = self.slot_projection_state.entry(parent_id).or_default();
+        let heads = state.heads.clone();
         // The dropped plan's glue was never filled, but the last assembly
         // recorded its pieces as placed: a rebuild that kept them would keep
         // zero chunks. Nothing it placed may be kept.
@@ -136,6 +137,8 @@ impl Scheduler {
                 slot_tokens: &mut self.slot_tokens,
                 boundary_markers: &self.boundary_markers,
                 section_positional: &self.section_positional,
+                section_heads: &self.section_heads,
+                heads,
             },
             segments,
             defer,
@@ -168,6 +171,7 @@ impl Scheduler {
         // stamp it here where the segments are in hand.
         let pass_budget = self.prefill_pass_budget();
         let state = self.slot_projection_state.entry(parent_id).or_default();
+        let heads = state.heads.clone();
         state.set_working_set(projection_assembler::working_set_from_segments(segments));
         state.set_applied(segments);
         let mut ctx = projection_assembler::ApplyContext {
@@ -182,6 +186,8 @@ impl Scheduler {
             slot_tokens: &mut self.slot_tokens,
             boundary_markers: &self.boundary_markers,
             section_positional: &self.section_positional,
+            section_heads: &self.section_heads,
+            heads,
         };
         projection_assembler::apply_segments_build(state, &mut ctx, segments)
     }
@@ -206,6 +212,7 @@ impl Scheduler {
         let slot_target = self.slot_targets.get(&parent_id).copied();
         let pass_budget = self.prefill_pass_budget();
         let state = self.slot_projection_state.entry(parent_id).or_default();
+        let heads = state.heads.clone();
         let mut ctx = projection_assembler::ApplyContext {
             session: &mut self.session,
             model: &mut self.model,
@@ -218,6 +225,8 @@ impl Scheduler {
             slot_tokens: &mut self.slot_tokens,
             boundary_markers: &self.boundary_markers,
             section_positional: &self.section_positional,
+            section_heads: &self.section_heads,
+            heads,
         };
         // The wave path fires the batched gap-fill BEFORE this finish, so the
         // fresh islands' K/V is in the gaps and capturable.
@@ -486,6 +495,8 @@ impl Scheduler {
         slot: SequenceId,
         conversation: Option<Conversation>,
     ) {
+        let run = self.head_runs.take(slot);
+        self.release_runs(run);
         // The pool goes with the slot's state; the model's hold on its pages
         // goes when the sequence is released.
         if self.slot_projection_state.remove(&slot).is_none() {

@@ -10,25 +10,23 @@
 //! set does not hold joins them to it ([`FilesSet::widen`], §3.1). The fill
 //! decides what of the set is placed; the
 //! set keeps the knowledge base's range as it was placed ([`RangeScope`]), so
-//! a reprojection never moves a section it keeps — a newcomer enters in front
-//! of the placed ones, and a section that leaves leaves a hole.
+//! a reprojection never passes a section it keeps — a newcomer enters beside
+//! the question, after the placed ones (`docs/placed_section_layout.md` §3.2).
 //!
-//! The model's own index orders it: each section's hit momentum this question
+//! The model's own index ranks it: each section's hit momentum this question
 //! ([`Momentum`]) — first folded from the question's first reading, then from
-//! every decode step — sets the range's order, strongest beside the question;
-//! a section the index has not read is ordered by its scan momentum
-//! ([`FilesSet::order_score`], `docs/placed_section_layout.md` §3.2). Every
+//! every decode step — says what is weakest and leaves; a section the index has
+//! not read ranks by its scan momentum ([`FilesSet::order_score`]). Every
 //! decision of a step is taken on the placed sections' momenta as shares of
 //! the range's attention (`super::scope::nucleus`): which sections are locked
-//! to their positions, how far a section must pass another, what enters and
-//! what leaves.
+//! into it, what enters and what leaves.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::key::{FileKey, SectionKey};
 use super::lead::{seat_score, Lead};
-use super::scope::{relock, shares, Bars, Candidate, Momentum, RangeScope, REORDER_SHARE};
+use super::scope::{relock, shares, Bars, Candidate, Momentum, RangeScope};
 use crate::projection::GroupId;
 
 /// What a conversation's knowledge base holds, when it is not provenance's
@@ -96,6 +94,12 @@ pub struct FilesSet {
     /// phases ([`Self::choose`]): they stand until the next question, and no
     /// scan feeds the set meanwhile. Cleared by a new question.
     pub chosen: bool,
+    /// A projection has laid the range out for this question's choice: from
+    /// here on the room a boundary clears is the decode's to fill
+    /// ([`Self::fill_range`]). Cleared by a new question and by its choice.
+    pub opened: bool,
+    /// The sections a tool's read asked for this question ([`Self::promote`]).
+    pub asked: BTreeSet<SectionKey>,
     /// A calibration run's lead section while it is held
     /// (`docs/calibration_experience.md` §2): first in the first reading's
     /// choice, seated at the top of the hit momentum, locked beside the
@@ -129,15 +133,6 @@ fn order_score(
 ) -> Option<f32> {
     hits.score(section)
         .or_else(|| members.get(&section).map(|s| s.momentum / 1000.0))
-}
-
-/// [`FilesSet::keeps_place`], over the set's parts.
-fn keeps_place(
-    locked: &BTreeMap<SectionKey, f32>,
-    last_locked: &BTreeSet<SectionKey>,
-    section: SectionKey,
-) -> bool {
-    locked.contains_key(&section) || last_locked.contains(&section)
 }
 
 impl FilesSet {
@@ -183,6 +178,7 @@ impl FilesSet {
                 .collect(),
         );
         self.chosen = true;
+        self.opened = false;
     }
 
     /// A window of the question's reasoning chose `sections`, best first
@@ -274,6 +270,7 @@ impl FilesSet {
                 },
             );
             self.evicted.remove(&section);
+            self.asked.insert(section);
         }
         // Seated last first, so the first stands highest.
         for &(section, _, _) in sections.iter().rev() {
@@ -300,6 +297,8 @@ impl FilesSet {
         self.locked.clear();
         self.last_locked.clear();
         self.chosen = false;
+        self.opened = false;
+        self.asked.clear();
         self.by_experience.clear();
         if let Some(scope) = self.scope.as_mut() {
             scope.compact();
@@ -371,7 +370,7 @@ impl FilesSet {
     /// momenta, those locked before kept while within the wider one and
     /// holding half the share they locked at, none while the range is not
     /// `engaged`. Every placed section of a locked file is locked at the
-    /// file's share, so the file keeps its place (`RangeScope::reorder_locked`).
+    /// file's share, so the file keeps its place ([`Self::keeps_place`]).
     pub fn relock(&mut self, engaged: bool) {
         let Some(scope) = self.scope.as_ref() else {
             self.locked.clear();
@@ -406,11 +405,11 @@ impl FilesSet {
         self.locked = out;
     }
 
-    /// Whether `section` holds its place against what enters the range and
-    /// what reorders around it: locked now, or at the last step the range was
+    /// Whether `section` holds its place against what enters the range: locked
+    /// now, or at the last step the range was
     /// engaged.
     pub fn keeps_place(&self, section: SectionKey) -> bool {
-        keeps_place(&self.locked, &self.last_locked, section)
+        self.locked.contains_key(&section) || self.last_locked.contains(&section)
     }
 
     /// Lead with `lead` (`super::lead`): the next first reading puts it first
@@ -497,10 +496,8 @@ impl FilesSet {
         let (evicted, withheld) = (&self.evicted, &self.withheld);
         let may = |c: &Candidate| !evicted.contains(&c.key) && !withheld.contains(&c.file);
         let open: Vec<Candidate> = candidates.iter().filter(|c| may(c)).copied().collect();
-        let (locked, last_locked) = (&self.locked, &self.last_locked);
         scope.admit(
             rate,
-            |k| keeps_place(locked, last_locked, k),
             |k| {
                 groups
                     .get(&k)
@@ -534,26 +531,28 @@ impl FilesSet {
         out.len()
     }
 
-    /// Order `scope`, the range a projection lays out from this set's, by
-    /// [`Self::order_score`], strongest at the top beside the question: a
-    /// section passes the one above it only by more than [`REORDER_SHARE`] of
-    /// `scope`'s own placed sections' hit momentum, and the sections that keep
-    /// their places ([`Self::keeps_place`]) do not move
-    /// ([`RangeScope::reorder_locked`]); whether anything moved.
+    /// Enter `picked`, strongest first, into `scope`, the range a projection
+    /// lays out from this set's, beside the question
+    /// ([`RangeScope::fill_over`]): the weakest placed sections by
+    /// [`Self::order_score`] leave for what does not fit, but none of `picked`,
+    /// none the decode is reading ([`Self::keeps_place`]) and no held lead.
     ///
-    /// **A projection orders past a margin, not afresh.** Laid out with
-    /// no margin, a range whose sections sit a hair apart came out in a new
-    /// order at nearly every projection, two neighbours trading places, and
-    /// each order is a relayout of everything past the first that moved — on
-    /// BlackWorld (2026-12-22) ~420 a minute in a deep thinking turn, the same
-    /// sections each time.
-    pub fn reorder_range(&self, scope: &mut RangeScope) -> bool {
-        let total: f32 = scope
-            .sections()
-            .filter_map(|e| self.hits.score(e.key))
-            .sum();
-        let margin = REORDER_SHARE * total;
-        scope.reorder_locked(|k| self.order_score(k), margin, |k| self.keeps_place(k))
+    /// **Once the range is open only what a tool asked for enters here**
+    /// ([`Self::promote`]): what the reasoning's windows and experience add to
+    /// the set stands ready beside the range, and the decode's own reads
+    /// decide whether it enters ([`Self::admit`]). Placed at every boundary
+    /// unasked, they laid a full range out 148 times in one 3,000-token answer
+    /// (BlackWorld, 2026-12-24), every newcomer's head computed.
+    pub fn fill_range(&self, scope: &mut RangeScope, picked: &[Candidate]) {
+        let asked = |c: &&Candidate| !self.opened || self.asked.contains(&c.key);
+        let picked: Vec<Candidate> = picked.iter().filter(asked).copied().collect();
+        let held = self.held_lead();
+        let picks: BTreeSet<SectionKey> = picked.iter().map(|c| c.key).collect();
+        scope.fill_over(
+            &picked,
+            |k| self.order_score(k),
+            |k| picks.contains(&k) || Some(k) == held || self.keeps_place(k),
+        );
     }
 
     /// `section`'s scan momentum in the set — what the fill chooses by — or
@@ -602,6 +601,7 @@ impl FilesSet {
     /// Remember `scope` as the range a projection placed.
     pub fn set_scope(&mut self, scope: RangeScope) {
         self.scope = Some(scope);
+        self.opened = true;
     }
 }
 
@@ -618,14 +618,6 @@ mod tests {
 
     fn kind(raw: u32) -> GroupId {
         GroupId::from_raw(raw).unwrap()
-    }
-
-    /// The set's range as a projection orders it; whether anything moved.
-    fn reorder(set: &mut FilesSet) -> bool {
-        let mut scope = set.scope.take().unwrap();
-        let moved = set.reorder_range(&mut scope);
-        set.scope = Some(scope);
-        moved
     }
 
     fn standing(momentum: f32, file: u64) -> SectionStanding {
@@ -801,8 +793,8 @@ mod tests {
     #[test]
     fn an_evicted_section_stays_out_until_the_next_question() {
         let mut scope = RangeScope::new(100);
-        scope.enter(Candidate::alone(SectionKey(1), 30), false);
         scope.enter(Candidate::alone(SectionKey(2), 20), false);
+        scope.enter(Candidate::alone(SectionKey(1), 30), false);
         let mut set = FilesSet::default();
         set.set_scope(scope);
         assert_eq!(set.evict(&[SectionKey(1), SectionKey(9)]), 1);
@@ -931,19 +923,15 @@ mod tests {
         assert!(!chosen.scanned(), "nor is a chosen one");
     }
 
-    /// **The index orders the range, the choice only what the index has not
-    /// read, the nucleus of its attention locks where it stands, and a new
-    /// question starts the index afresh**: a chosen first at 1000, c second
-    /// at 667 and b last at 333; c unread ranks as 0.667. Top first a, b, c, ten
-    /// positions each. A step reads a at 30 and b at 600: unlocked, b climbs
-    /// to the top, and then — 95% of the range's attention — locks there.
-    /// The next reads c at 900 and a at 0: c (59%) climbs to just under b,
-    /// which keeps the top, and locks; b, down to 39% — under half the 95% it
-    /// locked at — unlocks. Not engaged, nothing is locked, and c, locked when
-    /// the range was last engaged, keeps its place while a, read at 5000,
-    /// passes b. A new question forgets every rate and every lock.
+    /// **The nucleus of what the index reads locks, and a new question starts
+    /// the index afresh**: a chosen first at 1000, c second and b last; c
+    /// unread ranks as 0.667. A step reads a at 30 and b at 600: b, 95% of the
+    /// range's attention, locks. The next reads c at 900 and a at 0: c (59%)
+    /// locks; b, down to 39% — under half the 95% it locked at — unlocks. Not
+    /// engaged, nothing is locked, and c, locked when the range was last
+    /// engaged, keeps its place. A new question forgets every rate and lock.
     #[test]
-    fn the_index_orders_the_range_and_the_scan_what_it_has_not_read() {
+    fn the_nucleus_locks_and_a_new_question_starts_afresh() {
         let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
         let mut set = FilesSet::default();
         set.choose(&[
@@ -956,38 +944,23 @@ mod tests {
             scope.enter(Candidate::alone(k, 10), false);
         }
         set.set_scope(scope);
-        let top_first = |set: &FilesSet| -> Vec<SectionKey> {
-            set.scope
-                .as_ref()
-                .unwrap()
-                .sections()
-                .map(|e| e.key)
-                .collect()
-        };
-        // A boundary: the hits folded, the range ordered by the projection,
-        // then locked where it stands.
         let step = |set: &mut FilesSet, rates: &[(SectionKey, f32)], engaged: bool| {
             set.observe_hits(&rates.iter().copied().collect::<HashMap<_, _>>());
-            let moved = reorder(set);
             set.relock(engaged);
-            moved
         };
         assert_eq!(
             set.order_score(c),
             Some(CHOSEN_TOP * 2.0 / 3.0 / 1000.0),
             "unread: its choice, scaled"
         );
-        let locked = |set: &FilesSet| set.locked.keys().copied().collect::<Vec<_>>();
-        assert!(step(&mut set, &[(a, 30.0), (b, 600.0)], true));
-        assert_eq!(top_first(&set), vec![b, a, c]);
+        step(&mut set, &[(a, 30.0), (b, 600.0)], true);
         assert_eq!(set.locked, BTreeMap::from([(b, 600.0 / 630.0)]));
         assert_eq!(set.edge_share(), 600.0 / 630.0);
-        assert!(step(&mut set, &[(c, 900.0), (a, 0.0)], true));
-        assert_eq!(top_first(&set), vec![b, c, a], "b keeps the top");
-        assert_eq!(locked(&set), vec![c], "b, faded under half, unlocks");
-        assert!(step(&mut set, &[(a, 5000.0)], false));
-        assert_eq!(top_first(&set), vec![a, c, b], "c keeps its place");
+        step(&mut set, &[(c, 900.0), (a, 0.0)], true);
+        assert_eq!(set.locked.keys().copied().collect::<Vec<_>>(), vec![c]);
+        step(&mut set, &[(a, 5000.0)], false);
         assert!(set.locked.is_empty(), "not engaged, nothing locks");
+        assert!(set.keeps_place(c));
         set.clear_withheld();
         assert_eq!(
             set.order_score(a),
@@ -995,16 +968,14 @@ mod tests {
             "a new question: the choice's"
         );
         assert_eq!(set.hits, Momentum::default());
-        assert!(set.locked.is_empty());
+        assert!(!set.keeps_place(c));
     }
 
     /// **A file locks on its sections' summed share, and every section of it
     /// with it**: file 7's a and b read at 300 each and file 8's c at 400.
     /// As sections, c (40%) would lead the nucleus; as files, file 7 holds 60%
     /// and alone reaches half, so a and b lock at 0.6 and c does not. The
-    /// edge is the weakest locked file's share, 0.6. The range sits by file,
-    /// each ranked by its strongest section: file 8 (c, 400) at the top, then
-    /// file 7 (300) in line order, b (lines 201) above a (lines 1).
+    /// edge is the weakest locked file's share, 0.6.
     #[test]
     fn a_file_locks_on_its_summed_share() {
         let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
@@ -1029,56 +1000,55 @@ mod tests {
         set.observe_hits(&HashMap::from([(a, 300.0), (b, 300.0), (c, 400.0)]));
         assert_eq!(
             set.placed_file_momenta(),
-            vec![(FileKey(8), 400.0), (FileKey(7), 600.0)]
+            vec![(FileKey(7), 600.0), (FileKey(8), 400.0)]
         );
-        assert!(reorder(&mut set));
         set.relock(true);
         assert_eq!(set.locked, BTreeMap::from([(a, 0.6), (b, 0.6)]));
         assert_eq!(set.edge_share(), 0.6);
-        let top_first: Vec<SectionKey> = set
-            .scope
-            .as_ref()
-            .unwrap()
-            .sections()
-            .map(|e| e.key)
-            .collect();
-        assert_eq!(top_first, vec![c, b, a]);
     }
 
-    /// **A projection's range is ordered by the step's margin.** a, b, c top
-    /// first, read at 500, 510 and 0: b beats a by 10, under the margin of
-    /// 5% of the range's 1010 (50.5), so the range a projection lays out
-    /// keeps a above b — where a margin of nothing swapped them. Read at 1000,
-    /// b's momentum is 632.5, past a by 132.5 against a margin of 56.6, and
-    /// b passes; the set's own range is untouched.
+    /// **A projection's picks enter beside the question, and the weakest that
+    /// is neither picked nor read leaves for them**: a 40-range of a (read at
+    /// 600, locked), b (read at 10), c (unread) and p, ten positions each, p
+    /// picked again with q and r. c leaves for q and b for r, though p ranks
+    /// under both; a and p keep their places.
     #[test]
-    fn a_projections_range_is_ordered_by_the_steps_margin() {
-        let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
-        let mut set = FilesSet::default();
-        set.choose(&[
-            (a, FileKey(7), kind(1)),
-            (b, FileKey(8), kind(1)),
-            (c, FileKey(9), kind(1)),
-        ]);
-        let mut scope = RangeScope::new(1_000);
-        for k in [a, b, c] {
+    fn a_projections_picks_enter_beside_the_question() {
+        let [a, b, c, p, q, r] = [1, 2, 3, 4, 5, 6].map(SectionKey);
+        let mut scope = RangeScope::new(40);
+        for k in [a, b, c, p] {
             scope.enter(Candidate::alone(k, 10), false);
         }
-        let top_first = |s: &RangeScope| s.sections().map(|e| e.key).collect::<Vec<_>>();
-        assert_eq!(top_first(&scope), vec![a, b, c]);
-        set.observe_hits(&HashMap::from([(a, 500.0), (b, 510.0), (c, 0.0)]));
-        let mut laid = scope.clone();
-        assert!(!set.reorder_range(&mut laid), "inside the margin");
-        assert_eq!(top_first(&laid), vec![a, b, c]);
-        let mut unmargined = scope.clone();
-        assert!(unmargined.reorder(|k| set.order_score(k), 0.0));
-        assert_eq!(top_first(&unmargined), vec![b, a, c]);
-        set.observe_hits(&HashMap::from([(b, 1000.0)]));
-        assert_eq!(set.order_score(b), Some(632.5));
-        let mut laid = scope.clone();
-        assert!(set.reorder_range(&mut laid));
-        assert_eq!(top_first(&laid), vec![b, a, c], "past it");
-        assert!(set.scope.is_none());
+        let mut set = FilesSet::default();
+        set.set_scope(scope.clone());
+        set.opened = false;
+        set.observe_hits(&HashMap::from([(a, 600.0), (b, 10.0)]));
+        set.relock(true);
+        set.fill_range(&mut scope, &[q, p, r].map(|k| Candidate::alone(k, 10)));
+        scope.compact();
+        let top_first: Vec<SectionKey> = scope.sections().map(|e| e.key).collect();
+        assert_eq!(top_first, vec![q, r, p, a]);
+    }
+
+    /// **Once the range is open only what a tool asked for enters at a
+    /// boundary**: p, picked, stays out of a range with room for it; asked for,
+    /// it enters; q enters with the next question's choice.
+    #[test]
+    fn an_open_range_takes_only_what_a_tool_asked_for() {
+        let [a, p, q] = [1, 2, 3].map(SectionKey);
+        let mut scope = RangeScope::new(200);
+        scope.enter(Candidate::alone(a, 100), false);
+        let mut set = FilesSet::default();
+        set.set_scope(scope.clone());
+        let picks = [Candidate::alone(p, 40), Candidate::alone(q, 15)];
+        set.fill_range(&mut scope, &picks);
+        assert!(!scope.holds(p) && !scope.holds(q));
+        set.promote(&[(p, FileKey(2), kind(1))]);
+        set.fill_range(&mut scope, &picks);
+        assert!(scope.holds(p) && !scope.holds(q) && scope.holds(a));
+        set.choose(&[(q, FileKey(3), kind(1))]);
+        set.fill_range(&mut scope, &picks);
+        assert!(scope.holds(q));
     }
 
     /// **A file the turn read waits until the next question — every section
@@ -1118,7 +1088,6 @@ mod tests {
 
         let mut step = held.clone();
         step.observe_hits(&HashMap::from([(a, 400.0)]));
-        reorder(&mut step);
         step.relock(true);
         assert!(Arc::ptr_eq(&step.members, &held.members));
 

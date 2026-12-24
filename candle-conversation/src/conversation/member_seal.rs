@@ -44,6 +44,7 @@ use crate::projection::{
     prefix_before_collection, PrefixItem, SectionId, SystemPromptItem, MEMBER_KV_LEVEL,
 };
 use crate::scheduler::exported_state::SharedState;
+use crate::scheduler::section_heads::HeadRoot;
 use crate::scheduler::{RestoreItem, SchedulerRequest};
 use crate::token_buffer::TokenBuffer;
 use crate::SectionSeal;
@@ -291,6 +292,29 @@ impl Sequence {
                 _ => None,
             })
             .unwrap_or(MEMBER_KV_LEVEL)
+    }
+
+    /// Have the sections `collection`'s range places read behind the prompt its
+    /// members are sealed behind: from here on each is placed with its head
+    /// computed there (`docs/section_heads.md`). Asked again when the prompt
+    /// changes.
+    pub fn read_collection_behind_prompt(&self, collection: &str) -> crate::Result<()> {
+        let behind = self.members_prefix(collection)?;
+        let state = state_after(&self.scheduler_tx, &self.substrate, &behind.prefix)?;
+        let key = chain_on(&self.substrate, ContentChain::new(), &behind.prefix)
+            .prefix()
+            .lo;
+        self.scheduler_tx
+            .send(SchedulerRequest::SetHeadRoot {
+                conversation: self.substrate.clone(),
+                root: HeadRoot {
+                    prefix: behind.prefix,
+                    state,
+                    level: behind.level,
+                    key,
+                },
+            })
+            .map_err(|_| ConversationError::SchedulerGone)
     }
 
     /// Seal `chain` as members of `collection`, in order, each behind the

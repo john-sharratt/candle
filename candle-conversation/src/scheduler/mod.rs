@@ -281,6 +281,7 @@ use self::projection_identity::{
 };
 pub(crate) use self::remote_arena::RemoteArena;
 pub(crate) use self::remote_phases::RemotePhases;
+use self::section_heads::headed_stamp;
 pub use self::settle::SettleReport;
 use self::settle::SettledGround;
 use self::turn_group::{GroupCaseId, TurnGroup};
@@ -660,6 +661,13 @@ pub(crate) struct Scheduler {
     /// description names for any number of [`SchedulerRequest::Transplant`]s
     /// until it is released; the last id handed out.
     captures: HashMap<u64, transplant::SlotCapture>,
+
+    /// The heads the knowledge base's placed sections are read under, and per
+    /// substrate the prompt its range stands behind — see [`section_heads`].
+    section_heads: section_heads::HeadStore,
+    head_runs: section_heads::HeadRuns,
+    head_roots: Vec<(SubstrateRef, section_heads::HeadRoot)>,
+
     last_capture: u64,
 
     /// **Diagnostic**: per-slot record of every token that has been
@@ -1195,6 +1203,7 @@ mod entering_groups;
 mod kb_residency;
 mod seal_turn;
 mod section_finish;
+pub(crate) mod section_heads;
 mod section_relayout;
 mod section_step;
 use section_step::step_sections;

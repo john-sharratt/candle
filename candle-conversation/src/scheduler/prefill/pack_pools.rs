@@ -658,6 +658,8 @@ impl Scheduler {
         // **So are the described slots' captures**, held past their seals for
         // transplants (`transplant.rs`) — taken out and put back the same way.
         let mut captures = std::mem::take(&mut self.captures);
+        // And the heads placed sections are read under (`section_heads`).
+        let mut heads = std::mem::take(&mut self.section_heads);
         // A detached tenant's substrate, out of the attached set but still
         // holding its resident KV until its last handle goes — held alive for
         // the pass and let go after it (`Detached::alive`).
@@ -701,6 +703,7 @@ impl Scheduler {
                 for capture in captures.values_mut() {
                     swept += capture.rewrite_for_compaction(sweep)?;
                 }
+                swept += heads.rewrite_for_compaction(sweep)?;
                 projections_us += t.elapsed().as_micros();
                 let t = std::time::Instant::now();
                 for substrate in &detached {
@@ -720,6 +723,7 @@ impl Scheduler {
         drop(detached);
         self.slot_projection_state = projections;
         self.captures = captures;
+        self.section_heads = heads;
         // **The interval is stamped by a pass that ran, never by one that was
         // refused.** `MIN_INTERVAL` exists to bound the census, and a contended pass
         // pays no census — it refuses on a `try_` acquisition and returns. Stamping

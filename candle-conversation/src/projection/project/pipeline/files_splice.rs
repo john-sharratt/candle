@@ -5,12 +5,11 @@
 //! Each kind's sections are chosen under the kind's share of the room
 //! ([`choose`]), strongest first, each bringing the rest of its part of its
 //! file under an eighth of the readings budget (`files::groups`), which the
-//! range keeps as its group cap for the decode's steps. The sections of every kind, the mandatory
-//! files among them, then sit by file — each file's sections together in line
-//! order — and the files in relevance order by their strongest section's order
-//! score — the index's hit momentum this question, the scan's momentum for a
-//! section the index has not read — the strongest at the top beside the
-//! question, each weaker one further away.
+//! range keeps as its group cap for the decode's steps. The mandatory files
+//! stand at the range's front, the same for every conversation; the chosen
+//! sections enter after what is placed, by file, each file's together in line
+//! order, the strongest file beside the question; what is placed keeps its
+//! order (`docs/section_heads.md`).
 //! Every section carries its own heading, closing line and, short of its
 //! file's end, the cut marker, so nothing is placed between them.
 //!
@@ -115,8 +114,7 @@ pub(crate) fn files_splice<R: ContentResolver>(
             head: record.is_head(i),
         })
     };
-    // Pinned, the pinned sections held in relevance order like a free range's
-    // — the pin says what is placed, never the order — or nothing; free, the
+    // Pinned, the pinned sections in the pin's order, or nothing; free, the
     // range as it stood with what enters it now.
     match &set.pin {
         FilesPin::Empty => nothing(),
@@ -128,19 +126,30 @@ pub(crate) fn files_splice<R: ContentResolver>(
                     && s.sections().count() == pinned.len()
                     && pinned.iter().all(|c| s.holds(c.key))
             };
-            // The range the decode has been ordering, while it still holds
-            // exactly the pin; otherwise the pin opened afresh, each section
-            // held as a mandatory one, so none leaves, and ordered by the set's
-            // order score. The pin lists the range from its front to its top, so
-            // it opens last first: where nothing ranks them, the pin's own
-            // order stands, its last section beside the question.
+            // The range as it stands while it still holds exactly the pin;
+            // otherwise the pin opened afresh, each section held as a mandatory
+            // one, so none leaves. The pin lists the range from its front to
+            // its top, and its own order stands; of a pin larger than the
+            // range, the sections nearest the question are the ones placed.
             let scope = match &set.scope {
                 Some(s) if same(s) => s.clone(),
                 _ => {
-                    let top_first: Vec<Candidate> = pinned.iter().rev().copied().collect();
+                    let mut left = positions;
+                    let mut fits: Vec<Candidate> = pinned
+                        .iter()
+                        .rev()
+                        .filter(|c| {
+                            let takes = c.tokens <= left;
+                            if takes {
+                                left -= c.tokens;
+                            }
+                            takes
+                        })
+                        .copied()
+                        .collect();
+                    fits.reverse();
                     let mut s = RangeScope::new(positions);
-                    s.open(&top_first, &[]);
-                    s.reorder(|k| set.order_score(k), 0.0);
+                    s.open(&fits, &[]);
                     s
                 }
             };
@@ -239,7 +248,16 @@ pub(crate) fn files_splice<R: ContentResolver>(
                     picked.push((s, momentum.get(&s).copied().unwrap_or(0.0).max(at)));
                 }
             }
-            picked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+            // Strongest first by what the question's reading said of each, the
+            // scan's order where it said nothing: the strongest that enter sit
+            // beside the question.
+            picked.sort_by(|a, b| {
+                let read = |k: SectionKey| set.order_score(k).unwrap_or(0.0);
+                read(b.0)
+                    .total_cmp(&read(a.0))
+                    .then(b.1.total_cmp(&a.1))
+                    .then(a.0.cmp(&b.0))
+            });
             // A section its hit rate evicted this request stays out of it.
             let picked: Vec<Candidate> = picked
                 .into_iter()
@@ -268,22 +286,12 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 for c in &mandatory_sections {
                     scope.enter(*c, true);
                 }
-                // Mid-answer, what the decode is reading holds its place
-                // against what enters; a new question has locked nothing.
-                for c in &picked {
-                    scope.enter_locked(*c, |k| set.keeps_place(k));
-                }
+                set.fill_range(&mut scope, &picked);
             }
-            // The first token reads the range in relevance order: strongest
-            // beside the question, the mandatory files among the rest, by the
-            // index's momentum — the question's first reading's rates, then
-            // the decode's — and the scan's for a section the index has not
-            // read (`FilesSet::order_score`, `docs/placed_section_layout.md`
-            // §3.2), by the step's own rule (`FilesSet::reorder_range`): a
-            // section passes the one above it only past the step's margin, and
-            // a locked one keeps its positions. Every decode step reorders it
-            // from there.
-            set.reorder_range(&mut scope);
+            // What left since the last layout left a hole: the range closes up,
+            // and nothing in it is passed (`docs/placed_section_layout.md`
+            // §3.2).
+            scope.compact();
             // The range as the first token reads it, top — beside the question —
             // first: which file sits nearest decides a reading between two of
             // the same kind (`docs/placed_section_layout.md` §3.2).

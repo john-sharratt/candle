@@ -765,12 +765,18 @@ impl Scheduler {
         // The parent already holds this selection when its last rebuild came
         // from a segment list with the same identity and placed all of it:
         // rebuilding would reproduce it exactly, at ~190 ms a time.
+        self.place_heads(parent_id, &policy.substrate, &projected_segments);
+        let heads = self.heads_of(parent_id);
         let t_identity = Instant::now();
         let identity = {
             let _g = profile::span("reproject:identity");
             let read = policy.substrate.read();
             segments_identity(&projected_segments, |id| {
-                section_content_stamp(&read.section_tokens_of(id))
+                headed_stamp(
+                    &heads,
+                    id,
+                    section_content_stamp(&read.section_tokens_of(id)),
+                )
             })
         };
         let identity_us = t_identity.elapsed().as_micros() as u64;

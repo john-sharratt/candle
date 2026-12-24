@@ -98,7 +98,13 @@ pub(in super::super) fn apply_segments_build(
         let reasoning = &walker.reasoning;
         let whole =
             |tl: TimelineId, idx: TurnIndex| keeps_reasoning(slot_timeline, tl, reasoning, idx);
-        let stamp = |id: SectionId| section_content_stamp(&read.section_tokens_of(id));
+        let stamp = |id: SectionId| {
+            headed_stamp(
+                &ctx.heads,
+                id,
+                section_content_stamp(&read.section_tokens_of(id)),
+            )
+        };
         let causal_only = ctx.boundary_markers.causal_only_glue;
         let bridge = |next: Option<&AssembledPiece>| {
             if causal_only {

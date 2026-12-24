@@ -12,7 +12,7 @@ use candle_transformers::models::expert_lre::is_expert_stall;
 
 /// Whether `e`, met by a pass of the own prefill or by a twin claiming its
 /// recurrent store, is the device having no room now rather than a fault.
-pub(super) fn waits_for_ground(e: &candle::Error) -> bool {
+pub(in super::super) fn waits_for_ground(e: &candle::Error) -> bool {
     is_ground_refusal_message(&e.to_string()) || is_arena_exhausted(e) || is_expert_stall(e)
 }
 
