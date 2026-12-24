@@ -16,7 +16,7 @@ use crate::rekordbox::analysis::{analyse, file, Analysis};
 use crate::rekordbox::masterdb::Content;
 
 /// Beats in a bar of the levels.
-const BAR: usize = 4;
+pub const BAR: usize = 4;
 
 /// The phrase analysis's mood: which of its three sets of phrases it used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +51,26 @@ pub struct Levels {
 }
 
 impl Levels {
+    /// Each bar's low, mid, high and held.
+    pub fn bars(&self) -> Vec<[u8; 4]> {
+        let read = |band: &str| -> Vec<u8> {
+            band.as_bytes()
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|two| {
+                    let digit = |c: u8| (c as char).to_digit(16).unwrap_or(0) as u8;
+                    digit(two[0]) << 4 | digit(two[1])
+                })
+                .collect()
+        };
+        let bands = [&self.low, &self.mid, &self.high, &self.held].map(|b| read(b));
+        let bars = bands.iter().map(Vec::len).min().unwrap_or(0);
+        (0..bars)
+            .map(|i| [bands[0][i], bands[1][i], bands[2][i], bands[3][i]])
+            .collect()
+    }
+
     fn of(beats: &[BeatSound]) -> Levels {
         let band = |f: fn(&BeatSound) -> u8| {
             beats

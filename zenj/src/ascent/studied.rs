@@ -100,7 +100,8 @@ impl Studied {
 
     /// The track it is played as: `t`. What was known of a track of another
     /// length is of another recording and is let go; Spotify's two ids for
-    /// one recording give the same length, and what is known stays.
+    /// one recording give the same length, and what is known stays — its id
+    /// too once it is analysed, as that is the one rekordbox streams it by.
     fn play(&mut self, t: &Track) {
         let other = self.id != t.id
             && self
@@ -112,7 +113,9 @@ impl Studied {
                 ..Studied::default()
             };
         }
-        self.id = t.id.clone();
+        if self.analysis.is_none() {
+            self.id = t.id.clone();
+        }
         self.length_ms = Some(t.duration_ms);
     }
 }

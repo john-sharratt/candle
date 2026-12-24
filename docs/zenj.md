@@ -513,7 +513,17 @@ one recording from any service is one rank.
     entries at most, ours is asked for by its length first (`lyrics::lrclib`); a song with none of its length
     says so in `words`. `zenj library lyrics-found <file>` does it without asking Spotify anything, for
     the songs `songs.yaml` gives a track by its id, reading the tracks from a file of what
-    `zenj library search` printed. **The words themselves are never in the repository**: they are their writers',
+    `zenj library search` printed.
+    An entry of our length can still hold a shorter edit's times — people file the radio edit's words
+    under the extended mix — so **the voice rekordbox heard judges them** (`ascent::agree`): where at
+    least 8 s of voice was heard and under 70% of the words' time is in it, the words are in doubt,
+    the song is asked for again, and another entry is taken when the voice bears it out better.
+    `zenj library lyrics-carried <earlier studied.json>` gives a mix the words of the edit it was
+    before (`lyrics::carry`): each bar of the edit is found in the mix by its four bands, in order but
+    for the cuts, and each line keeps its place in its bar; it is kept only where the voice heard in
+    the mix bears it out (70% of the words in it, 40% of the time either tells of told by both, and
+    better than what the song has). A song that is analysed keeps the id rekordbox streams it by when
+    its words are sought. **The words themselves are never in the repository**: they are their writers',
     and stay in `lyrics.json` in ZenJ's data folder.
   - The `listed_bpm` is the tempo rekordbox's list of the playlist shows, which a Spotify song has
     before it is ever loaded; `zenj library studied` reads it from the playlist open in rekordbox

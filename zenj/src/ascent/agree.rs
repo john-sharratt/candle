@@ -11,6 +11,44 @@ use super::studied::{Studied, Words};
 /// The least of the words' time heard as voice that is agreement.
 const AGREES: f64 = 0.7;
 
+/// The least of the time either tells of that both do, for words to be taken
+/// on the voice's word.
+const BOTH: f64 = 0.4;
+/// How much more of it one set of words has than another to be the better.
+const MORE: f64 = 0.03;
+/// The least voice heard, in milliseconds, that words are judged by.
+const HEARD_MS: u64 = 8_000;
+
+/// How much of the time `words` tell of a voice was `heard` in, and how much
+/// of the time either tells of both do.
+fn matched(words: &[(u32, u32)], heard: &[(u32, u32)]) -> (f64, f64) {
+    let (w, h, both) = (
+        shared(words, words),
+        shared(heard, heard),
+        shared(words, heard),
+    );
+    match w {
+        0 => (0.0, 0.0),
+        _ => (both as f64 / w as f64, both as f64 / (w + h - both) as f64),
+    }
+}
+
+/// Whether the voice `heard` in a song casts doubt on when `words` are sung:
+/// enough was heard to tell, and too little of them in it.
+pub fn doubtful(words: &[(u32, u32)], heard: &[(u32, u32)]) -> bool {
+    shared(heard, heard) >= HEARD_MS && matched(words, heard).0 < AGREES
+}
+
+/// Whether the voice `heard` in a song bears `words` out, and better than
+/// it does `others`.
+pub fn better(words: &[(u32, u32)], others: &[(u32, u32)], heard: &[(u32, u32)]) -> bool {
+    let (share, both) = matched(words, heard);
+    shared(heard, heard) >= HEARD_MS
+        && share >= AGREES
+        && both >= BOTH
+        && both > matched(others, heard).1 + MORE
+}
+
 /// One song told both ways.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Told<'a> {
@@ -176,6 +214,21 @@ mod tests {
         wordless.vocals = None;
         assert_eq!(stretches(&wordless), [(1_000, 5_000)]);
         assert_eq!(stretches(&Studied::default()), []);
+    }
+
+    /// **Words are judged by the voice heard**: borne out, in doubt, or, with
+    /// next to no voice heard, neither.
+    #[test]
+    fn words_are_judged_by_the_voice_heard() {
+        let heard = [(10_000, 20_000), (30_000, 40_000)];
+        let right = [(11_000, 20_000), (30_000, 40_000)];
+        let wrong = [(15_000, 35_000)];
+        assert_eq!(matched(&wrong, &heard), (0.5, 1.0 / 3.0));
+        assert!(better(&right, &wrong, &heard) && better(&right, &[], &heard));
+        assert!(!better(&wrong, &[], &heard) && !better(&right, &right, &heard));
+        assert!(doubtful(&wrong, &heard) && !doubtful(&right, &heard));
+        let hardly = [(10_000, 12_000)];
+        assert!(!doubtful(&wrong, &hardly) && !better(&hardly, &[], &hardly));
     }
 
     /// **Each song told both ways is measured once**, one with no analysis

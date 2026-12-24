@@ -12,7 +12,9 @@ use serde::Deserialize;
 
 use tokio::time::sleep;
 
+use super::lrc::{parse, sung};
 use super::store::Found;
+use crate::ascent::agree::{better, doubtful};
 use crate::library::matching::{same_song, LENGTH_SLACK_MS};
 
 const SEARCH: &str = "https://lrclib.net/api/search";
@@ -47,11 +49,13 @@ pub struct Entry {
 }
 
 /// The song looked for.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Sought {
     pub title: String,
     pub artists: Vec<String>,
     pub length_ms: u64,
+    /// The stretches a voice was heard in it, none when it is not known.
+    pub heard: Vec<(u32, u32)>,
 }
 
 impl Entry {
@@ -63,8 +67,10 @@ impl Entry {
 }
 
 /// What `entries` say of `song`: the timed words of the entry of our length
-/// nearest to it, else that it is instrumental, else its words untimed; none
-/// when no entry is this song. Timed words of another length alone are said
+/// nearest to it, or of another of our length the voice heard in the song
+/// bears out better, as many an entry has our length and a shorter edit's
+/// times; else that it is instrumental, else its words untimed; none when no
+/// entry is this song. Timed words of another length alone are said
 /// to be so.
 pub fn choose(song: &Sought, entries: &[Entry]) -> Found {
     let ours: Vec<&Entry> = entries
@@ -76,12 +82,19 @@ pub fn choose(song: &Sought, entries: &[Entry]) -> Found {
             .is_some_and(|off| off <= LENGTH_SLACK_MS)
     };
     let text = |t: &Option<String>| t.clone().filter(|t| !t.trim().is_empty());
-    let nearest = ours
+    let mut timed: Vec<(u64, u64, String)> = ours
         .iter()
         .filter(near)
         .filter_map(|e| Some((e.off(song.length_ms)?, e.id, text(&e.synced_lyrics)?)))
-        .min();
-    if let Some((_, entry, lrc)) = nearest {
+        .collect();
+    timed.sort();
+    let best = timed.into_iter().reduce(|best, e| {
+        match better(&sung(&parse(&e.2)), &sung(&parse(&best.2)), &song.heard) {
+            true => e,
+            false => best,
+        }
+    });
+    if let Some((_, entry, lrc)) = best {
         return Found::Timed { entry, lrc };
     }
     if ours.iter().filter(near).any(|e| e.instrumental) {
@@ -139,7 +152,8 @@ impl Lrclib {
     }
 
     /// What LRCLIB has of `song`: each of its [`questions`] asked until its
-    /// timed words are found, and what all the answers together say.
+    /// timed words are found and the voice heard does not cast doubt on them,
+    /// and what all the answers together say.
     pub async fn find(&self, song: &Sought) -> Result<Found, String> {
         let mut entries: Vec<Entry> = Vec::new();
         for (n, q) in questions(song).iter().enumerate() {
@@ -151,8 +165,10 @@ impl Lrclib {
                 _ => entries.extend(self.ask::<Vec<Entry>>(q).await?.unwrap_or_default()),
             }
             let found = choose(song, &entries);
-            if matches!(found, Found::Timed { .. }) {
-                return Ok(found);
+            if let Found::Timed { lrc, .. } = &found {
+                if !doubtful(&sung(&parse(lrc)), &song.heard) {
+                    return Ok(found);
+                }
             }
         }
         Ok(choose(song, &entries))
@@ -237,7 +253,24 @@ mod tests {
             title: "Gypsy Woman (La Da Dee)".into(),
             artists: vec!["Crystal Waters".into()],
             length_ms: 226_000,
+            heard: Vec::new(),
         }
+    }
+
+    /// **Of the entries of our length the voice heard decides**: the nearest
+    /// has a shorter edit's times.
+    #[test]
+    fn the_voice_heard_decides_between_entries() {
+        let edits = entry(1, 226.0, Some("[00:01.00] a b c d e f g h i j k l m n o p"));
+        let ours = entry(2, 228.0, Some("[01:01.00] a b c d e f g h i j k l m n o p"));
+        let mut s = song();
+        let taken = |s: &Sought| match choose(s, &[edits.clone(), ours.clone()]) {
+            Found::Timed { entry, .. } => entry,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(taken(&s), 1);
+        s.heard = vec![(60_000, 72_000)];
+        assert_eq!(taken(&s), 2);
     }
 
     /// **The timed words nearest our length are taken, within the slack**;

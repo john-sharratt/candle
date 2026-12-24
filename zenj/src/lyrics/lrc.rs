@@ -57,6 +57,18 @@ pub fn parse(text: &str) -> Vec<Line> {
     out
 }
 
+/// `lines` as LRC, to the hundredth of a second.
+pub fn written(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|l| {
+            let c = (l.at_ms + 5) / 10;
+            let (min, sec, part) = (c / 6000, c / 100 % 60, c % 100);
+            format!("[{min:02}:{sec:02}.{part:02}] {}\n", l.words)
+        })
+        .collect()
+}
+
 /// Whether `l` is sung: it has a letter, where a break is blank or a `♪`.
 fn is_sung(l: &Line) -> bool {
     l.words.chars().any(char::is_alphanumeric)
@@ -144,6 +156,18 @@ mod tests {
         );
         assert_eq!(stamp("1:2:3"), None);
         assert_eq!(stamp("00:01.2345"), None);
+    }
+
+    /// **Lines written are read back**, to the hundredth.
+    #[test]
+    fn lines_written_are_read_back() {
+        let lines = [line(3_250, "three"), line(719_996, ""), line(720_010, "x")];
+        let text = written(&lines);
+        assert_eq!(text, "[00:03.25] three\n[12:00.00] \n[12:00.01] x\n");
+        assert_eq!(
+            parse(&text),
+            [line(3_250, "three"), line(720_000, ""), line(720_010, "x")]
+        );
     }
 
     /// **A stretch runs over breaths and ends at a stop or when its words

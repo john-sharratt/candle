@@ -96,8 +96,10 @@ use zenj::lights::watch::watch_hands;
 use zenj::link::{self, LinkView};
 use zenj::live::Live;
 use zenj::lyrics;
+use zenj::lyrics::carry::carry_over;
 use zenj::lyrics::gather::gather;
 use zenj::lyrics::lrclib::Lrclib;
+use zenj::lyrics::store::Lyrics;
 use zenj::midi::{ports, service, Map, Message, Out, Reading, Sink};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
@@ -327,6 +329,13 @@ enum LibraryCmd {
     LyricsFound {
         found: PathBuf,
     },
+    /// The timed words of the edits the ranked songs were before, as `was` —
+    /// an earlier studied.json — has them, carried to the mixes they are now
+    /// where the voice heard bears them out (`lyrics::carry`); run from the
+    /// repository's root.
+    LyricsCarried {
+        was: PathBuf,
+    },
     /// Every analysis this machine's rekordbox has of a ranked song, and the
     /// tempo the playlist open in it shows for each, written to the
     /// knowledge base's studied.json (`ascent::studied`); run from the
@@ -442,6 +451,7 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Recent { .. }))
         | Some(Cmd::Library(LibraryCmd::Lyrics { .. }))
         | Some(Cmd::Library(LibraryCmd::LyricsFound { .. }))
+        | Some(Cmd::Library(LibraryCmd::LyricsCarried { .. }))
         | Some(Cmd::Library(LibraryCmd::Unlisted { .. }))
         | Some(Cmd::Library(LibraryCmd::Voices))
         | Some(Cmd::Library(LibraryCmd::Search { .. }))
@@ -497,6 +507,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::LyricsFound { found })) => {
             runtime()?.block_on(find_lyrics_of(&config, &found))
         }
+        Some(Cmd::Library(LibraryCmd::LyricsCarried { was })) => carry_lyrics(&config, &was),
         Some(Cmd::Library(LibraryCmd::Studied)) => take_in_analyses(&config),
         Some(Cmd::Library(LibraryCmd::Voices)) => {
             let (_, _, all) = ranked_songs(&config)?;
@@ -1274,6 +1285,22 @@ async fn words_of(config: &Config, tracks: &[Track], source: &str) -> anyhow::Re
         0 => Ok(()),
         n => Err(anyhow!("{n} songs were not answered for: run it again")),
     }
+}
+
+/// `zenj library lyrics-carried <was>` (`lyrics::carry`).
+fn carry_lyrics(config: &Config, was: &Path) -> anyhow::Result<()> {
+    let (dir, _, mut all) = ranked_songs(config)?;
+    let text = fs::read_to_string(was).with_context(|| was.display().to_string())?;
+    let was: Vec<Studied> = serde_json::from_str(&text)?;
+    let path = config.state.join(lyrics::store::FILE);
+    let mut kept = Lyrics::load(&path).map_err(|e| anyhow!(e))?;
+    for song in carry_over(&mut all, &was, &mut kept) {
+        println!("{song}: words carried from another edit");
+    }
+    kept.save(&path).map_err(|e| anyhow!(e))?;
+    studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
+    println!("{}", studied::said(&all));
+    Ok(())
 }
 
 /// `zenj library unlisted <person>`: asked by id, a second apart, once for a

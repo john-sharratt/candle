@@ -105,9 +105,9 @@ mod tests {
             (kelly.grid.bpm, kelly.energy, kelly.key),
             (99.51, 0.45, Camelot::parse("11A"))
         );
-        // Fallen Angel, which Spotify does not play and nothing measured.
+        // Fallen Angel, whose card has no published tempo or key: the measured.
         let fallen = lib.iter().find(|p| p.id.0 == "nye360").unwrap();
-        assert_eq!((fallen.grid.bpm, fallen.key), (134.0, None));
+        assert_eq!((fallen.grid.bpm, fallen.key), (132.0, Camelot::parse("5A")));
         assert!(
             !lib.iter().any(|p| p.id.0 == "nye183"),
             "Regard – Ride It is #165's"
