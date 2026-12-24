@@ -8,12 +8,16 @@ use super::browser::{plain, Browser};
 use super::ui::Ui;
 use super::{root, Drive, Fault, OPEN_MS, SETTLE_MS};
 use crate::next::Source;
+use crate::rekordbox::screen::dialogs::main_of;
 
 /// How far into a root's line it is clicked: on its name, left of its
 /// account's two buttons.
 const ROOT_IN: i32 = 40;
 /// How far into the field's words it is clicked.
 const FIELD_IN: i32 = 20;
+/// How far left of the window's right edge the field is clicked when it
+/// holds no words to read: clicked into and left empty, it shows none.
+const FIELD_FROM_RIGHT: i32 = 180;
 /// How near the title's height the field's words are.
 const LEVEL: i32 = 8;
 /// The letters the field's words have at least: what its icons are read as
@@ -61,9 +65,11 @@ impl<U: Ui> Drive<U> {
             .iter()
             .filter(|l| (l.at.y - title.at.y).abs() <= LEVEL && l.at.x > title.at.x + title.at.w)
             .filter(|l| l.text.chars().filter(|c| c.is_alphabetic()).count() >= FIELD_LETTERS)
-            .max_by_key(|l| l.at.x)
-            .ok_or_else(|| Fault::NotFound(format!("{}'s search field", root(source))))?;
-        let (x, y) = (field.at.x + FIELD_IN, field.at.centre().1);
+            .map(|l| l.at.x + FIELD_IN)
+            .max();
+        let right = main_of(&v.windows).map_or(0, |w| w.at.x + w.at.w);
+        let x = field.unwrap_or(right - FIELD_FROM_RIGHT);
+        let y = title.at.centre().1;
         self.ui.enter(x, y, words).map_err(Fault::Ui)
     }
 

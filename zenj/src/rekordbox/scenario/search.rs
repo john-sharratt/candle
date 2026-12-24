@@ -106,6 +106,8 @@ mod tests {
         selected: Option<usize>,
         deck: Option<(String, String)>,
         plays: bool,
+        /// Whether the search field was left empty: it shows no words.
+        empty: bool,
         loads: usize,
     }
 
@@ -134,6 +136,9 @@ mod tests {
                     ("Artist", 1004, 670, 32),
                 ]),
             ];
+            if s.empty {
+                lines.remove(4);
+            }
             for (i, r) in s.rows.iter().skip(s.top).take(SHOWN).enumerate() {
                 let y = TOP_Y + i as i32 * PITCH;
                 lines.push(line(&[(r.title.as_str(), 842, y, 60)]));
@@ -268,6 +273,14 @@ mod tests {
             assert_eq!(s.deck, Some((format!("Mix{n}"), "Supermode".into())));
             assert_eq!((s.loads, s.searched.join("|")), (1, "Supermode".into()));
         }
+    }
+
+    /// **A field with no words in it is searched in as well.**
+    #[test]
+    fn an_empty_field_is_searched_in() {
+        let f = rekordbox();
+        f.0.borrow_mut().empty = true;
+        assert_eq!(load(&f, "id2"), Ok(rows(2, 1)[0].clone()));
     }
 
     /// **No other recording is loaded for one the search does not bring**,
