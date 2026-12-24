@@ -7,6 +7,7 @@
 use crate::control::Button;
 use crate::deck::browser::Browser;
 use crate::deck::display::TOP;
+use crate::deck::listed::Listed;
 use crate::deck::tree::{same_name, Item};
 use crate::next::Source;
 
@@ -117,6 +118,8 @@ pub trait Keys {
     /// The list showing, wherever the keys are: a search's results are in no
     /// playlist, and the keys stay in the tree beside them.
     fn listed(&mut self) -> Option<Browser>;
+    /// The rows of the list showing, each with its length and tempo.
+    fn detailed(&mut self) -> Option<Vec<Listed>>;
     /// The last track Spotify refused, as rekordbox logged it
     /// (`rekordbox::spotify_log`); none when it has refused none lately.
     fn refused(&mut self) -> Option<String>;

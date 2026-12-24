@@ -14,6 +14,7 @@
 //! | [`search`] | a service searched by its own field, and the results' rows clicked |
 //! | [`strip`] | the source icons' column, from the picture |
 //! | [`lit`] | whether a label is drawn lit |
+//! | [`menu`] | the menu bar, and a row added to a playlist by it |
 //! | [`ui`] | the screen the commands read and work |
 //!
 //! They are one pair of hands of rekordbox's scenarios
@@ -21,6 +22,7 @@
 
 pub mod browser;
 pub mod lit;
+pub mod menu;
 pub mod search;
 pub mod strip;
 pub mod ui;

@@ -199,6 +199,7 @@ mod tests {
                 artist: "Armin van Buuren, Susana".into(),
                 path: "spotify:track:listed".into(),
             },
+            length_ms: 0,
             bpm: None,
         }];
         let files = [("stream".to_string(), REL.to_string())];

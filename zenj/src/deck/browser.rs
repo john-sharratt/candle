@@ -10,7 +10,7 @@
 //! browse::BrowseListViewer         +30 ──► what it is in: a browse::LowerContainer for the browser's own
 //! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · a juce::Array of [db::RowDataTrack*]
 //!                                  (data · room · how many), at +128 in one view, +258 in another
-//! db::RowDataTrack                 +20 title · +98 path · +D0 artist · +3A8 tempo (`listed`)
+//! db::RowDataTrack                 +20 title · +98 path · +D0 artist · +3A8 tempo, +3D8 length (`listed`)
 //! djplay::DisplayDataManager       +290 the open playlist's name, in its list (`display`)
 //! ```
 //!
@@ -427,6 +427,9 @@ pub(super) mod tests {
             put(&mut m, r + ROW_TITLE, r + 0x1000, title);
             put(&mut m, r + ROW_ARTIST, r + 0x2000, artist);
             put(&mut m, r + ROW_PATH, r + 0x3000, path);
+            // Its tempo and its length, none shown.
+            m.write(r + 0x3A8, &[0; 4]);
+            m.write(r + 0x3D8, &[0; 4]);
             data.extend((r as u64).to_le_bytes());
         }
         m.write(DATA, &data);

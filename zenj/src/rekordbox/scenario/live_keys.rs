@@ -21,6 +21,7 @@ use crate::control::Button;
 use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
 use crate::deck::heap::words;
+use crate::deck::listed::{self, Listed};
 use crate::deck::memory::{Memory, Process};
 use crate::deck::offsets::DeckChains;
 use crate::deck::players::{self, held, plays, Held};
@@ -232,6 +233,11 @@ impl Keys for LiveKeys {
             analysed,
             position_ms,
         })
+    }
+
+    fn detailed(&mut self) -> Option<Vec<Listed>> {
+        self.list()?;
+        listed::listed(&self.process, &self.found?)
     }
 
     fn listed(&mut self) -> Option<Browser> {

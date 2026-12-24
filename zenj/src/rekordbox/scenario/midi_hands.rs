@@ -40,6 +40,7 @@ use super::target::{pick, Target};
 use crate::control::{Button, Control};
 use crate::deck::browser::{Browser, Row};
 use crate::deck::display::TOP;
+use crate::deck::listed::Listed;
 use crate::deck::mixes::{is_song, row_of};
 use crate::deck::tree::{route, same_name, Item, Route};
 use crate::library::streams::stream_id;
@@ -1069,6 +1070,29 @@ impl<K: Keys> MidiHands<K> {
             waited += POLL_MS;
         }
         Err(Fault::NoEffect(NOTHING.into()))
+    }
+
+    /// What a search brought, `before` the list it was made over: its rows
+    /// once they hold still, each with its length and tempo; none when it
+    /// brought nothing.
+    pub fn results(&mut self, before: Option<&Browser>) -> Vec<Listed> {
+        let start = Instant::now();
+        let (mut last, mut still, mut waited) = (Vec::new(), 0, 0);
+        while waited < SEARCH_MS && start.elapsed() < Duration::from_millis(SEARCH_MS) {
+            let rows = self.keys.listed().map(|b| b.rows).unwrap_or_default();
+            let new = !rows.is_empty() && before.map(|b| &b.rows) != Some(&rows);
+            still = match new && rows == last {
+                true => still + POLL_MS,
+                false => 0,
+            };
+            if still >= RESULTS_STEADY_MS {
+                return self.keys.detailed().unwrap_or_default();
+            }
+            last = rows;
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
+        }
+        Vec::new()
     }
 
     /// Whatever row is selected in the list showing loaded to `deck`: the

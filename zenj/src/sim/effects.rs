@@ -14,6 +14,7 @@
 //! Zen is late.
 
 use std::mem::take;
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,6 +26,7 @@ use super::rekordbox::Rekordbox;
 use super::scenario::{SimEyes, SimHands};
 use crate::ascent::Question;
 use crate::brain::effects::{surveyed, Answered, Done, Effects, Listed, Prepared, Stocked};
+use crate::brain::job;
 use crate::brain::studying::Studied;
 use crate::deck::browser::Row;
 use crate::deck::tree::same_name;
@@ -280,6 +282,11 @@ impl Effects for SimEffects {
     /// The simulated rekordbox's songs are analysed as they come.
     fn study(&self, _what: Studied, _first: Vec<Song>, done: Done) {
         done(Ok("done: 0 of 0 songs studied".into()));
+    }
+
+    /// The simulated service holds every song already.
+    fn mirror(&self, _job: job::Job, _playlist: String, _kb: PathBuf, done: Done) {
+        done(Ok("done: 0 of 0 songs are there".into()));
     }
 
     /// The playlist opened and its rows read, as long as a load's fetch.
