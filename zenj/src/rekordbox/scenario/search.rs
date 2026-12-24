@@ -79,7 +79,7 @@ mod tests {
     use crate::control::Button;
     use crate::deck::browser::Browser;
     use crate::rekordbox::scenario::keys::Look;
-    use crate::rekordbox::scenario::midi_hands::ABSENT;
+    use crate::rekordbox::scenario::midi_hands::{ABSENT, NOTHING};
     use crate::rekordbox::screen::dialogs::Shown;
     use crate::rekordbox::screen::drive::browser::fixture::line;
     use crate::rekordbox::screen::drive::ui::View;
@@ -106,8 +106,6 @@ mod tests {
         selected: Option<usize>,
         deck: Option<(String, String)>,
         plays: bool,
-        /// Whether the search field was left empty: it shows no words.
-        empty: bool,
         loads: usize,
     }
 
@@ -126,7 +124,8 @@ mod tests {
                 ]),
                 line(&[("Spotify", 90, 657, 41)]),
                 line(&[(s.title.as_str(), 348, 645, 60)]),
-                line(&[("Search", 1544, 645, 44), ("Tracks", 1592, 645, 40)]),
+                // What an earlier search left, scrolled up to the arrow.
+                line(&[("*alamanca", 1530, 645, 80), ("Mix", 1690, 645, 30)]),
                 line(&[
                     ("#", 419, 670, 7),
                     ("Preview", 494, 670, 48),
@@ -136,9 +135,6 @@ mod tests {
                     ("Artist", 1004, 670, 32),
                 ]),
             ];
-            if s.empty {
-                lines.remove(4);
-            }
             for (i, r) in s.rows.iter().skip(s.top).take(SHOWN).enumerate() {
                 let y = TOP_Y + i as i32 * PITCH;
                 lines.push(line(&[(r.title.as_str(), 842, y, 60)]));
@@ -172,7 +168,8 @@ mod tests {
 
         fn enter(&mut self, x: i32, _: i32, text: &str) -> Result<(), String> {
             let mut s = self.0.borrow_mut();
-            assert!((1500..1740).contains(&x) && s.title == "Spotify");
+            // Between the arrow at its left and the cross at its right.
+            assert!((1545..1735).contains(&x) && s.title == "Spotify");
             s.searched.push(text.into());
             s.rows = s.results.clone();
             (s.top, s.selected) = (0, None);
@@ -275,12 +272,14 @@ mod tests {
         }
     }
 
-    /// **A field with no words in it is searched in as well.**
+    /// **A search that brings nothing is said to**: it is not a fault of
+    /// rekordbox's, and other words may.
     #[test]
-    fn an_empty_field_is_searched_in() {
+    fn a_search_that_brings_nothing_is_said() {
         let f = rekordbox();
-        f.0.borrow_mut().empty = true;
-        assert_eq!(load(&f, "id2"), Ok(rows(2, 1)[0].clone()));
+        f.0.borrow_mut().results.clear();
+        assert_eq!(load(&f, "id2"), Err(Fault::NoEffect(NOTHING.into())));
+        assert_eq!(f.0.borrow().loads, 0);
     }
 
     /// **No other recording is loaded for one the search does not bring**,

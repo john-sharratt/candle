@@ -148,6 +148,8 @@ enum Entered {
 /// Now, in milliseconds since 1970.
 /// Why a song a search did not bring is not loaded.
 pub const ABSENT: &str = "none of the search's results is this recording";
+/// What a search that brought no results is said as.
+pub const NOTHING: &str = "the search, which brought no results,";
 /// How long a search is given, and how long its results stay as they are
 /// before a song not among them is taken as absent.
 const SEARCH_MS: u64 = 20_000;
@@ -1066,7 +1068,7 @@ impl<K: Keys> MidiHands<K> {
             self.keys.wait(POLL_MS);
             waited += POLL_MS;
         }
-        Err(Fault::NoEffect("the search: its results".into()))
+        Err(Fault::NoEffect(NOTHING.into()))
     }
 
     /// The selected row of the list showing, `row`, loaded to `deck` as

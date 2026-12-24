@@ -13,16 +13,12 @@ use crate::rekordbox::screen::dialogs::main_of;
 /// How far into a root's line it is clicked: on its name, left of its
 /// account's two buttons.
 const ROOT_IN: i32 = 40;
-/// How far into the field's words it is clicked.
-const FIELD_IN: i32 = 20;
-/// How far left of the window's right edge the field is clicked when it
-/// holds no words to read: clicked into and left empty, it shows none.
-const FIELD_FROM_RIGHT: i32 = 180;
-/// How near the title's height the field's words are.
-const LEVEL: i32 = 8;
-/// The letters the field's words have at least: what its icons are read as
-/// has fewer.
-const FIELD_LETTERS: usize = 4;
+/// How far left of the window's right edge the field is clicked: its middle,
+/// 1500 to 1760 of 1828. Its words do not say where it is: they may be none,
+/// and long ones scroll up to the arrow at its left, which opens a menu.
+const FIELD_FROM_RIGHT: i32 = 200;
+/// How far into a row's title it is clicked.
+const ROW_IN: i32 = 20;
 /// The least two rows are apart.
 const ROW_MIN: i32 = 12;
 
@@ -54,22 +50,14 @@ impl<U: Ui> Drive<U> {
         }
         let v = self.ready()?;
         let b = Browser::of(&v.read);
-        let title = b
+        let y = b
             .title
             .as_ref()
             .filter(|_| named(&b))
+            .map(|t| t.at.centre().1)
             .ok_or_else(|| Fault::NoEffect(format!("choosing {}'s root", root(source))))?;
-        let field = v
-            .read
-            .lines
-            .iter()
-            .filter(|l| (l.at.y - title.at.y).abs() <= LEVEL && l.at.x > title.at.x + title.at.w)
-            .filter(|l| l.text.chars().filter(|c| c.is_alphabetic()).count() >= FIELD_LETTERS)
-            .map(|l| l.at.x + FIELD_IN)
-            .max();
-        let right = main_of(&v.windows).map_or(0, |w| w.at.x + w.at.w);
-        let x = field.unwrap_or(right - FIELD_FROM_RIGHT);
-        let y = title.at.centre().1;
+        let main = main_of(&v.windows).ok_or_else(|| Fault::NotRunning("no window".into()))?;
+        let x = main.at.x + main.at.w - FIELD_FROM_RIGHT;
         self.ui.enter(x, y, words).map_err(Fault::Ui)
     }
 
@@ -82,7 +70,7 @@ impl<U: Ui> Drive<U> {
         };
         let apart = ys.windows(2).map(|w| w[1] - w[0]);
         Ok(Grid {
-            x: r.at.x + FIELD_IN,
+            x: r.at.x + ROW_IN,
             first: ys[0],
             last,
             pitch: apart.filter(|d| *d >= ROW_MIN).min().unwrap_or(ROW_MIN),

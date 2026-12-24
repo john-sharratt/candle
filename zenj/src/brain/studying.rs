@@ -21,7 +21,7 @@ use crate::library::matching::normal;
 use crate::library::streams::{found, stream_id};
 use crate::next::Source;
 use crate::rekordbox::analysis::{analyse, file};
-use crate::rekordbox::scenario::midi_hands::ABSENT;
+use crate::rekordbox::scenario::midi_hands::{ABSENT, NOTHING};
 use crate::rekordbox::scenario::search::load_found;
 use crate::rekordbox::scenario::target::Target;
 use crate::rekordbox::screen::drive::ui::Screen;
@@ -87,7 +87,8 @@ impl Desk {
                     .map(|_| ())
                     .map_err(|f| f.to_string())
             });
-            if !matches!(&came, Err(e) if e.contains(ABSENT)) {
+            // Other words may bring it; any other fault is no matter of words.
+            if !matches!(&came, Err(e) if e.contains(ABSENT) || e.contains(NOTHING)) {
                 break;
             }
         }
