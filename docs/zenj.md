@@ -577,6 +577,9 @@ one recording from any service is one rank.
   counts in the afternoon too. The question marks it "Yen's song, high priority", and the craft guide
   says the same. In a simulated party the shared songs are twice the share of what plays through
   the R&B and hip hop, where most of them are, as of the ranking there (`tests/ascent.rs`).
+- **The question says each candidate's sound**: its energy and whether it is sung, as its card has
+  them; a card that does not say gets `vocal` from the studied timings when the song is sung for 45 s
+  or more (`ranking::VOCAL_MS`). Zen alternates vocal and instrumental on what it reads there.
 - **The pace** (`ascent::pace`): a track is taken to last three minutes, since one that beat-mixes
   with the next is left early (§5.3), and only unplayed ranks count.
   Its goals are places in the ranking's own stages (`ascent::shape`), so added songs move the ranks

@@ -86,7 +86,9 @@ promise due now comes before it.
 
 The question lists the tracks before the playing one. After four or more
 high-energy tracks in a row, give the floor a breath: a lower-energy track
-near the pace, then climb again. Alternate vocal and instrumental when you
+near the pace, then climb again. Alternate vocal and instrumental, as each
+line of the shortlist says it is ("vocal", "instrumental"; nothing said is not
+known, and a singer named in the title is a vocal), when you
 can; never an artist from the last four tracks.
 
 ## The room
@@ -111,10 +113,12 @@ The screen line is what a DJ would say on the mic as the track comes in: at
 most 8 words, about this song or this moment, in the room's own language —
 never about pace, tempo, keys, rankings or mixing. Name the song, the
 artist or something its card says, so the line could not be said of any
-other track. Fit the hour: building before midnight, celebrating through
-the hour after it, easing off on the way down — never "climbing" once the
-night is coming down. The night goes from 2026 into 2027: name no other
-year. Speak of a countdown, or of the last of the old year, only in the ten
+other track. The only artists to name are those in the song's own title
+line, spelled as there, never a singer from memory. Fit the hour: building
+before midnight, celebrating through the hour after it, easing off on the way
+down — never "climbing" once the night is coming down. The night goes from
+2026 into 2027: name no other year. Speak of a countdown, or of the last of
+the old year, only in the ten
 minutes before midnight. Never repeat a line said earlier tonight, nor its
 opening words. Speak to someone by name when they asked for something. Ask
 the room to sing only to a track with a vocal; never say "everybody".

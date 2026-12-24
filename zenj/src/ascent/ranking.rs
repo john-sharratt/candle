@@ -23,6 +23,10 @@ use crate::music::{Camelot, Profile};
 /// The playlist holding every ranked song, as rekordbox's browser lists it.
 pub const PLAYLIST: &str = "NYE Ascent";
 
+/// How long a song is sung in all to be a vocal, its card not saying: less
+/// may be a hook or a sample over an instrumental.
+pub const VOCAL_MS: u32 = 45_000;
+
 /// One ranked track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ranked {
@@ -198,11 +202,11 @@ impl Ranking {
         Ok(r)
     }
 
-    /// Which track each ranked song is, and when it is sung, from what was
-    /// `studied` of it.
+    /// Which track each ranked song is, when it is sung, and that it is a
+    /// vocal where its card does not say, from what was `studied` of it.
     fn hear(&mut self, studied: &[Studied]) {
         let of: HashMap<&str, &Studied> = studied.iter().map(|s| (s.song.as_str(), s)).collect();
-        for t in &self.tracks {
+        for t in &mut self.tracks {
             let Some(s) = of.get(t.song.as_str()) else {
                 continue;
             };
@@ -212,6 +216,10 @@ impl Ranking {
             let (Some(length), sung) = (s.length_ms, stretches(s)) else {
                 continue;
             };
+            let sings: u32 = sung.iter().map(|&(from, to)| to - from).sum();
+            if t.voice == Voice::Unknown && sings >= VOCAL_MS {
+                t.voice = Voice::Vocal;
+            }
             if !sung.is_empty() {
                 self.sung.insert(t.rank, (length, sung));
             }
@@ -342,6 +350,26 @@ mod tests {
         assert_eq!(
             (&adagio.people[..], adagio.priority),
             (&["yen".to_string()][..], Priority::High)
+        );
+    }
+
+    /// **A song its card says nothing of is a vocal when it is sung long
+    /// enough**, and what a card does say stands.
+    #[test]
+    fn a_song_sung_long_enough_is_a_vocal() {
+        let r = nye();
+        let voice = |rank: u32| r.get(rank).map(|t| (t.song.as_str(), t.voice));
+        assert_eq!(
+            voice(291),
+            Some(("Nicky Romero, NERVO – Like Home (Radio Edit)", Voice::Vocal))
+        );
+        let (song, said) = voice(356).unwrap();
+        assert_eq!(
+            (song, said),
+            (
+                "Mr. Sam vs. Fred Baker present As One – Forever Waiting",
+                Voice::Instrumental
+            )
         );
     }
 
