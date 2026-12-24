@@ -34,6 +34,7 @@ pub mod session;
 pub mod trickle;
 pub mod tripwire;
 
+use std::collections::HashSet;
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -184,20 +185,28 @@ impl Deception {
     /// the request recorded. Past the held answers' caps it is sent at once,
     /// holding nothing (`burst`); past those too, or once the token budget of
     /// the client's actor is spent (`honeytoken::PER_ACTOR`, counted across
-    /// every client of it) for anything but the assistant and its MCP
-    /// server, `None`, for a plain refusal, which [`Self::refused`] records.
+    /// every client of it, and of `known`, the campaign its fingerprint met,
+    /// if any) for anything but the assistant and its MCP server, `None`, for
+    /// a plain refusal, which [`Self::refused`] records.
     pub async fn respond(
         &self,
         seen: &Seen<'_>,
         source: &Source,
         watched: Watched,
+        known: Option<&Known>,
     ) -> Option<Response> {
         let key = Key::of(seen.client);
         let now = Instant::now();
         let n = self.sessions.touch(key, seen.client, source, now);
         let path = normal(seen.path);
         let talks = is_mcp(&path) || (is_lure(&path) && seen.method == Method::POST);
-        let actor = self.sessions.fellows(key);
+        // A client met by a campaign's fingerprint spends the campaign's
+        // budget (§8b); each client once, since the budget sums over them.
+        let mut pool: HashSet<Key> = self.sessions.fellows(key).into_iter().collect();
+        if let Some(known) = known {
+            pool.extend(self.campaigns.clients(&known.campaign));
+        }
+        let actor: Vec<Key> = pool.into_iter().collect();
         if !talks && self.tokens.spent(&actor, unix_secs()) {
             self.refused(seen, watched);
             return None;
@@ -850,6 +859,7 @@ mod tests {
                     &seen(who, &get, "/%2eenv", ""),
                     &Source::default(),
                     Watched::default(),
+                    None,
                 )
                 .await
                 .unwrap();
@@ -881,6 +891,7 @@ mod tests {
                 &seen(who, &get, "/backup", ""),
                 &Source::default(),
                 Watched::default(),
+                None,
             )
             .await
             .unwrap();
@@ -928,7 +939,12 @@ mod tests {
         );
         let post = Method::POST;
         let res = d
-            .respond(&seen(who, &post, "/admin", &form), &Source::default(), w)
+            .respond(
+                &seen(who, &post, "/admin", &form),
+                &Source::default(),
+                w,
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(res.status(), 500, "the dashboard dies on its fatal error");
@@ -951,7 +967,10 @@ mod tests {
             token_used: true,
             ..Watched::default()
         };
-        let res = d.respond(&s, &Source::default(), tokened).await.unwrap();
+        let res = d
+            .respond(&s, &Source::default(), tokened, None)
+            .await
+            .unwrap();
         assert_eq!(res.status(), 200);
         let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
             .unwrap();
@@ -967,7 +986,7 @@ mod tests {
             1
         );
         let res = d
-            .respond(&s, &Source::default(), Watched::default())
+            .respond(&s, &Source::default(), Watched::default(), None)
             .await
             .unwrap();
         assert_eq!(res.status(), 401);
@@ -987,7 +1006,7 @@ mod tests {
         let s = seen(who, &get, "/.env", "");
         let second = unix_secs();
         let res = d
-            .respond(&s, &Source::default(), Watched::default())
+            .respond(&s, &Source::default(), Watched::default(), None)
             .await
             .unwrap();
         let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
@@ -996,7 +1015,7 @@ mod tests {
         while d.burst.take(Key::of(who), second) {}
         if unix_secs() == second {
             assert!(d
-                .respond(&s, &Source::default(), Watched::default())
+                .respond(&s, &Source::default(), Watched::default(), None)
                 .await
                 .is_none());
         }
@@ -1015,6 +1034,7 @@ mod tests {
                 &seen(who, &get, "/.env", ""),
                 &Source::default(),
                 Watched::default(),
+                None,
             )
             .await;
         assert!(first.is_some());
@@ -1024,6 +1044,7 @@ mod tests {
                 &seen(who, &get, "/backup/", ""),
                 &Source::default(),
                 Watched::default(),
+                None,
             )
             .await
             .is_none());
@@ -1042,6 +1063,7 @@ mod tests {
                 ),
                 &Source::default(),
                 tokened,
+                None,
             )
             .await
             .unwrap();
@@ -1051,6 +1073,7 @@ mod tests {
                 &seen(ip("198.51.100.4"), &get, "/backup/", ""),
                 &Source::default(),
                 Watched::default(),
+                None,
             )
             .await
             .is_some());
@@ -1074,6 +1097,7 @@ mod tests {
                 &seen(who, &get, "/.env", ""),
                 &Source::default(),
                 Watched::default(),
+                None,
             )
             .await
             .unwrap();
@@ -1097,7 +1121,12 @@ mod tests {
         };
         let get = Method::GET;
         assert!(d
-            .respond(&seen(first, &get, "/.env", ""), &pool, Watched::default())
+            .respond(
+                &seen(first, &get, "/.env", ""),
+                &pool,
+                Watched::default(),
+                None
+            )
             .await
             .is_some());
         while d
@@ -1106,7 +1135,12 @@ mod tests {
             .is_some()
         {}
         assert!(d
-            .respond(&seen(second, &get, "/.env", ""), &pool, Watched::default())
+            .respond(
+                &seen(second, &get, "/.env", ""),
+                &pool,
+                Watched::default(),
+                None
+            )
             .await
             .is_none());
         assert_eq!(
@@ -1123,9 +1157,96 @@ mod tests {
                 &seen(ip("203.0.113.200"), &get, "/.env", ""),
                 &elsewhere,
                 Watched::default(),
+                None,
             )
             .await
             .is_some());
+    }
+
+    /// A campaign whose harvester took `taken` tokens, one of them replayed by
+    /// enough exits that `H` is learned as its print.
+    fn replayed_harvest(taken: u32) -> Deception {
+        let d = Deception::default();
+        let issuer = ip("198.51.100.7");
+        d.sessions
+            .touch(Key::of(issuer), issuer, &Source::default(), Instant::now());
+        let mut path = String::new();
+        for _ in 0..taken {
+            let token = d
+                .tokens
+                .mint(issuer, &[Key::of(issuer)], "/backup/")
+                .unwrap();
+            path = format!("/backup/snapshot-{token}/");
+        }
+        for n in 1..=campaigns::LEARNED_AT {
+            let exit = who_is(ip(&format!("203.0.113.{n}")));
+            d.watch(&exit, "asked.test", &path, &[(Place::Path, &path)]);
+        }
+        d
+    }
+
+    /// **A client met by a campaign's print spends the campaign's budget**:
+    /// with the harvester's sixty-four taken, an exit of another network that
+    /// has carried no token yet is refused at its first act; met by no print,
+    /// the same request is answered.
+    #[tokio::test(start_paused = true)]
+    async fn a_known_print_spends_the_campaigns_budget() {
+        let d = replayed_harvest(PER_ACTOR);
+        let exit = ip("192.0.2.60");
+        let get = Method::GET;
+        let elsewhere = Source {
+            asn: 64_500,
+            ..Source::default()
+        };
+        let s = seen(exit, &get, "/.env", "");
+        let known = d.known_campaign(&who_is(exit)).unwrap();
+        assert!(d
+            .respond(&s, &elsewhere, Watched::default(), Some(&known))
+            .await
+            .is_none());
+        assert!(d
+            .respond(&s, &elsewhere, Watched::default(), None)
+            .await
+            .is_some());
+    }
+
+    /// **Two exits met before either carried a token share what is left**: with
+    /// sixty taken, the first's `.env` carries the last four, and the second,
+    /// on another network, is refused.
+    #[tokio::test(start_paused = true)]
+    async fn exits_met_by_the_print_share_what_is_left() {
+        let d = replayed_harvest(PER_ACTOR - 4);
+        let get = Method::GET;
+        let (first, second) = (ip("192.0.2.60"), ip("198.18.0.9"));
+        let known = d.known_campaign(&who_is(first)).unwrap();
+        let res = d
+            .respond(
+                &seen(first, &get, "/.env", ""),
+                &Source {
+                    asn: 64_500,
+                    ..Source::default()
+                },
+                Watched::default(),
+                Some(&known),
+            )
+            .await
+            .unwrap();
+        let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
+            .unwrap();
+        assert_eq!(found_in(&body).len(), 4, "{body}");
+        let known = d.known_campaign(&who_is(second)).unwrap();
+        assert!(d
+            .respond(
+                &seen(second, &get, "/.env", ""),
+                &Source {
+                    asn: 64_501,
+                    ..Source::default()
+                },
+                Watched::default(),
+                Some(&known),
+            )
+            .await
+            .is_none());
     }
 
     /// **A webshell is one machine across requests**: a directory changed and
@@ -1145,6 +1266,7 @@ mod tests {
                         &seen(client, post, "/images/cache.php", cmd),
                         &Source::default(),
                         Watched::default(),
+                        None,
                     )
                     .await
                     .unwrap();
@@ -1176,6 +1298,7 @@ mod tests {
                 &seen(who, &post, "/internal/mcp", call),
                 &Source::default(),
                 tokened,
+                None,
             )
             .await
             .unwrap();
@@ -1192,6 +1315,7 @@ mod tests {
                 &seen(who, &post, "/internal/mcp", list),
                 &Source::default(),
                 Watched::default(),
+                None,
             )
             .await
             .unwrap();

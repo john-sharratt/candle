@@ -297,10 +297,11 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
         _ => Watched::default(),
     };
     // A fingerprint a campaign was learned by: deceived from its first
-    // scanner's act, never banned for it alone (§8b).
+    // scanner's act on the campaign's token budget, never banned for it alone
+    // (§8b).
     let known = match (own, &who) {
-        (false, Some(who)) => guard.deception.known_campaign(who).is_some(),
-        _ => false,
+        (false, Some(who)) => guard.deception.known_campaign(who),
+        _ => None,
     };
 
     let refusal = match (own, client, peer) {
@@ -320,7 +321,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             &ja4h,
             &watched,
         )
-        .map(|r| if known { r.met() } else { r })
+        .map(|r| if known.is_some() { r.met() } else { r })
         .map(|r| if spared { r.spared() } else { r }),
         _ => None,
     };
@@ -406,7 +407,11 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
                 ja4h: ja4h.clone(),
                 agent: agent.clone(),
             };
-            match guard.deception.respond(&seen, &source, watched).await {
+            let answer = guard
+                .deception
+                .respond(&seen, &source, watched, known.as_ref())
+                .await;
+            match answer {
                 Some(fake) => {
                     deceived = true;
                     fake

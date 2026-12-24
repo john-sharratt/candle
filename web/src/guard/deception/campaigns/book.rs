@@ -1,7 +1,7 @@
 //! What the campaigns hold, and how a replay and a fingerprint are read into
 //! them — no lock, no file, so each rule is tested on its own.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -124,6 +124,17 @@ impl Book {
     /// The campaign of `issuer`'s harvest, once it has been replayed.
     pub fn of_issuer(&self, issuer: Key) -> Option<&str> {
         self.by_issuer.get(&issuer).map(String::as_str)
+    }
+
+    /// Every client of `campaign`: those its tokens were issued to and the
+    /// addresses that replayed them, each once.
+    pub fn clients(&self, campaign: &str) -> HashSet<Key> {
+        self.campaigns
+            .get(campaign)
+            .into_iter()
+            .flat_map(|c| c.issuers.iter().chain(&c.exits))
+            .filter_map(|k| Key::parse(k))
+            .collect()
     }
 
     /// Read `r` in: the campaign of its issuer's harvest — made, named for the
@@ -278,6 +289,24 @@ mod tests {
         let c = &b.campaigns()["actor-0000000a"];
         assert_eq!(c.issuers.iter().collect::<Vec<_>>(), ["198.51.100.7"]);
         assert_eq!(c.last_seen, 200);
+    }
+
+    /// **A campaign's clients are its issuers and its exits**, each once — an
+    /// exit that was issued tokens of its own is both; an unknown campaign has
+    /// none.
+    #[test]
+    fn a_campaigns_clients_are_its_issuers_and_exits() {
+        let mut b = Book::default();
+        b.replay(&replaying(exit(1), &[H], true, 10));
+        b.replay(&replaying(exit(2), &[H], true, 11));
+        let mut passed_on = replaying(exit(1), &[H], true, 12);
+        passed_on.issuer = exit(2);
+        b.replay(&passed_on);
+        assert_eq!(
+            b.clients("actor-0000000a"),
+            HashSet::from([ISSUER, exit(1), exit(2)])
+        );
+        assert_eq!(b.clients("actor-0000000b"), HashSet::new());
     }
 
     /// **A fingerprint on five distinct exits is the campaign's**, once; an
