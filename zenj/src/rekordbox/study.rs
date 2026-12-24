@@ -17,7 +17,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::spotify_log::WHY;
+use super::spotify_log::{FAILED, WHY};
 use crate::deck::browser::Row;
 use crate::library::matching::same_song;
 use crate::library::streams::stream_id;
@@ -186,7 +186,7 @@ pub fn study(g: &mut impl Ground, first: &[Song], mut streams: Streams) -> Resul
         }
         let before = g.analysed();
         match g.load(n) {
-            Err(e) if e.contains(WHY) => {
+            Err(e) if e.contains(WHY) || e.contains(FAILED) => {
                 refused += 1;
                 if refused == REFUSALS {
                     return Err(ended(studied, &format!("Spotify refused {REFUSALS} times")));

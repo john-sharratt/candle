@@ -45,7 +45,7 @@ use crate::deck::tree::{route, same_name, Item, Route};
 use crate::library::streams::stream_id;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::Fault;
-use crate::rekordbox::spotify_log::{newly, WHY};
+use crate::rekordbox::spotify_log::newly;
 
 /// How often memory is looked at while a key's effect is waited for.
 const POLL_MS: u64 = 50;
@@ -1105,8 +1105,8 @@ impl<K: Keys> MidiHands<K> {
     /// refusal then: a refusal logged since is the fault.
     fn given(&mut self, before: &Option<String>) -> Result<(), Fault> {
         match newly(before, &self.keys.refused()) {
-            true => Err(Fault::Refused(WHY.into())),
-            false => Ok(()),
+            Some(why) => Err(Fault::Refused(why.into())),
+            None => Ok(()),
         }
     }
 
@@ -1182,6 +1182,7 @@ mod tests {
     use crate::rekordbox::scenario::load::ready_to_load;
     use crate::rekordbox::scenario::runner::run;
     use crate::rekordbox::scenario::target::parse;
+    use crate::rekordbox::spotify_log::FAILED;
 
     fn song(title: &str, artist: &str) -> Song {
         Song {
@@ -1306,7 +1307,7 @@ mod tests {
         let poison = song("Poison", "Adam Sellouk");
         for asked in 1..=2 {
             let failed = load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap_err();
-            assert_eq!(failed, Fault::Refused(WHY.into()));
+            assert_eq!(failed, Fault::Refused(FAILED.into()));
             assert_eq!(h.keys.refusals, asked);
         }
         assert_eq!(deck(&h, 2), None);

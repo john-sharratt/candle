@@ -867,7 +867,10 @@ does; nothing on the screen or in memory tells them apart. rekordbox's own log d
 (`rekordbox6/Spotify.log`, `DOWNLOAD_ERROR_RATE_LIMITED`). Pressing again only asks Spotify again:
 on BlackWorld on 2026-12-23 six loads became 18 refusals. So the last refusal logged is noted before
 "load" is pressed, by the night's loader and the browse keys alike, and a new one ends the load,
-saying why. How long the limit lasts is not said: the log's `remainingSec` is always 0.
+saying why. How long the limit lasts is not said: the log's `remainingSec` is always 0. Any other
+`DOWNLOAD_ERROR` ends the load the same way: on 2026-12-24, an hour after a set had played, every
+song was fetched whole and its key not given (`KeyFetchError`, `error=4`; the screen's red "Track
+Loading Error").
 
 **The preparation** mends whatever state the browser was left in — another source, another playlist, a closed folder —
 and a dialog rekordbox raises partway (the analysis settings a first streamed track asks for, a
