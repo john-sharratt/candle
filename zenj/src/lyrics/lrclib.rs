@@ -135,7 +135,12 @@ impl Lrclib {
             if tried > 0 {
                 sleep(Duration::from_secs(5 << tried)).await;
             }
-            let asked = self.http.get(question.url).query(&question.of).send().await;
+            let asked = self
+                .http
+                .get(&question.url)
+                .query(&question.of)
+                .send()
+                .await;
             match asked {
                 Ok(r) if r.status() == StatusCode::NOT_FOUND => return Ok(None),
                 Ok(r) => match r.error_for_status() {
@@ -151,6 +156,17 @@ impl Lrclib {
         Err(format!("LRCLIB did not answer: {why}"))
     }
 
+    /// The entry numbered `id`.
+    pub async fn entry(&self, id: u64) -> Result<Entry, String> {
+        let one = Question {
+            url: format!("{GET}/{id}"),
+            of: Vec::new(),
+        };
+        self.ask(&one)
+            .await?
+            .ok_or_else(|| format!("LRCLIB has no entry {id}"))
+    }
+
     /// What LRCLIB has of `song`: each of its [`questions`] asked until its
     /// timed words are found and the voice heard does not cast doubt on them,
     /// and what all the answers together say.
@@ -160,7 +176,7 @@ impl Lrclib {
             if n > 0 {
                 sleep(PAUSE).await;
             }
-            match q.url {
+            match q.url.as_str() {
                 GET => entries.extend(self.ask::<Entry>(q).await?),
                 _ => entries.extend(self.ask::<Vec<Entry>>(q).await?.unwrap_or_default()),
             }
@@ -195,7 +211,7 @@ fn bare(title: &str) -> String {
 /// One question to LRCLIB: where it is asked, and what of.
 #[derive(Debug, Clone, PartialEq)]
 struct Question {
-    url: &'static str,
+    url: String,
     of: Vec<(&'static str, String)>,
 }
 
@@ -218,14 +234,17 @@ fn questions(song: &Sought) -> Vec<Question> {
             ];
             let mut long = named.clone();
             long.push(("duration", seconds.clone()));
-            out.push(Question { url: GET, of: long });
             out.push(Question {
-                url: SEARCH,
+                url: GET.into(),
+                of: long,
+            });
+            out.push(Question {
+                url: SEARCH.into(),
                 of: named,
             });
         }
         out.push(Question {
-            url: SEARCH,
+            url: SEARCH.into(),
             of: vec![("q", format!("{artist} {bare}"))],
         });
     }
@@ -314,8 +333,8 @@ mod tests {
     /// title and artist bring, then by its words alone.
     #[test]
     fn a_song_is_asked_for_by_its_length_first() {
-        let q = |url, of: &[(&'static str, &str)]| Question {
-            url,
+        let q = |url: &str, of: &[(&'static str, &str)]| Question {
+            url: url.into(),
             of: of.iter().map(|(k, v)| (*k, v.to_string())).collect(),
         };
         let (full, bare) = ("Gypsy Woman (La Da Dee)", "Gypsy Woman");

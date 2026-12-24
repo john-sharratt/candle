@@ -522,7 +522,12 @@ one recording from any service is one rank.
     before (`lyrics::carry`): each bar of the edit is found in the mix by its four bands, in order but
     for the cuts, and each line keeps its place in its bar; it is kept only where the voice heard in
     the mix bears it out (70% of the words in it, 40% of the time either tells of told by both, and
-    better than what the song has). A song that is analysed keeps the id rekordbox streams it by when
+    better than what the song has). `zenj library lyrics-taken <id> <entry>` takes an entry a search
+    does not find as the song's own — a mashup has the words of the song it is made of — with its times,
+    with them moved by `--shift-ms`, or its words alone (`--untimed`). A shift found by laying an
+    entry's lines on the voice heard counts only where other songs' lines do not lie on it as well:
+    over a song sung nearly throughout, any do. `zenj library lyrics-words <id> <file>` takes the words
+    of a song LRCLIB has none of from a file. A song that is analysed keeps the id rekordbox streams it by when
     its words are sought. **The words themselves are never in the repository**: they are their writers',
     and stay in `lyrics.json` in ZenJ's data folder.
   - The `listed_bpm` is the tempo rekordbox's list of the playlist shows, which a Spotify song has

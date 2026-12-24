@@ -99,7 +99,8 @@ use zenj::lyrics;
 use zenj::lyrics::carry::carry_over;
 use zenj::lyrics::gather::gather;
 use zenj::lyrics::lrclib::Lrclib;
-use zenj::lyrics::store::Lyrics;
+use zenj::lyrics::store::{Found, Lyrics};
+use zenj::lyrics::taken::{taken, Take};
 use zenj::midi::{ports, service, Map, Message, Out, Reading, Sink};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
@@ -336,6 +337,27 @@ enum LibraryCmd {
     LyricsCarried {
         was: PathBuf,
     },
+    /// LRCLIB's entry `entry` taken as the words of the ranked song whose
+    /// Spotify id is `id`, where a search does not find it as the song's own
+    /// (`lyrics::taken`); run from the repository's root.
+    LyricsTaken {
+        id: String,
+        entry: u64,
+        /// How much later the song sings them than the entry says, in
+        /// milliseconds.
+        #[arg(long, default_value_t = 0, allow_hyphen_values = true)]
+        shift_ms: i64,
+        /// Its words alone, as its times are another recording's.
+        #[arg(long, conflicts_with = "shift_ms")]
+        untimed: bool,
+    },
+    /// The words in the file `words` taken, untimed, as those of the ranked
+    /// song whose Spotify id is `id`, where LRCLIB has none; run from the
+    /// repository's root.
+    LyricsWords {
+        id: String,
+        words: PathBuf,
+    },
     /// Every analysis this machine's rekordbox has of a ranked song, and the
     /// tempo the playlist open in it shows for each, written to the
     /// knowledge base's studied.json (`ascent::studied`); run from the
@@ -452,6 +474,8 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Lyrics { .. }))
         | Some(Cmd::Library(LibraryCmd::LyricsFound { .. }))
         | Some(Cmd::Library(LibraryCmd::LyricsCarried { .. }))
+        | Some(Cmd::Library(LibraryCmd::LyricsTaken { .. }))
+        | Some(Cmd::Library(LibraryCmd::LyricsWords { .. }))
         | Some(Cmd::Library(LibraryCmd::Unlisted { .. }))
         | Some(Cmd::Library(LibraryCmd::Voices))
         | Some(Cmd::Library(LibraryCmd::Search { .. }))
@@ -508,6 +532,22 @@ fn main() -> anyhow::Result<()> {
             runtime()?.block_on(find_lyrics_of(&config, &found))
         }
         Some(Cmd::Library(LibraryCmd::LyricsCarried { was })) => carry_lyrics(&config, &was),
+        Some(Cmd::Library(LibraryCmd::LyricsTaken {
+            id,
+            entry,
+            shift_ms,
+            untimed,
+        })) => {
+            let how = match untimed {
+                true => Take::Words,
+                false => Take::Timed { shift_ms },
+            };
+            runtime()?.block_on(take_lyrics(&config, &id, entry, how))
+        }
+        Some(Cmd::Library(LibraryCmd::LyricsWords { id, words })) => {
+            let words = fs::read_to_string(&words).with_context(|| words.display().to_string())?;
+            keep_words(&config, &id, Found::Untimed { words })
+        }
         Some(Cmd::Library(LibraryCmd::Studied)) => take_in_analyses(&config),
         Some(Cmd::Library(LibraryCmd::Voices)) => {
             let (_, _, all) = ranked_songs(&config)?;
@@ -1300,6 +1340,31 @@ fn carry_lyrics(config: &Config, was: &Path) -> anyhow::Result<()> {
     kept.save(&path).map_err(|e| anyhow!(e))?;
     studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
     println!("{}", studied::said(&all));
+    Ok(())
+}
+
+/// `zenj library lyrics-taken <id> <entry>` (`lyrics::taken`).
+async fn take_lyrics(config: &Config, id: &str, entry: u64, how: Take) -> anyhow::Result<()> {
+    let lrclib = Lrclib::new().map_err(|e| anyhow!(e))?;
+    let entry = lrclib.entry(entry).await.map_err(|e| anyhow!(e))?;
+    println!("{} – {}:", entry.artist_name, entry.track_name);
+    keep_words(config, id, taken(&entry, how).map_err(|e| anyhow!(e))?)
+}
+
+/// `found` kept as the words of the ranked song whose Spotify id is `id`.
+fn keep_words(config: &Config, id: &str, found: Found) -> anyhow::Result<()> {
+    let (dir, _, mut all) = ranked_songs(config)?;
+    let song = all
+        .iter_mut()
+        .find(|s| s.id.as_deref() == Some(id))
+        .with_context(|| format!("no ranked song has the id {id}"))?;
+    song.hear(&found);
+    println!("{}: {:?}", song.song, song.words);
+    let path = config.state.join(lyrics::store::FILE);
+    let mut kept = Lyrics::load(&path).map_err(|e| anyhow!(e))?;
+    kept.0.insert(id.to_string(), found);
+    kept.save(&path).map_err(|e| anyhow!(e))?;
+    studied::save(&dir, &all).map_err(|e| anyhow!(e))?;
     Ok(())
 }
 

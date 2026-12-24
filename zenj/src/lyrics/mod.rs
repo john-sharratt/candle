@@ -11,3 +11,4 @@ pub mod gather;
 pub mod lrc;
 pub mod lrclib;
 pub mod store;
+pub mod taken;

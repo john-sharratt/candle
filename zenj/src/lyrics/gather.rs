@@ -48,10 +48,17 @@ fn again(found: &Found, heard: &[(u32, u32)]) -> bool {
 }
 
 /// What is kept of a song that had `was` and is now `found`: timed words give
-/// way only to those the voice `heard` bears out better.
+/// way only to those the voice `heard` bears out better, and untimed ones only
+/// to words.
 fn kept_of(was: Option<&Found>, found: Found, heard: &[(u32, u32)]) -> Found {
-    let Some(Found::Timed { lrc: had, .. }) = was else {
-        return found;
+    let had = match (was, &found) {
+        (Some(Found::Timed { lrc, .. }), _) => lrc,
+        (Some(Found::Untimed { words }), Found::Missing | Found::OtherLength { .. }) => {
+            return Found::Untimed {
+                words: words.clone(),
+            }
+        }
+        _ => return found,
     };
     match &found {
         Found::Timed { lrc, .. } if better(&sung(&parse(lrc)), &sung(&parse(had)), heard) => found,
@@ -149,6 +156,10 @@ mod tests {
         assert_eq!(of(&right, &wrong), right);
         assert_eq!(of(&right, &Found::Missing), right);
         assert_eq!(of(&Found::Missing, &wrong), wrong);
+        let words = Found::Untimed { words: "a".into() };
+        assert_eq!(of(&words, &Found::Missing), words);
+        assert_eq!(of(&words, &Found::OtherLength { seconds: 9.0 }), words);
+        assert_eq!(of(&words, &right), right);
         assert_eq!(kept_of(None, Found::Missing, &heard), Found::Missing);
     }
 }
