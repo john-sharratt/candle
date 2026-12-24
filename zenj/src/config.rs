@@ -84,14 +84,6 @@ pub struct RekordboxCfg {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MidiCfg {
-    /// The FLX4's messages (`maps/ddj-flx4.yaml`).
-    pub flx4: PathBuf,
-    /// The virtual controller's (`maps/rekordbox-7.yaml`).
-    pub hands: PathBuf,
-    /// rekordbox's mapping of the virtual controller's port
-    /// (`maps/ZenJ.midi.csv`), put in before rekordbox opens
-    /// (`rekordbox::mapping`).
-    pub mapping: PathBuf,
     /// How far ahead of the beat a move is sent, for the MIDI path.
     #[serde(default = "default_lead")]
     pub lead_ms: f64,
@@ -262,7 +254,7 @@ mod tests {
     use crate::stereo::plan::Plan;
 
     /// **BlackWorld's file reads**: its shares add up, midnight is the new
-    /// year's, its maps and offsets are the shipped ones.
+    /// year's, its offsets are the shipped ones.
     #[test]
     fn blackworlds_config_reads() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("zenj.yaml");

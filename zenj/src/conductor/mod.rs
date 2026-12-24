@@ -173,9 +173,13 @@ impl Conductor {
         for s in sends {
             match *s {
                 Send::Set(k, v) => msgs.extend(self.map.set(k, v).unwrap_or_default()),
-                Send::Press(b) => {
-                    msgs.extend(self.map.press(Control::Button(b)).unwrap_or_default())
-                }
+                Send::Press(b) => match self.map.press(Control::Button(b)) {
+                    Some(m) => msgs.extend(m),
+                    None => {
+                        let said = format!("{} is not in the map: not pressed", Control::Button(b));
+                        self.events.push(Kind::Fault, said);
+                    }
+                },
             }
         }
         if msgs.is_empty() {

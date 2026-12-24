@@ -1,7 +1,6 @@
 //! The brain's key presses through the conductor: what the scenario's MIDI
 //! hands press goes out on the virtual controller's port as it is pressed.
 
-use std::path::Path;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -32,8 +31,7 @@ impl Sink for Kept {
 /// browse keys and a load, each down then up, in the order pressed.
 #[test]
 fn a_key_the_brain_presses_goes_out() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("maps");
-    let map = Map::load(&dir.join("rekordbox-7.yaml")).unwrap();
+    let map = Map::hands();
     let sent = Arc::new(Mutex::new(Vec::new()));
     let (commands, received) = mpsc::channel();
     let (_touch, touches) = RingBuffer::new(4);
@@ -44,7 +42,7 @@ fn a_key_the_brain_presses_goes_out() {
         commands: received,
         snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind("none"))),
         browser: Arc::new(ArcSwap::from_pointee(None)),
-        refusals: Refusals::of(&dir),
+        refusals: Refusals::of(&std::env::temp_dir()),
         state: Arc::new(ArcSwap::from_pointee(State::default())),
         events: Arc::new(Events::new()),
         hands: Hands::new(Combos::default()),

@@ -17,8 +17,6 @@
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
-use std::fs;
-use std::path::Path;
 
 use serde::Deserialize;
 
@@ -87,6 +85,12 @@ struct File {
     controls: serde_yaml::Mapping,
 }
 
+/// The maps are the build's own, never read beside it: a button the code
+/// presses is in the map it is pressed by, whatever the folder it runs in
+/// holds.
+const FLX4: &str = include_str!("../../maps/ddj-flx4.yaml");
+const HANDS: &str = include_str!("../../maps/rekordbox-7.yaml");
+
 /// A loaded, unambiguous map.
 #[derive(Debug, Clone)]
 pub struct Map {
@@ -98,10 +102,14 @@ pub struct Map {
 }
 
 impl Map {
-    /// The map in `path`.
-    pub fn load(path: &Path) -> Result<Map, String> {
-        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Map::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    /// The FLX4's messages, as this build has them.
+    pub fn flx4() -> Map {
+        Map::parse(FLX4).expect("maps/ddj-flx4.yaml is a map")
+    }
+
+    /// The virtual controller's messages, as this build has them.
+    pub fn hands() -> Map {
+        Map::parse(HANDS).expect("maps/rekordbox-7.yaml is a map")
     }
 
     /// The map `text` says.
@@ -322,11 +330,10 @@ mod tests {
     /// control a plan can send to decks 1 and 2.
     #[test]
     fn the_shipped_maps_load() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("maps");
-        let flx4 = Map::load(&dir.join("ddj-flx4.yaml")).unwrap();
+        let flx4 = Map::flx4();
         assert_eq!(flx4.port, "DDJ-FLX4");
         assert!(flx4.binding(Button::Jog(2).into()).is_some());
-        let virt = Map::load(&dir.join("rekordbox-7.yaml")).unwrap();
+        let virt = Map::hands();
         assert_eq!(virt.port, "ZenJ");
         for d in 1..=2 {
             for k in [
@@ -345,6 +352,19 @@ mod tests {
                 Button::Sync(d),
                 Button::Load(d),
                 Button::AutoLoop(d),
+                Button::LoopHalf(d),
+                Button::LoopDouble(d),
+                Button::Reloop(d),
+                Button::JumpBack(d),
+                Button::JumpForward(d),
+                Button::Master(d),
+                Button::KeyLock(d),
+                Button::KeyReset(d),
+                Button::SemitoneUp(d),
+                Button::SemitoneDown(d),
+                Button::TempoReset(d),
+                Button::TempoUp(d),
+                Button::TempoDown(d),
                 Button::Fx(d),
                 Button::HotCue(d, 8),
             ] {
@@ -360,21 +380,6 @@ mod tests {
             assert!(virt.press(b.into()).is_some(), "{b:?}");
         }
         assert!(virt.set(Knob::Crossfader, 0.5).is_some());
-    }
-
-    #[test]
-    fn a_load_names_its_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bad.yaml");
-        fs::write(
-            &path,
-            "port: x\ncontrols:\n  deck1.volume: {channel: 0, cc: 1}\n",
-        )
-        .unwrap();
-        assert_eq!(
-            Map::load(&path).unwrap_err(),
-            format!("{}: `deck1.volume` names no control", path.display())
-        );
     }
 
     /// **Decoding**: a button's press and release, a 7-bit CC, and a 14-bit

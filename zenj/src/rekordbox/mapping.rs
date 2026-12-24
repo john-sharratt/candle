@@ -21,10 +21,14 @@ pub fn folder(dir: &Path) -> PathBuf {
         .join("MidiMappings")
 }
 
-/// rekordbox's mapping of the port `port`: the file `source`, put in `folder`.
+/// The mapping as this build has it, the one its own map of the controls
+/// goes by (`Map::hands`).
+pub const SHIPPED: &str = include_str!("../../maps/ZenJ.midi.csv");
+
+/// rekordbox's mapping of the port `port`: `csv`, put in `folder`.
 #[derive(Debug, Clone)]
 pub struct Mapping {
-    pub source: PathBuf,
+    pub csv: &'static str,
     pub folder: PathBuf,
     pub port: String,
 }
@@ -37,14 +41,14 @@ impl Mapping {
 
     /// Put the mapping in unless it is there already; whether it was put in.
     pub fn install(&self) -> Result<bool, String> {
-        let want = fs::read(&self.source).map_err(|e| format!("{}: {e}", self.source.display()))?;
+        let want = self.csv.as_bytes();
         let target = self.target();
         if fs::read(&target).is_ok_and(|have| have == want) {
             return Ok(false);
         }
         fs::create_dir_all(&self.folder).map_err(|e| format!("{}: {e}", self.folder.display()))?;
         let part = target.with_extension("csv.part");
-        fs::write(&part, &want).map_err(|e| format!("{}: {e}", part.display()))?;
+        fs::write(&part, want).map_err(|e| format!("{}: {e}", part.display()))?;
         fs::rename(&part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
         Ok(true)
     }
@@ -90,11 +94,9 @@ mod tests {
     /// sends**, Automix included.
     #[test]
     fn the_shipped_mapping_covers_the_map() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("maps");
-        let csv = fs::read_to_string(root.join("ZenJ.midi.csv")).unwrap();
-        assert!(csv.starts_with("@file,1,ZenJ,"));
-        let mapped = messages(&csv);
-        let map = Map::load(&root.join("rekordbox-7.yaml")).unwrap();
+        assert!(SHIPPED.starts_with("@file,1,ZenJ,"));
+        let mapped = messages(SHIPPED);
+        let map = Map::hands();
         let unmapped: Vec<String> = map
             .controls()
             .filter(|(_, b)| {
@@ -122,10 +124,8 @@ mod tests {
     #[test]
     fn the_mapping_is_put_in_when_it_differs() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("ZenJ.midi.csv");
-        fs::write(&source, "@file,1,ZenJ\n").unwrap();
-        let m = Mapping {
-            source: source.clone(),
+        let mut m = Mapping {
+            csv: "@file,1,ZenJ\n",
             folder: dir.path().join("MidiMappings"),
             port: "ZenJ".into(),
         };
@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(m.install(), Ok(true));
         assert_eq!(fs::read(m.target()).unwrap(), b"@file,1,ZenJ\n");
         assert_eq!(m.install(), Ok(false));
-        fs::write(&source, "@file,1,ZenJ\nPlayPause\n").unwrap();
+        m.csv = "@file,1,ZenJ\nPlayPause\n";
         assert_eq!(m.install(), Ok(true));
         assert_eq!(fs::read(m.target()).unwrap(), b"@file,1,ZenJ\nPlayPause\n");
         assert_eq!(

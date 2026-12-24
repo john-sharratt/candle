@@ -190,18 +190,11 @@ impl Feedback {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
+    use crate::rekordbox::mapping::SHIPPED;
 
     fn shipped() -> Feedback {
-        let csv = std::fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("maps")
-                .join("ZenJ.midi.csv"),
-        )
-        .unwrap();
-        Feedback::new(Outputs::parse(&csv).unwrap(), 2)
+        Feedback::new(Outputs::parse(SHIPPED).unwrap(), 2)
     }
 
     fn on(channel: u8, note: u8) -> Message {

@@ -185,7 +185,6 @@ fn setup_night(
     playlists: BTreeMap<String, Vec<TrackId>>,
     asks: Vec<Asked>,
 ) -> Outcome {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let c = config();
     let people: BTreeMap<String, f32> =
         c.people.iter().map(|p| (p.name.clone(), p.share)).collect();
@@ -205,7 +204,7 @@ fn setup_night(
         ambience,
         start: from,
         stop: until,
-        map: Map::load(&dir.join("maps").join("rekordbox-7.yaml")).unwrap(),
+        map: Map::hands(),
         collection: std::env::temp_dir().join("zenj-night-sim"),
         mishaps: mishaps
             .iter()

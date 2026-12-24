@@ -597,9 +597,9 @@ fn main() -> anyhow::Result<()> {
             );
             Ok(())
         }
-        Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
+        Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
-        Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
+        Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&control, at),
         Some(Cmd::Learn) => learn(&config),
         Some(Cmd::Offsets(cmd)) => offsets_cmd(&config, cmd),
         Some(Cmd::Link { seconds }) => link_watch(seconds),
@@ -702,7 +702,7 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
         .ok_or_else(|| anyhow!("rekordbox's executable names no browser classes"))?;
     let _held =
         hands_lock::take(&config.state, "zenj browse", hands_lock::WAIT).map_err(|e| anyhow!(e))?;
-    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let map = Map::hands();
     let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
     let press: Press = Box::new(move |b| {
         let msgs = map
@@ -875,7 +875,7 @@ fn browser_watch(
     say("now");
     for p in press {
         for i in 1..=times {
-            send(config, p, None)?;
+            send(p, None)?;
             thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));
             say(&format!("after {p} #{i}"));
         }
@@ -1134,7 +1134,7 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
             for i in 0..times {
                 match &press {
                     Some(p) => {
-                        send(config, p, None)?;
+                        send(p, None)?;
                         thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));
                     }
                     None => {
@@ -1756,18 +1756,15 @@ async fn tag(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn monitor(config: &Config) -> anyhow::Result<()> {
-    let map = Map::load(&config.midi.flx4).map_err(|e| anyhow!(e))?;
+fn monitor() -> anyhow::Result<()> {
+    let map = Map::flx4();
     println!(
         "MIDI inputs: {:?}",
         ports::input_names().map_err(|e| anyhow!(e))?
     );
+    println!("Listening to {}; Ctrl+C to stop.", map.port);
     let (tx, mut rx) = RingBuffer::new(1024);
     let _conn = ports::observe(map, tx).map_err(|e| anyhow!(e))?;
-    println!(
-        "Listening to {}; Ctrl+C to stop.",
-        config.midi.flx4.display()
-    );
     loop {
         while let Ok(t) = rx.pop() {
             let reading = match t.reading {
@@ -1782,7 +1779,7 @@ fn monitor(config: &Config) -> anyhow::Result<()> {
 }
 
 fn port(config: &Config) -> anyhow::Result<()> {
-    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let map = Map::hands();
     let held = service::port(&config.state, &map.port).map_err(|e| anyhow!(e))?;
     match held {
         Some(_) => println!("made the {} port", map.port),
@@ -1821,15 +1818,15 @@ fn port(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn send(config: &Config, control: &str, at: Option<f32>) -> anyhow::Result<()> {
-    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+fn send(control: &str, at: Option<f32>) -> anyhow::Result<()> {
+    let map = Map::hands();
     let c: Control = control.parse().map_err(|e: String| anyhow!(e))?;
     let msgs = match (c, at) {
         (Control::Knob(k), Some(v)) => map.set(k, v.clamp(0.0, 1.0)),
         (Control::Knob(_), None) => return Err(anyhow!("{c} is a knob: say where, 0 to 1")),
         (Control::Button(_), _) => map.press(c),
     }
-    .ok_or_else(|| anyhow!("{c} is not in {}", config.midi.hands.display()))?;
+    .ok_or_else(|| anyhow!("{c} is not in the {} map", map.port))?;
     let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
     out.send(&msgs).map_err(|e| anyhow!(e))?;
     let bytes: Vec<String> = msgs
@@ -1841,7 +1838,7 @@ fn send(config: &Config, control: &str, at: Option<f32>) -> anyhow::Result<()> {
 }
 
 fn learn(config: &Config) -> anyhow::Result<()> {
-    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let map = Map::hands();
     // A running zenj holds the port already; otherwise it is made here.
     let _port = service::port(&config.state, &map.port)
         .map_err(|e| println!("The {} port is not made here: {e}", map.port))
@@ -1918,10 +1915,8 @@ fn night(config: Config) -> anyhow::Result<()> {
     }
     // What rekordbox says of each deck on the ZenJ port, decoded by the
     // mapping file's own output columns.
-    let mapping_text = fs::read_to_string(&config.midi.mapping)
-        .with_context(|| config.midi.mapping.display().to_string())?;
     let feedback = Arc::new(Mutex::new(Feedback::new(
-        Outputs::parse(&mapping_text).map_err(|e| anyhow!(e))?,
+        Outputs::parse(mapping::SHIPPED).map_err(|e| anyhow!(e))?,
         config.rekordbox.decks,
     )));
     {
@@ -1985,7 +1980,7 @@ fn night(config: Config) -> anyhow::Result<()> {
 
     // The hands: the FLX4 observed, the virtual controller opened.
     let (touch_tx, touch_rx) = RingBuffer::new(1024);
-    let flx4 = Map::load(&config.midi.flx4).map_err(|e| anyhow!(e))?;
+    let flx4 = Map::flx4();
     let _observed = match ports::observe(flx4, touch_tx) {
         Ok(c) => Some(c),
         Err(e) => {
@@ -1993,7 +1988,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             None
         }
     };
-    let hands_map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let hands_map = Map::hands();
     // The virtual controller's port, made by zenj and held while it runs.
     let _port = match service::port(&config.state, &hands_map.port) {
         Ok(Some(p)) => {
@@ -2366,9 +2361,9 @@ async fn serve(
     // The ZenJ port's mapping: put in now if rekordbox is closed, and before
     // every open.
     let mapping = Mapping {
-        source: config.midi.mapping.clone(),
+        csv: mapping::SHIPPED,
         folder: mapping::folder(&config.rekordbox.dir),
-        port: Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?.port,
+        port: Map::hands().port,
     };
     if !running(EXE) {
         put_in(&mapping, &events);

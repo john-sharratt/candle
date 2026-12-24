@@ -826,7 +826,10 @@ sync, tempo, channel fader, trim, EQ high/mid/low, filter, beat FX on/off and le
 hot cues 1–8; and globally: crossfader, browser up/down, the sampler pads, Automix on/off.
 
 The map lives in `zenj/maps/rekordbox-7.yaml` and is loaded with the round's rule: a control
-named twice, or a message used twice, is refused at load, naming the file and the fault.
+named twice, or a message used twice, is refused, naming the fault. It, the FLX4's and rekordbox's
+mapping are built into the binary (`Map::hands`, `Map::flx4`, `mapping::SHIPPED`), not read from the
+folder `zenj` runs in: on 2026-12-25 a new build ran beside an old checkout's maps, and the semitone
+buttons it pressed were in none of them, so nothing was sent and nothing said so.
 
 What the earlier design learned about MIDI still applies: running status, SysEx termination,
 real-time messages interleaved; the decoder is pure and tested against raw bytes. Where a control
