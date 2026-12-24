@@ -978,7 +978,7 @@ sources are matched by name with case aside.
 deck refused while it plays, and the browser refused while it works for something else — it is one
 cursor, so the next track's preparation, a load asked for and a survey take turns. A file of
 rekordbox's own collection is on no source's playlist, so it is loaded as the row selected in the list
-showing (`zenj_load` with `selected`), and mixed (`zenj_mix`) from rekordbox's own analysis of it. A survey
+showing (`zenj_load` with the target `selected`), and mixed (`zenj_mix`) from rekordbox's own analysis of it. A survey
 (`Ask::Survey`) answers as it starts and says its outcome as an event. `zenj browse` runs the same
 steps from the command line, each said with what memory shows after it.
 

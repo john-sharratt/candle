@@ -16,6 +16,8 @@ use crate::rekordbox::scenario::target::{parse, Target, Wanted};
 
 /// Targets named when words find more than one song.
 const NAMED: usize = 5;
+/// The target that is the row selected in the list rekordbox shows.
+const SELECTED: &str = "selected";
 
 pub struct LoadTool;
 
@@ -25,12 +27,10 @@ impl Tool for LoadTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "Load a song onto deck 1 or 2 through rekordbox's browser on BlackWorld, by the virtual controller's keys steered by rekordbox's memory: `target` names where it is — Source/playlist/song, the song its title, words one row alone holds, or #n the row n from 0, e.g. Spotify/NYE 2027/Rihanna — or `song` gives words of its artist and title, found in what zenj_inventory holds; or `selected` loads the row selected in the list rekordbox shows, for a file of its own collection. Answers once the deck shows it, a few seconds; a deck that is playing is refused.",
+            "description": "Load a song onto deck 1 or 2 through rekordbox's browser on BlackWorld, by the virtual controller's keys steered by rekordbox's memory: `target` names where it is — Source/playlist/song, the song its title, words one row alone holds, or #n the row n from 0, e.g. Spotify/NYE 2027/Rihanna — or `song` gives words of its artist and title, found in what zenj_inventory holds; the target `selected` is the row selected in the list rekordbox shows, for a file of its own collection. Answers once the deck shows it, a few seconds; a deck that is playing is refused.",
             "inputSchema": {"type": "object", "properties": {
-                "target": {"type": "string", "description": "Source/playlist/song: Spotify or TIDAL, a playlist's name, and its title, words, or #n."},
-                "song": {"type": "string", "description": "Instead of a target: words of the song's artist and title, as zenj_inventory finds them."},
-                "selected": {"type": "boolean", "description": "Instead of a target: the row selected in the list rekordbox shows."},
-                "deck": {"type": "integer", "enum": [1, 2]}
+                "target": {"type": "string", "description": "Source/playlist/song: Spotify or TIDAL, a playlist's name, and its title, words, or #n; or `selected`: the row selected in the list rekordbox shows."},
+                "song": {"type": "string", "description": "Instead of a target: words of the song's artist and title, as zenj_inventory finds them."},                "deck": {"type": "integer", "enum": [1, 2]}
             }, "required": ["deck"]},
         })
     }
@@ -70,15 +70,14 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
             .map(str::trim)
             .filter(|s| !s.is_empty())
     };
-    let selected = args.get("selected").and_then(Value::as_bool) == Some(true);
     let wanted = match (named("target"), named("song")) {
+        (Some(SELECTED), _) => Ok(Wanted::Selected),
         (Some(t), _) => parse(t).map(Wanted::At),
         (None, Some(s)) => {
             let inv = dj.inventory.lock().unwrap_or_else(|e| e.into_inner());
             target_of(&inv, s).map(Wanted::At)
         }
-        (None, None) if selected => Ok(Wanted::Selected),
-        (None, None) => Err("`target`, `song` or `selected` is required".into()),
+        (None, None) => Err("`target` or `song` is required".into()),
     };
     match wanted {
         Ok(wanted) => {
@@ -163,7 +162,7 @@ mod tests {
             Answer::ok("loaded")
         );
         assert_eq!(
-            call(&dj, &json!({"deck": 1, "selected": true})).await,
+            call(&dj, &json!({"deck": 1, "target": "selected"})).await,
             Answer::ok("loaded")
         );
         brain.await.unwrap();
