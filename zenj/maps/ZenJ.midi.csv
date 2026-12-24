@@ -26,8 +26,8 @@ KeyReset,KeyReset,Button,901C,0,1,,,,,,,,,deck.key_reset
 SemitoneUp,SemitoneUp,Button,9028,0,1,,,,,,,,,deck.semitone_up
 SemitoneDown,SemitoneDown,Button,9029,0,1,,,,,,,,,deck.semitone_down
 TempoReset,TempoReset,Button,901D,0,1,,,,,,,,,deck.tempo_reset
-TempoIncMedium,TempoIncMedium,Button,9022,0,1,,,,,,,,Fast,deck.tempo_up
-TempoDecMedium,TempoDecMedium,Button,9023,0,1,,,,,,,,Fast,deck.tempo_down
+TempoIncSmall,TempoIncSmall,Button,9022,0,1,,,,,,,,Fast,deck.tempo_up
+TempoDecSmall,TempoDecSmall,Button,9023,0,1,,,,,,,,Fast,deck.tempo_down
 Jump1Prev,Jump1Prev,Button,902A,0,1,,,,,,,,Fast,deck.jump_back_1
 Jump1Fwd,Jump1Fwd,Button,902B,0,1,,,,,,,,Fast,deck.jump_forward_1
 Jump4Prev,Jump4Prev,Button,901E,0,1,,,,,,,,Fast,deck.jump_back_4

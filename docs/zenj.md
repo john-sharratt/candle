@@ -778,7 +778,7 @@ research agree on:
   An echo out or a cut syncs its next too, so it rides the same way, its overlap being the echo's tail or the cut's; only a sweep's next comes in at its
   own tempo. A ride moves a BPM every eight bars, slow enough that a
   dancefloor does not notice — or as fast as the beats left before the start allow. It steps
-  rekordbox's tempo up and down (`TempoIncMedium`, `TempoDecMedium`), so it needs no knowledge of the
+  rekordbox's tempo up and down (`TempoIncSmall`, `TempoDecSmall`), so it needs no knowledge of the
   deck's tempo range: pressed whenever the tempo the reader sees falls behind a straight line to the
   target in wall time, the first press measuring rekordbox's step so the ride holds within it and
   never wobbles. A deck synced but not master is made master before it is ridden, since a follower's
