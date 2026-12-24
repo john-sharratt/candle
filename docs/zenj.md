@@ -355,8 +355,10 @@ Each deck's `rbxfrm::DjPlayerState`, found the same way and matched to its playe
 into it (+30), says whether it plays (+10, 0 or 1) and where, in samples (+14) — read directly,
 over rekordbox's play lamp. A thread of its own reads them every 20 ms; each song is matched to its
 deck by its path,
-the one the deck's chain reads, and a deck whose path no library names is named by its song's
-title and artist. What is read is checked: a player that is no longer a `UiPlayer` sends the
+the one the deck's chain reads. A deck whose path ZenJ's library does not name is named by its
+song's title and artist, since rekordbox's own row of a stream keeps both sealed (`$A7:v1:…`), which
+is read as no name; it is the library's track of that title only when the two are as long, within
+3 s, so an extended mix is never taken for its radio edit (`deck::known`). What is read is checked: a player that is no longer a `UiPlayer` sends the
 thread back to the heap, a song that is not a `SongInfo` is no song.
 
 ### 4.3 Track profiles

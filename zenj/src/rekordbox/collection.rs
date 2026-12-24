@@ -7,7 +7,9 @@
 //! A track is read once and kept. The library's rows are read on a thread of
 //! their own (decrypting `master.db` takes seconds) and read again every
 //! [`REREAD`], so a track added to rekordbox tonight is named by its title
-//! within minutes; until its row is read it is named by its file.
+//! within minutes; until its row is read it is named by its file. A Spotify
+//! stream's row keeps its title and artist sealed, so it is named by the song
+//! rekordbox's player shows ([`Collection::shown`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,6 +20,7 @@ use std::time::{Duration, Instant};
 use super::analysis::{analyse, file, Analysis};
 use super::masterdb::{contents, decrypt_to, Content};
 use crate::deck::anlz_key;
+use crate::deck::players::Song;
 use crate::library::energy::estimate;
 use crate::music::{Camelot, Profile, TrackId};
 
@@ -136,7 +139,8 @@ impl Collection {
     }
 
     /// Take rekordbox's library rows in; every track read before its row was
-    /// is read again, now with its name.
+    /// is read again, now under its row's id and name. One its row does not
+    /// name either is kept as it is.
     pub fn take_rows(&self, rows: Vec<Content>) {
         let mut s = self.state();
         s.rows = rows
@@ -151,8 +155,12 @@ impl Collection {
         let unnamed: Vec<String> = s
             .kept
             .iter()
-            .filter(|(k, v)| {
-                matches!(v, Kept::Read(p) if p.artists.is_empty()) && s.rows.contains_key(*k)
+            .filter(|(k, v)| match (v, s.rows.get(*k)) {
+                (Kept::Read(p), Some(row)) => {
+                    p.artists.is_empty()
+                        && (p.id != track_id(k, Some(row)) || !row.artist.is_empty())
+                }
+                _ => false,
             })
             .map(|(k, _)| k.clone())
             .collect();
@@ -218,6 +226,23 @@ impl Collection {
                 None
             }
         }
+    }
+
+    /// The track whose analysis file is `key`, a deck's player showing it as
+    /// `song`: named by that when its row gives no artist, and kept so.
+    pub fn shown(&self, key: &str, song: Option<&Song>) -> Option<Profile> {
+        let mut p = self.profile(key)?;
+        let Some(song) = song.filter(|s| p.artists.is_empty() && !s.title.is_empty()) else {
+            return Some(p);
+        };
+        p.title = song.title.clone();
+        if !song.artist.is_empty() {
+            p.artists = vec![song.artist.clone()];
+        }
+        self.state()
+            .kept
+            .insert(key.to_string(), Kept::Read(Box::new(p.clone())));
+        Some(p)
     }
 
     /// The analysis file's key of the track whose audio file is `path`, once
@@ -308,6 +333,50 @@ mod tests {
         assert_eq!(named.duration_ms, 320_000);
         assert_eq!(named.id, TrackId("rekordbox:77".into()));
         assert_eq!(named.year, Some(2000));
+    }
+
+    /// **A stream its row does not name is named by the song its deck
+    /// shows**, and stays so when the library is read again.
+    #[test]
+    fn a_stream_is_named_by_what_its_deck_shows() {
+        let dir = share();
+        let c = Collection::new(dir.path(), dir.path());
+        let key = anlz_key(REL).unwrap();
+        let sealed = Content {
+            title: String::new(),
+            artist: String::new(),
+            ..row(REL)
+        };
+        c.take_rows(vec![sealed.clone()]);
+        assert!(c.shown(&key, None).unwrap().artists.is_empty());
+        let song = Song {
+            title: "Another Chance".into(),
+            artist: "Roger Sanchez".into(),
+            album: "First Contact".into(),
+            artwork: String::new(),
+        };
+        let p = c.shown(&key, Some(&song)).unwrap();
+        assert_eq!(p.title, "Another Chance");
+        assert_eq!(p.artists, ["Roger Sanchez"]);
+        c.take_rows(vec![sealed]);
+        assert_eq!(c.by_id(&TrackId("rekordbox:77".into())), Some(p));
+    }
+
+    /// **A row's own name stands** over what the deck shows.
+    #[test]
+    fn a_named_row_keeps_its_name() {
+        let dir = share();
+        let c = Collection::new(dir.path(), dir.path());
+        c.take_rows(vec![row(REL)]);
+        let song = Song {
+            title: "Another".into(),
+            artist: "Someone".into(),
+            album: String::new(),
+            artwork: String::new(),
+        };
+        let p = c.shown(&anlz_key(REL).unwrap(), Some(&song)).unwrap();
+        assert_eq!(p.title, "One More Time");
+        assert_eq!(p.artists, ["Daft Punk"]);
     }
 
     /// **An analysis that cannot be read is not asked again at once**: a

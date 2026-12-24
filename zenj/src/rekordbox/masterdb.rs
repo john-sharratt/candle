@@ -92,6 +92,19 @@ fn blank(s: Option<String>) -> Option<String> {
     s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
+/// What a value rekordbox keeps sealed begins with: a Spotify stream's title
+/// and artist are `$A7:v1:<base64>:<base64>` (BlackWorld, 2026-12-24).
+const SEALED: &str = "$A7:";
+
+/// A name as the library gives it; empty when it is sealed, which names
+/// nothing.
+fn readable(name: String) -> String {
+    if name.starts_with(SEALED) {
+        return String::new();
+    }
+    name
+}
+
 /// Every track in the plain library at `db`.
 pub fn contents(db: &Path) -> Result<Vec<Content>, String> {
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -102,8 +115,8 @@ pub fn contents(db: &Path) -> Result<Vec<Content>, String> {
             let year: Option<i64> = r.get(9)?;
             Ok(Content {
                 id: r.get::<_, String>(0)?,
-                title: r.get(1)?,
-                artist: r.get(2)?,
+                title: readable(r.get(1)?),
+                artist: readable(r.get(2)?),
                 bpm: r.get::<_, i64>(3)? as f32 / 100.0,
                 key: blank(r.get(4)?),
                 length_s: r.get::<_, i64>(5)?.max(0) as u32,
@@ -229,5 +242,21 @@ mod tests {
         };
         assert_eq!(stream.spotify_id(), Some("43r2SAjisIVS2gcTwwWD8N"));
         assert_eq!(stream.tidal_id(), None);
+    }
+
+    /// **A sealed title or artist is no name**: the row reads as having none.
+    #[test]
+    fn a_sealed_name_is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("plain.db");
+        let sealed = "$A7:v1:AAAA==:BBBB==";
+        let path = "spotify:track:a1";
+        fixture::library(
+            &db,
+            &[("104", sealed, sealed, 12800, "Gm", 452, "", path, "")],
+        );
+        let c = contents(&db).unwrap();
+        assert_eq!((c[0].title.as_str(), c[0].artist.as_str()), ("", ""));
+        assert_eq!((c[0].bpm, c[0].length_s), (128.0, 452));
     }
 }
