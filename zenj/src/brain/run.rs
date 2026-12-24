@@ -26,6 +26,7 @@ use super::steer::{steer, Steer};
 use super::studying::{Of, Studied};
 use super::transition::{plan, Pair};
 use crate::ascent::Priority;
+use crate::clock;
 use crate::conductor::loader::Meant;
 use crate::conductor::{Command, Quant, State as ConductorState};
 use crate::control::Button;
@@ -68,6 +69,12 @@ pub enum Ask {
     Hands {
         holder: Holder,
         reply: oneshot::Sender<String>,
+    },
+    /// The night rehearsed from its `from` o'clock: its clock set there,
+    /// nothing played yet.
+    Rehearse {
+        from: String,
+        reply: oneshot::Sender<Result<String, String>>,
     },
     /// Make a track the next, past the shortlist.
     Pin {
@@ -322,7 +329,31 @@ impl Brain {
                     Kind::Hands,
                     format!("the decks to {} asked for", holder.name()),
                 );
-                let _ = reply.send(format!("the decks are now {}'s", holder.name()));
+                let mut said = format!("the decks are now {}'s", holder.name());
+                // A person at the decks is no rehearsal.
+                if holder == Holder::Human && clock::real() {
+                    self.night.start_over();
+                    self.events.push(
+                        Kind::Moment,
+                        "the rehearsal is over: the night's clock is right",
+                    );
+                    said.push_str("; the rehearsal is over");
+                }
+                let _ = reply.send(said);
+            }
+            Ask::Rehearse { from, reply } => {
+                let (starts, ends) = (self.night.curve.points()[0].0, self.night.end);
+                let said = clock::moment(&from, starts, ends).map(|at| {
+                    clock::rehearse(at);
+                    self.night.start_over();
+                    let line = format!(
+                        "rehearsing the night from {}: nothing has played yet, and the stereo is not taken",
+                        at.format("%H:%M")
+                    );
+                    self.events.push_at(at, Kind::Moment, line.clone());
+                    line
+                });
+                let _ = reply.send(said);
             }
             Ask::Pin { query, reply } => {
                 let said = match self.find(&query) {
@@ -686,8 +717,8 @@ impl Brain {
             to: &to,
             to_deck: next.number,
             now: beat,
-            night: self.night.curve.target(Local::now()),
-            level: self.night.ambience.level_at(Local::now()),
+            night: self.night.curve.target(clock::now()),
+            level: self.night.ambience.level_at(clock::now()),
             early: true,
         });
         let line = format!(
@@ -910,19 +941,19 @@ impl Brain {
     }
 
     /// Run until the asks' sender is gone, a look every [`PERIOD`] on the
-    /// wall clock and at each ask.
+    /// night's clock ([`clock`]) and at each ask.
     pub async fn run(mut self, mut asks: mpsc::Receiver<Ask>) {
         let mut l = Loop::default();
         let mut tick = tokio::time::interval(PERIOD);
         loop {
             tokio::select! {
                 ask = asks.recv() => match ask {
-                    Some(a) => self.handle(a, Local::now()),
+                    Some(a) => self.handle(a, clock::now()),
                     None => return,
                 },
                 _ = tick.tick() => {}
             }
-            self.tick(&mut l, Local::now(), Instant::now());
+            self.tick(&mut l, clock::now(), Instant::now());
         }
     }
 

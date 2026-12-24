@@ -32,6 +32,7 @@ use super::ahead::{LoadTime, Prefetch};
 use super::overlay::{overlay, Overlay};
 use super::scene::{presets, Scenes};
 use crate::beat::{reading, BeatClock};
+use crate::clock;
 use crate::config::ScreensCfg;
 use crate::deck::Snapshot;
 use crate::live::Live;
@@ -306,7 +307,7 @@ impl Screens {
             return;
         };
         let live = self.shared.live.load_full();
-        let now = Local::now();
+        let now = clock::now();
         let ov = overlay(&live, now, self.shared.midnight);
         let snap = self.shared.snapshot.load_full();
         let instant = Instant::now();

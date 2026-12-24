@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use crate::ascent::pick;
 use crate::ascent::Question;
+use crate::clock;
 
 /// What ZenJ needs to reach Zen.
 #[derive(Debug, Clone, Deserialize)]
@@ -110,9 +111,13 @@ impl Zen {
         Duration::from_secs(self.cfg.deadline_s)
     }
 
-    /// The conversation the night is kept on.
+    /// The conversation the night is kept on; a rehearsal's is its own, so
+    /// the night's never remembers what was only rehearsed.
     pub fn conversation(&self) -> String {
-        conv_id(&self.cfg.night)
+        match clock::rehearsal() {
+            Some(r) => conv_id(&format!("{}-{r}", self.cfg.night)),
+            None => conv_id(&self.cfg.night),
+        }
     }
 
     /// Zen's answer to `user` under `system`, or why there is none in time.

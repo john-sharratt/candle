@@ -7,6 +7,7 @@
 //! | [`control`] | Every control a mixer has, by one name |
 //! | [`plan`] | A transition plan: moves at beats |
 //! | [`beat`] | The beat as a clock: predicted, coasting, and when it jumps |
+//! | [`clock`] | The night's clock: the wall's, or a rehearsal's |
 //! | [`brain`] | The set plan, the shortlist, Zen's choice, transition plans |
 //! | [`conductor`] | The per-beat loop: plans run, loads confirmed, the watchdog |
 //! | [`hands`] | A person and ZenJ on one mixer: who holds it, taking back, the walk back |
@@ -38,6 +39,7 @@ pub mod ascent;
 pub mod beat;
 pub mod brain;
 pub mod bus;
+pub mod clock;
 pub mod conductor;
 pub mod config;
 pub mod control;

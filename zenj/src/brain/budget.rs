@@ -31,6 +31,11 @@ impl Budget {
         }
     }
 
+    /// The same shares, nothing played against them.
+    pub fn fresh(&self) -> Budget {
+        Budget::new(self.shares.clone(), self.request_share)
+    }
+
     /// Whose `track` is: a request's, else split between those who like it,
     /// by how much.
     pub fn count(&mut self, track: &Profile, requested: bool) {

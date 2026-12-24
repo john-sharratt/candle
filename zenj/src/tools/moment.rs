@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use super::{text, Answer, Dj, Tool};
 use crate::brain::run::{Ask, BookWhat};
+use crate::clock;
 
 pub struct MomentTool;
 
@@ -43,7 +44,7 @@ pub fn next_at(hh_mm: &str, now: DateTime<Local>) -> Result<DateTime<Local>, Str
 }
 
 pub async fn call(dj: &Dj, args: &Value) -> Answer {
-    let at = match text(args, "at").map(|a| next_at(a, Local::now())) {
+    let at = match text(args, "at").map(|a| next_at(a, clock::now())) {
         Ok(Ok(at)) => at,
         Ok(Err(e)) => return Answer::error(e),
         Err(a) => return a,

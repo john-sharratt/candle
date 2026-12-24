@@ -146,6 +146,22 @@ impl Night {
         }
     }
 
+    /// The night begun afresh, before a rehearsal and after it: nothing
+    /// played, refused or chosen, no midnight track, and whose turn it is
+    /// forgotten. What people asked for and booked stays.
+    pub fn start_over(&mut self) {
+        self.midnight_track = None;
+        self.played.clear();
+        self.played_set.clear();
+        self.refused.clear();
+        self.on_air = None;
+        self.next = None;
+        self.budget = self.budget.fresh();
+        for b in &mut self.bookings {
+            b.done = false;
+        }
+    }
+
     pub fn track(&self, id: &TrackId) -> Option<&Profile> {
         self.library.get(id)
     }
@@ -694,6 +710,26 @@ mod tests {
         n.see(&on("c", 0.0), at(22, 5));
         n.see(&on("a", 0.0), at(22, 10));
         assert!(!ids(n.shortlist(at(22, 12), at(22, 12), 0.5)).contains(&"c2".to_string()));
+    }
+
+    /// **A night started over has played nothing**: a song heard before is
+    /// offered again, and the one on air comes on air anew.
+    #[test]
+    fn a_night_started_over_has_played_nothing() {
+        let mut n = night();
+        n.see(&on("a", 0.0), at(22, 0));
+        n.midnight_track = Some(TrackId("m".into()));
+        n.choose(TrackId("c".into()), "x".into());
+        assert!(n.refuse(&TrackId("c".into())));
+        n.start_over();
+        assert_eq!((n.played.len(), n.midnight_track.clone()), (0, None));
+        assert!(n.see(&on("b", 0.0), at(20, 0)).is_some());
+        let ids: Vec<String> = n
+            .shortlist(at(20, 2), at(20, 2), 0.5)
+            .into_iter()
+            .map(|s| s.id.0)
+            .collect();
+        assert!(ids.contains(&"a".to_string()) && ids.contains(&"c".to_string()));
     }
 
     /// **A new track on air is played once, and clears the next if it was

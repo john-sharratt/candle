@@ -629,6 +629,16 @@ dropped; bookings still fire.
 The simulated night plays one through (`zenj/tests/play_through.rs`): four rows over an opener,
 each on air in order, each a mix, nothing chosen after.
 
+### 5.6 A rehearsal
+
+`zenj_hands` with `rehearse_from` (`HH:MM` of the night) plays the night before its date, for real:
+the same decks, songs, choices and plans. ZenJ's clock (`zenj::clock`) is set to that hour of the
+night and runs on from it, and everything of the night's reads it — the curve, the doors, the
+ranking's pace, midnight and its drop, the countdown on the screens, the events' times. Nothing has
+played when it begins, nor when it ends: at the decks' return to a person through the tool, or at a
+restart. Two things are kept out of it: the house's stereo is never taken while it lasts, whoever
+connects to the decks, and Zen is asked on a conversation of the rehearsal's own.
+
 ### 5.3 The transition plan — as soon as the next track is chosen
 
 From both tracks' phrase maps and the energy step between them:

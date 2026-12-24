@@ -20,6 +20,7 @@ use tokio::time::{interval, MissedTickBehavior};
 
 use super::hold::{Check, Hold, Move};
 use super::plan::{LevelCfg, Plan};
+use crate::clock;
 use crate::conductor::Command;
 use crate::control::Button;
 use crate::live::Live;
@@ -144,9 +145,14 @@ impl Stereo {
         })
     }
 
-    /// Answer `ask`: the stereo's line after it, or why it could not be.
+    /// Answer `ask`: the stereo's line after it, or why it could not be. A
+    /// rehearsal is not for the room, so while one is under way the stereo is
+    /// never taken.
     pub async fn ask(&self, ask: Ask) -> Result<String, String> {
         match ask {
+            Ask::Take if clock::rehearsal().is_some() => {
+                Err("ZenJ is rehearsing: the stereo is left as it is".into())
+            }
             Ask::Take => self.take().await,
             Ask::Release => self.release().await,
         }

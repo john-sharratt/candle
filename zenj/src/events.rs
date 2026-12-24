@@ -14,6 +14,8 @@ use std::sync::Mutex;
 use chrono::{DateTime, Local};
 use serde::Serialize;
 
+use crate::clock;
+
 /// How many events are kept.
 pub const KEPT: usize = 4096;
 
@@ -94,7 +96,7 @@ impl Events {
     }
 
     pub fn push(&self, kind: Kind, text: impl Into<String>) -> u64 {
-        self.push_at(Local::now(), kind, text)
+        self.push_at(clock::now(), kind, text)
     }
 
     /// Up to `limit` events after `cursor`, oldest first.
