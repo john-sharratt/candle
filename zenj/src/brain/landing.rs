@@ -6,7 +6,9 @@
 //! The beats from now to the drop rarely fill the seconds to midnight at
 //! the playing tempo, so the playing track is nudged, by a ride of at most
 //! [`NUDGE`], to the tempo at which they do. Of the phrases and entry bars
-//! that could carry the drop, the one needing the least nudge is taken.
+//! that could carry the drop, the one laying the fewest sung beats of one
+//! track over the other's is taken, and of those the one needing the least
+//! nudge.
 
 use std::cmp::Reverse;
 
@@ -111,6 +113,14 @@ impl Clock {
     }
 }
 
+/// The beats of `run` from `start` of the playing track, and from `drop -
+/// run` of the next, that both are sung on.
+fn clash(pair: &Pair<'_>, w: Way, drop: u32) -> u32 {
+    let both =
+        |b: &u32| pair.from.sound.sings(w.start + b) && pair.to.sound.sings(drop - w.run + b);
+    (0..w.run).filter(both).count() as u32
+}
+
 /// The plan that lands `drop`, a beat of the next, `secs` from now, the
 /// playing track at `bpm` now; `None` when no phrase of the playing track is
 /// left to start it on.
@@ -131,9 +141,9 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
         .map(|enter| drop - enter)
         .filter(|&run| !blended || (BLEND_MIN..=BLEND_MAX).contains(&run))
         .collect();
-    // The way that lands with the least nudge; failing that, the one that
-    // misses by least.
-    let mut best: Option<(Way, f32, f64)> = None;
+    // The way that lands with the fewest voices together, then the least
+    // nudge; failing that, the one that misses by least.
+    let mut best: Option<(Way, f32, f64, u32)> = None;
     for start in pair.from.boundaries() {
         if (start as f64) < pair.now + LEAD {
             continue;
@@ -150,16 +160,25 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
             let Some((to, miss)) = clock.tempo(w, secs) else {
                 continue;
             };
-            let better = best.is_none_or(|(b, t, m)| {
-                (-miss, -(to - bpm).abs(), run, Reverse(start))
-                    > (-m, -(t - bpm).abs(), b.run, Reverse(b.start))
+            let voices = match blended {
+                true => clash(pair, w, drop),
+                false => 0,
+            };
+            let better = best.is_none_or(|(b, t, m, v)| {
+                (
+                    -miss,
+                    Reverse(voices),
+                    -(to - bpm).abs(),
+                    run,
+                    Reverse(start),
+                ) > (-m, Reverse(v), -(t - bpm).abs(), b.run, Reverse(b.start))
             });
             if better {
-                best = Some((w, to, miss));
+                best = Some((w, to, miss, voices));
             }
         }
     }
-    let (w, to, miss) = best?;
+    let (w, to, miss, _) = best?;
     let lands = miss == 0.0;
     let why = match lands {
         true => format!("{why}; timed so the drop lands on midnight"),
@@ -316,5 +335,36 @@ mod tests {
         let to = club("to", 136.0, "8A", 0.85);
         let end = from.beats() as f64 - 8.0;
         assert_eq!(land(&pair(&from, &to, end), 134.0, 200.0, 64), None);
+    }
+
+    /// **Two voices are kept apart on the way to midnight**: of the ways that
+    /// land, one whose beats are not sung on by both is taken over one with
+    /// less of a nudge; and what is not sung changes nothing.
+    #[test]
+    fn voices_are_kept_apart_on_the_way_to_midnight() {
+        let (mut a, mut b) = (club("a", 128.0, "8A", 0.8), club("b", 128.0, "8A", 0.8));
+        let secs = 64.0 * 60.0 / 128.0 + 60.0;
+        let plain = land(&pair(&a, &b, 0.0), 128.0, secs, 64).unwrap();
+        let w = |l: &Landing| Way {
+            start: l.plan.start as u32,
+            run: (l.plan.end - l.plan.start) as u32,
+        };
+        let sung =
+            |from: u32, to: u32| [((from as f64 * 468.75) as u32, (to as f64 * 468.75) as u32)];
+        let first = w(&plain);
+        a.sound = a
+            .sound
+            .clone()
+            .sung(&sung(first.start, first.start + first.run), &a.grid);
+        b.sound = b.sound.clone().sung(&sung(64 - first.run, 64), &b.grid);
+        let p = pair(&a, &b, 0.0);
+        assert!(clash(&p, first, 64) > 0);
+        let apart = land(&p, 128.0, secs, 64).unwrap();
+        assert!(apart.lands && plain.lands);
+        assert!(
+            clash(&p, w(&apart), 64) < clash(&p, first, 64),
+            "{:?}",
+            w(&apart)
+        );
     }
 }

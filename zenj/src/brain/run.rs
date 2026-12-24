@@ -675,7 +675,8 @@ impl Brain {
         let beat = air.beat.ok_or("the track on air has no beat grid")?;
         let profile = |id: &Option<TrackId>| {
             let id = id.as_ref()?;
-            self.known.profile(id)
+            let p = self.known.profile(id)?;
+            Some(self.night.voiced(p))
         };
         let from = profile(&air.track).ok_or("the track on air is not known")?;
         let to = profile(&next.track).ok_or("the waiting track is not known")?;

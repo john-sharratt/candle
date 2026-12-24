@@ -7,7 +7,10 @@
 //! columns' mids, carry what plays over the drums, and its mean bands carry
 //! whether it sounds at all. A beat is clean when it sounds and holds its mids
 //! well under the track's fullest; a track arrives — its voice or its melody
-//! comes in — at the first bar whose every beat holds them.
+//! comes in — at the first bar whose every beat holds them, or the first that
+//! is sung in: a voice alone, or over a bass, holds the mids too little to
+//! tell, so when it is known where a track is sung ([`Sound::voice`]) that
+//! decides.
 //!
 //! Levels are judged against the track's own: a quiet master and a loud one
 //! have the same clean intro.
@@ -45,6 +48,10 @@ pub struct Column {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Sound {
     pub beats: Vec<BeatSound>,
+    /// The beats it is sung on, each stretch from and to, in order; none
+    /// when that is not known.
+    #[serde(default)]
+    pub voice: Vec<(u32, u32)>,
     /// The track's typical loudness: its beats' median of the bands' sum.
     loud: f32,
     /// The track's fullest held mids: the 90th percentile of its beats'.
@@ -104,9 +111,27 @@ impl Sound {
         let fullest = percentile(beats.iter().map(|b| f32::from(b.held)).collect(), 0.9);
         Sound {
             beats,
+            voice: Vec::new(),
             loud,
             fullest,
         }
+    }
+
+    /// This sound, sung over `stretches`, in milliseconds, of a track on
+    /// `grid`: every beat a voice is on.
+    pub fn sung(self, stretches: &[(u32, u32)], grid: &Grid) -> Sound {
+        let beat = |ms: u32| grid.beat_at(f64::from(ms)).max(0.0);
+        let voice = stretches
+            .iter()
+            .map(|&(from, to)| (beat(from).floor() as u32, beat(to).ceil() as u32))
+            .filter(|(from, to)| from < to)
+            .collect();
+        Sound { voice, ..self }
+    }
+
+    /// Whether beat `b` is sung on.
+    pub fn sings(&self, b: u32) -> bool {
+        self.voice.iter().any(|&(from, to)| (from..to).contains(&b))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -127,18 +152,21 @@ impl Sound {
             .is_some_and(|s| f32::from(s.held) >= FULL * self.fullest)
     }
 
-    /// Whether the `beats` from `at` are all clean: sounding, mids not held.
+    /// Whether the `beats` from `at` are all clean: sounding, mids not held,
+    /// nobody singing.
     pub fn clean(&self, at: u32, beats: u32) -> bool {
-        (at..at + beats).all(|b| !self.silent(b) && !self.full(b))
+        (at..at + beats).all(|b| !self.silent(b) && !self.full(b) && !self.sings(b))
     }
 
     /// Where the track arrives at or after `from`: the first beat of the
-    /// first bar on the grid whose every beat holds its mids.
+    /// first bar on the grid whose every beat holds its mids, or that a voice
+    /// is in.
     pub fn arrives(&self, from: u32) -> Option<u32> {
         let first_bar = from.div_ceil(4) * 4;
-        (first_bar..self.beats.len() as u32)
+        let sung_to = self.voice.last().map_or(0, |v| v.1);
+        (first_bar..sung_to.max(self.beats.len() as u32))
             .step_by(4)
-            .find(|&b| (b..b + 4).all(|x| self.full(x)))
+            .find(|&b| (b..b + 4).all(|x| self.full(x)) || (b..b + 4).any(|x| self.sings(x)))
     }
 }
 
@@ -187,6 +215,27 @@ mod tests {
         assert_eq!(s.arrives(17), Some(20), "from the next bar on");
         assert_eq!(s.arrives(25), Some(28));
         assert_eq!(s.arrives(29), None);
+    }
+
+    /// **A voice is an arrival however thin**: over drums alone the track
+    /// arrives on the bar it comes in on, and no beat sung on is clean; with
+    /// no waveform read, the voice still tells.
+    #[test]
+    fn a_track_arrives_with_its_voice() {
+        let grid = Grid {
+            bpm: 120.0,
+            first_beat_ms: 1_000.0,
+        };
+        let mut beats = vec![beat(30, 20, 30, 10); 28];
+        beats.extend(vec![beat(30, 70, 30, 70); 4]);
+        let drums = Sound::from_beats(beats);
+        assert_eq!(drums.arrives(0), Some(28));
+        let s = drums.sung(&[(0, 900), (5_900, 7_200)], &grid);
+        assert_eq!(s.voice, [(9, 13)]);
+        assert_eq!((s.arrives(0), s.arrives(13)), (Some(8), Some(28)));
+        assert!(s.clean(0, 8) && !s.clean(8, 4) && s.clean(16, 8));
+        let bare = Sound::default().sung(&[(5_900, 7_200)], &grid);
+        assert!(bare.is_empty() && bare.arrives(0) == Some(8));
     }
 
     /// **A beat's held mids are its columns' median**: two claps' columns in

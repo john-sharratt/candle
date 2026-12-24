@@ -12,10 +12,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use super::agree::stretches;
 use super::card::{facts, Voice};
 use super::shape::Shape;
 use super::songs::{self, Priority, Song};
-use crate::library::matching::normal;
+use super::studied::{self, Studied};
+use crate::library::matching::{normal, LENGTH_SLACK_MS};
 use crate::music::{Camelot, Profile};
 
 /// One ranked track.
@@ -50,6 +52,9 @@ pub struct Ranking {
     by_title: HashMap<String, u32>,
     /// Each song's first rank by its first artist and normal title.
     by_name: HashMap<String, u32>,
+    /// By rank, the length in milliseconds of the recording studied and the
+    /// stretches it is sung ([`stretches`]).
+    sung: HashMap<u32, (u64, Vec<(u32, u32)>)>,
     /// The knowledge base's path in the repository, `zenj/kb/nye`.
     pub kb: String,
 }
@@ -184,7 +189,33 @@ impl Ranking {
                 cards.push((format!("{kb}/cards/{file}"), read(&e.path())?));
             }
         }
-        Ranking::parse(kb, &md, &cards, &songs::load(dir)?)
+        let mut r = Ranking::parse(kb, &md, &cards, &songs::load(dir)?)?;
+        r.hear(&studied::load(dir)?);
+        Ok(r)
+    }
+
+    /// When each ranked song is sung, from what was `studied` of it.
+    fn hear(&mut self, studied: &[Studied]) {
+        let of: HashMap<&str, &Studied> = studied.iter().map(|s| (s.song.as_str(), s)).collect();
+        for t in &self.tracks {
+            let Some(s) = of.get(t.song.as_str()) else {
+                continue;
+            };
+            let (Some(length), sung) = (s.length_ms, stretches(s)) else {
+                continue;
+            };
+            if !sung.is_empty() {
+                self.sung.insert(t.rank, (length, sung));
+            }
+        }
+    }
+
+    /// The stretches `p` is sung, in milliseconds: its ranked song's, when
+    /// the recording studied is as long as `p`. None when it is not ranked,
+    /// is another edit, or nobody is known to sing in it.
+    pub fn sung(&self, p: &Profile) -> Option<&[(u32, u32)]> {
+        let (length, sung) = self.sung.get(&self.rank_of(p)?)?;
+        (length.abs_diff(p.duration_ms) <= LENGTH_SLACK_MS).then_some(sung)
     }
 
     /// The night's shape in its ranks.

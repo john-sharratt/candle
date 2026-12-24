@@ -5,6 +5,7 @@
 //! snapshot, Zen's answer — so a night replays in a test.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::mem::take;
 use std::sync::Arc;
 
 use chrono::{DateTime, Duration, Local, Timelike};
@@ -503,6 +504,16 @@ impl Night {
             })
     }
 
+    /// `p` with its voice where the ranking knows it to
+    /// be: rekordbox's hearing and the song's timed words together
+    /// (`ascent::agree`) say more than the analysis alone.
+    pub fn voiced(&self, mut p: Profile) -> Profile {
+        if let Some(sung) = self.ranking.as_ref().and_then(|r| r.sung(&p)) {
+            p.sound = take(&mut p.sound).sung(sung, &p.grid);
+        }
+        p
+    }
+
     /// The plan from the playing track to the next, on `next_deck`, at the
     /// playing deck's `beat` now, the next one sounding as `sound` (read from
     /// its analysis, which the library does not keep). For the midnight
@@ -516,14 +527,14 @@ impl Night {
         sound: Sound,
     ) -> Option<Plan> {
         let (deck, _) = self.on_air.as_ref()?;
-        let from = self.playing()?;
+        let from = self.voiced(self.playing()?.clone());
         let next = self.next.as_ref()?;
-        let to = Profile {
+        let to = self.voiced(Profile {
             sound,
             ..self.library.get(&next.track)?.clone()
-        };
+        });
         let mut pair = Pair {
-            from,
+            from: &from,
             from_deck: *deck,
             to: &to,
             to_deck: next_deck,

@@ -661,7 +661,12 @@ research agree on:
   and stay quiet through whole bars of held mids. A track analysed with vocal detection on (§6.4)
   also has `PVDI` there: 21.5 values a second from 0 to 4, how surely a voice is heard
   (`rekordbox::vocal`, found 2026-12-24 on 7.2.20). It goes to the ranked songs' cards (§5.2);
-  the entry point is still judged from the bands. `zenj anlz <ANLZ0000.DAT>` prints a track's sound
+  and the entry point is judged by it too: a bar a voice is in is an arrival and no part of a clean
+  loop, however little its bands hold — of the 392 ranked songs sung, 174 are sung more than a bar
+  before their mids say so. A ranked song's voice is the cards' (`Ranking::sung`: rekordbox's hearing
+  and the timed words together, for a recording of the length studied), so the next is not sung
+  before the blend is over whether its words were found or not; the midnight leg, which has no loop
+  to hold the next back, takes the way with the fewest beats both are sung on. `zenj anlz <ANLZ0000.DAT>` prints a track's sound
   bar by bar with each beat's verdict. Entry points fall every four bars and on every phrase, up to the arrival — or, with no
   sound read, the end of the intro. Warming up, the earliest clean point is taken,
   the track's whole lead-in under the outro; at the peak (the night's target energy 0.7 or more)

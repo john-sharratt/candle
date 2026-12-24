@@ -11,7 +11,7 @@
 //! phrase before it arrives with its vocal and instrument stems muted for the
 //! loop, which leaves its drums clean wherever it is.
 
-use crate::music::{PhraseKind, Profile};
+use crate::music::{Phrase, PhraseKind, Profile};
 
 /// The night's target energy from which it is at its peak.
 pub const PEAK: f32 = 0.7;
@@ -49,14 +49,17 @@ fn arrival(to: &Profile, from: u32, len: u32) -> u32 {
 }
 
 /// Whether `beats` from `at` make a clean loop: by the sound when it is
-/// known, else by lying in the intro.
+/// known, else by lying in the intro with nobody singing.
 fn clean(to: &Profile, at: u32, beats: u32) -> bool {
     match to.sound.is_empty() {
         false => to.sound.clean(at, beats),
-        true => to
-            .phrases
-            .iter()
-            .any(|p| p.kind == PhraseKind::Intro && p.start <= at && at + beats <= p.end),
+        true => {
+            let intro = |p: &Phrase| p.kind == PhraseKind::Intro;
+            to.phrases
+                .iter()
+                .any(|p| intro(p) && p.start <= at && at + beats <= p.end)
+                && !(at..at + beats).any(|b| to.sound.sings(b))
+        }
     }
 }
 
@@ -92,9 +95,13 @@ pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
     };
     let run = arrival(to, at, len).saturating_sub(at);
     let passes = match run < len {
-        true => (len - run).div_ceil(beats).max(1),
+        true => (len - run).div_ceil(beats),
         false => 1,
     };
+    // The loop is left while the playing track still counts the beats: a
+    // plan runs on them, and a move past the blend's end is never made.
+    let most = (len.saturating_sub(beats / 2 + 1)) / beats;
+    let passes = passes.min(most).max(1);
     Entry {
         at,
         beats,
@@ -105,9 +112,14 @@ pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::ascent::ranking::fixture::nye;
+    use crate::ascent::studied;
     use crate::music::sound::BeatSound;
     use crate::music::track::fixture::club;
+    use crate::music::Grid;
     use crate::music::Sound;
 
     const SILENT: BeatSound = BeatSound {
@@ -169,6 +181,63 @@ mod tests {
             2,
             "48 beats to the arrival under 64 of blend: two passes more"
         );
+    }
+
+    /// **The voice waits for the blend to end**: a song sung from beat 20
+    /// over its drums is looped before that until the 64 beats of the blend
+    /// are over, though its waveform is not full until 64; one sung from its
+    /// first beat has its voice muted until the blend's last two beats.
+    #[test]
+    fn the_voice_waits_for_the_blend_to_end() {
+        let sung = |from_ms, to_ms| {
+            let t = sounding(&[(DRUMS, 64)]);
+            let sound = t.sound.clone().sung(&[(from_ms, to_ms)], &t.grid);
+            Profile { sound, ..t }
+        };
+        let e = entry(&sung(9_375, 20_000), 64, 0.5);
+        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 8, 6, false));
+        assert!(e.passes * e.beats + 20 >= 64);
+        let e = entry(&sung(0, 20_000), 64, 0.5);
+        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 4, 15, true));
+    }
+
+    /// **No ranked song is sung before the blend into it is over**, warming
+    /// up or at the peak, whether its words are timed or only rekordbox heard
+    /// its voice: every beat of every blend, looped, muted and run on, but
+    /// the last two, where a song sung from its first beat is let go while
+    /// the plan still has the playing track's beats to run on.
+    #[test]
+    fn no_ranked_song_is_sung_before_its_blend_is_over() {
+        let r = nye();
+        let all = studied::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("kb/nye")).unwrap();
+        let mut sung = 0;
+        for s in &all {
+            let (artists, title) = s.song.split_once(" – ").unwrap();
+            let m = s.analysis.as_ref().unwrap();
+            let mut t = sounding(&[(DRUMS, 64)]);
+            t.title = title.into();
+            t.artists = artists.split(", ").map(str::to_string).collect();
+            t.spotify_id = s.id.clone();
+            t.duration_ms = s.length_ms.unwrap();
+            t.grid = Grid {
+                bpm: m.bpm,
+                first_beat_ms: m.first_beat_ms,
+            };
+            let Some(voice) = r.sung(&t) else { continue };
+            t.sound = t.sound.sung(voice, &t.grid);
+            sung += 1;
+            for (len, night) in [(16, 0.5), (32, 0.9), (64, 0.5), (128, 0.5), (128, 0.9)] {
+                let e = entry(&t, len, night);
+                let exit = e.passes * e.beats + e.beats / 2;
+                assert!(exit < len, "{}: held past {len} beats: {e:?}", s.song);
+                let heard = (0..len - 2).find(|&x| match x < exit {
+                    true => !e.stems && t.sound.sings(e.at + x % e.beats),
+                    false => t.sound.sings(e.at + x - e.passes * e.beats),
+                });
+                assert_eq!(heard, None, "{} into {len} beats: {e:?}", s.song);
+            }
+        }
+        assert!(sung > 380, "{sung}");
     }
 
     /// **One bar when two are not clean**: a full beat two beats past a

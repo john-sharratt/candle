@@ -60,7 +60,11 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
     };
     // A track plans without its sound: the waveform only sharpens the entry.
     let (sound, sung) = read(&dat.with_extension("2EX"))
-        .map(|a| (Sound::of(&a.bands, &grid), a.voice.map(|v| v.sung())))
+        .map(|a| {
+            let sung = a.voice.map(|v| v.sung());
+            let voice = sung.as_deref().unwrap_or_default();
+            (Sound::of(&a.bands, &grid).sung(voice, &grid), sung)
+        })
         .unwrap_or_default();
     let bpm_range = main
         .beats
