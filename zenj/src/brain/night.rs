@@ -598,6 +598,12 @@ impl Night {
         p
     }
 
+    /// Whether `track` is the midnight track with midnight still to come: its
+    /// plan is the leg that lands the drop.
+    pub fn lands(&self, track: &TrackId, now: DateTime<Local>) -> bool {
+        self.midnight_track.as_ref() == Some(track) && now < self.midnight
+    }
+
     /// The plan from the playing track to the next, on `next_deck`, at the
     /// playing deck's `beat` now, the next one sounding as `sound` (read from
     /// its analysis, which the library does not keep). For the midnight
@@ -639,7 +645,7 @@ impl Night {
             pair.level = level;
             p = plan(&pair);
         }
-        if self.midnight_track.as_ref() == Some(&next.track) && now < self.midnight {
+        if self.lands(&next.track, now) {
             let secs = (self.midnight - now).num_microseconds()? as f64 / 1e6;
             match land(&pair, bpm, secs, drop_beat(&to)) {
                 Some(l) => p = l.plan,

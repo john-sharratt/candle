@@ -58,6 +58,10 @@ pub const RAN_OUT: TimeDelta = TimeDelta::seconds(1);
 /// How long a next started cold has to be seen playing before it is started
 /// again.
 pub const START_AGAIN: Duration = Duration::from_secs(5);
+/// How long the leg to midnight runs as timed before it is timed again.
+pub const RETIME: Duration = Duration::from_secs(45);
+/// The beats before its handover from which it is left as timed.
+pub const RETIME_LEAD: f64 = 96.0;
 
 /// `m`'s value, a poisoned lock's as it was left.
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1008,6 +1012,7 @@ impl Brain {
             asking,
             stocked,
             armed_for,
+            landing,
             banner,
             sent,
             prepared_at,
@@ -1320,28 +1325,38 @@ impl Brain {
                 } else if cond.loading.is_some() || loaded || !ours {
                     *sent = false;
                 }
-                if cond.holder == Holder::Zenj
-                    && loaded
-                    && cond.armed.is_none()
-                    && armed_for.as_ref() != Some(&next.track)
-                {
-                    let air = on_air.and_then(|d| snap.deck(d));
-                    if let Some((beat, bpm)) = air.and_then(|d| d.beat.map(|b| (b, d.bpm))) {
-                        let sound = self
-                            .known
-                            .profile(&next.track)
-                            .map(|p| p.sound)
-                            .unwrap_or_default();
-                        if let Some(p) = self.night.plan_next(idle, beat, bpm, now, sound) {
-                            self.events.push_at(
-                                now,
-                                Kind::Transition,
-                                format!("{} at beat {:.0}: {}", p.style.name(), p.start, p.why),
-                            );
-                            self.night.armed(&p);
-                            let _ = self.commands.send(Command::Arm(p));
-                            *armed_for = Some(next.track.clone());
+                let air = on_air.and_then(|d| snap.deck(d));
+                let read = air.and_then(|d| d.beat.map(|b| (b, d.bpm)));
+                if let Some((beat, bpm)) = read.filter(|_| cond.holder == Holder::Zenj && loaded) {
+                    let first = cond.armed.is_none() && armed_for.as_ref() != Some(&next.track);
+                    let again = cond.armed.is_some()
+                        && landing
+                            .as_ref()
+                            .is_some_and(|l| l.again(&next.track, beat, at));
+                    let plan = match first || again {
+                        true => {
+                            let known = self.known.profile(&next.track);
+                            let sound = known.map(|p| p.sound).unwrap_or_default();
+                            self.night.plan_next(idle, beat, bpm, now, sound)
                         }
+                        false => None,
+                    };
+                    if let Some(p) = plan {
+                        let line = format!("{} at beat {:.0}: {}", p.style.name(), p.start, p.why);
+                        match again {
+                            true => tracing::info!(beat, bpm, "zenj: midnight timed again: {line}"),
+                            false => {
+                                self.events.push_at(now, Kind::Transition, line);
+                            }
+                        }
+                        self.night.armed(&p);
+                        *landing = self.night.lands(&next.track, now).then(|| Landing {
+                            track: next.track.clone(),
+                            start: p.start,
+                            timed: at,
+                        });
+                        let _ = self.commands.send(Command::Arm(p));
+                        *armed_for = Some(next.track.clone());
                     }
                 }
             }
@@ -1367,8 +1382,32 @@ fn holds(c: &ConductorState, s: &Snapshot, deck: u8, track: &TrackId) -> bool {
             .is_some_and(|d| d.track.as_ref() == Some(track) && d.bpm > 0.0)
 }
 
+/// The leg to midnight, as it was last timed.
+///
+/// It is timed again as it comes: a tempo or a beat read a little off when
+/// it was planned adds up over the minutes to the drop.
+#[derive(Debug)]
+struct Landing {
+    track: TrackId,
+    /// The playing track's beat the handover starts on.
+    start: f64,
+    /// When it was timed.
+    timed: Instant,
+}
+
+impl Landing {
+    /// Whether the leg to `track` is due to be timed again at `at`, the
+    /// playing track on `beat`: the ride of the last timing over, and time
+    /// for another before the midnight track is sought to its entry.
+    fn again(&self, track: &TrackId, beat: f64, at: Instant) -> bool {
+        *track == self.track
+            && at.duration_since(self.timed) >= RETIME
+            && beat < self.start - RETIME_LEAD
+    }
+}
+
 /// What the brain carries between looks: Zen's answer awaited, the track
-/// *NYE Next* was last stocked with, the next armed, the banner, whether a
+/// *NYE Next* was last stocked with, the next armed, the leg to midnight, the banner, whether a
 /// load was sent, when the browser was last made ready, and the set's last
 /// track once it is on air.
 #[derive(Default)]
@@ -1376,6 +1415,7 @@ pub struct Loop {
     asking: Option<Asking>,
     stocked: Option<TrackId>,
     armed_for: Option<TrackId>,
+    landing: Option<Landing>,
     banner: Option<String>,
     /// A load sent, until the conductor says it is loading.
     sent: bool,
@@ -1395,6 +1435,24 @@ mod tests {
     use super::*;
     use crate::music::track::fixture::club;
     use crate::sim::rekordbox::Rekordbox;
+
+    /// **The leg to midnight is timed again every 45 s**, for its own track,
+    /// until 96 beats before its handover.
+    #[test]
+    fn the_midnight_leg_is_timed_again() {
+        let t0 = Instant::now();
+        let m = TrackId("m".into());
+        let l = Landing {
+            track: m.clone(),
+            start: 860.0,
+            timed: t0,
+        };
+        let later = t0 + RETIME;
+        assert!(l.again(&m, 763.9, later));
+        assert!(!l.again(&m, 764.0, later), "too near the handover");
+        assert!(!l.again(&m, 700.0, t0 + Duration::from_secs(44)));
+        assert!(!l.again(&TrackId("n".into()), 700.0, later));
+    }
 
     /// **A deck that plays is never loaded, and the browser does one thing
     /// at a time**: taken, it is busy until the work is done, which gives
