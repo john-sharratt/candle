@@ -8,8 +8,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -42,6 +44,9 @@ pub struct Zen {
     cfg: ZenCfg,
     key: String,
     http: reqwest::Client,
+    /// How many of the night's conversations zend has failed a turn on, each
+    /// left for a fresh one.
+    left: AtomicU32,
 }
 
 /// The identity the gateway gives a request bearing ZenJ's service key.
@@ -103,60 +108,99 @@ impl Zen {
             cfg,
             key,
             http: reqwest::Client::new(),
+            left: AtomicU32::new(0),
         })
     }
 
     /// The conversation the night is kept on; a rehearsal's is its own, so
-    /// the night's never remembers what was only rehearsed.
+    /// the night's never remembers what was only rehearsed; and once zend has
+    /// failed a turn on it, the next: `2026-12-31-2`.
     pub fn conversation(&self) -> String {
-        match clock::rehearsal() {
-            Some(r) => conv_id(&format!("{}-{r}", self.cfg.night)),
-            None => conv_id(&self.cfg.night),
+        let mut night = self.cfg.night.clone();
+        if let Some(r) = clock::rehearsal() {
+            night = format!("{night}-{r}");
+        }
+        match self.left.load(Ordering::SeqCst) {
+            0 => conv_id(&night),
+            n => conv_id(&format!("{night}-{}", n + 1)),
         }
     }
 
     /// Zen's answer to `user` under `system`, or why there is none in time.
     pub async fn ask(&self, system: &str, user: &str) -> Result<String, String> {
-        self.post(body(&self.conversation(), system, user)).await
+        self.turn(|on| body(on, system, user)).await
     }
 
     /// Zen's pick for `q`, or why there is none in time.
     pub async fn pick(&self, q: &Question) -> Result<String, String> {
-        self.post(pick::body(&self.conversation(), q)).await
+        self.turn(|on| pick::body(on, q)).await
     }
 
-    /// The answer to the completion `body`, whole within the deadline.
-    async fn post(&self, body: Value) -> Result<String, String> {
-        let url = format!(
-            "{}/v1/chat/completions",
-            self.cfg.gateway.trim_end_matches('/')
-        );
+    /// The answer to the turn `body` makes of a conversation, whole within
+    /// the deadline. A conversation zend fails a turn on — one archived, its
+    /// state gone — fails every turn after it, so the turn is asked once more
+    /// on a fresh one, which the night then goes on with: each question
+    /// carries what has played.
+    async fn turn(&self, body: impl Fn(&str) -> Value) -> Result<String, String> {
         let call = async {
-            let res = self
-                .http
-                .post(&url)
-                .header("host", &self.cfg.host)
-                .bearer_auth(&self.key)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| format!("{url}: {e}"))?;
-            let status = res.status();
-            let text = res.text().await.map_err(|e| e.to_string())?;
-            match status.is_success() {
-                true => Ok(text),
-                false => Err(format!("{url}: {status}: {text}")),
+            match self.post(&body(&self.conversation())).await {
+                Err(Failed::Turn(why)) => {
+                    self.left.fetch_add(1, Ordering::SeqCst);
+                    let on = self.conversation();
+                    tracing::warn!("zenj: Zen's conversation failed, on to {on}: {why}");
+                    self.post(&body(&on)).await
+                }
+                other => other,
             }
         };
         let text = tokio::time::timeout(DEADLINE, call)
             .await
-            .map_err(|_| format!("Zen did not answer within {} s", DEADLINE.as_secs()))??;
+            .map_err(|_| format!("Zen did not answer within {} s", DEADLINE.as_secs()))?
+            .map_err(|(Failed::Turn(e) | Failed::Call(e))| e)?;
         answer(&text)
     }
+
+    /// The gateway's reply to the completion `body`.
+    async fn post(&self, body: &Value) -> Result<String, Failed> {
+        let url = format!(
+            "{}/v1/chat/completions",
+            self.cfg.gateway.trim_end_matches('/')
+        );
+        let sent = self
+            .http
+            .post(&url)
+            .header("host", &self.cfg.host)
+            .bearer_auth(&self.key)
+            .json(body)
+            .send()
+            .await;
+        let res = sent.map_err(|e| Failed::Call(format!("{url}: {e}")))?;
+        let status = res.status();
+        let text = res.text().await.map_err(|e| Failed::Call(e.to_string()))?;
+        let why = || format!("{url}: {status}: {text}");
+        match status {
+            s if s.is_success() => Ok(text),
+            StatusCode::INTERNAL_SERVER_ERROR => Err(Failed::Turn(why())),
+            _ => Err(Failed::Call(why())),
+        }
+    }
+}
+
+/// Why a turn has no answer.
+enum Failed {
+    /// zend took it and failed it: the conversation is broken.
+    Turn(String),
+    /// It did not reach a model, or was refused.
+    Call(String),
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc::{channel, Receiver};
+    use std::thread;
+
     use super::*;
 
     #[test]
@@ -181,5 +225,72 @@ mod tests {
         assert!(answer(r#"{"error": "x"}"#)
             .unwrap_err()
             .starts_with("no answer"));
+    }
+
+    /// A gateway that answers each request with the next of `replies`, and
+    /// tells the conversation each was asked on.
+    fn gateway(replies: Vec<(&'static str, &'static str)>) -> (String, Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", listener.local_addr().unwrap());
+        let (tell, asked) = channel();
+        thread::spawn(move || {
+            for (status, reply) in replies {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut read = BufReader::new(s.try_clone().unwrap());
+                let (mut line, mut len) = (String::new(), 0);
+                while read.read_line(&mut line).unwrap() > 2 {
+                    if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
+                        len = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; len];
+                read.read_exact(&mut body).unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                tell.send(body["conv_id"].as_str().unwrap().to_string())
+                    .unwrap();
+                let size = reply.len();
+                write!(
+                    s,
+                    "HTTP/1.1 {status}\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n{reply}"
+                )
+                .unwrap();
+            }
+        });
+        (at, asked)
+    }
+
+    /// **A conversation zend fails a turn on is left for a fresh one**, the
+    /// turn asked again there and the night kept on it; a gateway with no
+    /// member to ask leaves the conversation as it is.
+    #[tokio::test]
+    async fn a_broken_conversation_is_left_for_a_fresh_one() {
+        let good = r#"{"choices": [{"message": {"content": "yes"}}]}"#;
+        let (gateway, asked) = gateway(vec![
+            ("503 Service Unavailable", "none ready"),
+            ("500 Internal Server Error", "turn_failed"),
+            ("200 OK", good),
+            ("200 OK", good),
+        ]);
+        let zen = Zen {
+            cfg: ZenCfg {
+                gateway,
+                host: "zen".into(),
+                key_file: PathBuf::new(),
+                night: "2026-12-31".into(),
+            },
+            key: "k".into(),
+            http: reqwest::Client::new(),
+            left: AtomicU32::new(0),
+        };
+        assert!(zen.ask("S", "U").await.unwrap_err().ends_with("none ready"));
+        assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
+        assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
+        let first = "mcp:1f4a71d405ec76da:zenj/2026-12-31";
+        let second = "mcp:1f4a71d405ec76da:zenj/2026-12-31-2";
+        assert_eq!(
+            asked.iter().collect::<Vec<_>>(),
+            [first, first, second, second]
+        );
     }
 }
