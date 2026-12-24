@@ -22,6 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 use super::choose::{choice, question};
 use super::effects::{Done, Effects};
 use super::night::{Booked, Booking, Night, Request, Seen};
+use super::outage::{Miss, Outage};
 use super::play_through::{Deck, PlayThrough, Step, View};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
@@ -200,6 +201,9 @@ pub struct Brain {
     pub known: Arc<Known>,
     /// The playlist being played through, when one is.
     pub through: Arc<Mutex<Option<PlayThrough>>>,
+    /// The next of a mix a person asked for, its plan armed, until the next
+    /// look.
+    pub mixing: Option<TrackId>,
 }
 
 /// The browser taken, `busy` set, for work asked of it — loading `deck` of
@@ -277,10 +281,9 @@ impl Brain {
     }
 
     fn title(&self, id: &TrackId) -> String {
-        self.night
-            .track(id)
-            .map(line)
-            .unwrap_or_else(|| id.to_string())
+        self.known
+            .profile(id)
+            .map_or_else(|| id.to_string(), |p| line(&p))
     }
 
     /// `ask` answered, at `now`.
@@ -434,8 +437,11 @@ impl Brain {
             }
             Ask::Mix { reply } => {
                 let said = match self.mix_now() {
-                    Ok(line) => {
+                    Ok((line, next)) => {
                         self.events.push_at(now, Kind::Transition, line.clone());
+                        self.night
+                            .choose(next.clone(), "asked to be mixed now".into());
+                        self.mixing = Some(next);
                         line
                     }
                     Err(why) => why,
@@ -623,7 +629,7 @@ impl Brain {
             }
             Step::Mix { .. } => {
                 let (kind, line) = match self.mix_now() {
-                    Ok(line) => (Kind::Transition, line),
+                    Ok((line, _)) => (Kind::Transition, line),
                     Err(why) => (
                         Kind::Fault,
                         format!("{named} cannot be mixed in ({why}): it starts when the track on air ends"),
@@ -706,7 +712,8 @@ impl Brain {
 
     /// Mix the track waiting on the other deck into the one on air: the plan
     /// for the pair as rekordbox knows them, armed, and the decks ZenJ's.
-    fn mix_now(&self) -> Result<String, String> {
+    /// What it is in one line, and the track mixed in.
+    fn mix_now(&self) -> Result<(String, TrackId), String> {
         let snap = self.snapshot.load_full();
         if let Some(why) = &snap.blind {
             return Err(format!("the decks cannot be read: {why}"));
@@ -715,7 +722,7 @@ impl Brain {
         let next = snap
             .decks
             .iter()
-            .find(|d| d.number != air.number && d.track.is_some() && !d.playing)
+            .find(|d| d.number != air.number && d.track.is_some() && d.bpm > 0.0 && !d.playing)
             .ok_or("no track waits on another deck: load the next one first")?;
         let beat = air.beat.ok_or("the track on air has no beat grid")?;
         let profile = |id: &Option<TrackId>| {
@@ -751,7 +758,7 @@ impl Brain {
             (next.number, to.grid, to.duration_ms),
         ]));
         let _ = self.commands.send(Command::Arm(p));
-        Ok(line)
+        Ok((line, to.id))
     }
 
     /// Start asking Zen to choose from `list`, or say why it is not asked.
@@ -1004,6 +1011,7 @@ impl Brain {
             last,
             late_for,
             started,
+            outage,
         } = l;
         {
             let snap = self.snapshot.load_full();
@@ -1064,6 +1072,13 @@ impl Brain {
                 return;
             }
 
+            // A mix a person asked for is armed already, its next the
+            // waiting track: no choice is awaited.
+            if let Some(track) = self.mixing.take() {
+                *asking = None;
+                *armed_for = Some(track);
+            }
+
             // The next: forced, or chosen.
             let ends = self.night.ends_at(&snap, now);
             let leaves = self.night.leaves_at(&snap, now);
@@ -1086,13 +1101,31 @@ impl Brain {
                 }
             }
             // A next whose load failed, after the loader's tries, is given up
-            // for another (§7.2).
+            // for another, unless Spotify gives none (§7.2, `outage`).
+            if cond.loading.is_some() {
+                outage.loading();
+            }
             if let Some(next) = self.night.next.clone() {
                 let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
-                if ours
-                    && cond.failed.as_ref() == Some(&next.track)
-                    && self.night.refuse(&next.track)
-                {
+                let failed = ours && cond.failed.as_ref() == Some(&next.track);
+                let miss = match failed && cond.withheld {
+                    true => outage.miss(at),
+                    false => failed.then_some(Miss::Another),
+                };
+                if let Some(Miss::Again(wait)) = miss {
+                    self.events.push_at(
+                        now,
+                        Kind::Fault,
+                        format!(
+                            "Spotify gives no songs: {} asked for again in {} s",
+                            self.title(&next.track),
+                            wait.as_secs()
+                        ),
+                    );
+                    *sent = false;
+                    *prepared_at = None;
+                }
+                if miss == Some(Miss::Another) && self.night.refuse(&next.track) {
                     self.events.push_at(
                         now,
                         Kind::Fault,
@@ -1136,10 +1169,7 @@ impl Brain {
             if late && cond.loading.is_none() {
                 if let Some(next) = self.night.next.clone() {
                     let idle = idle_deck(self.night.on_air.as_ref().map(|(d, _)| *d));
-                    let loaded = cond
-                        .loaded
-                        .iter()
-                        .any(|(d, t)| *d == idle && *t == next.track);
+                    let loaded = holds(&cond, &snap, idle, &next.track);
                     let waited = match late_for {
                         Some((t, since)) if *t == next.track => at.duration_since(*since),
                         _ => {
@@ -1168,6 +1198,8 @@ impl Brain {
                         }
                     } else if (waited >= LATE_GRACE
                         || locked(&self.unready).contains(&next.track))
+                        // Another would be refused as this one is.
+                        && !outage.on()
                         // The browser is one cursor: while it is made ready for
                         // this next, another would only wait behind it.
                         && !self.preparing.load(Ordering::SeqCst)
@@ -1250,11 +1282,12 @@ impl Brain {
                 }
                 let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
                 let idle = idle_deck(on_air);
-                let loaded = cond
-                    .loaded
-                    .iter()
-                    .any(|(d, t)| *d == idle && *t == next.track);
-                if ours && !loaded && cond.loading.is_none() && !*sent {
+                let loaded = holds(&cond, &snap, idle, &next.track);
+                if loaded && outage.over() {
+                    self.events
+                        .push_at(now, Kind::Next, "Spotify gives songs again");
+                }
+                if ours && !loaded && cond.loading.is_none() && !*sent && !outage.waits(at) {
                     match self.steer(&next.track) {
                         Steer::Wait => {}
                         Steer::Load => {
@@ -1320,6 +1353,15 @@ fn idle_deck(on_air: Option<u8>) -> u8 {
     }
 }
 
+/// Whether `deck` holds `track` ready to play: loaded there by the
+/// conductor, or by a person, its tempo shown — a deck names a song Spotify
+/// did not give it too, without one.
+fn holds(c: &ConductorState, s: &Snapshot, deck: u8, track: &TrackId) -> bool {
+    c.loaded.iter().any(|(d, t)| *d == deck && t == track)
+        || s.deck(deck)
+            .is_some_and(|d| d.track.as_ref() == Some(track) && d.bpm > 0.0)
+}
+
 /// What the brain carries between looks: Zen's answer awaited, the track
 /// *NYE Next* was last stocked with, the next armed, the banner, whether a
 /// load was sent, when the browser was last made ready, and the set's last
@@ -1339,6 +1381,8 @@ pub struct Loop {
     late_for: Option<(TrackId, Instant)>,
     /// The next started with nothing on air, and when.
     started: Option<(TrackId, Instant)>,
+    /// The songs in a row Spotify has not given (§7.2).
+    outage: Outage,
 }
 
 #[cfg(test)]

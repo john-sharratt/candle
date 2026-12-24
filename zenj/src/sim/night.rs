@@ -201,6 +201,7 @@ pub fn run(setup: Setup) -> Outcome {
         rekordbox: Arc::new(AtomicBool::new(true)),
         known,
         through: Arc::new(Mutex::new(None)),
+        mixing: None,
     };
 
     // The night opened as a person opens it: the track nearest the curve's

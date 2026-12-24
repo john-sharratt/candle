@@ -18,6 +18,10 @@
 //! "load" is pressed again rekordbox's log is asked for a refusal since the
 //! first press (`rekordbox::spotify_log`), and one ends the load.
 //!
+//! The deck names a song it was not given too, with no tempo (BlackWorld,
+//! 2026-12-24): a song is on its deck once the deck has its tempo, and one
+//! named without is waited for, [`GIVEN_WITHIN`] at most, while it is fetched.
+//!
 //! A deck that plays is never loaded: rekordbox keeps a deck playing through
 //! a load, so the new track would start at once on a deck left playing past
 //! its end (BlackWorld, 2026-12-03).
@@ -32,6 +36,10 @@ use crate::rekordbox::spotify_log::newly;
 
 /// How long a load may take to show on the deck.
 pub const SHOWS_WITHIN: Duration = Duration::from_secs(4);
+/// How long a song the deck names may take to be fetched and show its tempo.
+pub const GIVEN_WITHIN: Duration = Duration::from_secs(30);
+/// How often the log is asked for a refusal while a song named is fetched.
+const ASK_EVERY: Duration = Duration::from_millis(500);
 /// Tries after the first.
 pub const RETRIES: u32 = 2;
 
@@ -43,6 +51,8 @@ pub enum Step {
     Waiting,
     Loaded,
     Failed(String),
+    /// Spotify did not give the song: why, as its log says.
+    Withheld(String),
 }
 
 /// The song a load means: what the browser's selected row must be.
@@ -61,6 +71,8 @@ pub struct Load {
     pressed_at: Option<Instant>,
     /// The last track Spotify had refused when "load" was first pressed.
     before: Option<String>,
+    /// When the log was last asked for a refusal.
+    asked_at: Option<Instant>,
 }
 
 impl Load {
@@ -72,6 +84,7 @@ impl Load {
             tries: 0,
             pressed_at: None,
             before: None,
+            asked_at: None,
         }
     }
 
@@ -107,8 +120,26 @@ impl Load {
     ) -> Step {
         let deck = s.deck(self.deck);
         let held = deck.and_then(|d| d.track.as_ref());
-        if held == Some(&self.track) {
+        let named = held == Some(&self.track);
+        if named && deck.is_some_and(|d| d.bpm > 0.0) {
             return Step::Loaded;
+        }
+        if let (true, Some(pressed)) = (named, self.pressed_at) {
+            if self.asked_at.is_none_or(|t| now - t >= ASK_EVERY) {
+                self.asked_at = Some(now);
+                if let Some(why) = newly(&self.before, &refusal()) {
+                    return Step::Withheld(why.into());
+                }
+            }
+            return match now - pressed < GIVEN_WITHIN {
+                true => Step::Waiting,
+                false => Step::Failed(format!(
+                    "deck {} names {} and has no tempo for it after {} s",
+                    self.deck,
+                    self.meant.title,
+                    GIVEN_WITHIN.as_secs()
+                )),
+            };
         }
         if deck.is_some_and(|d| d.playing) {
             return Step::Failed(format!(
@@ -121,7 +152,7 @@ impl Load {
             Some(at) if now.duration_since(at) < SHOWS_WITHIN => return Step::Waiting,
             Some(_) => {
                 if let Some(why) = newly(&self.before, &refusal()) {
-                    return Step::Failed(why.into());
+                    return Step::Withheld(why.into());
                 }
                 self.tries < RETRIES
             }
@@ -269,7 +300,36 @@ mod tests {
         let press = Step::Press(vec![Button::Load(2)]);
         assert_eq!(l.step(t0, &s, None, &old), press);
         assert_eq!(l.clone().step(late, &s, None, &old), press);
-        assert_eq!(l.step(late, &s, None, &new), Step::Failed(FAILED.into()));
+        assert_eq!(l.step(late, &s, None, &new), Step::Withheld(FAILED.into()));
+    }
+
+    /// **A song the deck names without its tempo is not on it yet**: waited
+    /// for while it is fetched, and withheld once Spotify's refusal is
+    /// logged; named so before the load, it is asked for.
+    #[test]
+    fn a_song_named_without_its_tempo_is_not_loaded() {
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut named = holding(Some("want"), false);
+        named.decks[0].bpm = 0.0;
+        let new = || Some("a new refusal".to_string());
+        let mut l = load();
+        let press = Step::Press(vec![Button::Load(2)]);
+        assert_eq!(l.step(t0, &named, None, &given), press);
+        assert_eq!(l.step(t0 + s(5), &named, None, &given), Step::Waiting);
+        let mut given_up = l.clone();
+        assert_eq!(
+            given_up.step(t0 + s(30), &named, None, &given),
+            Step::Failed("deck 2 names Poison and has no tempo for it after 30 s".into())
+        );
+        assert_eq!(
+            l.step(t0 + s(6), &named, None, &new),
+            Step::Withheld(FAILED.into())
+        );
+        assert_eq!(
+            l.step(t0 + s(7), &holding(Some("want"), false), None, &given),
+            Step::Loaded
+        );
     }
 
     /// **"Load" is pressed only while rekordbox's memory has the song meant

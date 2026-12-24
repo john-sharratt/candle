@@ -1071,16 +1071,33 @@ impl<K: Keys> MidiHands<K> {
         Err(Fault::NoEffect(NOTHING.into()))
     }
 
-    /// Whatever row is selected in the list showing loaded to `deck`; the
-    /// row.
-    pub fn load_showing(&mut self, deck: u8) -> Result<Row, Fault> {
-        let row = self
-            .keys
-            .listed()
-            .and_then(|b| b.selected_row().cloned())
-            .ok_or_else(|| Fault::NotFound("a row selected in the list showing".into()))?;
-        self.load_selected(deck, &row)?;
-        Ok(row)
+    /// Whatever row is selected in the list showing loaded to `deck`: the
+    /// title and artist the deck then shows. Memory keeps a list's rows in
+    /// their own order and the row selected by its place on the screen, so
+    /// of a list sorted it names another row: the deck says which came.
+    pub fn load_showing(&mut self, deck: u8) -> Result<(String, String), Fault> {
+        let before = self.keys.refused();
+        let l = self.look(false)?;
+        free(&l, deck)?;
+        if self.keys.listed().and_then(|b| b.selected).is_none() {
+            return Err(Fault::NotFound("a row selected in the list showing".into()));
+        }
+        let was = l.deck(deck).cloned();
+        let changed = |l: &Look| l.deck(deck).is_some() && l.deck(deck) != was.as_ref();
+        let load = Button::Load(deck);
+        for _ in 0..PRESSES {
+            self.press(load)?;
+            let shown = self.shows(LOAD_SHOWS_MS, false, &changed)?;
+            if let Some(song) = shown.and_then(|l| l.deck(deck).cloned()) {
+                self.analysed(deck, &song.0, &before)?;
+                return Ok(song);
+            }
+            self.given(&before)?;
+        }
+        Err(Fault::NoEffect(format!(
+            "{} pressed {PRESSES} times",
+            Control::Button(load)
+        )))
     }
 
     /// The selected row of the list showing, `row`, loaded to `deck` as
@@ -1458,8 +1475,11 @@ mod tests {
         h.load_target(&parse("Spotify/NYE 2027/Rihanna").unwrap(), 2)
             .unwrap();
         let before = h.keys.pressed.len();
-        let r = h.load_showing(1).unwrap();
-        assert_eq!(r.title, "Love Without Tragedy");
+        let (title, artist) = h.load_showing(1).unwrap();
+        assert_eq!(
+            (title.as_str(), artist.as_str()),
+            ("Love Without Tragedy", "Rihanna")
+        );
         assert_eq!(deck(&h, 1), Some("Love Without Tragedy"));
         assert_eq!(h.keys.pressed[before..], [Button::Load(1)]);
     }

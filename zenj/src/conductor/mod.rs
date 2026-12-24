@@ -110,6 +110,8 @@ pub struct State {
     /// The track the last load failed for, after the loader's tries, until
     /// another load is asked for: the brain gives it up (§7.2).
     pub failed: Option<TrackId>,
+    /// Whether it failed because Spotify did not give the song.
+    pub withheld: bool,
     pub fault: Option<String>,
     /// Whether the virtual controller's port is open.
     pub hands_open: bool,
@@ -389,7 +391,9 @@ impl Conductor {
         if let Some(l) = d.load.as_mut() {
             let browser = self.browser.load();
             let refusal = || self.refusals.last();
-            match l.step(now, &snap, browser.as_ref().as_ref(), &refusal) {
+            let step = l.step(now, &snap, browser.as_ref().as_ref(), &refusal);
+            let withheld = matches!(step, Step::Withheld(_));
+            match step {
                 Step::Press(buttons) => {
                     let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
                     self.send(&sends);
@@ -406,12 +410,13 @@ impl Conductor {
                     });
                     d.load = None;
                 }
-                Step::Failed(why) => {
+                Step::Failed(why) | Step::Withheld(why) => {
                     self.events
                         .push(Kind::Fault, format!("a load failed: {why}"));
                     let track = l.track.clone();
                     self.publish(|s| {
                         s.loading = None;
+                        s.withheld = withheld;
                         s.fault = Some(why);
                         s.failed = Some(track);
                     });
