@@ -272,15 +272,12 @@ impl Effects for World {
 
     fn load(&self, wanted: Wanted, deck: u8, done: Done) {
         self.with_keys("a load", done, move |h| {
-            let row = match &wanted {
-                Wanted::At(target) => h.load_target(target, deck),
+            let (title, artist) = match &wanted {
+                Wanted::At(target) => h.load_target(target, deck).map(|r| (r.title, r.artist)),
                 Wanted::Selected => h.load_showing(deck),
             }
             .map_err(|f| f.to_string())?;
-            Ok(format!(
-                "{wanted} to deck {deck}: {} — {}",
-                row.artist, row.title
-            ))
+            Ok(format!("{wanted} to deck {deck}: {artist} — {title}"))
         });
     }
 

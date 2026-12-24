@@ -764,7 +764,8 @@ research agree on:
 
 `zenj_mix` mixes whatever waits on the other deck into the track on air, now: the plan for the pair
 as rekordbox's collection knows them, armed, with ZenJ holding the decks until a touch hands them
-back. The watchdog takes an armed plan as the next being ready, whoever loaded it.
+back. The waiting track is the night's next from then on, so nothing is chosen or loaded over it. The
+watchdog takes an armed plan as the next being ready, whoever loaded it.
 
 ## 6. Hands
 
@@ -870,7 +871,8 @@ on BlackWorld on 2026-12-23 six loads became 18 refusals. So the last refusal lo
 saying why. How long the limit lasts is not said: the log's `remainingSec` is always 0. Any other
 `DOWNLOAD_ERROR` ends the load the same way: on 2026-12-24, an hour after a set had played, every
 song was fetched whole and its key not given (`KeyFetchError`, `error=4`; the screen's red "Track
-Loading Error").
+Loading Error"). rekordbox's memory names such a song on its deck all the same, with no tempo, so a
+song is on its deck only once the deck has its tempo; named without one it is waited for, 30 s at most.
 
 **The preparation** mends whatever state the browser was left in — another source, another playlist, a closed folder —
 and a dialog rekordbox raises partway (the analysis settings a first streamed track asks for, a
@@ -1148,6 +1150,7 @@ music.
 | A request is not on TIDAL | Answered, not dropped: "not on TIDAL — closest: …" on the screen and in the chat |
 | Deck reader is blind (§4.2) | ZenJ mixes nothing while it is; the deck on air plays on, and ZenJ mixes again once the reader sees |
 | A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
+| Spotify gives no songs (§6.2, `brain::outage`) | The first song not given is given up for another; from the second in a row the next is kept, and asked for again after 20 s, 1, 3 and then every 10 minutes until one loads |
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
