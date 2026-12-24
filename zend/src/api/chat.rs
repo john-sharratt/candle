@@ -259,6 +259,9 @@ pub async fn completions(
         if !ownership::may_open(&conv_id, &headers, session.roles()) {
             return ownership::not_found();
         }
+        if session.is_archived(&conv_id) {
+            return archived();
+        }
         // The turn's operations tools read the cluster as whoever sent it
         // (`docs/zen_tool_reach.md` §4.1).
         session.mcp().ops().note_dialogue_person(
@@ -306,6 +309,27 @@ fn missing_conv_id() -> Response {
                 "type": "invalid_request_error",
                 "param": "conv_id",
                 "code": "missing_conv_id",
+            }
+        })),
+    )
+        .into_response()
+}
+
+/// `410` for a turn on an archived conversation.
+///
+/// Archiving is one-way: the conversation's K/V and recurrent state are shed
+/// and its text is kept to read, so a turn on it has nothing to continue from. Not a `409`, which the gateway
+/// reads as another member holding the key and answers as worth asking again.
+fn archived() -> Response {
+    (
+        StatusCode::GONE,
+        Json(serde_json::json!({
+            "error": {
+                "message": "this conversation is archived: it can be read and takes no more \
+                            turns. Start another under a new conv_id.",
+                "type": "invalid_request_error",
+                "param": "conv_id",
+                "code": "conversation_archived",
             }
         })),
     )
@@ -721,6 +745,18 @@ mod collect_tests {
         let status = res.status();
         let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    /// **A turn on an archived conversation is a `410`** that names the reason,
+    /// not a failure part way through a turn.
+    #[tokio::test]
+    async fn an_archived_conversation_is_gone() {
+        let res = archived();
+        assert_eq!(res.status(), StatusCode::GONE);
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "conversation_archived");
+        assert_eq!(body["error"]["param"], "conv_id");
     }
 
     /// **A collected turn the engine failed is a `500`**, its message the

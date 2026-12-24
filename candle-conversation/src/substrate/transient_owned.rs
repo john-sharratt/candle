@@ -248,9 +248,29 @@ impl Substrate {
         self.owned_sections.of(owner)
     }
 
-    /// The section `owner` owns under `name`.
+    /// The section `owner` owns under `name`, while it has K/V to read.
+    ///
+    /// **A name outlives what it names.** A knowledge-base member is named by
+    /// its file's version and lines, and the same version sealed again at
+    /// another address — here, or on another member of the cluster — ends the
+    /// generation this name's section was sealed in. The resident copy serves
+    /// on, and once it is shed nothing is left to lift: the name then resolves
+    /// to nothing, so a reader passes over the file and the ingest's pass, which
+    /// finds it no longer held, restores it from the stream its record names.
     pub fn owned_section_named(&self, owner: TimelineId, name: &str) -> Option<SectionId> {
-        self.owned_sections.named(owner, name)
+        self.owned_sections
+            .named(owner, name)
+            .filter(|&section| !self.section_is_spent(section))
+    }
+
+    /// Whether `section` was sealed and can be read no more: its generation has
+    /// ended, no later one stands, and neither memory tier holds a copy.
+    fn section_is_spent(&self, section: SectionId) -> bool {
+        let Some(entry) = self.sections.get(&section) else {
+            return false;
+        };
+        let held = self.residences.get(entry.residence);
+        !held.has_hot() && !held.has_warm() && self.is_section_tombstoned(held.stream_id)
     }
 
     /// Release one owned section: forget `owner`'s claim, end its stream's

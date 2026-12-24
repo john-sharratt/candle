@@ -163,14 +163,6 @@ impl ZendSession {
         conv_order::by_last_use(entries)
     }
 
-    /// Archive a conversation — one-way. Sets the archived lifecycle flag and
-    /// marks the timeline for `TextOnly` distillation, so the next compaction
-    /// sheds its KV chunks + signatures + projections and leaves a read-only
-    /// text record. There is no unarchive: distillation is lossy (the KV is
-    /// gone), so an archived conversation can't be resumed. Its journal keeps
-    /// its entries, and the text behind them is ceased: no tool runs on an
-    /// archived conversation again. Returns `None` when the model isn't loaded
-    /// yet.
     /// Whether this daemon holds the conversation `conv_id`: registered, and not
     /// deleted. Archiving or deleting one it does not hold changes nothing, so
     /// the routes answer it as not found rather than as done. `None` while the
@@ -185,6 +177,24 @@ impl ZendSession {
         )
     }
 
+    /// Whether `conv_id` is archived, and so takes no more turns
+    /// ([`Self::archive_conversation`]). `false` while the model is not loaded.
+    pub fn is_archived(&self, conv_id: &str) -> bool {
+        self.loaded().is_some_and(|state| {
+            state
+                .engine
+                .is_conversation_archived(conversation_timeline(conv_id))
+        })
+    }
+
+    /// Archive a conversation — one-way. Sets the archived lifecycle flag and
+    /// marks the timeline for `TextOnly` distillation, so the next compaction
+    /// sheds its KV chunks + signatures + projections and leaves a read-only
+    /// text record. There is no unarchive: distillation is lossy (the KV is
+    /// gone), so an archived conversation can't be resumed. Its journal keeps
+    /// its entries, and the text behind them is ceased: no tool runs on an
+    /// archived conversation again. Returns `None` when the model isn't loaded
+    /// yet.
     pub fn archive_conversation(&self, conv_id: &str) -> Option<EngineResult<()>> {
         let (state, timeline, distilled) = self.distill_archived(conv_id)?;
         let engine = &state.engine;

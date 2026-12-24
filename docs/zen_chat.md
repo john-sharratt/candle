@@ -230,7 +230,8 @@ web UI made names no owner and opens for an Admin alone. One the caller may not
 open, and one that is not there, are answered alike, so a refusal never says a
 conversation exists. A task's conversation (`mcp:…`) is refused and pointed at
 `repo_task_reply`, since a turn sent past its worker would leave the worker's
-state behind; an archived conversation takes no turn.
+state behind; an archived conversation takes no turn: `POST /v1/chat/completions` naming one
+is `410 conversation_archived`.
 
 A send is refused while the conversation answers — a turn live on the member
 asked, or the claim held by another — naming `zen_chat_read`. A send waits up to
