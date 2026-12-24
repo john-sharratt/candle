@@ -1071,6 +1071,18 @@ impl<K: Keys> MidiHands<K> {
         Err(Fault::NoEffect(NOTHING.into()))
     }
 
+    /// Whatever row is selected in the list showing loaded to `deck`; the
+    /// row.
+    pub fn load_showing(&mut self, deck: u8) -> Result<Row, Fault> {
+        let row = self
+            .keys
+            .listed()
+            .and_then(|b| b.selected_row().cloned())
+            .ok_or_else(|| Fault::NotFound("a row selected in the list showing".into()))?;
+        self.load_selected(deck, &row)?;
+        Ok(row)
+    }
+
     /// The selected row of the list showing, `row`, loaded to `deck` as
     /// [`MidiHands::load`] loads a playlist's. Pressed even when the deck
     /// shows a song so titled: that may be another recording.
@@ -1436,6 +1448,20 @@ mod tests {
             )
             .to_string()
         );
+    }
+
+    /// **The row selected in the list showing goes to a deck as it is**, no
+    /// key but the load pressed.
+    #[test]
+    fn the_row_selected_is_loaded() {
+        let mut h = hands();
+        h.load_target(&parse("Spotify/NYE 2027/Rihanna").unwrap(), 2)
+            .unwrap();
+        let before = h.keys.pressed.len();
+        let r = h.load_showing(1).unwrap();
+        assert_eq!(r.title, "Love Without Tragedy");
+        assert_eq!(deck(&h, 1), Some("Love Without Tragedy"));
+        assert_eq!(h.keys.pressed[before..], [Button::Load(1)]);
     }
 
     /// **A survey reads every playlist of both a source's tabs into the

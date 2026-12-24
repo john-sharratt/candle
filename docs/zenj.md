@@ -976,7 +976,9 @@ sources are matched by name with case aside.
 
 **Loads asked for** go through the brain (`Ask::Load`, `zenj_load`), whoever holds the decks: the
 deck refused while it plays, and the browser refused while it works for something else — it is one
-cursor, so the next track's preparation, a load asked for and a survey take turns. A survey
+cursor, so the next track's preparation, a load asked for and a survey take turns. A file of
+rekordbox's own collection is on no source's playlist, so it is loaded as the row selected in the list
+showing (`zenj_load` with `selected`), and mixed (`zenj_mix`) from rekordbox's own analysis of it. A survey
 (`Ask::Survey`) answers as it starts and says its outcome as an event. `zenj browse` runs the same
 steps from the command line, each said with what memory shows after it.
 
@@ -1427,7 +1429,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_look` | a picture of rekordbox's window as it is now, as a PNG image block after the text (`rekordbox::shot`): the window draws itself with `PrintWindow`'s full content, so it is pictured whole behind other windows; over the 30 ms rule, as it draws a window |
 | `zenj_screen` | rekordbox's screen read and worked (§6.4): `read` its words with their boxes, `look` at a region at full size, `click` a point or the words named, `wheel`, `type`, `key`; posted to its window, the pointer unmoved; over the 30 ms rule, as it draws and reads windows |
 | `zenj_inventory` | what rekordbox's browser holds, as the browse keys read it (§6.2): each source's playlists with their rows' count, or the rows a query's words find, each with the target that loads it |
-| `zenj_load` | a song loaded to deck 1 or 2 by where it is — a target, `Spotify/NYE 2027/Rihanna` — or by words the inventory finds; answered once the deck shows it, a deck that plays refused; over the 30 ms rule, as a playlist takes seconds to fetch |
+| `zenj_load` | a song loaded to deck 1 or 2 by where it is — a target, `Spotify/NYE 2027/Rihanna` — by words the inventory finds, or the row selected in the list showing (`selected`); answered once the deck shows it, a deck that plays refused; over the 30 ms rule, as a playlist takes seconds to fetch |
 | `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; or one Spotify `playlist`, or the `songs` given by id, studied, each loaded one by one to be analysed (§4.1), until `stop`; answered as it starts, its outcome an event |
 | `zenj_playlist` | a playlist played through strictly as listed, from row `from` (§5.4), in place of the choosing; needs a person's yes (`confirmed`), as it makes ZenJ the DJ; `stop` lets it go; answered once its rows are read, over the 30 ms rule |
 

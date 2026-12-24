@@ -138,7 +138,7 @@ impl Rekordbox {
     }
 
     /// The row selected in the open playlist.
-    fn selected_track(&self) -> Option<TrackId> {
+    pub fn selected_track(&self) -> Option<TrackId> {
         let list = self.playlists.get(self.open.as_ref()?)?;
         list.get(self.selected?).cloned()
     }

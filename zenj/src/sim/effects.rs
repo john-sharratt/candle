@@ -34,7 +34,7 @@ use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::load::ready_to_load;
 use crate::rekordbox::scenario::midi_hands::Surveyed;
 use crate::rekordbox::scenario::runner::run;
-use crate::rekordbox::scenario::target::{pick, Target};
+use crate::rekordbox::scenario::target::{pick, Target, Wanted};
 use crate::zen::Zen;
 
 /// The real Zen, asked from a simulated night on a runtime of its own.
@@ -162,6 +162,24 @@ fn load_target(rb: &mut Rekordbox, target: &Target, deck: u8) -> Result<String, 
     }
 }
 
+/// The row selected in `rb`'s open playlist loaded to `deck`, said.
+fn load_showing(rb: &mut Rekordbox, deck: u8) -> Result<String, String> {
+    let row = rb
+        .browser()
+        .and_then(|b| b.selected_row().cloned())
+        .ok_or("no row is selected")?;
+    let track = rb.selected_track().ok_or("no row is selected")?;
+    match rb.load(deck, &track) {
+        true => Ok(format!(
+            "{} to deck {deck}: {} — {}",
+            Wanted::Selected,
+            row.artist,
+            row.title
+        )),
+        false => Err(format!("deck {deck} did not take the row selected")),
+    }
+}
+
 impl Effects for SimEffects {
     /// The real Zen asked, the virtual clock held until it answers; the
     /// answer reaches the brain once the virtual clock has moved on by as
@@ -225,14 +243,17 @@ impl Effects for SimEffects {
 
     /// The target's playlist opened, its row picked and loaded, as the keys
     /// take: the playlist's name as the simulated rekordbox keeps it, the
-    /// source aside.
-    fn load(&self, target: Target, deck: u8, done: Done) {
+    /// source aside; or the row selected loaded as it is.
+    fn load(&self, wanted: Wanted, deck: u8, done: Done) {
         let rb = self.rekordbox.clone();
         self.after(
             LOAD_MS,
             Box::new(move || {
                 let mut rb = rb.lock().unwrap_or_else(|e| e.into_inner());
-                done(load_target(&mut rb, &target, deck));
+                done(match &wanted {
+                    Wanted::At(target) => load_target(&mut rb, target, deck),
+                    Wanted::Selected => load_showing(&mut rb, deck),
+                });
             }),
         );
     }
@@ -298,6 +319,10 @@ mod tests {
             load_target(&mut rb, &parse("spotify/Nowhere/#0").unwrap(), 1),
             Err("\"Nowhere\" in Spotify".into())
         );
+        assert_eq!(rb.decks[0].track, None);
+        let said = load_showing(&mut rb, 1).unwrap();
+        assert!(said.starts_with("the row selected to deck 1: "), "{said}");
+        assert_eq!(rb.decks[0].track.as_ref(), Some(&a.id));
     }
 
     /// **A playlist's rows are read as its browser shows them**, by the

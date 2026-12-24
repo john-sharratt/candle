@@ -41,7 +41,7 @@ use crate::live::{DeckView, Live, LoopView, NextView};
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
 use crate::rekordbox::scenario::goal::Song;
-use crate::rekordbox::scenario::target::Target;
+use crate::rekordbox::scenario::target::Wanted;
 
 /// How often the brain looks.
 pub const PERIOD: Duration = Duration::from_millis(500);
@@ -117,10 +117,10 @@ pub enum Ask {
     Mix {
         reply: oneshot::Sender<String>,
     },
-    /// The song `target` names loaded to `deck` through the browser,
-    /// whoever has the decks: answered once it is on the deck, or why not.
+    /// The song `wanted` loaded to `deck` through the browser, whoever has
+    /// the decks: answered once it is on the deck, or why not.
     Load {
-        target: Target,
+        wanted: Wanted,
         deck: u8,
         reply: oneshot::Sender<String>,
     },
@@ -443,7 +443,7 @@ impl Brain {
                 let _ = reply.send(said);
             }
             Ask::Load {
-                target,
+                wanted,
                 deck,
                 reply,
             } => {
@@ -453,9 +453,9 @@ impl Brain {
                         let _ = reply.send(no);
                     }
                     None => {
-                        let what = format!("{target} to deck {deck}");
+                        let what = format!("{wanted} to deck {deck}");
                         let done = browsed(&self.preparing, &self.events, what, Some(reply));
-                        self.effects.load(target, deck, done);
+                        self.effects.load(wanted, deck, done);
                     }
                 }
             }
@@ -596,7 +596,7 @@ impl Brain {
                 let done = browsed(&self.preparing, &self.events, what, None);
                 let (through, events) = (self.through.clone(), self.events.clone());
                 self.effects.load(
-                    target,
+                    Wanted::At(target),
                     deck,
                     Box::new(move |r| {
                         let ok = r.is_ok();
