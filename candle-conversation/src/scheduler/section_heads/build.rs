@@ -19,9 +19,10 @@ use super::super::projection_assembler::kb_sections;
 use super::super::*;
 use super::chain::{Chain, HeadKey};
 use super::overlay::aligned;
+use super::prefill::Lane;
 use super::runs::{Run, IDLE_RUNS, RUN_SECTIONS};
 use super::store::{PlacedHeads, UNPLACED_BYTES};
-use super::HEAD_KV_LAYERS;
+use super::{HEADS_REST, HEAD_KV_LAYERS};
 use crate::persistence::streams::StreamId;
 use crate::projection::SubstrateRef;
 
@@ -118,11 +119,13 @@ impl Scheduler {
         let Some(root) = root else {
             return;
         };
-        let was = self
-            .slot_projection_state
-            .get_mut(&slot)
-            .map(|s| std::mem::take(&mut s.heads))
-            .unwrap_or_default();
+        // They stay the slot's while it is read on, for what relief a pass
+        // meets to see them placed.
+        let was = {
+            let state = self.slot_projection_state.entry(slot).or_default();
+            state.heads_asked = Some(Instant::now());
+            state.heads.clone()
+        };
         let placed = self.placed_sections(slot, conversation, segments, &was);
         let mut heads: PlacedHeads = placed
             .iter()
@@ -130,12 +133,12 @@ impl Scheduler {
             .collect();
         self.head_placed(slot, conversation, &root, &placed, &mut heads);
         self.section_heads.touch(heads.values().copied());
-        self.slot_projection_state.entry(slot).or_default().heads = heads;
-        let placed = self.placed_heads(Some(slot));
+        let state = self.slot_projection_state.entry(slot).or_default();
+        state.heads = heads;
+        state.heads_asked = Some(Instant::now());
+        let placed = self.placed_heads();
         self.section_heads.trim(&placed, UNPLACED_BYTES);
-        let mut idle: HashSet<SequenceId> = self.head_runs.slots().collect();
-        idle.retain(|&s| s != slot && self.slot_idle(s));
-        let runs = self.head_runs.take_idle(|s| idle.contains(&s), IDLE_RUNS);
+        let runs = self.take_idle_runs(IDLE_RUNS);
         self.release_runs(runs);
     }
 
@@ -307,22 +310,122 @@ impl Scheduler {
     /// longer what its chain says.
     fn read_on(
         &mut self,
-        mut run: Run,
+        run: Run,
         conversation: &Conversation,
         root: &HeadRoot,
         sections: &[Placed],
         heads: &mut PlacedHeads,
     ) -> Result<(Run, usize), Unmade> {
         let ids: Vec<SectionId> = sections.iter().map(|p| p.id).collect();
+        let mut lanes = [Lane {
+            run,
+            conversation: conversation.clone(),
+            level: root.level,
+            sections: sections.to_vec(),
+            heads: PlacedHeads::default(),
+            read: 0,
+        }];
         let outcome = self
             .bring_hot(conversation, &ids)
-            .and_then(|()| self.read_heads(&mut run, conversation, root.level, sections, heads));
+            .and_then(|()| self.read_lanes(&mut lanes));
+        let [lane] = lanes;
+        heads.extend(lane.heads);
         match outcome {
-            Ok(()) => Ok((run, sections.len())),
+            Ok(()) => Ok((lane.run, lane.read)),
             Err(e) => {
-                self.release_runs(Some(run));
+                self.release_runs(Some(lane.run));
                 Err(e)
             }
+        }
+    }
+
+    /// Read side by side what each of `asks` — a slot and the segments it is
+    /// about to be laid out from — brings to its run, so that each one's own
+    /// [`Self::place_heads`] finds its heads held. A slot with no run is left
+    /// to it, and so is every slot when only one brings anything.
+    pub(in super::super) fn read_together(
+        &mut self,
+        asks: &[(SequenceId, Conversation, Vec<ProjectionSegment>)],
+    ) {
+        let mut slots: Vec<SequenceId> = Vec::new();
+        let mut entering: Vec<(Conversation, u8, Vec<Placed>)> = Vec::new();
+        for (slot, conversation, segments) in asks {
+            let level = self
+                .head_roots
+                .iter()
+                .find(|(s, _)| s.is(conversation))
+                .map(|(_, r)| r.level);
+            let (Some(level), true) = (level, self.head_runs.reads_on(*slot)) else {
+                continue;
+            };
+            let was = self.heads_of(*slot);
+            let entered: Vec<Placed> = self
+                .placed_sections(*slot, conversation, segments, &was)
+                .into_iter()
+                .filter(|p| p.held.is_none())
+                .collect();
+            if !entered.is_empty() && !slots.contains(slot) {
+                slots.push(*slot);
+                entering.push((conversation.clone(), level, entered));
+            }
+        }
+        if slots.len() < 2 {
+            return;
+        }
+        let began = Instant::now();
+        let brought = entering.iter().try_for_each(|(conversation, _, sections)| {
+            let ids: Vec<SectionId> = sections.iter().map(|p| p.id).collect();
+            self.bring_hot(conversation, &ids)
+        });
+        let mut lanes: Vec<Lane> = Vec::with_capacity(slots.len());
+        let mut riders: Vec<SequenceId> = Vec::with_capacity(slots.len());
+        for (slot, (conversation, level, sections)) in slots.into_iter().zip(entering) {
+            if let Some(run) = self.head_runs.take(slot) {
+                riders.push(slot);
+                lanes.push(Lane {
+                    run,
+                    conversation,
+                    level,
+                    sections,
+                    heads: PlacedHeads::default(),
+                    read: 0,
+                });
+            }
+        }
+        let outcome = brought.and_then(|()| self.read_lanes(&mut lanes));
+        let (n, read) = (
+            lanes.len(),
+            lanes.iter().map(|l| l.heads.len()).sum::<usize>(),
+        );
+        for (slot, lane) in riders.into_iter().zip(lanes) {
+            // What was read stands, whatever failed after it.
+            let state = self.slot_projection_state.entry(slot).or_default();
+            state.heads.extend(lane.heads);
+            state.heads_asked = Some(Instant::now());
+            let old = match &outcome {
+                Ok(()) => self.head_runs.keep(slot, lane.run),
+                Err(_) => Some(lane.run),
+            };
+            self.release_runs(old);
+        }
+        match outcome {
+            Ok(()) => tracing::info!(
+                target: "candle_conversation::scheduler::section_heads",
+                slots = n,
+                read,
+                ms = began.elapsed().as_millis() as u64,
+                "section heads read together"
+            ),
+            Err(Unmade::NoRoom(why)) => tracing::warn!(
+                target: "candle_conversation::scheduler::section_heads",
+                slots = n,
+                "no room to read section heads together, each slot reads its own: {why}"
+            ),
+            Err(Unmade::Fault(e)) => tracing::error!(
+                target: "candle_conversation::scheduler::section_heads",
+                slots = n,
+                "section heads not read together, each slot reads its own: {e}"
+            ),
         }
     }
 
@@ -377,25 +480,47 @@ impl Scheduler {
             .unwrap_or_default()
     }
 
-    /// The heads of every slot that is not idle, and of `slot`, whose turn may
-    /// not have begun: those never let go of. An idle slot's are kept as any
-    /// other is, by their use, as its working set is.
-    fn placed_heads(&self, slot: Option<SequenceId>) -> HashSet<HeadKey> {
+    /// Whether nothing needs `slot`'s heads and run: it is idle, and no layout
+    /// has asked after them for [`HEADS_REST`].
+    ///
+    /// **Idle alone does not say so.** A turn being laid out again stands on no
+    /// view from the old one's going to the new one's carving, and one being
+    /// admitted has none yet; relief runs in between. On BlackWorld
+    /// (2026-12-25) it let a decoding conversation's go there, and each lost
+    /// one was read whole again, 46 to 67 sections at 15 to 20 s a time.
+    fn heads_rest(&self, slot: SequenceId) -> bool {
+        self.slot_idle(slot)
+            && self
+                .slot_projection_state
+                .get(&slot)
+                .and_then(|s| s.heads_asked)
+                .is_none_or(|at| at.elapsed() >= HEADS_REST)
+    }
+
+    /// Take the runs no slot needs, past the `kept` last put back.
+    fn take_idle_runs(&mut self, kept: usize) -> Vec<Run> {
+        let mut idle: HashSet<SequenceId> = self.head_runs.slots().collect();
+        idle.retain(|&s| self.heads_rest(s));
+        self.head_runs.take_idle(|s| idle.contains(&s), kept)
+    }
+
+    /// The heads of every slot that needs its own ([`Self::heads_rest`]): never
+    /// let go of. Another's are kept as any head is, by their use, as its
+    /// working set is.
+    fn placed_heads(&self) -> HashSet<HeadKey> {
         self.slot_projection_state
             .iter()
-            .filter(|&(&s, _)| Some(s) == slot || !self.slot_idle(s))
+            .filter(|&(&s, _)| !self.heads_rest(s))
             .flat_map(|(_, state)| state.heads.values().copied())
             .collect()
     }
 
     /// Let go of every head and run no slot at work needs; the bytes let go of.
     pub(in super::super) fn shed_heads(&mut self) -> u64 {
-        let mut idle: HashSet<SequenceId> = self.head_runs.slots().collect();
-        idle.retain(|&s| self.slot_idle(s));
-        let runs = self.head_runs.take_idle(|s| idle.contains(&s), 0);
+        let runs = self.take_idle_runs(0);
         let stores = runs.len() as u64 * self.recurrent_cost();
         self.release_runs(runs);
-        let placed = self.placed_heads(None);
+        let placed = self.placed_heads();
         stores + self.section_heads.trim(&placed, 0)
     }
 

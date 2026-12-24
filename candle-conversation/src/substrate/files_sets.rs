@@ -137,7 +137,7 @@ impl Substrate {
 
     /// A reprojection boundary of `target`'s range, ahead of the projection
     /// that orders it: `leaving` leave until the next question
-    /// ([`FilesSet::evict`]), and the weakest go until there is room for what
+    /// ([`FilesSet::evict_unread`]), and the weakest go until there is room for what
     /// the steps before the next boundary bring ([`FilesSet::make_room`]). How
     /// many left.
     pub fn files_clear_room(&mut self, target: TimelineId, leaving: &[SectionKey]) -> usize {
@@ -145,7 +145,7 @@ impl Substrate {
             return 0;
         };
         let set = Arc::make_mut(set);
-        set.evict(leaving) + set.make_room()
+        set.evict_unread(leaving) + set.make_room()
     }
 
     /// Keep `files`, read by `target`'s turn, from being placed until its

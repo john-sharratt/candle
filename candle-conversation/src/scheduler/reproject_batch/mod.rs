@@ -175,6 +175,16 @@ impl Scheduler {
         self.wave_stats
             .reproject_batches
             .note(observed.len(), served);
+        // What the new layouts bring is read in shared passes first.
+        let asks: Vec<_> = observed
+            .iter()
+            .zip(&projected)
+            .filter_map(|(o, p)| {
+                let slot = self.turn_views.get(&o.view_id)?.parent_id;
+                Some((slot, o.policy.substrate.clone(), p.segments.clone()))
+            })
+            .collect();
+        self.read_together(&asks);
         observed
             .into_iter()
             .zip(projected)

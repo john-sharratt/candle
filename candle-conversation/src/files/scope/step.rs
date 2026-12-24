@@ -60,7 +60,8 @@ impl RangeScope {
 
     /// Admit every candidate out of scope at or above the entry bar by its
     /// step `rate`, strongest first, each into what is free, so nothing placed
-    /// leaves for it; one that does not fit waits. The sections that entered.
+    /// leaves for it, until `room` tokens have entered: one enters while less
+    /// than that has. One that does not enter waits. The sections that entered.
     /// **A section that enters brings its `group`** (`files::groups`): each of
     /// the other sections of its part of the file that fits.
     pub fn admit(
@@ -69,6 +70,7 @@ impl RangeScope {
         group: impl Fn(SectionKey) -> Vec<Candidate>,
         candidates: &[Candidate],
         bars: &Bars,
+        room: usize,
     ) -> Vec<SectionKey> {
         let mut strong: Vec<(Candidate, f32)> = candidates
             .iter()
@@ -83,7 +85,7 @@ impl RangeScope {
         let mut entering: Vec<Candidate> = Vec::new();
         let mut tokens = 0;
         let mut take = |c: Candidate| {
-            let fits = tokens + c.tokens <= free;
+            let fits = tokens < room && tokens + c.tokens <= free;
             if fits && entering.iter().all(|e| e.key != c.key) {
                 tokens += c.tokens;
                 entering.push(c);
@@ -146,9 +148,30 @@ mod tests {
             |_| Vec::new(),
             &[c(6, 1), c(5, 15), c(4, 25), c(3, 10)],
             &Bars::DEFAULT,
+            usize::MAX,
         );
         assert_eq!(entered, vec![SectionKey(3), SectionKey(5)]);
         assert_eq!(keys(&s), vec![3, 5, 1, 2]);
+    }
+
+    /// **Entries stop once the step's room is taken, the strongest first**: of
+    /// a (900), b (800) and c (700), 10 tokens each, 15 of room lets a in, then
+    /// b, which passes it, and c waits though the range has 60 free.
+    #[test]
+    fn entries_stop_once_the_room_is_taken() {
+        let mut s = RangeScope::new(80);
+        let rate = |k: SectionKey| 1000.0 - 100.0 * k.0 as f32;
+        let entered = s.admit(
+            rate,
+            |_| Vec::new(),
+            &[c(3, 10), c(1, 10), c(2, 10)],
+            &Bars {
+                entry: 0.0,
+                ..Bars::DEFAULT
+            },
+            15,
+        );
+        assert_eq!(entered, vec![SectionKey(1), SectionKey(2)]);
     }
 
     /// A section of file 7 starting at line `first`.
@@ -173,7 +196,13 @@ mod tests {
             12 => vec![of7(11, 20, 1), of7(13, 20, 401), of7(14, 20, 601)],
             _ => Vec::new(),
         };
-        let entered = s.admit(|_| 900.0, group, &[of7(12, 20, 201)], &Bars::DEFAULT);
+        let entered = s.admit(
+            |_| 900.0,
+            group,
+            &[of7(12, 20, 201)],
+            &Bars::DEFAULT,
+            usize::MAX,
+        );
         assert_eq!(
             entered,
             vec![SectionKey(12), SectionKey(11), SectionKey(13)]

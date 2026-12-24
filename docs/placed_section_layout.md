@@ -214,17 +214,22 @@ section behind the change computed again.
   question, and its sections never leave.
 - **What the decode asks for arrives at once.** A section that comes into scope
   at a step enters what is free on that step and is readable from the next.
-  Nothing leaves for it.
+  Nothing leaves for it. Between two boundaries a sixty-fourth of the range may
+  enter so, about two sections, the strongest first (`ENTRY_SHARE`): each one's
+  head is read for it, and an unbounded entry feeds itself, every weak file
+  thinning the share the next has to hold.
 - **What leaves is the weakest.** Each section's **hit momentum** is an
   exponential average of its hit rate (§3.4; `files/scope/momentum.rs`): its
   first rate this question taken whole, then a quarter of the way toward its
   rate each step (`MOMENTUM_KEEP` 0.75), started afresh by a new question. At
-  each reprojection boundary a section that fell out of scope leaves, and the
-  weakest go until a sixteenth of the range is free (`ROOM_SHARE`,
+  each reprojection boundary the sections that fell out of scope leave, weakest
+  first, then the weakest of the rest, until a sixteenth of the range is free
+  and no further (`ROOM_SHARE`, `FilesSet::evict_unread`,
   `FilesSet::make_room`), so a full range gives up a little each cadence. A
   boundary's own picks send out the weakest that is neither picked nor read for
-  what does not fit, at the opening alone; after it only what a tool asked for
-  enters at a boundary, and the rest of the set waits to be read
+  what does not fit, at the opening alone; after it what a tool asked for enters
+  at a boundary, and the best of what the reasoning's last window chose, up to
+  a sixty-fourth of the range; the rest of the set waits to be read
   (`FilesSet::fill_range`). A mandatory section never leaves,
   nor a file's head before its file. The range then closes over the holes.
 - **What the decode is reading is locked in.** Each placed file's momentum is

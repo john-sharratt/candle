@@ -69,8 +69,9 @@ newcomers at the far end, and reordered as the reading moved: 73–83% of an ord
 survived a relayout counted from the question's end and 3–20% counted from the
 front, so nearly every head would have been made again at nearly every relayout.
 
-Once a question's range is open, only what the decode reads hard enough, or a
-tool asked for, enters it. The rest of the set waits beside the range.
+Once a question's range is open, what enters it is what the decode reads hard
+enough, what a tool asked for, and the best of each reasoning window's choice,
+and no more than about two sections between one boundary and the next. The rest of the set waits beside the range.
 
 ### 3.2 What is shared
 
@@ -110,6 +111,15 @@ ends its pass, so every head keeps the chunk windows its section was sealed in. 
 stored section can carry a trailing empty chunk on some layers alone; the layers
 are aligned before anything is laid over them.
 
+Runs ride one pass side by side, each a row of it, when several conversations owe
+a layout at one drain (`Scheduler::read_together`). It saves the fixed cost of a
+forward and no more: a pass costs its rows.
+
+A slot's heads and run are let go of only once it is idle and no layout has asked
+after them for a minute (`HEADS_REST`). Idle alone does not say so: a turn being
+laid out again stands on no view for a moment, and relief that ran there let a
+decoding conversation's go, 46 to 67 sections read again at 15 to 20 s a time.
+
 Nothing has a kernel of its own: a pass is a wave over the trunk, a sealed
 injection and the ingest's quantize. A pass the device has no room for ends the
 run; the sections left are placed as sealed and asked for again at the next
@@ -146,8 +156,24 @@ the same questions on the build before it the same day:
 | An answer file placed at the opening, in both (78) | 50.1% | 60.1% |
 
 27 questions scored better, 10 worse and 83 the same: +6.4 points, standard error
-2.8. An answer took 388 s against 168 s, at 8 conversations at once against 16:
-a long answer's range turns over hundreds of sections, and each entry is read.
+2.8. An answer took 388 s against 168 s.
+
+**What an answer costs is what enters its range.** That first version let a
+range turn over without limit, up to 471 sections in one answer. Clearing it a
+sixteenth at a time, letting about two sections in between boundaries, and
+keeping a working slot's heads (§4) took an answer to 118 s:
+
+| | Conversations at once | Seconds an answer | Answers a minute |
+|---|---|---|---|
+| Before section heads | 16 | 168 | not recorded |
+| Heads, turnover unbounded | 8 | 388 | 1.2 |
+| Heads, turnover bounded | 8 | 273 | 1.5 |
+| Heads, turnover bounded | 4 | **118** | **1.9** |
+
+Four at once finish more than eight: eight conversations' heads take ~4 GB, which
+sends experts off the card, and a pass that streams them back reads a section in
+0.43 s against 0.35 s. On the 72 questions the bounded version was asked, it
+scored 46.9%, 7.1 points over the build before heads (standard error 4.3).
 
 ## 6. What it does not do
 

@@ -100,6 +100,12 @@ pub struct FilesSet {
     pub opened: bool,
     /// The sections a tool's read asked for this question ([`Self::promote`]).
     pub asked: BTreeSet<SectionKey>,
+    /// The tokens the decode's own reads brought in since the last boundary
+    /// ([`Self::admit`], [`ENTRY_SHARE`]).
+    pub entered: usize,
+    /// What the reasoning's last window added to the set, until a projection
+    /// places any of it ([`Self::fill_range`]).
+    pub widened: BTreeSet<SectionKey>,
     /// A calibration run's lead section while it is held
     /// (`docs/calibration_experience.md` §2): first in the first reading's
     /// choice, seated at the top of the hit momentum, locked beside the
@@ -121,6 +127,13 @@ pub const CHOSEN_TOP: f32 = 1000.0;
 /// after it to fill ([`FilesSet::make_room`]): 22K of zend's 360K positions,
 /// about eight sections a reprojection cadence.
 pub const ROOM_SHARE: usize = 16;
+
+/// One part in this many of the range may enter between two boundaries once it
+/// is open: 5.6K of zend's 360K positions, about two sections. Each one's head
+/// is read behind every other, ~0.4 s on a busy card, for every conversation on
+/// it. Unbounded, entries fed on themselves: weak files thin the share an entry
+/// has to hold, and one step let 33 sections in (BlackWorld, 2026-12-25).
+pub const ENTRY_SHARE: usize = 64;
 
 /// `section`'s place in the order: its hit momentum on the 0–1000 band, or —
 /// not yet read by the index this question — its scan momentum taken off the
@@ -208,7 +221,9 @@ impl FilesSet {
                 },
             );
         }
-        fresh.iter().map(|(k, _, _)| *k).collect()
+        let joined: Vec<SectionKey> = fresh.iter().map(|(k, _, _)| *k).collect();
+        self.widened = joined.iter().copied().collect();
+        joined
     }
 
     /// Experience proposed `sections`, best first
@@ -299,6 +314,7 @@ impl FilesSet {
         self.chosen = false;
         self.opened = false;
         self.asked.clear();
+        self.widened.clear();
         self.by_experience.clear();
         if let Some(scope) = self.scope.as_mut() {
             scope.compact();
@@ -496,7 +512,8 @@ impl FilesSet {
         let (evicted, withheld) = (&self.evicted, &self.withheld);
         let may = |c: &Candidate| !evicted.contains(&c.key) && !withheld.contains(&c.file);
         let open: Vec<Candidate> = candidates.iter().filter(|c| may(c)).copied().collect();
-        scope.admit(
+        let room = (scope.positions / ENTRY_SHARE).saturating_sub(self.entered);
+        let entered = scope.admit(
             rate,
             |k| {
                 groups
@@ -505,7 +522,39 @@ impl FilesSet {
             },
             &open,
             bars,
-        )
+            room,
+        );
+        self.entered += entered
+            .iter()
+            .filter_map(|&k| scope.entry(k))
+            .map(|e| e.tokens)
+            .sum::<usize>();
+        entered
+    }
+
+    /// A boundary's sections the decode stopped reading, `unread`, leave,
+    /// weakest first, until [`ROOM_SHARE`] of the range stands empty
+    /// ([`Self::evict`]); how many left. The rest stay for the next boundary:
+    /// let go all at once, a quarter of the range left and was refilled every
+    /// cadence, and one answer read 471 sections in (BlackWorld, 2026-12-24).
+    pub fn evict_unread(&mut self, unread: &[SectionKey]) -> usize {
+        let mut weakest: Vec<SectionKey> = unread.to_vec();
+        weakest.sort_by(|a, b| {
+            let of = |k: &SectionKey| self.order_score(*k).unwrap_or(0.0);
+            of(a).total_cmp(&of(b)).then(a.cmp(b))
+        });
+        let mut left = 0;
+        for key in weakest {
+            let clear = self
+                .scope
+                .as_ref()
+                .is_none_or(|s| s.free() >= s.positions / ROOM_SHARE);
+            if clear {
+                break;
+            }
+            left += self.evict(&[key]);
+        }
+        left
     }
 
     /// A boundary's clearing: the weakest placed sections by
@@ -514,8 +563,10 @@ impl FilesSet {
     /// ([`RangeScope::make_room`]). None the decode is reading leaves
     /// ([`Self::keeps_place`]), nor a held lead. One that left has left as an
     /// evicted one has and stays out until the next question, so two sections
-    /// over the bar never trade places boundary after boundary. How many left.
+    /// over the bar never trade places boundary after boundary. The next steps'
+    /// entries are counted from here. How many left.
     pub fn make_room(&mut self) -> usize {
+        self.entered = 0;
         let held = self.held_lead();
         let Some(mut scope) = self.scope.take() else {
             return 0;
@@ -537,15 +588,32 @@ impl FilesSet {
     /// [`Self::order_score`] leave for what does not fit, but none of `picked`,
     /// none the decode is reading ([`Self::keeps_place`]) and no held lead.
     ///
-    /// **Once the range is open only what a tool asked for enters here**
-    /// ([`Self::promote`]): what the reasoning's windows and experience add to
-    /// the set stands ready beside the range, and the decode's own reads
-    /// decide whether it enters ([`Self::admit`]). Placed at every boundary
-    /// unasked, they laid a full range out 148 times in one 3,000-token answer
-    /// (BlackWorld, 2026-12-24), every newcomer's head computed.
+    /// **Once the range is open two things enter here**: what a tool asked for
+    /// ([`Self::promote`]), and the best of what the reasoning's last window
+    /// chose ([`Self::widen`]), up to [`ENTRY_SHARE`] of the range and into what
+    /// is free. The rest of the set stands ready beside the range, for the
+    /// decode's own reads to bring in ([`Self::admit`]). With everything a
+    /// window chose placed, one answer's range was laid out 148 times in 3,000
+    /// tokens; with nothing, no answer file was brought in while reasoning in
+    /// 69 questions (BlackWorld, 2026-12-24).
     pub fn fill_range(&self, scope: &mut RangeScope, picked: &[Candidate]) {
-        let asked = |c: &&Candidate| !self.opened || self.asked.contains(&c.key);
-        let picked: Vec<Candidate> = picked.iter().filter(asked).copied().collect();
+        let room = scope.positions / ENTRY_SHARE;
+        let mut taken = 0;
+        let widened: Vec<Candidate> = picked
+            .iter()
+            .filter(|c| self.opened && self.widened.contains(&c.key) && !scope.holds(c.key))
+            .take_while(|c| {
+                let enters = taken < room;
+                taken += c.tokens;
+                enters
+            })
+            .copied()
+            .collect();
+        let picked: Vec<Candidate> = picked
+            .iter()
+            .filter(|c| !self.opened || self.asked.contains(&c.key))
+            .copied()
+            .collect();
         let held = self.held_lead();
         let picks: BTreeSet<SectionKey> = picked.iter().map(|c| c.key).collect();
         scope.fill_over(
@@ -553,6 +621,7 @@ impl FilesSet {
             |k| self.order_score(k),
             |k| picks.contains(&k) || Some(k) == held || self.keeps_place(k),
         );
+        scope.fill(&widened);
     }
 
     /// `section`'s scan momentum in the set — what the fill chooses by — or
@@ -600,6 +669,9 @@ impl FilesSet {
 
     /// Remember `scope` as the range a projection placed.
     pub fn set_scope(&mut self, scope: RangeScope) {
+        if self.widened.iter().any(|&k| scope.holds(k)) {
+            self.widened.clear();
+        }
         self.scope = Some(scope);
         self.opened = true;
     }
@@ -854,7 +926,7 @@ mod tests {
     #[test]
     fn a_step_brings_the_group_but_not_its_evicted() {
         let mut set = FilesSet::default();
-        set.set_scope(RangeScope::new(100));
+        set.set_scope(RangeScope::new(1_280));
         set.evicted.insert(SectionKey(6));
         let of = |k: u64, first: u32| Candidate {
             key: SectionKey(k),
@@ -903,6 +975,27 @@ mod tests {
         assert!(set.places(a) && set.places(d) && !set.places(b));
         set.clear_withheld();
         assert!(set.evicted.is_empty() && !set.keeps_place(a));
+    }
+
+    /// **What the decode stopped reading leaves weakest first, and only until
+    /// the room is clear**: a full 160-range of ten 16-position
+    /// sections keeps 10 clear. b, c and d
+    /// unread at 30, 10 and 20: c goes, its 16 positions are enough, and b and
+    /// d stay. With room clear already nothing leaves.
+    #[test]
+    fn the_unread_leave_only_until_the_room_is_clear() {
+        let keys: Vec<SectionKey> = (0..10).map(SectionKey).collect();
+        let mut scope = RangeScope::new(160);
+        for &k in &keys {
+            scope.enter(Candidate::alone(k, 16), false);
+        }
+        let mut set = FilesSet::default();
+        set.set_scope(scope);
+        let [b, c, d] = [1, 2, 3].map(SectionKey);
+        set.observe_hits(&HashMap::from([(b, 30.0), (c, 10.0), (d, 20.0)]));
+        assert_eq!(set.evict_unread(&[b, c, d]), 1);
+        assert!(!set.places(c) && set.places(b) && set.places(d));
+        assert_eq!(set.evict_unread(&[b, d]), 0);
     }
 
     /// **Only a free set is scanned**: a pinned set — sections named, or
@@ -1049,6 +1142,30 @@ mod tests {
         set.choose(&[(q, FileKey(3), kind(1))]);
         set.fill_range(&mut scope, &picks);
         assert!(scope.holds(q));
+    }
+
+    /// **The best of a reasoning window's choice enters an open range, up to its
+    /// share, once**: a 1,280-range takes 20 positions of it. A window
+    /// chooses p, q and r, 10 each: p and q enter beside the question, r waits
+    /// to be read, and the next projection brings no more until a window does.
+    #[test]
+    fn the_best_of_a_windows_choice_enters_an_open_range() {
+        let [a, p, q, r] = [1, 2, 3, 4].map(SectionKey);
+        let mut scope = RangeScope::new(1_280);
+        scope.enter(Candidate::alone(a, 100), false);
+        let mut set = FilesSet::default();
+        set.set_scope(scope.clone());
+        set.widen(&[p, q, r].map(|k| (k, FileKey(k.0), kind(1))));
+        let picks = [p, q, r].map(|k| Candidate::alone(k, 10));
+        set.fill_range(&mut scope, &picks);
+        let front: Vec<SectionKey> = scope.sections().map(|e| e.key).collect();
+        assert_eq!(front, vec![p, q, a]);
+        set.set_scope(scope.clone());
+        set.fill_range(&mut scope, &picks);
+        assert!(!scope.holds(r));
+        set.widen(&[(SectionKey(5), FileKey(5), kind(1))]);
+        set.fill_range(&mut scope, &[Candidate::alone(SectionKey(5), 10)]);
+        assert!(scope.holds(SectionKey(5)));
     }
 
     /// **A file the turn read waits until the next question — every section
