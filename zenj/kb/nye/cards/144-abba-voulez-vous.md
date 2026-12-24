@@ -1,7 +1,7 @@
 # ABBA – Voulez-Vous
 
 NYE Ascent rank #144 of 443, pop / disco.
-Tempo 127 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
+Tempo 126.62 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
 Voice: comes in at 0:30, ends at 5:00; silent 1:15–1:27, 1:28–1:42, 3:13–3:25, 3:37–3:46, 3:49–3:58, 4:00–4:20.
 Energy 0.80; lifts the room; a vocal (female, throughout); a sing-along.
 Set position: peak, singalong-moment.

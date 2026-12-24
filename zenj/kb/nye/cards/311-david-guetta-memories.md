@@ -1,7 +1,7 @@
 # David Guetta – Memories
 
 NYE Ascent rank #311 of 443, dance / edm.
-Tempo 130 BPM. Key 4B (A-flat major); mixes cleanly with 4B, 3B, 5B, 4A.
+Tempo 130 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:15, ends at 3:26; silent 1:14–1:36.
 Energy 0.80; lifts the room; a vocal (male, rap, throughout); a sing-along.
 Set position: build, peak.

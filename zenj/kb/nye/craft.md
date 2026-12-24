@@ -32,13 +32,15 @@ not, because the list is its shape.
 ## The mix
 
 A track whose tempo rides and whose key is compatible blends smoothly. A key
-clash, or a tempo too far to blend, must be cut in on a phrase: fine now and
-then for a good reason, never by default. An unknown key is a risk, not a
-clash.
+clash is mixed on the drums alone, the new song's melody held back until the
+old one is gone: it works, but it is plainer. A tempo too far to blend must
+be swept in on a phrase. Both are fine now and then for a good reason, never
+by default. An unknown key is a risk, not a clash.
 
 Songs are not played in full when they beat-mix: the next comes in over the
-end of a chorus, once the song has had two minutes. A pair that cannot blend
-plays the first song to its outro, so a good mix also keeps the night moving.
+end of a chorus, once the song has had two minutes. A pair too far apart in
+tempo plays the first song to its outro, so a good mix also keeps the night
+moving.
 
 Keys are on the Camelot wheel: the same key, one step either way on the same
 letter, or the same number across A and B mix cleanly. Two steps up is a
@@ -89,7 +91,7 @@ can; never an artist from the last four tracks.
 What the room says outweighs the pace. A tired or thinning floor, or a
 request for something to sing, wants a track whose card says "a
 sing-along", the better known the better (published NYE sets): worth a key
-clash cut in on a phrase. A vocal alone is not a sing-along.
+clash mixed on the drums. A vocal alone is not a sing-along.
 
 ## The answer
 

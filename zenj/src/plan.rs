@@ -60,6 +60,9 @@ pub struct Step {
 pub enum Style {
     /// Both play together; the bass swaps on the phrase nearest half way.
     Blend,
+    /// Both play together in keys that clash: the next's drums alone until the
+    /// playing one is gone, then its melody.
+    Drums,
     /// The next comes in on a phrase boundary, the playing one out at once.
     Cut,
     /// The playing one echoes out as the next starts.
@@ -69,9 +72,15 @@ pub enum Style {
 }
 
 impl Style {
+    /// Whether the two tracks play together for the length of the mix.
+    pub fn lays(self) -> bool {
+        matches!(self, Style::Blend | Style::Drums)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Style::Blend => "blend",
+            Style::Drums => "drums in",
             Style::Cut => "cut",
             Style::EchoOut => "echo out",
             Style::FilterSweep => "filter sweep",

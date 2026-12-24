@@ -465,7 +465,8 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    from the curve's target energy at the moment it will play, not played tonight, no same artist
    within N tracks, request priority, taste weight (liked by both above one), and similarity to what
    is landing well now. Hard rules leave a candidate out: an energy step over 0.2 from the playing
-   track; while the curve falls, any rise over 0.02 (0.12 walking a ranking, whose neighbours differ
+   track; while the night follows its curve, one over 0.25 off the target and farther from it than the
+   playing track; while the curve falls, any rise over 0.02 (0.12 walking a ranking, whose neighbours differ
    by a tenth and whose ranks bring the night down), or a fall below the curve's target by more than
    0.1; before the doors, anything not tagged as the ambience asks; a song already played tonight
    under another id (another file of it, or another mix); and, walking a ranking up to midnight, any
@@ -552,8 +553,11 @@ one recording from any service is one rank.
     than 70% of the words' time was heard, the card has the song sung whenever either says so: silence
     said wrongly lets two voices meet. `zenj library voices` compares the two (`ascent::agree`) and
     names the songs they disagree on — 87 of 332 on 2026-12-24.
-  - `zenj ascent` puts it on the cards, where Zen reads it (`ascent::heard`): the tempo and key where
-    none was published, whether the song is sung, and a line saying when — `Voice: comes in at 0:12,
+  - Its phrases are counted from the first downbeat, as every beat of ZenJ's is; rekordbox counts them
+    from its grid's first beat, which is a pickup of one to three beats before it in 137 of the 443
+    (`rekordbox::anlz::Anlz::pickup`).
+  - `zenj ascent` puts it on the cards, where Zen reads it (`ascent::heard`): the tempo and key
+    measured, else the ones published, whether the song is sung, and a line saying when — `Voice: comes in at 0:12,
     ends at 3:04; silent 1:30–2:05.`
 - **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
   also on John's own. The rest are in the ranking with no lean.
@@ -572,7 +576,8 @@ one recording from any service is one rank.
   last of the hip hop (#113) by 3:00. What is left is spread over the time left, giving the rank the
   next should be near (*want*).
 - **The shortlist walks it.** While the night walks its ranking, a track the ranking does not hold is
-  out (`Out::Unranked`), and the pace's fit — 1 at the want, falling to 0 twenty ranks off — takes
+  out (`Out::Unranked`), and the pace's fit — 1 at the want, 0 twenty ranks off, −1 from forty, so that
+  no song is taken from far along the night for how well it mixes, save one asked for — takes
   the energy term's place at twice its weight. The ranking's stages lie at their own tempos and
   keys (R&B near 95 BPM, trance near 134), so the tempo and key rules are lifted then: a step too far
   to blend is swept in (§5.3) and scored down, never ruled out, or the walk would stall at the
@@ -629,16 +634,18 @@ each on air in order, each a mix, nothing chosen after.
 From both tracks' phrase maps and the energy step between them:
 
 - **out point** in the playing track and **in point** in the next, on phrase boundaries;
-- **style**: blend with a bass swap (the common case), cut on a drop, echo-out, filter sweep, loop
-  roll into a key change;
+- **style**: blend with a bass and treble swap (the common case), drums in for two keys that clash,
+  cut on a lift in energy, echo-out, filter sweep;
 - **length** in bars, and the moves within it: when B's fader rises, when the bass swaps, when A's
   fader falls, which effect and when;
 - any **sample** fired, and on which beat.
 
 **A song is not played in full when the next can be beat-mixed** (`transition::early_out`). From the
-doors, when the pair blends and their tempos are within 8%, the playing track is left at the end of
-the first run of choruses past its second minute, and the blend is over before its next chorus, 16
-bars at most. A pair that does not beat-mix plays the song out to its outro. So do the afternoon's
+doors, when the pair is laid together (a blend, or drums in) and their tempos are within 8%, the
+playing track is left at the end of the first run of choruses past its second minute, and the mix is
+over before its next chorus, 16 bars at most. When it is still sung at the chorus's end, it is left
+instead at the next phrase nobody sings from for four bars, or four bars into one, up to 64 beats
+on; with neither, at the chorus's end. A pair that does not beat-mix plays the song out to its outro. So do the afternoon's
 songs, the midnight track, and the night's last: a song that lasts to the set's end is not followed.
 The next is chosen for when the playing track may be left (`Night::leaves_at`).
 
@@ -684,17 +691,28 @@ research agree on:
   (`ActivePartVocal`, `ActivePartInst`, rekordbox's ACTIVE STEM set to MUTE), leaving its drums.
 - **The entry loop.** The cued deck is moved to the entry point by its beat jumps (`Move::Seek`,
   `conductor::seek`, pressed until the reader sees it there, the first jump measuring the jump's
-  size), its loop set there — rekordbox's 4-beat auto loop, doubled to two bars when they are clean
-  (`Move::Loop`) — before the deck is synced and its tempo matched. It plays the loop so many passes
+  size), its loop set there — rekordbox's 4-beat auto loop, doubled to two bars or four while they are
+  clean (`Move::Loop`) — before the deck is synced and its tempo matched. No loop under four bars comes
+  round more than four times: a longer one is taken where there is one, and four bars of drums left by
+  muted stems are halved to one for the last passes, the way a DJ builds. It plays the loop so many passes
   more that, once left, the run from the entry point to its arrival ends as the blend does, and is
   left half way through its last pass (`Move::ExitLoop`, pressed only while the loop lamp is lit,
   since the same button relooped a deck not looping), its stems back with it. The blend lasts the
   playing track's outro, however short the next one's lead-in.
-- **One bassline at a time.** The next comes in with its bass out, and the bass swaps in one move,
-  A's out and B's in together, on the phrase boundary nearest half way. Two basslines at once is the
-  common way a blend turns to mud.
-- **Space for the incoming track.** After the swap, A's highs and mids give way as its fader comes
-  down. Once A is stopped its EQ goes back to rest for the track after.
+- **One bassline, one set of hats.** The next comes in with its bass out and its treble down, and
+  both swap in one move, A's out and B's in together, on the phrase boundary nearest half way. Two
+  basslines at once is the common way a blend turns to mud, and two sets of hats the way it turns to
+  hiss.
+- **Space for the incoming track.** After the swap, A's mids give way as its fader comes down. Once A
+  is stopped its EQ goes back to rest for the track after.
+- **No line is faded out in the middle.** A voice of A's still up at the swap has its stem muted past
+  the last line it finishes before it, or at the swap when it sings all the way there; the stem is
+  back once A has stopped. A plan dropped half way — the decks handed back, another armed — brings
+  back every stem it muted (`conductor::runner::unmute`).
+- **Keys that clash meet on the drums** (`Style::Drums`). B comes in with its voice and instruments
+  muted, so there is no key to clash with; bass and treble swap on the phrase; A's mids are out a bar
+  after it; and B's melody is back when A stops. 16 bars at most. The midnight track has no loop to
+  hold it back, so a clash there is echoed out, B in whole on the one.
 - **Tempo and key barely move.** In those mixes 86.1% of tempo changes were under 5% and only 2.5% of
   tracks were transposed. The next is synced and key locked (`Move::KeyLock`, pressed only when
   rekordbox's lamp says it is off). A pair up to 8% apart in tempo is blended: 94.5% of those tempo

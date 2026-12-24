@@ -1,7 +1,7 @@
 # TLC – No Scrubs
 
 NYE Ascent rank #116 of 443, pop / disco.
-Tempo 93 BPM. Key 1A (G# minor); mixes cleanly with 1A, 12A, 2A, 1B.
+Tempo 92.91 BPM. Key 12B; mixes cleanly with 12B, 11B, 1B, 12A.
 Voice: comes in at 0:10, ends at 3:30.
 Energy 0.65; holds it; a vocal (female, rap, throughout); a sing-along.
 Set position: singalong-moment, build.

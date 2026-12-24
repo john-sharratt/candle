@@ -175,6 +175,13 @@ impl Conductor {
         }
     }
 
+    /// The plan let go of part way, the stems it muted brought back.
+    fn let_go(&mut self, d: &mut Doing) {
+        if let Some(mut r) = d.runner.take() {
+            self.send(&r.unmute());
+        }
+    }
+
     fn publish(&self, f: impl FnOnce(&mut State)) {
         let mut s = (**self.state.load()).clone();
         f(&mut s);
@@ -231,7 +238,7 @@ impl Conductor {
                     );
                 }
                 Some(Change::HandedBack) => {
-                    d.runner = None;
+                    self.let_go(d);
                     d.walk = self.walk_back(beat);
                     self.events
                         .push(Kind::Hands, "the decks are a person's again");
@@ -258,6 +265,7 @@ impl Conductor {
                 Ok(Command::Arm(plan)) => {
                     let at = on_air.as_ref().and_then(|d| d.beat).unwrap_or(0.0);
                     let line = format!("{} → {} ({})", plan.from, plan.to, plan.style.name());
+                    self.let_go(d);
                     d.runner = Some(Runner::new(plan, at));
                     self.publish(|s| s.armed = Some(line));
                 }
@@ -272,8 +280,8 @@ impl Conductor {
                 Ok(Command::Tracks(t)) => d.tracks = t,
                 Ok(Command::Hand(m)) => {
                     if m == Holder::Human && self.hands.holder() != Holder::Human {
+                        self.let_go(d);
                         d.walk = self.walk_back(beat);
-                        d.runner = None;
                     } else {
                         self.hands.set_holder(m);
                     }

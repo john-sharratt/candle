@@ -1,7 +1,7 @@
 # Ferry Corsten, Armin van Buuren – Brute
 
 NYE Ascent rank #368 of 443, trance / techno.
-Tempo 136 BPM. Key 10A (B minor); mixes cleanly with 10A, 9A, 11A, 10B.
+Tempo 136 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
 Energy 0.85; lifts the room; instrumental; a sing-along.
 Set position: peak.
 Fit for an NYE party: 0.7 of 1.

@@ -1,7 +1,7 @@
 # Swedish House Mafia – Save The World
 
 NYE Ascent rank #276 of 443, dance / edm.
-Tempo 127 BPM. Key 8B (C major); mixes cleanly with 8B, 7B, 9B, 8A.
+Tempo 127.02 BPM. Key 8B; mixes cleanly with 8B, 7B, 9B, 8A.
 Voice: comes in at 0:31, ends at 5:40; silent 1:29–3:09, 4:08–5:09.
 Energy 0.80; lifts the room; a vocal (male, verses+hook); a sing-along.
 Set position: peak, singalong-moment.

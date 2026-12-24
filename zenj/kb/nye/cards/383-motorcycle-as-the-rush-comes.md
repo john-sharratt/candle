@@ -1,7 +1,7 @@
 # Motorcycle – As The Rush Comes
 
 NYE Ascent rank #383 of 443, trance / techno.
-Tempo 135 BPM. Key 9B (G major); mixes cleanly with 9B, 8B, 10B, 9A.
+Tempo 135 BPM. Key 10A; mixes cleanly with 10A, 9A, 11A, 10B.
 Voice: comes in at 0:14, ends at 10:23; silent 4:00–4:29, 5:25–5:41, 6:51–10:10.
 Energy 0.80; lifts the room; a vocal (female, verses+hook); a sing-along.
 Set position: build, peak, closer.

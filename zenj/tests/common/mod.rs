@@ -13,11 +13,12 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
-use zenj::ascent::Ranking;
+use zenj::ascent::{studied, Ranking};
 use zenj::brain::curve::Curve;
 use zenj::config::Config;
 use zenj::midi::Map;
-use zenj::music::{Profile, TrackId};
+use zenj::music::sound::BeatSound;
+use zenj::music::{Camelot, Grid, Phrase, Profile, Sound, TrackId};
 use zenj::sim::ascent;
 use zenj::sim::effects::SimZen;
 use zenj::sim::judge::phase::Party;
@@ -61,6 +62,44 @@ pub fn ranking() -> Arc<Ranking> {
 /// The ranking as a library, from `seed`.
 pub fn ranked_tracks(seed: u64) -> Vec<Profile> {
     ascent::library(&ranking(), seed, &config().names())
+}
+
+/// The ranking as a library of the songs as rekordbox measured them: each its
+/// own length, grid, key, energy, phrases, levels bar by bar and voice.
+pub fn measured_tracks() -> Vec<Profile> {
+    let r = ranking();
+    let all = studied::load(&root().join(&config().kb)).unwrap();
+    let mut lib = ranked_tracks(1);
+    for p in &mut lib {
+        let s = &all[r.rank_of(p).unwrap() as usize - 1];
+        let Some(m) = &s.analysis else { continue };
+        p.duration_ms = s.length_ms.unwrap();
+        p.grid = Grid {
+            bpm: m.bpm,
+            first_beat_ms: m.first_beat_ms,
+        };
+        p.key = m.key.as_deref().and_then(Camelot::parse);
+        p.energy = m.energy;
+        p.phrases = m
+            .phrases
+            .iter()
+            .map(|&(kind, start, end)| Phrase { kind, start, end })
+            .collect();
+        let bar = |&[low, mid, high, held]: &[u8; 4]| {
+            [BeatSound {
+                low,
+                mid,
+                high,
+                held,
+            }; 4]
+        };
+        let sound = Sound::from_beats(m.levels.bars().iter().flat_map(bar).collect());
+        p.sound = match r.sung(p) {
+            Some(voice) => sound.sung(voice, &p.grid),
+            None => sound,
+        };
+    }
+    lib
 }
 
 /// Zen as the night asks it, through the gateway, as the service `zenj`, on

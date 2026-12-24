@@ -264,19 +264,19 @@ pub fn kind(mood: u16, kind: u16) -> Option<PhraseKind> {
 }
 
 impl Phrases {
-    /// The phrases as the profile counts them: 0-based beats, each to the
-    /// next's start, the last to the end.
-    pub fn folded(&self) -> Vec<Phrase> {
+    /// The phrases as the profile counts them: beats from the first downbeat,
+    /// each to the next's start, the last to the end. rekordbox counts them
+    /// from 1 at the grid's first beat, which has `pickup` beats before that
+    /// downbeat; what lies in the pickup is no part of a phrase.
+    pub fn folded(&self, pickup: u16) -> Vec<Phrase> {
+        let beat = |b: u16| u32::from(b.saturating_sub(1 + pickup));
         let mut out = Vec::new();
         for (i, e) in self.entries.iter().enumerate() {
             let end = self.entries.get(i + 1).map_or(self.end_beat, |n| n.beat);
             let Some(kind) = kind(self.mood, e.kind) else {
                 continue;
             };
-            let (start, end) = (
-                e.beat.saturating_sub(1) as u32,
-                end.saturating_sub(1) as u32,
-            );
+            let (start, end) = (beat(e.beat), beat(end));
             if end > start {
                 out.push(Phrase { kind, start, end });
             }
@@ -297,6 +297,11 @@ impl Anlz {
                 beat: (c.ms as f64 - first_ms) / ms_per_beat,
             })
             .collect()
+    }
+
+    /// How many beats of the grid come before its first downbeat.
+    pub fn pickup(&self) -> u16 {
+        self.beats.iter().take_while(|b| b.number != 1).count() as u16
     }
 
     /// The first downbeat's time and the grid's dominant tempo.
@@ -486,7 +491,7 @@ mod tests {
             );
             use PhraseKind::*;
             assert_eq!(
-                p.folded()
+                p.folded(0)
                     .iter()
                     .map(|p| (p.kind, p.start, p.end))
                     .collect::<Vec<_>>(),

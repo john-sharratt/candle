@@ -1,7 +1,7 @@
 # Gareth Emery, Ashley Wallbridge – Mansion
 
 NYE Ascent rank #338 of 443, trance / techno.
-Tempo 128 BPM. Key 3B (C# major); mixes cleanly with 3B, 2B, 4B, 3A.
+Tempo 128 BPM. Key 2A; mixes cleanly with 2A, 1A, 3A, 2B.
 Energy 0.80; lifts the room; instrumental; a sing-along.
 Set position: build, peak.
 Fit for an NYE party: 0.6 of 1.

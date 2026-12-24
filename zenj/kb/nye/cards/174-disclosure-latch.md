@@ -1,7 +1,7 @@
 # Disclosure – Latch
 
 NYE Ascent rank #174 of 443, house.
-Tempo 122 BPM. Key 3B (C# major); mixes cleanly with 3B, 2B, 4B, 3A.
+Tempo 122 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:19, ends at 4:09; silent 0:46–1:02, 2:21–2:38.
 Energy 0.75; lifts the room; a vocal (male, throughout); a sing-along.
 Set position: build, peak, singalong-moment.

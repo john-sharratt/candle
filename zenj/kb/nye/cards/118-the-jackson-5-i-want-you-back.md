@@ -1,7 +1,7 @@
 # The Jackson 5 – I Want You Back
 
 NYE Ascent rank #118 of 443, pop / disco.
-Tempo 98 BPM. Key 4B (Ab major); mixes cleanly with 4B, 3B, 5B, 4A.
+Tempo 98.28 BPM. Key 4B; mixes cleanly with 4B, 3B, 5B, 4A.
 Voice: comes in at 0:20, ends at 2:51.
 Energy 0.75; lifts the room; a vocal (male, group, throughout); a sing-along.
 Set position: singalong-moment, warm-up.

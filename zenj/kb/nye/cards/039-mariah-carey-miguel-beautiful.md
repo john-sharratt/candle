@@ -1,7 +1,7 @@
 # Mariah Carey, Miguel – #Beautiful
 
 NYE Ascent rank #39 of 443, r&b / soul.
-Tempo 107 BPM. Key 12B; mixes cleanly with 12B, 11B, 1B, 12A.
+Tempo 106.96 BPM. Key 12A; mixes cleanly with 12A, 11A, 1A, 12B.
 Voice: comes in at 0:14, ends at 3:05.
 Energy 0.55; a vocal; a sing-along.
 Asked for by Yen, at high priority.

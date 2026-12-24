@@ -1,7 +1,7 @@
 # Eurythmics, Annie Lennox, Dave Stewart – Sweet Dreams (Are Made of This)
 
 NYE Ascent rank #140 of 443, pop / disco.
-Tempo 125 BPM. Key 4B (Ab major); mixes cleanly with 4B, 3B, 5B, 4A.
+Tempo 125.17 BPM. Key 5A; mixes cleanly with 5A, 4A, 6A, 5B.
 Voice: comes in at 0:08, ends at 3:36; silent 1:05–1:28, 1:29–1:47.
 Energy 0.60; lifts the room; a vocal (female, throughout); a sing-along.
 Set position: build, peak, singalong-moment.

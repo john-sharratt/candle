@@ -1,7 +1,7 @@
 # Anyma, Argy, Son of Son – Voices In My Head
 
 NYE Ascent rank #413 of 443, trance / techno.
-Tempo 128 BPM. Key 10B; mixes cleanly with 10B, 9B, 11B, 10A.
+Tempo 128 BPM. Key 7A; mixes cleanly with 7A, 6A, 8A, 7B.
 Voice: comes in at 0:00, ends at 2:23; silent 0:39–1:03.
 Energy 0.75; lifts the room; a vocal (male); a sing-along.
 Set position: build, peak.

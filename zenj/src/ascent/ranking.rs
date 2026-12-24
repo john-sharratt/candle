@@ -312,7 +312,7 @@ mod tests {
                 song: "Armin van Buuren – Shivers".into(),
                 stage: "trance / techno".into(),
                 bpm: Some(135.0),
-                key: Camelot::parse("3B"),
+                key: Camelot::parse("1A"),
                 energy: Some(0.8),
                 voice: Voice::Vocal,
                 sets: 1,

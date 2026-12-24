@@ -125,7 +125,12 @@ fn clash(pair: &Pair<'_>, w: Way, drop: u32) -> u32 {
 /// playing track at `bpm` now; `None` when no phrase of the playing track is
 /// left to start it on.
 pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> {
-    let (style, why) = style(pair);
+    // With no loop to hold the next back, its drums alone would run through
+    // its whole build: two keys that clash are echoed out.
+    let (style, why) = match style(pair) {
+        (Style::Drums, _) => (Style::EchoOut, "their keys clash: echo out".to_string()),
+        other => other,
+    };
     let clock = Clock {
         now: pair.now,
         bpm,

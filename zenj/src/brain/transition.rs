@@ -2,17 +2,22 @@
 //! tempos and the energy step between them, where to leave the playing track,
 //! how to mix the next one in, and every move of it on the beat.
 //!
-//! The next track always enters from its first beat, which rekordbox cues on
-//! load, so the plan needs no seek. Every move lands on a bar.
+//! The next track enters where [`super::entry`] finds it best, the cued deck
+//! sought there.
 //!
 //! A blend is mixed as DJs mix one (`docs/zenj.md` §5.3): it starts on a
 //! phrase of the playing track and lasts as long as its outro — up to 32
 //! bars, the length real mixes cluster at in multiples of 32 beats — the
 //! next one's intro looped on its opening bars to fill it when shorter; the
 //! next comes in with its bass out, key locked and synced, the two tempos
-//! meeting in the middle; the bass swaps in one move on the phrase boundary
-//! nearest half way, so two basslines never play together; and after the
-//! swap the playing track's highs and mids give way as its fader comes down.
+//! meeting in the middle; the bass and the treble swap in one move on the
+//! phrase boundary nearest half way, so two basslines never play together nor
+//! two sets of hats; and after the swap the playing track's mids give way as
+//! its fader comes down. A voice of the playing track's is let finish its line
+//! and then muted, never faded out in the middle of one.
+//!
+//! Two keys that clash are mixed on the beat all the same ([`Style::Drums`]):
+//! the next's drums come in alone, and its melody once the other is gone.
 
 use super::entry::{entry, Entry};
 use crate::control::{Band, Button, Knob};
@@ -30,9 +35,18 @@ pub const BLEND_MAX: u32 = 128;
 const BLEND_DEFAULT: u32 = 64;
 /// A phrase, in beats: what a blend's length and its bass swap land on.
 const PHRASE: u32 = 16;
-/// Where the playing track's highs and mids end up as it gives way.
+/// Where a track's highs stand while the other's are up, and where the
+/// playing track's mids end up as it gives way.
 const HIGH_OUT: f32 = 0.2;
 const MID_OUT: f32 = 0.3;
+
+/// How fast the playing track's melody is taken out from under a next whose
+/// key clashes with it, from the swap, in beats.
+const MELODY_OUT: f64 = 4.0;
+/// How long nobody may sing from where a song is left early, in beats.
+const QUIET: u32 = 16;
+/// How far past the end of its chorus a song may be left for that, in beats.
+const OUT_AFTER: u32 = 64;
 
 /// The tempo gap past which a pair is not blended: one of them would be
 /// stretched audibly for the length of the blend. Real mixes stay inside
@@ -93,15 +107,51 @@ pub const HEARD_MS: f64 = 120_000.0;
 /// Where `track` may be left before its outro: the end of the first chorus
 /// to finish past `earliest` and past [`HEARD_MS`]. The crowd has had what
 /// it came for, and what follows a chorus is thinner, so the next lies over
-/// it. None when no chorus is left to end there.
+/// it. When it is still sung there, the next phrase nobody sings from for
+/// four bars is taken instead, or four bars into one; with none near, the
+/// chorus's end stands and the voice is muted ([`hush`]). None when no chorus
+/// is left to end there.
 pub fn early_out(track: &Profile, earliest: f64) -> Option<u32> {
     let from = earliest.max(track.grid.beat_at(HEARD_MS));
-    track
+    let end = track
         .phrases
         .windows(2)
         .filter(|w| w[0].kind == PhraseKind::Chorus && w[1].kind != PhraseKind::Chorus)
         .map(|w| w[1].start)
-        .find(|&b| b as f64 >= from)
+        .find(|&b| b as f64 >= from)?;
+    let quiet = |b: u32| !(b..b + QUIET).any(|x| track.sound.sings(x));
+    if quiet(end) {
+        return Some(end);
+    }
+    let last = (end + OUT_AFTER).min(track.beats().saturating_sub(BLEND_MIN));
+    let near = |b: &u32| (end..=last).contains(b) && quiet(*b);
+    let open = || {
+        track
+            .phrases
+            .iter()
+            .filter(|p| p.kind != PhraseKind::Chorus)
+    };
+    let start = open().map(|p| p.start).find(near);
+    let within = || {
+        open()
+            .flat_map(|p| (p.start..p.end).step_by(PHRASE as usize))
+            .find(near)
+    };
+    start.or_else(within).or(Some(end))
+}
+
+/// The beat of a blend of `len` from `start`, the bass swapping at `half`,
+/// that the playing track's voice is muted on: past the last line it
+/// finishes before the swap, or the swap when it sings all the way there.
+/// None when nobody sings from there to the blend's end.
+fn hush(track: &Profile, start: u32, half: u32, len: u32) -> Option<u32> {
+    let sings = |b: &u32| track.sound.sings(start + b);
+    // Swapped in silence, the mute waits for the swap itself.
+    let at = match sings(&half) {
+        true => (0..half).rfind(|b| !sings(b)).unwrap_or(half),
+        false => half,
+    };
+    (at..len).any(|b| sings(&b)).then_some(at)
 }
 
 /// The length of a blend that leaves `track` early at `start`: over before
@@ -228,8 +278,8 @@ pub fn style(pair: &Pair<'_>) -> (Style, String) {
     if keys.is_some_and(|k| !k.mixes()) {
         let (x, y) = (a.key.unwrap(), b.key.unwrap());
         return (
-            Style::EchoOut,
-            format!("{x} → {y} clash: echo out rather than lay them together"),
+            Style::Drums,
+            format!("{x} → {y} clash: its drums first, its melody once the other is gone"),
         );
     }
     if rise >= ENERGY_CUT {
@@ -299,7 +349,21 @@ fn entering(enter: &Enter, b: u8, s: f64) -> Vec<Step> {
             beats: e.beats,
         },
     ));
-    let exit = s + (e.passes * e.beats + e.beats / 2) as f64;
+    let exit = s + f64::from(e.exit());
+    if e.halved.is_some() {
+        // A beat into the pass it is halved on, so the deck stands inside
+        // what is left of the loop.
+        let on = s + f64::from(e.passes * e.beats) + 1.0;
+        let halves = (e.beats / 4).ilog2();
+        out.extend((0..halves).map(|_| {
+            at(
+                on,
+                Move::Press {
+                    button: Button::LoopHalf(b),
+                },
+            )
+        }));
+    }
     let stems = [Button::StemVocal(b), Button::StemInst(b)];
     if e.stems {
         out.extend(stems.map(|button| at(s - 16.0, Move::Press { button })));
@@ -351,7 +415,7 @@ fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
 pub fn plan(pair: &Pair<'_>) -> Plan {
     let (style, mut why) = style(pair);
     let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
-    let early = match pair.early && style == Style::Blend && gap <= TEMPO_BLEND {
+    let early = match pair.early && style.lays() && gap <= TEMPO_BLEND {
         true => early_out(pair.from, pair.now + LEAD),
         false => None,
     };
@@ -362,22 +426,32 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
         }
         None => {
             let room = match style {
-                Style::Blend => BLEND_DEFAULT,
+                Style::Blend | Style::Drums => BLEND_DEFAULT,
                 _ => 8,
             };
             let start = out_point(pair.from, pair.now + LEAD, room);
-            (start, blend_len(pair.from, start))
+            let len = blend_len(pair.from, start);
+            match style {
+                // Drums alone hold a floor for sixteen bars, not thirty-two.
+                Style::Drums => (start, len.min(BLEND_DEFAULT)),
+                _ => (start, len),
+            }
         }
     };
     let enter = match style {
         Style::Blend => Enter::Looped(entry(pair.to, len, pair.night)),
+        // Its stems stay muted past the loop, to the blend's end.
+        Style::Drums => Enter::Looped(Entry {
+            stems: false,
+            ..entry(pair.to, len, pair.night)
+        }),
         _ => Enter::Run(0),
     };
     let mut p = build(pair, style, why, start, len, &enter);
     // A synced next meets the playing one in the middle whatever the style;
     // a sweep's comes in at its own tempo.
     let together = match style {
-        Style::Blend => len as f64,
+        Style::Blend | Style::Drums => len as f64,
         Style::FilterSweep => return p,
         _ => p.end - p.start,
     };
@@ -408,6 +482,11 @@ pub fn build(
         Style::FilterSweep => Move::Own { deck: b },
         _ => Move::Match { deck: b },
     };
+    // Laid over the playing one, its treble waits for the swap.
+    let treble = match style.lays() {
+        true => HIGH_OUT,
+        false => 0.5,
+    };
     let mut steps = vec![
         at(s - 16.0, Move::KeyLock { deck: b }),
         at(s - 16.0, tempo),
@@ -425,14 +504,36 @@ pub fn build(
                 to: 0.5,
             },
         ),
+        at(
+            s - 16.0,
+            Move::Set {
+                knob: high(b),
+                to: treble,
+            },
+        ),
     ];
     // Sought, and looped, after the key lock, before it is synced.
     steps.splice(1..1, entering(enter, b, s));
     let end = match style {
-        Style::Blend => {
+        Style::Blend | Style::Drums => {
             let len_beats = len;
             let len = len_beats as f64;
-            let half = swap_at(len_beats) as f64;
+            let swap = swap_at(len_beats);
+            let half = swap as f64;
+            let stem = |on: f64, button| at(on, Move::Press { button });
+            if style == Style::Drums {
+                for button in [Button::StemVocal(b), Button::StemInst(b)] {
+                    steps.extend([stem(s - 16.0, button), stem(s + len, button)]);
+                }
+            }
+            let hushed = hush(pair.from, start, swap, len_beats);
+            if let Some(on) = hushed {
+                steps.push(stem(s + on as f64, Button::StemVocal(a)));
+            }
+            let (mids, over) = match style {
+                Style::Drums => (0.0, MELODY_OUT),
+                _ => (MID_OUT, len - half),
+            };
             steps.extend([
                 at(
                     s - 16.0,
@@ -466,18 +567,24 @@ pub fn build(
                 ),
                 at(
                     s + half,
-                    Move::Ramp {
+                    Move::Set {
                         knob: high(a),
                         to: HIGH_OUT,
-                        beats: len - half,
+                    },
+                ),
+                at(
+                    s + half,
+                    Move::Set {
+                        knob: high(b),
+                        to: 0.5,
                     },
                 ),
                 at(
                     s + half,
                     Move::Ramp {
                         knob: mid(a),
-                        to: MID_OUT,
-                        beats: len - half,
+                        to: mids,
+                        beats: over,
                     },
                 ),
                 at(
@@ -512,6 +619,10 @@ pub fn build(
                     },
                 ),
             ]);
+            // The stopped deck's voice back for the track after.
+            if hushed.is_some() {
+                steps.push(stem(s + len, Button::StemVocal(a)));
+            }
             s + len
         }
         Style::Cut => {
@@ -572,12 +683,12 @@ pub fn build(
                     },
                 ),
                 at(s, Move::Start { deck: b }),
+                // In whole on the one, over the echo: a fade would leave a hole.
                 at(
                     s,
-                    Move::Ramp {
+                    Move::Set {
                         knob: Knob::Fader(b),
                         to: pair.level,
-                        beats: 4.0,
                     },
                 ),
                 at(
@@ -735,21 +846,78 @@ mod tests {
     }
 
     /// **A song the next cannot be beat-mixed with plays to its outro**: a
-    /// clash of keys, and a tempo too far.
+    /// tempo too far. Keys that clash are mixed on the drums, so it is left
+    /// early for them too.
     #[test]
     fn a_pair_that_does_not_beat_mix_plays_the_song_out() {
         let a = song();
-        for b in [
-            club("clash", 128.0, "2B", 0.6),
-            club("far", 95.0, "8A", 0.6),
-        ] {
+        let into = |b: &Profile| {
             let p = plan(&Pair {
                 early: true,
-                ..pair(&a, &b, 0.0)
+                ..pair(&a, b, 0.0)
             });
-            assert_ne!(p.style, Style::Blend);
-            assert_eq!(p.start, 384.0);
-        }
+            (p.style, p.start, p.end)
+        };
+        assert_eq!(
+            into(&club("far", 95.0, "8A", 0.6)),
+            (Style::FilterSweep, 384.0, 392.0)
+        );
+        assert_eq!(
+            into(&club("clash", 128.0, "2B", 0.6)),
+            (Style::Drums, 256.0, 320.0)
+        );
+    }
+
+    /// `song` sung over `beats`, each from and to.
+    fn sung(beats: &[(u32, u32)]) -> Profile {
+        let s = song();
+        let ms = |b: u32| s.grid.ms_at(f64::from(b)).round() as u32;
+        let stretches: Vec<(u32, u32)> = beats.iter().map(|&(a, b)| (ms(a), ms(b))).collect();
+        let sound = s.sound.clone().sung(&stretches, &s.grid);
+        Profile { sound, ..s }
+    }
+
+    /// **A song is left where nobody sings**: at its chorus's end when the
+    /// voice stops with it; when the voice runs on, at the next phrase that
+    /// is quiet for four bars, never one before the chorus; with no such
+    /// phrase, four bars into one; and with none at all, at the chorus's end.
+    #[test]
+    fn a_song_is_left_where_nobody_sings() {
+        let out = |beats: &[(u32, u32)]| early_out(&sung(beats), 0.0);
+        assert_eq!(out(&[(100, 256)]), Some(256));
+        assert_eq!(out(&[(192, 270)]), Some(288), "the next phrase");
+        assert_eq!(out(&[(192, 270), (290, 320)]), Some(272), "in the phrase");
+        assert_eq!(out(&[(192, 448)]), Some(256), "sung throughout");
+    }
+
+    /// **A voice still up at the swap is muted past the last line it
+    /// finishes before it**, or at the swap when it sings all the way there,
+    /// and its stem is back once the deck has stopped; one that is quiet at
+    /// the swap is muted there only if it sings again, and a voice that is
+    /// over is left alone.
+    #[test]
+    fn a_voice_still_up_is_muted() {
+        let twice = |a, b| sung(&[(192, 260), (a, b)]);
+        assert_eq!(hush(&twice(280, 300), 256, 32, 64), Some(23));
+        assert_eq!(hush(&twice(296, 300), 256, 32, 64), Some(32));
+        assert_eq!(hush(&twice(268, 280), 256, 32, 64), None);
+        assert_eq!(hush(&sung(&[(192, 300)]), 256, 32, 64), Some(32));
+        assert_eq!(hush(&sung(&[(192, 260)]), 256, 32, 64), None);
+        assert_eq!(hush(&song(), 256, 32, 64), None);
+        let (a, b) = (sung(&[(192, 448)]), club("b", 128.0, "8A", 0.6));
+        let p = plan(&Pair {
+            early: true,
+            ..pair(&a, &b, 0.0)
+        });
+        let stems: Vec<(f64, Move)> = moves(&p)
+            .into_iter()
+            .filter(|(_, m)| matches!(m, Move::Press { .. }))
+            .collect();
+        let voice = Move::Press {
+            button: Button::StemVocal(1),
+        };
+        assert_eq!((p.start, p.end), (256.0, 320.0));
+        assert_eq!(stems, [(288.0, voice), (320.0, voice)]);
     }
 
     fn moves(p: &Plan) -> Vec<(f64, Move)> {
@@ -834,9 +1002,10 @@ mod tests {
     /// **A blend of two club tracks**: the outro over the intro, 32 beats,
     /// the playing deck ridden a BPM toward the next before it and the next
     /// ridden back to its own tempo after, the next key locked and synced,
-    /// the bass swapped in one move on the phrase half way, the playing
-    /// track's highs and mids giving way as its fader comes down, its EQ
-    /// back at rest once stopped, every move on a bar — the exact plan.
+    /// its bass out and its treble down until both are swapped in one move on
+    /// the phrase half way, the playing track's mids giving way as its fader
+    /// comes down, its EQ back at rest once stopped, every move on a bar —
+    /// the exact plan.
     #[test]
     fn two_club_tracks_blend_outro_over_intro() {
         let a = club("a", 128.0, "8A", 0.6);
@@ -860,7 +1029,7 @@ mod tests {
                     }
                 ),
                 (208.0, Move::KeyLock { deck: 2 }),
-                (208.0, Move::Loop { deck: 2, beats: 8 }),
+                (208.0, Move::Loop { deck: 2, beats: 16 }),
                 (208.0, Move::Match { deck: 2 }),
                 (
                     208.0,
@@ -879,6 +1048,13 @@ mod tests {
                 (
                     208.0,
                     Move::Set {
+                        knob: high(2),
+                        to: HIGH_OUT
+                    }
+                ),
+                (
+                    208.0,
+                    Move::Set {
                         knob: low(2),
                         to: 0.0
                     }
@@ -892,7 +1068,6 @@ mod tests {
                         beats: 16.0
                     }
                 ),
-                (236.0, Move::ExitLoop { deck: 2 }),
                 (
                     240.0,
                     Move::Set {
@@ -909,10 +1084,16 @@ mod tests {
                 ),
                 (
                     240.0,
-                    Move::Ramp {
+                    Move::Set {
                         knob: high(1),
-                        to: HIGH_OUT,
-                        beats: 16.0
+                        to: HIGH_OUT
+                    }
+                ),
+                (
+                    240.0,
+                    Move::Set {
+                        knob: high(2),
+                        to: 0.5
                     }
                 ),
                 (
@@ -931,6 +1112,7 @@ mod tests {
                         beats: 16.0
                     }
                 ),
+                (248.0, Move::ExitLoop { deck: 2 }),
                 (256.0, Move::Stop { deck: 1 }),
                 (
                     256.0,
@@ -982,15 +1164,26 @@ mod tests {
         assert_eq!(early.start, 224.0);
     }
 
-    /// **An echo out meets in the middle too**: a clash 8.6% slower is
+    /// A song with no outro, its last phrase from 224 to 288.
+    fn no_outro() -> Profile {
+        use PhraseKind::*;
+        let phrases = [(Up, 0, 32), (Chorus, 32, 224), (Up, 224, 288)];
+        track("a", 128.0, "8A", 0.5, 288, &phrases)
+    }
+
+    /// One at `bpm` with no intro.
+    fn no_intro(bpm: f32) -> Profile {
+        track("c", bpm, "8A", 0.5, 256, &[(PhraseKind::Chorus, 0, 256)])
+    }
+
+    /// **An echo out meets in the middle too**: a next 8.6% slower is
     /// synced, so the playing one rides half way down before the start and
     /// the next, alone after the echo's tail, rides on to its own tempo —
     /// neither heard more than 4.3% off its own.
     #[test]
     fn an_echo_out_rides_like_a_blend() {
-        let a = club("a", 128.0, "8A", 0.5);
-        let clash = club("c", 117.0, "3B", 0.5);
-        let p = plan(&pair(&a, &clash, 0.0));
+        let (a, b) = (no_outro(), no_intro(117.0));
+        let p = plan(&pair(&a, &b, 0.0));
         assert_eq!(p.style, Style::EchoOut);
         assert_eq!((p.start, p.end), (224.0, 232.0));
         let rides: Vec<(f64, Move)> = moves(&p)
@@ -1020,16 +1213,77 @@ mod tests {
         );
     }
 
+    /// **Keys that clash are mixed on the drums**: the next comes in with its
+    /// voice and instruments muted, its bass out and its treble down; bass
+    /// and treble swap on the phrase, the playing one's melody is gone four
+    /// beats later, and the next's comes in as the playing one stops.
     #[test]
-    fn a_clash_echoes_out_a_lift_cuts_and_a_tempo_gap_sweeps() {
+    fn a_clash_comes_in_on_its_drums() {
         let a = club("a", 128.0, "8A", 0.5);
         let clash = club("c", 128.0, "3B", 0.5);
         let p = plan(&pair(&a, &clash, 0.0));
-        assert_eq!(p.style, Style::EchoOut);
+        assert_eq!((p.style, p.start, p.end), (Style::Drums, 224.0, 256.0));
         assert_eq!(
             p.why,
-            "8A → 3B clash: echo out rather than lay them together"
+            "8A → 3B clash: its drums first, its melody once the other is gone"
         );
+        let press = |button| Move::Press { button };
+        let set = |deck, band, to| Move::Set {
+            knob: Knob::Eq(deck, band),
+            to,
+        };
+        let m: Vec<(f64, Move)> = moves(&p)
+            .into_iter()
+            .filter(|(_, m)| {
+                matches!(
+                    m,
+                    Move::Press { .. }
+                        | Move::Set {
+                            knob: Knob::Eq(..),
+                            ..
+                        }
+                        | Move::Ramp {
+                            knob: Knob::Eq(..),
+                            ..
+                        }
+                        | Move::Stop { .. }
+                )
+            })
+            .collect();
+        assert_eq!(
+            m,
+            [
+                (208.0, set(2, Band::High, 0.2)),
+                (208.0, press(Button::StemVocal(2))),
+                (208.0, press(Button::StemInst(2))),
+                (208.0, set(2, Band::Low, 0.0)),
+                (240.0, set(1, Band::Low, 0.0)),
+                (240.0, set(2, Band::Low, 0.5)),
+                (240.0, set(1, Band::High, 0.2)),
+                (240.0, set(2, Band::High, 0.5)),
+                (
+                    240.0,
+                    Move::Ramp {
+                        knob: Knob::Eq(1, Band::Mid),
+                        to: 0.0,
+                        beats: 4.0
+                    }
+                ),
+                (256.0, press(Button::StemVocal(2))),
+                (256.0, press(Button::StemInst(2))),
+                (256.0, Move::Stop { deck: 1 }),
+                (256.0, set(1, Band::Low, 0.5)),
+                (256.0, set(1, Band::Mid, 0.5)),
+                (256.0, set(1, Band::High, 0.5)),
+            ]
+        );
+    }
+
+    #[test]
+    fn no_outro_echoes_out_a_lift_cuts_and_a_tempo_gap_sweeps() {
+        let p = plan(&pair(&no_outro(), &no_intro(128.0), 0.0));
+        assert_eq!(p.style, Style::EchoOut);
+        assert_eq!(p.why, "no outro and no intro to lay together: echo out");
         assert!(moves(&p).contains(&(
             220.0,
             Move::Press {
@@ -1038,6 +1292,7 @@ mod tests {
         )));
         assert_eq!(p.end, 232.0);
 
+        let a = club("a", 128.0, "8A", 0.5);
         let lift = club("l", 128.0, "8A", 0.8);
         let p = plan(&pair(&a, &lift, 0.0));
         assert_eq!(p.style, Style::Cut);
@@ -1122,7 +1377,7 @@ mod tests {
     }
 
     /// **A short intro is looped to the outro's length**: a 4-bar intro
-    /// under an 8-bar outro loops its first 2 bars twice more, set on the
+    /// under an 8-bar outro loops its 4 bars once more, set on the
     /// cued deck before it is synced and left half way through its last
     /// pass, so the intro ends as the blend does.
     #[test]
@@ -1133,15 +1388,15 @@ mod tests {
         assert_eq!(
             loops(&p),
             vec![
-                (208.0, Move::Loop { deck: 2, beats: 8 }),
-                (244.0, Move::ExitLoop { deck: 2 }),
+                (208.0, Move::Loop { deck: 2, beats: 16 }),
+                (248.0, Move::ExitLoop { deck: 2 }),
             ]
         );
         assert_eq!(
             moves(&p)[..3],
             [
                 (208.0, Move::KeyLock { deck: 2 }),
-                (208.0, Move::Loop { deck: 2, beats: 8 }),
+                (208.0, Move::Loop { deck: 2, beats: 16 }),
                 (208.0, Move::Match { deck: 2 }),
             ],
             "looped before it is synced"
@@ -1150,15 +1405,39 @@ mod tests {
 
     /// **An entry is brought in by its moves**: sought to its beat first,
     /// looped, its stems muted for the loop when it is not clean of itself,
-    /// and left half way through its last pass with the stems back.
+    /// and left half way through its last pass with the stems back; four bars
+    /// halved to one by two presses, a beat into the pass.
     #[test]
     fn an_entry_is_sought_looped_and_left() {
         let e = Entry {
             at: 48,
             beats: 4,
             passes: 3,
+            halved: None,
             stems: true,
         };
+        let halved = Entry {
+            beats: 16,
+            passes: 2,
+            halved: Some(3),
+            stems: false,
+            ..e
+        };
+        let half = Move::Press {
+            button: Button::LoopHalf(2),
+        };
+        assert_eq!(
+            entering(&Enter::Looped(halved), 2, 224.0)
+                .iter()
+                .map(|s| (s.at, s.act))
+                .collect::<Vec<_>>()[1..],
+            [
+                (208.0, Move::Loop { deck: 2, beats: 16 }),
+                (257.0, half),
+                (257.0, half),
+                (270.0, Move::ExitLoop { deck: 2 }),
+            ]
+        );
         let steps: Vec<(f64, Move)> = entering(&Enter::Looped(e), 2, 224.0)
             .into_iter()
             .map(|s| (s.at, s.act))

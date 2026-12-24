@@ -1,7 +1,7 @@
 # Allure – Head Over Heels
 
 NYE Ascent rank #86 of 443, hip hop.
-Tempo 96 BPM. Key 3A (A# minor); mixes cleanly with 3A, 2A, 4A, 3B.
+Tempo 96.03 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
 Voice: comes in at 0:05, ends at 4:11.
 Energy 0.55; holds it; a vocal (female, rap, throughout); a sing-along.
 Set position: warm-up, build.

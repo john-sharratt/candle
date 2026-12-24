@@ -10,13 +10,22 @@
 //! lead-in is never looped. A track with no clean point enters at the last
 //! phrase before it arrives with its vocal and instrument stems muted for the
 //! loop, which leaves its drums clean wherever it is.
+//!
+//! A bar repeated is soon heard as one, so the longest clean loop is taken,
+//! and one that would come round more than [`REPEATS`] times over gives way to
+//! four bars of drums, the stems muted, halved to a bar only for what is left
+//! to fill at the end: the way a DJ tightens a loop into a change.
 
 use crate::music::{Phrase, PhraseKind, Profile};
 
 /// The night's target energy from which it is at its peak.
 pub const PEAK: f32 = 0.7;
-/// The entry loop's lengths, longest first, in beats: two bars or one.
-pub const LOOPS: [u32; 2] = [8, 4];
+/// The entry loop's lengths, longest first, in beats: four bars, two or one.
+pub const LOOPS: [u32; 3] = [LONG, 8, SHORT];
+const LONG: u32 = 16;
+const SHORT: u32 = 4;
+/// How many times over a clean loop shorter than four bars may come round.
+pub const REPEATS: u32 = 4;
 /// Where entry points may fall, in beats: every four bars, and every phrase.
 const GRID: u32 = 16;
 
@@ -27,10 +36,37 @@ pub struct Entry {
     pub at: u32,
     /// The loop's length, in beats.
     pub beats: u32,
-    /// How many passes of the loop are played beyond the first.
+    /// How many passes of the loop are played beyond the first; beyond none,
+    /// when it is then halved.
     pub passes: u32,
+    /// Halved to a bar after its `passes`, how many passes of that bar are
+    /// played beyond the first; none for a loop left at its length.
+    pub halved: Option<u32>,
     /// Whether the loop plays with the vocal and instrument stems muted.
     pub stems: bool,
+}
+
+impl Entry {
+    /// How many beats the loop holds the track back.
+    pub fn held(&self) -> u32 {
+        self.passes * self.beats + self.halved.map_or(0, |n| n * SHORT)
+    }
+
+    /// The beat of the blend the loop is left on: half way through its last
+    /// pass.
+    pub fn exit(&self) -> u32 {
+        self.held() + self.halved.map_or(self.beats, |_| SHORT) / 2
+    }
+
+    /// The beat of the track heard on beat `x` of the blend.
+    pub fn plays(&self, x: u32) -> u32 {
+        let long = self.passes * self.beats;
+        match x {
+            x if x >= self.exit() => self.at + x - self.held(),
+            x if self.halved.is_some() && x >= long => self.at + (x - long) % SHORT,
+            x => self.at + x % self.beats,
+        }
+    }
 }
 
 /// Where the next track arrives after `from`: its first bar holding voice or
@@ -75,25 +111,43 @@ pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
         LOOPS
             .iter()
             .copied()
-            .find(|&l| at + l <= limit && clean(to, at, l))
+            .find(|&l| in_blend(l, len) && at + l <= limit && clean(to, at, l))
     };
     let mut clean_points = points.iter().filter_map(|&at| Some((at, fits(at)?)));
     let chosen = match night >= PEAK {
         true => clean_points.next_back(),
         false => clean_points.next(),
     };
-    let (at, beats, stems) = match chosen {
-        Some((at, beats)) => (at, beats, false),
-        None => {
-            let at = points
-                .iter()
-                .copied()
-                .rfind(|&p| p + LOOPS[1] <= limit && to.phrases.iter().any(|ph| ph.start == p))
-                .unwrap_or(0);
-            (at, LOOPS[1], true)
+    if let Some((at, beats)) = chosen {
+        let passes = passes(arrival(to, at, len) - at, len, beats);
+        if beats == LONG || passes <= REPEATS {
+            return Entry {
+                at,
+                beats,
+                passes,
+                halved: None,
+                stems: false,
+            };
         }
-    };
-    let run = arrival(to, at, len).saturating_sub(at);
+        return muted(at, arrival(to, at, len) - at, len);
+    }
+    let at = points
+        .iter()
+        .copied()
+        .rfind(|&p| p + SHORT <= limit && to.phrases.iter().any(|ph| ph.start == p))
+        .unwrap_or(0);
+    muted(at, arrival(to, at, len).saturating_sub(at), len)
+}
+
+/// Whether a loop of `beats`, played twice, is left before a blend of `len`
+/// ends.
+fn in_blend(beats: u32, len: u32) -> bool {
+    beats + beats / 2 < len
+}
+
+/// How many passes beyond the first a loop of `beats` plays for a track with
+/// `run` beats to its arrival to arrive as a blend of `len` ends.
+fn passes(run: u32, len: u32, beats: u32) -> u32 {
     let passes = match run < len {
         true => (len - run).div_ceil(beats),
         false => 1,
@@ -101,12 +155,32 @@ pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
     // The loop is left while the playing track still counts the beats: a
     // plan runs on them, and a move past the blend's end is never made.
     let most = (len.saturating_sub(beats / 2 + 1)) / beats;
-    let passes = passes.min(most).max(1);
-    Entry {
+    passes.min(most).max(1)
+}
+
+/// The entry at `at` on its drums alone, `run` beats before the track
+/// arrives: held as long as a bar's loop would hold it, on four bars as far
+/// as they go and on their first bar for the rest.
+fn muted(at: u32, run: u32, len: u32) -> Entry {
+    let bars = passes(run, len, SHORT);
+    let entry = |beats, passes, halved| Entry {
         at,
         beats,
         passes,
-        stems,
+        halved,
+        stems: true,
+    };
+    if run >= len && in_blend(LONG, len) {
+        return entry(LONG, 1, None);
+    }
+    let per = LONG / SHORT;
+    let whole = entry(LONG, bars / per, None);
+    match (bars / per, bars % per) {
+        (0, n) => entry(SHORT, n, None),
+        (_, 0) if whole.exit() < len => whole,
+        (1, 0) => entry(SHORT, per, None),
+        (long, 0) => entry(LONG, long - 1, Some(per)),
+        (long, n) => entry(LONG, long, Some(n)),
     }
 }
 
@@ -156,7 +230,7 @@ mod tests {
     }
 
     /// **A clean loop before the track arrives, as the night wants it**:
-    /// past a silent lead-in, two bars of drums; warming up the earliest
+    /// past a silent lead-in, four bars of drums; warming up the earliest
     /// such point, at the peak the latest; never where a beat holds its mids,
     /// though one full beat is not yet the track's arrival.
     #[test]
@@ -169,17 +243,61 @@ mod tests {
             warm,
             Entry {
                 at: 16,
-                beats: 8,
+                beats: 16,
                 passes: 1,
+                halved: None,
                 stems: false
             },
             "the silent lead-in is not looped"
         );
         assert_eq!(entry(&t, 32, PEAK).at, 32, "at the peak, the latest");
         assert_eq!(
-            entry(&t, 64, 0.5).passes,
-            2,
-            "48 beats to the arrival under 64 of blend: two passes more"
+            entry(&t, 128, 0.5).passes,
+            5,
+            "48 beats to the arrival under 128 of blend: five passes more"
+        );
+        assert_eq!(
+            entry(&t, 16, 0.5).beats,
+            8,
+            "four bars twice over do not fit in four"
+        );
+    }
+
+    /// **No short loop comes round for long**: clean for a bar only and sung
+    /// from beat 8, a track is looped on that bar twice more under four bars
+    /// of blend; under sixteen it would come round fourteen times more, so
+    /// its drums go round four bars long, then one bar twice more, and the
+    /// voice still arrives as the blend ends.
+    #[test]
+    fn no_short_loop_comes_round_for_long() {
+        let t = sounding(&[(DRUMS, 5), (FULL, 1), (DRUMS, 58)]);
+        let sound = t.sound.clone().sung(&[(3_750, 20_000)], &t.grid);
+        let t = Profile { sound, ..t };
+        assert_eq!(
+            entry(&t, 16, 0.5),
+            Entry {
+                at: 0,
+                beats: 4,
+                passes: 2,
+                halved: None,
+                stems: false
+            }
+        );
+        let e = entry(&t, 64, 0.5);
+        assert_eq!(
+            e,
+            Entry {
+                at: 0,
+                beats: 16,
+                passes: 3,
+                halved: Some(2),
+                stems: true
+            }
+        );
+        assert_eq!((e.held(), e.exit()), (56, 58));
+        assert_eq!(
+            [0, 15, 16, 47, 48, 51, 52, 57, 58, 64].map(|x| e.plays(x)),
+            [0, 15, 0, 15, 0, 3, 0, 1, 2, 8]
         );
     }
 
@@ -195,10 +313,11 @@ mod tests {
             Profile { sound, ..t }
         };
         let e = entry(&sung(9_375, 20_000), 64, 0.5);
-        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 8, 6, false));
-        assert!(e.passes * e.beats + 20 >= 64);
+        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 16, 3, false));
+        assert!(e.held() + 20 >= 64);
         let e = entry(&sung(0, 20_000), 64, 0.5);
-        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 4, 15, true));
+        assert_eq!((e.at, e.beats, e.passes, e.stems), (0, 16, 3, true));
+        assert_eq!((e.halved, e.exit()), (Some(3), 62));
     }
 
     /// **No ranked song is sung before the blend into it is over**, warming
@@ -228,25 +347,27 @@ mod tests {
             sung += 1;
             for (len, night) in [(16, 0.5), (32, 0.9), (64, 0.5), (128, 0.5), (128, 0.9)] {
                 let e = entry(&t, len, night);
-                let exit = e.passes * e.beats + e.beats / 2;
+                let exit = e.exit();
                 assert!(exit < len, "{}: held past {len} beats: {e:?}", s.song);
-                let heard = (0..len - 2).find(|&x| match x < exit {
-                    true => !e.stems && t.sound.sings(e.at + x % e.beats),
-                    false => t.sound.sings(e.at + x - e.passes * e.beats),
-                });
+                let heard =
+                    (0..len - 2).find(|&x| !(e.stems && x < exit) && t.sound.sings(e.plays(x)));
                 assert_eq!(heard, None, "{} into {len} beats: {e:?}", s.song);
+                let round = e
+                    .halved
+                    .unwrap_or(if e.beats < LONG { e.passes } else { 0 });
+                assert!(round <= REPEATS, "{} into {len} beats: {e:?}", s.song);
             }
         }
         assert!(sung > 380, "{sung}");
     }
 
-    /// **One bar when two are not clean**: a full beat two beats past a
-    /// point loops the bar before it.
+    /// **One bar when more are not clean**: a full beat a bar past a point
+    /// loops the bar before it.
     #[test]
-    fn one_bar_when_two_are_not_clean() {
-        let t = sounding(&[(DRUMS, 22), (FULL, 1), (DRUMS, 41)]);
+    fn one_bar_when_more_are_not_clean() {
+        let t = sounding(&[(DRUMS, 10), (FULL, 1), (DRUMS, 53)]);
         let e = entry(&t, 32, PEAK);
-        assert_eq!((e.at, e.beats, e.stems), (48, 8, false));
+        assert_eq!((e.at, e.beats, e.stems), (48, 16, false));
         let e = entry(&t, 32, 0.5);
         assert_eq!((e.at, e.beats, e.stems), (0, 8, false));
         let t = sounding(&[(FULL, 3), (DRUMS, 17), (FULL, 1), (DRUMS, 43)]);
@@ -255,8 +376,8 @@ mod tests {
     }
 
     /// **No clean point mutes the stems**: full all the way to the arrival
-    /// but for single beats, the last phrase before it is looped a bar with
-    /// its vocal and instruments muted.
+    /// but for single beats, the last phrase before it is looped four bars
+    /// with its vocal and instruments muted.
     #[test]
     fn no_clean_point_mutes_the_stems() {
         let mut runs = Vec::new();
@@ -268,8 +389,9 @@ mod tests {
             entry(&t, 32, 0.5),
             Entry {
                 at: 32,
-                beats: 4,
+                beats: 16,
                 passes: 1,
+                halved: None,
                 stems: true
             }
         );

@@ -1,7 +1,7 @@
 # Matoma, Becky Hill – False Alarm
 
 NYE Ascent rank #152 of 443, house.
-Tempo 103 BPM. Key 4A (F minor); mixes cleanly with 4A, 3A, 5A, 4B.
+Tempo 103 BPM. Key 5B; mixes cleanly with 5B, 4B, 6B, 5A.
 Voice: comes in at 0:08, ends at 3:36; silent 0:54–1:04, 2:08–2:17, 2:18–2:36, 3:03–3:15.
 Energy 0.70; holds it; a vocal (female, verses+hook); a sing-along.
 Set position: warm-up, build.

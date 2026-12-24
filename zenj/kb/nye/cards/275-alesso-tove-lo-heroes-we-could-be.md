@@ -1,7 +1,7 @@
 # Alesso, Tove Lo – Heroes (We Could Be)
 
 NYE Ascent rank #275 of 443, dance / edm.
-Tempo 126 BPM. Key 7B; mixes cleanly with 7B, 6B, 8B, 7A.
+Tempo 126 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:08, ends at 4:21; silent 3:28–4:00.
 a vocal.
 Played in 1 published NYE set, the anthem measure: 2023-12-31 - Steve Smart - KISSTORY NYE.

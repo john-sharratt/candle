@@ -5,6 +5,7 @@
 //! a test against a recorded trace with no rekordbox.
 
 use std::collections::BTreeMap;
+use std::mem::take;
 use std::time::Instant;
 
 use super::ride::Ride;
@@ -48,6 +49,8 @@ pub struct Runner {
     seeks: Vec<Seek>,
     /// What each knob was last sent.
     sent: BTreeMap<Knob, f32>,
+    /// The stems it has muted and not yet brought back.
+    muted: Vec<Button>,
 }
 
 impl Runner {
@@ -60,7 +63,15 @@ impl Runner {
             rides: Vec::new(),
             seeks: Vec::new(),
             sent: BTreeMap::new(),
+            muted: Vec::new(),
         }
+    }
+
+    /// The presses that bring back every stem it muted, for a plan let go of
+    /// part way: a stem's button mutes it and brings it back alike, and
+    /// nothing else would press it again.
+    pub fn unmute(&mut self) -> Vec<Send> {
+        take(&mut self.muted).into_iter().map(Send::Press).collect()
     }
 
     /// Whether every step has run, and every ramp, ride and seek arrived.
@@ -140,7 +151,15 @@ impl Runner {
                         beats: beats.max(f64::EPSILON),
                     });
                 }
-                Move::Press { button } if zenj => out.push(Send::Press(button)),
+                Move::Press { button } if zenj => {
+                    if matches!(button, Button::StemVocal(_) | Button::StemInst(_)) {
+                        match self.muted.iter().position(|b| *b == button) {
+                            Some(i) => drop(self.muted.remove(i)),
+                            None => self.muted.push(button),
+                        }
+                    }
+                    out.push(Send::Press(button));
+                }
                 Move::Start { deck: d } if zenj => {
                     if !deck.deck(d).is_some_and(|x| x.playing) {
                         out.push(Send::Press(Button::Play(d)));
@@ -325,9 +344,11 @@ mod tests {
                 Send::Press(Button::KeyLock(2)),
                 Send::Press(Button::AutoLoop(2)),
                 Send::Press(Button::LoopDouble(2)),
+                Send::Press(Button::LoopDouble(2)),
                 Send::Press(Button::Sync(2)),
                 Send::Set(Knob::Fader(2), 0.0),
                 Send::Set(Knob::Filter(2), 0.5),
+                Send::Set(Knob::Eq(2, Band::High), 0.2),
                 Send::Set(Knob::Eq(2, Band::Low), 0.0),
             ]
         );
@@ -358,6 +379,39 @@ mod tests {
         let s = snapshot(false, true, 126.0);
         assert!(r.tick_at(256.0, 0.0, &s, &mut h, later).is_empty());
         assert!(r.done());
+    }
+
+    /// **A plan let go of part way brings back the stems it muted**: those
+    /// still muted, once, and none it had brought back itself.
+    #[test]
+    fn a_plan_let_go_brings_its_stems_back() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let clash = club("c", 128.0, "3B", 0.6);
+        let mut r = Runner::new(
+            plan(&Pair {
+                from: &a,
+                from_deck: 1,
+                to: &clash,
+                to_deck: 2,
+                now: 100.0,
+                night: 0.5,
+                level: 1.0,
+                early: false,
+            }),
+            100.0,
+        );
+        let mut h = mixing();
+        r.tick(208.0, 0.0, &snapshot(true, false, 128.0), &mut h);
+        assert_eq!(
+            r.unmute(),
+            [
+                Send::Press(Button::StemVocal(2)),
+                Send::Press(Button::StemInst(2))
+            ]
+        );
+        assert_eq!(r.unmute(), []);
+        r.tick(230.0, 0.0, &snapshot(true, true, 128.0), &mut h);
+        assert_eq!(r.unmute(), []);
     }
 
     /// **An entry loop is the auto loop doubled to length**, set only when

@@ -1,7 +1,7 @@
 # Flo Rida – Wild Ones
 
 NYE Ascent rank #270 of 443, dance / edm.
-Tempo 127 BPM. Key 4A (F minor); mixes cleanly with 4A, 3A, 5A, 4B.
+Tempo 127 BPM. Key 4B; mixes cleanly with 4B, 3B, 5B, 4A.
 Voice: comes in at 0:00, ends at 3:49.
 Energy 0.85; lifts the room; a vocal (rap, female, throughout); a sing-along.
 Set position: peak, singalong-moment.

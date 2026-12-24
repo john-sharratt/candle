@@ -1,6 +1,6 @@
 //! A card given what was measured of its song ([`super::studied`]): the tempo
-//! and the key rekordbox heard, where the card knows none — a published one
-//! stands, and the tempo its list shows serves until it is measured —
+//! and the key rekordbox heard, which the decks mix by, so they stand over
+//! published ones — the tempo its list shows serves until it is measured —
 //! whether it is sung, and a line saying when ([`VOICE`]), so Zen knows how
 //! long a mix has before two voices meet.
 
@@ -56,13 +56,11 @@ fn voice_line(sung: &[(u32, u32)]) -> Option<String> {
 pub fn heard(card: &str, s: &Studied) -> String {
     let had = facts(card);
     let measured = s.analysis.as_ref();
-    // The listed tempo on a card gives way to the measured one.
-    let published = had.bpm.filter(|_| had.bpm != s.listed_bpm);
     let now = Facts {
-        bpm: published.or(measured.map(|m| m.bpm)).or(s.listed_bpm),
-        key: had
-            .key
-            .or(measured.and_then(|m| Camelot::parse(m.key.as_deref()?))),
+        bpm: measured.map(|m| m.bpm).or(had.bpm).or(s.listed_bpm),
+        key: measured
+            .and_then(|m| Camelot::parse(m.key.as_deref()?))
+            .or(had.key),
         voice: match (had.voice, s.words) {
             (Voice::Unknown, Some(Words::Timed | Words::Untimed)) => Voice::Vocal,
             (Voice::Unknown, Some(Words::Instrumental)) => Voice::Instrumental,
@@ -151,10 +149,11 @@ mod tests {
         assert_eq!(heard(&card, &s), card);
     }
 
-    /// **A published tempo and key stand; unknown ones are the measured**,
-    /// and a card whose song is not studied is left as it is.
+    /// **The measured tempo and key stand over published ones**; a published
+    /// key serves a song none was heard in, and a card whose song is not
+    /// studied is left as it is.
     #[test]
-    fn only_what_is_unknown_is_filled() {
+    fn what_was_measured_stands() {
         let m = serde_json::from_str(
             "{\"bpm\":128.0,\"bpm_range\":[128.0,128.0],\"key\":\"7A\",\"first_beat_ms\":0.0,\
              \"last_beat_ms\":9,\"mood\":null,\"energy\":0.5,\"phrases\":[],\"cues\":[],\
@@ -166,8 +165,15 @@ mod tests {
             ..Studied::default()
         };
         assert!(heard(CARD, &s).contains("\nTempo 128 BPM. Key 7A; mixes cleanly with 7A, "));
-        let known = CARD.replace("Tempo unknown", "Tempo 126 BPM");
-        assert!(heard(&known, &s).contains("\nTempo 126 BPM. Key 7A; "));
+        let known = CARD.replace(
+            "Tempo unknown. Key unknown.",
+            "Tempo 126 BPM. Key 10B; mixes cleanly with 10B, 9B, 11B, 10A.",
+        );
+        assert!(heard(&known, &s).contains("\nTempo 128 BPM. Key 7A; mixes cleanly with 7A, "));
+        let mut keyless = s.clone();
+        keyless.analysis.as_mut().unwrap().key = None;
+        assert!(heard(&known, &keyless).contains("\nTempo 128 BPM. Key 10B; "));
+        assert_eq!(heard(&known, &Studied::default()), known);
         let listed = Studied {
             listed_bpm: Some(127.5),
             ..Studied::default()

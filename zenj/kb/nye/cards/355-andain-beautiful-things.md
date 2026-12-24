@@ -1,7 +1,7 @@
 # Andain – Beautiful Things
 
 NYE Ascent rank #355 of 443, trance / techno.
-Tempo 131 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
+Tempo 134.47 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
 Voice: comes in at 0:43, ends at 4:36; silent 2:15–2:23, 3:41–4:11.
 Energy 0.60; holds it; a vocal (female, verses+hook); a sing-along.
 Set position: build, sunset.

@@ -1,7 +1,7 @@
 # Swedish House Mafia – Don't You Worry Child
 
 NYE Ascent rank #261 of 443, dance / edm.
-Tempo 129 BPM. Key 10B (D major); mixes cleanly with 10B, 9B, 11B, 10A.
+Tempo 129 BPM. Key 10A; mixes cleanly with 10A, 9A, 11A, 10B.
 Voice: comes in at 1:09, ends at 5:12; silent 2:10–3:03, 3:09–3:26, 4:27–5:11.
 Energy 0.80; lifts the room; a vocal (male, verses+hook); a sing-along.
 Set position: peak, singalong-moment, closer.

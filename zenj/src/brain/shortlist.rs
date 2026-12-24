@@ -25,6 +25,9 @@ pub const TEMPO_MAX: f32 = 0.06;
 /// The widest step in energy from the playing track: the mood moves by
 /// steps, never swings.
 pub const MOOD_STEP: f32 = 0.2;
+/// How far from the curve's target a candidate may be while the night follows
+/// it, unless it is a step back toward it.
+pub const CURVE_OFF: f32 = 0.25;
 /// How far over the playing track's energy a candidate may be while the
 /// curve falls: the wind-down never climbs.
 pub const FALLING_RISE: f32 = 0.02;
@@ -44,7 +47,8 @@ pub const SHORTLIST: usize = 8;
 /// How many tracks must be able to follow one for it to lead on.
 pub const WAYS_ON: usize = 3;
 
-/// How many ranks from the pace's want a candidate's pace fit falls to 0.
+/// How many ranks from the pace's want a candidate's pace fit falls to 0;
+/// from twice as many it is −1.
 pub const PACE_SPAN: f32 = 20.0;
 
 /// The mix: a tempo that rides and a key that blends, each worth more than
@@ -110,12 +114,13 @@ pub struct Paced<'a> {
 }
 
 impl Paced<'_> {
-    /// How near `c` is to the pace's want, `0..=1`; `None` when the ranking
-    /// does not hold it.
+    /// How near `c` is to the pace's want: 1 on it, 0 [`PACE_SPAN`] ranks
+    /// off, −1 from twice that, so no song however well it mixes is taken
+    /// from far along the night; `None` when the ranking does not hold it.
     pub fn fit(&self, c: &Profile) -> Option<f32> {
         let rank = self.ranking.rank_of(c)?;
         let off = rank.abs_diff(self.want) as f32;
-        Some(1.0 - off.min(PACE_SPAN) / PACE_SPAN)
+        Some(1.0 - off.min(2.0 * PACE_SPAN) / PACE_SPAN)
     }
 }
 
@@ -146,6 +151,8 @@ pub enum Out {
     Key,
     /// Too far in energy from the playing track.
     Mood,
+    /// Far from the curve, and farther than the playing track.
+    Curve,
     /// Above the playing track while the curve falls.
     Rise,
     /// Under the falling curve, past holding level.
@@ -185,8 +192,9 @@ fn barred(c: &Profile, m: &Moment<'_>) -> Option<Out> {
 /// The hard rules on the step from `after` to `c`.
 fn stepped(c: &Profile, after: &Profile, m: &Moment<'_>) -> Option<Out> {
     // A ranking's stages lie at their own tempos and keys, and the walk
-    // crosses them: there a step too far to blend, or a clash, is cut in on
-    // a phrase (`transition::plan`) and scored down rather than put out.
+    // crosses them: there a step too far to blend is swept in, a clash mixed
+    // on its drums (`transition::plan`), and both scored down rather than put
+    // out.
     if m.pace.is_none() && !m.cut {
         if tempo_gap(after.grid.bpm, c.grid.bpm) > TEMPO_MAX {
             return Some(Out::Tempo);
@@ -212,6 +220,12 @@ fn stepped(c: &Profile, after: &Profile, m: &Moment<'_>) -> Option<Out> {
         let floor = (m.target - FALLING_BELOW).min(after.energy - FALLING_RISE);
         if c.energy < floor && !m.cut {
             return Some(Out::Sink);
+        }
+    }
+    if m.pace.is_none() && !m.cut {
+        let off = (c.energy - m.target).abs();
+        if off > CURVE_OFF && off > (after.energy - m.target).abs() + FALLING_RISE {
+            return Some(Out::Curve);
         }
     }
     None
@@ -251,7 +265,10 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         None => (1.0, 1.0, 0.0),
     };
     let energy = 1.0 - (c.energy - m.target).abs();
-    let (pace, w_mood) = match m.pace.and_then(|p| p.fit(c)) {
+    // A song asked for is not held against the pace: the room outweighs it.
+    let asked = m.requests.contains_key(&c.id);
+    let fit = m.pace.and_then(|p| p.fit(c));
+    let (pace, w_mood) = match fit.map(|f| if asked { f.max(0.0) } else { f }) {
         Some(fit) => (fit, W_PACE * fit),
         None => (0.0, W_ENERGY * energy),
     };
@@ -446,6 +463,23 @@ mod tests {
         t
     }
 
+    /// **A step is never taken further off the curve**: at 0.41 under a target
+    /// of 0.6, a track at 0.27 is out though it blends, one at 0.5 is in; and
+    /// from 0.21 a step up to 0.3 is in, still far under but nearer.
+    #[test]
+    fn a_step_is_never_taken_further_off_the_curve() {
+        let w = World::new();
+        let low = club("low", 128.0, "8A", 0.41);
+        let m = w.moment(&low, 0.6);
+        assert_eq!(out(&club("a", 128.0, "8A", 0.27), &m), Some(Out::Curve));
+        assert_eq!(out(&club("b", 128.0, "8A", 0.5), &m), None);
+        let lower = club("lower", 128.0, "8A", 0.21);
+        assert_eq!(
+            out(&club("c", 128.0, "8A", 0.3), &w.moment(&lower, 0.6)),
+            None
+        );
+    }
+
     /// **While the night walks its ranking, the pace leads**: a track it
     /// does not hold is out, and of the rest the one nearest the rank the
     /// pace wants scores best, its fit falling to nothing 20 ranks off.
@@ -467,9 +501,9 @@ mod tests {
         assert_eq!(out(&unranked, &paced), Some(Out::Unranked));
         assert_eq!(out(&unranked, &w.moment(&now, 0.8)), None, "on the curve");
         let (n, f) = (score(&near, &paced).unwrap(), score(&far, &paced).unwrap());
-        assert_eq!((n.pace, f.pace), (1.0, 0.0));
+        assert!((n.pace - 1.0).abs() < 1e-6 && (f.pace + 0.35).abs() < 1e-6);
         assert!(
-            (n.score - f.score - W_PACE).abs() < 1e-6,
+            (n.score - f.score - 1.35 * W_PACE).abs() < 1e-6,
             "{} {}",
             n.score,
             f.score

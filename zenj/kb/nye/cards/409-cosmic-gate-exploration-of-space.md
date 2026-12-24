@@ -1,7 +1,7 @@
 # Cosmic Gate – Exploration Of Space
 
 NYE Ascent rank #409 of 443, trance / techno.
-Tempo 138 BPM. Key 8A (A minor); mixes cleanly with 8A, 7A, 9A, 8B.
+Tempo 137.98 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
 Voice: comes in at 0:05, ends at 3:03; silent 0:07–0:33, 0:35–2:04, 2:05–2:31, 2:33–3:00.
 Energy 0.82; lifts the room; instrumental; a sing-along.
 Set position: peak.

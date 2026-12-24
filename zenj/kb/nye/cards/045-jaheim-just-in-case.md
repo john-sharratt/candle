@@ -1,7 +1,7 @@
 # Jaheim – Just in Case
 
 NYE Ascent rank #45 of 443, r&b / soul.
-Tempo 101 BPM. Key 8B (C major); mixes cleanly with 8B, 7B, 9B, 8A.
+Tempo 101 BPM. Key 7B; mixes cleanly with 7B, 6B, 8B, 7A.
 Voice: comes in at 0:19, ends at 4:22.
 Energy 0.50; holds it; a vocal (male, throughout); a sing-along.
 Set position: warm-up, singalong-moment.

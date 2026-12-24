@@ -1,7 +1,7 @@
 # Boney M. – Rasputin
 
 NYE Ascent rank #127 of 443, pop / disco.
-Tempo 126.57 BPM. Key 10A; mixes cleanly with 10A, 9A, 11A, 10B.
+Tempo 126.56 BPM. Key 10A; mixes cleanly with 10A, 9A, 11A, 10B.
 Voice: comes in at 0:07, ends at 5:50; silent 1:02–1:30, 1:31–1:48, 2:47–3:03, 4:12–4:35.
 Energy 0.80; lifts the room; a vocal (male, female, choir, throughout); a sing-along.
 Set position: singalong-moment, peak.

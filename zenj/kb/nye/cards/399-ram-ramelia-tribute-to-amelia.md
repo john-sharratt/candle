@@ -1,7 +1,7 @@
 # RAM – RAMelia (Tribute To Amelia)
 
 NYE Ascent rank #399 of 443, trance / techno.
-Tempo 138 BPM. Key 5A (C minor); mixes cleanly with 5A, 4A, 6A, 5B.
+Tempo 138 BPM. Key 5B; mixes cleanly with 5B, 4B, 6B, 5A.
 Voice: comes in at 2:35, ends at 7:02; silent 4:10–6:11.
 Energy 0.80; lifts the room; a vocal (female, verses+hook); a sing-along.
 Set position: peak, release.

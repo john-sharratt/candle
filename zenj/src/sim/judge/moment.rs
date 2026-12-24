@@ -32,6 +32,10 @@ pub struct Seen {
     pub position_ms: f64,
     pub duration_ms: f64,
     pub looping: bool,
+    /// Whether its instruments are muted, which leaves it no key.
+    pub drums: bool,
+    /// Whether any of its stems is muted.
+    pub muted: bool,
 }
 
 impl Seen {
@@ -100,6 +104,8 @@ impl<'a> Moment<'a> {
                     position_ms: d.position_ms,
                     duration_ms: d.duration_ms,
                     looping: d.looping.is_some(),
+                    drums: d.muted[1],
+                    muted: d.muted != [false; 2],
                 }
             })
             .collect();
@@ -219,6 +225,8 @@ mod tests {
             position_ms: 0.0,
             duration_ms: 0.0,
             looping: false,
+            drums: false,
+            muted: false,
         };
         let (slow, fast) = (deck(62.0, 20.5), deck(124.0, 41.0));
         assert_eq!(octave(&slow, &fast), 2.0);

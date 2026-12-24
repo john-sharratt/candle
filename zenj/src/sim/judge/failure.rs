@@ -31,6 +31,8 @@ pub enum Rule {
     BassClash,
     /// Two keys that clash heard together.
     KeyClash,
+    /// A deck heard alone with a stem still muted.
+    LeftMuted,
     /// A deck heard played to its track's end.
     RanOut,
     /// The deck on air near its end with nothing ready to follow it.
@@ -88,6 +90,7 @@ impl fmt::Display for Rule {
             Rule::Trainwreck => "trainwreck",
             Rule::BassClash => "bass clash",
             Rule::KeyClash => "key clash",
+            Rule::LeftMuted => "left muted",
             Rule::RanOut => "ran out",
             Rule::Unready => "nothing ready",
             Rule::StuckLoop => "stuck loop",

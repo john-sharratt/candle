@@ -102,7 +102,8 @@ each failure carries its time and phase.
 
 Each rule is a `Check` in a file of its own: `sound` (silence, too loud, too quiet, volume jump),
 `tempo` (pitched off the track's own tempo, a tempo lurch), `herd` (more than two decks, trainwreck,
-bass clash, key clash), `idle` (ran out, unready, stuck loop, after the end), `choices` (repeat, same
+bass clash, key clash — a deck with only its drums up is in no key), `idle` (ran out, unready, stuck
+loop, a stem left muted on the deck alone on air for four bars, after the end), `choices` (repeat, same
 song, same artist, off the curve, mood swing, tempo leap, wrong way, early peak, wind-down rise; on a
 night walking a ranking a ranked track is judged by its step along it, not by the curve), `blend` (off the
 bar, off the phrase, long blend), `midnight`, `ambience` (genre, over the background). A condition that

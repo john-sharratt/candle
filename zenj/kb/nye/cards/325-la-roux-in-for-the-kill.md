@@ -1,7 +1,7 @@
 # La Roux – In For The Kill
 
 NYE Ascent rank #325 of 443, dance / edm.
-Tempo 150 BPM. Key 12A (C# minor); mixes cleanly with 12A, 11A, 1A, 12B.
+Tempo 150 BPM. Key 1A; mixes cleanly with 1A, 12A, 2A, 1B.
 Voice: comes in at 0:15, ends at 4:05; silent 1:34–1:50.
 Energy 0.80; lifts the room; a vocal (female, throughout); a sing-along.
 Set position: build, peak.

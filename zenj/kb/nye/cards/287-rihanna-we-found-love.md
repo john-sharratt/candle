@@ -1,7 +1,7 @@
 # Rihanna – We Found Love
 
 NYE Ascent rank #287 of 443, dance / edm.
-Tempo 128 BPM. Key 3B (C# major); mixes cleanly with 3B, 2B, 4B, 3A.
+Tempo 128 BPM. Key 2B; mixes cleanly with 2B, 1B, 3B, 2A.
 Voice: comes in at 1:15, ends at 4:38; silent 2:01–2:30, 3:53–4:23.
 Energy 0.85; lifts the room; a vocal (female, verses+hook); a sing-along.
 Set position: peak, singalong-moment.

@@ -1,7 +1,7 @@
 # Kideko – The Jam
 
 NYE Ascent rank #255 of 443, dance / edm.
-Tempo 124 BPM. Key 8B (C major); mixes cleanly with 8B, 7B, 9B, 8A.
+Tempo 124 BPM. Key 6A; mixes cleanly with 6A, 5A, 7A, 6B.
 Voice: comes in at 0:32, ends at 2:33; silent 1:01–1:09, 1:11–2:05.
 Energy 0.75; lifts the room; a vocal (chopped samples, hook only); a sing-along.
 Set position: build, peak.

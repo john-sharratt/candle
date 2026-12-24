@@ -1,7 +1,7 @@
 # Salt-N-Pepa – Shoop
 
 NYE Ascent rank #96 of 443, hip hop.
-Tempo 97 BPM. Key 8B; mixes cleanly with 8B, 7B, 9B, 8A.
+Tempo 96.94 BPM. Key 5A; mixes cleanly with 5A, 4A, 6A, 5B.
 Voice: comes in at 0:00, ends at 4:01; silent 3:28–3:45.
 Energy 0.70; a vocal; a sing-along.
 Asked for by Yen.

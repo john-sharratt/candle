@@ -1,7 +1,7 @@
 # David Guetta – Hey Mama
 
 NYE Ascent rank #222 of 443, dance / edm.
-Tempo 86 BPM. Key 9A (E minor); mixes cleanly with 9A, 8A, 10A, 9B.
+Tempo 85.97 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
 Voice: comes in at 0:00, ends at 3:09; silent 0:04–0:15, 0:56–1:05.
 Energy 0.80; lifts the room; a vocal (female, rap, chopped samples, throughout); a sing-along.
 Set position: peak, singalong-moment.

@@ -77,7 +77,7 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
         grid,
         cues: main.hot_cues(first_ms, grid.ms_per_beat()),
         mood: phrases.as_ref().map(|p| p.mood),
-        phrases: phrases.map(|p| p.folded()).unwrap_or_default(),
+        phrases: phrases.map(|p| p.folded(main.pickup())).unwrap_or_default(),
         last_beat_ms: main.beats.last().map_or(0, |b| b.ms),
         path: main.path,
     })
@@ -121,13 +121,17 @@ mod tests {
 
         fs::write(
             dat.with_extension("EXT"),
-            build::file(&[build::phrases(1, 65, &[(1, 1), (33, 5)], true)]),
+            build::file(&[build::phrases(1, 66, &[(1, 1), (34, 5)], true)]),
         )
         .unwrap();
         let both = analyse(&dat).unwrap();
         assert_eq!(both.mood, Some(1));
-        assert_eq!(both.phrases.len(), 2);
-        assert_eq!(both.phrases[1].start, 32);
+        let spans: Vec<(u32, u32)> = both.phrases.iter().map(|p| (p.start, p.end)).collect();
+        assert_eq!(
+            spans,
+            [(0, 32), (32, 64)],
+            "counted from the downbeat, one beat of pickup before it"
+        );
         assert!(both.sound.is_empty(), "no 2EX, no sound");
 
         // Two beats at 120 BPM from 500 ms: columns 75 to 150 and 150 to 225.

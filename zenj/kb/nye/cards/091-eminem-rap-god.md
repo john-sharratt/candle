@@ -1,7 +1,7 @@
 # Eminem – Rap God
 
 NYE Ascent rank #91 of 443, hip hop.
-Tempo 148 BPM. Key 9B; mixes cleanly with 9B, 8B, 10B, 9A.
+Tempo 74 BPM. Key 6A; mixes cleanly with 6A, 5A, 7A, 6B.
 Voice: comes in at 0:02, ends at 5:59.
 Energy 0.70; a vocal.
 Asked for by Yen.

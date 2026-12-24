@@ -149,7 +149,7 @@ impl Check for Herd {
         self.tell(Rule::BassClash, s, out);
 
         let clash = pair
-            .filter(|(a, b)| a.level > KEYED && b.level > KEYED)
+            .filter(|(a, b)| a.level > KEYED && b.level > KEYED && !a.drums && !b.drums)
             .and_then(|(a, b)| {
                 let (ka, kb) = (m.profile(a)?.key?, m.profile(b)?.key?);
                 (ka.fit(kb) == KeyFit::Clash).then(|| format!("{ka} and {kb}"))
@@ -225,6 +225,26 @@ mod tests {
         r.rb.decks[0].playing = false;
         r.run(1_000.0);
         assert!(told(r).is_empty());
+    }
+
+    /// **Drums have no key**: a next whose keys clash is no clash while its
+    /// instruments are muted, and one once they are back.
+    #[test]
+    fn a_deck_on_its_drums_has_no_key() {
+        let mut r = rig(["8A", "2B", "8A"], [120.0; 3]);
+        r.play(2, "b");
+        r.rb.decks[1].eq[2] = 0.0;
+        r.rb.decks[1].fader = 1.0;
+        r.rb.decks[1].muted = [true; 2];
+        r.run(8_000.0);
+        r.rb.decks[1].muted = [false; 2];
+        r.run(6_000.0);
+        r.rb.decks[0].playing = false;
+        r.run(1_000.0);
+        assert_eq!(
+            told(r),
+            ["22:00:24.005 [the party] key clash: 8A and 2B heard together on decks 1 and 2 for 6.0 s"]
+        );
     }
 
     /// **Started half a beat late at 2 BPM over: a trainwreck; both basses

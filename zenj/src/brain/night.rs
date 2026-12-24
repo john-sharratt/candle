@@ -205,9 +205,10 @@ impl Night {
         let ends = self.ends_at(s, now)?;
         let (deck, _) = self.on_air.as_ref()?;
         let d = s.deck(*deck)?;
-        let t = self.playing()?;
+        // With its voice, as the plan will have it, so both leave it at once.
+        let t = self.voiced(self.playing()?.clone());
         let beat = t.grid.beat_at(d.position_ms);
-        match early_out(t, beat + LEAD).filter(|_| self.leaves_early(now)) {
+        match early_out(&t, beat + LEAD).filter(|_| self.leaves_early(now)) {
             Some(out) => {
                 let ms = (f64::from(out) - beat) * 60_000.0 / f64::from(d.bpm.max(1.0));
                 Some(ends.min(now + Duration::milliseconds(ms as i64)))
