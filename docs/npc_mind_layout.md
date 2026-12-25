@@ -1,6 +1,8 @@
 # The mind's layout: six regions on one native window
 
-**Status:** design. Written 2026-11-27. Builds on `docs/placed_section_layout.md`
+**Status:** design. Of §3, the `birth` selection is built
+(`SelectionRule::Birth`, `candle-conversation/src/projection/schema/selection.rs`);
+the `span` item, the `guides` collection and npcd's files set are not. Builds on `docs/placed_section_layout.md`
 (reserved ranges, holes, birth order) for npcd's characters — Zen and the
 Drones on the moon, the cast of Battle Cities.
 
@@ -27,29 +29,32 @@ exchange the mind left behind can return under the reply that has moved past it.
 
 ## 2. The layout
 
-Qwen3.6-35B-A3B reads 262,144 positions natively (`docs/performance.md`, the
-trained-window table); no region needs YaRN. Six regions, each a reserved
+The layout is sized for the 1,048,576 positions npcd's model, Qwen4-35B-A3B
+(`npcd/src/model.rs`), reads natively (`docs/qwen4_35b_a3b.md`), so no region
+needs YaRN. Six regions, each a reserved
 range whose unfilled positions are a hole (`placed_section_layout.md` §3.1):
 
 ```
 | frame | tools | guides | knowledge base | persona | journal | system_close | turns →
-0       12K     44K      108K             124K      172K               ≈ 262K
+0       12K     44K      428K             444K      636K               1,024K
 ```
 
 | Region | Order | Range | Fills | Holds |
 |---|---|---:|---|---|
 | **Tools** | relevance | 12,288 | from the top, offered acts by score while they fit | the acts this turn offers; every act's line the room's own acts need |
 | **Guides** | relevance | 32,768 | from the top, by score while they fit | the `guides` documents the personality is drawn |
-| **Knowledge base** | relevance | 65,536 | from the top, strongest nearest the persona | Battle Cities: the story corpus (`world`, `eras`, `stories`). Zen: the journals repository |
+| **Knowledge base** | relevance | 393,216 | from the top, strongest nearest the persona | Battle Cities: the story corpus (`world`, `eras`, `stories`). Zen: the journals repository |
 | **Persona** | fixed | 16,384 | from the bottom; the hole after it is room to grow | voice, processing, anchor, identity, world, place, mission, unassigned, channels, catch-up, stance, acting |
-| **Journal** | birth | 49,152 | from the bottom, as one chain; full, the oldest entry leaves | this conversation's own journal: every kept entry and what is left open |
-| **Turns** | birth | the rest, ≈ 87K; window 73,728 | the newest whole exchanges; nothing shed in a request | `interaction` for the mind, `talk` for a conversation |
+| **Journal** | birth | 196,608 | from the bottom, as one chain; full, the oldest entry leaves | this conversation's own journal: every kept entry and what is left open |
+| **Turns** | birth | the rest, ≈ 397K; window 344,064 | the newest whole exchanges; nothing shed in a request | `interaction` for the mind, `talk` for a conversation |
 
-The ranges sum to 175,104 positions before the turns. The frame and the
-templates before them take about 300, so the turns region is about 86,700
-positions; its window — the past exchanges a request opens with — is 73,728,
-and the remainder, about 13K, is what one request grows into before it
-reaches past 262,144 and takes a rung (`placed_section_layout.md` §3.7).
+The ranges sum to 651,264 positions before the turns. The tools, the guides and
+the persona already have more room than they fill, so the window's size goes to
+the knowledge base, the journal and the turns. The frame and the
+templates before them take about 300, so the turns region is about 397,000
+positions; its window — the past exchanges a request opens with — is 344,064,
+and the remainder, about 53K, is what one request grows into before it
+passes the model's window (`placed_section_layout.md` §3.7).
 
 ### 2.1 Why this order
 
@@ -101,18 +106,20 @@ visible to `interaction` today and are unchanged.
 | Journal by birth | the `journal` collection, `RangeFill::Bottom`'s window (`emit.rs`) | every kept entry submitted as a chained section, not the newest five |
 | Turns by birth | `dialogue_fill::window_from` | a `birth` selection for a conversation group: the current exchange and the newest past exchanges whole while they fit the layer's window |
 
-Qwen3.6 has no QSA index (`quantized_qwen36_moe.rs`), so nothing here is
+Nothing here is
 decided per decode step: the relevance ranges are filled from provenance at
 boundaries, and a member entering mid-request enters in front
-(`placed_section_layout.md` §3.8).
+(`placed_section_layout.md` §3.8). Qwen4-35B-A3B has a QSA index, by which
+zend's knowledge base is also ranked at each decode step
+(`candle-conversation/src/files/set.rs`); this layout does not draw on it.
 
 ## 4. Card memory
 
 Positions in a hole cost nothing; a filled position costs its K/V. Per world,
 the shared ranges (tools, guides, knowledge base) are sealed once — about
-110K positions at most, held where the tier puts them, placed hot. Per mind,
+438K positions at most, held where the tier puts them, placed hot. Per mind,
 the persona, journal and turns fill as the character lives: about 5K at
-first, up to 154K once its journal and window are full. The cast a card can
+first, up to 610K once its journal, its window and one request's growth are full. The cast a card can
 hold is bounded by the KV regions (`docs/expert_cache_design.md`,
 `region_pool`); a card that cannot hold every mind's full journal and window
 parks the minds that are not turning, as it does today.
