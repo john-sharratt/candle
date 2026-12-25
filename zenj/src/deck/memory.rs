@@ -134,6 +134,7 @@ mod windows {
     pub struct Process {
         handle: HANDLE,
         base: usize,
+        id: u32,
     }
 
     // SAFETY: the handle is a kernel object handle, usable from any thread.
@@ -151,7 +152,16 @@ mod windows {
             if handle.is_null() {
                 return Err(MemError::Open(std::io::Error::last_os_error().to_string()));
             }
-            Ok(Process { handle, base })
+            Ok(Process {
+                handle,
+                base,
+                id: pid,
+            })
+        }
+
+        /// The process's id: another run of rekordbox has another.
+        pub fn id(&self) -> u32 {
+            self.id
         }
 
         /// Whether the process still runs: a crashed or closed one has an
@@ -240,6 +250,10 @@ pub struct Process;
 
 #[cfg(not(windows))]
 impl Process {
+    pub fn id(&self) -> u32 {
+        0
+    }
+
     pub fn open(_exe: &str) -> Result<Process, MemError> {
         Err(MemError::NotRunning)
     }

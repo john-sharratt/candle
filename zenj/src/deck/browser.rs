@@ -325,6 +325,12 @@ pub fn current(mem: &dyn Memory, f: &Found) -> bool {
     count.is_some_and(|n| n > 0) && count == i32_at(mem, f.rows + ARRAY_SIZE)
 }
 
+/// Whether the list found is still the browser's own and holds no rows, as
+/// while a search is under way: there is nothing else to look for.
+pub fn empty(mem: &dyn Memory, f: &Found) -> bool {
+    i32_at(mem, f.list + LIST_ROWS) == Some(0) && own(mem, f.list).is_some()
+}
+
 /// The browser's objects searched for in `process`'s heap ([`find`]).
 pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
     let base = process.base();
@@ -549,6 +555,19 @@ pub(super) mod tests {
                 path: "spotify:track:b".into()
             })
         );
+    }
+
+    /// **The browser's own list with no rows is empty, found or not**: the
+    /// rows of a search under way come into the same list.
+    #[test]
+    fn a_list_with_no_rows_is_empty() {
+        let mut m = image();
+        let f = found(&m);
+        assert!(!empty(&m, &f));
+        m.write(LIST_AT + LIST_ROWS, &0i32.to_le_bytes());
+        assert!(empty(&m, &f) && !current(&m, &f));
+        let gone = Found { list: DATA, ..f };
+        assert!(!empty(&m, &gone));
     }
 
     /// **A selection past the rows is none, and a slot that is not a row

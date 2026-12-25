@@ -123,7 +123,7 @@ use zenj::rekordbox::masterdb::{contents, decrypt_to, Content};
 use zenj::rekordbox::process::running;
 use zenj::rekordbox::scenario::inventory::Inventory;
 use zenj::rekordbox::scenario::keys::Keys as _;
-use zenj::rekordbox::scenario::live_keys::{LiveKeys, Press};
+use zenj::rekordbox::scenario::live_keys::{Kept, LiveKeys, Press};
 use zenj::rekordbox::scenario::midi_hands::MidiHands;
 use zenj::rekordbox::scenario::target::{self, Target};
 use zenj::rekordbox::spotify_log::Refusals;
@@ -715,7 +715,8 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
     let inventory = Arc::new(Mutex::new(Inventory::load(&path).map_err(|e| anyhow!(e))?));
     let chains = offsets_of(config)?.decks;
     let refusals = Refusals::of(&config.rekordbox.dir);
-    let keys = LiveKeys::open(vt, chains, press, refusals).map_err(|e| anyhow!(e))?;
+    let keys =
+        LiveKeys::open(vt, chains, press, refusals, Kept::default()).map_err(|e| anyhow!(e))?;
     let mut hands = MidiHands::new(keys, inventory.clone());
     let mut failed = 0;
     for (i, step) in steps.iter().enumerate() {
@@ -2340,6 +2341,7 @@ async fn serve(
             hands: config.state.clone(),
             chains,
             refusals: Refusals::of(&config.rekordbox.dir),
+            found: Kept::default(),
             share: config.rekordbox.dir.join("share"),
             library: config.library_path(),
             people: config.names(),
