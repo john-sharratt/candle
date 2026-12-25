@@ -1,5 +1,5 @@
 //! A playlist of Spotify's mirrored on another service (`rekordbox::mirror`)
-//! on the real rekordbox: the songs as the inventory read them, each with the
+//! on the real rekordbox: the songs as its browser lists them, each with the
 //! length and tempo studied of it; the other service searched and added to by
 //! the screen (`scenario::search`). It holds rekordbox's hands only for one
 //! search or one add at a time, and waits while a deck plays.
@@ -66,10 +66,12 @@ impl MirrorDesk {
 impl Ground for MirrorDesk {
     fn ours(&mut self) -> Result<Vec<Cut>, String> {
         let known = known(studied::load(&self.kb)?);
-        let rows = self
-            .worker
-            .read(Source::Spotify, &self.playlist)
-            .ok_or_else(|| format!("Spotify's {} has not been read", self.playlist))?;
+        // Read whole now: the inventory's may be a part of it, kept as a load
+        // from it found its song among the first pages.
+        let rows = self.worker.run(WHO, |h| {
+            h.every_row(Source::Spotify, &self.playlist)
+                .map_err(|f| f.to_string())
+        })?;
         let mut unknown = Vec::new();
         let mut seen = HashSet::new();
         let mut ours = Vec::new();

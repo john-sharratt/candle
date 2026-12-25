@@ -24,7 +24,6 @@ use crate::ascent::Question;
 use crate::conductor::Command;
 use crate::deck::browser::{Browser, Row, Vtables};
 use crate::deck::offsets::DeckChains;
-use crate::deck::tree::same_name;
 use crate::library::stand_ins::stand_in;
 use crate::library::streams::found;
 use crate::library::Library;
@@ -222,14 +221,6 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// `source`'s `playlist` as the inventory last read it.
-    pub fn read(&self, source: Source, playlist: &str) -> Option<Vec<Row>> {
-        let kept = self.inventory.lock().unwrap_or_else(|e| e.into_inner());
-        let lists = kept.lists.get(source.name())?;
-        let (_, l) = lists.iter().find(|(n, _)| same_name(n, playlist))?;
-        Some(l.rows.clone())
-    }
-
     /// `work`, named `who`, done with the browse keys while it holds
     /// rekordbox's hands, the inventory kept after it. It blocks.
     pub fn run<T>(
