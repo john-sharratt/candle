@@ -239,7 +239,7 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    20 s longer or more, at the same tempo and under 12 min; else the same recording, within 3 s;
    else the same mix within 30 s, said to be only the nearest. Another remix, a live take, a cover,
    an instrumental or a mixed album's stretch is never taken for a song that is none, nor a remake or
-   remix another artist leads; what a song was mirrored as by an older rule is looked for again. It is gentle —
+   remix another artist leads, nor a remix for the song it was made of, though as long; what a song was mirrored as by an older rule is looked for again. It is gentle —
    6 s after each song, 30 s after every 40, nothing while a deck plays, and when TIDAL answers nothing
    ("Network Error") nothing for 10 min, then longer each time — and what each song became
    is kept in `mirror.json` beside the library, so asked again it goes on where it was. At the end
