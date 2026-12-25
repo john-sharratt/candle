@@ -270,7 +270,7 @@ pub fn flash_next_deep_scenarios() -> Vec<Scenario> {
 /// KV heads, head_dim 256, half-split RoPE, BF16 compute): eight heads a
 /// group, so half the tile kernel's 16 MMA rows are the group's and half are
 /// idle. The shape the reading adapter's kernels are measured on
-/// (`docs/kv_reading_adapter.md` §3.3).
+/// (`docs/archived/kv_reading_adapter.md` §3.3).
 fn qwen4(name: &'static str, ctx: usize, slots: usize) -> Scenario {
     Scenario {
         name,

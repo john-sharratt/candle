@@ -559,7 +559,7 @@ A gallery entry is keyed by member section rather than by reading turn;
 ### 7.1 Calibration is load-bearing
 
 Provenance ranks a file by the agreement of the live decode's queries with
-the file's stored signatures (BDP, `sign(Q_PCA^T K)`; `docs/attention_provenance.md`).
+the file's stored signatures (BDP, `sign(Q_PCA^T K)`; `docs/archived/attention_provenance.md`).
 The live queries come from an assistant turn reasoning in a dialogue. A
 member's **content** signatures now come from system-block content, where
 they once came from tool-response turns, and the two can point differently.

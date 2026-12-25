@@ -1,4 +1,4 @@
-//! npcd's projection for the reading adapter (`docs/kv_reading_adapter.md`
+//! npcd's projection for the reading adapter (`docs/archived/kv_reading_adapter.md`
 //! §5.1): a character's conversation, resumed under the mind's projection as
 //! its talk turn resumes it, and the lines its turns read, read again over it.
 //!

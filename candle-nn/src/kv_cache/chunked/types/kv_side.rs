@@ -1,7 +1,7 @@
 //! A chunk's two sides, K and V, and a chunk made of one side of each of two
 //! chunks over the same window.
 //!
-//! The reading adapter's patching run (`docs/kv_reading_adapter.md` §4) reads
+//! The reading adapter's patching run (`docs/archived/kv_reading_adapter.md` §4) reads
 //! a prompt with one side of its K/V from one slot and the other from another,
 //! to tell the damage K carries from the damage V carries. A mixed chunk takes
 //! the gids, palette maps, outer scales and format tags of the side it takes

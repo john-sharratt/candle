@@ -27,7 +27,7 @@ pub struct TransplantFrom {
     /// layers alone would leave. `None` keeps them on every layer.
     pub own_layers: Option<usize>,
     /// With `kv`, the side every chunk it takes keeps of the slot's own: the
-    /// patching run's split (`docs/kv_reading_adapter.md` §4) — the slot's own
+    /// patching run's split (`docs/archived/kv_reading_adapter.md` §4) — the slot's own
     /// K under the capture's V tells the damage V carries, its own V under the
     /// capture's K the damage K carries. `None` takes both sides.
     pub kept_side: Option<KvSide>,

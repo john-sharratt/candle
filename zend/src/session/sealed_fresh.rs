@@ -138,7 +138,7 @@ pub struct SealedFreshReq {
     #[serde(default)]
     pub anchor_layers: Option<usize>,
     /// With the sealed K/V transplanted, the side every chunk keeps of the
-    /// fresh prefill's own: the patching run (`docs/kv_reading_adapter.md`
+    /// fresh prefill's own: the patching run (`docs/archived/kv_reading_adapter.md`
     /// §4). Fresh K under the sealed V decodes what the damage V carries does;
     /// fresh V under the sealed K, what K's does. Absent takes both sides.
     #[serde(default)]

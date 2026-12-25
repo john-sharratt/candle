@@ -16,7 +16,7 @@ those layers. The replay fixture, its harness and the experiment battery of §11
 are no longer in the tree.
 **Branch:** `provenance-projection`.
 **Prereq reading:** `docs/tool_selection_provenance_results.md` (§23+ shipped design),
-`docs/provenance_score_normalization.md`, `docs/provenance_selection_v2.md`.
+`docs/archived/provenance_score_normalization.md`, `docs/provenance_selection_v2.md`.
 
 **Hard invariant — generalization.** Every mechanism in this design is
 layer-agnostic; anything that makes one layer behave differently from another is
@@ -231,7 +231,7 @@ everywhere, (b) Concept B can compare attention *across* layers and collections.
 > themselves on the probe at hand (`normalization::robust_z`,
 > `docs/provenance_selection_v2.md` §4.5). Nothing is learned, so there is no
 > seal-time observation and no warm-up. The learned-background design this
-> section first specified is recorded in `docs/provenance_score_normalization.md`.
+> section first specified is recorded in `docs/archived/provenance_score_normalization.md`.
 
 `score_belief_collections` mirrors the turn-group path: the tail and the
 question window are each read as a robust z on the band, max-fused, and the
@@ -257,7 +257,7 @@ Normalization reads each candidate's raw vote as a robust z among the candidates
 of its own competition on the probe at hand, on a shared band where 1000 is a
 1-in-100 score (`normalization::robust_band`, `docs/provenance_selection_v2.md`
 §4.5). The learned per-child background this section first specified is removed
-(`docs/provenance_score_normalization.md`). The dimension choices, stated
+(`docs/archived/provenance_score_normalization.md`). The dimension choices, stated
 explicitly:
 
 | Dimension | Choice | Why |
@@ -288,7 +288,7 @@ starts scoring the moment its ingest populates it, through exactly this path.
 
 > **Not in the engine.** The size floor below guarded a *division* by a learned
 > level. Normalization no longer divides: a score is read against the child's
-> background (`docs/provenance_score_normalization.md` §3.1), where a fragment's
+> background (`docs/archived/provenance_score_normalization.md` §3.1), where a fragment's
 > chance match is a chance match against its own background — no denominator can
 > approach zero — and a cold child reads against its scope's pool rather than a
 > floor. The traffic-peak path it shipped measured R@1 0.134 with one file taking

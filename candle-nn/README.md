@@ -121,5 +121,5 @@ features: `cudnn` (adds cuDNN-backed ops via `candle`), `metal`, `accelerate`,
 
 - `docs/archived/kv_tier_migration.md` — three-tier storage design, current build status
 - `docs/archived/coresident_kv_metadata.md` — device-resident per-chunk head metadata
-- `docs/attention_provenance.md` — how the provenance scan selects which
+- `docs/archived/attention_provenance.md` — how the provenance scan selects which
   chunks (across all tiers) participate in a given attention step

@@ -89,7 +89,7 @@ pub struct Definition {
     /// Routing happens on the question. An `examples` trajectory is ~95% think
     /// block and call, so its question — the part a live probe resembles — is a
     /// few percent of the exemplar; the phase lens
-    /// (`docs/provenance_score_normalization.md` §3.4) reads exactly that
+    /// (`docs/archived/provenance_score_normalization.md` §3.4) reads exactly that
     /// region, and these are entries that are *only* that region — so a tool can
     /// carry many more phrasings than it could afford as full examples.
     ///

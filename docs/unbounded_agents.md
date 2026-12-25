@@ -301,7 +301,7 @@ Per probe token and signed layer (in v2, fold group), each candidate's best-agre
 
 ### 6.4 Normalization: A Score Read Against the Other Candidates
 
-A generic file — the workspace root, a crate's `lib.rs` — scores on almost every probe, so on a shared scale hubs crowd out the answer. v2's normalizer learned each candidate's **background** — its scores on probes not about it — from live traffic, and read a score by its tail in that background: on 37,284 calibration questions over 1,740 files the answer file's R@1 rose from 0.107 raw to **0.239**, and the largest single winner's share of wins on other files' questions fell from 54.5% to **0.1%** (`docs/provenance_score_normalization.md` §7.1). v3 learns nothing from traffic. Every score is read against the other candidates' scores on the same probe, as a robust z among the scoring candidates of its own kind, and placed on the same band:
+A generic file — the workspace root, a crate's `lib.rs` — scores on almost every probe, so on a shared scale hubs crowd out the answer. v2's normalizer learned each candidate's **background** — its scores on probes not about it — from live traffic, and read a score by its tail in that background: on 37,284 calibration questions over 1,740 files the answer file's R@1 rose from 0.107 raw to **0.239**, and the largest single winner's share of wins on other files' questions fell from 54.5% to **0.1%** (`docs/archived/provenance_score_normalization.md` §7.1). v3 learns nothing from traffic. Every score is read against the other candidates' scores on the same probe, as a robust z among the scoring candidates of its own kind, and placed on the same band:
 
 ```
 z(c | x)          = (x − median) / (1.4826 × MAD)

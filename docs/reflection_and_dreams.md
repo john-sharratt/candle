@@ -346,7 +346,7 @@ Dreams are tied to the NPC that dreamt them and are never shared. Two characters
 
 ### Recalled on the normalized band
 
-**Built.** A turn in the room can be reminded of one passage of its own dreams (`dreams::IN_ACTING`; three in a reflection), and a passage comes back only by winning the gather. Its score is normalized the way `repo_map`'s is (`docs/provenance_score_normalization.md`): each passage's raw vote is divided by that passage's own learned hit level — how strongly it matches itself — so a passage recalled at ~1000 is one the moment matches as well as the passage matches itself. The measurements below were taken when a dream was kept a sentence to a turn, and say "line" for that unit.
+**Built.** A turn in the room can be reminded of one passage of its own dreams (`dreams::IN_ACTING`; three in a reflection), and a passage comes back only by winning the gather. Its score is normalized the way `repo_map`'s is (`docs/archived/provenance_score_normalization.md`): each passage's raw vote is divided by that passage's own learned hit level — how strongly it matches itself — so a passage recalled at ~1000 is one the moment matches as well as the passage matches itself. The measurements below were taken when a dream was kept a sentence to a turn, and say "line" for that unit.
 
 The levels are learned from the traffic that reads them. The group is tag-scoped to its owner and a turn teaches only the scopes its tags name, so every turn a character takes carries its own dreams tag: its seal teaches its own dreams' levels. A line that matches every turn — one line was recalled at over half a million, every round — ends up with a high level and is discounted; one that rarely resonates stands out when it does.
 
