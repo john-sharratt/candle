@@ -246,7 +246,8 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    begins some milliseconds off in another service's file — so the mirrored playlist is studied as
    Spotify's is (`zenj_survey {source: tidal, playlist}`). Most of that is done as it is mirrored: each
    track added is sent to a deck, the two in turn, where rekordbox analyses it while the next songs are
-   looked for; the study after takes those that were not done in time.
+   looked for — it greys a track's menu while it does, so the next is added once it has ended; the study
+   after takes those that were not done in time.
 
 8. **Played from TIDAL** (`library::stand_ins`, `brain::serving`; `zenj_hands` with `source`, or
    `rekordbox.source`). Each song is played as the track it was mirrored as: that one's title, artists
