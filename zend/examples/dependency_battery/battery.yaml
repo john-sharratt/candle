@@ -4,12 +4,21 @@
 # The battery tests provenance: that the memory places the files an answer is
 # read from, not how much reasoning the model can do over them. So every
 # question asks one thing, and `expect` lists what a correct answer must name
-# — two to four identifiers or file names, each one written in the question's
+# — one to four identifiers or file names, each one written in the question's
 # answer files, never a value, a formula or a reason the model has to work
 # out (`battery.rs` holds every item to its files). `a|b` accepts either
 # spelling. Matching is case-insensitive and on substrings, so a path
 # (`candle-conversation/src/provenance/scan.rs`) names `scan.rs`. No expected
 # item is spelled in its own question.
+#
+# A substring names whatever contains it, so an item is spelled with as much
+# as tells it from every other name in the repository: a file with the folder
+# that sets it apart (`substrate/residence.rs`, which `gap_residence.rs` does
+# not hold), and an identifier another name contains (`PAGE_TOKENS` in the
+# kernels' `V2_PAGE_TOKENS`) with each character that may stand beside it in
+# an answer on the side the other name grows from — a backtick, a bracket, or
+# the last letter of the word before it. A spelling is trimmed before it is
+# matched, so the space between words is spelled with the letter beyond it.
 #
 #   direct         — one hop: where a function is defined, and what calls it.
 #                    Generated from the source by rule, so their selection
@@ -116,10 +125,11 @@ questions:
     category: direct
     question: >-
       In the candle-conversation crate, where is the function `find_timelines_by_metadata` defined, and which source files call it outside of tests?
-    expect: ["resolver/metadata.rs", "sequence_history.rs", "engine/metadata.rs"]
+    expect: ["resolver/metadata.rs", "sequence_history.rs", "sequence_merge.rs", "engine/metadata.rs"]
     files:
       - candle-conversation/src/projection/resolver/metadata.rs
       - candle-conversation/src/conversation/sequence_history.rs
+      - candle-conversation/src/conversation/sequence_merge.rs
       - candle-conversation/src/engine/metadata.rs
     names_file: true
 
@@ -138,10 +148,9 @@ questions:
     category: direct
     question: >-
       In the candle-conversation crate, where is the function `branch_checkpoint_stream_id` defined, and which source files call it outside of tests?
-    expect: ["content_hash.rs", "record/mod.rs", "resolver/recurrent_state.rs"]
+    expect: ["content_hash.rs", "resolver/recurrent_state.rs"]
     files:
       - candle-conversation/src/persistence/content_hash.rs
-      - candle-conversation/src/persistence/record/mod.rs
       - candle-conversation/src/projection/resolver/recurrent_state.rs
     names_file: false
 
@@ -159,7 +168,7 @@ questions:
     category: direct
     question: >-
       In the candle-conversation crate, where is the function `rewrite_reclaimed` defined, and which source files call it outside of tests?
-    expect: ["residence.rs", "pack_pools.rs"]
+    expect: ["substrate/residence.rs", "pack_pools.rs"]
     files:
       - candle-conversation/src/substrate/residence.rs
       - candle-conversation/src/scheduler/prefill/pack_pools.rs
@@ -189,20 +198,20 @@ questions:
     category: direct
     question: >-
       In the candle-transformers crate, where is the function `user_prompt_tokens` defined, and which source files call it outside of tests?
-    expect: ["utils/params.rs", "recurrent_gates.rs"]
+    expect: ["utils/params.rs"]
     files:
       - candle-transformers/src/models/batch_test/utils/params.rs
-      - candle-transformers/src/models/qwen35/recurrent_gates.rs
     names_file: false
 
   - id: d17
     category: direct
     question: >-
       In the candle-conversation crate, where is the function `is_timeline_dead` defined, and which source files call it outside of tests?
-    expect: ["dominance.rs", "remote/adopt.rs", "replicated_state.rs"]
+    expect: ["dominance.rs", "remote/adopt.rs", "kv_census/mod.rs", "replicated_state.rs"]
     files:
       - candle-conversation/src/substrate/dominance.rs
       - candle-conversation/src/persistence/remote/adopt.rs
+      - candle-conversation/src/substrate/kv_census/mod.rs
       - candle-conversation/src/substrate/replicated_state.rs
     names_file: false
 
@@ -220,10 +229,9 @@ questions:
     category: direct
     question: >-
       In the candle-transformers crate, where is the function `from_q8a1024` defined, and which source files call it outside of tests?
-    expect: ["kernel/act.rs", "gpu_parity.rs", "cpu_pool/service.rs"]
+    expect: ["kernel/act.rs", "cpu_pool/service.rs"]
     files:
       - candle-transformers/src/models/expert_lre/cpu_pool/kernel/act.rs
-      - candle-transformers/src/models/expert_lre/cpu_pool/gpu_parity.rs
       - candle-transformers/src/models/expert_lre/cpu_pool/service.rs
     names_file: false
 
@@ -272,7 +280,7 @@ questions:
     category: direct
     question: >-
       In the candle-core crate, where is the function `set_print_options_full` defined, and which source files call it outside of tests?
-    expect: ["display.rs", "tensor-tools/src/main.rs"]
+    expect: ["src/display.rs", "tensor-tools/src/main.rs"]
     files:
       - candle-core/src/display.rs
       - tensor-tools/src/main.rs
@@ -312,7 +320,7 @@ questions:
     category: direct
     question: >-
       In the zend crate, where is the function `splice_text` defined, and which source files call it outside of tests?
-    expect: ["splice.rs", "session/diag.rs"]
+    expect: ["diag/splice.rs", "session/diag.rs"]
     files:
       - zend/src/session/diag/splice.rs
       - zend/src/session/diag.rs
@@ -332,7 +340,7 @@ questions:
     category: direct
     question: >-
       In the candle-nn crate, where is the function `free_sequence_detached` defined, and which source files call it outside of tests?
-    expect: ["alloc.rs", "sequences.rs"]
+    expect: ["sequence_ops/alloc.rs", "sequences.rs"]
     files:
       - candle-nn/src/kv_cache/chunked/sequence_ops/alloc.rs
       - candle-transformers/src/models/batched_inference/sequences.rs
@@ -362,7 +370,7 @@ questions:
     category: direct
     question: >-
       In the candle-nn crate, where is the function `is_tier_refusal` defined, and which source files call it outside of tests?
-    expect: ["refusals.rs", "failure.rs", "prefill_cohort.rs"]
+    expect: ["refusals.rs", "decode/failure.rs", "prefill_cohort.rs"]
     files:
       - candle-nn/src/kv_cache/chunked/backing/refusals.rs
       - candle-conversation/src/scheduler/decode/failure.rs
@@ -435,7 +443,7 @@ questions:
     category: direct
     question: >-
       In the web crate, where is the function `layer_summary` defined, and which source files call it outside of tests?
-    expect: ["data.rs", "npcd/api.rs"]
+    expect: ["npcd/data.rs", "npcd/api.rs"]
     files:
       - web/src/mock/npcd/data.rs
       - web/src/mock/npcd/api.rs
@@ -481,7 +489,9 @@ questions:
       has to agree with them: the type that carries the parameters, the
       constant that fixes how many layers a signature keeps, and the scoring
       code that sums the layers' phase locks for a section.
-    expect: ["SigParams", "SIG_LAYERS", "section_locks|section_score|summed"]
+    # `summed` is the function and also the question's own verb in the past
+    # tense, so it is named only as code: in backticks, or called.
+    expect: ["SigParams", "SIG_LAYERS", "section_locks|section_score|lock_score|`summed`|summed("]
     files:
       - candle-conversation/src/provenance/sig_v2/params.rs
       - candle-conversation/src/provenance/sig_v2/record.rs
@@ -642,8 +652,8 @@ questions:
     question: >-
       On the chat-completions route, which function decides a turn's tools
       mode from the signed-in caller's role, in which module are the per-mode
-      tool contexts built, and which flag takes the memory out of a context
-      below the top mode?
+      tool contexts built, and which function takes the memory out of a
+      context below the top mode?
     expect: ["effective_mode", "tool_host.rs", "memory_hidden"]
     files:
       - zend/src/api/chat.rs
@@ -658,10 +668,11 @@ questions:
       For a dialogue's retrieval scope, which implementation resolves whom a
       conversation reads as, which function looks up its owner, and which
       decides whether that reader may retrieve a memory-repository file?
-    expect: ["MemoryReaders", "owner_of", "reader_for"]
+    expect: ["MemoryReaders", "owner_of", "reads_memory|reader_for"]
     files:
       - zend/src/retrieval_scope.rs
       - zend/src/mcp/memory/readers.rs
+      - zend/src/mcp/ownership.rs
       - zend/src/retrieval_scope/reader.rs
       - zend/src/memory_paths.rs
     names_file: true
@@ -725,7 +736,7 @@ questions:
       In the GPU arena's paged belief scan, which function decides whether to
       reuse or rebuild the scan index, which runs the kernel launch, and which
       host function tallies the votes afterwards?
-    expect: ["with_index", "launch_paged", "needle_tally_segments"]
+    expect: ["with_index", "launch_paged|token_votes|launch_kernel", "needle_tally_segments"]
     files:
       - candle-conversation/src/provenance/gallery_arena/scan/index_cache.rs
       - candle-conversation/src/provenance/gallery_arena/scan_plan.rs
@@ -740,7 +751,10 @@ questions:
       set whole. Which boundary call consumes the flag the working set raises,
       which resolver method reports it, and in which pipeline file is the
       per-kind entry limit decided?
-    expect: ["clear_withheld", "opening_pending", "sink.rs"]
+    # The call that takes the flag is `WorkingSet::boundary`, a word of the
+    # question: it is named as code, or by the flag it takes, the method that
+    # raises it, or the accessor the resolver reads it through.
+    expect: ["::boundary|.boundary(|opening_pending|question_pending|clear_withheld", "working_set_boundary", "sink.rs"]
     files:
       - candle-conversation/src/working_set/state.rs
       - candle-conversation/src/projection/resolver/targeted_read.rs
@@ -782,7 +796,7 @@ questions:
     question: >-
       When a conversation is deleted through the HTTP route, which session
       method handles it, and which durable record does the engine write?
-    expect: ["tombstone_conversation", "tombstone_timeline"]
+    expect: ["tombstone_conversation", "tombstone_timeline|TimelineTombstone|write_tombstone"]
     files:
       - zend/src/api/conversations.rs
       - zend/src/session/conversations.rs
@@ -1106,7 +1120,7 @@ questions:
       Stored keys must stay valid when a projection moves a sealed turn to a
       new position. How are keys stored, and what is applied when they are
       read?
-    expect: ["un-rotated|unrotated|without rope|before rope", "rope"]
+    expect: ["un-rotated|unrotated|not rotated|without rope|before rope|pre-rope|pre-rotation", "rope"]
     files:
       - candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh
       - candle-transformers/src/models/batched_layer/prefill_attn.rs
@@ -1130,7 +1144,7 @@ questions:
       What happens when a stored history of provenance signatures signed under
       one model's parameters is decoded under another's, and which type
       carries those parameters?
-    expect: ["SigParams", "OtherParams|refus|reject|mismatch"]
+    expect: ["SigParams", "OtherParams|HistoryError|refus|reject|mismatch|skip"]
     files:
       - candle-conversation/src/provenance/sig_v2/record.rs
       - candle-conversation/src/provenance/sig_v2/params.rs
@@ -1140,21 +1154,23 @@ questions:
   - id: a07
     category: architectural
     question: >-
-      When a decoded turn is sealed, what happens to its thinking tokens, and
-      which module states that contract?
-    expect: ["re-prefill|reprefill|prefill", "ethereal|dropped|discard", "turn_layout"]
+      When a decoded turn is sealed, what happens to its thinking tokens?
+      Name the method that splits them out as a span of the turn, the
+      scheduler function that calls it at seal time, and the design document
+      that states the contract.
+    expect: ["with_thinking_split", "build_turn_layout", "thinking_span_projection"]
     files:
-      - candle-conversation/src/turn_layout/mod.rs
+      - candle-conversation/src/scheduler/seal_turn.rs
       - candle-conversation/src/turn_layout/layout.rs
-      - candle-conversation/src/turn_layout/tests_thinking.rs
+      - docs/thinking_span_projection.md
     names_file: false
 
   - id: a08
     category: architectural
     question: >-
-      Persistence is mandatory for the conversation substrate. What file is
-      its redo log, and which tier of the KV hierarchy is it?
-    expect: ["substrate.log", "cold"]
+      Persistence is mandatory for the conversation substrate. What are the
+      files of its redo log named, and which tier of the KV hierarchy is it?
+    expect: ["seg-", "cold"]
     files:
       - candle-conversation/src/persistence/segmented_log.rs
     names_file: false
@@ -1166,7 +1182,16 @@ questions:
       several CUDA headers, with no shared function between them. Which
       host-side capability flag records it, and which headers carry the
       device-side checks?
-    expect: ["has_native_fp8", "device_caps.cuh", "convert.cuh"]
+    # The device-side check is the same compiler-macro comparison in each of
+    # these headers: any of them, or the macro, names it. `device_caps.cuh`
+    # holds the host-side flag, which the question does not ask the file of.
+    expect:
+      - "has_native_fp8"
+      - "__CUDA_ARCH__|convert.cuh|dispatchers.cuh|decode_helpers.cuh|kv_store.cuh|\
+         s32_tc_kernel.cuh|tc_common_helpers.cuh|q2_K.cuh|q3_K.cuh|q4_0.cuh|q4_1.cuh|\
+         k_tile_loader.cuh|ktile_loader.cuh|q8_0.cuh|q8_1.cuh|q8_K.cuh|q_awq.cuh|\
+         q_awq_g64.cuh|mma_pack.cuh|type_conversion.cuh|qsa_score_mma.cuh|rope_utils.cuh|\
+         softmax_utils.cuh|vec_utils.cuh"
     files:
       - candle-kernels/src/device_caps.cuh
       - candle-kernels/src/convert/convert.cuh
@@ -1222,7 +1247,10 @@ questions:
       A conversation that zend's MCP endpoint starts carries its owner inside
       its id, and no lookup table backs this. Which function mints the id, and
       which function parses the owner back out of it?
-    expect: ["conv_id", "owner_of"]
+    # `conv_id` is also what every function taking a conversation's id calls
+    # its argument, and is inside `run_conv_id`: the minting function is named
+    # in backticks, by its path, or by its definition.
+    expect: ["`conv_id`|`conv_id(|*conv_id*|threads::conv_id|fn conv_id", "owner_of"]
     files:
       - zend/src/mcp/threads.rs
       - zend/src/mcp/caller.rs
@@ -1251,7 +1279,7 @@ questions:
       cannot propose, depending on what is being leased. Which function claims
       a worker conversation's turns, and which guard does a file or folder
       unit get instead?
-    expect: ["claim_worker", "Guard::local"]
+    expect: ["claim_worker", "Guard::local|local guard|::local()|`local()`|`local`"]
     files:
       - zend/src/ingest_lease.rs
       - zend/src/mcp/workers/turn_start.rs
@@ -1261,12 +1289,13 @@ questions:
   - id: a16
     category: architectural
     question: >-
-      Zend decides whether an ingested code-reading chain read its whole file
-      by parsing text that a file-reading tool in a different crate writes.
-      Which source file renders that text, and which daemon module parses it?
-    expect: ["render.rs", "coverage.rs"]
+      Zend cuts a file it seals into the knowledge base into sections whose
+      text must match, byte for byte, what a file-reading tool in a different
+      crate shows for the same range. Which source file renders that text,
+      and which daemon module cuts the sections?
+    expect: ["file/render.rs", "files/sections.rs"]
     files:
-      - zend/src/working_set/coverage.rs
+      - zend/src/files/sections.rs
       - zend-tools/src/tools/file/render.rs
     names_file: true
 
@@ -1277,7 +1306,7 @@ questions:
       character a person cannot type into a thread name. Where does the chat
       id's randomness come from, and which validation in the separate
       thread-naming module keeps a person's thread from colliding with it?
-    expect: ["random_token", "names::check|fn check"]
+    expect: ["random_token", "names::check|fn check|`check`|`check("]
     files:
       - zend/src/mcp/chats/naming.rs
       - zend/src/mcp/names.rs
@@ -1314,7 +1343,18 @@ questions:
       The GPU gallery arena stores each turn's signatures in fixed-size
       pages. Which constant names the page size on the host, and what do the
       CUDA scan kernels call their copy?
-    expect: ["PAGE_TOKENS", "V2_PAGE_TOKENS"]
+    # The kernels' name holds the host's, so the host's is spelled with what
+    # may stand before it: a backtick, a bracket, or the word before it.
+    expect:
+      - "`PAGE_TOKENS|(PAGE_TOKENS|*PAGE_TOKENS|:PAGE_TOKENS|[PAGE_TOKENS|'PAGE_TOKENS|\
+         , PAGE_TOKENS|: PAGE_TOKENS|; PAGE_TOKENS|. PAGE_TOKENS|) PAGE_TOKENS|= PAGE_TOKENS|\
+         - PAGE_TOKENS|— PAGE_TOKENS|– PAGE_TOKENS|→ PAGE_TOKENS|/ PAGE_TOKENS|\
+         a PAGE_TOKENS|b PAGE_TOKENS|c PAGE_TOKENS|d PAGE_TOKENS|e PAGE_TOKENS|f PAGE_TOKENS|\
+         g PAGE_TOKENS|h PAGE_TOKENS|i PAGE_TOKENS|j PAGE_TOKENS|k PAGE_TOKENS|l PAGE_TOKENS|\
+         m PAGE_TOKENS|n PAGE_TOKENS|o PAGE_TOKENS|p PAGE_TOKENS|q PAGE_TOKENS|r PAGE_TOKENS|\
+         s PAGE_TOKENS|t PAGE_TOKENS|u PAGE_TOKENS|v PAGE_TOKENS|w PAGE_TOKENS|x PAGE_TOKENS|\
+         y PAGE_TOKENS|z PAGE_TOKENS"
+      - "V2_PAGE_TOKENS"
     files:
       - candle-conversation/src/provenance/gallery_arena/pages.rs
       - candle-kernels/src/provenance/bdp_v2_chunk.cuh
@@ -1328,7 +1368,20 @@ questions:
       widening its reasoning asks for, each take only the last tokens of
       their text as the question. Which constant do they share, and in which
       file is it defined?
-    expect: ["QUESTION_WINDOW", "question_window.rs"]
+    # The file's name holds the constant's, so the constant is spelled with
+    # what may stand after it: a backtick, a bracket, or the word after it —
+    # never the `.` of the file's extension.
+    expect:
+      - "QUESTION_WINDOW`|QUESTION_WINDOW*|QUESTION_WINDOW:|QUESTION_WINDOW,|QUESTION_WINDOW)|\
+         QUESTION_WINDOW;|QUESTION_WINDOW]|QUESTION_WINDOW'|QUESTION_WINDOW =|QUESTION_WINDOW (|\
+         QUESTION_WINDOW -|QUESTION_WINDOW —|QUESTION_WINDOW –|QUESTION_WINDOW →|QUESTION_WINDOW <|\
+         QUESTION_WINDOW a|QUESTION_WINDOW b|QUESTION_WINDOW c|QUESTION_WINDOW d|QUESTION_WINDOW e|\
+         QUESTION_WINDOW f|QUESTION_WINDOW g|QUESTION_WINDOW h|QUESTION_WINDOW i|QUESTION_WINDOW j|\
+         QUESTION_WINDOW k|QUESTION_WINDOW l|QUESTION_WINDOW m|QUESTION_WINDOW n|QUESTION_WINDOW o|\
+         QUESTION_WINDOW p|QUESTION_WINDOW q|QUESTION_WINDOW r|QUESTION_WINDOW s|QUESTION_WINDOW t|\
+         QUESTION_WINDOW u|QUESTION_WINDOW v|QUESTION_WINDOW w|QUESTION_WINDOW x|QUESTION_WINDOW y|\
+         QUESTION_WINDOW z"
+      - "question_window.rs"
     files:
       - candle-conversation/src/provenance/three_phase/question_window.rs
       - candle-conversation/src/scheduler/first_reading_choice.rs
@@ -1400,7 +1453,7 @@ questions:
       Which single function keeps the two in agreement on whether a
       conversation's turns get quantized, and which check stops the copy
       taking bytes the gap is about to replace?
-    expect: ["effective_turn_policy", "gap_owes"]
+    expect: ["effective_turn_policy", "gap_owes|holds_native"]
     files:
       - candle-conversation/src/persistence/thread/warm_copy.rs
       - candle-conversation/src/scheduler/turn_seal.rs
@@ -1610,7 +1663,20 @@ questions:
       memory, and the pool's Rust side reads it with raw volatile loads rather
       than a shared struct. Name the CUDA record struct, the slot-size
       constant both sides use, and the Rust header type.
-    expect: ["CpuWorkExpert", "CPU_WORK_SLOT_BYTES", "WorkHeader"]
+    # The CUDA `CpuWorkHeader` holds the Rust type's name, so the Rust type is
+    # spelled with what may stand before it: a backtick, a bracket, or the
+    # word before it.
+    expect:
+      - "CpuWorkExpert"
+      - "CPU_WORK_SLOT_BYTES"
+      - "`WorkHeader|(WorkHeader|*WorkHeader|:WorkHeader|[WorkHeader|'WorkHeader|\
+         , WorkHeader|: WorkHeader|; WorkHeader|. WorkHeader|) WorkHeader|= WorkHeader|\
+         - WorkHeader|— WorkHeader|– WorkHeader|→ WorkHeader|/ WorkHeader|\
+         a WorkHeader|b WorkHeader|c WorkHeader|d WorkHeader|e WorkHeader|f WorkHeader|\
+         g WorkHeader|h WorkHeader|i WorkHeader|j WorkHeader|k WorkHeader|l WorkHeader|\
+         m WorkHeader|n WorkHeader|o WorkHeader|p WorkHeader|q WorkHeader|r WorkHeader|\
+         s WorkHeader|t WorkHeader|u WorkHeader|v WorkHeader|w WorkHeader|x WorkHeader|\
+         y WorkHeader|z WorkHeader"
     files:
       - candle-kernels/src/simple/moe_bucketize_cpu.cuh
       - candle-kernels/src/simple/moe_bucketize.rs

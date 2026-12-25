@@ -18,6 +18,10 @@
 //!   those lines (`analyse.rs`, `report.rs`).
 //! - `figures`: the paper's ten data figures as inline-SVG snippets, drawn
 //!   from those CSVs (`figures/`).
+//! - `rescore`: a recorded run's answers scored again under a battery's key
+//!   (`rescore.rs`), for the runs made before a key was corrected: each
+//!   line's recall and missed items from the answer text it kept, a line the
+//!   key judges as before written byte for byte, into a file `analyse` reads.
 //! - `direct`: the direct questions, generated from the source by rule
 //!   (`direct.rs`), as `battery.yaml` lists them.
 //! - `lock`: the questions scored by the phase lock against the member's whole
@@ -61,6 +65,11 @@
 //! cargo run -p zend --release --example dependency_battery -- analyse \
 //!   --answers docs/results/battery_128/answers.jsonl --kv-layers 12 \
 //!   --out docs/results/battery_128
+//! # an earlier run under the battery's key as it now stands:
+//! cargo run -p zend --release --example dependency_battery -- rescore \
+//!   --answers docs/results/battery_128/answers.jsonl \
+//!   --battery zend/examples/dependency_battery/battery.yaml \
+//!   --out docs/results/battery_128/answers_rescored.jsonl
 //! ```
 
 mod analyse;
@@ -79,6 +88,7 @@ mod prompt;
 mod rag;
 mod report;
 mod report_baselines;
+mod rescore;
 mod run;
 mod schedule;
 mod score;
@@ -188,6 +198,22 @@ enum Cmd {
         /// trunk layers, and a draft head adds a KV layer of its own.
         #[arg(long)]
         kv_layers: u32,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Score a recorded run's answers again under a battery's key
+    /// (`rescore.rs`): each line's recall and missed items from its answer
+    /// text, every line otherwise as it was, a line of a question the battery
+    /// does not list refused.
+    Rescore {
+        /// The answers file of the run to score again.
+        #[arg(long)]
+        answers: PathBuf,
+        /// The battery whose key scores it; defaults to the one beside this
+        /// example.
+        #[arg(long)]
+        battery: Option<PathBuf>,
+        /// Where the rescored lines go: a file of its own, never `answers`.
         #[arg(long)]
         out: PathBuf,
     },
@@ -448,6 +474,33 @@ async fn main() -> anyhow::Result<()> {
             };
             report::write(&lines, &samples(&telemetry)?, bf16_per_token, &out)?;
             println!("wrote {}", out.join("summary.md").display());
+            Ok(())
+        }
+        Cmd::Rescore {
+            answers,
+            battery,
+            out,
+        } => {
+            let battery = battery.unwrap_or_else(default_battery);
+            let tally = rescore::run(&answers, &battery, &out)?;
+            println!(
+                "{} answers scored under {}: {} as before, {} higher, {} lower, {} the same \
+                 share of other items; {} views of items the key no longer lists left out",
+                tally.lines,
+                battery.display(),
+                tally.same,
+                tally.rose,
+                tally.fell,
+                tally.rekeyed,
+                tally.views_dropped
+            );
+            for (id, moved) in &tally.questions {
+                println!(
+                    "  {id:<4} {} higher, {} lower, {} other items",
+                    moved.rose, moved.fell, moved.rekeyed
+                );
+            }
+            println!("wrote {}", out.display());
             Ok(())
         }
         Cmd::Figures {

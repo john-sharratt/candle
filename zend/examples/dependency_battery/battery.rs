@@ -222,6 +222,7 @@ pub fn checked(battery: Battery, repo: &Path, asked: &[String]) -> anyhow::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::score::names as names_item;
 
     fn repo() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -269,6 +270,180 @@ mod tests {
         assert!(v.is_empty(), "{}", v.join("\n"));
         // Every question is asked: none is retired.
         assert!(battery.questions.iter().all(|q| q.retired.is_none()));
+    }
+
+    /// **An item is named by its own name and not by a name that contains
+    /// it**: a file of the same name in another folder, a file whose name
+    /// ends with it, an identifier it is the tail or the head of, the
+    /// question's own verb.
+    #[test]
+    fn a_committed_item_is_not_named_by_a_name_that_contains_it() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/dependency_battery/battery.yaml");
+        let battery = Battery::load(&path).unwrap();
+        // A question's id, the item's place in its `expect`, answers that
+        // name the item, and answers that do not.
+        type Case = (
+            &'static str,
+            usize,
+            &'static [&'static str],
+            &'static [&'static str],
+        );
+        let cases: [Case; 15] = [
+            (
+                "d13",
+                0,
+                &["candle-conversation/src/substrate/residence.rs"],
+                &["candle-conversation/src/scheduler/gap_residence.rs"],
+            ),
+            (
+                "d24",
+                0,
+                &["candle-core/src/display.rs"],
+                &["zenj/src/deck/display.rs"],
+            ),
+            (
+                "d28",
+                0,
+                &["zend/src/session/diag/splice.rs"],
+                &[
+                    "scheduler/own_layers/splice.rs",
+                    "scheduler/piece_splice.rs",
+                ],
+            ),
+            (
+                "d30",
+                0,
+                &["kv_cache/chunked/sequence_ops/alloc.rs"],
+                &[
+                    "kv_cache/chunked/alloc/chunk_alloc.rs",
+                    "gap/lease_alloc.rs",
+                ],
+            ),
+            (
+                "d33",
+                1,
+                &["scheduler/decode/failure.rs"],
+                &[
+                    "zenj/src/sim/judge/failure.rs",
+                    "scheduler/decode/tests_failure.rs",
+                ],
+            ),
+            (
+                "d40",
+                0,
+                &["web/src/mock/npcd/data.rs"],
+                &["projection/resolver/metadata.rs", "tests/test_data.rs"],
+            ),
+            (
+                "t01",
+                2,
+                &[
+                    "the `summed` function",
+                    "`section_score`",
+                    "sig_v2/lock_score.rs",
+                ],
+                &["the layers' locks are summed for the section"],
+            ),
+            (
+                "t20",
+                0,
+                &[
+                    "`WorkingSet::boundary` takes it",
+                    "ws.boundary(placed)",
+                    "the `opening_pending` flag",
+                ],
+                &["the resolver's `working_set_boundary()` reports it"],
+            ),
+            (
+                "a08",
+                0,
+                &["substrate/seg-<id>.log", "`seg-0000000001.log`"],
+                &["substrate/substrate.log"],
+            ),
+            (
+                "a09",
+                1,
+                &[
+                    "`__CUDA_ARCH__ >= 890`",
+                    "quantized/math/type_conversion.cuh",
+                ],
+                &["candle-kernels/src/device_caps.cuh"],
+            ),
+            (
+                "a13",
+                0,
+                &[
+                    "`conv_id` mints it",
+                    "`threads::conv_id(owner, thread, name)`",
+                    "`conv_id()`",
+                ],
+                &[
+                    "`owner_of(conv_id)` parses it",
+                    "`run_conv_id`",
+                    "its conv_id: &str",
+                ],
+            ),
+            (
+                "a17",
+                1,
+                &["`check` in names.rs", "`names::check`", "`check(name)`"],
+                &["a precheck() of the name", "it checks the name"],
+            ),
+            (
+                "a20",
+                0,
+                &[
+                    "`PAGE_TOKENS = 32`",
+                    "the host defines PAGE_TOKENS = 32",
+                    "(PAGE_TOKENS)",
+                    "pages::PAGE_TOKENS",
+                    "on the host — PAGE_TOKENS",
+                ],
+                &[
+                    "`V2_PAGE_TOKENS`",
+                    "the kernels' V2_PAGE_TOKENS",
+                    "`K_PAGE_TOKENS`",
+                ],
+            ),
+            (
+                "a21",
+                0,
+                &[
+                    "`QUESTION_WINDOW`",
+                    "QUESTION_WINDOW = 64",
+                    "the constant QUESTION_WINDOW is shared",
+                ],
+                &[
+                    "three_phase/question_window.rs",
+                    "`question_window.rs`",
+                    "question_window(user_half)",
+                ],
+            ),
+            (
+                "a41",
+                2,
+                &[
+                    "the Rust `WorkHeader`",
+                    "the header type WorkHeader",
+                    "rings::WorkHeader",
+                ],
+                &["`CpuWorkHeader`", "struct CpuWorkHeader"],
+            ),
+        ];
+        for (id, at, named, not_named) in cases {
+            let q = battery.questions.iter().find(|q| q.id == id).unwrap();
+            let item = &q.expect[at];
+            for answer in named {
+                assert!(names_item(answer, item), "{id}: {answer:?} names it");
+            }
+            for answer in not_named {
+                assert!(
+                    !names_item(answer, item),
+                    "{id}: {answer:?} does not name it"
+                );
+            }
+        }
     }
 
     /// **A question's own checks are the asked questions'**: a missing file

@@ -192,8 +192,8 @@ questions:
   - id: k22
     category: architectural
     question: >-
-      According to ARCHITECTURE.md, how long does the provenance scan take on the RTX 4090 Laptop GPU?
-    expect: ["9.5"]
+      According to ARCHITECTURE.md, how long does the provenance scan take on the RTX PRO 5000?
+    expect: ["2.30"]
     files: [ARCHITECTURE.md]
     names_file: true
 
