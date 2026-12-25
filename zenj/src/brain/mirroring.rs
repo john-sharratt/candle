@@ -99,7 +99,10 @@ impl Ground for MirrorDesk {
         // the way to a playlist only once its folders have been open.
         let rows = self.worker.run(WHO, |h| {
             let source = self.job.source;
-            self.screen()
+            // A rekordbox just opened reads its services first.
+            let mut screen = self.screen();
+            screen.dismiss().map_err(|f| f.to_string())?;
+            screen
                 .open_playlist(source, &self.playlist)
                 .and_then(|_| h.every_row(source, &self.playlist))
                 .map_err(|f| f.to_string())
