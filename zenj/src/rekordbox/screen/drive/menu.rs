@@ -13,10 +13,13 @@ use crate::rekordbox::screen::pixels::Rect;
 
 /// What a menu's window is titled.
 const MENU: &str = "menu";
+/// What is not found when no menu comes of a click.
+const NO_MENU: &str = "the menu clicked open";
 /// How far below the window's top the menu bar's words may lie.
 const BAR: i32 = 60;
-/// How many looks a menu is given to come.
-const LOOKS: usize = 5;
+/// How many looks a menu is given to come: some eight seconds, since
+/// rekordbox just sent a song to a deck answers nothing for a few.
+const LOOKS: usize = 16;
 /// Where a click leaves every menu and does nothing else: the middle of the
 /// strip under the browser, this far up from the window's bottom.
 const FOOT: i32 = 20;
@@ -37,13 +40,18 @@ impl<U: Ui> Drive<U> {
                 return Ok((v, m));
             }
         }
-        Err(Fault::NotFound("the menu clicked open".into()))
+        Err(Fault::NotFound(NO_MENU.into()))
     }
 
     /// `path` chosen: its first a word of the menu bar, each after an item of
-    /// the menu the one before opened. A menu left open by a fault is left.
+    /// the menu the one before opened. A menu left open by a fault is left, and
+    /// one that never came is asked for once more: the click was lost.
     pub fn menu(&mut self, path: &[&str]) -> Result<(), Fault> {
-        let chosen = self.choose_in_menus(path);
+        let mut chosen = self.choose_in_menus(path);
+        if matches!(&chosen, Err(Fault::NotFound(w)) if w == NO_MENU) {
+            self.leave_menus()?;
+            chosen = self.choose_in_menus(path);
+        }
         if chosen.is_err() {
             self.leave_menus()?;
         }
@@ -125,6 +133,8 @@ mod tests {
         /// What was chosen that opens no menu.
         did: Vec<&'static str>,
         clicks: usize,
+        /// Clicks yet to be lost on the menu bar.
+        lost: usize,
         /// Whether TIDAL has the playlist.
         there: bool,
     }
@@ -171,6 +181,10 @@ mod tests {
 
         fn click(&mut self, x: i32, y: i32) -> Result<(), String> {
             self.clicks += 1;
+            if self.lost > 0 {
+                self.lost -= 1;
+                return Ok(());
+            }
             let hit = self.open.iter().rev().find_map(|(r, items)| {
                 let i = usize::try_from((y - r.y - 5) / 31).ok()?;
                 let in_it = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
@@ -241,6 +255,22 @@ mod tests {
         });
         d.add_to_playlist(Source::Tidal, "NYE Ascent").unwrap();
         assert_eq!((d.ui.did, d.ui.clicks), (vec!["NYE Ascent"], 4));
+    }
+
+    /// **A menu whose click was lost is asked for once more**, and no more.
+    #[test]
+    fn a_lost_click_is_made_again() {
+        let lost = |lost| {
+            let mut d = Drive::new(Fake {
+                there: true,
+                lost,
+                ..Fake::default()
+            });
+            let added = d.add_to_playlist(Source::Tidal, "NYE Ascent");
+            (added, d.ui.did)
+        };
+        assert_eq!(lost(1), (Ok(()), vec!["NYE Ascent"]));
+        assert_eq!(lost(2), (Err(Fault::NotFound(NO_MENU.into())), vec![]));
     }
 
     /// **With no such playlist nothing is chosen and the menus are left.**
