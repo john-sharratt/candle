@@ -106,6 +106,10 @@ The question window is the turn's **user text** in every group:
 The three phases read the **last 64 tokens** of it (`QUESTION_WINDOW`, two blocks): a user half
 ends with what is asked, and whatever frames it — the turn's header, a standing instruction, pasted
 context — is the same for every question it frames. A message of 64 tokens or fewer is read whole.
+One under 32 tokens (`SHORT_QUESTION`) — "why?", "continue" — asks about what was asked before it and
+has too little of its own to rank by, so it is read behind the tail of the question the slot read
+before it, as much as fills the 64 (`question_window::borrowed`, `Captured::behind`). A
+conversation's first question, and the first after a restart, has none before it and is read alone.
 Read by its head instead, the window was mostly framing: the battery's memory arms open every
 question with a 30-token instruction, and on the selection probe that alone took the answer file's
 placement from 39 of 128 questions to 27.

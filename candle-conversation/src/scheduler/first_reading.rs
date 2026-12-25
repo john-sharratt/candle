@@ -188,12 +188,17 @@ impl Scheduler {
         // The knowledge base first, from the question alone: chosen, the
         // files set takes no scan for the rest of the question.
         let t_choice = Instant::now();
+        let earlier = self
+            .slot_projection_state
+            .get(&view_state.parent_id)
+            .and_then(|s| s.question.clone());
         let (choice, question) = self.choose_first_reading_files(
             view_id,
             view_state.turn_start_parent_blocks,
             view_state.question_tokens,
             &work.tokens,
             &policy,
+            earlier.as_deref(),
         )?;
         // The question stays with the slot for the turn: its reasoning
         // windows attend with it, and they start again from the early
