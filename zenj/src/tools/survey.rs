@@ -23,7 +23,7 @@ impl Tool for SurveyTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. With `songs` in place of a playlist, study those, each found by rekordbox's own search of Spotify and taken only when its very id is among the results. With `mirror`, make that Spotify playlist again on `source`, tidal: each song is searched for there and the same recording, or a longer DJ cut of the same mix, added to the playlist of the same name, which must be there already; about half a minute a song, going on where it was when asked again. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
+            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. A playlist mirrored on TIDAL is studied there too, before it is played from there. With `songs` in place of a playlist, study those, each found by rekordbox's own search of Spotify and taken only when its very id is among the results. With `mirror`, make that Spotify playlist again on `source`, tidal: each song is searched for there and the same recording, or a longer DJ cut of the same mix, added to the playlist of the same name, which must be there already; about half a minute a song, going on where it was when asked again. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
             "inputSchema": {"type": "object", "properties": {
                 "source": {"type": "string", "enum": ["spotify", "tidal"]},
                 "playlist": {"type": "string", "description": "Study this playlist's songs instead of reading every playlist: its name, e.g. NYE Ascent."},
@@ -87,8 +87,6 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
         return dj.ask(|reply| Ask::Study { source, of, reply }).await;
     }
     match text(args, "playlist") {
-        // Only a Spotify stream's analysis is found by its id.
-        Ok(_) if source == Source::Tidal => Answer::error("only a Spotify playlist is studied"),
         Ok(playlist) => {
             let of = Of::Playlist(playlist.to_string());
             dj.ask(|reply| Ask::Study { source, of, reply }).await

@@ -21,8 +21,8 @@ use crate::rekordbox::anlz::parse;
 use crate::spotify::api::Track;
 use crate::spotify::Spotify;
 
-/// What rekordbox names a Spotify stream by, before its id.
-const SPOTIFY: &str = "spotify:track:";
+/// What rekordbox names a stream by, before its id: Spotify's, and TIDAL's.
+const SERVICES: [&str; 2] = ["spotify:track:", "tidal:tracks:"];
 /// The file of each analysis that carries its track's path.
 const DAT: &str = "ANLZ0000.DAT";
 
@@ -37,14 +37,22 @@ impl Lookup for Spotify {
     }
 }
 
-/// The Spotify id a path tag names, `spotify:track:<id>` after any prefix
+/// The id of the stream a path names, `spotify:track:<id>` or
+/// `tidal:tracks:<id>`, after any prefix
 /// rekordbox puts before it (`?/`).
 pub fn stream_id(path: &str) -> Option<&str> {
-    let at = path.find(SPOTIFY)? + SPOTIFY.len();
+    let after = |s: &&str| Some(path.find(*s)? + s.len());
+    let at = SERVICES.iter().find_map(after)?;
     Some(&path[at..]).filter(|id| !id.is_empty())
 }
 
-/// Every Spotify stream's analysis under `share`: its id as rekordbox
+/// Whether a stream's id is TIDAL's, which are numbers; Spotify's are 22
+/// letters and digits.
+pub fn is_tidal(id: &str) -> bool {
+    id.len() < 22 && id.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Every stream's analysis under `share`: its id as rekordbox
 /// streams it, and its analysis file as rekordbox names one
 /// (`/PIONEER/USBANLZ/…/ANLZ0000.DAT`), sorted by file.
 pub fn found(share: &Path) -> Vec<(String, String)> {
@@ -129,7 +137,7 @@ pub async fn analyse_streams<L: Lookup>(
     people: &[String],
 ) -> Analysed {
     let mut out = Analysed::default();
-    for (id, rel) in found(share) {
+    for (id, rel) in found(share).into_iter().filter(|(id, _)| !is_tidal(id)) {
         let track = match resolve(lib, &id, look).await {
             Ok(t) => t,
             Err(why) => {
@@ -204,6 +212,8 @@ mod tests {
         assert_eq!(stream_id("?/spotify:track:05y9EY"), Some("05y9EY"));
         assert_eq!(stream_id("spotify:track:43r2"), Some("43r2"));
         assert_eq!(stream_id("C:/Music/a.mp3"), None);
+        assert_eq!(stream_id("tidal:tracks:48503967"), Some("48503967"));
+        assert!(is_tidal("48503967") && !is_tidal("43r2SAjisIVS2gcTwwWD8N"));
         assert_eq!(stream_id("spotify:track:"), None);
     }
 

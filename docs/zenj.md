@@ -242,6 +242,9 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    5 s after each song, 2 min after every 40, nothing while a deck plays — and what each song became
    is kept in `mirror.json` beside the library, so asked again it goes on where it was. At the end
    the playlist is read back, and what is not in it is added once more.
+   TIDAL's copies have analyses of their own — a longer cut has other phrases, and the same recording
+   begins some milliseconds off in another service's file — so the mirrored playlist is studied as
+   Spotify's is (`zenj_survey {source: tidal, playlist}`).
 
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else
