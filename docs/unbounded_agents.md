@@ -493,12 +493,13 @@ The laptop is the design constraint; the RTX 3090 runs the integer-only path (no
 
 ### 9.3 Models
 
-Twelve models, spanning dense, mixture-of-experts, DeltaNet-hybrid and native-sparse latent attention, from 0.5B to 284B parameters. Each runs inside its checkpoint's own native context window, with no position scaling applied. A thirteenth, Qwen4-35B-A3B (35B, 3B active; Flash-Next's architecture at a smaller geometry, 40 layers of which ten are attention; Q8_0), is the model v3's daemon runs and the one that writes and reads the memory of §9.12; it is not in §9.6's sweeps.
+Thirteen models, spanning dense, mixture-of-experts, DeltaNet-hybrid and native-sparse latent attention, from 0.5B to 284B parameters. Each runs inside its checkpoint's own native context window, with no position scaling applied.
 
 | Model | Size | Architecture | Weights |
 |---|---|---|---|
 | DeepSeek-V4-Flash-0731 | 284B / 13B active | native-sparse latent attention, MoE | MXFP4_KO |
 | Qwen3.8-Flash-Next | 180B / 6B active: a 125B trunk, a 51B n-gram table, a 4B MTP head | hybrid + QSA + MoE, MTP drafter | Q4_KOEXP (72 GB); Q2_KO experts (16 GB) |
+| Qwen4-35B-A3B | 35B / 3B active | Flash-Next's architecture at 40 layers: hybrid + QSA + MoE, MTP drafter | Q8_0 |
 | Qwen3.5-35B-A3B, Qwen3.6-35B-A3B | 35B / 3B active | DeltaNet hybrid + MoE | Q6_K |
 | Qwen3-30B-A3B | 30B / 3B active | MoE, 48 layers × 128 experts, top-8 | Q4_K_M |
 | Qwen3.8-27B | 27B dense | hybrid | Q6_K/Q8 |
@@ -558,7 +559,7 @@ Every figure here is a test in this repository — the width ladder (`test_paral
 
 #### 9.6.1 Width: what concurrency buys on one card
 
-RTX PRO 5000 Blackwell 72 GB: each cell is the model's best validated row on the card across its two full sweeps, with the format and width that produced it — build `21c36efbd` under WDDM (2026-10-10, fourteen width gates, 212 rows) and, marked †, `3e51cb8c0` under TCC (2026-11-10, `docs/results/sweep_rtx_pro_5000_72gb_2026-11-10.md`).
+RTX PRO 5000 Blackwell 72 GB: each cell is the model's best validated row on the card across its two full sweeps, with the format and width that produced it — build `21c36efbd` under WDDM (2026-10-10, fourteen width gates, 212 rows) and, marked †, `3e51cb8c0` under TCC (2026-11-10, `docs/results/sweep_rtx_pro_5000_72gb_2026-11-10.md`). Qwen4-35B-A3B, released after both sweeps and the model the daemons now run, is its own gate on build `e1cc69931` under TCC (2026-12-25, widths to ×16, `docs/results/gate_qwen4_35b_a3b_2026-12-25.md`), marked ‡.
 
 | Model | Best prefill t/s | Best decode t/s | Best compression |
 |---|---:|---:|---:|
@@ -573,6 +574,7 @@ RTX PRO 5000 Blackwell 72 GB: each cell is the model's best validated row on the
 | Qwen3.6-35B-A3B | 18,516.5 (C8 ×5) | 2,761.0 (C10 ×64) | 6.43× (C10) |
 | Qwen3.6-35B hybrid, Precision | 18,819.9 (C8 ×5) | 2,829.5 (C10 ×64) | 6.47× (C10) |
 | Qwen3.6-35B hybrid, Performance | 19,577.9 (C8 ×5) | 2,892.5 (C10 ×64) | 6.45× (C10) |
+| Qwen4-35B-A3B‡ | 13,012.7 (BF16 ×4) | 1,933.3 (BF16 ×16) | 6.67× (C10) |
 | Qwen3.8-Flash-Next | 7,024.1 (BF16 ×4) | 1,819.3 (BF16 ×16)† | 7.13× (C10) |
 | DeepSeek-V4-Flash | 1,177.1 (BF16 ×16) | 114.4 (BF16 ×16) | — |
 
@@ -954,7 +956,7 @@ Up to 256 sessions run in one batch, each assigned a distinct character (name an
 
 ### 9.9 Cross-Architecture Transfer: Held-Out Model Validation
 
-The selector was derived from two reference models, Qwen3-30B-A3B (MoE) and Llama-3.2-3B (dense). Deployed unchanged on held-out Qwen3-8B it compressed *more* than either — 7.42× in v1 against 7.04× and 5.02×, and **6.31×** against 5.94× and 4.62× on the current 8K gates (§9.6.3) — the opposite of what overfitting would produce. It now runs on ten of the fleet's twelve models, dense, MoE and DeltaNet-hybrid, 0.8B to 180B, reaching 4.1–7.6× at the top level on each, with no calibration data (Qwen2-0.5B's ladder has no compressed rung, and DeepSeek-V4-Flash runs its latent K/V at BF16): a model carries at most a scale on its thresholds (`*_KV_FACTORS`), set by stepping C10 to the story gate's edge. Unlike GPTQ, AWQ or KVQuant's sensitivity profiles, the kernel responds to each block's distribution at inference time.
+The selector was derived from two reference models, Qwen3-30B-A3B (MoE) and Llama-3.2-3B (dense). Deployed unchanged on held-out Qwen3-8B it compressed *more* than either — 7.42× in v1 against 7.04× and 5.02×, and **6.31×** against 5.94× and 4.62× on the current 8K gates (§9.6.3) — the opposite of what overfitting would produce. It now runs on ten of the fleet's twelve models, dense, MoE and DeltaNet-hybrid, 0.8B to 180B, reaching 4.1–7.6× at the top level on each, with no calibration data (Qwen2-0.5B's ladder has no compressed rung, and DeepSeek-V4-Flash runs its latent K/V at BF16): a model carries at most a scale on its thresholds (`*_KV_FACTORS`), set by stepping C10 to the story gate's edge. Unlike GPTQ, AWQ or KVQuant's sensitivity profiles, the kernel responds to each block's distribution at inference time. Qwen4-35B-A3B, released after v2, is the latest case: with its own threshold row every rung of its ladder validates, 4.07× at C5 and 6.67× at C10 (§9.6.1), and the signature, the selection and the memory moved to it with no change of design — v3's memory is the one it writes (§9.12).
 
 ### 9.10 Attentional Provenance Indexing: The Signal, and Tool Selection
 
@@ -1028,7 +1030,7 @@ Is the bounded working set delivered when the history is many times larger than 
 
 ### 9.12 Unbounded Context: Codebase Dependency Analysis
 
-Retrieval over the system's own Candle fork (2.2M lines of Rust and CUDA): whether the memory places the files an answer is read from, each decode step's Q vectors retrieving the next file of a dependency chain — not how much reasoning the model can do over them once they are placed. The production code-reading ingest has the daemon's model, Qwen4-35B-A3B (§9.3), prefill the repository file by file as sections of its knowledge base (§6.5), each under the header it writes for it, the knot of its branch, sealing their K/V and signatures with calibration questions beside each section; nothing in it was written by an external model. It persists as the substrate does (§7), valid for the model that wrote it.
+Retrieval over the system's own Candle fork (2.2M lines of Rust and CUDA): whether the memory places the files an answer is read from, each decode step's Q vectors retrieving the next file of a dependency chain — not how much reasoning the model can do over them once they are placed. The production code-reading ingest has the daemon's model, Qwen4-35B-A3B, prefill the repository file by file as sections of its knowledge base (§6.5), each under the header it writes for it, the knot of its branch, sealing their K/V and signatures with calibration questions beside each section; nothing in it was written by an external model. It persists as the substrate does (§7), valid for the model that wrote it.
 
 **The claim.** *Provenance projection supplies the memory the answers come from, and re-selecting the working set while the model reasons brings in the files a question does not name.* The battery isolates the memory, the seed files a conversation opens on, reprojection during reasoning, and continuous reprojection against a single retrieval, holding all else equal, and measures the memory against retrieval-augmented generation over the same repository.
 

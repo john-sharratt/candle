@@ -1644,6 +1644,21 @@ windows where they stood, 16 ms to 10.
 
 The Q8 experts cost no speed: every one stands on the card at either width.
 
+### 3.12 Qwen4-35B-A3B width ladder
+
+**RTX PRO 5000 Blackwell 72 GB**, Qwen4-35B-A3B at Q8_0, build `e1cc69931`, TCC, 2026-12-25, the gate
+`test_qwen4_35b_batched_forwarding` alone on the card. Prefill and aggregate decode; every row
+validated (`docs/results/gate_qwen4_35b_a3b_2026-12-25.md`).
+
+| KV mode | Contexts | Prefill t/s | Decode t/s | Compression |
+|---|---:|---:|---:|---:|
+| BF16 | 1 | 8,678.8 | 293.8 | — |
+| BF16 | 4 | 13,012.7 | 738.8 | — |
+| BF16 | 16 | 12,802.9 | 1,933.3 | — |
+| C5 | 8 | 12,925.7 | 1,148.3 | 4.07× |
+| C10 | 8 | 12,933.1 | 1,189.4 | 6.66× |
+| C10 | 2 | 12,321.5 | 454.3 | 6.67× |
+
 ---
 
 ## 4. Limits and open items
