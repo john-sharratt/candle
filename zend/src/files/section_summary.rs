@@ -50,7 +50,7 @@ impl Length {
     fn asked(self) -> &'static str {
         match self {
             Length::Line => "one line of at most 30 words",
-            Length::Paragraph => "one paragraph of at most 80 words, the most telling words first",
+            Length::Paragraph => "one paragraph of at most 70 words that ends on a whole sentence, the most telling words first",
         }
     }
 }
@@ -58,7 +58,8 @@ impl Length {
 pub const SUMMARY_SYSTEM_PROMPT: &str = "You write the index of a workspace. You are \
 given one section of one file and asked for a summary of a given length. Say what this section \
 defines or explains, what it is for, and what sets it apart from the files beside it, with the \
-names a reader would search for. Say only what the text shows. Do not repeat the file's path. \
+names a reader would search for. Say only what the text shows: nothing of the parts of the file you were not given, and nothing \
+of where the section ends or its closing braces. Do not repeat the file's path. \
 No preamble, no quotes, no list, no line breaks — just the summary.";
 
 /// The summaries written, by their section's name and length.
@@ -170,15 +171,23 @@ fn one_line(text: &str) -> String {
         .to_string()
 }
 
-/// `line` without the sentence its token budget cut short: up to its last
-/// full stop, when one ends a sentence past its first half; whole otherwise.
+/// `line` without what its token budget cut short. A line that does not end a
+/// sentence was cut: it is kept up to its last full stop when that stands past
+/// its first third, and otherwise up to its last clause, closed with a stop.
 fn whole_sentences(line: &str) -> String {
-    if line.ends_with(['.', '!', '?', ')', '`']) {
+    if line.ends_with(['.', '!', '?']) {
         return line.to_string();
     }
-    match line.rfind(". ") {
-        Some(at) if at >= line.len() / 2 => line[..=at].to_string(),
-        _ => line.to_string(),
+    if let Some(at) = line.rfind(". ").filter(|&at| at >= line.len() / 3) {
+        return line[..=at].to_string();
+    }
+    let clause = ["; ", ", ", " \u{2014} "]
+        .iter()
+        .filter_map(|mark| line.rfind(mark))
+        .max();
+    match clause {
+        Some(at) => format!("{}.", &line[..at]),
+        None => line.to_string(),
     }
 }
 
@@ -205,8 +214,9 @@ mod tests {
         assert_eq!(one_line("<think>\n\n</think>\n"), "");
     }
 
-    /// **A sentence cut short is dropped when what stands before it is most of
-    /// the summary**, and kept when it is nearly all there is.
+    /// **A sentence cut short is dropped when what stands before it is a third
+    /// of the summary or more**, and cut back to its last whole clause when it
+    /// is nearly all there is.
     #[test]
     fn a_cut_sentence_is_dropped() {
         assert_eq!(
@@ -214,9 +224,14 @@ mod tests {
             "Defines the cache and its keys."
         );
         assert_eq!(
-            whole_sentences("A. Then a long sentence that is cut"),
-            "A. Then a long sentence that is cut"
+            whole_sentences("A. Then a long sentence, which names `one`; `two"),
+            "A. Then a long sentence, which names `one`."
         );
+        assert_eq!(
+            whole_sentences("Holds `Cache`, its keys, and `find_child` for locating"),
+            "Holds `Cache`, its keys."
+        );
+        assert_eq!(whole_sentences("One clause cut"), "One clause cut");
         assert_eq!(whole_sentences("Whole as it is."), "Whole as it is.");
     }
 }

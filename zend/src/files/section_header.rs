@@ -47,6 +47,9 @@ pub fn named_header(
 fn bare_names(text: &str) -> Vec<String> {
     let (mut public, mut own) = (Vec::new(), Vec::new());
     for part in text.split("\n```\n") {
+        if keyed(part) {
+            continue;
+        }
         let Some(scope) = scopes(part).into_iter().next() else {
             continue;
         };
@@ -55,7 +58,7 @@ fn bare_names(text: &str) -> Vec<String> {
         }
         let short = short(&scope);
         let name = short.rsplit(' ').next().unwrap_or(&short).to_string();
-        if name == "lexical_declaration" || name == "preamble" {
+        if !names_an_item(&name) {
             continue;
         }
         let last = name.rsplit("::").next().unwrap_or(&name).to_string();
@@ -72,10 +75,35 @@ fn bare_names(text: &str) -> Vec<String> {
     public.extend(own);
     let mut seen = HashSet::new();
     public.retain(|n| seen.insert(n.clone()));
+    let owned: HashSet<String> = public
+        .iter()
+        .filter_map(|n| n.rsplit_once("::").map(|(_, last)| last.to_string()))
+        .collect();
+    public.retain(|n| n.contains("::") || !owned.contains(n));
     match public.is_empty() {
         true => headings(text),
         false => public,
     }
+}
+
+/// Whether `part` is of a file of keys — YAML, TOML, JSON — whose top-level
+/// keys its siblings share, so naming them tells no section from another.
+fn keyed(part: &str) -> bool {
+    part.lines()
+        .find(|line| line.starts_with("```") && line.contains(" part="))
+        .is_some_and(|fence| {
+            ["```yaml ", "```toml ", "```json "]
+                .iter()
+                .any(|lang| fence.starts_with(lang))
+        })
+}
+
+/// Whether `name` is an item's own: not the carver's word for a part with no
+/// item, not a placeholder, a one-letter local, or an `impl` of a tuple.
+fn names_an_item(name: &str) -> bool {
+    !matches!(name, "lexical_declaration" | "preamble" | "document")
+        && name.chars().count() > 1
+        && !name.contains(['(', ')'])
 }
 
 /// The header of the section holding `lines` of the `total`-line file at the
@@ -143,11 +171,19 @@ fn named(text: &str) -> String {
     joined(names)
 }
 
-/// The Markdown headings `text` holds.
+/// The Markdown headings `text` holds, none of them a line of a fenced
+/// example.
 fn headings(text: &str) -> Vec<String> {
+    let mut fenced = false;
     text.lines()
         .filter_map(source_line)
-        .filter(|l| l.starts_with('#') && l.trim_start_matches('#').starts_with(' '))
+        .filter(|l| {
+            if l.trim_start().starts_with("```") {
+                fenced = !fenced;
+                return false;
+            }
+            !fenced && l.starts_with('#') && l.trim_start_matches('#').starts_with(' ')
+        })
         .map(|l| l.trim_start_matches('#').trim().to_string())
         .collect()
 }
@@ -264,6 +300,32 @@ mod tests {
             ),
             "## a.rs, lines 1-5 of 9\nFile: r/a.rs\nReads a queue.\nDefines: Q::get, own\n\n"
         );
+    }
+
+    /// **Only an item's own name is named**: no placeholder, no tuple's `impl`,
+    /// no bare name beside its owner's, no key of a file of keys, and no
+    /// heading of a fenced example.
+    #[test]
+    fn only_an_items_own_name_is_named() {
+        let part = |scope: &str| {
+            format!("```rust file=r/a.rs part=AAAA lines=1 scope=\"{scope}\"\n +1 x\n```\n")
+        };
+        let text: String = [
+            "const _",
+            "static W",
+            "impl (D1, D2) > fn dims",
+            "fn to_index",
+            "impl usize > fn to_index",
+            "struct Shape",
+        ]
+        .iter()
+        .map(|s| part(s))
+        .collect();
+        assert_eq!(bare_names(&text), vec!["usize::to_index", "Shape"]);
+        let keys = "```yaml file=r/t.yaml part=AAAA lines=1 scope=\"name\"\n +1 name: a\n```\n";
+        assert_eq!(bare_names(keys), Vec::<String>::new());
+        let doc = "```markdown file=r/a.md part=AAAA lines=1-5\n +1 # Plan\n +2 ```\n +3 # Research\n +4 ```\n +5 ## Costs\n```\n";
+        assert_eq!(bare_names(doc), vec!["Plan", "Costs"]);
     }
 
     /// **What it names is cut to its room** at a whole name, and an account at

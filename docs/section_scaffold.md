@@ -72,8 +72,11 @@ Defines: HeldChunks::hold, try_hold_chunk_locations, LocationHold, …
   on neither.
 - **What it defines:** the names of the code items its parts carry in their
   fences (`files/section_scopes.rs`), a method by its type, the public ones
-  first, tests left out; for a document, its headings. As many as fit in 200
-  characters.
+  first, tests left out; for a document, its headings outside fenced examples.
+  As many as fit in 200 characters. A name is an item's own: no placeholder
+  (`_`), no one-letter local, no `impl` of a tuple, and no bare name beside its
+  owner's (`usize::to_index`, not also `to_index`). A file of keys — YAML,
+  TOML, JSON — names none: its siblings share them.
 
 A folder's listing has no header: it is what files are led by.
 
@@ -81,10 +84,13 @@ A folder's listing has no header: it is what files are led by.
 
 Written at ingest, once a section (`zend/src/files/section_summary.rs`): a
 conversation of its own that holds the summariser's system prompt and the
-section, argmax, thinking off, at most 128 tokens, asked for at most 80 words
+section, argmax, thinking off, at most 128 tokens, asked for at most 70 words that end on a whole sentence
 with the most telling first, what the section defines or explains, what it is
-for, and what sets it apart from the files beside it. A sentence the budget cut
-short is dropped when what stands before it is most of the summary.
+for, and what sets it apart from the files beside it. A summary that
+does not end a sentence was cut by its budget: it is kept up to its last full
+stop when that stands past its first third, and otherwise up to its last
+clause. It is told to say nothing of the file's other parts or of where the
+section ends.
 
 The summary is kept in the file's record (`FileRecord::headers`, a
 `SectionHeader { tokens, summary }` per section), so a file sealed again — by a
