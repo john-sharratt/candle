@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn emails_are_lowercase_addresses() {
-        assert!(Email::parse("yen.nhi.sharratt@gmail.com").is_ok());
+        assert!(Email::parse("yen.first@example.org").is_ok());
         assert!(Email::parse("a+tag@sub.example.co.uk").is_ok());
         for bad in [
             "",
@@ -349,10 +349,10 @@ mod tests {
             assert!(Email::parse(bad).is_err(), "{bad:?}");
         }
         assert_eq!(
-            Email::normalise("  YenSharratt@Hotmail.com ")
+            Email::normalise("  Yen.Second@Example.net ")
                 .unwrap()
                 .as_str(),
-            "yensharratt@hotmail.com"
+            "yen.second@example.net"
         );
     }
 
