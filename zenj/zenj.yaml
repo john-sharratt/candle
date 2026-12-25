@@ -116,7 +116,8 @@ zen:
 screens:
   presets: D:/zenj/presets
   outputs:
-    - {monitor: 0}
+    # rekordbox stands at its left, 1828 wide: the scenes are drawn beside it.
+    - {monitor: 0, clear_left: 1828}
     - {monitor: 1}
     - {monitor: 2}
     # The TV, on its own wired output: its scenes lead by its lag.

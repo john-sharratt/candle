@@ -1329,11 +1329,13 @@ house's show follows the deck on air, and a light failure changes nothing above.
 ## 8. Screens
 
 Four outputs: three monitors on BlackWorld's card and the TV on a fourth, wired output (an adapter
-if the card's outputs are DisplayPort) — not cast, which adds seconds of delay. One borderless window per output, rendered with `wgpu`.
+if the card's outputs are DisplayPort) — not cast, which adds seconds of delay. One borderless window per output, rendered with `wgpu`:
+the whole monitor, or, where rekordbox stands on it, what is right of the decks and above the taskbar
+(`clear_left`, `screens/place.rs`).
 
 - **Scenes**: audio-reactive visuals driven by the beat position (§4.2) and the captured audio
   (§4.4), so a scene change lands on a phrase. `lactea` runs the MilkDrop preset library in Rust, so
-  there are thousands of scenes from the first day.
+  there are thousands of scenes from the first day. A library with none in it is a fault, said as ZenJ starts.
 - **The layer we own**: now playing and next, a request arriving ("Yen's request is up next"), Zen's
   one-line reasons, who has the decks (§6.3), and the midnight countdown, which takes over every
   screen from 23:59:00.

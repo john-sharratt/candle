@@ -103,6 +103,10 @@ pub struct ScreenCfg {
     /// scenes lead the beat by.
     #[serde(default)]
     pub latency_ms: f64,
+    /// The pixels at the monitor's left kept clear of it, for the decks: none,
+    /// and it is the whole monitor's.
+    #[serde(default)]
+    pub clear_left: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

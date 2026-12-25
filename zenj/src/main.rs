@@ -2168,6 +2168,13 @@ fn night(config: Config) -> anyhow::Result<()> {
         },
         screen_pcm,
     );
+    if screens.scenes() == 0 {
+        let dir = config.screens.presets.display();
+        events.push(
+            Kind::Fault,
+            format!("the screens have no scenes: no preset in {dir}"),
+        );
+    }
     let _keep_capture = capture;
     event_loop.run_app(&mut screens)?;
     stop.store(true, Ordering::Relaxed);

@@ -24,12 +24,14 @@ use wgpu::{
     TextureViewDescriptor,
 };
 use winit::application::ApplicationHandler;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use super::ahead::{LoadTime, Prefetch};
 use super::overlay::{overlay, Overlay};
+use super::place::{beside, work, Place};
 use super::scene::{presets, Scenes};
 use crate::beat::{reading, BeatClock};
 use crate::clock;
@@ -154,6 +156,11 @@ impl Screens {
         }
     }
 
+    /// How many scenes the library holds.
+    pub fn scenes(&self) -> usize {
+        self.library.len()
+    }
+
     fn open(&mut self, el: &ActiveEventLoop) {
         let monitors: Vec<_> = el.available_monitors().collect();
         let total = self.cfg.outputs.len();
@@ -166,9 +173,22 @@ impl Screens {
                 );
                 continue;
             };
-            let attrs = Window::default_attributes()
-                .with_title("ZenJ")
-                .with_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
+            let (at, size) = (monitor.position(), monitor.size());
+            let whole = Place {
+                x: at.x,
+                y: at.y,
+                w: size.width,
+                h: size.height,
+            };
+            let attrs = Window::default_attributes().with_title("ZenJ");
+            let attrs = match beside(whole, work(whole), out.clear_left) {
+                Some(p) => attrs
+                    .with_decorations(false)
+                    .with_resizable(false)
+                    .with_position(PhysicalPosition::new(p.x, p.y))
+                    .with_inner_size(PhysicalSize::new(p.w, p.h)),
+                None => attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(monitor)))),
+            };
             let window = match el.create_window(attrs) {
                 Ok(w) => Arc::new(w),
                 Err(e) => {
