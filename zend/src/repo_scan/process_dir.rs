@@ -49,7 +49,7 @@ pub(super) fn process_one_dir(
         branches: &job.branches,
     };
     // A listing is what a file is led by, and is led by nothing itself.
-    let record = match ingest_text(base, &source, &text, &[]) {
+    let record = match ingest_text(base, &source, &text, &[], None, &ctx.summariser()) {
         Ok(record) => record,
         Err(e) => {
             let msg = format!("{e:#}");

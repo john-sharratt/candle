@@ -9,8 +9,6 @@ use std::sync::Arc;
 use candle_nn::kv_cache::SealedSequence;
 use candle_transformers::models::sealed_injection::reconcile_sealed_prefix;
 
-use super::HEAD_TOKENS;
-
 /// `sealed`, a section's layers, each holding the same chunks. A record can
 /// carry a trailing empty chunk on some layers alone, which an injection drops
 /// and a splice would keep, every later chunk of those layers then one index
@@ -34,11 +32,11 @@ pub(super) fn aligned(
 }
 
 /// How much of a section its head covers: the chunks from its front that hold
-/// at least [`HEAD_TOKENS`] tokens, or all of them, and the tokens they hold.
-pub(super) fn head_extent(stored: &SealedSequence) -> (usize, usize) {
+/// at least `head` tokens, or all of them, and the tokens they hold.
+pub(super) fn head_extent(stored: &SealedSequence, head: usize) -> (usize, usize) {
     let mut tokens = 0;
     for (i, c) in stored.chunks.iter().enumerate() {
-        if tokens >= HEAD_TOKENS {
+        if tokens >= head {
             return (i, tokens);
         }
         tokens += usize::from(c.token_count);
@@ -135,10 +133,10 @@ mod tests {
     #[test]
     fn a_head_covers_whole_chunks() {
         own_device_frees();
-        assert_eq!(head_extent(&layer(0, &[32; 40])), (32, 1024));
-        assert_eq!(head_extent(&layer(0, &[32, 32, 9])), (3, 73));
-        assert_eq!(head_extent(&layer(0, &[32; 16])), (16, 512));
-        assert_eq!(head_extent(&layer(0, &[])), (0, 0));
+        assert_eq!(head_extent(&layer(0, &[32; 40]), 1024), (32, 1024));
+        assert_eq!(head_extent(&layer(0, &[32, 32, 9]), 1024), (3, 73));
+        assert_eq!(head_extent(&layer(0, &[32; 16]), 1024), (16, 512));
+        assert_eq!(head_extent(&layer(0, &[]), 1024), (0, 0));
     }
 
     /// **The head's chunks stand in front of the section's on its layers

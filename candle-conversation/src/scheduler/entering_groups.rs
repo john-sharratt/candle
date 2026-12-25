@@ -112,6 +112,7 @@ mod tests {
                 head: true,
                 runs: vec![SectionRun { first: 2, last: 3 }],
             }),
+            headers: None,
         }
     }
 

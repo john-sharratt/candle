@@ -85,7 +85,7 @@ fn put_probe(
 /// `record`'s members as their text: each stored member's tokens decoded,
 /// checked to encode back to the same ids, so a seal of the text is a seal of
 /// exactly those tokens.
-fn member_texts(
+pub(super) fn member_texts(
     conversation: &Conversation,
     base: &Sequence,
     decode: impl Fn(&[u32]) -> anyhow::Result<String>,

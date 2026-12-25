@@ -237,7 +237,7 @@ const HOLE_TAG: &[u8] = b"\xffhole";
 /// The recipe: each section's first two KV layers are its own, prefilled from
 /// the section alone, and every layer above is computed behind the prefix it
 /// is sealed after (`docs/kv_placed_unmask.md` §13).
-pub const SEAL_RECIPE: &[u8] = b"own-kv-layers-2";
+pub const SEAL_RECIPE: &[u8] = b"own-kv-layers-2+header-1";
 
 /// Derive the [`StreamId`] of a content-addressed prompt-section stream: the
 /// low half of the hash of its address and the [`SEAL_RECIPE`].
@@ -514,16 +514,16 @@ mod tests {
     /// recipe restores neither.
     #[test]
     fn the_seal_recipe_leads_the_section_and_checkpoint_streams() {
-        assert_eq!(SEAL_RECIPE, b"own-kv-layers-2");
+        assert_eq!(SEAL_RECIPE, b"own-kv-layers-2+header-1");
         let addr = ContentAddress {
             prefix_hash: ContentHash { lo: 1, hi: 2 },
             section_hash: ContentHash { lo: 3, hi: 4 },
         };
-        let mut raw: Vec<u8> = b"own-kv-layers-2".to_vec();
+        let mut raw: Vec<u8> = b"own-kv-layers-2+header-1".to_vec();
         raw.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
         raw.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(section_stream_id(addr), StreamId(hash_bytes(&raw).lo));
-        let mut raw: Vec<u8> = b"own-kv-layers-2branch-checkpoint".to_vec();
+        let mut raw: Vec<u8> = b"own-kv-layers-2+header-1branch-checkpoint".to_vec();
         raw.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(
             branch_checkpoint_stream_id(ContentHash { lo: 1, hi: 2 }),

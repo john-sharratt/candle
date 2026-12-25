@@ -97,6 +97,7 @@ mod tests {
                 chunks: vec![chunk(1, 10, 30), chunk(11, 20, 12)],
                 sealed_by: 0,
                 groups: None,
+                headers: None,
             },
         )
         .unwrap();

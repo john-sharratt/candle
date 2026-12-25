@@ -1,12 +1,13 @@
-//! A placed section's head: its first [`HEAD_TOKENS`] tokens on the model's
+//! A placed section's head: the chunks holding its header, on the model's
 //! reading layers, computed behind what the section is read behind
-//! (`docs/section_heads.md`).
+//! (`docs/section_scaffold.md`).
 //!
-//! A section is sealed once, behind the prompt, its folder's listings and its
-//! own file, and read behind whatever else the range holds. Read so, the model
-//! finds its text and doubts or misnames the file it is of. Its first tokens
-//! computed again as the range's sections are read one after another are what
-//! it takes to read it; the rest of the section stays as it was sealed.
+//! A section is sealed once, under a header that says what it is, and read
+//! behind whatever else the range holds. Read as sealed, the model finds its
+//! text and doubts or misnames the file it is of. The headers of a range's
+//! sections, read live one after another in a single run, are what its stored
+//! bodies hang from: each body was sealed behind the header the run reads, and
+//! the rest of the section stays as it was sealed.
 //!
 //! **A head is made when its section enters and kept while it stays.** A
 //! section enters at the end of the range, so nothing placed is computed again
@@ -29,15 +30,11 @@ pub(super) mod store;
 
 use std::time::Duration;
 
+pub use build::HeadRead;
 pub(crate) use build::HeadRoot;
 pub(super) use chain::headed_stamp;
 pub(super) use runs::HeadRuns;
 pub(super) use store::{HeadStore, PlacedHeads};
-
-/// The tokens a head holds: the whole of a shorter section. 512 on the lowest
-/// eight KV layers read every answer beside the question and 2 of 5 far from
-/// it; 1,024 on every reading layer, all of both (`docs/section_heads.md` §2).
-pub(super) const HEAD_TOKENS: usize = 1024;
 
 /// The lowest KV layers a head is computed on: every one the 35B's trunk
 /// reads. Its eleventh is the drafter's own.

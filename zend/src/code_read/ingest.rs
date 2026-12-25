@@ -12,6 +12,7 @@
 use super::*;
 use crate::files::FILES_COLLECTION;
 use crate::ingest_tuning::READ_WORKERS;
+use candle_conversation::HeadRead;
 
 /// One file to read: its workspace-relative path, its blob, its language, and
 /// the commit its bytes are read from — `None` for an upload, which is read
@@ -132,10 +133,10 @@ pub fn ingest_jobs(
     let n_workers = parallelism();
     let total = jobs.len();
     let keys: Vec<String> = jobs.iter().map(FileJob::key).collect();
-    // What a placed section's head is computed behind (`docs/section_heads.md`):
+    // What a placed section's head is computed behind (`docs/section_scaffold.md`):
     // without it a file is placed as it was sealed, which reads worse and is no
     // reason to read none.
-    if let Err(e) = base.read_collection_behind_prompt(FILES_COLLECTION) {
+    if let Err(e) = base.read_collection_behind_prompt(FILES_COLLECTION, HeadRead::Header) {
         tracing::warn!(
             target: "zend::code_read::ingest",
             "the knowledge base's sections are placed without their heads: {e}"

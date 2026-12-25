@@ -284,6 +284,7 @@ fn load_daemon(workspace: &Path) -> LoadedDaemon {
         proj_builder: proj_builder_code_read,
         config: conv_config,
         formatted_prompt: &formatted_prompt,
+        summary_prompt: &formatted_prompt,
         think_triggers,
         tool_ctx,
         retrieval: &retrieval,

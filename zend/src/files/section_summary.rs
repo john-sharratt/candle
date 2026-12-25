@@ -1,0 +1,222 @@
+//! What a section of a file is, in a paragraph Zen writes from its text
+//! (`docs/section_scaffold.md` §3): what its header says of it.
+//!
+//! Written on a conversation of its own that reads the section and nothing
+//! else, argmax, never reasoning and in at most [`Length::tokens`]. A section's
+//! name is its path, its version and its lines, so what is written for it holds
+//! for good: its file's record keeps it (`FileRecord::headers`).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use anyhow::Context;
+use candle_conversation::files::LineSpan;
+use candle_conversation::projection::{Builder, DecodePriority, GroupId, LayerId, Reserved};
+use candle_conversation::stencil::{ThinkMode, TriggerRegistry};
+use candle_conversation::{
+    ConversationEngine, OptionalState, SamplingConfig, SelectionState, SequenceConfig, TurnOptions,
+    NO_THINK_SELECTOR,
+};
+
+/// How much a summary says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Length {
+    /// A line: a measurement's own choice (`docs/section_scaffold.md` §4).
+    Line,
+    /// A short paragraph.
+    Paragraph,
+}
+
+/// The tokens a section is summarised from. One shorter is read live nearly
+/// whole, so its header says what its text names and no more.
+const SUMMARISED_FROM: usize = 256;
+
+impl Length {
+    /// How much a section of `tokens` is summarised in; `None` for one its own
+    /// text says enough of.
+    pub fn of(tokens: usize) -> Option<Self> {
+        (tokens >= SUMMARISED_FROM).then_some(Length::Paragraph)
+    }
+
+    /// The most tokens it is written in.
+    fn tokens(self) -> usize {
+        match self {
+            Length::Line => 48,
+            Length::Paragraph => 128,
+        }
+    }
+
+    /// What it is asked for as, inside its tokens.
+    fn asked(self) -> &'static str {
+        match self {
+            Length::Line => "one line of at most 30 words",
+            Length::Paragraph => "one paragraph of at most 80 words, the most telling words first",
+        }
+    }
+}
+
+pub const SUMMARY_SYSTEM_PROMPT: &str = "You write the index of a workspace. You are \
+given one section of one file and asked for a summary of a given length. Say what this section \
+defines or explains, what it is for, and what sets it apart from the files beside it, with the \
+names a reader would search for. Say only what the text shows. Do not repeat the file's path. \
+No preamble, no quotes, no list, no line breaks — just the summary.";
+
+/// The summaries written, by their section's name and length.
+static WRITTEN: OnceLock<Mutex<HashMap<(String, Length), String>>> = OnceLock::new();
+
+/// What summaries are written on: the engine, the summariser's system prompt in
+/// the dialect's markers, and the configuration its conversations open under.
+#[derive(Clone, Copy)]
+pub struct Summariser<'a> {
+    pub engine: &'a ConversationEngine,
+    pub prompt: &'a str,
+    pub config: &'a SequenceConfig,
+}
+
+impl Summariser<'_> {
+    /// The summary of the section `name`, holding `lines` of the file at
+    /// `path` as `text`: written once a process.
+    pub fn summary(
+        &self,
+        name: &str,
+        path: &str,
+        lines: LineSpan,
+        text: &str,
+        length: Length,
+    ) -> anyhow::Result<String> {
+        let key = (name.to_string(), length);
+        let written = WRITTEN.get_or_init(Mutex::default);
+        if let Some(held) = written.lock().expect("the summaries").get(&key) {
+            return Ok(held.clone());
+        }
+        let ask = format!(
+            "Lines {}-{} of {path}:\n\n{text}\nSummarise it in {}.",
+            lines.first,
+            lines.last,
+            length.asked()
+        );
+        let said = self
+            .write(&ask, length.tokens())
+            .with_context(|| format!("summarising {name}"))?;
+        written
+            .lock()
+            .expect("the summaries")
+            .insert(key, said.clone());
+        Ok(said)
+    }
+
+    /// Decode `ask` on a conversation of its own, retired however it ends.
+    fn write(&self, ask: &str, most: usize) -> anyhow::Result<String> {
+        let engine = self.engine;
+        let triggers = match engine.compile_think_steering()? {
+            Some(steering) => steering.registry_for(&TriggerRegistry::new(), ThinkMode::Off),
+            None => Arc::new(TriggerRegistry::new()),
+        };
+        let mut selection = SelectionState::new();
+        selection.set_optional(NO_THINK_SELECTOR, OptionalState::Present);
+        let mut sampling = SamplingConfig::argmax();
+        sampling.apply_think_mode(ThinkMode::Off, engine.tokenizer(), most);
+        let frame = engine.plain_prompt_section(self.prompt)?;
+        let builder = Builder::for_closed_reserved(
+            self.prompt,
+            Reserved::Titler,
+            frame,
+            DecodePriority::Normal,
+        );
+        let mut sequence = engine.new_conversation_with_projection(
+            self.prompt,
+            builder,
+            LayerId::reserved(Reserved::Titler),
+            GroupId::reserved(Reserved::Titler),
+            self.config.clone(),
+        )?;
+        let timeline = sequence.timeline_id();
+        engine.mark_timeline_transient(timeline);
+        let decoded = sequence
+            .submit_turn_with_options(
+                ask,
+                TurnOptions {
+                    max_tokens: Some(most),
+                    selection,
+                    sampling: Some(sampling),
+                    triggers,
+                    ..Default::default()
+                },
+            )
+            .and_then(|handle| handle.wait());
+        drop(sequence);
+        if let Err(e) = engine.tombstone_timeline(timeline) {
+            tracing::warn!(
+                timeline = timeline.raw(),
+                "a summary's conversation was not retired: {e}"
+            );
+        }
+        let resp = decoded.map_err(|e| anyhow::anyhow!("the decode: {e}"))?;
+        let said = whole_sentences(&one_line(&resp.text));
+        anyhow::ensure!(!said.is_empty(), "nothing was written");
+        Ok(said)
+    }
+}
+
+/// `text`'s first line that says anything, without a reasoning block.
+fn one_line(text: &str) -> String {
+    text.rsplit("</think>")
+        .next()
+        .unwrap_or(text)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// `line` without the sentence its token budget cut short: up to its last
+/// full stop, when one ends a sentence past its first half; whole otherwise.
+fn whole_sentences(line: &str) -> String {
+    if line.ends_with(['.', '!', '?', ')', '`']) {
+        return line.to_string();
+    }
+    match line.rfind(". ") {
+        Some(at) if at >= line.len() / 2 => line[..=at].to_string(),
+        _ => line.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A short section is not summarised, any other in a paragraph.**
+    #[test]
+    fn a_short_section_is_not_summarised() {
+        assert_eq!(Length::of(255), None);
+        assert_eq!(Length::of(256), Some(Length::Paragraph));
+        assert_eq!(Length::of(9000), Some(Length::Paragraph));
+    }
+
+    /// **A summary is its first line**, past the block a turn opens on.
+    #[test]
+    fn a_summary_is_its_first_line() {
+        assert_eq!(
+            one_line("<think>\n\n</think>\n\n Holds a. \nMore."),
+            "Holds a."
+        );
+        assert_eq!(one_line("Holds b."), "Holds b.");
+        assert_eq!(one_line("<think>\n\n</think>\n"), "");
+    }
+
+    /// **A sentence cut short is dropped when what stands before it is most of
+    /// the summary**, and kept when it is nearly all there is.
+    #[test]
+    fn a_cut_sentence_is_dropped() {
+        assert_eq!(
+            whole_sentences("Defines the cache and its keys. It also re"),
+            "Defines the cache and its keys."
+        );
+        assert_eq!(
+            whole_sentences("A. Then a long sentence that is cut"),
+            "A. Then a long sentence that is cut"
+        );
+        assert_eq!(whole_sentences("Whole as it is."), "Whole as it is.");
+    }
+}

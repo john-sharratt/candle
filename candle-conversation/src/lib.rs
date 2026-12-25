@@ -179,6 +179,7 @@ pub use scheduler::phase_ring;
 pub use scheduler::provenance_captures;
 pub use scheduler::recurrent_state_cost;
 pub use scheduler::relief_trace;
+pub use scheduler::section_heads::HeadRead;
 pub use scheduler::SettleReport;
 pub use scheduler::SpanQuant;
 pub use scheduler::{format_name, piece_chunks, ChunkLayout, IndexPage, SlotLayout};

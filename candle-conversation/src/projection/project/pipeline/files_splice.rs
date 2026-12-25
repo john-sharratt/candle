@@ -9,7 +9,7 @@
 //! stand at the range's front, the same for every conversation; the chosen
 //! sections enter after what is placed, by file, each file's together in line
 //! order, the strongest file beside the question; what is placed keeps its
-//! order (`docs/section_heads.md`).
+//! order (`docs/section_scaffold.md`).
 //! Every section carries its own heading, closing line and, short of its
 //! file's end, the cut marker, so nothing is placed between them.
 //!

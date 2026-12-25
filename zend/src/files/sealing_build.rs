@@ -41,6 +41,7 @@ mod tests {
             chunks: Vec::new(),
             sealed_by: build,
             groups: None,
+            headers: None,
         }
     }
 

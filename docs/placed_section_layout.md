@@ -188,8 +188,8 @@ in all of them, whatever the dials, the tools mode or the journal hold.
 
 **What enters goes in beside the question, after everything placed, and nothing
 placed is passed or reordered** (`files/scope/range_scope.rs`). Each placed
-section is read under a **head**, its first tokens computed behind what is
-placed before it (`docs/section_heads.md`). Appending makes a newcomer the only
+section is read under a **head**, its header computed live behind the headers
+placed before it (`docs/section_scaffold.md`). Appending makes a newcomer the only
 section whose head has to be computed; an order that moved would have each
 section behind the change computed again.
 
@@ -249,8 +249,8 @@ It read each section as it was sealed, so an order cost nothing to change. With
 heads it would cost nearly all of them: 73–83% of an order survived a relayout
 counted from the question's end and 3–20% counted from the front (BlackWorld,
 2026-12-24). An answer file with its head is
-read farthest from the question as well as beside it (`docs/section_heads.md`
-§5).
+read farthest from the question as well as beside it (`docs/section_scaffold.md`
+§4).
 
 ### 3.3 Per layer
 
@@ -1201,8 +1201,9 @@ context. A placed section's two contexts still differ in three ways:
   is sealed behind the sections before it, and the fill places sections
   without them (§3.5c).
 
-**The answer is `docs/section_heads.md`**: the first 1,024 tokens of each placed
-section are computed as the range's sections are read one after another. What follows is the record of the fault it answers.
+**The answer is `docs/section_scaffold.md`**: each section is sealed under a header
+that says what it is, and the headers of the placed sections are read live, one
+after another in a single run. What follows is the record of the fault it answers.
 
 **It is the K/V alone, not the recurrence.** The deciding test is the
 sealed-fresh `reseal` arm (`docs/results/calibration_review_2026-12-04/README.md`
