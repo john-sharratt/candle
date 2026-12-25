@@ -140,6 +140,10 @@ impl Store for ConversationStore {
         self.conversation.applied_set()
     }
 
+    fn held(&self) -> AppliedSet {
+        self.conversation.held_set()
+    }
+
     fn apply(&self, records: &[(u64, u64, Vec<u8>)]) -> Applied {
         // A record whose header names another identity than it travelled under
         // is refused: the applied set is kept by header, and the requester

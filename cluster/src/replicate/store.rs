@@ -81,6 +81,12 @@ pub trait Store: Send + Sync + 'static {
     /// through [`Self::own_through`] included.
     fn applied(&self) -> AppliedSet;
 
+    /// What a catch-up need not fetch: [`Self::applied`], and this member's own
+    /// records it may not send yet, written while it was cut off (§6.7).
+    fn held(&self) -> AppliedSet {
+        self.applied()
+    }
+
     /// Apply records other members wrote, as `(origin, oseq, bytes)`.
     fn apply(&self, records: &[(u64, u64, Vec<u8>)]) -> Applied;
 

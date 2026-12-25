@@ -298,6 +298,24 @@ impl SubstratePersistence {
         set
     }
 
+    /// What this member lacks nothing of: [`Self::applied_set`], and every
+    /// record of its own past what may be sent — written cut off and not yet
+    /// fixed by a rejoin (§6.7) — as [`Self::is_applied`] has it. What a
+    /// catch-up asks by: asked by the applied set, a member that opened cut off
+    /// was sent its own records back, took none of them, and asked for the same
+    /// span for as long as its peer wrote anything.
+    pub fn held_set(&self) -> AppliedSet {
+        let mut set = self.applied_set();
+        let top = self.own_written.top();
+        let minted = self.minter.origination().next_oseq() - 1;
+        if minted > top {
+            let mut own = self.own_written.clone();
+            own.insert_range(top + 1, minted);
+            set.set_origin(self.node(), own);
+        }
+        set
+    }
+
     /// Every `oseq` of `origin` up to this one is applied here or known gone —
     /// where a catch-up of `origin` starts (§7.2). This node's own records are
     /// all its own `oseq`s so far.
