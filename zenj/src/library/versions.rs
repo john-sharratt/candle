@@ -140,7 +140,7 @@ pub struct Taken<'a> {
 }
 
 /// `s` in lower case, its Latin letters without their accents: `Tiësto` is
-/// `Tiesto` in one catalogue and not in the other.
+/// `Tiesto` in one catalogue and not in the other, and `Deejay` is `DJ`.
 fn folded(s: &str) -> String {
     s.to_lowercase()
         .chars()
@@ -155,7 +155,8 @@ fn folded(s: &str) -> String {
             'ý' | 'ÿ' => 'y',
             _ => c,
         })
-        .collect()
+        .collect::<String>()
+        .replace("deejay", "dj")
 }
 
 /// What a title says of its version.
@@ -503,6 +504,9 @@ mod tests {
         assert_eq!(same(&ours, &theirs), Some(Why::Same));
         let ours = cut("Children - Tiësto Remix", "Tiësto, Robert Miles", 400);
         let theirs = cut("Children (Tiesto Remix)", "Robert Miles", 401);
+        assert_eq!(same(&ours, &theirs), Some(Why::Same));
+        let ours = cut("Better Off Alone", "Alice Deejay", 215);
+        let theirs = cut("Better Off Alone", "Alice DJ", 215);
         assert_eq!(same(&ours, &theirs), Some(Why::Same));
         let ours = cut("Voulez-Vous - Remastered 2001", "ABBA", 309);
         assert_eq!(
