@@ -163,7 +163,19 @@ pub(super) fn process_one_file(
     // Sealed behind its repository's listing, so each section is computed
     // as a part of that repository (`files::lead`).
     let lead = lead_of(&conversation, &file.path, &file.branches);
-    let record = match ingest_text(base, &source, &text, &lead) {
+    // The summaries a record of this version keeps stand: sealed again, the
+    // file is sealed under the same headers.
+    let same = records::of_path(&conversation, &file.path)
+        .into_iter()
+        .find(|r| r.content_key == job.key);
+    let record = match ingest_text(
+        base,
+        &source,
+        &text,
+        &lead,
+        same.as_ref(),
+        &ctx.summariser(),
+    ) {
         Ok(record) => record,
         Err(e) => {
             sealing_failed(job, failures, &file.path, superseded.len(), e);
@@ -173,9 +185,7 @@ pub(super) fn process_one_file(
     // The same version sealed again belongs at the addresses its record names,
     // where a restart restores it: one sealed elsewhere was prefilled afresh,
     // and the members of the record it replaces are released below.
-    let prior = records::of_path(&conversation, &file.path)
-        .into_iter()
-        .find(|r| r.content_key == job.key);
+    let prior = same;
     if let Some(prior) = &prior {
         let was: Vec<_> = prior.chunks.iter().map(|c| c.member.address).collect();
         let now: Vec<_> = record.chunks.iter().map(|c| c.member.address).collect();

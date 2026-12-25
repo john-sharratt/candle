@@ -8,13 +8,15 @@
 
 use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{
-    Chunk, ChunkRecord, FileRecord, FileUnit, LineSpan, MemberRef, SectionGroups,
+    Chunk, ChunkRecord, FileRecord, FileUnit, LineSpan, MemberRef, SectionGroups, SectionHeader,
 };
 use candle_conversation::projection::SectionId;
 use candle_conversation::{MemberSpec, SealedMember, Sequence};
 
+use super::headed::{headers, Headed};
 use super::sealing_build::this_build;
 use super::section_groups::section_groups;
+use super::section_summary::Summariser;
 use super::sections::sections;
 use super::FILES_COLLECTION;
 
@@ -30,13 +32,23 @@ pub struct FileSource<'a> {
     pub branches: &'a [String],
 }
 
-/// The members a file is sealed as, in order: each section.
-pub fn member_specs(path: &str, blob: &str, chunks: &[Chunk]) -> Vec<MemberSpec> {
+/// The members a file is sealed as, in order: each section, under its header
+/// when `headed` holds one for it.
+pub fn member_specs(
+    path: &str,
+    blob: &str,
+    chunks: &[Chunk],
+    headed: &[Headed],
+) -> Vec<MemberSpec> {
     chunks
         .iter()
-        .map(|c| MemberSpec {
+        .enumerate()
+        .map(|(i, c)| MemberSpec {
             name: chunk_name(path, blob, c.lines),
-            content: c.text.clone(),
+            content: match headed.get(i) {
+                Some(h) => format!("{}{}", h.text, c.text),
+                None => c.text.clone(),
+            },
         })
         .collect()
 }
@@ -48,6 +60,7 @@ pub fn record_of(
     chunks: &[Chunk],
     sealed: &[SealedMember],
     groups: SectionGroups,
+    headers: Option<Vec<SectionHeader>>,
 ) -> FileRecord {
     FileRecord {
         content_key: source.content_key.to_string(),
@@ -70,6 +83,7 @@ pub fn record_of(
             .collect(),
         sealed_by: this_build(),
         groups: Some(groups),
+        headers,
     }
 }
 
@@ -86,20 +100,27 @@ pub fn groups_of(source: &FileSource<'_>, text: &str, chunks: &[Chunk]) -> Secti
 }
 
 /// Cut `text` into its sections, seal them as `source`'s members on `base`
-/// behind `lead` ([`super::lead`]), and return its record.
+/// behind `lead` ([`super::lead`]), each under its header ([`super::headed`]),
+/// and return its record. `prior` is a record of the same version, whose
+/// summaries stand.
 pub fn ingest_text(
     base: &Sequence,
     source: &FileSource<'_>,
     text: &str,
     lead: &[SectionId],
+    prior: Option<&FileRecord>,
+    zen: &Summariser<'_>,
 ) -> anyhow::Result<FileRecord> {
     let chunks = sections(source.path, source.unit, text)?;
-    let specs = member_specs(source.path, source.blob, &chunks);
+    let headed = headers(base, source, &chunks, prior, zen)?;
+    let specs = member_specs(source.path, source.blob, &chunks, &headed);
     let sealed = base
         .seal_members(FILES_COLLECTION, lead, &specs)
         .map_err(|e| anyhow::anyhow!("sealing {}: {e}", source.path))?;
     let groups = groups_of(source, text, &chunks);
-    Ok(record_of(source, &chunks, &sealed, groups))
+    let kept =
+        (source.unit == FileUnit::File).then(|| headed.into_iter().map(|h| h.header).collect());
+    Ok(record_of(source, &chunks, &sealed, groups, kept))
 }
 
 #[cfg(test)]
@@ -118,12 +139,29 @@ mod tests {
         }
     }
 
+    /// **A section is sealed under its header**: the header, then the section,
+    /// and a section with none as it is.
+    #[test]
+    fn a_section_is_sealed_under_its_header() {
+        let chunks = [chunk(1, 2, "a\nb\n"), chunk(3, 3, "c\n")];
+        let headed = [Headed {
+            text: "## a.rs, lines 1-2 of 3\n\n".into(),
+            header: SectionHeader {
+                tokens: 9,
+                summary: String::new(),
+            },
+        }];
+        let specs = member_specs("candle/a.rs", "ab", &chunks, &headed);
+        assert_eq!(specs[0].content, "## a.rs, lines 1-2 of 3\n\na\nb\n");
+        assert_eq!(specs[1].content, "c\n");
+    }
+
     /// **A file is sealed as its sections**, each named by its file and its
     /// lines.
     #[test]
     fn a_file_is_sealed_as_its_sections() {
         let chunks = [chunk(1, 2, "a\nb\n"), chunk(3, 3, "c\n")];
-        let specs = member_specs("candle/a.rs", "ab", &chunks);
+        let specs = member_specs("candle/a.rs", "ab", &chunks, &[]);
         assert_eq!(
             specs,
             vec![
@@ -172,7 +210,7 @@ mod tests {
             head: true,
             runs: Vec::new(),
         };
-        let record = record_of(&source, &chunks, &sealed, groups.clone());
+        let record = record_of(&source, &chunks, &sealed, groups.clone(), None);
         assert_eq!(record.lines, 260);
         assert_eq!(record.groups, Some(groups));
         assert_eq!(

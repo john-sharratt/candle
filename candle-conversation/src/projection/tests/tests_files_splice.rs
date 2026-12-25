@@ -77,6 +77,7 @@ fn record(path: &str, spans: &[(u32, u32)]) -> FileRecord {
             .collect(),
         sealed_by: 0,
         groups: None,
+        headers: None,
     }
 }
 
@@ -449,7 +450,7 @@ layers:
 
 /// **What is placed keeps its place and a newcomer enters beside the
 /// question**: a in front of b, a now the stronger, and c, new and weakest — c
-/// still stands last, and neither a nor b is passed (`docs/section_heads.md`).
+/// still stands last, and neither a nor b is passed (`docs/section_scaffold.md`).
 #[test]
 fn a_newcomer_enters_after_what_is_placed() {
     let b = Builder::from_yaml(YAML).unwrap();

@@ -55,6 +55,7 @@ pub mod prompt_tokens;
 mod repo_map;
 pub mod restore;
 pub mod resume;
+pub mod scaffold_trial;
 pub mod scan;
 pub mod sealed_fresh;
 pub mod sealed_fresh_sweep;
@@ -397,6 +398,14 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Dispatch::Best,
             post(sealed_fresh_sweep::run),
         )
+        // One question over the same placed files, stored and read each way
+        // asked for.
+        .route(
+            "/v1/substrate/zend/scaffold-trial",
+            Role::User,
+            Dispatch::Best,
+            post(scaffold_trial::run),
+        )
         // Every member reaches every agent through its gateway, so any one
         // answers for them.
         .route("/v1/agents", Role::Admin, Dispatch::Any, get(agents::list))
@@ -686,6 +695,7 @@ mod tests {
                 ("/v1/substrate/zend/section-scores", "admin"),
                 ("/v1/substrate/zend/sealed-fresh", "user"),
                 ("/v1/substrate/zend/sealed-fresh/anchors", "user"),
+                ("/v1/substrate/zend/scaffold-trial", "user"),
                 ("/v1/agents", "admin"),
                 ("/v1/agents/:node", "admin"),
                 ("/v1/agents/:node/jobs/:id", "admin"),
@@ -808,6 +818,7 @@ mod tests {
             ("POST", "/v1/substrate/zend/scan", Dispatch::Best),
             ("POST", "/v1/substrate/zend/section-scores", Dispatch::Best),
             ("POST", "/v1/substrate/zend/sealed-fresh", Dispatch::Best),
+            ("POST", "/v1/substrate/zend/scaffold-trial", Dispatch::Best),
             (
                 "POST",
                 "/v1/substrate/zend/sealed-fresh/anchors",

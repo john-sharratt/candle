@@ -10,6 +10,7 @@
 //! than a failure. Each step reports its progress against the loading bar.
 
 use super::*;
+use crate::files::section_summary::SUMMARY_SYSTEM_PROMPT;
 use crate::files::workspace_map::{self, WORKSPACE_MAP_SECTION};
 use crate::ingest_tuning::READ_WORKERS;
 use crate::reprojection_settings::ReprojectionSettings;
@@ -802,6 +803,9 @@ impl InferenceState {
                 .format_system_prompt(TITLER_SYSTEM_PROMPT),
             conv_config.clone(),
         );
+        let summary_prompt = conv_config
+            .dialect
+            .format_system_prompt(SUMMARY_SYSTEM_PROMPT);
         let retired = retire_titler_timelines(&engine);
         let tokenizer = Arc::new(engine.tokenizer().clone());
         tracing::info!(retired, "titler ready");
@@ -1171,6 +1175,7 @@ impl InferenceState {
             base_conv,
             ingest_bases,
             titler_tx,
+            summary_prompt,
             retitles: PendingRetitles::default(),
             titler_worker: Mutex::new(None),
             memory_writer: Mutex::new(None),

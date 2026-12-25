@@ -19,6 +19,7 @@ impl InferenceState {
             proj_builder: self.refresh_builder.clone(),
             config: self.refresh_config.clone(),
             formatted_prompt: &self.formatted_prompt,
+            summary_prompt: &self.summary_prompt,
             think_triggers: turn_triggers(self, ThinkMode::Off, ToolMode::Restricted),
             // Ingest reads; it runs no job, so it belongs to no lineage.
             tool_ctx: self.tool_host.context_for(

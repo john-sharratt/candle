@@ -59,7 +59,7 @@ use crate::journal::opening::SeedRead;
 use crate::types::ToolMode;
 
 /// The most tokens either side decodes.
-pub const MAX_TOKENS: usize = 512;
+pub const MAX_TOKENS: usize = 1024;
 
 /// The level a collection member's K/V is sealed at
 /// (`Scheduler::section_compression_policy_member`).
@@ -200,7 +200,7 @@ pub fn seed_paths(read: &SeedRead) -> Vec<String> {
 
 /// The record this process can place for each of `paths`, in order; a path
 /// with none is left out.
-fn placeable_records(conversation: &Conversation, paths: &[String]) -> Vec<FileRecord> {
+pub(super) fn placeable_records(conversation: &Conversation, paths: &[String]) -> Vec<FileRecord> {
     paths
         .iter()
         .filter_map(|p| {
@@ -533,7 +533,7 @@ fn without_members(dump: &PromptDump, members: &HashSet<u32>) -> Vec<u32> {
 /// The selection the sealed side runs under: the opening its only projection,
 /// every other dial the dialogue's default. Which tools it places is its
 /// projection's ([`SealedFreshReq::tools`]).
-fn selection() -> SelectionState {
+pub(super) fn opening_selection() -> SelectionState {
     let mut s = SelectionState::new();
     s.set_reprojection_mode(ReprojectionMode::Opening);
     s
@@ -648,7 +648,7 @@ impl ZendSession {
             conv.set_projection(turn_projection(&state, "sealed-fresh", None, mode));
         }
         let out = (|| {
-            let selection = selection();
+            let selection = opening_selection();
             let mut dump = conv
                 .prompt_dump_with(&selection)
                 .context("the sealed side's prompt")?;
@@ -1190,7 +1190,7 @@ mod tests {
     #[test]
     fn the_sealed_side_holds_its_prompt_to_the_opening() {
         assert_eq!(
-            selection().reprojection_mode(),
+            opening_selection().reprojection_mode(),
             Some(ReprojectionMode::Opening)
         );
     }
@@ -1262,6 +1262,7 @@ mod tests {
                 .collect(),
             sealed_by: 0,
             groups: None,
+            headers: None,
         }
     }
 

@@ -93,6 +93,7 @@ mod tests {
             }],
             sealed_by: 0,
             groups: None,
+            headers: None,
         }
     }
 

@@ -4,7 +4,7 @@
 //! The top of the range is nearest the question. **What enters takes the top,
 //! and nothing placed is passed or reordered**: a placed section is read under
 //! a head computed behind everything placed before it
-//! (`docs/section_heads.md`), so a section that enters last is the only one
+//! (`docs/section_scaffold.md`), so a section that enters last is the only one
 //! whose head is to be made, and two conversations that opened alike share
 //! every head of the run they have in common. Sections entering together sit by
 //! file, each file's in line order, the strongest file nearest the question

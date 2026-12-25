@@ -3,6 +3,7 @@
 //!
 //! - [`crowded_reseal`] — the files sealed behind a crowded listing, retired
 //!   so the ingest seals them again behind the listing as it now reads;
+//! - [`headed`] — the header each section of a file is sealed under;
 //! - [`ingest`] — a file cut, sealed as members and recorded;
 //! - [`layer_tree`] — `repo_map`'s and `code_reading`'s records by path, for
 //!   the substrate inspector;
@@ -17,6 +18,10 @@
 //!   once its record is written;
 //! - [`section_groups`] — the parts of a file spanning more than one
 //!   section, which promote together;
+//! - [`section_header`] — the header a section opens on: its file, its lines,
+//!   what it defines;
+//! - [`section_scopes`] — the code items a section's text names;
+//! - [`section_summary`] — what Zen writes of a section, for its header;
 //! - [`sections`] — a file cut where `file_read` pages it, each section its
 //!   read;
 //! - [`seed`] — the seed every conversation opens on, rendered from the
@@ -27,6 +32,7 @@
 //!   substrate inspector.
 
 pub mod crowded_reseal;
+pub mod headed;
 pub mod ingest;
 pub mod layer_tree;
 pub mod lead;
@@ -37,6 +43,9 @@ pub mod records;
 pub mod replaced_members;
 pub mod sealing_build;
 pub mod section_groups;
+pub mod section_header;
+pub mod section_scopes;
+pub mod section_summary;
 pub mod sections;
 pub mod seed;
 pub mod tool_free;

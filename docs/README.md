@@ -150,7 +150,7 @@ are archived; the code under `candle-conversation/src/projection/` and
 | [`thinking_span_projection.md`](thinking_span_projection.md) | **Implemented, authoritative.** How a turn's thinking span is projected. |
 | [`projection_swap_cap.md`](projection_swap_cap.md) | A mid-decode reprojection brings only a few new conversations into each selected group; the rest wait for the next reprojection. |
 | [`substrate_lock_free.md`](substrate_lock_free.md) | The substrate without locks: the audit of every critical section around a substrate, its redo log and zend's engine, and the design that removed them. |
-| [`section_heads.md`](section_heads.md) | **Built.** The first 1,024 tokens of every placed knowledge-base section, computed as the range's sections are read one after another: why a sealed section was not read, how much has to be computed again, and the tree the heads are shared by. |
+| [`section_scaffold.md`](section_scaffold.md) | **Built.** The attention tree over stored sections: each knowledge-base section sealed under a header that says what it is — its file, its lines, a paragraph the model writes of it, the names it defines — and only the headers of the placed sections read live, in one run. Why a sealed section was misread, why a header anchors only when it is both sealed and read, the trial that measures it, and the prior work. |
 | [`guidance_layer.md`](guidance_layer.md) | Guides and journals placed by provenance, calibrated as they are used. |
 | [`shared_journal_sections.md`](shared_journal_sections.md) | Shared journal sections. |
 | [`turn_handover.md`](turn_handover.md) | **Built.** A member that leaves hands its turns on. |

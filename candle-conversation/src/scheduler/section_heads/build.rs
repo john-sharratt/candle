@@ -23,6 +23,8 @@ use super::prefill::Lane;
 use super::runs::{Run, IDLE_RUNS, RUN_SECTIONS};
 use super::store::{PlacedHeads, UNPLACED_BYTES};
 use super::{HEADS_REST, HEAD_KV_LAYERS};
+use crate::files::files_owner;
+use crate::files::names::chunk_name;
 use crate::persistence::streams::StreamId;
 use crate::projection::SubstrateRef;
 
@@ -34,8 +36,31 @@ pub(crate) struct HeadRoot {
     pub(crate) prefix: Vec<PrefixItem>,
     pub(crate) state: Option<SharedState>,
     pub(crate) level: u8,
-    /// The prompt's content.
+    /// How much of each section is its head.
+    pub(crate) read: HeadRead,
+    /// The prompt's content and what is read.
     pub(crate) key: u64,
+}
+
+/// How much of a placed section is read live as its head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadRead {
+    /// Its header, as its file's record gives it; nothing of a section with
+    /// none.
+    Header,
+    /// Its first tokens, this many: a measurement's own choice
+    /// (`docs/section_scaffold.md` §4).
+    First(usize),
+}
+
+impl HeadRead {
+    /// What tells one reading's heads from another's.
+    pub(crate) fn key(self) -> u64 {
+        match self {
+            HeadRead::Header => 0,
+            HeadRead::First(n) => n as u64 + 1,
+        }
+    }
 }
 
 /// One placed section as a run reads it.
@@ -43,6 +68,8 @@ pub(crate) struct HeadRoot {
 pub(super) struct Placed {
     pub(super) id: SectionId,
     pub(super) stream: StreamId,
+    /// The tokens its head holds.
+    pub(super) head: usize,
     /// Never leaves the range: what a trunk reads.
     mandatory: bool,
     /// The head it was given when it entered, still held.
@@ -126,7 +153,7 @@ impl Scheduler {
             state.heads_asked = Some(Instant::now());
             state.heads.clone()
         };
-        let placed = self.placed_sections(slot, conversation, segments, &was);
+        let placed = self.placed_sections(slot, conversation, segments, &was, root.read);
         let mut heads: PlacedHeads = placed
             .iter()
             .filter_map(|p| p.held.map(|k| (p.id, k)))
@@ -143,13 +170,15 @@ impl Scheduler {
     }
 
     /// The knowledge-base sections `segments` places on `slot`, from the front
-    /// of the range, each with the head `was` gave it if that is still held.
+    /// of the range that `read_as` gives a head, each with the head `was` gave it
+    /// if that is still held.
     fn placed_sections(
         &self,
         slot: SequenceId,
         conversation: &Conversation,
         segments: &[ProjectionSegment],
         was: &PlacedHeads,
+        read_as: HeadRead,
     ) -> Vec<Placed> {
         let target = self.slot_targets.get(&slot).copied();
         let read = conversation.read();
@@ -169,8 +198,21 @@ impl Scheduler {
                 if read.section_tokens_of(id).len() < 2 {
                     return None;
                 }
+                let head = match read_as {
+                    HeadRead::First(n) => n,
+                    HeadRead::Header => read
+                        .file_section_where(*key, |r, i| {
+                            let name = chunk_name(&r.path, &r.blob, r.chunks[i].lines);
+                            read.owned_section_named(files_owner(), &name) == Some(id)
+                        })
+                        .map_or(0, |(r, i)| r.header_tokens(i)),
+                };
+                if head == 0 {
+                    return None;
+                }
                 Some(Placed {
                     id,
+                    head,
                     stream: read.section_stream(id)?,
                     mandatory: scope
                         .and_then(|s| s.entry(*key))
@@ -350,17 +392,17 @@ impl Scheduler {
         let mut slots: Vec<SequenceId> = Vec::new();
         let mut entering: Vec<(Conversation, u8, Vec<Placed>)> = Vec::new();
         for (slot, conversation, segments) in asks {
-            let level = self
+            let read = self
                 .head_roots
                 .iter()
                 .find(|(s, _)| s.is(conversation))
-                .map(|(_, r)| r.level);
-            let (Some(level), true) = (level, self.head_runs.reads_on(*slot)) else {
+                .map(|(_, r)| (r.level, r.read));
+            let (Some((level, read_as)), true) = (read, self.head_runs.reads_on(*slot)) else {
                 continue;
             };
             let was = self.heads_of(*slot);
             let entered: Vec<Placed> = self
-                .placed_sections(*slot, conversation, segments, &was)
+                .placed_sections(*slot, conversation, segments, &was, read_as)
                 .into_iter()
                 .filter(|p| p.held.is_none())
                 .collect();

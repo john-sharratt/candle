@@ -1,10 +1,10 @@
 //! Reading heads on a run.
 //!
 //! The heads follow one another on the run as one text: the prompt, then each
-//! section's first tokens, the recurrent state running on from one head to the
-//! next as it would over the sections themselves. Computed each from the state
-//! the prompt leaves, as if its section came first, a range's heads are read
-//! only beside the question (`docs/section_heads.md` §2).
+//! section's header, the recurrent state running on from one head to the next
+//! (`docs/section_scaffold.md` §3.4). Computed each from the state the prompt
+//! leaves, as if its section came first, a range's heads are read only beside
+//! the question.
 //!
 //! The KV layers above the head's take each section's stored rows first, so the
 //! least any layer holds, where a pass writes from, is the heads' own. A head
@@ -77,7 +77,9 @@ impl Scheduler {
         while let Some(&placed) = lane.sections.get(lane.read) {
             let stored = sealed_of(&lane.conversation, placed.id)?;
             let ids = lane.conversation.read().section_tokens_of(placed.id);
-            let (chunks, tokens) = stored.first().map_or((0, 0), head_extent);
+            let (chunks, tokens) = stored
+                .first()
+                .map_or((0, 0), |s| head_extent(s, placed.head));
             if tokens > *left && !first {
                 break;
             }

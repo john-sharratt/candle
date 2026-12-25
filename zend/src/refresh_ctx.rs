@@ -14,6 +14,7 @@ use candle_conversation::stencil::{ThinkMode, TriggerRegistry};
 use candle_conversation::{ConversationEngine, Sequence, SequenceConfig};
 use zend_tools::ToolContext;
 
+use crate::files::section_summary::Summariser;
 use crate::retrieval_scope::RetrievalScope;
 use crate::types::ToolMode;
 
@@ -37,6 +38,9 @@ pub struct RefreshContext<'a> {
     /// identically to a live dialogue turn (`InferenceState::load`'s
     /// `formatted_prompt`).
     pub formatted_prompt: &'a str,
+    /// The section summariser's system prompt, in the dialect's markers
+    /// (`files::section_summary`).
+    pub summary_prompt: &'a str,
     /// Tool-call grammar + `<think>` steering for `ThinkMode::Off` over the
     /// restricted tools mode: what an analysis unit runs under when
     /// [`Self::think_for`] gives none.
@@ -63,6 +67,15 @@ pub struct RefreshContext<'a> {
 pub type ThinkFor = Arc<dyn Fn(ThinkMode, ToolMode) -> Arc<TriggerRegistry> + Send + Sync>;
 
 impl RefreshContext<'_> {
+    /// What a file's sections are summarised on for their headers.
+    pub fn summariser(&self) -> Summariser<'_> {
+        Summariser {
+            engine: self.engine,
+            prompt: self.summary_prompt,
+            config: &self.config,
+        }
+    }
+
     /// `base`'s fork for a new analysis unit.
     pub fn fork_unit(&self, base: &Sequence) -> candle_conversation::Result<Sequence> {
         base.fork()

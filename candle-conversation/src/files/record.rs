@@ -41,6 +41,17 @@ pub struct ChunkRecord {
     pub member: MemberRef,
 }
 
+/// The header a section opens on (`docs/section_scaffold.md` §3): the leading
+/// tokens of its member, read live when the section is placed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SectionHeader {
+    /// The tokens the header takes at the member's start.
+    pub tokens: u32,
+    /// What the model wrote of the section, which the header says; empty for
+    /// a section short enough to say it itself.
+    pub summary: String,
+}
+
 /// A file of the knowledge base.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRecord {
@@ -73,9 +84,22 @@ pub struct FileRecord {
     /// file again and writes them in (`zend::code_read::group_records`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub groups: Option<SectionGroups>,
+    /// Each section's header, in the order of [`Self::chunks`]; `None` for a
+    /// folder's listing, whose sections open on none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub headers: Option<Vec<SectionHeader>>,
 }
 
 impl FileRecord {
+    /// The tokens section `i`'s header takes at its member's start, 0 with
+    /// none.
+    pub fn header_tokens(&self, i: usize) -> usize {
+        self.headers
+            .as_ref()
+            .and_then(|h| h.get(i))
+            .map_or(0, |h| h.tokens as usize)
+    }
+
     /// The file's key.
     pub fn key(&self) -> FileKey {
         FileKey::of(&self.content_key)
@@ -206,6 +230,7 @@ mod tests {
                 head: true,
                 runs: vec![],
             }),
+            headers: None,
         }
     }
 
@@ -351,5 +376,26 @@ mod tests {
         obj.key = "journal/x".into();
         assert_eq!(FileRecord::from_object(&obj), None);
         assert_eq!(path_prefix("candle/a.rs"), "files/candle/a.rs@");
+    }
+
+    /// **A section's header is its record's**: its tokens where the record
+    /// keeps one for it, none for a record without headers or a section past
+    /// them; and a record written before headers reads as one with none.
+    #[test]
+    fn a_sections_header_is_its_records() {
+        let mut r = record();
+        assert_eq!(r.header_tokens(0), 0);
+        r.headers = Some(vec![SectionHeader {
+            tokens: 96,
+            summary: "Reads a queue.".into(),
+        }]);
+        assert_eq!(r.header_tokens(0), 96);
+        assert_eq!(r.header_tokens(1), 0);
+        let back = FileRecord::from_object(&r.to_object()).unwrap();
+        assert_eq!(back, r);
+        r.headers = None;
+        assert!(!serde_json::to_string(&r.to_object().blob)
+            .unwrap()
+            .contains("headers"));
     }
 }

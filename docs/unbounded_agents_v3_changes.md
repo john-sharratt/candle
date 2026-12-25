@@ -171,7 +171,7 @@ Admission into the lock and release from it work as follows:
 | Engagement | — | Nothing locks unless the mean placed rate is at least the step's chance rate |
 
 A locked section keeps its place against eviction; nothing placed is reordered
-(`docs/section_heads.md`). Code: `candle-conversation/src/files/scope/nucleus.rs`. Built in 5aa6b4941, a1ee94d4b, 8555b5473 and b38b1272a.
+(`docs/section_scaffold.md`). Code: `candle-conversation/src/files/scope/nucleus.rs`. Built in 5aa6b4941, a1ee94d4b, 8555b5473 and b38b1272a.
 
 **Normalization of small kinds.** A file's score is read against the spread
 of its own extension's scores (`kind_z`). A kind with fewer than eight
@@ -314,6 +314,35 @@ section stream's id.
 placed K/V as reliably as text), §11.2 (the recurrent layers' carry-in), §11.4 (what a retrieved
 section needs: bearings above, nothing below).
 
+### 2.11 The attention tree: sections sealed under headers, headers read live
+
+**The failure.** With bearings above (§2.6) and its own layers below (§2.9), a
+section read beside three or more other files was still credited to its
+neighbour: 1 case of 9 named the right file where a fresh prefill of the same
+prompt named 8 (BlackWorld, 2026-12-24). The stored K/V was sound and so was the
+reader's recurrent state; no section had been computed in the presence of the
+others. The light battery on the §2.9 seal was flat (34.6% against 36.7%).
+
+**What.** Each section is sealed under a header written for it: its file and
+lines, a paragraph of at most 128 tokens the model writes of the section at
+ingest (kept in the file's record), and the names it defines. When a range is
+laid out, only the headers of its sections are computed live, in one run, and
+laid over the stored rows. The run is the trunk, each stored body a branch, the
+header the knot in both. What enters a range goes last and nothing placed is
+reordered, which replaces §2.4's per-step reorder and §2.5's lock.
+
+**Evidence** (`docs/section_scaffold.md` §4): answer files named on questions
+the memory had failed with them placed, 41% as stored, 64% under a header read
+live, 63% with the first 1,024 tokens of every section recomputed (at three
+times the wait); a header read live above a body sealed without it, no gain; a
+128-token paragraph 75% against 19% as stored on the first eight cases.
+
+Design: `docs/section_scaffold.md`. Seal recipe `own-kv-layers-2+header-1`: every
+section sealed again, the calibrations kept.
+
+**Revises:** v2 §6.5; §9.12 (a new failure analysis and its repair); §2 (prior
+work on reusing K/V computed apart); §11.4; abstract, §1.2, §12.
+
 ### 2.10 Smaller changes
 
 - **Compaction and the gap quantize.** A compaction pass catches up an
@@ -436,6 +465,10 @@ in flight.
      `zend.ignore`.
 4. **One build, recorded.** As in v2 §9.12, the build every answer ran at,
    and confirmation that no retrieval code changed during the run.
+6. **Every section sealed under its header (§2.11).** The substrate sealed again under the
+   new recipe, calibrations kept; the light battery first, then the full battery's memory arms
+   (C0, C1, P1, the reprojection contrast). R1, T1 and the arms no memory change touches stand as
+   v2 measured them.
 5. **Every section's first two KV layers its own (§2.9).** Built into the seal, every existing
    section sealed again under the new recipe before the run, and the read-time pass and reading
    cascade removed. The battery's substrate is settled only once that ingest has finished.
@@ -452,7 +485,7 @@ in flight.
 | §9.12 Dependency analysis | New results; the failure analysis of reading placed turns (§2.1) and of look-alike sections (§2.6); P1 redefined |
 | §11.4 Attention was always retrieval | What a retrieved section needs to be read as retrieved: its bearings in the upper layers, nothing in the first two (§2.9) |
 | §11.2 Theorem, recurrent layers | The carry-in as a retrieval from foreign content; the section's own first layers placement-invariant (§2.9) |
-| §1.2, abstract, §12 | Reading placed K/V: the first two KV layers each section's own (§2.9) |
+| §1.2, abstract, §12 | Reading placed K/V: the attention tree (§2.11); the first two KV layers each section's own (§2.9) |
 
 ## 7. Commits
 

@@ -244,6 +244,7 @@ use prewarm::Prewarm;
 use titler::{retire_titler_timelines, Titler};
 pub mod placed_files;
 pub mod restore;
+pub mod scaffold_trial;
 pub mod sealed_fresh;
 pub mod sealed_fresh_anchors;
 pub mod sealed_fresh_layout;
@@ -317,6 +318,9 @@ struct InferenceState {
     /// concurrently with main decode, never serialised against the request
     /// path — and drains cleanly on shutdown.
     titler_tx: mpsc::Sender<TitleJob>,
+    /// The section summariser's system prompt, in the dialect's markers
+    /// (`crate::files::section_summary`).
+    summary_prompt: String,
     /// The re-titles queued and not yet started, one per conversation — see
     /// [`titles`].
     retitles: PendingRetitles,
