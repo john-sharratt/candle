@@ -524,6 +524,7 @@ mod tests {
                 (Arm::R2, body("none", false, "minimal", "opening")),
                 (Arm::P1, body("none", false, "minimal", "opening")),
                 (Arm::T1, body("restricted", false, "minimal", "opening")),
+                (Arm::CT1, body("restricted", true, "full", "full")),
             ]
         );
         // The body as it goes on the wire, key by key.

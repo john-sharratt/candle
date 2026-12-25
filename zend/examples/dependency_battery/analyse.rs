@@ -232,12 +232,13 @@ pub fn retrieval_curve(lines: &[Line], arm: Arm, grid: &[u32]) -> Vec<(u32, f64,
 /// its interval over questions. A question is answered once by every arm and
 /// run, and its answers stand or fall together, so the interval resamples the
 /// questions — each with every answer it has on that side — and never the
-/// answers one by one (`stats::bootstrap_pooled_mean_interval`).
+/// answers one by one (`stats::bootstrap_pooled_mean_interval`). An arm with
+/// tools is left out: what it recalls it may have read.
 pub fn recall_by_placement(lines: &[Line]) -> [(bool, usize, f64, f64, f64); 2] {
     let projected: Vec<&Line> = lines
         .iter()
         .filter(|l| l.error.is_none())
-        .filter(|l| Arm::of(&l.arm).is_some_and(Arm::projects))
+        .filter(|l| Arm::of(&l.arm).is_some_and(|a| a.projects() && a.tools() == "none"))
         .collect();
     [true, false].map(|placed| {
         // Every question with a projected answer is a cluster on both sides,

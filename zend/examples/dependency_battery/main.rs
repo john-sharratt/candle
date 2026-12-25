@@ -103,6 +103,7 @@ mod score;
 mod seen;
 mod selected;
 mod selection;
+mod speed;
 mod stats;
 mod sweep;
 mod telemetry;

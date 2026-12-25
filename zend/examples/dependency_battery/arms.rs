@@ -4,7 +4,9 @@
 //! baselines project nothing: R1 is handed the files a BM25 ranking of the
 //! repository retrieves for the question (`rag/`), R2 the same ranking filled
 //! to the memory's own budget in the model's tokens (`rag/token_budget.rs`),
-//! and T1 may call the daemon's tools to read the repository itself. P1 is
+//! and T1 may call the daemon's tools to read the repository itself. CT1 is
+//! C1's memory with T1's tools and T1's instruction, as the daemon serves its
+//! users: it differs from T1 in the memory alone. P1 is
 //! handed, as R1 is and under R1's budget, the files provenance selection
 //! placed when C1 asked the question (`selected.rs`): the two differ only in
 //! who chose them.
@@ -44,6 +46,7 @@ pub enum Arm {
     R2,
     P1,
     T1,
+    CT1,
     S1,
     M1,
     U1,
@@ -55,7 +58,7 @@ pub enum Arm {
 pub const PROBES: [Arm; 5] = [Arm::S1, Arm::M1, Arm::U1, Arm::S2, Arm::Q1];
 
 /// Every arm, in the order the paper tables them.
-pub const ARMS: [Arm; 11] = [
+pub const ARMS: [Arm; 12] = [
     Arm::A0,
     Arm::A1,
     Arm::D1,
@@ -67,6 +70,7 @@ pub const ARMS: [Arm; 11] = [
     Arm::R2,
     Arm::P1,
     Arm::T1,
+    Arm::CT1,
 ];
 
 /// One contrast: `(name, arm, against)`, tested as `arm − against`.
@@ -89,7 +93,7 @@ pub const CONTRASTS: [Contrast; 5] = [
 /// The memory against the two baselines, and retrieval against the seed files
 /// alone for reference: the secondary family, Holm-corrected across the
 /// contrasts of it the answers can test.
-pub const SECONDARY: [Contrast; 6] = [
+pub const SECONDARY: [Contrast; 7] = [
     (
         "Provenance memory against retrieval-augmented generation",
         Arm::C1,
@@ -111,6 +115,7 @@ pub const SECONDARY: [Contrast; 6] = [
         Arm::R1,
     ),
     ("Provenance memory against tool use", Arm::C1, Arm::T1),
+    ("Memory and tools against tools alone", Arm::CT1, Arm::T1),
     (
         "Retrieval-augmented generation against the seed files",
         Arm::R1,
@@ -132,6 +137,7 @@ impl Arm {
             Arm::R2 => "r2",
             Arm::P1 => "p1",
             Arm::T1 => "t1",
+            Arm::CT1 => "ct1",
             Arm::S1 => "s1",
             Arm::M1 => "m1",
             Arm::U1 => "u1",
@@ -151,7 +157,7 @@ impl Arm {
 
     /// Whether the arm's conversation opens on its seed files.
     pub fn seed(self) -> bool {
-        matches!(self, Arm::A1 | Arm::D1 | Arm::B1 | Arm::C1)
+        matches!(self, Arm::A1 | Arm::D1 | Arm::B1 | Arm::C1 | Arm::CT1)
     }
 
     /// Whether the arm projects the memory at all.
@@ -174,7 +180,7 @@ impl Arm {
     /// workspace's read and search tools.
     pub fn tools(self) -> &'static str {
         match self {
-            Arm::T1 => "restricted",
+            Arm::T1 | Arm::CT1 => "restricted",
             _ => "none",
         }
     }
@@ -189,7 +195,7 @@ impl Arm {
             Arm::S1 | Arm::M1 | Arm::U1 | Arm::S2 | Arm::Q1 => None,
             Arm::A0 | Arm::A1 | Arm::R1 | Arm::R2 | Arm::P1 | Arm::T1 | Arm::D1 => Some("opening"),
             Arm::B0 | Arm::B1 => Some("held"),
-            Arm::C0 | Arm::C1 => Some("full"),
+            Arm::C0 | Arm::C1 | Arm::CT1 => Some("full"),
         };
         let mut d = json!({
             "seed": self.seed(),
@@ -271,6 +277,11 @@ mod tests {
                     json!({"seed": false, "projection": "minimal", "reprojection": "opening"}),
                     "restricted"
                 ),
+                (
+                    "ct1",
+                    json!({"seed": true, "projection": "full", "reprojection": "full"}),
+                    "restricted"
+                ),
             ]
         );
         assert_eq!(Arm::of("b1"), Some(Arm::B1));
@@ -304,6 +315,7 @@ mod tests {
                 ("r2", json!("opening")),
                 ("p1", json!("opening")),
                 ("t1", json!("opening")),
+                ("ct1", json!("full")),
             ]
         );
         assert!(ARMS
@@ -356,6 +368,7 @@ mod tests {
                 (Arm::R2, Arm::R1),
                 (Arm::P1, Arm::R1),
                 (Arm::C1, Arm::T1),
+                (Arm::CT1, Arm::T1),
                 (Arm::R1, Arm::A1)
             ]
         );

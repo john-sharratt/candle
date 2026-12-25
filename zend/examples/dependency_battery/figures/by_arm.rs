@@ -40,6 +40,7 @@ pub fn points(t: &Table) -> anyhow::Result<Vec<ArmPoint>> {
 pub fn dials(arm: &str) -> (&'static str, &'static str) {
     let reprojection = match arm.chars().next() {
         _ if arm == "R2" => "BM25 180K",
+        _ if arm == "CT1" => "full, tools",
         Some('A') => "none",
         Some('D') => "once",
         Some('B') => "held",
@@ -206,6 +207,7 @@ mod tests {
         assert_eq!(dials("R2"), ("BM25 180K", "no seed"));
         assert_eq!(dials("P1"), ("selected", "no seed"));
         assert_eq!(dials("T1"), ("tools", "no seed"));
+        assert_eq!(dials("CT1"), ("full, tools", "seed"));
     }
 
     /// **The description names whichever arm recalls the most**, not the one

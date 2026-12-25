@@ -16,6 +16,7 @@ mod needle;
 mod placed;
 mod questions;
 mod samples;
+mod speed;
 mod svg;
 mod table;
 mod text;
@@ -118,6 +119,13 @@ pub fn write(dir: &Path, gallery_files: u32, bf16_per_token: f64) -> anyhow::Res
             "fig_9_12_6_recall_by_placement.csv",
         )?)?),
     ));
+    let speed_csv = dir.join(speed::CSV);
+    if speed_csv.is_file() {
+        let rows = speed::points(&Table::read(&speed_csv)?)?;
+        if rows.len() > 1 {
+            snippets.push(("fig_9_12_8_speed", speed::svg(&rows)));
+        }
+    }
     match needle_figure(dir, gallery_files)? {
         Some(svg) => snippets.push(("fig_9_12_7_needle_ranks", svg)),
         None => println!(

@@ -1054,6 +1054,7 @@ Retrieval over the system's own Candle fork (2.2M lines of Rust and CUDA): wheth
 | R1 | off | Minimal | — | retrieval-augmented generation: BM25's top files as text |
 | P1 | off | Minimal | — | the memory's own selection, as text under R1's budget |
 | T1 | off | Minimal | — | reading the repository with tools, for reference |
+| CT1 | on | Full | through the reasoning | the memory with T1's tools and T1's instruction, as the deployed assistant runs |
 
 The three reference arms project no memory. **R1** ranks the repository's source and document files (twelve extensions, up to 1 MiB each) by BM25 over identifier terms of path and body (`zend/examples/dependency_battery/rag/`), the battery and its results left out of the index, and packs the best-ranked files, whole, into the prompt ahead of the question until 96,000 characters, 24,000 tokens at four a token, cutting the file that reaches the budget; its prompt is those files and then the question, with no instruction, as the memory arms'. **P1** asks C1 the question first, takes the files of the sections its governing projection point placed, ranked by the projection point each entered at, the opening's first, and packs them whole under R1's budget and prompt, so it differs from R1 in the selection alone and from C1 in reading text instead of K/V. **T1** may call the workspace's read and search tools and answers once it has read what it needs.
 
@@ -1526,6 +1527,16 @@ Recall against each baseline (Figure 9.12-2b): **[pending §9.12]**. Each expect
 | C1 (the memory) | | | | | | |
 | R1 (BM25 files) | | | | | | |
 | P1 (the memory's selection, as text) | | | | | | |
+
+**What an answer costs.** The memory exists so that a question about known work does not begin with reading it again, so the measure of it is recall and time together. Three arms are asked in one shuffled queue, each under the same load: the memory alone (C1), the tools alone (T1), and both (CT1), which differs from T1 in the memory and in nothing else. T1 shows what reading costs when nothing is remembered; C1 shows what memory answers without reading; CT1 shows whether the model reads only what its memory lacks. The memory wins on its design goal where CT1 holds T1's recall in less time and fewer calls.
+
+| Arm | Answers from | Recall | Median seconds an answer | Mean tool calls |
+|---|---|---:|---:|---:|
+| C1 | memory | **[pending §9.12]** | **[pending §9.12]** | 0 |
+| T1 | tools | **[pending §9.12]** | **[pending §9.12]** | **[pending §9.12]** |
+| CT1 | memory and tools | **[pending §9.12]** | **[pending §9.12]** | **[pending §9.12]** |
+
+Seconds are the whole answer's, from the request to its last token; a question's are the mean over its answers, and the differences are paired by question (Figure 9.12-8): **[pending §9.12]**.
 
 **Reading what is placed.** v2 placed the memory's files as sealed reading turns. The model named 69.9% of the expected items such a turn carried against 97.6% from BM25's plain text (v2 §9.12), and given the same selection as text (P1) it named 96.0%: the gap was the model's reading of the placement, not provenance's selection. On seven questions whose answer files it held whole and named nothing from, the model read the slot as one confused dialogue, crediting a file's content to its neighbour. Re-prefilling every piece fresh changed nothing, so the presentation, not the K/V, was at fault. The same selection placed at the end of the system prompt, in the model's own knowledge format, named 16 of 16 in-view items where the turns named 0 (`docs/results/placement_probe_2026-11-26/`); v3 places the memory there (§6.5). One failure survives the move: two files of one shape (two repositories' `Cargo.toml`) sealed apart are told apart by nothing but which sits nearer the question, though a fresh prefill of the same prompt tells them apart wherever they sit. Entity bindings ride an ordering — *the first, the second* — that a separately computed section cannot take part in [Feng & Steinhardt, ICLR 2024; Dai et al., EMNLP 2024], so each section is sealed behind its repository's root listing and its folder's — its *bearings* — and every collection behind a record of its own kind that is never placed. T1, reading the source with tools, is the reference for what the questions allow: **[pending §9.12]**.
 
