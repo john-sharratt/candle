@@ -68,7 +68,7 @@ pub fn svg(halves: &[Half]) -> String {
         bottom + 26.0,
         &aria,
         "Recall when the answer file is in view",
-        "mean recall by whether an answer file was placed for the first answer token · 95% interval over questions",
+        "mean recall by whether an answer file was placed for the first answer token · 95% interval",
     );
     let top = ceil_to(halves.iter().map(|h| h.hi).fold(0.1, f64::max), 0.1);
     let x = Linear::new((0.0, top), (X0, X1));

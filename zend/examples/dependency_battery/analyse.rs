@@ -194,9 +194,19 @@ pub fn gain_by_naming(
     })
 }
 
+/// Whether an answer file stood in `line`'s working set at token `t`, or at its
+/// last token if it ended before. The turn's own end is a point too, at the
+/// position after that token, and places nothing: the working set is put away
+/// there, so no token was decoded against it.
+fn standing_at(line: &Line, t: u32) -> bool {
+    let last = u32::try_from(line.completion_tokens.saturating_sub(1)).unwrap_or(u32::MAX);
+    placed_at(&line.placement.series, t.min(last))
+}
+
 /// Figure 9.12-5: for `arm`, at each token position of `grid`, the share of
 /// questions whose answer file is placed there — each question's share the
-/// mean over its answered runs — with its interval.
+/// mean over its answered runs — with its interval. An answer that ended before
+/// a position is read at its own last token ([`standing_at`]).
 pub fn retrieval_curve(lines: &[Line], arm: Arm, grid: &[u32]) -> Vec<(u32, f64, f64, f64)> {
     let mut by_q: BTreeMap<&str, Vec<&Line>> = BTreeMap::new();
     for l in lines
@@ -212,7 +222,7 @@ pub fn retrieval_curve(lines: &[Line], arm: Arm, grid: &[u32]) -> Vec<(u32, f64,
                 .map(|ls| {
                     mean(
                         &ls.iter()
-                            .map(|l| placed_at(&l.placement.series, t) as u8 as f64)
+                            .map(|l| standing_at(l, t) as u8 as f64)
                             .collect::<Vec<_>>(),
                     )
                 })
@@ -533,12 +543,14 @@ mod tests {
     #[test]
     fn the_retrieval_curve_follows_each_answers_points() {
         let mut a = line(Arm::C1, 1, "q", 0.0);
-        a.placement.series = vec![(0, false), (256, true)];
+        a.placement.series = vec![(0, false), (256, true), (600, false)];
+        a.completion_tokens = 600;
         let mut b = line(Arm::C1, 2, "q", 0.0);
         b.placement.series = vec![(0, false)];
-        let curve = retrieval_curve(&[a, b], Arm::C1, &[0, 128, 256, 512]);
+        b.completion_tokens = 600;
+        let curve = retrieval_curve(&[a, b], Arm::C1, &[0, 128, 256, 512, 600, 4096]);
         let shares: Vec<f64> = curve.iter().map(|(_, s, _, _)| *s).collect();
-        assert_eq!(shares, vec![0.0, 0.0, 0.5, 0.5]);
+        assert_eq!(shares, vec![0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
     }
 
     #[test]
