@@ -82,6 +82,32 @@ fn a_cut_off_member_writes_detached_and_reopens_cut_off() {
     assert_eq!(declare(&mut sp, "later").1.gen, GEN_DETACHED);
 }
 
+/// **A member that opens cut off lacks none of its own records**: it may send
+/// only what it wrote before it was cut off, and a catch-up asks for nothing
+/// it wrote, so a peer holding some of them does not send them back for ever.
+/// Rejoined, it may send them all.
+#[test]
+fn a_member_that_opens_cut_off_asks_for_none_of_its_own() {
+    let dir = TempDir::new().unwrap();
+    let (joined, last) = {
+        let (_, mut sp) = open(&dir);
+        let joined = declare(&mut sp, "joined").1.oseq;
+        sp.detach();
+        declare(&mut sp, "one");
+        let last = declare(&mut sp, "two").1.oseq;
+        sp.commit().unwrap();
+        (joined, last)
+    };
+    let (_, mut sp) = open(&dir);
+    let node = sp.node();
+    let own = |set: applied_set::AppliedSet| set.origin(node).unwrap().ranges();
+    assert_eq!(own(sp.applied_set()), vec![(1, joined)]);
+    assert_eq!(own(sp.held_set()), vec![(1, last)]);
+    sp.rejoin(&LocalGenerations::new()).unwrap().unwrap();
+    assert_eq!(own(sp.applied_set()), vec![(1, last)]);
+    assert_eq!(own(sp.held_set()), vec![(1, last)]);
+}
+
 /// **A rejoin fixes the generation of everything written cut off** — at
 /// open, though its `Rebase` comes after the records it fixes; after a
 /// segment rewrite and a compaction; and on every record read back to send —

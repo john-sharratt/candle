@@ -227,7 +227,7 @@ impl Replicator {
         headers.records = travel;
         headers.gone.extend(stay.into_iter().map(|r| r.oseq));
         let store = self.store.clone();
-        let Ok(applied) = tokio::task::spawn_blocking(move || store.applied()).await else {
+        let Ok(applied) = tokio::task::spawn_blocking(move || store.held()).await else {
             return;
         };
         let origin = headers.origin;
@@ -258,7 +258,7 @@ impl Replicator {
     /// A `DONE`: the end of a catch-up's headers, or of one of its fetches.
     async fn done(self: &Arc<Self>, c: usize, done: Done) {
         let store = self.store.clone();
-        let Ok(applied) = tokio::task::spawn_blocking(move || store.applied()).await else {
+        let Ok(applied) = tokio::task::spawn_blocking(move || store.held()).await else {
             return;
         };
         let (fetches, finished, handle) = {

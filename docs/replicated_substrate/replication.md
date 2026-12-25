@@ -523,6 +523,8 @@ rejoin. The invariant rests on one number, and on one Paxos decision per rejoin.
 
 1. **Catch up first** (§7.2). Every external event that arrives ranks below ⊤, and so
    before the member's detached events, in its own substrate.
+   The member asks by what it holds, its own detached events among it: a peer may
+   hold some of them, and what the member may not send yet is not what it lacks.
 2. **Take a generation.** Once the catch-up is complete, the member proposes
    `gen/<k>` with itself as the value, for *k* one above the greatest decided
    generation it knows. If `gen/<k>` is already decided for another member, it learns

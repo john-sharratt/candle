@@ -55,6 +55,12 @@ impl Conversation {
         self.persistence.call(|p| p.applied_set())
     }
 
+    /// What this member lacks nothing of, its own records written cut off
+    /// included: what a catch-up asks by (§7.2).
+    pub fn held_set(&self) -> AppliedSet {
+        self.persistence.call(|p| p.held_set())
+    }
+
     /// Every own `oseq` up to this one is written and may be sent, whatever
     /// gaps a purge left below it (§7.8) — and never past one still on its way
     /// to the log ([`crate::persistence::SubstratePersistence::own_sendable_through`]).

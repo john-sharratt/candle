@@ -873,7 +873,7 @@ impl Replicator {
         let me = self.clone();
         tokio::spawn(async move {
             let store = me.store.clone();
-            let Ok(since) = tokio::task::spawn_blocking(move || store.applied()).await else {
+            let Ok(since) = tokio::task::spawn_blocking(move || store.held()).await else {
                 return;
             };
             let (request, handle) = {
