@@ -303,8 +303,8 @@ mod tests {
         );
         assert_eq!(t.lookup(ip("::ffff:34.158.81.25")).unwrap().asn, 396982);
         assert_eq!(t.lookup(ip("2a06:98c0:3600::103")).unwrap().asn, 13335);
-        let home = t.lookup(ip("60.227.72.169")).unwrap();
-        assert_eq!((home.asn, home.network), (1221, Network::Isp));
+        let isp = t.lookup(ip("60.226.10.20")).unwrap();
+        assert_eq!((isp.asn, isp.network), (1221, Network::Isp));
     }
 
     /// Between ranges, past the last, and in an unrouted one: nothing.

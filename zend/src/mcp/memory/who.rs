@@ -77,7 +77,7 @@ mod tests {
     fn tree() -> Tree {
         let files: BTreeMap<String, Vec<u8>> = BTreeMap::from([(
             "persons/yen/person.yaml".to_string(),
-            b"person: yen\nname: \"Yen\"\naccounts:\n  - {email: \"yen@example.com\", key: 3b1f09c2d47e8a60}\n  - {email: \"yensharratt@hotmail.com\"}\ngroups: []\n".to_vec(),
+            b"person: yen\nname: \"Yen\"\naccounts:\n  - {email: \"yen@example.com\", key: 3b1f09c2d47e8a60}\n  - {email: \"yen.second@example.net\"}\ngroups: []\n".to_vec(),
         )]);
         load(&files)
     }
@@ -89,7 +89,7 @@ mod tests {
             known(&t, "3b1f09c2d47e8a60", "").unwrap(),
             (Who::Person(Slug::parse("yen").unwrap()), None)
         );
-        let (w, bind) = known(&t, "1111111111111111", " YenSharratt@Hotmail.com ").unwrap();
+        let (w, bind) = known(&t, "1111111111111111", " Yen.Second@Example.net ").unwrap();
         assert_eq!(w, Who::Person(Slug::parse("yen").unwrap()));
         assert!(matches!(bind, Some(Op::Bind { .. })));
         assert_eq!(

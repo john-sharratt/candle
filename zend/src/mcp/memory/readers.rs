@@ -79,7 +79,7 @@ mod tests {
         let files: BTreeMap<String, Vec<u8>> = BTreeMap::from([
             (
                 "persons/yen/person.yaml".to_string(),
-                b"person: yen\nname: \"Yen\"\naccounts:\n  - {email: \"yen@example.com\", key: 3b1f09c2d47e8a60}\n  - {email: \"yensharratt@hotmail.com\"}\ngroups: [zen]\n".to_vec(),
+                b"person: yen\nname: \"Yen\"\naccounts:\n  - {email: \"yen@example.com\", key: 3b1f09c2d47e8a60}\n  - {email: \"yen.second@example.net\"}\ngroups: [zen]\n".to_vec(),
             ),
             (
                 "groups/zen/group.yaml".to_string(),
@@ -111,7 +111,7 @@ mod tests {
     fn an_unbound_account_reads_as_the_person_listing_its_email() {
         let t = tree();
         assert_eq!(
-            reader_for(&t, "1111111111111111", "YenSharratt@Hotmail.com"),
+            reader_for(&t, "1111111111111111", "Yen.Second@Example.net"),
             Reader::person("yen", ["zen".to_string()])
         );
     }
