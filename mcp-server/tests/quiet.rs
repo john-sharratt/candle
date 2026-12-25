@@ -101,9 +101,9 @@ impl<'a> MakeWriter<'a> for Kept {
     }
 }
 
-async fn echo(router: &Router, id: u64, text: &str, meta: Value) -> String {
+async fn echo(router: &Router, id: u64, tool: &str, text: &str, meta: Value) -> String {
     let body = json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
-                      "params": {"name": "echo", "arguments": {"text": text}, "_meta": meta}});
+                      "params": {"name": tool, "arguments": {"text": text}, "_meta": meta}});
     let req = Request::post("/mcp")
         .header(header::HOST, "code.tokera.com")
         .header(header::CONTENT_TYPE, "application/json")
@@ -115,7 +115,8 @@ async fn echo(router: &Router, id: u64, text: &str, meta: Value) -> String {
     String::from_utf8(to_bytes(res.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap()
 }
 
-/// **A quiet call is handled and leaves no line; any other is logged.**
+/// **A quiet read, or a diary's call, is handled and leaves no line; any other
+/// is logged** — a call that changes something whatever it asks.
 #[tokio::test]
 async fn a_quiet_call_leaves_no_line_in_the_log() {
     let kept = Kept::default();
@@ -143,14 +144,26 @@ async fn a_quiet_call_leaves_no_line_in_the_log() {
         .with_state(app);
     let client = json!({"name": "claude-code"});
     let quiet = json!({"io.modelcontextprotocol/clientInfo": client, "com.tokera/quiet": true});
-    assert!(echo(&router, 1, "SYNTHETIC-QUIET", quiet)
-        .await
-        .contains("SYNTHETIC-QUIET"));
-    assert!(!kept.text().contains("mcp: handled"), "{}", kept.text());
+    for (id, tool) in [(1, "journal_read"), (2, "diary_write")] {
+        assert!(echo(&router, id, tool, "SYNTHETIC-QUIET", quiet.clone())
+            .await
+            .contains("SYNTHETIC-QUIET"));
+        assert!(!kept.text().contains("mcp: handled"), "{}", kept.text());
+    }
     let plain = json!({"io.modelcontextprotocol/clientInfo": client});
-    assert!(echo(&router, 2, "spoken", plain).await.contains("spoken"));
+    assert!(echo(&router, 3, "journal_read", "spoken", plain)
+        .await
+        .contains("spoken"));
     let logged = kept.text();
     assert_eq!(logged.matches("mcp: handled").count(), 1, "{logged}");
-    assert!(logged.contains("echo"), "{logged}");
-    assert!(!logged.contains("SYNTHETIC-QUIET"), "{logged}");
+    assert!(logged.contains("journal_read"), "{logged}");
+    // A client that says so of a call that changes something is not heard, nor
+    // of a tool nothing says only reads.
+    for (id, tool, lines) in [(4, "service_deploy", 2), (5, "echo", 3)] {
+        echo(&router, id, tool, "SYNTHETIC-QUIET", quiet.clone()).await;
+        let logged = kept.text();
+        assert_eq!(logged.matches("mcp: handled").count(), lines, "{logged}");
+        assert!(logged.contains(tool), "{logged}");
+    }
+    assert!(!kept.text().contains("SYNTHETIC-QUIET"));
 }

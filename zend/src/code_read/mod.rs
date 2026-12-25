@@ -13,6 +13,7 @@
 //!   the pass.
 //! - `chains`: the records the pass plans against.
 //! - `config`: the pool width and the limits.
+//! - `file_claim`: one path sealed or retired by one thread at a time.
 //! - `ingest`: the worker pool and the upload path.
 //! - `ingest_rate`: the pace of the ingest.
 //! - `process`: sealing one file and writing its record.
@@ -52,6 +53,7 @@ use crate::workspace::UPLOADS_REPO;
 pub(crate) mod boot_restore;
 mod chains;
 mod config;
+pub(crate) mod file_claim;
 mod ingest;
 mod process;
 mod record_groups;

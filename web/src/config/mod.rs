@@ -444,6 +444,12 @@ impl Config {
             .find(|s| s.api.iter().any(|r| r.cluster.as_deref() == Some(app)))
     }
 
+    /// Whether a site names `host`, a [`host_name`]: not the default site's to
+    /// answer because nothing else does, but served under that name.
+    pub fn serves_host(&self, host: &str) -> bool {
+        self.sites.iter().any(|s| s.matches_host(host))
+    }
+
     pub fn site_for(&self, host: Option<&str>) -> &Site {
         if let Some(raw) = host {
             let h = host_name(raw);

@@ -33,12 +33,10 @@ use std::path::Path;
 use anyhow::{bail, Context};
 use serde_json::Value;
 
-use crate::battery::Battery;
+use crate::asked::{key_digest, SAME_SHARE};
+use crate::battery::{Battery, Question};
 use crate::run::Line;
 use crate::score::{names, recall};
-
-/// Two recalls of one answer closer than this are the same share of items.
-const SAME_SHARE: f64 = 1e-9;
 
 /// What the key made of one line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,11 +84,17 @@ struct Rescored {
 
 /// `raw`, one line of an answers file, scored under `key` — each question's
 /// expected items by its id.
-fn rescored_line(raw: &str, key: &HashMap<&str, &[String]>) -> anyhow::Result<Rescored> {
+fn rescored_line(raw: &str, key: &HashMap<&str, &Question>) -> anyhow::Result<Rescored> {
     let line: Line = serde_json::from_str(raw).context("a recorded answer")?;
-    let Some(expect) = key.get(line.id.as_str()) else {
+    let Some(question) = key.get(line.id.as_str()) else {
         bail!("no question `{}` in the battery", line.id);
     };
+    let expect = &question.expect;
+    // The key a line says it was scored by (`asked.rs`) is the key it is
+    // scored by here. The question's own digest is left as recorded: scoring
+    // again does not make an answer one to other words.
+    let key_now = key_digest(expect, &question.files);
+    let key_moved = line.asked.as_ref().is_some_and(|a| a.key != key_now);
     let (share, missed) = recall(&line.answer, expect);
     let named: Vec<bool> = expect.iter().map(|e| names(&line.answer, e)).collect();
     let view_stands = line.view.iter().all(|v| v.named == named);
@@ -103,7 +107,7 @@ fn rescored_line(raw: &str, key: &HashMap<&str, &[String]>) -> anyhow::Result<Re
     } else {
         Change::Same
     };
-    if change == Change::Same {
+    if change == Change::Same && !key_moved {
         return Ok(Rescored {
             text: raw.to_string(),
             id: line.id,
@@ -118,6 +122,19 @@ fn rescored_line(raw: &str, key: &HashMap<&str, &[String]>) -> anyhow::Result<Re
     let object = value
         .as_object_mut()
         .context("a recorded answer is a JSON object")?;
+    if let Some(asked) = object.get_mut("asked").and_then(Value::as_object_mut) {
+        asked.insert("key".to_string(), Value::from(key_now));
+    }
+    if change == Change::Same {
+        // Judged as before, under a key whose files alone moved: only the
+        // key's digest is replaced.
+        return Ok(Rescored {
+            text: serde_json::to_string(&value).context("writing a rescored answer")?,
+            id: line.id,
+            change,
+            view_dropped: false,
+        });
+    }
     object.insert("recall".to_string(), Value::from(share));
     object.insert("missed".to_string(), Value::from(missed));
     let per_item = line
@@ -142,10 +159,10 @@ fn rescored_line(raw: &str, key: &HashMap<&str, &[String]>) -> anyhow::Result<Re
 /// one line per answer, and what changed. Blank lines are not answers and are
 /// not written.
 pub fn rescored(text: &str, battery: &Battery) -> anyhow::Result<(String, Tally)> {
-    let key: HashMap<&str, &[String]> = battery
+    let key: HashMap<&str, &Question> = battery
         .questions
         .iter()
-        .map(|q| (q.id.as_str(), q.expect.as_slice()))
+        .map(|q| (q.id.as_str(), q))
         .collect();
     let mut out = String::with_capacity(text.len());
     let mut tally = Tally::default();
@@ -210,7 +227,7 @@ mod tests {
 
     use super::*;
     use crate::arms::Arm;
-    use crate::battery::Question;
+    use crate::asked::{standing, Standing};
     use crate::placement::Placement;
     use crate::run::{lines, scored};
     use crate::view::View;
@@ -234,8 +251,9 @@ mod tests {
         }
     }
 
-    /// The line a run under `q`'s key recorded for `answer`.
-    fn recorded(q: &Question, answer: &str) -> Line {
+    /// The line a run under `q`'s key recorded for `answer`, with the digests
+    /// of what it was asked.
+    fn digested(q: &Question, answer: &str) -> Line {
         scored(
             q,
             Arm::C1,
@@ -247,6 +265,51 @@ mod tests {
             Placement::default(),
             2.5,
         )
+    }
+
+    /// The line a run under `q`'s key recorded for `answer` before a line
+    /// kept the digests of what it was asked.
+    fn recorded(q: &Question, answer: &str) -> Line {
+        let mut line = digested(q, answer);
+        line.asked = None;
+        line
+    }
+
+    /// **A rescored line says it is scored by the key it was rescored
+    /// under.** A line carrying its digests, its key since corrected: the
+    /// key's digest becomes the new key's whether the score moved or not, the
+    /// question's stays, and the line then stands against the battery. Under
+    /// the key it was recorded with it is written byte for byte.
+    #[test]
+    fn a_rescored_line_carries_the_keys_digest() {
+        let old = question("d1", &["scan.rs", "gpu.rs"]);
+        let new_q = question("d1", &["scan.rs", "gpu.rs|carve.rs"]);
+        let moved = written(&digested(&old, "It is in `scan.rs` and `carve.rs`."));
+        let unmoved = written(&digested(&old, "It is in `scan.rs` and `gpu.rs`."));
+        let text = format!("{moved}\n{unmoved}\n");
+        let (same, _) = rescored(&text, &battery(vec![old.clone()])).unwrap();
+        assert_eq!(same, text);
+        let (out, tally) = rescored(&text, &battery(vec![new_q.clone()])).unwrap();
+        assert_eq!((tally.rose, tally.same), (1, 1));
+        let old_key = key_digest(&old.expect, &old.files);
+        let new_key = key_digest(&new_q.expect, &new_q.files);
+        assert_eq!(
+            out,
+            format!(
+                "{}\n{}\n",
+                moved
+                    .replace(
+                        r#""recall":0.5,"missed":["gpu.rs"]"#,
+                        r#""recall":1.0,"missed":[]"#
+                    )
+                    .replace(&old_key, &new_key),
+                unmoved.replace(&old_key, &new_key)
+            )
+        );
+        for raw in out.lines() {
+            let line: Line = serde_json::from_str(raw).unwrap();
+            assert_eq!(standing(&line, &new_q), Standing::Current);
+        }
     }
 
     fn written(line: &Line) -> String {

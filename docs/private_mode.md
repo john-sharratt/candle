@@ -185,7 +185,11 @@ Write, refused while private:
 - **Logs**: no per-call line for a private call — neither the aggregator's
   `mcp: called` nor any server's `mcp: handled` — and no error text. A
   `diary_*` call's arguments and results are never logged, private or not.
-  `mcp_server::Server::logs` asks the server whether a call is logged.
+  `mcp_server::Server::logs` asks the server whether a call is logged. The
+  aggregator asks it of the server behind in the call's `_meta`, which any
+  client can write too, so it is heard only for what a private conversation
+  may call — a read, a diary's tool: a call that changes something is always
+  logged.
 - No reported marks: what `job_status` and the like hand over is not marked
   reported for a private conversation.
 - Its context is served with the `private-mode` guide, and zend's frame for

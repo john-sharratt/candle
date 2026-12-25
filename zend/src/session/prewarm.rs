@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::{DecodePriority, TimelineId};
+use candle_conversation::substrate::StandingGeneration;
 use candle_conversation::{Carried, Changes, Linking, Sequence, Sharing, Want};
 use journal_core::journal::Holds;
 use journal_core::section::{Section, JOURNAL};
@@ -465,15 +466,22 @@ fn sweep(state: &InferenceState) {
         return;
     };
     let substrate = state.engine.conversation();
-    let (shared, held) = {
+    // Each is retired in the generations this one view finds it in, so a run
+    // sealed while the sweep works keeps what it sealed.
+    let gone: Vec<(StreamId, Vec<StandingGeneration>)> = {
         let read = substrate.read();
-        (read.shared_section_streams(), read.held_section_streams())
+        let (shared, held) = (read.shared_section_streams(), read.held_section_streams());
+        retirable(&shared, &state.prewarm.current(), &held)
+            .into_iter()
+            .map(|stream| (stream, read.section_generations(stream)))
+            .collect()
     };
-    let gone = retirable(&shared, &state.prewarm.current(), &held);
-    for &stream in &gone {
-        if let Err(e) =
-            substrate.retire_section_generation(stream, "shared journal section superseded")
-        {
+    for (stream, generations) in &gone {
+        if let Err(e) = substrate.retire_section_generations(
+            *stream,
+            generations,
+            "shared journal section superseded",
+        ) {
             tracing::warn!(stream = stream.0, "a shared section was not retired: {e}");
         }
     }

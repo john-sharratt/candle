@@ -193,19 +193,20 @@ fn shared_table(roles: Roles) -> Api<Arc<Shared>> {
             each(),
             get(catalog::substrate),
         )
-        // Every member's lines, on one socket. Any signed-in caller: the logs
-        // are how anyone running a member sees what broke the cluster.
+        // Every member's lines, on one socket. An admin's: the daemon's log is
+        // every tenant's and every caller's, and a line says no more of whose
+        // it is than its text does.
         .route(
             "/ws/logs",
-            Role::User,
+            Role::Admin,
             Dispatch::Aggregate(Merge::Lines),
             get(logs::logs),
         )
         // Every member's log files searched, each member's matches beside the
-        // others'.
+        // others': the same lines, so the same callers.
         .route(
             "/v1/logs",
-            Role::User,
+            Role::Admin,
             Dispatch::Aggregate(Merge::Envelope),
             get(log_grep::grep),
         )
@@ -326,7 +327,10 @@ pub(crate) mod test_support {
 
     pub fn shared(tenants: Vec<(&'static str, Scripted)>) -> Arc<Shared> {
         Arc::new(Shared {
-            roles: serde_yaml::from_str("people:\n  - sub: boss\n    role: admin\n").unwrap(),
+            roles: serde_yaml::from_str(
+                "people:\n  - sub: boss\n    role: admin\n  - sub: friend\n    role: user\n",
+            )
+            .unwrap(),
             started_at_ms: 1_700_000_000_000,
             build: "0123456789abcdef".into(),
             model: ModelView::of_model(&Model::Qwen38_FlashNext),
@@ -342,7 +346,7 @@ pub(crate) mod test_support {
         })
     }
 
-    /// The routes over `shared`; `boss` is the admin.
+    /// The routes over `shared`; `boss` is the admin and `friend` a user.
     pub fn app(shared: Arc<Shared>) -> Router {
         routes(shared, Roots::default()).router
     }
@@ -447,8 +451,8 @@ mod tests {
                 ("/v1/tools/calibrate", "admin"),
                 ("/v1/schema/layers", "user"),
                 ("/v1/substrate", "admin"),
-                ("/ws/logs", "user"),
-                ("/v1/logs", "user"),
+                ("/ws/logs", "admin"),
+                ("/v1/logs", "admin"),
                 ("/v1/cluster/command/:name", "admin"),
                 ("/v1/cluster/command/job/:id", "admin"),
                 ("/v1/cluster/command/jobs", "admin"),
@@ -465,6 +469,15 @@ mod tests {
         let app = app(shared(vec![("zend", scripted(TenantStatus::of(None)))]));
         assert_eq!(call(&app, "GET", "/v1/status", None).await.0, 200);
         assert_eq!(call(&app, "GET", "/v1/telemetry", None).await.0, 401);
+        // The logs are an admin's, over the socket and searched alike.
+        for logs in ["/ws/logs", "/v1/logs?limit=1"] {
+            assert_eq!(call(&app, "GET", logs, None).await.0, 401, "{logs}");
+            assert_eq!(
+                call(&app, "GET", logs, Some("friend")).await.0,
+                403,
+                "{logs}"
+            );
+        }
         assert_eq!(call(&app, "GET", "/v1/substrate", None).await.0, 401);
         assert_eq!(
             call(&app, "GET", "/v1/substrate", Some("someone")).await.0,

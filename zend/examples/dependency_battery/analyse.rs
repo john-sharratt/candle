@@ -2,8 +2,11 @@
 //! statistics*, and §6.5): every figure's data and every table's numbers,
 //! computed from the answers' lines alone.
 //!
-//! A question's score in an arm is its recall averaged over the runs that
-//! answered it, however many that arm has. Intervals are 95%
+//! The lines it is given are those of the questions every arm answered
+//! (`common.rs`, applied by `report::write`), so every arm's mean and every
+//! paired difference is over the same questions. A question's score in an arm
+//! is its recall averaged over the runs that answered it, however many that
+//! arm has. Intervals are 95%
 //! percentile-bootstrap intervals over questions — for a difference, over the
 //! per-question paired differences — from [`RESAMPLES`] resamples of a fixed
 //! seed, so the figures reproduce exactly. Contrasts are tested by Wilcoxon
@@ -18,7 +21,7 @@ use serde_json::Value;
 use crate::arms::{Arm, Contrast, ARMS, CONTRASTS, PROBES, SECONDARY};
 use crate::placement::placed_at;
 use crate::run::Line;
-use crate::stats::{bootstrap_mean_interval, holm, mean, wilcoxon};
+use crate::stats::{bootstrap_mean_interval, bootstrap_pooled_mean_interval, holm, mean, wilcoxon};
 
 pub const RESAMPLES: usize = 10_000;
 pub const SEED: u64 = 0x2026_1123;
@@ -226,22 +229,46 @@ pub fn retrieval_curve(lines: &[Line], arm: Arm, grid: &[u32]) -> Vec<(u32, f64,
 
 /// Figure 9.12-6: mean recall of the projecting arms' answers decoded with an
 /// answer file placed for their first answer token, and without, each with
-/// its interval over answers.
+/// its interval over questions. A question is answered once by every arm and
+/// run, and its answers stand or fall together, so the interval resamples the
+/// questions — each with every answer it has on that side — and never the
+/// answers one by one (`stats::bootstrap_pooled_mean_interval`).
 pub fn recall_by_placement(lines: &[Line]) -> [(bool, usize, f64, f64, f64); 2] {
+    let projected: Vec<&Line> = lines
+        .iter()
+        .filter(|l| l.error.is_none())
+        .filter(|l| Arm::of(&l.arm).is_some_and(Arm::projects))
+        .collect();
     [true, false].map(|placed| {
-        let xs: Vec<f64> = lines
+        // Every question with a projected answer is a cluster on both sides,
+        // one that holds nothing where none of its answers fell.
+        let mut by_question: BTreeMap<&str, (f64, usize)> = projected
             .iter()
-            .filter(|l| l.error.is_none())
-            .filter(|l| Arm::of(&l.arm).is_some_and(Arm::projects))
-            .filter(|l| l.placement.first_answer == placed)
-            .map(|l| l.recall)
+            .map(|l| (l.id.as_str(), (0.0, 0)))
             .collect();
-        let (lo, hi) = if xs.is_empty() {
+        for l in projected
+            .iter()
+            .filter(|l| l.placement.first_answer == placed)
+        {
+            let e = by_question.entry(l.id.as_str()).or_default();
+            e.0 += l.recall;
+            e.1 += 1;
+        }
+        let clusters: Vec<(f64, usize)> = by_question.into_values().collect();
+        let (sum, answers) = clusters
+            .iter()
+            .fold((0.0, 0), |(s, n), (cs, cn)| (s + cs, n + cn));
+        let (lo, hi) = if answers == 0 {
             (f64::NAN, f64::NAN)
         } else {
-            bootstrap_mean_interval(&xs, RESAMPLES, SEED)
+            bootstrap_pooled_mean_interval(&clusters, RESAMPLES, SEED)
         };
-        (placed, xs.len(), mean(&xs), lo, hi)
+        let recall = if answers == 0 {
+            f64::NAN
+        } else {
+            sum / answers as f64
+        };
+        (placed, answers, recall, lo, hi)
     })
 }
 
@@ -389,6 +416,7 @@ mod tests {
             retrieval_hit: None,
             tool_calls: None,
             view: None,
+            asked: None,
         }
     }
 
@@ -542,6 +570,33 @@ mod tests {
             (0, 0),
             "an arm that projects nothing is no evidence"
         );
+    }
+
+    /// **Figure 9.12-6's interval is over questions.** Question `big` is
+    /// answered placed a hundred times at full recall, question `small` once
+    /// at none: the placed side's recall is 100 of 101, and its interval runs
+    /// from 0 (a resample of `small` alone) to 1 (of `big` alone). Over the
+    /// 101 answers it would not leave 0.9. The unplaced side holds one answer
+    /// of `big`, at a half.
+    #[test]
+    fn the_placement_interval_resamples_questions() {
+        let mut lines = Vec::new();
+        for run in 1..=100 {
+            let mut l = line(Arm::C1, run, "big", 1.0);
+            l.placement.first_answer = true;
+            lines.push(l);
+        }
+        let mut small = line(Arm::C1, 1, "small", 0.0);
+        small.placement.first_answer = true;
+        lines.push(small);
+        lines.push(line(Arm::B1, 1, "big", 0.5));
+        let mut failed = line(Arm::C1, 101, "big", 0.0);
+        failed.error = Some("boom".into());
+        lines.push(failed);
+        let [placed, unplaced] = recall_by_placement(&lines);
+        assert_eq!(placed, (true, 101, 100.0 / 101.0, 0.0, 1.0));
+        assert_eq!((unplaced.0, unplaced.1, unplaced.2), (false, 1, 0.5));
+        assert_eq!((unplaced.3, unplaced.4), (0.5, 0.5));
     }
 
     #[test]

@@ -38,7 +38,7 @@ import { pollWhileVisible } from '/common/lib/visible.js';
  *   /operations  → GET  /v1/pulse/operations        admin
  *   /owners      → GET  /v1/npcs/owners             admin
  *   /substrate   → GET  /v1/substrate               admin
- *   /logs        → WS   /ws/logs                    user
+ *   /logs        → WS   /ws/logs                    admin
  */
 definePage({ path: '/', role: 'user', nav: { section: 'main', order: 10, label: 'My NPCs' },
   load: () => import('./pages/roster.js') });
@@ -108,9 +108,9 @@ definePage({ path: '/performance', role: 'user', nav: { section: 'main', order: 
   load: () => import('./pages/system.js') });
 definePage({ path: '/probe', role: 'user', nav: { section: 'main', order: 55, label: 'Probe' },
   load: () => import('./pages/probe.js') });
-// Any signed-in caller, matching `/ws/logs`: the logs are how anyone running a
-// member sees what broke the cluster.
-definePage({ path: '/logs', role: 'user', nav: { section: 'main', order: 70, label: 'Logs' },
+// Admin, matching `/ws/logs`: a daemon's log is every tenant's and every
+// caller's lines together.
+definePage({ path: '/logs', role: 'admin', nav: { section: 'main', order: 70, label: 'Logs' },
   load: () => import('./pages/logs.js') });
 // The same page as `/performance`, under an older address, so it belongs to the
 // same nav entry.

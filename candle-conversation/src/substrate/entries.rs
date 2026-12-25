@@ -24,6 +24,13 @@ pub struct SectionEntryData {
     /// Slot in [`Substrate::residence`] holding this section's
     /// hot/warm/cold KV state. Sealed bytes live there.
     pub(super) residence: ResidenceIndex,
+    /// The generation its stream resolved to as the entry was installed: what
+    /// its K/V was sealed or restored in. `None` for a stream not declared.
+    pub(super) generation: Option<StandingGeneration>,
+    /// Whether its stream was declared a shared section's as the entry was
+    /// installed. Kept here because the declaration goes with its generation,
+    /// and a retired shared section is still no one conversation's to end.
+    pub(super) shared: bool,
 }
 
 // ── Per-turn record ───────────────────────────────────────────────────────────

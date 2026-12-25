@@ -68,27 +68,57 @@ impl Conversation {
         Ok(())
     }
 
-    /// End a section stream's persisted generation so its next request prefills
-    /// it fresh — the rebuild counterpart of [`Self::tombstone_section`], which
-    /// is for corrupted bytes and releases them. Resident copies keep serving
-    /// ([`crate::substrate::Substrate::retire_section_generation`]); the
+    /// End every generation of a section stream that stands now, so its next
+    /// request prefills it fresh — the rebuild counterpart of
+    /// [`Self::tombstone_section`], which is for corrupted bytes and releases
+    /// them. Resident copies keep serving
+    /// ([`crate::substrate::Substrate::retire_section_generations`]); the
     /// durable [`crate::persistence::record::RecordType::SectionTombstone`] is
-    /// the same record, so a restart rebuilds the section.
+    /// the same record, one a generation, so a restart rebuilds the section.
+    /// Returns how many it ended; a stream already retired has none, and
+    /// nothing is written for it.
+    ///
+    /// For a caller deciding as it calls. One acting on what it read earlier
+    /// names what it saw, through [`Self::retire_section_generations`].
     pub fn retire_section_generation(
         &self,
         stream_id: StreamId,
         reason: &str,
-    ) -> candle::Result<()> {
-        let generation = self.update(|s| s.retire_section_generation(stream_id));
-        if self.read_only {
-            return Ok(());
+    ) -> candle::Result<usize> {
+        let ended = self.update(|s| s.retire_section_generation(stream_id));
+        self.write_ended_generations(stream_id, ended, reason)
+    }
+
+    /// [`Self::retire_section_generation`] of the generations in `seen` alone,
+    /// those a caller read as it decided: a section sealed again since keeps
+    /// its new generation.
+    pub fn retire_section_generations(
+        &self,
+        stream_id: StreamId,
+        seen: &[StandingGeneration],
+        reason: &str,
+    ) -> candle::Result<usize> {
+        let ended = self.update(|s| s.retire_section_generations(stream_id, seen));
+        self.write_ended_generations(stream_id, ended, reason)
+    }
+
+    /// Write the tombstone of each generation of `stream_id` in `ended`.
+    fn write_ended_generations(
+        &self,
+        stream_id: StreamId,
+        ended: Vec<StandingGeneration>,
+        reason: &str,
+    ) -> candle::Result<usize> {
+        if !self.read_only {
+            for generation in &ended {
+                self.persistence.enqueue(WriteJob::SectionTombstone {
+                    stream_id: stream_id.0,
+                    generation: generation.named(),
+                    reason: Some(reason.to_string()),
+                });
+            }
         }
-        self.persistence.enqueue(WriteJob::SectionTombstone {
-            stream_id: stream_id.0,
-            generation,
-            reason: Some(reason.to_string()),
-        });
-        Ok(())
+        Ok(ended.len())
     }
 
     /// The persisted stream `section` is registered against, if it is
@@ -203,6 +233,19 @@ impl Conversation {
     /// Record that `owner` owns `section` under `name`.
     pub fn register_owned_section(&self, owner: TimelineId, name: &str, section: SectionId) {
         self.update(|s| s.register_owned_section(owner, name, section));
+    }
+
+    /// Name `section` as the knowledge base's member `name`, releasing the
+    /// section the name held before and returning it — see
+    /// [`crate::substrate::Substrate::register_member`].
+    pub fn register_member(&self, name: &str, section: SectionId) -> Option<SectionId> {
+        self.update(|s| s.register_member(name, section))
+    }
+
+    /// Release a member's entry, its stream left as it is — see
+    /// [`crate::substrate::Substrate::release_member`].
+    pub fn release_member(&self, section: SectionId) {
+        self.update(|s| s.release_member(section));
     }
 
     /// The sections `owner` owns, in submission order.

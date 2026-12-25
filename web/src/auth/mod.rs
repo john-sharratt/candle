@@ -9,10 +9,13 @@
 //! The daemons therefore never authenticate anyone. They read the identity the
 //! gateway states, on headers the gateway sets and strips
 //! ([`crate::proxy`]) — which is safe exactly as far as the daemons are
-//! unreachable except through the gateway. That is the trust boundary, it is
-//! the reason they listen on private addresses, and a daemon that wants proof
-//! rather than assertion can verify `X-Tokera-Assertion` with the same session
-//! key.
+//! unreachable except through the gateway. That is the trust boundary, and it
+//! is the reason they listen on private addresses. The session itself goes no
+//! further than this gateway: whoever holds it is the person, on every site.
+//!
+//! A sign-in can be ended before it expires ([`revoked`]): signing out ends
+//! that browser's session, and an admin's `revoke-sign-in`
+//! (`crate::cluster::page`) ends everything a person holds.
 //!
 //! Routes, mounted ahead of site routing so a site that proxies `/` cannot
 //! swallow them:
@@ -20,7 +23,7 @@
 //! ```text
 //! GET  /auth/login?next=…   → the provider
 //! GET  /auth/callback       → sets the session cookie, returns to `next`
-//! POST /auth/logout         → clears it
+//! POST /auth/logout         → ends the session and clears it
 //! GET  /auth/me             → who the browser is, or that nobody is
 //! ```
 //!
@@ -43,15 +46,19 @@ pub mod forwarded;
 pub mod gateways;
 pub mod mcp;
 pub mod oidc;
+pub mod repo_grants;
+pub mod revoked;
 pub mod role;
 pub mod session;
 
 pub use gateways::Gateways;
+pub use repo_grants::{repo_grants, RepoGrants};
 pub use role::{Person, Principal, Role, Roles};
 pub use session::Identity;
 
 use crate::config::{Auth as AuthConfig, CookieDomain, Site};
-use session::Key;
+use revoked::{Revoked, Who};
+use session::{Key, Session};
 
 /// How long a browser has to complete the round trip to the provider.
 const PENDING_TTL_SECS: u64 = 15 * 60;
@@ -70,6 +77,8 @@ pub struct Auth {
     /// The sites whose `/api` takes a bearer token with scopes
     /// (`sites[].api_scopes`, [`mcp`]).
     api_sites: Vec<ApiSite>,
+    /// What was signed and no longer holds, kept beside the session key.
+    revoked: Revoked,
 }
 
 /// A site whose `/api` takes a bearer token: its hosts, as the site names
@@ -117,6 +126,7 @@ impl Auth {
         }
 
         let secure = cfg.google.redirect_uri.starts_with("https://");
+        let revoked = Revoked::kept_in(&cfg.session_secret_file.with_file_name(revoked::FILE))?;
         Ok(Self {
             cfg,
             key,
@@ -127,6 +137,7 @@ impl Auth {
                 .build()?,
             roles,
             api_sites: Vec::new(),
+            revoked,
         })
     }
 
@@ -144,18 +155,50 @@ impl Auth {
         self
     }
 
-    /// The identity this request carries, if any. Silent on a bad or expired
-    /// cookie: to a caller "not signed in" and "signed in with a stale
+    /// The identity this request carries, if any. Silent on a bad, expired or
+    /// ended session: to a caller "not signed in" and "signed in with a stale
     /// session" are the same state, and both mean show the sign-in button.
     pub fn identity(&self, headers: &HeaderMap) -> Option<Identity> {
         let raw = cookie::get(headers, cookie::SESSION)?;
-        match session::open(&self.key, raw, session::now_secs()) {
-            Ok(id) => Some(id),
+        let session = match session::open(&self.key, raw, session::now_secs()) {
+            Ok(session) => session,
             Err(e) => {
                 tracing::debug!(error = %e, "ignoring session cookie");
-                None
+                return None;
             }
+        };
+        let issued = session.iat;
+        let identity = session.identity();
+        if self.revoked.session_ended(&session::token_id(raw))
+            || self.revoked.voids(&identity, issued)
+        {
+            tracing::debug!("ignoring a session that was ended");
+            return None;
         }
+        Some(identity)
+    }
+
+    /// End the session `headers` carry, wherever its cookie was copied to.
+    /// Blocking.
+    fn end_session(&self, headers: &HeaderMap) -> anyhow::Result<()> {
+        let now = session::now_secs();
+        let Some(raw) = cookie::get(headers, cookie::SESSION) else {
+            return Ok(());
+        };
+        match session::open(&self.key, raw, now) {
+            Ok(open) => self
+                .revoked
+                .end_session(session::token_id(raw), open.exp, now),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// End everything `who` holds — sessions, and what clients were granted —
+    /// issued up to now, which is answered. Blocking.
+    pub fn revoke(&self, who: Who) -> anyhow::Result<u64> {
+        let now = session::now_secs();
+        self.revoked.revoke(who, now)?;
+        Ok(now)
     }
 
     /// A key for another purpose named by `label`, drawn from the session
@@ -163,12 +206,6 @@ impl Auth {
     /// estate, and changed when the session key is.
     pub fn derived_key(&self, label: &str) -> [u8; 32] {
         self.key.derive(label)
-    }
-
-    /// The signed session token as presented, for forwarding to a daemon that
-    /// wants to verify rather than trust.
-    pub fn raw_token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
-        cookie::get(headers, cookie::SESSION)
     }
 
     /// Is this deployment reached over https?
@@ -396,7 +433,10 @@ async fn callback(
         picture: claims.picture,
         exp: session::now_secs() + ttl,
     };
-    let token = session::sign(&auth.key, &identity);
+    let token = session::sign(
+        &auth.key,
+        &Session::issue(&identity, session::now_secs(), oidc::random_token()),
+    );
     let jar = cookie::set(
         cookie::SESSION,
         &token,
@@ -420,6 +460,15 @@ async fn logout(
     Query(q): Query<LoginQuery>,
 ) -> Response {
     let (domain, secure) = estate(&auth, &headers);
+    let ending = auth.clone();
+    let ended = tokio::task::spawn_blocking(move || ending.end_session(&headers)).await;
+    // The browser forgets the session either way; a copy of it held elsewhere
+    // works on until it expires, which is worth an error.
+    match ended {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::error!("a session signed out could not be ended: {e:#}"),
+        Err(e) => tracing::error!("a session signed out could not be ended: {e}"),
+    }
     let jar = cookie::clear(cookie::SESSION, &domain.cookie_domain, secure);
     let next = q
         .next
@@ -492,17 +541,119 @@ mod tests {
         Auth::new(cfg, serde_yaml::from_str(roles).unwrap()).unwrap()
     }
 
-    /// `/auth/me` for a browser signed in as `email`.
-    async fn me_as(auth: Arc<Auth>, email: &str) -> Value {
-        let id = Identity {
+    fn person(email: &str) -> Identity {
+        Identity {
             provider: "google".into(),
             sub: format!("sub-{email}"),
             email: email.into(),
             name: "N".into(),
             picture: String::new(),
             exp: session::now_secs() + 600,
+        }
+    }
+
+    fn cookie_of(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!("{}={token}", cookie::SESSION)).unwrap(),
+        );
+        headers
+    }
+
+    /// **A session signed before sessions said when they were issued is still
+    /// a session**: the claims alone, in the bytes such a cookie holds. The
+    /// first revocation of its person ends it.
+    #[test]
+    fn a_session_that_says_no_time_is_read_until_it_is_revoked() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = auth(dir.path(), "people: []\n");
+        let bare = person("a@x.com");
+        let headers = cookie_of(&session::sign(&auth.key, &bare));
+        assert_eq!(auth.identity(&headers), Some(bare));
+        auth.revoke(Who::Email {
+            email: "a@x.com".into(),
+        })
+        .unwrap();
+        assert_eq!(auth.identity(&headers), None);
+    }
+
+    /// **Signing out ends that session, not the cookie alone**: a copy of it
+    /// is nobody, the person's other browser is still signed in, and both hold
+    /// across a restart.
+    #[tokio::test]
+    async fn signing_out_ends_the_session_and_no_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let here = Arc::new(auth(dir.path(), "people: []\n"));
+        let one = |id: &str| {
+            let session = Session::issue(&person("a@x.com"), 1, id.into());
+            cookie_of(&session::sign(&here.key, &session))
         };
-        let token = session::sign(&auth.key, &id);
+        let (laptop, phone) = (one("laptop"), one("phone"));
+        let out = logout(
+            State(here.clone()),
+            laptop.clone(),
+            Query(LoginQuery { next: None }),
+        )
+        .await;
+        assert_eq!(out.status(), StatusCode::SEE_OTHER);
+        let restarted = auth(dir.path(), "people: []\n");
+        for auth in [here.as_ref(), &restarted] {
+            assert_eq!(auth.identity(&laptop), None);
+            assert!(auth.identity(&phone).is_some());
+        }
+    }
+
+    /// **An admin's revocation ends a person's sessions and their clients'
+    /// tokens**, and what they sign in to after it holds.
+    #[test]
+    fn a_revocation_ends_sessions_and_grants() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = auth(dir.path(), "people: []\n");
+        let now = session::now_secs();
+        let bearing = |iat: u64| {
+            let grant = Grant {
+                client_id: "https://client.example/doc".into(),
+                redirect_uri: "https://client.example/cb".into(),
+                resource: "https://code.tokera.com/mcp".into(),
+                provider: "google".into(),
+                sub: "sub-a@x.com".into(),
+                email: "a@x.com".into(),
+                name: String::new(),
+                scopes: Vec::new(),
+            };
+            let token = grants::seal(&auth.key, Kind::McpAccess, iat, 3600, &grant);
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, HeaderValue::from_static("code.tokera.com"));
+            headers.insert(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+            );
+            headers
+        };
+        let session = |iat: u64| {
+            let s = Session::issue(&person("a@x.com"), iat, "s".into());
+            cookie_of(&session::sign(&auth.key, &s))
+        };
+        let held = bearing(now - 5);
+        assert!(auth.mcp_identity(&held, "/mcp").is_some());
+        assert!(auth.mcp_delegated(&held).is_some());
+        let at = auth
+            .revoke(Who::Account {
+                provider: "google".into(),
+                sub: "sub-a@x.com".into(),
+            })
+            .unwrap();
+        assert!(auth.identity(&session(now - 5)).is_none());
+        assert!(auth.mcp_identity(&held, "/mcp").is_none());
+        assert!(auth.mcp_delegated(&held).is_none());
+        assert!(auth.identity(&session(at + 1)).is_some());
+        assert!(auth.mcp_identity(&bearing(at + 1), "/mcp").is_some());
+    }
+
+    /// `/auth/me` for a browser signed in as `email`.
+    async fn me_as(auth: Arc<Auth>, email: &str) -> Value {
+        let token = session::sign(&auth.key, &person(email));
         let mut headers = HeaderMap::new();
         headers.insert(
             header::COOKIE,
@@ -535,8 +686,8 @@ mod tests {
             scopes: scopes.iter().map(|s| s.to_string()).collect(),
         };
         let asking = |host: &str, grant: &Grant| {
-            let exp = session::now_secs() + 600;
-            let token = grants::seal(&auth.key, Kind::McpAccess, exp, grant);
+            let now = session::now_secs();
+            let token = grants::seal(&auth.key, Kind::McpAccess, now, 600, grant);
             let mut headers = HeaderMap::new();
             headers.insert(header::HOST, HeaderValue::from_str(host).unwrap());
             headers.insert(

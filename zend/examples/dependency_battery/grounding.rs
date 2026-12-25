@@ -84,6 +84,7 @@ mod tests {
             retrieval_hit: None,
             tool_calls: calls,
             view: None,
+            asked: None,
         }
     }
 

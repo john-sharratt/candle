@@ -379,7 +379,6 @@ pub async fn forward(
             peer: ctx.peer,
             want_html: ctx.want_html,
             identity: ctx.identity,
-            assertion: None,
             secure: ctx.secure,
             cache: ctx.cache,
             from_member: ctx.from_member,

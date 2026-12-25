@@ -73,7 +73,9 @@ nothing about access.
   other end set its identity headers itself — exactly as motherd's host
   believes one. BlackWorld's also listens on loopback, the route's upstream
   while no member is joined, and believes the identity headers there only
-  from a peer in `trusted_gateways` (`127.0.0.1`). From anywhere else they
+  from a peer in `trusted_gateways` (`127.0.0.1`) whose request carries the
+  gateway's mark, `Sec-Tokera-Gateway`, which no page in a browser on that
+  machine can set (`docs/web_gateway_design.md` §5). From anywhere else they
   are dropped before anything reads them (`believed`), and they name
   someone only when the client's bearer token came with them. Without both,
   nobody is calling, and the client is sent to sign in.

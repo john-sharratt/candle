@@ -13,6 +13,7 @@ use candle_conversation::files::FileRecord;
 use candle_conversation::projection::PrefixItem;
 
 use super::boot_restore::chain_of_record;
+use super::file_claim::claim;
 use crate::files::lead::lead_of;
 use crate::files::sealing_build::{sealed_by_newer, this_build};
 use crate::files::{replaced_members, FILES_COLLECTION};
@@ -116,10 +117,17 @@ pub(super) fn process_one_file(
         }
     };
 
+    // From the records read here to the last written below, no reseal retires
+    // this path (`code_read::file_claim`).
+    let _claim = claim(&file.path);
     // The records of this path this one replaces once it commits: every other
     // version no branch the caller holds current carries. A version another
     // branch still holds is left alone.
     let conversation = ctx.engine.conversation();
+    // What those records' members stand as, read before the seal: what the
+    // release below ends, and nothing sealed since.
+    let standing =
+        replaced_members::standing(&conversation, &records::of_path(&conversation, &file.path));
     let superseded: Vec<FileRecord> = records::of_path(&conversation, &file.path)
         .into_iter()
         .filter(|r| r.content_key != job.key && !job.live.contains(&r.content_key))
@@ -259,7 +267,7 @@ pub(super) fn process_one_file(
     // the same version's old seal among them — so segment maintenance can
     // reclaim their bytes (`replaced_members`).
     let replaced: Vec<FileRecord> = prior.into_iter().chain(superseded).collect();
-    let released = replaced_members::retire(&conversation, &file.path, &replaced);
+    let released = replaced_members::retire(&conversation, &file.path, &replaced, &standing);
     if released > 0 {
         tracing::debug!(
             target: "zend::code_read::ingest",

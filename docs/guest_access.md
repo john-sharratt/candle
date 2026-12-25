@@ -69,9 +69,10 @@ below opens with the queue (step 2).
     (`npcd/src/api/`), which is load no queue gates;
   - no `/mcp` (consent requires `User`, §6);
   - nothing from the operational and corpus reads: host `/v1/telemetry`,
-    `/v1/memory`, `/v1/phases`, `/v1/projections`, `/v1/layers`, `/v1/logs`,
-    `/ws/logs`; npcd `/v1/mind/*`, `/v1/pulse/world`, `/v1/world/:wid/channel`,
-    `/v1/image/:iid`. These stay at `User` and above.
+    `/v1/memory`, `/v1/phases`, `/v1/projections`, `/v1/layers`; npcd
+    `/v1/mind/*`, `/v1/pulse/world`, `/v1/world/:wid/channel`,
+    `/v1/image/:iid`. These stay at `User` and above. The logs, `/v1/logs` and
+    `/ws/logs`, are `Admin`'s.
 
 ## 4. The guest queue
 

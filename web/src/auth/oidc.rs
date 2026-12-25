@@ -53,11 +53,19 @@ pub struct Claims {
     /// Who the token was issued to: a string or a list of them.
     #[serde(default)]
     pub aud: serde_json::Value,
+    /// Who issued it.
+    #[serde(default)]
+    pub iss: String,
+    /// When it expires, in unix seconds.
+    #[serde(default)]
+    pub exp: u64,
 }
 
-/// Whether `c` is a sign-in this client may accept: issued to `client_id`, and
-/// with an email the provider has not refused to verify.
-pub fn check_claims(c: &Claims, client_id: &str) -> anyhow::Result<()> {
+/// Whether `c`, read at `now`, is a sign-in `p` may give: issued by the
+/// provider to this client, still current, and with any email it carries
+/// vouched for — said to be verified, not merely not said to be unverified.
+pub fn check_claims(c: &Claims, p: &Provider, now: u64) -> anyhow::Result<()> {
+    let client_id = p.client_id.as_str();
     let ours = match &c.aud {
         serde_json::Value::String(a) => a == client_id,
         serde_json::Value::Array(list) => list.iter().any(|a| a.as_str() == Some(client_id)),
@@ -66,7 +74,13 @@ pub fn check_claims(c: &Claims, client_id: &str) -> anyhow::Result<()> {
     if !ours {
         anyhow::bail!("the id_token was not issued to this client");
     }
-    if c.email_verified == Some(false) {
+    if !p.issuers.contains(&c.iss) {
+        anyhow::bail!("the id_token was issued by `{}`", c.iss);
+    }
+    if now >= c.exp {
+        anyhow::bail!("the id_token has expired");
+    }
+    if !c.email.is_empty() && c.email_verified != Some(true) {
         anyhow::bail!("the provider has not verified this account's email");
     }
     Ok(())
@@ -158,7 +172,7 @@ pub async fn exchange(
     let token: TokenResponse =
         serde_json::from_str(&body).map_err(|e| anyhow::anyhow!("token response: {e}"))?;
     let claims = claims_of(&token.id_token)?;
-    check_claims(&claims, &p.client_id)?;
+    check_claims(&claims, p, session::now_secs())?;
     Ok(claims)
 }
 
@@ -301,13 +315,18 @@ pub fn safe_next(next: &str, cookie_domain: &str) -> bool {
     host == apex || host.ends_with(&format!(".{apex}"))
 }
 
+/// What the key that signs a sign-in under way is named, drawn from the
+/// session key.
+const PENDING_KEY: &str = "oidc pending";
+
 /// The signed cookie value carrying [`Pending`] between the two requests.
 pub fn seal(key: &Key, pending: &Pending) -> String {
-    session::sign(key, pending)
+    session::sign(&key.purposed(PENDING_KEY), pending)
 }
 
 pub fn unseal(key: &Key, token: &str) -> anyhow::Result<Pending> {
-    let p: Pending = session::verify(key, token).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let p: Pending =
+        session::verify(&key.purposed(PENDING_KEY), token).map_err(|e| anyhow::anyhow!("{e}"))?;
     if session::now_secs() >= p.exp {
         anyhow::bail!("sign-in took too long — start again");
     }
@@ -325,7 +344,25 @@ mod tests {
             redirect_uri: "https://tokera.com/auth/callback".into(),
             auth_endpoint: "https://accounts.google.com/o/oauth2/v2/auth".into(),
             token_endpoint: "https://oauth2.googleapis.com/token".into(),
+            issuers: vec![
+                "https://accounts.google.com".into(),
+                "accounts.google.com".into(),
+            ],
         }
+    }
+
+    /// **A sign-in under way is signed with a key of its own**: it opens as
+    /// one, and the session key does not open it.
+    #[test]
+    fn a_pending_sign_in_has_its_own_key() {
+        let key = Key::new(vec![7u8; 48]).unwrap();
+        let pending = start(&provider(), "https://tokera.com/auth/callback", "/", 600).pending;
+        let sealed = seal(&key, &pending);
+        assert_eq!(unseal(&key, &sealed).unwrap(), pending);
+        assert_eq!(
+            session::verify::<Pending>(&key, &sealed),
+            Err(session::Invalid::BadSignature)
+        );
     }
 
     #[test]
@@ -463,19 +500,60 @@ mod tests {
             nonce: String::new(),
             email_verified: verified,
             aud,
+            iss: "https://accounts.google.com".into(),
+            exp: 1_000,
         }
     }
 
-    /// A token for another client, or an email the provider will not vouch
-    /// for, is no sign-in; ours, verified or silent on it, is.
+    /// Why `c` is no sign-in at 999 seconds, or `Ok`.
+    fn checked(c: &Claims) -> Result<(), String> {
+        check_claims(c, &provider(), 999).map_err(|e| e.to_string())
+    }
+
+    /// A token for another client, or an email the provider does not say it
+    /// verified, is no sign-in; ours, with one it did or with none, is.
     #[test]
     fn only_our_audience_and_a_vouched_email_sign_in() {
         use serde_json::json;
-        assert!(check_claims(&claims(json!("cid"), Some(true)), "cid").is_ok());
-        assert!(check_claims(&claims(json!(["x", "cid"]), None), "cid").is_ok());
-        assert!(check_claims(&claims(json!("other"), Some(true)), "cid").is_err());
-        assert!(check_claims(&claims(serde_json::Value::Null, Some(true)), "cid").is_err());
-        assert!(check_claims(&claims(json!("cid"), Some(false)), "cid").is_err());
+        assert_eq!(checked(&claims(json!("cid"), Some(true))), Ok(()));
+        assert_eq!(checked(&claims(json!(["x", "cid"]), Some(true))), Ok(()));
+        let foreign = Err("the id_token was not issued to this client".to_string());
+        assert_eq!(checked(&claims(json!("other"), Some(true))), foreign);
+        assert_eq!(
+            checked(&claims(serde_json::Value::Null, Some(true))),
+            foreign
+        );
+        let unvouched = Err("the provider has not verified this account's email".to_string());
+        assert_eq!(checked(&claims(json!("cid"), Some(false))), unvouched);
+        assert_eq!(checked(&claims(json!("cid"), None)), unvouched);
+        let mut none = claims(json!("cid"), None);
+        none.email.clear();
+        assert_eq!(checked(&none), Ok(()));
+    }
+
+    /// **A token from another issuer, or past its time, is no sign-in**, and
+    /// neither is one that names neither.
+    #[test]
+    fn only_a_current_token_of_the_providers_signs_in() {
+        use serde_json::json;
+        let good = claims(json!("cid"), Some(true));
+        let bare_host = Claims {
+            iss: "accounts.google.com".into(),
+            ..good.clone()
+        };
+        assert_eq!(checked(&bare_host), Ok(()));
+        let evil = Claims {
+            iss: "https://evil.example".into(),
+            ..good.clone()
+        };
+        assert_eq!(
+            checked(&evil),
+            Err("the id_token was issued by `https://evil.example`".into())
+        );
+        let late = check_claims(&good, &provider(), 1_000).map_err(|e| e.to_string());
+        assert_eq!(late, Err("the id_token has expired".into()));
+        let silent = Claims { exp: 0, ..good };
+        assert!(checked(&silent).is_err());
     }
 
     #[test]

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{files_owner, path_prefix, FileRecord, FILES_PREFIX};
+use candle_conversation::persistence::content_hash::section_stream_id;
 use candle_conversation::persistence::record::CustomObjectPayload;
 use candle_conversation::projection::Conversation;
 
@@ -72,20 +73,30 @@ pub fn retire(conversation: &Conversation, record: &FileRecord) -> anyhow::Resul
 
 /// Whether this process holds `record`'s members: its last section
 /// registered, which a file's seal does last of its chain, so a record whose
-/// chain this process sealed or restored whole. A record that arrived from
-/// another member, or survived a restart, is not until the ingest's walk
-/// seals its chain here (§12 D15).
+/// chain this process sealed or restored whole, and no member of it ended
+/// since. A record that arrived from another member, or survived a restart, is
+/// not until the ingest's walk seals its chain here (§12 D15).
+///
+/// **Only an ended member says no.** A member whose generation a tombstone
+/// ended, with none standing after it, is searched by nobody and gone at the
+/// next start, whatever copy its name still resolves to; the next pass seals it
+/// again. A restore asks more of a member — that its chunks are in the log —
+/// and that is not asked here: they are on their way for one just sealed, and
+/// for one another member has just sealed again, and a pass that sealed either
+/// afresh would set the two sealing it in turn.
 pub fn placeable(conversation: &Conversation, record: &FileRecord) -> bool {
+    let read = conversation.read();
     record.chunks.last().is_some_and(|last| {
-        conversation
-            .read()
-            .owned_section_named(
-                files_owner(),
-                &chunk_name(&record.path, &record.blob, last.lines),
-            )
-            .is_some()
-    })
+        let name = chunk_name(&record.path, &record.blob, last.lines);
+        read.owned_section_named(files_owner(), &name).is_some()
+    }) && !record
+        .chunks
+        .iter()
+        .any(|c| read.is_section_tombstoned(section_stream_id(c.member.address)))
 }
+
+#[cfg(test)]
+mod placeable_tests;
 
 #[cfg(test)]
 mod tests {

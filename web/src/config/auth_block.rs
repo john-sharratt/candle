@@ -7,7 +7,8 @@
 //! client has its own cookie domain and callback, and a request signs in on the
 //! domain it arrived on, falling back to the first. The session key is read from
 //! a file so the site table can be committed without a secret, and rotating the
-//! key signs everyone out.
+//! key signs everyone out; what is ended one person or one session at a time is
+//! kept beside it (`crate::auth::revoked`).
 
 use super::*;
 
@@ -95,6 +96,17 @@ pub struct Provider {
     pub auth_endpoint: String,
     #[serde(default = "d_google_token")]
     pub token_endpoint: String,
+    /// The `iss` its id_tokens carry: Google writes itself with the scheme or
+    /// without.
+    #[serde(default = "d_google_issuers")]
+    pub issuers: Vec<String>,
+}
+
+pub(super) fn d_google_issuers() -> Vec<String> {
+    vec![
+        "https://accounts.google.com".into(),
+        "accounts.google.com".into(),
+    ]
 }
 
 pub(super) fn d_google_auth() -> String {

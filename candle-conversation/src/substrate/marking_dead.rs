@@ -459,37 +459,7 @@ impl Substrate {
     /// `oseq` of the declaration that started it. `None` for a stream with no
     /// section declaration, or an unstamped one.
     pub fn section_generation(&self, stream_id: StreamId) -> Option<SectionGeneration> {
-        let key = self.streams.resolve(stream_id)?;
-        let rt = self.streams.physical(key)?;
-        match &rt.decl {
-            Some(StreamDecl::PromptSection(_)) if !rt.ids.decl.is_none() => {
-                Some(SectionGeneration {
-                    writer: key.writer,
-                    oseq: rt.ids.decl.oseq,
-                })
-            }
-            _ => None,
-        }
-    }
-
-    /// End the persisted generation of `stream_id` for a **rebuild**, leaving
-    /// every resident copy serving.
-    ///
-    /// [`Self::tombstone_section`] is the corruption path: those bytes must
-    /// never be read again, so it releases them. A rebuild retires sound bytes
-    /// that are merely stale — compressed under thresholds since changed — and
-    /// the conversations reading them now should keep reading them until the
-    /// replacement exists. So this only ends the generation the stream
-    /// resolves to ([`Self::end_section`]): nothing reloads it, the compactor
-    /// stops carrying it, and the next triage that asks for the section
-    /// prefills it fresh — at the next start, or earlier if this process asks
-    /// first.
-    ///
-    /// Returns the generation ended, for the tombstone record to name.
-    pub fn retire_section_generation(&mut self, stream_id: StreamId) -> Option<SectionGeneration> {
-        let generation = self.section_generation(stream_id);
-        self.end_section(stream_id, generation);
-        generation
+        self.resolved_generation(stream_id)?.named()
     }
 
     /// Whether section `stream_id` reads as tombstoned: a generation of it has

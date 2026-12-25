@@ -188,7 +188,7 @@ a URL fragment, no second login page, and the subsites are not involved in it.
 ```
 GET  /auth/login?next=…   → the provider
 GET  /auth/callback       → sets the session cookie, returns to `next`
-POST /auth/logout         → clears it
+POST /auth/logout         → ends the session, and clears the cookie
 GET  /auth/me             → who the browser is, or that nobody is
 ```
 
@@ -215,6 +215,29 @@ Loopback is always trusted, so anything on a daemon's own box that relays
 remote traffic onto loopback — a tunnel, a proxy pointed at `127.0.0.1` — must
 clear the headers itself.
 
+**A trusted address is not enough: a browser there has it too.** A page whose
+own name is re-pointed at the daemon (DNS rebinding) is on the daemon's origin
+and may set any header a script may, `X-Tokera-*` among them. So a trusted peer
+is believed only where no page can be asking (`Gateways::believes`):
+
+- the request carries `Sec-Tokera-Gateway: 1`, which the gateway sets on every
+  request to a configured upstream. Browsers let no script set a `Sec-` header.
+  A visitor's `Origin` and `Sec-Fetch-Site` arrive on such a request, passed on;
+- or its `Host` is the daemon's own — an address, `localhost` or a name under
+  it, a name one of its sites is served under — and it carries no `Origin` and
+  no `Sec-Fetch-Site`: a program on the machine, not a page.
+
+A request the gateway sends a member over its socket needs neither: the socket
+is authenticated. The `mcp` and `zenj` listeners, which nothing but the gateway
+calls as a person, take the gateway's mark alone. `--local-signin`, whose whole
+use is a browser on the machine, names a request addressed to it by an address
+or `localhost`, and none a browser says is another site's.
+
+**The session goes no further than the gateway.** Whoever holds it is that
+person on every site, so no upstream is sent it: the gateway takes its own
+cookies (`tokera_session`, `tokera_oauth`) off every request it forwards, and
+sends a member no cookie at all. An upstream keeps the cookies it set itself.
+
 **There is deliberately no shared signing key.** An earlier design let a daemon
 verify `X-Tokera-Assertion` against the gateway's session key. Since that
 assertion *is* the session cookie, it gave every daemon a replayable 30-day
@@ -229,9 +252,10 @@ run its own dance, and its `/v1/me` reports the identity it was handed.
 **One bearer path: `/mcp`.** A remote MCP client (Claude Code, claude.ai) holds
 a token, not a cookie, so the gateway is also an OAuth 2.1 authorization server
 for `/mcp` (`web/src/auth/mcp/`, `docs/claude_zend_gateway.md` §12): its
-discovery documents, a consent page behind the same sign-in, and codes and
-tokens signed with the session key — stateless, like the session, each with a
-`kind` its reader requires. On `/mcp` alone an access token resolves to an
+discovery documents, a consent page behind the same sign-in — headed by the host
+the client's document comes from, with the name the client gives itself beneath —
+and codes and tokens signed like the session, each with a `kind` its reader
+requires, the codes and refresh tokens each used once. On `/mcp` alone an access token resolves to an
 identity where the cookie does (`Auth::mcp_identity`), and that identity
 reaches the member on `X-Tokera-*` like any other. No other path reads a bearer
 token, and the members still hold no key.
@@ -246,10 +270,33 @@ reaches the keep of the machine it names (`web/src/cluster/keeps.rs`).
 
 ### Decisions worth recording
 
-**Stateless sessions.** A server-side session table would have to be shared by
-three machines. The token carries the claims and an HMAC over them, so
-validating is arithmetic rather than a lookup, and signing everyone out is one
-operation: change the key.
+**Sessions prove themselves; only what ended early is kept.** The token carries
+the claims and an HMAC over them, so there is no table of sessions. What is kept
+is what no longer holds (`web/src/auth/revoked.rs`), in `revoked.json` beside the
+session key, read at start and written before a change is in force:
+
+- a session signed out, until it would have expired;
+- a person an admin revoked: everything of theirs issued up to that second —
+  sessions, codes, access and refresh tokens. `POST
+  /gateway/command/revoke-sign-in {"email": …}` (or `{"provider", "sub"}`), an
+  admin's by session or by the ops key at a shell, or `gateway_command` from the
+  connector. They may sign in again; the role table is what keeps somebody out;
+- one line per grant, the turn its next refresh token has, so a code and each
+  refresh token are used once.
+
+A session signed before sessions said when they were issued is read as older
+than any revocation, and lives its thirty days until one. The file is one
+gateway's own: a peer gateway (`cluster.peers`; there is none) would not know
+what another ended. Signing everyone out at once is still one operation: change
+the key.
+
+**A key per purpose.** The session key signs what a person holds for days — the
+session, and a client's access and refresh tokens. A sign-in under way, a
+consent and a code are each signed with a key drawn from it for that alone
+(`Key::purposed`). The two that share the session key are kept apart by shape,
+both ways: a grant names a `kind` its reader requires, and a session names every
+field it may carry and refuses any other. They share it so that a gateway put
+back on its previous build still reads what the newer one signed.
 
 **No JWT header.** There is one algorithm, and a field naming it is the part of
 JWT that has caused the most trouble — `alg: none` is not expressible here.
@@ -258,7 +305,9 @@ JWT that has caused the most trouble — `alg: none` is not expressible here.
 endpoint over a TLS connection this process opened to the configured host, using
 a client secret only this process holds. OIDC Core §3.1.3.7 permits using it
 without validating the signature, and the alternative is a JWKS cache and a
-key-rotation story to re-derive a fact TLS already established.
+key-rotation story to re-derive a fact TLS already established. Its claims are
+checked all the same: issued by the provider (`google.issuers`), to this client,
+not expired, and with any email in it said to be verified.
 
 **No server-side state between the two requests.** `state`, `nonce` and the PKCE
 verifier live in a short-lived signed cookie, so a redirect that returns to a

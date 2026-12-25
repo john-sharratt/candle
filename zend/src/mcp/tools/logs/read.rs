@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::{cluster_text, search_properties, site_entry, Source};
+use super::{cluster_text, permitted, search_properties, site_entry, Source};
 use crate::mcp::ops_tools::OpsCall;
 use crate::mcp::tools::cluster_logs::render;
 use crate::mcp::tools::{string, Answer, Ctx};
@@ -34,6 +34,9 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
         Ok(s) => s,
         Err(e) => return Answer::error(e),
     };
+    if let Err(why) = permitted(call, &source) {
+        return Answer::error(why);
+    }
     match source {
         Source::Cluster => cluster_text(call, args).await,
         Source::Site { site, sub } => {

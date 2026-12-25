@@ -1,10 +1,15 @@
 //! The session token: who you are, signed so it cannot be edited.
 //!
-//! Deliberately stateless. A server-side session table would have to be shared
-//! by every process that validates a session, and the estate is three machines
-//! — so the token carries the claims and an HMAC over them, and validating is
-//! arithmetic rather than a lookup. Signing out everyone is one operation:
-//! change the key.
+//! The token carries the claims and an HMAC over them, so there is no table of
+//! sessions to keep: what is kept is the short list of those ended early —
+//! signed out, or a person's revoked by an admin ([`super::revoked`]).
+//! Signing out everyone at once is one operation: change the key.
+//!
+//! The session key itself signs what a person holds for days — the session,
+//! and a client's access and refresh tokens (`super::mcp::grants`), which name
+//! a `kind` a session refuses ([`Session`] takes no field it does not name).
+//! Everything signed for the length of one sign-in has a key of its own drawn
+//! from it ([`Key::purposed`]).
 //!
 //! Format: `base64url(json) . base64url(hmac-sha256)`. No JWT header, because
 //! there is one algorithm and a field naming it is the part of JWT that has
@@ -14,7 +19,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -53,6 +58,62 @@ pub struct Identity {
 impl Identity {
     pub fn expired(&self, now_secs: u64) -> bool {
         now_secs >= self.exp
+    }
+}
+
+/// A session token's claims: who, and when and as what the token was issued.
+///
+/// It names every field a session may carry and refuses any other, so a value
+/// signed for another purpose is never read as a session, whatever fields the
+/// two share.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Session {
+    #[serde(default)]
+    pub provider: String,
+    pub sub: String,
+    #[serde(default)]
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub picture: String,
+    pub exp: u64,
+    /// When it was issued, in unix seconds. A session that names none is older
+    /// than any revocation, so it reads as `0` and the first one ends it.
+    #[serde(default)]
+    pub iat: u64,
+    /// Random, so two sessions one person opens in the same second are two
+    /// tokens, and ending one leaves the other.
+    #[serde(default)]
+    pub id: String,
+}
+
+impl Session {
+    /// `identity`'s session, issued at `iat` as `id`.
+    pub fn issue(identity: &Identity, iat: u64, id: String) -> Self {
+        Self {
+            provider: identity.provider.clone(),
+            sub: identity.sub.clone(),
+            email: identity.email.clone(),
+            name: identity.name.clone(),
+            picture: identity.picture.clone(),
+            exp: identity.exp,
+            iat,
+            id,
+        }
+    }
+
+    /// Who the session is.
+    pub fn identity(self) -> Identity {
+        Identity {
+            provider: self.provider,
+            sub: self.sub,
+            email: self.email,
+            name: self.name,
+            picture: self.picture,
+            exp: self.exp,
+        }
     }
 }
 
@@ -113,6 +174,23 @@ impl Key {
         out.copy_from_slice(&self.mac(label.as_bytes()));
         out
     }
+
+    /// The key that signs what `label` names and nothing else
+    /// ([`Self::derive`]).
+    pub fn purposed(&self, label: &str) -> Key {
+        Key(self.derive(label).to_vec())
+    }
+}
+
+/// The name a signed token is kept under when it is ended: the SHA-256, in
+/// hex, of its payload — the text the signature covers — so what is kept
+/// cannot be presented as the token.
+pub fn token_id(token: &str) -> String {
+    let payload = token.split_once('.').map_or(token, |(p, _)| p);
+    Sha256::digest(payload.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub fn sign<T: Serialize>(key: &Key, claims: &T) -> String {
@@ -138,12 +216,12 @@ pub fn verify<T: for<'de> Deserialize<'de>>(key: &Key, token: &str) -> Result<T,
 }
 
 /// Verify, decode, and reject an expired session.
-pub fn open(key: &Key, token: &str, now_secs: u64) -> Result<Identity, Invalid> {
-    let id: Identity = verify(key, token)?;
-    if id.expired(now_secs) {
+pub fn open(key: &Key, token: &str, now_secs: u64) -> Result<Session, Invalid> {
+    let session: Session = verify(key, token)?;
+    if now_secs >= session.exp {
         return Err(Invalid::Expired);
     }
-    Ok(id)
+    Ok(session)
 }
 
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -201,7 +279,20 @@ mod tests {
     fn a_signed_session_round_trips() {
         let k = key();
         let token = sign(&k, &ident(9_000));
-        assert_eq!(open(&k, &token, 100).unwrap(), ident(9_000));
+        assert_eq!(open(&k, &token, 100).unwrap().identity(), ident(9_000));
+        let session = Session::issue(&ident(9_000), 50, "s1".into());
+        let token = sign(&k, &session);
+        assert_eq!(open(&k, &token, 100).unwrap(), session);
+        assert_eq!(session.identity(), ident(9_000));
+    }
+
+    /// A token is kept, once ended, under the SHA-256 of its payload —
+    /// `sha256sum`'s digest of `abc` — whatever signature follows it.
+    #[test]
+    fn a_tokens_id_is_the_hash_of_its_payload() {
+        let want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(token_id("abc.sig"), want);
+        assert_eq!(token_id("abc.other"), want);
     }
 
     #[test]

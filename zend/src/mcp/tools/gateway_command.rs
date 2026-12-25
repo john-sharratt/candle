@@ -1,6 +1,6 @@
 //! `gateway_command {name, args?, confirm?}`: one of the gateway's own commands
-//! (`docs/claude_zend_gateway.md` §8.2) — `raise-floor`, `cancel-floor`. Each is
-//! a decision, refused without the user's approval. It reaches the gateway this
+//! (`docs/claude_zend_gateway.md` §8.2) — `raise-floor`, `cancel-floor`,
+//! `revoke-sign-in`. Each is a decision, refused without the user's approval. It reaches the gateway this
 //! member's socket is on. Admins only.
 //!
 //! The gateway's drain is not one: draining closes the very socket this tool
@@ -22,6 +22,7 @@ pub const NAME: &str = "gateway_command";
 pub fn route_of(name: &str) -> Option<String> {
     match name {
         "raise-floor" | "cancel-floor" => Some(format!("/gateway/upgrade/{name}")),
+        "revoke-sign-in" => Some(format!("/gateway/command/{name}")),
         _ => None,
     }
 }
@@ -29,8 +30,11 @@ pub fn route_of(name: &str) -> Option<String> {
 pub fn definition() -> Value {
     json!({
         "name": NAME,
-        "description": "Run one of the gateway's own upgrade commands, for an app (`zend`, the coding service, or `npcd`, the bots') whose \
-            members are moving to a new build. During an upgrade the gateway keeps routing to members on the \
+        "description": "Run one of the gateway's own commands. `revoke-sign-in` ends every sign-in one person \
+            holds — their browsers' sessions and what clients such as this connector were granted as them — for a \
+            lost device or a leaked token: pass `args: {email}`; they may sign in again, and revoking the user you \
+            act for ends this connection too. The others are for an app (`zend`, the coding service, or `npcd`, the \
+            bots') whose members are moving to a new build. During an upgrade the gateway keeps routing to members on the \
             older build for a grace period, until the app's floor — the oldest build it still routes to — \
             rises. `raise-floor` raises it now, ending the grace period; `cancel-floor` drops a pending rise. \
             Pass `args: {app}`. Each is a decision: ask the user, and pass `confirm: \"approved by the user\"` \
@@ -39,8 +43,8 @@ pub fn definition() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "name": {"type": "string", "enum": ["raise-floor", "cancel-floor"]},
-                "args": {"type": "object", "description": "`{app}` for the floor commands."},
+                "name": {"type": "string", "enum": ["raise-floor", "cancel-floor", "revoke-sign-in"]},
+                "args": {"type": "object", "description": "`{app}` for the floor commands; `{email}` for `revoke-sign-in`."},
                 "confirm": {"type": "string", "description": "`approved by the user`."}
             },
             "required": ["name"],
@@ -106,6 +110,10 @@ mod tests {
         assert_eq!(
             route_of("cancel-floor").unwrap(),
             "/gateway/upgrade/cancel-floor"
+        );
+        assert_eq!(
+            route_of("revoke-sign-in").unwrap(),
+            "/gateway/command/revoke-sign-in"
         );
         assert_eq!(route_of("drain-gateway"), None);
         assert_eq!(route_of("undrain-gateway"), None);

@@ -1,12 +1,13 @@
 //! Figure 9.12-1, recall by arm: each arm's mean recall over the questions as
 //! a dot on its 95% bootstrap interval, each of its runs' means as a small dot
 //! beside it. The reprojecting arms (C) are drawn in the post's colour, the
-//! arms they are measured against — the baselines R1 and T1 among them, when
-//! the answers hold them — in the comparison colour.
+//! arms they are measured against — the baselines R1, R2 and T1 among them,
+//! when the answers hold them — in the comparison colour. The questions the
+//! figure is over are counted from every arm's row (`text::over`).
 
 use crate::figures::svg::{Anchor, Linear, Svg, WIDTH};
 use crate::figures::table::Table;
-use crate::figures::text::{ceil_to, pct, pct0, ticks};
+use crate::figures::text::{ceil_to, over, pct, pct0, ticks};
 
 /// One arm's row of `fig_9_12_1_recall_by_arm.csv`.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +39,7 @@ pub fn points(t: &Table) -> anyhow::Result<Vec<ArmPoint>> {
 /// in place of the reprojection, and no seed.
 pub fn dials(arm: &str) -> (&'static str, &'static str) {
     let reprojection = match arm.chars().next() {
+        _ if arm == "R2" => "BM25 180K",
         Some('A') => "none",
         Some('D') => "once",
         Some('B') => "held",
@@ -80,7 +82,7 @@ const Y0: f64 = 250.0;
 const Y1: f64 = 62.0;
 
 pub fn svg(points: &[ArmPoint]) -> String {
-    let questions = points.first().map(|p| p.questions).unwrap_or(0);
+    let questions = over(points.iter().map(|p| p.questions));
     let described: Vec<String> = points
         .iter()
         .map(|p| format!("{} {} ({} to {})", p.arm, pct(p.mean), pct(p.lo), pct(p.hi)))
@@ -144,6 +146,17 @@ mod tests {
         .unwrap()
     }
 
+    /// **The label counts every row's questions**, not the first row's: an
+    /// arm over fewer widens it to a range.
+    #[test]
+    fn the_label_counts_every_arms_questions() {
+        let mut ps = points(&table()).unwrap();
+        ps[1].questions = 97;
+        let out = svg(&ps);
+        assert!(out.contains("aria-label=\"Mean recall by arm over 97 to 128 questions, each"));
+        assert!(out.contains(">mean recall over 97 to 128 questions · bar: 95% bootstrap interval"));
+    }
+
     #[test]
     fn the_rows_read_back_from_the_csv() {
         assert_eq!(
@@ -183,12 +196,14 @@ mod tests {
         assert!(!out.contains("\n\n"));
     }
 
-    /// **A baseline is labelled by what it is handed, and has no seed.**
+    /// **A baseline is labelled by what it is handed, and has no seed**: R2
+    /// by its budget beside R1.
     #[test]
     fn the_baselines_are_labelled_by_what_they_are_given() {
         assert_eq!(dials("C1"), ("full", "seed"));
         assert_eq!(dials("A0"), ("none", "no seed"));
         assert_eq!(dials("R1"), ("BM25", "no seed"));
+        assert_eq!(dials("R2"), ("BM25 180K", "no seed"));
         assert_eq!(dials("P1"), ("selected", "no seed"));
         assert_eq!(dials("T1"), ("tools", "no seed"));
     }

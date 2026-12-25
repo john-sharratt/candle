@@ -479,6 +479,7 @@ pub fn urlencode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arms::ARMS;
 
     #[test]
     fn the_battery_owns_its_conversations_by_its_key() {
@@ -490,27 +491,45 @@ mod tests {
         );
     }
 
-    /// **A question goes out with tools off and the arm's dials**, and
-    /// nothing the request must not carry.
+    /// **Every arm's request, whole.** Each goes out with its tools mode and
+    /// its three dials and nothing else: no arm leaves its reprojection to
+    /// the daemon's configured one, and the arms that project nothing — A0,
+    /// A1, R1, R2, P1, T1 — ask for a minimal projection selected at the
+    /// opening alone, so nothing of the memory is placed as they reason.
     #[test]
-    fn a_request_carries_the_arms_dials() {
-        assert_eq!(
-            request("c", "Where?", Arm::B0),
+    fn every_arms_request_is_its_exact_body() {
+        let body = |tools: &str, seed: bool, projection: &str, reprojection: &str| {
             json!({
                 "model": "zen-code", "stream": false, "conv_id": "c",
                 "messages": [{"role": "user", "content": "Where?"}],
-                "effort": 2, "think": true, "tools": "none",
-                "seed": false, "projection": "full", "reprojection": "held",
+                "effort": 2, "think": true, "tools": tools,
+                "seed": seed, "projection": projection, "reprojection": reprojection,
             })
+        };
+        let sent: Vec<(Arm, Value)> = ARMS
+            .iter()
+            .map(|&arm| (arm, request("c", "Where?", arm)))
+            .collect();
+        assert_eq!(
+            sent,
+            vec![
+                (Arm::A0, body("none", false, "minimal", "opening")),
+                (Arm::A1, body("none", true, "minimal", "opening")),
+                (Arm::D1, body("none", true, "full", "opening")),
+                (Arm::B0, body("none", false, "full", "held")),
+                (Arm::B1, body("none", true, "full", "held")),
+                (Arm::C0, body("none", false, "full", "full")),
+                (Arm::C1, body("none", true, "full", "full")),
+                (Arm::R1, body("none", false, "minimal", "opening")),
+                (Arm::R2, body("none", false, "minimal", "opening")),
+                (Arm::P1, body("none", false, "minimal", "opening")),
+                (Arm::T1, body("restricted", false, "minimal", "opening")),
+            ]
         );
+        // The body as it goes on the wire, key by key.
         assert_eq!(
-            request("c", "Where?", Arm::T1),
-            json!({
-                "model": "zen-code", "stream": false, "conv_id": "c",
-                "messages": [{"role": "user", "content": "Where?"}],
-                "effort": 2, "think": true, "tools": "restricted",
-                "seed": false, "projection": "minimal",
-            })
+            serde_json::to_string(&request("c", "Where?", Arm::A1)).unwrap(),
+            r#"{"model":"zen-code","stream":false,"conv_id":"c","messages":[{"role":"user","content":"Where?"}],"effort":2,"think":true,"tools":"none","seed":true,"projection":"minimal","reprojection":"opening"}"#
         );
     }
 

@@ -156,6 +156,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::*;
+    use crate::files::{ChunkRecord, FileRecord, FileUnit, LineSpan, MemberRef};
     use crate::persistence::content_hash::ContentHash;
     use crate::persistence::record::ChunkPayload;
     use crate::persistence::resume::ChunkImage;
@@ -446,6 +447,74 @@ mod tests {
             reopened.read().readable_sig_window(stream).unwrap().len(),
             3
         );
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Write the record of the one file whose one member is [`address`]'s.
+    fn record_the_file(conv: &Conversation) {
+        let record = FileRecord {
+            content_key: "v1:candle/src/lib.rs@b".into(),
+            path: "candle/src/lib.rs".into(),
+            blob: "b".into(),
+            unit: FileUnit::File,
+            lines: 40,
+            lang: "rs".into(),
+            branches: vec![],
+            chunks: vec![ChunkRecord {
+                lines: LineSpan { first: 1, last: 40 },
+                member: MemberRef {
+                    address: address(),
+                    tokens: 3,
+                },
+            }],
+            sealed_by: 0,
+            groups: None,
+            headers: None,
+        };
+        conv.update(|s| s.apply_custom_object(record.to_object(), RecordIdentity::NONE));
+    }
+
+    /// **A retire decided before a re-seal leaves the re-seal searched.** The
+    /// caller read the member's generation, the member was retired and sealed
+    /// again, and the caller then retires what it read: the selection pool
+    /// holds the member still, here and after a restart.
+    #[test]
+    fn a_stale_retire_leaves_the_resealed_member_searched() {
+        let dir = tmp_dir("stale-retire");
+        let searched = |conv: &Conversation| -> Vec<StreamId> {
+            conv.kb_pool(None).turns.iter().map(|t| t.sid).collect()
+        };
+        let stream = {
+            let conv = open(&dir);
+            let stream = seal(&conv);
+            conv.persist_section_chunks(stream, &grid()).unwrap();
+            record_the_file(&conv);
+            assert_eq!(searched(&conv), vec![stream]);
+            let seen = conv.read().section_generations(stream);
+            assert_eq!(seen.len(), 1);
+
+            assert_eq!(
+                conv.retire_section_generation(stream, "resealed").unwrap(),
+                1
+            );
+            assert_eq!(searched(&conv), Vec::<StreamId>::new());
+            seal(&conv);
+            conv.persist_section_chunks(stream, &grid()).unwrap();
+
+            assert_eq!(
+                conv.retire_section_generations(stream, &seen, "stale")
+                    .unwrap(),
+                0
+            );
+            assert_eq!(searched(&conv), vec![stream]);
+            conv.flush_writer();
+            stream
+        };
+        let reopened = open(&dir);
+        assert!(reopened.section_stream_is_persisted(stream));
+        record_the_file(&reopened);
+        assert_eq!(searched(&reopened), vec![stream]);
         drop(reopened);
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -311,6 +311,17 @@ async fn send(
     path: &str,
     headers: &[(&str, &str)],
 ) -> (u16, String) {
+    send_to(addr, "localhost", method, path, headers).await
+}
+
+/// [`send`], naming `addr` as `host`.
+async fn send_to(
+    addr: SocketAddr,
+    host: &str,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+) -> (u16, String) {
     let stream = TcpStream::connect(addr).await.unwrap();
     let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
@@ -319,7 +330,7 @@ async fn send(
     let mut req = hyper::Request::builder()
         .method(method)
         .uri(path)
-        .header("host", "code.test");
+        .header("host", host);
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
@@ -384,6 +395,10 @@ async fn a_joined_member_forwards_its_listeners_requests_up() {
     ];
     let up = ask_json(m.addr, "/v1/where", &signed_in).await;
     assert_eq!(up, json!({"socket": true, "email": "boss@example.com"}));
+    // A page whose own name was pointed at the listener goes up as nobody.
+    let (_, page) = send_to(m.addr, "attacker.test", "GET", "/v1/where", &signed_in).await;
+    let page: Value = serde_json::from_str(&page).unwrap();
+    assert_eq!(page, json!({"socket": true, "email": ""}));
     // Through the gateway directly, the same member answers off its socket.
     assert_eq!(ask_json(gw, "/v1/where", &[]).await["socket"], true);
     // The status route never forwards.

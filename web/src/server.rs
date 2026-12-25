@@ -39,7 +39,7 @@ use crate::acme::names::groups;
 use crate::acme::peers::AcmePeers;
 use crate::acme::{Challenges, Manager};
 use crate::auth::forwarded::identify;
-use crate::auth::{Auth, Gateways};
+use crate::auth::{repo_grants, Auth, Gateways};
 use crate::bus;
 use crate::cluster::peers::dial_all;
 use crate::cluster::route::{self, Routed};
@@ -261,8 +261,10 @@ impl Builder {
     /// they are cleared on ingress from everyone, because a client that sets one
     /// is claiming to be someone.
     ///
-    /// The check is the socket peer's address, so a machine on the LAN that
-    /// connects directly is anonymous whatever it sends. Loopback is always
+    /// The check is the socket peer's address, and that no page in a browser
+    /// there could have sent the request ([`Gateways::believes`]), so a machine
+    /// on the LAN that connects directly is anonymous whatever it sends, and so
+    /// is a page on this one. Loopback is always
     /// among the trusted ([`Gateways`]), so anything on this box that relays
     /// remote traffic onto loopback — a tunnel, a proxy pointed at
     /// `127.0.0.1` — is believed as this machine would be, and must clear the
@@ -326,7 +328,7 @@ impl Builder {
                     self.cfg.server.trusted_backends.clone(),
                 ))
                 .merge(hooks::http::router(gw.clone()))
-                .merge(site_logs::router(&self.cfg)),
+                .merge(site_logs::router(&self.cfg, repo_grants().clone())),
             None => Router::new(),
         };
         let cluster = self.cluster.clone();
@@ -784,7 +786,9 @@ async fn handle(
     let believed = origin.is_some()
         || req.extensions().get::<ClusterPeer>().is_some()
         || match (&app.trusted, &peer) {
-            (Some(gateways), Some(ConnectInfo(addr))) => gateways.trusts(addr.ip()),
+            (Some(gateways), Some(ConnectInfo(addr))) => {
+                gateways.believes(addr.ip(), req.headers(), |name| app.cfg.serves_host(name))
+            }
             _ => false,
         };
     if !believed {
@@ -867,11 +871,6 @@ async fn handle(
         }
         None => identity,
     };
-    let assertion = app
-        .auth
-        .as_ref()
-        .and_then(|a| a.raw_token(req.headers()))
-        .map(str::to_owned);
     if let Some(id) = identity.clone() {
         req.extensions_mut().insert(id);
     }
@@ -939,7 +938,6 @@ async fn handle(
                         peer: peer_ip,
                         want_html,
                         identity: identity.as_ref(),
-                        assertion: assertion.as_deref(),
                         secure,
                         // Applied only where the upstream said nothing — a
                         // daemon that states its own policy keeps it.

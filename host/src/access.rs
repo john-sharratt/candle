@@ -16,8 +16,9 @@
 //! [`Role::Unauthenticated`] — there is deliberately no API that grants a role.
 //! `--local-signin <email>` is the one boot-time way out: [`LocalSignin`] writes
 //! that identity onto a request whose peer is genuine loopback (this machine,
-//! not a configured gateway) and that carries no forwarded identity of its own,
-//! exactly as the gateway would have. Any real forwarded identity always takes
+//! not a configured gateway), that is addressed to this machine by its own name
+//! and for no other site's page, and that carries no forwarded identity of its
+//! own, exactly as the gateway would have. Any real forwarded identity always takes
 //! precedence. Because it is written as the gateway's headers, every tenant
 //! sees it with no code of its own. It is still a widening of trust on this box
 //! — any other local process or account can now reach the port and be
@@ -33,7 +34,7 @@ use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::Next;
 use axum::response::Response;
 use web::auth::forwarded::{identify, EMAIL, PROVIDER, USER};
-use web::auth::gateways::canonical;
+use web::auth::gateways::{canonical, names_server};
 use web::auth::{Role, Roles};
 
 /// The estate's role table: the people who may use the estate, each with a
@@ -57,6 +58,13 @@ pub fn role(headers: &HeaderMap, roles: &Roles) -> Role {
 /// identity is deliberately real.
 const LOCAL_SIGNIN: &str = "local-signin";
 
+/// Whether a browser says it sent `headers` for another site's page.
+fn cross_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .is_some_and(|v| v.as_bytes() == b"cross-site")
+}
+
 /// `--local-signin`, as a request rewrite.
 #[derive(Debug, Clone, Default)]
 pub struct LocalSignin(Option<HeaderValue>);
@@ -73,14 +81,18 @@ impl LocalSignin {
         }
     }
 
-    /// Write the stand-in identity onto `headers` when `peer` is loopback and
-    /// no identity was forwarded.
+    /// Write the stand-in identity onto `headers` when `peer` is loopback, the
+    /// request is addressed to this machine by an address or `localhost` and is
+    /// no other site's page's, and no identity was forwarded.
     pub fn apply(&self, headers: &mut HeaderMap, peer: Option<SocketAddr>) {
         let Some(email) = &self.0 else {
             return;
         };
         let loopback = peer.is_some_and(|p| canonical(p.ip()).is_loopback());
-        if !loopback || identify(headers).is_ok() {
+        // The console is served here in a browser, so a page is named — this
+        // server's own, reached at its own name, and no other site's.
+        let ours = names_server(headers, |_| false) && !cross_site(headers);
+        if !loopback || !ours || identify(headers).is_ok() {
             return;
         }
         headers.insert(USER, HeaderValue::from_static(LOCAL_SIGNIN));
@@ -101,7 +113,30 @@ impl LocalSignin {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::header::HOST;
+
     use super::*;
+
+    /// **The flag names this machine's own pages and programs**: not a page
+    /// whose name was re-pointed here, nor another site's page's request.
+    #[test]
+    fn local_signin_names_no_other_sites_page() {
+        let named = |pairs: &[(&'static str, &'static str)]| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.insert(*k, HeaderValue::from_static(v));
+            }
+            let signin = LocalSignin::new(Some("me@example.com")).unwrap();
+            signin.apply(&mut h, peer("127.0.0.1:9"));
+            h.contains_key(EMAIL)
+        };
+        let local = ("host", "zend.localhost:8081");
+        assert!(named(&[local]));
+        assert!(named(&[local, ("sec-fetch-site", "same-origin")]));
+        assert!(!named(&[local, ("sec-fetch-site", "cross-site")]));
+        assert!(!named(&[("host", "attacker.example:8081")]));
+        assert!(!named(&[]));
+    }
 
     fn peer(s: &str) -> Option<SocketAddr> {
         Some(s.parse().unwrap())
@@ -121,6 +156,7 @@ mod tests {
 
     fn with_signin(email: &str, headers: HeaderMap, from: Option<SocketAddr>) -> HeaderMap {
         let mut h = headers;
+        h.insert(HOST, "localhost:8081".parse().unwrap());
         LocalSignin::new(Some(email)).unwrap().apply(&mut h, from);
         h
     }

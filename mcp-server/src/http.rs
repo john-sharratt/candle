@@ -29,6 +29,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use web::auth::mcp::metadata::RESOURCE_DOC_PATH;
 
+use crate::access;
 use crate::client::Client;
 use crate::jsonrpc::{self, Message};
 use crate::listing::{self, TOOLS_VERSION_HEADER};
@@ -315,6 +316,10 @@ async fn answer_post<S: Server>(
                     jsonrpc::error(id, jsonrpc::INVALID_PARAMS, "`name` names the tool to call"),
                 );
             };
+            // The request says it is quiet, and a client can write that itself.
+            // It is so only for what a private conversation may do — read, and
+            // keep a diary — so nothing that changes anything goes unlogged.
+            call.quiet = call.quiet && access::permits(&name, true).is_ok();
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             let progress = protocol::progress_token(&params);
             if wants_stream(&call.headers) {

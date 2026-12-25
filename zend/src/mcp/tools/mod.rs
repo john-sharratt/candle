@@ -3,9 +3,9 @@
 //! (`docs/claude_zend_gateway.md` §3.2) delegate to zend and read what came
 //! back; the operations tools (§8) see and run the cluster — its members,
 //! their commands, the build agents, each machine's service supervisor, the
-//! substrate — and every one but `cluster_status` and the log tools ([`logs`])
-//! is for Admins only, with each decision gated on the user's approval
-//! ([`super::ops`]). Whatever runs longer than a call — a task, a build, a
+//! substrate — and every one but `cluster_status` is for Admins only, with each
+//! decision gated on the user's approval ([`super::ops`]); a site's log is its
+//! owner's too ([`logs`]), as committing to its repository is ([`landing`]). Whatever runs longer than a call — a task, a build, a
 //! deploy, a maintenance job — is a job, watched, read and stopped with the
 //! five `job_*` tools ([`job`], `docs/jobs.md`).
 //!

@@ -133,7 +133,9 @@ pub trait Server: Send + Sync + 'static {
 
     /// Whether `call` of tool `name` with `args` is logged as it is handled:
     /// not when a server in front asked it not be (`docs/private_mode.md`
-    /// §4.4). A server that reads the conversation itself says so too.
+    /// §4.4) — which is heard only for a tool a private conversation may call,
+    /// so a call that changes something is always logged. A server that reads
+    /// the conversation itself says so too.
     fn logs(&self, call: &Call<Self>, name: &str, args: &Value) -> bool {
         let _ = (name, args);
         !call.quiet

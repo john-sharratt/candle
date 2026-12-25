@@ -341,13 +341,15 @@ impl Substrate {
     /// would seal exactly it reads it, so one leaving drops only its own entry,
     /// and the stream is the sweep's to retire
     /// (`docs/shared_journal_sections.md` §6). Nothing is returned to
-    /// tombstone on disk.
+    /// tombstone on disk. One is shared when its stream was declared so as it
+    /// was installed: a retire takes the declaration away, and the section
+    /// stays every reader's until it is declared again.
     pub(super) fn drop_owned_entry(
         &mut self,
         section: SectionId,
     ) -> Option<(StreamId, Option<SectionGeneration>)> {
         let stream = self.section_stream(section)?;
-        let shared = self.is_shared_section_stream(stream);
+        let shared = self.section_is_shared(section) || self.is_shared_section_stream(stream);
         let generation = if shared {
             None
         } else {
@@ -357,6 +359,12 @@ impl Substrate {
         self.section_token_total = self.section_token_total.saturating_sub(entry.token_count);
         self.residences.take_warm(entry.residence);
         (!shared).then_some((stream, generation))
+    }
+
+    /// Whether `section` was installed from a stream declared a shared
+    /// section's, whatever has become of the declaration since.
+    pub fn section_is_shared(&self, section: SectionId) -> bool {
+        self.sections.get(&section).is_some_and(|e| e.shared)
     }
 
     /// Whether section stream `stream` is a shared section's — declared under

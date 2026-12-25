@@ -29,7 +29,8 @@ pub fn definition() -> Value {
             made by the repository's own author. The answer says `live` with the commit, or \
             `refused` with why — and on a refusal nothing changed anywhere: fix what it names \
             and call again. Some repositories check every change before it lands (Yen Bots does); \
-            their refusal names the rule, the file and the line. For a picture or any file that \
+            their refusal names the rule, the file and the line. Committing is an Admin's, or \
+            the repository's owner's; anyone else may read it. For a picture or any file that \
             is not text use `file_download_and_commit` (from a link) or `file_upload_and_commit` \
             (bytes you hold).",
         "inputSchema": {

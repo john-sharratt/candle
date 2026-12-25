@@ -58,6 +58,34 @@ pub fn bootstrap_mean_interval(xs: &[f64], resamples: usize, seed: u64) -> (f64,
     (quantile(&means, 0.025), quantile(&means, 0.975))
 }
 
+/// The 95% percentile-bootstrap interval of a mean pooled over clusters —
+/// each a `(sum, count)` of the values it holds — resampling the clusters,
+/// not the values: a resample draws as many clusters as there are, with
+/// replacement, and its mean is the drawn sums over the drawn counts. Values
+/// of one cluster are not independent draws, so they are drawn together. A
+/// resample that draws no value has no mean and is left out; with none left
+/// the interval is NaN.
+pub fn bootstrap_pooled_mean_interval(
+    clusters: &[(f64, usize)],
+    resamples: usize,
+    seed: u64,
+) -> (f64, f64) {
+    let mut rng = SplitMix64::new(seed);
+    let mut means: Vec<f64> = (0..resamples)
+        .filter_map(|_| {
+            let (sum, count) = (0..clusters.len())
+                .map(|_| clusters[rng.below(clusters.len())])
+                .fold((0.0, 0usize), |(s, n), (cs, cn)| (s + cs, n + cn));
+            (count > 0).then(|| sum / count as f64)
+        })
+        .collect();
+    if means.is_empty() {
+        return (f64::NAN, f64::NAN);
+    }
+    means.sort_by(f64::total_cmp);
+    (quantile(&means, 0.025), quantile(&means, 0.975))
+}
+
 /// A Wilcoxon signed-rank test's result.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Wilcoxon {
@@ -187,6 +215,28 @@ pub fn erfc(x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The pooled interval resamples clusters, not values.** One question
+    /// answered a hundred times at 1 and another once at 0: a resample is
+    /// both draws of the first (mean 1), both of the second (mean 0), or one
+    /// of each (100/101), a quarter, a quarter and a half of the time — so
+    /// the interval runs from 0 to 1, where resampling the 101 answers would
+    /// keep it above 0.9. Clusters of equal values collapse it onto the
+    /// value, an empty cluster is drawn and adds nothing, and no value at all
+    /// is no interval.
+    #[test]
+    fn the_pooled_interval_resamples_clusters() {
+        let (lo, hi) = bootstrap_pooled_mean_interval(&[(100.0, 100), (0.0, 1)], 10_000, 7);
+        assert_eq!((lo, hi), (0.0, 1.0));
+        let answers: Vec<f64> = (0..101).map(|i| (i < 100) as u8 as f64).collect();
+        assert!(bootstrap_mean_interval(&answers, 10_000, 7).0 > 0.9);
+        assert_eq!(
+            bootstrap_pooled_mean_interval(&[(1.5, 3), (0.5, 1), (0.0, 0)], 10_000, 7),
+            (0.5, 0.5)
+        );
+        let (lo, hi) = bootstrap_pooled_mean_interval(&[(0.0, 0), (0.0, 0)], 100, 7);
+        assert!(lo.is_nan() && hi.is_nan());
+    }
 
     /// The published SplitMix64 stream from seed 0.
     #[test]

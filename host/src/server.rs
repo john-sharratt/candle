@@ -403,7 +403,21 @@ mod tests {
     /// The server [`builder`] assembles, asked who `peer` is when it sends
     /// `forged` as its identity (or nothing).
     async fn who(app: &Router, peer: &str, forged: Option<&str>) -> String {
-        let mut req = Request::get("/v1/who").header("host", "code.tokera.com");
+        who_at(app, "192.168.0.5:8081", &[], peer, forged).await
+    }
+
+    /// [`who`], asked of `host` with `more` headers.
+    async fn who_at(
+        app: &Router,
+        host: &str,
+        more: &[(&str, &str)],
+        peer: &str,
+        forged: Option<&str>,
+    ) -> String {
+        let mut req = Request::get("/v1/who").header("host", host);
+        for (k, v) in more {
+            req = req.header(*k, *v);
+        }
         if let Some(email) = forged {
             req = req
                 .header(USER, "g-1")
@@ -479,6 +493,35 @@ mod tests {
             who(&local, "10.0.0.7:1", Some("forged@example.com")).await,
             "anonymous"
         );
+    }
+
+    /// **A page in a browser on the machine names nobody**, whichever name it
+    /// reached the server by; a visitor's request the gateway forwards — their
+    /// browser's headers and a WebSocket's upgrade on it — is who it says.
+    #[tokio::test]
+    async fn a_page_on_the_machine_is_nobody_and_the_gateways_visitor_is() {
+        let app = assembled(&uis(), Vec::new(), None);
+        let boss = Some("boss@example.com");
+        let ask = |host: &'static str, more: &'static [(&'static str, &'static str)]| {
+            let app = app.clone();
+            async move { who_at(&app, host, more, "127.0.0.1:1", boss).await }
+        };
+        assert_eq!(ask("attacker.example:8081", &[]).await, "anonymous");
+        assert_eq!(
+            ask("127.0.0.1:8081", &[("sec-fetch-site", "same-origin")]).await,
+            "anonymous"
+        );
+        assert_eq!(ask("bot.tokera.com", &[]).await, "boss@example.com");
+        let forwarded = ask(
+            "code.tokera.com",
+            &[
+                ("origin", "https://code.tokera.com"),
+                ("sec-fetch-site", "same-origin"),
+                ("upgrade", "websocket"),
+                ("sec-tokera-gateway", "1"),
+            ],
+        );
+        assert_eq!(forwarded.await, "boss@example.com");
     }
 
     /// Every answer the assembled server gives names the machine — the API,

@@ -209,7 +209,19 @@ pub fn answer_redirect(
     with_query(redirect_uri, &pairs)
 }
 
-/// The consent card: who asks, what it may do, as whom, and where it will be
+/// What a client calls itself, under the host that vouches for it: the name is
+/// the client's own to choose, so it is said to be that and never stands for
+/// the host.
+fn calls_itself(consent: &Consent) -> String {
+    format!(
+        r#"<p class="lede">It calls itself “{}”. That name is its own choice; <code>{}</code> is where it comes from.</p>"#,
+        escape(&consent.client_name),
+        escape(&host_of(&consent.grant.client_id)),
+    )
+}
+
+/// The consent card: who asks — the host its document is served from, with the
+/// name it gives itself beneath — what it may do, as whom, and where it will be
 /// sent. Nothing is focused, so no keystroke meant for another window can
 /// press Allow.
 pub fn consent_card(consent: &Consent, sealed: &str) -> String {
@@ -222,7 +234,8 @@ pub fn consent_card(consent: &Consent, sealed: &str) -> String {
     format!(
         r#"<div class="body">
 <p class="whisper">The Citadel stirs. Another mind asks to be joined.</p>
-<h1><span class="client">{name}</span> wants to use Zen</h1>
+<h1><span class="client">{client}</span> wants to use Zen</h1>
+{called}
 <p class="lede">It will act as you, through the tools Zen gives it.</p>
 <div class="who"><span class="dot" aria-hidden="true"></span><span>Signed in as <b>{who}</b></span></div>
 <ul class="can">
@@ -238,7 +251,8 @@ pub fn consent_card(consent: &Consent, sealed: &str) -> String {
 </form>
 </div>
 <div class="foot">Only allow a client you started yourself. Access lasts {days} days, and each use renews it.</div>"#,
-        name = escape(&consent.client_name),
+        client = escape(&host_of(&consent.grant.client_id)),
+        called = calls_itself(consent),
         who = escape(&who),
         to = escape(&to),
         sealed = escape(sealed),
@@ -246,8 +260,9 @@ pub fn consent_card(consent: &Consent, sealed: &str) -> String {
     )
 }
 
-/// The consent card for a site's `/api`: who asks, for which site, the scopes
-/// it asks for by name, as whom, and where it will be sent.
+/// The consent card for a site's `/api`: who asks, as [`consent_card`] says
+/// it, for which site, the scopes it asks for by name, as whom, and where it
+/// will be sent.
 pub fn api_card(consent: &Consent, sealed: &str) -> String {
     let to = host_of(&consent.grant.redirect_uri);
     let site = host_of(&consent.grant.resource);
@@ -265,7 +280,8 @@ pub fn api_card(consent: &Consent, sealed: &str) -> String {
     format!(
         r#"<div class="body">
 <p class="whisper">Another program asks to act for you.</p>
-<h1><span class="client">{name}</span> wants to use your account on {site}</h1>
+<h1><span class="client">{client}</span> wants to use your account on {site}</h1>
+{called}
 <p class="lede">It will act as you there, within what it asks for:</p>
 <div class="who"><span class="dot" aria-hidden="true"></span><span>Signed in as <b>{who}</b></span></div>
 <ul class="can">
@@ -278,7 +294,8 @@ pub fn api_card(consent: &Consent, sealed: &str) -> String {
 </form>
 </div>
 <div class="foot">Only allow a client you started yourself. Access lasts {days} days, and each use renews it.</div>"#,
-        name = escape(&consent.client_name),
+        client = escape(&host_of(&consent.grant.client_id)),
+        called = calls_itself(consent),
         site = escape(&site),
         who = escape(&who),
         to = escape(&to),
@@ -407,7 +424,7 @@ pub async fn ask(
         state: req.state,
         client_name: doc.display_name(),
     };
-    let sealed = grants::seal(key, Kind::McpConsent, now + CONSENT_TTL_SECS, &consent);
+    let sealed = grants::seal(key, Kind::McpConsent, now, CONSENT_TTL_SECS, &consent);
     match consent.grant.is_api() {
         true => respond(
             StatusCode::OK,
@@ -437,12 +454,13 @@ pub fn decide(
     let Some(identity) = identity else {
         return page(StatusCode::UNAUTHORIZED, "you are not signed in");
     };
-    let Some(consent) = grants::open::<Consent>(key, Kind::McpConsent, sealed, now) else {
+    let Some(opened) = grants::open::<Consent>(key, Kind::McpConsent, sealed, now) else {
         return page(
             StatusCode::BAD_REQUEST,
             "this consent has expired or is not one this server showed; start the sign-in again",
         );
     };
+    let consent = opened.body;
     if !consent.grant.is_for(&identity) {
         return page(
             StatusCode::FORBIDDEN,
@@ -480,7 +498,7 @@ pub fn decide(
         grant: consent.grant.clone(),
         challenge: consent.challenge.clone(),
     };
-    let sealed_code = grants::seal(key, Kind::McpCode, now + CODE_TTL_SECS, &code);
+    let sealed_code = grants::seal(key, Kind::McpCode, now, CODE_TTL_SECS, &code);
     see_other(&answer_redirect(
         &consent.grant.redirect_uri,
         Some(&sealed_code),
@@ -649,7 +667,7 @@ mod tests {
                 state: None,
                 client_name: "A client".into(),
             };
-            let sealed = grants::seal(&key(), Kind::McpConsent, 600, &consent);
+            let sealed = grants::seal(&key(), Kind::McpConsent, 0, 600, &consent);
             let form = query(&[("consent", sealed.as_str()), ("decision", "allow")]);
             decide(
                 &key(),
@@ -681,9 +699,10 @@ mod tests {
             client_name: "A <client>".into(),
         };
         let card = api_card(&consent, "sealed");
-        assert!(
-            card.contains("A &lt;client&gt;</span> wants to use your account on battlecities.net")
-        );
+        assert!(card.contains(
+            r#"<h1><span class="client">claude.ai</span> wants to use your account on battlecities.net</h1>"#
+        ));
+        assert!(card.contains("It calls itself “A &lt;client&gt;”."));
         assert!(card.contains("<li><code>read</code></li>\n<li><code>play</code></li>"));
         assert!(!card.contains("Zen"));
     }
@@ -711,6 +730,21 @@ mod tests {
             challenge: "c".into(),
             state: Some("s".into()),
             client_name: "Claude".into(),
+        }
+    }
+
+    /// **The page is headed by the host the client comes from**: a client that
+    /// calls itself Claude from elsewhere is asked for as that elsewhere, and
+    /// its name is said to be its own.
+    #[test]
+    fn the_consent_is_headed_by_the_clients_host() {
+        let mut c = consent();
+        c.grant.client_id = "https://evil.example/doc".into();
+        for card in [consent_card(&c, "s"), api_card(&c, "s")] {
+            assert!(card.contains(r#"<h1><span class="client">evil.example</span> wants to use"#));
+            assert!(card.contains(
+                "It calls itself “Claude”. That name is its own choice; <code>evil.example</code> is where it comes from."
+            ));
         }
     }
 
@@ -782,7 +816,7 @@ mod tests {
     }
 
     fn sealed(now: u64) -> String {
-        grants::seal(&key(), Kind::McpConsent, now + CONSENT_TTL_SECS, &consent())
+        grants::seal(&key(), Kind::McpConsent, now, CONSENT_TTL_SECS, &consent())
     }
 
     #[test]
@@ -806,8 +840,8 @@ mod tests {
             .unwrap()
             .1
             .to_string();
-        let opened: Code = grants::open(&key(), Kind::McpCode, &code, 102).unwrap();
-        assert_eq!(opened.grant, grant());
+        let opened = grants::open::<Code>(&key(), Kind::McpCode, &code, 102).unwrap();
+        assert_eq!(opened.body.grant, grant());
     }
 
     #[test]

@@ -1150,6 +1150,8 @@ mod tests {
 
     pub(super) mod section_page_refused;
 
+    pub(super) mod section_quantize_owed;
+
     pub(super) mod section_prefix_cut;
 
     pub(super) mod staged_index_lead;

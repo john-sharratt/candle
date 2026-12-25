@@ -17,12 +17,14 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use axum::extract::{ConnectInfo, Query, Request, State};
+use axum::http::HeaderMap;
 use axum::middleware::{from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use mcp_server::http;
 use serde_json::{json, Value};
+use web::auth::gateways::from_gateway;
 use web::cluster::ClusterPeer;
 use web::proxy::IDENTITY_HEADERS;
 
@@ -62,9 +64,16 @@ async fn events(State(dj): State<Arc<Dj>>, Query(q): Query<HashMap<String, Strin
         .into_response()
 }
 
-/// Whether a request's identity is believed.
-pub fn believed(on_socket: bool, peer: Option<IpAddr>, gateways: &[IpAddr]) -> bool {
-    on_socket || peer.is_some_and(|p| gateways.contains(&p))
+/// Whether a request's identity is believed: it came off the socket, or from a
+/// listed gateway carrying the gateway's mark, which no page in a browser on
+/// the gateway's machine can set.
+pub fn believed(
+    on_socket: bool,
+    peer: Option<IpAddr>,
+    headers: &HeaderMap,
+    gateways: &[IpAddr],
+) -> bool {
+    on_socket || (from_gateway(headers) && peer.is_some_and(|p| gateways.contains(&p)))
 }
 
 async fn believe(State(gateways): State<Arc<[IpAddr]>>, mut req: Request, next: Next) -> Response {
@@ -73,7 +82,7 @@ async fn believe(State(gateways): State<Arc<[IpAddr]>>, mut req: Request, next: 
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(a)| a.ip());
-    if !believed(on_socket, peer, &gateways) {
+    if !believed(on_socket, peer, req.headers(), &gateways) {
         for name in IDENTITY_HEADERS {
             req.headers_mut().remove(name);
         }
@@ -99,8 +108,9 @@ pub fn router(dj: Arc<Dj>, gateways: Arc<[IpAddr]>) -> Router {
 #[cfg(test)]
 mod tests {
     use axum::body::{to_bytes, Body};
-    use axum::http::Request as HttpRequest;
+    use axum::http::{HeaderValue, Request as HttpRequest};
     use tower::ServiceExt;
+    use web::auth::gateways::{GATEWAY_HOP, GATEWAY_HOP_VALUE};
 
     use super::*;
     use crate::tools::fixture::dj;
@@ -129,10 +139,14 @@ mod tests {
     fn identity_is_believed_from_the_socket_or_a_listed_gateway() {
         let gw: IpAddr = "127.0.0.1".parse().unwrap();
         let other: IpAddr = "192.168.0.9".parse().unwrap();
-        assert!(believed(true, None, &[gw]));
-        assert!(believed(false, Some(gw), &[gw]));
-        assert!(!believed(false, Some(other), &[gw]));
-        assert!(!believed(false, None, &[gw]));
+        let bare = HeaderMap::new();
+        let mut marked = HeaderMap::new();
+        marked.insert(GATEWAY_HOP, HeaderValue::from_static(GATEWAY_HOP_VALUE));
+        assert!(believed(true, None, &bare, &[gw]));
+        assert!(believed(false, Some(gw), &marked, &[gw]));
+        assert!(!believed(false, Some(gw), &bare, &[gw]), "a browser there");
+        assert!(!believed(false, Some(other), &marked, &[gw]));
+        assert!(!believed(false, None, &marked, &[gw]));
     }
 
     /// **keep's status answers on the path keep reads**, from the live view.

@@ -16,6 +16,11 @@ use std::collections::BTreeMap;
 
 use super::*;
 
+/// How many shared sections owed from a failed drain are quantized in one
+/// batch: what one pass seals at most, so a retry asks for no more ground than
+/// a seal's own drain does.
+const OWED_BATCH: usize = 10;
+
 impl Scheduler {
     /// Seal and write a completed section ingest. Called after the batched
     /// forward pass has consumed all of the section's tokens, with the
@@ -185,11 +190,45 @@ impl Scheduler {
         if candle_nn::kv_cache::migrate_in_flight() {
             return Ok(());
         }
-        let (drained, keep): (Vec<_>, Vec<_>) = take(&mut self.pending_section_quantize)
-            .into_iter()
-            .partition(|p| p.substrate.is(conversation));
+        // The shared ones still here are owed from a seal's own drain that
+        // failed, and go apart from the sections this boundary quantizes.
+        let (drained, keep): (Vec<_>, Vec<_>) = {
+            let view = conversation.read();
+            take(&mut self.pending_section_quantize)
+                .into_iter()
+                .partition(|p| {
+                    p.substrate.is(conversation) && !view.section_is_shared(p.section_id)
+                })
+        };
         self.pending_section_quantize = keep;
-        self.quantize_section_batch(conversation, drained, false)
+        self.quantize_section_batch(conversation, drained, false)?;
+        self.quantize_owed_shared(conversation)
+    }
+
+    /// Quantize the shared sections of `conversation` whose own seal's drain
+    /// failed, a few at a time, stopping at the first batch that fails again:
+    /// what refuses one batch — no ground, most often — refuses the next, and
+    /// every section not reached stays owed.
+    fn quantize_owed_shared(
+        &mut self,
+        conversation: &Conversation,
+    ) -> Result<(), ConversationError> {
+        let (mut owed, keep): (Vec<_>, Vec<_>) = {
+            let view = conversation.read();
+            take(&mut self.pending_section_quantize)
+                .into_iter()
+                .partition(|p| p.substrate.is(conversation) && view.section_is_shared(p.section_id))
+        };
+        self.pending_section_quantize = keep;
+        while !owed.is_empty() {
+            let rest = owed.split_off(owed.len().min(OWED_BATCH));
+            let batch = std::mem::replace(&mut owed, rest);
+            if let Err(e) = self.quantize_section_batch(conversation, batch, false) {
+                self.pending_section_quantize.append(&mut owed);
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     /// Quantize the shared sections `sealed` names as their seals settle
@@ -225,10 +264,16 @@ impl Scheduler {
             self.pending_section_quantize = keep;
             let sections = now.len();
             let t_quantize = Instant::now();
-            if let Err(e) = self.quantize_section_batch(conversation, now, false) {
+            // The sections an earlier seal's failure left owed follow, once
+            // this one's have gone through.
+            let quantized = self
+                .quantize_section_batch(conversation, now, false)
+                .and_then(|()| self.quantize_owed_shared(conversation));
+            if let Err(e) = quantized {
                 tracing::warn!(
                     sections,
-                    "shared sections' quantize at their seal failed: {e}"
+                    owed = self.pending_section_quantize.len(),
+                    "shared sections' quantize at their seal failed; they stay owed: {e}"
                 );
             }
             tracing::debug!(
@@ -279,10 +324,31 @@ impl Scheduler {
     /// Quantize an already-drained pending list and atomically swap each
     /// residence's hot to its quantized form.  `mark_evict` additionally flags
     /// every section's residence for offload-on-persist (collection-member path).
+    ///
+    /// **A batch that fails stays owed.** Nothing is installed until every
+    /// launch has gone through, so on an error each section still holds its
+    /// native form, flagged so that the persistence thread leaves it: out of
+    /// the queue it would never be written, never searched, and gone at the
+    /// next start.
     pub(super) fn quantize_section_batch(
         &mut self,
         conversation: &Conversation,
         pending_list: Vec<PendingSectionQuantize>,
+        mark_evict: bool,
+    ) -> Result<(), ConversationError> {
+        let made = self.quantize_sections(conversation, &pending_list, mark_evict);
+        if made.is_err() {
+            self.pending_section_quantize.extend(pending_list);
+        }
+        made
+    }
+
+    /// [`Self::quantize_section_batch`]'s launches and installs: all of
+    /// `pending_list` or, on an error, none.
+    fn quantize_sections(
+        &mut self,
+        conversation: &Conversation,
+        pending_list: &[PendingSectionQuantize],
         mark_evict: bool,
     ) -> Result<(), ConversationError> {
         // Snapshot per-section native hot + residence + its seal under a
@@ -290,13 +356,19 @@ impl Scheduler {
         // loop below groups by seal so each policy gets its own batched
         // launch. Each section's native hot copy as the drain reads it: what
         // it quantizes, and what its install replaces only while still there.
+        // A section released since owes nothing, and one whose hot copy has
+        // gone has none to quantize: its flag goes, so a copy lifted later is
+        // treated as any other.
         let pending: Vec<(SectionId, ResidenceIndex, Arc<HotKv>, SectionSeal)> = {
             let view = conversation.read();
             pending_list
-                .into_iter()
+                .iter()
                 .filter_map(|p| {
                     let residence = view.section_residence(p.section_id)?;
-                    let native = view.residence(residence).hot()?;
+                    let Some(native) = view.residence(residence).hot() else {
+                        view.clear_section_pending_quantize(residence);
+                        return None;
+                    };
                     Some((p.section_id, residence, native, p.seal))
                 })
                 .collect()
@@ -386,21 +458,18 @@ impl Scheduler {
             for ((_, residence, native, _seal), q_per_layer) in
                 pending.into_iter().zip(quantized_per_section)
             {
-                if q_per_layer.len() != n_layers {
+                if q_per_layer.len() == n_layers {
+                    view.settle_section_quantize(residence, &native, q_per_layer);
+                } else {
                     tracing::warn!(
-                        "quantize_pending_sections: layer-count mismatch ({} vs {}), skipping section {:?}",
+                        "quantize_pending_sections: layer-count mismatch ({} vs {}), section {:?} \
+                         keeps its native form",
                         q_per_layer.len(),
                         n_layers,
                         residence
                     );
-                    continue;
+                    view.clear_section_pending_quantize(residence);
                 }
-                if !view.replace_section_hot(residence, &native, q_per_layer) {
-                    // Retired or replaced while it quantized: the quantized
-                    // copy is of bytes the section no longer holds.
-                    continue;
-                }
-                view.clear_section_pending_quantize(residence);
                 // Collection-member path: free this section's VRAM as soon as
                 // the persistence thread lands its cold copy.
                 if mark_evict {

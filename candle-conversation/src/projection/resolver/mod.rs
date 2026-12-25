@@ -103,8 +103,8 @@ use crate::scheduler::profile;
 use crate::substrate::pcoll::POrdMap;
 use crate::substrate::{
     ContentResolver, IndexPage, ProjectionScores, ResidenceIndex, ResidenceSlab, RestoredTurn,
-    StoredSequence, Substrate, SubstrateLock, SubstrateRead, TreeNodeMeta, TurnPartWrite,
-    TurnStream,
+    StandingGeneration, StoredSequence, Substrate, SubstrateLock, SubstrateRead, TreeNodeMeta,
+    TurnPartWrite, TurnStream,
 };
 use crate::summary_tree::exchange::{exchanges, over_normals};
 use crate::summary_tree::{SelectionDiagnostics, SelectionOrigin, TurnKind};

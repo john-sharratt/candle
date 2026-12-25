@@ -20,6 +20,9 @@ across many files, tests, a build) delegate instead (`implement`).
 
 ## Change — every call is one commit, or nothing
 
+Committing is an Admin's, and a repository's owner's on that one repository
+(`yenbot` is Yen's). Anyone else is refused, and may still read.
+
 | What | Call |
 |---|---|
 | Text edits, a new text file, a delete, a move | `file_edit_and_commit {repo, message, changes}` — `edit` replaces `old` (copied exactly, once) with `new`; `write` gives a whole file |

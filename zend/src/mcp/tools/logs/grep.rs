@@ -1,13 +1,14 @@
 //! `log_grep {grep, source?, level?, since?, limit?, tenant?, node?, exclude?,
 //! lines_before?, lines_after?}`: a regular expression over one source, or
-//! over every source when none is named, each line under its source.
+//! over every source the caller may read when none is named, each line under
+//! its source.
 //! `source: "cluster"` is what the worker's `cluster_logs` answers; `exclude`
 //! and the context are the cluster's.
 
 use futures::future::join_all;
 use serde_json::{json, Value};
 
-use super::{cluster_text, search_properties, site_entry, sites, Source};
+use super::{cluster_text, permitted, search_properties, site_entry, sites, Source};
 use crate::mcp::ops_tools::OpsCall;
 use crate::mcp::tools::cluster_logs::{context_properties, merge, render};
 use crate::mcp::tools::{string, Answer, Ctx};
@@ -52,6 +53,9 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
         },
         None => None,
     };
+    if let Some(Err(why)) = source.as_ref().map(|s| permitted(call, s)) {
+        return Answer::error(why);
+    }
     match source {
         Some(Source::Cluster) => cluster_text(call, args).await,
         Some(Source::Site { site, sub }) => {
@@ -59,8 +63,10 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
             Answer::ok(render(&json!({"members": [entry]})))
         }
         None => {
-            let cluster = cluster_text(call, args).await;
-            let mut out = vec![cluster.text];
+            let mut out = Vec::new();
+            if permitted(call, &Source::Cluster).is_ok() {
+                out.push(cluster_text(call, args).await.text);
+            }
             match sites(call).await {
                 Ok(names) => {
                     let entries =
@@ -70,6 +76,9 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
                     }
                 }
                 Err(e) => out.push(format!("(the sites could not be listed: {e})")),
+            }
+            if out.is_empty() {
+                return Answer::error("there is no log you may read: they are an Admin's");
             }
             Answer::ok(out.join("\n\n"))
         }

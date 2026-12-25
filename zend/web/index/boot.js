@@ -353,8 +353,8 @@
   // seeds synchronously, the live adapter fetches GET /v1/conversations. Either
   // way we pick an active conversation (prefer hydrated, else first) + hydrate.
   //
-  // The log stream (`/ws/logs`) is any signed-in caller's, so the boot screen's
-  // log panel opens it only once one is known — see `loadAccess` — rather than
+  // The log stream (`/ws/logs`) is an admin's, so the boot screen's log panel
+  // opens it only once the caller is known to be one — see `loadAccess` — rather than
   // retrying a refused socket for the life of the page.
 
   // `prefetched` is a list request already in flight (the first load asks for
@@ -418,7 +418,7 @@
   const ADMIN_ROLES = { admin: 1, creator: 1 };
   function loadAccess() {
     Promise.resolve(API.getMe()).then((me) => {
-      if (me && me.role !== 'unauthenticated' && !logUnsub) {
+      if (me && ADMIN_ROLES[me.role] && !logUnsub) {
         logUnsub = API.subscribeLogs((line) => addLog(line));
       }
       if (me && ADMIN_ROLES[me.role] && !ACCESS.admin) {

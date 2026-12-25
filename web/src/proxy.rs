@@ -35,7 +35,8 @@ use hyper_util::rt::TokioIo;
 use tokio::io::copy_bidirectional;
 
 use crate::asset::relay_cache;
-use crate::auth::Identity;
+use crate::auth::gateways::{GATEWAY_HOP, GATEWAY_HOP_VALUE};
+use crate::auth::{cookie, Identity};
 use crate::cluster::{transport, tunnel};
 use crate::config::Cache;
 use crate::errors::{self, Problem};
@@ -78,6 +79,8 @@ pub const IDENTITY_HEADERS: [&str; 9] = [
     "x-tokera-email",
     "x-tokera-name",
     "x-tokera-picture",
+    // Nothing sets this and nothing reads it. It is cleared because its name
+    // says proof, and a client's word under it must reach no one.
     "x-tokera-assertion",
     // What a bearer token was granted, as the game's API reads it
     // (`docs/battlecities_app.md` §6): a caller that set it would be naming
@@ -137,8 +140,6 @@ pub struct Forward<'a> {
     pub want_html: bool,
     /// Who the gateway decided this request is, if anyone.
     pub identity: Option<&'a Identity>,
-    /// The signed session token, for a daemon that verifies rather than trusts.
-    pub assertion: Option<&'a str>,
     /// Whether the public entrance to this gateway is https, for
     /// `X-Forwarded-Proto`.
     ///
@@ -258,27 +259,28 @@ pub async fn forward(f: Forward<'_>, req: Request) -> Response {
             let said = HeaderValue::from_str(granted).unwrap_or(HeaderValue::from_static(""));
             headers.insert(header::HeaderName::from_static(SCOPE_HEADER), said);
         }
-        // Not to a member: no daemon reads it, and it is a replayable session
-        // token (§5.1).
-        if let (To::Url { .. }, Some(v)) = (
-            &f.to,
-            f.assertion.and_then(|t| HeaderValue::from_str(t).ok()),
-        ) {
-            headers.insert(header::HeaderName::from_static("x-tokera-assertion"), v);
-        }
     }
     match &f.to {
         // The daemon at the configured URL serves this itself, whatever its
-        // own link to the cluster says (§5.8).
+        // own link to the cluster says (§5.8), and reads this gateway's word
+        // for the caller off a hop no page can claim to be ([`GATEWAY_HOP`]).
+        // The visitor's session is replayable on every site, so it goes no
+        // further than here; the upstream's own cookies are its own.
         To::Url { .. } => {
             headers.insert(
                 header::HeaderName::from_static(DUMB_HOP),
                 HeaderValue::from_static(DUMB_HOP_VALUE),
             );
+            headers.insert(
+                header::HeaderName::from_static(GATEWAY_HOP),
+                HeaderValue::from_static(GATEWAY_HOP_VALUE),
+            );
+            cookie::strip_own(&mut headers);
         }
-        // The session cookie is the same replayable token, and nothing a member
-        // serves reads a cookie (§5.1).
+        // Nothing a member serves reads a cookie (§5.1), and its socket is what
+        // says the gateway sent this.
         To::Member { .. } => {
+            headers.remove(GATEWAY_HOP);
             headers.remove(header::COOKIE);
             if let Some(node) = f.from_member {
                 if let Ok(v) = HeaderValue::from_str(&format!("{node:016x}")) {
