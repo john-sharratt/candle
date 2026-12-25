@@ -13,7 +13,7 @@ use super::matching::{normal, LENGTH_SLACK_MS};
 
 /// The words that make a bracket, or what follows ` - `, say which version a
 /// track is; without one it names a guest, or is part of the title.
-const TELLS: [&str; 30] = [
+const TELLS: [&str; 32] = [
     "remix",
     "mix",
     "mixed",
@@ -44,6 +44,8 @@ const TELLS: [&str; 30] = [
     "nightcore",
     "demo",
     "commentary",
+    "reprise",
+    "vip",
 ];
 /// The words that say a track is made anew of another: such a one is told by
 /// whose it is, and never by its length.
@@ -464,6 +466,14 @@ mod tests {
         }
         let both = [remix.clone(), plain.clone()];
         assert_eq!(taken(&plain, &both), Some((plain.path.clone(), Why::Same)));
+        let hole = cut("Black Hole - Original Mix", "Craig Connelly", 420);
+        let reprise = cut("Black Hole (Reprise) (Extended Mix)", "Craig Connelly", 555);
+        assert_eq!(taken(&hole, &[reprise]), None);
+        let ever = cut("If We Ever", "High Contrast", 320);
+        assert_eq!(
+            taken(&ever, &[cut("If We Ever (VIP)", "High Contrast", 317)]),
+            None
+        );
         let radio = cut("Freed From Desire - Radio Edit", "Gala", 213);
         let mixx = cut("Freed From Desire (Full Vocals Mixx)", "Gala, Molella", 255);
         assert_eq!(taken(&radio, &[mixx]), None);
