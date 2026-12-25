@@ -111,6 +111,7 @@ zen:
   host: code.tokera.com
   key_file: web/secrets/zenj.key
   night: 2026-12-31
+  delete_after_idle_min: 60 # Zen deletes a night's conversation this long after its last turn
 
 screens:
   presets: D:/zenj/presets

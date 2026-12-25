@@ -645,10 +645,14 @@ one recording from any service is one rank.
 Zen is asked through the gateway's `/v1/chat/completions`, as the service `zenj` — a service key,
 as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools and
 no thinking, on one conversation for the night (`mcp:<zenj's key>:zenj/2026-12-31`, the night
-named in `zenj.yaml`). Every choice and its reason therefore stays in Zen's memory of the night.
+named in `zenj.yaml`). Every choice and its reason therefore stays before Zen while the night runs.
 A conversation zend fails a turn on (a 500: one archived, its state gone) fails every turn after, so
 ZenJ asks again at once on a fresh one, `…-2`, and goes on with it; each question carries what has
-played.
+played. Every turn asks that its conversation be deleted once idle (`delete_after_idle_min`,
+`zenj.yaml`'s `zen`, an hour by default): zend records it and deletes the conversation that long
+after its last turn, whether or not ZenJ is still running (`zend/src/idle_delete.rs`). A night or a
+rehearsal therefore leaves nothing behind, and a turn after a longer pause finds its conversation
+gone (a 410) and goes on to the next number in the same way.
 The id names ZenJ as its owner: zend opens a conversation to a caller below an admin only when
 its id names them (`zend/src/mcp/ownership.rs`), and `service:zenj` is a user, so a plain id is
 answered `404`. The key is made once on BlackWorld, **before the

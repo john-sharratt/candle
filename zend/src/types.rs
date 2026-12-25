@@ -226,6 +226,12 @@ pub struct ChatCompletionRequest {
     /// the question. Absent, provenance chooses.
     #[serde(default)]
     pub knowledge_base: Option<Vec<String>>,
+    /// Delete this conversation once it has had no turn for this many minutes
+    /// (`crate::idle_delete`): for a program whose conversations nobody comes
+    /// back to. Recorded on the conversation, so later turns need not repeat
+    /// it. Absent, it is kept until somebody deletes it.
+    #[serde(default)]
+    pub delete_after_idle_min: Option<u32>,
 }
 
 /// The request's `response_format`.
