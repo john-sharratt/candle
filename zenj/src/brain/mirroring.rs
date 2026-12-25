@@ -112,7 +112,9 @@ impl Ground for MirrorDesk {
 
     fn search(&mut self, words: &str) -> Result<Vec<Cut>, String> {
         let found = self.worker.run(WHO, |h| {
-            look_for(h, &mut self.screen(), self.job.source, words).map_err(|f| f.to_string())
+            self.screen()
+                .past_dialogs(|s| look_for(h, s, self.job.source, words))
+                .map_err(|f| f.to_string())
         })?;
         let all = found.len();
         let cuts: Vec<Cut> = found.into_iter().filter_map(cut).collect();
@@ -128,7 +130,9 @@ impl Ground for MirrorDesk {
     fn add(&mut self, words: &str, path: &str) -> Result<(), String> {
         let list = (self.job.source, self.playlist.as_str());
         self.worker.run(WHO, |h| {
-            add_found(h, &mut self.screen(), list, words, path).map_err(|f| f.to_string())
+            self.screen()
+                .past_dialogs(|s| add_found(h, s, list, words, path))
+                .map_err(|f| f.to_string())
         })
     }
 

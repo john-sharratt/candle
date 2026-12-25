@@ -241,6 +241,27 @@ fn what_rekordbox_opens_with_is_cleared() {
     assert_eq!(d.ui.answered, ["Yes"]);
 }
 
+/// **Work a dialog came up in is done once more, the dialog cleared**; any
+/// other fault is its answer.
+#[test]
+fn work_goes_on_past_a_dialog() {
+    let mut d = drive();
+    let update = || Dialog::new("Update", &["A new version is out"], false, &["OK"]);
+    d.ui.dialogs.push(update());
+    let mut done = 0;
+    let came = d.past_dialogs(|d| {
+        done += 1;
+        d.open_playlist(Source::Tidal, "NYE Next")
+    });
+    assert_eq!((came, done), (Ok(Some(1)), 2));
+    let mut tried = 0;
+    let came = d.past_dialogs(|_| {
+        tried += 1;
+        Err::<(), _>(Fault::NoEffect("x".into()))
+    });
+    assert_eq!((came, tried), (Err(Fault::NoEffect("x".into())), 1));
+}
+
 /// **rekordbox at work is waited out, never cancelled**: the STEMS data
 /// downloading, whose one button is Cancel; one that takes longer than a
 /// caller waits is said, and left to go on.

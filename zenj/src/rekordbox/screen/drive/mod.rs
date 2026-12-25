@@ -314,6 +314,22 @@ impl<U: Ui> Drive<U> {
         Ok(!dialogs(&v.windows).into_iter().any(|x| x == d))
     }
 
+    /// `work` done, and once more when a dialog came up in it: rekordbox
+    /// reading a service again shows one of its own accord, which is waited
+    /// out ([`Drive::dismiss`]).
+    pub fn past_dialogs<T>(
+        &mut self,
+        mut work: impl FnMut(&mut Self) -> Result<T, Fault>,
+    ) -> Result<T, Fault> {
+        match work(self) {
+            Err(Fault::Dialog { .. }) => {
+                self.dismiss()?;
+                work(self)
+            }
+            came => came,
+        }
+    }
+
     /// Every dialog in front closed; their titles. A modal one holds the
     /// others up — their crosses do nothing, and Escape meant for one of them
     /// is the modal one's — so those of [`ANSWERS`] are answered before any
