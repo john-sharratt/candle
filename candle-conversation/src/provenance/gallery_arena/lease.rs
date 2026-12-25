@@ -14,8 +14,8 @@
 //!
 //! All four are sequentially consistent, so the two cannot miss each other. A
 //! change that came first is seen by the scan, whose index no longer matches the
-//! count, and it checks every turn under the residency lock — the same check as
-//! ever, now paid only when something changed. A scan that came first is seen by
+//! count, and it checks every turn under the residency lock — a check
+//! paid only when something changed. A scan that came first is seen by
 //! the change. A new upload touches no turn an index names and counts nothing.
 //!
 //! An index leaving the cache is the same handshake on [`ScanHold::retired`]: a

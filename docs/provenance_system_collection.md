@@ -219,11 +219,10 @@ shares are checked (`apply_build.rs:533-557`).
 
 ## 5. Sealing a member
 
-> **Superseded by `docs/placed_section_layout.md` §3.1b, §3.5b, §3.5c when
-> built:** a section is sealed behind the prompt, its section's empty range
+> **Superseded by `docs/placed_section_layout.md` §3.1b, §3.5b, §3.5c:**
+> a section is sealed behind the prompt, its section's empty range
 > and the earlier sections of its own file, its file's chain ending at the
-> range's top, and its text is `file_read`'s page of that range. This section
-> describes the members the running ingest seals.
+> range's top, and its text is `file_read`'s page of that range.
 
 A member's K/V is sealed **behind the system prompt before the collection**
 plus the **earlier chunks of its own file**. That prefix is the base
@@ -257,7 +256,7 @@ last closing fence, as the close row (§6.2).
 
 ## 6. The seed chain and the close row: the recurrent state
 
-> **Superseded by `docs/placed_section_layout.md` §3.5b when built:** the
+> **Superseded by `docs/placed_section_layout.md` §3.5b:** the
 > seed chain is removed. The seed's files are mandatory sections of the
 > knowledge base, sealed alone like every other, and no recurrent state is
 > run over them; the conversation starts from the prompt checkpoint.
@@ -766,7 +765,7 @@ records the change here.
 |---|---|
 | D1 | `FileKey(u64)` is the first 8 bytes of `content_hash` over the content key `v{N}:{path}@{blob}` (a folder: `@{listing hash}`); the path and blob live on the file's record. `ChunkKey { file: FileKey, lines: LineSpan { first, last } }`, 1-based and inclusive, the spans `file_read` pages report. |
 | D2 | The pieces (`candle-conversation/src/files/render.rs`): `files_open` `"\n# Knowledge Base\n\n"`; heading `"## The content from {path}:\n\n```\n"`; a chunk's text, every line ending its `\n`; gap `"...\n\n"`; `closing_join` `"```\n\n"` when another file follows, `closing_last` `"```\n"` for the last. Nothing that follows a chunk opens with a newline: Qwen's pre-tokenizer joins a line's punctuation and the newlines after it into one pre-token, so a piece opening on `\n` would merge with the chunk's last `\n` across the seam. The test `tests/knowledge_pieces_real_vocab.rs` holds every cut on all eight cached Qwen vocabularies, Flash-Next's included. Two bytes differ from Q1's text as the probe wrote it: a file whose text ends in a newline has no blank line before its closing fence, and a gap has one newline before its dots where Qwen-Agent's separator has two. The probe now renders through the same code. |
-| D3 | A chunk is whole lines, up to `PAGE_LINES`, its last line given a `\n` when the file's has none. Every cut is checked against the tokenizer — the tokens of the joined text equal the two parts' tokens joined — and a cut whose seam tokenizes differently moves forward a line at a time until it does not, the chunk running to the end of the file when no cut holds (`files::cut_lines`). Superseded when built by `placed_section_layout.md` §3.5c: the cut is `file_read`'s page, its text `file_read`'s, with a `...` marker after every section but the last. |
+| D3 | A chunk is whole lines, up to `PAGE_LINES`, its last line given a `\n` when the file's has none. Every cut is checked against the tokenizer — the tokens of the joined text equal the two parts' tokens joined — and a cut whose seam tokenizes differently moves forward a line at a time until it does not, the chunk running to the end of the file when no cut holds (`files::cut_lines`). Superseded by `placed_section_layout.md` §3.5c: the cut is `file_read`'s page, its text `file_read`'s, with a `...` marker after every section but the last. |
 | D4 | A member is sealed behind the default branch's birth prefix up to and including `files_open` (`Sequence::birth_prefix`'s sections before the `files` collection: no collection member, no `depends_on` section, so no tool and no journal; never the seed or the close, which come after). Its K/V prefix is the prefix its recurrent start was computed over. |
 | D5 | A file is a chain: heading → chunk 1 … chunk N, sealed behind D4's prefix, each continuing the one before (its recurrent state run on from the predecessor's end, so a chunk's K/V is computed as the continuation of its file). Gap and the two closing pieces are shared singletons sealed behind D4's prefix. The seed is not members: it is one section of the prompt (§6.2b). Its files are also ordinary files, so each is calibrated behind itself. |
 | D6 | `files_open` is a fixed section of the dialogue's prompt and always emits: an empty knowledge base is the heading alone. Every conversation opens on the branch checkpoint (§6.2b). A prompt without a `files` collection is unchanged. |

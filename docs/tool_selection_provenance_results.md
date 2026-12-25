@@ -1,14 +1,22 @@
 # Tool-selection provenance — results
 
-**Status:** shipped, 2026-07-06. Live harness: the `belief-*` subcommands of
-`candle-conversation/examples/substrate_inspect/` (`belief-eval`, `belief-probe`,
-`belief-dissect`, `belief-sweep`, `belief-decay`) — load-once, model-free, run on CPU against
-the workspace `substrate/substrate.log`. Companion to the idea catalogue in
-[`tool_selection_provenance_ideas.md`](tool_selection_provenance_ideas.md). §§1–22 are the
+**Status:** shipped, 2026-07-06, and a measurement record since. The vote, the needle gate,
+the belief and the selection policy it arrived at run in the engine
+(`candle-conversation/src/provenance/{vote_law,tally,belief,selection}.rs`,
+`projection/policy.rs`); the folded signature and the CPU scorer it measured them on do not.
+The signature is version 2 — three unfolded layers, 256 bytes a token
+(`provenance/sig_v2/`, [`provenance_signature_v2.md`](provenance_signature_v2.md)) — and the
+scan runs on the GPU over the gallery arena
+([`provenance_selection_v2.md`](provenance_selection_v2.md)). The harness that produced the
+numbers was the `belief-*` subcommands of `candle-conversation/examples/substrate_inspect/`
+(`belief-eval`, `belief-probe`, `belief-dissect`, `belief-sweep`, `belief-decay`) —
+load-once, model-free, run on CPU against the workspace `substrate/substrate.log`; they read
+the folded record and went with it. Companion to the idea catalogue in
+[`tool_selection_provenance_ideas.md`](archived/tool_selection_provenance_ideas.md). §§1–22 are the
 research record that led here; the shipped design is §23–§24.8, summarised next.
-**§25 (added 2026-08-02):** the content-axis generalization — harness
-`candle-conversation/examples/selection_experiments.rs` over the checked-in selection-replay
-fixture; overturns additive fusion and tail-only probing for content collections
+**§25 (added 2026-08-02):** the content-axis generalization — measured by
+`candle-conversation/examples/selection_experiments.rs` over a selection-replay fixture,
+neither of which the repository carries now; overturns additive fusion and tail-only probing for content collections
 (`content_gated` fusion + question-anchored probe, both targets #1), confirms tools stay
 additive, and feeds the design in
 [`provenance_adaptive_projection.md`](provenance_adaptive_projection.md).
@@ -17,26 +25,35 @@ additive, and feeds the design in
 
 ## ★ Shipped production design (§23–§24.8)
 
-**The mechanism in the daemon today.** Blind (no labels, no per-request tuning); the query is a
-window the model generates itself; runs on the sign/popcount path.
+**The mechanism as shipped.** Blind (no labels, no per-request tuning); the query is a
+window the model generates itself; measured on the sign/popcount path. Steps 2, 3, 5 and 6
+are the engine's today; step 1's signature and step 4's scorer are the ones measured here,
+since replaced as each says.
 
-1. **Signature** — each token's `sign(Q)` over all heads/layers is folded to a compact
-   [`WideQSig`]: 3 fold-groups `[46, 1, 1]` (L0–45 absorbs noise; L46, L47 carry tool identity)
-   × 4 KV-heads = 1536 bits. Captured at seal, stored per turn on the substrate (§23).
+1. **Signature** — each token's `sign(Q)` over all heads/layers was folded to a compact
+   `WideQSig`: 3 fold-groups `[46, 1, 1]` (L0–45 absorbs noise; L46, L47 carry tool identity)
+   × 4 KV-heads = 1536 bits, captured at seal and stored per turn on the substrate (§23). The
+   engine's signature is now version 2, three unfolded layers at 256 bytes a token
+   (`provenance/sig_v2/`); the record type keeps the name `WideQSig`.
 2. **Probe** — at each reprojection the **last 256 tokens** of the decode window
-   (`reproject_max_probe_tokens`), folded the same way.
+   (`reproject_max_probe_tokens`), signed the same way.
 3. **Gallery** — past turns whose tags intersect the collection's `tags` (the `tools` collection
    scopes to the tagged calibration corpus); cross-conversation and self-reinforcing.
-4. **Scorer** (`score_provenance_late_fusion`) — per query token, per fold-group, a
+4. **Scorer** — per query token, per fold-group, a
    **`z × margin`** vote for the leading tool: `z` (outlier vs the group's agreement
    distribution) mutes noisy *groups*, `margin` (leader − runner-up tool) mutes generic *tokens*
    (§24.7). Then the **needle gate** keeps only the top **25 %** of tokens by vote magnitude —
-   position-independently isolating the signal from the diffuse haystack (§24.8).
+   position-independently isolating the signal from the diffuse haystack (§24.8). The CPU
+   scorer measured here (`score_provenance_late_fusion`) is gone; the same vote is now cast
+   per signature layer by the GPU scan (`VoteLaw::SINGLE`, `provenance/vote_law.rs`) and the
+   gate is `NEEDLE_KEEP_FRAC` in `provenance/tally.rs`.
 5. **Belief** — `RelLeak` (`acc[t] = max(0, acc[t] − β·max(acc)) + s[t]`, β = 0.40) carries and
    decays belief across a turn's reprojections (§24.5).
 6. **Selection** — `SectionSelector` under `committed_tool_scope`: β 0.40, **min 800 / evict 600**
    (`PolicyPreset::CommittedToolScope`, `candle-conversation/src/projection/policy.rs`; a lowered
-   band of 250 / 187.5 holds for the first 64 decoded tokens), **budget 1..3**, `fix_per_turn` (§24.6). Persisted per turn by `projection_event`, which scores
+   band of 250 / 187.5 holds for the first 64 decoded tokens), **budget 1..3** (§24.6). There is
+   no per-turn pin: a committed tool is held across its `<tool_call>` block by the scheduler
+   suppressing reprojection there (`provenance/selection.rs`). Persisted per turn by `projection_event`, which scores
    the just-sealed turn's stored signature so the record and the self-reinforcing gallery agree.
 
 **Numbers** (leave-one-out over 372 tagged tool turns, 93 tools; chance ≈ Top-1 1.1 %):
@@ -51,8 +68,8 @@ positives**, **58 % exact-1** (only the right tool). The lone Top-5 miss under t
 
 **Honest limit:** all numbers are the **tool** corpus (labelled calibration turns). The design is
 domain-agnostic by construction — the needle gate keys on signal quality, not recency or domain, so
-it should carry to content/code collections — but that case is **not yet measured**; it needs a
-labelled code-section corpus.
+it should carry to content/code collections — that case is measured in §25, which found
+content axes need their own fusion and probe.
 
 ---
 
@@ -717,8 +734,10 @@ PCA-aligned. Storage: 32 B/token × 10 M = 320 MB.
 
 ## 11. Reproduction
 
-**Shipped design (§23–§24.8)** — the `belief-*` subcommands of `substrate_inspect` reproduce every
-current number against a workspace `substrate/substrate.log`:
+**Shipped design (§23–§24.8)** — the `belief-*` subcommands of `substrate_inspect` reproduced every
+number against a workspace `substrate/substrate.log`. They scored the folded signature and were
+removed with it, so these commands no longer run; the version-2 signature's offline
+measurements are `candle-conversation/examples/provenance_gates/`:
 
 ```bash
 cd <workspace>   # holds substrate/substrate.log
@@ -732,7 +751,7 @@ $E belief-decay   --chunk 64                # §82: recency decay vs quality wei
 ```
 
 **Research record (§1–§22)** was produced by `zend/examples/tool_provenance_research.rs` and
-`calibrate_alignment/`. The former (a coordinate-ascent sweep over the `ScoreConfig` space below)
+`calibrate_alignment/`. The latter's sources remain in `zend/examples/calibrate_alignment/`. The former (a coordinate-ascent sweep over the `ScoreConfig` space below)
 was retired when the design locked; the harness loaded the substrate once (~seconds for 8.5 GB),
 cached all probes + defs in RAM, and ran the reference scorers, family table, oracles, controls,
 confusion, and lock-on simulation in one rayon-parallel pass with a deterministic xorshift seed.
@@ -1108,8 +1127,8 @@ tool numbers here use the weaker mean-whole recipe for an apples-to-apples 2×2)
 **Status:** measured, 2026-06-25. Harness: `zend/examples/calibrate_alignment/`
 (windowed-probe lanes; production `WhitenedK` for the memory lane). §16–18 built the
 **cross-domain** map (call → definition). This section adds the **second model** the
-codebase already ships — [`WhitenedK`](../candle-conversation/src/provenance/gather/memory.rs),
-a *same-domain* match — and shows the two are **orthogonal retrieval modes**, how to fuse
+codebase shipped at the time — `WhitenedK` (`candle-conversation/src/provenance/gather/memory.rs`,
+since removed), a *same-domain* match — and shows the two are **orthogonal retrieval modes**, how to fuse
 them without bleeding the calibrated signal, and why the same-domain lane is essential.
 
 > **One-line answer.** Provenance gather has **two lanes, not one**. The **catalog lane**
@@ -1711,7 +1730,9 @@ from an initial 21.7 s needed two things: (1) the per-group inner popcount must 
 **compile-time-constant width** (`0..8`, not `0..gw`) so it vectorizes (2.4× alone), and (2)
 **fewer groups** cut the per-pair bookkeeping (argmax + sum/sumsq) that dominates once the
 popcount is cheap. Next order of magnitude: GPU or LSH/kNN indexing. This 1536-bit folded
-signature **replaces the wide-Q record** in the substrate.
+signature **replaced the wide-Q record** in the substrate, and was itself replaced by the
+version-2 signature — three unfolded layers, 256 bytes a token, scanned on the GPU
+(`docs/provenance_signature_v2.md`).
 
 ## 24. From per-projection scoring to a per-conversation online tool belief
 
@@ -1838,8 +1859,8 @@ strength immediately before B) is harsher than a real decode trajectory, so pres
 single-intent accuracy is the safer bet; β rises toward 0.50 if abrupt topic drift proves
 common. Tool-5 stays ~100 on both regimes throughout — only Tool-1 is contested, and RelLeak
 is the frontier for a scale-free, single-parameter, additive belief-update. It is implemented
-as `ToolBelief` in `candle-conversation/src/provenance/`, fed by the per-tool aggregation of
-`score_provenance_late_fusion` on the live reprojection path.
+as `ToolBelief` in `candle-conversation/src/provenance/belief.rs`, fed on the live reprojection
+path by the per-tool tally of the scan's votes (`provenance/tally.rs`, `gather::belief_step`).
 
 ### 24.6 The selection policy — thresholds, budgets, fix (§80.2)
 
@@ -1854,6 +1875,9 @@ belief with a per-section [`SectionPolicy`] and per-group [`GroupBudget`]:
 - **`fix_per_turn`** — a section selected while in the assistant block is *pinned*: immune to
   eviction and budget displacement until `turn_end()`. Pinning is **bounded by the budget** —
   a section can only pin if the group's projected set has room, so pins never exceed `max`.
+  (Measured below; the selector no longer has it. Selection re-evaluates on every
+  reprojection, and a committed tool is held across its `<tool_call>` block by the scheduler
+  suppressing reprojection there.)
 - **`GroupBudget { min, max }`** per collection / substrate layer — `max` keeps the strongest
   members (pinned first, then by score); `min` force-fills from the top even below `min_score`.
 
@@ -1917,8 +1941,9 @@ agreement *per tool*, and weight the leader's vote by its lead over the runner-u
 family ties votes ~0. The vote becomes `z × margin`. This lifts the leave-one-out corpus from
 **96.0 → 97.6 Tool-1, 99.7 → 100.0 Tool-3/Tool-5** with no family regression, closing the lone
 Top-5 miss. The margin also auto-mutes the noise fold-group L0–45 (near-zero margin there), so no
-group selection is needed. Implemented in `score_provenance_late_fusion`
-(`candle-conversation/src/provenance/scan.rs`).
+group selection is needed. It was implemented in `score_provenance_late_fusion`
+(`candle-conversation/src/provenance/scan.rs`); the vote is now the scan kernel's, named by
+`VoteLaw::SINGLE` (`candle-conversation/src/provenance/vote_law.rs`).
 
 ### 24.8 The needle gate (§82)
 
@@ -1951,7 +1976,8 @@ Validated only on tools so far — the content case awaits a labelled code-secti
 
 **Measured 2026-08-02.** Harness: `candle-conversation/examples/selection_experiments.rs`
 (experiment rounds `1|2|3` by CLI arg; pure CPU over stored sigs, deterministic, ~40 s/round)
-over the checked-in fixture `candle-conversation/tests/selection_replay_data/` — captured from
+over the fixture `candle-conversation/tests/selection_replay_data/` (the example, the fixture
+and `tests/selection_replay.rs` held folded signatures and are no longer in the repository) — captured from
 the live daemon before the startup integrity repair: **624 sig blobs / 229 862 tokens**, 30
 dialogue turns across 6 conversations with all **310 recorded projection points**, target
 galleries `models/builder.rs` (42 exchanges), `repo_map` (177 cluster turns), `tool` (190 turns,
@@ -2243,9 +2269,9 @@ and dilutes the ranking where the whole window was already right.
 So the phase lens is **not in the engine**. It shipped off-by-default and was then removed
 outright: an off-by-default second scoring path costs correctness attention on every change to
 the path that IS used, and the gallery walk paid to build spans for every exemplar on every
-reprojection whether or not any node had named a phase. `turn_layout::phase_span_of` remains,
-and the offline harness below re-runs this A/B on any corpus without the engine carrying it —
-see `provenance_score_normalization.md` §3.4 for the removal record.
+reprojection whether or not any node had named a phase. `turn_layout::phase_span_of` remains;
+the offline harness below, which re-ran this A/B on any corpus without the engine carrying it,
+went with the folded signature — see `provenance_score_normalization.md` §3.4 for the removal record.
 
 §20.3's number does not transfer: it measured a CCA-rotated call→def routing, not this BDP
 self-retrieval, and the phase ordering it found is a property of that pipeline.

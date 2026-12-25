@@ -16,6 +16,8 @@
 //! - [`records`] — the file records in the substrate;
 //! - [`replaced_members`] — the members a file's new seal replaced, released
 //!   once its record is written;
+//! - [`sealing_build`] — which build sealed a record, and whether this
+//!   process yields to it;
 //! - [`section_groups`] — the parts of a file spanning more than one
 //!   section, which promote together;
 //! - [`section_header`] — the header a section opens on: its file, its lines,
@@ -29,7 +31,9 @@
 //! - [`tool_free`] — whether a seed document mentions calling a tool, which
 //!   keeps it out of a turn with no tools;
 //! - [`unit_sections`] — one unit's sealed sections, decoded, for the
-//!   substrate inspector.
+//!   substrate inspector;
+//! - [`workspace_map`] — the section ahead of the knowledge base that names
+//!   each repository and its main files.
 
 pub mod crowded_reseal;
 pub mod headed;

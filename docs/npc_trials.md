@@ -99,29 +99,30 @@ conversation, no journal entry is kept, no mission advances. A running
 character's context changes under the trials, and the second of two
 identical trials would be answered from a different history.
 
-The world's own clock still runs. A test world whose trials must not cross a
-day boundary has its clock paused (`PUT /v1/world/:wid/time`), because the
-day names the character's conversation (§2).
+The world's own clock still runs. A test world whose trials must read one
+world time has its clock paused (`PUT /v1/world/:wid/time`); the character's
+conversation is its trunk, which does not roll with the day (§2).
 
 ## 2. The character's own frame
 
 With no `frame`, the trial reads what the character's next turn would read:
 its system prompt under the mind's projection, its pinned identity, mission
-and journal sections, and the selected history of its day's conversation.
-It then answers on an **ephemeral fork** of that conversation's slot
+and journal sections, and the selected history of its trunk, the one
+conversation it lives in (`docs/fork_and_merge.md` §11.3). It then answers on an **ephemeral fork** of that conversation's slot
 (`Sequence::unsealed_asker`, as `Minds::ask` does). The fork is never sealed,
 so the turn and the answer are gone when it ends.
 
 A suspended character has let its conversation go (`Minds::let_go`). The
 first trial opens it the way the character's own next turn would, through the
-one function that turn opens it by (`Minds::resident_for`): for the world's
-day and the character's chapter, rejoining the day's conversation from the
-log or minting it, and rolling a conversation of another day or chapter over.
+one function that turn opens it by (`Minds::resident_for`): rejoining the
+trunk's newest generation from the log when it was written under the frame
+the process runs, or opening the next generation, which continues the last
+from its last sealed turn (`Minds::open_conversation`).
 That function holds a lock per character while it opens, so a trial on a
 character resumed as it opens never adopts a second conversation over the
-first's slot. The trial reads the chapter from the sim and does not close
-one: closing a chapter writes the journal, which is the character's own
-turn's business. The conversation stays open for the trials after it, and
+first's slot. The trial does not close a chapter: closing one writes the
+journal, which is the character's own turn's business
+(`Runtime::close_chapter`). The conversation stays open for the trials after it, and
 for the character's first turn once it is resumed, which carries on in it.
 
 **Every trial reads one context.** The selection is prepared once for the
@@ -180,8 +181,8 @@ difference.
 | `npcd/src/engine/trial.rs` | The body and its checks, `TrialRefused`, the answer, and reading the call back |
 | `npcd/src/engine/trial_api.rs` | The route and its refusals |
 | `npcd/src/suspend.rs` | `not_suspended`, the 409 for a character that takes turns |
-| `npcd/src/engine/runtime/trial.rs` | `Runtime::trial`: the character's persona, surroundings, day and chapter, then the decode |
+| `npcd/src/engine/runtime/trial.rs` | `Runtime::trial`: the character's persona and surroundings, then the decode |
 | `npcd/src/engine/mind/trial.rs` | `Minds::trial_own` (the fork, its selection prepared once, the conversation let go after the last trial) and `Minds::trial_given` |
-| `npcd/src/engine/mind/conversation.rs` | `Minds::resident_for`: opening a character's conversation, one opening a character at a time |
+| `npcd/src/engine/mind/conversation.rs` | `Minds::resident_for`: opening a character's trunk, one opening a character at a time |
 | `npcd/src/engine/mind/think.rs` | `Minds::prepare_waiting`: a selection prepared waiting for journal entries still sealing |
 | `npcd/src/engine/prose.rs` | `decode_framed`: a throwaway turn after a history, under its caller's grammar, opening and sampling |

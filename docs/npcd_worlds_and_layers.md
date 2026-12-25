@@ -87,7 +87,7 @@ So:
 
 That is the whole mechanism. Untagged content is the shared corpus; tagged
 content is scoped. Craft is ingested untagged, canon is ingested with its
-world's tag, and no exclusion list is needed anywhere.
+layer's tag (§6), and no exclusion list is needed anywhere.
 
 `SelectionPolicy`'s doc comment used to say the opposite — *"an empty `tags`
 list means all projections in scope"*. It was wrong, and not harmlessly: under
@@ -152,7 +152,8 @@ nothing to obtain — it is a consequence of ingesting craft once, untagged.
 
 **Canon does not, and should not.** Turns are identity-addressed by
 `(timeline, index)`. Two identical canon turns in different timelines are
-different streams. Since canon is world-exclusive there is nothing to share.
+different streams. Each canon document is ingested once, as one turn every
+reader draws on (§1), so there is nothing further to share.
 
 ### The condition, which is easy to lose
 
@@ -192,8 +193,7 @@ arise. `beliefs`, `relationships` and `agency` are not ingested from disk
 (`LIFE_DERIVED`): a life story produces them.
 
 > **Replaced design.** Canon was to live under `layers/world/<world-slug>/` with
-> the slug derived from the path as the tag (as `repo_scan::dir_tags` does for a
-> repository's directories), and an underivable tag was to be a hard error so a
+> the slug derived from the path as the tag, and an underivable tag was to be a hard error so a
 > document could never fall through to untagged and become readable from every
 > world. With no per-world tag there is no such failure; per-world separation of
 > canon is a matter of what a character's bearing draws on.
@@ -288,8 +288,8 @@ first, `memory` last); there is no lazy per-world ingest.
 
 **Re-ingest.** A changed document is reconciled by the ledger at start:
 the old turn is tombstoned and the new content ingested as a fresh turn
-(`engine/watcher.rs`). I found no path that re-ingests a document into a
-running engine on save; that remains unbuilt.
+(`engine/watcher.rs`). No path re-ingests a document into a running engine on
+save.
 
 **Where a document lands, and who can read it.** Two rules decide whether a
 shared document ever reaches a character, and both were broken at once, so the
@@ -354,8 +354,7 @@ story-desk in 2950 — eras 1 (best 2349 eras/the-tower-age), …`).
 | `group_turns` masks by timeline only | `projection/resolver/targeted_read.rs` impl |
 | sections are content-addressed | `persistence/content_hash.rs` `section_stream_id(ContentAddress)` |
 | turns are identity-addressed | `persistence/content_hash.rs` `turn_stream_id(timeline, index)` |
-| ingest carries per-turn tags | `TurnSink::insert_prefill_turn(.., tags)` (`zend/src/raw_read/mod.rs`) |
-| a path already becomes a tag | `dir_tags` (`zend/src/repo_scan/ingest_plan.rs`) |
+| ingest carries per-turn tags | `TurnSink::insert_prefill_turn(.., tags)` (`zend/src/turn_sink.rs`) |
 | layer content folder = layer name | `npcd/src/engine/ingest.rs` `sources`: `layers/<name>` |
 
 ---

@@ -11,7 +11,8 @@ index, an MoE expert-streaming pipeline, and an on-disk conversation substrate
 understand how those pieces fit together and where to find each one in code.
 
 The canonical technical report is [`docs/unbounded_agents.md`](docs/unbounded_agents.md)
-("One Card, One Stack", v2 in preparation; the published v1 is
+("One Card, One Stack", v3 in draft; the published v2 is
+[`docs/unbounded_agents_v2.md`](docs/unbounded_agents_v2.md) and v1
 [`docs/unbounded_agents_v1.md`](docs/unbounded_agents_v1.md)); the root
 [`README.md`](README.md) is a condensed summary, and every measured figure is
 in [`docs/performance.md`](docs/performance.md). This document is the map between that theory and the actual crates,
@@ -136,12 +137,15 @@ FORWARD DISPATCH, per layer                  batched_*.rs (candle-transformers)
    → shared o_proj → shared MoE grouped-GEMM pass (§6) → residual
    ↓
 PROVENANCE CAPTURE, every decode step        candle-conversation/src/provenance/
-   live Q vectors from the R16 KV format → folded WideQSig
-   (raw_store.rs, wide_sig.rs), accumulated across the probe window
+   live Q vectors from the R16 KV format → a 256-byte signature a
+   token over three signed layers (sig_v2/), and the live window's
+   Q as int8 probe rows
    ↓
 RETRIEVAL / RESELECTION, per reprojection
    BDP scan of the probe vs. the resident gallery arena
      (provenance/gallery_arena/, candle-kernels/src/provenance/)
+   → the knowledge base's three phases: phase locks, reverse
+     attention, forward attention (provenance/three_phase/)
    → per-scope normalized scores (candle-conversation/src/normalization/)
    → belief update (provenance/gather.rs, belief.rs)
    → feeds the projection Builder for the NEXT reprojection
@@ -170,13 +174,12 @@ Streaming response back to zend → HTTP client (SSE)
 
 Two structural points are easy to miss reading the code piecewise.
 **Retrieval is decode-time, not query-time-once**: the provenance scan runs
-continuously as the model generates (`docs/attention_provenance.md` §5,
-"Speculative Context Decode") — a probe session runs a few tokens ahead of
-the kept decode session, its folded Q signatures drive the next scan, and the
-next context window is assembled while the current one is still decoding;
-probe tokens are discarded and never enter the KV cache. **Selection and
+continuously as the model generates (`docs/attention_provenance.md` §5) —
+each reprojection reads the live decode window's Q as int8 probe rows, scans
+them against the resident gallery, and the next context window is assembled
+while the current one is still decoding. **Selection and
 forward execution are decoupled by a full wave**: the scheduler never blocks
-a forward pass on the CPU scan — the scan's result feeds the *next*
+a forward pass on the scan — the scan's result feeds the *next*
 reprojection, which is what keeps the ~9.5 ms scan off the forward's critical
 path.
 
@@ -243,7 +246,7 @@ across the warp.
 
 ```
    GPU VRAM (hot)  ──async──▶  CPU RAM (warm)  ──async──▶  NVMe (cold)
-   full-speed attn             pinned staging pool           redo log
+   full-speed attn             pageable CPU arenas           redo log
 ```
 
 - **Hot** — live `ChunkedKvBacking` arenas in VRAM.
@@ -282,25 +285,28 @@ cognitive-state fingerprint says is relevant." Full design:
 
 ### 5.1 Capture
 
-Every decode step's Q vectors are captured from the R16 KV format
-(`raw_store.rs::extract_q_vector_r16`) and **folded** into a compact
-`WideQSig` (`wide_sig.rs::fold_provenance`, 12 heads × 2 words = 192
-bytes/token) — the "Binary Directional Provenance" signature, the packed
-sign bits of Q itself (bit set ⇔ `Q[i] >= 0`). Retrieval is therefore a
-**decode→decode `Q·Q` consensus**: a query token's folded signature is
-compared against every gallery token's folded signature by sign agreement
-(XNOR + popcount), not against K and with no PCA projection. At turn seal,
-the turn's full signature window is
-gathered (`gather_wide_sigs`, `scheduler/provenance_capture.rs`) and persisted on the
+Every token's Q vectors are captured from the R16 KV format at the model's
+three signed layers and kept **unfolded** in a 256-byte `SigRecord`
+(`sig_v2/record.rs`, [`docs/provenance_signature_v2.md`](docs/provenance_signature_v2.md)):
+a token scale, a scale a head, the token id, 128 shared level bits a layer and
+every head's 256 signs — the "Binary Directional Provenance" signature, the
+packed sign bits of Q itself (bit set ⇔ `q >= 0`) with a level beside them.
+Retrieval is therefore a **decode→decode `Q·Q` consensus**: a query token's
+int8 Q rows (`sig_v2/probe.rs`) are multiplied against every gallery token's
+stored signs and levels, not against K and with no PCA projection. At turn
+seal the capture kernel writes each token's part at each signed layer
+(`sig_v2/gpu_capture.rs`), the host assembles the records
+(`scheduler/provenance_capture.rs`), and the turn's history is persisted on the
 substrate as the `wide_q_sigs` blob (`substrate/`).
 
 ### 5.2 The paged VRAM gallery arena
 
 Re-uploading every candidate turn's signatures on every scan was the
-bottleneck; `provenance/gallery_arena/` fixes this by keeping folded records
+bottleneck; `provenance/gallery_arena/` fixes this by keeping the records
 **resident in VRAM** between reprojections. A turn occupies fixed-size
-group-major pages of `PAGE_TOKENS = 32` tokens (`gallery_arena/pages.rs`; 6 KiB
-for a page holding all three fold groups at the production 24 words a token),
+group-major pages of `PAGE_TOKENS = 32` tokens (`gallery_arena/pages.rs`; 8 KiB
+for a page holding all three signed layers — 10 words a token a layer, signs
+then level bits — and its 2-word-a-token header strip),
 each page one slot of the device's own slot arenas carved from the reservation
 (`gallery_arena/setup.rs`), so an evicted or re-sealed turn releases only its
 slots and an empty arena hands its region back to the span. Like the paged-KV
@@ -308,7 +314,7 @@ slots and an empty arena hands its region back to the span. Like the paged-KV
 device address for each group, the segment prefixes and the probe) and the
 paged BDP kernel reads the resident pages in place (`gallery_arena/scan/`).
 Residency is keyed by stream, so every conversation on the card shares one
-arena, and a group nothing weighs is left out of a page
+arena, and a layer nothing weighs is left out of a page
 ([`docs/gallery_residency.md`](docs/gallery_residency.md)). The warm/cold tiers
 already exist independently (the substrate's `wide_q_sigs` blob and the redo
 log); the arena owns only hot-tier VRAM residency and rebuilds an evicted turn
@@ -325,7 +331,10 @@ probes × 3 layers on the RTX PRO 5000. `bdp_v2_heads.cu` runs the per-head
 passes (phase 1's scaled reading, reverse attention), and `prov_lock_score.cu`
 the fused phase-lock score. Each is held to its CPU reference exactly
 (`sig_v2::gpu_scan_tests`); the ranking of a segment's cases is
-`bdp_vote.cuh`'s.
+`bdp_vote.cuh`'s. `prov_forward_q2k.cu` is phase 3 on the card — questions'
+raw Q against sections' keys held as Q2_K pages beside the signature pages —
+and `prov_dedup_codes.cu` names each token's gallery dedup code
+([`docs/gallery_dedup.md`](docs/gallery_dedup.md)).
 
 ### 5.4 Scoring, normalization, and feeding selection
 
@@ -338,7 +347,11 @@ Design: [`docs/provenance_score_normalization.md`](docs/provenance_score_normali
 Normalized scores update an online per-tool/per-turn belief
 (`provenance/gather.rs::belief_step`, `provenance/belief.rs::ToolBelief`)
 that `projection::Builder`/`resolver/mod.rs` reads on the *next* reprojection to
-decide which turns, sections, and tools are in-window.
+decide which turns, sections, and tools are in-window. The knowledge base's
+files are chosen in three phases (`provenance/three_phase/`,
+[`docs/provenance_selection_v2.md`](docs/provenance_selection_v2.md) §5–§6): the
+phase lock shortlists, reverse attention cuts, and forward attention orders what
+the cut keeps into the budget.
 
 ### 5.5 The immutable summary forest
 
@@ -427,7 +440,7 @@ the build treats a mismatch as a correctness bug, not a tuning knob.
 | `paged-latent/` | Latent (K≡V) attention for the sparse-latent MoE family (`latent_moe/`) |
 | `delta-net/` | DeltaNet decode-step, conv-step and fused prefill-scan kernels for the hybrid recurrent models |
 | `quantized/` | Native quantized matmul (GEMV/GEMM ladder, greedy decomposition), `impl/` and `loader/` subtrees |
-| `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `prov_lock_score.cu` (the fused phase-lock score), shared `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
+| `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `prov_lock_score.cu` (the fused phase-lock score), `prov_forward_q2k.cu` (phase 3's forward attention over Q2_K key pages), `prov_dedup_codes.cu` (the gallery dedup codes), shared `bdp_chunk.cuh`, `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
 | `sampling/` | The fused all-modifier sampling kernel |
 | `simple/` | Small utility kernels, including `kv_migrate.cu` (the tier-migration copy kernel) |
 | `dequant/`, `quantize/`, `convert/`, `mma/` | Format conversion and MMA building blocks shared across the above |
@@ -473,9 +486,9 @@ sequence order decides how it reads). Archived original design:
 
 ### 8.2 Timelines, turns, sections, collections
 
-A **turn** is one user/assistant exchange (or one step of a repo_map folder
-chain, or a code_read file scope — every ingest pipeline produces turns onto
-some layer's group). A **timeline** (`TimelineId`) is a distinct KV-bearing
+A **turn** is one user/assistant exchange. A workspace's folders and files are
+not turns: each is sealed into the knowledge base as placed sections of the
+`files` collection (§9). A **timeline** (`TimelineId`) is a distinct KV-bearing
 projection lineage — a re-scan or fork mints a new timeline rather than
 mutating an old one, keeping provenance normalization scopes (§5.4) and KV
 sharing well-defined. A **section** is a system-prompt fragment; a
@@ -519,25 +532,27 @@ embedded web UI) fronting a `ZendSession` (`session/mod.rs`) that owns the
 per-layer code: `ingest.rs` derives a load plan purely from the schema's
 declared structure (the `Sequence`-selection group is the live dialogue
 layer and is excluded; `repo_map` and `code_reading` are recognised by
-convention; everything else reads ChatML records from a same-named folder).
-Two pipelines matter architecturally: **`repo_scan/`** walks the workspace and
-mints one conversation per directory onto the `repo_map` layer, each explored as
-two `code_read`-shaped tool round-trips — list the folder, then read its
-`README`/module-doc anchor (`zend/src/repo_scan/`) — the last of which **decodes** a
-two-sentence summary of what the folder is for. Keeping every decode's request
-one turn back is what holds it on task; folded into one longer chain the model
-keeps driving the tool loop instead of answering. Both tool responses are produced by running the real tools, so a
-prefilled response cannot drift from what the model sees at runtime. The unit's
-content hash (`DirState`) covers the evidence the turns actually *show* — the
-listed page plus the anchor excerpt — so a refresh re-ingests exactly the
-directories whose shown evidence moved. **`code_read/`** mints one
-conversation per file, parsed (`doc-units/src/carve/`) into scope-aware
-parts each contributing a prefilled `read_file` tool round-trip; files
-ingest **in parallel** (`CODE_READ_PARALLELISM` workers) while scopes within
-one file ingest **serially** (a response turn's summary must decode with its
-call turn in its projected prefix), so the parallelism is across files —
-each worker's scope decodes coalesce into the scheduler's shared multi-session
-batching, amortising the MoE expert load exactly as any other wave.
+convention and ingested from the repositories' branches
+(`zend/src/branch_ingest/`); a layer declaring an `ingest:` block is built from
+the layers below it (`zend/src/layers/`, `docs/zend_layers.md`); everything else
+reads ChatML records from a same-named folder).
+Two pipelines matter architecturally, and both seal what they read into the
+**knowledge base** — the `files` collection (`zend/src/files/`,
+[`docs/provenance_system_collection.md`](docs/provenance_system_collection.md)) —
+as placed sections, not as reading turns in a conversation. **`repo_scan/`**
+seals each folder a branch lists as its listing (`files/listing.rs`) and records
+it as a file's text is. **`code_read/`** keys each file by its path and blob id,
+cuts it into sections where `file_read` pages it (`files/sections.rs`), and seals
+them as members, each section continuing the ones before it in its file
+(`files/ingest.rs`). The file's text is prefilled, never decoded: the one thing
+decoded is the summary a section's header carries (`files/section_header.rs`,
+`files/section_summary.rs`). Each section is sealed under that header, and when
+sections are placed only their headers are computed live, one after another in a
+single run ([`docs/section_scaffold.md`](docs/section_scaffold.md)). A file is
+sealed again only when no record carries its key. Files ingest **in parallel**
+(`CODE_READ_PARALLELISM` workers), each worker's forwards coalescing into the
+scheduler's shared multi-session batching, amortising the MoE expert load
+exactly as any other wave.
 
 **Tools** (`tools/mod.rs`, `tool_def/mod.rs`, YAML specs under `zend-tools/definitions/`) are
 declared data — network sessions (SSH/TCP/TLS/HTTP/SQL), crypto primitives,
@@ -595,14 +610,15 @@ the persistence thread's drain (§4.3). Startup measurement design:
 | Concern | Directory / file |
 |---|---|
 | HTTP API, daemon entry point | `zend/src/api/`, `zend/src/main.rs` |
-| Repo/code ingest | `zend/src/repo_scan/`, `zend/src/code_read/` |
+| Repo/code ingest | `zend/src/repo_scan/`, `zend/src/code_read/`, `zend/src/branch_ingest/` |
+| Knowledge base (files as placed sections) | `zend/src/files/`, `candle-conversation/src/provenance/three_phase/` |
 | Tool catalog | `zend/src/tools/`, `zend-tools/definitions/` |
 | Conversation engine entry point | `candle-conversation/src/engine/mod.rs` |
 | Scheduler / wave loop | `candle-conversation/src/scheduler/run/mod.rs`, `mod.rs` |
 | Projection schema + builder | `candle-conversation/src/projection/` |
 | Substrate (turns/sections storage) | `candle-conversation/src/substrate/` |
 | Summary forest | `candle-conversation/src/summary_tree/`, `tree/` |
-| Provenance capture + BDP scan (host) | `candle-conversation/src/provenance/` |
+| Provenance capture + BDP scan (host) | `candle-conversation/src/provenance/` (signatures in `sig_v2/`) |
 | Provenance gallery VRAM arena | `candle-conversation/src/provenance/gallery_arena/` |
 | Score normalization | `candle-conversation/src/normalization/` |
 | Redo log / tier migration (host) | `candle-conversation/src/persistence/` |

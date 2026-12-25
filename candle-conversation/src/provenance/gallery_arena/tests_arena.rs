@@ -46,7 +46,7 @@ pub(super) mod tests {
         crate::persistence::content_hash::turn_stream_id(1, n as u32)
     }
 
-    /// A turn made resident as most tests read one: held shared, every fold
+    /// A turn made resident as most tests read one: held shared, every layer
     /// group, every token.
     trait Shared {
         fn shared(&self, sid: StreamId, sigs: &[SigRecord], fp: u64) -> Result<Vec<u64>>;

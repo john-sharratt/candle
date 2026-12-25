@@ -421,7 +421,7 @@ impl ZendSession {
     /// the substrate via the normal `code_read` ingest, scoped to **only those
     /// files** (`rel_paths`, workspace-relative, in `conv_id`'s uploads).
     /// Bounded to the uploaded files' work — never a whole-workspace re-ingest
-    /// — so it can't overload the model and is safe under `--skip-code-read`.
+    /// — so it can't overload the model and is safe under `--disable-layer`.
     /// Returns `Ok(true)` when something was ingested, `Ok(false)` for a no-op
     /// (non-code files, or the model not loaded). Per-scope progress streams
     /// into `progress`. Returns `(ingested, failed)` — see

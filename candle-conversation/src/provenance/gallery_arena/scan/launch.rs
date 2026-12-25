@@ -395,7 +395,7 @@ impl GalleryArena {
             };
             if rc != 0 {
                 // Work may already be in flight: drain the stream before the
-                // caller unpins the scanned turns, so the governor never frees
+                // caller unpins the scanned turns, so no eviction frees
                 // pages a running kernel reads.
                 let _ = stream.synchronize();
                 if rc == 1 {

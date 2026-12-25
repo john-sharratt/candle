@@ -109,11 +109,11 @@ impl GalleryArena {
         // **Every scan path binds this arena's context first.**
         //
         // Below here are raw driver calls and FFI that read the *calling
-        // thread's* current device — `tensor_caps` says so explicitly. That
-        // used to be free, because scans only ever ran on threads that already
-        // held the context. The normalization warm-ups moved onto their own
-        // rayon pool, whose workers never bound it, and the whole path failed
-        // with `CUDA_ERROR_INVALID_CONTEXT` — an error that reads like a
+        // thread's* current device — `tensor_caps` says so explicitly. Not
+        // every caller's thread holds the context: the normalization warm-ups
+        // run on their own rayon pool, whose workers never bind it, and
+        // unbound the whole path fails with
+        // `CUDA_ERROR_INVALID_CONTEXT` — an error that reads like a
         // hardware fault and is really a thread that was never introduced to
         // the device. Binding here makes the assumption true for any caller
         // instead of documenting it and hoping.

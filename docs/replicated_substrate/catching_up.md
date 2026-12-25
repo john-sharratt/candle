@@ -284,7 +284,7 @@ From then on, until the process stops, the member relies on §6.3's retransmit a
 ### 7.6 Loading phases
 
 zend's loading steps (`zend/src/loading.rs`) and npcd's `LoadStep`
-(`npcd/src/engine/loading.rs`) each gain two steps after `substrate`:
+(`npcd/src/engine/loading.rs`) each carry two steps after `substrate`:
 
 | id | label | unit | detail shows |
 |---|---|---|---|
@@ -306,8 +306,8 @@ upgrade (§3.5) shows an `upgrading` step instead: the build it is fetching, the
 and its source.
 
 The loading screens are `buildLoadingScreen` (`zend/web/index/boot.js`) and the
-`#boot` list (`web/content/npcd/index.html`). They render the two new steps from
-`completed_labels` and `current` as they render the existing ones.
+`#boot` list (`web/content/npcd/index.html`). They render these two steps from
+`completed_labels` and `current` as they render the others.
 
 ### 7.7 Fault mode: the disk is full
 

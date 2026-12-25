@@ -36,9 +36,12 @@ floor read in one currency. What is built, and what is not:
   `TIER_REFUSALS_BEFORE_FAIL`; §4.11.8), the decode-lease renewal and the batched
   park/resume migration (§4.11.9), and the per-model, per-card width rows (§5
   row 27).
-* **Code that a design removes is still present.** The producer at HEAD is
-  still the residency-estimate pool of §2.3(b); the **Open items** at the end of
-  this document list what stands and what retires it.
+* **The producer is a fixed-width pool.** The residency-estimate pool of
+  §2.3(b) is gone: a pass's folders are sealed as sections of the knowledge base
+  by `READ_WORKERS` workers (`zend/src/repo_scan/pool.rs`,
+  `zend/src/ingest_tuning.rs`), and each section passes the fill. The **Open
+  items** at the end of this document list the code a design above removes that
+  still stands.
 
 Read §4.11 as the target. Where it and the code at HEAD disagree, the list above,
 the status notes inside §4.11 and the Open items are the disagreement.
@@ -76,10 +79,10 @@ neither a count nor a byte budget but a claim through the real allocators
 (§4.11). Its judgement is deleted (§4.11.6); `scheduler/admission.rs` survives as
 the byte arithmetic the fill prices with.
 
-The **producer** is not designed at all. It is a worker pool whose width is a
+The **producer** was not designed at all. It was a worker pool whose width was a
 count derived from a residency estimate (`repo_scan::width::scan_width`, capped by
-`REPO_MAP_PARALLELISM`), and every attempt to tune that constant has failed in both
-directions — five settings in one session, each either starving the queue or
+`REPO_MAP_PARALLELISM`; both since removed), and every attempt to tune that
+constant failed in both directions — five settings in one session, each either starving the queue or
 over-filling the card. That is the signature of a proxy variable, not a control.
 
 The intent of this document: make the producer a **fat pipe** that keeps the
@@ -190,7 +193,8 @@ decode tok/s banded by the weight zone it ran under.
 > (`FeederControl`, `Machine::span_regions_per_conversation`, `residency_ceiling`,
 > `stores_are_at_their_ceiling`, `store_room`, `plan_admission`, `sim.rs`,
 > `SCAN_MAX_OPEN_CONVERSATIONS`, `queued_prefill_tokens`) no longer exist in the
-> code. What the producer is at HEAD is in the Open items at the end.
+> code. What the producer is at HEAD is in the status list at the head of this
+> document.
 
 ### 4.1 Fat pipe — the producer
 
@@ -263,7 +267,8 @@ Built for the runs below, and not at HEAD: the producer paced on a token backlog
 published on the memory report between a low and a high water mark, bounded by a
 fixed count of open conversations, with the residency-derived width only a
 cold-start bound. `AdmissionSection` publishes `queued_prefills` (a count) and no
-token backlog, and the producer is the residency-derived pool again (Open items).
+token backlog, and the producer is a pool of `READ_WORKERS` workers sealing
+folders as sections (`zend/src/repo_scan/pool.rs`).
 
 **Queue depth, before and after:**
 
@@ -749,17 +754,19 @@ thread count with a twenty-second ramp.
 > (`decode_starved`, `decode_carried`, `gate_decision`, `Hold::*`, the
 > `SCAN_OPEN_*` and `SCAN_QUEUE_SLACK` slacks, `open_slots`, `wave_width` and
 > `publish_interval_ms` on the memory report); the producer at HEAD is the
-> residency-estimate pool of the Open items. What is live from this subsection: `interleave::HOLD` is 0.50 of
+> fixed-width section pool (`zend/src/repo_scan/pool.rs`, `READ_WORKERS`). What is live from this subsection: `interleave::HOLD` is 0.50 of
 > the achievable residency (`optimal_weight_bytes`), the idle reseed
 > (`reseed_achievable_weight`) and the effective zone
 > (`effective_weight_zone_bytes`) are as described, `interleave::reserve_for`
 > returns exactly the standing ground it is given, `prefill_width_cap` takes the
 > activation dtype alone (`prefill_width_cap_withholding` adds the ground a creep
 > sweep will lose), the wave's tier is priced by `wave_tier_bytes`,
-> `PREFILL_MIN_ADVANCE` is 128 (`admit_ground/mod.rs`), the widest-recent-tier
-> window is `RECENT_FORWARDS` = 16 (`region_pool/transient_tier.rs`; the runs below
-> call it `TIER_RECENT_WAVES`), and
-> `MAX_PREFILL_WIDTH` / `MAX_DECODE_WIDTH` are 24 / 64.
+> `PREFILL_MIN_ADVANCE` defaults to 128 (a tunable, `tuning/scheduler.rs`), the
+> widest-recent-tier window is `RECENT_FORWARDS` = 16
+> (`region_pool/transient_tier.rs`; the runs below call it `TIER_RECENT_WAVES`),
+> and the width backstops are the tunables `PREFILL_WIDTH` / `DECODE_WIDTH`,
+> 32 / 64 by default (`tuning/scheduler.rs`; the runs below call them
+> `MAX_PREFILL_WIDTH` / `MAX_DECODE_WIDTH`, then 24 / 64).
 
 Five regulators shared one pool of bytes — the learned target, the queue
 watermark, the cold-start residency estimate, the interleave's weight hold, the
@@ -875,8 +882,8 @@ a wave's own working set is 1–2 GiB and four fifths left no room for it.
 > *new* admission adds is charged separately, as `admit::Cost::dislodged_bytes`;
 > between them they cover the wave's tier exactly once.
 >
-> The idle reseed itself still passes `0` — at idle there is no wave, and the
-> constant is the right reserve.
+> The idle reseed itself still nets out the constant (`MIN_ELASTIC_RESERVE`) —
+> at idle there is no wave, and the constant is the right reserve.
 
 **Run T (2026-09-04) found three more things, each fixed in place.**
 (1) *The burst.* All 96 workers passed the gate in the first second of the
@@ -2221,7 +2228,7 @@ closed the gap, from 124.6 / 129.0 / 98.1 t/s:
 | 12 | park idle recurrent stores to host RAM; claim on admission | stores track in-flight width, not backlog | ✅ §4.11 — 5,120 → 640 MiB, span refusals 140 → 0 |
 | 13 | decode-first fill, decodes gated by the real allocators only | no fill stops at one decode while decodes are eligible | ✅ §4.11.1, §4.11.4 |
 | 14 | bound the co-batched wave in tokens through `prefill_width_cap` (then `(dtype, head, tier_budget)`; now `(dtype)`, with the wave priced by `wave_tier_bytes`) | no tier refusal on a wave the fill composed | ✅ §4.11.2 |
-| 15 | producer paces on `decode_starved` + backlog; controller, estimate and wait cap deleted | open conversations never exceed what the engine steps | Not built — §4.11.4; the producer is the residency-estimate pool (Open items) |
+| 15 | producer paces on `decode_starved` + backlog; controller, estimate and wait cap deleted | open conversations never exceed what the engine steps | Not built — §4.11.4; the controller, the estimate and the wait cap are gone, and the producer is a fixed-width section pool (`READ_WORKERS`) |
 | 16 | demote a live idle sequence's block table to warm; re-elevate on admission | idle ingest K/V leaves the device | open — §4.11.5 |
 | 17 | chunked dialogue prefill: a wave carries `[offset, offset+advance)` of a turn, priced per chunk | no turn fails as too wide; long turns ingest beside decodes | ✅ built — §4.11.4 run AH |
 | 18 | resume lands parked: a restored snapshot costs no device store until admission | stores = in-flight width at pool open, never open conversations | ✅ §4.11.4 run AJ — 19–23 stores for 18–21 decodes |
@@ -2253,11 +2260,11 @@ offered and prefill never widens past one. That is the input distribution the
 simulator needs, and it did not exist before — every earlier measurement
 described an engine that was never given work.
 
-**Batched creates are deliberately still open.** A directory mints three
+**Batched creates no longer apply to the folder pool.** A directory minted three
 conversations through `new_conversation_with_projection` under the engine mutex,
-where calibration uses `new_conversations_with_projection_batch`. It is a real
-cost, but the trace now shows it is not the binding one, so it is sequenced after
-the controller rather than before it.
+where calibration uses `new_conversations_with_projection_batch`. A folder is now
+sealed as a section of the knowledge base (`zend/src/repo_scan/process_dir.rs`,
+`files::ingest::ingest_text`), not as a chain of conversations.
 
 ## 6. For review
 
@@ -2291,8 +2298,8 @@ in that limit. Concretely:
   switches it off.
 
 A `repo_scan` test (`the_queue_watermarks_name_no_property_of_the_card`) pinned
-this for the queue-paced producer; that producer and its test are not in the code
-(Open items), so nothing pins it today. The feeder needs its own equivalent.
+this for the queue-paced producer; that producer and its test are not in the
+code, so nothing pins it today. The feeder needs its own equivalent.
 
 ### 6.2 Open questions
 
@@ -2321,23 +2328,7 @@ this for the queue-paced producer; that producer and its test are not in the cod
 Code that a design above removes is still present. Each item names the code, where
 it is, and the section that retires it.
 
-1. **`scan_width`** (`zend/src/repo_scan/width.rs`, with
-   `max_live_conversations`, `scan_width_from_governor` and
-   `REPO_MAP_PARALLELISM`) sizes the folder pool from residency: capacity less
-   scratch less fixed footprint less the inherited corpus, divided by a
-   per-conversation figure, capped at half of what the weight zone can concede.
-   §4.11.4 deletes it in favour of the engine-reading producer gate; §2.3(b)
-   records why a residency estimate fights the expert cache.
-2. **`per_conversation_kv`** and its constants (`SCAN_CONV_KV_MIN`,
-   `SCAN_CONV_KV_MAX`, the baseline anchor `anchor_scan_kv_baseline`) in
-   `zend/src/repo_scan/kv_estimate.rs`: the K/V estimate `scan_width` divides by.
-   §4.11.4 deletes it with `scan_width`.
-3. **`SCAN_POOL_WAIT_CAP`** (`zend/src/repo_scan/scan_slot.rs`, 20 s): after it a
-   worker takes its slot whatever the gate says, which is §4.11.3's finding that a
-   hold with a cap is a delayed admission. §4.11.4 removes the cap so a hold ends
-   only when the engine says so. The process-wide `SCAN_LIVE_CONVS` gauge goes
-   with it.
-4. **`AdmissionSection`** (`candle-conversation/src/scheduler/memory_report/
+1. **`AdmissionSection`** (`candle-conversation/src/scheduler/memory_report/
    sections_kv_host.rs`) lacks `decode_starved`, `decode_carried`, `wave_width`,
    `open_slots` and `publish_interval_ms`, the fields the §4.11.4 producer gate
    reads, and still carries the AIMD `setpoint_bytes` / `ceiling_bytes` /
@@ -2345,6 +2336,10 @@ it is, and the section that retires it.
    the gate; the AIMD fields retire with `Scheduler::admit_budget`, which is still
    computed in `scheduler/budgets.rs` and `scheduler/admission.rs` (§4.11.6's
    status note).
-5. **The decode-lease and hit-rate vocabulary** is absent from the code, so the
+2. **The residency-estimate producer** (`scan_width`, `per_conversation_kv`,
+   `SCAN_POOL_WAIT_CAP`, the `SCAN_LIVE_CONVS` gauge) is gone from `zend`, as
+   §4.11.4 deletes it; the engine-reading gate that was to replace it is not
+   built, and the pool's width is the `READ_WORKERS` tunable.
+3. **The decode-lease and hit-rate vocabulary** is absent from the code, so the
    Not built items in §4.11.4, §4.11.8 and §4.11.9 have no stubs to retire; they
    are built or dropped as designs.

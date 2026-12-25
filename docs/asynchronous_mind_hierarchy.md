@@ -326,8 +326,8 @@ between a character and doing nothing.
 The existing goal tree is the seed of the persistent side. `AuthoredStrategy`
 (`candle-conversation/src/persistence/record/npc.rs`) already carries `strategy_id`,
 `statement`, `parent_id` and `state`, and `parent_id` already models mission-to-task
-decomposition. Nothing currently writes that tree; in this design the mission level is what
-writes it.
+decomposition. The tree is written through `put_strategy` and `put_strategy_self`
+(`npcd/src/npcs/methods.rs`); in this design the mission level is what writes it.
 
 ---
 
@@ -339,7 +339,7 @@ Stated plainly, so the document is not read as a description of working code.
 nine-tool catalogue with availability filtering and argument binding; grammar-constrained
 turns via `turn_grammar` and the stencil driver; waiting and patience
 (`npcd/src/engine/waiting.rs`); the three-tier KV cache and provenance retrieval; the
-persisted goal tree, unwritten; the authored repertoire and the vault that houses it.
+persisted goal tree; the authored repertoire and the vault that houses it.
 
 **This design adds:** levels above the act loop; tool invention as the downward channel;
 the two-verb upward protocol with typed failure; the git working surface; the retention

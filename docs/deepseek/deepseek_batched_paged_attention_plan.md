@@ -100,9 +100,10 @@ _Reuse audit (built components): the int8-KO forward is reused verbatim (`QMatMu
 **Qwen3-30B** (what the paged kernels were built for): standard GQA, **dense over the full causal
 history**, separate K/V per KV head, full-vector RoPE. The model has no notion of relevance — it
 attends whatever is resident. "Unbounded context" for Qwen is achieved **outside the model**: the
-BDP/provenance layer scans the corpus with `sign(Q)·sign(K)`, ranks past chunks/turns, and
+BDP/provenance layer scans the corpus with per-token Q signatures
+(`docs/provenance_signature_v2.md`), ranks past chunks/turns, and
 **elevates the winners into the hot KV tier** so the dense kernel only *sees* a relevant subset.
-Coarse (chunk/turn), residency-level, external, binary, training-free → demonstrated to 25M.
+Coarse (chunk/turn), residency-level, external, low-bit, training-free → demonstrated to 25M.
 
 **DeepSeek-V4:** selection is **inside the model, and trained.**
 - **Latent single-KV (K≡V):** one 512-d latent per position serves as **both K and V**, shared
@@ -196,7 +197,7 @@ a cut in the fold.**
 
 ## D. Corpus selection — BDP recall (in Indexer space) → Indexer precision
 
-**Reuse the wide-Q BDP scan as the *recall* stage, not as a replacement for the Indexer.** Two
+**Use a BDP sign scan as the *recall* stage, not as a replacement for the Indexer.** Two
 refinements make it right:
 
 1. **Run BDP in the Indexer's own learned 128-d space** — sign the *Indexer's* query and the
@@ -510,7 +511,7 @@ standard `Q8_0` GGUF would load with no offline step) was not done._
 Measured host readbacks per decode token ≈ **N + C + 1** (N = layers ≈ 43, C = CSA layers ≈ 20 →
 ~64 syncs/token). Every one except the sampler is eliminable, and all fold into the batched refactor:
 
-| Op | Now | Fix |
+| Op | Before | Fix |
 |---|---|---|
 | **MoE route dispatch** (`engine.rs` `to_vec2` + host counting-sort, ×N) | GPU→CPU readback of route indices then host sort | **DONE — −N syncs.** The live MoE dispatch (`docs/moe_live_dispatch_design.md`): `ExpertCache::forward_routed` runs `moe_bucketize` over a live expert table and the grouped GEMMs at once; the routing summary reaches the host through a mapped ring nothing on the device waits for. |
 | **Indexer top-k** (reference `latent_moe/indexer.rs` `to_vec1` + host sort, ×C) | readback + host partial sort | **DONE — −C syncs.** The wave selects on-device (`two_stage_select_batched`, `latent_moe/gallery/select.rs`) and returns a **device index tensor**; the host `to_vec1` remains only in the reference Indexer and the out-of-regime prefill recall. Prefill's `build_mask` (`attention.rs`) does the same top-k on-device in the reference forward (`arg_sort_last_dim` + `narrow` + `scatter_add`). |
@@ -527,7 +528,8 @@ Measured host readbacks per decode token ≈ **N + C + 1** (N = layers ≈ 43, C
 
 ### The two kinds of per-conversation state (and their correct homes)
 
-DeepSeek decode keeps two buffers, both currently naive host `Vec<Tensor>` in `IncrementalAttention`:
+DeepSeek decode keeps two buffers, both naive host `Vec<Tensor>` in the reference
+`IncrementalAttention` (`latent_moe/attention.rs`); the batched engine gives each its own home:
 
 1. **Linear sliding-window buffer** — the last `window_size` raw KV vectors (K≡V, one 512-d latent
    per token). Grows, then rings. **→ Arena KV cache**, exactly like the normal engine:
@@ -965,15 +967,17 @@ rung 2 *before* any live data. Substrate enters only at rung 4. This is why the 
 
 ## J. Substrate hosting for tests (temp-file, Zend-less)
 
-`ConversationBuilder::workspace_path(dir)` (`candle-conversation/src/models/builder/mod.rs`) roots persistence at `dir/substrate/`.
-For tests, point it at a `TempDir` under the scratchpad: a `deepseek_test_conversation(tmp)` helper
-builds a no-daemon `Conversation` with a real-or-tiny model (gated on file presence, like the existing
-`#[ignore]` goldens) and a throwaway substrate. Persistence stays mandatory (AGENTS.md) — it is simply
-rooted in a directory dropped at test end, so we get full persist/reboot/resume coverage without Zend.
+`ModelBuilder::workspace_path(dir)` (`candle-conversation/src/models/builder/mod.rs`) roots persistence at `dir/substrate/`.
+The rung-4 tests point it at a fixed folder under the system temp directory (`rung4_workspace`,
+`candle-conversation/tests/deepseek_rung4.rs`) and build a no-daemon engine on the real model (gated
+on file presence, like the existing `#[ignore]` goldens). The folder is fixed because the parts run
+as separate processes over it: a reboot is a process boundary. Persistence stays mandatory
+(AGENTS.md) — it is simply rooted outside the checkout, so persist and reboot are covered without Zend.
 Only rung 4 uses it; rungs 1–3 never construct a `Conversation` at all (they are kernel/engine tests
 below candle-conversation). **Never pass `workspace_path = None` in a test:** `None` does not disable
-persistence — the engine falls back to the *current directory* (`latent_moe/engine.rs`) and would silently
-write `substrate/` into the repo checkout. Rung 4 always passes an explicit `TempDir`.
+persistence — the builder falls back to the *current directory*
+(`candle-conversation/src/models/builder/build_engine.rs`) and would silently
+write `substrate/` into the repo checkout. Rung 4 always passes an explicit workspace.
 
 ## K. Per-step plan — implement / test / gate
 

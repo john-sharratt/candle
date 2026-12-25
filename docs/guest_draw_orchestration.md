@@ -1,6 +1,6 @@
 # One call: draw now, authorize meanwhile, release on both
 
-A draw today runs in series on one member: the content check (four one-token
+Before this design a draw ran in series on one member: the content check (four one-token
 questions on the resident model, `npcd/src/compliance.rs`), then the guest
 drain (`candle-conversation/src/guest/drain.rs`). Measured on BlackWorld
 (2026-10-28), a prompt edit spent 14–28 s in npcd, of which the drain was
@@ -8,7 +8,7 @@ drain (`candle-conversation/src/guest/drain.rs`). Measured on BlackWorld
 queued behind live traffic. The check cannot overlap the drain on one member —
 a drain stops that member's engine — but it can on another.
 
-So the check becomes its own step yielding a **signed authorization** for a
+So the check is its own step yielding a **signed authorization** for a
 prompt, and a draw is **started at once, held, and released** only once it is
 cleared. The member a draw landed on starts it, asks a peer for the
 authorization and runs its own check at the same moment, and answers when the
@@ -70,8 +70,8 @@ probing the filter (decided 2026-10-28).
 - The key is derived from the group key, so the trust boundary is every holder
   of it: gateways, members, keep, the MCP aggregator, agents.
 
-`compliance::check` becomes the one implementation behind a `ContentCheck`
-trait, called with the state per call (no `Arc<Authored>` held in a trait
+`compliance::check` is the one implementation behind a `ContentCheck`
+trait (`npcd/src/authorize/check.rs`), called with the state per call (no `Arc<Authored>` held in a trait
 object stored on `Authored`). Its two callers — `post_image`
 (`guest_routes.rs`) and the portrait route (`portrait.rs`) — both go
 through it. The error codes are unified: a check that could not run is
@@ -117,7 +117,7 @@ On the member the call landed on (D):
    WhiteWorld's log shows it does: the two checks BlackWorld gave up on never
    decoded once WhiteWorld's waves cleared, while a later check did.
 4. **None given, no other member routable:** check locally first, then draw —
-   today's order. The gateway rule sends the request back to D when D is the
+   the series order. The gateway rule sends the request back to D when D is the
    only member, so D knows this from the group (`npcd_members`) and does not
    send it.
 5. **The join.** The stream opens at once (`loading`, `step`, `waiting` as
@@ -146,8 +146,8 @@ On the member the call landed on (D):
    second, so a job the drain puts back to wait for room is taken then rather
    than drawn later; otherwise drawn and dropped.
 
-Refusals move from a status code before the stream to an in-band error line
-under 200, as every other draw failure already is. The MCP tools read it
+A refusal is an in-band error line under 200, not a status code before the
+stream, as every other draw failure is. The MCP tools read it
 through `outcome()` (`npcd/src/mcp/image.rs`); nothing else branches on the
 status.
 
@@ -191,12 +191,11 @@ a sender the call takes back when it answers, so a refusal is the stream's
 last line and the stream ends with it, even while a drain still holds the
 withdrawn job.
 
-**Rollout order.** `ImageBody` denies unknown fields (`guest_routes.rs`): a
-member that predates `authorization` answers a request carrying it 400. So the
-gateway first, then every npcd member, then callers may send `authorization`.
-The MCP tools ignore unknown arguments, so a model passing one to an old member
-gets today's behaviour. The mock npcd (`web/src/mock/npcd/api.rs`) takes the
-field too.
+**Unknown fields.** `ImageBody` denies unknown fields (`guest_routes.rs`), so a
+member that predates `authorization` answers a request carrying it 400; the
+gateway and every npcd member carry the field before a caller sends it. The MCP
+tools ignore unknown arguments. The mock npcd (`web/src/mock/npcd/api.rs`)
+takes the field too.
 
 ### Timing
 
@@ -267,14 +266,14 @@ every reader that asks "is this member up" uses it:
 | replication's ready count, governor, absent leases | `replicate/consensus.rs`, `quorum_governor.rs` |
 | forced-rollout quorum | `gateway/upgrades/plan.rs`, `gateway/hub/certification.rs` |
 | certification start | `gateway/upgrades/mod.rs` |
-| status page, worlds view | `gateway/status.rs`, `worlds_view.rs`, `cluster/gateway.html` |
+| status page, worlds view | `gateway/status.rs`, `worlds_view.rs`, `web/src/cluster/gateway.html` |
 
 Live events reach a paused member as ever (`gateway/relay.rs` skips only
 Upgrading and Fault).
 
 **Routing.** One helper, `prefer(pool, |m| !m.paused())`, returning the pool
-unchanged when no member qualifies — the shape of `ready_but` and
-`within_reach` (`gateway/registry.rs`). Applied in `best_but` after
+unchanged when no member qualifies — the shape of `ready_but`
+(`gateway/registry/pick.rs`) and `within_reach` (`gateway/placement/reach.rs`). Applied in `best_but` after
 `within_reach` (reach first: a draw only the paused card reaches still goes
 there), in `best_for` after the holding filter (with `everyone_holds` on the
 unfiltered pool), in `round_robin_but`, and in an unpinned `Ui` pick. Not
@@ -311,10 +310,9 @@ authorization, sign and verify), `clearance` (`Clearance`, `Held`), `cache`,
 (`PeerAuthorizer`, the `send_up` call), `draw` (`GuestDraw`: submit, cancel),
 `orchestrate` (the one call), `route` (`/v1/prompt/authorize`). The three
 seams — `ContentCheck`, `PeerAuthorizer`, `GuestDraw` — are what the
-orchestration's tests fake. The inline `crate::compliance::Denial` paths
-(`guest_routes.rs`, `portrait.rs`) become imports. The
-`image_generate` description stops saying "Prompts are checked first"
-(`npcd/src/mcp/image.rs`).
+orchestration's tests fake. `compliance::Denial` is imported where it is used, never written as an
+inline path. The `image_generate` description (`npcd/src/mcp/image.rs`) does
+not say prompts are checked first.
 
 ## 6. Tests
 

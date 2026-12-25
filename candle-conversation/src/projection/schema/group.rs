@@ -280,7 +280,7 @@ pub struct Budget {
     /// Ceiling as a percent of parent budget (0–100).
     pub max_percent: Option<f32>,
     /// Concept B: mass-modulated priority within the declared rails. `None` =
-    /// static budget (today's behaviour).
+    /// static budget.
     pub adaptive: Option<BudgetAdaptive>,
 }
 

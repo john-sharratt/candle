@@ -23,8 +23,8 @@ pub struct FileJob {
     pub blob: Oid,
     pub language: Language,
     pub at: Option<Oid>,
-    /// Every branch whose tip holds this version, recorded on the
-    /// conversation ([`BRANCHES_KEY`]); empty for an upload, which is on none.
+    /// Every branch whose tip holds this version, recorded on the file's
+    /// record (`FileRecord::branches`); empty for an upload, which is on none.
     pub branches: Vec<String>,
 }
 
@@ -49,7 +49,7 @@ pub(super) fn parallelism() -> usize {
 /// tombstoned. Each file is keyed the way a branch's file is — its path and
 /// blob id, the id computed from the bytes it holds — so identical bytes
 /// uploaded again are not read again, and an upload that replaces a path
-/// retires the conversation of what that path held before.
+/// retires the record of what that path held before.
 ///
 /// Files whose extension isn't a recognised code language, and files over
 /// [`MAX_FILE_BYTES`], are skipped. Returns whether any file was read, and
@@ -108,14 +108,14 @@ pub fn ingest_files(
 
 /// Ingest `jobs`: a bounded worker pool, each worker pulling the next file
 /// from a shared cursor and running [`process_one_file`]. Workers share
-/// progress / decode-failure counters and an abort flag (first error stops
+/// progress / seal-failure counters and an abort flag (the failure cap stops
 /// the rest). Returns once every file is processed, yielding the number of
 /// files whose ingest was *tolerated-failed* (e.g. the GPU ran out of KV VRAM
-/// mid-decode) — so the upload can surface a real failure instead of a silent
+/// mid-prefill) — so the upload can surface a real failure instead of a silent
 /// "done".
 ///
 /// `live` is every file key the caller holds current: when a file commits,
-/// each other conversation of its path whose key is not in it is tombstoned.
+/// each other record of its path whose key is not in it is retired.
 /// `binary` remembers the keys found to be binary, so a later pass does not
 /// read them again.
 ///
@@ -342,10 +342,10 @@ pub(super) struct Job<'a> {
     pub(super) resubmit: Option<&'a AtomicBool>,
 }
 
-/// The tools a file's conversation runs against: file stores reading the
-/// commit the file was found on, so its `file_read` returns the bytes its key
-/// names — or, for an upload, the uploading conversation's own stores, which
-/// hold it. `None` when the file's repository is not read through git.
+/// The tools a file is read through: file stores reading the commit the file
+/// was found on, so a read returns the bytes its key names — or, for an
+/// upload, the uploading conversation's own stores, which hold it. `None`
+/// when the file's repository is not read through git.
 pub(super) fn file_tools(tools: &ToolContext, file: &FileJob) -> Option<ToolContext> {
     let files = match &file.at {
         Some(at) => Arc::new(tools.files.fresh_at(split(&file.path).0, at)?),

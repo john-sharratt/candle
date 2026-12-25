@@ -35,8 +35,8 @@ against is the safety net it already is.
   through `order_results`.
 - **Routines** (`npcd/src/engine/mission_gen/world.rs`, `sim/missions/draw.rs`) —
   authored missions a world hands out, `Routine { id, brief, steps }`, read from
-  the world's repo and offered through `Choices::Jobs`. **These are templates
-  already** — they just can't take arguments yet.
+  the world's repo and offered through `Choices::Jobs`. **A routine with
+  parameters is a template** (§2).
 - **The grammar gate** (`performable` and `stencil_param` in
   `npcd/src/engine/tools/compile.rs`) — a drone can only emit an act that is *performable
   here*, and only with argument values that are *live here*. A device act is
@@ -51,17 +51,18 @@ against is the safety net it already is.
 
 ## 2. The template: a `Routine` with parameters
 
-`Routine` gains three optional fields; nothing else changes, and a routine
-written today keeps working:
+`Routine` (`npcd/src/engine/mission_gen/world.rs`) carries optional fields
+beyond its id, brief and steps; a routine with none of them is a plain routine:
 
 ```
 id:       kebab-case, unique within its world's library
 brief:    "Put {title} on {device}."          # {param} substitution
-steps:    [ "go to {room}", "put {title} on {device}" ]
-params:   [ title, device, room ]              # NEW — names that may appear in {…}
-choices:  { room: [ the front room, the den ] } # NEW — the values a param may take
-grants:   [ act, ... ]                         # NEW — lent while carried (Mission.grants)
-work:     { writes, reads, checks } | null     # NEW — for doc/coding/deploy templates
+steps:    [ "go to {room}", "put {title} on {device}" ]   # or { text, critical: true } (§6)
+params:   [ title, device, room ]              # names that may appear in {…}
+choices:  { room: [ the front room, the den ] } # the values a param may take
+grants:   [ act, ... ]                         # lent while carried (Mission.grants)
+work:     { writes, reads, checks } | null     # for doc/coding/deploy templates
+task:     coder | ...                          # the role of the task it runs (§7)
 ```
 
 - **`params`** are plain names. At issue time every `{name}` in `brief` and
@@ -92,8 +93,8 @@ gate.
 
 ## 3. Issuing a template
 
-`order_post` already posts a standing job whole by name (`{job}`); it gains one
-thing — arguments, **each its own field of the call**:
+`order_post` posts a standing job by name (`{job}`) with its arguments, **each
+its own field of the call**:
 
 ```
 order_post { job: "play-a-film", title: "Dune", device: "the living room TV", room: "the front room" }
@@ -137,13 +138,13 @@ that *are* here. So even if a template is issued with a device that doesn't exis
 the drone cannot act on it — it either has no such act to emit or emits it against
 a real device. The template's prose guides; the grammar binds.
 
-This means v1 ships with **no change to the grammar** and **no shared live-set
-module**. (An earlier draft proposed lifting `Choices`/`Within` out of
-`engine/tools/` so templates could validate arguments early and Zen could be
-offered only the fillable templates. That is a genuine nicety — a wrong argument
-is caught at issue rather than quietly redirected by the grammar — but it is not
-needed for correctness, and it touches the just-stabilised grammar. It is
-deferred, to be added only if issuing-time validation proves worth it in use.)
+So templates have **no shared live-set module**. A parameter the world can
+list in full names its values in `choices` (§2), which the grammar offers as
+the field's enum; every other parameter is free words. (An earlier draft
+proposed lifting `Choices`/`Within` out of `engine/tools/` so templates could
+validate arguments against the live world at issue and Zen could be offered
+only the fillable templates. It is not built: a wrong argument is redirected
+by the grammar when the drone acts, which is enough for correctness.)
 
 ---
 
@@ -161,9 +162,11 @@ template to a file:
 ```
 
 The folder name is for people reading the library; it carries no behaviour. The
-loader walks `missions/` with `MindFiles::walk` (which exists) and validates each
-file as `WorldMissions::parse` does now — a template that would produce a broken
-mission is refused at load, naming the file and the fault.
+loader (`WorldMissions::load`) walks `missions/<world>/` with `MindFiles::walk`
+and checks each file with `Routine::parse` — a template that would produce a
+broken mission is refused at load, naming the file and the fault. It reads the
+combined `missions/<world>.yaml` with them, and `missions/<world>/world.yaml`
+holds the world's `draw` and its `authorizers` (§6).
 
 **The library's folder holds templates and nothing else.** The world's other
 mission files keep their own places, so no loader meets a file of another kind:
@@ -208,8 +211,9 @@ mission can have one guarded move (respond-to-intrusion runs free, but a step th
 
 Reaching a critical step, the drone **messages an authorizer on Discord** — states
 what it intends and why, holds the mission open, and proceeds only on an
-affirmative. The authorizers are a configured list, currently the Creator and
-**Yen**, each by Discord identity; either may clear it, whichever answers first. No
+affirmative. The authorizers are the world's configured list (`authorizers`,
+`npcd/src/engine/authorize.rs`), currently the Creator and
+**Yen**, each by the public handle of their account; either may clear it, whichever answers first. No
 reply, or a refusal, leaves the step undone and the mission reported
 blocked-on-authorization. A critical action fails **safe** (not done), never
 **open**. The reach-out is an ordinary `message` act and the mission is gated on
@@ -288,16 +292,16 @@ once to "commit the finding".
 Each step is landable on its own, smallest first; steps 1–4 are world machinery
 with no GPU and no live devices, fully unit-testable.
 
-1. **Parameters.** Add `params`/`grants`/`work` to `Routine`, `{name}`
-   substitution, and the foldered loader (walk `missions/`). Tests assert raw
-   produced briefs and step lists, refusal of an undeclared or unfilled
-   parameter, and refusal of a malformed file.
-2. **Issue.** `order_post { job, <its parameters> }` — substitute and post; refuse a bad
-   argument at the table.
+1. **Parameters — built.** `params`/`choices`/`grants`/`work` on `Routine`, `{name}`
+   substitution (`Routine::fill`), and the foldered loader (`WorldMissions::load`).
+   Tests assert raw produced briefs and step lists, refusal of an undeclared or
+   unfilled parameter, and refusal of a malformed file.
+2. **Issue — built.** `order_post { job, <its parameters> }` — substitute and post; refuse a bad
+   argument at the table (`order_table.rs`, `tools::DECLARED`).
 3. **Authoring.** A template written by a `coder` task on a `coding-task`
    mission, or by hand in the repo (§6).
-4. **The `critical` gate.** Step flag, the authorizer list, the Discord reach-out,
-   the fail-safe hold.
+4. **The `critical` gate — built.** Step flag (`Step::Flagged`), the authorizer
+   list, the reach-out, the fail-safe hold (`npcd/src/engine/authorize.rs`).
 5. **Coding/deploy — built.** The task acts, their zend calls as Zen, the
    tending and the completion gate (§7).
 6. One template of each group proven end to end; then fill the library toward a
@@ -307,8 +311,6 @@ with no GPU and no live devices, fully unit-testable.
 
 ## 9. To settle at wiring time
 
-- **The authorizers' Discord identities** — the Creator's and Yen's handles, for
-  the configured list (step 4).
 - **The `journals` → `moon` repo rename and its `README.md`** — with the standing
   `life` → `moon` world rename, as its own operation.
 - **Whether issuing-time argument validation is worth the `Choices` lift** (§4) —

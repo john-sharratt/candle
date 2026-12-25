@@ -38,8 +38,9 @@ persisted:
   offered the rooms of its landing, walks off, and gives up the ride.
 - `sim/<map>/<key>` for each entry of the `Sim`'s entity maps (`SIM_MAPS`: packs, the
   benches' working sets, devices, the field, the ledger's per-body cursors, missions,
-  operations, the record's items, phone threads, postings), and `sim/meta` for the rest
-  of it.
+  operations, the record's items, phone threads, postings), `sim/tower/clock` and
+  `sim/tower/contact` for the two fields that change every beat (`SIM_FACETS`), and
+  `sim/meta` for the rest of it.
 - `npclease/<nid>` for each character's lease (§9.3).
 
 What a machine keeps of its own is not in them — where its benches' documents live, and
@@ -170,6 +171,10 @@ everyone else's — and only by the world's authority (`npcd/src/authority/{ops,
 | `message`, `enter_beside`, `leave`, `place` | a person messaging a character; standing beside it, leaving, and following it as it moves |
 | `lodge`, `step`, `cancel` | a mission lodged or carried at once, a step ticked off or added, a mission called off |
 | `channel`, `posting` | a person speaking on the world's open channel, or leaving words on something in it |
+| `authorize`, `read_through`, `notice` | an authorizer's yes to a mission's critical step; a thread read through with no line said; something a character is told happened to it |
+| `reshape`, `amend_device` | an operator's edit to the walkable map; notes or credentials set on a device part |
+| `guild`, `mirrored`, `channel_message` | the world's Discord server set or taken away; what somebody wrote in a channel that mirrors a thread |
+| `call_opened`, `call_line`, `call_ended` | a voice call's thread opened, a line heard on it, and its end |
 | `hand_back`, `release` | a character handed back at its turn boundary, its holder's writes reaching `through`; an admin freeing a lease |
 
 The authority makes each with the same code a member running the world makes it with in

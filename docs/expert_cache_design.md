@@ -31,9 +31,10 @@ experts = **6144 experts** at 2,899,968 B repacked, or **16.6 GiB** — more tha
 the whole card. So the expert cache exists to keep a working subset resident and
 stream the rest.
 
-Today it does that with two tiers and one rule: an expert is in VRAM **or** in
-pinned host RAM, never both. That rule is the source of every problem in §2, and
-it is not load-bearing for anything: **experts are read-only weights.** Nothing
+The cache this design replaced did that with two tiers and one rule: an expert
+was in VRAM **or** in pinned host RAM, never both. That rule was the source of
+every problem in §2, and it was not load-bearing for anything: **experts are
+read-only weights.** Nothing
 in the engine writes a resident expert after it is loaded — there is no dirty
 bit, no writeback path, and no concept of a modified expert anywhere in the
 cache.
@@ -666,12 +667,12 @@ reason §6.1's argument works.
 One change: **eviction is a drop.** `evict_to_pinned` and every path that
 allocates a destination slot for it are deleted.
 
-The scoring is unaffected but its *stakes* change. Today an eviction costs a
-2.9 MB D2H copy and can fail outright, so a mispredicted eviction is expensive
-and the policy is tuned partly around that. Under §4 a mispredicted eviction of a
-warm-backed expert costs one H2D to undo, and of a cold expert one pack read — so
-the policy can afford to be more aggressive at the boundary than it currently is.
-Whether it *should* be is a measurement, not something to assume here.
+The scoring is unaffected but its *stakes* change. In the two-tier cache an
+eviction cost a 2.9 MB D2H copy and could fail outright, so a mispredicted
+eviction was expensive and the policy was tuned partly around that. Under §4 a
+mispredicted eviction of a warm-backed expert costs one H2D to undo, and of a
+cold expert one pack read — and eviction weighs that difference, one pass per
+reload tier (§12.6).
 
 ---
 
@@ -705,17 +706,22 @@ is a measurement, not an argument.
 ## 9. Consequences for the elastic partition
 
 The two designs meet at exactly one place: how far the weight side may retract.
-Today that is capped by free pinned slots and measured at **0–109 usable slots**,
-which is why the boundary could not move on a live rebuild. Under §4 the cap
-disappears and the range becomes the full `[MIN_ELASTIC_RESERVE, max_slots]`
-span — the elasticity that document was written to deliver.
+In the two-tier cache that was capped by free pinned slots and measured at
+**0–109 usable slots**, which is why the boundary could not move on a live
+rebuild. Under §4 the cap is gone and the range is the full
+`[MIN_ELASTIC_RESERVE, max_slots]` span — the elasticity that document was
+written to deliver.
 
-**This is a prerequisite, not an optimisation.** The elastic partition cannot do
-its job while eviction requires a destination slot.
+**This was a prerequisite, not an optimisation.** The elastic partition could
+not do its job while eviction required a destination slot; §12.4 is what the
+boundary met once it could move.
 
 ---
 
 ## 10. What must be measured before building
+
+*These are the questions as they stood before the build; §12.1 records which
+the tree had already answered and which stay open.*
 
 Ordered by how much they could change the design.
 
@@ -768,9 +774,9 @@ free; if not, the warm tier has to be large enough to make them rare.
 
 ## 11. Risks
 
-**The pack file is a new artefact with a lifecycle.** 16.6 GiB in `substrate`,
-needing invalidation on checkpoint change, and a story for two daemons on one
-workspace. Not hard; the kind of thing that bites later if it is not decided now.
+**The pack file is a new artefact with a lifecycle.** 16.6 GiB in the model
+cache (§5.2), invalidated when the repack that wrote it changes (§5.6), and
+built under a private temp name so two daemons cannot collide on it (§12.7).
 
 **First boot is slower**, paying the repack and a 16.6 GiB write before serving.
 

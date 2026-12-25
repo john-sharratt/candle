@@ -11,6 +11,8 @@ branch `parasite-trunk-pack` (`7ebe5e309`), held off main until BlackWorld's
 re-prepare is scheduled (§5). On 2026-12-12 npcd moved again, to Qwen4-35B-A3B
 with the StyleTune head (`docs/qwen4_35b_a3b.md`), on a fresh substrate, and that
 model replaced Qwen3.6-35B as the small-card primary throughout this document.
+zend names the same model (`zend::model::MODEL`), so in one motherd the two
+tenants share one engine slot (`host/src/slots.rs`) and no card holds two LLMs.
 Steps 2's Qwen3.6 pack, 3, 4, 5 and 6 are not
 built, nor step 7's measurement of §8.2's constants, which needs step 6's switch
 mode. It replaces `docs/shared_model_host.md`'s single prescribed model
@@ -44,16 +46,15 @@ fleet operates.**
 
 ## 1. Where things stand
 
-**One model per process.**
-- `host::MODEL` (`host/src/model.rs:20`) names `Qwen38_FlashNext`.
-- zend takes it through `DaemonConfig.model` (`zend/src/config.rs:167`). npcd
-  reads it directly (`npcd/src/engine/runtime/loader.rs:125,132`,
-  `npcd/src/npcs/methods.rs:123`, `npcd/src/model.rs:86`).
-- A tenant declares only the capabilities it needs (`Capabilities`,
-  `zend/src/tenant.rs:42`, `npcd/src/tenant/mod.rs:87`).
-- `host/src/run.rs:484` builds one `EngineSlot`. Its `Rendezvous` builds one
-  engine core from the highest-ranked tenant's builder, and every other tenant
-  attaches to it (`engine_slot/rendezvous.rs:83`, `build_engine.rs:257-274`).
+**One engine per model the tenants name.**
+- The host prescribes no model (`host/src/model.rs`). Each tenant names its own
+  through `Tenant::model` (`host/src/tenant.rs:39`): `zend::model::MODEL` and
+  `npcd::model::MODEL`, both `Qwen4_35B_A3B_StyleTune`.
+- A tenant also declares the capabilities it needs of its model
+  (`Capabilities`).
+- `host::slots::Slots::plan` builds one `EngineSlot` per distinct model. Its
+  `Rendezvous` builds one engine core from the highest-ranked tenant's builder,
+  and every other tenant of that model attaches to it.
 
 **Everything below the scheduler belongs to the card.** Each of these is keyed
 by device ordinal:
@@ -724,7 +725,7 @@ restores the floor of whichever model is about to forward.
 | Today | Why it breaks with two cores | Becomes |
 |---|---|---|
 | `conversation/prefix_state.rs:136` `HELD`, keyed by token hash | two models with one tokenizer would be handed each other's recurrent state | keyed `(model, hash)` |
-| `provenance/wide_sig.rs:160` `ACTIVE_FOLD`, first wins | the second model's signature records are refused | the core's own fold, from `Scheduler::prov_fold` |
+| `provenance/sig_v2/active.rs:16` `ACTIVE`, the signature parameters, first wins | the second model's signature histories are refused (`admits`) | the core's own parameters, from its scheduler's `sig_params` |
 | `scheduler/memory_report/mod.rs:56` `LATEST`, last wins | zend's admission widths read the other core's report (`zend/repo_scan/kv_estimate.rs:83`, `width.rs:114`) | per core, read through the tenant's engine |
 | `scheduler/phase_ring.rs` rings, `LEARNED`, `LEARNED_STORE` | rates mixed across models, one `learned_rates` persisted | per core, persisted per model |
 | `scheduler/counters.rs`, `IN_DRAIN`, `PREFILL_OK_TOKENS` | summed across cores | per core |

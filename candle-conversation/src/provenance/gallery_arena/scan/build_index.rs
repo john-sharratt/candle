@@ -155,7 +155,7 @@ impl GalleryArena {
                     Some((b, m)) => (*b, Arc::clone(m)),
                     None => {
                         // Pinned atomically with residency by the admission
-                        // above, so the governor can't free its pages before
+                        // above, so no eviction can free its pages before
                         // the launch reads them.
                         let ensured = admitted[first_seen[&w.sid]]
                             .take()

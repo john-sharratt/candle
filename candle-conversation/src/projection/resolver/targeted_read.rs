@@ -15,8 +15,8 @@ use crate::files::{files_owner, FileRecord, FilesSet, SectionKey};
 /// Target-aware [`ContentResolver`] wrapper around a [`SubstrateRead`].
 ///
 /// For `target.group`: only `target.timeline` is visible; sibling timelines
-/// are masked.  For other groups: the first-registered timeline is used
-/// (Phase 3 simplification for groups with a single shared timeline).
+/// are masked.  For other groups: every active timeline in the target's
+/// scope is visible (`group_turns`).
 /// Sections are workspace singletons and pass straight through.
 pub struct TargetedRead<'a> {
     pub(super) read: SubstrateRead<'a>,
@@ -86,9 +86,9 @@ impl<'a> ContentResolver for TargetedRead<'a> {
 
     /// Target group → only `target.timeline` (sibling conversations of the same
     /// shape stay masked, so a slot never sees another chat's history). Every
-    /// other group → **all** its active conversations: `code_reading` declares
-    /// one timeline per file, and collapsing to the first-registered one made
-    /// every other file unreachable to both scoring and projection.
+    /// other group → **all** its active conversations: a group may hold one
+    /// timeline per file, and each must be reachable to both scoring and
+    /// projection.
     fn group_turns(&self, group: GroupId) -> Vec<TurnKey> {
         let turns_of = |tl: TimelineId| {
             (0..Substrate::turn_count(&self.read, tl)).map(move |i| TurnKey::new(tl, TurnIndex(i)))

@@ -199,28 +199,29 @@ for a deploy's handoff and park the queue on keep (`docs/build_agent.md`).
 **Why it said lost.** One status makes two calls to the agent: the job's view
 (`service::resolve`) and its log (`job::source::deploy::build_log` →
 `build::read`). `resolve` answers a failed view from keep's board. The log read
-turns any failure into `repo_job::lost`, the terminal answer. When the trial's
-restart lands between the two calls, a deploy keep holds is reported gone. The
-same rule makes a 503 final everywhere `lost` is used, `build::standing`
+turned any failure into `repo_job::lost`, the terminal answer. When the trial's
+restart landed between the two calls, a deploy keep held was reported gone. The
+same rule made a 503 final everywhere `lost` was used, `build::standing`
 included. A 503 means the agent's process cannot be reached, which is what a
 restart looks like for a few seconds. Only a 404 means the agent is up and does
 not hold the job. `docs/build_agent.md` §6 already says that while the agent is
 down, `job_status` answers that it is restarting and to ask again. No job tool
-says it.
+said it.
 
 **The rules:**
 
-1. **An agent that cannot be reached is restarting, not finished.** A 503, a
-   refused connection or a timeout from the agent is `Unreachable`, kept apart
+1. **An agent that cannot be reached is restarting, not finished.** A 502–504,
+   no agent or a broken transport is `Unreachable`, kept apart
    from `NotHeld` (404). `Unreachable` is never `lost`.
-   - A build answers `— its agent on <machine> is restarting; asking again`.
+   - A build answers `— its agent on <machine> is restarting, or has not taken
+     its queue back yet; asking again`.
    - In `job_status` that standing is **not ended**: the wait goes on and asks
      again each round until `wait_s` runs out.
    - `job_read` and `job_grep` answer the same line and the call that asks
      again.
 2. **A deploy is answered from keep whenever the agent does not answer.**
    - Every agent call on a deploy's path falls back to keep's board, as
-     `resolve`'s view does today: the log read, the log grep and the cancel's
+     `resolve`'s view does: the log read, the log grep and the cancel's
      build stop.
    - A log read that fails after `resolve` succeeded reads the deploy as having
      no build (`Deploy::build = None`). Its output is then the marker and the
@@ -234,10 +235,10 @@ says it.
 3. **A run the agent parked is not lost.** After a restart the agent takes its
    park back from keep (`docs/build_agent.md` §6, §8). A `NotHeld` before the
    new process has started its queue is answered as `Unreachable`, and the
-   agent says which: its status reports whether its queue has started.
+   gateway says which: it lists the agent as `ready` once its queue has started.
 
-**Tests** (`zend/src/mcp/tools/job/source/`, against a scripted agent and a
-scripted keep):
+**Cases** the rules decide (their classification is tested in
+`zend/src/mcp/tools/job/source/agent_miss.rs`):
 
 - A deploy whose view succeeds and whose log read answers 503 reads as
   `Trying` from keep's board, with `BUILD_GONE`.
@@ -270,7 +271,7 @@ begin and leaves every right one open:
 | **No `null`.** An optional field is left out. | `#[schemars(with = …)]` |
 | **A wait is never optional for Zen.** `job_status` and `job_read` require `wait_s` in Zen's grammar: once the required fields are written, closing the call is the cheapest token, so an optional wait is the one a model leaves out, and the call waits a default nobody chose — measured on workers told in their prompt to wait 240 s. Claude, which writes the field it means, keeps it optional. | `zend-tools/src/tools/ops/job.rs`, the definitions |
 | **Every string and array is bounded, every integer ranged**: `wait_s` 0–300 in Zen's grammar, its real ceiling; `page` from 1; `pattern` 1–200 characters of plain text (a value under a rule holds no backslash, so no regular expression can be written into it). | the definitions |
-| **A tool that cannot succeed is not offered**, and the model is told why in a sealed line: `job_cancel` with nothing running; `service_deploy`, `service_cancel` and `job_cancel` for a worker that is not an Admin's coder; the cluster readers for a task whose record names no person. | `zend/src/tool_availability.rs` |
+| **A tool that cannot succeed is not offered**, and the model is told why in a sealed line: `job_cancel` with nothing running; `service_deploy` and `job_cancel` for a worker that is not an Admin's coder; the cluster readers for a task whose record names no person. | `zend/src/tool_availability.rs` |
 | **What the executor accepts, the grammar does not refuse** (§12.1): limits are clamped, a page past the end answers the last page, an ended job is read like a running one. | the executors |
 | **No shell.** A program and its arguments, one entry each; shell words are refused by name. | `repo_job_start` |
 | **No polling.** `wait_s` holds the answer; every answer that is not final names the call that keeps waiting. | `job_status`, `job_read` |

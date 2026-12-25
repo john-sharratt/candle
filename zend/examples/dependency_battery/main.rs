@@ -26,7 +26,7 @@
 //!
 //! **Start with the light battery.** C1 is the production system — seed files,
 //! full projection, re-selection through the reasoning — so a change to
-//! retrieval is measured first by C1 alone, one run of the 120 questions
+//! retrieval is measured first by C1 alone, one run of the 128 questions
 //! (about an hour), against the last full battery's C1:
 //!
 //! - recall (one run's 95% interval is about ±6 points: it catches a
@@ -183,8 +183,9 @@ enum Cmd {
         #[arg(long)]
         telemetry: Option<PathBuf>,
         /// The K/V layers of the model that answered: the K/V census counts a
-        /// token once per layer, the format census once. Flash-Next holds K/V
-        /// on 12 of its 48 layers.
+        /// token once per layer, the format census once. Flash-Next, for one,
+        /// holds K/V on 12 of its 48 layers; Qwen4-35B-A3B on ten of its 40
+        /// trunk layers, and a draft head adds a KV layer of its own.
         #[arg(long)]
         kv_layers: u32,
         #[arg(long)]

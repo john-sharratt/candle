@@ -32,22 +32,25 @@
 //! slot, else the best victim [`cache::ExpertCacheInner::rank_victims`] offers
 //! that the reclaim rule lets go now: a row with no invocation in flight.
 //!
-//! ### The eviction key: `score × position`, run once per reload tier
+//! ### The eviction key: `score × position × reload tier`, in two recency passes
 //!
 //!   - **score** — the lightly-decayed access frequency above; the dominant
 //!     term, so the cache behaves as LFU with a recency decay.
-//!   - **position** — a mild `[0.5, 1.0]` multiplier that FALLS with forward
-//!     (wrapped) reuse distance.  Bélády's direction, and computable rather
+//!   - **position** — a `[0.25, 1.0]` multiplier that FALLS with forward
+//!     (wrapped) reuse distance (`cache::behind_protection`, floor
+//!     `FADE_FLOOR`).  Bélády's direction, and computable rather
 //!     than predicted: the layer traversal is a cycle, so the distance to an
 //!     expert's next use is a subtraction.  The layer about to be routed is
 //!     most protected; the layer just executed is the preferred victim.
-//!   - **reload tier** — every eviction runs that policy over the experts the
-//!     warm tier holds first, and over the NVMe-pack-only experts only for
-//!     the shortfall.  The warm tier and the pack hold disjoint experts and
-//!     routing is trained balanced, so which experts VRAM holds does not move
-//!     the hit rate — it decides where the misses land, and a warm miss is a
+//!   - **reload tier** — a tilt, not a pass: a pack-only resident's key is
+//!     scaled by `PACK_ONLY_PROTECTION` (2.0) and it competes with every
+//!     warm-backed one on the same least-used order.  A warm miss is a
 //!     host-to-device copy where a pack miss is a page-cache-bypassing NVMe
 //!     read an order of magnitude slower.
+//!   - **recency** — a pass, not a weight (`RECENCY_PASSES`): every eviction
+//!     visits the experts their row did not route on its last visit first,
+//!     and the ones it did only for the shortfall, each pass over both
+//!     reload tiers.
 //!
 //! ### Early-layer pinning
 //!

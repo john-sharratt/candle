@@ -3,8 +3,9 @@
 //! `file_read` pages it ([`sections`]), sealed as members — each section
 //! continuing the ones before it in its file, the chain ending at the top of
 //! the collection's range — and recorded, the record naming every member by
-//! its content address. Nothing is decoded: the file is prefilled, and its
-//! calibration follows.
+//! its content address. The file's text is prefilled, never decoded: the one
+//! thing decoded is the summary a section's header carries
+//! ([`super::section_summary`]). Its calibration follows.
 
 use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{

@@ -29,19 +29,19 @@
 //!
 //! ```text
 //! Schema (immutable after construction)
+//! ├── system_prompt                            [one, shared by every target;
+//! │   └── Section, Template, Collection, ...   items emit in declaration
+//! │                                            order]
 //! └── Layers                                   [ordered, layer 0 first]
-//!     ├── Layer { name, window, score_threshold, budget }
+//!     ├── Layer { name, window, score_threshold, budget, dials }
 //!     │   │
 //!     │   │   `window` = total turn-budget when THIS layer is the
 //!     │   │             projection target.  Different targets get
 //!     │   │             different pies.
 //!     │   │   `budget` = flex weight when SOME OTHER layer is the
 //!     │   │             target and this layer is visible.
-//!     │   │
-//!     │   ├── system_prompt                    [framing for THIS layer
-//!     │   │   └── Section, Section, ...        as the projection target;
-//!     │   │                                    sections emit in full,
-//!     │   │                                    declaration order]
+//!     │   │   `dials`  = the section-tree branch of the system prompt
+//!     │   │             this layer selects as the target.
 //!     │   │
 //!     │   └── Groups                           [unordered structurally]
 //!     │       ├── Group { selection, score_threshold, budget }
@@ -50,16 +50,13 @@
 //!     └── Layer { ... }
 //! ```
 //!
-//! Each layer carries its own system prompt because each cognitive layer
-//! (live dialogue, bug analysis, dream exploration, daily convergence …) is
-//! a distinct conversation with its own framing. The `system_prompt` block
-//! is **required** on every layer, with at least one section — a layer
-//! without framing isn't a usable projection target. Section names are
-//! per-layer scoped, so `dialogue` and `bug_analysis` may both declare a
-//! `frame` section without conflict.
+//! The system prompt is declared once and shared by every projection target,
+//! so its sealed K/V is reused across all layers. A layer (live dialogue, bug
+//! analysis, dream exploration, daily convergence …) differs only by the
+//! section-tree branch it selects through its dials.
 //!
-//! Sections have no token budget — they always emit in declaration order,
-//! in full. What the system prompt projects to is what it is.
+//! Plain sections have no token budget — they emit in declaration order, in
+//! full. Collections select their members by belief or by rule.
 //!
 //! - **Layers are ordered** (layer 0 first) — used by masking and emission
 //! - **Groups within a layer are unordered structurally** — at projection time

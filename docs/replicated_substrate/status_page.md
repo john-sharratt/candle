@@ -108,15 +108,15 @@ stylesheets.
 | **Generations** (§6.7) | Per member: its mode, the generation it writes under, the one its last rejoin took, the greatest decided, whether it holds writes from while cut off, and the records it defers for a type its build does not decode (§6.5). Each rejoin, the generation it took, and each reload are in the log |
 | **Claims** (§5.4) | Live claims, with key, holder and epoch, as this gateway has been told them. Each claim taken and released is in the log; `409`-then-`503` answers are counted under Traffic |
 | **Consensus** (§5.9) | Every Paxos key each member knows — leases and decisions alike: the round it has in progress, its ballot and phase, the members that promised or accepted it, the ballot a `NACK` beat it with, a lease's time left, and **its acceptor's promised and accepted ballots**, as reported in `COORD`, so a split vote shows member by member. Beside them, the leases this gateway's tie-break acceptor counts as armed (`tiebreak_leases`: app, key, holder, seconds left), so a member refused by the gateway's promise shows whose lease refused it (§5.9) |
-| **World leases** (§9.2; chunk 7) | For each npcd world: its authority and term left; the member rendezvous names as proposer, flagged where it is not the authority; worlds with no holder, and why (no quorum reachable, a term still running out); handovers in progress, with the `through` the new proposer is waiting on |
-| **NPC leases** (§9.3; chunk 7) | Per world: characters by holder and expiry; characters held by members now away, which are not lent again until those members return; forced admin releases |
-| **Disconnected worlds** (§9.4; chunk 7) | Members running worlds in disconnected mode: which worlds, which characters, since when |
+| **World leases** (§9.2) | For each npcd world: its authority and term left; the member rendezvous names as proposer, flagged where it is not the authority; worlds with no holder, and why (no quorum reachable, a term still running out); handovers in progress, with the `through` the new proposer is waiting on |
+| **NPC leases** (§9.3) | Per world: characters by holder and expiry; characters held by members now away, which are not lent again until those members return; forced admin releases |
+| **Disconnected worlds** (§9.4) | Members running worlds in disconnected mode: which worlds, which characters, since when |
 | **Replication** | For each member and origin: `applied_through` against `high_water`, how far behind that is, and the `oseq`s missing below the top (§7.1). Per member: its outbox, unsent and in flight (§6.3); this gateway's queues to it — live and catch-up bytes, live events skipped while it lagged, catch-up frames dropped at the cap (§4.4) |
 | **Recovery** | Per member: records applied and refused, catch-ups asked, catch-ups answered and records fetched for others, events retransmitted, reloads; and each catch-up in progress — its socket, why it runs, its answerer, records fetched against wanted and skipped as held, bytes (§7.2). Each catch-up starting and finishing, and each full resync's offer (§7.5), is in the log |
 | **Tombstones** (§6.8) | Per member: timeline tombstones held, those waiting only for their age, and the deleted set's entries. Each expiry is in the log |
 | **Traffic** | Open streams, requests per second, and the share of each dispatch class (§5.2); aggregates answered and members past their deadline (§5.5) |
 | **Failures** | HTTP exchanges failed by a dropped socket in the last hour, split into failed before the response head and aborted mid-body (§5.6) |
-| **Agents** (§11; chunk 8) | Cores, load, jobs queued and running, toolchains and repositories |
+| **Agents** (§11) | Cores, load, jobs queued and running, toolchains and repositories |
 | **Peers** (§13.4) | This gateway's node; each peer linked, with its build, which end dialled, and whether the link is over verified TLS; each configured peer's dial state and last close; peerings refused and why (a disagreeing session key or OAuth client among them); certificates per site and gateway (`not_after`, digest, any gateway behind); each site's orderer and the gateway ordering it now; challenges outstanding with peer acknowledgements; the shared ledger |
 | **Refusals** | The last 100 handshakes refused, with code, node, host and reason. That covers 4401 proof, 4410 build, 4412 model, 4417 clock, and the others (§3.4); members admitted to upgrade below the floor are listed in Upgrades, not here |
 
@@ -229,9 +229,9 @@ the reason.
   arguments, and how it ended — and the gateway logs each as it starts and ends.
 
 **Ctrl-C drains first.** The first Ctrl-C, or `SIGTERM` on Unix, runs the same sequence
-as `shutdown`. Without `--cluster`, `shutdown_signal` (`host/src/process.rs`) resolves on the
-first Ctrl-C and lets the HTTP server drain its in-flight requests. With `--cluster` it
-now does, in order:
+as `shutdown`. Without `--cluster`, `stop_signal` (`host/src/process.rs`) resolves on the
+first Ctrl-C and lets the HTTP server drain its in-flight requests. With `--cluster` the
+process does, in order:
 
 1. **`drain`.** It hands back every claim, world lease and NPC lease, and stops its
    characters at their next turn boundary. The gateways stop routing new work to it the
@@ -260,7 +260,7 @@ do not wait out a term.
 has for a drain that wedges. Whatever was not handed back then falls to the normal
 rules: claims lapse with the member, world leases run out after their term (§9.2), and
 unsent events go out when the member next starts (§7.5). Ctrl-C on a daemon without
-`--cluster` behaves exactly as today.
+`--cluster` only drains its HTTP server, as above.
 
 The loading page shows the drain as it runs, with each step and what is left: while the
 process stops, every tenant's `/v1/status` line is loading again, its load the stop's

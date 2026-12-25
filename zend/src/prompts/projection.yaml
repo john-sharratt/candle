@@ -1730,8 +1730,8 @@ layers:
       shares: { readings: 0.12, folders: 0.01, guides: 0.03, journals: 0.06, dialogue: 0.78 }
       # The working set is the slot's pool: whole conversations holding their
       # index pages only, chosen by strength kind by kind. Its size is the
-      # card's — 2M tokens and 6 of each kind on the 72 GB card, 1M and 4 on
-      # the 24 GB card, 512K and 4 on the 16 GB card — never this file's
+      # card's — 2M tokens and 6 of each kind on the 72 GB card, 500K and 4 on
+      # the 24 GB card, 256K and 4 on the 16 GB card — never this file's
       # (docs/hit_driven_projection.md §7.2 step 1).
       beta: 0.2                  # per-piece momentum leak: m ← (1 − β)·m + fresh
       min_momentum: 100          # below this a piece is no pool candidate

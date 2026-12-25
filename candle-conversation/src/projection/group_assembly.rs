@@ -2,7 +2,7 @@
 //!
 //! Before a group is scored, every conversation it offers the target is
 //! gathered, each file's gallery looked up, its chunk exclusion cut and, under
-//! `kind_z`, its kind read from its path ([`super::resolver`],
+//! `normalize: kind`, its kind read from its path ([`super::resolver`],
 //! `score_belief_groups`). None of that depends on the probe. On BlackWorld
 //! (2026-11-18) the code-reading groups offered 7,599 files, and gathering them
 //! took about 70 ms of every reprojection (scope 8, assembly 36, exclusion 16,

@@ -496,7 +496,7 @@ impl Sequence {
 
     /// Read-only view of the conversation tree.
     ///
-    /// The tree mirrors the flat `turns()` slice but carries the full Phase 1
+    /// The tree mirrors the flat `turns()` slice but carries the full
     /// type system: `TurnId` temporal coordinates, `TurnType`, children links,
     /// and the system prompt as a first-class field. Use `tree().nodes()` to
     /// iterate over `ConversationNode`s and inspect per-turn metadata.

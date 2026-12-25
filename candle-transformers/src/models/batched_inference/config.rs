@@ -22,8 +22,8 @@ pub struct BatchedConfig {
     /// Storage format for V cache (ceiling format for adaptive modes).
     pub v_format: KvFormat,
     /// Compression level (0-10) for adaptive per-block selection.
-    /// `None` means uniform storage with no per-block selection (legacy modes
-    /// like F16/Q8_0). `Some(level)` engages the adaptive selection kernel.
+    /// `None` means uniform storage with no per-block selection (uniform
+    /// formats like F16/Q8_0). `Some(level)` engages the adaptive selection kernel.
     pub compression_level: Option<u8>,
     /// Per-model multiplier for the K high adaptive threshold.
     pub k_hi_error_threshold_factor: f32,
@@ -50,8 +50,8 @@ pub struct BatchedConfig {
     /// The width activations flow between layers in, when the model's own
     /// reference implementation names one.
     ///
-    /// `None` derives it from [`Self::k_format`], which is where it came from
-    /// historically — see [`BatchedInferenceSession::activation_dtype`] for why
+    /// `None` derives it from [`Self::k_format`] — see
+    /// [`BatchedInferenceSession::activation_dtype`] for why
     /// that derivation is only right when K is stored float, and why a model
     /// that knows its own compute width must be able to say so instead.
     pub activation_dtype: Option<DType>,

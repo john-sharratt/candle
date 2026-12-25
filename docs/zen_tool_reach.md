@@ -12,8 +12,8 @@ bots' and images' tools are forwarded to npcd's own MCP server, never
 reimplemented in zend (§4.3, §6.4).
 
 Every statement about existing code below was checked against the tree on
-2026-11-04 and carries its source. Everything that does not exist yet is marked
-**new**.
+2026-11-04 and carries its source. §2 and §3 describe the tree as it stood
+then; everything §4–§6 add is built.
 
 ## 1. Why
 
@@ -38,8 +38,8 @@ through one mechanism (§5), never worked around and never forged.
 
 ## 2. Who "Zen" is here
 
-Zen's turns run in three kinds of conversation, and they reach different
-tools today:
+Zen's turns run in three kinds of conversation, and when this was written
+they reached different tools:
 
 | Conversation | Made by | Tools mode | Operations tools (`OpsRunner`) |
 |---|---|---|---|
@@ -54,6 +54,9 @@ are in what the operations runner will serve, and in which tools only
 `/mcp` serves.
 
 ## 3. The gaps
+
+The gaps as they stood when this was written ("Today" is 2026-11-04); §4–§6
+are what closed them.
 
 **Seeing**
 
@@ -124,7 +127,7 @@ a problem. Claude and Zen read the same answer, because the
 tool has one implementation (`docs/jobs.md` §8).
 
 `cluster_status` also joins keep's state (`GET /v1/keep/state`, which
-`service_status` reads) with the member list (**new**). A machine whose keep
+`service_status` reads) with the member list. A machine whose keep
 runs motherd while no member of it answers is listed as such, never just
 omitted:
 
@@ -135,7 +138,7 @@ omitted:
 That one line would have answered "is WhiteWorld cutting over?" without a look
 at the machine.
 
-`member_status {node}` (**new**, Look) answers one member's own `/v1/status`,
+`member_status {node}` (Look) answers one member's own `/v1/status`,
 whole, through `x-tokera-node`, for what the summary leaves out. It is the
 read Claude made over the LAN on 2026-11-03.
 
@@ -165,8 +168,9 @@ Some calls stay a person's to make: a Decide command, `service_control stop`,
 whichever conversation it is in. Zen's own words are never what grants an
 approval.
 
-**An approval is a record** (**new**, `mcp/approval/<owner>/<id>` in the
-substrate, so it replicates and any member serves it). It holds:
+**An approval is a record** (`mcp/approval/<owner>/<id>` in the substrate,
+`zend/src/mcp/approvals.rs`, so it replicates and any member serves it). It
+holds:
 
 - the exact call: the tool and its arguments;
 - the conversation that asked, and why it asked, in Zen's words;
@@ -219,7 +223,7 @@ a column for each kind. A dialogue run by an Admin counts as a coder:
 | Tool | Class | Coder | Researcher, Reviewer | Chat | Dialogue (Admin) |
 |---|---|---|---|---|---|
 | the job readers, `cluster_*`, `member_status`, `timeline_read`, `layer_read`, `service_status` | Look | ✓ | ✓ | ✓ | ✓ |
-| `repo_job_start` (**new** tool), without `stage` | Look: it changes no service | ✓ | ✓ | ✓ | ✓ |
+| `repo_job_start`, without `stage` | Look: it changes no service | ✓ | ✓ | ✓ | ✓ |
 | `repo_job_start` with `stage` | Care | ✓ | — | — | ✓ |
 | `service_deploy`, `job_cancel` | Care | ✓ | — | ✓ (D5) | ✓ |
 | `cluster_command`, Look class | Look | ✓ | ✓ | ✓ | ✓ |
@@ -273,6 +277,12 @@ thread and project journals stay Claude's (`claude_zend_gateway.md` §11):
 - **Lines are stamped.** Each line Zen writes is written through the `zen`
   channel (`journals::scope::Channel::Zen`), so it reads "John via Zen", and
   `journal_forget` can find what Zen wrote.
+
+The household's memories are reached the same way: `memory_read` and
+`memory_grep` by any member's conversation (`Needs::Recalls`), and
+`memory_add`, `memory_edit` and `memory_remove` as memory writes
+(`Needs::Memory`), held for approval from a read-out turn like a journal line
+(`WORKER_TOOLS`, `zend/src/mcp/ops_tools.rs`).
 
 Thread and project journals stay Claude's alone. `journal_edit`,
 `journal_forget`, `journal_accept` and the `group_*` tools stay the person's
@@ -370,8 +380,8 @@ not have, so it is not offered.
 
 ## 7. Release
 
-In this order. Each step stands on its own, is tested, and ships as its own
-trial:
+All five steps are released. They went out in this order, each standing on
+its own, tested, and shipped as its own trial:
 
 1. **Seeing** (§4): the caller of a dialogue, `cluster_status`'s replication
    block and keep join, `member_status`, `layer_read`, the bots' read tools.

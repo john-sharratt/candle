@@ -1,11 +1,11 @@
-//! Which fold groups a resident page holds, or a scan weighs
+//! Which layer groups a resident page holds, or a scan weighs
 //! (`docs/gallery_residency.md` §4).
 //!
-//! A signature's fold groups are its layer regions; a scan weighing one zero
+//! A signature's groups are its signed layers; a scan weighing one zero
 //! adds exactly nothing for it, so neither its words nor its scan are paid
 //! for. A set is a bitmask over at most eight groups, in group order.
 
-/// A set of fold groups.
+/// A set of layer groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct GroupSet(u8);
 

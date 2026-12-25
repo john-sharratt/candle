@@ -245,7 +245,7 @@ impl ProbeCtx {
         self.probe_wide_q(text, decode.max(1), true)
     }
 
-    /// Capture the WARM folded wide-Q signature of `text` as if it were a new turn
+    /// Capture the WARM wide-Q signatures of `text` as if it were a new turn
     /// under the system prompt, WITHOUT writing anything to the substrate. An
     /// ephemeral projection slot materializes the full system prompt (warming the
     /// query's Q exactly like a real turn), prefills the turn ([`Self::turn_tokens`])
@@ -285,7 +285,7 @@ impl ProbeCtx {
         };
 
         // Submit the query as a projected turn (full warm system prompt via
-        // `apply_projection`), decoding one token so the completion path finalizes
+        // `apply_projection`), decoding `decode` tokens so the completion path finalizes
         // the KV onto the slot and gathers the query's warm wide-Q.
         let (event_tx, event_rx) = flume::unbounded();
         if self

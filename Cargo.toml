@@ -235,9 +235,8 @@ debug = true
 #
 # `candle-conversation` and `tokenizers` are here for the tests that replay
 # selection over a real substrate or encode through a real vocabulary: host-side
-# scoring loops and BPE merges, no model loaded. Measured: `selection_replay`'s
-# golden baseline 107.7s → 7.2s, and each `token_bias` real-vocabulary test
-# ~26s → ~4.5s.
+# scoring loops and BPE merges, no model loaded. Measured: each `token_bias`
+# real-vocabulary test ~26s → ~4.5s.
 #
 # `debug` is left at the profile default, so backtraces and debugger support are
 # unaffected; overflow checks and `debug_assert!` are `dev` settings and stay on.

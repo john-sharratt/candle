@@ -28,25 +28,28 @@ deploying it behind the gateway are the same build.
 ```
                          ┌──────────────────────────────┐
    tokera.com     ──────▶│                              │
-   battlecities.net      │   web  (DMZ)                 │
+                         │   web  (DMZ)                 │
                          │   • tokera.com, rendered     │
    bot.tokera.com ──────▶│   • sign-in for the estate   │──▶ cluster members: npcd
    code.tokera.com ─────▶│   • everything else: proxy   │──▶ cluster members: zend
+   battlecities.net ────▶│                              │──▶ cluster members: battlecities
                          └──────────────────────────────┘
 ```
 
 A route names a cluster app (`cluster: zend`, `cluster: npcd`) and the gateway
 forwards to a ready member of it over the member's socket; a route's `upstream`
-(motherd's address, `192.168.1.2:8081`) serves only while the app has no member
+(the standalone daemon's address) serves only while the app has no member
 (`docs/deployment.md`, "The cluster").
 
-The gateway renders tokera.com and owns `/auth/*` for every hostname. It serves
-files for **tokera.com only** — `npcd` and `zend` are proxied whole, console
-included, because a daemon's console and its API are one program and shipping
-them from two boxes means shipping two versions of it. That was not a
-hypothetical: while the gateway held npcd's console, it twice served one built
-against an API the daemon no longer had, and both times it read as a fault in
-the daemon.
+The gateway renders tokera.com and owns `/auth/*` for every hostname. It also
+serves the two consoles' pages, from its own checkout, read per request
+(`content/npcd`, `../zend/web` — the directories the daemons embed), and
+forwards only their `/v1` and `/ws`; battlecities.net is proxied whole to the
+game's members. A page edited on the gateway is ahead of the daemons until they
+are rebuilt, and that has a cost: the gateway has twice served an npcd console
+built against an API the daemon no longer had, and both times it read as a fault
+in the daemon. Each daemon still carries its pages compiled in, for anyone
+reaching it directly.
 
 The daemons listen on private addresses. That is not incidental — it is the
 trust boundary §5 depends on.
@@ -189,9 +192,8 @@ POST /auth/logout         → clears it
 GET  /auth/me             → who the browser is, or that nobody is
 ```
 
-These are mounted **ahead of site routing**, so a site that proxies `/` — zend,
-until its console is split out — cannot swallow them, and every hostname can ask
-who you are.
+These are mounted **ahead of site routing**, so a site that proxies `/` —
+battlecities.net — cannot swallow them, and every hostname can ask who you are.
 
 ### The daemons never authenticate anyone
 
@@ -271,7 +273,8 @@ would eventually be deployed as `false`.
 inline values, so the site table can be read and committed without carrying a
 secret. The process **refuses to start** if either is missing — a gateway that
 comes up with broken sign-in and reports it per request is worse than one that
-does not come up. Omit the whole `auth:` block to run without sign-in; `/auth/me`
+does not come up. They are named in `secrets/auth.yaml` (the site table's
+`auth_file`); leave that file absent to run without sign-in; `/auth/me`
 then reports `configured: false`, which is distinct from being signed out, and
 the UI shows no button rather than one that cannot work.
 
@@ -303,9 +306,9 @@ failed.
 
 The server-side mock lives in `web/src/mock/npcd/`, beside the files it serves,
 for the same reason `api.mock.js` does: a console and its fixtures ship
-together. `npcd` calls the same router today, because a mock daemon is all
-`npcd` is until there is an engine to put behind it. When there is, `npcd` grows
-its own `api.rs` against the same routes and the fixture stays where it is.
+together. `npcd` serves its own API (`npcd/src/api/`) against the same routes
+and never falls back to the fixture — a test in `npcd/src/console.rs` refuses
+one — so the fixture is `web --authoritative`'s alone.
 
 A site with no mock — zend — says so at startup and returns a `502` naming the
 site, rather than serving an empty page that looks like a bug in the GUI.
@@ -340,9 +343,10 @@ web/
 
 ## 8. Open
 
-- **zend has no mock.** `npcd` and `zend` are both proxied whole now, so their
-  deployment shape is the same; what zend still lacks is a fixture daemon, which
-  is why `--authoritative` cannot stand in for it and says so at startup.
-- **battlecities.net lands on tokera.com** until it has a page of its own.
-- **`cache_control` is `no-store`** while iterating. It wants a real max-age once
-  assets are content-hashed.
+- **zend has no mock.** `npcd` and `zend` have the same deployment shape; what
+  zend still lacks is a fixture daemon, which is why `--authoritative` cannot
+  stand in for it and says so at startup.
+- **Assets are not content-hashed.** A static file is reused for `cache.short_secs`
+  (HTML, JavaScript, CSS; 60 s) or `cache.long_secs` (images, fonts; 900 s) and
+  then revalidated by ETag (`web/src/asset.rs`); a longer max-age wants hashed
+  names.

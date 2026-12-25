@@ -1,7 +1,7 @@
 # Gallery residency: shared turns and conversation turns
 
 The provenance gallery (`candle-conversation/src/provenance/gallery_arena/`)
-keeps each turn's folded signatures resident in VRAM so a belief scan reads
+keeps each turn's signatures resident in VRAM so a belief scan reads
 them in place. This document says **which turns may be resident**, and when
 each kind goes. How a page is laid out, uploaded and scanned is in
 `docs/archived/paged_gallery_arena.md`; the keep trade (when an idle turn is
@@ -106,10 +106,10 @@ conversation the substrate held was preloaded at start: on BlackWorld
 (2026-10-29) 60,285 zend dialogue turns, 1.07 GiB, for the handful of chats
 actually open.
 
-## 4. Only the weighted fold groups are resident
+## 4. Only the weighted layer groups are resident
 
-A signature carries three fold groups (layer regions of the model, 8 words a
-token each), and every scan weighs them by its policy: `code_reading`'s
+A signature carries three groups, its signed layers (10 words a token each:
+8 of signs, 2 of level bits), and every scan weighs them by its policy: `code_reading`'s
 `scopes` content by `layer_weights: [1, 1, 1]` and its calibration questions by
 `calibration_layer_weights: [1, 1, 1]`, its `guidance` and `journals` groups by
 `[0, 1, 1]` and `[0, 0, 1]`, `repo_map` by `[0.1, 1, 0.1]`, the tool catalog
@@ -119,7 +119,8 @@ the weights (`needle_tally_segments`) — so its words are neither uploaded nor
 scanned.
 
 - **A resident turn holds a group set** — the groups its readers weigh, packed
-  in a page of `|set| × 32 × 8` words, group-major as before. A read that needs
+  in a page of `|set| × 32 × 10` words, group-major, then a header strip of
+  2 words a slot (`gallery_arena/pages.rs`). A read that needs
   a group the turn lacks widens it (re-upload with the union), as holders
   widen; a read that needs fewer is served from the wider page.
 - **A segment declares the groups it weighs** (`PagedSegment::groups`, from the
@@ -183,8 +184,8 @@ So the index carries one **entry** per (page, segment) instead:
 
 A kernel's token space is `entries × 32` slots: slot `j` is slot `j & 31` of
 entry `j >> 5`, scanned when its bit is set. A slot not scanned stages zero
-words and the case sentinel, which the tensor kernels' dense-rank already skips
-(`RANK_INVALID`), and the scalar kernel skips. A gap in a case's run gives that
+words and the case sentinel, which the scan kernel's dense-rank skips
+(`V2_RANK_INVALID`). A gap in a case's run gives that
 case a second rank in the chunk, which is harmless: ranks flush to the global
 per-case accumulators by case id (`atomicMax` / `atomicAdd`), so they merge.
 The finalize reads `seg_tok`, the tokens actually scanned, not the slot range.

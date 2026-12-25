@@ -235,8 +235,8 @@ impl InferenceState {
         }
     }
 
-    /// The prefilled template a `Folders`/`Files` ingest layer's units fork
-    /// their own conversation from — see [`InferenceState::ingest_bases`].
+    /// The prefilled base a `Folders`/`Files` ingest layer's units are sealed
+    /// on — see [`InferenceState::ingest_bases`].
     /// `Err` only for a layer name that isn't one of those two modes (a
     /// caller bug: `ingest_bases` is built for every such layer at boot).
     pub(super) fn ingest_base(&self, layer_name: &str) -> anyhow::Result<&Sequence> {

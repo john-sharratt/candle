@@ -234,7 +234,8 @@ re-opened by mistake:
   `Sequence::submit_prefill_unit` (§11a.2). Do not move it per-path.
 - The fold check compares **group sizes only** (§11a.1 / P5e notes). Checking
   shape-derived fields makes test geometries contaminate each other and would
-  refuse correct comparisons in production.
+  refuse correct comparisons in production. (The fold went with the version-1
+  signature, §4.8; a version-2 history is refused on its parameter stamp.)
 - P8.1 and P10.3 were deliberately not written blind (§11a.3c) — that reasoning
   is now void for P8.1, since the measurement can be taken.
 
@@ -350,7 +351,7 @@ primitives; read the non-zero ones, not just the scheduler's.
 - `candle-conversation/src/projection/resolver/recurrent_state.rs` —
   `enqueue_recurrent_snapshot`, `recurrent_snapshot_loc`
 - `candle-conversation/src/scheduler/perform_seal.rs` — the seal: sig gather,
-  `export_recurrent`, then the `WideQSig` and snapshot enqueues, then `Tokens`
+  the `WideQSig` enqueue, `export_recurrent`, the snapshot enqueue, then `Tokens`
 
 **Before P5a / P5b (turn boundaries)**
 - `candle-conversation/src/scheduler/projection_assembler/assembly.rs` —
@@ -374,20 +375,16 @@ primitives; read the non-zero ones, not just the scheduler's.
 - `candle-conversation/src/scheduler/projection_assembler/walk.rs` — the island
   walk, `reserve_glue_island` (what a gap chunk actually is)
 
-**Before P5d / P5e (provenance)**
-- `candle-conversation/src/provenance/wide_sig.rs` — the fold
-- `candle-conversation/src/provenance/scan.rs` —
-  `score_provenance_late_fusion_weighted`
-- `candle-conversation/src/provenance/gpu.rs`,
-  `candle-conversation/src/provenance/packed.rs` — the other two consumers of
-  the heads-per-group derivation
-- `candle-conversation/src/scheduler/provenance_capture.rs` —
-  `assemble_folded_prov_sigs` (the GPU fold) and `gather_wide_sigs` (**both**
-  paths, incl. the CPU fallback fold)
+**Before P5d / P5e (provenance)** — the fold these phases derived is gone
+(§4.8); the signature that replaced it lives here:
+- `candle-conversation/src/provenance/sig_v2/` — the version-2 signature:
+  `record.rs` (`SigRecord`, 256 bytes a token; `encode_history` /
+  `decode_history`), `params.rs` (`SigParams`, `SIG_LAYERS = 3`), `capture.rs`
+  and `gpu_capture.rs`
+- `candle-conversation/src/scheduler/provenance_capture.rs` — `gather_sigs`
+  (the seal's capture) and `gather_probe_rows` (the query side)
 - `candle-transformers/src/models/batched_inference/provenance.rs` —
-  `prov_sub_head_dim`, `prov_n_palette` and the `ProvSignPacked` literal in
-  `pack_provenance_signs`
-- `zend/examples/provenance_layers.rs` — `project_groups` and its stride
+  `ProvSigParts`, `ProvSources`
 - `candle-nn/src/kv_cache/mod.rs` — `active_kv_formats` (`R16` and its Q-capture
   space, `QuantFormat`)
 - `candle-nn/src/kv_cache/chunked/backing/` — `n_palette()`
@@ -431,8 +428,9 @@ grep -rn "truncate_sequence_to_tokens" --include=*.rs .  # the OTHER truncation 
 ```
 
 Counts verified against the tree before the work began. At HEAD
-`enqueue_recurrent_snapshot` has two hits (its definition and the seal's call in
-`scheduler/perform_seal.rs`) and `release_recurrent` has three (its definition in
+`enqueue_recurrent_snapshot` has three hits outside tests (its definition, the
+seal's call in `scheduler/perform_seal.rs` and the merge's in
+`scheduler/recurrent_snapshot.rs`) and `release_recurrent` has three (its definition in
 `qwen35/batched/recurrent_state.rs` and the two uses in
 `qwen35/forward/managed_model.rs`: `release_sequence` and the reset to zero in
 `truncate_sequences`); the other counts are unchanged. If one differs from what
@@ -1381,10 +1379,6 @@ Two need real code rather than parameterisation:
   compile-time constant; each now derives it from the signature's own shape
   (`heads_per_group(n_heads)`, §11a.5).
 
-  (`candle-conversation/examples/substrate_inspect/` still strides its
-  inspections by the locked `PROV_HEADS_PER_LAYER`, which is right for the
-  Qwen3-30B galleries it opens and wrong for a hybrid one; §13.)
-
   There was a **fourth** copy, and it was not an alias:
   `zend/examples/provenance_layers.rs` declared its own
   `const HEADS_PER_GROUP: usize = 4`, so a grep for
@@ -1492,7 +1486,9 @@ cleanly:
 (The first column names the file that held each site in the survey, and the rows
 are reconciled to HEAD. The non-test `truncate_sequence_to_blocks` callers in
 `candle-conversation` are `scheduler/seal_turn.rs`, `turn_group.rs`,
-`sections.rs`, `reproject_prepare.rs` (target `turn_start_parent_blocks`) and
+`sections.rs`, `quantize_slot.rs` and `transplant.rs` (target `0`),
+`reproject_prepare.rs` and `prefill/handoff/park.rs` (target
+`turn_start_parent_blocks`) and
 `projection_assembler/apply.rs` (targets `0` and `last.blocks_after`);
 `block_tail.rs` (its session wrapper, `reserve_glue_gap`'s rollback and
 `trim_empty_tail_chunks`) and `injection.rs` call it in `candle-transformers`.
@@ -1510,7 +1506,8 @@ Plus the `_to_tokens` sites, which the block-count view does not see at all:
 
 Three more non-test `_to_tokens` callers exist at HEAD that the survey did not
 list: `models/wave_admit.rs` (the failed-wave rollback truncates every row to its
-entry length, the same repair-toward-committed-state as site 11),
+entry length through `KvCache::rollback_to_offset` and
+`rollback_sequence_to_tokens`, the same repair-toward-committed-state as site 11),
 `qwen4exp/spec.rs` (the K/V truncate of the speculative rewind, after its fold of
 the three recurrences), and `latent_moe/wave/managed.rs` (`truncate_sequence`
 beside `rollback_verify_state`). The hybrid's own `truncate_sequences`
@@ -1795,7 +1792,7 @@ More than expected. These are harnesses to extend, not to build:
 | snapshot lifecycle | single tail survives reload + relocation, exact dead-byte credit, superseded not relocated, tombstoned not relocated | `persistence/maintenance/tests_tails.rs` |
 | turn layout | tiling + realisation, ethereal segments add no K/V, **`leading_boundary_offsets_user_body`**, thinking split, tool-exchange split, tiling rejects gaps | `turn_layout/tests_grid.rs`, `tests_sealed.rs`, `tests_thinking.rs` |
 | assembler | `assemble_pieces_emits_sealed_turns_alone_and_defers_user`, no-think re-injection, consecutive-generated coalescing, glue bridge windows | `scheduler/projection_assembler/tests_assembly.rs` |
-| provenance | fold groups layers with stagger, `from_band` packs signs, history round-trip, exact header bytes, late-fusion vote, per-group isolation | `provenance/wide_sig.rs` + `scan.rs` |
+| provenance | fold groups layers with stagger, `from_band` packs signs, history round-trip, exact header bytes, late-fusion vote, per-group isolation | `provenance/wide_sig.rs` + `scan.rs` — removed with the version-1 fold (§4.8); the version-2 record's tests are in `provenance/sig_v2/` |
 | mixer | chunked ≡ sequential at every chunk width, segmented ≡ one-shot, GQA tiling, strong-decay finiteness | `delta_net/mix/tests_*.rs` |
 
 Two of these are load-bearing for the new work and worth naming:
@@ -2232,7 +2229,7 @@ overrides it** — none of them should stop work.
 | 8 | `member_glue` / templates | Resolved: bake against a canonical prefix; `member_glue` leading (§4.7d). |
 | 9 | `turn_no_think` stability | **Assume fixed once sealed, and add the test** (T3.6 below). If the test fails, fall back to leaving `NoThink` ethereal and treat it as a live-glue exception. |
 | 10 | fold shape on a hybrid | **`[n−2,1,1]` as the shipped default.** Measurement follows the switch; it does not gate it. Record the measurement as a follow-up. |
-| 11 | unstamped gallery records | **Invalidate on the rebuild.** The substrate is being rebuilt anyway, so do not carry an implicit-fold compatibility path. *(Not what the code does: `decode_wide_sigs_checked` treats a record with no stamped group sizes — the `WQS3`/`WQS4` layouts, which still decode — as "unstated" and scores it without a fold check (`fold_admits`). The compatibility path the design removes is still present; §13.)* |
+| 11 | unstamped gallery records | **Invalidate on the rebuild.** The substrate is being rebuilt anyway, so do not carry an implicit-fold compatibility path. *(The folded record is gone (§4.8). A version-2 history carries its parameters' stamp, and `decode_history` refuses bytes that are not a version-2 history or that were signed under other parameters (`provenance/sig_v2/record.rs`), so no unstamped record scores.)* |
 
 ## 11. TODO — the complete, ordered work list
 
@@ -2892,6 +2889,10 @@ something and the code said otherwise. Each is recorded with the evidence,
 because the reasoning that produced the wrong answer is still in the sections
 above and would produce it again.
 
+§11a.4, the P5e entries of §11a.5, §11a.6 and items 2–3 of §11a.14 are about the
+version-1 fold. The version-2 signature replaced it, and the files, functions and
+tests those entries name went with it (§4.8).
+
 ### 11a.1 The rewind cannot be deleted; it can be made unreachable (P3)
 
 §5.2 says `truncate_to_tokens` should be "deleted outright" because "every
@@ -2941,8 +2942,8 @@ passes the block count of the pieces it keeps (`turn_start_parent_blocks`,
 tokens the K/V no longer holds, because the recurrent state either moved with the
 decoded blocks or never saw the chunks being released — so the parameter stays,
 documented at `batched_inference/block_tail.rs`'s `truncate_sequence_to_blocks`
-(its doc comment still names the clean-turn re-prefill as one of its two
-callers, which is stale).
+(its doc comment names the assembler's `cut_slot` and `reserve_glue_gap`'s
+rollback).
 
 ### 11a.2 Phase 5a is NOT independently landable — 5a and 5b landed together
 
@@ -3627,23 +3628,17 @@ unbounded running sum (§7).
   `qwen35/forward/managed_model.rs` and `latent_moe/wave/managed.rs`),
   `truncate_sequence_to_tokens` (backing: `candle-nn/.../sequence_ops/tail.rs`;
   session wrapper: `batched_inference/block_tail.rs`) and
-  `KvCache::truncate_chunked_to_tokens` (`cache/mod.rs`). Callers:
+  `Cache::truncate_chunked_to_tokens` (`cache/mod.rs`). Callers:
   `qwen35/forward/managed_model.rs` (`truncate_sequences`: reset and folded
   block), `qwen4exp/spec.rs` (the speculative rewind's K/V truncate),
   `latent_moe/wave/managed.rs` (`truncate_sequence`), `models/wave_admit.rs` (the
   failed-wave rollback), `alloc/ensure_layout.rs` (`heal_tail_divergence`), and
   the gate harness (`batch_test/utils/`). The non-zero
-  `truncate_sequence_to_blocks` callers are `scheduler/reproject_prepare.rs`
-  (`turn_start_parent_blocks`) and `scheduler/projection_assembler/apply.rs`
+  `truncate_sequence_to_blocks` callers are `scheduler/reproject_prepare.rs` and
+  `scheduler/prefill/handoff/park.rs` (`turn_start_parent_blocks`) and
+  `scheduler/projection_assembler/apply.rs`
   (`last.blocks_after`), beside the rollbacks in `block_tail.rs` and
   `injection.rs`. The hybrid's own rewind is the timeline fold, not a fork.
-- **A stale doc comment**: `block_tail.rs`'s `truncate_sequence_to_blocks` still
-  names the clean-turn re-prefill as a caller (§5.3).
-- **Unstated provenance records still score.** `decode_wide_sigs_checked`
-  admits a record whose fold group sizes are `0` (`WQS3`/`WQS4`, which still
-  decode) without a fold check; §10 decision 11 invalidates them.
-- **`substrate_inspect`** (`candle-conversation/examples/`) strides by the locked
-  `PROV_HEADS_PER_LAYER` rather than the signature's own `heads_per_group`.
 - **`DiagRun::inject` and reply records** no longer exist; the span arms they
   used remain and are documented in `docs/deltanet_timeline.md` §14.
 

@@ -5,7 +5,7 @@
 //! shared prompts, the **generators** — each a table call that proposes one
 //! piece of work, the prompt that asks for it, how heavily it is drawn and the
 //! workflow its accepted proposals open — and the **workflows** operations run
-//! on ([`crate::engine::workflow`]); and how many missions wait at the table.
+//! on ([`crate::engine::workflow`]).
 //!
 //! **Every name is one the engine has.** A step's `call`, its `checks`, its
 //! `context` and its `tools`, and a workflow's `year`, name Rust: a name the

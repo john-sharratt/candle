@@ -69,7 +69,7 @@ const ENTRY_BYTES: usize = 2 + 2 + 1 + 8 * 5 + 4;
 /// A sample question's record: its owner file, the **cursor** — the highest
 /// signature stamp its entries had folded when it was written, which a reload
 /// folds the question on from — and its entries per competition, token major,
-/// fold group minor.
+/// signed layer minor.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct QuestionRecord {
     pub owner: FileId,

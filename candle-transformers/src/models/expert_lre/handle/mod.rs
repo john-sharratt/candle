@@ -211,9 +211,9 @@ pub struct ExpertCache {
 /// positional arguments.
 ///
 /// `zone` is the weight side of the device reservation, already sized: its
-/// capacity **is** the resident-expert count. There is no budget arithmetic left
-/// at this level — `VramGovernor::expert_budget` used to divide bytes by
-/// `max_expert_size` here, and the zone's capacity is that same quotient taken
+/// capacity **is** the resident-expert count. There is no budget arithmetic
+/// at this level — the zone's capacity is its bytes divided by
+/// `max_expert_size`, a quotient taken
 /// once, against a span whose extent is a fact rather than a forecast.
 pub struct ExpertCacheSetup<'a> {
     /// The model pack's expert section, opened — every expert of every layer,

@@ -86,8 +86,9 @@ The findings this answers are in
 
 ## 4. Rotation
 
-The slot holds at most `L0` positions, the schedule's trained window
-(`qwen4exp::rope::FLASH_NEXT_L0`, 262,144). A sequence's rung is a function of
+The slot holds at most `L0` positions, the schedule's trained window: the
+checkpoint's own `qwen4exp.context_length` (`Qwen4ExpConfig::max_position_embeddings`,
+`qwen4exp::rope::schedule`), 262,144 on Flash-Next. A sequence's rung is a function of
 its reach (`docs/progressive_yarn.md` §8), so a slot inside `L0` is on rung 1
 at every wave: the frequencies and the temperature the checkpoint was trained
 with.
@@ -731,7 +732,7 @@ U request · (A call · U result)* · A answer
 - the **answer**: the assistant's closing reply.
 
 The turn store keeps a turn as a user record and an assistant record
-(`code_read::couple_turn`): turn `n` is the result of call `n − 1` and the
+(`Conversation::couple_turn`): turn `n` is the result of call `n − 1` and the
 reply that makes call `n`. **The rounds the slot places are whole turns**
 (`projection/rounds.rs`): round 0 is the first turn (the request and the
 first call), the last round is the last turn (the last result and the
@@ -763,7 +764,15 @@ from the request to the answer.
 
 ### 8.2 A file's reading is carved
 
-A code reading (`zend/src/code_read/`) is one piece. Its request asks for the
+**Amended by `docs/provenance_system_collection.md` §7 and
+`docs/placed_section_layout.md` §3.1–§3.5.** A file is not read as a
+conversation of `file_read` rounds: `zend/src/code_read/` cuts it into chunks
+of whole lines and seals each into the knowledge base as a member, its text
+prefilled and never decoded, and the knowledge base places those sections by
+relevance in its own range of the system prompt. The reading's carving, one
+`file_read` a reply and `opening_prompt` below describe the form this replaced.
+
+A code reading is one piece. Its request asks for the
 file, its tool rounds each read one range of it, and its answer summarises it.
 The pool holds the whole reading; the slot holds its first and last turns and
 the pages the indexer asks for. Placing a 306K-token file in a dialogue does
@@ -877,7 +886,7 @@ had said it is read back as something it said
 | The pool as the candidate set: per-card size and minimum count per kind, type shares, unthrottled admission, insertion order, index pages only | `candle-conversation/src/scheduler/{pool,pool_refresh,pooled_rounds}.rs`, `candle-conversation/src/working_set/` |
 | Rounds carved by the grammar; slot order pins, floors, score; the third-per-boundary entry allowance | `candle-conversation/src/projection/{rounds,fill,dialogue_fill}.rs`, `candle-conversation/src/scheduler/projection_assembler/mod.rs` |
 | Every turn placed whole, with all its index pages | `candle-conversation/src/projection/rounds.rs`, `candle-conversation/src/scheduler/projection_assembler/mod.rs` |
-| One `file_read` per reply in code-reading ingest, the round limit the file's page count | `zend/src/code_read/mod.rs` |
+| A file sealed into the knowledge base as sections, in place of one `file_read` per reply (§8.2) | `zend/src/code_read/`, `zend/src/files/` |
 | Shared sampled-layer index pages per card | `candle-transformers/src/models/qwen4exp/{resident_page,wave/mod}.rs`, the span's region pool |
 
 ## 10. Cost
@@ -950,9 +959,9 @@ show it.
    counted on the device.
 6. **Whole-turn placement (§8.1).** Every turn is placed whole with all its
    pages, whatever its inner page cuts (`scheduler/tests/whole_turns.rs`).
-7. **One read per reply (§8.2).** Code-reading ingest bounds a reply to one
-   `file_read` call; the reading's grammar is a loop of one call, its round
-   limit the file's page count (`zend/src/code_read/mod.rs`).
+7. **One read per reply (§8.2).** Replaced: code-reading ingest seals a file
+   into the knowledge base as sections, its text prefilled and never decoded,
+   with no reading conversation (`zend/src/code_read/mod.rs`).
 8. **Rounds (§8.1, §8.3).** `projection/rounds.rs` carves every placed piece
    and the dialogue into whole-turn rounds; hits are declared and counted per
    round of each exchange, and a round's momentum lifts its turn. A round is

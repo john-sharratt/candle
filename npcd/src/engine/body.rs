@@ -6,7 +6,7 @@
 //!
 //! # Not every act is a body act
 //!
-//! `note_concern` and `set_intent` happen inside a head; `speak` and `move_to`
+//! `reflect` happens inside a head; `tell` and `move_to`
 //! happen in a room. Only the second kind belongs here, and a tool this module
 //! does not recognise is reported as such rather than silently succeeding —
 //! because an act that quietly did nothing is indistinguishable from one the

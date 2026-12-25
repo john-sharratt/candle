@@ -63,7 +63,7 @@ pub(super) struct DeviceIndex {
 pub(in super::super) struct PagedIndex {
     /// `None` when the scan covers no token — nothing to launch.
     pub(super) device: Option<DeviceIndex>,
-    /// The fold groups the launch scans: every group a segment weighs.
+    /// The layer groups the launch scans: every group a segment weighs.
     pub(in super::super) groups: GroupSet,
     /// The groups each segment was built for — the groups its turns hold
     /// pages for. A reader weighing no more in any segment can reuse it.

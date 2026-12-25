@@ -22,7 +22,7 @@ use super::GroupSet;
 pub struct ScanPlan {
     /// The index key: [`fingerprint_segments`] of the segments.
     pub key: u64,
-    /// The fold groups each segment weighs, in segment order.
+    /// The layer groups each segment weighs, in segment order.
     pub weighed: Vec<GroupSet>,
     /// Windows over every segment.
     pub windows: usize,
@@ -47,7 +47,7 @@ impl ScanPlan {
 /// for; the keep, so an index over a turn's kept tokens never stands in for a
 /// reader asking for more of them.
 ///
-/// The fold groups are not: readers of one segment set weighing different
+/// The layer groups are not: readers of one segment set weighing different
 /// groups share its index, which a reuse checks covers what each segment
 /// weighs (`GalleryArena::reuse_index`). Keyed on them, a turn two groups read
 /// under different weights — a sealed turn in its own conversation's dialogue

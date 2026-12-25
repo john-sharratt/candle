@@ -144,8 +144,8 @@ reads, and a fact the world reads differently is corrected.
 
 ## 4. The journal in the prompt
 
-The shared system prompt in `zend/src/prompts/projection.yaml` declares, last
-before `system_close`:
+The shared system prompt in `zend/src/prompts/projection.yaml` declares,
+between the grounding and the tools:
 
 - `journal_intro`: the framing, `depends_on: journal`.
 - `journal`: a collection with `sections: []`.
@@ -632,7 +632,7 @@ them.
 | `zend/src/journal/carry.rs` | the schema install, the wanted sections, the round's selection |
 | `zend/src/journal/opening.rs` | `SeedRead` and the two entries a dialogue's journal opens with: what was read before the session began |
 | `zend/src/journal/record.rs` | the metadata record |
-| `zend/src/journal/text.rs` | `JournalText`: the turns behind each entry as custom objects |
+| `host/src/journal_text.rs` | `JournalText`: the turns behind each entry as custom objects |
 | `zend/src/journal/shelf.rs` | the tools' `JournalShelf`: a dialogue's own journal and those above it, each a `JournalBook` |
 | `journal-core/src/transcript.rs` | `Filed`, the keys, and `Book`: paging and searching the kept turns |
 | `zend-tools/src/tools/journal/` | `journal_read`, `journal_grep`, and the `JournalShelf` and `JournalBook` they read through |
@@ -665,9 +665,8 @@ Built alongside the code, each building block testable alone:
   a filed stretch reads back under its own conversation alone; forgetting an
   entry ceases its text and ceasing a conversation's leaves nothing; the tools
   pass their arguments, defaults and bounds through, and name each miss.
-- **Workspace `World`:** against a temporary git repository, a file's existence
-  and blob, a changed file, a branch's head and name, and every question it
-  cannot answer.
+- **Journals above (`World`):** the drafting grammar stays the same size
+  however many entries stand above, and its claims close at the check's most.
 - **Cadence:** every-16, selection pressure, single flight, and `covered_to`
   after a keep, a skip and an abandon; a restored journal carries on.
 - **Draft:** an empty journal offered the write alone; a journal with an entry

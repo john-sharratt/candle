@@ -356,13 +356,13 @@ impl ChunkedKvBacking {
     /// that does all the per-block work for one layer under a **single**
     /// per-layer `state.write()` critical section.
     ///
-    /// Per the legacy path, each block paid:
+    /// On the per-block path, each block pays:
     ///   - 1 `state.write()` for the `alloc_chunk_for_key` loop,
     ///   - 1 `state.write()` for `set_block_gids_sharded`,
     ///   - 1 `state.write()` for `set_block_window`,
     ///   - 1 `resolve_arena_info` call (CPU walk over arenas).
     ///
-    /// For a Qwen3-30B-A3B turn (~1500 blocks × 48 layers) that was
+    /// For a Qwen3-30B-A3B turn (~1500 blocks × 48 layers) that is
     /// ~216 000 lock acquisitions and ~72 000 arena-info walks. The bulk
     /// call collapses all of them to 1 acquisition + 1 arena-info walk
     /// per layer (48 each per turn).

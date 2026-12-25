@@ -1,7 +1,8 @@
 //! What of its file a draft has in front of it.
 //!
-//! A draft writes a file's questions from the file its knowledge base holds
-//! (`run::draft`, pinned to the file alone). A draft that holds none of it is
+//! A draft writes a section's questions from what its knowledge base holds of
+//! the file (`run::draft`, pinned by `framing::pinned`). A draft that holds
+//! none of it is
 //! asked for a file's questions knowing only the file's name, and answers with
 //! an API the name suggests: `projection_assembler.rs` was asked about a
 //! `ProjectionError::CycleDetected` and a `ProjectionConfig { include,

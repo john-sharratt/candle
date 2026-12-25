@@ -1,6 +1,6 @@
 //! Qwen3.8-Flash-Next (sparse-attention MoE) model preset.
 //!
-//! 250 B total, ~13 B active, 48 layers at 3:1 — 36 gated-DeltaNet layers
+//! 180 B total, ~6 B active, 48 layers at 3:1 — 36 gated-DeltaNet layers
 //! carrying a recurrent state to 12 attention layers carrying paged K/V — plus
 //! two carried classes no other model in this catalogue has: a **PLE** window
 //! (conv history + hash window over a disk-resident embedding table) and a

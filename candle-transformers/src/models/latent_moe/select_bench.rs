@@ -471,8 +471,8 @@ pub fn run_select(dev: &Device, cfg: SelectCfg) -> Result<SelectReport> {
     })
 }
 
-/// Fraction of sessions whose selected-gid SET matches the reference. Used by
-/// the correctness gate once the batched path lands.
+/// Fraction of sessions whose selected-gid SET matches the reference: the
+/// batched path's correctness gate.
 pub fn gid_set_match(a: &[Vec<u32>], b: &[Vec<u32>]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;

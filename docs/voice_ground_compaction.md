@@ -1,6 +1,7 @@
 # The voice parasite's ground: lent from the expert zone
 
-**Status:** design, 2026-11-30. Answers to `docs/npcd_discord_voice.md` §6.2 and
+**Status:** the block, its lend and return, and the accounting are built (§9);
+the voice parasite's mount onto it is not. Designed 2026-11-30. Answers to `docs/npcd_discord_voice.md` §6.2 and
 `docs/parasite_model.md` §9.5.
 
 ## 0. The decision
@@ -32,10 +33,10 @@ why the KV side was the wrong home. §3 onward is the design.
   retraction takes a suffix of the index space, at the floor end, so low indices are
   the ones no boundary move ever reaches.
 - **The frontier is `live_watermark`:** one past the highest live KV-side region
-  (`region_pool_impl.rs:433`). The tier stands flush on it. The weight side reaches
+  (`region_pool_impl.rs:446`). The tier stands flush on it. The weight side reaches
   only ground above it: `set_weight_floor` refuses to cut a live region, and growth
   refuses as `Refusal::Fragmented` when the free ground is all holes
-  (`region_pool_impl.rs:514-523`, `growth_policy.rs:380-381`).
+  (`region_pool_impl.rs:527-536`, `growth_policy.rs:390-391`).
 
 ## 2. Why not the KV side
 
@@ -86,18 +87,18 @@ stall gate holds that pass until the next hole opens and the cycle repeats
 
 The zone is tuned on **position**, and its position is a slot's index from the
 right edge. Three rules rest on it:
-- **Allocation takes the lowest free index** (`WeightZone::alloc`, `weight_zone.rs:363-375`).
+- **Allocation takes the lowest free index** (`WeightZone::alloc`, `weight_zone.rs:376-388`).
   The cache has no free list of its own, so every install takes the rightmost free
   slot: a miss, a promotion, the stager, the promotion ring
   (`cache/bookkeeping.rs:188-195`, `pipeline/ring.rs:240`, `stager.rs:1093,1236`).
 - **The startup fill goes in fill order, and the pinned rows go first and whole**
-  (`pinned::vram_startup_set`, `startup.rs:230-236`). So slots `[0, P)` hold every
+  (`pinned::vram_startup_set`, called at `handle/construction.rs:225`). So slots `[0, P)` hold every
   pinned expert. A pinned expert has no pack or warm copy, and no eviction or
   retraction may drop it (`bookkeeping.rs:161-181`).
 - **The temperature gradient.** New slots appear at the highest indices, "used last
   and lost first" (`grow_to`). A retraction takes a suffix and relocates its hottest
-  occupants into the surviving free slots **rightmost first** (`retract_within`,
-  `weight_zone.rs:474-541`). An expert evicted at the floor end that is still hot
+  occupants into the surviving free slots **rightmost first** (`retract_within`
+  and `trade`, `weight_zone.rs:458-579`). An expert evicted at the floor end that is still hot
   comes back further right. So hot, stable experts collect at low indices and churn
   collects at the floor end, which keeps each retraction cheap
   (`archived/elastic_vram_partition.md`, "Why the gradient emerges").
@@ -176,7 +177,7 @@ expert cache differs from a card with no voice parasite, except that its floors 
 ### 3.3 Mounting: the zone lends the block
 
 `WeightZone::lend()` answers a plan of the same shape a retraction answers
-(`RetractPlan`, `weight_zone.rs:137-158`), with the block's occupied slots as the
+(`RetractPlan`, `weight_zone.rs:141-161`), with the block's occupied slots as the
 doomed set instead of a suffix, traded by the same loop and the same keep key
 (`retract_zone`'s key: pinned first, then the score scaled by the reload tier,
 `bookkeeping.rs:257-273`):
@@ -197,7 +198,7 @@ no tenant and not live. So:
 - `alloc` never hands one out, since they are off the free list;
 - a retraction's destination search (`!occupied`) and displacement search (occupied
   and `displaceable`, which needs a key) both pass over them;
-- a retraction's free-list rebuild (`weight_zone.rs:535-540`) leaves them off.
+- a retraction's free-list rebuild (`rebuild_free`, `weight_zone.rs:583-588`) leaves them off.
 
 Every algorithm then runs over the zone with the gap in it, unchanged.
 
@@ -287,7 +288,7 @@ KV side short of it is refused at the floor, as it is today.
 
 The zone's `capacity` stays physical while the block is lent: it is the index space,
 and `frontier_for_capacity` publishes the KV boundary from it
-(`weight_zone.rs:344-346`), so taking the block out of it would move the boundary by
+(`weight_zone.rs:357-359`), so taking the block out of it would move the boundary by
 `N` slots. The zone instead counts the lent slots, `lent`, beside `capacity` in
 `WeightZoneStats`. `live` and `free` already exclude them, since lent slots are
 neither. Every figure that reads capacity as *expert residency* reads

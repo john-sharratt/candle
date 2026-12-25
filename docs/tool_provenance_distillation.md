@@ -2,29 +2,30 @@
 
 The calibration corpus is stored as full conversation turns — trajectory tokens,
 KV chunks, **and** the per-turn wide-Q signature (`WideQSig`). But only the
-signature is ever read at runtime: tool selection scores the `tools` collection's
+signature is ever scored at runtime: tool selection scores the `tools` collection's
 belief gallery (`Resolver::belief_gallery`), which reads each in-scope turn's
-`wide_q_sigs` and never touches its tokens or KV. And the trajectories are
+`wide_q_sigs` and never touches its KV. And the trajectories are
 redundant on disk anyway — the tool definitions (`zend-tools/definitions/*.yaml`,
 npcd's act catalog) are the source of truth the prefill-calibration path reads.
 
-So once a calibration turn's sig is captured, its content is dead weight.
-**Distillation** reclaims it: keep the `StreamDecl` (its tags + gallery scope) and
-the `WideQSig`, drop the tokens and KV chunks. A distilled calibration turn is a
-few hundred bytes instead of a full trajectory's worth of KV.
+So once a calibration turn's sig is captured, its KV is dead weight.
+**Distillation** reclaims it: keep the `StreamDecl` (its tags + gallery scope), the
+tokens (4 bytes each, so the turn can be read back as text —
+`docs/calibration_experience.md` §3.1) and the `WideQSig`, drop the KV chunks,
+which are the bulk of the on-disk cost.
 
 ## Mechanism
 
 A **per-timeline `Distilled` marker**, mirroring the `Tombstone` pattern: a
 substrate set + a `RecordType::Distilled` redo-log record, reached by compaction.
-`Tombstone` = "drop everything"; `Distilled` = "keep sig + decl, drop content".
+`Tombstone` = "drop everything"; `Distilled` = "keep decl + tokens (+ sig), drop KV".
 
 1. **The marker.** `ConversationEngine::distill_timeline(timeline, mode)`
    (`candle-conversation/src/engine/tiering.rs`) writes a `Distilled` record and
    sets the in-RAM `Substrate::distilled_timelines` entry. `mode` is a
-   `DistillMode`: `ProvenanceOnly` (what calibration uses: keep the sig, drop
-   tokens and KV) or `TextOnly` (archived conversations: keep tokens, drop KV and
-   the sig). `is_timeline_distilled` queries it. Idempotent — duplicate markers
+   `DistillMode`: `ProvenanceOnly` (what calibration uses: keep the tokens and
+   the sig, drop KV) or `TextOnly` (archived conversations: keep tokens, drop KV,
+   the sig and the projection events). `is_timeline_distilled` queries it. Idempotent — duplicate markers
    replay identically.
 
 2. **Marking calibration material.** The calibration loop
@@ -41,20 +42,22 @@ substrate set + a `RecordType::Distilled` redo-log record, reached by compaction
 3. **A compaction branch.** `collect_live_records`
    (`candle-conversation/src/persistence/compaction/collect.rs`) already emits each record type of a turn
    independently. For a turn whose `timeline_id` is in the distilled set, it emits
-   the `StreamDecl` + `WideQSig` (and `ProjectionEvents`) but **skips the KV
-   chunks and the `Tokens` record**. Tombstoned timelines still drop entirely.
+   the `StreamDecl`, the `Tokens` record and the `WideQSig` (and
+   `ProjectionEvents`) but **skips the KV chunks**. The incremental planner
+   classifies a stream the same way (`persistence/maintenance/shed.rs`). A
+   tombstoned timeline drops entirely unless it is also distilled: a distilled,
+   tombstoned timeline is the provenance corpus and keeps what its mode keeps.
 
 Blanket rule: every calibration conversation is marked distilled, so the whole
-corpus becomes sig-only after a compaction pass. The turn tags are untouched —
+corpus sheds its KV after a compaction pass. The turn tags are untouched —
 the gallery still finds each sig via its `["tool", <name>]` tags.
 
 ## Why the sig is unchanged (and correct)
 
 The retained `WideQSig` is exactly the sig captured during calibration — nothing
 about it changes. It is the same sig the belief gallery scores today; we simply
-stop persisting the content behind it. There is no re-capture, no clean-vs-dirty
-context question — the turn is identical, minus its (unused, redundantly-stored)
-trajectory.
+stop persisting the KV behind it. There is no re-capture, no clean-vs-dirty
+context question — the turn is identical, minus its (unused) KV.
 
 ## Load-cycle behaviour (no loop)
 
@@ -98,7 +101,7 @@ happens:
 
 Together: the marker set is monotonic (it only grows, one marker a timeline),
 and the trigger is a ratio that the reclaim itself drives down.
-Reaches a steady sig-only state after one reclaim pass; never loops.
+Reaches a steady KV-free state after one reclaim pass; never loops.
 
 - **Reload after compaction** — compaction rewrites the log, and while
   `p.compact` rebuilds the stream index, the scheduler-side KV residence is not
@@ -109,9 +112,9 @@ Reaches a steady sig-only state after one reclaim pass; never loops.
 
 ## What survives a distilled corpus
 
-- **Kept:** `StreamDecl` (tags, gallery scope), `WideQSig`, `ProjectionEvents`,
-  the conversation's `ConvState`/`Label` (archive flag, resume marker).
-- **Reclaimed:** `Tokens`, KV `Chunk` records.
-- **Consequence:** `calib-check` (which decodes turn tokens to audit tool-calls)
-  cannot run against a distilled corpus — it must run before distillation or on a
-  fresh rebuild. The prefill trajectories remain available in the tool definitions.
+- **Kept:** `StreamDecl` (tags, gallery scope), `Tokens`, `WideQSig`,
+  `ProjectionEvents`, the conversation's `ConvState`/`Label` (archive flag,
+  resume marker).
+- **Reclaimed:** KV `Chunk` records.
+- **Consequence:** a distilled timeline is readable as text and retrievable by
+  signature, but not resumable: there is no KV to attend.

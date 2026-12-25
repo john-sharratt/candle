@@ -20,6 +20,13 @@
 //! ([`ProbeRows`]), scans them against the resident gallery
 //! ([`GalleryArena`]), tallies the votes ([`tally`]), and updates the online
 //! belief ([`belief_step`]) that drives selection.
+//!
+//! ## Knowledge base (a question's first reading)
+//!
+//! The files a question reads are chosen by three phases over the knowledge
+//! base's sections ([`three_phase`]): the phase lock shortlists, reverse
+//! attention cuts, and forward attention orders what the cut keeps into the
+//! budget.
 
 pub mod belief;
 pub mod boundaries;

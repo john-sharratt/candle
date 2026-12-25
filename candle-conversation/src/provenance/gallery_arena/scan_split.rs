@@ -32,7 +32,7 @@ pub struct ArenaScanSplit {
     /// Builds because a turn the cached index held was evicted, moved or
     /// re-uploaded.
     pub index_stale: u64,
-    /// Builds because the cached index scanned fewer fold groups.
+    /// Builds because the cached index scanned fewer layer groups.
     pub index_narrower: u64,
     /// Windows fingerprinted, over all scans.
     pub windows: u64,

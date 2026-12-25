@@ -121,9 +121,8 @@ pub(super) mod belief_config_tests {
     /// A declared threshold IS the belief gate for a group with NO band of its
     /// own — which is how most groups configure selection, and must keep
     /// working. (The band values passed here are an inherited preset, flagged
-    /// undeclared; this test previously used the `group` helper, which hardcodes
-    /// `policy_band_declared = true`, and so was silently asserting the
-    /// both-declared case its own description does not describe.)
+    /// undeclared; the `group` helper hardcodes `policy_band_declared = true`,
+    /// which is the both-declared case, so this test does not use it.)
     #[test]
     fn a_declared_threshold_governs_the_belief_gate() {
         let g = group_with(Some(250.0), 600.0, 400.0, false);

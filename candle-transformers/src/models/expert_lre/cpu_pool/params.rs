@@ -9,10 +9,10 @@
 //! takes effect on the next wave with no rebuild, no restart and no extra
 //! kernel.
 //!
-//! One set per process ([`shared`]). Its default is **off**: an engine built
-//! without a daemon's config — every test fixture — runs all-GPU, exactly as
-//! reproducible as before the CPU class existed. A daemon turns it on from its
-//! config before it loads the model.
+//! One set per process ([`shared`]). Its default is **on**, and the split
+//! stays all-GPU until the pool has calibrated. A daemon's config can turn it
+//! off before it loads the model; a test that needs exact placement writes a
+//! cap of 0.
 
 use std::fmt::{self, Display, Formatter};
 use std::str::FromStr;
@@ -260,8 +260,8 @@ impl SplitParams {
     /// - warm-backed: the copy — or, where the split runs and takes one-token
     ///   misses, the pool's handoff, read and compute less the GEMM it spares
     ///   the GPU, when that is cheaper: a warm miss goes to whichever is;
-    /// - pack-only: `cold_bias` × the read, then the copy — the pool takes no
-    ///   cold expert, so the read always lands ahead of the GPU.
+    /// - pack-only: `cold_bias` × the read, then the copy — the read lands
+    ///   ahead of whichever side computes the expert, the GPU or the pool.
     pub fn refill_secs(&self, copy: f64, read: f64) -> (f64, f64) {
         let s = self.split();
         let warm = if s.cap_rows > 0 && s.max_n >= 1 {

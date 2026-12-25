@@ -167,7 +167,7 @@ thread, `T:review-layers/verify-expiry` for a worker under it. A tool taking a
 | `journal_grep {journal, pattern, entry?, max_results?}` | Case-insensitive substring search of a journal's entries' turns; `journal` may be a subtree (`T:review-layers/*`) | Each hit's path, entry, turn and line; 20 hits by default, 50 at most |
 | `journal_note {journal, text}` | Records a note — a decision and its reason, what the user said — on a thread or project journal as one entry (§4); on a memory journal, `~/…` or `@group/…`, something to be remembered (`docs/memory_backbone.md` §6.6) | The entry's address; on the memory, the line's address and who reads it |
 | `journal_forget {journal, says}` | Forgets the one line of a memory journal that says `says`, or the line an address names; thread and project journals stay as written | The line forgotten, or the lines a phrase matched when it matched several |
-| `journal_edit`, `journal_create`, `journal_fold`, `journal_merge`, `journal_share`, `journal_accept`, `group_create`, `group_add`, `group_remove` | The memory's own changes (`docs/memory_backbone.md` §6.5, §6.6) | What changed |
+| `journal_edit`, `journal_create`, `journal_link`, `journal_focus`, `journal_accept`, `group_create`, `group_describe`, `group_add`, `group_remove`, `group_default` | The memory's own changes (`docs/memory_backbone.md` §6.5, §6.6) | What changed |
 | `get_user_context` | The conversation's frame: its journal, each above it, the person, each group they frame, within the client's budget (`docs/mcp_user_context.md` §2.2) | The frame, framed as notes |
 | `user_episode_note {tool, summary?}` | Records an episode on the conversation's journal — called by the aggregator only; in no listing (`docs/mcp_user_context.md` §2.3) | The episode's line |
 | `thread_list {prefix?}` | The caller's threads, newest first | Path, last activity, open items, any worker waiting on Claude |
@@ -630,7 +630,7 @@ would leave the prompt and the address disagreeing; there is no rename.
 - **Folds keep addresses alive.** A fold ceases the folded entries' text in a
   dialogue; in a conversation owned through `/mcp` it files the folded
   entries' turns under the fold instead, and notes where each went
-  (`JournalText::refile`, `zend/src/journal/text.rs`). When the calendar folds
+  (`JournalText::refile`, `host/src/journal_text.rs`). When the calendar folds
   `#3`–`#9` into `#10`, reading `#5` reads `#10`'s turns and says `#5` was
   folded into it — through a later fold too — so a citation's evidence
   survives.
@@ -1167,7 +1167,7 @@ are Admin-only at the endpoint:
 
 | Tool | keep route | Class |
 |---|---|---|
-| `service_deploy {host, service}` | `GET /v1/keep/state` first: a keep whose state names no build of its own (`keep`) records no deploy on its trials, so the deploy is refused with how to update keep. Then the build on that machine's agent, then `POST /v1/keep/trial {service, artifact, deploy}` — the trial, run as a job and tagged with the deploy's handle, `deploy:<node>:<id>`, which it answers. `service` is `motherd`, `web`, `mcp`, `yenbot` or `battlecities` (`SERVICES`, `zend/src/mcp/tools/service/mod.rs`); each answers `--build-info`, which keep checks the artifact by | Care |
+| `service_deploy {host, service}` | `GET /v1/keep/state` first: a keep whose state names no build of its own (`keep`) records no deploy on its trials, so the deploy is refused with how to update keep. Then the build on that machine's agent, then `POST /v1/keep/trial {service, artifact, deploy}` — the trial, run as a job and tagged with the deploy's handle, `deploy:<node>:<id>`, which it answers. `service` is `motherd`, `web`, `mcp`, `yenbot`, `battlecities` or `zenj` (`SERVICES`, `zend/src/mcp/tools/service/mod.rs`); each answers `--build-info`, which keep checks the artifact by | Care |
 | `service_status {host?}` | `GET /v1/keep/state` — keep's own build, and each service: its stable file's build and whether it runs | Look |
 | `job_read` / `job_grep` on a deploy | the build's log, a marker line, then `POST /v1/keep/trial/log` — the trial log, read on keep's machine | Look |
 | `job_status` / `job_cancel` on a deploy | the deploy's stage, waited on; or the build cancelled, or `POST /v1/keep/trial/cancel` — the trial rolled back and recorded cancelled | Look / Care |

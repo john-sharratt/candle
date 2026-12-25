@@ -82,7 +82,7 @@ impl GalleryArena {
     /// re-uploads. When `pin`, the turn's pin count is bumped **atomically with
     /// residency** so a concurrent [`evict_past_keep`](Self::evict_past_keep) can never free it
     /// between here and the launch that reads its pages. The addresses are
-    /// resolved while the residency lock is still held, so the gids cannot be
+    /// resolved while the residency lock is still held, so the slots cannot be
     /// recycled out from under them.
     ///
     /// **Makes no room.** The keep eviction walks every resident turn, so it is
@@ -95,7 +95,7 @@ impl GalleryArena {
     ///
     /// `holder` is who this read is for; the turn's holder widens by it
     /// ([`Holder::widen`]), on a hit and across a re-upload alike. `groups` are
-    /// the fold groups the read weighs: a turn whose pages hold them all is a
+    /// the layer groups the read weighs: a turn whose pages hold them all is a
     /// hit, one missing any is uploaded again holding the union of what it held
     /// and what this read weighs (`docs/gallery_residency.md` §4). `keep` is
     /// which of its tokens the read asks the card to hold: a turn held under a
@@ -226,9 +226,9 @@ impl GalleryArena {
     /// Does NOT pin — used off the scan hot path (and by tests).
     ///
     /// A miss first gives up the turns past their keep time: this is where
-    /// gallery growth is bounded outside a scan, since `alloc_and_upload` adds
-    /// a slab whenever the page pool is empty and nothing else ever shrinks the
-    /// arena. A hit admits nothing, so it makes no room. Held for `holder`,
+    /// gallery growth is bounded outside a scan, since `alloc_and_upload` claims
+    /// a new arena whenever no slot is free and nothing else gives a turn's
+    /// pages up. A hit admits nothing, so it makes no room. Held for `holder`,
     /// holding at least `groups` of the tokens `keep` keeps, under a codebook
     /// already trained — a keep with none yet holds every token.
     pub fn ensure_resident<'a>(

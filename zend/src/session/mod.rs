@@ -296,21 +296,13 @@ struct InferenceState {
     /// The layer `base_conv` targets, named once at boot — what the substrate
     /// views report as the target.
     target_layer: String,
-    /// One prefilled template per `Folders`/`Files` ingest layer (`repo_map`,
+    /// One prefilled base per `Folders`/`Files` ingest layer (`repo_map`,
     /// `code_reading`), keyed by layer name — `base_conv`'s exact counterpart
     /// for background ingestion. Built once at boot, alongside `base_conv`,
-    /// and forked per unit (per directory, per file) by the ingest pools
-    /// instead of each independently re-running the schema's "eager section
-    /// ingestion" the way `base_conv` itself only ever does once. A live
-    /// conversation and an ingest conversation used to construct themselves
-    /// two different ways — one forking a shared, already-computed prefix,
-    /// the other re-prefilling its own copy under concurrent load from up to
-    /// `CODE_READ_PARALLELISM` workers at once — despite both claiming to
-    /// "have no real difference from a normal one except hidden". Forking
-    /// the same way dialogue does removes that difference for real. `Raw`
-    /// layers are excluded: they only ever prefill records and never decode,
-    /// so they have no reasoning to protect and stay on their existing
-    /// from-scratch construction (`raw_read::ingest_raw`).
+    /// from the same prompt: the ingest pools seal each unit's sections on it
+    /// as the knowledge base's members (`Sequence::seal_members`). `Raw`
+    /// layers are excluded: they prefill records onto a conversation of
+    /// their own (`raw_read::ingest_raw`).
     ingest_bases: HashMap<String, Sequence>,
     /// Queue feeding the dedicated titler task. The request path enqueues a
     /// [`TitleJob`] (non-blocking, dropped if the task is backed up) instead
@@ -386,10 +378,9 @@ struct InferenceState {
     refresh_builder: Builder,
     refresh_config: candle_conversation::SequenceConfig,
     /// The dialect-formatted system-prompt prelude every real conversation
-    /// primes on — the exact text `base_conv` was built from. Threaded into
-    /// [`RefreshContext`] so `code_reading`'s hidden per-file conversations
-    /// frame identically to a live dialogue turn instead of a bespoke
-    /// ingest-only prompt.
+    /// primes on — the exact text `base_conv` and the ingest bases were built
+    /// from, and what a calibration's use-exemplar is prefilled under
+    /// (`CalibrateFrame::system_prompt`).
     formatted_prompt: String,
     /// Per-tools-mode projection builders, built once at startup (Restricted
     /// drops the high-risk tools; None drops the whole catalog). Each turn hands
@@ -403,8 +394,7 @@ struct InferenceState {
     /// to bound the titler's prefill at first 50 + last 50 tokens.
     tokenizer: Arc<tokenizers::Tokenizer>,
     /// Shared tool execution context (notes / credentials / sessions /
-    /// VFS stores).  Cloned per-conversation if scoping is later
-    /// needed; for now it's workspace-wide.
+    /// VFS stores), workspace-wide.
     tool_host: ToolHost,
     /// This load's repositories and their follower (`docs/substrate_git.md`
     /// §7); `None` when the workspace names none. Stopped by

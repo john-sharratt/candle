@@ -1,7 +1,7 @@
 # MCP: an aggregator over the apps' own servers
 
 The remote MCP endpoint Claude reaches at `https://code.tokera.com/mcp` is an
-**aggregator**. It holds no tools of its own. zend and npcd each serve their
+**aggregator**. Beside its guides (§3) it holds no tools of its own. zend and npcd each serve their
 own tools as an ordinary MCP server — zend at `/v1/mcp`, npcd at
 `/v1/npc/mcp`, apart because one motherd may host both tenants and their
 routes must not meet. A third backend, the DJ's (`zenj`, `/v1/zenj/mcp`,
@@ -11,7 +11,8 @@ tool, as the signed-in caller.
 
 - **zend** serves the engineering tools: `thread_*`, `repo_task_*`,
   `repo_job_start`, `job_*`, `journal_*`, `layer_*`, `timeline_*`, `zen_chat_*`,
-  `file_*`, `log_*`, `group_*`, `diary_*`, and the operations tools
+  `file_*`, `log_*`, `group_*`, `diary_*`, `memory_*`, `approval_grant`,
+  `get_user_context`, and the operations tools
   (`cluster_*`, `gateway_command`, `member_*`, `service_*`). They are zend's
   own. A task's turn streams in zend's process, a task's `repo_task_start`
   calls back into the worker lifecycle, and the operations tools ride zend's
@@ -300,9 +301,9 @@ member that stored it failed before its records left, which no wait mends, so
 routes are dispatched to the member holding that character's or world's lease
 (`Dispatch::Owner`). The MCP route goes the same way: its key is derived from
 the body (`Derived::McpSubject`). That key is a `tools/call`'s `bot`
-argument — the character's `npc_id` — or failing that its `world` argument
-(`cluster::dispatch::MCP_SUBJECTS`). A call naming neither, and any other
-message, goes wherever the gateway's fallback sends it. Every npcd tool that
+argument — the character's `npc_id` — or failing that its `world` argument,
+or failing that its `image` (`cluster::dispatch::MCP_SUBJECTS`). A call naming
+none of them, and any other message, goes wherever the gateway's fallback sends it. Every npcd tool that
 acts on a bot or a world names it under one of those two arguments. A test
 holds them to it.
 
@@ -385,8 +386,9 @@ The services are four apps, none of them a replication group:
 - **`mcp`**, this aggregator.
 - **`zenj`**, the DJ (`docs/zenj.md`): its own process on BlackWorld, the
   machine the decks are cabled to, serving `/v1/zenj/*` (its tools at
-  `/v1/zenj/mcp`, which the aggregator lists as the `dj` backend). keep does not
-  run it: it is started at the user's logon in the console session, and says
+  `/v1/zenj/mcp`, which the aggregator lists as the `dj` backend). keep holds
+  its stable file and its trials and never starts it (`launched_by: zenj-watch`
+  in `keep/keep.yaml`): it is started at the user's logon in the console session, and says
   `refuse` on its status while rekordbox is open, which keep and motherd read
   as a guard (`guards:` in `keep/keep.yaml` and `motherd/motherd.yaml`). The
   gateway's `/v1/zenj` route on `code.tokera.com` goes to its member, with
@@ -400,8 +402,8 @@ Two more of keep's processes are not cluster services: `motherd`, which hosts
 the zend and npcd apps, and `yenbot` (`yenbot.com.au`), which sits behind the
 gateway on loopback and acts with a service key (`service_keys` in
 `web/web.yaml`). `service_deploy`
-names five of keep's services: `motherd`, `web`, `mcp`, `yenbot` and
-`battlecities` (`docs/claude_zend_gateway.md` §8.4).
+names six of keep's services: `motherd`, `web`, `mcp`, `yenbot`,
+`battlecities` and `zenj` (`docs/claude_zend_gateway.md` §8.4).
 Each machine's is released there like `web`: build
 `cargo build --release -p mcp`, stage `keep/stage/mcp.exe`, and POST its path
 to keep. Once its listener is bound and its socket dialling it prints keep's

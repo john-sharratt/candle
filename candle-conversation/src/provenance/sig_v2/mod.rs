@@ -18,6 +18,9 @@
 //! - [`locks_ref`]: the phase-lock filter, and a filtered map's features.
 //! - [`lock_score`]: a section's phase-lock score, the fused lock kernel's
 //!   reference.
+//! - [`lock_runs`]: a section's maximal runs, kept whole for offline scoring.
+//! - [`lock_weights`]: how common each question row's lock is, and its weight.
+//! - [`token_match`]: a question's tokens found by id in a section's.
 //! - [`fixtures`]: records, histories and probes from a fill or a seed, for
 //!   tests and offline harnesses.
 

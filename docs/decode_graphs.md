@@ -92,7 +92,8 @@ it needs neither the key nor the combination.
 | `CudaDevice::cuda_stream` | `device/stream.rs`, `stream_lease.rs` | The device's **one stream**, created (the legacy null stream cannot be captured), as a `StreamLease` the caller holds while it issues: every launch, copy, allocation and graph launch on the device goes on it, from every thread. Not `Send`; a lease from the recording thread is not counted, since its launches are the segment's. |
 | `Device::eager` / `CudaDevice::pause_capture` | `eager.rs`, `device/stream.rs` | Suspend recording until the guard drops; see §2.2. |
 | `CudaDevice::flush_launches` | `device/stream.rs` | End the segment, launch it, free what it retired, `cuStreamQuery` the stream, resume. A thread with no wave open queries under a lease. |
-| `CudaDevice::recording_segment` | `device/stream.rs` | The `(wave, segment ordinal)` this thread is recording into, or `None` when its launches run eagerly — what the MoE dispatch's flush schedule keys on. |
+| `CudaDevice::recording_segment` | `device/stream.rs` | The `(wave, segment ordinal)` this thread is recording into, or `None` when its launches run eagerly. |
+| `CudaDevice::wave_in_progress` | `device/stream.rs` | The serial of the wave open on this thread, recording or not — what the MoE dispatch's flush schedule counts its invocations within. |
 | `CudaDevice::retire` | `device/stream.rs`, `hub.rs` | Free device memory after the segment that may still read it has been launched — whichever thread releases it — and at once, under a lease, when nothing records. `Held` and `Uploaded` release through it when their stream is a device's (`stream_owner`). |
 | `CudaDevice::read_raw` | `device/memory.rs` | Read device memory held by address back to the host, behind everything on the stream. |
 | `CudaDevice::upload_raw` | `device/memory.rs`, `staging.rs` | A host upload that, while recording, is staged and recorded instead of ending the segment. |
@@ -255,10 +256,11 @@ drive_wave
       eager section (host protocol) ....... segment k ends and is launched;
                                             the section runs in issue order behind it;
                                             recording resumes as segment k+1
-      MoE: before() / record() / after()    after() = flush_launches once the
-                                            segment holds its share of MoE
-                                            invocations (1, 1, 2, 4, 8, 16, then
-                                            32): the segment holding bucketize is
+      MoE: before() / record() / after()    after() = flush_launches at the wave's
+                                            1st, 2nd, 4th, 8th, 16th and 32nd MoE
+                                            invocation, then every 32nd (segments
+                                            of 1, 1, 2, 4, 8, 16, then 32): the
+                                            segment holding bucketize is
                                             launched, the stream queried for
                                             WDDM
     head ................................ recorded
@@ -679,9 +681,11 @@ per segment, in-place updates, instantiations — and is unit-tested on its text
    summary word bucketize writes *when it executes*, so launching each MoE invocation's
    segment at once bought nothing past the start of a wave, where the GPU must not idle
    while the host records. `expert_lre::flush_schedule` now launches a wave's segments at
-   1, 1, 2, 4, 8, 16, then 32 MoE invocations (keyed on the hub's segment ordinal, so it
-   restarts every wave and a segment some other cut began counts from its own start), and a
-   flush records no cross-stream hand-off. On Flash-Next's
+   1, 1, 2, 4, 8, 16, then 32 MoE invocations (keyed on the invocation's place in its wave,
+   so the flushes land after the same MoE layers in every wave, whatever else cut it and
+   whether its segments run recorded or eagerly; keyed on the hub's segment ordinal, an
+   eager cut earlier in a wave moved every flush after it and made each wave's segments
+   topologies of their own), and a flush records no cross-stream hand-off. On Flash-Next's
    single-session Strata benchmark segments per wave fell 19.5 → 4.4 and, with the
    bucketize and restock changes of the same round, decode rose 148.9 → 156.1 t/s at 4K and
    121.9 → 134.2 at 128K (RTX PRO 5000, 2026-10-09). What remains of the attention layers'

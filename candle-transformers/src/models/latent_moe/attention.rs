@@ -327,10 +327,10 @@ impl Attention {
         let per_group = (h / ng) * hd;
         // `o` is [b, s, h, hd] (TOKEN-major, exactly as the paged decode/prefill
         // kernels emit) — regroup the head axis into the `ng` o_lora groups with a
-        // free reshape, NO transpose. (The paged wave used to transpose the
-        // kernel's token-major output into [b,h,s,hd] just so this could transpose
-        // it back — two cancelling transposes + two contiguous copies per prefill
-        // seq per layer. The reference `forward`/`decode` paths, whose `sink_attend`
+        // free reshape, NO transpose. (The paged wave hands the kernel's
+        // token-major output over as it is; a head-major input would cost two
+        // cancelling transposes + two contiguous copies per prefill seq per
+        // layer. The reference `forward`/`decode` paths, whose `sink_attend`
         // yields [b,h,s,hd], transpose into this layout before calling.)
         let o = o.reshape((b, s, ng, per_group))?;
         // Per group g: o[:,:,g,:] `[b*s, per_group]` @ wo_a[g]ᵀ -> `[b*s, olr]`, run as an int8-KO
@@ -753,10 +753,9 @@ mod tests {
     /// on each block. Guards the reshape/gather/offset logic that the full-model gate would
     /// otherwise be the only cover for.
     ///
-    /// Run at **both** `s == 1` (decode) and `s > 1` (prefill). Prefill used to bail to the
-    /// per-group loop because packing group-major in f32 cost more than the grouped GEMM
-    /// saved; quantizing first and gathering q8a1024 byte-rows removed that cost, so both
-    /// shapes now take this path and both need cover.
+    /// Run at **both** `s == 1` (decode) and `s > 1` (prefill). Packing group-major in f32
+    /// would cost prefill more than the grouped GEMM saves; quantizing first and gathering
+    /// q8a1024 byte-rows avoids that cost, so both shapes take this path and both need cover.
     #[cfg(feature = "cuda")]
     #[test]
     #[ignore]

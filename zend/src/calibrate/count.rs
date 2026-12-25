@@ -8,10 +8,9 @@
 //! A file that defines forty things has forty things to be asked about by
 //! name, and a ten-line module has a few; one count for both left the first
 //! with most of its names unasked and filled the second with rephrasings. The
-//! unit's sealed tokens are its reading — what the ingest actually read of it,
-//! a file the read-round cap cut short counted only as far as it was read —
-//! and the same on every member, because a unit is calibrated only once it
-//! holds every turn (`run::units_of`).
+//! unit's sealed tokens are its section's, as its file's record names them
+//! (`ChunkRecord::member`) — the same on every member, because the record
+//! replicates whole (`run::units_of`).
 //!
 //! **A part about what the section defines is counted by its definitions.**
 //! With `per_definitions`, a section whose language the carver parses is asked

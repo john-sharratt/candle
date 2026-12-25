@@ -1,14 +1,17 @@
 # Calibration ranking: forced ranks for questions and content, and the dials that cut by them
 
-**Status:** design. Builds on `docs/provenance_selection_v2.md` (the scan, stored probes),
+**Status:** the question ranking and its dial are built (`zend/src/session/ranking.rs`,
+`candle-conversation/src/projection/resolver/question_ranks.rs`, `projection/question_order.rs`,
+`tuning/ranking.rs`); the page ranking (§3.2, and the pages of §3.3–§3.4) and
+`content_page_share` (§5.1) are not built (§7). Builds on `docs/provenance_selection_v2.md` (the scan, stored probes),
 `docs/placed_section_layout.md` §3.5d (calibration by section) and the calibration review of
 2026-12-04 (`docs/results/calibration_review_2026-12-04/`).
 
 ## 1. Why
 
-Every selection's phase 1 reads the whole gallery: every section's content signatures and every
-one of its calibration questions' (`provenance_selection_v2.md` §4.1). On BlackWorld
-(2026-12-04) that is 9.71 GB resident:
+Before live selection locked content alone (§8), every selection's phase 1 read the whole
+gallery: every section's content signatures and every one of its calibration questions'
+(`provenance_selection_v2.md` §4.1). On BlackWorld (2026-12-04) that was 9.71 GB resident:
 
 | Signatures of | Turns | Bytes | Share |
 |---|---:|---:|---:|
@@ -40,13 +43,13 @@ pass. A section is ranked behind its seal; the sections calibrated before the ra
 ranked by the same path. A wake while it ranks owes it one more look when it is done; calibration
 never waits on it. Its launches are paced (§4.1). Its plan is calibration's:
 
-- **Its unit is a section**, as calibration's is: `{content key}#{first}-{last}`.
-- **A unit is owed a rank** when it has a current calibration and no rank carrying the current
-  **rank marker**: `rank|{scheme version}|{the section's calibration marker}`. A recalibration
-  changes the calibration marker and so owes a new rank; a file's new version is new units. The
-  scheme version changes only when this document's scoring does.
-- **One member ranks a unit**, under a lease like calibration's
-  (`ingest_lease::share_calibration`); the rank replicates.
+- **Its unit is a section**, as calibration's is, named by its scan id.
+- **A unit is owed a rank** when it has a current calibration and no stored order that ranked
+  exactly the questions that calibration holds now (`question_order::owing_ranks`,
+  `QuestionOrder::covers`, by signature stream). A recalibration holds other streams and so owes
+  a new rank; a file's new version is new units.
+- **A unit takes no lease**: a member ranks the sections it finds owed, and the order it stores
+  replicates (§3.4).
 - **It runs at the background band**, behind calibration: a pass ranks only units calibration has
   finished, and a pass that finds calibration still owed ranks what it can and leaves the rest.
 
@@ -94,7 +97,8 @@ Per page it keeps the question's best vote.
 
 Within each section, **every question and every page takes a unique rank**:
 
-- **Questions**, by own rank ascending, then margin descending, then their order in the set. The
+- **Questions**, by own rank ascending, then margin descending, then their signature stream
+  (`QuestionOrder::forced`). The
   best question of a section is the one that most surely finds it.
 - **Pages**, by the votes they took from **their own section's** questions, summed, less those
   they took from **other sections'** questions. A page every file's questions hit — imports, a
@@ -106,13 +110,13 @@ Within each section, **every question and every page takes a unique rank**:
 Keyed objects in the substrate, beside the failure counts (`calibrate::failures`), so they
 replicate as records do and outlive a compaction:
 
-- `calibration/rank/{unit}` — the rank marker; per question (by turn index), its rank, own rank,
-  margin and best other.
-- `content/rank/{unit}` — the rank marker; per page (by index in the section), its rank and the
-  own and foreign votes it was ranked by.
+- `calibration/rank/{section scan id}` — the section's questions, best first; per question, its
+  signature stream, own rank, margin and best other (`projection/question_order.rs`).
+- `content/rank/{unit}` — per page (by index in the section), its rank and the own and foreign
+  votes it was ranked by. Not built (§7).
 
-A rank whose marker is not the unit's current one is no rank (§2): read as unranked, retired by
-the next pass.
+An order that did not rank exactly the questions the section's calibration holds now is no rank
+(§2): read as unranked, replaced by the next pass.
 
 ## 4. The cost
 
@@ -171,10 +175,13 @@ the gallery). Against a field (`bench_question_ranking_field`, 512 sections × 1
 
 ### 5.1 The dials
 
-Two entries in the tuning store (`/v1/tuning`), read per scan:
+One entry in the tuning store (`/v1/tuning`, `ranking.questions_per_section`,
+`tuning/ranking.rs`), read per scan, and one designed beside it:
 
-- **`questions_per_section`** — scan a ranked section's best `k` questions. `all` is today.
-- **`content_page_share`** — scan a ranked section's best `p` per cent of its pages. `100` is today.
+- **`questions_per_section`** — scan a ranked section's best `k` questions. `0` reads every one,
+  which is `all` below.
+- **`content_page_share`** — scan a ranked section's best `p` per cent of its pages. `100` is
+  every page. Not built (§7): its column below is the design's.
 
 They cut by stored ranks, so moving one changes the next scan and recomputes nothing.
 

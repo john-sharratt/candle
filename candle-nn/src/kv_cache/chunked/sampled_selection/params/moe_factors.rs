@@ -464,7 +464,7 @@ pub const QWEN4EXP_KV_FACTORS: KvErrorThresholdFactors = KvErrorThresholdFactors
 /// stays valid for them at some cost in ratio. The brackets below are `Q2_KO`'s.
 ///
 /// A row per expert format because the design calls for one
-/// (`docs/qwen38_flash_next.md` §Phase 6: "per machine and per expert format"),
+/// (`docs/archived/qwen38_flash_next.md` §Phase 6: "per machine and per expert format"),
 /// and the measurement agrees: at [`QWEN4EXP_KV_FACTORS`] — derived on `Q4_KO`
 /// experts, one notch under C10's edge — the `Q2_KO` model passes BF16 and
 /// C0/C5/C8 at 100% but fails C10 (0/2 at ×2, 3/8 at ×8). Narrower experts

@@ -8,8 +8,8 @@ its fair turn.
 The member's own admission (`candle-conversation` `scheduler::admit`) decides
 what one card runs. This document is the layer above it: which card a turn goes
 to. Code: `coop/` — the cost model, its fit from each member's wave log, and the
-cluster simulator that compares the policies below before any of them is built
-into the gateway.
+cluster simulator that compares the policies of §3. The gateway places by the
+machine table (§2.1, §4).
 
 ## 1. What the members measure
 
@@ -106,7 +106,7 @@ released with `through`, and the next turn is placed afresh.
   just ended is skipped, never waited on. Placement therefore never stalls a
   turn on the link, and a move costs nothing the substrate was not already
   sending.
-- Among the candidates, the turn goes by §2.1's figures.
+- Among the candidates, the turn goes by §2.1's machine table.
 - A turn runs where it is placed, start to finish: no part of it is sent to
   another member mid-turn.
 

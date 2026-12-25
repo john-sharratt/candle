@@ -18,7 +18,7 @@
 //!
 //! Layout (one concern per file):
 //! - [`reading`] — [`VramReading`], the [`VramProbe`] trait, the test double.
-//! - [`budget`] — [`GovernorConfig`] and the KV floor.
+//! - [`budget`] — [`GovernorConfig`] and the per-class tally.
 //! - [`managed`] — the capacity arithmetic the startup partition is sized from.
 //! - [`diag`] — the [`BudgetTable`] snapshot and logging.
 //! - [`balloon`] — the balloon-and-measure bootstrap.
@@ -74,14 +74,13 @@ use balloon::BalloonAllocator;
 use probe_cuda::CudaProbe;
 use reading::VramReading as Reading;
 
-/// What an allocation is *for*. Drives evictability (which relief rung, if any,
-/// may reclaim it), the concurrency forecast, and the budget table — **never**
+/// What an allocation is *for*. Names its row of the budget table — **never**
 /// summed as an availability gate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AllocClass {
     /// Mandatory model tensors — permanent, never evicted.
     Weights,
-    /// MoE expert slots — a fixed pool; evictable only at `Critical`.
+    /// MoE expert slots — a fixed pool.
     Expert,
     /// Forward intermediates + grow-once scratch pools — needed, not evicted.
     Scratch,
@@ -112,16 +111,10 @@ impl AllocClass {
 const BALLOON_FALLBACK_MARGIN: u64 = 1024 * 1024 * 1024;
 
 /// The per-GPU authority. Constructed with a [`VramProbe`] (the measurement
-/// backend) and an optional GPU-sync hook (invoked only at the `Critical` rung).
+/// backend) and a [`GovernorConfig`].
 pub struct VramGovernor {
     gpu_id: usize,
     probe: Box<dyn VramProbe>,
-    /// Called at the `Critical` rung to retire pending async frees before the
-    /// ground-truth remeasure. No-op for a probe-only (test / CPU) governor.
-    /// Returns the pool's reusable-but-reserved bytes (`pool_reserved −
-    /// pool_used`) — memory a new allocation reuses with no new OS allocation, so
-    /// it counts toward the true available even though DXGI headroom (which tracks
-    /// `reserved`) can't see it. No-op (0) for a probe-only / test governor.
     config: GovernorConfig,
     capacity_c: AtomicU64,
     /// Probe headroom at the instant `C` was measured — the baseline our own

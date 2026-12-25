@@ -19,8 +19,9 @@ addresses moves.
 
 The expert warm tier is the host copy of the experts VRAM cannot hold. Every
 expert it misses is a read from the pack on disk, on the critical path of the
-layer that routed it. It is sized **once**, mid-load, from the RAM free at that
-instant less a headroom (`handle::warm_sizing_from`), and never revisited.
+layer that routed it. Its startup size is taken **once**, mid-load, from the RAM
+free at that instant less a headroom (`handle::warm_sizing_from`); a tier held
+at that size for the process's life is what the measurements below show.
 
 Measured on WhiteWorld (RTX 3090, 68.6 GB host, Flash-Next, 2026-11-20):
 
@@ -333,7 +334,7 @@ What run 4 shows of the design, as intended rather than as defects:
   it. The second pulse came 60 s after the next lift, the back-off doubled, and
   nothing regrew in the 90 s release after that one.
 
-## 9. Build order
+## 9. The order it was built in
 
 1. The per-process fault probe, with its test.
 2. The policy, pure, with its tests.

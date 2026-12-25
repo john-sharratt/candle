@@ -425,7 +425,7 @@ verify/rollback/accept wiring in the wave (§4.3-4.5), are built on top of this 
 Following repo convention — build tests with the code, assert raw bytes for codec/kernel
 pieces, not tolerances.
 
-_Where each is gated: 1 by the `dspark.rs` unit tests and its real-weight load test (§0); 2–3 by
+_Where each is gated: 1 by the `dspark.rs` unit tests and its real-weight load test (the status note above §1); 2–3 by
 `wave_speculative_step_is_lossless` (verify + accept + rollback with known tokens) and
 `snapshot_restore_replay_matches_clean_absorb` (`latent_moe/compressor/tests_incremental.rs`, the
 compressor state round trip); 4 by `wave_speculative_step_with_drafter_is_lossless`; 5 is the report of

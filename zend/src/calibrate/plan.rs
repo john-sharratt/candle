@@ -9,8 +9,8 @@
 //! finished one of the same marker.
 //!
 //! **A unit that is there keeps its calibration whether or not it is ready.**
-//! A unit with a turn still to arrive from another member, or a chain still
-//! sealing, cannot be calibrated now — but it is not gone, and its finished
+//! A unit whose file's members are not sealed in this process yet, or whose
+//! failures have run out, cannot be calibrated now — but it is not gone, and its finished
 //! calibration stays for when it is whole again.
 //!
 //! **A calibration is replaced only once its replacement is committed.** A

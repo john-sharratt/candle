@@ -1,20 +1,22 @@
 //! What the model had in view of each expected item when it began to answer.
 //!
-//! An answer file *placed* (`placement.rs`) says some turn of a reading of it
-//! was in the slot. That is not the same as the item the answer must name
-//! being there: a reading is many turns, and a projection places some of
-//! them. Here each `expect` item is looked for, by the same spellings recall
+//! An answer file *placed* (`placement.rs`) says some section of it, or some
+//! turn of a reading of it, was in the slot. That is not the same as the item
+//! the answer must name being there: a file is many sections, a reading many
+//! turns, and a projection places some of them. Here each `expect` item is looked for, by the same spellings recall
 //! matches (`score::names`), in the text the model was actually given:
 //!
 //! - for a memory arm, the turns the point governing the answer's first token
 //!   injected — its materialized spine, each turn's sealed body as the
-//!   projection panel reads it (`GET /v1/conversations/{id}/projections/{turn}/{event}`);
+//!   projection panel reads it (`GET /v1/conversations/{id}/projections/{turn}/{event}`)
+//!   — and the text of the knowledge base's sections it placed;
 //! - for R1, the files block its prompt carried.
 //!
-//! `in_files` looks only in the text of the question's answer files — the
-//! turns of their readings, or their blocks — and `anywhere` in everything
-//! the model was shown. The two arms are measured the same way, so an item in
-//! view and still not named is a reading failure on either side.
+//! `in_files` looks only in the text of the question's answer files — their
+//! placed sections, the turns of their readings, or their blocks — and
+//! `anywhere` in everything the model was shown. The two arms are measured the
+//! same way, so an item in view and still not named is a reading failure on
+//! either side.
 
 use std::collections::{HashMap, HashSet};
 

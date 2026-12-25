@@ -103,12 +103,11 @@ impl Sequence {
         // `seed_recurrent_from_branch: false` — NOT because a scope fork
         // wouldn't benefit from it (it processes the same system prompt as any
         // fresh conversation), but because `install_branch_states`'s own doc
-        // measures the round-trip at 157ms of 175ms, and `fork_scope`'s only
-        // caller (`zend`'s `ingest_scopes`) mints up to `SCOPE_PARALLELISM`
-        // forks in a sequential loop before running them concurrently. Seeding
-        // each one would serialise ~700ms into that loop, ahead of the
-        // parallel section it exists to feed — exactly the per-fork queue
-        // wait that function was built to batch away. A background
+        // measures the round-trip at 157ms of 175ms, and scope forks are
+        // minted several at a time, one after another, before they run
+        // concurrently. Seeding each one would serialise that round-trip into
+        // the minting, ahead of the parallel section it exists to feed. A
+        // background
         // summarisation pass over a couple of turns is a much smaller loss
         // from starting at zero recurrent state than a user-facing reply is.
         self.fork_onto(fork_timeline, false)

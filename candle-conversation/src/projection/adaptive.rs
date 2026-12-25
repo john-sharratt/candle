@@ -16,10 +16,10 @@ use crate::provenance::{FusionMode, VoteLaw};
 
 /// Scan-side policy knobs (per selection-policy node): Concept G's fusion
 /// mode, Concept F's question pinning, and Concept B's mass constants.
-/// Defaults are today's behavior — an absent block changes nothing.
+/// An absent block leaves every knob at its default.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScanPolicy {
-    /// Concept G: how the fold groups' votes combine. `Additive` = the shipped
+    /// Concept G: how the signed layers' votes combine. `Additive` = the shipped
     /// scorer; content axes configure `ContentGated` (measured: kills id-group
     /// spikes while preserving recall; tools MUST stay additive — results doc
     /// §25.5/§25.8).

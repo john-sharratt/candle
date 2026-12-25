@@ -28,7 +28,7 @@ pub(in super::super) enum IndexMiss {
     Absent,
     /// The cached index named a turn since evicted, moved or re-uploaded.
     Stale,
-    /// The cached index scans fewer fold groups than a segment weighs.
+    /// The cached index scans fewer layer groups than a segment weighs.
     /// `covering` is each segment's groups widened by the cached index's:
     /// built over those, the index serves this reader and the one before it.
     Narrower { covering: Vec<GroupSet> },
@@ -45,7 +45,7 @@ impl IndexMiss {
 }
 
 /// A turn made resident: its pages' device addresses (page order), the run id
-/// they belong to ([`ResidentTurn::run_id`]), the fold groups the pages hold,
+/// they belong to ([`ResidentTurn::run_id`]), the layer groups the pages hold,
 /// which of its tokens they hold, and whether they were uploaded now rather
 /// than found resident.
 pub(in super::super) struct Ensured {

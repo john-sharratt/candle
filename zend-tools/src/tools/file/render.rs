@@ -3,9 +3,10 @@
 //! One format, used from both ends of the system:
 //!
 //! * The live [`file_read`](super::read) tool returns this shape.
-//! * The `code_reading` ingest drives that same tool call for every range of
-//!   every file it reads ([`windows`]), so the reads prefilled into its
-//!   conversations are byte-identical to the ones a live read returns.
+//! * The `code_reading` ingest cuts every file at the same ranges
+//!   ([`windows`]) and seals each as a section of the knowledge base
+//!   ([`range_parts`]), so a section's parts are byte-identical to the ones a
+//!   live read of its range returns.
 //!
 //! ````text
 //! ```rust file=server/src/auth/handler.rs part=r7Lm lines=14-16 scope="impl AuthHandler > fn validate_token"

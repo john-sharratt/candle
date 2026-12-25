@@ -331,7 +331,8 @@ is running from, so the trial runs from `keep/stable/web.exe` or
 stays free for the next deploy. Its stderr goes to `keep/state/<name>.trial.log`,
 read until the line `INFO serving` or the 10 minute limit; those lines are logged. The
 limit restarts at every `INFO syncing …` line, which `motherd` prints each time a
-tenant's cluster catch-up receives more, a repository pull takes another pack, the
+tenant's substrate open reads more records, its cluster catch-up receives more, a
+repository pull takes another pack, the
 tool sections' prefill ingests another section, or calibration seals another
 exemplar: a member working through a backlog is waited out
 while it keeps progressing, and rolled back 10 minutes after it stalls. A
@@ -475,7 +476,7 @@ Reading a failure:
   CNAME to the apex, and resolves to the origin, so it is the name that shows whether the
   IP is right — and the one the members' internet path depends on.
 - **Cloudflare `521` / `522` / `523`** with the gateway healthy locally means Cloudflare
-  cannot reach port 80 on the public IP: a stale A record (check DNS vs public IP, then
+  cannot reach port 443 on the public IP: a stale A record (check DNS vs public IP, then
   cf-ddns), the router's forward to the gateway no longer pointing at BlackWorld's `192.168.1.2` (e.g.
   DHCP handed this box a new address), or the firewall.
 - **`503` from the gateway** is web's own page for an upstream that is down — web backs off

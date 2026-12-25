@@ -163,7 +163,7 @@ rebuild` — which the member shows on its loading page and in `/v1/status`.
 
 ### 3.5 The build floor
 
-- **The version** is embedded at compile time by a `build.rs` in the new `cluster` crate
+- **The version** is embedded at compile time by a `build.rs` in the `cluster` crate
   (§5.1), which every member links. It has three parts:
 
   | Part | Value | Moves when |

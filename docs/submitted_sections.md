@@ -88,6 +88,6 @@ section read after others computed as it is read.
 
 ## Tombstoning a timeline
 
-`Engine::tombstone_timeline` releases every section the timeline owns, forks
+`ConversationEngine::tombstone_timeline` releases every section the timeline owns, forks
 included (each section is owned by the timeline that submitted it), and clears
 the scheduler's per-section tables for them with `RetireSections`.

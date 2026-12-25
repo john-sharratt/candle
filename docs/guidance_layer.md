@@ -32,10 +32,14 @@ over the units it draws:
   persisted_id: 14
   draws:
     from: scopes
-    paths: [journals/]
+    paths: [journals/groups/]
     except: [README.md, group.yaml, journal.yaml, person.yaml]
   selection: { kind: working_set, share: journals, recency: { half_life_days: 30, dated_by: path } }
 ```
+
+A third group, `memories` (`persisted_id: 15`), draws the household's memories
+under `journals/memories/` the same way, under the journals' share and with no
+recency term (`docs/memories.md` §4).
 
 - **It draws, it does not own.** A unit belongs to `scopes` as it always has.
   `paths` are workspace-relative prefixes, and `from` names an earlier
@@ -57,7 +61,7 @@ over the units it draws:
   card's count of each by its own strength whatever the code ranks
   (`docs/hit_driven_projection.md` §7.2 step 1), so no burst of code crowds out
   the guide the worker needs. In the slot each has its own share of the room —
-  guides 5%, journals 10.5% (`working_set.shares`) — and enters by score like
+  guides 3%, journals 6% (`working_set.shares`) — and enters by score like
   every other round, up to its cap; room it leaves goes to the next round.
 - **The same scope.** A unit is offered only when the conversation's base holds
   its version (`retrieval_scope`), as for every `code_reading` unit. Its own

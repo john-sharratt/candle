@@ -794,8 +794,8 @@ over the recent-token window) is **Not built**, and no catalog needs one.
 
 A tool-call tree is compiled once per tools mode from that mode's whole catalog,
 and each call level of its loop has a name branch offering every tool in it. A
-turn given fewer — a layer unit with two tools, a file's reading with
-`file_read` — narrows those branches per turn, without compiling anything:
+turn given fewer — a layer unit with two tools — narrows those branches per
+turn, without compiling anything:
 
 - `held_branches(tree, names, decode)` finds every **name branch** (a branch
   whose arms spell exactly the catalog — the first branch's names — so an enum
@@ -827,8 +827,7 @@ YAML and holds every name and alias of a flagged tool out
 
 **Cost.** The compiled tree is shared and unchanged. A held registry adds one
 table of `(branch node, arms)` — a few tokens per given tool per call level —
-built once for the conversation that runs under it (a layer unit, or once at
-boot for file reading). Per call, a hold is one index list over the held arms;
+built once for the conversation that runs under it (a layer unit). Per call, a hold is one index list over the held arms;
 per masked step of a name, a filter of the frontier against them.
 
 Before holding, a unit shown two tools could still decode any tool of its mode's
@@ -885,7 +884,7 @@ call that was just refused for one.
 - **A catalog of one tool names its calls where it writes the name.** Every
   hold is looked up by the call's tool, and a name branch of one arm is folded
   into the run around it (§4), so a grammar over a lone tool — a file's
-  reading offers `file_read` and nothing else — had no branch to name its calls
+  reading offered `file_read` and nothing else — had no branch to name its calls
   and held none of them, in either dialect. `compile` marks the node such a run
   lowers to with the tool it names (`TreeMarks::names_on_entry`), and the walk
   begins a call of that tool on reaching it, as a name branch's arm begins one
@@ -903,7 +902,8 @@ call that was just refused for one.
   naming the call writes it. Without this, every hold on `repo` found its
   field unwritten and held nothing: live, a listing of `crates` in `candle`,
   whose crates sit at its root, came back `not_found` while the holds were in
-  place (pinned by `a_turn_of_listings_names_only_directories_that_exist`).
+  place (pinned by `a_field_held_on_an_enum_reads_the_value_it_chose` and
+  `a_one_value_enum_holds_by_its_value`).
 - **A spill into a held span keeps to the held rule.** Which spills a branch
   offers (§7.4) is settled at compile time against the span's *own* rule, and a
   spill's bytes past the arm are the value's first — committed the moment the
@@ -949,16 +949,15 @@ call that was just refused for one.
   place**, nor named in the refusal: answered from `battle-cities`, which holds
   a `docs/architecture.md`, a tour of `candle` took that repository's documents
   for candle's and blended the two in its answer.
-- **An ingest's calls are held like a dialogue's.** A `repo_map` folder
-  conversation answers its listing in a tool loop, and each decode runs under
-  the restricted catalog's call grammar held to the chain's tools (`file_list`,
-  `file_read`), with each folder's paths held to its commit-pinned stores
-  (`zend/src/repo_scan/ingest_plan.rs`, `IngestPlan`). The pass refuses steering with
-  no grammar on `<tool_call>` rather than run on it: holding passes such a
-  registry through unchanged, and the repo map ran on one — the `<think>`
-  trigger alone — until 2026-11-14, decoding its calls free. Live, a folder
-  wrote `file_list` with no arguments three times, and sealed "I have enough
-  evidence from the listing to summarize" as its summary.
+- **An ingest makes no call.** A file's text and a `repo_map` folder's listing
+  are prefilled into the knowledge base as placed sections (`zend/src/code_read`,
+  `zend/src/repo_scan/process_dir.rs`), never read through a tool loop. Only a
+  section's header summary is decoded (`zend/src/files/section_summary.rs`),
+  under the `<think>` trigger alone, so no call grammar is held there. While
+  the repo map answered its listing in a tool loop it ran on such a registry
+  until 2026-11-14, decoding its calls free: live, a folder wrote `file_list`
+  with no arguments three times, and sealed "I have enough evidence from the
+  listing to summarize" as its summary.
 - **A refused value is not offered again**, because it is not offered at all:
   the held values are read again each round from the file as it stands, so an
   anchor or a line that does not exist — the repeat the guard used to end — is
@@ -1015,12 +1014,13 @@ pattern's rule is when the masks are made:
 A turn armed by a trigger takes its registry's held values as the walk starts
 (§9). A turn that begins inside a grammar (`TurnOptions::turn_grammar`, §9.1's
 opening call) is armed before anything is sampled, with no trigger, so it
-carries its own: `TurnGrammar { tree, held }`. A file's reading
-(`zend/src/code_read`) uses it to hold its opening call to the one file it
-reads: `repo` to its repository, `path` to its path, `lines` to its ranges. The
-reading's prompt names all three, and the model — not the grammar — used to
-write them, which is how a reading came to read `src/turn_layout.rs` for
-`candle-conversation/src/turn_layout/` nine times over.
+carries its own: `TurnGrammar { tree, held }`, built by `TurnGrammar::holding`
+and handed to the walk by `TurnGrammar::driver`. It was made for a file's
+reading, which held its opening call to the one file it read — `repo`, `path`
+and `lines` — after a reading whose prompt named all three read
+`src/turn_layout.rs` for `candle-conversation/src/turn_layout/` nine times
+over. A file is now prefilled as placed sections and makes no call (§9.2), and
+the turns that begin inside a grammar today hold no values (`TurnGrammar::of`).
 
 ### 9.3 A tail: what an answer's end hands over to
 
@@ -1327,7 +1327,8 @@ candle-conversation/src/stencil/
   think.rs        compile_think_tree, ThinkMode (front-end D)
   value_rule.rs, value_set.rs, held_values.rs, held_arms.rs, call_so_far.rs,
   never_twice.rs, named_arm.rs, opening_call.rs, turn_grammar.rs,
-  element_close.rs, function_block.rs, answer_steps.rs   §9 and §12 machinery
+  element_close.rs, function_block.rs, answer_steps.rs, go_again.rs, blank.rs,
+  field_order.rs   §9 and §12 machinery
   vocab.rs        Vocab, TestVocab, HfVocab, TokenBytes
   sim.rs          simulate, Oracle, SimRun (test/diagnostic harness)
   *_tests.rs, edge_tests/, tests.rs   scenario and edge-case suites

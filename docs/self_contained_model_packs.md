@@ -129,10 +129,10 @@ reader: `model_pack/open.rs`.
 
 ### 3.2 Every layer, including the pinned ones
 
-The pack today omits the leading `PINNED_LAYERS` MoE layers on the grounds that
-they are never reloaded (`pack/header.rs:25-29`), so they are repacked from the
-GGUF on every boot (`startup.rs:264`). In a self-contained pack there is nowhere
-else to get them, so **every layer has records**. Two consequences:
+The expert pack once omitted the leading `PINNED_LAYERS` MoE layers on the
+grounds that they are never reloaded, and repacked them from the GGUF on every
+boot. In a self-contained pack there is nowhere else to get them, so **every
+layer has records** (`expert_lre/pack/header.rs`). Two consequences:
 
 - `startup_from_pack` reads the pinned layers' records from the pack, the same
   read it does for the rest, instead of repacking them from the mapping.
@@ -144,7 +144,7 @@ The same holds for the layer packs' pinned head.
 ### 3.3 Dense models with nothing to repack
 
 Qwen2-0.5B, Llama-3.2-3B, Llama-2-7B and Qwen3-8B load straight from the GGUF
-(`quantized_qwen2.rs:543`, `quantized_llama.rs:1078`, `quantized_qwen3.rs:806`).
+(`quantized_qwen2.rs`, `quantized_llama/`, `quantized_qwen3/`).
 Their model pack is the same container with no record tensors: the GGUF's tensors
 verbatim, plus the tokenizer and the provenance block. One resolution path for
 every model is worth the copy; it costs nothing at steady state, because the
@@ -243,7 +243,7 @@ source of the pack's provenance (§4.1), not an input to the fingerprint.
 ### 5.1 One cache root
 
 `~/.cache/zend/models/<repo-with-dashes>/`, the root prepared artifacts already
-use (`builder.rs:2001`). The HF cache is used only as a **transient download
+use (`candle-conversation/src/models/qwen38_flash_next.rs`). The HF cache is used only as a **transient download
 area** for sources during a build.
 
 `zend::download::cache_dir` and `builder::model_cache_dir` disagreed on how the

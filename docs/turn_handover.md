@@ -76,7 +76,8 @@ Every member sweeps every `RESUME_SWEEP` (10 s):
   resumed under its `worker/<conversation>` lease as a lost worker is
   (`workers::resume`): its unfinished round first, else its prompt. A handover
   does not count toward `MAX_RESUMES`, which bounds unexplained losses.
-- **Dialogues** (`zend/src/resume.rs`): one with `resume_handed` set and a
+- **Dialogues** (`resume_handed_turns`, `zend/src/session/unfinished_turns.rs`;
+  the entries are `zend/src/resume.rs`'s): one with `resume_handed` set and a
   resume entry or a pending message, not live here, is taken with its claim
   (`turn_claims::take`). The claim is the guard against running a turn twice: a
   live member holding it is still running the turn. Once taken and held whole

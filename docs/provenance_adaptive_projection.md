@@ -8,11 +8,15 @@ and ships nothing. Revised 2026-08-02 with the experiment-battery evidence
 (§2.4); v1's Concepts A–E stand refined, Concepts F and G are new and
 measurement-driven. §2 records the state the design started from, and its
 `file:line` references are to the `provenance-projection` branch head of that
-date. A.4's level prior was later removed (see there).
+date. A.4's level prior was later removed (see there). The signature the
+measurements were taken on was the folded one, three fold groups a token; the
+signature is now three unfolded signed layers (`provenance/sig_v2`,
+`docs/provenance_selection_v2.md`), and a "group" in Concepts B and G is one of
+those layers. The replay fixture, its harness and the experiment battery of §11
+are no longer in the tree.
 **Branch:** `provenance-projection`.
 **Prereq reading:** `docs/tool_selection_provenance_results.md` (§23+ shipped design),
-`docs/provenance_score_normalization.md`. Companion harness:
-`candle-conversation/examples/selection_experiments.rs` (§11.4).
+`docs/provenance_score_normalization.md`, `docs/provenance_selection_v2.md`.
 
 **Hard invariant — generalization.** Every mechanism in this design is
 layer-agnostic; anything that makes one layer behave differently from another is
@@ -249,17 +253,19 @@ with the migration: no dual thresholds, no per-collection opt-out.
 
 ### A.2 Right dimensions — the normalization contract
 
-Normalization reads each child's raw vote against that child's own learned
-background — the scores it reaches on probes not about it — as tail surprise, on a
-shared band where 1000 is a 1-in-100 score (`docs/provenance_score_normalization.md`
-§3). The dimension choices, stated explicitly:
+Normalization reads each candidate's raw vote as a robust z among the candidates
+of its own competition on the probe at hand, on a shared band where 1000 is a
+1-in-100 score (`normalization::robust_band`, `docs/provenance_selection_v2.md`
+§4.5). The learned per-child background this section first specified is removed
+(`docs/provenance_score_normalization.md`). The dimension choices, stated
+explicitly:
 
 | Dimension | Choice | Why |
 |---|---|---|
-| Learning key (child) | per exchange (turn groups) / per section (collections) | a promiscuous child (changelog file, verbose tool) self-mutes; a quiet child's rare hit stands out |
-| Scope | per `(group × timeline)` / per collection | backgrounds learned where the competition happens |
-| Cross-scope comparability | shared output band | enables cross-layer mass comparison (Concept B) |
-| Not normalized per-probe | — | needle gate + z already handle probe-side variance |
+| Case (child) | per exchange, or per file under `ScanCases::File` (turn groups) / per section (collections) | the unit that is selected is the unit that competes |
+| Scope | per group, or per file kind under `ScanNorm::Kind` / per collection | a score is read where the competition happens |
+| Cross-scope comparability | shared output band | gates mean the same thing on every axis |
+| Nothing learned | — | a candidate reads the same on its first probe as on its thousandth |
 
 ### A.3 Scoring diagnostics (the "layers that are not scoring" audit)
 
@@ -370,11 +376,12 @@ gallery (a diffuse probe self-mutes). `k` and `ρ` are policy-level settings
 (inherited from `default_policy`, overridable per group/collection policy like
 every other policy knob). (F10's earlier finding — normalized-band mass with
 any `k`/`ρ` — held under the round-3 mean-level approximation but NOT under
-the shipped traffic-peak normalizer, which is why the ungated-raw basis above
-is what ships; F18.) The acceptance is the mass red test
-(`recall_probe_code_mass_collapses_relative_to_code_probe`). Computed inside
-`score_beliefs` and carried on `ProjectionScores` (new field
-`group_mass: HashMap<GroupKey, f32>`), so it rides the existing
+the traffic-peak normalizer F18 shipped, which is why the ungated-raw basis
+above is what ships; F18.) The acceptance was the mass red test
+(`recall_probe_code_mass_collapses_relative_to_code_probe`) of the replay
+fixture. Computed in `score_belief_groups` (`attention_mass`,
+`projection/adaptive.rs`) and carried on `ProjectionScores` (`group_mass`, by
+group id, `substrate/scored.rs`), so it rides the
 `read_for_scored` plumbing into `project()` — selection stays a pure function of
 its inputs.
 
@@ -390,13 +397,14 @@ effective_priority(ℓ) = priority(ℓ) × (1 + gain × Σ_g mass(g) / 1000)
 clamped by the layer's declared `min_percent` / `max_percent` — the YAML bounds stay
 the outer authority; adaptivity only moves allocations *between* those rails. Same
 formula one level down for groups inside a layer. `FlexItem` construction
-(`projection/project/pipeline/sink.rs:1424-1454`) is the only integration point; `flexbox_distribute` itself
-is untouched.
+(`projection/project/pipeline/sink.rs`) is the only integration point; `flexbox_distribute`
+(`projection/reconcile.rs`) itself is untouched.
 
 ### B.3 Member-budget modulation (belief budget / top-k)
 
 `GroupBudget.max` (and the TopK→budget mapping in `belief_config`,
-`projection/schema/selection.rs:918-933`) gains a mass-driven extension:
+`projection/schema/group.rs`) has a mass-driven extension
+(`MemberBudgetAdaptive::effective_max`):
 
 ```
 effective_max = clamp(base_max + floor(mass / per_extra), base_max, absolute_max)
@@ -504,7 +512,7 @@ bound the feedback.
 
 **Goal:** whenever any exchange of a code file's conversation is selected, the
 file's *first* exchange rides along — it is the `ChunkKind::FileHeader` scope
-(module doc / license / file-overview comment, `doc-units/src/carve/types.rs:22-28`,
+(module doc / license / file-overview comment, `doc-units/src/carve/types.rs`,
 always the first scope, never merged forward), followed by the import scopes. The
 model reading `builder.rs:250-310` without the imports and module doc is reading
 context-free code.
@@ -589,9 +597,9 @@ The probe becomes **two windows, scanned separately**:
   `reproject_max_probe_tokens`;
 - **D-window** — the trailing decode tail, exactly today's probe.
 
-Each window runs the full scan (fold-group scoring, needle gate, Concept G
+Each window runs the full scan (per-layer scoring, needle gate, Concept G
 fusion, Concept A normalization) independently, producing two per-slot score
-vectors on the normalized band. They fuse per slot by **max**:
+vectors on the normalized band (`score_belief_groups`, `probe_q`). They fuse per slot by **max**:
 
 ```
 score(slot) = max(score_Q(slot), score_D(slot))
@@ -610,16 +618,17 @@ score(slot) = max(score_Q(slot), score_D(slot))
   No per-window scaling step exists in this design.**
 - The Q-window boundary needs **no new persistence — it is already stored**
   (F12): `TurnDecl.segments` carries the user half's exact `KvSpan` in the
-  turn's real-KV grid, and `gather_wide_sigs` emits one sig per real token,
-  1:1 with that grid — so `Q-window = sigs[user_span.range()]`, live and
+  turn's real-KV grid, and `gather_sigs` (`scheduler/provenance_capture.rs`)
+  emits one signature per real token, 1:1 with that grid — so
+  `Q-window = sigs[user_span.range()]` (`Substrate::user_sig_span`), live and
   offline alike. What is *forbidden* is deriving the boundary from event
   `start_token`s (view-token counts that exceed the sig length on long turns,
   F11). `export-replay` emits `user_spans` per turn so the replay harness
   reconstructs the exact window; turns with multiple user segments
   concatenate their spans, capped at `reproject_max_probe_tokens`.
-- The Q-window is static per turn, so its scan result is computed once per turn
-  per gallery and cached across that turn's reprojections — the steady-state
-  per-reprojection cost is one scan (the D-window), same as today.
+- The Q-window is static per turn. The two windows ride one launch
+  (`scan_file_scans` takes both probes), so a reprojection with a pinned
+  question costs one launch, as one without does.
 - Downstream consumers see one fused vector: `belief_step`, mass (Concept B),
   momentum (Concept E, which *requires* the fused signal), locality seeds
   (Concept C).
@@ -654,9 +663,10 @@ across all three groups (F1).
 
 ### G.1 Mechanism
 
-The scan keeps per-group per-slot tallies instead of summing at tally time (the
-per-token loop in `score_provenance_late_fusion` already computes per-group
-votes; only `needle_gate_tally` collapses them). The needle gate applies
+For a mode other than the sum, the scan keeps per-group per-slot tallies: each
+signed layer is scanned on its own, weighing that layer alone
+(`projection::belief_files`), and `FusionMode::fuse` (`provenance/fusion.rs`)
+combines them. The needle gate applies
 per group over that group's own token-vote magnitudes (as measured — each group
 finds its own needle). Fusion across the group vectors is a per-policy mode:
 
@@ -781,9 +791,13 @@ sets, origins), `TurnCoupling`, stream decls with tags. `belief-replay` in
 `substrate_inspect` already proves the production-faithful replay pattern for the
 tools axis (§80.3); this harness generalizes it to the full projection.
 
-### 11.1 `substrate_inspect selection-replay` — BUILT (2026-08-03)
+### 11.1 `substrate_inspect selection-replay` — built 2026-08-03, since removed
 
-Shipped as a `belief-*`-family subcommand (merged multi-segment substrate,
+`substrate_inspect` no longer has this subcommand or the `belief-*` family, and
+`tests/selection_replay.rs`, its fixture (`tests/selection_replay_data/`) and
+`examples/selection_experiments.rs` (§11.4) are gone with the folded signature
+they replayed. This section records how the concepts were measured. It shipped
+as a `belief-*`-family subcommand (merged multi-segment substrate,
 CPU, model-free):
 
 ```
@@ -902,8 +916,9 @@ first; only measured winners graduate into the design and the production path.
 
 ## 12. Delivery order
 
-Each phase lands complete (code + YAML + unit tests + replay run) before the next.
-Re-sequenced 2026-08-02: F + G move ahead of everything else because they are
+The phases landed in this order, each complete (code + YAML + unit tests + replay
+run) before the next; phase 3's level prior and learned normalization have since
+been removed (A.1, A.4). Re-sequenced 2026-08-02: F + G move ahead of everything else because they are
 measured to solve both ranking red cases (F3) and every later concept consumes
 their fused scores.
 
@@ -982,14 +997,13 @@ Concept E ships nothing (measured-rejected, §7/F13); there is no phase 6.
   requirement already in the design: A.4's floor carries cold scopes, and the
   warm-level verification runs in the §11 harness.
 
-**Remaining:**
+**Settled since:**
 
-- **Constants:** level-prior `floor_base`/`floor_cap` per preset (A.4 — now
-  measured load-bearing for cold scopes, F17; production-corpus sweep),
-  concentration `k`/`ρ` first values (B.1 — measured low-stakes), repo_map
-  `layer_weights` (F6 invalidates the `[0,1,1]` inheritance).
-- **Production-faithful confirmation:** the §11 selection-replay harness
-  against the snapshot (full `take_warm_replay` + belief chain — the
-  venue where F15's cross-axis discrimination and F17's warm-level code
-  verification are asserted), then the live `provenance_query_eval` suite
-  (100 labeled queries) after the daemon restarts as the end-to-end check.
+- **Constants:** the level prior and its `floor_base`/`floor_cap` are removed
+  with the division they guarded (A.4); concentration ships `k = 1`, `ρ = 2`
+  (`ScanPolicy::default`); `layer_weights` is a per-group policy value in the
+  schema YAML.
+- **Production-faithful confirmation:** the §11 selection-replay harness and
+  its warm replay (`take_warm_replay`) are gone with the learned normalization
+  they rebuilt; the end-to-end check is the live `provenance_query_eval` suite
+  (`zend/examples/provenance_query_eval.rs`, 100 labeled queries).

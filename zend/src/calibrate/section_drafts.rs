@@ -1,6 +1,6 @@
 //! The draft places a file's sections take, one section's draft at a time.
 //!
-//! A draft forks from its file's whole reading, so drafts are held to
+//! A draft places its file up to its section, so drafts are held to
 //! `calibrate.draft_width`. The section's thinking, exemplars and seal carry
 //! only the system prompt and a question, so they hold no draft place
 //! (`permits`, `tuning`): each section takes a place for its draft and hands

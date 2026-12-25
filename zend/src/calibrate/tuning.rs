@@ -32,8 +32,8 @@ pub static THINKING_WIDTH: Tunable = Tunable::new(
     256.0,
 );
 
-/// Drafts written at once. A draft holds its whole file, so drafts are held to
-/// a width near the one the layers read at: 24 lifted decode from ~125 to
+/// Drafts written at once. A draft holds its file up to its section, so
+/// drafts are held to a width near the one the layers read at: 24 lifted decode from ~125 to
 /// ~155 tok/s under calibration on BlackWorld (2026-11-29), where 32 widened
 /// the gap between a stream's tokens to 109 ms.
 pub static DRAFT_WIDTH: Tunable = Tunable::new(

@@ -10,12 +10,12 @@
 //!
 //! # Module Structure
 //!
-//! - `types` - Core types: ChunkHandle, ChunkRef, SlotState, ChunkedState
+//! - `types` - Core types: ChunkMeta, ChunkWindow, SequenceState, BlockTableState, SealedSequence, SealedChunk
 //! - `arena` - Arena storage: Arena, ArenaKey, ArenaStorage, StoragePolicy
 //! - `backing` - Main implementation: BackingInner, ChunkedKvBacking, registry
-//! - `alloc` - Allocation: ensure_max_blocks, create_arena, alloc_chunk, ensure_for_*
+//! - `alloc` - Allocation: ensure_max_blocks, create_arena, alloc_chunk_for_key, ensure_for_*
 //! - `io` - I/O operations: read_contiguous, write_contiguous
-//! - `chunk_ops` - Chunk operations: migrate_chunk, copy_chunk_data, prepare, reconcile
+//! - `chunk_ops` - Chunk operations: migrate_chunk, sealed-block allocation, tier migration
 //! - `sequence_ops` - Sequence operations: alloc_sequence, free_sequence, share_prefix, fork_sequence
 
 // The arena layer's functions are transcriptions of CUDA kernel launches —
@@ -113,9 +113,10 @@ pub mod region_runs;
 mod release_watch;
 #[cfg(feature = "cuda")]
 pub(crate) mod reservation;
-/// The free slots each reserve class holds, sized from the native backlog.
-/// Pure arithmetic, outside the `cuda` gate so it is tested anywhere; only the
-/// CUDA allocator sizes a reserve with it.
+/// Adaptive per-block format selection: each candidate format's sampled
+/// reconstruction error against the production thresholds. Outside the `cuda`
+/// gate so its CPU mirror and threshold tables are tested anywhere; only the
+/// CUDA quantize path runs its GPU sampler.
 #[cfg_attr(not(feature = "cuda"), allow(dead_code))]
 pub mod sampled_selection;
 pub mod seal_gather;
@@ -144,8 +145,8 @@ mod types;
 /// performance page stacks and the batched gates log.
 #[cfg(feature = "cuda")]
 mod vram_bands;
-// Instrumentation for the bump arenas' high-water marks: its only caller is
-// `bump_arena`, so it shares that module's gating.
+// `wave_census` is instrumentation for the bump arenas' high-water marks: its
+// only caller is `bump_arena`, so it shares that module's gating.
 #[cfg(feature = "cuda")]
 mod warm_lift;
 #[cfg(feature = "cuda")]

@@ -53,19 +53,18 @@ impl Scheduler {
         // signature's three signed layers. `new` errors (→ None) on a non-CUDA
         // device; it allocates no VRAM until the first turn is made resident.
         //
-        // The arena used to register an eviction closure with the VRAM
-        // governor, at a cheap relief rung, so the governor would shed resident
-        // galleries before it ever evicted model KV. The rungs are gone;
+        // The arena registers nothing with the VRAM governor:
         // `relieve_vram_pressure` calls `evict_past_keep` directly and does it
-        // before touching KV, which is the same priority expressed as call order.
+        // before touching KV, so resident galleries are shed before any model
+        // KV is evicted — the priority is the call order.
         // **What this checkpoint actually brings to a decode.** Every one of
         // these is a capability the engine silently degrades around rather than
         // failing on: a model with no drafter reports `draft_budget == 0`, every
         // sequence takes a one-token row, and the speculative path becomes an
         // expensive no-op that logs nothing. That is a ~5x throughput difference
         // — measured 4.85 accepted/step in the batched-forward harness against
-        // one token per forward in the daemon — and until now the only way to
-        // tell the two apart was arithmetic on wave timings.
+        // one token per forward in the daemon — and without this line the only
+        // way to tell the two apart is arithmetic on wave timings.
         //
         // Logged once, at load, so "what is running" is a fact in the log rather
         // than an inference from throughput.

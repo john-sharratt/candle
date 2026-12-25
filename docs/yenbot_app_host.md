@@ -97,8 +97,8 @@ browser ──TLS──► Cloudflare (yenbot.com.au, proxied) ──HTTP :80─
 - **The port** is 8096 (8081 motherd, 8092 keep, 8095 mcp are taken), set in
   `yenbot.yaml`.
 - **DNS** already points `yenbot.com.au` and `www` at `tokera.com`, proxied
-  (Cloudflare, checked 2026-11-06). Today they fall through to the default
-  site and show Tokera.
+  (Cloudflare, checked 2026-11-06). The gateway's `yenbot` site answers
+  `yenbot.com.au`, and `www` redirects to it (`web/web.yaml`).
 
 ## 4. The repository
 
@@ -289,7 +289,7 @@ release motherd, web and mcp (`zend/src/mcp/tools/service/deploy.rs`):
 others, for a site that is wedged rather than broken.
 
 The services keep runs are one list, `SERVICES = [motherd, web, mcp, yenbot,
-battlecities]` (`zend/src/mcp/tools/service/mod.rs`), shared by `service_deploy`,
+battlecities, zenj]` (`zend/src/mcp/tools/service/mod.rs`), shared by `service_deploy`,
 `service_control` and the workers' tools (`zend-tools`'s `Service`); each is
 built from the package `package_of` names, in the repository `repo_of` names —
 `yenbot` for yenbot, `battle-cities` for the game (`docs/battlecities_app.md`),
@@ -1102,7 +1102,7 @@ itself and streams the answer back. A browser never holds a credential for
 Zen.
 
 - **Text** goes to zend's OpenAI-compatible endpoint with `model:
-  "passthrough"` (`zend/src/api/chat.rs`, `passthrough.rs`): the app's
+  "passthrough"` (`zend/src/api/chat.rs`, `zend/src/passthrough.rs`): the app's
   messages as given, its own system prompt, streaming, a JSON schema when
   asked — none of Zen's coding projection.
 - **Pictures** go to Zen's image engine — npcd's `POST /v1/image/generate`,
@@ -1519,8 +1519,9 @@ unsigned call is refused and logged.
 An app that reads a person's calendar, writes to their Drive or adds a task
 needs that person's Google consent. The gateway already holds the site's
 Google client and signs people in with it (`web/src/auth/oidc.rs`), asking only
-`openid email profile` and keeping no Google token past the callback. It
-grows a **connect** flow; yenbot holds no Google secret and no refresh token.
+`openid email profile` and keeping no Google token past the callback. The
+design below adds a **connect** flow to it, which is not built (§23); yenbot
+holds no Google secret and no refresh token.
 
 - **The app declares what it needs**: `google: [calendar.readonly,
   tasks]` in its manifest; the check refuses a scope outside the platform's
@@ -1608,7 +1609,7 @@ with its tile under `web/content/common/brand/`, and in the footer.
 | Where | Change |
 |---|---|
 | `web/web.yaml` | A `yenbot` site: `hosts: [yenbot.com.au]`, `api: [{prefix: /, upstream: "http://127.0.0.1:8096"}]`; `www.yenbot.com.au` as a redirect site. |
-| `web/src/auth/` | Sign-in per cookie domain (§12.1); the Google connect flow, the encrypted refresh-token store and `/gateway/google/token` (§19.3). |
+| `web/src/auth/` | Sign-in per cookie domain (§12.1), built. The Google connect flow, the encrypted refresh-token store and `/gateway/google/token` (§19.3) are not built. |
 | `zend-tools`, `zend/src/mcp/archiving.rs` | A worker's tool sessions closed when its conversation is archived (`docs/mcp_file_tools.md` §4.2). |
 | `web/web.yaml` roots | None: the yenbot site has no disk root, because the platform's web files are embedded in the binary (§5.2). |
 | `web/src/`, `web.yaml`, zend | Service keys, the gateway's bus, `repo/<name>` on every push, and the connector's file tools — `docs/mcp_file_tools.md`. |
@@ -1623,7 +1624,7 @@ with its tile under `web/content/common/brand/`, and in the footer.
 | Zen grants | No approval on any step of the iteration (§17.7). |
 | `web/web.yaml` | yenbot as a log source and a site whose health the gateway reports (§20.2). |
 | `mcp/src/guides/` | `yen-apps.md` (§17.5). |
-| Yen's claude.ai | The "Yen Bots" Project and its instructions (§17.8). John sets it up. |
+| `mcp/served.yaml`, zend's `INSTRUCTIONS` | The connector's instructions name the `yen-apps` guide (§17.8). |
 | `web/src/site/tokera/page.rs`, `estate.js` | The estate entry (§21). |
 | `docs/deployment.md` | The service, its port, its paths and its launch line. |
 
@@ -1717,8 +1718,8 @@ Taken 2026-11-07:
 
 ## 24. Order of work
 
-1. The gateway and zend: sign-in per domain, the yenbot site, its route and
-   disk root, and `docs/mcp_file_tools.md` — service keys, sessions closed on
+1. The gateway and zend: sign-in per domain, the yenbot site and its route,
+   and `docs/mcp_file_tools.md` — service keys, sessions closed on
    archive, the bus, `repo/<name>`, gates, the connector's file and log tools.
 2. The repository, `AGENTS.md`, and the binary's skeleton: serving, identity,
    accounts, the landing page, the store and its migrations, backups, the

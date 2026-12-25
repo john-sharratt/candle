@@ -165,7 +165,7 @@ impl Sequence {
     /// case on its own view of that projection, all of them in the same waves
     /// ([`crate::turn_group`]): a case attends to the projection and to itself,
     /// never to a sibling, and a hybrid's recurrent state starts every case from
-    /// the projection's. Each sealed turn — its K/V, its `sign(Q)` window, its
+    /// the projection's. Each sealed turn — its K/V, its signatures, its
     /// recurrent snapshot — is what a lone [`Self::submit_prefilled_turn`] of
     /// that case would have sealed.
     ///

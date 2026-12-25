@@ -54,7 +54,7 @@ impl Default for VoteLaw {
     }
 }
 
-/// A token's votes in one fold group under `law`: `case_max[c]` its best
+/// A token's votes in one layer group under `law`: `case_max[c]` its best
 /// agreement with case `c`, `mean` and `std` over every gallery token it was
 /// compared with. The best `law.top_k` cases, ties to the lower case id, each
 /// vote `z_r × (a_r − a_k)` with `a_k` the next case's agreement (0 when fewer

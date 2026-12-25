@@ -86,9 +86,9 @@ impl WaveResult {
     ///
     /// Empty when the wave paused before the head: a glue-only wave carries no
     /// logits and that is not a failure. A *failed copy* is a different thing and
-    /// propagates — the two used to collapse into the same empty `Vec`, which the
-    /// scheduler reads as "this wave produced nothing" and turns into a silently
-    /// token-less turn.
+    /// propagates — were the two to collapse into the same empty `Vec`, the
+    /// scheduler would read it as "this wave produced nothing" and turn it into
+    /// a silently token-less turn.
     ///
     /// **One copy for every row, not one per row.** The rows are the head's
     /// logits block, so they are joined along their leading axis straight into

@@ -6,10 +6,10 @@
 //! The slot's address is the page's address, and the scan kernel receives those
 //! addresses directly (the paged-KV `k_ptr` precedent).
 //!
-//! These pages once came from the CUDA async pool, outside the reservation, and
-//! were never returned. Memory outside the span competes with the span for the
+//! The pages are inside the reservation because memory outside the span — the
+//! CUDA async pool, which never returns it — competes with the span for the
 //! same VRAM, and on WDDM the loser is demoted to host RAM rather than refused —
-//! measured on the 3.6-35B: 3.7 GiB demoted, 17x on decode, and every individual
+//! measured on the 3.6-35B with the pages in that pool: 3.7 GiB demoted, 17x on decode, and every individual
 //! section of the memory report reading healthy because nothing summed them.
 
 use std::ops::Range;

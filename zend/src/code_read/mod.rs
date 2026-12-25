@@ -1,6 +1,8 @@
 //! Ingestion of the `code_reading` layer: each file is cut into chunks of
 //! whole lines and sealed into the knowledge base as members, then recorded
-//! (`docs/provenance_system_collection.md` §7). Nothing is decoded.
+//! (`docs/provenance_system_collection.md` §7). A file's text is prefilled,
+//! never decoded; only the summary in a section's header is written by the
+//! model (`crate::files::section_summary`).
 //!
 //! A file is keyed by its path and blob id, and sealed only when no record
 //! carries that key, or the one that does names members that do not restore
@@ -15,8 +17,6 @@
 //! - `ingest_rate`: the pace of the ingest.
 //! - `process`: sealing one file and writing its record.
 //! - `record_groups`: the groups written into the records that predate them.
-//! - `reading`: the prompt, tools and grammar a dialogue's file reads run on.
-//! - `tests_code_read`: tests of the reading rules.
 
 pub mod binary_mark;
 mod ingest_rate;

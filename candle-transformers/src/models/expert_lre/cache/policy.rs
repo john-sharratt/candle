@@ -23,9 +23,9 @@ use super::*;
 ///
 /// # Why this is a constant and not a function of capacity
 ///
-/// It used to be derived from the zone's live capacity, so a small card
-/// degraded to less pinning rather than to a cache that could not evict. That
-/// is no longer available, because the pinned set is now **the set of experts
+/// Deriving it from the zone's live capacity would let a small card degrade
+/// to less pinning rather than to a cache that cannot evict. That is not
+/// available, because the pinned set is **the set of experts
 /// with no host or disk copy at all**: a permanently-resident expert is never
 /// reloaded, so [`pack`](super::pack) omits its record and the warm tier omits
 /// it from the draw. A pinned count that varied with capacity would make a

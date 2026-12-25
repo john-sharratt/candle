@@ -12,7 +12,7 @@
 ## 1. Goal & scope
 
 Replace the original Zend web UI (a vanilla single-file `zend/web/index.html`; the
-rebuilt one is ~5,100 lines) with the redesigned interface that was specified in the imported
+rebuilt one is ~5,300 lines across `index.html` and `index/`) with the redesigned interface that was specified in the imported
 design bundle (`Zend.dc.html`, `zend-api.js`, `README.md`; since consumed into
 `zend/web/` and removed). The redesign is a **superset** of today's UI — it
 keeps the chat/sidebar/logs and
@@ -83,26 +83,26 @@ whose `choices[0].delta.content` carries token text. `<think>…</think>` and
 `<tool_call>…</tool_call>` are produced by the model **inline in the content
 stream** — they are a rendering concern, not separate events.
 
-`ChatCompletionRequest` (`zend/src/types.rs`) currently has `stream`,
-`max_tokens`, `conv_id`, `messages` — **no** `think`/`effort`/`verbosity`.
+`ChatCompletionRequest` (`zend/src/types.rs`) has `stream`, `max_tokens`,
+`conv_id`, `messages` and the composer dials `effort`, `verbosity` and `think`,
+each optional.
 
-The daemon already runs `candle_conversation::projection` internally
+The daemon runs `candle_conversation::projection` internally
 (`zend/src/session/mod.rs` uses `projection::{Builder, …}`, schema in
-`zend/src/prompts/projection.yaml`). Projections are real; they are simply not
-surfaced over the wire yet.
+`zend/src/prompts/projection.yaml`), and surfaces each projection over the wire
+as a `projection` event on the chat stream and on hydrate
+(`zend/src/projection_event.rs`).
 
-`/ws/logs` already does backlog-then-live, so the mock's `seedLogs()` +
-`subscribeLogs()` map onto it directly. One mismatch to resolve: the daemon
-sends each log as a **raw formatted string**; the mock models a structured
-`{ ts, level, target, msg }`. Resolution (decision 6): the daemon emits the
-structured JSON record on the socket — no client-side parsing (see §2.6).
+`/ws/logs` does backlog-then-live, so the mock's `seedLogs()` +
+`subscribeLogs()` map onto it directly. Each log is a structured JSON record
+on the socket (decision 6, §2.6), the shape the mock models — no client-side
+parsing.
 
 ### 2.2 Frontend (`zend/web/`)
-- `index.html` — vanilla single file, same design tokens (`--accent #c98a3e`,
-  etc.), three-column layout, already wires: `/v1/status` polling, conversation
-  list/hydrate, archive, SSE chat, `/ws/logs`. Uses `marked.min.js` for
-  markdown.
-- `marked.min.js`, `favicon.svg`.
+- `index.html` with its code in `index/` — vanilla, same design tokens
+  (`--accent #c98a3e`, etc.), three-column layout, wires: `/v1/status` polling,
+  conversation list/hydrate, archive, SSE chat, `/ws/logs`.
+- `favicon.png`, `favicon.ico`.
 
 The redesign **replaces** `index.html` outright (no dual UI path — AGENTS.md
 "no backward compatibility"). The new file is larger but the same kind of
@@ -117,11 +117,11 @@ artifact.
 | Unarchive | ❌ no route (decision 11, not built) | none until built |
 | Streaming tokens + status (`streamChatCompletion` `onToken`/`onStatus`) | ✅ SSE | none |
 | `<think>` / `<tool_call>` rendering | ✅ inline in content | frontend-only |
-| Composer opts `{think, effort, verbosity}` | ❌ not in request | extend request + named-section directives + `/no_think` (§2.2) |
-| Projection spans (`onProjection`, hydrate `spans[]`) | ⚠️ internal only | emit `projection` SSE events + include in hydrate (§2.3) |
-| Windowed substrate (`getWindowedSubstrate`) | ❌ no endpoint | new `GET /v1/conversations/:id/substrate?at=` (§2.4) |
-| Files (`uploadFiles` + list/get/delete) | ❌ none | new files subsystem (§2.5) |
-| Live logs (`subscribeLogs`/`seedLogs`) | ✅ `/ws/logs` backlog+live (raw string) | structured JSON framing on the socket (§2.6) |
+| Composer opts `{think, effort, verbosity}` | ✅ in the request, mapped to the schema's selection (`dial_selection`) | none (§2.2, §12) |
+| Projection spans (`onProjection`, hydrate `spans[]`) | ✅ `projection` SSE events + hydrate | none (§2.3, §12) |
+| Windowed substrate (`getWindowedSubstrate`) | ✅ replaced by the projection-detail routes (`zend/src/api/projections.rs`) | none (§2.4) |
+| Files (`uploadFiles` + list/get/delete) | ✅ `zend/src/api/files.rs` | none (§2.5, §12) |
+| Live logs (`subscribeLogs`/`seedLogs`) | ✅ `/ws/logs` backlog+live, structured JSON | none (§2.6) |
 | Themes / focus guard / Escape order / resizers | n/a (pure UI) | frontend-only |
 
 ---
@@ -140,7 +140,7 @@ zend/web/
   zend-api.js        # defines window.ZendAPI by selecting an implementation
   zend-api.mock.js   # MockZendAPI  — in-memory, deterministic (from the design bundle)
   zend-api.live.js   # LiveZendAPI  — real fetch/SSE/WebSocket against the daemon
-  marked.min.js, favicon.svg
+  favicon.png, favicon.ico
 ```
 
 `zend-api.js` chooses the implementation at load time:
@@ -958,10 +958,11 @@ decisions; 12 is a perf guard.
 - Frontend seam + full plain-DOM GUI on the mock (`zend/web/`), Playwright suite
   (`zend/web-tests/`) — *authored; not executed here (no JS runtime in this env)*.
 - `chatml::split_turn` (decision 9) wired into `GET /v1/conversations/:id`. ✅ 6 tests.
-- `log_line` structured JSON framing (decision 6) wired into `/ws/logs`. ✅ 5 tests.
+- Structured JSON log framing (decision 6; `LogLine`, `host/src/logs.rs`) wired into `/ws/logs`. ✅ 5 tests.
 - `ChatCompletionRequest` dial fields `effort/verbosity/think`. ✅ 2 tests.
-- **No-thinking** (decision 10): `apply_no_think` prepends `/no_think` to the last
-  user turn on `effort:0`/`think:false`, in the chat path. ✅ 5 tests.
+- **No-thinking** (decision 10): on `effort:0`/`think:false`, `dial_selection`
+  (`zend/src/api/chat.rs`) selects `thinking_effort = off` and sets the schema's
+  `no_think` node present, which carries the `/no_think` prefix. ✅ 5 tests.
 - `ConvEntry.updated_ms` (decision 4), the most-recently-used rank from
   `ConvState.active`. ✅ tested (`conv_order`, substrate touch + replay).
 - **Windowed-substrate view (§2.4) — replaced.** The panel reads a recorded
@@ -976,29 +977,25 @@ decisions; 12 is a perf guard.
   async-tolerant UI boot.
 
 - **Conversation files (§2.5) — complete.** `conv_files` storage core
-  (binary→hex→tokenizable→reconstruct, byte-exact, 6 tests) + a persistent
-  `ConvFileStore` under `substrate/conv-files/` (model-independent, 4 tests) +
-  routes `POST/GET/GET content/DELETE` with **multipart upload → SSE per-part
-  progress** + GUI live adapter (`uploadFiles`/`getFileContent`/`deleteFile`).
-  **Full lifecycle harness-tested over real HTTP, no model** (upload → progress →
-  list → byte-exact get → delete → 404). The store is the durable bytes tier;
-  *tokenizing + admitting a referenced file into the projection* is the
-  engine-backed enhancement on top (it does not block the GUI files feature).
+  (binary→hex→tokenizable→reconstruct, byte-exact, 6 tests) + routes
+  `POST/GET/GET content/DELETE` with **multipart upload → SSE per-part
+  progress** (`zend/src/api/files.rs`) + GUI live adapter
+  (`uploadFiles`/`getFileContent`/`deleteFile`). An upload is a file of the
+  conversation's `uploads` store, read into the substrate by the `code_read`
+  ingest once it is saved; the store is the substrate's, so every files route
+  answers `503` until the model is loaded, which the harness asserts
+  (`conversation_files_wait_for_the_substrate`).
 
-- **Projection timeline / dots (§2.3) — wired + emitting.** `projection_span`
-  (`region_of` think/answer parse + window→span builder, dummy-tested, 4 tests);
-  `StreamItem::Projection` threaded through the decode loop (emits on the real
-  think→answer transition, window state read once/turn — negligible cost, gated
-  on a tag-byte delta so no per-token rescan); `event: projection` SSE frame;
-  GUI live adapter `onProjection`. Token offsets are a display estimate over the
-  real turn-window (same approach as `substrate_view`); a tokenizer-exact
-  accounting is a resolver refinement.
-- **No-thinking dial (§2.2) — done** (decision 10, above). The remaining
-  effort/verbosity *gradation* (levels 1–4 → projection directive sections,
-  decision 3) is the one piece that needs real projection-engine work: it lives
-  in the `selection`/named-section machinery (`projection.yaml` + the Builder),
-  and the model has no dialect token for length/effort (unlike `/no_think`), so a
-  prefix hack would be fabrication. Scoped, not started.
+- **Projection timeline / dots (§2.3) — wired + emitting.** The engine's
+  projection events, wrapped with an id, a region and a step label
+  (`zend/src/projection_event.rs`); `StreamItem::Projection` threaded through
+  the decode loop (one event when the turn opens, one on each mid-decode
+  reprojection, one after the turn seals); `event: projection` SSE frame; GUI
+  live adapter `onProjection`.
+- **Dials (§2.2) — done.** No-thinking is decision 10, above. The
+  effort/verbosity gradation (decision 3) is `dial_selection`: each level
+  selects an option of the schema's `thinking_effort` and `response_length`
+  (`projection.yaml`).
 - **Cutover (§2.7):** the selector defaults to **live**; the old single-file UI
   was replaced; `marked.min.js` removed. The only remaining `throw` in
   `zend-api.live.js` is `mkProjEvent` (mock-only synthesis — the UI never calls

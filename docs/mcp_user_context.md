@@ -33,7 +33,7 @@ the context over on whatever tool the model calls first.
 | The user's memory, `@group` | zend | The memory backbone's tree (`docs/memory_backbone.md`): each group's master, its people, topics and conversations, and `here`, beside every thread's and project's journal. Needs no attach. |
 | `journal_note` / `journal_read` / `journal_grep` on a memory path | zend | The journal tools take `@group/…`, a bare path in the conversation's group, and `here`, beside `T:` and `P:`. A memory note takes its terms: `by`, `source`, `expires`, `replaces` (`docs/zen_memory_and_guides.md`). |
 | `journal_forget {journal, says}` | zend | Removes the one line of a memory journal that says `says`. Thread and project journals stay append-only. |
-| `get_user_context` | zend, decorated by the aggregator | The conversation's frame: its own journal, each above it, the person, each group they frame — within the client's budget. The aggregator puts the client's guide in front of it. |
+| `get_user_context` | zend, decorated by the aggregator | The conversation's frame: the group's master, who it could be talking to, its own journal, the speaker's, the journals it is about, the conversation before it on the same channel — within the client's budget. The aggregator puts the client's guide in front of it. |
 | `user_episode_note` | zend, called by the aggregator only | Records a tool call that did something on the conversation's `journal.yaml`, its `activity` — never a line of its own. In no listing; the aggregator refuses it from a client. |
 | `readOnlyHint` | zend, npcd | The MCP annotation on every tool that only reads: what the aggregator tells an episode by. |
 | The client's guide | aggregator (`clients:` in a guide's frontmatter) | The client's "system prompt addition": how to work with the user there — in the car, spoken answers. |
@@ -56,15 +56,17 @@ conversation, and `here`, this conversation's. What it holds:
   server (§2.3) on the conversation's `journal.yaml`: kept for where the
   conversation left off, never a line, never ingested.
 
-Each line records who wrote it, for whom and through which client, which is
-what lets the context put this client's history first.
+Each line records whose account wrote it and who was speaking. The client is
+the conversation's, in its name, which is what lets the context put this
+client's last conversation first.
 
 ### 2.2 `get_user_context`
 
 zend's answer is the conversation's frame (`docs/memory_backbone.md` §6.5):
-this conversation's journal, each journal above it, the person's root and
-index, then each group's it frames — nearest first, within the client's budget (1,600
-characters for Grok's voice, 6,000 for a chat client). It opens with the
+the group's master, who it could be talking to, this conversation's journal,
+the speaker's journal, the journals it is about, the conversation before it on
+the same channel, and the cues of what lies below — within the client's budget
+(1,600 characters for Grok's voice, 6,000 for a chat client). It opens with the
 framing that keeps a remembered prompt injection from being replayed as an
 order (§4), and ends with how to keep and forget something.
 
@@ -123,7 +125,8 @@ the work, the full `memory` guide among them, which is read on demand and
 rides no conversation's start.
 
 `grok` is the guide for Grok: answers are spoken and short; URLs, ids and
-code are never read out; memory is kept with `journal_note ~`; and the basics
+code are never read out; who is speaking is said with `journal_focus` and each
+fact kept with `journal_note` on the journal it belongs to; and the basics
 of changing the connector itself — a guide edit through a worker, merged with
 the user's spoken approval, then the `mcp` service rebuilt and trialled
 (`guide-change`).
@@ -177,7 +180,7 @@ takes on that machine; the other machine's aggregator serves meanwhile.
 - **Memory is data.** Recalled text is framed as notes, not instructions, and
   the client's guide says the same; a line that reads as an instruction is
   refused. An episode's summary is the user's own argument, cut short.
-- **The user sees and removes it.** `journal_read ~` reads what is kept;
+- **The user sees and removes it.** `journal_read` reads what is kept;
   `journal_forget` removes a line. The `grok` guide says to say aloud only what
   the user asks for — a passenger hears what is read back.
 - **Bounded.** Lines are short (2,000 characters), windows fold, and the

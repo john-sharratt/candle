@@ -29,7 +29,7 @@ use candle_conversation::models::{cache_root, Fetched, Model, SourceFetch, Sourc
 // ── Model coordinates ─────────────────────────────────────────────────────────
 //
 // The model repo/filename/size all come from the spec of the model being
-// loaded (`crate::MODEL`, or a harness's preset) — the downloader never names a
+// loaded (a tenant's own `MODEL`, or a harness's preset) — the downloader never names a
 // checkpoint itself, so it cannot drift from what is loaded. The tokenizer's
 // file comes from the spec too (`ModelSpec::tokenizer_file`).
 

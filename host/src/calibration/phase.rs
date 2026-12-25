@@ -63,7 +63,7 @@ pub struct Report {
 
 /// Mark a completed calibration `timeline` for distillation, idempotently. The
 /// authored definitions are the source of truth, so once the wide-Q signature
-/// is captured the K/V and token content is dead weight compaction can shed.
+/// is captured the K/V is dead weight compaction can shed.
 fn mark_distill(
     engine: &ConversationEngine,
     timeline: TimelineId,

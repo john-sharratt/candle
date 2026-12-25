@@ -212,8 +212,9 @@ focus:
   from the focus (§6.5). The focus therefore carries over between calls,
   between clients, and through any model's forgetting.
 - The conversation's own lines are what it is doing: its running tasks, what
-  was asked and what is still open, and the server's episodes of each tool
-  call that did something (§6.6). What it learns belongs elsewhere:
+  was asked and what is still open. Each tool call that did something is
+  kept beside them, as the `activity` of its `journal.yaml` (§3.2, §6.6).
+  What it learns belongs elsewhere:
   - about a person, in their people journal;
   - about a subject, in the topic it is about;
   - only the broadest, longest-lived concepts, in the master.
@@ -390,7 +391,6 @@ at: 2026-10-31T07:13:02Z
 kind: episode
 by: server
 account: john
-channel: grok
 text: image_create — a cat on a skateboard
 ```
 
@@ -398,7 +398,6 @@ text: image_create — a cat on a skateboard
 # people/yen/2026-10-31-0720-7e3a.yaml — a note
 at: 2026-10-31T07:20:40Z
 kind: note
-by: grok
 account: john
 speaker: yen
 text: Yen prefers the council's online lodgement to the counter.
@@ -511,7 +510,7 @@ Each of the following is **an error, answered as one**:
 - a person a group lists whom no `person.yaml` names;
 - a group a person lists that does not list them.
 
-`journal_open` on that journal answers the error, naming the file, the line
+`journal_read` on that journal answers the error, naming the file, the line
 and what is wrong, and the frame shows the journal as unreadable. Nothing is
 guessed, repaired or skipped silently. The service's own writes are checked
 before they are committed (§6.3), so an error enters only from a hand edit,
@@ -882,7 +881,7 @@ memory. It loads every journal, summary, window, index and focus, and builds
 the account-to-person map from every `person.yaml`. It reads them as
 objects, never through the working tree.
 
-Reads (a frame, `journal_open`, `journal_grep`) answer from memory, in
+Reads (a frame, `journal_read`, `journal_grep`) answer from memory, in
 milliseconds, with no git call, and only from the caller's groups. Every
 fetch updates the in-memory tree.
 
@@ -970,12 +969,13 @@ own journal. A path may pass through references (§2.5).
 Nothing else changes the tree's structure: a restructuring is a coding task
 (§2.6).
 
-The paths replace `U:`, `P:<repo>` and `T:<thread>[/<worker>]`:
-- `U:` is the speaker's `people/<person>`.
-- `P:candle` is the topic that names `candle`.
-- `T:review/verify.2` is `threads/review/verify.2`.
-
-The `per` citations follow the same mapping.
+The paths replace `U:`, which is the speaker's `people/<person>`.
+`T:<thread>[/<worker>]` and `P:<repository>` still address Zen's own
+journals in zend's substrate — a thread's notes, a worker's work record, a
+project's standing rules (§7.3) — and `journal_note`, `journal_read` and
+`journal_grep` take either kind of address. In the memory, a repository's
+topic is the one that names it (`topics/candle`), and a bound thread's
+exported lines are `threads/<thread>` (§7.3).
 
 ### 6.6 The connector
 
@@ -992,8 +992,8 @@ a commit. A conversation is its ref (`docs/private_mode.md` §3): the handle
 sessions carry them — Grok opens one for every call, and claude.ai carries all
 of a person's conversations on one. The aggregator then does two things:
 - it puts the client's guide in front of `get_user_context`;
-- after each call that did something, it writes an episode onto the
-  conversation's journal.
+- after each call that did something, it records it on the conversation's
+  `journal.yaml`, as `activity` (§3.2).
 
 The memory's own tools are never recorded as episodes (`mcp/src/context.rs`
 `MEMORY`).

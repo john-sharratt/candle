@@ -21,7 +21,6 @@
 //! // Or create a chunked (paged) cache for prefix sharing
 //! let backing = ChunkedKvBacking::new(
 //!     batch_size, n_kv_head, head_dim,
-//!     chunk_size, arena_chunks,
 //!     dtype, &device, max_seq_len
 //! )?;
 //! cache.set_chunked_backing(&backing, batch_idx, None)?;
@@ -58,9 +57,8 @@ pub use chunked::growth_policy::{
 pub use chunked::held_ground::{HeldClaim, HeldStats};
 #[cfg(feature = "cuda")]
 pub use chunked::held_ledger::HeldSite;
-/// Where the tier may stand and what the KV side may reach — the span's
-/// arithmetic. Pure, and public for the same reason: three of the partition's
-/// worst defects were geometry, and none of them needed a GPU to find.
+/// The launchers' scratch reserve, read where a wave is priced. Pure
+/// arithmetic, and public for the same reason.
 pub use chunked::launch_scratch::launch_scratch_reserve;
 #[cfg(feature = "cuda")]
 pub use chunked::persistence_domain_stats;
@@ -213,8 +211,9 @@ pub use rotating::{
 /// The formats **unsealed (active)** KV chunks actually occupy, given the
 /// session's configured *sealed* formats and whether the backing is on GPU.
 ///
-/// A block does not reach its configured format until its turn seals and
-/// quantizes. While a sequence is live, its K sits in `R16` on GPU — raw F16
+/// A block does not reach its configured format until it is quantized: a
+/// completed block in the gap between forwards (`chunked::gap`), the rest when
+/// its turn seals. Until then a live sequence's K sits in `R16` on GPU — raw F16
 /// **plus reserved Q-capture space, 128 bytes per 32 elements, i.e. twice plain
 /// F16** — and its V sits in plain F16. The configured pair (say `Q4_0` + `Q8_0`
 /// at 18 + 34 B) is what the same data costs *after* it settles.
@@ -293,7 +292,7 @@ pub enum QuantFormat {
     Q2_1,
     /// Q3_1: 3-bit asymmetric + F16 scale + F16 min (16 bytes per 32 elements).
     Q3_1,
-    /// Q0_V: Per-Block Parametric-Curve Quantization (2 bytes per 32 elements,
+    /// Q0_V: Per-Block Parametric-Curve Quantization (2 bytes per 32 elements).
     Q0_V,
     /// Q1_A: 1-bit asymmetric, separate amplitude per sign (6 bytes per 32 elements).
     Q1_A,
@@ -421,9 +420,9 @@ impl QuantFormat {
 
     /// Check if this quantization format is supported by the paged attention kernel.
     ///
-    /// The kernel supports on-the-fly dequantization for Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q8_1.
-    /// K-quant formats (Q2K-Q6K) are NOT supported due to their complex block
-    /// structure.
+    /// The kernel dequantizes every format of this enum on the fly, so this is
+    /// `true` for each of them. GGML's K-quant formats (Q2K-Q6K) are not KV
+    /// formats and have no variant here.
     pub const fn is_kernel_supported(&self) -> bool {
         match self {
             Self::Q4_0

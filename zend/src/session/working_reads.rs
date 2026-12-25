@@ -8,10 +8,10 @@
 
 use super::*;
 
-/// Keep the readings of every file `results` read out of `timeline`'s working
-/// set for the rest of its turn's loop (`docs/zend_working_set.md` §4.5): the
-/// page each read returned stands verbatim in the dialogue, so placing the
-/// reading again would carry the file twice. A read that failed returned no
+/// Keep every file `results` read out of `timeline`'s knowledge base for the
+/// rest of its turn's loop (`docs/zend_working_set.md` §4.5): the page each
+/// read returned stands verbatim in the dialogue, so placing the file's
+/// sections again would carry the file twice. A read that failed returned no
 /// page and withholds nothing. On the blocking pool: finding the version a
 /// read returned is git work.
 pub(super) async fn withhold_read_files(

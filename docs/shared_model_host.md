@@ -1,10 +1,10 @@
 # One process, two daemons: a shared model host for zend and npcd
 
 **Status:** phases 1–7 built (§6.1). **Scope:** a single binary that serves zend and npcd together — one loaded
-model, one conversation engine, a separate substrate each. The model is prescribed:
-one fine-tune, named in one place, for every tenant. A substrate is bound to the model
-that wrote it: a daemon whose substrate was written by a different model refuses to
-start.
+model, one conversation engine, a separate substrate each. Each tenant names the
+model it runs (`Tenant::model`, `docs/parasite_model.md` §4); zend and npcd name the
+same one, so one motherd loads it once. A substrate is bound to the model that wrote
+it: a daemon whose substrate was written by a different model refuses to start.
 
 §1 describes the code as it stood before the host was built, and is kept because the
 decisions in §2 answer it; §3 onward describes the code as built.
@@ -166,8 +166,10 @@ zend's `tool_def::DEFS`, `SCAN_*`, `ingest_backlog`, `ingest_report`; npcd's
    *of* a model, which is checked against the prescribed one at start.
    **Superseded by [`parasite_model.md`](parasite_model.md):** each tenant names its
    own model, the card picks a primary by its size, and every other model is a
-   parasite mounted on demand. §5 describes the single model as built until that
-   design's step 4 lands.
+   parasite mounted on demand. Its step 1 is built: `host::MODEL` is gone, each
+   tenant names its model (`zend::model::MODEL`, `npcd::model::MODEL`, both
+   `Qwen4_35B_A3B_StyleTune`), and §5 describes the single prescribed model it
+   replaced.
 8. **One HTTP server; where the daemons overlap, one implementation.** A path both
    daemons serve is functionality both need, so the host serves it once, as the
    superset of the two (§3.5) — the shared engine reported once, each tenant's own
@@ -192,7 +194,11 @@ pub trait Tenant: Send + 'static {
     /// A short name: log attribution, status key, route owner. "zend", "npcd".
     fn name(&self) -> &'static str;
 
-    /// What this tenant needs of the model — checked against the prescribed one (§5).
+    /// The model this tenant runs (`docs/parasite_model.md` §4).
+    fn model(&self) -> Model;
+
+    /// What this tenant needs of its model — checked against `model()` when its
+    /// engine is attached (§5.2).
     fn requires(&self) -> Capabilities;
 
     /// The directory its substrate lives in. Two tenants naming one directory refuse
@@ -872,7 +878,11 @@ its stored text. The key of §4.1 is the identity it would need.
 
 > **Superseded by [`parasite_model.md`](parasite_model.md)** (decision 7). That
 > design removes `host::MODEL`: tenants name their models and the card's primary
-> is chosen by its size. This section is the single-model design as it runs today.
+> is chosen by its size. `host::MODEL` is gone: each tenant names its own model
+> (`zend/src/model.rs`, `npcd/src/model.rs`, both `Qwen4_35B_A3B_StyleTune`), and
+> `host/src/model.rs` holds only `ModelView`, the model as the endpoints report it.
+> This section is the single-model design as it ran before that; §5.2's
+> capability check stands, against each tenant's own model.
 
 ### 5.1 One model, named once
 
@@ -991,6 +1001,6 @@ daemons regardless of whether the host is built.
 | 2 | yes — `EngineCore` + attachments (`engine_attachments`), `EngineAttacher`, `persistence::writer_lock` released at shutdown, the process-wide timeline allocator, per-substrate cancel and toggles, `scheduler::{detached, section_pages}` | unit: every attach refusal (`engine_attachments`); a second writable open refused and a released one admitted (`persistence`); a cancel that does not cross substrates; a detached substrate's requests dropped and slots reserved (`scheduler::detached`); section pages shared by content and released by their last holder (`scheduler::section_pages`); probe: `kv_fragmentation::qwen36_35b_a3b_q4_two_attachments` (`fragmentation_probe::attached`) |
 | 3 | yes — `host/`, `motherd/`, `zend::tenant`, `npcd::tenant` | `host` unit tests (site table, edit-on-disk, missing directory, path overlap including catch-alls and nests, build id, one-shot flags dropped on relaunch); the core's `thinking(true)` changes nothing for a tenant that set none (`models::builder::thinking_tests`, `engine_slot::core_requests`); `zend/tests/gui_api_harness.rs` over the assembled server; `cargo build -p zend`, `-p npcd`, `-p motherd`; zend restarted live through `host::run` |
 | 4 | yes — `host::endpoints`, `web::Builder::trust`, `host::access`, both UIs on the chosen fields | unit per endpoint with exact bodies; `/ws/logs` neither drops nor repeats across replay (`endpoints::logs`); a header from a non-gateway peer cleared, in the server and in the assembled host (`web/tests/roles.rs`, `host::server`); `--local-signin` refused beside `--gateway` |
-| 5 | yes — `host::MODEL` (Flash-Next `Q4_KO` since 2026-10-11, §5.1); zend's ladder and `--model` gone | both tenants' `requires()` against `MODEL`; `Capabilities::check` naming every lack. Live: zend under Flash-Next, 2026-10-11, on the substrate it had run on — written before keys, admitted by §4.2's check, then adopted (`docs/replicated_substrate.md` §6.2) |
+| 5 | yes — `host::MODEL` (Flash-Next `Q4_KO` since 2026-10-11, §5.1); zend's ladder and `--model` gone. Since replaced by each tenant's own `MODEL` (`docs/parasite_model.md` §4) | both tenants' `requires()` against `MODEL`; `Capabilities::check` naming every lack. Live: zend under Flash-Next, 2026-10-11, on the substrate it had run on — written before keys, admitted by §4.2's check, then adopted (`docs/replicated_substrate.md` §6.2) |
 | 6 | yes — the band (`DecodePriority`) alone; first built tenant first, changed 2026-10-12 | `scheduler::prefill` unit tests: two tenants' ingests together, a second tenant's dialogue throttling a first tenant's ingest while both ingests keep advancing, a section chunk yielding to another tenant's dialogue |
 | 7 | yes — 2026-10-12, as a member of the gateway's cluster (`docs/replicated_substrate.md` §15.1) | deployment, done with the operator |

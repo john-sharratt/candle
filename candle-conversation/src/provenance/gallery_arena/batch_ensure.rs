@@ -161,7 +161,7 @@ impl GalleryArena {
     }
 
     /// Claim, transpose, copy and install one batch of misses. A batch is
-    /// grouped by the fold groups its turns' pages hold, each group one claim
+    /// classed by the layer groups its turns' pages hold, each class one claim
     /// and one buffer, the slot stride being the page's.
     fn admit_batch(
         &self,
@@ -183,7 +183,7 @@ impl GalleryArena {
         Ok(())
     }
 
-    /// One fold-group class of a batch: one claim, one buffer transposed in
+    /// One layer-group class of a batch: one claim, one buffer transposed in
     /// parallel, one copy per contiguous run of slots, and the installs under
     /// one lock.
     fn admit_class(

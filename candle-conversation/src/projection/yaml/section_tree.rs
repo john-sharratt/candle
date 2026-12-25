@@ -524,7 +524,7 @@ pub(super) fn build_section_tree<'a>(
                         });
                     }
                     // The default-branch variant id is canonical: it drives
-                    // `depends_on` gating, BDP scoring, and `id_for_section`.
+                    // `depends_on` gating, belief scoring, and `id_for_section`.
                     let canonical = variants
                         .iter()
                         .find(|v| v.ancestors == default_key)

@@ -1,7 +1,7 @@
 //! A belief turn group's scan plans, kept with its assembly.
 //!
 //! A group's paged segments are a pure function of its assembled files and of
-//! how the scan reads them — who its turns are held for, the fold groups and
+//! how the scan reads them — who its turns are held for, the layer groups and
 //! keeps of its content and calibration competitions, how its cases are
 //! drawn and the vote laws (`belief_files::scan_file_scans`). An assembly's
 //! files never change (`group_assembly`), so the index key those segments

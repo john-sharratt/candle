@@ -329,7 +329,9 @@ What production runs — each section's own first two KV layers, made at its sea
 | the recipe every section stream and branch checkpoint is keyed by | `persistence::content_hash::SEAL_RECIPE` |
 | the model's rotary pairs and base | `ModelCoreProperties::rope_theta`, `ConversationEngine::rotary` |
 
-Nothing runs at read: the slot reads every placed section as its seal recorded it. The reading
+None of this document's corrections runs at read: the slot reads every placed section's body as
+its seal recorded it, and the one thing computed live is each section's header
+(`docs/section_scaffold.md` §3.4, `candle-conversation/src/scheduler/section_heads/`). The reading
 cascade of §12, its calibration, and §10's pass are removed — the `reading_cascade` module, the
 first KV layer's correction and the pass over token windows in the scheduler, the capture and
 section value reads, `ManagedBatchedModel::keep_carried_state`, `zend`'s `calibrate::reading`
@@ -1026,8 +1028,10 @@ fits one that costs 3.3–3.9 s a projection and buys no read.
 
 Chosen 2026-12-22 from §12.3's final arms, and production's from then: each section's first two
 KV layers are its own, prefilled from the section alone at its seal, and replace the ones its
-prefixed prefill wrote. Every layer above keeps the prefix it is sealed behind. Nothing is done at
-read. `docs/kv_placed_unmask_theory.md` §7 is why.
+prefixed prefill wrote. Every layer above keeps the prefix it is sealed behind. The own layers
+cost nothing at read. `docs/kv_placed_unmask_theory.md` §7 is why. A section is sealed under a
+header as well, and its header is read live (`docs/section_scaffold.md`); the seal recipe names
+both.
 
 **The recipe.**
 

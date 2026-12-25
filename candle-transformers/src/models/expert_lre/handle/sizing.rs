@@ -5,8 +5,8 @@
 //! in the report so the reader does not have to infer it. The machine's own
 //! budget and the memory free at launch bound it on availability, and the launch
 //! figure has the process's own heap taken out, since that heap is not
-//! droppable. The third ceiling caps page-locked memory at half the machine,
-//! because availability counts droppable page cache and so cannot see the limit
+//! droppable. The third ceiling caps page-locked memory at the machine's total
+//! less the pageable reserve, because availability counts droppable page cache and so cannot see the limit
 //! on pinned memory. Every ceiling leaves the same headroom for what the process
 //! needs after the tier, because pinned pages cannot be reclaimed under pressure.
 //! Warm KV is outside this partition and has a pageable floor of its own.
@@ -18,7 +18,7 @@ use super::*;
 ///
 /// The warm tier is the single largest host allocation the engine makes and the
 /// first one it makes, so whatever it takes, the rest of the process must live
-/// in what remains — the cold-tier staging ring, the routing buffer, the
+/// in what remains — the cold tier's staging pad, the routing buffer, the
 /// substrate's pinned cold-load and elevate scratch (192 MiB between them), the
 /// `PinnedStager` arenas, and the warm **KV** tier's pageable arenas.
 ///
@@ -109,7 +109,7 @@ pub const WARM_TIER_HEADROOM: u64 = 3 * 1024 * 1024 * 1024;
 ///
 /// Three independent limits compete for the tier (see [`warm_slots_for`]) and
 /// they are not close to each other on every machine — on a 32 GB Windows box
-/// the pinnable half is the binder, on a 194 GB box it is the weights
+/// the pinnable region is the binder, on a 194 GB box it is the weights
 /// reservation. Reading three numbers off a log line and inferring the minimum
 /// is exactly the step that got skipped when a tier sized at a third of the
 /// model went unnoticed while it sent two thirds of every miss to disk.
@@ -179,9 +179,10 @@ pub fn last_warm_tier_sizing() -> Option<WarmTierSizing> {
 /// nearly fill host RAM, both ceilings happily size the tier to the whole expert
 /// set. Pinning that much (measured: 148 GB locked of 194 GB, 66 GB of other
 /// commit pushed to pagefile) leaves the OS thrashing everything that is not the
-/// warm tier. Page-locked memory is capped at HALF the machine: the other half
-/// stays pageable for the page cache (which serves the cold pack reads),
-/// activations' host shadows, and everything else alive on the box.
+/// warm tier. Page-locked memory is capped at the machine's total less
+/// `PAGEABLE_RESERVE`: that reserve stays pageable for the page cache (which
+/// serves the cold pack reads), activations' host shadows, and everything else
+/// alive on the box.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn warm_sizing_from(
     stride: usize,
@@ -320,10 +321,10 @@ pub(crate) fn warm_slots_for(stride: usize, total_slots: usize) -> usize {
             pinned,
         ),
         pinned,
-        // This tier's OWN slice of the host partition. It used to be handed the
-        // KV tier's budget as a ceiling, which never bound: this runs before the
-        // pool is pinned, so that figure was computed against a machine with
-        // nothing pinned in it and came out near the size of the whole box.
+        // This tier's OWN slice of the host partition. The KV tier's budget
+        // would never bind as a ceiling: this runs before the pool is pinned,
+        // so that figure is computed against a machine with nothing pinned in
+        // it and comes out near the size of the whole box.
         budget.expert_pinned_budget_bytes,
     );
     let slots = sizing.slots;

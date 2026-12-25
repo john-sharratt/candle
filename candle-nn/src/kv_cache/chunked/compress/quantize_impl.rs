@@ -415,10 +415,10 @@ pub(super) fn quantize_sealed_in_place_impl(
     let _ = copy_stream; // intentionally unused: convert runs on primary.
     drop(stager_generation);
 
-    // Convert-2 (the legacy "K → uniform Q8_0 + identity layout + unit scale"
-    // re-quantize pass) has been removed. Its job is now done by
-    // `policy.override_k_quant` at convert-1 time when the caller opts in,
-    // and `None` lets selection's full K state propagate to storage directly.
+    // There is one convert and no second K re-quantize pass: a uniform K
+    // format with identity layout and unit scale is `policy.override_k_quant`,
+    // applied at that convert when the caller opts in, and `None` lets
+    // selection's full K state propagate to storage directly.
 
     // ── Reassemble per-sequence GPU-quant SealedSequences ────────────
     let arena_infos = backing.resolve_arena_info()?;

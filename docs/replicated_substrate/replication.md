@@ -542,9 +542,10 @@ rejoin. The invariant rests on one number, and on one Paxos decision per rejoin.
    - A member that wrote nothing while cut off has nothing to place, and takes no
      generation.
    - The decision comes through the `MintGeneration` trait
-     (`persistence/identity/generations.rs`); chunk 5 implements it with chunk 3's
-     consensus, and an in-process `LocalGenerations` serves a single process and the
-     tests.
+     (`persistence/identity/generations.rs`): the cluster's consensus decides `gen/<k>`
+     (`cluster/src/replicate/consensus.rs`) and hands the substrate the decided
+     generation (`Conversation::rejoin_at`), and an in-process `LocalGenerations` serves
+     a single process and the tests.
    - A record carrying ⊤ is never sent, so one that arrives is refused.
    - **Why this is exact.** An event a joined member wrote before `gen/<k>` was decided
      carries a generation that had been decided by then, which is below *k*. So it

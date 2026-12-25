@@ -3,8 +3,8 @@
 //!
 //! Building a section's K pages reads its L43 records off the log, decodes them
 //! and quantizes every (token, head) row to Q2_K — the dearest step of phase 3
-//! by far. The card keeps them beside the turn's signatures while the turn is
-//! resident; this cache keeps them for when it is not, keyed by the section's
+//! by far. The card holds none: each launch stages the pages it reads
+//! (`gallery_arena::forward`), and this cache keeps them, keyed by the section's
 //! stream and its signature window's fingerprint, so a re-sealed section is
 //! never read through a stale entry. Entries past the byte budget go least
 //! recently used first.

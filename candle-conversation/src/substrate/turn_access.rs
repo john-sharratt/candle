@@ -204,8 +204,8 @@ impl Substrate {
     }
 
     /// The turn's sealed K/V and index pages with its `<think>…</think>` span
-    /// windowed out — what a projection injects for every turn but the most
-    /// recent.
+    /// windowed out — what a projection injects for every turn outside the
+    /// newest rounds of the request in flight ([`Self::reasoning_turns`]).
     ///
     /// The K/V is the turn's own chunks either side of the reasoning, as two
     /// zero-copy [`window_sealed_tokens`] views concatenated per layer. The

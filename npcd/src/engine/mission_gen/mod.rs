@@ -8,14 +8,15 @@
 //! and the people, not what the record lacks. This does.
 //!
 //! - [`config`] — `<mind>/missions.yaml`: the generators, their prompts and
-//!   weights, and how many missions wait at the table.
+//!   weights, and the workflows their operations run on.
 //! - [`corpus`] — the mind as the generator reads it: eras, lives, stories.
 //! - [`target`] — the kinds of work, and the next piece of the corpus each is
 //!   about, chosen by the engine against the ledger.
 //! - [`material`] — what the model is shown about a target.
 //! - [`answer`] — the `mission` / `no_mission` call, checked against the corpus
 //!   and made into a [`crate::engine::mission::Mission`].
-//! - [`run`] — one generation, and the loop that keeps the table stocked.
+//! - [`run`] — one generation, asked for, and the loop that carries open
+//!   operations along; nothing keeps the table stocked.
 //! - [`world`] — `<mind>/missions/<world>.yaml`: a world's own routines, in
 //!   place of `missions.yaml` for that world.
 //!

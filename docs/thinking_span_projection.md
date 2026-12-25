@@ -386,9 +386,9 @@ Each of these looks like part of the machinery above and is not:
 ### 5.6 Two consequences to settle during removal
 
 **Provenance signatures now cover reasoning tokens.** `PendingTurnSeal`
-documents that wide-Q sigs are deliberately *not* carried across the
-re-prefill: the seal re-gathered them with `gather_wide_sigs`
-(`scheduler/provenance_capture.rs`) from the reasoning-free grid "so they match the
+documents that provenance signatures are deliberately *not* carried across the
+re-prefill: the seal re-gathered them (`gather_sigs`,
+`scheduler/provenance_capture.rs`) from the reasoning-free grid "so they match the
 sealed K/V". Under this design the sealed grid contains the reasoning, so a
 whole-turn gather would index it, and BDP recall could select a block that the
 projection then windows out — a retrieval that returns nothing usable.
@@ -641,14 +641,14 @@ display prose, which is what it was always right for.
 
 **Every token enters the generated run through `DecodeState::push_generated`,**
 because they arrive by four routes and the boundary has to be seen on all of
-them. The two spellings say when the token is forwarded relative to the call,
+them. The three spellings say when the token is forwarded relative to the call,
 which is what decides whether a cut is possible (§8.2b):
 
 | Route | Where | Enters by |
 |---|---|---|
-| the sampler's own commit | `scheduler/decode/commit.rs`, `commit_decoded_tokens` | `commit_generated` |
-| the turn's first token | the three `DecodeState` constructions | `commit_generated` |
-| a stencil's static run | `scheduler/decode/stencil.rs`, `play_stencil_runs` | `push_forwarded` |
+| the sampler's own commit | `scheduler/decode/commit.rs`, `commit_decoded_tokens` | `push_committed` |
+| the turn's first token | the three `DecodeState` constructions | `push_committed` |
+| a stencil's static run | `scheduler/decode/stencil.rs`, `play_stencil_runs` | `push_forwarded`; a close run's terminating EOS, committed and never forwarded, `push_pending` |
 | an assistant prefill prefix | `scheduler/decode/commit.rs`, the heal path | `push_forwarded` |
 
 The second row is the one that would have been missed. A think-steer tree
@@ -702,7 +702,7 @@ conflating them cost three wrong placements before the distinction was drawn:
 | separates | this unit's rows from the prefix ahead of them | the turn's reasoning from its answer |
 | decided by | the K/V anchor the seal will read back | the token being committed |
 | known to | the scheduler, at three points | `DecodeState`, at every commit |
-| funnel | `Scheduler::begin_unit` | `commit_generated` |
+| funnel | `Scheduler::begin_unit` | `DecodeState::push_committed` |
 
 #### 8.2a The unit boundary — one call with the K/V anchor
 
@@ -777,8 +777,8 @@ mode**: reaching it means some path opened a unit without passing `begin_unit`.
 
 #### 8.2b The reasoning boundary — one funnel at commit
 
-Call `close_tail_into_page` (§4.6) twice per thinking turn, so its index becomes
-three pages — `[pre]`, `[reasoning]`, `[answer]`.
+Call `close_tail_into_page` (§4.6) at each region boundary of a thinking turn,
+so its index becomes `[pre]`, the reasoning's pages, `[answer]`.
 
 **The timing needs stating once because it is off by one from where it reads.** A
 token committed at step *t* is *forwarded* at step *t+1*, and a token's index row
@@ -788,19 +788,23 @@ before the next step's append, which gives:
 | Close when… | so that… |
 |---|---|
 | this is the turn's **first** committed token | the reasoning page opens where the assistant body does |
-| the token committed *before* this one was `</think>` | `</think>` closes it |
+| the token committed *before* this one was a page-break token | the marker closes the page it is in |
 
-Neither condition mentions `<think>`, for the same reason §8.1 does not: the
-reasoning region starts at the assistant body, not at the open marker. The first
-cut is therefore nearly free — it falls on the prefill/decode boundary, which is
-already a wave boundary — and it needs no token test at all, only "is
-`generated_tokens` empty". The second is keyed off the recorded
-`think_close_at`, not the raw previous token, which is what bounds it to exactly
-one cut.
+The reasoning region starts at the assistant body, not at the open marker, for
+the same reason as in §8.1. The first cut is therefore nearly free — it falls on
+the prefill/decode boundary, which is already a wave boundary — and it needs no
+token test at all, only "is `generated_tokens` empty". The second is keyed off
+the previous token's identity, read straight from the run
+(`DecodeState::opens_index_page`): the page-break tokens are `<think>`,
+`</think>` and the turn closer (`Scheduler::page_break_tokens`), so a marker
+breaks a page whether it was decoded, prefilled or played by a steering tree. A
+boundary keyed off the recorded `think_close_at` could be found only for a marker
+the sampler decoded, and a turn whose `</think>` was prefilled or played cut
+nothing.
 
 **The push and the cut are one operation, so they are one function.** Only the
 push knows a region has opened, and the cut has to land in the window between the
-commit and the forward — a window nothing else runs in. `commit_generated` does
+commit and the forward — a window nothing else runs in. `push_committed` does
 both. Handing the caller a `bool` to act on made that a convention rather than a
 mechanism: four sites construct or advance a `DecodeState`, each was free to
 answer differently, and the compiler had nothing to say about one that forgot.
@@ -845,7 +849,7 @@ six-turn conversation, while every answer was still correct.
 The rollback cannot move: it runs after the commit loop because a stash span is
 good for exactly one step, and truncating twice leaves the second call with no
 rewind point (`scheduler/decode/decode_step.rs`, "One call, not two"). So the **cut** moves.
-`commit_generated` records `DecodeState::pending_page_cut`; `flush_page_cut`
+`push_committed` records `DecodeState::pending_page_cut`; `flush_page_cut`
 takes it once the K/V is final — after the rollback on the decode path,
 immediately on the prefill and summarise paths, where nothing speculates. That
 point is also the only one at which the live tail is the accepted prefix rather
@@ -933,12 +937,12 @@ Sibling of `Substrate::turn_sealed_of` (`substrate/turn_access.rs`), which it ta
 span.offset)` concatenated per layer with `window_sealed_tokens(full, span.end(),
 total)` — **together with** the turn's page list minus its reasoning page.
 
-**Both halves or neither, enforced rather than intended.** The reasoning is the
-second of the turn's three pages. A turn whose list is not those three was sealed
-by a path that made no cuts, or by an earlier build, so its rows describe the
-whole turn and cannot be filtered to match a window — and injecting windowed K/V
-beside whole-turn rows is exactly the divergence the pairing exists to prevent.
-Such a turn is **refused**: `turn_sealed_without_thinking` returns an error
+**Both halves or neither, enforced rather than intended.** The reasoning's pages
+are found by position (§8.3, `StoredPages::without_span`). A turn whose span does
+not fall on its page boundaries was sealed by a path that made no cuts, or by an
+earlier build, so its rows cannot be filtered to match a window — and injecting
+windowed K/V beside whole-turn rows is exactly the divergence the pairing exists
+to prevent. Such a turn is **refused**: `turn_sealed_without_thinking` returns an error
 naming the span and the page boundaries. (It was first handed over whole,
 "visibly imperfect rather than quietly inconsistent"; that read perfectly while
 keeping reasoning the projection had been asked to remove, and on a live turn it

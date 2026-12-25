@@ -207,9 +207,9 @@ pub struct Frame<'a> {
     pub thinking: Arc<TriggerRegistry>,
 }
 
-/// Calibrate every file of the knowledge base that is sealed here and not
-/// calibrated behind both frames, and retire every calibration of a file no
-/// longer there.
+/// Calibrate every section of the knowledge base's files that is sealed here
+/// and has no calibration carrying its current marker, and retire every
+/// calibration of a section no longer there.
 pub fn calibrate_layer(
     engine: &ConversationEngine,
     layer: &Layer<'_>,
@@ -530,7 +530,7 @@ pub(crate) fn calibration_meta(unit: TimelineId, subject: &str) -> BTreeMap<Stri
 /// The selection a draft is asked under: no reasoning, no tool block, and
 /// the seed dial off, so no mandatory file joins the pinned one (§12 D11).
 ///
-/// **Projected at its opening only.** A draft's frame is the one file it is
+/// **Projected at its opening only.** A draft's frame is the sections it is
 /// pinned to, so a decode reprojection selects what the opening did and
 /// keeps the parent — a scan and a projection every boundary for nothing. With
 /// forty to sixty drafts in flight that was 28 s of every minute of the wave
@@ -904,7 +904,7 @@ pub(super) struct Drafted {
 }
 
 /// The section's answer to its layer's calibration prompts, asked together in
-/// one turn of a draft whose knowledge base is the section alone — each a
+/// one turn of a draft whose knowledge base is pinned by `framing` — each a
 /// part under its own heading ([`super::sections`]), each for its count of
 /// `counts`; the draft is tombstoned either way.
 ///
@@ -914,8 +914,9 @@ pub(super) struct Drafted {
 /// carries no headings is read as one list, against the parts' counts
 /// together.
 ///
-/// `framing` says what the draft is shown — section `i` alone in production —
-/// and how its message names the file and the section ([`Framing`]).
+/// `framing` says what the draft is shown — in production ([`CALIBRATION`])
+/// the file's listings and its sections up to `i` — and how its message names
+/// the file and the section ([`Framing`]).
 pub(super) fn draft(
     engine: &ConversationEngine,
     spec: &CalibrateSpec,

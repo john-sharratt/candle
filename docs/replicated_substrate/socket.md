@@ -27,6 +27,7 @@ u8 kind | u8 flags | u32 stream (LE) | body…        (WebSocket supplies the le
 | `PULSE` | `{ world, kind, body }` — a transient world event: never persisted, no `oseq`, no retransmit (§9.1) | ordered, dropped first under pressure |
 | `COORD` | the member's coordination state, for the status page: mode, generation, grants, leases, claims, catch-up, outbox, tombstones, clock (§12.1) | control |
 | `COMPLETE` | `{ keys }` — member → gateway: keys another member let go that this member now holds complete, sent as each turns complete and whole again on every admission until each is claimed (`cooperative_admission.md` §2.2) | control |
+| `PLAN` | `{ epoch, weights: [{node, weight}] }` — gateway → member: the weights the app's characters are lent by (`cooperative_admission.md` §4.4) | control |
 | `OPEN` | `{ stream, target }` — open a virtual connection (§5.1) | ordered |
 | `DATA` | ≤ 64 KiB of one stream's bytes | ordered |
 | `WINDOW` | `{ stream, credit }` | control |
@@ -53,7 +54,8 @@ without becoming a CUDA build — so the record bytes stay opaque to it.
 `blob` = `u32` length + bytes; `str` = a blob of UTF-8; `list<T>` = `u32` count + items;
 `opt<T>` = `u8` 0, or 1 and the value; `bool` = `u8` 0 or 1. Anything else — a short body,
 a byte past the end, a `bool` of 2, an unknown kind, a stream id on a kind that takes
-none (or none on one that does), a flag on any kind but `EVENT` — is refused, never
+none (or none on one that does), a flag a kind does not take (`EVENT` takes two, and
+`PROMISE`, `NACK` and `ACCEPTED` the tie-break flag) — is refused, never
 misread, and on an admitted socket closes it 4400.
 
 | Kind | Tag | Body |
@@ -110,7 +112,9 @@ build · u32 weight · u8 state · u64 high_water`, the state 0 loading, 1 ready
 2 upgrading, 3 fault, 4 draining; `claim` = `blob key · epoch`; `epoch` = `u64 ms ·
 u64 node`; `ballot` = `u64 round · u64 node`; a record header = `u64 oseq · u8 type ·
 u64 stream_id · u64 chunk_index · u32 len · [16] digest` (45 bytes); and `applied` is
-§7.5's packing. `EVENT`'s flags are `CATCHUP` = `0x01` and `ADDRESSED` = `0x02`. The
+§7.5's packing. `EVENT`'s flags are `CATCHUP` = `0x01` and `ADDRESSED` = `0x02`; a
+`PROMISE`, `NACK` or `ACCEPTED` from a gateway voting as the tie-break acceptor carries
+`TIEBREAK` = `0x01` (§5.9). The
 stream field is chosen by whoever opens the stream: odd ids for the gateway, even for a
 member, so the two never pick the same one. A stream's reader returns credit in a
 `WINDOW` once 64 KiB of it is consumed.
@@ -143,7 +147,7 @@ stream.
 | `BUILD_OFFER`, `BUILD_HAVE` | every other admitted member of every app, agents included, once per member: a `motherd` build carries the `tokera-agent` an agent takes (§3.9). The gateway keeps who holds what, for admitting members below the floor and for the Builds held list |
 | `BUILD_FETCH` | the member `from_node` names; with `from_node` 0, the next member holding the artifact, round robin, never the requester. Its `BUILD_CHUNK`s go only to `reply_to`, on the catch-up lane |
 | `PULSE` | every other admitted member of the same app; dropped, never queued, when a member's ordered lane is past half its cap (§4.4) |
-| `PREPARE`, `PROPOSE`, `RELEASE` | every other admitted member of the same app, members in fault mode included, since they still vote (§7.7), and upgrading members excluded, since they do not (§3.5); the gateway only carries them and holds no Paxos state (§5.9) |
+| `PREPARE`, `PROPOSE`, `RELEASE` | every other admitted member of the same app, members in fault mode included, since they still vote (§7.7), and upgrading members excluded, since they do not (§3.5); the gateway carries them, and the gateway with the lowest node id also answers a `PREPARE` or `PROPOSE` on the socket it arrived on, as the tie-break acceptor (§5.9) |
 | `PROMISE`, `NACK`, `ACCEPTED` | only the member `reply_to` names |
 | `OPEN`/`DATA`/`FIN`/`RESET` | the other leg of that virtual connection (§5.1) |
 | `CLAIM`, `UNCLAIM` | kept by the gateway for routing, and relayed to every other admitted member of the app (§5.4) |

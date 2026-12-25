@@ -1,7 +1,7 @@
 # The memory census
 
 motherd's private memory grows by gigabytes an hour in memory nothing it
-reports accounts for. This document designs the counting that finds where:
+reports accounts for. This document describes the counting that finds where:
 a census of what the process allocates, what the OS has committed for it, and
 what each substrate holds. The counts appear in the usual places: `/v1/memory`,
 the `/v1/telemetry` history, and the log. Every figure is cheap enough to stay
@@ -148,14 +148,17 @@ the share of a real forward is smaller.
 `motherd/src/main.rs`:
 
 ```rust
+#[cfg(feature = "memory-census")]
 use heap_census::Counting;
 
+#[cfg(feature = "memory-census")]
 #[global_allocator]
 static HEAP: Counting = Counting;
 ```
 
-The standalone `zend` and `npcd` binaries get the same two lines in their own
-mains, so every daemon that can run this engine is counted.
+The standalone `zend` and `npcd` binaries carry the same lines in their own
+mains, so every daemon that can run this engine is counted when built with the
+feature (§8).
 
 ### 3.4 What it cannot see
 
@@ -247,8 +250,10 @@ terms.
 Tests, all with exact figures:
 
 - A `LocationIndex` given oseqs 1..=1000 for one origin reports `len` 1000 and
-  `held` 1000. After `forget_segments` drops their segment, it reports `len`
-  1000 and `held` 0. That is the unbounded case, asserted as such.
+  `held` 1000. After `forget_segments` drops the segment holding all but the
+  first and the last, it reports `len` 1000 and `held` 2: the gap between the
+  two. A dropped run gives its pages back, and an origin with nothing held is
+  not reported at all.
 - `PendingChildren` holding three records of 100, 200 and 300 B under two
   timelines reports 2 timelines, 3 records, 600 B. Releasing one timeline
   reports the remainder.
@@ -376,10 +381,9 @@ threads' scopes (§10) only with it.
 | 4 | `/v1/memory` and `/v1/telemetry` (§6) | The same, in the usual tools, with history |
 | 5 | The census log (§7) | The verdict, stated, and a warning before a commit crash |
 
-Changes 1–4 are small and independent enough to land as four commits but ship
-as **one build and one deploy**, because each deploy restarts both members and
-every restart resets the growth being measured. Change 5 lands in the same
-build.
+All five are in one build, behind the one feature (§8), so a census run is
+**one build and one deploy**: each deploy restarts both members and every
+restart resets the growth being measured.
 
 After the deploy, two `/v1/memory` samples 30 minutes apart give the verdict.
 The first `memory census` line gives it by itself.
@@ -401,9 +405,10 @@ The first `memory census` line gives it by itself.
   files. Each can be counted from its own side: libgit2 accepts a custom
   allocator, which can route it through `Counting`.
 
-Whatever the verdict, the location index and the residence slab are bounded
-too. They grow with every record and never shrink, which is a slower version of
-this same failure.
+Whatever the verdict, the structures that grow with every record are bounded
+too. The location index is: its pages go when their last record does (§1). The
+residence slab is not yet: a discard marks a slot dead and keeps it, which is a
+slower version of this same failure, and its `dead` gauge counts it.
 
 ## 10. Scopes: which code made the blocks
 

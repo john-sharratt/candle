@@ -609,10 +609,9 @@ pub trait ManagedBatchedModel {
 
     /// Whether a speculative block's rejected tail can be rolled back on this model.
     ///
-    /// **Distinct from [`Self::carries_recurrent_state`], which used to answer both.**
+    /// **Distinct from [`Self::carries_recurrent_state`].**
     /// Carrying recurrent state means there is something outside the session's KV to
-    /// snapshot; for as long as no model could rewind such a state, one declaration
-    /// served for both questions and the speculative entry point refused on it. The
+    /// snapshot; whether such a state can be rewound is a second question, and the
     /// hybrid's timeline separates them. It still carries state — nothing else
     /// records the tokens that built `S` — and it can rewind *inside a block it
     /// just verified*: the block never wrote `S`, only its timeline, and the fold

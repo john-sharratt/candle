@@ -59,7 +59,7 @@ impl Scheduler {
         // `BatchedInferenceSession::sequence_block_count`.
         let block_count = self.session.sequence_block_count(seal_slot.0).unwrap_or(0);
         // One resolution for the whole seal: the K/V slice, the token count and
-        // the `sign(Q)` gather below all read `[block_from, block_to)`, so a
+        // the signature gather below all read `[block_from, block_to)`, so a
         // second derivation of either bound is a place they can disagree.
         let Some((block_from, block_to)) =
             resolve_seal_range(seal_block_from, block_count, snapshot.chunks.len())
@@ -89,8 +89,8 @@ impl Scheduler {
         // snapshot** (`docs/kv_quantize_in_the_gap.md` §5): the complete blocks
         // the gaps have not reached, the partial chunks and the writer chunk —
         // the turn takes no more writes, and its slot is emptied once sealed.
-        // The snapshot below then holds every block quantized, with the signs
-        // the gap captured from its Q. A section is left to its own seal
+        // The snapshot below then holds every block quantized, with the signature
+        // parts the gap captured from its Q. A section is left to its own seal
         // policy, which its build attends under first.
         if matches!(seal_action, SealAction::Turn) {
             let _g = profile::span("seal:gap");
@@ -113,10 +113,9 @@ impl Scheduler {
         // the ingest slot is freed (RAII on `ChunkGid`).  Errors
         // abort the seal entirely — a missing snapshot would leave
         // the substrate entry without KV data.
-        // Timed into the Sealing band's snapshot slot. It had been passing 0 for
-        // this — the field existed and was never fed — so a full per-layer K/V
-        // snapshot, once per sealed turn, was invisible on the dashboard and its
-        // wall-clock fell through to the housekeeping remainder.
+        // Timed into the Sealing band's snapshot slot: a full per-layer K/V
+        // snapshot, once per sealed turn, shows on the dashboard as its own
+        // cost rather than falling through to the housekeeping remainder.
         let t_snap = Instant::now();
         // Snapshot the sealed prefix `[0, block_to)`, not the whole slot. The two
         // are the same for a settled slot, but during a windowed creep prefill the

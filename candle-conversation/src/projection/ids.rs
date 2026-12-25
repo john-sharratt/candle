@@ -341,7 +341,7 @@ impl TimelineId {
     /// Construct from a raw `NonZeroU64`.  Restricted to the projection
     /// crate so callers can't forge IDs — they must go through
     /// [`TimelineAllocator::next`] or the on-disk replay path.
-    #[allow(dead_code)] // used by Phase 2's `Conversation::open` replay path
+    #[allow(dead_code)] // no caller: ids come from the allocator or `from_raw`
     pub(crate) fn new(raw: NonZeroU64) -> Self {
         Self(raw)
     }

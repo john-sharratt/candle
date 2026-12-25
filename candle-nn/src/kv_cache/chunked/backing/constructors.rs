@@ -44,7 +44,7 @@ impl ChunkedKvBacking {
 
     /// Create a new chunked backing with float storage.
     ///
-    /// This is the legacy API for backward compatibility.
+    /// K and V are both stored as `dtype`.
     /// For quantized storage, use [`new_with_format`](Self::new_with_format).
     #[allow(clippy::too_many_arguments)]
     pub fn new(

@@ -502,9 +502,8 @@ impl super::ChunkedKvBacking {
     /// `hgids` and `arena_info` that call just produced — no
     /// `state.read()` lock, no slot lookup. Fresh CAS-claimed gids are
     /// unique by construction, so there is no per-block `(arena_idx,
-    /// chunk_idx)` dedup either (the legacy `resolve_block_ptrs_in_slot`
-    /// did that with a `HashSet` per block — pure overhead on freshly
-    /// allocated chunks).
+    /// chunk_idx)` dedup either (a `HashSet` per block would be pure
+    /// overhead on freshly allocated chunks).
     ///
     /// The outer Vec is in `hgids` order; the inner Vec is in GID-walk
     /// order. `arena_info` must cover every arena_idx referenced — pass

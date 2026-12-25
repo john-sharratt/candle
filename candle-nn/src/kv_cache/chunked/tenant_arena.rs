@@ -1035,7 +1035,7 @@ mod tests {
         assert_eq!(slot_share_bytes(REGION / 8), REGION / 8);
     }
 
-    /// A gallery page — 32 tokens of 24 folded words — is 6 KiB, and a region holds
+    /// A 6 KiB page — 32 tokens of 24 words — is a gallery-sized slot, and a region holds
     /// 2,730 of them: well past one bitmap word, which the free set has to handle.
     #[test]
     fn a_gallery_page_packs_2730_to_a_region() {

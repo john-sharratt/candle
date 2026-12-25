@@ -1,7 +1,7 @@
 //! A counting gate: at most its width of holders at once, the rest waiting.
 //!
-//! A calibration's draft forks from its unit's whole reading, so drafts are
-//! held to the width the layer reads at; its thinking and prefill carry only
+//! A calibration's draft places its file up to its section, so drafts are
+//! held to a width of their own (`tuning::DRAFT_WIDTH`); its thinking and prefill carry only
 //! the system prompt and a question, so more units are in flight than drafts,
 //! and a unit thinking does not hold a draft's place.
 //!

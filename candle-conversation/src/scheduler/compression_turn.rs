@@ -633,7 +633,7 @@ impl Scheduler {
             return;
         }
         // **The block count comes from the snapshot, not from the slot**, and one
-        // resolution serves both the slice and the `sign(Q)` gather below so they
+        // resolution serves both the slice and the signature gather below so they
         // cannot disagree. `snapshot_sequence_per_layer` drops each layer's trailing
         // empty chunk while `sequence_block_count` counts it, so the two differ by one
         // whenever that chunk is empty — see the note in

@@ -9,8 +9,8 @@ gathered in `docs/results/provenance_hit_maps_2026-12-01.md` §6.
 
 ## 1. Why
 
-Today's signature keeps one bit a dim of `sign(Q)` for three groups: `[n − 2, 1, 1]` over the
-capture layers. On Qwen4Exp that is the XOR fold of L3–L39, then L43, then L47. The raw-Q
+The folded signature kept one bit a dim of `sign(Q)` for three groups: `[n − 2, 1, 1]` over the
+capture layers. On Qwen4Exp that was the XOR fold of L3–L39, then L43, then L47. The raw-Q
 measurements found three problems with it:
 
 - **The fold discards the layers that answer.** Read against the content's own keys, the layers
@@ -49,9 +49,9 @@ Every part is a multiple of 16 bytes, the kernel's aligned load, so the page nee
 
 **Every signature keeps its token**, in its own header. That holds for every record that keeps
 signatures: sections, turns, calibration windows and anything distilled to provenance.
-- Today a distilled record (a calibration) keeps its signatures and drops its tokens. A match
-  then names a position whose text can no longer be read, so the questions a calibration asked
-  and the words a lock ran along cannot be shown or checked.
+- Under the folded signature a distilled record (a calibration) kept its signatures and dropped
+  its tokens. A match then named a position whose text could no longer be read, so the questions
+  a calibration asked and the words a lock ran along could not be shown or checked.
 - In the header the id costs nothing extra: it is resident with the signature, and a match reads
   its text without another lookup.
 - A calibration keeps its signatures, and with them its tokens, only: no K/V. Distillation drops
@@ -121,8 +121,8 @@ For token t, layer l, KV head h, dim d, with g(d) its group:
    - On Qwen4Exp's captured questions (`provenance_gates q-stats`) it leaves no dim always set
      at L15 or L43, two at L47, and 0–8 a layer never set.
    - A median reference carries about 23% more information a bit (mean `p(1 − p)` 0.163 → 0.200
-     at L15). It is checked before the build (§7).
-4. **Head sign:** `s_{l,h,d} = +1 if q ≥ 0 else −1`, as today.
+     at L15). The code uses the mean (`sig_v2/capture.rs`, `layer_part`).
+4. **Head sign:** `s_{l,h,d} = +1 if q ≥ 0 else −1`.
 
 Here `d` is a dim in the model's importance order (§2).
 
@@ -152,54 +152,53 @@ applied in the epilogue. How the readings make a selection is
 - **Phase locks** read the per-pair phase-1 readings of the question window against a pool file's
   sections, in a lock epilogue of the same kernel (selection §5).
 
-The b1 BMMA backend cannot carry level bits and is removed with the switch. The 3090, the 4090
+The b1 BMMA backend could not carry level bits and was removed with the switch. The 3090, the 4090
 Mobile and Blackwell all run the IMMA scan (selection §9.6).
 
 ## 5. Cost
 
-- **Gallery:** about 870 MB for about 3.4 M content tokens, against 650 MB today (+33%),
+- **Gallery:** about 870 MB for about 3.4 M content tokens, against 650 MB folded (+33%),
   resident on the card, with no padding. On disk it is about 4% of a token's stored K/V.
 - **Tokens:** inside the 256 bytes (the header), so they cost nothing more.
 - **Scan:** the same int8 GEMM, plus unpacking 2 bits a dim. On the scale measured (3.4 M
-  tokens × 256 probe tokens, about 18 ms today) it stays the same order.
-  - The kernel is already instruction-bound on unpacking, so that is where the extra cost lands.
-  - **Accumulators:** a layer is one block of the grid, as a fold group is today. The scaled and
+  tokens × 256 probe tokens, about 18 ms for the folded scan) it stays the same order.
+  - The kernel is instruction-bound on unpacking, so that is where the extra cost lands.
+  - **Accumulators:** a layer is one block of the grid, as a fold group was. The scaled and
     reverse epilogues split the K-loop at the head boundary, so they hold two accumulators where
-    today's holds one, six over the three layers. That raises register use, which is checked
-    against occupancy when built.
+    the folded scan held one, six over the three layers.
 - **Every machine runs it.** INT8 MMA needs sm_80, and the build ships sm_86, sm_89 and sm_120
   SASS, so the RTX 3090 runs the same IMMA scan as the others.
 
 ## 6. Migration
 
-A version-2 signature is a different fold. Its record is stamped with its parameters, and a
-scorer refuses a mismatch, as `FoldParams` refuses one today (`wide_sig.rs`).
+A version-2 signature is not a fold. A stored history is stamped with its parameters
+(`SigParams::stamp`, in the `PSV2` header of `sig_v2/record.rs`), and a reader refuses one signed
+under other parameters (`decode_history`, `sig_v2/active.rs` `admits`).
 
-**The switch is a wipe and a re-ingest** (decided 2026-12-02):
-- **The wipe renames the substrate folder; nothing is deleted.** The version-1 substrate stays
+**The switch was a wipe and a re-ingest** (decided 2026-12-02):
+- **The wipe renamed the substrate folder; nothing was deleted.** The version-1 substrate stayed
   whole beside the new one as the backup.
-- The substrate starts fresh.
-- The knowledge base is re-ingested, and every section is signed in version 2 at seal.
-- Every unit is re-calibrated. Its questions are generated again and signed with their tokens
+- The substrate started fresh.
+- The knowledge base was re-ingested, and every section is signed in version 2 at seal.
+- Every unit was re-calibrated. Its questions were generated again and signed with their tokens
   kept.
-- Conversations and npcd's minds start fresh.
-  - A sealed turn keeps its tokens but not its Q, so re-signing one in place would mean
+- Conversations and npcd's minds started fresh.
+  - A sealed turn keeps its tokens but not its Q, so re-signing one in place would have meant
     re-prefilling it.
-  - Today's calibrations have lost their tokens and could not be re-signed at all.
+  - The version-1 calibrations had lost their tokens and could not be re-signed at all.
 
-There is no dual path: the old fold is removed with the switch.
+There is no dual path: the old fold was removed with the switch.
 
-**Build order.** The wipe needs only what writes and reads a signature:
-1. Build the version-2 capture, the record and page layout, and the IMMA phase-1 scan.
-2. Wipe (rename) and re-ingest.
-3. While the re-ingest runs, which takes hours, build phase 2: the locks, reverse attention, the
-   reductions and the fusion (`docs/provenance_selection_v2.md` §9).
-4. Run the quick sweep on about 16 questions, then the full sweep.
+**Build order.** The wipe needed only what writes and reads a signature, so the version-2
+capture, the record and page layout, and the IMMA phase-1 scan came first
+(`docs/provenance_selection_v2.md` §9.9); the locks, reverse attention, the reductions and the
+fusion followed on the re-ingested substrate (`provenance/three_phase/`, selection §9.10).
 
-## 7. To measure before it is built
+## 7. The checks listed before the build
 
-Each is measurable in phase 2 with the captured raw Q (`provenance_gates layer-sweep`, forms),
-at the same bit count:
+Each was listed to be measured with the captured raw Q, at the same bit count. The code is built
+with the levels shared by a layer's two heads, the grouping of §2 and the mean reference
+(`sig_v2/params.rs`, `sig_v2/capture.rs`):
 
 1. **Level bits shared by the two heads, against per head.** Per-head levels were what was
    measured (two-level, §5.4 of the results).

@@ -343,9 +343,9 @@ impl ExpertCacheInner {
     ///
     /// **Eviction moves no bytes.** The cold tier holds a valid copy of every
     /// expert at all times, so there is nothing to write back and nowhere to
-    /// write it — this used to hand the `ExpertSlot` to the caller for a D2H
-    /// copy into pinned RAM, and that copy duplicated data the pack file
-    /// already held. Dropping the slot here releases the three `QMatMul` views;
+    /// write it — a D2H copy of the `ExpertSlot` into pinned RAM would
+    /// duplicate data the pack file already holds. Dropping the slot here
+    /// releases the three `QMatMul` views;
     /// the zone owns the bytes and keeps them.
     pub(crate) fn evict(&mut self, slot_idx: usize) -> Option<ExpertKey> {
         let evicted = self.slot_to_key[slot_idx];

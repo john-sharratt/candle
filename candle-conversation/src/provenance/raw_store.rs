@@ -1,8 +1,8 @@
 //! Mmap-backed flat file storing raw K and Q float vectors across a layer
 //! band for every token in a sealed turn.
 //!
-//! Unlike [`super::store`] which stores binarised sign-bit signatures, this
-//! file keeps full-precision f32 values so the test harness can sweep all
+//! Unlike a version-2 signature ([`super::sig_v2`]), which keeps sign and level
+//! bits, this file keeps full-precision f32 values so the test harness can sweep all
 //! signature strategies (sign(Q), sign(K), Q·K dot-product, float SimHash,
 //! multi-head variants, etc.) without re-running the model.
 //!

@@ -184,7 +184,7 @@ impl Conversation {
                 ..GalleryPreload::default()
             };
         }
-        // Each turn with the fold groups its scans weigh — a file's content by
+        // Each turn with the signed layers its scans weigh — a file's content by
         // its group's `layer_weights`, its calibrations by the
         // `calibration_layer_weights`, a collection's gallery by the
         // collection's — the union where several read it, so the preload puts

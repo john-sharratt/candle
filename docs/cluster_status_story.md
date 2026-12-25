@@ -23,7 +23,9 @@
 - §2.4, leaving the cluster as `stranded` when the retries are spent. The
   member sets `stranded` only when a build's requirements are incompatible with
   this member (`check` in `install_tick`,
-  `cluster/src/upgrade/runtime/install.rs`), never from attempts spent.
+  `cluster/src/upgrade/runtime/install.rs`) or its offer holds no artifact for
+  this member's kind and platform (`needed` in `fetch_tick`,
+  `cluster/src/upgrade/runtime/fetch.rs`), never from attempts spent.
 - §2.5, the connector following its daemon out of rotation, and the
   `serving` signal for the daemon's loops.
 

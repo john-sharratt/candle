@@ -42,7 +42,7 @@ operator's business, and the daemon logs the file it read at startup).
 
 | Argument | Type | |
 |---|---|---|
-| `query` | string | Required, non-empty. |
+| `query` | string | Required, non-empty, at most 512 characters. |
 | `max_results` | integer 1–10 | Optional; default 5. |
 
 ### Response

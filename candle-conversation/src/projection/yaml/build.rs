@@ -202,8 +202,8 @@ pub(super) fn build(
 /// Build the single shared [`SystemPromptSchema`] from the top-level
 /// `system_prompt:` block. Section and collection names register under
 /// [`LayerId::system_prompt`] (not any real layer, since the prompt is shared).
-/// Two input forms are accepted, exactly as the former per-layer prompt: a legacy
-/// flat `sections:` list (always-emit, head of the stream) and the modern
+/// Two input forms are accepted: a
+/// flat `sections:` list (always-emit, head of the stream) and the
 /// interleaved `items:` list (sections / templates / collections / section-trees,
 /// where ordering matters). Collections with no explicit `policy:` inherit
 /// `base_policy` (the schema default).

@@ -2,16 +2,16 @@
 
 **Discord is where people talk to the characters.** A person talks with the cast in the
 world's server, and DMs a character there as they would a friend: a character its owner
-has given a Discord bot of its own is DMed as that bot, and every other character is
+has given a Discord bot of its own is DMed as that bot, and every character is
 talked to in a channel of its own in the world's server, `#<name>`, open to anyone, where
-it speaks through the persona webhook (§3.1). The console and an assistant's `bot_message_send` remain ways in, but
+one without a bot speaks through the persona webhook (§3.1, §3.6). The console and an assistant's `bot_message_send` remain ways in, but
 the secondary ones.
 
 **The substrate stays the record.** What is said is kept in the world, where the
 characters hear it, answer it and remember it, and Discord mirrors it in both
-directions: each group a character is in is a Discord channel, each direct message
-between a person and a character is a Discord DM with that character's bot or, for a
-character without one, posted in that character's own channel, and a person who writes on Discord is heard in
+directions: each posted mission's group is a Discord channel, each direct message
+between a person and a character is posted in that character's own channel and, for a
+character with a bot, is a Discord DM with it, and a person who writes on Discord is heard in
 the world exactly as one who writes in the console. Background jobs keep the two in step through restarts, gaps and authority
 moves. §1.1 says why Discord is not the record.
 
@@ -21,8 +21,8 @@ bot runtime of §3.3 and §6 (`gateway/` — `protocol`, `guild`, `shard` — `s
 `bots/`), linking (§3.2, `link/`), DMs both ways (§5, `dm/`), a bot in its servers'
 channels (§3.4, `server/`), the posting both share (`post/`), and seeing what the bridge
 did (§5.5, `trace/`, with `bot_discord_read` and `bot_thread_read` in `npcd/src/mcp/`),
-and part three: the world's own server mirrored — its open channel, groups,
-each bot-less character's own channel and the channels its people make there — with the reconcile, the
+and part three: the world's own server mirrored — its open channel, its missions' groups,
+each character's own channel and the channels its people make there — with the layout (§3.6, `world/layout.rs`), the reconcile, the
 carry-over of its cursors, and typing (§4.4, §5.3–5.4, `world/`, `discord/dm/typing.rs`); and
 how a character knows its channels and chooses where to speak (§3.5,
 `engine/channels.rs`). §8 records the order it was built in. It sits on npcd's
@@ -132,10 +132,10 @@ window in `discord/limit.rs`):
   │                                   │◄── post ───│  one gateway shard per bot, DMs        │
   ├──────────────────────────────────┤            ├──────────────────────────────────────┤
   │ Guild "Life" (the world's server) │            │ discord::Bridge (a world with a guild) │
-  │  #the-channel   ◄──────────────── │◄── post ───│  outbound: per-thread cursor, beat    │
-  │  #<group>  (one per named group)  │            │  inbound:  listener events → WorldOp  │
+  │  #home          ◄──────────────── │◄── post ───│  outbound: per-thread cursor, beat    │
+  │  #<mission> (one per mission)     │            │  inbound:  listener events → WorldOp  │
   │  #<character> (one per character  │──events───►│  reconcile: channels, members, gaps   │
-  │   without a bot; anyone; webhook) │            │                                        │
+  │   of the world; open to anyone)   │            │                                        │
   └──────────────────────────────────┘             └──────────────────────────────────────┘
 ```
 
@@ -147,21 +147,23 @@ There are two parts, and the first stands without the second and is built first
   no server set up for the world.
 - **The world's server** (§4.4). A world may also have a Discord server, set in the
   console. Then the world's conversations are mirrored into it: the channel, every
-  group, and the "DMs" of characters without a bot of their own.
+  posted mission's group, and every person's DM with each character (§3.6).
 
 In a world with a server:
 
 - **A world is a Discord server (guild)**, named by the world's `discord/guild` record
   (§4.4).
-- **The channel** is `#the-channel` in that guild.
-- **A named group** is a text channel of its own, created by the bridge, whose
+- **The channel** is `#home` in that guild (§3.6).
+- **A posted mission's group** is a text channel of its own, created by the bridge, whose
   permission overwrites admit exactly the thread's members: each member character's bot
-  and each member person's Discord account.
+  and each member person's Discord account. A group a character opens for itself stays
+  in the world (§3.6).
 - **A person ↔ character DM** is a Discord DM between that person and that character's
-  bot, when its owner has given it one — with or without a world server; otherwise it is
+  bot, when its owner has given it one — with or without a world server; in a world with
+  a server it is also
   posted in the character's own channel in the world's server, `#<name>`, which everyone
   may read and write in and every person's DM with the character shares. The character
-  speaks there through the persona webhook, each line it says to a person beginning with
+  speaks there as its bot, or through the persona webhook when it has none, each line it says to a person beginning with
   a mention of them (one that pings nobody), and a post there is a message to the
   character from whoever wrote it, on their DM with it (§3.1). In the world each
   person's DM stays their own: its thread, its conversation and its journal.
@@ -217,7 +219,7 @@ console's own message pages show a person's threads with the character but point
 to the character's bot to talk.
 
 A person on Discord is a person in npcd only once **linked**: the account record
-(`accounts/mod.rs:151-200`) gains `discord: Option<DiscordUser { id, username, linked_ms }>`,
+(`accounts/mod.rs`) holds a `discord` field, a `DiscordUser { id, username, linked_ms }`,
 and a replicated index `discord/user/<discord user id>` → the account key, so an
 arriving message finds its account without a scan.
 
@@ -495,7 +497,8 @@ pub struct Message {
 Every message is said through `Threads::send` / `send_on` (`sim/phone/mod.rs`), which
 stamps `at_ms`; `Thread::say` (`sim/phone/thread.rs`) gives it the thread's `seq`, and
 the trimming in `Thread::say` does not change what a message is called. `Origin` is
-`Discord { message: u64, channel: u64 }`. A person's message reaches the thread as a
+`Discord { message: u64, channel: u64 }`, or `Voice { guild: u64, channel: u64 }` for a
+line heard on a call (`docs/npcd_discord_voice.md`). A person's message reaches the thread as a
 `WorldOp::Message` carrying its account and origin → `Runtime::message_npc` →
 `Threads::send`; the console's carries no origin.
 
@@ -508,8 +511,9 @@ record):
 | Record | Holds |
 |---|---|
 | `discord/guild` | `{ guild_id, name, listener: <npc_id> }` — the world's server (§4.4), and its name as Discord last gave it |
-| `discord/thread/<thid>` | `{ channel_id, kind, mirrored_through: seq, last_seen_discord: message_id, archived? }` — a thread of the world mirrored into its server; `kind` is `channel` for `#the-channel`, `group`, `dm` for a person's DM with a character without a bot, posted in that character's own channel, or `room` for a channel a person made (§3); `archived` a group nobody remains on. A `dm`'s `last_seen_discord` is unused: its channel is its character's, read by the character's record |
-| `discord/character/<npc_id>` | `{ channel_id, last_seen_discord }` — the own channel of a character without a bot, `#<name>`, open to everyone, which every person's DM with it shares; forgotten when the server no longer has it, so the next reconcile makes it again |
+| `discord/layout` | `{ characters, home, missions, swept }` — the server's three categories, and whether what the layout has no place for was deleted (§3.6) |
+| `discord/thread/<thid>` | `{ channel_id, kind, mirrored_through: seq, last_seen_discord: message_id, archived? }` — a thread of the world mirrored into its server; `kind` is `channel` for `#home`, `group` for a posted mission's, `dm` for a person's DM with a character, posted in that character's own channel, or `room` for a channel a person made (§3); `archived` a group nobody remains on. A `dm`'s `last_seen_discord` is unused: its channel is its character's, read by the character's record |
+| `discord/character/<npc_id>` | `{ channel_id, last_seen_discord }` — a character's own channel, `#<name>`, open to everyone, which every person's DM with it shares; forgotten when the server no longer has it, so the next reconcile makes it again |
 | `discord/webhook/<channel_id>` | `{ webhook_id, token }` — a mirrored channel's persona webhook (§3.1), its token sealed for this record as a bot token is (§4.3) |
 | `discord/dm/<npc_id>/<account>` | `{ channel_id, user_id, mirrored_through, last_seen_discord }` — a bot's DM with a linked person, keyed by the person's account key, not their display name |
 | `discord/channel/<npc_id>/<channel_id>` | `{ guild_id, thread, mirrored_through, last_seen_discord }` — a server channel the bot is in, and its thread (§3.4) |
@@ -687,7 +691,8 @@ rewritten by an edit.
 
 Every five minutes, and once when a member takes a world:
 
-- **Channels.** Every named group has its channel, every channel's permission
+- **Channels.** Every posted mission's group and every character has its channel, each
+  under its category (§3.6), every channel's permission
   overwrites match the thread's members (a member who left is removed, a new one
   added), and a group a character signed off from that nobody remains in is archived
   (made read-only), not deleted.
@@ -866,7 +871,7 @@ channel, group and webhook halves of §5, and it is built first and alone.
 **Part three — mirroring a world into its server**
 
 9. **Built:** the world's server (§4.4) and the channel both ways
-   (`npcd/src/discord/world/`). The listener finds `#the-channel` by name or
+   (`npcd/src/discord/world/`). The listener finds `#home` by name or
    makes it, with its cursor at the thread's end, and makes the channel's persona
    webhook; what the world says there is posted by the speaker's own bot when it
    is online and in the server, and otherwise through the webhook under the
@@ -889,9 +894,9 @@ channel, group and webhook halves of §5, and it is built first and alone.
    Discord — a character's bot, a linked person — let see, read and write; the reconcile
    lets in a new member, takes out one who left, and archives a group nobody remains on
    (its members keep reading it, may not write, and nothing more is posted). Every
-   character of the world without a bot has a channel of its own, `#<name>`, found or
+   character of the world has a channel of its own, `#<name>`, found or
    made with everyone let see, read and write; every linked person's DM with it is
-   posted there, the character's lines through the channel's webhook, each led by a
+   posted there, the character's lines by its bot or, when it has none, through the channel's webhook, each led by a
    mention of the person it answers, and a post there from anyone linked is a message to
    the character (`WorldOp::Message`), on their DM with it. The channel keeps its own
    `last_seen_discord`, which its DMs share. A per-person private thread under `#dms`
@@ -923,6 +928,9 @@ channel, group and webhook halves of §5, and it is built first and alone.
 14. **Built:** a character's channels in its system prompt, each with its description
    (§3.5, `engine/channels.rs`, the mind's `channels` collection), and `message` split by
    `via` into `private` and `channel`, each bringing its own `to`.
+15. **Built:** the server's layout (§3.6, `npcd/src/discord/world/layout.rs`): the
+   Characters, Home and Missions categories, `#home` and `#alerts`, a channel for every
+   character and every posted mission, and the one sweep of what has no place.
 
 ---
 

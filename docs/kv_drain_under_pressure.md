@@ -286,11 +286,10 @@ WARN on the event marked:
    was inside the class's reserve target: the reserve was sized to cover it
    and did not, so that is a sizing or replenishing bug. A need past the target
    is demand beyond the cap, and is logged at INFO.
-4. **Migrate progress**, on the pass line: `moved_residences`, `moved_mib` and
-   `pass_ms`. The drain per class is the change in `free` between two pass
-   lines.
-5. **Region accounting**, on the pass line: `reserve_free_mib` against
-   `cap_mib` and `kv_mib`, so a reserve crowding the card is visible.
+4. **Migrate progress** (`moved_residences`, `moved_mib`, `pass_ms`) was on
+   the pass line and is gone with it.
+5. **Region accounting** (`reserve_free_mib` against `cap_mib` and `kv_mib`)
+   was on the pass line and is gone with it.
 6. **Ingest rate:** `code_read: N file(s) read in S s`
    (`zend::code_read::ingest`, `code_read/ingest_rate.rs`). It is written once
    per 5-minute window and carries `files_per_min`. A window closes at the
@@ -408,8 +407,7 @@ Items 4 and 7 have no test of this shape in the tree and are the plan of record.
    - left-most claim;
    - weight-side exclusion;
    - `finish_creation` moved to consumption;
-   - replenishment at the gap (before compaction), at admission relief and at
-     the pass top.
+   - replenishment at the gap, before compaction (§2).
 3. The migrate's hold narrowed to its writes, held chunks stepped around, and
    installs by lineage (§3).
 4. The relieving retry.
