@@ -74,6 +74,9 @@ pub fn add_found<K: Keys, U: Ui>(
 
 /// The row of `path` selected: a row clicked, and from the one memory says that
 /// was, the way to it — by the rows' pitch while it shows, else by the wheel.
+/// Results come with their first row selected, and the click after the words
+/// typed may be lost: a selection is a click's only once one was seen to move
+/// it, so of a row selected already another is clicked first.
 fn choose<K: Keys, U: Ui>(
     hands: &mut MidiHands<K>,
     screen: &mut Drive<U>,
@@ -81,6 +84,7 @@ fn choose<K: Keys, U: Ui>(
 ) -> Result<(), Fault> {
     let g: Grid = screen.grid()?;
     let mut y = g.first;
+    let mut moved = g.last <= g.first;
     for _ in 0..ROUNDS {
         screen.click_row(&g, y)?;
         let Some(list) = hands.listed() else {
@@ -91,8 +95,16 @@ fn choose<K: Keys, U: Ui>(
             continue;
         };
         if at == want {
-            return Ok(());
+            if moved {
+                return Ok(());
+            }
+            y = match y + g.pitch <= g.last {
+                true => y + g.pitch,
+                false => y - g.pitch,
+            };
+            continue;
         }
+        moved = true;
         let to = i64::from(y) + (want as i64 - at as i64) * i64::from(g.pitch);
         match i32::try_from(to) {
             Ok(to) if (g.first..=g.last).contains(&to) => y = to,
@@ -143,6 +155,10 @@ mod tests {
         deck: Option<(String, String)>,
         plays: bool,
         loads: usize,
+        /// Whether the row selected is by a click, and so in hand.
+        clicked: bool,
+        /// Clicks on the list yet to be lost.
+        lost: usize,
         /// How often the screen was read.
         looks: usize,
         /// The looks for which the lengths are not in yet.
@@ -202,6 +218,11 @@ mod tests {
                 s.title = "Spotify".into();
                 return Ok(());
             }
+            if s.lost > 0 {
+                s.lost -= 1;
+                return Ok(());
+            }
+            s.clicked = true;
             let n = (y - TOP_Y) / PITCH;
             s.selected = Some(s.top + n as usize);
             Ok(())
@@ -219,6 +240,7 @@ mod tests {
             s.rows = s.results.clone();
             // The first of them comes selected.
             (s.top, s.selected) = (0, (!s.rows.is_empty()).then_some(0));
+            s.clicked = false;
             Ok(())
         }
 
@@ -399,6 +421,22 @@ mod tests {
             Err(Fault::Refused(_))
         ));
         assert_eq!(f.0.borrow().loads, 1);
+    }
+
+    /// **A row is chosen by a click, though it came selected and the first
+    /// click was lost.**
+    #[test]
+    fn a_row_selected_already_is_clicked() {
+        for (lost, n) in [(0, 0), (1, 0), (2, 0), (1, 5)] {
+            let f = rekordbox();
+            let mut hands = MidiHands::new(f.clone(), Arc::default());
+            let mut screen = Drive::new(f.clone());
+            look_for(&mut hands, &mut screen, Source::Spotify, "Mix").unwrap();
+            f.0.borrow_mut().lost = lost;
+            choose(&mut hands, &mut screen, &format!("spotify:track:id{n}")).unwrap();
+            let s = f.0.borrow();
+            assert_eq!((s.clicked, s.selected), (true, Some(n)), "{lost} lost");
+        }
     }
 
     /// **A search after another looks at the screen once.**
