@@ -45,6 +45,7 @@ use crate::live::{DeckView, Live, LoopView, NextView};
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
 use crate::plan::{Move, Plan};
+use crate::rekordbox::mirror::Again;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::target::Wanted;
 
@@ -162,7 +163,7 @@ pub enum Ask {
     Mirror {
         source: Source,
         playlist: String,
-        again: Vec<String>,
+        again: Vec<Again>,
         reply: oneshot::Sender<String>,
     },
     /// The study or the mirroring stopped, after the song it is on.
@@ -731,7 +732,7 @@ impl Brain {
 
     /// Spotify's `playlist` begun to be mirrored on `source`; what is
     /// answered.
-    fn mirror(&self, source: Source, playlist: String, again: Vec<String>) -> String {
+    fn mirror(&self, source: Source, playlist: String, again: Vec<Again>) -> String {
         let Some(ranking) = &self.night.ranking else {
             return "no ranking is loaded: the songs' lengths are not known".into();
         };

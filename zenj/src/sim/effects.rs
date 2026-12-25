@@ -34,6 +34,7 @@ use crate::deck::browser::Row;
 use crate::deck::tree::same_name;
 use crate::music::Profile;
 use crate::next::{Source, NAME};
+use crate::rekordbox::mirror::Again;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::load::ready_to_load;
 use crate::rekordbox::scenario::midi_hands::Surveyed;
@@ -291,7 +292,7 @@ impl Effects for SimEffects {
         &self,
         _job: job::Job,
         _playlist: String,
-        _again: Vec<String>,
+        _again: Vec<Again>,
         _kb: PathBuf,
         done: Done,
     ) {
