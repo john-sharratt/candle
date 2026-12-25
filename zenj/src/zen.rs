@@ -1,6 +1,6 @@
 //! Asking Zen (§5.2, §9): one chat completion through the gateway, as the
 //! service `zenj` (a service key, as yenbot acts as itself), on the night's
-//! own conversation — so every choice and its reason stays in Zen's memory of
+//! own conversation — so every choice and its reason stays before Zen through
 //! the night. No tools and no thinking: Zen chooses from what it is given,
 //! inside a deadline, and a call that misses it is not waited for. The
 //! night's pick is asked over its knowledge base (`ascent::pick`); a plain
@@ -32,6 +32,14 @@ pub struct ZenCfg {
     /// The night the conversation is kept for, `2026-12-31`: the conversation
     /// itself is [`conv_id`] of it.
     pub night: String,
+    /// The minutes after its last turn that zend deletes a conversation of
+    /// ZenJ's, whatever became of ZenJ (`docs/zenj.md` §5.2).
+    #[serde(default = "an_hour")]
+    pub delete_after_idle_min: u32,
+}
+
+fn an_hour() -> u32 {
+    60
 }
 
 /// How long a choice may take. A pick is asked as the playing track comes on
@@ -44,8 +52,8 @@ pub struct Zen {
     cfg: ZenCfg,
     key: String,
     http: reqwest::Client,
-    /// How many of the night's conversations zend has failed a turn on, each
-    /// left for a fresh one.
+    /// How many of the night's conversations zend has failed a turn on, or no
+    /// longer has, each left for a fresh one.
     left: AtomicU32,
 }
 
@@ -137,26 +145,34 @@ impl Zen {
     }
 
     /// The answer to the turn `body` makes of a conversation, whole within
-    /// the deadline. A conversation zend fails a turn on — one archived, its
-    /// state gone — fails every turn after it, so the turn is asked once more
-    /// on a fresh one, which the night then goes on with: each question
-    /// carries what has played.
+    /// the deadline, on a conversation zend deletes once it is idle. One zend
+    /// no longer has is left for the next, however many are gone. One it fails
+    /// a turn on fails every turn after it, so the turn is asked once more on a
+    /// fresh one, which the night then goes on with: each question carries
+    /// what has played.
     async fn turn(&self, body: impl Fn(&str) -> Value) -> Result<String, String> {
         let call = async {
-            match self.post(&body(&self.conversation())).await {
-                Err(Failed::Turn(why)) => {
-                    self.left.fetch_add(1, Ordering::SeqCst);
-                    let on = self.conversation();
-                    tracing::warn!("zenj: Zen's conversation failed, on to {on}: {why}");
-                    self.post(&body(&on)).await
-                }
-                other => other,
+            let mut failed = false;
+            loop {
+                let mut asked = body(&self.conversation());
+                asked["delete_after_idle_min"] = json!(self.cfg.delete_after_idle_min);
+                let why = match self.post(&asked).await {
+                    Err(Failed::Gone(why)) => why,
+                    Err(Failed::Turn(why)) if !failed => {
+                        failed = true;
+                        why
+                    }
+                    other => return other,
+                };
+                self.left.fetch_add(1, Ordering::SeqCst);
+                let on = self.conversation();
+                tracing::warn!("zenj: left Zen's conversation for {on}: {why}");
             }
         };
         let text = tokio::time::timeout(DEADLINE, call)
             .await
             .map_err(|_| format!("Zen did not answer within {} s", DEADLINE.as_secs()))?
-            .map_err(|(Failed::Turn(e) | Failed::Call(e))| e)?;
+            .map_err(|(Failed::Gone(e) | Failed::Turn(e) | Failed::Call(e))| e)?;
         answer(&text)
     }
 
@@ -180,6 +196,7 @@ impl Zen {
         let why = || format!("{url}: {status}: {text}");
         match status {
             s if s.is_success() => Ok(text),
+            StatusCode::GONE => Err(Failed::Gone(why())),
             StatusCode::INTERNAL_SERVER_ERROR => Err(Failed::Turn(why())),
             _ => Err(Failed::Call(why())),
         }
@@ -188,6 +205,8 @@ impl Zen {
 
 /// Why a turn has no answer.
 enum Failed {
+    /// The conversation is deleted or archived, and takes no more turns.
+    Gone(String),
     /// zend took it and failed it: the conversation is broken.
     Turn(String),
     /// It did not reach a model, or was refused.
@@ -247,6 +266,7 @@ mod tests {
                 let mut body = vec![0; len];
                 read.read_exact(&mut body).unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(body["delete_after_idle_min"], 60);
                 tell.send(body["conv_id"].as_str().unwrap().to_string())
                     .unwrap();
                 let size = reply.len();
@@ -260,7 +280,8 @@ mod tests {
         (at, asked)
     }
 
-    /// **A conversation zend fails a turn on is left for a fresh one**, the
+    /// **A conversation zend has deleted, or fails a turn on, is left for a
+    /// fresh one**, every turn asking that it be deleted once idle, the
     /// turn asked again there and the night kept on it; a gateway with no
     /// member to ask leaves the conversation as it is.
     #[tokio::test]
@@ -268,6 +289,8 @@ mod tests {
         let good = r#"{"choices": [{"message": {"content": "yes"}}]}"#;
         let (gateway, asked) = gateway(vec![
             ("503 Service Unavailable", "none ready"),
+            ("410 Gone", "conversation_deleted"),
+            ("410 Gone", "conversation_deleted"),
             ("500 Internal Server Error", "turn_failed"),
             ("200 OK", good),
             ("200 OK", good),
@@ -278,6 +301,7 @@ mod tests {
                 host: "zen".into(),
                 key_file: PathBuf::new(),
                 night: "2026-12-31".into(),
+                delete_after_idle_min: 60,
             },
             key: "k".into(),
             http: reqwest::Client::new(),
@@ -287,10 +311,10 @@ mod tests {
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         let first = "mcp:1f4a71d405ec76da:zenj/2026-12-31";
-        let second = "mcp:1f4a71d405ec76da:zenj/2026-12-31-2";
+        let on = |n: u32| format!("{first}-{n}");
         assert_eq!(
             asked.iter().collect::<Vec<_>>(),
-            [first, first, second, second]
+            [first.into(), first.into(), on(2), on(3), on(4), on(4)]
         );
     }
 }

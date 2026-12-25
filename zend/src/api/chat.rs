@@ -22,6 +22,7 @@ use super::chat_frames::{call_id, finish_reason, Framer, Framing};
 use super::chat_shape::shape_of;
 use super::CONVERSATION_HEADER;
 use crate::access;
+use crate::idle_delete;
 use crate::images;
 use crate::mcp::caller::Caller;
 use crate::mcp::ownership;
@@ -149,6 +150,10 @@ pub async fn completions(
         Ok(band) => band,
         Err(why) => return invalid_request("priority", &why),
     };
+    if let Some(Err(why)) = req.delete_after_idle_min.map(idle_delete::allowed) {
+        return invalid_request("delete_after_idle_min", &why);
+    }
+    let delete_after_idle_min = req.delete_after_idle_min;
     let conv_id = req.conv_id;
     let force_hires = req.force_high_resolution;
     let assistant_prefill = req.assistant_prefill;
@@ -262,6 +267,14 @@ pub async fn completions(
         if session.is_archived(&conv_id) {
             return archived();
         }
+        if session.is_deleted(&conv_id) {
+            return deleted();
+        }
+        if let Some(minutes) = delete_after_idle_min {
+            if let Some(Err(e)) = session.delete_after_idle(&conv_id, minutes) {
+                tracing::warn!(conv_id = %conv_id, "when to delete it was not recorded: {e}");
+            }
+        }
         // The turn's operations tools read the cluster as whoever sent it
         // (`docs/zen_tool_reach.md` §4.1).
         session.mcp().ops().note_dialogue_person(
@@ -321,15 +334,31 @@ fn missing_conv_id() -> Response {
 /// and its text is kept to read, so a turn on it has nothing to continue from. Not a `409`, which the gateway
 /// reads as another member holding the key and answers as worth asking again.
 fn archived() -> Response {
+    gone(
+        "conversation_archived",
+        "this conversation is archived: it can be read and takes no more turns. Start another \
+         under a new conv_id.",
+    )
+}
+
+/// `410` for a turn on a deleted conversation, whose id is never used again: a
+/// turn on it would be dropped unanswered.
+fn deleted() -> Response {
+    gone(
+        "conversation_deleted",
+        "this conversation is deleted. Start another under a new conv_id.",
+    )
+}
+
+fn gone(code: &str, message: &str) -> Response {
     (
         StatusCode::GONE,
         Json(serde_json::json!({
             "error": {
-                "message": "this conversation is archived: it can be read and takes no more \
-                            turns. Start another under a new conv_id.",
+                "message": message,
                 "type": "invalid_request_error",
                 "param": "conv_id",
-                "code": "conversation_archived",
+                "code": code,
             }
         })),
     )
@@ -745,6 +774,18 @@ mod collect_tests {
         let status = res.status();
         let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    /// **A turn on a deleted conversation is a `410`** that says so, for the
+    /// caller to go on under another id.
+    #[tokio::test]
+    async fn a_deleted_conversation_is_gone() {
+        let res = deleted();
+        assert_eq!(res.status(), StatusCode::GONE);
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"]["code"], "conversation_deleted");
+        assert_eq!(body["error"]["param"], "conv_id");
     }
 
     /// **A turn on an archived conversation is a `410`** that names the reason,

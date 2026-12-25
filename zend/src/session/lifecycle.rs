@@ -11,7 +11,7 @@
 
 use super::*;
 use crate::files::member_sweep;
-use crate::{code_read, ingest_backlog, ingest_report};
+use crate::{code_read, idle_delete, ingest_backlog, ingest_report};
 
 /// How often a pass is asked for while a layer changes with time rather than
 /// with its branches: a day layer reads a day that closed
@@ -173,6 +173,7 @@ impl ZendSession {
             resuming::start_resuming(self, rt);
             tending::start_tending(self, rt);
             chat_sweep::start_sweeping(self, rt);
+            idle_delete::start_sweeping(self, rt);
         }
         // Held by the spawned thread, which stores the ingest worker on the
         // session and hands it to the resumed turns.

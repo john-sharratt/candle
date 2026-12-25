@@ -12,10 +12,12 @@
 use std::convert::Infallible;
 
 use candle_conversation::files::FileKey;
+use cluster::replicate::Phase;
 
 use super::*;
 use crate::calibrate::experience::is_run;
 use crate::files::records;
+use crate::idle_delete;
 
 /// Sidebar entry surfaced by `GET /v1/conversations`. Built directly from
 /// the substrate — `RecordType::Label` records carry the `conv_id`
@@ -175,6 +177,54 @@ impl ZendSession {
             engine.timeline_group_and_order(timeline).is_some()
                 && !engine.is_timeline_tombstoned(timeline),
         )
+    }
+
+    /// Whether `conv_id` was deleted ([`Self::tombstone_conversation`]), and so
+    /// takes no more turns. `false` while the model is not loaded.
+    pub fn is_deleted(&self, conv_id: &str) -> bool {
+        self.loaded().is_some_and(|state| {
+            state
+                .engine
+                .is_timeline_tombstoned(conversation_timeline(conv_id))
+        })
+    }
+
+    /// Have `conv_id` deleted once it has had no turn for `minutes`
+    /// ([`idle_delete`]). `None` while the model is not loaded.
+    pub fn delete_after_idle(&self, conv_id: &str, minutes: u32) -> Option<EngineResult<()>> {
+        let state = self.loaded()?;
+        Some(idle_delete::mark(
+            &state.engine,
+            conversation_timeline(conv_id),
+            minutes,
+        ))
+    }
+
+    /// Delete every conversation due at `now` ([`idle_delete`]) that no reply
+    /// runs on, returning how many went. None while this member is out of the
+    /// group or catching up: it may not hold a conversation's latest turn.
+    pub fn delete_idle(&self, now: u64) -> usize {
+        let member = self.cluster_member();
+        let behind = member
+            .and_then(|m| m.replicator().cloned())
+            .is_some_and(|r| r.phase() != Phase::Joined || !r.caught_up());
+        let Some(state) = self.loaded().filter(|_| !behind) else {
+            return 0;
+        };
+        let mut deleted = 0;
+        for conv_id in idle_delete::due(&state.engine, now) {
+            if self.live_turn(&conv_id).is_some() {
+                continue;
+            }
+            match self.tombstone_conversation(&conv_id) {
+                Some(Ok(())) => deleted += 1,
+                Some(Err(e)) => {
+                    tracing::warn!(conv_id, "an idle conversation was not deleted: {e}")
+                }
+                None => {}
+            }
+        }
+        deleted
     }
 
     /// Whether `conv_id` is archived, and so takes no more turns
