@@ -38,6 +38,8 @@ pub struct Seen {
     pub position_ms: f64,
     pub duration_ms: f64,
     pub looping: bool,
+    /// The beats of the loop it plays.
+    pub round: Option<f64>,
     /// Whether its mids are out, which leaves its drums and no key.
     pub drums: bool,
     /// Whether any band of its EQ is off its rest.
@@ -115,6 +117,7 @@ impl<'a> Moment<'a> {
                     position_ms: d.position_ms,
                     duration_ms: d.duration_ms,
                     looping: d.looping.is_some(),
+                    round: d.looping.map(|l| l.len_ms / d.grid.ms_per_beat()),
                     drums: d.eq[1] < MIDS_OUT,
                     thin: d.eq.iter().any(|b| (b - 0.5).abs() > OFF_REST),
                 }
@@ -237,6 +240,7 @@ mod tests {
             position_ms: 0.0,
             duration_ms: 0.0,
             looping: false,
+            round: None,
             drums: false,
             thin: false,
         };

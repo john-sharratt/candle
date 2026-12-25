@@ -17,8 +17,7 @@ use zenj::ascent::{studied, Ranking};
 use zenj::brain::curve::Curve;
 use zenj::config::Config;
 use zenj::midi::Map;
-use zenj::music::sound::BeatSound;
-use zenj::music::{Camelot, Grid, Phrase, Profile, Sound, TrackId};
+use zenj::music::{Camelot, Grid, Phrase, Profile, TrackId};
 use zenj::sim::ascent;
 use zenj::sim::effects::SimZen;
 use zenj::sim::judge::phase::Party;
@@ -85,15 +84,7 @@ pub fn measured_tracks() -> Vec<Profile> {
             .iter()
             .map(|&(kind, start, end)| Phrase { kind, start, end })
             .collect();
-        let bar = |&[low, mid, high, held]: &[u8; 4]| {
-            [BeatSound {
-                low,
-                mid,
-                high,
-                held,
-            }; 4]
-        };
-        let sound = Sound::from_beats(m.levels.bars().iter().flat_map(bar).collect());
+        let sound = m.levels.sound();
         p.sound = match r.sung(p) {
             Some(voice) => sound.sung(voice, &p.grid),
             None => sound,

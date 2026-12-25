@@ -24,9 +24,14 @@
 //! rekordbox separates no stems of a track it streams from Spotify.
 
 use super::entry::{entry, Entry};
+use super::method::ordinary::best;
+use super::method::{bass_tease, double_drop, fake_out, loop_roll, quick_cut};
 use crate::control::{Band, Button, Knob};
-use crate::music::{Phrase, PhraseKind, Profile};
+use crate::music::{Camelot, Phrase, PhraseKind, Profile};
 use crate::plan::{Move, Plan, Step, Style};
+
+/// The beats of track a mix not laid together needs past its start.
+const CLEAR: u32 = 8;
 
 /// The fewest beats between now and the transition's start: time to load,
 /// cue and arm.
@@ -41,8 +46,8 @@ pub const BLEND_DEFAULT: u32 = 64;
 const PHRASE: u32 = 16;
 /// Where a track's highs stand while the other's are up, and where the
 /// playing track's mids end up as it gives way.
-const HIGH_OUT: f32 = 0.2;
-const MID_OUT: f32 = 0.3;
+pub const HIGH_OUT: f32 = 0.2;
+pub const MID_OUT: f32 = 0.3;
 
 /// How fast the playing track's mids are turned out, in beats: from under a
 /// next whose key clashes with it, and with a voice that would sing on.
@@ -56,19 +61,20 @@ const OUT_AFTER: u32 = 64;
 /// stretched audibly for the length of the blend. Real mixes stay inside
 /// it — 94.5% of tempo changes under 10% (Kim et al., ISMIR 2020) — and the
 /// next is key locked, so its key holds while its tempo moves.
-const TEMPO_BLEND: f32 = 0.08;
+pub const TEMPO_BLEND: f32 = 0.08;
 /// The tempo gap a pair ridden to meet in the middle may blend across: each
 /// track stays within 6% of its own tempo, short of where a stretch is heard.
 /// Only when the playing deck has the beats before the start to ride half of
 /// it unheard.
-const TEMPO_RIDE: f32 = 0.12;
+pub const TEMPO_RIDE: f32 = 0.12;
 /// Where a filter sweep takes the playing track's filter, and where the next
 /// one's starts from.
 const SWEEP_LOW: f32 = 0.1;
 /// How long the next is filtered in over after a sweep, in beats.
 const SWEEP_IN: f64 = 8.0;
-/// The energy rise past which the next comes in on a cut.
-const ENERGY_CUT: f32 = 0.25;
+/// What a clash a semitone puts right is worth: under every key that mixes as
+/// it is, over a lift.
+pub const NUDGED: f32 = 0.7;
 /// The least tempo gap a blend rides out: under a BPM, the sync alone is
 /// not heard.
 const RIDE_MIN: f32 = 1.0;
@@ -102,6 +108,11 @@ pub struct Pair<'a> {
     /// Whether the playing track may be left before its outro, for a next
     /// that blends ([`early_out`]).
     pub early: bool,
+    /// The playing track's beat from which it has been heard a while, having
+    /// come in part way through: no special method takes it off before.
+    pub since: f64,
+    /// Whether both are R&B or hip hop, which are cut quickly.
+    pub urban: bool,
 }
 
 /// How far into a track it may first be left early, in milliseconds: long
@@ -111,7 +122,7 @@ pub const HEARD_MS: f64 = 120_000.0;
 /// phrase nobody sings from comes before that.
 const LONGEST_MS: f64 = 210_000.0;
 /// Past which a track is not waited on for a phrase nobody sings from.
-const LATEST_MS: f64 = 240_000.0;
+pub const LATEST_MS: f64 = 240_000.0;
 
 /// Where `track` may be left before its outro: the end of the first chorus
 /// to finish past `earliest` and past [`HEARD_MS`]. The crowd has had what
@@ -265,7 +276,7 @@ fn blend_len(from: &Profile, start: u32) -> u32 {
 /// Where in a blend of `len` beats the bass swaps: the phrase boundary
 /// nearest half way, or the bar nearest it in a blend shorter than two
 /// phrases.
-fn swap_at(len: u32) -> u32 {
+pub fn swap_at(len: u32) -> u32 {
     match len >= 2 * PHRASE {
         true => {
             ((len as f64 / 2.0 / PHRASE as f64).round() as u32 * PHRASE).clamp(PHRASE, len - PHRASE)
@@ -282,7 +293,7 @@ pub fn first_bar(now: f64) -> f64 {
 /// Whether a pair `gap` apart may blend: within 8%, or within 12% when the
 /// two meet in the middle and the playing deck has the beats before a blend's
 /// start to ride its half unheard.
-fn blendable(pair: &Pair<'_>, gap: f32) -> bool {
+pub fn blendable(pair: &Pair<'_>, gap: f32) -> bool {
     let (a, b) = (pair.from.grid.bpm, pair.to.grid.bpm);
     if gap <= TEMPO_BLEND {
         return true;
@@ -294,68 +305,18 @@ fn blendable(pair: &Pair<'_>, gap: f32) -> bool {
     start - ride_beats((a - b) / 2.0) >= first_bar(pair.now)
 }
 
-/// The style for the pair, and why.
-pub fn style(pair: &Pair<'_>) -> (Style, String) {
-    let (a, b) = (pair.from, pair.to);
-    let gap = tempo_gap(a.grid.bpm, b.grid.bpm);
-    let keys = match (a.key, b.key) {
-        (Some(x), Some(y)) => Some(x.fit(y)),
-        _ => None,
-    };
-    let rise = b.energy - a.energy;
-    if !blendable(pair, gap) {
-        return (
-            Style::FilterSweep,
-            format!(
-                "{:.0} → {:.0} BPM is too far to blend: filter out, then in",
-                a.grid.bpm, b.grid.bpm
-            ),
-        );
-    }
-    if keys.is_some_and(|k| !k.mixes()) {
-        let (x, y) = (a.key.unwrap(), b.key.unwrap());
-        if let Some(by) = x.nudge(y) {
-            let way = match by > 0 {
-                true => "up",
-                false => "down",
-            };
-            let is = y.shifted(by);
-            return (
-                Style::Blend,
-                format!("{x} → {y} clash: brought in a semitone {way}, in {is}"),
-            );
-        }
-        return (
-            Style::Drums,
-            format!("{x} → {y} clash: its drums first, its melody once the other is gone"),
-        );
-    }
-    if rise >= ENERGY_CUT {
-        return (
-            Style::Cut,
-            format!("a lift of {rise:.2}: cut in on the phrase"),
-        );
-    }
-    let has_outro = a.phrases.iter().any(|p| p.kind == PhraseKind::Outro);
-    let has_intro = b
-        .phrases
-        .first()
-        .is_some_and(|p| p.kind == PhraseKind::Intro);
-    if !a.phrases.is_empty() && !has_outro && !has_intro {
-        return (
-            Style::EchoOut,
-            "no outro and no intro to lay together: echo out".into(),
-        );
-    }
-    let key_line = match keys {
-        Some(k) => format!(" ({:?} keys)", k).to_lowercase(),
-        None => String::new(),
-    };
-    (Style::Blend, format!("outro over intro{key_line}"))
+pub fn at(at: f64, act: Move) -> Step {
+    Step { at, act }
 }
 
-fn at(at: f64, act: Move) -> Step {
-    Step { at, act }
+/// `knob` put to `to` at beat `x`.
+pub fn set(x: f64, knob: Knob, to: f32) -> Step {
+    at(x, Move::Set { knob, to })
+}
+
+/// `knob` moved to `to` over `beats` from beat `x`.
+pub fn ramp(x: f64, knob: Knob, to: f32, beats: f64) -> Step {
+    at(x, Move::Ramp { knob, to, beats })
 }
 
 /// Where the next enters: at an entry point, looped there while the blend
@@ -442,7 +403,7 @@ fn mids_back(style: Style, enter: &Enter, half: f64) -> Option<f64> {
 /// start allow; the ride back takes half the next track at most, so a short
 /// one is at its own tempo in time to be mixed out of. None for a pair under
 /// a BPM apart, or matched at half or double time.
-fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
+pub fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
     let (a, b) = (pair.from.grid.bpm, pair.to.grid.bpm);
     if (a - b).abs() < RIDE_MIN || (b / a - 1.0).abs() > TEMPO_RIDE {
         return Vec::new();
@@ -471,33 +432,63 @@ fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
     out
 }
 
-/// The plan for `pair`.
-pub fn plan(pair: &Pair<'_>) -> Plan {
-    let (style, mut why) = style(pair);
+/// Where `pair` is mixed in `style`: the beat of the playing track the next
+/// starts on, how many beats the two are laid together for, and whether the
+/// playing one is left before its outro for it.
+fn span(pair: &Pair<'_>, style: Style) -> (u32, u32, bool) {
     let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
     let early = match pair.early && style.lays() && gap <= TEMPO_BLEND {
         true => early_out(pair.from, pair.now + LEAD),
         false => None,
     };
-    let (start, len) = match early {
-        Some(start) => {
-            why = format!("they beat-mix: out after the chorus, {why}");
-            (start, early_len(pair.from, start))
-        }
-        None => {
-            let room = match style {
-                Style::Blend | Style::Drums => BLEND_DEFAULT,
-                _ => 8,
-            };
-            let start = out_point(pair.from, pair.now + LEAD, room);
-            let len = blend_len(pair.from, start);
-            match style {
-                // Drums alone hold a floor for sixteen bars, not thirty-two.
-                Style::Drums => (start, len.min(BLEND_DEFAULT)),
-                _ => (start, len),
-            }
-        }
+    if let Some(start) = early {
+        return (start, early_len(pair.from, start), true);
+    }
+    let room = match style.lays() {
+        true => BLEND_DEFAULT,
+        false => CLEAR,
     };
+    let start = out_point(pair.from, pair.now + LEAD, room);
+    let len = blend_len(pair.from, start);
+    match style {
+        // Drums alone hold a floor for sixteen bars, not thirty-two.
+        Style::Drums => (start, len.min(BLEND_DEFAULT), false),
+        _ => (start, len, false),
+    }
+}
+
+/// Where a blend of `pair` starts, how long it is, and where the next enters
+/// it.
+pub fn blended(pair: &Pair<'_>) -> (u32, u32, Entry) {
+    let (start, len, _) = span(pair, Style::Blend);
+    (start, len, entry(pair.to, len, pair.night))
+}
+
+/// Where the playing track is left for a next not laid over it.
+pub fn out_at(pair: &Pair<'_>) -> u32 {
+    let earliest = pair.now + LEAD;
+    Some(pair)
+        .filter(|p| p.early)
+        .and_then(|p| early_out(p.from, earliest))
+        .unwrap_or_else(|| out_point(pair.from, earliest, CLEAR))
+}
+
+/// How well two keys sound together, `0..=1`, the second brought in a semitone
+/// off where that puts a clash right; none when they clash all the same.
+pub fn keys_together(a: Camelot, b: Camelot) -> Option<f32> {
+    match a.fit(b).mixes() {
+        true => Some(a.fit(b).score()),
+        false => a.nudge(b).map(|_| NUDGED),
+    }
+}
+
+/// The plan for `pair` by the best of the ordinary methods.
+pub fn plan(pair: &Pair<'_>) -> Plan {
+    let (style, _, mut why) = best(pair);
+    let (start, len, early) = span(pair, style);
+    if early {
+        why = format!("they beat-mix: out after the chorus, {why}");
+    }
     let enter = match style {
         Style::Blend | Style::Drums => Enter::Looped(entry(pair.to, len, pair.night)),
         _ => Enter::Run(0),
@@ -591,7 +582,7 @@ pub fn build(
     ];
     // Two melodies laid together: one that clashes comes in a semitone off.
     let nudge = match (style, pair.from.key, pair.to.key) {
-        (Style::Blend, Some(x), Some(y)) => x.nudge(y),
+        (s, Some(x), Some(y)) if s.sings_along() => x.nudge(y),
         _ => None,
     };
     if let Some(semitones) = nudge {
@@ -600,7 +591,7 @@ pub fn build(
     // Sought, and looped, after the key lock, before it is synced.
     steps.splice(1..1, entering(enter, b, s));
     let end = match style {
-        Style::Blend | Style::Drums => {
+        Style::Blend | Style::Drums | Style::BassTease => {
             let len_beats = len;
             let len = len_beats as f64;
             let swap = swap_at(len_beats);
@@ -623,6 +614,14 @@ pub fn build(
                 (_, Some(on)) => (on as f64, 0.0, MELODY_OUT),
                 _ => (half, MID_OUT, len - half),
             };
+            // The next is up in whole by the time its bass is first heard.
+            let up = match style {
+                Style::BassTease => {
+                    steps.extend(bass_tease::steps(pair, s, half));
+                    half - f64::from(bass_tease::LENT)
+                }
+                _ => half,
+            };
             steps.extend([
                 at(
                     s - 16.0,
@@ -637,7 +636,7 @@ pub fn build(
                     Move::Ramp {
                         knob: Knob::Fader(b),
                         to: pair.level,
-                        beats: half,
+                        beats: up,
                     },
                 ),
                 at(
@@ -848,6 +847,19 @@ pub fn build(
             ]);
             s + SWEEP_IN
         }
+        Style::DoubleDrop => {
+            steps.extend(double_drop::steps(pair, s, f64::from(len)));
+            s + f64::from(len)
+        }
+        Style::LoopRoll | Style::FakeOut | Style::QuickCut => {
+            let (own, end) = match style {
+                Style::LoopRoll => loop_roll::steps(pair, s),
+                Style::FakeOut => fake_out::steps(pair, s),
+                _ => quick_cut::steps(pair, s),
+            };
+            steps.extend(own);
+            end
+        }
     };
     steps.sort_by(|x, y| x.at.total_cmp(&y.at));
     Plan {
@@ -878,6 +890,8 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         }
     }
 
@@ -918,6 +932,8 @@ mod tests {
         );
         let early = |now| Pair {
             early: true,
+            since: 0.0,
+            urban: false,
             ..pair(&a, &b, now)
         };
         let p = plan(&early(0.0));
@@ -939,6 +955,8 @@ mod tests {
         let into = |b: &Profile| {
             let p = plan(&Pair {
                 early: true,
+                since: 0.0,
+                urban: false,
                 ..pair(&a, b, 0.0)
             });
             (p.style, p.start, p.end)
@@ -1050,6 +1068,8 @@ mod tests {
         let (a, b) = (sung(&[(192, 448)]), club("b", 128.0, "8A", 0.6));
         let p = plan(&Pair {
             early: true,
+            since: 0.0,
+            urban: false,
             ..pair(&a, &b, 0.0)
         });
         let knob = Knob::Eq(1, Band::Mid);

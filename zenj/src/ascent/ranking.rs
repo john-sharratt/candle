@@ -18,7 +18,7 @@ use super::shape::Shape;
 use super::songs::{self, Priority, Song};
 use super::studied::{self, Studied};
 use crate::library::matching::{normal, LENGTH_SLACK_MS};
-use crate::music::{Camelot, Profile};
+use crate::music::{Camelot, Profile, Sound};
 
 /// The playlist holding every ranked song, as rekordbox's browser lists it.
 pub const PLAYLIST: &str = "NYE Ascent";
@@ -48,6 +48,13 @@ pub struct Ranked {
     pub priority: Priority,
 }
 
+impl Ranked {
+    /// Whether it is R&B or hip hop.
+    pub fn urban(&self) -> bool {
+        matches!(self.stage.as_str(), "r&b / soul" | "hip hop")
+    }
+}
+
 /// The night's ranking, rank 1 first.
 #[derive(Debug, Clone, Default)]
 pub struct Ranking {
@@ -63,6 +70,8 @@ pub struct Ranking {
     /// By rank, the length in milliseconds of the recording studied and the
     /// stretches it is sung ([`stretches`]).
     sung: HashMap<u32, (u64, Vec<(u32, u32)>)>,
+    /// By rank, that length and what the recording sounds like.
+    sounds: HashMap<u32, (u64, Sound)>,
     /// The knowledge base's path in the repository, `zenj/kb/nye`.
     pub kb: String,
 }
@@ -223,7 +232,17 @@ impl Ranking {
             if !sung.is_empty() {
                 self.sung.insert(t.rank, (length, sung));
             }
+            if let Some(m) = &s.analysis {
+                self.sounds.insert(t.rank, (length, m.levels.sound()));
+            }
         }
+    }
+
+    /// What `p` sounds like, bar by bar, its voice aside: its ranked song,
+    /// when the recording studied is as long as `p`.
+    pub fn sound(&self, p: &Profile) -> Option<&Sound> {
+        let (length, sound) = self.sounds.get(&self.rank_of(p)?)?;
+        (length.abs_diff(p.duration_ms) <= LENGTH_SLACK_MS).then_some(sound)
     }
 
     /// The stretches `p` is sung, in milliseconds: its ranked song's, when

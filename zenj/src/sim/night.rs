@@ -157,7 +157,7 @@ pub fn run(setup: Setup) -> Outcome {
         setup.party.end,
         setup.ambience.clone(),
     );
-    night.ranking = setup.ranking.clone();
+    night.walk(setup.ranking.clone());
     let events = Arc::new(Events::new());
     let snapshot = Arc::new(ArcSwap::from_pointee(locked(&rb).snapshot()));
     let browser = Arc::new(ArcSwap::from_pointee(None));

@@ -40,6 +40,8 @@ pub struct Candidate {
     pub rank: u32,
     pub tempo: String,
     pub key: String,
+    /// The special way it could be mixed in, if one.
+    pub trick: Option<&'static str>,
 }
 
 /// A request placed for the night, due now.
@@ -314,9 +316,12 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             true => String::new(),
             false => format!(" ({})", flags.join("; ")),
         };
+        let trick = c
+            .trick
+            .map_or(String::new(), |t| format!("; a {t} would work"));
         let _ = writeln!(
             u,
-            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}",
+            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}{trick}",
             i + 1,
             song(r, c.rank),
             sound(r, c.rank),
@@ -352,6 +357,7 @@ mod tests {
                     rank: x,
                     tempo: fit::tempo(h.bpm, t.bpm),
                     key: fit::key(h.key, t.key),
+                    trick: None,
                 }
             })
             .collect()
@@ -422,6 +428,28 @@ Each track's card in the knowledge base says the rest.
                 "zenj/kb/nye/cards/346-alex-m-o-r-p-h-an-angel-s-love.md"
             ]
         );
+    }
+
+    /// **A candidate says the special way it would be mixed in**, after its
+    /// key.
+    #[test]
+    fn a_double_drop_is_said_beside_its_song() {
+        let r = nye();
+        let mut c = cands(&r, 346, &[360]);
+        c[0].trick = Some("double drop");
+        let scene = Scene {
+            clock: (23, 25),
+            here: 346,
+            history: &[],
+            played: &played(1..=345),
+            notes: &[],
+            promises: &[],
+            room: &[],
+            candidates: &c,
+        };
+        assert!(ask(&r, &scene)
+            .user
+            .contains("rides; key same key; a double drop would work\n"));
     }
 
     /// **The room is heard**: it says the floor is thinning and asks for a

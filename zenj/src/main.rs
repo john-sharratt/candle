@@ -2239,7 +2239,7 @@ async fn serve(
         config.end().map_err(|e| anyhow!(e))?,
         config.ambience().map_err(|e| anyhow!(e))?,
     );
-    night.ranking = match Ranking::load(Path::new(&config.kb), &config.kb) {
+    night.walk(match Ranking::load(Path::new(&config.kb), &config.kb) {
         Ok(r) => Some(Arc::new(r)),
         Err(e) => {
             events.push(
@@ -2248,7 +2248,7 @@ async fn serve(
             );
             None
         }
-    };
+    });
     let zen = match Zen::new(config.zen.clone(), Path::new(".")) {
         Ok(z) => Some(Arc::new(z)),
         Err(e) => {

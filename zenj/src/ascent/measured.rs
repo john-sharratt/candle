@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::library::energy::estimate;
 use crate::library::streams::found;
 use crate::music::sound::BeatSound;
-use crate::music::{Camelot, PhraseKind};
+use crate::music::{Camelot, PhraseKind, Sound};
 use crate::rekordbox::analysis::{analyse, file, Analysis};
 use crate::rekordbox::masterdb::Content;
 
@@ -69,6 +69,19 @@ impl Levels {
         (0..bars)
             .map(|i| [bands[0][i], bands[1][i], bands[2][i], bands[3][i]])
             .collect()
+    }
+
+    /// The sound they are of, every beat of a bar at the bar's levels.
+    pub fn sound(&self) -> Sound {
+        let bar = |[low, mid, high, held]: [u8; 4]| {
+            [BeatSound {
+                low,
+                mid,
+                high,
+                held,
+            }; BAR]
+        };
+        Sound::from_beats(self.bars().into_iter().flat_map(bar).collect())
     }
 
     fn of(beats: &[BeatSound]) -> Levels {

@@ -1,8 +1,9 @@
 //! The brain (§5): the night's energy curve ([`curve`]) and balance
 //! ([`budget`]), the midnight run-in ([`midnight`]) and the leg that lands
 //! its drop ([`landing`]), the shortlist
-//! ([`shortlist`]), Zen's choice among it ([`choose`]), and the transition
-//! plan for the pair ([`transition`]) with the point the next enters from
+//! ([`shortlist`]), Zen's choice among it ([`choose`]), how the pair is mixed, the
+//! best of every method scored on it ([`method`]), and the transition plan for
+//! it ([`transition`]) with the point the next enters from
 //! ([`entry`]), and how the next is loaded ([`steer`]) and waited for while
 //! Spotify gives nothing ([`outage`]), or the service played from changed
 //! ([`serving`]); the afternoon's ambience before the doors ([`ambience`]); and a playlist played through
@@ -19,6 +20,7 @@ pub mod effects;
 pub mod entry;
 pub mod job;
 pub mod landing;
+pub mod method;
 pub mod midnight;
 pub mod mirroring;
 pub mod night;

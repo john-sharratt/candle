@@ -16,11 +16,16 @@ use super::budget::Budget;
 use super::choose::played_ranks;
 use super::curve::Curve;
 use super::landing::land;
+use super::method::bars::Bars;
+use super::method::used::Used;
+use super::method::{contest, Form};
 use super::midnight::locked;
-use super::shortlist::{shortlist, Moment, Paced, Scored, SHORTLIST, TEMPO_MAX};
-use super::transition::{early_out, plan, tempo_gap, Pair, LEAD};
+use super::shortlist::{
+    shortlist, Moment, Paced, Scored, ARTIST_GAP, SHORTLIST, TEMPO_MAX, W_TRICK,
+};
+use super::transition::{early_out, tempo_gap, Pair, LEAD};
 use crate::ascent::pace::minutes;
-use crate::ascent::{pace, Ranking};
+use crate::ascent::{pace, Ranked, Ranking};
 use crate::deck::Snapshot;
 use crate::library::matching::{normal, same_song};
 use crate::library::Library;
@@ -77,6 +82,10 @@ fn starts_for(t: &Profile, midnight: DateTime<Local>) -> DateTime<Local> {
     let run = f64::from(drop_beat(t).min(RUN_IN));
     midnight - Duration::milliseconds((run * t.grid.ms_per_beat()) as i64)
 }
+
+/// How long a track let in part way through is heard before a special way of
+/// mixing takes it off, in milliseconds.
+const A_WHILE_MS: f64 = 75_000.0;
 
 /// How many of the conversation's lines Zen is shown.
 pub const SAID_KEPT: usize = 8;
@@ -149,6 +158,14 @@ pub struct Night {
     /// The semitones each track was brought in off its own key by the last
     /// plan armed for it.
     nudged: HashMap<TrackId, i8>,
+    /// The beat of its own each track was let in on by that plan.
+    entered: HashMap<TrackId, u32>,
+    /// The special ways of mixing used tonight, and how good a pair each
+    /// takes (`method`).
+    used: Used,
+    bars: Bars,
+    /// The playing track's beat, as last seen.
+    beat: f64,
     pub on_air: Option<(u8, TrackId)>,
     pub next: Option<Next>,
     pub requests: Vec<Request>,
@@ -179,11 +196,71 @@ impl Night {
             refused: HashSet::new(),
             requested_ids: HashSet::new(),
             nudged: HashMap::new(),
+            entered: HashMap::new(),
+            used: Used::default(),
+            bars: Bars::default(),
+            beat: 0.0,
             on_air: None,
             next: None,
             requests: Vec::new(),
             bookings: Vec::new(),
             said: VecDeque::new(),
+        }
+    }
+
+    /// `ranking` walked from the doors, and how good a pair each special way
+    /// of mixing takes read from its songs.
+    pub fn walk(&mut self, ranking: Option<Arc<Ranking>>) {
+        self.ranking = ranking;
+        self.raise_bars();
+    }
+
+    /// The bars set again from every ranked song there is to play whose sound
+    /// is known, in the night's order.
+    fn raise_bars(&mut self) {
+        let mut songs: Vec<(u32, Profile)> = Vec::new();
+        if let Some(r) = &self.ranking {
+            for p in self.library.playable() {
+                if let Some(rank) = r.rank_of(&p) {
+                    songs.push((rank, self.voiced(p)));
+                }
+            }
+        }
+        songs.sort_by_key(|(rank, _)| *rank);
+        let songs: Vec<(Profile, bool)> = songs
+            .into_iter()
+            .filter(|(_, p)| !p.sound.is_empty())
+            .map(|(_, p)| {
+                let urban = self.urban(&p);
+                (p, urban)
+            })
+            .collect();
+        self.bars = Bars::over(&songs);
+    }
+
+    /// Whether the ranking has `p` among its R&B or its hip hop.
+    fn urban(&self, p: &Profile) -> bool {
+        self.ranking
+            .as_ref()
+            .and_then(|r| r.get(r.rank_of(p)?))
+            .is_some_and(Ranked::urban)
+    }
+
+    /// What the special ways of mixing are held to at `now`.
+    fn form(&self, now: DateTime<Local>) -> Form<'_> {
+        Form {
+            bars: &self.bars,
+            used: &self.used,
+            now,
+        }
+    }
+
+    /// The beat `p` has been heard a while from, by where it was let in.
+    fn heard_from(&self, p: &Profile) -> f64 {
+        let entered = self.entered.get(&p.id).copied().unwrap_or(0);
+        match entered {
+            0 => 0.0,
+            b => f64::from(b) + A_WHILE_MS / p.grid.ms_per_beat(),
         }
     }
 
@@ -196,6 +273,8 @@ impl Night {
         self.played_set.clear();
         self.refused.clear();
         self.nudged.clear();
+        self.entered.clear();
+        self.used.clear();
         self.on_air = None;
         self.next = None;
         self.budget = self.budget.fresh();
@@ -213,6 +292,7 @@ impl Night {
         self.next = self.next.take().filter(|n| plays(&n.track));
         self.midnight_track = self.midnight_track.take().filter(plays);
         self.refused.clear();
+        self.raise_bars();
     }
 
     pub fn track(&self, id: &TrackId) -> Option<&Profile> {
@@ -224,6 +304,7 @@ impl Night {
     pub fn see(&mut self, s: &Snapshot, now: DateTime<Local>) -> Option<Seen> {
         let d = s.on_air()?;
         let track = d.track.clone()?;
+        self.beat = d.beat.unwrap_or(0.0);
         if self.on_air.as_ref().is_some_and(|(_, t)| *t == track) {
             return None;
         }
@@ -250,9 +331,12 @@ impl Night {
         self.on_air.as_ref().and_then(|(_, t)| self.library.get(t))
     }
 
-    /// `plan` is armed: the key its next comes in at is remembered.
-    pub fn armed(&mut self, plan: &Plan) {
+    /// `plan` is armed at `now`: the key its next comes in at is remembered,
+    /// the beat it is let in on, and how it is mixed.
+    pub fn armed(&mut self, plan: &Plan, now: DateTime<Local>) {
         self.nudged.insert(plan.to.clone(), plan.nudged());
+        self.entered.insert(plan.to.clone(), plan.entered());
+        self.used.push(plan.style, now);
     }
 
     /// `p` in the key it is heard in: its own, or a semitone off where it was
@@ -304,10 +388,12 @@ impl Night {
         }
     }
 
+    /// The artists of the last [`ARTIST_GAP`] tracks.
     fn recent_artists(&self) -> Vec<String> {
         self.played
             .iter()
             .rev()
+            .take(ARTIST_GAP)
             .filter_map(|(id, _)| self.library.get(id))
             .flat_map(|p| p.artists.clone())
             .collect()
@@ -423,7 +509,40 @@ impl Night {
             leapt,
             cut: false,
         };
-        shortlist(&candidates, &m, SHORTLIST)
+        self.with_tricks(shortlist(&candidates, &m, SHORTLIST), when)
+    }
+
+    /// `list`, for a track that plays at `when`, with the special way of
+    /// mixing each would be brought in by over the playing one, and scored for
+    /// it: the song that opens one is taken over another that fits as well.
+    fn with_tricks(&self, mut list: Vec<Scored>, when: DateTime<Local>) -> Vec<Scored> {
+        let Some(from) = self.sounding().map(|p| self.voiced(p)) else {
+            return list;
+        };
+        let form = self.form(when);
+        for s in &mut list {
+            let Some(to) = self.library.get(&s.id).cloned().map(|p| self.voiced(p)) else {
+                continue;
+            };
+            let pair = Pair {
+                from: &from,
+                from_deck: 1,
+                to: &to,
+                to_deck: 2,
+                now: self.beat,
+                night: self.curve.target(when),
+                level: self.ambience.level_at(when),
+                early: self.leaves_early(when),
+                since: self.heard_from(&from),
+                urban: self.urban(&from) && self.urban(&to),
+            };
+            if let Some((style, score)) = form.best(&pair) {
+                s.trick = Some(style);
+                s.score += W_TRICK * score;
+            }
+        }
+        list.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
+        list
     }
 
     /// Choose `track` as next, for `why`.
@@ -599,10 +718,16 @@ impl Night {
             })
     }
 
-    /// `p` with its voice where the ranking knows it to
-    /// be: rekordbox's hearing and the song's timed words together
-    /// (`ascent::agree`) say more than the analysis alone.
+    /// `p` as the ranking knows it to sound: bar by bar when its own analysis
+    /// is not read, and with its voice where it is — rekordbox's hearing and
+    /// the song's timed words together (`ascent::agree`) say more than the
+    /// analysis alone.
     pub fn voiced(&self, mut p: Profile) -> Profile {
+        if p.sound.is_empty() {
+            if let Some(sound) = self.ranking.as_ref().and_then(|r| r.sound(&p)) {
+                p.sound = sound.clone();
+            }
+        }
         if let Some(sung) = self.ranking.as_ref().and_then(|r| r.sung(&p)) {
             p.sound = take(&mut p.sound).sung(sung, &p.grid);
         }
@@ -629,7 +754,8 @@ impl Night {
     }
 
     /// The plan from the playing track to the next, on `next_deck`, at the
-    /// playing deck's `beat` now, the next one sounding as `sound` (read from
+    /// playing deck's `beat` now, by the method that suits the pair best
+    /// (`method`), each sounding as `sound` says (read from
     /// its analysis, which the library does not keep). For the midnight
     /// track, the start is moved so its drop lands on midnight.
     pub fn plan_next(
@@ -638,13 +764,17 @@ impl Night {
         beat: f64,
         bpm: f32,
         now: DateTime<Local>,
-        sound: Sound,
+        sound: impl Fn(&TrackId) -> Sound,
     ) -> Option<Plan> {
         let (deck, _) = self.on_air.as_ref()?;
-        let from = self.voiced(self.sounding()?);
+        let from = self.sounding()?;
+        let from = self.voiced(Profile {
+            sound: sound(&from.id),
+            ..from
+        });
         let next = self.next.as_ref()?;
         let to = self.voiced(Profile {
-            sound,
+            sound: sound(&next.track),
             ..self.library.get(&next.track)?.clone()
         });
         let mut pair = Pair {
@@ -656,8 +786,11 @@ impl Night {
             night: self.curve.target(now),
             level: self.ambience.level_at(now),
             early: self.leaves_early(now),
+            since: self.heard_from(&from),
+            urban: self.urban(&from) && self.urban(&to),
         };
-        let mut p = plan(&pair);
+        let form = self.form(now);
+        let mut p = contest(&pair, &form);
         // The incoming's level is the one the hour asks for when it comes
         // in: a blend planned before the doors that starts after them brings
         // the party in at full.
@@ -667,7 +800,7 @@ impl Night {
             .level_at(now + Duration::milliseconds(ms as i64));
         if level != pair.level {
             pair.level = level;
-            p = plan(&pair);
+            p = contest(&pair, &form);
         }
         if self.lands(&next.track, now) {
             let secs = (self.midnight - now).num_microseconds()? as f64 / 1e6;
@@ -707,11 +840,12 @@ mod tests {
     use super::*;
     use crate::ascent::ranking::fixture::nye;
     use crate::brain::curve::PointCfg;
+    use crate::brain::method::fixture::dropper;
     use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
     use crate::music::track::fixture::{club, track};
     use crate::music::{Phrase, PhraseKind};
-    use crate::plan::Move;
+    use crate::plan::{Move, Style};
 
     fn at(h: u32, m: u32) -> DateTime<Local> {
         let d = if h < 12 {
@@ -807,6 +941,57 @@ mod tests {
         n.see(&on("c", 0.0), at(22, 5));
         n.see(&on("a", 0.0), at(22, 10));
         assert!(!ids(n.shortlist(at(22, 12), at(22, 12), 0.5)).contains(&"c2".to_string()));
+    }
+
+    /// **A song that would come in by a special way is taken over one that
+    /// fits as well**, and says which; the night then remembers the way it was
+    /// mixed and where it was let in.
+    #[test]
+    fn a_song_that_opens_a_trick_is_worth_more() {
+        let mut n = night();
+        let songs = ["d", "e"].map(|id| dropper(id, 128.0, "8A"));
+        n.library = Library::new(
+            songs
+                .into_iter()
+                .chain([analysed("b", 128.0, "8A", 0.8)])
+                .collect(),
+        );
+        n.bars = Bars::of([(Style::DoubleDrop, vec![0.1; 99])]);
+        n.see(&on("d", 0.0), at(23, 0));
+        let scored = |id: &str| Scored {
+            id: TrackId(id.into()),
+            score: 1.0,
+            tempo: 1.0,
+            key: 1.0,
+            energy: 1.0,
+            pace: 0.0,
+            taste: 0.0,
+            request: 0.0,
+            owed: 0.0,
+            like_now: 0.0,
+            wanted: 0.0,
+            trick: None,
+        };
+        let list = n.with_tricks(vec![scored("b"), scored("e")], at(23, 0));
+        let said: Vec<_> = list.iter().map(|s| (s.id.0.as_str(), s.trick)).collect();
+        assert_eq!(said, [("e", Some(Style::DoubleDrop)), ("b", None)]);
+        assert!((list[0].score - 1.0 - W_TRICK).abs() < 1e-6);
+        n.next = Some(Next {
+            track: TrackId("e".into()),
+            why: String::new(),
+            screen: String::new(),
+            requested_by: None,
+        });
+        let p = n
+            .plan_next(2, 0.0, 128.0, at(23, 0), |id| {
+                n.library.get(id).unwrap().sound.clone()
+            })
+            .unwrap();
+        assert_eq!((p.style, p.entered()), (Style::DoubleDrop, 64));
+        n.armed(&p, at(23, 0));
+        let e = n.library.get(&TrackId("e".into())).unwrap().clone();
+        assert!((n.heard_from(&e) - 224.0).abs() < 1e-6);
+        assert_eq!(n.used.rested(Style::DoubleDrop, at(23, 10)), 0.0);
     }
 
     /// **A night started over has played nothing**: a song heard before is
@@ -1119,7 +1304,9 @@ mod tests {
         // At 23:58:00 on beat 0, midnight is a's beat 256: m, cut in on a's
         // outro at beat 224, runs from its beat 32 to its drop there — no
         // nudge, no loop.
-        let p = n.plan_next(2, 0.0, 128.0, near, Sound::default()).unwrap();
+        let p = n
+            .plan_next(2, 0.0, 128.0, near, |_| Sound::default())
+            .unwrap();
         assert_eq!(p.start, 224.0);
         assert!(p
             .steps
@@ -1137,7 +1324,9 @@ mod tests {
         let a = n.library.get(&TrackId("a".into())).unwrap().clone();
         let last = (a.duration_ms as f64 - a.grid.first_beat_ms) / a.grid.ms_per_beat();
         let from = (last - 100.0).floor();
-        let p = n.plan_next(2, from, 128.0, near, Sound::default()).unwrap();
+        let p = n
+            .plan_next(2, from, 128.0, near, |_| Sound::default())
+            .unwrap();
         assert!(
             p.end <= last && p.start > from,
             "{} {} {last}",
@@ -1179,13 +1368,15 @@ mod tests {
         n.see(&on("a", 0.0), at(19, 0));
         n.choose(TrackId("c".into()), "x".into());
         let early = n
-            .plan_next(2, 0.0, 128.0, at(19, 0), Sound::default())
+            .plan_next(2, 0.0, 128.0, at(19, 0), |_| Sound::default())
             .unwrap();
         let starts = early.start * 60.0 / 128.0;
         assert!(starts < 3600.0, "starts {starts} s on");
         assert_eq!(fader(&early), 0.4);
         let late = at(20, 0) - Duration::milliseconds((starts * 1000.0) as i64 / 2);
-        let p = n.plan_next(2, 0.0, 128.0, late, Sound::default()).unwrap();
+        let p = n
+            .plan_next(2, 0.0, 128.0, late, |_| Sound::default())
+            .unwrap();
         assert_eq!(fader(&p), 1.0);
     }
 

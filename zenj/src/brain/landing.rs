@@ -14,10 +14,11 @@
 
 use std::cmp::Reverse;
 
+use super::method::ordinary::best;
 use super::night::RUN_IN;
 use super::transition::{
-    build, first_bar, ride_beats, seconds, seek_lead, style, Enter, Pair, BLEND_DEFAULT, BLEND_MAX,
-    BLEND_MIN, LEAD,
+    build, first_bar, ride_beats, seconds, seek_lead, tempo_gap, Enter, Pair, BLEND_DEFAULT,
+    BLEND_MAX, BLEND_MIN, LEAD, TEMPO_BLEND,
 };
 use crate::plan::{Move, Plan, Step, Style};
 
@@ -179,17 +180,27 @@ fn clash(pair: &Pair<'_>, w: Way, drop: u32) -> u32 {
 /// playing track at `bpm` now; `None` when no phrase of the playing track is
 /// left to start it on.
 pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> {
+    let own = pair.to.grid.bpm;
+    let stretched = |master: f32| tempo_gap(master, own) > TEMPO_BLEND;
     // With no loop to hold the next back, its drums alone would run through
-    // its whole build: two keys that clash are echoed out.
-    let (style, why) = match style(pair) {
-        (Style::Drums, _) => (Style::EchoOut, "their keys clash: echo out".to_string()),
-        other => other,
+    // its whole build: two keys that clash are echoed out. Nor is there a
+    // ride to meet in the middle on: a next that would be stretched to the
+    // playing tempo is swept in at its own.
+    let (style, why) = match best(pair) {
+        _ if stretched(bpm) => (
+            Style::FilterSweep,
+            format!(
+                "{bpm:.0} → {own:.0} BPM is too far to lead into midnight on: filter out, then in"
+            ),
+        ),
+        (Style::Drums, ..) => (Style::EchoOut, "their keys clash: echo out".to_string()),
+        (style, _, why) => (style, why),
     };
     let clock = Clock {
         now: pair.now,
         bpm,
         ride_at: first_bar(pair.now),
-        own: pair.to.grid.bpm,
+        own,
         synced: style != Style::FilterSweep,
     };
     let blended = style == Style::Blend;
@@ -200,7 +211,7 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
         .map(|enter| drop - enter)
         .filter(|&run| !blended || run >= BLEND_MIN)
         .collect();
-    // Of the ways that land, a blend that ends on the drop before one ahead
+    // Of the ways that land, one that does not stretch the next, then a blend that ends on the drop before one ahead
     // of it, and one unblended with the build heard, and little but it,
     // before others; then the fewest voices together, then the least nudge;
     // failing that, the one that misses by least.
@@ -231,6 +242,7 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
             let better = best.is_none_or(|(b, t, m, v)| {
                 (
                     -miss,
+                    !(clock.synced && stretched(to)),
                     fits(&w),
                     Reverse(voices),
                     -(to - bpm).abs(),
@@ -238,6 +250,7 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
                     Reverse(start),
                 ) > (
                     -m,
+                    !(clock.synced && stretched(t)),
                     fits(&b),
                     Reverse(v),
                     -(t - bpm).abs(),
@@ -305,6 +318,8 @@ mod tests {
             night: 0.8,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         }
     }
 
@@ -361,6 +376,20 @@ mod tests {
             t += dt;
         }
         t - (heard - drop as f64) * 60.0 / next
+    }
+
+    /// **A next too far off the playing tempo is not stretched to it**: 126
+    /// into 138 is 9%, so it is swept in at its own; 130 into 138 is blended.
+    #[test]
+    fn a_next_too_far_off_is_led_in_at_its_own_tempo() {
+        let to = club("to", 138.0, "8A", 0.85);
+        let style = |bpm: f32, secs: f64| {
+            let from = club("from", bpm, "8A", 0.8);
+            let l = land(&pair(&from, &to, 0.0), bpm, secs, 128).unwrap();
+            (l.plan.style, l.lands)
+        };
+        assert_eq!(style(126.0, 150.0), (Style::FilterSweep, true));
+        assert_eq!(style(130.0, 110.0), (Style::Blend, true));
     }
 
     /// **A track that is over long before midnight still lands it**: blended

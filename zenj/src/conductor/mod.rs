@@ -412,7 +412,7 @@ impl Conductor {
             self.hands.set_holder(Holder::Human);
         }
 
-        let planned = d.runner.as_ref().and_then(|r| r.beat(&snap));
+        let planned = d.runner.as_mut().and_then(|r| r.beat(&snap));
         if let (Some(r), Some(b)) = (d.runner.as_mut(), planned) {
             let sends = r.tick_at(b, self.lead_beats, &snap, &mut self.hands, now);
             self.send(&sends);

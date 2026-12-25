@@ -8,11 +8,15 @@ mod common;
 use std::collections::BTreeMap;
 
 use common::{ascent_night, assert_clean, at, measured_tracks, ranking, set};
+use zenj::ascent::Ranked;
 use zenj::brain::entry::{entry, REPEATS};
+use zenj::brain::method::bars::Bars;
+use zenj::brain::method::SPECIAL;
 use zenj::brain::transition::{plan, Pair};
 use zenj::control::{Band, Knob};
 use zenj::music::Profile;
 use zenj::plan::{Move, Plan, Style};
+use zenj::sim::night::Outcome;
 
 /// The plan from `a` into `b`, armed as `a` begins.
 fn mix(a: &Profile, b: &Profile) -> Plan {
@@ -25,6 +29,8 @@ fn mix(a: &Profile, b: &Profile) -> Plan {
         night: 0.7,
         level: 1.0,
         early: true,
+        since: 0.0,
+        urban: false,
     })
 }
 
@@ -101,4 +107,83 @@ fn the_party_on_its_songs_as_measured() {
         "{styles:?}"
     );
     assert_clean(&o);
+}
+
+/// How each mix of the night `o` was made, in order: the name ZenJ gave it.
+fn methods(o: &Outcome) -> Vec<&'static str> {
+    let names = [
+        Style::Blend,
+        Style::Drums,
+        Style::Cut,
+        Style::EchoOut,
+        Style::FilterSweep,
+        Style::DoubleDrop,
+        Style::BassTease,
+        Style::LoopRoll,
+        Style::FakeOut,
+        Style::QuickCut,
+    ]
+    .map(Style::name);
+    let named = |line: &str| {
+        let (_, said) = line.split_once(": ")?;
+        let (name, _) = said.split_once(" at beat ")?;
+        names.into_iter().find(|n| *n == name)
+    };
+    o.log.iter().filter_map(|(_, line)| named(line)).collect()
+}
+
+/// **The special ways of mixing are chosen as the night runs, and stay
+/// special**: several of them come up, most mixes are ordinary, and no
+/// showpiece follows another.
+#[test]
+fn the_special_mixes_of_the_night() {
+    let o = ascent_night(
+        measured_tracks(),
+        ranking(),
+        None,
+        at(20, 0, 0),
+        at(3, 0, 0),
+        Vec::new(),
+    );
+    for (t, line) in o.log.iter().filter(|(_, l)| l.contains(" at beat ")) {
+        println!("{} {line}", t.format("%H:%M:%S"));
+    }
+    let made = methods(&o);
+    let count = |s: Style| made.iter().filter(|m| **m == s.name()).count();
+    let showpieces = [
+        Style::DoubleDrop,
+        Style::BassTease,
+        Style::LoopRoll,
+        Style::FakeOut,
+    ];
+    let counts = showpieces.map(|s| (s.name(), count(s)));
+    let quick = count(Style::QuickCut);
+    let special: usize = counts.iter().map(|c| c.1).sum::<usize>() + quick;
+    println!("{} mixes: {counts:?}, {quick} quick cuts", made.len());
+    let kinds = counts.iter().filter(|c| c.1 > 0).count();
+    assert!(kinds >= 3, "{counts:?}");
+    assert!((made.len() / 10..=made.len() / 3).contains(&special));
+    let shown = |m: &str| showpieces.iter().any(|s| s.name() == m);
+    assert!(!made.windows(2).any(|w| shown(w[0]) && shown(w[1])));
+    assert_clean(&o);
+}
+
+/// **Every special way of mixing has pairs on the night's songs**, and none
+/// is so common that it is no choice.
+#[test]
+fn every_special_way_has_its_pairs() {
+    let r = ranking();
+    let mut songs: Vec<_> = measured_tracks()
+        .into_iter()
+        .filter_map(|p| Some((r.rank_of(&p)?, p)))
+        .collect();
+    songs.sort_by_key(|(rank, _)| *rank);
+    let songs: Vec<_> = songs
+        .into_iter()
+        .map(|(rank, p)| (p, r.get(rank).is_some_and(Ranked::urban)))
+        .collect();
+    let bars = Bars::over(&songs);
+    let possible = SPECIAL.map(|s| (s.name(), bars.possible(s)));
+    println!("{} songs: {possible:?}", songs.len());
+    assert!(possible.iter().all(|(_, n)| *n >= 100), "{possible:?}");
 }

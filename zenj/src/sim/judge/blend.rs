@@ -1,6 +1,9 @@
 //! When each track comes in: a deck started under another heard starts on
 //! that one's bar and at one of its phrases' starts, or a four-bar phrase
-//! into one, and the two are heard together no longer than a long blend.
+//! into one — or, let in unheard, is first heard at one — and the two are
+//! heard together no longer than a long blend.
+
+use std::mem::take;
 
 use super::episode::Episode;
 use super::failure::{Failure, Rule};
@@ -20,12 +23,16 @@ pub const BLEND_BARS: f64 = 64.0;
 pub struct Blend {
     together: Episode,
     pair: (u8, u8),
+    /// Decks started off a phrase and not heard yet, each with the deck it was
+    /// started under: one heard first on a phrase was let in unheard before it.
+    early: Vec<(u8, u8, Failure)>,
 }
 
-/// How far apart two beats stand within a bar, `0..=2`.
-fn bar_apart(a: f64, b: f64) -> f64 {
-    let d = (a - b).rem_euclid(4.0);
-    d.min(4.0 - d)
+/// How far apart two beats stand within `bar` beats: a bar, or the loop one of
+/// them goes round when that is shorter.
+fn bar_apart(a: f64, b: f64, bar: f64) -> f64 {
+    let d = (a - b).rem_euclid(bar);
+    d.min(bar - d)
 }
 
 /// How far `beat` stands from a phrase's start, `bounds` being the starts,
@@ -45,6 +52,24 @@ fn phrase_apart(bounds: &[u32], beat: f64) -> f64 {
 }
 
 impl Blend {
+    /// Each deck let in unheard off a phrase, once it is heard or stopped:
+    /// told unless the deck it came in under is on a phrase then.
+    fn tell_early(&mut self, m: &Moment<'_>, out: &mut Vec<Failure>) {
+        let (settled, waiting) = take(&mut self.early)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(n, _, _)| m.deck(*n).heard() || !m.deck(*n).playing);
+        self.early = waiting;
+        for (n, under, off) in settled {
+            let o = m.deck(under);
+            let on = m
+                .profile(o)
+                .is_some_and(|q| phrase_apart(&q.boundaries(), o.beat) <= PHRASE_SLACK);
+            if !(on && m.deck(n).heard()) {
+                out.push(off);
+            }
+        }
+    }
+
     fn tell_long(&mut self, m: &Moment<'_>, out: &mut Vec<Failure>, close: bool) {
         let bar_ms = 4.0 * m.beat_ms();
         let s = match close {
@@ -81,7 +106,8 @@ impl Check for Blend {
             let (Some(p), Some(q)) = (m.profile(d), m.profile(o)) else {
                 continue;
             };
-            let off = bar_apart(d.beat, o.beat * octave(o, d));
+            let bar = o.round.map_or(4.0, |r| r.min(4.0));
+            let off = bar_apart(d.beat, o.beat * octave(o, d), bar);
             if off > BAR_SLACK {
                 out.push(Failure {
                     at: m.at,
@@ -95,7 +121,7 @@ impl Check for Blend {
             }
             let near = phrase_apart(&q.boundaries(), o.beat);
             if near > PHRASE_SLACK {
-                out.push(Failure {
+                let off = Failure {
                     at: m.at,
                     phase: m.phase,
                     rule: Rule::OffPhrase,
@@ -103,9 +129,14 @@ impl Check for Blend {
                         "{} started on beat {:.1} of {}, {near:.1} beats from a phrase",
                         p.title, o.beat, q.title
                     ),
-                });
+                };
+                match d.heard() {
+                    true => out.push(off),
+                    false => self.early.push((n, o.number, off)),
+                }
             }
         }
+        self.tell_early(m, out);
 
         let pair = m
             .pair()
@@ -122,6 +153,7 @@ impl Check for Blend {
     }
 
     fn finish(&mut self, m: &Moment<'_>, out: &mut Vec<Failure>) {
+        out.extend(self.early.drain(..).map(|(_, _, off)| off));
         self.tell_long(m, out, true);
     }
 }
@@ -199,5 +231,37 @@ mod tests {
                 "22:00:20.750 [the party] long blend: decks 1 and 2 heard together for 70 bars",
             ]
         );
+    }
+
+    /// **Started a bar early with its fader down and brought up on the
+    /// phrase: clean; brought up two bars past it: told.**
+    #[test]
+    fn let_in_unheard_it_is_judged_where_it_is_heard() {
+        let heard_at = |ms: f64| {
+            let mut r = rig();
+            r.run(29_995.0);
+            r.play(2, "b");
+            r.rb.decks[1].fader = 0.0;
+            r.run(ms);
+            r.rb.decks[1].fader = 1.0;
+            r.run(100.0);
+            r.rb.decks[0].playing = false;
+            r.run(1_000.0);
+            told(r)
+        };
+        assert!(heard_at(2_005.0).is_empty());
+        assert_eq!(
+            heard_at(6_005.0),
+            ["22:00:30.000 [the party] off the phrase: b title started on beat 60.0 of a title, 4.0 beats from a phrase"]
+        );
+    }
+
+    /// **Two decks are on one bar when they stand together in the shorter of
+    /// the bar and the loop one goes round.**
+    #[test]
+    fn a_bar_is_as_long_as_the_loop() {
+        assert_eq!(super::bar_apart(12.0, 9.0, 4.0), 1.0);
+        assert_eq!(super::bar_apart(12.0, 9.0, 1.0), 0.0);
+        assert_eq!(super::bar_apart(12.0, 9.25, 0.5), 0.25);
     }
 }

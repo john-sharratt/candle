@@ -40,7 +40,8 @@ rekordbox's Automix plays a playlist in order with a generic blend. ZenJ does wh
 2. **Chooses the next track for this moment**: what is playing and how it is landing, the time,
    who asked for what, and what is being said.
 3. **Chooses how to mix each pair**: where to leave and enter, on phrase boundaries; long blend with
-   a bass swap, quick cut on a drop, echo-out, filter sweep, loop roll.
+   a bass swap, cut, echo-out, filter sweep, and now and then something special: a double drop, a bass
+   tease, a loop roll, a fake-out, a quick cut (§5.3).
 4. **Makes moments**: the midnight countdown, a dedication, a sound effect on the right beat.
 5. **Reacts**: "more energy", "play one of Yen's", a request arriving, a person taking the decks.
 
@@ -521,6 +522,9 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    nothing that leads on), the ones that keep the mix smooth give way — a step too far in tempo or
    key is cut in, and a track may lie under the falling curve. The top eight, with their scores, go
    to Zen.
+   A candidate that a special way of mixing would bring in (§5.3) is worth up to 0.08 more
+   (`shortlist::W_TRICK`), enough to choose between two that fit alike, and the question says so beside
+   it — "a double drop would work".
 2. **Zen chooses.** It reads the shortlist with what only it has — the conversation, the moment, the
    note on a request, who has not heard one of theirs in a while — and picks one of it. It says why in
    one line for John, and one line for the room. The reason goes into the journal; the room's line
@@ -700,9 +704,10 @@ connects to the decks, and Zen is asked on a conversation of the rehearsal's own
 From both tracks' phrase maps and the energy step between them:
 
 - **out point** in the playing track and **in point** in the next, on phrase boundaries;
-- **style**: blend with a bass and treble swap (the common case), drums in for two keys that clash and
+- **style**, the best of every method scored on the pair (below): blend with a bass and treble swap (the
+  common case), drums in for two keys that clash and
   that a semitone does not put right,
-  cut on a lift in energy, echo-out, filter sweep;
+  cut on a lift in energy, echo-out, filter sweep, or one of the special ones;
 - **length** in bars, and the moves within it: when B's fader rises, when the bass swaps, when A's
   fader falls, which effect and when;
 - any **sample** fired, and on which beat.
@@ -722,6 +727,47 @@ The next is chosen for when the playing track may be left (`Night::leaves_at`).
 
 The plan is data — a list of `(bar, beat, action)` — written before it runs. So it can be shown,
 logged, overridden, and replayed in tests with no party and no rekordbox.
+
+**How a pair is mixed is a contest** (`brain::method`, 2026-12-26). Nothing is scripted and no pair is
+approved beforehand: when the next is known, every method that can mix the two is scored on them from
+what was measured of both, and the best is taken. The ordinary methods (`method::ordinary`) are always in
+it, scoring 0.8 at most, so there is always a clean way to mix. The special ones:
+
+| Method | What the room hears | What it needs |
+|---|---|---|
+| **Double drop** (`double_drop`) | the next runs under the playing one's build, its bass out, and both drop on one beat; eight bars together, then the old one fades | tempos within 4%, keys that mix or a semitone puts right, a chorus that lands harder than its build in each, not both sung |
+| **Bass tease** (`bass_tease`) | in a long blend the bass is lent to the next for two bars, taken back, then given | a blend of 16 bars or more, bass in both where it is lent |
+| **Loop roll** (`loop_roll`) | the playing song caught in a loop that is halved and halved again, thinning out, into the next's drop | tempos close, a drop in the next |
+| **Fake-out** (`fake_out`) | the playing song builds to its chorus, a beat of nothing, and the next's chorus in its place | 110 BPM or more, tempos within 6%, a chorus in each that lands |
+| **Quick cut** (`quick_cut`) | a verse and a hook, then the next on the one | both R&B or hip hop, tempos within 8%, a phrase or four bars into one between 75 s and 165 s with no line running on |
+
+- **Each says how well the pair suits it**, 0 to 1 (`Offer::fit`), from the two songs' beats, bass, choruses,
+  voices, keys and tempos. A next let in part way through must have 64 bars left to play.
+- **The bar is the music's own** (`method::bars`). Each method's fits over every two ranked songs within twenty
+  places of each other are kept, and a pair is in only when it is among the best share of them: 3% of all
+  the pairs for a double drop and a fake-out, 6% a loop roll, 10% a bass tease, 25% a quick cut, and never
+  the worst quarter of those it can mix. New songs move the bar and nobody sets it. Of the pairs of the 441
+  songs measured a double drop can mix 1021, a fake-out 3553, a loop roll 1309, a bass tease 197 and
+  a quick cut 241 (`tests/measured.rs`, which also counts a whole night: 24 special mixes in 142).
+- **The share follows the night** (`method::moment`): the big ones open with the energy the curve asks for.
+- **A method used is closed, and comes back little by little** (`method::used`): for a third of its rest
+  not at all, then its share grows to the whole of it by the end — 45 minutes for a double drop, 40 a
+  fake-out, 25 a loop roll, 20 a bass tease, 6 a quick cut. No two but quick cuts come one after the other,
+  whichever they are.
+- **It scores from 0.6 at the edge of its share to 1 at the best pair there is**, so one that only just
+  qualifies gives way to a good blend, and an outstanding one beats it.
+- **The song is heard first.** A song itself let in part way through is left to no special method until 75
+  s after (`Pair::since`).
+- **A next that comes in at once is started a bar early with its fader down**, so it is in time and its first
+  beat is heard whole.
+- **The playing deck's loop turns its beat back, and the plan runs by that beat**: `Runner::beat` counts
+  straight through it, a whole loop each time round, however short the loop has become.
+- **It says what it weighed.** The night's log has every mix with its scores: `double drop at beat 480: both
+  drop on beat 512 [double drop 0.92, blend 0.75, fake-out held back]`; held back is one the pair could be
+  mixed by whose bar it does not reach just now.
+
+The midnight track is left out of it: its handover is timed to the drop. So is `zenj_mix`, which mixes
+now.
 
 **A blend is mixed the way DJs mix one** (`brain::transition`, 2026-12-02). What the craft and the
 research agree on:
@@ -808,7 +854,8 @@ research agree on:
   out, so there is no key to clash with; bass and treble swap on the phrase; A's mids are out a bar
   after it; and B's melody comes in as they go, or as its loop is left when that had to have them out.
   16 bars at most. The midnight track has no loop to
-  hold it back, so a clash there is echoed out, B in whole on the one.
+  hold it back, so a clash there is echoed out, B in whole on the one. Nor is there a ride for the
+  two to meet in the middle on, so one more than 8% off the playing tempo is swept in at its own.
 - **Tempo and key barely move.** In those mixes 86.1% of tempo changes were under 5% and only 2.5% of
   tracks were transposed, so a key is moved only out of a clash, and by one semitone. The next is
   synced and key locked (`Move::KeyLock`, pressed only when rekordbox's lamp says it is off). A pair up to 8% apart in tempo is blended: 94.5% of those tempo

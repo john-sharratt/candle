@@ -50,6 +50,37 @@ pub struct Runner {
     start: Option<(f64, u8)>,
     /// What each knob was last sent.
     sent: BTreeMap<Knob, f32>,
+    /// The playing deck's loop, once the plan has set one.
+    round: Option<Round>,
+}
+
+/// A loop on the deck a plan runs by, counted straight through: each time
+/// round takes that deck's beat back, and the plan's goes on.
+#[derive(Debug, Clone, Copy)]
+struct Round {
+    /// The loop's length, in beats.
+    len: f64,
+    /// The deck's beat as last read.
+    last: f64,
+    /// The beats it has gone back, in all.
+    back: f64,
+}
+
+/// The least a deck's beat goes back that is its loop come round, in beats:
+/// under it, the reader's own unsteadiness.
+const CAME_ROUND: f64 = 0.25;
+
+impl Round {
+    /// The plan's beat with the deck on `beat`, however late in the pass it
+    /// is read: a loop goes back by its whole length.
+    fn on(&mut self, beat: f64) -> f64 {
+        let gone = self.last - beat;
+        if gone > CAME_ROUND {
+            self.back += (gone / self.len).ceil() * self.len;
+        }
+        self.last = beat;
+        beat + self.back
+    }
 }
 
 impl Runner {
@@ -68,6 +99,7 @@ impl Runner {
             entries: BTreeMap::new(),
             start,
             sent: BTreeMap::new(),
+            round: None,
         }
     }
 
@@ -91,15 +123,16 @@ impl Runner {
     }
 
     /// The beat the plan runs by, as `snap` has it: its playing deck's, which
-    /// rekordbox may make another's follower part way through a blend; the
-    /// plan's end once that deck has stopped under it with the next one
-    /// playing, so what was left of the plan is done at once; and the deck on
-    /// air's after its end.
-    pub fn beat(&self, snap: &Snapshot) -> Option<f64> {
+    /// rekordbox may make another's follower part way through a blend, counted
+    /// straight through a loop the plan set on it; the plan's end once that
+    /// deck has stopped under it with the next one playing, so what was left
+    /// of the plan is done at once; and the deck on air's after its end.
+    pub fn beat(&mut self, snap: &Snapshot) -> Option<f64> {
         let plays = |n| snap.deck(n).filter(|d| d.playing);
         if self.ran_to < self.plan.end {
             if let Some(d) = plays(self.plan.from_deck) {
-                return d.beat;
+                let beat = d.beat?;
+                return Some(self.round.as_mut().map_or(beat, |r| r.on(beat)));
             }
             if plays(self.plan.to_deck).is_some() {
                 return Some(self.plan.end);
@@ -209,7 +242,14 @@ impl Runner {
                         beats: beats.max(f64::EPSILON),
                     });
                 }
-                Move::Press { button } if zenj => out.push(Send::Press(button)),
+                Move::Press { button } if zenj => {
+                    if button == Button::LoopHalf(self.plan.from_deck) {
+                        if let Some(r) = self.round.as_mut() {
+                            r.len /= 2.0;
+                        }
+                    }
+                    out.push(Send::Press(button));
+                }
                 Move::Stop { deck: d } if zenj => {
                     if deck.deck(d).is_some_and(|x| x.playing) {
                         out.push(Send::Press(Button::Play(d)));
@@ -237,6 +277,13 @@ impl Runner {
                     self.seeks.push(Seek::new(d, beat as f64, now));
                 }
                 Move::Loop { deck: d, beats } if zenj => {
+                    if d == self.plan.from_deck {
+                        self.round = Some(Round {
+                            len: f64::from(beats),
+                            last: beat,
+                            back: 0.0,
+                        });
+                    }
                     if deck.deck(d).is_some_and(|x| !x.lamps.loop_active) {
                         out.push(Send::Press(Button::AutoLoop(d)));
                         let mut n = 4;
@@ -347,14 +394,16 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::brain::transition::{plan, Pair};
+    use crate::brain::method::fixture::{dropper, pair};
+    use crate::brain::method::offer;
+    use crate::brain::transition::{build, plan, Pair};
     use crate::control::Band;
     use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
     use crate::hands::Combos;
     use crate::midi::{Reading, Touch};
     use crate::music::track::fixture::club;
-    use crate::plan::Step;
+    use crate::plan::{Step, Style};
 
     fn snapshot(a_playing: bool, b_playing: bool, b_bpm: f32) -> Snapshot {
         let deck = |n, playing, bpm| Deck {
@@ -400,6 +449,8 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();
@@ -463,6 +514,36 @@ mod tests {
         assert!(r.done());
     }
 
+    /// **A loop on the playing deck does not hold the plan back**: its beat
+    /// goes back each time round, by less as the loop is halved, and the
+    /// plan's goes straight on.
+    #[test]
+    fn a_loop_on_the_playing_deck_is_counted_through() {
+        let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "8A"));
+        let pair = pair(&a, &b);
+        let o = offer(Style::LoopRoll, &pair).unwrap();
+        let p = build(&pair, o.style, o.why, o.start, o.len, &o.enter);
+        assert_eq!(p.start, 384.0);
+        let mut r = Runner::new(p, 300.0);
+        let mut h = mixing();
+        let mut on = |deck: f64| {
+            let mut s = snapshot(true, false, 128.0);
+            s.decks[0].beat = Some(deck);
+            let beat = r.beat(&s).unwrap();
+            (beat, r.tick(beat, 0.0, &s, &mut h))
+        };
+        let (_, set) = on(368.1);
+        assert!(set.contains(&Send::Press(Button::AutoLoop(1))));
+        assert_eq!(on(371.9).0, 371.9);
+        assert!((on(368.2).0 - 372.2).abs() < 1e-9);
+        assert!((on(371.9).0 - 375.9).abs() < 1e-9);
+        let (beat, halved) = on(368.6);
+        assert!((beat - 376.6).abs() < 1e-9);
+        assert!(halved.contains(&Send::Press(Button::LoopHalf(1))));
+        assert!((on(369.9).0 - 377.9).abs() < 1e-9);
+        assert!((on(368.1).0 - 378.1).abs() < 1e-9);
+    }
+
     /// **A plan runs by its playing deck's beat**, whichever deck rekordbox
     /// has made the master; to its end at once when that deck runs out under
     /// it; and by the deck on air after its end.
@@ -479,6 +560,8 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         });
         let end = p.end;
         let mut r = Runner::new(p, 100.0);
@@ -511,6 +594,8 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         });
         let step = |at| Step {
             at,
@@ -546,6 +631,8 @@ mod tests {
                 night: 0.5,
                 level: 1.0,
                 early: false,
+                since: 0.0,
+                urban: false,
             });
             let s = snapshot(true, playing, 128.0);
             let sends = Runner::new(p, 100.0).tick(208.0, 0.0, &s, &mut mixing());
@@ -588,6 +675,8 @@ mod tests {
                 night: 0.5,
                 level: 1.0,
                 early: false,
+                since: 0.0,
+                urban: false,
             }),
             100.0,
         );
@@ -621,6 +710,8 @@ mod tests {
                 night: 0.5,
                 level: 1.0,
                 early: false,
+                since: 0.0,
+                urban: false,
             });
             p.steps = vec![
                 Step {
@@ -663,6 +754,8 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         });
         let step = |at, act| Step { at, act };
         p.steps = vec![
@@ -711,6 +804,8 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         });
         p.steps = vec![Step {
             at: 104.0,
@@ -754,6 +849,8 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
+            since: 0.0,
+            urban: false,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();

@@ -72,12 +72,32 @@ pub enum Style {
     EchoOut,
     /// The playing one is filtered away, then the next starts.
     FilterSweep,
+    /// Both play together, their drops on one beat.
+    DoubleDrop,
+    /// A blend whose bass is lent to the next and taken back before it swaps.
+    BassTease,
+    /// The playing one looped ever shorter, then the next on its drop.
+    LoopRoll,
+    /// A beat of nothing where the playing one's chorus was due, then the
+    /// next's.
+    FakeOut,
+    /// The next cut in on the one after the playing one's hook.
+    QuickCut,
 }
 
 impl Style {
     /// Whether the two tracks play together for the length of the mix.
     pub fn lays(self) -> bool {
-        matches!(self, Style::Blend | Style::Drums)
+        matches!(
+            self,
+            Style::Blend | Style::Drums | Style::DoubleDrop | Style::BassTease
+        )
+    }
+
+    /// Whether the next is laid under the playing one with its melody up, so
+    /// that a key a semitone puts right is put right.
+    pub fn sings_along(self) -> bool {
+        self.lays() && self != Style::Drums
     }
 
     pub fn name(self) -> &'static str {
@@ -87,6 +107,11 @@ impl Style {
             Style::Cut => "cut",
             Style::EchoOut => "echo out",
             Style::FilterSweep => "filter sweep",
+            Style::DoubleDrop => "double drop",
+            Style::BassTease => "bass tease",
+            Style::LoopRoll => "loop roll",
+            Style::FakeOut => "fake-out",
+            Style::QuickCut => "quick cut",
         }
     }
 }
@@ -120,6 +145,17 @@ impl Plan {
             .iter()
             .find_map(|s| match s.act {
                 Move::Nudge { semitones, .. } => Some(semitones),
+                _ => None,
+            })
+            .unwrap_or(0)
+    }
+
+    /// The beat of its own the next is let in on.
+    pub fn entered(&self) -> u32 {
+        self.steps
+            .iter()
+            .find_map(|s| match s.act {
+                Move::Seek { deck, beat } if deck == self.to_deck => Some(beat),
                 _ => None,
             })
             .unwrap_or(0)

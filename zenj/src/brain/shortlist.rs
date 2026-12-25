@@ -16,9 +16,10 @@ use serde::Serialize;
 
 use super::ambience::tagged;
 use super::budget::Budget;
-use super::transition::tempo_gap;
+use super::transition::{tempo_gap, NUDGED};
 use crate::ascent::{Priority, Ranking};
 use crate::music::{Profile, TrackId};
+use crate::plan::Style;
 
 /// The widest tempo gap a candidate may have, allowing half and double time.
 pub const TEMPO_MAX: f32 = 0.06;
@@ -55,9 +56,6 @@ pub const PACE_SPAN: f32 = 20.0;
 /// a high priority.
 const W_TEMPO: f32 = 0.25;
 const W_KEY: f32 = 0.25;
-/// The key fit of a clash a semitone puts right: under every key that mixes
-/// as it is, over a lift.
-const NUDGED: f32 = 0.7;
 const W_ENERGY: f32 = 0.30;
 /// The pace's weight, in the energy's place: the ranking is the night's
 /// shape, so it leads the taste and the balance.
@@ -70,6 +68,9 @@ const W_LIKE_NOW: f32 = 0.10;
 /// be taken over its neighbours that mix as well, never over a request, nor
 /// over one that mixes when it does not.
 const W_WANTED: f32 = 0.20;
+/// What opening a special method on the playing track is worth at its best
+/// (`Night::shortlist`): it settles between songs that fit alike.
+pub const W_TRICK: f32 = 0.08;
 /// The bonus for a track every person likes.
 const BOTH: f32 = 0.08;
 
@@ -85,7 +86,7 @@ pub struct Moment<'a> {
     /// doors, none after.
     pub tags: &'a [String],
     pub played: &'a HashSet<TrackId>,
-    /// The artists of the last tracks, newest first.
+    /// The artists of the last [`ARTIST_GAP`] tracks, newest first.
     pub recent_artists: &'a [String],
     /// Requested tracks and their urgency, `0..=1`.
     pub requests: &'a HashMap<TrackId, f32>,
@@ -143,6 +144,8 @@ pub struct Scored {
     pub like_now: f32,
     /// Its priority: 1 when it is high.
     pub wanted: f32,
+    /// The special method it opens on the playing track (`method`), if one.
+    pub trick: Option<Style>,
 }
 
 /// Why a candidate is out.
@@ -182,7 +185,7 @@ fn barred(c: &Profile, m: &Moment<'_>) -> Option<Out> {
     if m.pace.is_some_and(|p| p.ranking.rank_of(c).is_none()) {
         return Some(Out::Unranked);
     }
-    let recent = &m.recent_artists[..m.recent_artists.len().min(ARTIST_GAP)];
+    let recent = m.recent_artists;
     if c.artists
         .iter()
         .any(|a| recent.iter().any(|r| r.eq_ignore_ascii_case(a)))
@@ -319,6 +322,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         owed,
         like_now,
         wanted,
+        trick: None,
     })
 }
 

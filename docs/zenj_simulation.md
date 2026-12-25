@@ -107,7 +107,8 @@ bass clash, key clash — a deck with its mids out is in no key), `idle` (ran ou
 loop, a band of the EQ left turned on the deck alone on air for eight bars, after the end), `choices` (repeat, same
 song, same artist, off the curve, mood swing, tempo leap, wrong way, early peak, wind-down rise; on a
 night walking a ranking a ranked track is judged by its step along it, not by the curve), `blend` (off the
-bar, off the phrase, long blend), `midnight`, `ambience` (genre, over the background). A condition that
+bar — or the loop the other goes round, when shorter — off the phrase, judged where it is first heard when
+it was let in unheard, long blend), `midnight`, `ambience` (genre, over the background). A condition that
 must last to be a fault — a silence of a beat, a trainwreck of a beat, two basslines for two bars — is
 an `Episode`, told once from when it began with its length. Every fault ZenJ says, and Automix taken
 over, is a failure too.

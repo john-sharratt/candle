@@ -56,6 +56,9 @@ pub struct Sound {
     loud: f32,
     /// The track's fullest held mids: the 90th percentile of its beats'.
     fullest: f32,
+    /// The track's fullest bass: the 90th percentile of its beats'.
+    #[serde(default)]
+    deepest: f32,
 }
 
 fn percentile(mut v: Vec<f32>, p: f32) -> f32 {
@@ -109,12 +112,19 @@ impl Sound {
             0.5,
         );
         let fullest = percentile(beats.iter().map(|b| f32::from(b.held)).collect(), 0.9);
+        let deepest = percentile(beats.iter().map(|b| f32::from(b.low)).collect(), 0.9);
         Sound {
             beats,
             voice: Vec::new(),
             loud,
             fullest,
+            deepest,
         }
+    }
+
+    /// The track's fullest bass, `0..=255`.
+    pub fn deepest(&self) -> f32 {
+        self.deepest
     }
 
     /// This sound, sung over `stretches`, in milliseconds, of a track on

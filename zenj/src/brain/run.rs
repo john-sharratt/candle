@@ -469,7 +469,7 @@ impl Brain {
                 let said = match self.mix_now() {
                     Ok((line, plan)) => {
                         self.events.push_at(now, Kind::Transition, line.clone());
-                        self.night.armed(&plan);
+                        self.night.armed(&plan, now);
                         self.night
                             .choose(plan.to.clone(), "asked to be mixed now".into());
                         self.mixing = Some(plan.to);
@@ -809,6 +809,8 @@ impl Brain {
             night: self.night.curve.target(clock::now()),
             level: self.night.ambience.level_at(clock::now()),
             early: true,
+            since: 0.0,
+            urban: false,
         });
         let line = format!(
             "{} → {}: {} from beat {:.0} to {:.0}, in {:.0} s — {}",
@@ -1419,8 +1421,10 @@ impl Brain {
                             .is_some_and(|l| l.again(&next.track, beat, at));
                     let plan = match first || again {
                         true => {
-                            let known = self.known.profile(&next.track);
-                            let sound = known.map(|p| p.sound).unwrap_or_default();
+                            let sound = |id: &TrackId| {
+                                let known = self.known.profile(id);
+                                known.map(|p| p.sound).unwrap_or_default()
+                            };
                             self.night.plan_next(idle, beat, bpm, now, sound)
                         }
                         false => None,
@@ -1443,7 +1447,7 @@ impl Brain {
                             }
                         };
                         self.events.push_at(now, Kind::Transition, line);
-                        self.night.armed(&p);
+                        self.night.armed(&p, now);
                         *landing = self.night.lands(&next.track, now).then(|| Landing {
                             track: next.track.clone(),
                             start: p.start,
