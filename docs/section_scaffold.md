@@ -104,7 +104,7 @@ had, so the calibrations asked of each section stand.
 
 When a range is laid out, each placed section whose record gives it a header is
 given a **head**: the whole chunks that hold its header's tokens, on the KV
-layers the trunk reads, K and V, computed on the slot's run and laid over the
+layers the model reads with, K and V, computed on the slot's run and laid over the
 stored rows (`candle-conversation/src/scheduler/section_heads/`,
 `HeadRead::Header`). The index page is the stored one.
 
@@ -170,22 +170,23 @@ against 38% as it stands. The live header helps only a body sealed behind it.
 
 ### 4.3 What the header says
 
-The first four questions, near and far (8 cases), each header ending in the
-names its section defines:
+Seven questions, near and far (14 cases), each header ending in the names its
+section defines:
 
-| The header says | Read live | Named | Named in the finished answer |
-|---|---|---:|---:|
-| (stored as it stands) | nothing | 19% | 12% |
-| the file's opening comment, scopes | 128 | 56% | 25% |
-| the opening comment, bare names | 160 | 50% | 38% |
-| a 48-token line the model writes | 160 | 44% | 38% |
-| **a 128-token paragraph the model writes** | 256 | **75%** | **75%** |
-| (as it stands, 1,024 tokens live) | 1,024 | 69% | 50% |
+| The header says | Read live | Named | Named in the finished answer | Live |
+|---|---|---:|---:|---:|
+| (stored as it stands) | nothing | 38% | 17% | 4.0 s |
+| the file's opening comment, scopes | 128 | 55% | 32% | 5.5 s |
+| the opening comment, bare names | 160 | 45% | 38% | 6.4 s |
+| a 48-token line the model writes | 160 | 50% | 37% | 5.9 s |
+| **a 128-token paragraph the model writes** | 256 | **69%** | **67%** | **4.9 s** |
+| (as it stands, 1,024 tokens live) | 1,024 | 67% | 37% | 13.7 s |
 
-The paragraph is better than the stored sections on 6 of the 8 cases and worse
-on none (+56 points, standard error 15), and its answers reason with the fewest
-second thoughts (2.8 an answer against 7.6). A paragraph says what a section
-calls and is called by; a line has room for what it is.
+The paragraph is better than the stored sections on 7 of the 14 cases and worse
+on 1 (+31 points, standard error 13), and its answers reason with the fewest
+second thoughts (3.1 an answer against 8.2). A paragraph says what a section
+calls and is called by; a line has room for what it is. The trial ended at 14
+cases when the build under test was replaced by the one that seals this way.
 
 ### 4.4 A scaffold at the seal
 
@@ -200,7 +201,7 @@ section behind its listings and its file, as before.
 ### 4.5 The head this replaces
 
 Before headers, the first 1,024 tokens of every placed section were read live on
-every trunk KV layer (2026-12-24). On eleven hard cases it named 11 of 11 where
+every KV layer the model reads with (2026-12-24). On eleven hard cases it named 11 of 11 where
 the stored sections named 0 of 4; on the light battery's 120 questions it scored
 47.2% against 40.8% the same day, with an answer taking 388 s against 168 s, and
 118 s once a range's turnover was bounded. It re-read about a third of every
