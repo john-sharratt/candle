@@ -216,6 +216,32 @@ fn artists_agree(ours: &str, theirs: &str) -> bool {
         .any(|a| !a.is_empty() && all.contains(&format!(" {a} ")))
 }
 
+/// Whether `theirs` is led by an artist of `ours`: another's remake or remix
+/// names ours after its own.
+fn led_by(ours: &str, theirs: &str) -> bool {
+    let first = theirs.split(',').next().unwrap_or("");
+    artists_agree(first, ours) || artists_agree(ours, first)
+}
+
+/// How many artists of `ours` neither the artists nor the title of `c` name:
+/// one title is given to a cut for each guest on it.
+fn unnamed(ours: &Cut, c: &Cut) -> usize {
+    let all = format!("{} {}", c.artist, c.title);
+    let word = |s: &str| -> String {
+        let words = folded(s);
+        let words = words.split(|c: char| !c.is_alphanumeric());
+        words
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let all = format!(" {} ", word(&all));
+    let artists = ours.artist.split(',').filter(|a| !a.trim().is_empty());
+    artists
+        .filter(|a| !all.contains(&format!(" {} ", word(a))))
+        .count()
+}
+
 /// Whether two tempos are one, read at half or double of each other too;
 /// true when either is not known.
 fn tempos_agree(a: Option<f32>, b: Option<f32>) -> bool {
@@ -229,7 +255,9 @@ fn tempos_agree(a: Option<f32>, b: Option<f32>) -> bool {
 
 /// Which of `cuts` is `ours`: a longer cut of its mix, the shortest there is
 /// of those named one, unless ours is one itself; else the same recording;
-/// else the same mix, the nearest in length within [`NEAR_MS`]. A track of a
+/// else the same mix, the nearest in length within [`NEAR_MS`]. A track that
+/// another artist leads is no other cut of ours, nor ours by its length
+/// alone; of two the same, the one naming more of our artists is. A track of a
 /// mixed album is none of them, unless ours is one.
 pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
     let (title, v) = (normal(&folded(&ours.title)), Version::of(&ours.title));
@@ -244,15 +272,19 @@ pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
     let of_mix = || of_song.iter().filter(|(_, w)| w.mix == v.mix);
     let same = of_mix()
         .filter(|(c, _)| apart(c) <= LENGTH_SLACK_MS)
-        .chain(of_song.iter().filter(|(c, _)| apart(c) <= ALIKE_MS))
+        .chain(
+            (of_song.iter())
+                .filter(|(c, _)| apart(c) <= ALIKE_MS && led_by(&ours.artist, &c.artist)),
+        )
         .map(|(c, _)| *c)
-        .min_by_key(|c| apart(c));
+        .min_by_key(|c| (unnamed(ours, c), apart(c)));
     let radio = v.says(&["radio"]);
     let longer = of_mix()
         .filter(|_| !v.says(&["extended"]))
         .filter(|(_, w)| w.says(&LONGER) || (radio && !w.says(&["radio"])))
         .filter(|(c, _)| c.length_ms >= ours.length_ms + LONGER_BY_MS && c.length_ms <= LONGEST_MS)
         .filter(|(c, _)| tempos_agree(ours.bpm, c.bpm))
+        .filter(|(c, _)| led_by(&ours.artist, &c.artist))
         // One named extended before another that is only longer.
         .min_by_key(|(c, w)| (!w.says(&["extended", "12"]), c.length_ms))
         .map(|(c, _)| *c);
@@ -267,6 +299,7 @@ pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
     of_mix()
         .map(|(c, _)| *c)
         .filter(|c| apart(c) <= NEAR_MS && tempos_agree(ours.bpm, c.bpm))
+        .filter(|c| led_by(&ours.artist, &c.artist))
         .min_by_key(|c| apart(c))
         .map(|cut| Taken {
             cut,
@@ -385,6 +418,32 @@ mod tests {
             ];
             assert_eq!(choose(&ours, &cuts).unwrap().why, why, "{bpm} {s}");
         }
+    }
+
+    /// **Another artist's remake or remix is not ours**, as long as ours or
+    /// longer (TIDAL, 2026-12-25); of two cuts as long, the one with our guests
+    /// on it is.
+    #[test]
+    fn anothers_remake_is_not_ours() {
+        let ours = cut("Gypsy Woman - Radio Edit", "Crystal Waters", 217);
+        let remake = cut("Gypsy Woman", "Moji, Crystal Waters", 244);
+        assert_eq!(taken(&ours, &[remake]).map(|t| t.1), None);
+        let ours = cut("Pony - Ride It Mix", "Ginuwine", 305);
+        let remix = cut(
+            "Pony (Jump On It) (Sick Individuals Remix)",
+            "Tough Love, Ginuwine",
+            306,
+        );
+        assert_eq!(taken(&ours, &[remix]), None);
+        let ours = cut(
+            "Loyal (feat. Lil Wayne & Tyga)",
+            "Chris Brown, Lil Wayne, Tyga",
+            264,
+        );
+        let east = "Loyal (East Coast Version) (feat. Lil Wayne & French Montana)";
+        let west = "Loyal (West Coast Version) (feat. Lil Wayne & Tyga)";
+        let cuts = [cut(east, "Chris Brown", 264), cut(west, "Chris Brown", 265)];
+        assert_eq!(taken(&ours, &cuts), Some((cuts[1].path.clone(), Why::Same)));
     }
 
     /// **A radio edit gives way to the full song**, however that is titled.

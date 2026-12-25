@@ -238,7 +238,8 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    length and the tempo rekordbox's list shows: **a longer cut of the same mix** when there is one,
    20 s longer or more, at the same tempo and under 12 min; else the same recording, within 3 s;
    else the same mix within 30 s, said to be only the nearest. Another remix, a live take, a cover,
-   an instrumental or a mixed album's stretch is never taken for a song that is none. It is gentle —
+   an instrumental or a mixed album's stretch is never taken for a song that is none, nor a remake or
+   remix another artist leads; what a song was mirrored as by an older rule is looked for again. It is gentle —
    1 s after each song, 30 s after every 40, nothing while a deck plays — and what each song became
    is kept in `mirror.json` beside the library, so asked again it goes on where it was. At the end
    the playlist is read back, and what is not in it is added once more.

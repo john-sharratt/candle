@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
+use std::slice;
 
 use serde::{Deserialize, Serialize};
 
@@ -175,8 +176,11 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
     let (mut missing, mut faults) = (Vec::new(), 0);
     let mut asked = 0;
     for song in &ours {
-        let kept = mirror.0.get(&song.path).cloned();
-        if kept.as_ref().is_some_and(|p| there.contains(&p.cut.path)) {
+        // One no longer taken for the song is looked for again.
+        let still = |p: &Placed| choose(song, slice::from_ref(&p.cut)).is_some();
+        let kept = mirror.0.remove(&song.path).filter(still);
+        if let Some(p) = kept.clone().filter(|p| there.contains(&p.cut.path)) {
+            mirror.0.insert(song.path.clone(), p);
             continue;
         }
         while !g.idle() {
@@ -426,6 +430,26 @@ mod tests {
         assert!(said.starts_with("done: 3 of 4"), "{said}");
         assert_eq!(again.list, ["t1x", "t2", "t3"]);
         assert_eq!(again.searched.len(), 4);
+    }
+
+    /// **What is no longer taken for a song is looked for again**, though the
+    /// playlist holds it.
+    #[test]
+    fn a_wrong_choice_is_made_again() {
+        let mut f = songs();
+        f.ours.truncate(1);
+        f.list = vec!["t9".into()];
+        let wrong = Placed {
+            ours: f.ours[0].clone(),
+            cut: cut("One (Live)", 200, "t9"),
+            why: Why::Same,
+            same: None,
+            words: "A One".into(),
+        };
+        let kept = Mirror([("s1".to_string(), wrong)].into());
+        let said = mirror(&mut f, kept).unwrap();
+        assert!(said.starts_with("done: 1 of 1"), "{said}");
+        assert_eq!(f.kept.0["s1"].cut.path, "t1x");
     }
 
     /// **Songs that fail in a row end it.**
