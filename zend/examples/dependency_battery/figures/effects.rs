@@ -4,7 +4,7 @@
 
 use crate::figures::forest::{self, Frame, Row};
 use crate::figures::table::Table;
-use crate::figures::text::{p_value, signed};
+use crate::figures::text::{over, p_value, signed};
 
 /// `fig_9_12_2_effects.csv`'s contrasts as rows, strong where the Holm
 /// p-value is below 0.05.
@@ -39,7 +39,7 @@ fn interval(r: &Row) -> String {
 }
 
 /// A family of contrasts as a forest titled `title`.
-fn family_svg(title: &str, rows: &[Row], questions: u32) -> String {
+fn family_svg(title: &str, rows: &[Row], questions: &str) -> String {
     let described: Vec<String> = rows
         .iter()
         .map(|r| format!("{} ({}), {}", r.label, r.sub, interval(r)))
@@ -62,13 +62,24 @@ fn family_svg(title: &str, rows: &[Row], questions: u32) -> String {
     )
 }
 
-/// Figure 9.12-2: the pre-registered family.
-pub fn contrasts_svg(rows: &[Row], questions: u32) -> String {
+/// The paired questions `t`'s contrasts are over, counted from every
+/// contrast's row (`text::over`).
+pub fn paired_questions(t: &Table) -> anyhow::Result<String> {
+    let counts = t
+        .records()
+        .map(|r| Ok(r.num("questions")? as u32))
+        .collect::<anyhow::Result<Vec<u32>>>()?;
+    Ok(over(counts))
+}
+
+/// Figure 9.12-2: the pre-registered family, over `questions` paired
+/// questions.
+pub fn contrasts_svg(rows: &[Row], questions: &str) -> String {
     family_svg("What each part of the memory buys", rows, questions)
 }
 
 /// Figure 9.12-2b: the secondary family, the memory against the baselines.
-pub fn secondary_svg(rows: &[Row], questions: u32) -> String {
+pub fn secondary_svg(rows: &[Row], questions: &str) -> String {
     family_svg("The memory against the baselines", rows, questions)
 }
 
@@ -138,7 +149,8 @@ mod tests {
         assert_eq!(rows[0].sub, "C1 \u{2212} A1 · Holm p = 1.8e-15");
         assert_eq!((rows[0].strong, rows[1].strong), (true, false));
         assert_eq!(rows[1].label, "The seed files");
-        let out = contrasts_svg(&rows, 128);
+        assert_eq!(paired_questions(&t).unwrap(), "128");
+        let out = contrasts_svg(&rows, "128");
         assert!(out.contains(
             "aria-label=\"The effect of each contrast on mean recall over 128 paired questions, with its 95% \
              bootstrap interval and Holm-corrected Wilcoxon p-value: The memory (C1 \u{2212} A1 · Holm p = 1.8e-15), \
@@ -157,11 +169,28 @@ mod tests {
         .unwrap();
         let rows = contrast_rows(&t).unwrap();
         assert_eq!(rows[0].sub, "C1 \u{2212} T1 · Holm p = 0.002");
-        let out = secondary_svg(&rows, 128);
+        let out = secondary_svg(&rows, &paired_questions(&t).unwrap());
         assert!(out.contains(">The memory against the baselines</text>"));
         assert!(out.contains(">Provenance memory against tool use</text>"));
         assert!(!out.contains("What each part of the memory buys"));
         assert!(!out.contains("\n\n"));
+    }
+
+    /// **A family's label counts every contrast's paired questions**, not
+    /// the first contrast's: one tested over fewer widens it to a range.
+    #[test]
+    fn the_label_counts_every_contrasts_questions() {
+        let t = Table::parse(
+            "contrast,arm,against,questions,effect,lo,hi,p,p_holm\n\
+             \"The memory\",C1,A1,128,0.36,0.3,0.42,1e-16,1.83e-15\n\
+             \"The seed files\",C1,C0,97,0.004,-0.027,0.035,0.67,0.67\n",
+        )
+        .unwrap();
+        let questions = paired_questions(&t).unwrap();
+        assert_eq!(questions, "97 to 128");
+        let out = contrasts_svg(&contrast_rows(&t).unwrap(), &questions);
+        assert!(out.contains("on mean recall over 97 to 128 paired questions, with"));
+        assert!(out.contains("points · 97 to 128 questions · 95% interval"));
     }
 
     #[test]

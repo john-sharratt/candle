@@ -9,6 +9,8 @@
 //! the reprojection queued on the committed `</think>` is recorded one token
 //! on, so the answer's first token is read at `think + 1`.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
 /// One projection point as the placements route answers it.
@@ -35,7 +37,11 @@ pub struct Piece {
 pub struct Placement {
     /// The points recorded for the turn.
     pub points: usize,
-    /// Points selected inside the think block, after the opening.
+    /// Re-selections inside the think block: its points, after the opening
+    /// and before the reasoning's last token, that placed other files than the
+    /// point before them. A point is recorded at every boundary and every
+    /// layout whether or not it chose anything new, so a turn held through
+    /// its reasoning records points there and re-selects at none of them.
     pub in_thinking: usize,
     /// An answer file placed by the opening projection.
     pub opening: bool,
@@ -92,6 +98,37 @@ pub fn placed_files(point: &Point) -> Vec<String> {
     out
 }
 
+/// The points of `points` inside a think block of `think` tokens — after the
+/// opening, before the reasoning's last token — that placed other files than
+/// the point before them: the re-selections the reasoning drove.
+pub fn reselections(points: &[Point], think: u32) -> usize {
+    let placed = |p: &Point| -> BTreeSet<String> { placed_files(p).into_iter().collect() };
+    points
+        .windows(2)
+        .filter(|w| w[1].start_token > 0 && w[1].start_token < think)
+        .filter(|w| placed(&w[0]) != placed(&w[1]))
+        .count()
+}
+
+/// What an arm that projects nothing was placed beyond what it may be: with
+/// `seed`, every file a point past the opening placed that no opening point
+/// did — the seed files stand from the opening, and nothing joins them —
+/// and without it, every file any point placed. In the order first placed.
+pub fn beyond_the_seed(points: &[Point], seed: bool) -> Vec<String> {
+    let opening: BTreeSet<String> = points
+        .iter()
+        .filter(|p| seed && p.start_token == 0)
+        .flat_map(placed_files)
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    for path in points.iter().flat_map(placed_files) {
+        if !opening.contains(&path) && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
+}
+
 /// Whether the point of `series` governing token `t` placed an answer file.
 pub fn placed_at(series: &[(u32, bool)], t: u32) -> bool {
     series
@@ -131,7 +168,7 @@ pub fn placement(points: &[Point], files: &[String], think: Option<u32>) -> Plac
     let think = think.unwrap_or(0);
     Placement {
         points: points.len(),
-        in_thinking: series.iter().filter(|(s, _)| *s > 0 && *s < think).count(),
+        in_thinking: reselections(points, think),
         opening: at(0),
         think_end: at(think.saturating_sub(1)),
         first_answer: at(first_answer),
@@ -280,6 +317,63 @@ mod tests {
         assert_eq!(
             (p.in_thinking, p.opening, p.think_end, p.first_answer),
             (0, false, false, true)
+        );
+    }
+
+    /// **Only a point that placed other files is a re-selection**: a held
+    /// turn records a point at each boundary of its reasoning (100, 200) on
+    /// the files it opened with, and re-selects at none; its `</think>`
+    /// reprojection (301) is past the block. A turn that reprojects in full
+    /// places a new file at 200 and drops one at 250: two re-selections, and
+    /// the point at 100 that changed nothing is none. A file placed twice in
+    /// another order is the same files.
+    #[test]
+    fn a_point_that_places_the_same_files_is_no_reselection() {
+        let held = [
+            point(0, &["r/x.rs", "r/y.rs"]),
+            point(100, &["r/x.rs", "r/y.rs"]),
+            point(200, &["r/y.rs", "r/x.rs"]),
+            point(301, &["r/a.rs"]),
+        ];
+        assert_eq!(reselections(&held, 300), 0);
+        assert_eq!(placement(&held, &[], Some(300)).in_thinking, 0);
+        let full = [
+            point(0, &["r/x.rs"]),
+            point(100, &["r/x.rs"]),
+            point(200, &["r/x.rs", "r/a.rs"]),
+            point(250, &["r/a.rs"]),
+            point(301, &["r/b.rs"]),
+        ];
+        assert_eq!(reselections(&full, 300), 2);
+        // The opening's own points are no re-selection, whatever they place.
+        let opening = [point(0, &[]), point(0, &["r/x.rs"]), point(0, &["r/y.rs"])];
+        assert_eq!(reselections(&opening, 300), 0);
+        assert_eq!(reselections(&[], 300), 0);
+    }
+
+    /// **An arm that projects nothing is placed nothing past its seed files.**
+    /// Seeded, the files its opening points placed stand and a file a later
+    /// point brings in is beyond them; unseeded, every placed file is.
+    #[test]
+    fn a_file_placed_past_the_opening_is_beyond_the_seed() {
+        let seeded = [
+            point(0, &["r/README.md"]),
+            point(0, &["r/README.md", "r/AGENTS.md"]),
+            point(254, &["r/README.md", "r/AGENTS.md", "r/src/fault.rs"]),
+            point(400, &["r/src/fault.rs", "r/src/other.rs"]),
+        ];
+        assert_eq!(
+            beyond_the_seed(&seeded, true),
+            vec!["r/src/fault.rs".to_string(), "r/src/other.rs".to_string()]
+        );
+        assert_eq!(beyond_the_seed(&seeded[..2], true), Vec::<String>::new());
+        assert_eq!(
+            beyond_the_seed(&seeded[..2], false),
+            vec!["r/README.md".to_string(), "r/AGENTS.md".to_string()]
+        );
+        assert_eq!(
+            beyond_the_seed(&[point(0, &[])], false),
+            Vec::<String>::new()
         );
     }
 

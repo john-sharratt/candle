@@ -106,6 +106,7 @@ mod tests {
             retrieved,
             tool_calls: None,
             view: None,
+            asked: None,
         }
     }
 

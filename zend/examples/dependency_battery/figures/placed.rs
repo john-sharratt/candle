@@ -1,6 +1,7 @@
 //! Figure 9.12-6, recall by placement: the recall of the answers whose
 //! projection held an answer file for their first answer token, against the
-//! answers whose did not, each a bar with its 95% bootstrap interval.
+//! answers whose did not, each a bar with its 95% bootstrap interval, which
+//! `analyse` takes over questions.
 
 use crate::figures::svg::{Anchor, Linear, Svg};
 use crate::figures::table::Table;
@@ -60,14 +61,14 @@ pub fn svg(halves: &[Half]) -> String {
         .collect();
     let aria = format!(
         "Mean recall of the answers by whether their projection held an answer file for the first \
-         answer token, with 95% bootstrap intervals: {}.",
+         answer token, with 95% bootstrap intervals over questions: {}.",
         described.join("; ")
     );
     let mut svg = Svg::new(
         bottom + 26.0,
         &aria,
         "Recall when the answer file is in view",
-        "mean recall by whether an answer file was placed for the first answer token · 95% interval",
+        "mean recall by whether an answer file was placed for the first answer token · 95% interval over questions",
     );
     let top = ceil_to(halves.iter().map(|h| h.hi).fold(0.1, f64::max), 0.1);
     let x = Linear::new((0.0, top), (X0, X1));
@@ -131,7 +132,7 @@ mod tests {
         let out = svg(&h);
         let lines: Vec<&str> = out.lines().map(str::trim).collect();
         for want in [
-            "<svg viewBox=\"0 0 640 188\" role=\"img\" aria-label=\"Mean recall of the answers by whether their projection held an answer file for the first answer token, with 95% bootstrap intervals: answer file placed (1,025 answers): 50.0% (48.0% to 54.0%); not placed (895 answers): 12.0% (12.0% to 18.0%).\">",
+            "<svg viewBox=\"0 0 640 188\" role=\"img\" aria-label=\"Mean recall of the answers by whether their projection held an answer file for the first answer token, with 95% bootstrap intervals over questions: answer file placed (1,025 answers): 50.0% (48.0% to 54.0%); not placed (895 answers): 12.0% (12.0% to 18.0%).\">",
             "<rect class=\"us\" x=\"250\" y=\"75\" width=\"291.7\" height=\"22\"/>",
             "<path class=\"grid base\" d=\"M530 80 V92 M530 86 H565 M565 80 V92\"/>",
             "<text class=\"v-us\" x=\"573\" y=\"90\">50.0%</text>",

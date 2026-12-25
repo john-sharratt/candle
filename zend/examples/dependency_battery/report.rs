@@ -15,6 +15,7 @@ use crate::analyse::{
     telemetry_table, ContrastRow,
 };
 use crate::arms::{Arm, ARMS};
+use crate::common::{common, over, stated};
 use crate::load;
 use crate::report_baselines;
 use crate::run::Line;
@@ -99,22 +100,39 @@ pub fn contrast_csv(rows: &[ContrastRow]) -> String {
 }
 
 /// Write every table and figure of `lines` (and of `samples`, the telemetry,
-/// whose tokens take `bf16_per_token` bytes each at BF16) into `dir`.
+/// whose tokens take `bf16_per_token` bytes each at BF16) into `dir`, over
+/// the questions every arm answered (`common.rs`); `left_out` says what of
+/// the answers file was not read as an answer, and is stated with them. The
+/// sentence that states the questions is returned.
 pub fn write(
     lines: &[Line],
+    left_out: &str,
     samples: &[Value],
     bf16_per_token: Option<f64>,
     dir: &Path,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let s = scores(lines);
     let mut md = String::new();
     let failed = lines.iter().filter(|l| l.error.is_some()).count();
+    let shared = common(lines);
+    let kept = over(lines, &shared.ids);
+    let questions = stated(
+        &shared,
+        lines.len() - failed,
+        kept.iter().filter(|l| l.error.is_none()).count(),
+    );
     writeln!(
         md,
-        "# Battery-128 analysis\n\n{} answers, {failed} failed after every try.\n",
-        lines.len()
+        "# Battery-128 analysis\n\n{} answers, {failed} failed after every try or refused.{}\n\n{questions}\n",
+        lines.len(),
+        if left_out.is_empty() {
+            String::new()
+        } else {
+            format!(" {left_out}")
+        }
     )?;
+    let lines = &kept[..];
+    let s = scores(lines);
 
     let arms = arm_rows(lines, &s);
     writeln!(md, "## Figure 9.12-1 — recall by arm\n")?;
@@ -275,7 +293,8 @@ pub fn write(
     )?;
     writeln!(
         md,
-        "| Answer file placed for the first answer token | Answers | Recall | 95% interval |"
+        "The interval resamples questions, each with all its answers.\n\n\
+         | Answer file placed for the first answer token | Answers | Recall | 95% interval |"
     )?;
     writeln!(md, "|---|---:|---:|---|")?;
     for (placed, n, r, lo, hi) in by_placement {
@@ -437,12 +456,81 @@ pub fn write(
     }
 
     fs::write(dir.join("summary.md"), md)?;
-    Ok(())
+    Ok(questions)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
+    use crate::battery::Question;
+    use crate::placement::Placement;
+    use crate::run::scored;
+
+    fn answered(arm: Arm, id: &str, answer: &str) -> Line {
+        let q = Question {
+            id: id.into(),
+            category: "direct".into(),
+            question: "Where?".into(),
+            expect: vec!["scan.rs".into(), "gpu.rs".into()],
+            files: vec!["a/scan.rs".into()],
+            names_file: false,
+            retired: None,
+        };
+        scored(
+            &q,
+            arm,
+            1,
+            answer,
+            &HashSet::new(),
+            1,
+            None,
+            Placement::default(),
+            1.0,
+        )
+    }
+
+    /// **Every arm's mean and every paired difference is over the questions
+    /// every arm answered, and the summary says how many.** C1 answers q1 in
+    /// full and q2 not at all; B1 answers q1 alone, by half. Over its own
+    /// questions C1 would read 50%; over the one question both answered it
+    /// reads 100%, and the contrast is +50 points on that one question.
+    #[test]
+    fn the_tables_are_over_the_questions_every_arm_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let lines = vec![
+            answered(Arm::C1, "q1", "scan.rs and gpu.rs"),
+            answered(Arm::C1, "q2", "neither"),
+            answered(Arm::B1, "q1", "scan.rs"),
+        ];
+        let stated = write(&lines, "", &[], None, dir.path()).unwrap();
+        assert_eq!(
+            stated,
+            "Every arm's mean and every paired difference is over the 1 questions every arm \
+             answered (questions answered, by arm: B1 1, C1 2); 1 answers of other questions \
+             are left out."
+        );
+        let md = fs::read_to_string(dir.path().join("summary.md")).unwrap();
+        assert!(md.starts_with(&format!(
+            "# Battery-128 analysis\n\n3 answers, 0 failed after every try or refused.\n\n{stated}\n"
+        )));
+        assert!(
+            md.contains("| B1 | 1 | 50.0% | 50.0–50.0% | 50.0 | 0 |"),
+            "{md}"
+        );
+        assert!(
+            md.contains("| C1 | 1 | 100.0% | 100.0–100.0% | 100.0 | 1 |"),
+            "{md}"
+        );
+        assert!(md.contains("| Reasoning-time reprojection | C1 − B1 | 1 | 50.0 | 50.0 to 50.0 |"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("fig_9_12_1_recall_by_arm.csv")).unwrap(),
+            "arm,questions,mean,lo,hi,run_means,full_marks\n\
+             B1,1,0.5,0.5,0.5,0.5,0\n\
+             C1,1,1,1,1,1,1\n"
+        );
+    }
 
     #[test]
     fn the_curve_is_sampled_every_64_tokens_to_4096() {

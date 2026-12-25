@@ -54,6 +54,17 @@ pub fn thousands(x: u64) -> String {
     out
 }
 
+/// How many questions a figure's rows are over, each row giving its own: the
+/// one count when every row has it, the least and the most when they differ.
+pub fn over(counts: impl IntoIterator<Item = u32>) -> String {
+    let counts: Vec<u32> = counts.into_iter().collect();
+    match (counts.iter().min(), counts.iter().max()) {
+        (Some(lo), Some(hi)) if lo == hi => lo.to_string(),
+        (Some(lo), Some(hi)) => format!("{lo} to {hi}"),
+        _ => "0".to_string(),
+    }
+}
+
 /// A p-value: three decimals, or scientific below a thousandth.
 pub fn p_value(p: f64) -> String {
     if p >= 0.001 {
@@ -106,6 +117,15 @@ mod tests {
         assert_eq!(p_value(0.047_022), "0.047");
         assert_eq!(p_value(1.830_5e-15), "1.8e-15");
         assert_eq!(esc("a<b & \"c\">"), "a&lt;b &amp; &quot;c&quot;&gt;");
+    }
+
+    /// **A figure states the questions its own rows are over**: one count
+    /// when they agree, the range when a row is over fewer.
+    #[test]
+    fn a_figure_counts_the_questions_of_every_row() {
+        assert_eq!(over([128, 128, 128]), "128");
+        assert_eq!(over([128, 97, 120]), "97 to 128");
+        assert_eq!(over([]), "0");
     }
 
     #[test]

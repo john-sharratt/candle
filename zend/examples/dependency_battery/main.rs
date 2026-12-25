@@ -6,18 +6,24 @@
 //!   the results file does not already record, sixteen at a time and
 //!   interleaved (`schedule.rs`); each answer a fresh conversation over the
 //!   daemon's HTTP API with the arm's tools mode, retrieval dials and prompt
-//!   (`prompt.rs`; R1's files retrieved by BM25, `rag/`), scored
-//!   (`score.rs`), read back for what its projection points placed
-//!   (`placement.rs`) and deleted, one JSON line each; the card's load
+//!   (`prompt.rs`; R1's files retrieved by BM25, `rag/`, and R2's the same
+//!   ranking filled to the memory's budget in the tokens of the model's
+//!   `--tokenizer`), scored (`score.rs`), read back for what its projection
+//!   points placed (`placement.rs`) and deleted, one JSON line each — a line
+//!   that says what it was asked (`asked.rs`), so an answer recorded before
+//!   its question or key was edited is asked again; the card's load
 //!   sampled beside it (`telemetry.rs`), and the member's K/V census
 //!   (`GET /v1/kv/census`) taken as it starts and ends.
+//! - `fill`: R2's files packed for every question and each request checked
+//!   against the model's window and the gateway's body limit, nothing asked.
 //! - `sweep`: tombstone every conversation of the battery's thread and prove
 //!   none is listed after (`sweep.rs`); `run` sweeps before it asks anything
 //!   and at its end, so no answer can be placed an earlier run's question.
 //! - `analyse`: every figure's data and table of §9.12, §6.5 and §9.6.9 from
-//!   those lines (`analyse.rs`, `report.rs`).
+//!   those lines (`analyse.rs`, `report.rs`), over the questions every arm
+//!   answered (`common.rs`).
 //! - `figures`: the paper's ten data figures as inline-SVG snippets, drawn
-//!   from those CSVs (`figures/`).
+//!   from those CSVs (`figures/`); the needle figure only where its CSV is.
 //! - `rescore`: a recorded run's answers scored again under a battery's key
 //!   (`rescore.rs`), for the runs made before a key was corrected: each
 //!   line's recall and missed items from the answer text it kept, a line the
@@ -54,10 +60,10 @@
 //! cargo run -p zend --release --example dependency_battery -- run \
 //!   --zend http://192.168.1.2:8081 --node 223ebb209828d84c --repo D:\prog\candle \
 //!   --out docs/results/battery_128_<date>/answers.jsonl --arms c1 --runs 1
-//! # the full battery
+//! # the full battery; R2 counts its files with the model's tokenizer
 //! cargo run -p zend --release --example dependency_battery -- run \
 //!   --zend http://192.168.1.2:8081 --node 223ebb209828d84c --repo D:\prog\candle \
-//!   --out docs/results/battery_128/answers.jsonl
+//!   --out docs/results/battery_128/answers.jsonl --tokenizer <model>/tokenizer.json
 //! # the two baselines' three runs, and three more of C1 and B1, interleaved:
 //! cargo run -p zend --release --example dependency_battery -- run \
 //!   --zend http://192.168.1.2:8081 --node 223ebb209828d84c --repo D:\prog\candle \
@@ -74,8 +80,10 @@
 
 mod analyse;
 mod arms;
+mod asked;
 mod battery;
 mod client;
+mod common;
 mod direct;
 mod figures;
 mod grounding;
@@ -106,15 +114,19 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{bail, Context};
 use clap::{Parser, Subcommand};
+use cluster::dispatch::BODY_LIMIT;
 use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 
 use arms::Arm;
+use asked::current;
 use battery::{checked, Battery, Question};
-use client::Zend;
+use client::{request, Zend};
+use prompt::prompt;
 use rag::context::Packed;
+use rag::token_budget::{Count, ModelTokens, MEMORY_BUDGET_TOKENS};
 use rag::Retriever;
 use score::words;
 use selection::arm_runs;
@@ -170,6 +182,24 @@ enum Cmd {
         /// Ask only these question ids.
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
+        /// The answering model's `tokenizer.json`: R2's files are counted in
+        /// its tokens, so R2 is not asked without it.
+        #[arg(long)]
+        tokenizer: Option<PathBuf>,
+    },
+    /// Pack R2's files for every question and check each request against
+    /// what the daemon takes, asking nothing: the tokens its files fill, as
+    /// `run` prints them before its first question.
+    Fill {
+        /// The repository the questions are about.
+        #[arg(long)]
+        repo: PathBuf,
+        /// The battery; defaults to the one beside this example.
+        #[arg(long)]
+        battery: Option<PathBuf>,
+        /// The answering model's `tokenizer.json`.
+        #[arg(long)]
+        tokenizer: PathBuf,
     },
     /// Tombstone every conversation of the battery's thread, archived ones
     /// included, and fail unless none is listed after (`sweep.rs`). `run`
@@ -198,6 +228,11 @@ enum Cmd {
         /// trunk layers, and a draft head adds a KV layer of its own.
         #[arg(long)]
         kv_layers: u32,
+        /// The battery the answers were asked from: given it, an answer to a
+        /// question it now words otherwise, or scored by another key than it
+        /// now holds, is left out (`asked.rs`).
+        #[arg(long)]
+        battery: Option<PathBuf>,
         #[arg(long)]
         out: PathBuf,
     },
@@ -331,24 +366,93 @@ fn answer_keys(repo: &Path, battery: &Path, results: &Path) -> Vec<PathBuf> {
     ]
 }
 
-/// R1's files block for each of `questions`, from `repo` indexed without
-/// `exclude` — the battery, whose `expect` lists are its answers, and the
-/// folder its results go to.
+/// The files block of each retrieving arm of `arms` for each of `questions`,
+/// from `repo` indexed without `exclude` — the battery, whose `expect` lists
+/// are its answers, and the folder its results go to. R1's is packed under
+/// its own budget; R2's is the same ranking under the memory's, counted by
+/// the model's tokenizer at `tokenizer`, and each of its requests is checked
+/// against what the daemon takes (`r2_fits`).
 fn retrieval(
     repo: &Path,
     exclude: &[PathBuf],
     questions: &[Question],
-) -> anyhow::Result<HashMap<String, Packed>> {
+    arms: &[(Arm, u32)],
+    tokenizer: Option<&Path>,
+) -> anyhow::Result<HashMap<Arm, HashMap<String, Packed>>> {
+    let named = |arm: Arm| arms.iter().any(|(a, _)| *a == arm);
+    let mut out = HashMap::new();
+    if !named(Arm::R1) && !named(Arm::R2) {
+        return Ok(out);
+    }
     let retriever = Retriever::build(repo, exclude)?;
     println!(
-        "R1 retrieves from {} files of {}",
+        "R1 and R2 retrieve from {} files of {}",
         retriever.files(),
         repo.display()
     );
-    Ok(questions
-        .iter()
-        .map(|q| (q.id.clone(), retriever.retrieve(&q.question)))
-        .collect())
+    if named(Arm::R1) {
+        out.insert(
+            Arm::R1,
+            questions
+                .iter()
+                .map(|q| (q.id.clone(), retriever.retrieve(&q.question)))
+                .collect(),
+        );
+    }
+    if named(Arm::R2) {
+        let path = tokenizer.context(
+            "R2's files are counted in the model's tokens: name its tokenizer.json with \
+             --tokenizer, or leave r2 out of --arms",
+        )?;
+        let count = ModelTokens::load(path)?;
+        let mut blocks = HashMap::new();
+        let mut tokens = Vec::with_capacity(questions.len());
+        for q in questions {
+            let (packed, n) =
+                retriever.retrieve_tokens(&q.question, MEMORY_BUDGET_TOKENS, &count)?;
+            let text = prompt(Arm::R2, &q.question, &packed.text);
+            let whole = count.tokens(&text)?;
+            r2_fits(&q.id, n, whole, &request("", &text, Arm::R2))?;
+            tokens.push(n);
+            blocks.insert(q.id.clone(), packed);
+        }
+        println!(
+            "R2's files fill {} to {} tokens of {MEMORY_BUDGET_TOKENS} ({} on average), as {} \
+             counts them",
+            tokens.iter().min().copied().unwrap_or(0),
+            tokens.iter().max().copied().unwrap_or(0),
+            tokens.iter().sum::<usize>() / tokens.len().max(1),
+            path.display()
+        );
+        out.insert(Arm::R2, blocks);
+    }
+    Ok(out)
+}
+
+/// The tokens R2's prompt may come to: the memory's budget and a question.
+/// The model reads 1,048,576 positions and the dialogue layer's window is
+/// 500,000 tokens (`zend/src/prompts/projection.yaml`), so a prompt this long
+/// is held whole with room for the system prompt and the answer.
+const R2_PROMPT_TOKENS: usize = MEMORY_BUDGET_TOKENS + 4_096;
+
+/// Refuse an R2 request the daemon would not take as it is: `files` tokens of
+/// files past the memory's budget, a prompt of `prompt` tokens past
+/// [`R2_PROMPT_TOKENS`], or a body past the bytes a gateway reads of a
+/// request it routes by its conversation (`cluster::dispatch::BODY_LIMIT`,
+/// the tightest of the route's limits).
+fn r2_fits(id: &str, files: usize, prompt: usize, body: &Value) -> anyhow::Result<()> {
+    if files > MEMORY_BUDGET_TOKENS {
+        bail!("R2's files for {id} are {files} tokens, over the budget of {MEMORY_BUDGET_TOKENS}");
+    }
+    if prompt > R2_PROMPT_TOKENS {
+        bail!("R2's prompt for {id} is {prompt} tokens, over {R2_PROMPT_TOKENS}");
+    }
+    // The conversation's id is at most a few hundred bytes more.
+    let bytes = serde_json::to_vec(body)?.len() + 512;
+    if bytes > BODY_LIMIT {
+        bail!("R2's request for {id} is {bytes} bytes, over the {BODY_LIMIT} a gateway routes");
+    }
+    Ok(())
 }
 
 fn default_battery() -> PathBuf {
@@ -393,6 +497,7 @@ async fn main() -> anyhow::Result<()> {
             concurrency,
             seed,
             only,
+            tokenizer,
         } => {
             let arms = arm_runs(&arms, runs)?;
             let battery_path = battery.unwrap_or_else(default_battery);
@@ -404,15 +509,13 @@ async fn main() -> anyhow::Result<()> {
                 .collect();
             let results_dir = out.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
             fs::create_dir_all(&results_dir)?;
-            let retrieval = if arms.iter().any(|(a, _)| *a == Arm::R1) {
-                retrieval(
-                    &repo,
-                    &answer_keys(&repo, &battery_path, &results_dir),
-                    &questions,
-                )?
-            } else {
-                HashMap::new()
-            };
+            let retrieval = retrieval(
+                &repo,
+                &answer_keys(&repo, &battery_path, &results_dir),
+                &questions,
+                &arms,
+                tokenizer.as_deref(),
+            )?;
             // P1 and the probe arms read the files provenance selected from the
             // same checkout R1 indexes, under the workspace name its readings'
             // paths start with.
@@ -450,6 +553,32 @@ async fn main() -> anyhow::Result<()> {
             })
             .await
         }
+        Cmd::Fill {
+            repo,
+            battery,
+            tokenizer,
+        } => {
+            let battery_path = battery.unwrap_or_else(default_battery);
+            let questions: Vec<Question> = checked(Battery::load(&battery_path)?, &repo, &[])?
+                .questions
+                .into_iter()
+                .filter(|q| q.retired.is_none())
+                .collect();
+            let blocks = retrieval(
+                &repo,
+                &answer_keys(&repo, &battery_path, &repo.join("docs/results")),
+                &questions,
+                &[(Arm::R2, 1)],
+                Some(&tokenizer),
+            )?;
+            let files: usize = blocks[&Arm::R2].values().map(|p| p.files.len()).sum();
+            println!(
+                "{} questions packed, {:.1} files a prompt; every request fits",
+                questions.len(),
+                files as f64 / questions.len().max(1) as f64
+            );
+            Ok(())
+        }
         Cmd::Sweep { zend, node, thread } => {
             let swept = sweep::sweep(&Zend::new(&zend, &node)?, &thread).await?;
             println!("{swept} conversations tombstoned; none is left under {thread}");
@@ -459,9 +588,22 @@ async fn main() -> anyhow::Result<()> {
             answers,
             telemetry,
             kv_layers,
+            battery,
             out,
         } => {
-            let lines = run::lines(&answers)?;
+            let battery = battery.map(|path| Battery::load(&path)).transpose()?;
+            let read = current(
+                run::lines(&answers)?,
+                battery.as_ref().map(|b| b.questions.as_slice()),
+            );
+            let left_out = format!(
+                "Left out of the file's answers: {} asked again later in it, {} to a question \
+                 the battery words otherwise, {} scored by another key, {} of questions the \
+                 battery does not ask.",
+                read.superseded, read.reworded, read.rekeyed, read.unlisted
+            );
+            println!("{left_out}");
+            let lines = read.lines;
             let telemetry = telemetry.unwrap_or_else(|| beside(&answers, "telemetry.jsonl"));
             let census = beside(&answers, "census_start.json");
             let bf16_per_token = match fs::read_to_string(&census) {
@@ -472,7 +614,14 @@ async fn main() -> anyhow::Result<()> {
                 ),
                 Err(_) => None,
             };
-            report::write(&lines, &samples(&telemetry)?, bf16_per_token, &out)?;
+            let questions = report::write(
+                &lines,
+                &left_out,
+                &samples(&telemetry)?,
+                bf16_per_token,
+                &out,
+            )?;
+            println!("{questions}");
             println!("wrote {}", out.join("summary.md").display());
             Ok(())
         }

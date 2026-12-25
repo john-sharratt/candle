@@ -2,10 +2,22 @@
 //! memory arms are each a setting of the turn's three retrieval dials, sent as
 //! the chat request's `seed`, `projection` and `reprojection` fields. The
 //! baselines project nothing: R1 is handed the files a BM25 ranking of the
-//! repository retrieves for the question (`rag/`), and T1 may call the
-//! daemon's tools to read the repository itself. P1 is handed, the same way
-//! and under the same budget, the files provenance selection placed when C1
-//! asked the question (`selected.rs`): the two differ only in who chose them.
+//! repository retrieves for the question (`rag/`), R2 the same ranking filled
+//! to the memory's own budget in the model's tokens (`rag/token_budget.rs`),
+//! and T1 may call the daemon's tools to read the repository itself. P1 is
+//! handed, as R1 is and under R1's budget, the files provenance selection
+//! placed when C1 asked the question (`selected.rs`): the two differ only in
+//! who chose them.
+//!
+//! **An arm that projects nothing selects only at its opening.** The daemon
+//! reads an absent `reprojection` as its configured one, which re-selects as
+//! the turn reasons: its reasoning windows then widen the knowledge base and
+//! its boundaries place what they chose, whatever the projection level
+//! (`candle_conversation::scheduler::reasoning_widen`). `opening` runs no
+//! decode boundary, so no window is read; and at the opening a `minimal`
+//! projection gives every kind of the knowledge base a cap of nothing, which
+//! leaves the seed files alone. The run refuses an answer of such an arm that
+//! was placed anything more (`placement::beyond_the_seed`).
 //!
 //! The probe arms ([`PROBES`]) ask where the selected files are best placed.
 //! Each takes P1's selection — one C1 ask per question, shared by the three —
@@ -29,6 +41,7 @@ pub enum Arm {
     C0,
     C1,
     R1,
+    R2,
     P1,
     T1,
     S1,
@@ -42,7 +55,7 @@ pub enum Arm {
 pub const PROBES: [Arm; 5] = [Arm::S1, Arm::M1, Arm::U1, Arm::S2, Arm::Q1];
 
 /// Every arm, in the order the paper tables them.
-pub const ARMS: [Arm; 10] = [
+pub const ARMS: [Arm; 11] = [
     Arm::A0,
     Arm::A1,
     Arm::D1,
@@ -51,6 +64,7 @@ pub const ARMS: [Arm; 10] = [
     Arm::C0,
     Arm::C1,
     Arm::R1,
+    Arm::R2,
     Arm::P1,
     Arm::T1,
 ];
@@ -75,10 +89,20 @@ pub const CONTRASTS: [Contrast; 5] = [
 /// The memory against the two baselines, and retrieval against the seed files
 /// alone for reference: the secondary family, Holm-corrected across the
 /// contrasts of it the answers can test.
-pub const SECONDARY: [Contrast; 4] = [
+pub const SECONDARY: [Contrast; 6] = [
     (
         "Provenance memory against retrieval-augmented generation",
         Arm::C1,
+        Arm::R1,
+    ),
+    (
+        "Provenance memory against retrieval-augmented generation at the memory's budget",
+        Arm::C1,
+        Arm::R2,
+    ),
+    (
+        "Retrieval-augmented generation at the memory's budget against its own",
+        Arm::R2,
         Arm::R1,
     ),
     (
@@ -105,6 +129,7 @@ impl Arm {
             Arm::C0 => "c0",
             Arm::C1 => "c1",
             Arm::R1 => "r1",
+            Arm::R2 => "r2",
             Arm::P1 => "p1",
             Arm::T1 => "t1",
             Arm::S1 => "s1",
@@ -131,7 +156,15 @@ impl Arm {
 
     /// Whether the arm projects the memory at all.
     pub fn projects(self) -> bool {
-        !matches!(self, Arm::A0 | Arm::A1 | Arm::R1 | Arm::P1 | Arm::T1) && !self.probe()
+        !matches!(
+            self,
+            Arm::A0 | Arm::A1 | Arm::R1 | Arm::R2 | Arm::P1 | Arm::T1
+        ) && !self.probe()
+    }
+
+    /// Whether the arm's prompt carries the files a BM25 ranking retrieved.
+    pub fn retrieves(self) -> bool {
+        matches!(self, Arm::R1 | Arm::R2)
     }
 
     /// The tools mode the arm's turns run in, as the chat request's `tools`
@@ -147,21 +180,14 @@ impl Arm {
     }
 
     /// The retrieval dials the arm's requests carry. An arm that projects
-    /// nothing names no reprojection: with nothing projected there is nothing
-    /// to re-select.
+    /// nothing selects only at its opening, where a minimal projection places
+    /// none of the knowledge base: left unnamed, its reprojection is the
+    /// daemon's configured one, which places the memory as the turn reasons.
+    /// A probe arm asks on the passthrough route, which reads no dial.
     pub fn dials(self) -> Value {
         let reprojection = match self {
-            Arm::A0
-            | Arm::A1
-            | Arm::R1
-            | Arm::P1
-            | Arm::T1
-            | Arm::S1
-            | Arm::M1
-            | Arm::U1
-            | Arm::S2
-            | Arm::Q1 => None,
-            Arm::D1 => Some("opening"),
+            Arm::S1 | Arm::M1 | Arm::U1 | Arm::S2 | Arm::Q1 => None,
+            Arm::A0 | Arm::A1 | Arm::R1 | Arm::R2 | Arm::P1 | Arm::T1 | Arm::D1 => Some("opening"),
             Arm::B0 | Arm::B1 => Some("held"),
             Arm::C0 | Arm::C1 => Some("full"),
         };
@@ -192,10 +218,14 @@ mod tests {
             vec![
                 (
                     "a0",
-                    json!({"seed": false, "projection": "minimal"}),
+                    json!({"seed": false, "projection": "minimal", "reprojection": "opening"}),
                     "none"
                 ),
-                ("a1", json!({"seed": true, "projection": "minimal"}), "none"),
+                (
+                    "a1",
+                    json!({"seed": true, "projection": "minimal", "reprojection": "opening"}),
+                    "none"
+                ),
                 (
                     "d1",
                     json!({"seed": true, "projection": "full", "reprojection": "opening"}),
@@ -223,25 +253,71 @@ mod tests {
                 ),
                 (
                     "r1",
-                    json!({"seed": false, "projection": "minimal"}),
+                    json!({"seed": false, "projection": "minimal", "reprojection": "opening"}),
+                    "none"
+                ),
+                (
+                    "r2",
+                    json!({"seed": false, "projection": "minimal", "reprojection": "opening"}),
                     "none"
                 ),
                 (
                     "p1",
-                    json!({"seed": false, "projection": "minimal"}),
+                    json!({"seed": false, "projection": "minimal", "reprojection": "opening"}),
                     "none"
                 ),
                 (
                     "t1",
-                    json!({"seed": false, "projection": "minimal"}),
+                    json!({"seed": false, "projection": "minimal", "reprojection": "opening"}),
                     "restricted"
                 ),
             ]
         );
         assert_eq!(Arm::of("b1"), Some(Arm::B1));
         assert_eq!(Arm::of("t1"), Some(Arm::T1));
+        assert_eq!(Arm::of("r2"), Some(Arm::R2));
         assert_eq!(Arm::of("x"), None);
         assert!(!Arm::R1.projects() && !Arm::P1.projects() && !Arm::T1.projects());
+        assert!(!Arm::R2.projects());
+    }
+
+    /// **Every arm names its reprojection**: none is left to the daemon's
+    /// configured one, which re-selects as the turn reasons. An arm that
+    /// projects nothing selects only at its opening.
+    #[test]
+    fn no_arm_leaves_its_reprojection_to_the_daemon() {
+        let named: Vec<(&str, Value)> = ARMS
+            .iter()
+            .map(|a| (a.id(), a.dials()["reprojection"].clone()))
+            .collect();
+        assert_eq!(
+            named,
+            vec![
+                ("a0", json!("opening")),
+                ("a1", json!("opening")),
+                ("d1", json!("opening")),
+                ("b0", json!("held")),
+                ("b1", json!("held")),
+                ("c0", json!("full")),
+                ("c1", json!("full")),
+                ("r1", json!("opening")),
+                ("r2", json!("opening")),
+                ("p1", json!("opening")),
+                ("t1", json!("opening")),
+            ]
+        );
+        assert!(ARMS
+            .iter()
+            .filter(|a| !a.projects())
+            .all(|a| a.dials()["projection"] == json!("minimal")));
+    }
+
+    /// **The two BM25 arms are the ones that retrieve**, and neither projects.
+    #[test]
+    fn the_bm25_arms_retrieve() {
+        let retrieving: Vec<Arm> = ARMS.into_iter().filter(|a| a.retrieves()).collect();
+        assert_eq!(retrieving, vec![Arm::R1, Arm::R2]);
+        assert!(PROBES.iter().all(|a| !a.retrieves()));
     }
 
     /// **The probe arms are named, project nothing, and are no paper arm.**
@@ -276,6 +352,8 @@ mod tests {
             secondary,
             vec![
                 (Arm::C1, Arm::R1),
+                (Arm::C1, Arm::R2),
+                (Arm::R2, Arm::R1),
                 (Arm::P1, Arm::R1),
                 (Arm::C1, Arm::T1),
                 (Arm::R1, Arm::A1)
