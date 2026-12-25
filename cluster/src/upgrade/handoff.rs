@@ -59,6 +59,16 @@ fn connector_name() -> String {
     format!("{MCP}{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// The request that posts `body`, a staged path, to `keep`: forced, since the
+/// rollout has already decided, and under `keep`'s own address as its `Host`,
+/// which `keep` refuses a request without.
+fn switch_request(body: &str) -> String {
+    format!(
+        "POST / HTTP/1.0\r\nHost: {SWITCH_ADDR}\r\n{FORCE_HEADER}: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
 /// Post `path` to `keep`. `Ok` when `keep` answered: it is running either the
 /// trial or the stable file. `Err` when `keep` did not take the path, so the
 /// caller relaunches itself.
@@ -74,11 +84,7 @@ pub(crate) fn ask_keep(path: &Path) -> io::Result<()> {
     )
     .map_err(|e| io::Error::new(e.kind(), format!("keep at {SWITCH_ADDR}: {e}")))?;
     stream.set_read_timeout(Some(Duration::from_secs(11 * 60)))?;
-    let req = format!(
-        "POST / HTTP/1.0\r\nHost: 127.0.0.1\r\n{FORCE_HEADER}: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    stream.write_all(req.as_bytes())?;
+    stream.write_all(switch_request(body).as_bytes())?;
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf)?;
     let text = String::from_utf8_lossy(&buf);
@@ -156,6 +162,17 @@ mod tests {
         assert!(!keep_ran_it("HTTP/1.0 423 Locked"));
         assert!(!keep_ran_it("HTTP/1.0 400 Bad Request"));
         assert!(!keep_ran_it(""));
+    }
+
+    /// **The post names `keep`'s own address as its `Host`** and carries
+    /// nothing a browser adds: `keep` refuses any other.
+    #[test]
+    fn the_post_is_addressed_to_keeps_own_host() {
+        assert_eq!(
+            switch_request(r"D:\c\keep\stage\web.exe"),
+            "POST / HTTP/1.0\r\nHost: 127.0.0.1:8092\r\nX-Keep-Force: 1\r\n\
+             Content-Length: 23\r\nConnection: close\r\n\r\nD:\\c\\keep\\stage\\web.exe"
+        );
     }
 
     fn launch(dir: &Path, exe: PathBuf) -> LaunchSpec {

@@ -1155,6 +1155,27 @@ trial and no rollback; `/restart/<svc>`, `/stop/<svc>`, `/start/<svc>`;
 build is proven — it printed `INFO serving` — or rolled back, up to ten minutes
 later.
 
+**The loopback port serves programs on the machine, never a web page**
+(`keep/src/local_only.rs`). The bind keeps other machines out; a page open in a
+browser on the machine is not kept out by it — a cross-site POST of a plain
+body needs no preflight, and a name rebound to `127.0.0.1` reaches the port as
+its own origin. So, before a request is routed:
+
+- its `Host` is exactly `127.0.0.1:8092`, `localhost:8092` or `[::1]:8092`,
+  given once — else **403**. A rebound page sends the name it was loaded under.
+- it carries no `Origin`, and no `Sec-Fetch-Site` other than `none` — else
+  **403**. A browser attaches them to a cross-site POST. `curl`, a member's
+  handoff (`cluster/src/upgrade/handoff.rs`) and the build agent
+  (`agent/src/keep.rs`) send neither, and each names `127.0.0.1:8092` as its
+  `Host`.
+- a posted executable's path — the body of `/` and `/accept`, the `artifact` of
+  a trial, local or through the cluster — is `<drive>:\…` or `<drive>:/…` on a
+  fixed drive: a share (`\\server\share`, `//server/share`), a device path
+  (`\\?\`, `\\.\`), a relative path, or a drive that is mapped or removable is
+  **400**, decided on the text before the file is opened or its build asked.
+
+There is no credential: any program running on the machine may still ask.
+
 **The relay is keep's own cluster socket.** keep holds one as the app `keep`
 (`keep/src/presence.rs`). It cannot be the agent: the agent runs inside
 motherd, so a trial, stop or restart of motherd would kill the relay carrying

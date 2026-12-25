@@ -41,6 +41,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::board::BOARD;
+use crate::local_only::posted_path;
 use crate::procs::find;
 use crate::{begin, service_request, switch, target, Action, Answer, Hand, Slot};
 
@@ -381,6 +382,11 @@ fn trial_answer(body: &[u8], slots: &[Slot], probe: &dyn Probe) -> (StatusCode, 
             StatusCode::BAD_REQUEST,
             format!("{}'s artifact is named {}", slot.name, slot.file),
         );
+    }
+    // Before the probe runs the file to ask its build: a path that leads off
+    // this machine is neither opened nor run.
+    if let Err(refused) = posted_path(&ask.artifact.to_string_lossy()) {
+        return refuse(status_of(&refused), refused.body.trim().to_string());
     }
     if let Err(e) = mainline(&ask.artifact, probe) {
         return refuse(StatusCode::CONFLICT, e);

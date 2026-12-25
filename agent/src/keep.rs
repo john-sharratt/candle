@@ -21,7 +21,8 @@ pub struct Answered {
     pub body: String,
 }
 
-/// `POST <path>` with `body` as JSON to keep at `addr`.
+/// `POST <path>` with `body` as JSON to keep at `addr`, which is also the
+/// request's `Host`: keep refuses a request under any name but its own.
 pub fn post_to(addr: &str, path: &str, body: &Value) -> io::Result<Answered> {
     let text = body.to_string();
     let mut stream = TcpStream::connect_timeout(
@@ -32,7 +33,7 @@ pub fn post_to(addr: &str, path: &str, body: &Value) -> io::Result<Answered> {
     )?;
     stream.set_read_timeout(Some(ANSWER_WITHIN))?;
     let request = format!(
-        "POST {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\
+        "POST {path} HTTP/1.0\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\nConnection: close\r\n\r\n{text}",
         text.len()
     );
@@ -93,8 +94,9 @@ mod tests {
         assert!(parse_answer(b"garbage").is_err());
     }
 
-    /// **The request is one POST of the JSON, with its length**, as keep's
-    /// local port reads it.
+    /// **The request is one POST of the JSON, with its length, under keep's
+    /// address as its `Host`**, as keep's local port reads it — and nothing a
+    /// browser adds, which keep refuses.
     #[test]
     fn a_call_is_one_post_of_its_json() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -109,11 +111,12 @@ mod tests {
         let answer = post_to(&addr, "/park", &json!({"node": "00000000000000ab"})).unwrap();
         assert_eq!(answer.status, 200);
         let request = server.join().unwrap();
-        assert!(request.starts_with("POST /park HTTP/1.0\r\n"), "{request}");
-        assert!(request.contains("Content-Length: 27\r\n"), "{request}");
-        assert!(
-            request.ends_with("{\"node\":\"00000000000000ab\"}"),
-            "{request}"
+        assert_eq!(
+            request,
+            format!(
+                "POST /park HTTP/1.0\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+                 Content-Length: 27\r\nConnection: close\r\n\r\n{{\"node\":\"00000000000000ab\"}}"
+            )
         );
     }
 }

@@ -572,8 +572,10 @@ build is certified (§3.8):
      under its working directory. That path is not the stable file, and it is not the
      executable the process is running from. The UI comes with the executable,
      compiled in. The running file is not moved;
-   - **asks `keep` to start it.** One POST to `127.0.0.1:8092`, the body the staged
-     path, then this process exits. `keep` is already running. It stops the process
+   - **asks `keep` to start it.** One POST to `127.0.0.1:8092`, its `Host` that
+     address and the body the staged path in full — `keep` refuses a request under
+     another `Host` or with an `Origin`, and a path off the machine
+     (`docs/claude_zend_gateway.md` §8.4) — then this process exits. `keep` is already running. It stops the process
      it had been supervising and starts the staged file with the same arguments in
      the same working directory. The plan at `<data>/upgrade/watch.json` is the lease
      list the next process reads. `self_heal` relaunches the executable it is running
