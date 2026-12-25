@@ -135,7 +135,7 @@ pub fn device_lock_scores(
             };
             anyhow::ensure!(rc == 0, "run_prov_lock_count returned {rc}");
         }
-        let counts = hit_counts(&stream.memcpy_dtov(&d_hit)?, sample.len());
+        let counts = hit_counts(&stream.memcpy_dtov(&d_hit)?, total, sample.len());
         let weights = row_weights(&counts, &q_rows_us, LOCK_BETA);
         let d_weight = stream_memcpy_stod(&stream, &weights)?;
         let (p_page_ptr, _a) = d_page_ptr.device_ptr(&stream);

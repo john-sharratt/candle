@@ -27,11 +27,17 @@ pub fn sample_sections(n: usize, k: usize) -> Vec<i32> {
     (0..k).map(|j| (j * n / k) as i32).collect()
 }
 
-/// Each row's sample sections hit, from the count launch's flags
-/// (`[row][sample]`, `n_sample` a row).
-pub fn hit_counts(hits: &[u8], n_sample: usize) -> Vec<u32> {
-    hits.chunks(n_sample.max(1))
-        .map(|r| r.iter().map(|&h| h as u32).sum())
+/// Each of `n_rows` rows' sample sections hit, from the count launch's flags
+/// (`[row][sample]`, `n_sample` a row). An empty sample — an empty pool —
+/// counts 0 for every row.
+pub fn hit_counts(hits: &[u8], n_rows: usize, n_sample: usize) -> Vec<u32> {
+    (0..n_rows)
+        .map(|r| {
+            hits[r * n_sample..(r + 1) * n_sample]
+                .iter()
+                .map(|&h| h as u32)
+                .sum()
+        })
         .collect()
 }
 
@@ -73,7 +79,23 @@ mod tests {
     /// **A row's count is its sample sections hit.**
     #[test]
     fn a_rows_count_is_its_sections_hit() {
-        assert_eq!(hit_counts(&[1, 0, 1, 0, 0, 0], 3), vec![2, 0]);
+        assert_eq!(hit_counts(&[1, 0, 1, 0, 0, 0], 2, 3), vec![2, 0]);
+    }
+
+    /// **An empty sample counts 0 for every row, and every row weighs 1.** A
+    /// sampled pool reads as before: two rows over three sections count 2 and
+    /// 0. Over an empty pool the sample is empty and the launch's flags are
+    /// none: a question of 8 rows counts 0 on each, and at β 1 each of the
+    /// rows the filter reaches weighs `(0 + 1)^(−1)` over a mean of 1, so all
+    /// 8 weigh 1.
+    #[test]
+    fn an_empty_sample_counts_zero_for_every_row() {
+        assert_eq!(hit_counts(&[1, 0, 1, 0, 0, 0], 2, 3), vec![2, 0]);
+        let sample = sample_sections(0, LOCK_SAMPLE);
+        assert_eq!(sample.len(), 0);
+        let counts = hit_counts(&[], 8, sample.len());
+        assert_eq!(counts, vec![0u32; 8]);
+        assert_eq!(row_weights(&counts, &[8], 1.0), vec![1.0f32; 8]);
     }
 
     /// **The rare rows rise and the common fall, averaging 1.** A question of

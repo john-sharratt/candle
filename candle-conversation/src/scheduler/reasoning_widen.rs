@@ -69,12 +69,24 @@ impl Widening {
         self.last = None;
     }
 
-    /// A window is read at `decoded` tokens: the flag its phases clear when
-    /// they are done.
-    fn start(&mut self, decoded: usize) -> Arc<AtomicBool> {
+    /// A window is read at `decoded` tokens: the hold its phases keep while
+    /// they run, which frees the next window when it is dropped.
+    #[must_use]
+    fn start(&mut self, decoded: usize) -> Running {
         self.last = Some(decoded);
         self.busy.store(true, Ordering::Release);
-        Arc::clone(&self.busy)
+        Running(Arc::clone(&self.busy))
+    }
+}
+
+/// A running window's hold on its slot's [`Widening`]. Dropping it clears the
+/// flag, so the next window is due however the phases end: done, failed,
+/// unwound by a panic, or never started because their thread could not be.
+pub(in crate::scheduler) struct Running(Arc<AtomicBool>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
     }
 }
 
@@ -171,7 +183,7 @@ impl Scheduler {
         let Some(state) = self.slot_projection_state.get_mut(&slot) else {
             return;
         };
-        let busy = state.widening.start(decoded);
+        let running = state.widening.start(decoded);
         let experience = state.experience.clone();
         // The turn the window's record belongs to: dropped if the turn ends
         // before the window's phases do.
@@ -189,6 +201,9 @@ impl Scheduler {
         let spawned = std::thread::Builder::new()
             .name("reasoning-widen".into())
             .spawn(move || {
+                // Held to the end of the window's work, and dropped with the
+                // closure where the thread does not start.
+                let _running = running;
                 let t = Instant::now();
                 let widened = conversation.widen_files(
                     projection.schema(),
@@ -247,13 +262,9 @@ impl Scheduler {
                         );
                     }
                 }
-                busy.store(false, Ordering::Release);
             });
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "reasoning window: its thread could not start");
-            if let Some(state) = self.slot_projection_state.get_mut(&slot) {
-                state.widening.busy.store(false, Ordering::Release);
-            }
         }
     }
 }
@@ -274,16 +285,50 @@ mod tests {
     }
 
     /// **A window running holds the next**: due at 64, started, not due
-    /// again while busy even past 256 on; free once the flag clears.
+    /// again while busy even past 256 on; free once its hold is dropped.
     #[test]
     fn a_running_window_holds_the_next() {
         let mut w = Widening::default();
         assert!(w.due(64));
-        let busy = w.start(64);
+        let running = w.start(64);
         assert!(!w.due(400));
-        busy.store(false, Ordering::Release);
+        drop(running);
         assert!(w.due(400));
         assert!(!w.due(300));
+    }
+
+    /// **A window whose phases panic frees the next.** A window that ends
+    /// normally frees the next, as before: started at 64, held on its thread
+    /// to the end, the next is due at 320 and not at 319. One whose thread
+    /// panics while it holds does the same: the flag reads false and the
+    /// window at 576 is due, where a flag cleared by the thread's last
+    /// statement stays set and no later window is ever due.
+    #[test]
+    fn a_window_that_panics_frees_the_next() {
+        let mut w = Widening::default();
+        let running = w.start(64);
+        assert!(!w.due(320));
+        let done = std::thread::spawn(move || {
+            let _running = running;
+        })
+        .join();
+        assert!(done.is_ok());
+        assert!(!w.busy.load(Ordering::Acquire));
+        assert!(!w.due(319));
+        assert!(w.due(320));
+
+        let running = w.start(320);
+        assert!(w.busy.load(Ordering::Acquire));
+        assert!(!w.due(576));
+        let panicked = std::thread::spawn(move || {
+            let _running = running;
+            panic!("the window's phases panic");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(!w.busy.load(Ordering::Acquire));
+        assert!(!w.due(575));
+        assert!(w.due(576));
     }
 
     /// **Each turn's windows count from its own start**: a tool round after a

@@ -590,7 +590,11 @@ fn the_fused_lock_score_matches_the_reference() {
             assert_eq!(rc, 0, "count launch, segments of {seg_tokens}");
             stream.synchronize().unwrap();
         }
-        let counts = hit_counts(&stream.memcpy_dtov(&d_hit).unwrap(), sample.len());
+        let counts = hit_counts(
+            &stream.memcpy_dtov(&d_hit).unwrap(),
+            rows.len(),
+            sample.len(),
+        );
         let weights = row_weights(&counts, &q_rows_us, 1.0);
         let d_weight = stream_memcpy_stod(&stream, &weights).unwrap();
         {

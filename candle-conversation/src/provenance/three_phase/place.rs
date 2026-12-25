@@ -15,6 +15,7 @@ use super::formulas::{
     best_first, cut, cut_scores, file_locks, fill_sections, forward_scores, layer_heads,
     lock_first, order_scores, reverse_scores, TypeCaps,
 };
+use crate::provenance::sig_v2::SIG_LAYERS;
 
 /// One question's placement, every list of files as indices into
 /// [`Dump::files`].
@@ -203,10 +204,13 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
     let merged: Vec<Attn> = kept
         .iter()
         .map(|f| {
+            // A file phase 3 did not read stands as nothing attended at
+            // every layer-head a summary holds, so it reads no forward score
+            // at any temperature and is ordered last.
             let sections = forward.get(f).cloned().unwrap_or_default();
             let mut m = Attn::empty(
                 q.tokens as usize,
-                sections.first().map_or(lhs.len(), |s| s.lh),
+                sections.first().map_or(SIG_LAYERS * nh, |s| s.lh),
             );
             for s in sections {
                 m.merge(s);
@@ -328,18 +332,14 @@ mod tests {
         }
     }
 
-    /// **The three phases composed**: six files of one section each, the
-    /// question of 2 tokens over 6 layer-heads. Files 3 to 5 have no lock and
-    /// are shortlisted last, in file order. Phase 2's densities are 3 for
-    /// files 1 and 2 and 0 for the rest: mean 1, spread √2, so those two stand
-    /// √2 spreads above; joined with the locks 7, 6, 5, 0, 0, 0 at the
-    /// prior's 0.5 they stand at 1.44 and 1.33 and file 0 at −0.26, and the
-    /// cut keeps the two. Phase 3 puts file 2 before
-    /// file 1, and a budget of 57,344 takes file 2 (40,000 tokens) and passes
-    /// over file 1 (20,000). Phase 3 reading only the kept and reserved files
-    /// places exactly as reading every file does.
-    #[test]
-    fn the_three_phases_composed() {
+    /// Six files of one section each (10, 20,000, 40,000, 10, 10 and 10
+    /// tokens) and a question of 2 tokens over 6 layer-heads: locks 5, 7, 6,
+    /// 0, 0, 0, no exact match, phase-2 densities of 3 for files 1 and 2 and
+    /// 0 for the rest, phase-3 per-key values of 0, 1, 2, 0, 1, 2. The dials
+    /// are production's under a budget of 57,344, which the 20,000- and
+    /// 40,000-token files do not both fit: what is placed is the order's, not
+    /// the production budget's.
+    fn six_files() -> (Dump, QuestionDump, Dials) {
         let tokens = [10u32, 20_000, 40_000, 10, 10, 10];
         let dump = Dump {
             n_kv_head: 2,
@@ -388,12 +388,73 @@ mod tests {
             forward: (0..6).map(|s| fwd(s, s as f32 % 3.0)).collect(),
             placed: Vec::new(),
         };
-        // A budget of its own, which the 20,000- and 40,000-token files do not
-        // both fit: what is placed is the order's, not the production budget's.
         let base = Dials {
             budget: 57_344,
             ..Dials::production()
         };
+        (dump, q, base)
+    }
+
+    /// **A kept file phase 3 did not read stands last, whatever the
+    /// temperature**: [`six_files`] with file 1's forward summary left out.
+    /// Read in full, as before, the cut keeps files 1 and 2 and production's
+    /// order is 1 then 2, file 1 (20,000 tokens) placed and file 2 (40,000)
+    /// passed over; on the forward score alone at ×16 the order is 2 then 1
+    /// and file 2 is placed. With file 1 unread the cut is the same and file 2
+    /// goes first under both settings, so file 2 is placed and file 1, whose
+    /// 20,000 tokens no longer fit, is not.
+    #[test]
+    fn a_kept_file_phase_3_did_not_read_stands_last() {
+        let (dump, q, base) = six_files();
+        let hardest = Dials {
+            forward_temp: 4,
+            order_prior: 0.0,
+            order_size: 0.0,
+            ..base.clone()
+        };
+        let p = place(&dump, &q, &base);
+        assert_eq!(
+            (p.kept, p.order, p.placed),
+            (vec![1, 2], vec![1, 2], vec![1])
+        );
+        let p = place(&dump, &q, &hardest);
+        assert_eq!(
+            (p.kept, p.order, p.placed),
+            (vec![1, 2], vec![2, 1], vec![2])
+        );
+
+        let unread = QuestionDump {
+            forward: q
+                .forward
+                .iter()
+                .filter(|s| s.section != 1)
+                .cloned()
+                .collect(),
+            ..q.clone()
+        };
+        for dials in [&base, &hardest] {
+            let p = place(&dump, &unread, dials);
+            assert_eq!(p.kept, vec![1, 2]);
+            assert_eq!(p.order, vec![2, 1]);
+            assert_eq!(p.placed, vec![2]);
+            assert_eq!(p.sections, vec![vec![2]]);
+            assert_eq!(p.ranked.iter().map(|r| r.0).collect::<Vec<u32>>(), vec![2]);
+        }
+    }
+
+    /// **The three phases composed**: six files of one section each, the
+    /// question of 2 tokens over 6 layer-heads. Files 3 to 5 have no lock and
+    /// are shortlisted last, in file order. Phase 2's densities are 3 for
+    /// files 1 and 2 and 0 for the rest: mean 1, spread √2, so those two stand
+    /// √2 spreads above; joined with the locks 7, 6, 5, 0, 0, 0 at the
+    /// prior's 0.5 they stand at 1.44 and 1.33 and file 0 at −0.26, and the
+    /// cut keeps the two. Phase 3 puts file 2 before
+    /// file 1, and a budget of 57,344 takes file 2 (40,000 tokens) and passes
+    /// over file 1 (20,000). Phase 3 reading only the kept and reserved files
+    /// places exactly as reading every file does.
+    #[test]
+    fn the_three_phases_composed() {
+        let (dump, q, base) = six_files();
         let forward_only = Dials {
             lock_reserve: 0,
             order_prior: 0.0,
