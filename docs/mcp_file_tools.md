@@ -156,10 +156,27 @@ the gate.
 
 ### 3.4 Access
 
-Coarse, at the connector: the Zen connectors that exist are the household's,
-and every workspace repository is offered to them, every branch included.
-Narrowing it — per account, per repository — waits for a connector that is
-someone else's.
+**Reading is any user's; committing is an Admin's.** A user of the estate reads
+every workspace repository but the memory's. What lands on one runs, is
+deployed, and in `candle` says who may do what (`host/roles.yaml`), so the three
+committing tools are an Admin's — and Zen's own, which is one (`service:zen`).
+
+**A repository may be granted to a person**, who then commits to it, any branch,
+and to no other. `host/repo_grants.yaml` names them, repository by repository,
+as the role table names people: `yenbot`, to its owner. It is compiled in
+(`web/src/auth/repo_grants.rs`), and it lives in `candle`, which is granted to
+nobody, so no one it names can widen it. A grant to somebody who is not in the
+role table is nothing. The same grant opens the log of the site the repository
+is served as (§6.4).
+
+The check is the first thing each tool does (`landing::target`), before a link
+is fetched or a file decoded. A worker commits through the git tools of its own
+mode, which only an Admin's work runs with (`zend/src/access.rs`): a user's
+tasks read and commit nothing, on a repository granted to them too.
+
+A git failure is answered as its kind — the remote refused the sign-in, could
+not be reached, git failed — and logged whole on the member: git's own words
+carry command lines, paths and remote URLs.
 
 ### 3.5 Latency
 
@@ -217,11 +234,15 @@ connection's, not the name's:
 - **Resolved, then pinned.** The host is resolved once and the connection is
   made to the address that was checked, so a name that resolves elsewhere a
   moment later (rebinding) reaches nothing new.
-- **Public addresses only.** Refused: loopback, private (RFC 1918, IPv6 ULA),
-  link-local, carrier-grade NAT (100.64/10), multicast, unspecified,
-  documentation and benchmarking ranges, and an IPv4 address mapped or
-  translated into IPv6. Only `https` and `http`, only the default ports and
+- **Public addresses only.** Refused: loopback, private (RFC 1918, IPv6 ULA and
+  site-local), link-local, carrier-grade NAT (100.64/10), multicast,
+  unspecified, reserved, protocol-assignment, documentation and benchmarking
+  ranges, and Teredo; an IPv4 address carried in IPv6 — mapped, compatible,
+  NAT64, 6to4 — is judged as the address it carries. The refusal does not say
+  which address a name has. Only `https` and `http`, only the default ports and
   those named in the URL.
+- **No proxy**, the machine's own settings included: one would resolve the name
+  itself, past the address checked.
 - **Every redirect again.** At most five, each checked as the first was.
 - **Bounded.** 30 seconds in all, and the size caps above enforced as the
   bytes arrive: a body past its cap is abandoned, not read and then refused.
@@ -279,15 +300,16 @@ role `user`, and the memory binds it to the person `zen` by its key alone
 
 ### 4.1 A known hole: identity from loopback
 
-The daemons behind the gateway — yenbot among them, and keep's HTTP API on
-`127.0.0.1:8092` — believe `X-Tokera-*` identity headers on any request from
-loopback, because the gateway is what reaches them there. A Zen worker can
+The daemons behind the gateway — yenbot among them — believe `X-Tokera-*`
+identity headers on a request from loopback, because the gateway is what
+reaches them there. A page in a browser is not believed there by zend, npcd,
+mcp or zenj (`docs/web_gateway_design.md` §5); a program is. A Zen worker can
 also reach them there: `tcp_session_open` refuses private addresses but keeps
 loopback open (`zend-tools/src/tools/tcp_session/open.rs`, for local test
 services), so a task can open a raw socket to `127.0.0.1` and write any
 identity it likes.
 
-This is accepted for now (2026-11-06): only John and Yen start tasks. When it
+This is accepted for now (2026-11-06): only an Admin's tasks hold a socket. When it
 is closed, the fix is a key per site upstream that the gateway sets and strips
 (`X-Tokera-Upstream-Key`), believed by the site in constant time, rather than
 trust in the address.
@@ -429,7 +451,7 @@ The sources are:
   (`docs/yenbot_app_host.md` §18).
 
 The gateway reaches a site's for a member (`web/src/cluster/site_logs.rs`):
-`GET /gateway/logs` lists the sites, and `GET /gateway/logs/<site>/v1/logs?…`
+`GET /gateway/logs` lists the sites the caller may read (§6.4), and `GET /gateway/logs/<site>/v1/logs?…`
 and `…/v1/logs/sources` go on to the site's upstream with the caller's
 identity headers. `/v1/logs/sources` answers
 `{"sources": [{"name", "lines", "newest"}]}`; `/v1/logs` answers as a member
@@ -465,8 +487,30 @@ through them (`docs/yenbot_preview.md`); there is no tool that renders a page.
 ### 6.4 Who they act as
 
 Each tool calls through the gateway as the person whose connector it is, with
-their identity headers; the source or site decides what that person may read
-— yenbot answers its admins only. The tools run no model and answer within the
+their identity headers.
+
+**The logs are an Admin's**, on every route and tool that serves them:
+`/ws/logs`, `/v1/logs`, `/gateway/logs/…` and the three tools here. The one
+other reader is a person a site's repository is granted to (§3.4), and what
+they read is that site's log alone:
+
+| Asked for | An Admin | The site's owner | Any other user |
+|---|---|---|---|
+| `log_list` | every source | the site, and its sub-sources | that there is none |
+| `log_read`, `log_grep` on `cluster` | the lines | refused | refused |
+| … on the site, or one of its sub-sources | the lines | the lines | refused |
+| `log_grep` with no source | every source's | the site's | refused |
+| `/ws/logs`, `/v1/logs` | the lines | refused | refused |
+
+A site keeps its log in its own process and answers `/v1/logs` with that alone,
+so its owner's lines are told apart by the service they were read from. The
+cluster's are not told apart at all: motherd's one log holds every tenant's
+lines and every caller's, live and replayed, and nothing but a line's own text
+says whom it concerns — so nobody is given a part of it.
+
+It is decided three times on the way: by the tool (`logs::permitted`), by the
+gateway (`site_logs`, which lists a person only the sites they may read), and by
+the site — yenbot answers its admins only. The tools run no model and answer within the
 request-path budget.
 
 ## 7. Tests

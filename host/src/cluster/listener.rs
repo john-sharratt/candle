@@ -52,6 +52,17 @@ pub struct Listener {
     pub local_signin: LocalSignin,
 }
 
+impl Listener {
+    /// Whether what `headers`, from `peer`, say of the caller is believed
+    /// ([`Gateways::believes`]).
+    fn believes(&self, peer: Option<SocketAddr>, headers: &HeaderMap) -> bool {
+        peer.is_some_and(|p| {
+            self.gateways
+                .believes(p.ip(), headers, |name| self.sites.serves_host(name))
+        })
+    }
+}
+
 pub async fn layer(State(l): State<Arc<Listener>>, req: Request, next: Next) -> Response {
     let host = req
         .headers()
@@ -66,14 +77,15 @@ pub async fn layer(State(l): State<Arc<Listener>>, req: Request, next: Next) -> 
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(a)| *a);
+    let believed = l.believes(peer, req.headers());
     let arrival = Arrival {
         path: req.uri().path(),
         on_socket: req.extensions().get::<ClusterPeer>().is_some(),
-        dumb_from_gateway: req
-            .headers()
-            .get(DUMB_HOP)
-            .is_some_and(|v| v.as_bytes() == DUMB_HOP_VALUE.as_bytes())
-            && peer.is_some_and(|p| l.gateways.trusts(p.ip())),
+        dumb_from_gateway: believed
+            && req
+                .headers()
+                .get(DUMB_HOP)
+                .is_some_and(|v| v.as_bytes() == DUMB_HOP_VALUE.as_bytes()),
     };
     // Before the tenant connects there is no link to forward on: the tenant is
     // still loading, and answers for itself.
@@ -84,7 +96,7 @@ pub async fn layer(State(l): State<Arc<Listener>>, req: Request, next: Next) -> 
     match serve {
         Serve::Local => here(&link, req, next).await,
         Serve::ForwardUp => match link.member().and_then(|m| m.open_up()) {
-            Some(conn) => up(&l, conn, peer, req).await,
+            Some(conn) => up(&l, conn, peer, believed, req).await,
             // The last socket went between the decision and the stream: cut
             // off, so served here.
             None => here(&link, req, next).await,
@@ -120,12 +132,12 @@ fn unavailable(app: &str, why: &str) -> Response {
 }
 
 /// What a client that reached this port directly may not say, before its
-/// request goes up as this member's: who it is — the gateway in front of a
-/// `trusted` peer has said that already — and which member it is for. The
-/// gateway stamps what this stream carries as this member's, and a member may
-/// address a peer by node; a client reaching this port is no member.
-fn scrub(headers: &mut HeaderMap, trusted: bool) {
-    if !trusted {
+/// request goes up as this member's: who it is — a `believed` peer has said
+/// that already — and which member it is for. The gateway stamps what this
+/// stream carries as this member's, and a member may address a peer by node; a
+/// client reaching this port is no member.
+fn scrub(headers: &mut HeaderMap, believed: bool) {
+    if !believed {
         for name in IDENTITY_HEADERS {
             headers.remove(name);
         }
@@ -133,15 +145,19 @@ fn scrub(headers: &mut HeaderMap, trusted: bool) {
     }
 }
 
-/// Forward `req` up a stream to a gateway.
-async fn up(l: &Listener, conn: VirtualConn, peer: Option<SocketAddr>, req: Request) -> Response {
+/// Forward `req` up a stream to a gateway, with what it says of its caller when
+/// that is `believed`.
+async fn up(
+    l: &Listener,
+    conn: VirtualConn,
+    peer: Option<SocketAddr>,
+    believed: bool,
+    req: Request,
+) -> Response {
     let (mut parts, body) = req.into_parts();
     let client_upgrade = parts.extensions.remove::<OnUpgrade>();
     let upgrading = parts.headers.contains_key(header::UPGRADE);
-    scrub(
-        &mut parts.headers,
-        peer.is_some_and(|p| l.gateways.trusts(p.ip())),
-    );
+    scrub(&mut parts.headers, believed);
     l.local_signin.apply(&mut parts.headers, peer);
     parts.headers.remove(DUMB_HOP);
     for h in HOP_BY_HOP {

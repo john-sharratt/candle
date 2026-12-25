@@ -4,7 +4,7 @@
 use axum::http::Method;
 use serde_json::{json, Value};
 
-use super::{sites, CLUSTER, WITHIN};
+use super::{permitted, sites, Source, CLUSTER, WITHIN};
 use crate::mcp::ops::json_of;
 use crate::mcp::ops_tools::OpsCall;
 use crate::mcp::tools::{Answer, Ctx};
@@ -18,7 +18,8 @@ pub fn definition() -> Value {
         "description": "List every log you can read: `cluster` — the machines running the user's daemons \
             (motherd, with its zend and npcd tenants) — and each site that keeps its own, such as `yenbot` \
             for Yen Bots, with one source per app (`yenbot/<app>`: its browser errors, workflow runs and \
-            check refusals). Each with how many lines it holds and when it last wrote. Read one with \
+            check refusals). `cluster` is an Admin's; a site's log is an Admin's and its owner's. \
+            Each with how many lines it holds and when it last wrote. Read one with \
             `log_read`, search them with `log_grep`.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
     })
@@ -47,9 +48,12 @@ pub fn render_site(site: &str, sources: &Value) -> String {
 }
 
 pub async fn run(call: &OpsCall) -> Answer {
-    let mut out = vec![format!(
-        "{CLUSTER} — every member's daemon log (`tenant` narrows to zend or npcd)"
-    )];
+    let mut out = Vec::new();
+    if permitted(call, &Source::Cluster).is_ok() {
+        out.push(format!(
+            "{CLUSTER} — every member's daemon log (`tenant` narrows to zend or npcd)"
+        ));
+    }
     let names = match sites(call).await {
         Ok(n) => n,
         Err(e) => {
@@ -68,6 +72,9 @@ pub async fn run(call: &OpsCall) -> Answer {
             Err(e) => format!("{site} — no answer: {e}"),
         };
         out.push(row);
+    }
+    if out.is_empty() {
+        return Answer::ok("There is no log you may read: they are an Admin's.");
     }
     Answer::ok(out.join("\n"))
 }

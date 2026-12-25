@@ -107,7 +107,6 @@ pub async fn answer(gateway: &Arc<Gateway>, from: u64, peer: IpAddr, req: Reques
             peer: Some(peer),
             want_html: false,
             identity: None,
-            assertion: None,
             secure: false,
             cache: Cache::default(),
             from_member: Some(from),

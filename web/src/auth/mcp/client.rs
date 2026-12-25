@@ -69,7 +69,7 @@ pub fn check_id(client_id: &str) -> Result<Url, String> {
 pub fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            let [a, b, ..] = v4.octets();
+            let [a, b, c, _] = v4.octets();
             !(v4.is_loopback()
                 || v4.is_private()
                 || v4.is_link_local()
@@ -79,6 +79,9 @@ pub fn public(ip: IpAddr) -> bool {
                 || v4.is_documentation()
                 || a == 0
                 || (a == 100 && (64..128).contains(&b))
+                // protocol assignments, 192.0.0.0/24, and the 6to4 relays,
+                // 192.88.99.0/24
+                || (a == 192 && ((b == 0 && c == 0) || (b == 88 && c == 99)))
                 // benchmarking, 198.18.0.0/15
                 || (a == 198 && (b == 18 || b == 19))
                 // reserved, 240.0.0.0/4
@@ -102,7 +105,8 @@ pub fn public(ip: IpAddr) -> bool {
                 || v6.is_multicast()
                 || carries_v4
                 || (first & 0xfe00) == 0xfc00
-                || (first & 0xffc0) == 0xfe80
+                // link local, fe80::/10, and site local, fec0::/10
+                || (first & 0xff80) == 0xfe80
                 || first == 0x2001 && s[1] == 0x0db8)
         }
     }
@@ -133,6 +137,8 @@ pub async fn fetch(client_id: &str) -> Result<ClientDoc, String> {
     let client = Client::builder()
         .timeout(FETCH_TIMEOUT)
         .redirect(Policy::none())
+        // Which would resolve the name itself, past the address checked.
+        .no_proxy()
         // The address just checked, so the name cannot be re-pointed at a
         // private one between the check and the fetch.
         .resolve(&host, addr)
@@ -253,6 +259,10 @@ mod tests {
             "2002:7f00:1::1",
             "2001:0:4136:e378::1",
             "::7f00:1",
+            "192.0.0.170",
+            "192.88.99.1",
+            "fec0::1",
+            "64:ff9b:1::a00:1",
         ] {
             assert!(!public(bad.parse().unwrap()), "{bad}");
         }

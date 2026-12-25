@@ -1,0 +1,17 @@
+# Whose a repository is beside the admins' (`web/src/auth/repo_grants.rs`).
+#
+# Committing to a repository through the file tools, and reading the log of the
+# site it is served as, are an admin's. A person named here has both for that
+# one repository and no other: every repository absent from this file, `candle`
+# — which holds this file and the role table — among them, is the admins' alone.
+#
+# People are named as `host/roles.yaml` names them, by `sub`, `email` or
+# `email_sha256`. THIS REPOSITORY IS PUBLIC: name them by `email_sha256`. A
+# person named here who is not in the role table is a guest, and holds nothing.
+#
+# Compiled into every program that asks, so it changes only with a build.
+repos:
+  # Yen Bots: its owner publishes its apps and reads what they logged.
+  - name: yenbot
+    people:
+      - email_sha256: 583eaf0ef44aa1ad59a8db43e029df5cfc6b9b77bb473d51ea0beed2b86f7225

@@ -7,7 +7,8 @@ tools: [log_list, log_read, log_grep, cluster_status]
 
 ## Do
 
-1. Know the sources: `log_list` names them — `cluster` (the machines running
+1. Know the sources: `log_list` names those this person may read — every one
+   for an Admin, a site's own for its owner — `cluster` (the machines running
    the daemons), and each site that keeps its own, such as `yenbot` and one
    `yenbot/<app>` per app (browser errors, workflow runs, check refusals).
 2. Turn the symptom into a search:

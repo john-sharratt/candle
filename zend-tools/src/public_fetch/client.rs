@@ -52,6 +52,9 @@ pub fn public_client(grants: Grants, url: &str, timeout: Duration) -> Result<Pin
     let client = net::http_client_builder(grants)
         .map_err(|e| FetchError::FetchFailed(e.to_string()))?
         .timeout(timeout)
+        // A proxy — the environment's, or Windows' own — would resolve the
+        // name itself and connect wherever it liked, past the address checked.
+        .no_proxy()
         .dns_resolver(Arc::new(PublicOnly { grants }))
         .resolve(&host, pinned)
         .redirect(redirect::Policy::custom(move |a| guard_redirect(grants, a)))

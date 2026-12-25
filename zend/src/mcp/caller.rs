@@ -42,17 +42,21 @@ impl Person {
         digest[..8].iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// This person's role in the estate's table.
-    pub fn role(&self, roles: &Roles) -> Role {
-        let identity = Identity {
+    /// This person as the estate's tables name people.
+    pub fn identity(&self) -> Identity {
+        Identity {
             provider: self.provider.clone(),
             sub: self.sub.clone(),
             email: self.email.clone(),
             name: self.name.clone(),
             picture: String::new(),
             exp: u64::MAX,
-        };
-        roles.of(Some(&identity))
+        }
+    }
+
+    /// This person's role in the estate's table.
+    pub fn role(&self, roles: &Roles) -> Role {
+        roles.of(Some(&self.identity()))
     }
 }
 

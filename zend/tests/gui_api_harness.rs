@@ -411,18 +411,32 @@ async fn conversation_files_wait_for_the_substrate() {
     assert_eq!(r.status(), 503);
 }
 
-/// The log pane is any signed-in caller's, never a stranger's: it names paths
-/// on this host. Signed out, the upgrade is refused with a status the browser
-/// can read.
+/// The logs are an admin's: they hold every caller's lines and name paths on
+/// this host. Anyone else is refused, the socket's upgrade and the search
+/// alike, with a status the browser can read.
 #[tokio::test]
-async fn ws_logs_is_refused_to_a_signed_out_caller() {
+async fn the_logs_are_refused_to_anyone_but_an_admin() {
     let hz = boot().await;
-    let r = reqwest::Client::new()
-        .get(format!("http://{}/ws/logs", hz.addr))
+    for (client, status) in [
+        (reqwest::Client::new(), 401),
+        (signed_in("someone"), 403),
+        (signed_in("friend"), 403),
+    ] {
+        for path in ["/ws/logs", "/v1/logs?limit=1"] {
+            let r = client
+                .get(format!("http://{}{path}", hz.addr))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(r.status(), status, "{path}");
+        }
+    }
+    let r = signed_in("boss")
+        .get(format!("http://{}/v1/logs?limit=1", hz.addr))
         .send()
         .await
         .unwrap();
-    assert_eq!(r.status(), 401);
+    assert_eq!(r.status(), 200);
 }
 
 #[tokio::test]

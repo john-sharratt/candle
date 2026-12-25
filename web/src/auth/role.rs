@@ -188,25 +188,57 @@ pub struct Person {
     pub role: Role,
 }
 
+/// A person named without a role, spelled as the table spells one: what a list
+/// of people beside the table holds ([`super::repo_grants`]).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "NamedFields")]
+pub struct NamedPrincipal(pub Principal);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NamedFields {
+    #[serde(default)]
+    sub: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    email_sha256: Option<String>,
+}
+
+impl TryFrom<NamedFields> for NamedPrincipal {
+    type Error = String;
+
+    fn try_from(f: NamedFields) -> std::result::Result<Self, String> {
+        principal(f.sub, f.email, f.email_sha256).map(NamedPrincipal)
+    }
+}
+
+/// The one way of the three an entry names its person, or why it names none.
+fn principal(
+    sub: Option<String>,
+    email: Option<String>,
+    email_sha256: Option<String>,
+) -> std::result::Result<Principal, String> {
+    match (sub, email, email_sha256) {
+        (Some(s), None, None) => Ok(Principal::Sub(s)),
+        (None, Some(e), None) => Ok(Principal::Email(e)),
+        (None, None, Some(h)) => {
+            let h = h.trim().to_ascii_lowercase();
+            if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!("`email_sha256: {h}` is not 64 hex digits"));
+            }
+            Ok(Principal::EmailSha256(h))
+        }
+        (None, None, None) => Err("an entry must name `sub`, `email` or `email_sha256`".into()),
+        _ => Err("an entry names one of `sub`, `email` or `email_sha256`".into()),
+    }
+}
+
 impl TryFrom<PersonFields> for Person {
     type Error = String;
 
     fn try_from(f: PersonFields) -> std::result::Result<Self, String> {
-        let who = match (f.sub, f.email, f.email_sha256) {
-            (Some(s), None, None) => Principal::Sub(s),
-            (None, Some(e), None) => Principal::Email(e),
-            (None, None, Some(h)) => {
-                let h = h.trim().to_ascii_lowercase();
-                if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    return Err(format!("`email_sha256: {h}` is not 64 hex digits"));
-                }
-                Principal::EmailSha256(h)
-            }
-            (None, None, None) => {
-                return Err("an entry must name `sub`, `email` or `email_sha256`".into())
-            }
-            _ => return Err("an entry names one of `sub`, `email` or `email_sha256`".into()),
-        };
+        let who = principal(f.sub, f.email, f.email_sha256)?;
         // `guest` and `unauthenticated` are what the table's absence means;
         // written into it they would name someone in order to grant nothing.
         if !f.role.at_least(Role::User) {
@@ -226,7 +258,7 @@ impl Principal {
     /// value will not fit, so an identity can legitimately arrive with no email
     /// — and an `email: ""` entry in the config matching every such caller
     /// would hand out admin for a truncated header.
-    fn matches(&self, id: &Identity) -> bool {
+    pub(super) fn matches(&self, id: &Identity) -> bool {
         match self {
             Principal::Sub(want) => !want.is_empty() && want == &id.sub,
             Principal::Email(want) => {

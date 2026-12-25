@@ -5,7 +5,8 @@
 //! cookie to every host under the domain, so the subsites need no handshake
 //! with the parent and no cross-origin dance.
 
-use axum::http::HeaderMap;
+use axum::http::header::COOKIE;
+use axum::http::{HeaderMap, HeaderValue};
 
 pub const SESSION: &str = "tokera_session";
 pub const PENDING: &str = "tokera_oauth";
@@ -35,13 +36,46 @@ pub fn clear(name: &str, domain: &str, secure: bool) -> String {
 /// Read one cookie out of a request's headers.
 pub fn get<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
-        .get_all(axum::http::header::COOKIE)
+        .get_all(COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
         .flat_map(|line| line.split(';'))
         .filter_map(|pair| pair.split_once('='))
         .find(|(k, _)| k.trim() == name)
         .map(|(_, v)| v.trim())
+}
+
+/// Remove this gateway's own cookies from `headers`, leaving the others as they
+/// were sent: what it holds of a visitor's sign-in is not an upstream's to see,
+/// and a site's own cookies are.
+pub fn strip_own(headers: &mut HeaderMap) {
+    let kept: Vec<HeaderValue> = headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| {
+            let bytes: Vec<&[u8]> = v
+                .as_bytes()
+                .split(|b| *b == b';')
+                .filter(|pair| !is_own(pair))
+                .collect();
+            let line = bytes.join(&b';');
+            let line = line.trim_ascii();
+            (!line.is_empty())
+                .then(|| HeaderValue::from_bytes(line).ok())
+                .flatten()
+        })
+        .collect();
+    headers.remove(COOKIE);
+    for v in kept {
+        headers.append(COOKIE, v);
+    }
+}
+
+/// Whether `pair`, one `name=value` of a `Cookie` header, is this gateway's.
+fn is_own(pair: &[u8]) -> bool {
+    let name = pair.split(|b| *b == b'=').next().unwrap_or(pair);
+    let name = name.trim_ascii();
+    name == SESSION.as_bytes() || name == PENDING.as_bytes()
 }
 
 /// `SameSite=Lax` is what lets the cookie ride the provider's redirect back to
@@ -54,7 +88,41 @@ pub fn same_site_note() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::http::HeaderValue;
+
+    /// **The sign-in cookies come off, wherever they stand, and the rest stay**
+    /// byte for byte — one header or several, as HTTP/2 splits them; a header
+    /// left empty goes with them.
+    #[test]
+    fn the_gateways_own_cookies_come_off_and_the_rest_stay() {
+        let left = |lines: &[&str]| -> Vec<String> {
+            let mut h = HeaderMap::new();
+            for line in lines {
+                h.append(COOKIE, HeaderValue::from_str(line).unwrap());
+            }
+            strip_own(&mut h);
+            h.get_all(COOKIE)
+                .iter()
+                .map(|v| v.to_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(
+            left(&["theme=dark; tokera_session=a.b; other=1"]),
+            ["theme=dark; other=1"]
+        );
+        assert_eq!(left(&["tokera_session=a.b; other=1"]), ["other=1"]);
+        assert_eq!(
+            left(&["a=1", " tokera_session = a.b", "tokera_oauth=p; b=2"]),
+            ["a=1", "b=2"]
+        );
+        assert_eq!(
+            left(&["tokera_session=a; tokera_session=b"]),
+            [] as [&str; 0]
+        );
+        assert_eq!(
+            left(&["not_tokera_session=x; tokera_ui_zend=01"]),
+            ["not_tokera_session=x; tokera_ui_zend=01"]
+        );
+    }
 
     #[test]
     fn the_domain_attribute_is_what_reaches_the_subsites() {

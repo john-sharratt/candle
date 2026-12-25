@@ -4,9 +4,11 @@
 //! Form-urlencoded, as RFC 6749 and claude.ai require. Public clients (CIMD,
 //! `none` authentication) prove themselves with the PKCE verifier on the code
 //! exchange, and by holding the refresh token after it. Every exchange issues
-//! a fresh pair, and only while the role table still names the person the
-//! grant is for: taken off it, their refresh token buys nothing, so access
-//! ends within an access token's hour (`docs/guest_access.md` §6). Each
+//! a fresh pair and spends what it was given: a code or a refresh token
+//! presented again is refused. It issues only while the role table still names
+//! the person the grant is for: taken off it, their refresh token buys nothing,
+//! so access ends within an access token's hour (`docs/guest_access.md` §6) —
+//! and at once for a person an admin revoked (`crate::auth::revoked`). Each
 //! exchange logs its outcome on `web::auth::mcp`, never a token.
 
 use std::collections::HashMap;
@@ -16,8 +18,9 @@ use axum::response::{IntoResponse, Json, Response};
 use serde_json::json;
 
 use super::authorize::may_connect;
-use super::grants::{self, Code, Grant, Kind, ACCESS_TTL_SECS, REFRESH_TTL_SECS};
+use super::grants::{self, Code, Grant, Kind, Turn, ACCESS_TTL_SECS, REFRESH_TTL_SECS};
 use crate::auth::oidc::pkce_challenge;
+use crate::auth::revoked::Revoked;
 use crate::auth::session::Key;
 use crate::auth::Roles;
 
@@ -45,26 +48,33 @@ fn refused(error: &'static str, description: impl Into<String>) -> Refused {
     }
 }
 
-/// A fresh access and refresh token for `grant`.
-pub fn issue(key: &Key, grant: &Grant, now: u64) -> Issued {
+/// The refusal's name when a grant's turn could not be recorded: nothing was
+/// spent, and the same exchange may be tried again.
+const UNRECORDED: &str = "temporarily_unavailable";
+
+/// A fresh access and refresh token for `grant`, the refresh token as `turn`.
+pub fn issue(key: &Key, grant: &Grant, turn: Turn, now: u64) -> Issued {
+    let refresh = Kind::McpRefresh;
     Issued {
-        access_token: grants::seal(key, Kind::McpAccess, now + ACCESS_TTL_SECS, grant),
-        refresh_token: grants::seal(key, Kind::McpRefresh, now + REFRESH_TTL_SECS, grant),
+        access_token: grants::seal(key, Kind::McpAccess, now, ACCESS_TTL_SECS, grant),
+        refresh_token: grants::seal_turn(key, refresh, now, REFRESH_TTL_SECS, Some(turn), grant),
         expires_in: ACCESS_TTL_SECS,
         scope: grant.scope(),
     }
 }
 
-/// Exchange `form` for a token pair, logging the outcome.
+/// Exchange `form` for a token pair, logging the outcome. Blocking: the grant's
+/// turn is written down before the pair is issued.
 pub fn exchange(
     key: &Key,
     roles: &Roles,
+    revoked: &Revoked,
     form: &HashMap<String, String>,
     now: u64,
 ) -> Result<Issued, Refused> {
     let grant_type = form.get("grant_type").map_or("", String::as_str);
     let client = form.get("client_id").map_or("", String::as_str);
-    let out = exchange_unlogged(key, roles, form, now);
+    let out = exchange_unlogged(key, roles, revoked, form, now);
     match &out {
         Ok((_, grant)) => tracing::info!(
             target: "web::auth::mcp",
@@ -89,13 +99,14 @@ pub fn exchange(
 fn exchange_unlogged(
     key: &Key,
     roles: &Roles,
+    revoked: &Revoked,
     form: &HashMap<String, String>,
     now: u64,
 ) -> Result<(Issued, Grant), Refused> {
     let get = |k: &str| form.get(k).map(String::as_str).filter(|v| !v.is_empty());
     let client_id =
         get("client_id").ok_or_else(|| refused("invalid_request", "`client_id` is missing"))?;
-    let grant: Grant = match get("grant_type") {
+    let (grant, iat, turn): (Grant, u64, Turn) = match get("grant_type") {
         Some("authorization_code") => {
             let code =
                 get("code").ok_or_else(|| refused("invalid_request", "`code` is missing"))?;
@@ -103,8 +114,9 @@ fn exchange_unlogged(
                 .ok_or_else(|| refused("invalid_request", "`code_verifier` is missing"))?;
             let redirect = get("redirect_uri")
                 .ok_or_else(|| refused("invalid_request", "`redirect_uri` is missing"))?;
-            let held: Code = grants::open(key, Kind::McpCode, code, now)
+            let opened = grants::open::<Code>(key, Kind::McpCode, code, now)
                 .ok_or_else(|| refused("invalid_grant", "the code is unknown or expired"))?;
+            let held = opened.body;
             if held.grant.client_id != client_id {
                 return Err(refused(
                     "invalid_grant",
@@ -120,21 +132,22 @@ fn exchange_unlogged(
             if pkce_challenge(verifier) != held.challenge {
                 return Err(refused("invalid_grant", "the code verifier does not match"));
             }
-            held.grant
+            (held.grant, opened.iat, opened.turn)
         }
         Some("refresh_token") => {
             let token = get("refresh_token")
                 .ok_or_else(|| refused("invalid_request", "`refresh_token` is missing"))?;
-            let held: Grant = grants::open(key, Kind::McpRefresh, token, now).ok_or_else(|| {
-                refused("invalid_grant", "the refresh token is unknown or expired")
-            })?;
-            if held.client_id != client_id {
+            let held =
+                grants::open::<Grant>(key, Kind::McpRefresh, token, now).ok_or_else(|| {
+                    refused("invalid_grant", "the refresh token is unknown or expired")
+                })?;
+            if held.body.client_id != client_id {
                 return Err(refused(
                     "invalid_grant",
                     "the refresh token was issued to another client",
                 ));
             }
-            held
+            (held.body, held.iat, held.turn)
         }
         Some(other) => {
             return Err(refused(
@@ -159,7 +172,27 @@ fn exchange_unlogged(
             "this account is no longer on the list of people who may use Zen",
         ));
     }
-    Ok((issue(key, &grant, now), grant))
+    if revoked.voids(&grant.identity(now), iat) {
+        return Err(refused(
+            "invalid_grant",
+            "this sign-in was revoked; sign in again",
+        ));
+    }
+    // Taken last, so an exchange refused for anything else spends nothing.
+    match revoked.take_turn(&turn.family, turn.turn, now + REFRESH_TTL_SECS, now) {
+        Ok(true) => Ok((issue(key, &grant, turn.next(), now), grant)),
+        Ok(false) => Err(refused(
+            "invalid_grant",
+            "this code or refresh token was already used; sign in again",
+        )),
+        Err(e) => {
+            tracing::error!("a grant's use could not be recorded: {e:#}");
+            Err(refused(
+                UNRECORDED,
+                "the exchange could not be recorded; try again",
+            ))
+        }
+    }
 }
 
 /// The token endpoint's answer to `result`.
@@ -181,7 +214,11 @@ pub fn answer(result: Result<Issued, Refused>) -> Response {
         )
             .into_response(),
         Err(r) => (
-            StatusCode::BAD_REQUEST,
+            if r.error == UNRECORDED {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::BAD_REQUEST
+            },
             no_store,
             Json(json!({"error": r.error, "error_description": r.description})),
         )
@@ -194,6 +231,8 @@ mod tests {
     use super::*;
     use crate::auth::mcp::grants::testing::{grant, key, listed};
     use crate::auth::mcp::grants::CODE_TTL_SECS;
+    use crate::auth::revoked::Who;
+    use crate::auth::session;
 
     const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 
@@ -202,6 +241,99 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    /// An exchange on a gateway that has recorded nothing yet.
+    fn exchange(
+        key: &Key,
+        roles: &Roles,
+        form: &HashMap<String, String>,
+        now: u64,
+    ) -> Result<Issued, Refused> {
+        super::exchange(key, roles, &Revoked::default(), form, now)
+    }
+
+    fn by_refresh(token: &str) -> HashMap<String, String> {
+        form(&[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", token),
+            (
+                "client_id",
+                "https://claude.ai/oauth/mcp-oauth-client-metadata",
+            ),
+        ])
+    }
+
+    const SPENT: &str = "this code or refresh token was already used; sign in again";
+
+    /// **A code and each refresh token are used once**: the pair each buys
+    /// works on, and presenting a spent one again is refused, within the same
+    /// second too.
+    #[test]
+    fn a_code_and_a_refresh_token_are_each_used_once() {
+        let revoked = Revoked::default();
+        let buy = |form: &HashMap<String, String>, now: u64| {
+            super::exchange(&key(), &listed(), &revoked, form, now)
+        };
+        let code = by_code(&code(100), VERIFIER);
+        let first = buy(&code, 101).unwrap();
+        assert_eq!(buy(&code, 101).unwrap_err().description, SPENT);
+        let second = buy(&by_refresh(&first.refresh_token), 101).unwrap();
+        assert_ne!(second.refresh_token, first.refresh_token);
+        assert_eq!(
+            buy(&by_refresh(&first.refresh_token), 101).unwrap_err(),
+            refused("invalid_grant", SPENT)
+        );
+        assert!(buy(&by_refresh(&second.refresh_token), 4000).is_ok());
+    }
+
+    /// **A refresh token a client already holds buys a pair once**, in the
+    /// bytes it was signed in before tokens named their turn: the connector
+    /// signed in before goes on, and rotates from there.
+    #[test]
+    fn a_refresh_token_that_names_no_turn_buys_a_pair_once() {
+        let revoked = Revoked::default();
+        let held = session::sign(
+            &key(),
+            &json!({"kind": "mcp_refresh", "exp": 9000, "body": grant()}),
+        );
+        let buy = |token: &str, now: u64| {
+            super::exchange(&key(), &listed(), &revoked, &by_refresh(token), now)
+        };
+        let next = buy(&held, 200).unwrap();
+        assert_eq!(buy(&held, 201).unwrap_err().description, SPENT);
+        assert!(buy(&next.refresh_token, 4000).is_ok());
+    }
+
+    /// **A person revoked gets no pair from what they held**, and one refused
+    /// for that, or for a wrong verifier, spent nothing.
+    #[test]
+    fn a_revoked_persons_grant_buys_nothing() {
+        let revoked = Revoked::default();
+        let code = code(100);
+        let wrong = super::exchange(&key(), &listed(), &revoked, &by_code(&code, "wrong"), 101);
+        assert_eq!(wrong.unwrap_err().error, "invalid_grant");
+        let first =
+            super::exchange(&key(), &listed(), &revoked, &by_code(&code, VERIFIER), 101).unwrap();
+        revoked
+            .revoke(
+                Who::Email {
+                    email: grant().email,
+                },
+                150,
+            )
+            .unwrap();
+        let refused = super::exchange(
+            &key(),
+            &listed(),
+            &revoked,
+            &by_refresh(&first.refresh_token),
+            200,
+        );
+        assert_eq!(
+            refused.unwrap_err().description,
+            "this sign-in was revoked; sign in again"
+        );
     }
 
     /// **Taken off the role table, a person's grant buys nothing**: neither
@@ -230,7 +362,7 @@ mod tests {
             grant: grant(),
             challenge: pkce_challenge(VERIFIER),
         };
-        grants::seal(&key(), Kind::McpCode, now + CODE_TTL_SECS, &c)
+        grants::seal(&key(), Kind::McpCode, now, CODE_TTL_SECS, &c)
     }
 
     fn by_code(code: &str, verifier: &str) -> HashMap<String, String> {
@@ -259,9 +391,9 @@ mod tests {
     #[test]
     fn a_code_and_its_verifier_buy_a_pair_that_opens_as_the_grant() {
         let issued = exchange(&key(), &listed(), &by_code(&code(100), VERIFIER), 101).unwrap();
-        let access: Grant =
-            grants::open(&key(), Kind::McpAccess, &issued.access_token, 102).unwrap();
-        assert_eq!(access, grant());
+        let access =
+            grants::open::<Grant>(&key(), Kind::McpAccess, &issued.access_token, 102).unwrap();
+        assert_eq!((access.body, access.iat), (grant(), 101));
         assert_eq!(issued.expires_in, ACCESS_TTL_SECS);
         let late = exchange(
             &key(),
@@ -282,13 +414,13 @@ mod tests {
             grant: api_grant(),
             challenge: pkce_challenge(VERIFIER),
         };
-        let sealed = grants::seal(&key(), Kind::McpCode, 100 + CODE_TTL_SECS, &c);
+        let sealed = grants::seal(&key(), Kind::McpCode, 100, CODE_TTL_SECS, &c);
         let nobody_listed = Roles::default();
         let issued = exchange(&key(), &nobody_listed, &by_code(&sealed, VERIFIER), 101).unwrap();
         assert_eq!(issued.scope, "read play");
-        let access: Grant =
-            grants::open(&key(), Kind::McpAccess, &issued.access_token, 102).unwrap();
-        assert_eq!(access, api_grant());
+        let access =
+            grants::open::<Grant>(&key(), Kind::McpAccess, &issued.access_token, 102).unwrap();
+        assert_eq!(access.body, api_grant());
 
         let mcp = exchange(&key(), &listed(), &by_code(&code(100), VERIFIER), 101).unwrap();
         assert_eq!(mcp.scope, "zend");

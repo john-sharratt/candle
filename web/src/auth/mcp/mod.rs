@@ -96,6 +96,14 @@ impl Auth {
         })
     }
 
+    /// The grant behind the access token `headers` bear, unless its person was
+    /// revoked since it was issued.
+    fn access(&self, headers: &HeaderMap) -> Option<Grant> {
+        let now = session::now_secs();
+        let opened = grants::open::<Grant>(&self.key, Kind::McpAccess, bearer(headers)?, now)?;
+        (!self.revoked.voids(&opened.body.identity(now), opened.iat)).then_some(opened.body)
+    }
+
     /// Who a request under a site's `/api` is by its bearer token, and what
     /// the token may do: the person an access token for that site's `/api`
     /// was granted by, and its scopes, space-separated, less any the site
@@ -106,8 +114,7 @@ impl Auth {
             return None;
         }
         let api = self.api(headers)?;
-        let token = bearer(headers)?;
-        let grant: Grant = grants::open(&self.key, Kind::McpAccess, token, session::now_secs())?;
+        let grant = self.access(headers)?;
         if grant.resource != api.resource {
             return None;
         }
@@ -127,8 +134,7 @@ impl Auth {
         if path != metadata::MCP_PATH {
             return None;
         }
-        let token = bearer(headers)?;
-        let grant: Grant = grants::open(&self.key, Kind::McpAccess, token, session::now_secs())?;
+        let grant = self.access(headers)?;
         (grant.resource == resource(self, headers))
             .then(|| grant.identity(session::now_secs() + grants::ACCESS_TTL_SECS))
     }
@@ -139,8 +145,7 @@ impl Auth {
     /// issued, for an MCP resource it serves. A backend that holds no token
     /// is nobody: it cannot name a person it was not handed.
     pub fn mcp_delegated(&self, headers: &HeaderMap) -> Option<Identity> {
-        let token = bearer(headers)?;
-        let grant: Grant = grants::open(&self.key, Kind::McpAccess, token, session::now_secs())?;
+        let grant = self.access(headers)?;
         grant
             .resource
             .ends_with(metadata::MCP_PATH)
@@ -230,12 +235,24 @@ async fn token_exchange(
     State(auth): State<Arc<Auth>>,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
-    token::answer(token::exchange(
-        &auth.key,
-        &auth.roles,
-        &form,
-        session::now_secs(),
-    ))
+    // Taking a grant's turn is on disk before the answer goes.
+    let exchanged = tokio::task::spawn_blocking(move || {
+        token::exchange(
+            &auth.key,
+            &auth.roles,
+            &auth.revoked,
+            &form,
+            session::now_secs(),
+        )
+    })
+    .await;
+    match exchanged {
+        Ok(result) => token::answer(result),
+        Err(e) => {
+            tracing::error!("a token exchange stopped: {e}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 #[cfg(test)]

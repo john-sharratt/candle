@@ -356,7 +356,9 @@ impl Gateway {
 
     /// Who a request to one of this gateway's own routes is: its session, the
     /// ops key's admin when it presents that key ([`OpsKey`]) from the
-    /// estate's own machines (`local`, the guard's [`LocalPeer`]), or — on a
+    /// estate's own machines (`local`, the guard's [`LocalPeer`]) and not
+    /// through a member — whose own address says nothing of where its caller
+    /// is — or, on a
     /// request a member sent up its socket, `origin` — the identity the member
     /// states, believed as the site routes believe it, since the member proved
     /// the group key and vouches for its caller by the same rules.
@@ -374,7 +376,7 @@ impl Gateway {
     ) -> Option<Identity> {
         auth.and_then(|a| a.identity(headers))
             .or_else(|| {
-                local
+                (local && origin.is_none())
                     .then(|| self.ops_key.as_ref().and_then(|k| k.caller(headers)))
                     .flatten()
             })
@@ -433,6 +435,8 @@ impl Gateway {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::header::AUTHORIZATION;
+
     use super::*;
 
     #[test]
@@ -463,6 +467,34 @@ mod tests {
             Some("u1".to_string())
         );
         assert_eq!(gateway.caller(None, &headers, None, false), None);
+    }
+
+    /// **The ops key is an operator's at a shell on the estate**, never a
+    /// caller's a member forwarded: the member's address is the estate's
+    /// whoever reached the member.
+    #[test]
+    fn the_ops_key_is_not_honoured_through_a_member() {
+        let ops = OpsKey::new(
+            BearerKey::from_hex(&"cd".repeat(32)).unwrap(),
+            "op@tokera.com",
+        );
+        let hub = Hub::new(GroupKey::from_bytes([7; 32]), "g");
+        let gateway = Gateway::with_hub_and_keys(hub, None, Some(ops));
+        let mut headers = HeaderMap::new();
+        let bearer = format!("Bearer {}", "cd".repeat(32));
+        headers.insert(AUTHORIZATION, HeaderValue::from_str(&bearer).unwrap());
+        let origin = MemberOrigin {
+            app: "zend".into(),
+            node: 1,
+        };
+        let caller = |origin: Option<&MemberOrigin>, local: bool| {
+            gateway
+                .caller(None, &headers, origin, local)
+                .map(|i| i.email)
+        };
+        assert_eq!(caller(None, true), Some("op@tokera.com".to_string()));
+        assert_eq!(caller(None, false), None);
+        assert_eq!(caller(Some(&origin), true), None);
     }
 
     #[test]

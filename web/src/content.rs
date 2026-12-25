@@ -248,6 +248,10 @@ impl Roots {
 /// segment is an attack or a bug either way, and resolving it politely is how a
 /// static server ends up serving `/etc/passwd`. Percent-decoding refuses an
 /// encoded separator or NUL so `%2e%2e%2f` cannot smuggle one past this check.
+///
+/// A segment starting with a dot is refused too — `.git`, `.env`, an editor's
+/// swap file — whatever has found its way under a root: no page is named so.
+/// `.well-known` alone is, by RFC 8615.
 pub fn safe_rel(path: &str) -> Option<String> {
     let rel = path.trim_start_matches('/');
     if rel.is_empty() {
@@ -256,6 +260,8 @@ pub fn safe_rel(path: &str) -> Option<String> {
     let decoded = percent_decode(rel)?;
     for c in Path::new(&decoded).components() {
         match c {
+            Component::Normal(name) if name == ".well-known" => {}
+            Component::Normal(name) if name.as_encoded_bytes().starts_with(b".") => return None,
             Component::Normal(_) => {}
             _ => return None,
         }
@@ -356,6 +362,24 @@ mod tests {
     fn parent_segments_refused() {
         assert!(safe_rel("/../secrets").is_none());
         assert!(safe_rel("/a/../../b").is_none());
+    }
+
+    /// **A dot-file is never served**, spelled plainly or encoded, at any
+    /// depth; `.well-known` is, and so is a dot inside a name.
+    #[test]
+    fn dot_files_are_refused() {
+        for hidden in [
+            "/.env",
+            "/.git/config",
+            "/pages/.roster.js.swp",
+            "/%2egit/HEAD",
+            "/a/.well-known.bak",
+        ] {
+            assert_eq!(safe_rel(hidden), None, "{hidden}");
+        }
+        for served in [".well-known/security.txt", "lib/dom.min.js"] {
+            assert_eq!(safe_rel(&format!("/{served}")).as_deref(), Some(served));
+        }
     }
 
     #[test]

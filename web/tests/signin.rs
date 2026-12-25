@@ -144,6 +144,7 @@ async fn spawn_provider(sub: &'static str, email: &'static str) -> SocketAddr {
         let claims = json!({
             "sub": sub, "email": email, "name": "Test Person",
             "picture": "", "nonce": nonce, "aud": aud, "email_verified": true,
+            "iss": "https://accounts.google.com", "exp": now_secs() + 3600,
         });
         let id_token = format!(
             "header.{}.signature",
@@ -502,6 +503,7 @@ async fn spawn_echo_daemon() -> SocketAddr {
                 "user": h("x-tokera-user"),
                 "email": h("x-tokera-email"),
                 "assertion": h("x-tokera-assertion"),
+                "cookie": h("cookie"),
             }))
         }),
     ))
@@ -608,20 +610,40 @@ async fn the_session_carries_to_a_proxied_subsite() {
         anon.body
     );
 
+    // The daemon is told who, and is never handed the session: whoever holds
+    // it is the person on every site. The site's own cookies go through.
+    let cookies = format!("theme=dark; {session}; tokera_oauth=p; page=2");
     let known = request(
         fx.gateway,
         "/v1/whoami",
-        &[("host", "bot.tokera.localhost"), ("cookie", &session)],
+        &[("host", "bot.tokera.localhost"), ("cookie", &cookies)],
     )
     .await;
-    assert!(known.body.contains("\"user\":\"u-100\""), "{}", known.body);
-    assert!(known.body.contains("carry@example.com"), "{}", known.body);
-    // And the signed token, for a daemon that would rather verify than trust.
-    assert!(
-        !known.body.contains("\"assertion\":\"\""),
-        "no assertion forwarded: {}",
-        known.body
+    let told: serde_json::Value = serde_json::from_str(&known.body).unwrap();
+    assert_eq!(
+        told,
+        json!({"user": "u-100", "email": "carry@example.com", "assertion": "",
+               "cookie": "theme=dark; page=2"})
     );
+}
+
+/// **Signing out ends the session itself**: the cookie a browser sent before
+/// it is nobody after it, and a fresh sign-in is somebody again.
+#[tokio::test]
+async fn a_session_signed_out_is_nobody_wherever_it_was_copied() {
+    let provider = spawn_provider("u-103", "out@example.com").await;
+    let fx = fixture(provider, ".tokera.com").await;
+    let session = sign_in(fx.gateway).await;
+    let me = |cookie: String| async move {
+        let res = request(fx.gateway, "/auth/me", &[("cookie", &cookie)]).await;
+        serde_json::from_str::<serde_json::Value>(&res.body).unwrap()["authenticated"].clone()
+    };
+    assert_eq!(me(session.clone()).await, true);
+    let out = request(fx.gateway, "/auth/logout", &[("cookie", &session)]).await;
+    assert_eq!(out.status, 303);
+    assert_eq!(me(session).await, false);
+    let again = sign_in(fx.gateway).await;
+    assert_eq!(me(again).await, true);
 }
 
 #[tokio::test]
@@ -676,7 +698,7 @@ fn mcp_token(sub: &str, email: &str) -> String {
         name: String::new(),
         scopes: Vec::new(),
     };
-    seal(&key, Kind::McpAccess, now_secs() + 600, &grant)
+    seal(&key, Kind::McpAccess, now_secs(), 600, &grant)
 }
 
 /// **A listed backend acts for the person whose token it holds**

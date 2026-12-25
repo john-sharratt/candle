@@ -5,9 +5,13 @@
 //! sub-sources its `/v1/logs/sources` names: Yen Bots is `yenbot` and one
 //! `yenbot/<app>` per app.
 //!
-//! A source is named `cluster`, `<site>` or `<site>/<sub>`. Every read goes
-//! through the gateway as the person whose connector asks, so a site answers
-//! only what that person may read.
+//! A source is named `cluster`, `<site>` or `<site>/<sub>`. The logs are an
+//! admin's; a person a site's repository is granted to reads that site's, and
+//! nothing else ([`permitted`], `web::auth::repo_grants`). The cluster's log
+//! holds every tenant's and every caller's lines together, so it is never cut
+//! to one person's: it is the admins' whole. Every read goes through the
+//! gateway as the person whose connector asks, and the gateway, and the site,
+//! each decide it again.
 
 pub mod grep;
 pub mod list;
@@ -19,7 +23,10 @@ use axum::http::Method;
 use serde_json::{json, Value};
 use url::form_urlencoded::Serializer;
 
+use web::auth::{repo_grants, RepoGrants, Role};
+
 use super::cluster_logs;
+use crate::mcp::caller::Caller;
 use crate::mcp::ops::json_of;
 use crate::mcp::ops_tools::OpsCall;
 
@@ -59,7 +66,40 @@ impl Source {
     }
 }
 
-/// The sites the gateway lists as log sources.
+/// Whether `caller` may read `source`, over `grants`: an admin any, a person a
+/// site's repository is granted to that site's.
+fn permitted_by(
+    caller: Option<&Caller>,
+    grants: &RepoGrants,
+    source: &Source,
+) -> Result<(), String> {
+    let role = caller.map_or(Role::Unauthenticated, |c| c.role);
+    if role.at_least(Role::Admin) {
+        return Ok(());
+    }
+    let (name, granted) = match source {
+        Source::Cluster => (CLUSTER, false),
+        Source::Site { site, .. } => (
+            site.as_str(),
+            caller.is_some_and(|c| grants.allows(c.role, &c.person.identity(), site)),
+        ),
+    };
+    if granted {
+        Ok(())
+    } else {
+        Err(format!(
+            "the log of `{name}` is an Admin's to read, and you are `{role}`; `log_list` names \
+             the logs you may read"
+        ))
+    }
+}
+
+/// [`permitted_by`] the estate's grants, for the person `call` acts as.
+pub fn permitted(call: &OpsCall, source: &Source) -> Result<(), String> {
+    permitted_by(call.caller.as_ref(), repo_grants(), source)
+}
+
+/// The sites the gateway lists as log sources, of those the caller may read.
 pub async fn sites(call: &OpsCall) -> Result<Vec<String>, String> {
     let reply = call.up(Method::GET, "/gateway/logs", None, WITHIN).await?;
     let listed = json_of(&reply)?;
@@ -68,6 +108,13 @@ pub async fn sites(call: &OpsCall) -> Result<Vec<String>, String> {
         .into_iter()
         .flatten()
         .filter_map(|s| s.as_str().map(str::to_string))
+        .filter(|site| {
+            let source = Source::Site {
+                site: site.clone(),
+                sub: None,
+            };
+            permitted(call, &source).is_ok()
+        })
         .collect())
 }
 
@@ -129,6 +176,7 @@ pub fn search_properties() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mcp::caller::Person;
 
     #[test]
     fn a_source_is_the_cluster_a_site_or_one_of_its_sources() {
@@ -149,6 +197,47 @@ mod tests {
         );
         assert!(Source::parse("../x").is_err());
         assert!(Source::parse("").is_err());
+    }
+
+    /// **The logs are an admin's, and a site's its owner's.** The person
+    /// `yenbot` is granted to reads it and each of its apps, and is refused
+    /// the cluster's log — zend's lines and npcd's — and any other site's;
+    /// another user is refused every one; an admin reads all; and a call with
+    /// no person behind it reads none.
+    #[test]
+    fn the_logs_are_an_admins_and_a_sites_its_owners() {
+        let grants: RepoGrants = serde_yaml::from_str(
+            "repos:\n  - {name: yenbot, people: [{email: editor@example.com}]}\n",
+        )
+        .unwrap();
+        let caller = |name: &str, role: Role| Caller {
+            person: Person {
+                provider: "google".into(),
+                sub: name.into(),
+                email: format!("{name}@example.com"),
+                name: String::new(),
+            },
+            role,
+        };
+        let reads = |who: Option<&Caller>| -> Vec<&str> {
+            ["cluster", "yenbot", "yenbot/recipes", "battlecities"]
+                .into_iter()
+                .filter(|name| permitted_by(who, &grants, &Source::parse(name).unwrap()).is_ok())
+                .collect()
+        };
+        let editor = caller("editor", Role::User);
+        assert_eq!(reads(Some(&editor)), ["yenbot", "yenbot/recipes"]);
+        assert_eq!(reads(Some(&caller("friend", Role::User))), [] as [&str; 0]);
+        assert_eq!(
+            reads(Some(&caller("boss", Role::Admin))),
+            ["cluster", "yenbot", "yenbot/recipes", "battlecities"]
+        );
+        assert_eq!(reads(None), [] as [&str; 0]);
+        assert_eq!(
+            permitted_by(Some(&editor), &grants, &Source::Cluster).unwrap_err(),
+            "the log of `cluster` is an Admin's to read, and you are `user`; `log_list` names \
+             the logs you may read"
+        );
     }
 
     #[test]

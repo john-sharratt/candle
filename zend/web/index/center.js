@@ -532,12 +532,13 @@
   };
 
   // The top-right action set. `href` opens a new tab (external page); otherwise
-  // `onClick` flips app state. `logs` is present only while the log panel is closed.
+  // `onClick` flips app state. `logs` is an admin's, and present only while the
+  // log panel is closed.
   function topActions() {
     const conv = activeConv();
     const filesCount = (conv && conv.files) ? conv.files.length : 0;
     return [
-      !S.logsOpen && { key: 'logs', label: 'Logs', icon: ICON.logs, title: 'Show logs', onClick: () => setState({ logsOpen: true, topMenuOpen: false }) },
+      ACCESS.admin && !S.logsOpen && { key: 'logs', label: 'Logs', icon: ICON.logs, title: 'Show logs', onClick: () => setState({ logsOpen: true, topMenuOpen: false }) },
       { key: 'files', label: 'Files', icon: ICON.files, active: S.filesOpen, badge: filesCount || null, title: 'Conversation files', onClick: () => setState({ filesOpen: !S.filesOpen, topMenuOpen: false }) },
       conv && { key: 'journal', label: 'Journal', icon: ICON.journal, active: S.journalOpen, title: 'What this conversation has written down', onClick: toggleJournal },
       { key: 'perf', label: 'Perf', icon: ICON.perf, href: '/perf', title: 'Wave & pressure telemetry' },
