@@ -51,6 +51,11 @@ impl Library {
         l
     }
 
+    /// The indexes made again, after `tracks` was changed in place.
+    pub fn reindex(&mut self) {
+        self.index();
+    }
+
     fn index(&mut self) {
         self.by_id = self
             .tracks

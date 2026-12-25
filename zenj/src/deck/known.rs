@@ -6,9 +6,12 @@
 
 use std::sync::Arc;
 
+use arc_swap::ArcSwap;
+
 use super::players::Song;
 use super::state::Tracks;
 use crate::library::matching::LENGTH_SLACK_MS;
+use crate::library::streams::stream_id;
 use crate::library::Library;
 use crate::music::{Grid, Profile, TrackId};
 use crate::rekordbox::collection::Collection;
@@ -16,14 +19,15 @@ use crate::rekordbox::collection::Collection;
 /// ZenJ's library, then rekordbox's collection.
 #[derive(Debug)]
 pub struct Known {
-    pub library: Library,
+    /// As the service the decks play from has its songs.
+    pub library: ArcSwap<Library>,
     pub collection: Arc<Collection>,
 }
 
 impl Known {
     pub fn new(library: Library, collection: Arc<Collection>) -> Known {
         Known {
-            library,
+            library: ArcSwap::from_pointee(library),
             collection,
         }
     }
@@ -31,7 +35,7 @@ impl Known {
     /// The track `id`, from whichever knows it; a library track with its
     /// sound from rekordbox's analysis of it.
     pub fn profile(&self, id: &TrackId) -> Option<Profile> {
-        let Some(mut p) = self.library.get(id).cloned() else {
+        let Some(mut p) = self.library.load().get(id).cloned() else {
             return self.collection.by_id(id);
         };
         if let Some(read) = p.anlz.as_deref().and_then(|k| self.collection.profile(k)) {
@@ -44,17 +48,15 @@ impl Known {
     /// title and artist, and as long — an extended mix is not the radio edit
     /// it shares its title with.
     fn same_recording(&self, theirs: &Profile) -> Option<TrackId> {
-        let (id, _) = self.library.named(&theirs.title, &theirs.artist_line())?;
-        let ours = self.library.get(&id)?;
+        let library = self.library.load();
+        let (id, _) = library.named(&theirs.title, &theirs.artist_line())?;
+        let ours = library.get(&id)?;
         (ours.duration_ms.abs_diff(theirs.duration_ms) <= LENGTH_SLACK_MS).then_some(id)
     }
 }
 
-/// What rekordbox names a track streamed from Spotify by, before its id.
-const SPOTIFY: &str = "spotify:track:";
-
 impl Tracks for Known {
-    /// The track whose audio file is `path`: a Spotify stream's by its id in
+    /// The track whose audio file is `path`: a stream's by its id in
     /// ZenJ's library; otherwise by its analysis file, which rekordbox's
     /// library names — ZenJ's library's track holding that analysis, else the
     /// one that is the same recording (a stream rekordbox knows by another
@@ -62,13 +64,13 @@ impl Tracks for Known {
     /// holds no analysis of is the library's one track that is `song` by title
     /// and artist.
     fn loaded(&self, path: &str, song: Option<&Song>) -> Option<(TrackId, Grid)> {
-        if let Some(id) = path.strip_prefix(SPOTIFY) {
-            if let Some(t) = self.library.by_spotify(id) {
+        if let Some(id) = stream_id(path) {
+            if let Some(t) = self.library.load().by_spotify(id) {
                 return Some(t);
             }
         }
         let key = self.collection.anlz_of(path);
-        if let Some(t) = key.as_deref().and_then(|k| self.library.by_anlz(k)) {
+        if let Some(t) = key.as_deref().and_then(|k| self.library.load().by_anlz(k)) {
             return Some(t);
         }
         // rekordbox's own row of the stream, named by title and artist
@@ -78,7 +80,7 @@ impl Tracks for Known {
             return Some((id, theirs.grid));
         }
         let song = song?;
-        self.library.named(&song.title, &song.artist)
+        self.library.load().named(&song.title, &song.artist)
     }
 }
 
