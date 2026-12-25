@@ -4,7 +4,8 @@
 //! from rekordbox's process, never from a reader's last publishing, so a
 //! key's effect is seen within a look.
 //!
-//! The display data is found once; the list is read only when asked for and
+//! What is found in the heap is kept from one piece of work to the next
+//! ([`Kept`]). The display data is found once; the list is read only when asked for and
 //! the keys are in one (`keys::in_list`), its objects found again when they
 //! no longer show it (`browser::current`), at most once a [`RESEARCH`] —
 //! while a playlist fetches its rows there is no list to find. In a source's
@@ -13,6 +14,8 @@
 //! not found.
 
 use std::collections::HashMap;
+use std::mem::take;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -40,6 +43,27 @@ const DECKS: u8 = 2;
 /// How a key is pressed.
 pub type Press = Box<dyn FnMut(Button) -> Result<(), String> + Send>;
 
+/// Where rekordbox's objects were found in one run of it. Searching its heap
+/// takes seconds once the decks hold songs, so what one piece of work found
+/// the next begins with ([`Kept`]); each is looked at before it is used, and
+/// found again when it is no longer what it was.
+#[derive(Debug, Clone, Default)]
+pub struct Seen {
+    /// The process it is of.
+    process: u32,
+    display: Option<usize>,
+    found: Option<Found>,
+    /// The decks' players and their states.
+    players: (Vec<usize>, HashMap<usize, usize>),
+    /// The browse trees' roots.
+    roots: Vec<usize>,
+    /// The item of the source whose tree was last read.
+    source: Option<usize>,
+}
+
+/// [`Seen`], kept from one piece of work to the next.
+pub type Kept = Arc<Mutex<Seen>>;
+
 pub struct LiveKeys {
     process: Process,
     vt: Vtables,
@@ -49,43 +73,44 @@ pub struct LiveKeys {
     press: Press,
     /// The tracks Spotify refused, as rekordbox logs them.
     refusals: Refusals,
-    display: Option<usize>,
-    found: Option<Found>,
+    seen: Seen,
+    kept: Kept,
     searched: Option<Instant>,
-    /// The decks' players and their states, as last searched for.
-    players: (Vec<usize>, HashMap<usize, usize>),
     players_searched: Option<Instant>,
-    /// The browse trees' roots, as last searched for.
-    roots: Vec<usize>,
     tree_searched: Option<Instant>,
-    /// The item of the source whose tree was last read.
-    source: Option<usize>,
 }
 
 impl LiveKeys {
     /// rekordbox's running process, its browser's classes `vt`, each deck's
     /// tempo and position read through `chains`, keys pressed by `press`, and
-    /// the tracks Spotify refuses read from `refusals`.
+    /// the tracks Spotify refuses read from `refusals`; what an earlier piece
+    /// of work found of this run in `kept`, and what this one finds left there.
     pub fn open(
         vt: Vtables,
         chains: Vec<DeckChains>,
         press: Press,
         refusals: Refusals,
+        kept: Kept,
     ) -> Result<LiveKeys, String> {
+        let process = Process::open(EXE).map_err(|e| e.to_string())?;
+        let mut seen = kept.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if seen.process != process.id() {
+            seen = Seen {
+                process: process.id(),
+                ..Seen::default()
+            };
+        }
         Ok(LiveKeys {
-            process: Process::open(EXE).map_err(|e| e.to_string())?,
+            process,
             vt,
             chains,
             press,
             refusals,
-            display: None,
-            found: None,
+            seen,
+            kept,
             searched: None,
-            players: (Vec::new(), HashMap::new()),
             players_searched: None,
-            roots: Vec::new(),
             tree_searched: None,
-            source: None,
         })
     }
 
@@ -96,7 +121,7 @@ impl LiveKeys {
     fn tree(&mut self, place: &str) -> Option<Item> {
         let mem = &self.process;
         let here = |at: usize| item(mem, at).filter(|i| same_name(&i.name, place));
-        if let Some(i) = self.source.and_then(here) {
+        if let Some(i) = self.seen.source.and_then(here) {
             return Some(i);
         }
         let below = |roots: &[usize]| {
@@ -104,7 +129,7 @@ impl LiveKeys {
                 .iter()
                 .find_map(|&r| item(mem, r)?.find(place).map(|i| i.at))
         };
-        let mut at = below(&self.roots);
+        let mut at = below(&self.seen.roots);
         if at.is_none() && !self.tree_searched.is_some_and(|t| t.elapsed() < RESEARCH) {
             self.tree_searched = Some(Instant::now());
             let base = mem.base();
@@ -114,15 +139,15 @@ impl LiveKeys {
                 .iter()
                 .flat_map(|&rva| words(mem, (base + rva as usize) as u64, TREE_ITEMS))
                 .collect();
-            self.roots = roots(mem, &objects);
-            at = below(&self.roots);
+            self.seen.roots = roots(mem, &objects);
+            at = below(&self.seen.roots);
         }
-        self.source = at;
+        self.seen.source = at;
         here(at?)
     }
 
     fn display(&mut self) -> Result<usize, String> {
-        if let Some(d) = self.display {
+        if let Some(d) = self.seen.display {
             return Ok(d);
         }
         let rva = self.vt.display.ok_or("rekordbox names no display data")?;
@@ -130,7 +155,7 @@ impl LiveKeys {
         let d = *words(&self.process, at, 1)
             .first()
             .ok_or("rekordbox's display data is not in its heap")?;
-        self.display = Some(d);
+        self.seen.display = Some(d);
         Ok(d)
     }
 
@@ -141,17 +166,23 @@ impl LiveKeys {
         let Some(vt) = self.vt.players else {
             return HashMap::new();
         };
-        let (players, states) = &self.players;
-        if let Some(h) = held(&self.process, players, states).filter(|_| !players.is_empty()) {
+        let (players, states) = &self.seen.players;
+        let recent = self
+            .players_searched
+            .is_some_and(|t| t.elapsed() < RESEARCH);
+        // A song whose play is not said: its player has a new state.
+        let said = |h: &HashMap<String, Held>| h.values().all(|h| h.playing.is_some());
+        if let Some(h) = held(&self.process, players, states)
+            .filter(|h| !players.is_empty() && (recent || said(h)))
+        {
             return h;
         }
-        let recent = self.players_searched.map(|t| t.elapsed());
-        if recent.is_some_and(|e| e < RESEARCH) {
+        if recent {
             return HashMap::new();
         }
         self.players_searched = Some(Instant::now());
-        self.players = players::find(&self.process, vt);
-        let (players, states) = &self.players;
+        self.seen.players = players::find(&self.process, vt);
+        let (players, states) = &self.seen.players;
         held(&self.process, players, states).unwrap_or_default()
     }
 
@@ -166,15 +197,32 @@ impl LiveKeys {
 
     /// The open list, its objects found again when they no longer show it.
     fn list(&mut self) -> Option<Browser> {
-        if let Some(f) = self.found.filter(|f| browser::current(&self.process, f)) {
+        if let Some(f) = self.seen.found {
+            // The same list with nothing in it: a search under way.
+            if browser::empty(&self.process, &f) {
+                return None;
+            }
+        }
+        if let Some(f) = self
+            .seen
+            .found
+            .filter(|f| browser::current(&self.process, f))
+        {
             return browser::read(&self.process, &f);
         }
         if self.searched.is_some_and(|t| t.elapsed() < RESEARCH) {
             return None;
         }
         self.searched = Some(Instant::now());
-        self.found = browser::search(&self.process, &self.vt);
-        browser::read(&self.process, &self.found?)
+        let f = browser::search(&self.process, &self.vt)?;
+        self.seen.found = Some(f);
+        browser::read(&self.process, &f)
+    }
+}
+
+impl Drop for LiveKeys {
+    fn drop(&mut self) {
+        *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = take(&mut self.seen);
     }
 }
 
@@ -237,7 +285,7 @@ impl Keys for LiveKeys {
 
     fn detailed(&mut self) -> Option<Vec<Listed>> {
         self.list()?;
-        listed::listed(&self.process, &self.found?)
+        listed::listed(&self.process, &self.seen.found?)
     }
 
     fn listed(&mut self) -> Option<Browser> {
