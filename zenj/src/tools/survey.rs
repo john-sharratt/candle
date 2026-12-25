@@ -4,7 +4,8 @@
 //! `songs`, those, found by rekordbox's own search of Spotify: each of the
 //! songs rekordbox has not analysed loaded in turn until it has
 //! (`rekordbox::study`), over hours, until `stop`. Or, with `mirror`, that
-//! playlist of Spotify's made again on TIDAL (`rekordbox::mirror`). Answered as it starts;
+//! playlist of Spotify's made again on TIDAL (`rekordbox::mirror`), any
+//! `songs` named matched afresh. Answered as it starts;
 //! what came of it is an event (`zenj_events`).
 
 use serde_json::{json, Value};
@@ -13,6 +14,7 @@ use super::{text, Answer, Dj, Tool};
 use crate::brain::run::Ask;
 use crate::brain::studying::Of;
 use crate::deck::browser::Row;
+use crate::library::streams::stream_id;
 use crate::next::Source;
 
 pub struct SurveyTool;
@@ -23,11 +25,11 @@ impl Tool for SurveyTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. A playlist mirrored on TIDAL is studied there too, before it is played from there. With `songs` in place of a playlist, study those, each found by rekordbox's own search of Spotify and taken only when its very id is among the results. With `mirror`, make that Spotify playlist again on `source`, tidal: each song is searched for there and the same recording, or a longer DJ cut of the same mix, added to the playlist of the same name, which must be there already; about half a minute a song, going on where it was when asked again. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
+            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. A playlist mirrored on TIDAL is studied there too, before it is played from there. With `songs` in place of a playlist, study those, each found by rekordbox's own search of Spotify and taken only when its very id is among the results. With `mirror`, make that Spotify playlist again on `source`, tidal: each song is searched for there and the same recording, or a longer DJ cut of the same mix, added to the playlist of the same name, which must be there already; about half a minute a song, going on where it was when asked again; `songs` with it are matched afresh, for one mirrored as the wrong version. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
             "inputSchema": {"type": "object", "properties": {
                 "source": {"type": "string", "enum": ["spotify", "tidal"]},
                 "playlist": {"type": "string", "description": "Study this playlist's songs instead of reading every playlist: its name, e.g. NYE Ascent."},
-                "songs": {"type": "array", "description": "Study these songs, whatever playlist holds them.", "items": {"type": "object", "properties": {
+                "songs": {"type": "array", "description": "Study these songs, whatever playlist holds them; with `mirror`, match these afresh.", "items": {"type": "object", "properties": {
                     "id": {"type": "string", "description": "Its Spotify track id."},
                     "artist": {"type": "string", "description": "Its artists, parted by commas."},
                     "title": {"type": "string", "description": "Its title as Spotify has it, its mix with it."}
@@ -71,9 +73,18 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
             return Answer::error("Spotify is what is mirrored: `source` is tidal");
         }
         let playlist = playlist.to_string();
+        let again = match args.get("songs").map(songs_of) {
+            None => Vec::new(),
+            Some(Err(e)) => return Answer::error(e),
+            Some(Ok(rows)) => {
+                let id = |r: &Row| stream_id(&r.path).map(str::to_string);
+                rows.iter().filter_map(id).collect()
+            }
+        };
         let ask = |reply| Ask::Mirror {
             source,
             playlist,
+            again,
             reply,
         };
         return dj.ask(ask).await;
@@ -176,7 +187,8 @@ mod tests {
         brain.await.unwrap();
     }
 
-    /// **A playlist is mirrored on TIDAL, never on Spotify.**
+    /// **A playlist is mirrored on TIDAL, never on Spotify**, the songs named
+    /// matched afresh.
     #[tokio::test]
     async fn a_playlist_is_mirrored_on_tidal() {
         let (dj, mut rx) = dj();
@@ -187,15 +199,18 @@ mod tests {
                 Ask::Mirror {
                     source,
                     playlist,
+                    again,
                     reply,
                 } => {
                     assert_eq!((source, playlist.as_str()), (Source::Tidal, "NYE Ascent"));
+                    assert_eq!(again, ["x1"]);
                     reply.send("mirroring".into()).unwrap();
                 }
                 _ => panic!(),
             }
         });
-        let ask = json!({"source": "tidal", "mirror": "NYE Ascent"});
+        let songs = json!([{"id": "x1", "artist": "A", "title": "T"}]);
+        let ask = json!({"source": "tidal", "mirror": "NYE Ascent", "songs": songs});
         assert_eq!(call(&dj, &ask).await, Answer::ok("mirroring"));
         brain.await.unwrap();
     }

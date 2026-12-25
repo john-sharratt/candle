@@ -76,6 +76,14 @@ impl Mirror {
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// Without what the songs streamed as `ids` were placed as, so they are
+    /// matched afresh.
+    pub fn without(mut self, ids: &[String]) -> Mirror {
+        let named = |path: &String| stream_id(path).is_some_and(|id| ids.iter().any(|i| i == id));
+        self.0.retain(|path, _| !named(path));
+        self
+    }
+
     /// What was placed as the stream `id`.
     pub fn streamed(&self, id: &str) -> Option<&Placed> {
         (self.0.values()).find(|p| stream_id(&p.cut.path) == Some(id))
@@ -510,6 +518,22 @@ mod tests {
         assert!(said.starts_with("done: 3 of 4"), "{said}");
         assert_eq!(again.list, ["t1x", "t2", "t3"]);
         assert_eq!(again.searched.len(), 4);
+    }
+
+    /// **A song named is matched afresh**, by its stream's id, and every other
+    /// stands as it was placed.
+    #[test]
+    fn a_song_named_is_let_go() {
+        let placed = Placed {
+            ours: cut("One", 200, "s1"),
+            cut: cut("One", 200, "t1"),
+            why: Why::Same,
+            same: None,
+            words: String::new(),
+        };
+        let of = |id: &str| (format!("?/spotify:track:{id}"), placed.clone());
+        let all = Mirror([of("s1"), of("s2")].into());
+        assert_eq!(all.without(&["s1".into()]), Mirror([of("s2")].into()));
     }
 
     /// **What is no longer taken for a song is looked for again**, though the

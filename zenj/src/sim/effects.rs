@@ -287,7 +287,14 @@ impl Effects for SimEffects {
     }
 
     /// The simulated service holds every song already.
-    fn mirror(&self, _job: job::Job, _playlist: String, _kb: PathBuf, done: Done) {
+    fn mirror(
+        &self,
+        _job: job::Job,
+        _playlist: String,
+        _again: Vec<String>,
+        _kb: PathBuf,
+        done: Done,
+    ) {
         done(Ok("done: 0 of 0 songs are there".into()));
     }
 
