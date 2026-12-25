@@ -86,6 +86,11 @@ pub struct Browser {
 /// and `Date Added`, at the headers' height.
 const LIST_ONLY: [&str; 4] = ["#", "Preview", "Artwork", "Track Title"];
 
+/// The middle of the column headers' line, when a list is showing.
+pub(super) fn headers_y(read: &Read) -> Option<i32> {
+    header_line(read).map(|(l, _)| l.at.centre().1)
+}
+
 /// The column headers' line: the one holding the most of them, those left of
 /// the first that only the list has dropped as the tree's.
 fn header_line(read: &Read) -> Option<(&Line, Vec<Column>)> {
@@ -307,6 +312,15 @@ impl Browser {
                 }
             })
         };
+        // Without headers the tree is every line read, and the open folder'"'"'s
+        // name is also the title of its empty list: the tree'"'"'s own lies left.
+        if self.columns.is_empty() {
+            let left = |is: &dyn Fn(&Line) -> bool| {
+                let named = self.tree.iter().filter(|l| is(l));
+                named.min_by_key(|l| l.at.x)
+            };
+            return left(&|l| bare(l) == want).or_else(|| left(&after_scraps));
+        }
         let tree = || self.tree.iter();
         tree()
             .find(|l| bare(l) == want)

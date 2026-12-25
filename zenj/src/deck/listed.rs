@@ -1,7 +1,7 @@
-//! The tempos of the playlist open in rekordbox's browser, as its BPM column
-//! shows them. A streaming service's list has one for a song rekordbox has
-//! never loaded, so every song of a playlist has a tempo without streaming
-//! any of them.
+//! The tempos and lengths of the list open in rekordbox's browser, as its BPM
+//! and Time columns show them. A streaming service's list has them for a song
+//! rekordbox has never loaded, so every song of a playlist has its own without
+//! any being streamed.
 
 use std::ops::RangeInclusive;
 
@@ -11,6 +11,11 @@ use super::memory::Memory;
 /// A `RowDataTrack`'s tempo, in hundredths of a beat a minute (BlackWorld,
 /// 7.2.20: 7500 in the row the list shows at 75.00).
 const ROW_TEMPO: usize = 0x3A8;
+/// Its length in seconds, as its Time column shows it (BlackWorld, 7.2.20,
+/// 2026-12-25: 498 in a row shown as 08:18).
+const ROW_LENGTH: usize = 0x3D8;
+/// The lengths that are one, in seconds: up to a whole evening's mix.
+const LENGTHS: RangeInclusive<i32> = 1..=36_000;
 /// The tempos that are one, in hundredths: a song without one has 0.
 const TEMPOS: RangeInclusive<i32> = 4_000..=22_000;
 
@@ -18,6 +23,8 @@ const TEMPOS: RangeInclusive<i32> = 4_000..=22_000;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listed {
     pub row: Row,
+    /// How long it is, in milliseconds to the second; 0 when it shows none.
+    pub length_ms: u64,
     pub bpm: Option<f32>,
 }
 
@@ -27,11 +34,18 @@ pub fn listed(mem: &dyn Memory, f: &Found) -> Option<Vec<Listed>> {
     objects(mem, f)?
         .into_iter()
         .map(|r| {
-            let mut b = [0u8; 4];
-            mem.read_into(r + ROW_TEMPO, &mut b).ok()?;
-            let tempo = i32::from_le_bytes(b);
+            let field = |at: usize| {
+                let mut b = [0u8; 4];
+                mem.read_into(r + at, &mut b).ok()?;
+                Some(i32::from_le_bytes(b))
+            };
+            let (tempo, length) = (field(ROW_TEMPO)?, field(ROW_LENGTH)?);
             Some(Listed {
                 row: row(mem, r)?,
+                length_ms: match LENGTHS.contains(&length) {
+                    true => length as u64 * 1000,
+                    false => 0,
+                },
                 bpm: TEMPOS.contains(&tempo).then_some(tempo as f32 / 100.0),
             })
         })
@@ -60,5 +74,18 @@ mod tests {
                 ("Poison", Some(126.5))
             ]
         );
+    }
+
+    /// **A row's length is what the list shows**, in whole seconds; one that
+    /// is none, or no length, is 0.
+    #[test]
+    fn the_lengths_listed_are_read() {
+        let mut m = image();
+        for (i, s) in [498i32, 0, -7].into_iter().enumerate() {
+            m.write(ROWS_AT + i * 0x10_000 + ROW_LENGTH, &s.to_le_bytes());
+        }
+        let all = listed(&m, &found(&m)).unwrap();
+        let said: Vec<u64> = all.iter().map(|l| l.length_ms).collect();
+        assert_eq!(said, [498_000, 0, 0]);
     }
 }

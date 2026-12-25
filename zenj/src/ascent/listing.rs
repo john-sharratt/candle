@@ -79,6 +79,7 @@ mod tests {
                 artist: artist.into(),
                 path: format!("spotify:track:{id}"),
             },
+            length_ms: 0,
             bpm: Some(bpm),
         }
     }

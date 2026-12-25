@@ -6,20 +6,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread::sleep;
-use std::time::Duration;
-
-use arc_swap::ArcSwap;
 
 use super::effects::Worker;
+use super::job::Job;
 use crate::deck::browser::Row;
-use crate::deck::Snapshot;
-use crate::events::{Events, Kind};
 use crate::library::matching::normal;
 use crate::library::streams::{found, stream_id};
-use crate::next::Source;
 use crate::rekordbox::analysis::{analyse, file};
 use crate::rekordbox::scenario::midi_hands::{ABSENT, NOTHING};
 use crate::rekordbox::scenario::search::load_found;
@@ -54,13 +46,8 @@ fn searches(song: &Row) -> Vec<String> {
 
 /// What a study was asked for.
 pub struct Studied {
-    pub source: Source,
     pub of: Of,
-    /// The decks, as the reader sees them.
-    pub snapshot: Arc<ArcSwap<Snapshot>>,
-    pub events: Arc<Events>,
-    /// Set to stop it.
-    pub stop: Arc<AtomicBool>,
+    pub job: Job,
 }
 
 /// A study's ground: the browse keys, rekordbox's `share` folder, and the
@@ -99,7 +86,7 @@ impl Desk {
 impl Ground for Desk {
     fn rows(&mut self) -> Result<Vec<Row>, String> {
         let (source, playlist) = match &self.what.of {
-            Of::Playlist(name) => (self.what.source, name.clone()),
+            Of::Playlist(name) => (self.what.job.source, name.clone()),
             Of::Songs(songs) => return Ok(songs.clone()),
         };
         self.worker.run("a study", move |h| {
@@ -108,8 +95,7 @@ impl Ground for Desk {
     }
 
     fn idle(&mut self) -> bool {
-        let snap = self.what.snapshot.load();
-        !(1..=DECK).any(|d| snap.deck(d).is_some_and(|d| d.playing))
+        self.what.job.idle()
     }
 
     fn load(&mut self, n: usize) -> Result<(), String> {
@@ -118,7 +104,7 @@ impl Ground for Desk {
             Of::Songs(songs) => return self.find(&songs[n]),
         };
         let target = Target {
-            source: self.what.source,
+            source: self.what.job.source,
             playlist,
             song: format!("#{n}"),
         };
@@ -142,17 +128,11 @@ impl Ground for Desk {
     }
 
     fn wait(&mut self, s: u64) -> bool {
-        for _ in 0..s {
-            if self.what.stop.load(Ordering::SeqCst) {
-                return false;
-            }
-            sleep(Duration::from_secs(1));
-        }
-        !self.what.stop.load(Ordering::SeqCst)
+        self.what.job.wait(s)
     }
 
     fn say(&mut self, line: String) {
-        self.what.events.push(Kind::Rekordbox, line);
+        self.what.job.say(line);
     }
 
     fn keep(&mut self, streams: &Streams) -> Result<(), String> {

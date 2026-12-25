@@ -40,6 +40,7 @@ use super::target::{pick, Target};
 use crate::control::{Button, Control};
 use crate::deck::browser::{Browser, Row};
 use crate::deck::display::TOP;
+use crate::deck::listed::Listed;
 use crate::deck::mixes::{is_song, row_of};
 use crate::deck::tree::{route, same_name, Item, Route};
 use crate::library::streams::stream_id;
@@ -154,6 +155,8 @@ pub const NOTHING: &str = "the search, which brought no results,";
 /// before a song not among them is taken as absent.
 const SEARCH_MS: u64 = 20_000;
 const RESULTS_STEADY_MS: u64 = 3000;
+/// How long the results' lengths are given to come in, after the results.
+const LENGTHS_MS: u64 = 8000;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -1069,6 +1072,43 @@ impl<K: Keys> MidiHands<K> {
             waited += POLL_MS;
         }
         Err(Fault::NoEffect(NOTHING.into()))
+    }
+
+    /// What a search brought, `before` the list it was made over: its rows
+    /// once they hold still, each with its length and tempo; none when it
+    /// brought nothing.
+    pub fn results(&mut self, before: Option<&Browser>) -> Vec<Listed> {
+        let start = Instant::now();
+        let (mut last, mut still, mut waited) = (Vec::new(), 0, 0);
+        while waited < SEARCH_MS && start.elapsed() < Duration::from_millis(SEARCH_MS) {
+            let rows = self.keys.listed().map(|b| b.rows).unwrap_or_default();
+            let new = !rows.is_empty() && before.map(|b| &b.rows) != Some(&rows);
+            still = match new && rows == last {
+                true => still + POLL_MS,
+                false => 0,
+            };
+            if still >= RESULTS_STEADY_MS {
+                return self.lengths();
+            }
+            last = rows;
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
+        }
+        Vec::new()
+    }
+
+    /// The list's rows with their lengths, which rekordbox fills in after the
+    /// rows themselves: once every row has one, or as they stand after a while.
+    fn lengths(&mut self) -> Vec<Listed> {
+        let mut waited = 0;
+        loop {
+            let rows = self.keys.detailed().unwrap_or_default();
+            if waited >= LENGTHS_MS || rows.iter().all(|r| r.length_ms > 0) {
+                return rows;
+            }
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
+        }
     }
 
     /// Whatever row is selected in the list showing loaded to `deck`: the

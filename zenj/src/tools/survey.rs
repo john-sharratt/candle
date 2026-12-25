@@ -3,7 +3,8 @@
 //! the browser busy meanwhile. Or, with `playlist`, that one studied, or with
 //! `songs`, those, found by rekordbox's own search of Spotify: each of the
 //! songs rekordbox has not analysed loaded in turn until it has
-//! (`rekordbox::study`), over hours, until `stop`. Answered as it starts;
+//! (`rekordbox::study`), over hours, until `stop`. Or, with `mirror`, that
+//! playlist of Spotify's made again on TIDAL (`rekordbox::mirror`). Answered as it starts;
 //! what came of it is an event (`zenj_events`).
 
 use serde_json::{json, Value};
@@ -22,7 +23,7 @@ impl Tool for SurveyTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. With `songs` in place of a playlist, study those, each found by rekordbox's own search of Spotify and taken only when its very id is among the results. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
+            "description": "Read every playlist of a source in rekordbox's browser on BlackWorld into ZenJ's inventory: both tabs' playlists, each opened by the virtual controller's keys and its rows read, a few seconds each — minutes for a large library, the browser busy meanwhile. With `playlist`, study that one instead: each of its songs rekordbox has not analysed is loaded to deck 2 in turn, about a minute each, until rekordbox has analysed it — hours for a long one, waiting while a deck plays and for a long while when Spotify refuses; `stop` ends it after the song it is on, and asking again goes on where it was. With `songs` in place of a playlist, study those, each found by rekordbox's own search of Spotify and taken only when its very id is among the results. With `mirror`, make that Spotify playlist again on `source`, tidal: each song is searched for there and the same recording, or a longer DJ cut of the same mix, added to the playlist of the same name, which must be there already; about half a minute a song, going on where it was when asked again. Answers as it starts; zenj_events says when it is done, and zenj_inventory reads what it found.",
             "inputSchema": {"type": "object", "properties": {
                 "source": {"type": "string", "enum": ["spotify", "tidal"]},
                 "playlist": {"type": "string", "description": "Study this playlist's songs instead of reading every playlist: its name, e.g. NYE Ascent."},
@@ -31,7 +32,8 @@ impl Tool for SurveyTool {
                     "artist": {"type": "string", "description": "Its artists, parted by commas."},
                     "title": {"type": "string", "description": "Its title as Spotify has it, its mix with it."}
                 }, "required": ["id", "artist", "title"]}},
-                "stop": {"type": "boolean", "description": "Stop the study under way."}
+                "mirror": {"type": "string", "description": "Mirror this playlist of Spotify's on TIDAL: its name on both, e.g. NYE Ascent."},
+                "stop": {"type": "boolean", "description": "Stop the study or the mirroring under way."}
             }, "required": ["source"]},
         })
     }
@@ -63,6 +65,18 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
     };
     if args.get("stop").and_then(Value::as_bool) == Some(true) {
         return dj.ask(|reply| Ask::StudyStop { reply }).await;
+    }
+    if let Ok(playlist) = text(args, "mirror") {
+        if source == Source::Spotify {
+            return Answer::error("Spotify is what is mirrored: `source` is tidal");
+        }
+        let playlist = playlist.to_string();
+        let ask = |reply| Ask::Mirror {
+            source,
+            playlist,
+            reply,
+        };
+        return dj.ask(ask).await;
     }
     if let Some(songs) = args.get("songs") {
         let of = match (source, songs_of(songs)) {
@@ -160,6 +174,30 @@ mod tests {
         assert_eq!(call(&dj, &study).await, Answer::ok("studying"));
         let stop = json!({"source": "spotify", "stop": true});
         assert_eq!(call(&dj, &stop).await, Answer::ok("stopping"));
+        brain.await.unwrap();
+    }
+
+    /// **A playlist is mirrored on TIDAL, never on Spotify.**
+    #[tokio::test]
+    async fn a_playlist_is_mirrored_on_tidal() {
+        let (dj, mut rx) = dj();
+        let back = json!({"source": "spotify", "mirror": "NYE Ascent"});
+        assert!(call(&dj, &back).await.is_error);
+        let brain = tokio::spawn(async move {
+            match rx.recv().await.unwrap() {
+                Ask::Mirror {
+                    source,
+                    playlist,
+                    reply,
+                } => {
+                    assert_eq!((source, playlist.as_str()), (Source::Tidal, "NYE Ascent"));
+                    reply.send("mirroring".into()).unwrap();
+                }
+                _ => panic!(),
+            }
+        });
+        let ask = json!({"source": "tidal", "mirror": "NYE Ascent"});
+        assert_eq!(call(&dj, &ask).await, Answer::ok("mirroring"));
         brain.await.unwrap();
     }
 }

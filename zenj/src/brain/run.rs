@@ -10,6 +10,7 @@
 
 use std::collections::HashSet;
 use std::mem::take;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -21,6 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::choose::{choice, question};
 use super::effects::{Done, Effects};
+use super::job::Job;
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::outage::{Miss, Outage};
 use super::play_through::{Deck, PlayThrough, Step, View};
@@ -146,7 +148,15 @@ pub enum Ask {
         of: Of,
         reply: oneshot::Sender<String>,
     },
-    /// The study stopped, after the song it is on.
+    /// Spotify's `playlist` made again on `source` through rekordbox's own
+    /// search (`rekordbox::mirror`): answered as it starts, each song and
+    /// its end an event.
+    Mirror {
+        source: Source,
+        playlist: String,
+        reply: oneshot::Sender<String>,
+    },
+    /// The study or the mirroring stopped, after the song it is on.
     StudyStop {
         reply: oneshot::Sender<String>,
     },
@@ -183,7 +193,7 @@ pub struct Brain {
     /// Zen asked, *NYE Next* stocked and the browser made ready: the
     /// world's, or a simulated night's (`effects`).
     pub effects: Arc<dyn Effects>,
-    /// The study under way, when one is: set to stop it.
+    /// The study or the mirroring under way, when one is: set to stop it.
     pub studying: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// rekordbox's browser as its memory shows it (`deck::browser`).
     pub browser: Arc<ArcSwap<Option<Browser>>>,
@@ -490,13 +500,20 @@ impl Brain {
             Ask::Study { source, of, reply } => {
                 let _ = reply.send(self.study(source, of));
             }
+            Ask::Mirror {
+                source,
+                playlist,
+                reply,
+            } => {
+                let _ = reply.send(self.mirror(source, playlist));
+            }
             Ask::StudyStop { reply } => {
                 let said = match &*locked(&self.studying) {
                     Some(stop) => {
                         stop.store(true, Ordering::SeqCst);
-                        "the study stops after the song it is on"
+                        "it stops after the song it is on"
                     }
-                    None => "no playlist is being studied",
+                    None => "no playlist is being studied or mirrored",
                 };
                 let _ = reply.send(said.to_string());
             }
@@ -667,15 +684,58 @@ impl Brain {
         true
     }
 
+    /// `job`'s work begun when none is under way; what `begin` answers, given
+    /// the job and what to do with its outcome, which is an event of `name`'s.
+    fn begin(
+        &self,
+        source: Source,
+        name: String,
+        begin: impl FnOnce(Job, Done) -> String,
+    ) -> String {
+        let mut under_way = locked(&self.studying);
+        if under_way.is_some() {
+            return "a study or a mirroring is under way already".into();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        *under_way = Some(stop.clone());
+        drop(under_way);
+        let (under_way, events) = (self.studying.clone(), self.events.clone());
+        let done: Done = Box::new(move |came| {
+            *locked(&under_way) = None;
+            match came {
+                Ok(line) => events.push(Kind::Rekordbox, format!("{name}: {line}")),
+                Err(e) => events.push(Kind::Fault, format!("{name}: {e}")),
+            };
+        });
+        let job = Job {
+            source,
+            snapshot: self.snapshot.clone(),
+            events: self.events.clone(),
+            stop,
+        };
+        begin(job, done)
+    }
+
+    /// Spotify's `playlist` begun to be mirrored on `source`; what is
+    /// answered.
+    fn mirror(&self, source: Source, playlist: String) -> String {
+        let Some(ranking) = &self.night.ranking else {
+            return "no ranking is loaded: the songs' lengths are not known".into();
+        };
+        let kb = PathBuf::from(&ranking.kb);
+        let name = format!("{playlist} on {}", source.name());
+        self.begin(source, name.clone(), |job, done| {
+            self.effects.mirror(job, playlist, kb, done);
+            format!(
+                "mirroring {name}: each song is searched for and added, about half a minute \
+                 each; zenj_events says how it goes"
+            )
+        })
+    }
+
     /// The songs `of` `source` begun to be studied, the ranking's songs of
     /// high priority before the others; what is answered. One at a time.
     fn study(&self, source: Source, of: Of) -> String {
-        let mut studying = locked(&self.studying);
-        if studying.is_some() {
-            return "a study is under way already".into();
-        }
-        let stop = Arc::new(AtomicBool::new(false));
-        *studying = Some(stop.clone());
         let first = self
             .night
             .ranking
@@ -694,28 +754,13 @@ impl Brain {
             Of::Playlist(playlist) => format!("{}/{playlist}", source.name()),
             Of::Songs(songs) => format!("{} songs of {}", songs.len(), source.name()),
         };
-        let (under_way, events) = (self.studying.clone(), self.events.clone());
-        let what = Studied {
-            source,
-            of,
-            snapshot: self.snapshot.clone(),
-            events: self.events.clone(),
-            stop,
-        };
-        let whose = name.clone();
-        let done: Done = Box::new(move |came| {
-            *locked(&under_way) = None;
-            match came {
-                Ok(line) => events.push(Kind::Rekordbox, format!("{whose}: {line}")),
-                Err(e) => events.push(Kind::Fault, format!("{whose}: {e}")),
-            };
-        });
-        drop(studying);
-        self.effects.study(what, first, done);
-        format!(
-            "studying {name}: each song rekordbox has not analysed is loaded to deck 2 in turn, \
-             about a minute each; zenj_events says how it goes"
-        )
+        self.begin(source, name.clone(), |job, done| {
+            self.effects.study(Studied { of, job }, first, done);
+            format!(
+                "studying {name}: each song rekordbox has not analysed is loaded to deck 2 in \
+                 turn, about a minute each; zenj_events says how it goes"
+            )
+        })
     }
 
     /// Mix the track waiting on the other deck into the one on air: the plan

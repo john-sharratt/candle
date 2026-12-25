@@ -22,6 +22,7 @@ pub mod control;
 pub mod hands_lock;
 pub mod mapping;
 pub mod masterdb;
+pub mod mirror;
 pub mod process;
 pub mod scenario;
 pub mod screen;

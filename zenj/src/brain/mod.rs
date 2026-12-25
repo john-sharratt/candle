@@ -7,7 +7,8 @@
 //! Spotify gives nothing ([`outage`]); the afternoon's ambience before the doors ([`ambience`]); and a playlist played through
 //! in its own order in place of the choosing ([`play_through`]). Ahead of the
 //! night, a playlist studied: its songs loaded for rekordbox to analyse
-//! ([`studying`]).
+//! ([`studying`]), and mirrored on another service ([`mirroring`]), each a [`job`]
+//! a person may stop.
 
 pub mod ambience;
 pub mod budget;
@@ -15,8 +16,10 @@ pub mod choose;
 pub mod curve;
 pub mod effects;
 pub mod entry;
+pub mod job;
 pub mod landing;
 pub mod midnight;
+pub mod mirroring;
 pub mod night;
 pub mod outage;
 pub mod play_through;

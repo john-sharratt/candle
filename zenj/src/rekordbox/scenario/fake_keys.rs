@@ -13,6 +13,7 @@ use super::keys::{Keys, Look, STOPPED};
 use crate::control::Button;
 use crate::deck::browser::{Browser, Row};
 use crate::deck::display::TOP;
+use crate::deck::listed::Listed;
 use crate::deck::tree::{Item, Openness};
 
 /// A playlist: its name and rows.
@@ -372,6 +373,16 @@ impl Keys for Fake {
             // The fake keep no clock: where a deck plays is not read.
             position_ms: Vec::new(),
         })
+    }
+
+    fn detailed(&mut self) -> Option<Vec<Listed>> {
+        let rows = self.look(true).ok()?.list?.rows;
+        let plain = |row| Listed {
+            row,
+            length_ms: 0,
+            bpm: None,
+        };
+        Some(rows.into_iter().map(plain).collect())
     }
 
     fn listed(&mut self) -> Option<Browser> {

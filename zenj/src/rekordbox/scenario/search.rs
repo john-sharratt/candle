@@ -4,11 +4,14 @@
 //! row clicked until memory says it is the one selected, and "load" pressed.
 //! A result that is the same song by name is another recording of it, so
 //! none but the id's own is taken.
+//!
+//! What a search brings is also read whole ([`look_for`]), and one of its rows
+//! added to a playlist of the service's ([`add_found`]).
 
 use super::keys::Keys;
-use super::midi_hands::MidiHands;
+use super::midi_hands::{MidiHands, ABSENT};
 use crate::deck::browser::Row;
-use crate::library::streams::stream_id;
+use crate::deck::listed::Listed;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::search::Grid;
 use crate::rekordbox::screen::drive::ui::Ui;
@@ -31,17 +34,50 @@ pub fn load_found<K: Keys, U: Ui>(
     let before = hands.listed();
     screen.search(Source::Spotify, words)?;
     let row = hands.result(id, before.as_ref())?;
-    choose(hands, screen, id)?;
+    choose(hands, screen, &row.path)?;
     hands.load_selected(deck, &row)?;
     Ok(row)
 }
 
-/// The row of `id` selected: a row clicked, and from the one memory says that
+/// What `source`'s own search brings for `words`; nothing when it brings
+/// nothing.
+pub fn look_for<K: Keys, U: Ui>(
+    hands: &mut MidiHands<K>,
+    screen: &mut Drive<U>,
+    source: Source,
+    words: &str,
+) -> Result<Vec<Listed>, Fault> {
+    let before = hands.listed();
+    screen.search(source, words)?;
+    Ok(hands.results(before.as_ref()))
+}
+
+/// The track `path` added to `source`'s `playlist`: its row chosen in the
+/// list showing, or in what a search for `words` brings when it is not there.
+pub fn add_found<K: Keys, U: Ui>(
+    hands: &mut MidiHands<K>,
+    screen: &mut Drive<U>,
+    (source, playlist): (Source, &str),
+    words: &str,
+    path: &str,
+) -> Result<(), Fault> {
+    let shows = |rows: &[Row]| rows.iter().any(|r| r.path == path);
+    if !hands.listed().is_some_and(|b| shows(&b.rows)) {
+        let rows = look_for(hands, screen, source, words)?;
+        if !rows.iter().any(|l| l.row.path == path) {
+            return Err(Fault::Refused(ABSENT.into()));
+        }
+    }
+    choose(hands, screen, path)?;
+    screen.add_to_playlist(source, playlist)
+}
+
+/// The row of `path` selected: a row clicked, and from the one memory says that
 /// was, the way to it — by the rows' pitch while it shows, else by the wheel.
 fn choose<K: Keys, U: Ui>(
     hands: &mut MidiHands<K>,
     screen: &mut Drive<U>,
-    id: &str,
+    path: &str,
 ) -> Result<(), Fault> {
     let g: Grid = screen.grid()?;
     let mut y = g.first;
@@ -50,7 +86,7 @@ fn choose<K: Keys, U: Ui>(
         let Some(list) = hands.listed() else {
             continue;
         };
-        let want = (list.rows.iter()).position(|r| stream_id(&r.path) == Some(id));
+        let want = (list.rows.iter()).position(|r| r.path == path);
         let (Some(at), Some(want)) = (list.selected, want) else {
             continue;
         };
@@ -65,7 +101,7 @@ fn choose<K: Keys, U: Ui>(
         }
     }
     Err(Fault::NoEffect(format!(
-        "choosing the result {id}, in {ROUNDS} rounds"
+        "choosing the result {path}, in {ROUNDS} rounds"
     )))
 }
 
@@ -79,7 +115,7 @@ mod tests {
     use crate::control::Button;
     use crate::deck::browser::Browser;
     use crate::rekordbox::scenario::keys::Look;
-    use crate::rekordbox::scenario::midi_hands::{ABSENT, NOTHING};
+    use crate::rekordbox::scenario::midi_hands::NOTHING;
     use crate::rekordbox::screen::dialogs::Shown;
     use crate::rekordbox::screen::drive::browser::fixture::line;
     use crate::rekordbox::screen::drive::ui::View;
@@ -107,6 +143,8 @@ mod tests {
         deck: Option<(String, String)>,
         plays: bool,
         loads: usize,
+        /// The looks for which the lengths are not in yet.
+        unfilled: usize,
     }
 
     #[derive(Clone)]
@@ -136,6 +174,10 @@ mod tests {
                 ]),
             ];
             for (i, r) in s.rows.iter().skip(s.top).take(SHOWN).enumerate() {
+                // The row selected is white on blue, and is not read.
+                if s.selected == Some(s.top + i) {
+                    continue;
+                }
                 let y = TOP_Y + i as i32 * PITCH;
                 lines.push(line(&[(r.title.as_str(), 842, y, 60)]));
             }
@@ -172,7 +214,8 @@ mod tests {
             assert!((1545..1735).contains(&x) && s.title == "Spotify");
             s.searched.push(text.into());
             s.rows = s.results.clone();
-            (s.top, s.selected) = (0, None);
+            // The first of them comes selected.
+            (s.top, s.selected) = (0, (!s.rows.is_empty()).then_some(0));
             Ok(())
         }
 
@@ -217,6 +260,21 @@ mod tests {
                 analysed: vec![false, s.deck.is_some()],
                 ..Look::default()
             })
+        }
+
+        fn detailed(&mut self) -> Option<Vec<Listed>> {
+            let mut s = self.0.borrow_mut();
+            let filled = s.unfilled == 0;
+            s.unfilled = s.unfilled.saturating_sub(1);
+            let of = |(i, row): (usize, &Row)| Listed {
+                row: row.clone(),
+                length_ms: match filled {
+                    true => 200_000 + i as u64 * 1000,
+                    false => 0,
+                },
+                bpm: None,
+            };
+            Some(s.rows.iter().enumerate().map(of).collect())
         }
 
         fn listed(&mut self) -> Option<Browser> {
@@ -294,5 +352,27 @@ mod tests {
         f.0.borrow_mut().plays = true;
         assert!(matches!(load(&f, "id1"), Err(Fault::Refused(_))));
         assert_eq!(f.0.borrow().loads, 0);
+    }
+
+    /// **What a search brings is read whole, each row with its length**, waited
+    /// for as the rows come before their lengths; and
+    /// a track it does not bring is added to nothing.
+    #[test]
+    fn what_a_search_brings_is_read() {
+        let f = rekordbox();
+        f.0.borrow_mut().unfilled = 3;
+        let mut hands = MidiHands::new(f.clone(), Arc::default());
+        let mut screen = Drive::new(f.clone());
+        let got = look_for(&mut hands, &mut screen, Source::Spotify, "Mix").unwrap();
+        assert_eq!((got.len(), got[2].length_ms), (40, 202_000));
+        assert_eq!(got[2].row, rows(2, 1)[0]);
+        let to = (Source::Spotify, "NYE");
+        assert_eq!(
+            add_found(&mut hands, &mut screen, to, "Else", "spotify:track:no"),
+            Err(Fault::Refused(ABSENT.into()))
+        );
+        f.0.borrow_mut().results.clear();
+        let got = look_for(&mut hands, &mut screen, Source::Spotify, "None").unwrap();
+        assert_eq!(got, []);
     }
 }

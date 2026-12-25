@@ -17,14 +17,18 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 
+use super::job::Job;
+use super::mirroring::MirrorDesk;
 use super::studying::{Desk, Studied};
 use crate::ascent::Question;
 use crate::conductor::Command;
 use crate::deck::browser::{Browser, Row, Vtables};
 use crate::deck::offsets::DeckChains;
+use crate::deck::tree::same_name;
 use crate::music::Profile;
 use crate::next::{Next, Source};
 use crate::rekordbox::hands_lock::{take, WAIT};
+use crate::rekordbox::mirror::{self, mirror, Mirror};
 use crate::rekordbox::scenario::clearing::Clearing;
 use crate::rekordbox::scenario::eyes::Memory;
 use crate::rekordbox::scenario::goal::Song;
@@ -74,6 +78,10 @@ pub trait Effects: Send + Sync {
     /// one at a time until it has, those of `first` before the others
     /// (`rekordbox::study`); `done` with what came of it, hours later.
     fn study(&self, what: Studied, first: Vec<Song>, done: Done);
+    /// Spotify's `playlist` mirrored on `job`'s source, song by song
+    /// (`rekordbox::mirror`), the lengths of its songs those the knowledge
+    /// base at `kb` has; `done` with what came of it, hours later.
+    fn mirror(&self, job: Job, playlist: String, kb: PathBuf, done: Done);
     /// `source`'s `playlist` opened and read; `done` with its rows.
     fn rows(&self, source: Source, playlist: String, done: Listed);
 }
@@ -176,6 +184,14 @@ pub struct Worker {
 }
 
 impl Worker {
+    /// `source`'s `playlist` as the inventory last read it.
+    pub fn read(&self, source: Source, playlist: &str) -> Option<Vec<Row>> {
+        let kept = self.inventory.lock().unwrap_or_else(|e| e.into_inner());
+        let lists = kept.lists.get(source.name())?;
+        let (_, l) = lists.iter().find(|(n, _)| same_name(n, playlist))?;
+        Some(l.rows.clone())
+    }
+
     /// `work`, named `who`, done with the browse keys while it holds
     /// rekordbox's hands, the inventory kept after it. It blocks.
     pub fn run<T>(
@@ -300,6 +316,20 @@ impl Effects for World {
         thread::spawn(move || {
             let kept = Streams::load(&desk.streams);
             done(kept.and_then(|s| study(&mut desk, &first, s)));
+        });
+    }
+
+    fn mirror(&self, job: Job, playlist: String, kb: PathBuf, done: Done) {
+        let mut desk = MirrorDesk {
+            job,
+            playlist,
+            worker: self.worker(),
+            kb,
+            kept: self.hands.join(mirror::FILE),
+        };
+        thread::spawn(move || {
+            let kept = Mirror::load(&desk.kept);
+            done(kept.and_then(|m| mirror(&mut desk, m)));
         });
     }
 

@@ -4,7 +4,8 @@
 //! ([`spotify_crates`]), what Zen knows of it ([`tags`]), the kept library
 //! ([`store`]), and the passes that build it ahead of the night ([`sync`]),
 //! a Spotify stream's analysis found by its file ([`streams`]), the night's
-//! ranked songs filed without a sync ([`ranked`]).
+//! ranked songs filed without a sync ([`ranked`]), and the version of a song
+//! another catalogue has ([`versions`]).
 
 pub mod crates;
 pub mod energy;
@@ -16,5 +17,6 @@ pub mod streams;
 pub mod sync;
 pub mod tags;
 pub mod taste;
+pub mod versions;
 
 pub use store::Library;

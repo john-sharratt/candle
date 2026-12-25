@@ -17,6 +17,9 @@ const ICON: (i32, i32) = (8, 34);
 /// The pitch between icons, in pixels, and how far it may stray.
 const PITCH: (i32, i32) = (16, 44);
 const STRAY: i32 = 3;
+/// The pitches from one icon found to the next, at most: TIDAL'"'"'s own is six
+/// pixels high and is not told from a speck (BlackWorld, 2026-12-25).
+const MISSED: i32 = 2;
 /// The fewest icons a strip has.
 const FEWEST: usize = 5;
 
@@ -66,10 +69,12 @@ pub fn strip(s: &Shot) -> Vec<(i32, i32)> {
             let mut run = vec![found[i], found[j]];
             let mut last = found[j];
             for &f in &found[j + 1..] {
-                if (f.1 - last.1 - pitch).abs() <= STRAY {
-                    run.push(f);
-                    last = f;
-                }
+                // A gap of two pitches is an icon too slight to be told.
+                let gaps = (1..=MISSED).find(|k| (f.1 - last.1 - pitch * k).abs() <= STRAY);
+                let Some(gaps) = gaps else { continue };
+                run.extend((1..gaps).map(|k| (last.0, last.1 + pitch * k)));
+                run.push(f);
+                last = f;
             }
             if run.len() > best.len() {
                 best = run;
@@ -122,5 +127,17 @@ mod tests {
     fn too_few_icons_is_no_strip() {
         let squares: Vec<(usize, usize)> = (0..3).map(|i| (29, 100 + 25 * i)).collect();
         assert!(strip(&picture(300, &squares, 16)).is_empty());
+    }
+
+    /// **An icon too slight to be told is where the pitch puts it**: TIDAL's
+    /// eleventh, the laptop below it found.
+    #[test]
+    fn a_slight_icon_is_placed_by_the_pitch() {
+        let squares: Vec<(usize, usize)> = (0..12)
+            .filter(|i| *i != 10)
+            .map(|i| (29, 607 + 25 * i))
+            .collect();
+        let s = strip(&picture(960, &squares, 16));
+        assert_eq!((s.len(), s[10], s[11]), (12, (28, 857), (28, 882)));
     }
 }

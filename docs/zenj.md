@@ -20,7 +20,7 @@ These were settled in conversation on 2026-11-08 and are not reopened here.
 | Decision | Choice | Why |
 |---|---|---|
 | Playback engine | **rekordbox 7** (7.2.19 installed 2026-11-08), with the DDJ-FLX4 attached natively | It already plays streaming audio, analyses tracks, beat-syncs, and runs the FLX4 with its full feature set. Writing our own audio engine buys nothing for this event. |
-| Audio source | **TIDAL** (Individual + DJ Extension), logged in inside rekordbox | Spotify inside rekordbox was tried and is not good enough. TIDAL tracks can be analysed and stored offline. |
+| Audio source | **TIDAL** (Individual + DJ Extension), logged in inside rekordbox | Spotify inside rekordbox was tried and is not good enough. TIDAL tracks can be analysed; they cannot be played offline (§4.1). |
 | Taste and requests | **Spotify** — both accounts' history and likes, plus a shared request playlist | That is where John's and Yen's music lives and where requests are made from a phone. |
 | Where the party is | **John's home, where BlackWorld is** | The FLX4, the monitors and the TV are cabled straight to BlackWorld; nothing of the set crosses the network but Zen's choices. |
 | Where ZenJ runs | **Its own process, `zenj`, on BlackWorld**, joining the cluster as its own app | Not inside the agent: the agent restarts with every motherd deploy, and the music must not. |
@@ -197,9 +197,9 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    guessed.
 3. **Crates.** Matched tracks go into TIDAL playlists ZenJ owns — *Warm-up*, *Build*, *Peak*,
    *Classics*, *Midnight*, *Liked by both* — which rekordbox shows in its TIDAL tree.
-4. **Offline.** Every crate is stored offline in rekordbox. TIDAL offline tracks play for 30 days
-   from storage, and a login between day 27 and 30 resets it, so storage happens after 2026-12-10
-   and a login is done on 2026-12-30.
+4. **Offline.** No crate can be: AlphaTheta says TIDAL's tracks cannot be played offline in
+   rekordbox, and its download button is greyed (BlackWorld, 7.2.20, 2026-12-25). What must play
+   with the house's internet down is bought as files.
 5. **Analysis.** rekordbox analyses the TIDAL tracks: BPM, key, beat grid, phrases. ZenJ reads that
    analysis from rekordbox's library, read-only, through the `rbox` crate (`master.db` and the ANLZ
    files: `PQTZ` beat grid, `PCOB` cues, phrase tags), matched to its track by ISRC, then TIDAL id.
@@ -227,6 +227,21 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    and bare title, and the result whose path has its very id is clicked, checked in memory and
    loaded (`scenario::search`). No other result is taken: it is another recording. A song the
    search does not bring is named and passed over.
+7. **A playlist mirrored on TIDAL** (`rekordbox::mirror`, `brain::mirroring`;
+   `zenj_survey {source: tidal, mirror}`), so the night has a second service. rekordbox does it all,
+   so no TIDAL login of ZenJ's is needed: a TIDAL playlist is made with the `+` beside `Playlists` in
+   its tree, a search is typed into the field over `Search Tracks`, and the row chosen is added by
+   Track → Add To Playlist → Tidal → the playlist (`screen::drive::menu`; BlackWorld, 7.2.20,
+   2026-12-25). The songs are Spotify's rows of the playlist, whose titles name their versions, with
+   the lengths studied of them. Each is searched for as an extended cut, then as titled, then by its
+   bare title, and `library::versions` chooses among the results, by the title, the artist, the
+   length and the tempo rekordbox's list shows: **a longer cut of the same mix** when there is one,
+   20 s longer or more, at the same tempo and under 12 min; else the same recording, within 3 s;
+   else the same mix within 30 s, said to be only the nearest. Another remix, a live take, a cover,
+   an instrumental or a mixed album's stretch is never taken for a song that is none. It is gentle —
+   5 s after each song, 2 min after every 40, nothing while a deck plays — and what each song became
+   is kept in `mirror.json` beside the library, so asked again it goes on where it was. At the end
+   the playlist is read back, and what is not in it is added once more.
 
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else
@@ -1185,7 +1200,7 @@ music.
 
 | Fault | What happens |
 |---|---|
-| Internet drops | Crates are stored offline (§4.1); requests stop arriving and the screens say so |
+| Internet drops | Files bought play on (§4.1), and nothing streamed does; requests stop arriving and the screens say so |
 | A request is not on TIDAL | Answered, not dropped: "not on TIDAL — closest: …" on the screen and in the chat |
 | Deck reader is blind (§4.2) | ZenJ mixes nothing while it is; the deck on air plays on, and ZenJ mixes again once the reader sees |
 | A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
@@ -1193,7 +1208,7 @@ music.
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
-| rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL and the offline store, so nothing is lost |
+| rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL, so nothing is lost |
 | motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 
 ### 7.3 Watchdog
@@ -1337,7 +1352,8 @@ runs during the set.
 - **Freeze, 2026-12-20**: the rekordbox version rehearsed on is held with its update check off; `zenj`
   and the map file are frozen with it, and so are the room's plan and the bulbs themselves —
   §16.5 asks whether their internet access is cut at the same moment.
-- **Offline store** refreshed after 2026-12-10, with a TIDAL login in rekordbox on 2026-12-30.
+- **Files for the night's key songs** bought and in rekordbox before 2026-12-30: nothing streamed plays with
+  the house's internet down (§4.1).
 - **Two full rehearsals**, each at least four hours with a midnight run-in, before 2026-12-20, both
   with the lights on (§9.1).
 
@@ -1406,8 +1422,7 @@ Each is a day or less and decides something.
    through the FLX4 with no RDP connection.
 1. **TIDAL playlist → rekordbox.** Add a track to a TIDAL playlist through the API; time how long
    rekordbox takes to show it, during Automix. Then removal and reordering through the API. Confirm
-   that rekordbox analyses TIDAL tracks (§4.1) and that Automix plays them, online and from the
-   offline store.
+   that rekordbox analyses TIDAL tracks (§4.1) and that Automix plays them.
 2. **Audio capture.** Capture the FLX4's output while rekordbox plays (WASAPI loopback), in both of
    rekordbox's audio driver modes.
 3. **Virtual controller.** A virtual port learned in rekordbox alongside the FLX4: does each learned
@@ -1441,7 +1456,6 @@ Each is a day or less and decides something.
 | 11-30 → 12-06 | The brain: set plan, shortlist, Zen's choice, transition plans; Zen's tools and event stream |
 | 12-07 → 12-13 | Screens: scenes, the overlay, the countdown |
 | 12-14 → 12-20 | Rehearsals, fixes, freeze — both rehearsals with the lights on |
-| 12-30 | Offline refresh login |
 | 12-31 | The night |
 
 Every module lands with its unit tests: the decoder against raw bytes, the shortlist scorer against
@@ -1476,7 +1490,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_screen` | rekordbox's screen read and worked (§6.4): `read` its words with their boxes, `look` at a region at full size, `click` a point or the words named, `wheel`, `type`, `key`; posted to its window, the pointer unmoved; over the 30 ms rule, as it draws and reads windows |
 | `zenj_inventory` | what rekordbox's browser holds, as the browse keys read it (§6.2): each source's playlists with their rows' count, or the rows a query's words find, each with the target that loads it |
 | `zenj_load` | a song loaded to deck 1 or 2 by where it is — a target, `Spotify/NYE 2027/Rihanna` — by words the inventory finds, or the row selected in the list showing (`selected`); answered once the deck shows it, a deck that plays refused; over the 30 ms rule, as a playlist takes seconds to fetch |
-| `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; or one Spotify `playlist`, or the `songs` given by id, studied, each loaded one by one to be analysed (§4.1), until `stop`; answered as it starts, its outcome an event |
+| `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; or one Spotify `playlist`, or the `songs` given by id, studied, each loaded one by one to be analysed, or a Spotify playlist mirrored on TIDAL (`mirror`; §4.1), until `stop`; answered as it starts, its outcome an event |
 | `zenj_playlist` | a playlist played through strictly as listed, from row `from` (§5.4), in place of the choosing; needs a person's yes (`confirmed`), as it makes ZenJ the DJ; `stop` lets it go; answered once its rows are read, over the 30 ms rule |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,
