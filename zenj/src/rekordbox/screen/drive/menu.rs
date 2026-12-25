@@ -17,9 +17,15 @@ const MENU: &str = "menu";
 const NO_MENU: &str = "the menu clicked open";
 /// How far below the window's top the menu bar's words may lie.
 const BAR: i32 = 60;
-/// How many looks a menu is given to come: some eight seconds, since
-/// rekordbox just sent a song to a deck answers nothing for a few.
-const LOOKS: usize = 16;
+/// How many looks a menu is given to come.
+const LOOKS: usize = 5;
+/// Where the window's foot says what rekordbox analyses (`Analyzing: 1
+/// Track`): from this far right of the window's left, this wide, and this
+/// high above its bottom.
+const WORK: (i32, i32, i32) = (150, 300, 36);
+/// How long an analysis is waited out, between looks and in all.
+const WORK_LOOK_MS: u64 = 500;
+const WORK_MS: u64 = 90_000;
 /// Where a click leaves every menu and does nothing else: the middle of the
 /// strip under the browser, this far up from the window's bottom.
 const FOOT: i32 = 20;
@@ -111,8 +117,30 @@ impl<U: Ui> Drive<U> {
         Ok(())
     }
 
-    /// The row selected added to `source`'s `playlist`.
+    /// rekordbox's analysis waited out: a track's menu is grey while one runs.
+    fn analysed(&mut self) -> Result<(), Fault> {
+        let mut waited = 0;
+        loop {
+            let v = self.glance()?;
+            let main = main_of(&v.windows).ok_or_else(|| Fault::NotRunning("no window".into()))?;
+            let (x, w, h) = WORK;
+            let foot = Rect::new(main.at.x + x, main.at.y + main.at.h - h, w, h);
+            let read = self.ui.read_closely(&v, foot).map_err(Fault::Ui)?;
+            if !(read.lines.iter()).any(|l| plain(&l.text).starts_with("analy")) {
+                return Ok(());
+            }
+            if waited >= WORK_MS {
+                return Err(Fault::NoEffect("waiting for rekordbox's analysis".into()));
+            }
+            self.ui.wait(WORK_LOOK_MS);
+            waited += WORK_LOOK_MS;
+        }
+    }
+
+    /// The row selected added to `source`'s `playlist`, once nothing is
+    /// analysed.
     pub fn add_to_playlist(&mut self, source: Source, playlist: &str) -> Result<(), Fault> {
+        self.analysed()?;
         self.menu(&["Track", "Add To Playlist", root(source), playlist])
     }
 }
@@ -135,6 +163,8 @@ mod tests {
         clicks: usize,
         /// Clicks yet to be lost on the menu bar.
         lost: usize,
+        /// Looks at the foot that find an analysis running.
+        analyses: usize,
         /// Whether TIDAL has the playlist.
         there: bool,
     }
@@ -238,6 +268,15 @@ mod tests {
         fn wait(&mut self, _: u64) {}
 
         fn read_closely(&mut self, _: &View, r: Rect) -> Result<Read, String> {
+            if r.y > 1000 {
+                let running = self.analyses > 0;
+                self.analyses = self.analyses.saturating_sub(1);
+                let lines = match running {
+                    true => vec![line(&[("Analyzing:", 176, 1057, 60), ("1", 240, 1057, 6)])],
+                    false => vec![],
+                };
+                return Ok(Read { lines });
+            }
             let m = self.open.iter().find(|m| m.0 == r).ok_or("no such menu")?;
             Ok(Read {
                 lines: Fake::lines(m),
@@ -255,6 +294,23 @@ mod tests {
         });
         d.add_to_playlist(Source::Tidal, "NYE Ascent").unwrap();
         assert_eq!((d.ui.did, d.ui.clicks), (vec!["NYE Ascent"], 4));
+    }
+
+    /// **Nothing is clicked while rekordbox analyses**, which greys a track's
+    /// menu; one that does not end is said.
+    #[test]
+    fn an_analysis_is_waited_out() {
+        let mut d = Drive::new(Fake {
+            there: true,
+            analyses: 7,
+            ..Fake::default()
+        });
+        d.add_to_playlist(Source::Tidal, "NYE Ascent").unwrap();
+        assert_eq!((d.ui.analyses, d.ui.clicks), (0, 4));
+        d.ui.analyses = 1000;
+        let e = d.add_to_playlist(Source::Tidal, "NYE Ascent");
+        assert!(matches!(e, Err(Fault::NoEffect(_))));
+        assert_eq!(d.ui.clicks, 4);
     }
 
     /// **A menu whose click was lost is asked for once more**, and no more.
