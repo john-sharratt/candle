@@ -76,6 +76,8 @@ const BUSY_MS: u64 = 15_000;
 /// The button that quits rekordbox, never pressed; a dialog with it and no
 /// safe one is not closed either, since its cross may quit too.
 const QUITS: &str = "Exit";
+/// The dialog that says a service answered nothing: its network, or its limit.
+pub const NETWORK: &str = "Network Error";
 /// The most dialogs closed at once: rekordbox opens with four.
 const DIALOGS: usize = 8;
 /// How far apart in height two words may be and lie on one line.
@@ -316,12 +318,17 @@ impl<U: Ui> Drive<U> {
 
     /// `work` done, and once more when a dialog came up in it: rekordbox
     /// reading a service again shows one of its own accord, which is waited
-    /// out ([`Drive::dismiss`]).
+    /// out ([`Drive::dismiss`]). One that says the service gives nothing is a
+    /// refusal, and nothing is asked again.
     pub fn past_dialogs<T>(
         &mut self,
         mut work: impl FnMut(&mut Self) -> Result<T, Fault>,
     ) -> Result<T, Fault> {
         match work(self) {
+            Err(Fault::Dialog { title, .. }) if title == NETWORK => {
+                self.dismiss()?;
+                Err(Fault::Refused(NETWORK.into()))
+            }
             Err(Fault::Dialog { .. }) => {
                 self.dismiss()?;
                 work(self)

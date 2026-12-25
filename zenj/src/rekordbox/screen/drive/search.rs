@@ -7,7 +7,7 @@
 
 use super::browser::{headers_y, plain, Browser};
 use super::ui::Ui;
-use super::{root, Drive, Fault, OPEN_MS, SETTLE_MS};
+use super::{root, Drive, Fault, NETWORK, OPEN_MS, SETTLE_MS};
 use crate::next::Source;
 use crate::rekordbox::screen::dialogs::main_of;
 
@@ -52,7 +52,7 @@ impl<U: Ui> Drive<U> {
                 .is_some_and(|(open, _)| plain(&open) == plain(from))
         };
         let mut v = match self.ready() {
-            Err(Fault::Dialog { .. }) => {
+            Err(Fault::Dialog { title, .. }) if title != NETWORK => {
                 self.dismiss()?;
                 self.ready()?
             }

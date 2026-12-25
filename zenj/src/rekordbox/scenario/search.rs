@@ -49,7 +49,12 @@ pub fn look_for<K: Keys, U: Ui>(
 ) -> Result<Vec<Listed>, Fault> {
     let before = hands.listed();
     screen.search(source, words)?;
-    Ok(hands.results(before.as_ref()))
+    let found = hands.results(before.as_ref());
+    if found.is_empty() {
+        // Nothing found, or a dialog that says nothing was answered.
+        screen.ready()?;
+    }
+    Ok(found)
 }
 
 /// The track `path` added to `source`'s `playlist`: its row chosen in the

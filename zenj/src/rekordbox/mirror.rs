@@ -17,9 +17,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::matching::normal;
 use crate::library::versions::{choose, is_extended, mix_of, Cut, Why};
+use crate::rekordbox::screen::drive::NETWORK;
 
 /// The pause after each song.
-const PAUSE_S: u64 = 1;
+const PAUSE_S: u64 = 3;
 /// The songs between two rests, and the rest.
 const BATCH: usize = 40;
 const REST_S: u64 = 30;
@@ -28,6 +29,12 @@ const BUSY_S: u64 = 60;
 /// Songs in a row that fail, which end it: rekordbox is closed, or not as
 /// the hands expect it.
 const FAILURES: u32 = 5;
+
+/// The wait after a first refusal, doubled after each more to the longest, and
+/// the refusals in a row that end it.
+const COOL_S: u64 = 10 * 60;
+const COOL_MAX_S: u64 = 60 * 60;
+const REFUSALS: u32 = 6;
 
 /// The file of [`Mirror`] in the state folder.
 pub const FILE: &str = "mirror.json";
@@ -67,6 +74,11 @@ impl Mirror {
             .and_then(|()| fs::rename(&part, path))
             .map_err(|e| format!("{}: {e}", path.display()))
     }
+}
+
+/// The wait after the `n`th refusal in a row, from 1.
+fn cooldown(n: u32) -> u64 {
+    (COOL_S << (n - 1).min(8)).min(COOL_MAX_S)
 }
 
 /// What a mirroring works on.
@@ -188,21 +200,45 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
                 return Ok(ended("stopped", &mirror, &there, all, &missing));
             }
         }
-        let placed = match kept {
-            Some(p) => Ok(Some(p)),
-            None => found(g, song),
-        };
-        let came = placed.and_then(|p| {
-            let Some(p) = p else { return Ok(None) };
-            if !there.contains(&p.cut.path) {
-                g.add(&p.words, &p.cut.path)?;
-                // One that is not sent is left to a study of the playlist.
-                if let Err(e) = g.analyse(&p.cut.path) {
-                    g.say(format!("{} is not analysed yet: {e}", named(&p.cut)));
+        let mut refused = 0;
+        let came = loop {
+            let placed = match kept.clone() {
+                Some(p) => Ok(Some(p)),
+                None => found(g, song),
+            };
+            let came = placed.and_then(|p| {
+                let Some(p) = p else { return Ok(None) };
+                if !there.contains(&p.cut.path) {
+                    g.add(&p.words, &p.cut.path)?;
+                    // One that is not sent is left to a study of the playlist.
+                    if let Err(e) = g.analyse(&p.cut.path) {
+                        g.say(format!("{} is not analysed yet: {e}", named(&p.cut)));
+                    }
                 }
+                Ok(Some(p))
+            });
+            match &came {
+                // The service gives nothing: it is let be, and the same song
+                // asked for after a while.
+                Err(e) if e.contains(NETWORK) && refused < REFUSALS => {
+                    refused += 1;
+                    let s = cooldown(refused);
+                    g.say(format!(
+                        "{}: {NETWORK}; nothing asked for {} min",
+                        named(song),
+                        s / 60
+                    ));
+                    if !g.wait(s) {
+                        return Ok(ended("stopped", &mirror, &there, all, &missing));
+                    }
+                }
+                Err(e) if e.contains(NETWORK) => {
+                    let why = format!("refused {REFUSALS} times");
+                    return Err(ended(&why, &mirror, &there, all, &missing));
+                }
+                _ => break came,
             }
-            Ok(Some(p))
-        });
+        };
         asked += 1;
         match came {
             Ok(Some(p)) => {
@@ -313,6 +349,8 @@ mod tests {
         kept: Mirror,
         waited: Vec<u64>,
         fails: bool,
+        /// Searches the service refuses.
+        refuses: usize,
         stop_after: Option<usize>,
     }
 
@@ -325,6 +363,10 @@ mod tests {
         }
         fn search(&mut self, words: &str) -> Result<Vec<Cut>, String> {
             self.searched.push(words.into());
+            if self.refuses > 0 {
+                self.refuses -= 1;
+                return Err(NETWORK.into());
+            }
             if self.fails {
                 return Err("closed".into());
             }
@@ -450,6 +492,23 @@ mod tests {
         let said = mirror(&mut f, kept).unwrap();
         assert!(said.starts_with("done: 1 of 1"), "{said}");
         assert_eq!(f.kept.0["s1"].cut.path, "t1x");
+    }
+
+    /// **A service that gives nothing is let be**, longer each time, and the
+    /// same song asked for again; six times in a row end it.
+    #[test]
+    fn a_refusal_is_waited_out() {
+        let mut f = songs();
+        f.ours.truncate(1);
+        f.refuses = 2;
+        let said = mirror(&mut f, Mirror::default()).unwrap();
+        assert!(said.starts_with("done: 1 of 1"), "{said}");
+        assert_eq!(f.waited, [600, 1200, PAUSE_S]);
+        let mut f = songs();
+        f.refuses = 100;
+        let said = mirror(&mut f, Mirror::default()).unwrap_err();
+        assert!(said.starts_with("refused 6 times: 0 of 4"), "{said}");
+        assert_eq!(f.waited, [600, 1200, 2400, 3600, 3600, 3600]);
     }
 
     /// **Songs that fail in a row end it.**
