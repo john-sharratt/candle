@@ -1211,6 +1211,13 @@ not know, `covers` lists what stands in front of rekordbox, and `desktop: true` 
 and `click` the whole desktop's, so it can be studied and answered. `zenj screen
 '<json>'` runs the same acts from the command line.
 
+**The open list must be in its own order.** rekordbox's memory gives a list's rows in the order of their
+numbers whatever column the screen sorts them by, so on a list sorted by title a row counted to is another
+song's: in the rehearsal of 2026-12-26 Radio Crash went on for Miami 2 Ibiza. A click on the sliver of a row
+showing under the headings had sorted it. So no row is clicked nearer the headings than three quarters
+of a row (`drive::search::first_row`), and before a row is chosen the numbers down the list are read, and `#`
+clicked when they do not run on (`Drive::in_own_order`).
+
 rekordbox's preferences are a plain XML file (`rekordbox6/rekordbox3.settings`, `<VALUE name="…"
 val="…"/>` lines) that ZenJ sets while rekordbox is closed (`rekordbox::settings`), as it puts its
 MIDI mapping in: stems on (`TrackSeparationEnable`, off on BlackWorld as found: for a person at the

@@ -95,11 +95,13 @@ pub fn add_found<K: Keys, U: Ui>(
 /// Results come with their first row selected, and the click after the words
 /// typed may be lost: a selection is a click's only once one was seen to move
 /// it, so of a row selected already another is clicked first.
+/// The list is put in its own order before any is.
 fn choose<K: Keys, U: Ui>(
     hands: &mut MidiHands<K>,
     screen: &mut Drive<U>,
     path: &str,
 ) -> Result<(), Fault> {
+    screen.in_own_order()?;
     let g: Grid = screen.grid()?;
     let mut y = g.first;
     let mut moved = g.last <= g.first;
@@ -175,12 +177,21 @@ mod tests {
         loads: usize,
         /// Whether the row selected is by a click, and so in hand.
         clicked: bool,
+        /// The order the rows are drawn in, when the list is sorted.
+        sorted: Option<Vec<usize>>,
         /// Clicks on the list yet to be lost.
         lost: usize,
         /// How often the screen was read.
         looks: usize,
         /// The looks for which the lengths are not in yet.
         unfilled: usize,
+    }
+
+    impl State {
+        /// The row drawn `i`th.
+        fn drawn(&self, i: usize) -> usize {
+            self.sorted.as_ref().map_or(i, |o| o[i])
+        }
     }
 
     #[derive(Clone)]
@@ -210,13 +221,16 @@ mod tests {
                     ("Artist", 1004, 670, 32),
                 ]),
             ];
-            for (i, r) in s.rows.iter().skip(s.top).take(SHOWN).enumerate() {
+            for i in 0..SHOWN.min(s.rows.len() - s.top) {
+                let n = s.drawn(s.top + i);
                 // The row selected is white on blue, and is not read.
-                if s.selected == Some(s.top + i) {
+                if s.selected == Some(n) {
                     continue;
                 }
+                let r = &s.rows[n];
                 let y = TOP_Y + i as i32 * PITCH;
-                lines.push(line(&[(r.title.as_str(), 842, y, 60)]));
+                let number = (n + 1).to_string();
+                lines.push(line(&[(&number, 417, y, 20), (&r.title, 842, y, 60)]));
             }
             Ok(View {
                 read: Read { lines },
@@ -240,9 +254,15 @@ mod tests {
                 s.lost -= 1;
                 return Ok(());
             }
+            if y < TOP_Y - PITCH / 2 {
+                // A header sorts by its column: `#` back to the list's own.
+                assert!((410..440).contains(&x), "only `#` is clicked");
+                s.sorted = None;
+                return Ok(());
+            }
             s.clicked = true;
             let n = (y - TOP_Y) / PITCH;
-            s.selected = Some(s.top + n as usize);
+            s.selected = Some(s.drawn(s.top + n as usize));
             Ok(())
         }
 
@@ -371,6 +391,21 @@ mod tests {
             assert_eq!(s.deck, Some((format!("Mix{n}"), "Supermode".into())));
             assert_eq!((s.loads, s.searched.join("|")), (1, "Supermode".into()));
         }
+    }
+
+    /// **A list sorted by its titles is put back in its own order before a row
+    /// of it is chosen**, or another song's would be.
+    #[test]
+    fn a_sorted_list_is_put_in_order_first() {
+        let f = rekordbox();
+        f.0.borrow_mut().rows = rows(0, 40);
+        f.0.borrow_mut().sorted = Some((0..40).map(|i| i * 7 % 40).collect());
+        let mut hands = MidiHands::new(f.clone(), Arc::default());
+        let mut screen = Drive::new(f.clone());
+        let (source, path) = (Source::Spotify, "spotify:track:id12");
+        show_found(&mut hands, &mut screen, source, "Mix12", path).unwrap();
+        let s = f.0.borrow();
+        assert_eq!((s.sorted.is_none(), s.selected), (true, Some(12)));
     }
 
     /// **A search that brings nothing is said to**: it is not a fault of
