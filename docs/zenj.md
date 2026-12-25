@@ -214,7 +214,7 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    much an account streams, so a playlist is studied slowly (`rekordbox::study`, `brain::studying`;
    `zenj_survey {source: spotify, playlist}`). Each song with no analysis is loaded to deck 2, the
    ranking's high-priority songs first, and stays until its phrases and its sound are written, then
-   30 s pass before the next and 4 min after every 25. Nothing is loaded while a deck plays. When
+   30 s pass before the next and 4 min after every 25 (2 s and 30 s on TIDAL). Nothing is loaded while a deck plays. When
    Spotify refuses (`rekordbox::spotify_log`) nothing is asked for 30 min, then an hour, then two
    hours at a time, the same song each time; six refusals in a row end the study. Asked again it goes on where
    it was: the ids rekordbox streams a playlist's songs by are kept in `streams.json` beside the
@@ -239,12 +239,14 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    20 s longer or more, at the same tempo and under 12 min; else the same recording, within 3 s;
    else the same mix within 30 s, said to be only the nearest. Another remix, a live take, a cover,
    an instrumental or a mixed album's stretch is never taken for a song that is none. It is gentle —
-   5 s after each song, 2 min after every 40, nothing while a deck plays — and what each song became
+   1 s after each song, 30 s after every 40, nothing while a deck plays — and what each song became
    is kept in `mirror.json` beside the library, so asked again it goes on where it was. At the end
    the playlist is read back, and what is not in it is added once more.
    TIDAL's copies have analyses of their own — a longer cut has other phrases, and the same recording
    begins some milliseconds off in another service's file — so the mirrored playlist is studied as
-   Spotify's is (`zenj_survey {source: tidal, playlist}`).
+   Spotify's is (`zenj_survey {source: tidal, playlist}`). Most of that is done as it is mirrored: each
+   track added is sent to a deck, the two in turn, where rekordbox analyses it while the next songs are
+   looked for; the study after takes those that were not done in time.
 
 8. **Played from TIDAL** (`library::stand_ins`, `brain::serving`; `zenj_hands` with `source`, or
    `rekordbox.source`). Each song is played as the track it was mirrored as: that one's title, artists

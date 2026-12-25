@@ -155,6 +155,8 @@ pub const NOTHING: &str = "the search, which brought no results,";
 /// before a song not among them is taken as absent.
 const SEARCH_MS: u64 = 20_000;
 const RESULTS_STEADY_MS: u64 = 3000;
+/// How long results read whole hold still: their lengths are waited for after.
+const LISTED_STEADY_MS: u64 = 1000;
 /// How long the results' lengths are given to come in, after the results.
 const LENGTHS_MS: u64 = 8000;
 
@@ -1087,7 +1089,7 @@ impl<K: Keys> MidiHands<K> {
                 true => still + POLL_MS,
                 false => 0,
             };
-            if still >= RESULTS_STEADY_MS {
+            if still >= LISTED_STEADY_MS {
                 return self.lengths();
             }
             last = rows;
@@ -1168,6 +1170,17 @@ impl<K: Keys> MidiHands<K> {
             "{} pressed {PRESSES} times",
             Control::Button(load)
         )))
+    }
+
+    /// The row selected in the list showing, the track `path`, sent to `deck`
+    /// and not waited for: rekordbox streams and analyses it by itself.
+    pub fn begin_load(&mut self, deck: u8, path: &str) -> Result<(), Fault> {
+        free(&self.look(false)?, deck)?;
+        let list = self.keys.listed();
+        match list.as_ref().and_then(|b| b.selected_row()) {
+            Some(r) if r.path == path => self.press(Button::Load(deck)),
+            _ => Err(Fault::NotFound(format!("{path} selected"))),
+        }
     }
 
     /// Whether Spotify has given what was asked of it since `before`, the last

@@ -28,6 +28,11 @@ pub struct View {
 pub trait Ui {
     /// The screen as it is now.
     fn look(&mut self) -> Result<View, String>;
+    /// The screen and its windows as they are now, its words not read: a
+    /// part of it is read after (`read_closely`), far sooner than the whole.
+    fn glance(&mut self) -> Result<View, String> {
+        self.look()
+    }
     /// A click at the picture's (`x`, `y`) of the last look.
     fn click(&mut self, x: i32, y: i32) -> Result<(), String>;
     /// A key, to what holds the keyboard, after a click at (`x`, `y`).
@@ -77,9 +82,14 @@ impl Screen {
 
 impl Ui for Screen {
     fn look(&mut self) -> Result<View, String> {
+        let mut v = self.glance()?;
+        v.read = recognize(&v.shot)?;
+        Ok(v)
+    }
+
+    fn glance(&mut self) -> Result<View, String> {
         let Pictured { left, top, shot } = capture(&self.exe)?;
         self.origin = (left, top);
-        let read = recognize(&shot)?;
         let mut windows = shown(&self.exe)?;
         // The windows' places, as the picture's.
         for w in &mut windows {
@@ -88,7 +98,7 @@ impl Ui for Screen {
         }
         Ok(View {
             shot,
-            read,
+            read: Read::default(),
             windows,
             origin: (left, top),
         })

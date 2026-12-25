@@ -1,7 +1,8 @@
 //! A playlist of one service made again on another (`docs/zenj.md` §4.1),
 //! song by song through rekordbox's own search: each looked for as a longer
 //! cut, then as itself, the version chosen by `library::versions`, and its
-//! row added to the playlist. It asks gently, a pause after each song and a
+//! row added to the playlist and sent to a deck, where rekordbox analyses it
+//! while the next is looked for. It asks gently, a pause after each song and a
 //! rest after every [`BATCH`]. What each song became is kept ([`Mirror`]), so
 //! a mirroring begun again goes on where it was, and at the end the playlist
 //! is read back and what is not in it added once more.
@@ -17,10 +18,10 @@ use crate::library::matching::normal;
 use crate::library::versions::{choose, is_extended, mix_of, Cut, Why};
 
 /// The pause after each song.
-const PAUSE_S: u64 = 5;
+const PAUSE_S: u64 = 1;
 /// The songs between two rests, and the rest.
 const BATCH: usize = 40;
-const REST_S: u64 = 120;
+const REST_S: u64 = 30;
 /// How often the decks are looked at while one plays.
 const BUSY_S: u64 = 60;
 /// Songs in a row that fail, which end it: rekordbox is closed, or not as
@@ -78,6 +79,9 @@ pub trait Ground {
     /// The track `path`, which a search for `words` brings, added to the
     /// playlist.
     fn add(&mut self, words: &str, path: &str) -> Result<(), String>;
+    /// The track `path`, just added, sent to a deck for rekordbox to analyse
+    /// while the next song is looked for.
+    fn analyse(&mut self, path: &str) -> Result<(), String>;
     /// Whether no deck plays.
     fn idle(&mut self) -> bool;
     /// `s` seconds passed; false when it was told to stop.
@@ -188,6 +192,10 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
             let Some(p) = p else { return Ok(None) };
             if !there.contains(&p.cut.path) {
                 g.add(&p.words, &p.cut.path)?;
+                // One that is not sent is left to a study of the playlist.
+                if let Err(e) = g.analyse(&p.cut.path) {
+                    g.say(format!("{} is not analysed yet: {e}", named(&p.cut)));
+                }
             }
             Ok(Some(p))
         });
@@ -296,6 +304,7 @@ mod tests {
         /// Adds that do not take, by path, once each.
         lose: Vec<String>,
         searched: Vec<String>,
+        analysed: Vec<String>,
         said: Vec<String>,
         kept: Mirror,
         waited: Vec<u64>,
@@ -328,6 +337,10 @@ mod tests {
                 Some(n) => drop(self.lose.remove(n)),
                 None => self.list.push(path.into()),
             }
+            Ok(())
+        }
+        fn analyse(&mut self, path: &str) -> Result<(), String> {
+            self.analysed.push(path.into());
             Ok(())
         }
         fn idle(&mut self) -> bool {
@@ -378,6 +391,7 @@ mod tests {
             )
         );
         assert_eq!(f.list, ["t1x", "t2", "t3"]);
+        assert_eq!(f.analysed, f.list);
         assert_eq!(f.kept.0["s1"].words, "A one extended");
         assert_eq!(
             f.searched,

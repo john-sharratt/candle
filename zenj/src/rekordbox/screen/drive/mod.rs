@@ -262,6 +262,14 @@ pub struct Drive<U: Ui> {
     icons: HashMap<Source, (i32, i32)>,
 }
 
+/// Why the screen could not be looked at, as a fault.
+fn unseen(e: String) -> Fault {
+    match e.contains("not running") || e.contains("no window") {
+        true => Fault::NotRunning(e),
+        false => Fault::Ui(e),
+    }
+}
+
 impl<U: Ui> Drive<U> {
     pub fn new(ui: U) -> Drive<U> {
         Drive {
@@ -271,12 +279,12 @@ impl<U: Ui> Drive<U> {
     }
 
     fn view(&mut self) -> Result<View, Fault> {
-        self.ui.look().map_err(
-            |e| match e.contains("not running") || e.contains("no window") {
-                true => Fault::NotRunning(e),
-                false => Fault::Ui(e),
-            },
-        )
+        self.ui.look().map_err(unseen)
+    }
+
+    /// The screen's windows, no word read (`Ui::glance`).
+    fn glance(&mut self) -> Result<View, Fault> {
+        self.ui.glance().map_err(unseen)
     }
 
     fn click(&mut self, (x, y): (i32, i32)) -> Result<(), Fault> {

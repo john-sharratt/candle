@@ -32,7 +32,7 @@ impl<U: Ui> Drive<U> {
     fn came(&mut self, before: &[Shown]) -> Result<(View, Shown), Fault> {
         for _ in 0..LOOKS {
             self.ui.wait(SETTLE_MS);
-            let v = self.view()?;
+            let v = self.glance()?;
             if let Some(m) = menus(&v).into_iter().find(|m| !before.contains(m)) {
                 return Ok((v, m));
             }

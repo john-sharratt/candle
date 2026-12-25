@@ -46,18 +46,27 @@ impl<U: Ui> Drive<U> {
     /// `words` searched for on `source` itself: its search chosen, the field's
     /// words replaced. The results are its list, when they come.
     pub fn search(&mut self, source: Source, words: &str) -> Result<(), Fault> {
-        self.dismiss()?;
         let from = searched_from(source);
         let named = |b: &Browser| {
             b.open()
                 .is_some_and(|(open, _)| plain(&open) == plain(from))
         };
-        if !named(&Browser::of(&self.source(source)?.read)) {
-            let (_, l) = self.reveal(from)?;
-            self.click((l.at.x + ROOT_IN, l.at.centre().1))?;
-            self.ui.wait(OPEN_MS);
+        let mut v = match self.ready() {
+            Err(Fault::Dialog { .. }) => {
+                self.dismiss()?;
+                self.ready()?
+            }
+            v => v?,
+        };
+        // One search after another finds its own still open.
+        if !(named(&Browser::of(&v.read)) && self.shows(&v, source)?) {
+            if !named(&Browser::of(&self.source(source)?.read)) {
+                let (_, l) = self.reveal(from)?;
+                self.click((l.at.x + ROOT_IN, l.at.centre().1))?;
+                self.ui.wait(OPEN_MS);
+            }
+            v = self.ready()?;
         }
-        let v = self.ready()?;
         let b = Browser::of(&v.read);
         let y = b
             .title

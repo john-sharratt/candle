@@ -344,6 +344,7 @@ impl Effects for World {
 
     fn mirror(&self, job: Job, playlist: String, kb: PathBuf, done: Done) {
         let mut desk = MirrorDesk {
+            deck: 1,
             job,
             playlist,
             worker: self.worker(),
