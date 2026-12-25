@@ -26,6 +26,9 @@ const WORK: (i32, i32, i32) = (150, 300, 36);
 /// How long an analysis is waited out, between looks and in all.
 const WORK_LOOK_MS: u64 = 500;
 const WORK_MS: u64 = 90_000;
+/// How often a track is tried to be added: a song sent to a deck streams for
+/// some seconds before its analysis shows, and greys the menu then.
+const ADDS: usize = 4;
 /// Where a click leaves every menu and does nothing else: the middle of the
 /// strip under the browser, this far up from the window's bottom.
 const FOOT: i32 = 20;
@@ -50,14 +53,9 @@ impl<U: Ui> Drive<U> {
     }
 
     /// `path` chosen: its first a word of the menu bar, each after an item of
-    /// the menu the one before opened. A menu left open by a fault is left, and
-    /// one that never came is asked for once more: the click was lost.
+    /// the menu the one before opened. A menu left open by a fault is left.
     pub fn menu(&mut self, path: &[&str]) -> Result<(), Fault> {
-        let mut chosen = self.choose_in_menus(path);
-        if matches!(&chosen, Err(Fault::NotFound(w)) if w == NO_MENU) {
-            self.leave_menus()?;
-            chosen = self.choose_in_menus(path);
-        }
+        let chosen = self.choose_in_menus(path);
         if chosen.is_err() {
             self.leave_menus()?;
         }
@@ -140,8 +138,16 @@ impl<U: Ui> Drive<U> {
     /// The row selected added to `source`'s `playlist`, once nothing is
     /// analysed.
     pub fn add_to_playlist(&mut self, source: Source, playlist: &str) -> Result<(), Fault> {
+        let path = ["Track", "Add To Playlist", root(source), playlist];
+        for _ in 1..ADDS {
+            self.analysed()?;
+            match self.menu(&path) {
+                Err(Fault::NotFound(w)) if w == NO_MENU => {}
+                came => return came,
+            }
+        }
         self.analysed()?;
-        self.menu(&["Track", "Add To Playlist", root(source), playlist])
+        self.menu(&path)
     }
 }
 
@@ -313,7 +319,7 @@ mod tests {
         assert_eq!(d.ui.clicks, 4);
     }
 
-    /// **A menu whose click was lost is asked for once more**, and no more.
+    /// **A menu that never came is asked for again**, a few times.
     #[test]
     fn a_lost_click_is_made_again() {
         let lost = |lost| {
@@ -325,8 +331,8 @@ mod tests {
             let added = d.add_to_playlist(Source::Tidal, "NYE Ascent");
             (added, d.ui.did)
         };
-        assert_eq!(lost(1), (Ok(()), vec!["NYE Ascent"]));
-        assert_eq!(lost(2), (Err(Fault::NotFound(NO_MENU.into())), vec![]));
+        assert_eq!(lost(3), (Ok(()), vec!["NYE Ascent"]));
+        assert_eq!(lost(9), (Err(Fault::NotFound(NO_MENU.into())), vec![]));
     }
 
     /// **With no such playlist nothing is chosen and the menus are left.**
