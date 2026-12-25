@@ -31,7 +31,7 @@ use crate::library::Library;
 use crate::music::Profile;
 use crate::next::{Next, Source};
 use crate::rekordbox::hands_lock::{take, WAIT};
-use crate::rekordbox::mirror::{self, mirror, Mirror};
+use crate::rekordbox::mirror::{self, mirror, Mirror, Placed};
 use crate::rekordbox::scenario::clearing::Clearing;
 use crate::rekordbox::scenario::eyes::Memory;
 use crate::rekordbox::scenario::goal::Song;
@@ -41,6 +41,7 @@ use crate::rekordbox::scenario::load::ready_to_load;
 use crate::rekordbox::scenario::midi_hands::{MidiHands, Surveyed};
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::screen_hands::ScreenHands;
+use crate::rekordbox::scenario::search::show_found;
 use crate::rekordbox::scenario::target::Wanted;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
@@ -82,9 +83,10 @@ pub trait Effects: Send + Sync {
     /// *NYE Next* holding `track` alone; `done` once the services answered —
     /// never, when no service keeps it.
     fn stock(&self, track: Profile, done: Stocked);
-    /// rekordbox's browser made ready to load `song` from `playlist`; `done`
+    /// rekordbox's browser made ready to load `song` from `playlist`, or, where
+    /// it is played as a stand-in, that one's stream `tidal` by search; `done`
     /// with how it went.
-    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared);
+    fn prepare(&self, playlist: &'static str, song: Song, tidal: Option<String>, done: Prepared);
     /// The song `wanted` loaded to `deck` through the browser; `done` with
     /// the row loaded.
     fn load(&self, wanted: Wanted, deck: u8, done: Done);
@@ -180,6 +182,14 @@ impl World {
     ) {
         let worker = self.worker();
         tokio::task::spawn_blocking(move || done(worker.run(who, work)));
+    }
+
+    /// The stand-in streamed as `tidal`, as it was mirrored: a search of the
+    /// service finds it, whether or not the service lists its playlists.
+    fn stand_in(&self, tidal: Option<&str>) -> Option<Placed> {
+        let mirror = Mirror::load(&self.hands.join(mirror::FILE));
+        let mirror = mirror.map_err(|e| tracing::warn!("{e}")).ok()?;
+        mirror.streamed(tidal?).cloned()
     }
 
     fn worker(&self) -> Worker {
@@ -282,8 +292,17 @@ impl Effects for World {
         });
     }
 
-    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared) {
+    fn prepare(&self, playlist: &'static str, song: Song, tidal: Option<String>, done: Prepared) {
         let (exe, source) = (self.exe.clone(), **self.source.load());
+        if source == Source::Tidal {
+            if let Some(p) = self.stand_in(tidal.as_deref()) {
+                return self.with_keys("the night's browser", done, move |h| {
+                    Drive::new(Screen::new(exe))
+                        .past_dialogs(|s| show_found(h, s, source, &p.words, &p.cut.path))
+                        .map_err(|f| f.to_string())
+                });
+            }
+        }
         let eyes = Memory {
             browser: self.browser.clone(),
         };

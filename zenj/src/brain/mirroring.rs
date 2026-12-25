@@ -15,9 +15,9 @@ use crate::library::streams::stream_id;
 use crate::library::versions::Cut;
 use crate::next::Source;
 use crate::rekordbox::mirror::{Ground, Mirror};
-use crate::rekordbox::scenario::search::{add_found, look_for};
+use crate::rekordbox::scenario::search::{add_found, look_for, show_found};
 use crate::rekordbox::screen::drive::ui::Screen;
-use crate::rekordbox::screen::drive::Drive;
+use crate::rekordbox::screen::drive::{Drive, Fault};
 
 /// Who the hands are held by.
 const WHO: &str = "a mirroring";
@@ -94,7 +94,7 @@ impl Ground for MirrorDesk {
         Ok(ours)
     }
 
-    fn there(&mut self) -> Result<HashSet<String>, String> {
+    fn there(&mut self) -> Result<Option<HashSet<String>>, String> {
         // By the screen first, which knows the folders it is in: the keys know
         // the way to a playlist only once its folders have been open.
         let rows = self.worker.run(WHO, |h| {
@@ -102,12 +102,26 @@ impl Ground for MirrorDesk {
             // A rekordbox just opened reads its services first.
             let mut screen = self.screen();
             screen.dismiss().map_err(|f| f.to_string())?;
-            screen
-                .open_playlist(source, &self.playlist)
-                .and_then(|_| h.every_row(source, &self.playlist))
-                .map_err(|f| f.to_string())
+            match screen.open_playlist(source, &self.playlist) {
+                // TIDAL may list no playlists while its search and its songs
+                // are as ever (BlackWorld, 2026-12-25).
+                Err(f @ Fault::NotFound(_)) => Ok(Err(f.to_string())),
+                Err(f) => Err(f.to_string()),
+                Ok(_) => (h.every_row(source, &self.playlist))
+                    .map(Ok)
+                    .map_err(|f| f.to_string()),
+            }
         })?;
-        Ok(rows.into_iter().map(|r| r.path).collect())
+        Ok(match rows {
+            Ok(rows) => Some(rows.into_iter().map(|r| r.path).collect()),
+            Err(f) => {
+                self.say(format!(
+                    "{} does not show, so songs are matched now and added later: {f}",
+                    self.playlist
+                ));
+                None
+            }
+        })
     }
 
     fn search(&mut self, words: &str) -> Result<Vec<Cut>, String> {
@@ -132,6 +146,15 @@ impl Ground for MirrorDesk {
         self.worker.run(WHO, |h| {
             self.screen()
                 .past_dialogs(|s| add_found(h, s, list, words, path))
+                .map_err(|f| f.to_string())
+        })
+    }
+
+    fn show(&mut self, words: &str, path: &str) -> Result<(), String> {
+        let source = self.job.source;
+        self.worker.run(WHO, |h| {
+            self.screen()
+                .past_dialogs(|s| show_found(h, s, source, words, path))
                 .map_err(|f| f.to_string())
         })
     }

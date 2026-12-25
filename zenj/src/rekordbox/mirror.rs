@@ -16,11 +16,12 @@ use std::slice;
 use serde::{Deserialize, Serialize};
 
 use crate::library::matching::normal;
+use crate::library::streams::stream_id;
 use crate::library::versions::{choose, is_extended, mix_of, Cut, Why};
 use crate::rekordbox::screen::drive::NETWORK;
 
 /// The pause after each song.
-const PAUSE_S: u64 = 3;
+const PAUSE_S: u64 = 6;
 /// The songs between two rests, and the rest.
 const BATCH: usize = 40;
 const REST_S: u64 = 30;
@@ -74,6 +75,11 @@ impl Mirror {
             .and_then(|()| fs::rename(&part, path))
             .map_err(|e| format!("{}: {e}", path.display()))
     }
+
+    /// What was placed as the stream `id`.
+    pub fn streamed(&self, id: &str) -> Option<&Placed> {
+        (self.0.values()).find(|p| stream_id(&p.cut.path) == Some(id))
+    }
 }
 
 /// The wait after the `n`th refusal in a row, from 1.
@@ -85,14 +91,17 @@ fn cooldown(n: u32) -> u64 {
 pub trait Ground {
     /// The songs mirrored, each with its length.
     fn ours(&mut self) -> Result<Vec<Cut>, String>;
-    /// The paths of the tracks the playlist holds.
-    fn there(&mut self) -> Result<HashSet<String>, String>;
+    /// The paths of the tracks the playlist holds; none when the service shows
+    /// no such playlist.
+    fn there(&mut self) -> Result<Option<HashSet<String>>, String>;
     /// What a search for `words` brings; nothing is no fault.
     fn search(&mut self, words: &str) -> Result<Vec<Cut>, String>;
     /// The track `path`, which a search for `words` brings, added to the
     /// playlist.
     fn add(&mut self, words: &str, path: &str) -> Result<(), String>;
-    /// The track `path`, just added, sent to a deck for rekordbox to analyse
+    /// The track `path`, which a search for `words` brings, selected.
+    fn show(&mut self, words: &str, path: &str) -> Result<(), String>;
+    /// The track `path`, selected, sent to a deck for rekordbox to analyse
     /// while the next song is looked for.
     fn analyse(&mut self, path: &str) -> Result<(), String>;
     /// Whether no deck plays.
@@ -179,7 +188,11 @@ fn found(g: &mut impl Ground, ours: &Cut) -> Result<Option<Placed>, String> {
 /// why it ended early.
 pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String> {
     let ours = g.ours()?;
-    let mut there = g.there()?;
+    // With no playlist to be seen the songs are matched and analysed all the
+    // same, and added by the mirroring that finds it.
+    let listed = g.there()?;
+    let shown = listed.is_some();
+    let mut there = listed.unwrap_or_default();
     let all = ours.len();
     g.say(format!(
         "{all} songs to mirror, {} tracks there",
@@ -191,13 +204,15 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
         // One no longer taken for the song is looked for again.
         let still = |p: &Placed| choose(song, slice::from_ref(&p.cut)).is_some();
         let kept = mirror.0.remove(&song.path).filter(still);
-        if let Some(p) = kept.clone().filter(|p| there.contains(&p.cut.path)) {
+        let done = |p: &Placed| !shown || there.contains(&p.cut.path);
+        if let Some(p) = kept.clone().filter(done) {
+            there.insert(p.cut.path.clone());
             mirror.0.insert(song.path.clone(), p);
             continue;
         }
         while !g.idle() {
             if !g.wait(BUSY_S) {
-                return Ok(ended("stopped", &mirror, &there, all, &missing));
+                return Ok(ended("stopped", &mirror, (&there, shown), all, &missing));
             }
         }
         let mut refused = 0;
@@ -209,7 +224,10 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
             let came = placed.and_then(|p| {
                 let Some(p) = p else { return Ok(None) };
                 if !there.contains(&p.cut.path) {
-                    g.add(&p.words, &p.cut.path)?;
+                    match shown {
+                        true => g.add(&p.words, &p.cut.path)?,
+                        false => g.show(&p.words, &p.cut.path)?,
+                    }
                     // One that is not sent is left to a study of the playlist.
                     if let Err(e) = g.analyse(&p.cut.path) {
                         g.say(format!("{} is not analysed yet: {e}", named(&p.cut)));
@@ -229,12 +247,12 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
                         s / 60
                     ));
                     if !g.wait(s) {
-                        return Ok(ended("stopped", &mirror, &there, all, &missing));
+                        return Ok(ended("stopped", &mirror, (&there, shown), all, &missing));
                     }
                 }
                 Err(e) if e.contains(NETWORK) => {
                     let why = format!("refused {REFUSALS} times");
-                    return Err(ended(&why, &mirror, &there, all, &missing));
+                    return Err(ended(&why, &mirror, (&there, shown), all, &missing));
                 }
                 _ => break came,
             }
@@ -264,7 +282,7 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
                 missing.push(named(song));
                 if faults == FAILURES {
                     let why = format!("{FAILURES} songs in a row failed");
-                    return Err(ended(&why, &mirror, &there, all, &missing));
+                    return Err(ended(&why, &mirror, (&there, shown), all, &missing));
                 }
             }
         }
@@ -273,10 +291,14 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
             false => PAUSE_S,
         };
         if !g.wait(rest) {
-            return Ok(ended("stopped", &mirror, &there, all, &missing));
+            return Ok(ended("stopped", &mirror, (&there, shown), all, &missing));
         }
     }
-    let mut there = g.there()?;
+    // The playlist may have come to show meanwhile.
+    let Some(mut there) = g.there()? else {
+        return Ok(ended("done", &mirror, (&there, shown), all, &missing));
+    };
+    let shown = true;
     for song in &ours {
         let Some(p) = mirror.0.get(&song.path) else {
             continue;
@@ -289,26 +311,31 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
             Err(e) => g.say(format!("{}: not added again: {e}", named(&p.cut))),
         }
         if !g.wait(PAUSE_S) {
-            return Ok(ended("stopped", &mirror, &there, all, &missing));
+            return Ok(ended("stopped", &mirror, (&there, shown), all, &missing));
         }
     }
-    there = g.there()?;
-    Ok(ended("done", &mirror, &there, all, &missing))
+    there = g.there()?.unwrap_or(there);
+    Ok(ended("done", &mirror, (&there, shown), all, &missing))
 }
 
-/// How a mirroring ended, `why`: how many songs are in the playlist, and as
+/// How a mirroring ended, `why`: how many songs are in the playlist — or, when
+/// it is not `shown`, matched to be added to it — and as
 /// what, and which are not.
 fn ended(
     why: &str,
     mirror: &Mirror,
-    there: &HashSet<String>,
+    (there, shown): (&HashSet<String>, bool),
     all: usize,
     missing: &[String],
 ) -> String {
     let held = || mirror.0.values().filter(|p| there.contains(&p.cut.path));
     let of = |w: Why| held().filter(|p| p.why == w).count();
+    let how = match shown {
+        true => "there",
+        false => "matched, to be added once the playlist shows",
+    };
     let mut out = format!(
-        "{why}: {} of {all} songs are there, {} the same, {} longer, {} the nearest",
+        "{why}: {} of {all} songs are {how}, {} the same, {} longer, {} the nearest",
         held().count(),
         of(Why::Same),
         of(Why::Longer),
@@ -344,6 +371,7 @@ mod tests {
         /// Adds that do not take, by path, once each.
         lose: Vec<String>,
         searched: Vec<String>,
+        chosen: Vec<String>,
         analysed: Vec<String>,
         said: Vec<String>,
         kept: Mirror,
@@ -352,14 +380,20 @@ mod tests {
         /// Searches the service refuses.
         refuses: usize,
         stop_after: Option<usize>,
+        /// The looks for the playlist, and one, until it shows.
+        hidden: usize,
     }
 
     impl Ground for Fake {
         fn ours(&mut self) -> Result<Vec<Cut>, String> {
             Ok(self.ours.clone())
         }
-        fn there(&mut self) -> Result<HashSet<String>, String> {
-            Ok(self.list.iter().cloned().collect())
+        fn there(&mut self) -> Result<Option<HashSet<String>>, String> {
+            self.hidden = self.hidden.saturating_sub(1);
+            if self.hidden > 0 {
+                return Ok(None);
+            }
+            Ok(Some(self.list.iter().cloned().collect()))
         }
         fn search(&mut self, words: &str) -> Result<Vec<Cut>, String> {
             self.searched.push(words.into());
@@ -383,6 +417,10 @@ mod tests {
                 Some(n) => drop(self.lose.remove(n)),
                 None => self.list.push(path.into()),
             }
+            Ok(())
+        }
+        fn show(&mut self, _words: &str, path: &str) -> Result<(), String> {
+            self.chosen.push(path.into());
             Ok(())
         }
         fn analyse(&mut self, path: &str) -> Result<(), String> {
@@ -509,6 +547,49 @@ mod tests {
         let said = mirror(&mut f, Mirror::default()).unwrap_err();
         assert!(said.starts_with("refused 6 times: 0 of 4"), "{said}");
         assert_eq!(f.waited, [600, 1200, 2400, 3600, 3600, 3600]);
+    }
+
+    /// **A playlist that does not show holds nothing up**: the songs are
+    /// matched and analysed, and added once it shows — at the end, or by the
+    /// next mirroring, which searches for none of them again.
+    #[test]
+    fn a_playlist_not_shown_is_added_to_later() {
+        let mut f = songs();
+        f.hidden = 9;
+        let said = mirror(&mut f, Mirror::default()).unwrap();
+        assert!(
+            said.starts_with("done: 3 of 4 songs are matched, to be added once the playlist shows"),
+            "{said}"
+        );
+        assert_eq!(f.list, Vec::<String>::new());
+        assert_eq!(f.analysed, f.chosen);
+        assert_eq!(f.chosen, ["t1x", "t2", "t3"]);
+        let mut again = songs();
+        again.ours.truncate(3);
+        let said = mirror(&mut again, f.kept).unwrap();
+        assert!(said.starts_with("done: 3 of 3 songs are there"), "{said}");
+        assert_eq!(again.list, ["t1x", "t2", "t3"]);
+        assert_eq!(again.searched, Vec::<String>::new());
+        let mut f = songs();
+        f.hidden = 2;
+        let said = mirror(&mut f, Mirror::default()).unwrap();
+        assert!(said.starts_with("done: 3 of 4 songs are there"), "{said}");
+        assert_eq!(f.list, ["t1x", "t2", "t3"]);
+    }
+
+    /// **What was placed is found by its stream's id**, wherever it is kept.
+    #[test]
+    fn a_stand_in_is_found_by_its_stream() {
+        let placed = Placed {
+            ours: cut("One", 200, "spotify:track:s1"),
+            cut: cut("One (Extended Mix)", 330, "?/tidal:tracks:11"),
+            why: Why::Longer,
+            same: None,
+            words: "A one extended".into(),
+        };
+        let m = Mirror([("spotify:track:s1".to_string(), placed.clone())].into());
+        assert_eq!(m.streamed("11"), Some(&placed));
+        assert_eq!(m.streamed("1"), None);
     }
 
     /// **Songs that fail in a row end it.**
