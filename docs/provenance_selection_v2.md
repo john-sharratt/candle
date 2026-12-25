@@ -226,7 +226,7 @@ The pool is cut on a **normalised score computed from this probe's own scores**,
 Nothing is learned ahead of it, and nothing comes from calibration time.
 - Each file's score is read as a **robust z among the files of its kind** (its extension) on
   this probe: `(x − median) / (1.4826 · MAD)` over the kind's files that scored above zero.
-  - This is §3.3b of `docs/provenance_score_normalization.md` (`kind_z`), with a median and MAD
+  - This is §3.3b of `docs/archived/provenance_score_normalization.md` (`kind_z`), with a median and MAD
     in place of the mean and SD, so a handful of loud files does not move the bar
     (`normalization::robust_z::robust_band`).
   - A file that scored zero reads zero.
@@ -241,7 +241,7 @@ Nothing is learned ahead of it, and nothing comes from calibration time.
     (`band_of_z`). So 1000 still reads "1 in 100", and the selection's thresholds
     keep their meaning (§8).
 - **This is the only normalisation, in every group.** The backgrounds learned from traffic
-  (`docs/provenance_score_normalization.md` §3.1) are removed with the switch: the seal-time
+  (`docs/archived/provenance_score_normalization.md` §3.1) are removed with the switch: the seal-time
   `observe`, the warm-ups and the rebuild on load. The tool gate's thresholds, which were set on
   backgrounds, are re-measured on the robust z against the catalog's held-out probes.
 - The pool is every file with `z ≥ z_cut`, bounded:

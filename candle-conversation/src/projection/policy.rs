@@ -17,7 +17,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyPreset {
     /// Stable, correct, small tool scope on the **normalized band** (Concept A,
-    /// `docs/provenance_score_normalization.md` §3.2): β0.40, min 800 / evict
+    /// `docs/archived/provenance_score_normalization.md` §3.2): β0.40, min 800 / evict
     /// 600, budget 1..3, plus an early-decode grace window (250/187.5 through
     /// the first 64 generated tokens). A genuine sustained tool match sits
     /// near 1000 on the band, so the gate admits only strong matches. A

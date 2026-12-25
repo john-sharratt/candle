@@ -306,7 +306,7 @@ shared document ever reaches a character, and both were broken at once, so the
   projection reads only itself, as zend writes a file onto its ingest layer.
   Every document is one exchange, so a group's documents compete as one pool and
   their hit levels are learned from the characters' turns
-  (`docs/provenance_score_normalization.md` §3.3a).
+  (`docs/archived/provenance_score_normalization.md` §3.3a).
 - *A projection sees only the layers ranked beneath its target.* A layer's rank
   is its declaration index unless it declares `rank:`, so a shared layer declared
   after the character's own layers is never in its gather unless it declares a

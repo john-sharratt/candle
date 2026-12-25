@@ -16,7 +16,7 @@ boundary. §11 (2026-12-22) is the run-off of a learned matmul against a limited
 scored against the fixed pass. §12 is the cascade production ran for a day and the arms that
 replaced it; §13 is what production runs: each section's first two KV layers made from it alone
 at its seal. It follows
-`docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
+`docs/archived/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
 `docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
 the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
 cost, and the experiments E1–E15 that decide them. Two of its findings amend this document: KV
@@ -31,7 +31,7 @@ A knowledge-base section is sealed once, behind the prompt up to its collection,
 and its file's earlier sections, and its K/V is stored at every attention layer. A turn places it
 in the files range among other sections and reads that stored K/V. The model reads it far less
 reliably than the same text prefilled fresh: it attends the file, can quote it when forced, and
-still decides it does not hold it (`docs/kv_reading_adapter.md` §1). The recurrent state is not
+still decides it does not hold it (`docs/archived/kv_reading_adapter.md` §1). The recurrent state is not
 the cause, tested at length before this work. The K/V is.
 
 ## 2. Measurements
@@ -52,7 +52,7 @@ Either side alone carries the failure.
 
 ### 2.2 Per-row corrections from the stored row plateau
 
-The class core (`docs/kv_reading_adapter.md` §3.4) predicts each row's correction from the
+The class core (`docs/archived/kv_reading_adapter.md` §3.4) predicts each row's correction from the
 stored row and its class. Held out, it explains 27.1%, 27.3% and 27.6% of V's displacement at
 ranks 8, 16 and 32 (48 fitting, 16 held-out pairs), and K 26.7% and V 27.6% at rank 32 from 8 and
 4. Neither data nor rank moves it. Decoded (`--trial`, 12 draws, the sections corrected on the host
@@ -61,7 +61,7 @@ K+V arms moved greedy decodes either way without a gain; K+V was never better th
 
 ### 2.3 The attention-space measure
 
-`--attention` (`candle-conversation/src/reading_adapter/attention/`, `kv_reading_adapter.md`
+`--attention` (`candle-conversation/src/reading_adapter/attention/`, `archived/kv_reading_adapter.md`
 §5.4) scores the reader's own queries — read from the fresh slot's R16 chunks — against every
 row of the fresh slot, with each corrected section's K and V then taken from the sealed slot at
 the same positions. 12 draws, the reader's last 32 queries, every KV layer and head; means over
@@ -407,7 +407,7 @@ prefill kernel's one instantiation beside the base):
   softmax; nothing else in the loop changes.
 
 It keeps **no class sums and no per-split state**: the class-sum pool that had the class core
-unbound from production and then removed (`docs/kv_reading_adapter.md` §8), up to ~3 GB a
+unbound from production and then removed (`docs/archived/kv_reading_adapter.md` §8), up to ~3 GB a
 launch, has no counterpart; its scratch is 31 values a row. A launch with no class offsets
 runs the base instantiation, bit for bit. The V means are not applied in the kernels: on
 held-out draws they cost reads (§9.6).
@@ -785,7 +785,7 @@ first-KV-layer share of §11.1 is the one measure the run-off puts every newer a
 
 | Method | Where | What it reads at run time | Measured | Result |
 |---|---|---|---|---|
-| per-row class core (`docs/kv_reading_adapter.md` §3.4) | §2.2 | the stored row and its class | share of K/V displacement explained held out, every layer | 26.7% K, 27.6% V at rank 32; decoded, V alone took reads 6 → 2 of 16 |
+| per-row class core (`docs/archived/kv_reading_adapter.md` §3.4) | §2.2 | the stored row and its class | share of K/V displacement explained held out, every layer | 26.7% K, 27.6% V at rank 32; decoded, V alone took reads 6 → 2 of 16 |
 | a section's shared offset, oracle (fresh rows needed) | §2.4 | — | the needle's lost log mass restored | 84%, no read restored |
 | a section's own rank-32 flat K, oracle | §2.6, §10.2 | — | its displacement energy held; reads of the 6 sealed misses | 67%; 5 of 6 |
 | class bias in the kernels, fitted on other draws | §9 | the row's class | clean reads through production's kernels | 8 of 16 against 6 sealed |

@@ -1235,7 +1235,7 @@ The recurrence swap of §1 item 3 tipped one marginal tools-on case. It changed
 the recurrence with the K/V left mismatched, so it isolates nothing. A fix
 aimed at the recurrence (running it over placed sections at a projection, or a
 recurrent catch-up) does not answer this gap. The answer from the model's side, a
-LoRA on the reader's o_proj at the attention layers, is `docs/kv_reading_adapter.md`.
+LoRA on the reader's o_proj at the attention layers, is `docs/archived/kv_reading_adapter.md`.
 
 **Its size, unmoved by every layout change since v2.** Of the expected items
 in an answer file's placed text at the answer's first token, the memory arms

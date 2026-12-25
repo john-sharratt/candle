@@ -174,7 +174,7 @@ Streaming response back to zend → HTTP client (SSE)
 
 Two structural points are easy to miss reading the code piecewise.
 **Retrieval is decode-time, not query-time-once**: the provenance scan runs
-continuously as the model generates (`docs/attention_provenance.md` §5) —
+continuously as the model generates (`docs/archived/attention_provenance.md` §5) —
 each reprojection reads the live decode window's Q as int8 probe rows, scans
 them against the resident gallery, and the next context window is assembled
 while the current one is still decoding. **Selection and
@@ -281,7 +281,7 @@ CUDA stream** that overlaps with ongoing decode. Archived original design:
 
 Retrieval replaces "attend to everything" with "attend to what a live
 cognitive-state fingerprint says is relevant." Full design:
-[`docs/attention_provenance.md`](docs/attention_provenance.md).
+[`docs/archived/attention_provenance.md`](docs/archived/attention_provenance.md).
 
 ### 5.1 Capture
 
@@ -343,7 +343,7 @@ Raw dot-product scores are converted to a stable 0–1000 scale by
 candidate, per *score-competition scope* (a turn group, a section
 collection — never across scopes, never at the token-budget "layer" level),
 so one selection threshold works uniformly across heterogeneous content.
-Design: [`docs/provenance_score_normalization.md`](docs/provenance_score_normalization.md).
+Design: [`docs/archived/provenance_score_normalization.md`](docs/archived/provenance_score_normalization.md).
 Normalized scores update an online per-tool/per-turn belief
 (`provenance/gather.rs::belief_step`, `provenance/belief.rs::ToolBelief`)
 that `projection::Builder`/`resolver/mod.rs` reads on the *next* reprojection to

@@ -275,7 +275,7 @@ questions joined them as exemplars Top-1 rose 74.5% → 87.9%
   11,568) one set of prompts at 300/400/3,000 asked 173k questions against a
   flat 24's 157k. More exemplars give a unit more windows to win votes with in
   its competition; the per-child background
-  (`docs/provenance_score_normalization.md`) is what takes a case's base
+  (`docs/archived/provenance_score_normalization.md`) is what takes a case's base
   rate out of its vote.
 - **A part about what the section defines is counted by its definitions.**
   A rule with `per_definitions` asks a section whose language the carver

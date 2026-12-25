@@ -9,7 +9,7 @@ design makes to them are listed in §16:
 
 | Machinery | Document |
 |---|---|
-| zend conversations, provenance and the working set | `docs/zend_working_set.md`, `docs/attention_provenance.md` |
+| zend conversations, provenance and the working set | `docs/zend_working_set.md`, `docs/archived/attention_provenance.md` |
 | The journal | `docs/zend_journal.md` |
 | The layers | `docs/zend_layers.md` |
 | Sign-in and identity | `docs/web_gateway_design.md` §5 |

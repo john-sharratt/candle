@@ -2239,7 +2239,7 @@ normalization ON, `min_score 800 / budget 1..4`.
 
 §20.3 found the **user-prompt phase** carrying the tool signal (65.6) and `think+resp`
 carrying almost none (21.5), and proposed routing on it. §3.4 of
-`provenance_score_normalization.md` builds that as the **phase lens**: scan the gallery over
+`archived/provenance_score_normalization.md` builds that as the **phase lens**: scan the gallery over
 one phase span of each exemplar, normalize on its own hit-level band, max-fuse. This section
 is that idea put through the production scorer.
 
@@ -2271,7 +2271,7 @@ outright: an off-by-default second scoring path costs correctness attention on e
 the path that IS used, and the gallery walk paid to build spans for every exemplar on every
 reprojection whether or not any node had named a phase. `turn_layout::phase_span_of` remains;
 the offline harness below, which re-ran this A/B on any corpus without the engine carrying it,
-went with the folded signature — see `provenance_score_normalization.md` §3.4 for the removal record.
+went with the folded signature — see `archived/provenance_score_normalization.md` §3.4 for the removal record.
 
 §20.3's number does not transfer: it measured a CCA-rotated call→def routing, not this BDP
 self-retrieval, and the phase ordering it found is a property of that pipeline.
