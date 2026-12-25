@@ -268,7 +268,8 @@ fn tempos_agree(a: Option<f32>, b: Option<f32>) -> bool {
 /// else the same mix, the nearest in length within [`NEAR_MS`]. A track that
 /// another artist leads is no other cut of ours, nor ours by its length
 /// alone, and no more is a remix, or anything when ours is one; of two the same,
-/// the one naming more of our artists is. A track of a
+/// the one naming more of our artists is, then the one with fewer guests that
+/// ours does not name. A track of a
 /// mixed album is none of them, unless ours is one.
 pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
     let (title, v) = (normal(&folded(&ours.title)), Version::of(&ours.title));
@@ -289,7 +290,7 @@ pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
                 .filter(|(c, _)| apart(c) <= ALIKE_MS && led_by(&ours.artist, &c.artist)),
         )
         .map(|(c, _)| *c)
-        .min_by_key(|c| (unnamed(ours, c), apart(c)));
+        .min_by_key(|c| (unnamed(ours, c), unnamed(c, ours), apart(c)));
     let radio = v.says(&["radio"]);
     let longer = of_mix()
         .filter(|_| !v.says(&["extended"]))
@@ -407,6 +408,27 @@ mod tests {
         let long = cut("Song (Extended Mix)", "A", 300);
         let longer = [cut("Song (Extended Mix)", "A", 400), long.clone()];
         assert_eq!(taken(&long, &longer), Some((long.path.clone(), Why::Same)));
+    }
+
+    /// **The song itself is taken before one made again with guests** that ours
+    /// does not name, a second nearer in length as it is; with no other there,
+    /// that one is, as a catalogue may name a guest where ours leaves one out.
+    #[test]
+    fn the_song_itself_is_before_its_guests() {
+        let ours = cut("Shivers", "Ed Sheeran", 207);
+        let cuts = [
+            cut(
+                "Shivers (feat. Jessi & SUNMI)",
+                "Ed Sheeran, Jessi, SUNMI",
+                207,
+            ),
+            cut("Shivers", "Ed Sheeran", 208),
+        ];
+        assert_eq!(taken(&ours, &cuts), Some(("Shivers|208".into(), Why::Same)));
+        assert_eq!(
+            taken(&ours, &cuts[..1]),
+            Some(("Shivers (feat. Jessi & SUNMI)|207".into(), Why::Same))
+        );
     }
 
     /// **A longer cut at another tempo is another version, and one past
