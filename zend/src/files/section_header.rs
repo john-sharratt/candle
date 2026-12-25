@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use candle_conversation::files::LineSpan;
 
+use super::item_name::bare;
 use super::section_scopes::scopes;
 
 /// The most characters a header's account of its file, and of what its section
@@ -56,8 +57,7 @@ fn bare_names(text: &str) -> Vec<String> {
         if scope.starts_with("mod tests") {
             continue;
         }
-        let short = short(&scope);
-        let name = short.rsplit(' ').next().unwrap_or(&short).to_string();
+        let name = bare(&scope);
         if !names_an_item(&name) {
             continue;
         }
@@ -80,22 +80,35 @@ fn bare_names(text: &str) -> Vec<String> {
         .filter_map(|n| n.rsplit_once("::").map(|(_, last)| last.to_string()))
         .collect();
     public.retain(|n| n.contains("::") || !owned.contains(n));
-    match public.is_empty() {
+    match public.is_empty() && fence_tag(text) == Some("markdown") {
         true => headings(text),
         false => public,
     }
 }
 
+/// The language the first fence of `text` names, `rust` of
+/// `` ```rust file=… part=… ``; empty for a file whose extension names none,
+/// `None` for text with no fence.
+fn fence_tag(text: &str) -> Option<&str> {
+    let fence = text
+        .lines()
+        .find(|line| line.starts_with("```") && line.contains(" part="))?;
+    fence.strip_prefix("```")?.split(' ').next()
+}
+
 /// Whether `part` is of a file of keys — YAML, TOML, JSON — whose top-level
 /// keys its siblings share, so naming them tells no section from another.
 fn keyed(part: &str) -> bool {
-    part.lines()
-        .find(|line| line.starts_with("```") && line.contains(" part="))
-        .is_some_and(|fence| {
-            ["```yaml ", "```toml ", "```json "]
-                .iter()
-                .any(|lang| fence.starts_with(lang))
-        })
+    fence_tag(part).is_some_and(|tag| matches!(tag, "yaml" | "toml" | "json"))
+}
+
+/// Whether a line opening on `#` is a comment in the language `tag` names. In
+/// the others it is a preprocessor directive or an attribute.
+fn hash_comments(tag: &str) -> bool {
+    !matches!(
+        tag,
+        "rust" | "c" | "cpp" | "java" | "javascript" | "typescript" | "go" | "css"
+    )
 }
 
 /// Whether `name` is an item's own: not the carver's word for a part with no
@@ -128,15 +141,29 @@ pub fn header(path: &str, lines: LineSpan, total: u32, text: &str, about: Option
 
 /// What the file whose first section's text is `first` says it is for: the
 /// first sentence of its opening comment, or its first heading. `None` when it
-/// opens on neither.
+/// opens on neither. A shebang line, and a line opening on `#` in a language
+/// that does not comment with it — `#pragma once`, `#include`, `#![allow(..)]`
+/// — is no comment: the comment is looked for past it.
 pub fn about(first: &str) -> Option<String> {
+    let hashed = hash_comments(fence_tag(first).unwrap_or_default());
     let mut said = String::new();
     for line in first.lines().filter_map(source_line) {
         let line = line.trim();
-        let text = ["//!", "///", "//", "#!", "#", "\"\"\""]
+        if line.starts_with("#!") || (!hashed && line.starts_with('#')) {
+            match said.is_empty() {
+                true => continue,
+                false => break,
+            }
+        }
+        let text = ["//!", "///", "//", "#", "\"\"\""]
             .iter()
             .find_map(|mark| line.strip_prefix(mark))
-            .map(|rest| rest.trim_start_matches('#').trim());
+            .map(|rest| {
+                rest.trim_start_matches('#')
+                    .trim()
+                    .trim_end_matches("\"\"\"")
+                    .trim_end()
+            });
         match text {
             Some(text) if !text.is_empty() => {
                 if !said.is_empty() {
@@ -326,6 +353,102 @@ mod tests {
         assert_eq!(bare_names(keys), Vec::<String>::new());
         let doc = "```markdown file=r/a.md part=AAAA lines=1-5\n +1 # Plan\n +2 ```\n +3 # Research\n +4 ```\n +5 ## Costs\n```\n";
         assert_eq!(bare_names(doc), vec!["Plan", "Costs"]);
+    }
+
+    /// **A method of a generic type is named by the type's name**, and an
+    /// `impl` that is a part of its own by its type's.
+    #[test]
+    fn a_generic_types_method_is_named_by_the_type() {
+        let text: String = [
+            "impl Map<K, V> > fn get",
+            "impl Cache<'a, T> > fn len",
+            "impl From<u8> for Pair<A, B>",
+            "impl Box<dyn Reader> > fn read",
+            "struct Shape",
+        ]
+        .iter()
+        .map(|scope| {
+            format!("```rust file=r/a.rs part=AAAA lines=1 scope=\"{scope}\"\n +1 x\n```\n")
+        })
+        .collect();
+        assert_eq!(
+            bare_names(&text),
+            vec!["Map::get", "Cache::len", "Pair", "Box::read", "Shape"]
+        );
+        assert_eq!(
+            named_header("r/a.rs", LineSpan { first: 1, last: 5 }, 5, &text, None),
+            "## a.rs, lines 1-5 of 5\nFile: r/a.rs\n\
+             Defines: Map::get, Cache::len, Pair, Box::read, Shape\n\n"
+        );
+    }
+
+    /// **Only a document is named by its headings**: a comment of a file of
+    /// keys, or of a script with no item, is no definition.
+    #[test]
+    fn a_comment_is_not_a_definition() {
+        let none = Vec::<String>::new();
+        let yaml = "```yaml file=r/t.yaml part=AAAA lines=1-2 scope=\"hosts\"\n +1 # The hosts\n +2 hosts: 1\n```\n";
+        assert_eq!(bare_names(yaml), none);
+        let toml =
+            "```toml file=r/Cargo.toml part=AAAA lines=1-2\n +1 # Crates\n +2 [workspace]\n```\n";
+        assert_eq!(bare_names(toml), none);
+        let sh =
+            "```bash file=r/b.sh part=AAAA lines=1-2\n +1 # Install deps\n +2 apt install x\n```\n";
+        assert_eq!(bare_names(sh), none);
+        let plain =
+            "``` file=r/Dockerfile part=AAAA lines=1-2\n +1 # Build stage\n +2 FROM rust\n```\n";
+        assert_eq!(bare_names(plain), none);
+        assert_eq!(
+            named_header("r/b.sh", LineSpan { first: 1, last: 2 }, 2, sh, None),
+            "## b.sh, lines 1-2 of 2\nFile: r/b.sh\n\n"
+        );
+    }
+
+    /// **A directive, an attribute or a shebang is not the opening comment**:
+    /// the first comment past it is.
+    #[test]
+    fn a_directive_is_not_the_opening_comment() {
+        let of = |tag: &str, lines: &[&str]| {
+            let body: String = lines
+                .iter()
+                .enumerate()
+                .map(|(i, l)| format!(" +{} {l}\n", i + 1))
+                .collect();
+            about(&format!(
+                "```{tag} file=r/a part=AAAA lines=1-9\n{body}```\n\n"
+            ))
+        };
+        assert_eq!(of("c", &["#pragma once"]), None);
+        assert_eq!(of("c", &["#include <cuda.h>", "int x;"]), None);
+        assert_eq!(of("rust", &["#![allow(dead_code)]"]), None);
+        assert_eq!(of("python", &["#!/usr/bin/env python3", "import os"]), None);
+        assert_eq!(
+            of("c", &["#pragma once", "", "// The arena table. Rows."]),
+            Some("The arena table".to_string())
+        );
+        assert_eq!(
+            of(
+                "rust",
+                &["#![allow(dead_code)]", "//! The cache of a slot."]
+            ),
+            Some("The cache of a slot".to_string())
+        );
+        assert_eq!(
+            of("bash", &["#!/bin/sh", "# Installs the daemon.", "set -e"]),
+            Some("Installs the daemon".to_string())
+        );
+        assert_eq!(
+            of("cpp", &["// The kernels' table", "#include <a.h>"]),
+            Some("The kernels' table".to_string())
+        );
+        assert_eq!(
+            of("python", &["\"\"\"Reads a queue.\"\"\"", "import os"]),
+            Some("Reads a queue".to_string())
+        );
+        assert_eq!(
+            of("yaml", &["# The hosts of the cluster.", "hosts: 1"]),
+            Some("The hosts of the cluster".to_string())
+        );
     }
 
     /// **What it names is cut to its room** at a whole name, and an account at

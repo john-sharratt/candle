@@ -5,6 +5,8 @@
 //!   so the ingest seals them again behind the listing as it now reads;
 //! - [`headed`] — the header each section of a file is sealed under;
 //! - [`ingest`] — a file cut, sealed as members and recorded;
+//! - [`item_name`] — a carved item's scope as a header names it: a method by
+//!   its type's name;
 //! - [`layer_tree`] — `repo_map`'s and `code_reading`'s records by path, for
 //!   the substrate inspector;
 //! - [`lead`] — what a file is sealed behind: its repository's listing;
@@ -38,6 +40,7 @@
 pub mod crowded_reseal;
 pub mod headed;
 pub mod ingest;
+pub mod item_name;
 pub mod layer_tree;
 pub mod lead;
 pub mod listing;

@@ -76,7 +76,8 @@ pub struct Summariser<'a> {
 
 impl Summariser<'_> {
     /// The summary of the section `name`, holding `lines` of the file at
-    /// `path` as `text`: written once a process.
+    /// `path` as `text`: written once a process. Empty when the decode wrote
+    /// none.
     pub fn summary(
         &self,
         name: &str,
@@ -99,6 +100,12 @@ impl Summariser<'_> {
         let said = self
             .write(&ask, length.tokens())
             .with_context(|| format!("summarising {name}"))?;
+        if said.is_empty() {
+            tracing::warn!(
+                section = name,
+                "no summary was written: the header says what a short section's does"
+            );
+        }
         written
             .lock()
             .expect("the summaries")
@@ -153,19 +160,34 @@ impl Summariser<'_> {
             );
         }
         let resp = decoded.map_err(|e| anyhow::anyhow!("the decode: {e}"))?;
-        let said = whole_sentences(&one_line(&resp.text));
-        anyhow::ensure!(!said.is_empty(), "nothing was written");
-        Ok(said)
+        Ok(summary_of(&resp.text))
     }
 }
 
-/// `text`'s first line that says anything, without a reasoning block.
+/// The summary a decode's `text` holds, whole sentences of its one line. Empty
+/// when the decode wrote none: the section's header then says what a short
+/// section's does (`docs/section_scaffold.md` §3.1).
+fn summary_of(text: &str) -> String {
+    whole_sentences(&one_line(text))
+}
+
+/// The label a summary is sometimes written behind.
+const LABEL: &str = "summary:";
+
+/// `text`'s first line that says anything, without a reasoning block — one
+/// closed, or one opened and never closed, which holds no summary past it — and
+/// without a leading `Summary:` label.
 fn one_line(text: &str) -> String {
-    text.rsplit("</think>")
-        .next()
-        .unwrap_or(text)
-        .lines()
-        .map(str::trim)
+    let past = text.rsplit("</think>").next().unwrap_or(text);
+    let said = past.split("<think>").next().unwrap_or(past);
+    said.lines()
+        .map(|line| {
+            let line = line.trim();
+            match line.get(..LABEL.len()) {
+                Some(label) if label.eq_ignore_ascii_case(LABEL) => line[LABEL.len()..].trim(),
+                _ => line,
+            }
+        })
         .find(|l| !l.is_empty())
         .unwrap_or_default()
         .to_string()
@@ -174,16 +196,24 @@ fn one_line(text: &str) -> String {
 /// `line` without what its token budget cut short. A line that does not end a
 /// sentence was cut: it is kept up to its last full stop when that stands past
 /// its first third, and otherwise up to its last clause, closed with a stop.
+/// Neither cut is made inside a backticked span, which would leave half a name.
 fn whole_sentences(line: &str) -> String {
     if line.ends_with(['.', '!', '?']) {
         return line.to_string();
     }
-    if let Some(at) = line.rfind(". ").filter(|&at| at >= line.len() / 3) {
+    // Whether `at` stands inside a span a backtick opened and none has closed.
+    let in_code = |at: usize| line[..at].matches('`').count() % 2 == 1;
+    let last = |mark: &str| {
+        line.rmatch_indices(mark)
+            .map(|(at, _)| at)
+            .find(|&at| !in_code(at))
+    };
+    if let Some(at) = last(". ").filter(|&at| at >= line.len() / 3) {
         return line[..=at].to_string();
     }
     let clause = ["; ", ", ", " \u{2014} "]
         .iter()
-        .filter_map(|mark| line.rfind(mark))
+        .filter_map(|mark| last(mark))
         .max();
     match clause {
         Some(at) => format!("{}.", &line[..at]),
@@ -212,6 +242,50 @@ mod tests {
         );
         assert_eq!(one_line("Holds b."), "Holds b.");
         assert_eq!(one_line("<think>\n\n</think>\n"), "");
+    }
+
+    /// **A label is not the summary, and neither is a reasoning block left
+    /// open**: the text behind the label is, and what stands before the block.
+    #[test]
+    fn a_label_or_an_open_block_is_not_the_summary() {
+        assert_eq!(one_line("Summary:\nHolds a."), "Holds a.");
+        assert_eq!(one_line("Summary: Holds b."), "Holds b.");
+        assert_eq!(one_line("summary:Holds c."), "Holds c.");
+        assert_eq!(one_line("<think>\nThe user wants"), "");
+        assert_eq!(one_line("Holds d.\n<think>\nThe user"), "Holds d.");
+        assert_eq!(one_line("Summarises the cache."), "Summarises the cache.");
+    }
+
+    /// **A decode that wrote nothing is an empty summary**, not a failure: its
+    /// section's header says what a short section's does.
+    #[test]
+    fn a_decode_that_wrote_nothing_is_an_empty_summary() {
+        assert_eq!(summary_of("<think>\n\n</think>\n"), "");
+        assert_eq!(summary_of(""), "");
+        assert_eq!(summary_of("<think>\nThe user wants a"), "");
+        assert_eq!(
+            summary_of("<think>\n\n</think>\n\nSummary: Holds the cache. It also re"),
+            "Holds the cache."
+        );
+    }
+
+    /// **No cut lands inside a backticked span**: the clause or the sentence
+    /// before the span is where the summary ends.
+    #[test]
+    fn a_cut_never_lands_inside_a_code_span() {
+        assert_eq!(
+            whole_sentences("Seals a file's members, keyed by `HashMap<String, Vec"),
+            "Seals a file's members."
+        );
+        assert_eq!(whole_sentences("Reads `a; b`, then `c, d"), "Reads `a; b`.");
+        assert_eq!(
+            whole_sentences("Holds the cache. Reads `a. b"),
+            "Holds the cache."
+        );
+        assert_eq!(
+            whole_sentences("Calls `get(a, b)` on each key, then `put"),
+            "Calls `get(a, b)` on each key."
+        );
     }
 
     /// **A sentence cut short is dropped when what stands before it is a third

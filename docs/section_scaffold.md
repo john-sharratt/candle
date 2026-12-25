@@ -69,14 +69,21 @@ Defines: HeldChunks::hold, try_hold_chunk_locations, LocationHold, …
   writes from the section's own text (§3.2). A shorter section is read nearly
   whole by its own header's live read, so it says the first sentence of its
   file's opening comment or its first heading, and nothing where the file opens
-  on neither.
+  on neither. A section whose summary came back empty says the same. A shebang
+  line is not the opening comment, and neither is a line opening on `#` in a
+  language that does not comment with it (`#pragma once`, `#include`,
+  `#![allow(..)]`): the first comment past them is.
 - **What it defines:** the names of the code items its parts carry in their
-  fences (`files/section_scopes.rs`), a method by its type, the public ones
-  first, tests left out; for a document, its headings outside fenced examples.
-  As many as fit in 200 characters. A name is an item's own: no placeholder
-  (`_`), no one-letter local, no `impl` of a tuple, and no bare name beside its
-  owner's (`usize::to_index`, not also `to_index`). A file of keys — YAML,
-  TOML, JSON — names none: its siblings share them.
+  fences (`files/section_scopes.rs`), a method by its type's name
+  (`files/item_name.rs`: `Map::get` for `impl Map<K, V> > fn get`, the type
+  without its generic arguments, lifetimes, borrows or path), the public ones
+  first, tests left out; for a Markdown document, its headings outside fenced
+  examples. As many as fit in 200 characters. A name is an item's own: no
+  placeholder (`_`), no one-letter local, no `impl` of a tuple, and no bare
+  name beside its owner's (`usize::to_index`, not also `to_index`). A file of
+  keys — YAML, TOML, JSON — names none: its siblings share them. A comment is
+  never a definition: a section of keys, or of a script with no carved item,
+  has no `Defines:` line.
 
 A folder's listing has no header: it is what files are led by.
 
@@ -89,8 +96,14 @@ with the most telling first, what the section defines or explains, what it is
 for, and what sets it apart from the files beside it. A summary that
 does not end a sentence was cut by its budget: it is kept up to its last full
 stop when that stands past its first third, and otherwise up to its last
-clause. It is told to say nothing of the file's other parts or of where the
-section ends.
+clause, neither cut ever inside a backticked span; one with no clause to cut at
+is kept as it is. It is told to say nothing of the file's other parts or of
+where the section ends.
+
+The summary is the decode's first line that says anything: past a closed
+reasoning block, before one left open, and without a leading `Summary:` label.
+A decode that leaves nothing is an empty summary, not a failure: the file is
+sealed, and that section's header says what a short section's does (§3.1).
 
 The summary is kept in the file's record (`FileRecord::headers`, a
 `SectionHeader { tokens, summary }` per section), so a file sealed again — by a
@@ -148,6 +161,21 @@ files and ten of the files that run had placed, with the answer files either
 beside the question (near) or first of the files (far). The score is the share
 of its answer files the reply names; "live" is the wait before the first decoded
 token.
+
+An arm is `{header, crowd, stand, says, live}`. With `header` or a `crowd` the
+trial seals each file again as a probe: under a header that says what `says`
+names, or as its text alone, behind `crowd` other files' headers. With neither,
+it seals nothing and places the ingest's own records. Those were stored without
+headers when the tables below were measured, which is what their "as it stands"
+rows are. The ingest now seals every section under its header (§3.3), so the
+same arm places sections under the ingest's headers, and with `live` absent
+reads those headers live: the design of §3 whole, not a section with no header.
+The trial as it is cannot store a section with no header and nothing ahead of
+it, so a run of it does not measure the "as it stands" rows again. Its `sized`
+headers are also not the ingest's: they give a paragraph by the stored member's
+tokens, the ingest's header among them, where the ingest counts the section's
+text alone, and their summaries are written by the trial's process, not read
+from the record.
 
 ### 4.1 Headers, read live
 
