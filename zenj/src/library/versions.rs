@@ -83,16 +83,19 @@ const PLAIN: [&str; 26] = [
 /// The words a longer cut goes by, `12"` among them.
 const LONGER: [&str; 5] = ["extended", "original", "long", "full", "12"];
 /// What no track is taken with, unless ours has it: another performance.
-const OTHERS: [&str; 9] = [
+const OTHERS: [&str; 12] = [
     "karaoke",
     "tribute",
     "cover",
     "live",
+    "acoustic",
+    "demo",
     "instrumental",
     "acapella",
     "cappella",
     "slowed",
     "sped",
+    "nightcore",
 ];
 /// How much longer a cut is to be worth taking over the same recording, and
 /// how long one may be: past it is a mix, or a side of a record.
@@ -528,6 +531,7 @@ mod tests {
         for other in [
             "Lies (Instrumental)",
             "Lies (Live)",
+            "Lies (Acoustic Version)",
             "Lies (Karaoke Version)",
         ] {
             assert_eq!(taken(&ours, &[cut(other, "BURNS", 379)]), None, "{other}");
