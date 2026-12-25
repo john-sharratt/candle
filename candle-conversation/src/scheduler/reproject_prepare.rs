@@ -14,7 +14,7 @@ use super::*;
 use tokenizers::Tokenizer;
 
 impl Scheduler {
-    /// Prepare phase of reprojection: BDP scan + projection + tier elevate +
+    /// Prepare phase of reprojection: belief scan + projection + tier elevate +
     /// inject the sealed prefix + build the gap-fill descriptor. Returns the
     /// in-flight state for [`Self::reproject_view_complete`] (after the caller
     /// fires the batched gap-fill), or `None` if the view needs no reprojection.
@@ -27,14 +27,14 @@ impl Scheduler {
     /// tokens **without any data copies or forward-pass work**. This function
     /// runs steps 1–6; [`Self::reproject_view_complete`] runs 7–8.
     ///
-    /// An earlier implementation kept the same parent slot and just narrowed the
-    /// view's borrow window onto it. That assumed the new selection was already
-    /// materialised on parent in a contiguous prefix. Provenance-driven `top_k`
-    /// swaps broke the assumption: newly-picked sections existed only in the
-    /// substrate, so they were filtered out of the new borrow ranges, the view
-    /// borrowed a gappy subset, `finalize_view`'s truncate-to-borrowed step then
-    /// dropped the in-parent sections the new selection didn't keep, and the next
-    /// reproject's range request landed past parent's now-shrunken end.
+    /// The parent is rebuilt rather than kept with the view's borrow window
+    /// narrowed onto it. Narrowing assumes the new selection is already
+    /// materialised on parent in a contiguous prefix, and a provenance-driven
+    /// `top_k` swap breaks that: a newly-picked section exists only in the
+    /// substrate, so it is filtered out of the new borrow ranges, the view
+    /// borrows a gappy subset, `finalize_view`'s truncate-to-borrowed step drops
+    /// the in-parent sections the new selection didn't keep, and the next
+    /// reproject's range request lands past parent's now-shrunken end.
     ///
     /// The rebuild is fully metadata-only. The chunked backing's primitives
     /// (`inject_sealed_at_tail`, `create_view_sequence`, `extend_chunks`) all
@@ -145,7 +145,7 @@ impl Scheduler {
         // 1. Compute the probe's CHUNK range — the turn's own content, in the
         //    same chunk coordinates the seal captures for the belief gallery.
         //
-        //    The seal gathers `gather_wide_sigs(seal_slot, (seal_block_from,
+        //    The seal gathers `gather_sigs(seal_slot, (seal_block_from,
         //    block_count))` where `seal_block_from == turn_start_parent_blocks`
         //    (see the turn-complete handler) and `block_count ==
         //    sequence_block_count`.  Those stored signatures are the belief
@@ -173,7 +173,7 @@ impl Scheduler {
         // phase fields.
         let t_repro = Instant::now();
 
-        // 2. Gather the live wide-Q probe — folded per-token sign(Q): the query
+        // 2. Gather the live wide-Q probe — each token's Q at the signed layers: the query
         //    head (when the trailing window has slid past it) followed by the
         //    most recent turn chunks, and the pinned question window, which
         //    policies with `question_pin` scan as a second probe and max-fuse

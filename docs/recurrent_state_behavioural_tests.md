@@ -183,9 +183,11 @@ itself suspect (§6.5).
 > adopts each scope's sealed turns onto the file timeline **by reference** —
 > K/V the parent's forward never saw. §4.4 calls this shape a *divergent
 > join* and puts it out of scope — *"there is no operation that means 'and
-> also these other tokens'"* — but the `code_read` path performs one today,
-> and the adopted turns land at the **tail**, which a recurrence *can*
-> absorb. The implemented answer is **(c)**: `catch_memory_up_to` re-prefills
+> also these other tokens'"* — but `splice_scope_turns` performs one, and
+> the adopted turns land at the **tail**, which a recurrence *can* absorb.
+> (No production path calls the splice now: files are ingested as placed
+> sections of a knowledge base, `docs/section_scaffold.md`, and the test
+> drives `fork_scope` and the splice itself.) The implemented answer is **(c)**: `catch_memory_up_to` re-prefills
 > the adopted tokens through the parent's recurrence (one prefill per
 > splice), and the test asserts all three consequences — the memory **moves**
 > off the fork point, the parent can **recall the injected content** (the
@@ -416,7 +418,7 @@ levers, both `#[cfg(feature = "test-helpers")]`.
 ## Order
 
 1. **The two decisions** — B7 (divergent join on `code_read`) and A7
-   (compression semantics). Both are live paths; both block their own tests.
+   (compression semantics). Both block their own tests.
 2. **E5 + E6**, then the tests that need nothing: A1, A3, A6, A8, B1–B6, C1, C4,
    D1, D4, D7, D8, E4, E6, E7, F1–F4, H1, H3.
 3. **E1**, then A9, C2, C5, E1, E2, G6.

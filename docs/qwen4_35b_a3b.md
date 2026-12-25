@@ -1,13 +1,13 @@
 # Qwen4-35B-A3B for the NPC cast
 
-Qwen's first open-weight Qwen4 (released 2026-12-03, Apache 2.0) is the same
-size class as the model `npcd` runs today — 35 B total, ~3 B active — and the
-same architecture family as the `qwen4exp` port already in the tree
-(Qwen3.8-Flash-Next). It is **not** a new architecture: its GGUF declares
+Qwen's first open-weight Qwen4 (released 2026-12-03, Apache 2.0) is the model
+`npcd` runs (`npcd::MODEL`, the StyleTune preset) — 35 B total, ~3 B active —
+and the same architecture family as the `qwen4exp` port of
+Qwen3.8-Flash-Next. It is **not** a new architecture: its GGUF declares
 `general.architecture = "qwen4exp"` and every metadata key
 [`Qwen4ExpConfig::from_gguf_metadata`](../candle-transformers/src/models/qwen4exp/config.rs)
-reads is present. It is the same engine at a smaller geometry, blocked only by
-loader gaps that the newer upstream GGUF convention opened.
+reads is present. It is the same engine at a smaller geometry; the loader gaps
+that the newer upstream GGUF convention opened are closed as described below.
 
 This doc is authoritative for that work. Where the code disagrees, the code is
 wrong unless this doc is, and then this doc is fixed in the same change.
@@ -16,8 +16,8 @@ wrong unless this doc is, and then this doc is fixed in the same change.
 
 Both are the **same conversion** (ggml-org's pipeline, arch `qwen4exp`), so
 their tensor layout, PLE format and sidecars are identical. They relate the way
-`npcd`'s current hybrid does, but more simply — there is one trunk here, not
-two.
+the halves of `npcd`'s Qwen3.6 hybrid do, but more simply — there is one trunk
+here, not two.
 
 | Model | Repo | What it is |
 |---|---|---|
@@ -68,16 +68,15 @@ top-10, PLE 160-wide Q8_0) — only the numbers differ; the engine is the same.
 
 ## Loader gaps
 
-All four apply to both models (same conversion). None is in the tree today — a
-repo-wide search for the fused names finds nothing — because the loader predates
-the upstream fusion that PR ggml-org/llama.cpp#33626 (merge `74e7f44`) made the
-norm.
+The gaps apply to both models (same conversion). They opened because the loader
+predated the upstream fusion that PR ggml-org/llama.cpp#33626 (merge `74e7f44`)
+made the norm; each section says how the tree closes its gap.
 
 ### 1. Fused weight pairs — split on load
 
 The converter writes four weight pairs fused as `[a | b]` along the **output
 dim**, in tuple order, with sizes from config (llama.cpp `create_merged`,
-`src/models/qwen4exp.cpp`). Our loader reads the **un-fused** names.
+`src/models/qwen4exp.cpp`). The loader reads either spelling.
 
 | Fused tensor in file | Split into (first → second) | Where | Split point |
 |---|---|---|---|
@@ -86,7 +85,7 @@ dim**, in tuple order, with sizes from config (llama.cpp `create_merged`,
 | `blk.N.hc_attn_down_inject` {8192, 260} | `hc_attn_down` → `hc_attn_inject` | every layer | hc low_rank 256; inject = hc count 4 |
 | `blk.N.hc_ffn_down_inject` {8192, 260} | `hc_ffn_down` → `hc_ffn_inject` | every layer | as above |
 
-The fix mirrors `create_merged` exactly: **try the fused name and slice along
+It mirrors `create_merged` exactly: **try the fused name and slice along
 the output dim; else read the separate names.** This is genuine on-disk format
 variance (the Flash-Next pin `unsloth/Qwen3.8-Flash-Next-GGUF@38bb39e` predates
 the fusion and is un-fused), not a compat shim — upstream carries both too, so
@@ -146,9 +145,11 @@ an override of a spec's repo drops the head (it belongs to the repo it names).
 
 ### 4. Vision tower
 
-Include it (NPCs may consume images). The tower is an unmodified Qwen3-VL ViT
-(27 layers, hidden 1152, patch 16, merge 2), with a Q8_0/F16 `mmproj`. Wire it
-through `qwen_vision` as Flash-Next's `FLASH_NEXT_VISION` does.
+Included (NPCs may consume images). The tower is an unmodified Qwen3-VL ViT
+(27 layers, hidden 1152, patch 16, merge 2). Its pinned pack is
+`QWEN4_35B_VISION` (`candle-conversation/src/models/qwen4.rs`), built from the
+repo's BF16 `mmproj` and read through `qwen_vision`, as Flash-Next's
+`FLASH_NEXT_VISION` is.
 
 ### 5. The Q8_0 checkpoint, and each card's expert width
 

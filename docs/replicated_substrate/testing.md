@@ -5,9 +5,10 @@
 Every test below is CPU-only, runs in `/fast-test`'s CPU pass, needs no model and no
 GPU, and uses loopback sockets or in-memory duplex pipes.
 
-`cluster` joins the per-package `opt-level = 2` block in the root `Cargo.toml`. Without it
-the burst harnesses would measure an unoptimised codec (the block today covers
-`candle-*`, not `web`, `host`, `zend` or `npcd`).
+`cluster` is in the per-package `opt-level = 2` block of the root `Cargo.toml`
+(`[profile.dev.package.cluster]`, `[profile.test.package.cluster]`). Without it
+the burst harnesses would measure an unoptimised codec. The block does not cover
+`web`, `host`, `zend` or `npcd`.
 
 ### 14.1 Unit tests (raw expected bytes, per `AGENTS.md`)
 
@@ -32,7 +33,7 @@ the burst harnesses would measure an unoptimised codec (the block today covers
 | dispatch | the route table and requests yield the expected member for each class; the `x-tokera-node` override is admin-only; the `Body` key reads ≤ 8 MiB |
 | modes | a route with `cluster:` and no ready member goes to its configured URL; the first ready member switches it; requests in flight to the URL finish there; the last member leaving reverts it; a route without `cluster:` never switches |
 | claims | a new key is claimed by the member that serves it; the claim is announced on every cluster; a gateway lacking the holder answers `409` then `503`; the idle release carries `through`; a request waits for the records relayed ahead of it, at most `APPLY_WAIT`, then is served; of two simultaneous first claims the higher epoch keeps the key |
-| lagging | an ordered lane past its cap makes the member lagging: no further live events are queued for it and none of its queued stream frames are dropped; it answers no catch-up and takes no round-robin request, but a new conversation, or a released one whose last holder's records it holds, is still placed on it (`registry/tests.rs` `a_lagging_member_is_placed_by_conversation`); once its lane drains it takes live events again and syncs, routed again once in sync — an origin still writing included; its socket is never closed for being slow |
+| lagging | an ordered lane past its cap makes the member lagging: no further live events are queued for it and none of its queued stream frames are dropped; it answers no catch-up, and takes no round-robin request, new conversation or released conversation while another member can; it takes a unit every other member is too full for, and a released conversation it alone holds (`gateway/registry/tests.rs` `a_lagging_member_takes_no_new_conversation`, `a_lagging_member_with_room_takes_what_the_others_cannot`, `a_lagging_holder_alone_still_takes_its_conversation`); once its lane drains it takes live events again and syncs, routed again once in sync — an origin still writing included; its socket is never closed for being slow |
 | socket drop | an exchange with no response head yet gets a `503`; a body in progress is aborted rather than ended; a tunnelled WebSocket closes `1011`; nothing is replayed on another member |
 | emission | a request's events leave on the request's socket; other events go round robin across sockets, one whole event at a time; with every socket down events stay *unsent*, never queued in memory |
 | retransmit | events in flight on a socket that drops, and only those past its last `RECEIPT`, go back to unsent and leave again in `oseq` order on the next socket admitted; nothing is re-sent that a `RECEIPT` covered |

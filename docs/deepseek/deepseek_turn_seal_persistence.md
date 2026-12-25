@@ -62,7 +62,7 @@ prior one** for that timeline. Because it is decoupled from the turn's corpus/to
 records (which are permanent), it must be its **own record type**, not a field on
 `TurnDecl`.
 
-**New `RecordType::WindowRing`** (the next free tag: 32 at HEAD — tags 20–31 are taken, 20 is `Snapshot`).
+**New `RecordType::WindowRing`** (the next free tag: 33 — tags 20–32 are taken, 20 is `Snapshot`, 32 is `DedupCodes`).
 Payload (versioned):
 - `timeline_id`, seal `turn_index` (keying + provenance/debug)
 - per layer: the dense resident-window KV bytes (K≡V single latent → one band set).
@@ -163,6 +163,8 @@ provenance reordering safe.
 ---
 
 ### Artifact D — Indexer sign-128 wide-Q signatures
+
+The record format and the capture path named below are version 1's (Open item 4).
 
 **What.** At seal, extract the **Indexer's** per-head roped query `sign(Q)` for the
 turn and store it in the existing `WideQSig` records. `Indexer::query_space`
@@ -376,7 +378,7 @@ tree):
    CSA layers), drained at seal. Always-on (no env flag), so it lands only with the
    scheduler consumer that pays for it.
 
-3. **`RecordType::WindowRing`** (`persistence/record/mod.rs`): next free tag (32). Add the
+3. **`RecordType::WindowRing`** (`persistence/record/mod.rs`): next free tag (33). Add the
    enum variant, the `from_tag` arm, a binary `WindowRingRecordPayload {timeline_id,
    turn_index, ring: Vec<u8>}` (per-layer dense window-KV blob; the model's
    `WindowRingSnapshot` bytes). **No absolute position in the record** — the resume path
@@ -407,7 +409,7 @@ tree):
 ## Open items
 
 1. **The conversation side (§9.2) is Not built**: the `ManagedBatchedModel` seal hook, the per-token
-   Indexer capture, `RecordType::WindowRing` (tag 32 is the next free one; tags 20–31 are taken),
+   Indexer capture, `RecordType::WindowRing` (tag 33 is the next free one; tags 20–32 are taken),
    corpus `Chunk` persistence and restore, and the DeepSeek `gather_wide_sigs` override. Until it
    lands, `restore_section_from_persistence` refuses a single-latent backing and the caller re-ingests.
 2. **The `window_size ≥ compress_ratio` construction assertion (§7) is Not built.** The shipped
@@ -417,3 +419,10 @@ tree):
    straddling a reprojection seam must be regenerated at reassembly; Artifact C makes every group
    turn-local and order-independent without re-deriving a closed entry after a reorder. Whether that
    difference changes selection quality is unmeasured.
+4. **Artifact D is specified against a record format the substrate no longer has.** A `WideQSig`
+   record holds a version-2 signature history: 256 bytes a token over three unfolded signed layers
+   (`provenance::sig_v2::record`), captured from the R16 Q by `scheduler/provenance_capture.rs`
+   and scanned by the version-2 kernels. `WideQSig::from_band`, `encode_wide_sigs` /
+   `decode_wide_sigs`, `gather_wide_sigs`, `fold_provenance` and `provenance/wide_sig.rs` do not
+   exist. `Indexer::query_band` stands as the source; how its sign-128 band becomes a record the
+   version-2 scan reads is undecided.

@@ -773,7 +773,7 @@ by hand through the API, not by an act of the character's.
 
 ### Availability is a product of location
 
-The table above says "always", and for a bare NPC in an unmodelled world that is right. In a
+The catalog above is offered whole to a bare NPC in an unmodelled world, and there that is right. In a
 world with places, it is not: **what an NPC can do is computed from where its body is.**
 Tools hang on the things standing in a room — a terminal, a board, a table — so walking away
 takes them with you, a corridor offers none, and a tool the NPC is not standing next to is
@@ -1019,7 +1019,7 @@ language model.
 
 ### Stays in zend
 
-`code_read/`, `repo_scan/`, `raw_read/`, `watcher.rs`, `ingest*.rs`, and the
+`code_read/`, `repo_scan/`, `raw_read/`, `ingest*.rs`, and the
 coding-assistant halves of `session/` and `api/`. These are workspace-and-code specific and
 have no NPC counterpart.
 
@@ -1159,7 +1159,8 @@ Its screens follow the substrate rather than inventing an organisation:
   `instant_message`), inject, and watch the act stream (`lib/sessions.js`).
 - **Beside them:** `pages/pulse.js` (the cast's loop as an instrument), `substrate.js`,
   `system.js`, `tools.js`, `worlds.js`, `personalities.js`, `mind.js`, `operations.js`,
-  `life.js`, `images.js`, `logs.js`, `owners.js`, `create.js`, `profile.js`.
+  `life.js`, `images.js`, `logs.js`, `owners.js`, `create.js`, `profile.js`, `probe.js`,
+  `landing.js`.
 
 **Not built:** the environment panel (toggle the simulator, edit its system prompt, inject
 world events), since there is no simulator (Part VIII); and the data behind the projection
@@ -1222,7 +1223,7 @@ exceptions.
 ## Part XIV — The test harness
 
 > **Status: Not built. Plan of record.** There is no `tests/harness.rs`, no shared
-> `OnceLock` engine and no `deep-tests` feature. `candle-conversation/tests/` is 24
+> `OnceLock` engine and no `deep-tests` feature. `candle-conversation/tests/` is 25
 > separate test binaries, as this part describes it, and `npcd/tests/` holds its
 > own binaries (`drafts.rs`, `effector.rs`, `makers.rs`, `pulse_routes.rs`,
 > `tools.rs`, `vault.rs`, `worlds.rs`). The tier, budget and sizing figures below
@@ -1236,8 +1237,8 @@ The target shapes everything: **the whole suite in about a minute.**
 
 ### One binary, not fourteen
 
-`candle-conversation/tests/` currently holds 24 separate `*.rs` files. Cargo compiles each into
-its **own binary and runs it as its own process**, so a shared model would be loaded twenty-four
+`candle-conversation/tests/` currently holds 25 separate `*.rs` files. Cargo compiles each into
+its **own binary and runs it as its own process**, so a shared model would be loaded twenty-five
 times. Any design that shares one load must therefore start here:
 
 > The NPC suite is **one integration-test binary** — `tests/harness.rs` — with the suite's

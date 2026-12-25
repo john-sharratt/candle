@@ -368,7 +368,7 @@ a survey the character asks for; *what I did about it* is the conversation.
 
 The character is told, once, in the system prompt, what the effector device is and
 how to use it — the same place the body's acts and the world are explained
-(`engine/prompt.rs`, the `WHAT YOU CAN DO` frame). The copy establishes, in the
+(`engine/prompt.rs`, the `YOUR EFFECTOR DEVICE` section, ahead of `WHAT YOU CAN DO`). The copy establishes, in the
 character's own register:
 
 - **What it is** — a handheld effector: it senses what is around you and lets you
@@ -440,8 +440,8 @@ world means answering all three from state:
 2. **Condition** — is the thing in a state that affords the call? A powered-down
    command table affords `OPTIONS` and `POST {powered:true}` but none of its
    working verbs; a claimed station affords reading but not a second body's write; a
-   part in one `mode` affords a different verb set than in another (`Part.modes`,
-   `part.rs`; `binds`/`holder_of`, `world.rs`).
+   part in one `mode` affords a different verb set than in another (`Part.modes` and
+   `binds`, `npc-map/src/part.rs`; `holder_of`, `npc-map/src/world/stations.rs`).
 3. **Standing** — is it a personal route, always yours (history, phone)?
 
 Reachability and standing live in the map and world. **Condition needed its own
@@ -927,7 +927,7 @@ The stencil turns a JSON tool description into a constrained-decode tree
 **string enum** decodes to one of its arms; a **boolean** to `true`/`false`. What it
 *shapes but does not type-enforce*: `integer`, `number`, `array`, `object` decode as
 any structurally-valid JSON of that shape, lookahead-terminated (`ParamType` in
-`candle-conversation/src/stencil/tool_call/param.rs`, built in `builder.rs` beside it),
+`candle-conversation/src/stencil/tool_call/mod.rs`, built in `builder.rs` beside it),
 not range- or element-checked. So:
 
 - `level: enum[command, casting, …]` is grammar-guaranteed correct.
@@ -2066,17 +2066,17 @@ Counted from the act `at:` attachments and `short_verb`, not from the audit. Sta
 |---|---|---|---|---|
 | archive (C.29) | 3 | | record (C.4) | 13 |
 | time (C.29) | 1 | | enquiry (C.12) | 4 |
-| chronicle (C.3, C.25, C.26) | 20 | | command (C.11) | 7 |
+| chronicle (C.3, C.25, C.26) | 20 | | command (C.11) | 6 |
 | character (C.7, C.8, C.25, C.26) | 22 | | dispatch, cast, creator, gather (C.13, C.18, C.20, C.24) | 1 each |
 | story (C.5, C.7, C.25, C.26) | 21 | | plant (C.14) | 2 |
 | portrait (C.6, C.25, C.26) | 21 | | stores (C.15, with `produce`) | 3 |
 | place (C.9, C.25, C.26) | 19 | | structure (C.16) | 3 |
 | tower (C.2) | 1 | | | |
 
-That is 144 station verbs, plus a `GET` descriptor and an `OPTIONS` on each of the 18 mounted
+That is 143 station verbs, plus a `GET` descriptor and an `OPTIONS` on each of the 18 mounted
 namespaces. The fixed surfaces add 52 routes: `/lift` 3, `/phone` 7, `/here` 14 (the index and 13
 verbs), `/history` 1, `/self` 5, `/plan` 10, `/orders` 10, `/reshape` 1, and the near-you index.
-**About 214 routes**, excluding `OPTIONS`, across 18 station namespaces and eight fixed prefixes. The
+**About 213 routes**, excluding `OPTIONS`, across 18 station namespaces and eight fixed prefixes. The
 namespaces `library`, `roster`, `room`, `standard`, `trial`, `bench` and `file` the audit and this
 appendix once counted do not exist as mounts.
 
@@ -2269,7 +2269,7 @@ taken on) and a `Benches` working set (documents it has changed, uncommitted). `
 3. **Path →** `Record::claim_for_write` (custody) then `Benches::append(body, name, path,
    text)` — the text goes to the working set, invisible until commit.
 
-The join: `Record::index_canon(root)` (`sim/record.rs`) reads `layers/eras`, `layers/stories`
+The join: `Record::index_canon(mind)` (`sim/record.rs`, over the `MindFiles`) reads `layers/eras`, `layers/stories`
 and the two world layers at host time, adopting each doc with its `path` and `State::Filed`, so
 an era *is* the file it is. Portrait and craft writes take a **field** path instead:
 `portrait_draw`/`prompt_edit` → `bench.write_field(personalities/<who>.yaml,

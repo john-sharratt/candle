@@ -1,11 +1,11 @@
-//! Names the inference phase a projection is computed for, and the scoring each
-//! phase uses.
+//! Names the inference phase a projection is computed for, and whether a
+//! collection's score threshold gates in it.
 //!
 //! Decode and prefill produce different query vectors, so each mode resolves its
-//! own collection scoring. Decode uses a span score on the pragmatic depth, since
-//! its queries form a coherent run. Prefill uses a per-token excess score that
-//! needs no threshold, because its signal sits below the hit threshold. The
-//! figures in the comments are the calibration measured on Qwen3-30B-A3B data.
+//! own collection scoring. Decode's queries form a coherent run whose scores the
+//! threshold gates. Prefill's signal sits below the hit threshold, so its
+//! sections compete on rank alone. The figures in the comments are the
+//! calibration measured on Qwen3-30B-A3B data.
 
 /// Which inference phase a projection is being computed for.
 ///

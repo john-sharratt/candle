@@ -22,7 +22,7 @@ use super::*;
 /// Per channel `c ∈ [0, head_dim)`:
 /// `m_c = max_t s_t[c]`, `l_c = Σ_t e^{s_t[c]−m_c}`, `acc_c = Σ_t e^{s_t[c]−m_c}·kv_t[c]`.
 #[derive(Clone)]
-#[allow(dead_code)] // LSE-merge persistence monoid (docs/deepseek/deepseek_batched_paged_attention_plan.md); wired in a later phase
+#[allow(dead_code)] // LSE-merge persistence monoid (docs/deepseek/deepseek_batched_paged_attention_plan.md); exercised by the seam-fold tests only
 pub struct GroupPartial {
     pub(super) m: Tensor,   // [d] running per-channel max score
     pub(super) l: Tensor,   // [d] running per-channel Σ exp

@@ -151,7 +151,7 @@ impl Substrate {
 
     /// The turn's user-half span in its real-KV grid — the Concept F question
     /// window (`docs/provenance_adaptive_projection.md` §8). Read from the
-    /// persisted turn layout's `User` segments; `gather_wide_sigs` emits one
+    /// persisted turn layout's `User` segments; the seal stores one
     /// signature per real token 1:1 with this grid, so the range indexes the
     /// decoded sig window directly. `None` when the turn has no user segment.
     pub fn user_sig_span(

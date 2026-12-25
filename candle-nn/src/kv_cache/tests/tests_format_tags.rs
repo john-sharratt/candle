@@ -9,7 +9,7 @@
 
 use super::*;
 
-// ==================== Phase 1: Quantization Format Tests ====================
+// ==================== Quantization Format Tests ====================
 
 #[test]
 pub(super) fn test_quant_format_q4_0_properties() {
@@ -210,7 +210,7 @@ pub(super) fn test_kv_format_dtype_method() {
     assert_eq!(KvFormat::Quantized(QuantFormat::Q8_0).dtype(), None);
 }
 
-// ==================== Phase 6: New Quant Format Tests (Q4_KS, Q8_KS, Q2_0, Q3_0) ====================
+// ==================== Quant Format Tests (Q4_KS, Q8_KS, Q2_0, Q3_0) ====================
 
 #[test]
 pub(super) fn test_quant_format_q4_ks_properties() {

@@ -1,8 +1,8 @@
 //! Each probe token's kernel result over one paged index, kept for the next
 //! scan of the same index.
 //!
-//! The paged kernel writes one row per probe token — the best case and its
-//! vote, per group, per segment — and a token's row depends on nothing but
+//! The paged kernel writes one row per probe token — its best `k` cases and
+//! their votes, per group, per segment — and a token's row depends on nothing but
 //! that token and the gallery the index addresses. A decode's reprojections
 //! rescan the same index with probes that overlap almost entirely: the query
 //! head is the same every time and the trailing window has moved by the few
@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 
-/// One probe token's kernel output: `n_groups × n_segments` cases and votes,
+/// One probe token's kernel output: `n_groups × n_segments × k` cases and votes,
 /// group-major, exactly as the kernel lays a token's slice of its output.
 struct Row {
     case: Box<[i32]>,
@@ -29,7 +29,7 @@ struct Row {
 /// launch's layers, read as words.
 pub(super) struct RowCache {
     rows: HashMap<Box<[u64]>, Row>,
-    /// Values per row (`n_groups × n_segments`).
+    /// Values per row (`n_groups × n_segments × k`).
     width: usize,
     /// Rows held at most; a scan that would pass it starts the cache over.
     cap: usize,

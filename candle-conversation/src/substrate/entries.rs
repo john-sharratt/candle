@@ -387,10 +387,10 @@ pub struct StreamRuntime {
     /// log keeps it ([`Located`]). Scans read its [`EventsDigest`], decoded
     /// once; the bytes are read back only for a replay.
     pub projection_events: Option<Located>,
-    /// Opaque encoded wide-Q signature window (`provenance::wide_sig`) for this
-    /// turn's most recent (re)projection — the decode→decode (`Q·Q`) consensus
-    /// substrate. Last-writer-wins; `None` until the first projection writes
-    /// it. Per-token × heads × words, so hundreds of KB a turn: held until this
+    /// Opaque encoded signature window (a `provenance::sig_v2` history) for
+    /// this turn's most recent (re)projection — what provenance scans.
+    /// Last-writer-wins; `None` until the first projection writes it. 256
+    /// bytes a token, so hundreds of KB a long turn: held until this
     /// process's append lands, then where the log keeps it ([`Located`]).
     pub wide_q_sigs: Option<Located>,
     /// The stamp the substrate gave `wide_q_sigs`' value when it was written —

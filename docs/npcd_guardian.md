@@ -81,7 +81,7 @@ module or rung list, a zero scan interval, or `settle > cooldown`.
 A `Module` (`module.rs`) is pure: `question(&NpcView) -> Option<Question>` says
 what to ask, `judge(&NpcView, Option<&str>) -> Verdict` reads the answer. A
 verdict is `Healthy`, `Concern(OffMission | Looping | Stalled)`,
-`TickStep(step, outcome)` or `Journal { worth }`. The runner owns every side effect. A module is shown an
+`TickStep(step, outcome)` or `Journal`. The runner owns every side effect. A module is shown an
 `NpcView`: the mission, how long its progress mark has stood still, the stations
 in the room, and the character's latest acts (`recent_acts`, rendered as the
 pulse feed shows them, oldest first, read from the scheduler's tick ring).
@@ -102,7 +102,8 @@ pulse feed shows them, oldest first, read from the scheduler's tick ring).
   `no_progress_secs`.
 - **step_tracker**: asks whether the first open step is done, or was tried and
   could not be done ("yes, it is done" / "I tried and could not do it" / "not
-  yet"), and signs it off only after `confirmations` consecutive identical
+  yet"), unless the step is one the engine can see done (`engine_sees`), which
+  is the engine's to sign off. It signs a step off only after `confirmations` consecutive identical
   answers for the same step (finding 5), and only when a recent act shares a word
   of four letters or more with the step: a claim nothing it did bears out is not
   recorded. The sign-off states how the step turned out, a `StepOutcome`:
@@ -115,16 +116,14 @@ pulse feed shows them, oldest first, read from the scheduler's tick ring).
   the step that is the report back (`Todo::reports`): going back to the table is
   not reporting, so that step stays open until the character files `report_done`
   or `report_stuck`, and the nudges name it as the next thing.
-- **journal**: asks, when a stretch of turns is not in the journal yet
-  (`NpcView.journal`, from `JournalState::waiting`), whether, given what happened
-  and what the journal in its system prompt already says, a new entry is needed,
-  and for a sentence of why. `Journal { worth: true }` has the runner draft the
-  stretch (`Runtime::decide_journal`, `docs/journal.md` §2); `worth: false` closes
-  the stretch, so the next question is only about what has happened since. An
-  unreadable answer is `Healthy` and the stretch stays waiting. It is a
-  background question like the others and changes nothing the character reads
-  until an entry is kept. Without `kind: journal` in `guardian.yaml`, nothing is
-  journaled.
+- **journal**: puts no question. When a stretch of turns is not in the journal
+  yet and is due a draft (`NpcView.journal`, from `JournalState::waiting`), its
+  verdict is `Journal` and the runner starts a draft of the stretch
+  (`Runtime::draft_journal`, `docs/journal.md` §2). Whether the stretch is worth
+  an entry is decided in the draft itself, by the answer that would write it:
+  once the journal holds an entry, the draft offers `journal_skip` beside
+  `journal_write`. It changes nothing the character reads until an entry is
+  kept. Without `kind: journal` in `guardian.yaml`, nothing is journaled.
 
 ### Escalation ladder
 
@@ -167,7 +166,7 @@ that comparison.
 
 `GET /v1/pulse/guardian` (admin) returns `{enabled, records}`, a ring of the last
 500 records `{at_ms, npc_id, kind, detail}` with kinds `check`, `tick`, `nudge`,
-`restate`, `refresh`, `flag`, `held`, `failed`. Ladder state is in memory and
+`restate`, `refresh`, `flag`, `held`, `failed`, `journal`. Ladder state is in memory and
 starts over on restart.
 
 ## Open questions for the next test round

@@ -444,7 +444,7 @@ impl ChunkedKvBacking {
             //
             // The kernel writes d-major within each warp (= one head×palette sub-band):
             //   kqv[warp_off + d * CHUNK_SIZE + token]
-            // The consumer (r16_block_to_turn_signatures) expects token-major:
+            // The probe's callers expect token-major:
             //   q_flat[warp_off + token * sub_head_dim + d]
             //
             // We fold the transpose into the F16→F32 conversion — no extra allocation.

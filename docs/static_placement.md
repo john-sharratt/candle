@@ -67,6 +67,10 @@ WhiteWorld:
 AlienWorld: {}                 # an agent only, and a standby one
 ```
 
+The shipped `host/machines.yaml` gives BlackWorld no `characters`, so the whole
+cast runs on WhiteWorld; the shares above are the ones §5 and §9 are worked
+with.
+
 | Key | Means | Absent |
 |---|---|---|
 | `conversations.rank` | the order the deterministic fill visits machines in (§3.2); lower first | takes no conversations |
@@ -311,9 +315,13 @@ never raise it above. When the table gives none, the budget is the derived pool
 (`host_ram_budget_from`):
 
 ```text
-tier_pool     = total − weights_reserved − PAGEABLE_RESERVE − OS_KEEP − KV_WARM_FLOOR
+tier_pool     = total − weights_reserved − PAGEABLE_RESERVE − OS_KEEP − KV_WARM_FLOOR − index_cache
 expert_pinned = tier_pool
 ```
+
+- **`index_cache` is the QSA index page cache's slab** (`index_cache_target`): a
+  24th of host RAM, at most 8 GiB, and nothing on a machine where that is under
+  1 GiB.
 
 - **`KV_WARM_FLOOR` comes out of the machine.** It is pageable, and was left out
   of the sum for that reason; but RAM the OS must page to keep is RAM the

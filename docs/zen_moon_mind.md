@@ -29,7 +29,7 @@ Each section below carries its status:
 | §7 idle, §8 orders, §9 the engine table | Built, except the `focus` and terminal rows of §9 |
 | §12 standing missions, §13 house link and survey, §14 world-building acts | Built (acts verified by name in `engine/build/acts.rs`, `bridge/acts.rs`) |
 | §15 bridges | Built; the profiles live in the `effector-bridge` crate, not in `npcd::bridge` |
-| §16 the effector's internet | Not verified: the `web_*` acts are not in `npcd` or `effector-bridge` (they are in zend's tool catalog) |
+| §16 what is reached beyond the world | Built: the acts are built from zend's tool definitions in `npcd/src/engine/beyond/` and run by `authority/beyond.rs` |
 | §17 Zen's agenda | Built; one step-signing rule is stale (§17.5) |
 
 ## 1. `moon` is private

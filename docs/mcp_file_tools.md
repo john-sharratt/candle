@@ -110,7 +110,7 @@ whose existing content is not, is refused.
    (`docs/zend_git.md` — it writes commits and moves refs without touching any
    working tree). The author is the repository's (§3.3).
 4. **Gate**, for a repository that names one (§3.3): push the commit to a
-   candidate ref, `refs/zen/candidate/<id>`, publish `gate/<repo>` on the bus
+   candidate branch, `zen/candidate/<id>`, publish `gate/<repo>` on the bus
    (§5.4) and wait for the gate's answer. Refused — or no answer within ten
    seconds — deletes the candidate and fails the call with the gate's reason;
    the branch never moved. A repository with no gate skips this step.
@@ -412,11 +412,11 @@ any refusal.
 
 ### 6.1 Log sources
 
-The connector reads logs today with `cluster_logs`: the gateway gathers
+The cluster's logs are read as `cluster_logs` reads them: the gateway gathers
 `GET /v1/logs` from the cluster's members (`host/src/logs.rs`,
 `zend/src/mcp/tools/cluster_logs.rs`), each line a `LogLine` — time, level,
 target, message, tenant — searched by `grep`, `level`, `tenant`, `since` and
-`limit`. That contract is general, so it becomes the contract of a **log
+`limit`. That contract is general, so it is the contract of a **log
 source**: anything that answers `GET /v1/logs` with those parameters (plus
 `source`) and `GET /v1/logs/sources`, listing what it holds.
 
@@ -507,9 +507,9 @@ request-path budget.
   `log_grep` across all of them, and with `source: "cluster"` answering what
   `cluster_logs` did; a site refusing a person it does not admit.
 
-## 8. What changes
+## 8. Where each part lives
 
-| Where | Change |
+| Where | What is there |
 |---|---|
 | `zend/src/mcp/tools/` | `file_read`, `file_list`, `file_search` (the workers' implementations, offered to the connector) and `file_edit_and_commit`. |
 | `zend/src/mcp/tools/` | `file_download_and_commit`, `file_upload_and_commit`; `file_read` with `paths`. |
@@ -528,6 +528,8 @@ request-path budget.
 | `mcp/src/guides/` | The connector's guides name the file and log tools, `log_grep` where they named `cluster_logs`, and when a task is the better tool. |
 
 ## 9. Order of work
+
+Every step is built, in this order:
 
 1. `author:` in the manifest; `file_edit_and_commit` on the git layer, with
    its tests against real repositories.

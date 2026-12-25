@@ -48,7 +48,7 @@ impl GalleryArena {
     ///
     /// # What makes the move safe
     ///
-    /// - **A page copy is exact.** Its bytes are folded signature words and encode
+    /// - **A page copy is exact.** Its bytes are signature words and encode
     ///   nothing about their own address — unlike a `KvHead` record, whose bytes
     ///   *are* addresses — so there is no fill step and no minting.
     /// - **Pinned turns are never moved.** A scan pins every turn it reads and

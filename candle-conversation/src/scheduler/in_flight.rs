@@ -123,8 +123,8 @@ pub(super) struct PendingCompressionSeal {
 /// What the scheduler does after a [`SubmitTurn`] decode completes,
 /// just before sending `Done`.
 ///
-/// Encodes the substrate write that previously lived on the
-/// conversation side as a follow-up round trip.
+/// Encodes the substrate write the scheduler makes itself, so the
+/// conversation side needs no follow-up round trip.
 #[derive(Clone, Debug)]
 pub(crate) enum SealAction {
     /// Seal the parent slot and append the result to the workspace

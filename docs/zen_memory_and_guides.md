@@ -201,11 +201,12 @@ quoted in Phase 8's report.
   stored on the `Worker` record for a task), a dialogue from the identity the
   forwarded headers name at `POST /v1/conversations`
   (`web::auth::forwarded::identify`). It is replicated with the conversation.
-- **The reader.** `scope_of` takes `Reader::Person(slug)` or `Reader::Corpus`.
-  `Corpus` is passed by exactly two callers, named in the code: the ingest
-  readers (`code_read`, `repo_scan`) and calibration (`calibrate_layers`,
-  `calibrate_guidance_reads`). Every dialogue passes its person; a conversation
-  with no person passes `Person` of none, which reads no group.
+- **The reader.** `scope_of` takes a `Reader` (`zend/src/retrieval_scope/reader.rs`):
+  a person and the groups they read (`Reader::person`), a guest's groups
+  (`Reader::guest`), or nobody (`Reader::nobody`). The ingest readers and the
+  calibration conversations work no scope out at all, so they retrieve every
+  group's units. Every dialogue passes its person; a conversation with no
+  person passes `Reader::nobody`, which reads no group.
 - **The filter**, applied in `scope_of` to every route — `in_files`,
   `in_folders`, the derived layers and the drawn groups: a `journals/` key is in
   scope only when its path is `journals/groups/<g>/…` for a group the person
@@ -231,7 +232,8 @@ quoted in Phase 8's report.
   (Phase 2) leaves the scope.
 - **Tests:** an owned conversation never draws a unit, hub file or folder unit of
   a group its person is not in; it draws a guide and a journal unit of its own
-  group under one owner; `persons/` is its person's only; `Corpus` draws all; a
+  group under one owner; `persons/` is its person's only; an ingest or
+  calibration conversation draws all; a
   person-less conversation draws no journal content; no exemplar text is placed;
   a hidden line's unit is out of scope; the draw's `except` and share pool are
   unchanged.
@@ -257,8 +259,9 @@ quoted in Phase 8's report.
    notes and its activity, so "where the last conversation left off" reads as
    now.
 3. **One conversation per session, on any member.** The map from a session's
-   key (`followed_by`, unchanged) to its journal is a replicated record,
-   `mcp/conversation/<owner>/<key>`, written when the journal opens, so a call
+   key (its ref's, `mcp_server::refs::Ref::conversation`) to its journal is a
+   replicated record, `mcp/conversation/<group>/<digest>`
+   (`zend/src/mcp/memory/conversations.rs`), written when the journal opens, so a call
    routed to another member or after a restart continues it. The process map
    stays as its cache.
 4. **Note terms.** `journal_note` takes, beside `text`:

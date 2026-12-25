@@ -449,8 +449,8 @@ impl Scheduler {
     ///   space the unified wave didn't reflect in the slot's logical offset.
     ///   Left as-is, the NEXT prefill computes its write region from the
     ///   stale, shorter offset and clobbers the occupied `[offset, backing)`
-    ///   span. Advance the offset up to the backing. (Previously a hard
-    ///   assert that aborted the whole wave — the crash root at 42553ca3.)
+    ///   span. Advance the offset up to the backing. (A hard assert here
+    ///   aborts the whole wave — the crash root at 42553ca3.)
     /// - offset > backing: a projection injected FEWER tokens than the
     ///   planner counted (`select-promote` drops sections it cannot lift to
     ///   hot under VRAM pressure), leaving the offset counting KV that never

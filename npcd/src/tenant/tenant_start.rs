@@ -112,7 +112,7 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
     // (`docs/substrate_git.md` §8). One the log does not hold yet is pending:
     // the load pulls it through an agent once joined, and takes it in before
     // it builds anything from it — what is read from it here is read again
-    // then (`read_again_on_arrival`). A `--mind` folder is read as it stands.
+    // then (`read_again_on_arrival`). With no `--mind-repo` there is no mind.
     let (schema, mind) = match &repo {
         Some(source) => {
             let (db, files) = mind_store::from_log(source, &npcs.substrate())?;

@@ -210,7 +210,7 @@ Flash-Next (`Model::Qwen38_FlashNext`, the model zend and npcd name):
 | Expert FF | 640 |
 | Expert weights | `gate`, `up` [640, 2560], `down` [2560, 640] |
 
-Experts are Q3_KO under 64 GiB of VRAM and Q4_KO at or above it
+Experts are Q3_KO under 64 GiB of VRAM and Q4_KO from there up to 86 GiB
 (`candle-transformers/src/models/quant_ladder.rs`, `LADDER`):
 
 | | Q3_KO | Q4_KO |

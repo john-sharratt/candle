@@ -72,7 +72,7 @@ Built and tested (branch `deepseek-flash`), bottom-up and TDD:
 
 - **MXFP4 codec — CPU + CUDA, bit-exact.** `GgmlDType::MXFP4` (block `{e:u8, qs:[u8;16]}`,
   17 B/32 elems, GGUF file code 39) with quantize/dequantize matching ggml exactly (E2M1
-  integer table × E8M0-half scale); raw-byte unit tests in `k_quants.rs`. A standalone
+  integer table × E8M0-half scale); raw-byte unit tests in `k_quants/tests_mxfp4.rs`. A standalone
   CUDA dequant kernel (`run_dequantize_mxfp4`) decodes to F32/F16/BF16, validated bit-exact
   vs the CPU codec (`cuda_mxfp4_dequant_matches_cpu`) — kept off the locked `QTYPE_COUNT`
   tables. GGUF load path reads MXFP4 (+ ggml's standard int codes 24–28 for the I32
@@ -301,7 +301,7 @@ on compression layers**, with `compress_rope_theta = 160000`. SWA-only layers (L
 DSpark) use plain `rope_theta = 10000` with **no** YaRN (a 128-token window never
 extrapolates). No mscale/attention-scale correction is applied (unlike deepseek2).
 
-### 2.8 DSpark speculative decoding (later phase)
+### 2.8 DSpark speculative decoding
 
 3 draft layers (`mtp.*` namespace, SWA-only attention, own MoE) predict a block of 5
 tokens per accepted token:
@@ -325,9 +325,9 @@ No Jinja template; the repo ships an `encoding/` folder. Format essentials:
 `<｜begin▁of▁sentence｜>{system}`, turns as `<｜User｜>…<｜Assistant｜>…<｜end▁of▁sentence｜>`,
 reasoning wrapped in `<think>…</think>` (dropped from history unless tools active),
 `reasoning_effort ∈ {low, high, max}` implemented as a plain-text prefix before the
-system message, tools via DSML markup. We need a `Dialect` for this in `batch_test`
-(the harness currently uses `Dialect::chat_ml()`); tokenizer.json comes from the HF
-repo as usual.
+system message, tools via DSML markup. The `Dialect` for this is `Dialect::deepseek()`
+(`DialectType::DeepSeek`, `candle-transformers/src/models/dialect.rs`); tokenizer.json comes
+from the HF repo as usual.
 
 ---
 
@@ -343,8 +343,8 @@ shared-expert tensors as Q8_0/BF16 (verified against the file, §4.2).
 GGML MXFP4 (type id **39**): 32 elements/block, 17 bytes:
 `{ uint8 e; uint8 qs[16] }` — `e` is an E8M0 power-of-two scale, nibbles index the
 E2M1 value table `{0, .5, 1, 1.5, 2, 3, 4, 6}` × sign (ggml stores the ×2 integer
-table and folds ×0.5 into the scale). Exact layout to be locked in with raw-byte
-tests against `ggml_quantize`/reference vectors (per AGENTS.md: byte assertions, no
+table and folds ×0.5 into the scale). The layout is pinned by raw-byte tests
+(`candle-core/src/quantized/k_quants/tests_mxfp4.rs`; per AGENTS.md: byte assertions, no
 tolerance thresholds). NVFP4 (type id 40) exists in ggml but is not needed for this
 model; note the id so the loader errors informatively.
 
@@ -388,9 +388,8 @@ Streaming ceiling: 6 experts × 43 layers × 13.4 MB (MXFP4 expert) ≈ 3.4 GB/t
 expert missed and had to stream pinned→VRAM — PCIe 5 x16 (~63 GB/s) caps that at ~18 t/s.
 Residency (~30 %), routing locality, Markov prefetch, hash-layer lookup, and cross-session
 wave batching multiply the effective rate; DSpark multiplies it again by the accepted block
-length. Numbers to be measured. (If a *smaller* machine ever needs experts > VRAM+RAM, add an
-NVMe tier below pinned — the non-CUDA `load_from_mmap` miss path is the template; not needed
-here.)
+length. Numbers to be measured. (A *smaller* machine whose experts exceed VRAM+RAM serves the rest from the NVMe tier
+below pinned, `docs/expert_cache_design.md`.)
 
 ### 3.3 Activation quantization: what we replicate, what we don't
 

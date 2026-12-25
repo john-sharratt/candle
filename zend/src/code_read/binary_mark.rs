@@ -1,11 +1,11 @@
-//! The files a reading found to be binary behind a text extension, recorded
+//! The files the ingest found to be binary behind a text extension, recorded
 //! in the substrate.
 //!
-//! A reading sniffs a file's bytes before minting its conversation and skips
+//! The ingest sniffs a file's bytes before sealing anything of it and skips
 //! one that is binary — a compiled dump or an instruction listing committed as
-//! `*.txt`. The verdict was held in memory alone, so a file never read stayed
-//! unread to the planner: every pass and every restart queued it again, and a
-//! member that did not hold its ingest lease never sniffed it at all
+//! `*.txt`. Held in memory alone, the verdict leaves a file never sealed
+//! unread to the planner: every pass and every restart queues it again, and a
+//! member that does not hold its ingest lease never sniffs it at all
 //! (BlackWorld's `perf-investigation/*.txt` and flash-attn instruction
 //! summaries, 2026-10-27). Recorded as a keyed object, the verdict survives a
 //! restart and replicates to every member, and the planner leaves the file out

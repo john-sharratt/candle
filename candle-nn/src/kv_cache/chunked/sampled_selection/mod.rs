@@ -3,7 +3,7 @@
 //! smallest one whose error stays under the production threshold.
 //!
 //! This is the engine behind [`compression_policy`](crate::kv_cache::chunked::compression_policy)'s
-//! C0–C9 levels — `compress.rs` and `cpu_selection.rs` call [`KvSampler`] (or
+//! C0–C10 levels — `compress/` and `cpu_selection/` call [`KvSampler`] (or
 //! the free [`sample_error_surface`] function) once per block, per side
 //! (K is channel-sensitive, V is token-sensitive, hence `SampleSide`). `cpu`
 //! and `gpu` hold parallel implementations of the same error formula (CPU

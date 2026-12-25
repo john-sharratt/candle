@@ -132,7 +132,7 @@ impl ChunkedKvBacking {
                 v_fmt: Arc::new(chunk.v_fmt.to_vec()),
                 byte_size: chunk.kv_bytes.len() as u64,
                 meta: None,
-                // Read back from the log: its signature was folded at its seal.
+                // Read back from the log: its signature was encoded at its seal.
                 sig_parts: None,
             })
             .collect();

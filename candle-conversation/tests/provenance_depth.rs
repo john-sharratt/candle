@@ -1160,15 +1160,12 @@ fn ask_counting_pieces(
     (response.text, count(chain), count(needles))
 }
 
-/// **Recall with and without the priming chain's prefix.** In production every
-/// `code_reading` file's conversation is parented on the priming chain — the
-/// workspace's root listings and anchor documents — before its reading starts,
-/// with its recurrence seeded from the chain's end, so each of its turns is
-/// sealed behind the chain (`zend/src/code_read/mod.rs`). A dialogue later
-/// reads those turns' K/V.
+/// **Recall with and without the priming chain's prefix.** A conversation
+/// parented on the priming chain — the workspace's root listings and anchor
+/// documents — with its recurrence seeded from the chain's end seals each of
+/// its turns behind the chain. A reader later reads those turns' K/V.
 ///
-/// The four needle turns stand in for one file's reading: sealed in their own
-/// conversation, behind the chain or behind nothing, and asked for by a
+/// The four needle turns are sealed in their own conversation, behind the chain or behind nothing, and asked for by a
 /// reader that continues that conversation, with or without the chain in its
 /// lineage — and, as the control that the chain really was in the sealing
 /// slot, asked in the sealing conversation itself. The table counts the

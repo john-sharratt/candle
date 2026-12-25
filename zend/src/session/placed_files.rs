@@ -3,8 +3,8 @@
 //! placed and the text the model read (`docs/provenance_system_collection.md`
 //! §3).
 //!
-//! A placed file is what its layer contributes to the prompt — a reading of
-//! `code_reading`'s, a folder listing of `repo_map`'s — so the panel draws it
+//! A placed file is what its layer contributes to the prompt — a file's
+//! sections of `code_reading`'s, a folder listing of `repo_map`'s — so the panel draws it
 //! in that layer's place, not inside the system prompt it is spliced into.
 
 use std::collections::{HashMap, HashSet};

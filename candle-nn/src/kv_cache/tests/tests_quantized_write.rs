@@ -9,7 +9,7 @@
 
 use super::*;
 
-// ==================== Phase 4: Quantized KV Write Tests ====================
+// ==================== Quantized KV Write Tests ====================
 
 #[test]
 pub(super) fn test_quantized_backing_creation_q8_0() -> Result<()> {
@@ -306,7 +306,7 @@ pub(super) fn test_quantized_float_regression() -> Result<()> {
     Ok(())
 }
 
-// ==================== Phase 5: Quantized KV Read Tests ====================
+// ==================== Quantized KV Read Tests ====================
 
 #[test]
 pub(super) fn test_quantized_read_single_token() -> Result<()> {

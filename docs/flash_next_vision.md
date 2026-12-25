@@ -3,10 +3,10 @@
 Qwen3.8-Flash-Next is a vision-language model: its release carries a ViT
 that turns an image into rows the text trunk reads in place of placeholder
 tokens. The engine brought the trunk up text-only
-(`docs/archived/qwen38_flash_next.md` §6.4) and nothing in the repo loads the
-tower, takes an image, or keeps one in a turn. This document is the design
-for all three, chosen for the least new machinery: every piece hangs off a
-mechanism the engine already has.
+(`docs/archived/qwen38_flash_next.md` §6.4); this document is the design, as
+built, of loading the tower, taking an image, and keeping one in a turn,
+chosen for the least new machinery: every piece hangs off a mechanism the
+engine already has.
 
 Scope is **still images in user turns**. Video (token 248057, grids with
 `t > 1`) uses the same tower with time stepping and is not part of this
@@ -69,7 +69,7 @@ All three implementations agree the tower is Qwen3-VL's, unchanged.
 
 The trunk's doc names AtomicChat's `mmproj-Qwen3.8-Flash-Next-F16.gguf`; the
 source here is unsloth's — the repo the trunk's pinned checkpoint comes from
-(`quantized_qwen38_moe.rs:42`) — where the files are **`mmproj-F16.gguf`**
+(`quantized_qwen38_moe/checkpoint_pins.rs`) — where the files are **`mmproj-F16.gguf`**
 and `mmproj-BF16.gguf`. GGUF v3, 334 tensors, `general.architecture = clip`,
 `clip.projector_type = qwen3vl_merger`, no min/max-pixel keys.
 
@@ -180,7 +180,7 @@ plain candle ops, one forward that is both the CPU reference and the guest
 arena's run), runs each image, and gives the ground back. The arena is opened
 before the tower loads, so the load's own conversions — the patch embedding,
 the position table, the norms and biases into bf16, with the f32 each passes
-through, 32.7 MiB (`LOAD_BYTES`) — carve from the ground and none from the
+through, 32.7 MiB, priced at 36 (`LOAD_BYTES`) — carve from the ground and none from the
 pool the span leaves. Its footprint is the weights, the load's conversions and
 the largest image's activations, stated per patch
 (`ACTIVATION_BYTES_PER_PATCH`; 88 KiB measured at 768 × 512 against 128
@@ -238,7 +238,7 @@ handles for as long as it can be prefilled.
 
 `sweep_layers` already reads every input id to the host once, for the PLE
 hash (`host_token_ids`). Right after it, `take_wave_images`
-(`qwen4exp/wave/images.rs`):
+(`qwen_vision/wave_images.rs`):
 
 1. Finds the virtual ids in the wave. None → nothing below runs, and a text
    wave is the wave it was.
@@ -289,7 +289,7 @@ are equal, which is why text-only IMRoPE is plain NeoX.
 
 **What the engine does.** A key's rotation is its slot: K is stored
 un-rotated and every attention kernel rotates it at read time by
-`rope_base + offset` (`candle-nn/src/kv_cache/chunked/types.rs:132-149`),
+`rope_base + offset` (`ChunkMeta::rope_base`, `candle-nn/src/kv_cache/chunked/types/chunk_meta.rs`),
 which is what lets a sealed chunk be injected anywhere.
 
 **The change.** RoPE composes per pair, `R(a)·R(b) = R(a + b)`. So each image
@@ -302,8 +302,7 @@ the cache stays position-agnostic and injectable anywhere.
 The hook is the one point where the prefill wave holds `q`
 `[rows, n_head, 256]` and `k` `[rows, n_kv, 256]` between projection
 (+ q/k norm + `RotaryLayout` gather) and their first reader:
-`batched_layer/prefill_attn.rs`, after line 71, before
-`paged_prefill_batched` (`:222`). Nothing is fused across it: the int8
+`batched_layer/prefill_attn.rs`, before `paged_prefill_batched`. Nothing is fused across it: the int8
 prefill kernel rotates Q in registers at `prefix_len + tok`
 (`prefill_kernel.cuh:259`) and writes K un-rotated (`:282-304`,
 `kv_store.cuh:63-81`); prestage, tiles, the float fallback, decode
@@ -521,8 +520,9 @@ tail prefills prefill text the engine wrote itself and need nothing.
   blocks and markers do not pair, or whose rows the substrate does not hold,
   is refused rather than prefilled as pads.
 - **Lifetime.** An image is content-addressed and shared by every turn that
-  shows it, in any conversation, so deleting one conversation leaves it kept;
-  it goes with the substrate.
+  shows it, in any conversation, so deleting one conversation leaves it kept
+  while another timeline still reads it; it is retired with the last timeline
+  that used it (§6.1, `vision/tenancy.rs`).
 
 ### 6.3 Which engines read images
 
@@ -599,7 +599,7 @@ TDD; each piece lands with its tests.
 - The gather's second table: virtual ids among real ones, every destination,
   bit patterns (`device_embedding`, `embed_gather_bench`).
 - `engine_ids`: spans in, virtual ids at exactly the span positions, the
-  rest untouched; the PLE ids carry 248056 (`wave::images`).
+  rest untouched; the PLE ids carry 248056 (`qwen_vision::wave_images`).
 - The rows codec's exact bytes; markers and image blocks; a stored turn's
   spans from its ids and text, refused when they do not pair.
 - The chat request's image parts; `/v1/images` urls; `zen_chat_send`'s

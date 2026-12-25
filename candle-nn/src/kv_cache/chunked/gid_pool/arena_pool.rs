@@ -564,7 +564,7 @@ impl ArenaPool {
     }
 
     /// Force-remove an arena's table regardless of whether it's empty.
-    /// Used by the legacy `release_arena` path after a manual gid drain.
+    /// Used to give back the registration of an arena whose creation failed.
     pub(super) fn force_release(&self, arena_idx: usize) {
         self.remove_table(&mut self.tables.write().unwrap(), arena_idx);
     }

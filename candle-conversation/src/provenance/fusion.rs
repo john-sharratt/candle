@@ -1,8 +1,8 @@
-//! Cross-group fusion of per-fold-group provenance scores — Concept G of
+//! Cross-group fusion of per-layer-group provenance scores — Concept G of
 //! `docs/provenance_adaptive_projection.md` (§9).
 //!
-//! The scan scores each fold layer-group independently (see
-//! [`super::scan::score_provenance_late_fusion_grouped`]); this module is the
+//! For a mode other than the sum, a caller scans each signed layer on its own —
+//! one scan weighing that layer alone (`projection::belief_files`); this module is the
 //! law that combines the per-group per-case tallies into one score per case.
 //! The mode is a **policy value** — the same code runs on every axis, and the
 //! measured split (results doc §25.5/§25.8) is expressed purely in
@@ -20,8 +20,8 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum FusionMode {
     /// Sum the groups — the shipped scorer. This is the only mode whose needle
-    /// gate spans groups (per-token total magnitude); it is bit-identical to
-    /// [`super::score_provenance_late_fusion_weighted`].
+    /// gate spans groups (per-token total magnitude): one scan under the
+    /// segment's layer weights ([`super::tally`]).
     #[default]
     Additive,
     /// Identity confirms, content decides: the per-group tallies sum, but only
@@ -46,8 +46,8 @@ impl FusionMode {
     /// Fuse per-group per-case tallies (`grouped[g][case]`) into one score per
     /// case. `grouped` must be non-empty and rectangular. [`FusionMode::Additive`]
     /// here sums the per-group-gated tallies — callers wanting the shipped
-    /// cross-group needle gate dispatch to the single-pass scorer instead (the
-    /// scan entry points do this; see `score_slots_fused`).
+    /// cross-group needle gate run one scan under the layer weights instead
+    /// (the belief scans do this for [`FusionMode::Additive`]).
     pub fn fuse(&self, grouped: &[Vec<f32>]) -> Vec<f32> {
         let n_groups = grouped.len();
         let n_cases = grouped.first().map(Vec::len).unwrap_or(0);

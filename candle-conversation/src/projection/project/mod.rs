@@ -90,14 +90,10 @@ pub enum ProjectionSegment {
 }
 
 /// Discriminator under [`ProjectionSegment::Sealed`] — distinguishes a
-/// system-prompt section from a turn-half entry.  Each turn carries a
-/// `user` half and an `assistant` half in the substrate; a `Turn`
-/// segment names which half to inject.  Under today's seal path the
-/// user half is empty and the assistant half holds all content, so
-/// the projection engine emits `part: Role::Assistant`; once the
-/// `NewUserMessage` capture path lights up both halves are real and
-/// each turn projects as a `User` segment followed by an `Assistant`
-/// segment.
+/// system-prompt section from a turn entry.  A turn is sealed whole
+/// under one residence — its user message and its response in one
+/// grid — and the projection engine emits it as one `Turn` segment
+/// with `part: Role::Assistant`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SealedKind {
     Section(ResolvedSection),
@@ -190,8 +186,7 @@ pub struct ResolvedSelection {
 ///   rank    < target rank         → fully visible
 ///   layer  == target.layer        → only target.group visible (siblings hidden)
 ///   group  == target.group        → only target.timeline visible
-///                                   (Phase 3 of the substrate refactor — see
-///                                    [`crate::projection::resolver`])
+///                                   (see [`crate::projection::resolver`])
 ///   rank   >= target rank         → entirely hidden
 /// ```
 ///
@@ -205,9 +200,7 @@ pub struct ProjectionTarget {
     /// is for.  Multiple parallel conversations of the same group shape
     /// each have their own `TimelineId`; only the target's timeline emits
     /// from `target.group`, while lower-layer groups remain visible
-    /// across all timelines (Phase 3 of the substrate refactor enforces
-    /// this masking; Phase 1 still aggregates the first-registered
-    /// timeline per group).
+    /// across all timelines (the masking is `TargetedRead`'s).
     pub timeline: TimelineId,
 }
 

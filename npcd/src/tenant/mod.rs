@@ -288,7 +288,7 @@ impl NpcdArgs {
     /// npcd, as a tenant: the schema resolved and the data directory chosen.
     /// Runs before logging is up.
     ///
-    /// The schema first, because a mistyped `--mind` should be refused on the
+    /// The schema first, because a mistyped `--mind-repo` should be refused on the
     /// spot, not after the substrate has been opened and half the daemon stood
     /// up. Fatal rather than a fallback: a daemon that quietly reverted to the
     /// bundled placeholder would run with none of the named mind's content.

@@ -185,14 +185,13 @@ references, below and in full in §6.8).
 >
 > **What each machine has measured.**
 > - **RTX PRO 5000 Blackwell 72 GB** — the reference, and the source of every
->   depth measurement here. Three sequential sweeps: a depth+width sweep on
->   2026-09-03, a width-only sweep on 2026-09-13 (build `2c5f065c` + working
->   tree, same machine and toolchain as §1), and a width-only sweep run twice on
->   2026-09-15 (build `23623c6b`, the decode-slot refresh regression fixed — §4).
->   The depth tables (§3.2–§3.5, §3.6's curves) are the first sweep; the width
->   tables (§3.6 *Width*, §3.7) report the **highest** measurement per cell,
->   **†** marking a 2026-09-13 cell and **◆** a 2026-09-15 cell. A best-of-several
->   sits above any one run by up to the 1–4% noise floor (§5).
+>   depth measurement here. The depth tables (§3.2–§3.5, §3.6's curves) are the
+>   depth+width sweep of 2026-09-03. The width tables (§3.6 *Width*, §3.7) are
+>   the 2026-10-10 sweep at build `21c36efbd`, with Flash-Next's rows also from
+>   the 2026-11-10 sweep at build `3e51cb8c0`, the best of three runs a row. The
+>   earlier width-only sweeps — 2026-09-13 (build `2c5f065c` + working tree) and
+>   2026-09-15, run twice (build `23623c6b`, the decode-slot refresh regression
+>   fixed) — are what §4 compares, and their rows are in §5's files.
 > - **RTX 3090 24 GB** — a width/throughput gate sweep on 2026-10-10 (§3.8),
 >   build `c375834c8`: the same `test_parallel_batched_forwarding*` gates as
 >   §3.7, run one model at a time, plus all three `kv_fragmentation` engine
@@ -252,11 +251,11 @@ Properties that shape several results, worth stating before the tables:
   grows, hit rate 98.8–100%, with the misses copied from pinned RAM by the expert
   kernels.
 - **The 3090's two traps** (both from `AGENTS.md`'s fleet notes, and both real
-  in the numbers). Its host caps the link at **PCIe 3.0** — ~12 GB/s, roughly
-  half the 4090 Mobile's despite 50% more VRAM — so any warm↔hot KV or
+  in the numbers). Its host caps the link at **PCIe 3.0** — ~12 GB/s, the same
+  as the 4090 Mobile's ×8 link despite 50% more VRAM — so any warm↔hot KV or
   expert-stream cost is paid at that rate; and **sm_86 has no native FP8**, so
-  the int8-MMA and the FP8 provenance/expert fast paths degrade to the next
-  rung. Neither changes a row's validity, but both shape the 3090's absolute
+  the FP8 fast paths degrade to the next rung, while the int8 MMA runs (it
+  needs sm_80) at Ampere's lower int8 tensor rate. Neither changes a row's validity, but both shape the 3090's absolute
   rates against the Blackwell card, so its numbers are never subtracted from the
   72 GB card's to claim an architectural result.
 
@@ -1056,7 +1055,7 @@ eight sessions (`candle-transformers/src/models/draft_ladder.rs`), at 4.90 accep
 #### Qwen3.6-35B AntiLoop+StyleTune (auto/Precision)
 
 The npcd production configuration — AntiLoop trunk under StyleTune's output head,
-at `Int8Mode::auto` (Precision on this int8-MMA-less card).
+at `Int8Mode::auto` (Precision on this int8-MMA card).
 
 | KvMode | int8 | Batched | Ctx | Valid | prefill t/s | decode t/s | %Quant | Compress | Peak tok |
 |---|---|:-:|--:|:-:|--:|--:|--:|--:|--:|
@@ -1937,9 +1936,9 @@ quantized_pct, compress, peak_tokens`, scraped from the run logs:
 | `performance_rtx_3090_24gb_rows_2026-10-05.tsv` | RTX 3090 · 2026-10-05 — width gate sweep, build `5776799ac`; §3.8 (`sweep_rtx_3090_24gb_2026-10-05.md`) | 193 |
 | `performance_rtx_4090_mobile_16gb_rows_2026-10-10.tsv` | RTX 4090 Mobile · 2026-10-10 — width gate sweep, build `21c36efbd`; §3.9 (`sweep_rtx_4090_mobile_16gb_2026-10-10.md`) | 192 |
 
-A † cell in §3.6 *Width* or §3.7 is the 72 GB 2026-09-13 file's value, a ◆ cell
-the higher of the two 2026-09-15 files' values; every other 72 GB width cell is
-the first file's. The 2026-09-15 files list gates in sweep order, which puts
+The 72 GB width cells of §3.6 *Width* and §3.7 are not rows of these files: they
+are in `sweep_rtx_pro_5000_72gb_2026-10-10_main.md` and
+`sweep_rtx_pro_5000_72gb_2026-11-10.md`. The 2026-09-15 files list gates in sweep order, which puts
 Llama-2-7B before Qwen3-8B and Qwen3.8-27B before Qwen3-30B-A3B. The 3090 and
 4090 Mobile TSVs hold the width-sweep axis only — their `depth` column is blank
 and `prompt_tokens` is `~700`, the gate's fixed prompt. The 4090 Mobile's engine
@@ -2645,12 +2644,14 @@ section beside the existing ones rather than overwriting them.
 ### 7.3 Runnable — RTX PRO 5000 Blackwell 72 GB
 
 - **A re-sweep of the width gates on a current build.** The newest 72 GB width
-  rows are from 2026-09-15. Qwen3.8-Flash-Next's hot path has changed since —
-  hyper-connection kernels, a once-quantized MoE input, the head's mix — and on
-  the 16 GB card those changes raised its gate prefill by 32–46% (BF16 ×4
-  430.7 → 627.0 t/s, build `9be7b182c` against `a475e852c`), so §3.6 *Width* and
-  §3.7 no longer describe the current code for that model.
-- **Both engine probes**, which have no 72 GB result.
+  rows are from 2026-10-10, and only Flash-Next's from 2026-11-10 (§3.6 *Width*,
+  §3.7). Flash-Next shows what a build can move: on the 16 GB card its hot-path
+  changes — hyper-connection kernels, a once-quantized MoE input, the head's
+  mix — raised its gate prefill by 32–46% (BF16 ×4 430.7 → 627.0 t/s, build
+  `9be7b182c` against `a475e852c`).
+- **The engine probes after the compaction-settle fix** (§4). The 2026-10-10
+  sweep, before it, read the Qwen3.6-35B probe at 66% efficiency against the
+  90% threshold (`results/sweep_rtx_pro_5000_72gb_2026-10-10_main.md`).
 - **Qwen3.6-35B-A3B's C10 validation at ×32 and ×64** (§4, *Validation at
   extreme width under maximum compression*): intermittent, not reproduced on
   2026-09-13; it needs repeated runs to close or to confirm.

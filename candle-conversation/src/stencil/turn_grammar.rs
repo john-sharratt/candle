@@ -3,8 +3,7 @@
 //!
 //! A turn armed by a trigger takes its registry's held values as the walk
 //! starts. A turn that begins inside a grammar is armed before anything is
-//! sampled, with no trigger to hand it any, so it carries its own: a file's
-//! reading holds its opening call to the one file it reads.
+//! sampled, with no trigger to hand it any, so it carries its own.
 
 use std::sync::Arc;
 

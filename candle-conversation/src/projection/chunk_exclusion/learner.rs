@@ -70,7 +70,7 @@ impl ExclusionLearner {
 
     /// Fold what changed in `conv`'s galleries for the group into the
     /// learner, scanning on `arena` — the content competition in `content`'s
-    /// fold groups and kept tokens, the calibration one in `calibration`'s —
+    /// layer groups and kept tokens, the calibration one in `calibration`'s —
     /// and write the records that moved and the group's cut.
     pub fn fold(
         &mut self,

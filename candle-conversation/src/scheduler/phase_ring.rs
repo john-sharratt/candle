@@ -139,7 +139,7 @@ pub enum PhaseKind {
     /// Per-wave scheduler housekeeping between the timed quanta: promoting
     /// finished prefills, regulating ingest admission, demoting cold ingest,
     /// walking the AIMD admit budget, harvesting GPU spans. Outside every
-    /// quantum, so it was previously indistinguishable from
+    /// quantum, so without its own band it reads as
     /// [`PhaseKind::Blocked`].
     Housekeeping,
     /// Deliberate GPU/persistence wait — `device.synchronize()` draining the GPU

@@ -1,7 +1,7 @@
 //! A two-level binary codebook over gallery signatures.
 //!
-//! A token's folded signature is a sign vector, and the scan's measure of two
-//! tokens voting alike is Hamming agreement. Binary k-means under Hamming
+//! A token's signs — every head's at every signed layer — are a bit vector, and
+//! the measure of two tokens voting alike is their Hamming agreement. Binary k-means under Hamming
 //! distance — each code the per-bit majority of its members — names every token
 //! by its nearest code. Two levels: `coarse` codes, each split into up to
 //! `fine` codes over the points nearest it, so naming a token takes `coarse +

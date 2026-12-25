@@ -15,7 +15,7 @@ use crate::provenance::sig_v2::fixtures::{seeded_record, seeded_rows, window};
 use crate::provenance::{GalleryArena, SigRecord};
 
 /// The `scopes` kind's scan: one competition of every section, a case each,
-/// each probe token's best 8 votes square-rooted, every fold group alike.
+/// each probe token's best 8 votes square-rooted, every signed layer alike.
 fn scopes() -> GroupSchema {
     let yaml = r#"
 system_prompt:
@@ -279,7 +279,7 @@ fn bench_shape(sections: usize, content: usize, q_lengths: &[usize], widths: &[u
 
 /// **What a ranking launch costs the wave thread, a question, at each
 /// width, against the whole kind** — 21,000 sections in one competition,
-/// top-8 votes, three fold groups: the `scopes` kind's shape, its content
+/// top-8 votes, three signed layers: the `scopes` kind's shape, its content
 /// scaled down. Run with the card otherwise idle:
 ///
 /// `cargo test --release -p candle-conversation --lib bench_question_ranking_launch -- --ignored --nocapture`

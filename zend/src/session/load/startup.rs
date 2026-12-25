@@ -880,19 +880,17 @@ impl InferenceState {
         // layer must not suffer. Its substrate is left exactly as it stands, so
         // dropping the flag restores the layer whole.
         //
-        // `base_conv`'s counterpart for ingestion — one prefilled template per
+        // `base_conv`'s counterpart for ingestion — one prefilled base per
         // `Folders`/`Files` layer, built here exactly as `base_conv` itself was
-        // built above, so `repo_scan`/`code_read` can fork a unit's conversation
-        // off it the same way a dialogue turn forks off `base_conv`, instead of
-        // each unit independently re-running the schema's "eager section
-        // ingestion". See `InferenceState::ingest_bases`.
+        // built above, so `repo_scan`/`code_read` seal each unit's sections on
+        // it behind the prompt a dialogue turn opens on. See
+        // `InferenceState::ingest_bases`.
         //
         // Built unconditionally, even for a `--disable-layer` layer: the upload
         // path (`ZendSession::ingest_uploaded_files`) bypasses the disabled
-        // layers' passes entirely and still needs a `Files` layer's base to fork
-        // from on the first upload. `Raw` is excluded — it
-        // only ever prefills records and never decodes, so it has no reasoning
-        // to protect and stays on `raw_read::ingest_raw`'s existing construction.
+        // layers' passes entirely and still needs a `Files` layer's base to seal
+        // on at the first upload. `Raw` is excluded — it prefills records onto
+        // a conversation of its own (`raw_read::ingest_raw`).
         let mut ingest_bases: HashMap<String, Sequence> = HashMap::new();
         for il in &ingest_layers {
             if il.mode == IngestMode::Raw {

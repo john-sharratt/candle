@@ -870,10 +870,10 @@ mod tests {
         Ok(Some(engine))
     }
 
-    /// RUNG 3 — the step-4 milestone: the engine answers "Paris" with the
+    /// RUNG 3: the engine answers "Paris" with the
     /// attention running entirely in the `paged-latent` kernel (FP8 arena
-    /// window + FloatGallery corpus + two-stage selection); host attention is
-    /// gone from this path. Ignored (needs the merged file + CUDA).
+    /// window + FloatGallery corpus + two-stage selection); this path runs no
+    /// host attention. Ignored (needs the merged file + CUDA).
     #[test]
     #[ignore]
     fn engine_generate_paris_kernel() -> Result<()> {
@@ -968,14 +968,14 @@ mod tests {
         Ok(())
     }
 
-    /// Step-3 gate (a): per-CSA-layer recall sweep on REAL Indexer spaces —
+    /// Recall gate: per-CSA-layer recall sweep on REAL Indexer spaces —
     /// does the training-free sign top-M contain the learned float top-k?
     /// Runs a real multi-hundred-token generation so every CSA layer
     /// accumulates a meaningful compressed-entry count, captures each layer's
     /// (query, weights, entry keys) at the final step, and sweeps recall@M.
     /// The probe k is a strict subset of the entry count at this depth (the
-    /// production `index_topk = 512` exceeds it — the full-depth re-sweep
-    /// rides the step-6 long-context runs). Ignored (needs the merged file +
+    /// production `index_topk = 512` exceeds it, so a full-depth sweep needs
+    /// a long-context run). Ignored (needs the merged file +
     /// CUDA; several minutes).
     #[test]
     #[ignore]

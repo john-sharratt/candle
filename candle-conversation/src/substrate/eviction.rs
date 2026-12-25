@@ -151,9 +151,8 @@ impl Substrate {
                 plan.missing.push(PromotionItemKind::Turn(key));
                 continue;
             };
-            // Classify the assistant residence — the one carrying the
-            // turn's K/V under today's seal path.  The user residence
-            // is reserved for the Phase 5 `NewUserMessage` capture and
+            // Classify the turn's one residence — it carries the K/V of
+            // the whole exchange, user message and response.
             self.classify_one(
                 PromotionItemKind::Turn(key),
                 entry.content.residence,

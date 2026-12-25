@@ -1,14 +1,9 @@
-//! The startup budget: configuration, and the KV floor as an absolute plus a
-//! percentage of what is left after weights.
+//! The startup budget: the governor's configuration and the loose per-class
+//! tally the budget table reports.
 //!
-//! Nothing here is a predicted footprint. `kv_floor` is derived from the
-//! balloon-measured capacity `C` and the resident weight bytes — the only two
-//! things known before inference — and everything else is observed from the live
+//! Nothing here is a predicted footprint: the span is sized from the
+//! balloon-measured capacity `C`, and everything else is observed from the live
 //! measurement (see `docs/vram_governor_design.md` §7).
-//!
-//! This also held the relief ladder's trip points: five `LadderTier` rungs of
-//! `kv_floor + abs + pct × C`, each the headroom at which one rung engaged. They
-//! went with the ladder.
 
 use super::{AllocClass, VramGovernor};
 
@@ -20,7 +15,7 @@ pub struct GovernorConfig {
     /// Cushion left outside the KV reservation, for the allocations that still
     /// come from the CUDA pool: the gallery arena's slabs, the grow-only
     /// sampler / provenance / MoE-routing scratches, and the threaded expert
-    /// pipeline's per-layer combine target (default 1 GiB).
+    /// pipeline's per-layer combine target (default 512 MiB).
     ///
     /// It was "the cushion the first forward's scratch lands in". That is no
     /// longer what it holds — a forward's activations come from the

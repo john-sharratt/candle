@@ -1061,8 +1061,8 @@ impl BatchedEngine {
                 // counts as a device array too.
                 let (comp_idx, comp_cnt) =
                     super::super::comp_idx::build(&offsets, &cnts, max_sel, &dev, generation)?;
-                // Explicit per-slot query position (the decode kernel no longer
-                // derives it from the writer slice, so the windowless slot works
+                // Explicit per-slot query position (the decode kernel does not
+                // derive it from the writer slice, so the windowless slot works
                 // and the compressed causal guard has a reference). Hoisted
                 // above the layer loop — wave-fixed.
                 let q_pos_dec = q_pos_dec_t
@@ -1606,8 +1606,8 @@ impl BatchedEngine {
             drop(s_prefill);
             // Phase D — glue attention: each glue row attends its causal
             // window at its TRUE position, keys read from the arena (its own
-            // island included — scattered in phase A). Compressed selection
-            // and the compression-seam fold are step-7 scope; the corpus
+            // island included — scattered in phase A). A glue row takes no
+            // compressed selection and no compression-seam fold; the corpus
             // state does not absorb glue tokens.
             let s_glue_attn = span_if(!glue_seqs.is_empty(), "deepseek:glue_attn");
             for (gi, _seq) in glue_seqs.iter().enumerate() {

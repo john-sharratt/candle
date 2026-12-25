@@ -1,9 +1,8 @@
 # Builds that a planned restart never cuts short
 
-A build is the slow part of every deploy, and today almost anything that
-restarts a process on its machine kills it. This design makes the planned
-path work: a deploy, a certified install, a restart through keep or through
-the cluster's own commands. A planned restart of a process that runs builds
+A build is the slow part of every deploy, and a restart of the process it
+runs in kills it. The planned path does not: a deploy, a certified install, a
+restart through keep or through the cluster's own commands. A planned restart of a process that runs builds
 waits for the deploy build that is running, sets other runs aside to run
 again afterwards, and hands the queue to the process that comes up next.
 Builds run one at a time on each machine, and trials of other services run
@@ -20,6 +19,10 @@ the runs queued behind it. Nothing here tries to survive that.
 On 2026-11-17 a push to battle-cities `main` started a deploy on BlackWorld.
 The build died partway through, because a `motherd` trial on the same machine
 restarted the process the build agent runs in.
+
+*The table describes the code as it stood that day. `JOBS_WAIT`, `jobs_ended`,
+`deploy.rs`'s `drive` and the agent file's `slots:` are not in the tree; they
+are named as the record of the causes, each of which §2–§8 removes.*
 
 | # | Cause | Where |
 |---|---|---|
@@ -49,7 +52,8 @@ listings never take the slot.
   (`cluster/src/gateway/agents.rs`), so a worker's test goes to another machine
   while BlackWorld builds or holds. A deploy names its machine and waits its
   turn.
-- `slots:` leaves the agent file.
+- The agent file has no `slots:`, and one that names it is refused
+  (`agent/src/config.rs`).
 
 ## 3. The hold
 
@@ -60,8 +64,8 @@ first. It answers at once with a handle, and the handle says when the hold has
 1. **The queue stops.** No run starts from it.
 2. **The running run is dealt with by what it is.**
    - A deploy build is waited for until it has staged and asked keep for its
-     trial, at most `build_hold_mins` (the agent file; 20 minutes, to be set
-     from a measured motherd release build on BlackWorld, §10). A deploy still
+     trial, at most `build_hold_mins` (the agent file; 20 minutes by default,
+     `agent::config::BUILD_HOLD_MINS`). A deploy still
      going then is killed with the process.
    - Any other run, a test or a build that is no deploy, is stopped at once and
      put back at the head of the queue, under its own id. It runs again from
@@ -101,7 +105,7 @@ stops the process serving:
 | Restart | Where it holds |
 |---|---|
 | a certified install | `install_tick` (`cluster::upgrade::runtime::builds`), once it has found its target and that it is not stranded, and before it takes its leases. The tick **does not wait**: it asks for the hold, says `waiting for builds: …` as its step, and returns, so the upgrader's other ticks (announcing, certifying, fetching) carry on. A later tick that finds the hold drained goes on to the leases, and the hold stands through any wait for them, so the queue is held and a run set aside once, not on every tick. A tick that finds the target gone or stranded, or an install that does not start, lets the hold go. The leases (`LEASE_TTL`, never renewed) are therefore only ever taken with nothing left to wait for |
-| a standalone agent's install | the same `install_tick`: the agent runs the cluster's upgrader. `JOBS_WAIT` goes |
+| a standalone agent's install | the same `install_tick`: the agent runs the cluster's upgrader, and its install (`agent/src/install.rs`) is asked only once the hold has drained |
 | the cluster's `restart` and `shutdown`, and npcd's relaunch | the host's stopping path (`host/src/run.rs` `leave`), which holds and waits for it to drain before it drains the tenants, showing `Waiting for builds` as its step. An install that already holds is joined, not waited on twice. A Ctrl-C at the console waits for nothing |
 | keep's `/restart`, `/stop`, `/accept`, a trial by hand, a trial from the cluster | keep's supervisor thread, in `restart`, `hold`, `accept_build` and `apply` (`keep/src/main.rs`, `keep/src/hold.rs`), immediately before each calls `stop`, through `POST /v1/agent/hold` on the service's `agent:` address (§5) |
 
@@ -113,7 +117,7 @@ stops the process serving:
   to the supervisor. A person forcing a restart wants it now. The cluster's
   install always sends `FORCE_HEADER`, and has already held in `install_tick`.
 - **keep's cluster answers do not wait out a hold.** Its trial route answers
-  once the trial is on the board, as it does today. Its service route answers
+  once the trial is on the board. Its service route answers
   with the request's end when that comes within 25 s, and otherwise `202`,
   accepted, the request going on and its end read from keep's state
   (`keep/src/remote.rs`). The gateway's request timeout is never reached.
@@ -161,7 +165,7 @@ the restart is answered after it.
   without a restart takes its park back the same way.
 - keep refuses `/exit` while it holds a park, unless forced.
 - While the agent is down, `job_status` on one of its runs answers that its
-  agent is restarting and to ask again, where it now says the run is not found.
+  agent is restarting and to ask again.
 - A run whose overlay carries chains is parked without them. The new process
   lacks them and refuses it as `JobError::Missing`, as a run naming an unknown
   chain is refused today. Its caller, a worker's call, ended with the old
@@ -180,24 +184,23 @@ A trial that then asks this same process for a hold does not wait on the run
 that asked for it.
 
 - The trial goes on keep's board under the deploy's id, `<node>:<id>`
-  (`board.rs`), which the agent writes from its node and the run's id, as
-  `service_deploy` does today. The run records what came of it
+  (`board.rs`), which the agent writes from its node and the run's id. The run
+  records what came of it
   (`JobView::tried`: asked, or refused with keep's reason), so `job_status` on a
   refused trial says why.
 - The build is handed off before the slot is free, so a hold that waits for a
   deploy waits for its handoff too. Cause 3 is gone.
-- `deploy.rs` `drive` and its `tokio::spawn` are removed. `service_deploy`
-  submits the build with `deploy` set and answers as it does now.
+- No task in zend follows the build to ask keep. `service_deploy` submits the
+  build with `deploy` set and answers with the deploy's handle.
 - **A motherd deploy.** The trial keep starts asks motherd for a hold. A queued
   run that took the slot in the moment between the handoff and that hold is not
   a deploy, so the hold stops it before it can stage anything (§3), and the
   trial goes on. That includes the `connector_job` of a later deploy: stopped
   minutes before it could overwrite `keep/stage/mcp.exe`. From then on the
-  deploy is followed on keep's board (`service::resolve`, `service::trial_in`),
-  as it is today.
+  deploy is followed on keep's board (`service::resolve`, `service::trial_in`).
 - The daemon's deploy keeps `connector_job` ahead of it on the same agent. With
   the queue in the order runs came, the connector is staged before the daemon's
-  trial starts, as today.
+  trial starts.
 
 ## 8. A new process starts its queue once it is serving
 
@@ -217,7 +220,7 @@ takes its park back from keep when the line is printed.
   of another branch there briefly serves that branch's site. That is its own
   change, with the site-only deploy rule, not this one.
 
-## 10. Landing it
+## 10. Tests and configuration
 
 Everything is in candle. The tests sit beside the code:
 
@@ -230,34 +233,21 @@ Everything is in candle. The tests sit beside the code:
 | §7 handoff | `agent`, `keep`, `zend` | keep's local `/trial` puts the trial on the board and answers before it switches; a deploy run asks keep before it frees the slot; a refusal is recorded on the run |
 | §8 serving | `agent`, `host` | no run starts before the process prints `PROOF`; the park is taken back once it has |
 
-**Rolling it out**, in this order:
+**Where each machine is configured:**
 
-1. **keep on each machine first**: `/exit` onto the new `keep.exe`. keep's
-   services keep running and the new keep adopts them. Its file gains `agent:`
-   on the services that run builds:
-   - BlackWorld: `keep/keep.yaml`, `motherd`, in the repository;
-   - WhiteWorld: `C:\prog\keep-local.yaml`, `motherd` (`192.168.1.3:8081`),
-     edited on the machine.
-2. **The agent files** lose `slots` **before** the new build starts on each
-   machine: an agent file is read with unknown keys refused, so a `slots:` left
-   in one stops the new build's start, and one that names `build_hold_mins`
-   stops the old build's. The file read is the one in the checkout keep runs
-   the service from (`D:\prog\candle` on BlackWorld), which a deploy does not
-   update: that checkout is pulled first. On 2026-11-18 the first deploy of this
-   was rolled back in 2.2 s for a `slots:` still in it. Each leaves
-   `build_hold_mins` out, taking the default,
-   until the old build is gone everywhere. `motherd/agent.yaml` (BlackWorld) and
-   `motherd/agent.laptop.yaml` (AlienWorld) are in the repository;
-   `C:\prog\agent-local.yaml` (WhiteWorld) is edited on the machine, and
-   AlienWorld's checkout pulls its file. The default, `BUILD_HOLD_MINS`, is set
-   from a measured
-   `cargo build --release -p motherd -p mcp` on BlackWorld's agent, from a warm
-   cache: the longest normal deploy build plus a margin, 20 minutes unless the
-   measurement says otherwise.
-3. **motherd on BlackWorld, while its agent is idle.** The process that brings
-   this is the last one with no hold, so it kills whatever is running when it
-   goes. Check `job_list` on BlackWorld's agent first, and deploy when it shows
-   nothing running. The other members take it through certification, and their
-   installs hold from then on.
-4. **The standalone agent on AlienWorld** takes the new build when the floor
-   rises, as it does today, and holds from then on.
+- **keep's file** names `agent:` on the services that run builds:
+  - BlackWorld: `keep/keep.yaml`, `motherd`, in the repository;
+  - WhiteWorld: `C:\prog\keep-local.yaml`, `motherd` (`192.168.1.3:8081`),
+    edited on the machine.
+- **The agent files** name no `slots`, and leave `build_hold_mins` out, taking
+  the default, `BUILD_HOLD_MINS`: 20 minutes, the longest normal deploy build
+  (`cargo build --release -p motherd -p mcp` from a warm cache) plus a margin.
+  An agent file is read with unknown keys refused, so a key the running build
+  does not know stops its start: on 2026-11-18 the first deploy of this was
+  rolled back in 2.2 s for a `slots:` still in the file. The file read is the
+  one in the checkout keep runs the service from (`D:\prog\candle` on
+  BlackWorld), which a deploy does not update: that checkout is pulled before a
+  deploy that changes the file's keys. `motherd/agent.yaml` (BlackWorld) and
+  `motherd/agent.laptop.yaml` (AlienWorld) are in the repository;
+  `C:\prog\agent-local.yaml` (WhiteWorld) is edited on the machine, and
+  AlienWorld's checkout pulls its file.

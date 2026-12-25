@@ -1,6 +1,6 @@
 # Zend: Ingesting Branches
 
-**Status:** Built and unit-tested (§11). Not yet run against the live daemon: the end-to-end pass over a real model is `zend/tests/zen_code_phase12_smoke.rs` (ignored, loads the model).
+**Status:** Built, unit-tested (§11) and running in the live daemon.
 **Scope:** How the `repo_map` and `code_reading` layers are populated from the branches origin holds rather than from a repository's folder; how a change on origin is noticed within seconds without being rate-limited; how an ingested unit is keyed by its content so a branch moving forward re-reads only what changed; and how a conversation retrieves only the ingested content that matches its own base.
 
 It replaces the folder walk of `docs/zend_workspace_execution.md` §5.1 and refines §4.1 (which commit a conversation pins) and `docs/zend_git.md` §7.8–§7.9.
@@ -11,7 +11,7 @@ It replaces the folder walk of `docs/zend_workspace_execution.md` §5.1 and refi
 
 Every repository in the workspace whose record is on `origin` (`docs/zend_git.md` §7.8) is ingested **from its branches as origin holds them**: each `refs/remotes/origin/*` ref the ingest's whitelist names (§3.1), read in place, with no local branch made for any of them and nothing written to the checkout. Origin is imported by one member per repository, the holder of the lease `git/<repo>`, which fetches through an agent every 15 s and publishes what moved to the substrate's log; every member learns the new tips by replication, and a record branch that moves wakes the ingest worker (§4, `docs/substrate_git.md` §5). No member probes origin of its own.
 
-The ingest lists each branch tip's tree (one `ls-tree` per distinct tree, no file contents read), filters it by the same rules the folder walk used, and derives the units the two layers ingest. **A unit is keyed by what it shows, never by the commit it was found on.** A file's key is its repository, its path and its **blob id** — git's own hash of exactly the bytes `file_read` returns. A folder's key is a hash of its listing — the entries on its first page and how many it holds — and the blob ids of the files whose content its turns show. A commit only says where to read a unit's bytes from. So a branch moving forward re-ingests only the paths whose blob changed there; a file untouched since an older commit is never read again; and the same file on twenty branches is one conversation.
+The ingest lists each branch tip's tree (one `ls-tree` per distinct tree, no file contents read), filters it by the same rules the folder walk used, and derives the units the two layers ingest. **A unit is keyed by what it shows, never by the commit it was found on.** A file's key is its repository, its path and its **blob id** — git's own hash of exactly the bytes `file_read` returns. A folder's key is a hash of its listing — the entries on its first page and how many it holds — and the blob ids of the files whose content its turns show. A commit only says where to read a unit's bytes from. So a branch moving forward re-ingests only the paths whose blob changed there; a file untouched since an older commit is never read again; and the same file on twenty branches is one record of the knowledge base.
 
 Whatever is ingested but no longer found on any whitelisted branch is tombstoned. A conversation retrieves only the ingested units whose keys its own base holds, so it never reads another branch's version of a file, and a conversation pins **origin's copy** of its branch — the same copy the ingest covers.
 
@@ -96,7 +96,7 @@ The walk's output is a **corpus**: every distinct `code_reading` unit and every 
 
 ## 6. Content keys
 
-Every key carries a **version** (`KEY_VERSION`, `branch_ingest/keys.rs`, now 6):
+Every key carries a **version** (`KEY_VERSION`, `branch_ingest/keys.rs`, now 9):
 the version of what a unit's turns say beyond its content — the calls and
 responses rendered around it. A change to that rendering bumps it, which re-reads
 every unit: each new key is queued, the old conversation stays readable until its
@@ -108,7 +108,14 @@ part as a fenced block, its lines numbered from `+1`, and reads a file by
 version 5 seals every unit that is not a priming-chain link behind the system
 prompt alone, never parented on the chain (`docs/zend_workspace_execution.md` §6);
 version 6 names a part's `scope` only for a part with a label of its own, so no
-paragraph opens on its first line cut at 72 characters and marked `…`. A
+paragraph opens on its first line cut at 72 characters and marked `…`;
+version 7 makes a unit the knowledge base's members, prefilled and never
+decoded, in place of a reading conversation of tool turns
+(`docs/provenance_system_collection.md`); version 8 makes a file the knowledge
+base's sections, each the parts a `file_read` of its range returns
+(`docs/placed_section_layout.md` §3.5c); version 9 makes a section its parts
+alone — no heading, closing line or cut marker — carved as an author divides
+the file (`doc_units::carve`). A
 file unit records the file's line count (`lines`), which the working set checks
 the chain's reads covered before it serves the reading.
 
@@ -133,7 +140,7 @@ The key is known from a tree listing alone. Deciding whether a file is ingested 
 
 ### 6.2 A folder
 
-A folder's key is `v<version>:` and then the hash below. A folder's turns show its listing (`file_list`'s first page, and how many entries the folder holds) and the manifest hint in its request (`(crate: candle-nn)`) — nothing else. The chain is one `file_list` round-trip and the summary; no file of the folder is read, so no file's content is part of what it shows (`repo_scan/render.rs` records why a README/module-doc read was removed). The listing is what `file_list` shows, not what the layer reads: every file and subfolder but hidden ones, a `LICENSE` or a `kernels/` folder as much as a `.rs` file. Its key is the SHA-256, in hex, of:
+A folder's key is `v<version>:` and then the hash below. A folder's turns show its listing (`file_list`'s first page, and how many entries the folder holds) and the manifest hint in its request (`(crate: candle-nn)`) — nothing else. The folder is sealed into the knowledge base as its listing (`repo_scan/process_dir.rs`); no file of the folder is read, so no file's content is part of what it shows. The listing is what `file_list` shows, not what the layer reads: every file and subfolder but hidden ones, a `LICENSE` or a `kernels/` folder as much as a `.rs` file. Its key is the SHA-256, in hex, of:
 
 ```
 v<version>\n        the key version, `v2`
@@ -147,7 +154,7 @@ the last present only when one of the folder's manifests gives a hint — the fi
 
 ### 6.3 Where the keys are kept
 
-On the unit's conversation, as metadata: `content_key` (the key), plus `path`, `blob` and `lines` (the line count `file_read` reports for it) for a file, `dir` for a folder, and `kind`. `branches` names every branch whose tip holds the unit's version, the default branch first — the walk collects it as it meets the unit on each tip. It is not part of the key: it is written when the unit commits and rewritten by each pass whose walk finds a different set (`branch_ingest/tie.rs`), since branches move without the content changing. A file's conversation also records `commit`, the commit it read the file at: written once and never moved, since it names the version the conversation holds. A pass gives one committed without it a commit the walk found holding the same blob. The substrate viewer's layer view shows `commit` on a file's row — a file's version is shared across branches, so its commit is what tells two readings of one path apart — and `branches` on a folder's row. `path`/`dir` is written when the conversation is created and `content_key` only once its ingest succeeds, so a conversation with the first and not the second is a partial. An attempt that fails retires its own conversation; one a crash left is retired at boot, before any pool runs — a pool never retires another's, since an attempt in flight carries exactly the same metadata. A conversation from before this design has no `content_key` and is retired the same way, uploads included: without a key it is in no conversation's scope (§8.2).
+On the unit's **file record** (`candle_conversation::files::FileRecord`, `zend/src/files/records.rs`): a custom object under `files/{path}@{blob}` holding `content_key` (the key), `path`, `blob`, `unit` (a file's text or a folder's listing), `lines` (the file's line count), `lang`, `branches`, and the sections the unit was sealed as, each named by its content address. `branches` names every branch whose tip holds the unit's version, the default branch first — the walk collects it as it meets the unit on each tip. It is not part of the key: it is written with the record, and a file's is rewritten by each pass whose walk finds a different set (`code_read::retie_records`), since branches move without the content changing. A record is written only once every section of its unit is sealed, and it replicates as one object, so a record is a unit the knowledge base holds: there is no partial to tell apart (`code_read/chains.rs`). An attempt that fails writes no record and leaves the earlier version's in place.
 
 ---
 
@@ -158,7 +165,7 @@ On the unit's conversation, as metadata: `content_key` (the key), plus `path`, `
 ### 7.1 Live, committed, queued
 
 1. **Live** — the corpus's keys (§5), in two lists: **ingest**, within the scope and the depth bound — what the layer reads — and **retain**, the same scope at full depth — what the layer keeps. Every ingest key is a retain key: a unit's key does not depend on the bound (a folder's listing and hint are the same whatever depth it is walked to), so the full-depth walk finds exactly the keys a deeper pass ingested.
-2. **Committed** — every live conversation of the layer carrying a `content_key`; for `code_reading`, only one whose chain **finished** (`candle_conversation::chain_health`). A file's key is written once its conversation stops calling tools, which is not the same as answering: a read cut off mid-deliberation, with no tool call and no summary, carries the key all the same. Such a chain is not committed, so its key is queued again; its conversation is deferred like a dead key's (§7.2) and retired once the rebuild commits. The resume snapshot and the working set's coverage check read the same predicate (`zend/src/code_read/chains.rs`).
+2. **Committed** — every file record of the layer (`code_read::committed`, `repo_scan/committed.rs`). A record is written only once every section of its unit is sealed (§6.3), so each one is whole.
 3. **Queued** — ingest keys not committed, in corpus order.
 4. **Dead** — committed keys not retained.
 
@@ -172,11 +179,11 @@ A repository whose branches could not be read this pass — a folder with a `.gi
 
 ### 7.3 Ingesting a unit
 
-A file's hidden conversation and a folder's chain run exactly as before (`code_read`, `repo_scan`) with one change: the tools they call read **the commit the unit was found on**. The unit's conversation is given a file set whose store for its repository is pinned to `at` (`RepoFiles::fresh_at`), so its `file_read` and `file_list` return that commit's bytes — the bytes the key names. A folder's manifest hint is read from its blob.
+A unit is sealed into the knowledge base (`code_read/process.rs`, `repo_scan/process_dir.rs`). Its text is read at **the commit the unit was found on** — a file set whose store for its repository is pinned to `at` (`RepoFiles::fresh_at`), so the bytes are the ones the key names — cut into sections, and sealed as members of the system prompt's `files` collection (`files::ingest::ingest_text`). The text is prefilled, never decoded; only the summary in a section's header is written by the model (`docs/section_scaffold.md`). A folder is sealed as its listing.
 
-Before a file's conversation is minted, its blob is sniffed; a binary file is skipped and its key remembered for the life of the process, so it is not read again — and from the next pass on it is not a unit at all, so an older version of its path does not wait on it as a replacement.
+Before a file is sealed, its blob is sniffed; a binary file is skipped and its key recorded in the substrate (`code_read::binary_mark`), so no later pass, restart or member reads it again — and from the next pass on it is not a unit at all, so an older version of its path does not wait on it as a replacement.
 
-On success the conversation's `content_key` is written, which commits it and marks the retrieval index stale (§8.2); then each other committed conversation of the same path (or folder) whose key is dead is tombstoned. Conversations of the same path with a live key — the file as another branch holds it — are left alone, and so are those with no key yet: another worker's attempt at the file as another branch holds it. A key that cannot be written leaves the attempt uncommitted, and it retires its own conversation.
+On success the unit's record is written (§6.3), which commits it and marks the retrieval index stale (§8.2); then each other record of the same path (or folder) whose key no branch holds is retired, and the members only those records named are released (`files::replaced_members`). Records of the same path with a live key — the file as another branch holds it — are left alone. A record that cannot be written leaves the attempt uncommitted and the earlier version placeable. A file another member holds the lease of is left for that member, whose record replicates (`ingest_lease`); a record this process has not sealed — written before a restart, or by another member — has its members restored from their streams.
 
 ---
 
@@ -235,7 +242,11 @@ zend/src/
     units.rs          folder units from a listing
     manifest.rs       manifest hints from bytes
     plan.rs           live, committed, queued, dead (§7.1–§7.2)
-  code_read/lines.rs  a file's line count, as file_read reports it (§6.3)
+    monitored.rs      the branch whitelist (§3.1)
+    ignore.rs         the ignore patterns (§5)
+  code_read/          a file sealed and recorded (§7.3)
+  repo_scan/          a folder's listing sealed and recorded (§7.3)
+  files/records.rs    the file records (§6.3)
   retrieval_scope.rs  a conversation's scope; the lazy rebuild (§8.2)
   retrieval_scope/
     index.rs          committed keys to timelines

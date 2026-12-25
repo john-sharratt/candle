@@ -344,7 +344,7 @@ pub(super) mod tests {
     /// for the rest of the sequence. Measured at a constant +5 against a 5-token
     /// block, on a full accept as much as a partial one.
     ///
-    /// So `commit_generated` may only mark, and the cut lands when the caller
+    /// So `push_committed` may only mark, and the cut lands when the caller
     /// says the K/V is final.
     #[test]
     fn a_commit_marks_the_cut_and_the_flush_takes_it() {

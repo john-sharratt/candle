@@ -17,16 +17,17 @@ Sizes marked *est.* are from type layouts, not measured.
 
 `payload_needed` (`persistence/recovery.rs`) and the walker
 (`persistence/walker.rs`) skip the payloads of `Chunk`, `Tokens`, `Snapshot`,
-`BranchCheckpoint`, `TurnIndexPage`, `VfsEvent`, `Blob` and the singletons.
-Everything else is read whole.
+`BranchCheckpoint`, `TurnIndexPage`, `VfsEvent`, `Blob`, `WideQSig`,
+`ProjectionEvents`, `DedupCodes` and the singletons. Everything else is read
+whole. O1 is built (§1.1); its row records the cost it removed.
 
 | # | Cost | Where | Scales with | Change |
 |---|---|---|---|---|
-| O1 | `WideQSig` and `ProjectionEvents` payloads read and held whole per stream: **16.0 GB measured** (`held_payload_bytes`) | `substrate/loading.rs` → `apply_wide_q_sigs` / `apply_projection_events`; `StreamRuntime.{wide_q_sigs, projection_events}` | per token × heads (sigs); per projection (events) | Located, not held, as `TurnIndexPage` is: the substrate keeps the record's location and the facts a scan reads every pass — a window's token count, width and fold, parsed from the record's head; an events digest decoded on first use. Bytes are read from the log when an upload, a host scan or a reader needs them. A blob sealed in this process is held until it is durable, then settles to its location. |
+| O1 | `WideQSig` and `ProjectionEvents` payloads read and held whole per stream: **16.0 GB measured** (`held_payload_bytes`) | `substrate/apply_records.rs` `apply_wide_q_sigs` / `apply_projection_events`; `StreamRuntime.{wide_q_sigs, projection_events}` | per token × heads (sigs); per projection (events) | Located, not held, as `TurnIndexPage` is: the substrate keeps the record's location and the facts a scan reads every pass — a window's token count and stamp, parsed from the record's head (`SigHead`); an events digest decoded on first use. Bytes are read from the log when an upload, a host scan or a reader needs them. A blob sealed in this process is held until it is durable, then settles to its location. |
 | O2 | The scheduler's replay reads **every turn's `Tokens` record** from disk, one random read a turn, and keeps a `Vec<u32>` a turn for the process | `projection/resolver/log_reconstruct.rs`, `persistence/resume/recover.rs` `recover_turn_meta` | turns (reads); tokens (RAM) | Token ids are read when a turn is projected or cold-loaded, from the location the stream already holds. |
 | O3 | Turn text held twice: the decoded `TurnDecl` in `StreamRuntime.decl`, and a clone moved into `TurnPart.layout` | `persistence/resume/recover.rs` `recovered_turn_decls`; `log_reconstruct.rs` | text bytes | One shared `Arc<[TurnSegment]>`. |
 | O4 | The chain path fetches every metadata payload of a segment into one `HashMap` before replaying any | `recovery.rs` `recover_with_sink`, `fetch_records_coalesced` | metadata bytes per segment | Fetch and replay in bounded batches, in append order. |
-| O5 | A compaction or adoption at open keeps a second copy of every in-RAM payload in `Rewritten.walked` | `persistence/compaction/rewritten.rs`, `compacting.rs` | metadata bytes | Keep locations; with O1 the large payloads are no longer in RAM to copy. |
+| O5 | A compaction or adoption at open keeps a second copy of every in-RAM payload in `Rewritten.walked` | `persistence/rewritten.rs`, `persistence/compacting.rs` | metadata bytes | Keep locations; with O1 the large payloads are no longer in RAM to copy. |
 | O6 | Custom objects held decoded as `serde_json::Value` (journal text, npcd accounts, world state) | `substrate/apply_records.rs` `apply_custom_object` | JSON size × `Value` overhead | Hold the encoded bytes; decode on read. |
 | O7 | npcd decodes every `Npc` record, superseded ones included, then re-reads every live character | `npcd/src/npcs/methods.rs` `load_reporting`, `caught_up` | characters × versions | Decode only the record `npc_locs` names, once. |
 
@@ -48,11 +49,11 @@ Everything else is read whole.
   the header names the same stream and identity; otherwise it reads the record
   by identity through the owner, which finds it wherever maintenance moved it.
   A read never runs on the owner's thread or inside a substrate edit.
-- **What scans read without the bytes.** A signature window's token count,
-  width and fold come from the record's first bytes, read once and memoized on
-  the stream (`sig_head`); its fingerprint is the stamp the substrate gave the
-  value when it was written, so a window is re-uploaded exactly when the value
-  changed. The events digest is decoded on first use and memoized, as before.
+- **What scans read without the bytes.** A signature window's token count and
+  stamp come from the record's first bytes (`SigHead`, `provenance/sig_window.rs`),
+  read once and memoized on the stream (`sig_head`); its fingerprint is the
+  stamp the substrate gave the value when it was written, so a window is
+  re-uploaded exactly when the value changed. The events digest is decoded on first use and memoized, as before.
 - **Maintenance and compaction** relocate a stored record raw, by location —
   the index-page stage generalised to every located per-stream record — and
   re-emit only what is held. `drop_segments` forgets a stored location into a
@@ -95,7 +96,7 @@ also held about five times.
 
 Largest first, each landed whole with its tests:
 
-1. **O1** — 16 GB of heap and most of the open's payload reads.
+1. **O1** — 16 GB of heap and most of the open's payload reads. Built (§1.1).
 2. **O2, O3, R1** — the replay's per-turn reads and the second text copy.
 3. **M1, M2** — the per-chunk copies and the accounting table.
 4. **R2–R5** — the 15 s maintenance walk and the per-pass scan.

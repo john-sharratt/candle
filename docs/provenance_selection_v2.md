@@ -1,11 +1,11 @@
-# Provenance selection, version 2: two phases, entirely on the GPU
+# Provenance selection, version 2: three phases, entirely on the GPU
 
 **Status: the three phases select the knowledge base live (2026-12-06).** The capture, the
 record, the pages, the IMMA scan and the robust-z normalisation run in production (§9.9); the
 lock, reverse attention and phase 3 on the card choose the knowledge base at each question's
 first reading, at the swept formulas (§9.10), and widen it by windows of the reasoning (§3.1). The other groups — the tool catalog, dialogue,
 repo_map — are still scored by phase 1's scan alone. It is built on the version-2 signature
-(`docs/provenance_signature_v2.md`) and replaces today's one-phase scan, host tally and host
+(`docs/provenance_signature_v2.md`) and replaces version 1's one-phase scan, host tally and host
 re-rank. The evidence:
 - `docs/results/provenance_hit_maps_2026-12-01.md` (§6 gathers the learnings);
 - `docs/results/provenance_rerank_2026-12-01.md`;
@@ -32,8 +32,8 @@ decode tokens. Each run has four steps:
    These three are fused into one ranking.
 
    **As measured (hit maps §7.7–§7.8):** the lock shortlists, reverse attention cuts the
-   shortlist to a handful of files, and **phase 3**, forward attention over those on the host from
-   the stored keys (§6.6), orders them into the budget.
+   shortlist to a handful of files, and **phase 3**, forward attention over those on the card from
+   their stored keys requantized to Q2_K (§6.6, §9.11), orders them into the budget.
 4. **Placement** (§8). The existing selector decides what enters the working set: a leaky belief
    (momentum at λ ≈ 0.5), a gate with hysteresis, and the group's budgets.
 
@@ -68,14 +68,14 @@ They live beside the model's KV factors, keyed by the model's identity (`ModelKe
 
 - **Every signature layer is a capture layer.** On a hybrid model that means an attention layer,
   because only attention layers have a Q. The MTP draft head is never one: a section stream's
-  last KV layer is the draft head (`key_reads::DRAFT_LAYERS`).
+  last KV layer is the draft head, and a model's capture layers leave it out (`sig_v2::models`).
 - **A model with no entry gets an approximation** from its capture layers `C`, sorted, the draft
   head excluded:
   - the answer layer is `C[round(0.3 · (|C| − 1))]`;
   - the top layers are `C[|C| − 2]` and `C[|C| − 1]`.
 
   On Qwen4Exp (`C` = 3, 7, …, 47) that gives L15, L43 and L47, which is the measured choice.
-- **The layers are stamped into every record** (`SigParams`, which replaces `FoldParams`). A
+- **The layers are stamped into every record** (`SigParams`). A
   scorer refuses a record taken under other layers, so a change of layers is a re-ingest, never a
   silent mismatch.
 - **The starting weights come from a quick sweep on a small subset**, not from priors:
@@ -151,7 +151,7 @@ phase 1, the locks and reverse attention, is therefore position-free on both sid
 rotation is applied or undone.
 
 One kernel reads them in place from the slot's R16 blocks through a descriptor table, with no
-gather and no host copy (`prov_probe_int8`, §9.2). Q and K sit side by side in every R16 dim
+gather and no host copy (`prov_probe_rows`, §9.2). Q and K sit side by side in every R16 dim
 group (K at byte 0, Q at byte 64), so the kernel serves both by an offset.
 
 - The question window's K is **held on the GPU for the turn** and never stored. Locks and
@@ -227,17 +227,18 @@ Nothing is learned ahead of it, and nothing comes from calibration time.
 - Each file's score is read as a **robust z among the files of its kind** (its extension) on
   this probe: `(x − median) / (1.4826 · MAD)` over the kind's files that scored above zero.
   - This is §3.3b of `docs/provenance_score_normalization.md` (`kind_z`), with a median and MAD
-    in place of the mean and SD, so a handful of loud files does not move the bar.
+    in place of the mean and SD, so a handful of loud files does not move the bar
+    (`normalization::robust_z::robust_band`).
   - A file that scored zero reads zero.
   - A group whose candidates have no extension (tools, dialogue, npcd) reads each candidate's
     robust z among all of the group's candidates on this probe.
-  - **A kind too small to have a spread is read against every kind**, as `kind_z` does today
-    (`MIN_KIND_SAMPLE` = 8). A kind with fewer than 8 scoring files is read against the scoring
+  - **A kind too small to have a spread is read against every kind**
+    (`MIN_SAMPLE` = 8). A kind with fewer than 8 scoring files is read against the scoring
     files of every kind together.
   - **A whole group with fewer than 8 scoring candidates has no z.** Its cut is the top `P_min`
     by raw score, and its band value (§8) is 0. Too little evidence clears no gate.
-  - The z goes onto the band through the normal tail, `1000 × −ln P(Z ≥ z) / ln 100`, as
-    `kind_z_band` puts it today. So 1000 still reads "1 in 100", and the selection's thresholds
+  - The z goes onto the band through the normal tail, `1000 × −ln P(Z ≥ z) / ln 100`
+    (`band_of_z`). So 1000 still reads "1 in 100", and the selection's thresholds
     keep their meaning (§8).
 - **This is the only normalisation, in every group.** The backgrounds learned from traffic
   (`docs/provenance_score_normalization.md` §3.1) are removed with the switch: the seal-time
@@ -682,15 +683,16 @@ the conversation stays on should stay placed.
 ## 9. Kernels
 
 **The aim is adjustments, not new machinery.**
-- The scan stays the IMMA kernel (`bdp_imma.cu`): the same tiling, the same chunk grid, the same
-  ballot dense-ranking, rank windows and global per-case accumulators.
+- The scan stays an IMMA kernel (`bdp_v2.cu`, in place of version 1's `bdp_imma.cu`): the same
+  tiling, the same chunk grid, the same ballot dense-ranking, rank windows and global per-case
+  accumulators.
 - What changes is how its operands are loaded and what its epilogue keeps. Five epilogues share
   one main loop.
 
-### 9.1 Capture: `prov_sign_pack` → `prov_sig_pack`
+### 9.1 Capture: `prov_sig_layer`
 
-Today it reads one sub-band's Q from an R16 chunk and writes a u64 of signs per token. Version
-2:
+Version 1's `prov_sign_pack` read one sub-band's Q from an R16 chunk and wrote a u64 of signs per
+token. `prov_sig_layer.cu`:
 - **Pass 1** runs per (32-token block, signature layer). A CTA of 8 warps covers the layer's 2
   heads × 4 palette bands. It writes:
   - the signs, each dim at its place in the model's importance order;
@@ -723,7 +725,7 @@ The model's importance order (dim → place) is in constant memory. Reordering c
 dim's sign and level are written to its place. The reads are the same as today, plus about two
 small passes over data already in registers. Capture is at seal, off the decode loop.
 
-### 9.2 Probe: `prov_probe_int8` (new, small)
+### 9.2 Probe: `prov_probe_rows`
 
 It reads Q or K (by offset) of the probe tokens at the signature layers from the slot's R16
 blocks, through a descriptor table. It writes int8 rows, each dim at its place in the model's
@@ -732,9 +734,9 @@ importance order as the gallery stores it, plus a scale per (token, layer).
 - A sibling expands stored version-2 records to int8 rows for stored probes, with each record's
   own scales (§3.2). The chunk exclusion's sample is its main user (§9.8).
 
-### 9.3 The scan: `bdp_imma_accum_kernel`
+### 9.3 The scan: `bdp_v2_accum_kernel`
 
-| Part | Today | Version 2 |
+| Part | Version 1 (`bdp_imma_accum_kernel`) | Version 2 |
 |---|---|---|
 | Gallery (B) operand | sign bits expanded to 0/1 bytes in registers, once per chunk | sign + level bits expanded to {−2, −1, 1, 2} in the same once-per-chunk expansion. A K-step's level bits sit at a fixed shift (rotary pairs in steps 0–1, singles in 2–3, fours in 4–7), so it is one more shift-and-mask per nibble |
 | Probe (A) operand | sign bits expanded to 0/1 into shared, once per tile | int8 rows copied into shared in the same fragment image: no expansion. 16 KB a tile, as now |
@@ -888,7 +890,7 @@ Each sample token's statistics are kept as a mergeable summary.
   converted block's, and a stored probe's, are expanded on the host from the records
   (`sig_v2::stored_rows`) — a few hundred tokens a selection.
 - **The scan is the GPU's alone.** With no arena a scorer scores every file zero; there is no
-  host scan, and a failed launch is logged. The tally is still the host's (§9.4 moves it to the device in phase 2).
+  host scan, and a failed launch is logged. The tally is the host's (`provenance::tally`).
 - **The normalisation is the robust z (§4.5), and the learned backgrounds are gone**
   (`normalization::robust_z`). Every competition reads its candidates on the probe at hand:
   the tool catalog among its members, a turn group among its exchanges (or files, under
@@ -896,9 +898,9 @@ Each sample token's statistics are kept as a mergeable summary.
   question window are read apart and max-fused on the band, and the fused band is cut to the
   pool, `Pool::START` (`z_cut` 0, 30–300); a candidate outside the pool reads 0. The seal-time
   `observe`, the collection, dialogue and ingest warm-ups, their load step and their status bars
-  were removed with the cache. The pool, cut on the host until §9.4 moves it to the device, is
-  phase 2's input once the locks and reverse attention are built; until then it bounds what the
-  selector is offered. The tool gate's 800/600 keeps its meaning on the band ("1 in 100") and is
+  were removed with the cache. The pool is cut on the host and bounds what the selector is
+  offered in the groups phase 1's scan scores alone; the knowledge base's locks and reverse
+  attention read the lock's own shortlist (§9.10). The tool gate's 800/600 keeps its meaning on the band ("1 in 100") and is
   re-measured with the rest of §10 step 8.
 - **Storage keeps its names.** The record type and the substrate's accessors are still
   `WideQSig` / `wide_q_sigs`; only the payload changed, to the PSV2 history.

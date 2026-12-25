@@ -192,7 +192,7 @@ pub(super) mod tests {
         assert_eq!(sub.resolve_turn_timeline(None, group), Some(first));
     }
 
-    // ── Phase 1: TreeNodeMeta + debug_id substrate APIs ──────────────────
+    // ── TreeNodeMeta + debug_id substrate APIs ───────────────────────────
 
     #[test]
     fn appended_turn_gets_default_tree_meta_as_normal() {

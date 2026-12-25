@@ -1,4 +1,4 @@
-//! Records who a resident turn is held for, and which of its tokens and fold
+//! Records who a resident turn is held for, and which of its tokens and layer
 //! groups it holds, so one reader's hold never frees another reader's turn.
 //!
 //! A holder only widens, so a turn held for one conversation and then read by
@@ -10,7 +10,7 @@
 
 use super::*;
 
-/// What a turn's upload holds: who for, which fold groups, which tokens.
+/// What a turn's upload holds: who for, which layer groups, which tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Held {
     pub(super) holder: Holder,

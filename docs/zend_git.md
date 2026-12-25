@@ -162,7 +162,7 @@ No secret is ever placed in the environment or on the command line. The SSH tran
 
 ### 4.5 Timeouts and failure
 
-Every invocation has a timeout: 30 s for local operations, 120 s for network ones. On expiry the whole process tree is killed — a Job Object on Windows (which also kills anything the job still holds when its handle closes), a process group on Unix — because `ssh` is a grandchild of `git push` and a hook or alias runs a shell. The call returns `GitError::Timeout { args, after }`. After a normal exit the tree is killed too, so a leftover grandchild holding the pipes cannot stall the read. A non-zero exit is classified (§6); stdout is parsed only after an accepted exit status.
+Every invocation has a timeout: 30 s for local operations, 120 s for a network call that only asks a remote something, and an hour for one that moves objects (§7.3). On expiry the whole process tree is killed — a Job Object on Windows (which also kills anything the job still holds when its handle closes), a process group on Unix — because `ssh` is a grandchild of `git push` and a hook or alias runs a shell. The call returns `GitError::Timeout { args, after }`. After a normal exit the tree is killed too, so a leftover grandchild holding the pipes cannot stall the read. A non-zero exit is classified (§6); stdout is parsed only after an accepted exit status.
 
 ### 4.6 Concurrency
 
@@ -232,6 +232,7 @@ enum GitError {
     NotARepository { dir: PathBuf },
     UnknownRevision { rev: String },
     NotABlob { object: String, kind: String },
+    BlobTooLarge { object: String, size: u64, limit: u64 },
     RefLocked { name: RefName },
     StaleRef { name: RefName, detail: String },
     CheckedOutBranch { branch: BranchName },
@@ -244,6 +245,8 @@ enum GitError {
     Timeout { args: Vec<String>, after: Duration },
     Io(io::Error),
     Unclassified { args: Vec<String>, status: Option<i32>, stderr: String },
+    Packs(String),                    // the substrate's packs could not be read or written
+    NoFolder { command: String },     // `git` asked of a repository read from the substrate
 }
 ```
 

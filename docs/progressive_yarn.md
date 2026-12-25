@@ -77,7 +77,7 @@ The GGUFs for these models carry no YaRN keys, because YaRN is opt-in upstream,
 so the parameters live with the model:
 
 - **A GQA preset names its schedule** in `ModelSpec.rope: RopePreset`
-  (`rope_schedule/preset.rs`): `ProgressiveYarn { l0, rungs }` for Qwen3 dense
+  (`rope_schedule/preset.rs`): `ProgressiveYarn { theta, l0, rungs }` for Qwen3 dense
   and the original Qwen3-30B-A3B (`RopePreset::qwen3()`), `FileStated` for
   Qwen2 and Hermes. The builder turns it into a `RopeSchedule` over the
   frequencies the loader built (`RopePreset::gqa_schedule`) and wraps the model
@@ -669,7 +669,7 @@ scorer's; that document carries the Q8_0 ones.
 > scorer, as it reads the key, at the key's position and the slot's rung.**
 
 This is also the reference's own structure: it caches raw keys and ropes them
-when read (`docs/qwen38_flash_next.md` §12.5). The CPU oracle already works this
+when read (`docs/archived/qwen38_flash_next.md` §12.5). The CPU oracle already works this
 way (`qsa.rs`), so the device path becomes structurally identical to it.
 
 **Nothing rotated is ever written:** not a page view, not a tail view, not a
@@ -918,7 +918,7 @@ Each round:
    32 rotation factors once before the loop, rather than per channel group, if
    the register budget allows it.
 5. **BF16 stored keys.** The reference caches its index keys in BF16
-   (`docs/qwen38_flash_next.md` §3.1). Halving the key's bytes halves the
+   (`docs/archived/qwen38_flash_next.md` §3.1). Halving the key's bytes halves the
    dominant L2 stream. This is a separate win, since rotation adds no L2 traffic
    on the fast path.
    - It is a numerical change to the index, so it is gated separately: top-k
@@ -1003,7 +1003,7 @@ start. `decode_page` always gave `roped_base = 0`.
   which wedged the first boot of this build on an unwiped substrate in
   "Prefilling tool sections".
 
-### 7.8 Comments this work corrected, and one it did not
+### 7.8 Comments this work corrected
 
 - `qsa_index_append.cu` names the gate that exists
   (`stored_rows_are_the_pooled_normed_unrotated_key`).
@@ -1011,14 +1011,13 @@ start. `decode_page` always gave `roped_base = 0`.
   is, with no rotation.
 - `latent_moe/paged/corpus_cache.rs`'s header says the rope bands are kept before
   rotation and rotated from the stored positions at read time.
-- **Open item.** `FloatGallery::keys` (`latent_moe/gallery/mod.rs`) is commented
-  "pre-RoPE", but DeepSeek's indexer keys are stored rotated: the wave sweep
+- `FloatGallery::keys` (`latent_moe/gallery/mod.rs`) is commented "already
+  rotated": DeepSeek's indexer keys are stored rotated, because the wave sweep
   keeps `icomp` roped (`latent_moe/wave/sweep_wave.rs`, via
   `Compressor::pool_and_norm` with a rotary cache).
   - DeepSeek's schedule is static, so this cannot bleed.
   - It is outside §7, which covers the Qwen4Exp QSA index; DeepSeek's indexer
     keys remain rotated.
-  - The comment still needs to say so.
 
 ---
 

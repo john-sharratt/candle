@@ -96,11 +96,9 @@ pub const CATALOG: &[AuthoringTool] = &[
         example: r#"{"name":"revise_relationship","arguments":{"entity_id":"hess","trust":-0.7}}"#,
     },
     AuthoringTool {
-        // `leave_intent`, not `set_intent` — the action catalog already has the
-        // latter, and the two catalogs must stay disjoint or a character's own
-        // decode could reach an authoring tool by name. The word is also more
-        // accurate: an episode *leaves* a character set on something, where a
-        // character *sets* an intent for itself in the moment.
+        // `leave_intent`: an episode *leaves* a character set on something.
+        // The two catalogs stay disjoint, or a character's own decode could
+        // reach an authoring tool by name.
         name: "leave_intent",
         writes: "agency",
         description: "A standing intention this episode left the character with — what they are \
@@ -230,8 +228,8 @@ fn admit(block: &str, out: &mut Parsed) {
         return;
     };
     // `arguments` is the model's own nesting. A call with none is a call with no
-    // arguments, not a malformed one — `set_intent` with nothing to set is still
-    // caught below by the required check.
+    // arguments, not a malformed one — `leave_intent` with nothing to leave is
+    // still caught below by the required check.
     let args = match obj.remove("arguments") {
         Some(Value::Object(a)) => a,
         _ => Map::new(),

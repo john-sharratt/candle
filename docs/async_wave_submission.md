@@ -334,6 +334,13 @@ work and stay: the telemetry sampler's NVML/sysinfo tick, the ops memory dump, a
 watcher's file-hash reconcile — `spawn_blocking` is the idiom for those, not a bridge
 to be removed.
 
+A turn's synchronous ends (§3.2) that wait on the scheduler between waves also run on
+the blocking pool, so they never park a runtime worker for a wave's length: a prose
+job's opening — taking its frame and opening its conversation (`engine/prose.rs`) — and
+a fork's wait for the snapshot its base turn sealed (`fork_continuing`,
+`engine/mind/fork.rs`). The decode itself is awaited. The substrate walks behind the
+layer views run on the blocking pool for the same reason (`engine/substrate_views.rs`).
+
 ### 3.7 zend
 
 zend converts on the same pattern, for the same reasons and one more: **the libraries
@@ -381,7 +388,7 @@ first, each green on its own; then 3–6 together as the npcd rewrite; then 7.)
    converted call site, the async variant of whichever engine round trip it awaits
    (§3.2's rule: the variant lands with its first caller).
 4. **Character tasks and the supervisor** (§3.4): the tick thread deleted, the due-heap
-   deleted, per-character tasks with heartbeat timers, cancellation on delete, restart
+   deleted, per-character tasks woken by their inboxes (no heartbeat), cancellation on delete, restart
    with backoff, ordered shutdown. World metronomes become interval tasks in the same
    step — it is the same conversion, and leaving them would keep the second scheduler
    family the step exists to remove.

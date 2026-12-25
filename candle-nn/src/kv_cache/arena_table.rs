@@ -415,7 +415,7 @@ impl PerHeadEntry {
 
 /// Per-head lookup table for kernel consumption.
 ///
-/// Separate from [`ArenaTable`] — this provides the kernel with per-head
+/// The only table: there is no per-arena one. This provides the kernel with per-head
 /// pointers, byte offsets, byte strides, and format tags so there is no
 /// derived stride arithmetic in the kernel.
 ///

@@ -74,7 +74,7 @@ pub(crate) struct Cost {
     /// engine to serving a decode at whatever residency this admission leaves.
     ///
     /// Not a cost, and it buys nothing: the decode's ground is still taken a
-    /// lease at a time, exactly as the note on `WaveFill::peek` insists. It says
+    /// lease at a time, exactly as the note on `Ground::admit` insists. It says
     /// only that a decode is coming, so the offer can be judged by the decode
     /// model as well as the prefill one.
     ///
@@ -125,9 +125,9 @@ impl Cost {
     /// The tier is not in this sum, and that is right *for this question*: it
     /// makes no region live, and it is released at phase 0 of the forward it
     /// was placed for. What this answers is "what does the allocator claim",
-    /// which is what [`super::super::prefill`]'s `buy_kv_ground` purchases —
-    /// region-granular, and rounded the same way, so the figure admission is
-    /// judged on and the figure admission purchases cannot drift.
+    /// which is what the turn's claims take as it runs — region-granular, and
+    /// rounded the same way, so the figure admission is judged on and the
+    /// figure the claims take cannot drift.
     ///
     /// It is **not** the answer to "what does the weight side lose": see
     /// [`Self::dislodged_bytes`].

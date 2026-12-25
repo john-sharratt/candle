@@ -234,7 +234,7 @@ impl WaveStats {
             seal_snapshot_ms = self.seal_snapshot_us / 1000,
             seal_sig_ms = self.seal_sig_us / 1000,
             seal_flush_ms = self.seal_flush_us / 1000,
-            // seal_sig split: host pointer-resolve / GPU kernel(HtoD+launch+D2H) / host fold.
+            // seal_sig split: host pointer-resolve / GPU kernel(HtoD+launch+D2H) / host assemble.
             prov_resolve_ms =
                 PROV_RESOLVE_US.swap(0, std::sync::atomic::Ordering::Relaxed) / 1000,
             prov_kernel_ms = PROV_KERNEL_US.swap(0, std::sync::atomic::Ordering::Relaxed) / 1000,

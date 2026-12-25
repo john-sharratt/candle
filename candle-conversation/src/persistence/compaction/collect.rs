@@ -304,11 +304,10 @@ pub fn collect_live_records(
     for (key, entry) in streams {
         let stream_id = key.stream_id;
         // Distillation degree for this turn's timeline (None = not distilled).
-        // Both modes drop the KV chunks (the bulk of the on-disk cost);
-        // ProvenanceOnly also drops tokens (keep sig + projections — the belief
-        // gallery reads only the sig), TextOnly also drops sig + projections
-        // (keep tokens — a plain read-only text record). Tombstoned timelines
-        // drop entirely, as before.
+        // Both modes drop the KV chunks (the bulk of the on-disk cost) and keep
+        // the tokens; ProvenanceOnly also keeps sig + projections (the belief
+        // gallery scores the sig), TextOnly drops them (a plain read-only text
+        // record). A tombstoned timeline drops entirely unless it is distilled.
         // An ORPHAN stream — no StreamDecl, and none coming — cannot have its
         // turn/section reconstructed on reload (reload rebuilds turns from
         // their decl), so every record it still owns — chunks, tokens, sig,

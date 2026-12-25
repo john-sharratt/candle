@@ -1,9 +1,9 @@
 //! The languages the ingest layers read, and the hint a manifest gives.
 
 /// Languages we recognise by extension — what the walker uses to decide a file
-/// is source at all, and what a `code_read` conversation reports as its
-/// `lang` tag.  Adding a language: add the enum variant and plug it into
-/// [`Self::label`] / [`Self::from_extension`].
+/// is source at all, and what a `code_read` job carries as its file's
+/// language.  Adding a language: add the enum variant and plug it into
+/// [`Self::fence_tag`] / [`Self::from_extension`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Rust,
@@ -94,13 +94,14 @@ impl Language {
     }
 }
 
-/// Optional structural hint surfaced on workspace-manifest files
-/// (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`).  Rendered
-/// inline next to the file name in the repo-map tree:
+/// Optional structural hint a workspace manifest gives its folder
+/// (`Cargo.toml`, `package.json`, `pyproject.toml`, `go.mod`).  Its words
+/// ([`Self::render`]) are part of the folder's content key
+/// (`branch_ingest::keys::dir_key`):
 ///
 /// ```text
-/// Cargo.toml (Cargo workspace root)
-/// package.json (name: my-app)
+/// Cargo workspace root
+/// name: my-app
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModuleHint {
@@ -127,10 +128,9 @@ pub enum ModuleHint {
 }
 
 impl ModuleHint {
-    /// Short parenthetical rendered into a directory's summarise request
-    /// (`Summarize the \`candle-nn/\` folder (crate: candle-nn) …`), so the
-    /// model knows a folder is a crate/package root rather than inferring it
-    /// from a `Cargo.toml` in the listing.
+    /// The hint in a few words (`crate: candle-nn`), saying a folder is a
+    /// crate/package root: what the folder's content key hashes
+    /// (`branch_ingest::keys::dir_key`).
     pub fn render(&self) -> String {
         match self {
             ModuleHint::CargoWorkspace => "Cargo workspace root".to_string(),

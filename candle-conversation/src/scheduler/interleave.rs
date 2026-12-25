@@ -71,8 +71,8 @@ pub(super) fn weight_zone_bytes() -> Option<u64> {
 /// It is netted **exactly** — see [`reserve_for`]: the load-time constant read
 /// here as well charged the tier and a first wave's K/V a second time.
 ///
-/// **Not the previous wave's published tier**, which is what would close the
-/// loop `prefill::WaveFill::budget` warns about — a bound that is its own
+/// **Not the previous wave's published tier**, which is what would close a
+/// loop — a bound that is its own
 /// decision's output has one fixed point, the narrowest wave that works. The
 /// standing tier is the wave already committed (its decodes and its held creep),
 /// a fact rather than a choice; the tier each *new* admission adds is charged
@@ -214,11 +214,12 @@ pub(super) fn reseed_achievable_weight() {
 /// three seconds a step — and the floor sits just above it.
 ///
 /// **It is a floor, not a target** — but it is a floor both kinds stand on.
-/// [`optimal_weight_bytes`] is what `promote_new_prefills` hands `WaveFill`,
-/// and the fill hands it to the planner as `WaveRate::reset`'s `floor_bytes`,
-/// so `judge_prefill` and `judge_decode` both refuse an admission that would
-/// land under it; the decode-start rule (`admit::gate::may_start_decode`)
-/// consults the same range separately.
+/// [`optimal_weight_bytes`] is what `Scheduler::admit_headroom` reads as
+/// `Headroom::zone_min`, and `admit_budget_terms` hands the planner the decode
+/// floor built on it (`WaveRate::reset`'s `decode_floor`; a prefill's floor is
+/// the expert cache's own minimum), so `judge_prefill` and `judge_decode`
+/// refuse an admission that would land under its floor; the decode-start rule
+/// (`admit::gate::may_start_decode`) consults the same range separately.
 ///
 /// That matters most for a prefill, whose price is dominated by one 160 MiB
 /// recurrent store: with the zone near the floor a prefill is refused for want

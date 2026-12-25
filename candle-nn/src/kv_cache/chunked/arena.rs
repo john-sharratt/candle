@@ -1064,7 +1064,7 @@ impl ArenaStorageState {
     /// Build a per-arena diagnostic row for every slot, sorted by index.
     ///
     /// `capacity` is the class's slot count. `active`, `free_list`, and `hwm`
-    /// are placeholders here — `backing.rs` patches them in from the
+    /// are placeholders here — `backing/arena_census.rs` patches them in from the
     /// [`ChunkGidPool`] (the authoritative per-slot owner) before exposing rows
     /// to callers.
     pub(super) fn arena_rows(&self) -> Vec<ArenaRow> {

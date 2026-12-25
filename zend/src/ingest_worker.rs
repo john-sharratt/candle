@@ -3,12 +3,11 @@
 //!
 //! Several things ask for a pass — startup, a record branch moving in the log
 //! (`crate::substrate_git`), a tool round that published a branch — and any
-//! of them can ask while another pass runs. `repo_scan`'s process-global
-//! pricing statics (`SCAN_KV_BASELINE` / `SCAN_LIVE_CONVS`, re-anchored once
-//! per pool call on the assumption that the call is one fresh,
-//! non-overlapping pass) and `ingest_report`'s last-write-wins publish are
-//! both sound only when passes never overlap. Serialising every pass behind
-//! one worker task is what makes that true.
+//! of them can ask while another pass runs. The process-global backlog
+//! counter (`crate::ingest_backlog`, written from inside the pools) and
+//! `ingest_report`'s last-write-wins publish are both sound only when passes
+//! never overlap. Serialising every pass behind one worker task is what makes
+//! that true.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

@@ -16,16 +16,13 @@ impl BatchedInferenceSession {
     /// to the free list. Returns arenas freed.
     ///
     /// Runs per-wave, and it is cheap: an arena release is a free-list push and
-    /// nothing more. It used to be neither. Releasing an arena unmapped its
-    /// slab, so this took the process-global arena-topology write lock — the
-    /// migrate's per-head table captured raw base pointers of every arena and
-    /// dereferenced them from a kernel with no lock held — and then paid a full
-    /// `device.synchronize()` to retire trailing kernels before the unmap.
-    /// A whole-device sync, every wave, on the sweep path.
+    /// nothing more. It takes no arena-topology lock and no whole-device
+    /// synchronise, which an unmap would need to retire trailing kernels that
+    /// hold raw arena base pointers.
     ///
     /// Under the reservation nothing unmaps: the region stays mapped at the
     /// same address forever and only changes which list names it. The wait that
-    /// genuinely is needed moved to where re-tenanting happens, in
+    /// genuinely is needed sits where re-tenanting happens, in
     /// `region_pool::claim_region`, where it is paid once per claim instead of
     /// once per wave.
     pub fn release_empty_arenas(&self) -> Result<usize> {

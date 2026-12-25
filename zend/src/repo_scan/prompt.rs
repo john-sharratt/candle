@@ -14,8 +14,8 @@ use candle_conversation::projection;
 use super::*;
 
 /// The shared system prompt every ingest layer frames on, wrapped in the
-/// engine's dialect markers. Used by `repo_map`, `code_reading` and the raw
-/// layers so all three read from one place.
+/// engine's dialect markers. Used by the raw layers (`crate::raw_read`), whose
+/// units are read on conversations of their own.
 ///
 /// **This text does not become K/V, and that is the point.** A conversation's
 /// prompt K/V is the schema's own content-addressed sections, laid onto its

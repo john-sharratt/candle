@@ -134,6 +134,9 @@ Year's Eve from 14:00 to 03:20, each clean; `--test mishaps` runs the mishaps; `
 plays a playlist through as listed (`docs/zenj.md` §5.4); `--test ascent` walks the ranking from
 the doors past midnight and New Year's Eve from 14:00 to 03:20 on the ranking, each clean, and —
 `-- --ignored`, with the gateway (`ZENJ_GATEWAY`) and ZenJ's key — the same nights with every pick
-asked of the real Zen, each answer in the schema's form, a request kept. `zenj simulate` runs a
-night and writes its timeline. Against rekordbox the same harness runs in real time with the real
-seams, and its timeline is compared with the simulated one.
+asked of the real Zen, each answer in the schema's form, a request kept; `--test measured` runs
+the party on the ranking's songs as rekordbox measured them — their own grids, keys and phrases
+(`docs/zenj.md` §5.2). A simulated night is run
+by these tests alone, each holding its `Outcome`. **Not built:** a `zenj simulate` command that
+writes a night's timeline, and the harness run in real time against rekordbox whose timeline is
+compared with the simulated one.

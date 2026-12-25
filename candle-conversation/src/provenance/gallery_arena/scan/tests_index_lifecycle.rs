@@ -186,9 +186,9 @@ pub(super) mod tests {
     }
 
     /// **Another conversation's upload leaves this index valid; a change to
-    /// one of its own turns does not.** The index cache used to be validated by
-    /// a device-wide generation, so ingest sealing unrelated turns rebuilt a
-    /// dialogue's whole index every reprojection. Skips without CUDA.
+    /// one of its own turns does not.** The index cache is validated per
+    /// turn, not by a device-wide generation, under which ingest sealing
+    /// unrelated turns rebuilds a dialogue's whole index every reprojection. Skips without CUDA.
     #[test]
     fn an_unrelated_upload_keeps_the_index_and_a_reseal_drops_it() {
         let device = match cuda_alone(0) {

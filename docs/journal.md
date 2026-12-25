@@ -32,6 +32,9 @@ which zend's coding sessions keep their journals with too
 | `npcd/.../state.rs` | per-character `JournalState`: the window cadence and the stranded turns, around a `Journal` |
 | `npcd/.../desk.rs` | `EngineDesk`: the question put to the live conversation and the real keep |
 | `npcd/.../section.rs` | `META_OF`: which conversation holds a character's journal |
+| `npcd/.../closing.rs` | `closing_entry`: the entry that closes a mission's chapter |
+| `npcd/.../text.rs` | the turns behind each entry, kept in the substrate for the character's `journal_read` and `journal_grep` |
+| `npcd/.../shelf.rs` | the journal those tools reach: the character's own |
 | `npcd/.../world.rs` | `Snapshot`: what the sim can say about a claim |
 
 The question of whether a stretch needs an entry at all is not here: it is the
@@ -240,8 +243,8 @@ Per character, on the `Inbox` beside the window and the day
 | `looked_to` | the last turn id a draft in flight was handed; set by `begin` |
 | `pending` | single-flight flag |
 
-The substrate is authoritative: the record in the character's day conversation's
-metadata (§6) is what the in-memory state is rebuilt from (`Minds::restore_journal`,
+The substrate is authoritative: the record in the metadata of the character's
+conversation, its trunk (§6; `docs/fork_and_merge.md` §11.3), is what the in-memory state is rebuilt from (`Minds::restore_journal`,
 `JournalState::restore`) when a character's loop first runs with an engine.
 **`restore` resets `covered_to` to 0**: the entries remember which window turns
 they covered, but the window's turn ids restart at 1 on every run of the daemon,
@@ -271,16 +274,17 @@ that includes the one not written.
 (`JournalState::strand`) **before** it clears the window, so a day's last stretch
 is still waiting afterwards and the guardian drafts it like any other.
 
-**Chapters: a new conversation with each mission.** A mission closed — reported,
+**Chapters: a closing entry with each mission.** A mission closed — reported,
 rejected or called off — turns the body's chapter (`Missions::chapter`, kept with
-the missions), and the conversation is named by day *and* chapter
-(`npc-<id>-day-<d>-chapter-<c>`), so the turn after a hand-in opens a new one;
-the window is not cleared, so the closing stretch is still journaled. Before that
-turn's persona is built, `Runtime::turn_chapter` keeps a **closing entry** written
-by the engine from the mission's record (`journal::closing`): what was asked, the
-document, how it was reported and the year it was worked in, as `Did:` lines. It
-is kept beside any draft in flight (`JournalState::keep_closing`). The journal is
-then what carries the work into the new conversation. A conversation that ran for
+the missions). The character's conversation is its trunk, which rolls with
+neither the day nor the chapter (`npcd/src/engine/mind/trunk.rs`), and the
+window is not cleared, so the closing stretch is still journaled. Before the
+next turn's persona is built, `Runtime::close_chapter` keeps a **closing entry**
+written by the engine from the mission's record (`journal::closing`): what was
+asked, the document, how it was reported and the year it was worked in, as `Did:`
+lines. It is kept beside any draft in flight (`Scheduler::journal_close_chapter`,
+`Journal::keep_closing`). The journal is then what marks the work as done in a
+conversation that goes on. A conversation that ran for
 hours had Makers telling each other there was nothing left to report, and every
 turn re-read it; the chapter ends with the work.
 
@@ -295,8 +299,10 @@ month's weeks into a **month**, a year's months into a **year**. The character
 writes each fold itself — one `journal_fold` call, a one-line `summary` and a
 detailed `digest` — and the entries folded leave the journal and their sections
 the conversation. A skip runs on only over a step, so after a fold a skipped
-stretch is only covered. A character keeps no text behind its entries, so the
-digest lives in the entry alone.
+stretch is only covered. The turns behind each entry are kept in the substrate
+for the character's `journal_read` and `journal_grep` (`journal/text.rs`, filed
+by `EngineDesk::keep`), and the text of the entries a fold took goes once the
+journal no longer holds them.
 
 **Nothing is kept twice** (`journal::repeats`). Between the check and the keep, a
 claim or intention that nearly repeats one held in the journal or earlier in the
@@ -333,9 +339,10 @@ window. While nothing has sealed, `journal_none` shows.
   see them go sweeps them too.
 * **Sections are the conversation's.** They are sealed and persisted with it and
   released when it is tombstoned (`tombstone_timeline`), so a journal is gone
-  exactly when its conversation is. A day roll-over or `retire_superseded`
-  tombstones the old day conversation; `prepare` writes the journal into the new
-  one on its first turn, so the journal is carried across days.
+  exactly when its conversation is. The trunk does not roll with the day, so
+  the sections stay where they sealed; when a change of frame opens the trunk's
+  next generation (`Minds::open_conversation`), `prepare` reconciles the journal
+  into it on its first turn.
 * **Sealed KV cannot be re-rendered at gather time**, so time is absolute, never
   "twenty minutes ago". The journal is one running list dated where the date
   moves (`Entry::when`): `14 Jun 2187, 14:00` above the first entry and above one
@@ -355,7 +362,7 @@ window. While nothing has sealed, `journal_none` shows.
 ### 6.1 The record a restart rebuilds from
 
 A submitted section's text cannot be read back from the substrate, so the same
-entries are kept as JSON in the day conversation's metadata: `journal.of`
+entries are kept as JSON in the conversation's metadata: `journal.of`
 (the character's id) and `journal.kept` (entries, open items, `next_item`,
 `covered_to`). A draft that ends with nothing to keep writes it too, through the
 `Desk`'s keep, so the coverage a skip moved is in the record; npcd restores
@@ -365,7 +372,7 @@ conversation's metadata, so tombstoning the conversation drops it.
 
 On first run with an engine, `Minds::restore_journal` finds the conversations
 with `journal.of = <npc id>` (tombstoned ones are excluded), takes the newest
-record and rebuilds `JournalState`. A rejoin reuses the same day conversation and
+record and rebuilds `JournalState`. A rejoin reuses the same conversation and
 resubmits the same names and text, which restores the sealed streams without
 prefilling them again.
 
@@ -444,8 +451,10 @@ log is in memory only and starts empty on each run.
   nothing starts a draft, so nothing is journaled except by the manual route.
 * A draft is asked on the character's own conversation, which reads the journal of
   that character and of no one else.
-* A crash after a day roll-over opens the new conversation but before its first
-  record write loses the journal the old conversation held.
+* A trunk that continues a conversation held per day and chapter retires it as
+  it opens; a crash after that and before the trunk's first record write loses
+  the journal the old conversation held. A new generation of a trunk loses
+  nothing: every generation is kept, its record with it.
 * No failure of the journal stops the character acting: every failure above ends
   in an `Abandon` that is logged, and the character's loop does not wait on a
   draft.

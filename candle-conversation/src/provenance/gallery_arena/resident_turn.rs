@@ -41,13 +41,13 @@ pub(super) struct ResidentTurn {
     /// often keeping it resident spares a re-upload (see [`eviction`]). `None`
     /// until a second scan has used it.
     pub(super) interval: Option<Duration>,
-    /// Non-zero while a scan is reading this turn's pages — the governor's
+    /// Non-zero while a scan is reading this turn's pages — every
     /// eviction skips pinned turns so it can never free a page an in-flight launch
     /// dereferences (a scan pins every turn it touches, then unpins after launch).
     pub(super) pinned: u32,
     /// Who it is held for, widened by every read ([`Holder::widen`]).
     pub(super) holder: Holder,
-    /// The fold groups its pages hold — the union of what its reads weigh
+    /// The layer groups its pages hold — the union of what its reads weigh
     /// (`docs/gallery_residency.md` §4).
     pub(super) groups: GroupSet,
 }

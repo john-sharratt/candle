@@ -131,7 +131,7 @@ pub const PINNED_PREALLOC_BYTES: usize = 64 * 1024 * 1024;
 /// the metadata bytes for decode; both regress on WC pages.
 ///
 /// `Option<ColdLoadBuf>` is a tri-state:
-///  - `None`: stager has been constructed but never allocated (legacy
+///  - `None`: stager has been constructed but never allocated (the
 ///    `::new()` path, unit-test-only).
 ///  - `Some(Pinned/Aligned)`: cuMemHostAlloc'd or aligned-heap fallback.
 pub struct ColdLoadStager {

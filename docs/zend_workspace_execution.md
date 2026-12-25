@@ -1,6 +1,6 @@
 # Zend: Workspace, Tooling and Execution Architecture
 
-**Status:** Workspace and tools built (§3–§4). Ingest (§5) reads the repositories' branches as origin holds them, as designed in `docs/zend_branch_ingest.md`; nothing ingests from a repository's folder, which is the sandbox's. The priming chain (§6) is built from the branches. The sandbox that runs tooling on one machine is built and wired into the daemon as `run_command` (`zend-vfs::sandbox`, §7.4); cluster execution is built as the `agent` crate (`tokera-agent`, or the same agent run in process by `motherd --agent`, configured by `motherd/agent.yaml`), not as the leased pool this document first designed — §7 and §8 say which parts of that design stand, which were replaced, and which are not built.
+**Status:** Workspace and tools built (§3–§4). Ingest (§5) reads the repositories' branches as origin holds them, as designed in `docs/zend_branch_ingest.md`; nothing ingests from a repository's folder, which is the sandbox's. Every folder and file is sealed into the knowledge base as placed sections, and the seed every conversation opens on (§6) is named from the branches. The sandbox that runs tooling on one machine is built and wired into the daemon as `run_command` (`zend-vfs::sandbox`, §7.4); cluster execution is built as the `agent` crate (`tokera-agent`, or the same agent run in process by `motherd --agent`, configured by `motherd/agent.yaml`), not as the leased pool this document first designed — §7 and §8 say which parts of that design stand, which were replaced, and which are not built.
 **Scope:** How zend serves several repositories as one workspace; how the model reads and changes code in them; how the base conversation is seeded with every repository; and how real tooling (cargo, node, python, tests) runs, on one machine and across a cluster.
 
 ---
@@ -57,7 +57,7 @@ Rules, enforced when the workspace is built (`zend-vfs/src/workspace.rs`):
 
 ### 3.2 The uploads repository
 
-The daemon adds `uploads` after the listed repositories (`zend/src/workspace.rs`) and creates its folder. The upload endpoint writes files there; the model reads them as `repo: uploads`. A manifest that lists a repository named `uploads` is refused. The uploads repository is never walked by the ingest layers and never part of the priming chain (§6) — uploads are ingested by the endpoint itself.
+The daemon adds `uploads` after the listed repositories (`zend/src/workspace.rs`) and creates its folder. The upload endpoint writes files there; the model reads them as `repo: uploads`. A manifest that lists a repository named `uploads` is refused. The uploads repository is never walked by the ingest layers and never part of the seed (§6) — uploads are ingested by the endpoint itself.
 
 ### 3.3 The workspace folder
 
@@ -76,7 +76,7 @@ Anything else in the folder — other checkouts, stray files — is outside ever
 
 | Form | Example | Used by |
 |---|---|---|
-| Workspace-relative key | `candle/zend/src/main.rs` | The walk, `repo_map` / `code_reading` metadata and resume hashes, uploads, the working set's reading lookups. |
+| Workspace-relative key | `candle/zend/src/main.rs` | The walk, the `repo_map` / `code_reading` file records and their content keys, uploads, the working set's lookups. |
 | `(repo, path)` | `repo: candle`, `path: zend/src/main.rs` | Every tool call and tool response. |
 
 A repository's folder is its name, so the key's first segment *is* the repository, and `zend/src/repo_path.rs::split` converts one form to the other. There is no second mapping to keep consistent.
@@ -91,7 +91,7 @@ github_token: ghp_...
 tavily_api_key: tvly-...
 ```
 
-`zend --secrets <path>` names another file for an operator who keeps it elsewhere; a named file that does not exist fails the launch. The daemon reads the file once at startup (`zend/src/secrets.rs`) into `zend_tools::state::Secrets`, which every tool context shares, and logs only which keys are set.
+`zend --secrets <path>` names another file for an operator who keeps it elsewhere; a named file that does not exist fails the launch. The daemon reads the file once at startup (`zend-tools/src/state/launch.rs`) into `zend_tools::state::Secrets`, which every tool context shares, and logs only which keys are set.
 
 The model cannot reach the file: the `file_*` tools mount only the listed repositories, resolve every path with its symlinks and junctions followed — so a link committed to a repository cannot lead out of it — and the code sandbox reaches nothing beyond those mounts. A file that is not private to the daemon's user is refused, as OpenSSH refuses a loose private key: on Unix one owned by another user, readable by others, or in a folder others can write to; on Windows one whose access list grants read to Everyone, Authenticated Users or Users. The web-search refusal the model reads never names the file. Values never pass through the process environment, so no child process inherits them, and `Secrets`' `Debug` output redacts them. Inside a repository, the VFS still refuses any path with a `secrets` segment, for the repositories that keep their own (`web/secrets/`); that is also why a repository may not be named `secrets`.
 
@@ -137,7 +137,7 @@ Because the enum is part of each tool's rendered definition, it is part of its c
 
 ### 4.4 Output
 
-- A `file_read` excerpt is headed `path in repo (page P of N, lines a-b of T):` — the same header the `code_reading` and `repo_map` ingests prefill, byte for byte.
+- A `file_read` shows a file in its parts, each a fenced block whose fence names the file as a workspace path, the part's anchor, its lines and its scope, and ends with one line naming the file, the lines the read held and the range to read next (`zend-tools/src/tools/file/render.rs`). A section of a file in the knowledge base is the same parts, byte for byte, without that closing line (`zend/src/files/sections.rs`).
 - `file_list` carries a top-level `repo`; its entries' paths are relative to it.
 - `file_search` and `file_grep` return `repos`: one group per repository with hits, in the manifest's order — `{repo, files: [path, …]}`, shortest path first within each, and `{repo, matches: [{path, line, text}, …]}`. Paging runs across the groups in that order.
 - `write` / `file_edit` / `file_delete` / `file_present` responses carry `repo`.
@@ -157,17 +157,17 @@ The `repo_map` and `code_reading` layers are ingested from every branch origin h
 
 ### 5.2 `repo_map` units
 
-One unit per directory holding walked files (`candle/`, `candle/zend/src/`, …) — every one inside a repository, since `file_list` lists inside one repository and there is no listing of the workspace itself. Each unit's prefilled call splits its directory into `repo` and `path` (`file_list {repo: candle, path: zend/src}`; a repository's root is `{repo: candle, path: ""}` — `path` is required, `""` naming the root), and the request names the folder with its repository.
+One unit per directory holding walked files (`candle/`, `candle/zend/src/`, …) — every one inside a repository, since `file_list` lists inside one repository and there is no listing of the workspace itself. A folder is sealed into the knowledge base as its listing — its immediate children at the commit it was found on, a folder ending in `/`, a file with its size — one section, and recorded as a file's text is (`zend/src/repo_scan/process_dir.rs`, `zend/src/files/listing.rs`). A listing is led by nothing; it is what a file is led by (§5.3).
 
 ### 5.3 `code_reading`
 
-A file's hidden conversation opens with ``Read the entire contents of `zend/src/main.rs` in the `candle` repository …``; the model decodes its own `file_read` calls, constrained to the repository enum, against the commit the file was found on. Its key is the workspace-relative path and the blob id (`docs/zend_branch_ingest.md` §6.1).
+A file is cut into sections and sealed into the knowledge base as members of the system prompt's `files` collection (`zend/src/code_read/process.rs`, `files::ingest::ingest_text`). Its text is read at the commit the file was found on and prefilled, never decoded: no reading conversation is held and the model makes no `file_read` call. Its key is the workspace-relative path and the blob id (`docs/zend_branch_ingest.md` §6.1).
 
-**The first turn opens with the call.** Its assistant half is prefilled with the `<tool_call>` marker and begins inside the same call loop the trigger enters, compiled over `file_read` alone (`code_read::reading::read_opening`, `TurnOptions::turn_grammar`): the model writes the call's name and `lines` itself, and may add calls or end the turn after each, but cannot end the turn before it has read. Left to choose, a reading ended on its first token with `<|im_end|>` (2026-11-11, three files, every pass). Only the first turn opens so; the turns after it carry the reads' results and end in the model's own summary. A reading whose `file_read` comes back `not_found` fails at that round — it reads the one file its prompt names, so a call that found nothing read something else, and a reading left to go on searched until its round cap and was committed as an answer about the search (about 115 on 2026-11-11, `candle-conversation/src/turn_layout.rs` read as `src/turn_layout.rs`). A reading already committed that way is broken too: the pass and the working set's coverage check judge a reading finished only when its chain finished and its opening reads' results (the turn after the opening) hold no `file_read` `not_found` (`code_read::reading_break`), so such a file is queued and read again, its broken generation tombstoned once the new one commits. A reading that still answers nothing fails the same way — the attempt is tombstoned, the generation before it is kept — and is never committed: committed, it superseded the reading that did read the file.
+A file is cut where `file_read` pages it — runs of whole parts — and each section is the parts a `file_read` of its range shows (`zend/src/files/sections.rs`). Each section is sealed under a header naming its file, its lines and what it defines, with a summary the model writes — the one thing in a section that is decoded (`files/section_header.rs`, `files/section_summary.rs`, `docs/section_scaffold.md`). A file's sections are sealed behind its repository's root listing and its own folder's (`files/lead.rs`), so `repo_map` is ingested before the files in every pass. A record is written only once every section of the file is sealed; a failed attempt writes none and leaves the earlier version's record in place.
 
 ### 5.4 Reads run for real
 
-Every `file_read` and `file_list` runs and its answer is prefilled; nothing answers a call from an ingested unit (`docs/zend_branch_ingest.md` §8.1). The working set joins a call's `repo` and `path` into the workspace-relative key the ingest used, with the blob id the conversation's base holds for that path, to find the readings of the version the call returned and withhold them for the rest of the turn (`docs/zend_working_set.md` §4.5). A file the conversation has changed withholds nothing: its own copy is what it read. A `repo` the workspace does not list is never joined onto the workspace.
+Every `file_read` and `file_list` runs and its answer is prefilled; nothing answers a call from an ingested unit (`docs/zend_branch_ingest.md` §8.1). A file a round read stands verbatim in the dialogue, so the working set joins the call's `repo` and `path` into the workspace-relative key the ingest used, with the blob id the conversation's base holds for that path, and withholds that file's sections from the knowledge base for the rest of the turn (`zend/src/session/working_reads.rs`, `docs/zend_working_set.md` §4.5). A file the conversation has changed withholds nothing: its own copy is what it read. A `repo` the workspace does not list is never joined onto the workspace.
 
 There is no file watcher: nothing reads a repository's folder for ingest. Origin is imported by one member through an agent instead (`docs/zend_branch_ingest.md` §4).
 
@@ -175,21 +175,22 @@ There is no file watcher: nothing reads a repository's folder for ingest. Origin
 
 ## 6. Seeding the base conversation
 
-The base conversation every dialogue forks from descends from the **priming chain** (`zend/src/branch_ingest/prime.rs`), built from the branches by the ingest itself:
+Every dialogue opens on the **seed** (`zend/src/files/seed.rs`): the knowledge base's mandatory files (`docs/placed_section_layout.md` §3.5b).
 
 ```
 for each repository, in the manifest's order:
-  its root listing -> README -> ARCHITECTURE -> AGENTS -> CLAUDE
--> base_conv
+  its root listing, README, ARCHITECTURE, AGENTS, CLAUDE
 ```
 
-Every dialogue descends from the chain through `base_conv`. No other `repo_map` folder or `code_reading` file does: each is sealed behind the system prompt alone, from the prompt's recurrent checkpoint, with no parent. A turn's K/V carries the context it was computed in. A file sealed behind the chain's ~32K tokens was measured unreadable by a reader that did not hold the chain directly ahead of it (0/4 codes recalled, every needle turn in the slot), and read whole by one that did. The same file sealed alone was read with the chain ahead of it (4/4; `recall_with_and_without_the_priming_prefix`, `docs/results/theorem_depth_tests_2026-11-10.md`). The analysis layers above still descend from the chain's end (`RefreshContext::chain_end`).
+The seed is not a conversation and no dialogue descends from it. Its files are ingested as every file is (§5), each cut into sections and sealed alone, and named at startup (`seed::install`) as the files every knowledge base places whole, inside the `files` range and outside the competition for it. A turn's K/V carries the context it was computed in: a file sealed behind a ~32K-token chain of these documents was measured unreadable by a reader that did not hold the chain directly ahead of it (0/4 codes recalled, every needle turn in the slot), and read whole by one that did, while the same file sealed alone was read with the chain ahead of it (4/4; `recall_with_and_without_the_priming_prefix`, `docs/results/theorem_depth_tests_2026-11-10.md`).
 
-There is no link for the workspace itself: every file operation works inside one repository, and the repositories are named to the model by every tool's `repo` enum.
+There is no entry for the workspace itself: every file operation works inside one repository, and the repositories are named to the model by every tool's `repo` enum.
 
-Each link records the one before it as its parent (`set_forked_from`) before its own reading starts, so every turn of it is projected with the chain behind it, and by the last link the conversation has genuinely read every listing and document before it, in order. The link is a durable pointer, not a copy. Every link is an ordinary unit of its layer, keyed by content (`docs/zend_branch_ingest.md` §6): a link already committed is re-pointed at the link before it, never read again, and the pass that follows finds every link committed. Each repository contributes the version its **default branch** holds — one base conversation serves every branch, and the default branch is the one a conversation starts on. An anchor a repository lacks is skipped (matched case-insensitively, at its root only), and a repository not under git contributes nothing.
+Each repository contributes the version its **default branch** holds — one seed serves every branch, and the default branch is the one a conversation starts on. An anchor a repository lacks is skipped (matched case-insensitively, at its root only), and a repository with no branch contributes nothing. A repository whose tree cannot be read is left out of the seed, with a warning.
 
-The chain is built at boot, before `ready` (the `Priming` load step) and before the ingest worker's first pass, so the first question asked already has it. It is built again before any later pass that finds it moved (`BranchIngest::chain_moved`): a link read under a new key — an anchor edited, a root listing that gained or lost an entry — or one added or removed. The pass reads a changed link as an ordinary unit and retires the old one, and the link after it, still pointing at the retired link, would cut every dialogue's seed there; priming first reads the changed link into the chain and re-points everything after it, and the seed alias carries every conversation onto the new end. A link names its parent by the parent's content key (`forked_from = "unit:<key>"`, `Substrate::UNIT_PARENT`), resolved where the lineage is read to the live conversation holding that key — the oldest, if two do. Both members prime when a change arrives and each reads its own copy of the changed link; named by id, the next link's parent was whichever copy's pointer replicated last, and on the member that retired that copy as the duplicate the seed was cut. Named by key, both members write the same parent and either copy satisfies it.
+The `files` range must hold the seed with room for the rest: a start is refused when the mandatory files the substrate holds take more than half of the range.
+
+A turn with no tools opens on the seed without the agents' instruction files (`AGENTS.md`, `CLAUDE.md`) and without an anchor document that mentions calling a tool (`files/tool_free.rs`): the listings, and each README or ARCHITECTURE that never does. An instruction file is written to an agent that has tools, and a turn shown it reads it as its own instructions.
 
 ---
 
@@ -290,7 +291,7 @@ Not built: agents added or removed on queue depth and wait time, and reset to a 
 - Manifest rules: names, duplicates, missing folders, unknown keys.
 - Each repository resolves against its own folder; `..` never reaches a sibling.
 - An unknown repository is `unknown_repo` with the valid names listed.
-- Every file tool refuses a call without `repo`; `file_list` / `file_search` / `file_grep` with `*` cover every repository and tag results, and a workspace grep represents every matching repository.
+- Every file tool refuses a call without `repo`; `file_search` / `file_grep` with `*` cover every repository and tag results, and a workspace grep represents every matching repository.
 - The secrets file: the default under the home folder, the `--secrets` override, a missing named file failing the launch, redacted `Debug`, and an exposed file refused on Unix.
 - The excerpt header's exact bytes.
 
@@ -309,7 +310,7 @@ Not built: agents added or removed on queue depth and wait time, and reset to a 
 **Ingest** (CPU)
 
 - The walk visits exactly the listed repositories, keys workspace-relatively, respects scope and depth, never walks uploads.
-- Every folder unit is inside a repository and no prefilled call names `*`; prefilled calls split `repo` and `path`.
+- Every folder unit is inside a repository; a folder is sealed as its listing and a file as the sections `file_read` pages it into.
 - The working set's corpus lookup refuses a repository the workspace does not list, and withholds nothing for a file the conversation has changed.
 
 **End to end** (GPU, `#[ignore]`d): a daemon over a multi-repository workspace answers a question whose answer lives in the second repository's files.

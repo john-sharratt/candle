@@ -161,8 +161,8 @@ own — so an unclassified tool fails the build.
 Write, refused while private:
 
 - the memory: `journal_note`, `journal_focus`, `journal_create`,
-  `journal_edit`, `journal_link`, `journal_accept`, `journal_forget`, the
-  `group_*` writes;
+  `journal_edit`, `journal_link`, `journal_accept`, `journal_forget`,
+  `memory_add`, `memory_edit`, `memory_remove`, the `group_*` writes;
 - messaging: `bot_message_send`, `bot_channel_post`, `bot_mission_give`,
   `bot_mission_step`, `bot_mission_cancel`, `zen_chat_send`, `zen_chat_close`;
 - code, files and operations: `file_*_and_commit`, `repo_task_*`,
@@ -174,8 +174,8 @@ Write, refused while private:
   works a real device); `home_terminal_list` only reads;
 - anything else that changes persistent state: `timeline_delete`,
   `thread_archive`, `thread_attach`, `approval_grant`, `layer_toggle`, and
-  zenj's queue, request, hands, moment, sfx, said, midnight, energy and
-  lights tools.
+  zenj's queue, request, hands, rekordbox, moment, sfx, said, midnight,
+  energy, mix, screen, load, survey and playlist tools.
 
 ### 4.4 Footprint
 
@@ -240,9 +240,10 @@ priming-chain link the day the first diary was written:
   BlackWorld in a release build, from 63 ms measured there at 64 MiB and
   t = 3) → 32-byte master key, derived once per `diary_open`.
 - HKDF-SHA256(master, info `zen diary kek`) → **kek**.
-- File: `version (1) || wrapped_dek (16 + 32 + 24 nonce: XChaCha20-Poly1305
-  under kek, AAD = diary_id) || nonce (24) || ciphertext (XChaCha20-Poly1305
-  under the DEK, AAD = diary_id)`, padded.
+- File: `version (1) || wrap nonce (24) || wrapped_dek (32 + 16:
+  XChaCha20-Poly1305 under kek) || nonce (24) || ciphertext
+  (XChaCha20-Poly1305 under the DEK)`, padded; both seals take the version
+  and the diary_id as associated data.
 - `diary_open` trial-unwraps every diary file's `wrapped_dek` with the kek;
   those that open are that passphrase's.
 - Plaintext: `{topic, created, entries: [{id, ts, author: user|assistant,

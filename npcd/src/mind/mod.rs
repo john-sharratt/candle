@@ -65,7 +65,7 @@ pub use scope::Scope;
 
 /// The mind directory, if this daemon has one.
 ///
-/// `--mind` is optional: a daemon started without it serves the console and the
+/// `--mind-repo` is optional: a daemon started without it serves the console and the
 /// substrate and has no authored content at all. Every method here reports that
 /// as a plain absence rather than an error, so the console can say "no mind
 /// directory" once instead of the API failing five different ways.
@@ -109,8 +109,8 @@ impl PartialEq for Mind {
 impl Eq for Mind {}
 
 impl Mind {
-    /// The mind in the folder `root`, read as it stands. `None` when `--mind`
-    /// was not given.
+    /// The mind in the folder `root`, read as it stands — a test's fixture.
+    /// `None` for a daemon with no mind.
     pub fn new(root: Option<PathBuf>) -> Self {
         match root {
             Some(root) => Self::of(Arc::new(MindFiles::folder(&root)), MindRepo::Folder(root)),

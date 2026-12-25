@@ -1,6 +1,6 @@
 # Gallery dedup overlay
 
-The provenance gallery holds every scanned turn's folded signatures on the
+The provenance gallery holds every scanned turn's signatures on the
 card (`docs/gallery_residency.md`). Most of a turn's tokens are near
 duplicates of tokens before them in the same turn — code repeats its
 identifiers, prose its framing — and a near duplicate votes as the token it
@@ -20,7 +20,7 @@ codebook** names each token by its nearest code:
   members, starts chosen farthest-point from a seeded sample;
 - 64 coarse codes, each split into up to 64 fine codes over its members —
   4,096 codes for 128 comparisons a token;
-- trained over **every fold group** of the signature, so one mask per turn
+- trained over **every signed layer** of the signature, so one mask per turn
   serves every reader whatever groups it weighs;
 - 4 rounds a level, on at most 200,000 tokens: every `k`-th turn whole, `k`
   spreading the sample over the corpus. ~1 s.
@@ -90,7 +90,7 @@ its bits from its code, so codes are regions every file reaches).
 
 Naming a token is 128 comparisons of 24 words — 6,144 32-bit popcounts — and
 sm_120 has no 1-bit tensor-core instruction to take them
-(`provenance_signature_v2.md` §14), so it is the CUDA cores' work. Named on the
+(`provenance_signature_v2.md` §4), so it is the CUDA cores' work. Named on the
 host it was the first reading's largest cost: a conversation's first turn on
 BlackWorld named 12,956 turns, 20.5 M tokens, in 9.1 s of a 25.7 s first token
 (2026-12-20). `prov_dedup_codes.cu` names them in four launches
@@ -207,7 +207,7 @@ BlackWorld (2026-10-29):
 token and 1.12 GiB at two per code. The tool catalog's turns are nearly all
 one page whatever is dropped, so keeping them whole costs almost nothing.
 
-Keeps **cover** like fold groups do: `All` covers everything, more per code
+Keeps **cover** like layer groups do: `All` covers everything, more per code
 covers fewer. A resident turn serves a read whose keep its own covers; one
 held narrower is uploaded again under the union. A turn's keep is therefore
 never narrower than any reader's — a reader never sees fewer tokens than it

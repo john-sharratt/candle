@@ -7,7 +7,7 @@
 
 ## 1. Overview
 
-The Roleplay Engine (RPE) is an internal Candle crate that translates structured player inputs into narrated story turns. Input arrives from a chat application as multi-line text strings. Clap parses each line via `RpeCommand::try_parse_from()` on a whitespace-split iterator — full flag and subcommand semantics without a binary entrypoint.
+The Roleplay Engine (RPE) is an internal Candle crate that translates structured player inputs into narrated story turns. Input arrives from a chat application as multi-line text strings. Clap parses each line via `RpeCommand::try_parse_from()` on the line's tokens (a whitespace split that keeps a quoted span whole) — full flag and subcommand semantics without a binary entrypoint.
 
 The narrator is a **conversation** — the full message history is maintained in the KV cache. The model remembers everything that has happened because it is all in prior turns. There is no state block injected per turn, and no state delta expected in the output. The model's output is narrative prose only.
 
@@ -57,7 +57,7 @@ Player Input (chat app)          NPC Character LLM (prose output)
 
 ### 3.1 Design Principle
 
-`parse_turn(input: &str, config: &SessionConfig) -> Result<Vec<NarratorInput>, ParseError>` is the crate's entry point. The host chat application passes the raw multi-line string from the user's input box. `parse_turn` splits on newlines, calls `RpeCommand::try_parse_from(line.split_whitespace())` for each non-empty line, and immediately resolves default characters using `config`. By the time `Vec<NarratorInput>` is produced, every `character` field is a concrete name — `null` never appears in the output.
+`parse_turn(input: &str, config: &SessionConfig) -> Result<Vec<NarratorInput>, ParseError>` is the crate's entry point. The host chat application passes the raw multi-line string from the user's input box. `parse_turn` splits on newlines, calls `RpeCommand::try_parse_from(shell_split(line))` for each non-empty line, and immediately resolves default characters using `config`. By the time `Vec<NarratorInput>` is produced, every `character` field is a concrete name — `null` never appears in the output.
 
 `no_binary_name = true` is set on the root command so no dummy argv[0] is required.
 
@@ -422,13 +422,13 @@ If the caller needs to extract mechanical information (disposition changes, item
 
 The Text-to-Input Converter transforms free-form prose or stage directions into a valid `Vec<NarratorInput>` JSON array. It is a separate single-shot call — not part of the narrator conversation — and uses its own system prompt and correction loop.
 
-The converter operates in two modes selected by the `author` parameter:
+The converter operates in three modes selected by the `mode` parameter (`ConverterMode`): waypoint and author, below, and response, which reduces a character's reply for the narrator (§4.1):
 
-**Waypoint mode** (`author: None`) — the source text is third-person narrative describing what characters do. No perspective assumed. Used for scripted waypoints, scene setups, or GM-authored beats: `"Berch enters the room and confronts George about the stolen money."`
+**Waypoint mode** (`ConverterMode::Waypoint`) — the source text is third-person narrative describing what characters do. No perspective assumed. Used for scripted waypoints, scene setups, or GM-authored beats: `"Berch enters the room and confronts George about the stolen money."`
 
-**Author mode** (`author: Some("Kael Dorn")`) — the source text is written in first person from the named character’s perspective. First-person pronouns resolve to that character. Used for real-time player input in the chat app: `"\"What are you doing?\" then i slap you."`
+**Author mode** (`ConverterMode::Author("Kael Dorn")`) — the source text is written in first person from the named character’s perspective. First-person pronouns resolve to that character. Used for real-time player input in the chat app: `"\"What are you doing?\" then i slap you."`
 
-Each mode has its own system prompt. The correction loop is identical in both.
+Each mode has its own system prompt. The correction loop is identical in all three.
 
 ### 9.1 Public Interface
 

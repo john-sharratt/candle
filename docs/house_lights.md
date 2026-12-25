@@ -68,7 +68,7 @@ light map and photos): walls, glass, doors, every piece of furniture, the light 
 spot — where it is in centimetres, which way it points (a bearing, or the thing it aims at), which
 bulb is in it. It is the only description of the room; nothing below keeps its own copy.
 
-The service loads it as its **fixture map** in place of `zenj/lights.yaml`, and derives from it
+The service loads it as its **fixture map** (`effector_bridge::show::plan`), and derives from it
 what the looks and the show need:
 
 | Derived | From | Used for |
@@ -392,7 +392,7 @@ Every pattern is drawn on the room's own geometry (§3):
 The key gives the hue: rekordbox's Camelot key, round the colour wheel, so a harmonic mix — a key
 one step away — moves the room's colour one step, and a key change is seen as well as heard. The
 energy gives saturation and temperature: deep and cool when the set is low, hot and white at the
-peak (`palette.rs` today). During a blend the outgoing track's colour holds one track and the
+peak (`show::palette`). During a blend the outgoing track's colour holds one track and the
 incoming's the other, and they swap across the blend.
 
 ### 6.5 Strobe and hits
@@ -405,8 +405,8 @@ Measured in the room on 2026-11-30, with the bulbs' fades set to zero in the WiZ
 - the bulbs' own `pulse` (`{"method":"pulse","params":{"delta","duration"}}`) dims and returns in
   one message, which is a kick's accent for one datagram a beat (to be measured before it is used).
 
-So the gate's budget (`gate.rs`, 10 a second today) becomes the measured 17, a burst of 20; a strobe
-is allowed for a bar at a time, on sixteenths at up to 140 BPM; and `hit` stops being the only
+So the room is drawn and sent every 60 ms (`show::stage`, `TICK`), under the measured 17 a second; a
+strobe is allowed for a bar at a time, on sixteenths at up to 140 BPM; and `hit` stops being the only
 flash the hardware is trusted with.
 
 ### 6.6 Live mixing: the lights follow the hands
@@ -497,7 +497,7 @@ and its `decks_status`, and the view the tools read (`zenj_now`) carries it.
 
 **The room's sound** is a microphone on the machine at the decks (`audio.room`), read beside the
 decks' own output (`room/capture.rs`, which hears only the FLX4). From it, live
-(`show/listen.rs`):
+(`zenj/src/room/listen.rs`):
 
 - **the beat**: onsets in three bands — the kick in the low end, the snare in the mids, the hats in
   the top — and the tempo from how they repeat; a beat clock locked to them predicts the next

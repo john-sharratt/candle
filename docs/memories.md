@@ -1,6 +1,6 @@
 # Memories
 
-**Status:** design, 2026-11-29.
+**Status:** built, except the sensitivity filter (§1.3). Designed 2026-11-29.
 
 What the household's assistants remember of the people they talk to and what
 those people are about, kept as markdown files beside the journals
@@ -121,7 +121,7 @@ The tools:
 |---|---|
 | `memory_read {category?, name?}` | no argument: every category with its memories and their descriptions; a category: its memories; a memory: its whole file, facts numbered |
 | `memory_grep {pattern, category?}` | the facts and prose lines that hold `pattern`, ignoring case, each with its memory and number |
-| `memory_add {category, name, fact, how?, description?}` | adds a fact to a memory, opening the memory when it is new — then `description` is required |
+| `memory_add {category, name, fact, how?, description?, sensitivity?}` | adds a fact to a memory, opening the memory when it is new — then `description` is required, and `sensitivity` labels it (§1.3) |
 | `memory_edit {category, name, fact, text}` | rewrites fact number `fact` |
 | `memory_remove {category, name, fact?}` | removes fact number `fact`, or with no `fact` the whole memory |
 

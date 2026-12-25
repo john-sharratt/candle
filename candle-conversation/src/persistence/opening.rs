@@ -5,9 +5,9 @@
 use super::*;
 
 impl SubstratePersistence {
-    /// Open the persistence layer at `<cwd>/substrate/substrate.log`,
-    /// creating the directory and file if absent and recovering the
-    /// manifest if present.
+    /// Open the persistence layer at `<cwd>/substrate/` (the segment set),
+    /// creating the directory if absent and recovering the manifest if
+    /// present.
     pub fn open() -> Result<SubstratePersistence> {
         let cwd = std::env::current_dir()?;
         SubstratePersistence::open_in(&cwd)
@@ -24,10 +24,9 @@ impl SubstratePersistence {
     /// populated (streams, labels, conv_states, tree metadata, debug
     /// ids) by the time this returns.
     ///
-    /// Replaces the legacy two-phase `open_in` + `reconstruct →
-    /// mirror_from_manifest` pattern with a single walker pass.  No
-    /// per-entity state is mirrored from manifest to substrate
-    /// afterwards because the manifest's per-entity fields are
+    /// One walker pass does both.  No per-entity state is mirrored
+    /// from manifest to substrate afterwards because the manifest's
+    /// per-entity fields are
     /// `#[serde(skip)]` and the substrate is the authoritative
     /// in-RAM index.
     ///

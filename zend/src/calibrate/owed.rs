@@ -13,9 +13,9 @@
 //! `/v1/status` reads the sum, and the memory is not settled while it is
 //! above zero.
 //!
-//! **A unit the pass waits on is not owed.** It is not ready — its reading is
-//! of an older version, its chain broken, a turn not yet held, or its failures
-//! past the limit — and no pass calibrates it until that changes, which may be
+//! **A unit the pass waits on is not owed.** It is not ready — its file's
+//! members not sealed in this process, or its failures past the limit — and
+//! no pass calibrates it until that changes, which may be
 //! never. Counted as owed, one such unit would keep the memory unsettled for
 //! good. It is counted apart, as `waiting`, and reported beside the verdict;
 //! a unit that becomes ready is run, and owed, by the pass that finds it so.

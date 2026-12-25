@@ -6,7 +6,7 @@ This is the **candle** repository: an unbounded-context LLM inference engine, an
 
 > Research fork of [Hugging Face Candle](https://github.com/huggingface/candle).
 >
-> - Technical report, **v2**: [docs/unbounded_agents.md](docs/unbounded_agents.md) — including its direct tests: output fidelity against depth (§9.6.8), recall past the working set (§9.11.2) and the codebase dependency battery (§9.12)
+> - Technical report, **v2**: [docs/unbounded_agents_v2.md](docs/unbounded_agents_v2.md) — including its direct tests: output fidelity against depth (§9.6.8), recall past the working set (§9.11.2) and the codebase dependency battery (§9.12)
 > - Technical report, **v1 (published 13 May 2026)**: [docs/unbounded_agents_v1.md](docs/unbounded_agents_v1.md) · [10.5281/zenodo.20156060](https://zenodo.org/records/20156060)
 > - **Every measured number, and every outside figure it is compared with**: [docs/performance.md](docs/performance.md), with the raw rows in [docs/results/](docs/results/)
 
@@ -122,7 +122,7 @@ The Asymptotic Numerical Stability theorem is proven over this architecture. Und
 
 ### 3. Attentional provenance indexing with mid-decode reprojection
 
-**Provenance indexing:** Q vectors are captured live during decode as persistent cognitive-state fingerprints. A Binary Directional Provenance scan (sign agreement between folded Q signatures) ranks the whole corpus on the GPU over a VRAM-resident paged gallery. It uses a 1-bit tensor-core backend on Ada (~9.5 ms steady-state on the laptop) and an INT8 tensor-core backend on Blackwell, both bit-identical to the scalar reference.
+**Provenance indexing:** Q vectors are captured live during decode as persistent cognitive-state fingerprints. Each token keeps a 256-byte signature of three layers' Q, signs and level bits, and an INT8 tensor-core scan ranks the whole corpus on the GPU over a VRAM-resident paged gallery; the knowledge base is then selected in three phases on the card: phase locks, reverse attention and forward attention.
 
 **Mid-decode reprojection:** every 64 decoded tokens, or at a line break once more than 16 have passed, the signatures of the last 256 decoded tokens drive a scan, and its result assembles the working set for the next forward, so the scan never blocks the current one. A probe session that would decode ahead of the real one (Speculative Context Decode, paper §6.5) is specified and not built.
 

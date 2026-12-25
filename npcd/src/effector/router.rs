@@ -203,8 +203,8 @@ pub fn router(local: Local) -> Router {
 ///   the substrate agency layer through [`crate::effector::plan`], not the world
 ///   dispatch, so they have their own nest and must not also mount here — a
 ///   generic station route would run them through `body::perform` into
-///   `Sim.ledger`, the exact defect §9.2/D.6 #2 replaces. (`order-table`/
-///   `muster-board` map to `orders` via [`namespace_of`], so without this
+///   `Sim.ledger`, the exact defect §9.2/D.6 #2 replaces. (`muster-board`
+///   maps to `orders` via [`namespace_of`], so without this
 ///   exclusion `orders` would double-mount and axum would panic.)
 /// - the personal roots `here`/`history`/`phone`/`self` — not part-bound, so no
 ///   act's `at` ever produces them; excluded defensively so a future mapping

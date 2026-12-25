@@ -298,7 +298,7 @@ impl DecodeState {
     /// boundary as it goes past.
     ///
     /// **Every token enters `generated_tokens` through here**, because they
-    /// arrive by three different routes and the boundary has to be seen on all
+    /// arrive by different routes and the boundary has to be seen on all
     /// of them: the sampler's own commit, an assistant prefill prefix, and a
     /// stencil's static run — which is where a think-steered `</think>` actually
     /// lands, the tree having suppressed the model's own. Recording at the
@@ -308,10 +308,11 @@ impl DecodeState {
     /// because the caller already holds a mutable borrow of this state.
     ///
     /// **Private, because the answer to "does this open a page?" is only usable
-    /// together with the model.** The two ways to call it say when the token is
-    /// forwarded relative to the call, which is the whole of what decides
-    /// whether a cut is possible: [`commit_generated`] for a token about to be
-    /// forwarded, [`Self::push_forwarded`] for one already carried.
+    /// together with the model.** The three ways to call it say when the token
+    /// is forwarded relative to the call, which is the whole of what decides
+    /// whether a cut is possible: [`Self::push_committed`] for a token about to
+    /// be forwarded, [`Self::push_forwarded`] for one already carried, and
+    /// [`Self::push_pending`] for one that waits for the next decode step.
     pub(super) fn push_generated(
         &mut self,
         token: u32,
@@ -348,9 +349,9 @@ impl DecodeState {
     /// next decode step, which cuts at its own commit.
     ///
     /// The third of the three states a recorded token can be in, and the one
-    /// that was previously assumed rather than tracked: exactly the trailing
-    /// entry, always. A suppressed token leaves none in this state, which is why
-    /// the assumption had to become a count.
+    /// that is tracked as a count rather than assumed to be exactly the trailing
+    /// entry: a suppressed token leaves none in this state, so the assumption
+    /// does not hold.
     pub(super) fn push_pending(&mut self, token: u32, think_close: Option<u32>, breaks: &[u32]) {
         let _ = self.push_generated(token, think_close, breaks);
     }
@@ -452,7 +453,7 @@ pub(in super::super) fn close_unit_boundary(
     }
 }
 
-/// Take a page cut [`commit_generated`] recorded, if any.
+/// Take a page cut [`DecodeState::push_committed`] recorded, if any.
 ///
 /// Call once the sequence's K/V is final for the step: after a speculative
 /// rollback, or immediately when none is possible. Closing earlier double-counts

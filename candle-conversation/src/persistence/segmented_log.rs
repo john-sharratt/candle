@@ -28,7 +28,7 @@
 //!
 //! ## I/O model
 //!
-//! Each segment is exactly today's [`LogFile`] (buffered writes + small
+//! Each segment is a [`LogFile`] (buffered writes + small
 //! reads) plus its [`DirectFile`] (`O_DIRECT` stripe reads). The active is
 //! always open; sealed-segment read handles are cached in an LRU
 //! [`SealedPool`] bounded to [`OPEN_SEALED_SEGMENTS`], so the open-handle

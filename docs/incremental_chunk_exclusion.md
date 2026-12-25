@@ -37,19 +37,21 @@ Measured on BlackWorld, 2026-11-16 (`code_reading`, 6,729 files):
 ## 2. What the learn computes
 
 For one competition (content, or calibration — §2.6), every **probe token** `t`
-of a question, in every fold group `g`:
+of a question, in every signed layer `g`:
 
 - the scan's per-case statistics over the competition's gallery: the best
   agreement `a1` and its case (file) `c1`, the runner-up case's best agreement `a2`
   and its case `c2`, and over every scanned gallery token the agreement sum `s`,
   sum of squares `q` and count `n`;
-- the vote `bdp_vote(a1, a2, s, q, n) = max(0, (a1 − mean)/std) × (a1 − a2)`
-  (`candle-kernels/src/provenance/bdp_vote.cuh`), for case `c1`;
+- the vote `bdp2_vote = max(0, (a1 − mean)/std) × (a1 − a2)`
+  (`candle-kernels/src/provenance/bdp_v2.cu`), for case `c1`; with no runner-up
+  the margin is `a1 − mean`. An agreement is the version-2 scan's signed
+  reading (`docs/provenance_selection_v2.md` §9.3);
 - per question, the needle gate keeps the tokens whose summed vote is in the top
-  `NEEDLE_KEEP_FRAC` (0.25) (`window_score::gate`);
+  `NEEDLE_KEEP_FRAC` (0.25) (`provenance::tally::gate`);
 - a kept vote for a file not the question's own is credited to the 32-token chunk
-  holding the gallery token that won it — the best agreement in its fold group
-  among `c1`'s tokens (`chunk_exclusion::best_token`);
+  holding the gallery token that won it — the best agreement in its signed layer
+  among `c1`'s tokens (`best_token` in `projection/chunk_exclusion/cut.rs`);
 - a chunk's **mass** is the sum of what it wins; the cut is today's rule
   (`provenance/chunk_exclusion/anomaly.rs`): log mass more than `K` = 5 (content) or
   `K_CALIBRATION` = 3 (calibration) robust deviations above the median of the chunks
@@ -71,7 +73,7 @@ merge((a1,c1,a2,c2,s,q,n), (b1,d1,b2,d2,s',q',n')) =
 A case outside both parts' top two is beaten in its own part by two distinct
 cases at least as good, so it cannot be in the merged top two: the merge is exact.
 Ties rank by the lower case — the order the kernel's ascending case loop gives
-(`bdp_ranks_offer` displaces only on a strictly greater agreement). With that order
+(`bdp_stats_emit` displaces only on a strictly greater agreement). With that order
 fixed, folding a gallery stream by stream yields **bit-identical** statistics to
 scanning it whole, and the vote, gate, mass and cut computed from them are
 identical too.
@@ -101,7 +103,7 @@ taken, on the host.
   question that is tombstoned or archived leaves and the next-smallest hash
   enters. With 161,502 calibration questions in `code_reading` today, about 2.5% of
   new questions enter.
-- **Its entries.** Each sample question's tokens × the competition's fold groups
+- **Its entries.** Each sample question's tokens × the competition's signed layers
   are its entries; each remembers the question's owner file, whose wins are never
   credited.
 
@@ -112,10 +114,10 @@ one tombstone:
 
 | Key | Holds | Written |
 |---|---|---|
-| `chunk_exclusion/<group>/q/<question stream>` | the question's entries in both competitions — per token per fold group `a1, c1, a2, c2, s, q` and the winning token `(stream, position)` — and the **cursor it was written at** | when the question enters the sample, and in rotation: each fold rewrites the 200 records written longest ago (`ROTATE`, a twentieth of the sample); tombstoned when the question leaves the sample, or when a learner loading it finds its question gone |
+| `chunk_exclusion/<group>/q/<question stream>` | the question's entries in both competitions — per token per signed layer `a1, c1, a2, c2, s, q` and the winning token `(stream, position)` — and the **cursor it was written at** | when the question enters the sample, and in rotation: each fold rewrites the 200 records written longest ago (`ROTATE`, a twentieth of the sample); tombstoned when the question leaves the sample, or when a learner loading it finds its question gone |
 | `chunk_exclusion/<group>` | the cut — both competitions' chunks `(stream, range)` — the **cursor** and the gallery counts | after a fold that changes any of them |
 
-A question's record is ~75 tokens × 3 fold groups × 2 competitions × 49 B ≈ 22 KB;
+A question's record is ~75 tokens × 3 signed layers × 2 competitions × 49 B ≈ 22 KB;
 the group record a few tens of KB. Cases (`c1`, `c2`) are timeline ids, the same on
 every member.
 
@@ -170,7 +172,7 @@ rescan, so no entry votes for a file that is gone.
 ### 4.4 The cut
 
 After each fold the learner recomputes, on its own thread: each entry's vote from
-its statistics (the same `f32` expression as `bdp_vote`), the gate per question,
+its statistics (the same `f32` expression as `bdp2_vote`, `EntryStats::vote`), the gate per question,
 the mass per chunk, and the cut by today's rule with today's constants. At 4,000
 questions the masses are sparse — about 0.3 votes a content chunk — so the rule
 keeps only chunks far above one typical vote: the strongest outliers, which is
@@ -184,13 +186,12 @@ decoded once, files in parallel.
 
 ### 4.5 The kernel
 
-A **statistics mode** of the paged BDP scan: for each probe token, fold group and
-segment it writes `(a1, c1, a2, c2, s, q)` (`BdpStats`) instead of the vote — the
-values the finalize already holds when it calls `bdp_vote` — on every backend.
-The scalar kernel writes them in its own finalize; the tensor backends (BMMA,
-IMMA) share a finalize kernel of their own for it, `bdp_stats_finalize_kernel`,
-so the vote finalize's code and registers are untouched. Every vote-mode kernel
-compiles to the registers and spills it did before, on sm_86, sm_89 and sm_120.
+A **statistics mode** of the paged BDP scan: for each probe token, signed layer and
+segment it writes `(a1, c1, a2, c2, s, q)` (`BdpStats`, 32 bytes) instead of the
+vote — the values the finalize already holds when it votes. The version-2 scan
+(`bdp_v2.cu`) has a finalize kernel of its own for it,
+`bdp_v2_stats_finalize_kernel`, which writes each row through `bdp_stats_emit`
+(`bdp_vote.cuh`), so the vote finalize's code and registers are untouched.
 The arena runs it as `GalleryArena::scan_stats`, through the live scans' index
 cache: a slice is scanned once per chunk of the sample's tokens, so its index is
 built for the first chunk and reused, its turns checked current, by the rest;
@@ -205,14 +206,15 @@ once the learner moves on, it idles out of the cache like any other.
   A member in a cluster that cannot propose leaves the learner alone, as it does
   a worker's turns: two learners folding one group would write its records from
   two states.
-- **Jobs are small in both directions.** A job is up to 8,192 probe tokens of the
+- **Jobs are small in both directions.** A job is up to 1,024 probe tokens of the
   sample (`PROBE_CHUNK`) against a slice of up to 262,144 gallery tokens
   (`SLICE_TOKENS`), laid out as segments of at most 1,024 files
-  (`SEGMENT_FILES`, under the scalar kernel's 1,536-case bound) of **that slice
+  (`SEGMENT_FILES`) of **that slice
   only**: no job assembles the whole group. The probe chunk keeps a job's upload
-  (~1.5 MB) and output (~0.8 MB a segment) inside the scratch the live scans
-  already hold (`with_synced_upload` grows by doubling and never shrinks), and the
-  slice bounds a job's kernel at ~2 × 10⁹ token pairs, ~10 ms. A slice's index
+  (1.5 MiB: 1,536 bytes of int8 rows a token) and output inside the scratch the
+  live scans already hold, and the
+  slice bounds a job's kernel at ~8 × 10⁸ token pairs over the three layers,
+  ~2.3 ms on the RTX PRO 5000 (`scan_jobs.rs`). A slice's index
   is built once and reused by its later probe chunks (§4.5).
 - **A job is background work on the wave thread, one a pass.** The learner runs
   on zend's own thread and sends each job there as a background held launch
@@ -253,7 +255,7 @@ measures it:
 
 | Work | Token pairs | GPU time |
 |---|---|---|
-| A new 2,000-token file against the sample (~300 k probe tokens) | 6 × 10⁸ | ~2.4 ms, in 37 probe chunks |
+| A new 2,000-token file against the sample (~300 k probe tokens) | 6 × 10⁸ | ~2.4 ms, in ~290 probe chunks |
 | A question entering the sample (~75 tokens × ~53 M gallery tokens) | 4 × 10⁹ | ~16 ms |
 | First build, both competitions | ~1.6 × 10¹³ | ~64 s, in ≤ 10 ms jobs |
 | The from-scratch learn it replaces (13,373 questions) | ~5 × 10¹³ | ~3.5 min of kernel, stretched to ~18 min by per-job setup |
@@ -292,9 +294,9 @@ All `#[test]`s, asserting raw values:
   answered one a step; a background handle sends background launches.
 - **Cursor** — the cursor rises to the highest stamp folded; a fold with nothing
   new launches nothing; a turn appended after a restart is the one stream folded.
-- **Statistics mode** — each backend's rows equal the definitions on a fixture of
-  empty cases, descending case order and a dropped out-of-range case, and the
-  backends' rows are identical (`gallery_arena/scan/tests_votes.rs`).
+- **Statistics mode** — the kernel's rows equal the host reference on a fixture of
+  empty cases, descending case order and a dropped out-of-range case
+  (`the_statistics_mode_is_the_host_reference`, `gallery_arena/scan/tests_votes.rs`).
 - **Cut** — a hub token planted in one chunk and asked by every question is the
   content cut.
 
@@ -314,7 +316,7 @@ from their definitions on the host.
 | Learner state and folding | `projection/chunk_exclusion/fold.rs` |
 | Cut from state | `projection/chunk_exclusion/cut.rs` |
 | The learner, its load and its writes | `projection/chunk_exclusion/learner.rs` |
-| Statistics-mode kernel | `candle-kernels/src/provenance/bdp_vote.cuh`, `bdp_scan.cu`, `bdp_bmma.cu`, `bdp_imma.cu`, `gallery_arena/scan/scan_api.rs` |
+| Statistics-mode kernel | `candle-kernels/src/provenance/bdp_vote.cuh`, `bdp_v2.cu`, `gallery_arena/scan/scan_api.rs` |
 | A job sent to the wave thread, one a pass | `gallery_arena/held_scan.rs`, `scheduler/remote_arena.rs` (`connect_background`), `scheduler/background_scans.rs`, `group_scanner.rs` |
 | The `warm` band | `scheduler/phase_ring.rs`, `scheduler/mod.rs`, `web/content/common/lib/perf.js` |
 | Learner and lease | `zend/src/session/ingesting.rs`, `zend/src/ingest_lease.rs` |

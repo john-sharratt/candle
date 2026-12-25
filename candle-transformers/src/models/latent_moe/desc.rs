@@ -65,8 +65,8 @@ use candle::cuda_backend::DeviceId;
 use candle::quantized::pinned_staging::{Generation, GpuBuf, PinnedStager};
 use candle::{Device, Result};
 
-/// Bytes of arena one wave draws for descriptor tables — the addition this
-/// module makes to a budget that previously covered only the paged metadata.
+/// Bytes of arena one wave draws for descriptor tables — what this module
+/// adds to the wave's budget on top of the paged metadata.
 ///
 /// Per compression layer a wave stages the two compressor pools (attention and
 /// indexer), the gallery append's scatter, the corpus gather, the BDP recall,

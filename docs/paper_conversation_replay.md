@@ -15,7 +15,7 @@ everything a dialogue's projection has to get right:
 | a | `What does this project do that other inference engines don't, and which parts of the code make it possible?` | Broad structure: folders, crate roots, ARCHITECTURE/README/AGENTS.md. Nothing deep. |
 | b | `what do you think of the unbounded context paper?` | The paper (`docs/unbounded_agents.md`, 7 pages) in full, and the model owning it as its own reading. |
 | c | `if you were to improve the paper then what would you change?` | The paper plus the evidence behind its claims — `docs/performance.md`, the code it describes — without mixing up which document says what. |
-| d | `ok. make those changes first then ill help you with more` | A long agentic turn: ~20–60 `file_edit` calls over up to 32 rounds against the placed paper, plus the places that restate what changed. |
+| d | `ok. make those changes first then ill help you with more` | A long agentic turn: ~20–60 `file_edit` calls over up to 128 rounds against the placed paper, plus the places that restate what changed. |
 
 The turns run in order, each only after the previous stream has ended.
 
@@ -95,7 +95,7 @@ And the process measures, per run:
 
 | Measure | Where |
 |---|---|
-| Rounds per turn, and whether d hit the 32-round cap | assistant turns between user messages |
+| Rounds per turn, and whether d hit the 128-round cap (`MAX_TOOL_ROUNDS`, `zend/src/session/turn_types.rs`) | assistant turns between user messages |
 | Tool errors (`not_found`, `ambiguous`, `not_permitted`, `call_cut_off`) and whether each was retried | tool responses |
 | Calls the mode cannot run (e.g. `web_search` under Restricted) | assistant calls |
 | Repeated identical calls | assistant calls |
@@ -112,7 +112,7 @@ the turn needs and little else.
 |---|---|---|
 | a | crate roots and their `src/` folders; ARCHITECTURE, README | test files, benches, examples, game assets |
 | b | the paper, every page | anything unrelated to the paper |
-| c | the paper; `docs/performance.md` and the code its claims rest on (`compression_policy.rs`, `sampled_selection/params/mod.rs`, `wide_sig.rs`, `projection/project/mod.rs`) | test files, unrelated subsystems |
+| c | the paper; `docs/performance.md` and the code its claims rest on (`compression_policy.rs`, `sampled_selection/params/mod.rs`, `provenance/sig_v2/mod.rs`, `projection/project/mod.rs`) | test files, unrelated subsystems |
 | d | the paper; files that restate its claims (README, ARCHITECTURE) | — |
 
 The analysis layers (`dependencies`, `architecture`, `critique`, `bugs`,

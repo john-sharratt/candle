@@ -1,6 +1,8 @@
 # Placed-section layout: a reserved position range, ordered by relevance, per layer
 
-**Status:** design, not built. Written 2026-11-27 from the sealed-fresh
+**Status:** built, with the scope shared across layers (§3.3); per-layer scope
+is not built. §1 records the sequential layout this replaced, and the "Today"
+columns of §3.5 and §3.6 what each budget and rule replaced. Written 2026-11-27 from the sealed-fresh
 investigation of the files collection (`docs/provenance_system_collection.md`,
 `docs/results/files_collection_rollout_2026-11-26.md`).
 
@@ -82,8 +84,9 @@ range is birth-ordered, §3.7):
 0                    B_j       B_j+R_j B_t   B_t+R_t                              B_f    B_f+R_f
 ```
 
-A section fills its range **from the top down**: the first member placed
-ends at `B + R`, the next ends where that one begins, and so on. Positions in
+A section's placed members stand **against the top of its range**: the last
+member to enter ends at `B + R`, the one that entered before it ends where
+that one begins, and so on (§3.2). Positions in
 the range no member holds are a **hole**: they carry no K/V and no index
 rows. A hole is legal in attention (RoPE depends only on the positions that
 are present) and in the index (`PagedIndex` already accepts a hole between
@@ -302,15 +305,14 @@ files set's scan momentum.
   of scope **enters** the range's empty positions when its rate crosses the
   entry bar (§3.2). A section in scope whose rate has stayed below the
   eviction bar for **64 consecutive steps** — one reprojection cadence —
-  **leaves** at the next boundary, whose projection orders the range by
-  momentum.
+  **leaves** at the next boundary; what stays keeps its place.
 - **The bars are shares of the range's attention, so they hold
   everywhere.** A section's rate is the share of its blocks the queries
   selected, on the 0–1000 band (`section_rates`); its blocks divide out its
   length. That band moves with the prompt's length, the selection's budget
   and the model — on BlackWorld the selection itself read 16–25 on it within
   one run — so no bar is set on it. Every decision is taken on shares of the
-  range's: what locks (above), the reorder margin, and the step's bars
+  range's: what locks (above) and the step's bars
   (`Bars::knowledge_base`, `FilesSet::step_bars`). A resident section enters
   at a rate that would hold the share of the weakest locked file — it
   would be among what the range is read by — or an even share of the placed
@@ -333,10 +335,12 @@ files set's scan momentum.
   as hit rounds of their own (`RoundKey::of_section`), so a step's read
   rates them; every step's read is summed into the slot's unread hits, so
   the boundary still folds them into its momentum.
-- **The order is relevance.** At the opening the section the question's
-  first reading read most is at the top, nearest the question. After that
-  every step orders the range by the same hit momentum (§3.2), so a section's
-  position records its rank, not when it entered.
+- **The order is entry; relevance orders what enters together.** At the
+  opening the file the question's first reading read most is at the top,
+  nearest the question. After that each newcomer takes the top and nothing
+  placed is passed or reordered (§3.2, `RangeScope::enter`), so a section's
+  position records when it entered; hit momentum decides what enters and what
+  leaves.
 - **A step's decision applies from the next step.** The hits of step *t*
   decide the layout step *t* + 1 reads, so a step never reads a layout its own
   hits changed. With speculative decoding the step is the verified step: a
@@ -443,12 +447,13 @@ earlier sections immediately below it.
   read as the continuation of the file, so what a function means in light of
   the types above it is in its K/V. Losing that is judged worse than what
   the next point costs.
-- **A file's placed sections keep their line order.** Sections enter the
-  range by hit rate (§3.4), but a file's placed sections always stand
-  together, in line order (§3.2), so each sits above the file's earlier
-  sections as it was sealed. Only a section between two placed ones that is
-  not itself placed changes their distance: section 5 placed above section 2
-  stands where section 3 was sealed.
+- **A file's sections that enter together keep their line order.** Sections
+  enter the range by hit rate (§3.4), and those of one file entering together
+  stand together, in line order (§3.2, `RangeScope::fill`), so each sits above
+  the file's earlier sections as it was sealed. A section between two placed
+  ones that is not itself placed changes their distance: section 5 placed
+  above section 2 stands where section 3 was sealed. A section of a file
+  already placed enters at the top, apart from its file's earlier sections.
 - **Between files there is no cross-reasoning at ingest.** It is built where
   the conversation reads them together — in the turns, and above all in the
   thinking blocks, which are decoded over the placed sections and run through
@@ -909,7 +914,7 @@ The regions and their ranges:
 - **The journal** has its own range in the system prompt, between the
   grounding and the tools range, so its growth never moves what follows it:
   8K on a model with a native context of 128K or more, 2K below (§3.7b), of
-  which `pin_tokens` (1,024) is pinned. It fills from the bottom, as its chain is
+  which `pin_tokens` (2,560) is pinned. It fills from the bottom, as its chain is
   sealed: each entry is sealed as the continuation of the ones before it at
   the next position, so the range holds the chain exactly as it was computed.
   A full journal range is a window: an entry a request writes past it drops
@@ -926,8 +931,7 @@ and the renumbering under a reply in progress (`hit_driven_projection.md`
 §7.2 steps 4–5, §7.3), and makes `reserve_tokens` a request's reserve rather
 than one cadence's append (§4). Older turns are reached through the journal:
 every entry carries the turns it was written from (`journal_read`,
-`zend_journal.md` §4.1). Those sections of `hit_driven_projection.md` are
-amended when this is built.
+`zend_journal.md` §4.1).
 
 ### 3.7b The sizes
 
@@ -950,7 +954,7 @@ The first build's budgets, on Flash-Next's trained window (`L0` =
   conversation's folded history and a request's notes on a model that reads
   128K or more natively; a smaller native context cannot spare it and gets
   2K. The range is chosen from the engine's reported trained window at load,
-  never configured per machine. `pin_tokens` (1,024) still bounds what of the
+  never configured per machine. `pin_tokens` (2,560) still bounds what of the
   journal every selecting query attends whole; the rest of the range is
   selected by score.
 - **Residency is the same on every card.** It is twice the knowledge base's
@@ -1250,7 +1254,7 @@ range under the new content address; sections in `file_read`'s format with
 the `...` marker, each file's sections a chain; the mandatory set in place of
 the seed chain; provenance, calibration and the projection by section; the
 hit rate read and decided on every step by the host, the range ordered by
-momentum and a full range making room from its front; the residency budget;
+entry and a full range giving up its weakest; the residency budget;
 the birth-ordered
 journal and dialogue. Scope
 is shared across layers (§3.3); per-layer scope is the one part left out, and

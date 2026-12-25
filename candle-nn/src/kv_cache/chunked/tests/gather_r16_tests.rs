@@ -11,8 +11,8 @@
 //!     index(warp_id, d, token) = warp_id × CHUNK_SIZE × sub_head_dim
 //!                              + d × CHUNK_SIZE + token
 //!
-//!   Callers (backing.rs) transpose d-major → token-major during the
-//!   F16→F32 pass so the consumer (r16_block_to_turn_signatures) sees the
+//!   The caller (backing/dump.rs) transposes d-major → token-major during the
+//!   F16→F32 pass so the probe's consumers see the
 //!   standard [token × sub_head_dim + d] layout.
 
 #[cfg(feature = "cuda")]

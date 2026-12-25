@@ -495,7 +495,7 @@ pub struct SectionCollection {
     pub member_glue_tokens: Option<std::sync::Arc<Vec<u32>>>,
     /// Fallback section (by name) emitted when belief/scores select no member,
     /// so the collection always contributes at least one section. `None` =
-    /// today's behaviour.
+    /// no fallback: an empty selection emits nothing.
     pub default: Option<SelectionDefault>,
     /// Concept B: mass-driven member-budget extension (`k` grows with the
     /// collection's attention mass, capped at `absolute_max`). `None` = static.

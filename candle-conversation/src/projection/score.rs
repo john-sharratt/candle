@@ -1,7 +1,7 @@
 //! [`ScoreFormula::aggregate`] — turn scores → single group score.
 //!
-//! Each layer declares one [`ScoreFormula`]; the formula is applied to the
-//! turn scores of each group inside that layer to produce a derived
+//! The pipeline uses one fixed [`ScoreFormula`] (`project::FIXED_FORMULA`),
+//! applied to the turn scores of each group inside a layer to produce a derived
 //! per-group score. That derived score drives:
 //!
 //! 1. **Layer-level threshold gating** — groups whose derived score is
@@ -47,12 +47,10 @@ impl ScoreFormula {
                 sorted[..take].iter().copied().sum::<f32>() / take as f32
             }
             ScoreFormula::Count => scores.len() as f32,
-            // At the group level, span of a turn list = max per-turn span score.
-            // The actual span computation happens inside the Aggregator per turn;
-            // here we just pick the most span-relevant turn to represent the group.
+            // At the group level, span of a turn list = max per-turn score:
+            // the strongest turn represents the group.
             ScoreFormula::Span { .. } => scores.iter().copied().fold(f32::NEG_INFINITY, f32::max),
-            // Like Span: the per-turn pertok_excess is computed in the
-            // Aggregator; the group is represented by its strongest turn.
+            // Like Span: the group is represented by its strongest turn.
             ScoreFormula::PerTokenExcess => {
                 scores.iter().copied().fold(f32::NEG_INFINITY, f32::max)
             }

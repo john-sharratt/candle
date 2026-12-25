@@ -1,4 +1,4 @@
-//! A paged scan's raw output: every probe token's votes in every fold group and
+//! A paged scan's raw output: every probe token's votes in every layer group and
 //! segment, before the needle gate and the tally
 //! ([`GalleryArena::scan_votes`](super::GalleryArena::scan_votes)).
 //!
@@ -6,7 +6,7 @@
 //! returns. An offline harness keeps them, and weighs, gates and folds them
 //! under as many settings as it likes for the cost of one launch.
 //!
-//! Rows always cover every fold group, though a launch scans only the groups
+//! Rows always cover every layer group, though a launch scans only the groups
 //! its segments weigh (`docs/gallery_residency.md` §4): a group a segment does
 //! not weigh voted for nothing in it, which is what weighing it zero tallies —
 //! whether the launch scanned that group for another segment, or for an
@@ -18,7 +18,7 @@
 
 use super::groups::GroupSet;
 
-/// Every probe token's `(case, vote)` per fold group and segment, token-major:
+/// Every probe token's `(case, vote)` per layer group and segment, token-major:
 /// row `(token · n_groups + group) · n_segments + segment`, `k` votes a row,
 /// the probes' tokens laid end to end in probe order.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -28,8 +28,8 @@ pub struct TokenVotes {
     pub case: Vec<i32>,
     /// The `z × margin` vote each case took.
     pub vote: Vec<f32>,
-    /// Tokens each probe contributed (a token narrower than the gallery's fold
-    /// is not scanned).
+    /// Tokens each probe contributed (a token whose rows lack a full layer the
+    /// launch scans is not scanned).
     pub per_probe: Vec<usize>,
     pub n_groups: usize,
     pub n_segments: usize,

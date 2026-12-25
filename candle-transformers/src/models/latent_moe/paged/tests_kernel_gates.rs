@@ -127,7 +127,7 @@ pub(super) mod tests {
         Ok(())
     }
 
-    /// Step-2 gate (a): window latents written through the PRODUCTION chunked
+    /// Backing gate (a): window latents written through the PRODUCTION chunked
     /// backing (single-latent mode) read back exactly as the host round-trip of
     /// the reference two-region format — the raw-byte write→read contract. The
     /// nope span `[0, 448)` is FP8 E4M3, the rope tail `[448, 512)` is BF16, so
@@ -188,7 +188,7 @@ pub(super) mod tests {
         Ok(())
     }
 
-    /// Step-2 gate (b): the decode kernel over PRODUCTION-built slot tables
+    /// Backing gate (b): the decode kernel over PRODUCTION-built slot tables
     /// (backing + `build_decode_metadata`) produces bit-identical output to
     /// the same case over the hand-built `SyntheticSlots`.
     #[test]

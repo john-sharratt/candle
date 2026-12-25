@@ -221,7 +221,7 @@ impl ModelArch {
 /// | `Qwen3_30B_A3B_Q6` | 30 B (3B active) | Q6_K | Qwen3Moe | ChatML | ~25 GB (LRU) |
 /// | `Qwen36_35B_A3B_Q4` | 35 B (3B active) | UD-Q4_K_M | Qwen35Hybrid | Qwen35 | ~22 GB (tiered) |
 /// | `Qwen36_35B_A3B_AntiLoop_StyleTune` | 35 B (3B active) | Q4_K_M | Qwen35Hybrid | Qwen35 | ~22 GB (tiered) |
-/// | `Qwen38_FlashNext` | 250 B (13B active) | Q8_0 trunk, card's KO experts | Qwen4Exp | Qwen35 | tiered |
+/// | `Qwen38_FlashNext` | 180 B (6B active) | Q8_0 trunk, card's KO experts | Qwen4Exp | Qwen35 | tiered |
 /// | `Custom(_)` | — | — | any | any | — |
 #[derive(Debug, Clone)]
 #[allow(non_camel_case_types)]
@@ -263,7 +263,7 @@ pub enum Model {
     /// recurrent-gate donor.
     Qwen36_35B_A3B_AntiLoop_StyleTune,
 
-    /// Qwen3.8-Flash-Next — 250 B total, ~13 B active, 48 layers at 3:1
+    /// Qwen3.8-Flash-Next — 180 B total, ~6 B active, 48 layers at 3:1
     /// (36 gated-DeltaNet, 12 attention). Native 262,144-token context.
     ///
     /// Carries two classes of state no other preset does — a PLE window and a

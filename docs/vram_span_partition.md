@@ -807,7 +807,7 @@ set is a bitmap, so an arena of thousands of slots is as cheap as one of five.
 | Tenant | Slot | Holder |
 |---|---|---|
 | `RecurrentState` | one DeltaNet layer state (`s` + conv tail + 8-row timeline), or the prefill scratch beside it (`docs/deltanet_timeline.md`) | `RecurrentStateStore` |
-| `Gallery` | one 6 KiB provenance gallery page (32 tokens × 24 words) | `GalleryArena`'s page runs |
+| `Gallery` | one provenance gallery page: 32 tokens' regions of the signed layers its turn keeps resident (10 words a token a layer) and their header strip (2 words a token), 8,192 B with all three layers (`gallery_arena/pages.rs`) | `GalleryArena`'s page runs |
 | `QsaIndex` | one live-tail key page (256 block keys), an open block, or a rewind copy of one | `IndexCache` (`qwen4exp::index_keys`) |
 | `CreepResidual` | one block of whole rows of a creep's residual, held between the steps of its sweep (`docs/wave_step.md` §3) | `CreepResidual` (`models/residual_rows`) |
 

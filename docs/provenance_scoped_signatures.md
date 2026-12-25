@@ -1,12 +1,13 @@
 # Provenance signatures scoped like projection
 
 **Status:** §2.1 built — `provenance::boundaries` is the one rule, and the
-decode loop steps it. §2.2's windows (`provenance::probe_windows`) and §2.3's
-aggregations (`provenance::window_score`) are built and measured offline by
-gates 2–3 (`candle-conversation/examples/provenance_gates`); gate 4's harness
-and expectations are written and wait for the replay. The live scan has not
-switched yet. Supersedes the per-turn gallery windows the belief scan uses today
-for ingested conversations. The acceptance test is
+decode loop steps it. §2.2's windows (`provenance::probe_windows`) are built;
+§2.3's window aggregations were measured offline by gates 2–3 and did not ship,
+and neither their code nor the gates' harness is in the tree. The live scan
+still cuts its windows at seams (`projection/belief_files.rs`,
+`subwindow_bounds`), with every file one case (§2.3, *What ships*). The
+knowledge base's sections are chosen by the three phases
+(`docs/provenance_selection_v2.md`), not by this scan. The acceptance test is
 `docs/paper_conversation_replay.md`; this document adds the gates that come
 before it.
 
@@ -34,7 +35,7 @@ inside the think block does not reproject, and the committed `</think>` does,
 restarting the rule's counts as a boundary would. The gallery's cut is the
 rule's alone.
 
-At a boundary the probe is (`scheduler/mod.rs`, the reproject probe):
+At a boundary the probe is (`scheduler/turn_probe.rs`):
 
 - the turn's first `QUERY_HEAD_CHUNKS` (2) chunks — 64 tokens, the query head —
   once the trailing window has slid past them;
@@ -48,8 +49,9 @@ plus its head.
 
 ### 1.2 How ingest cuts its gallery
 
-- At seal, every real token of the turn gets a folded `sign(Q)` signature,
-  1:1 with the turn's `Tokens` record (`Scheduler::gather_wide_sigs`). The
+- At seal, every real token of the turn gets a signature of the model's three
+  signed layers (`provenance::sig_v2`, `docs/provenance_signature_v2.md`),
+  1:1 with the turn's `Tokens` record (`Scheduler::gather_sigs`). The
   reasoning block is stripped; a block whose R16 K/V is already gone at seal
   contributes nothing.
 - A turn is split into windows only at **seams**, the start tokens of the
@@ -156,11 +158,10 @@ so the identity windows are selected from what is stored.
   competition between files, so boilerplate every file matches swamps it.
 - What works keeps late fusion's competition and adds coherence: each probe
   token's `z × margin` vote — won by one file, its margin over the runner-up
-  file — is credited to the windows around the gallery token it was won at
-  (`provenance::window_score::late_fusion_votes`, `window_tally`), and a file
-  scores by its windows. Of the three candidates, the better of a file's
-  identity windows and its count-normalised best window, each standardised
-  (`FileAggregate::IdentityOrCount`), is the best all-round rule so far.
+  file — is credited to the windows around the gallery token it was won at,
+  and a file scores by its windows. Of the three candidates, the better of a
+  file's identity windows and its count-normalised best window, each
+  standardised, is the best all-round rule so far.
 - Re-scoring a shortlist of today's best files by window loses the gain: the
   runner-up a margin is taken against has to be the whole gallery's.
 
@@ -193,8 +194,7 @@ conversation (gate 4), and neither ships:
   conversation asks about are often the hubs.
 - **Top fold group alone** (`[0, 0, 1]`): 75% and 11 of 14 on the same turn.
 
-Both are kept as rules in the harness (`provenance_gates/rules.rs`) to be
-measured against again.
+Neither rule is in the tree.
 
 ### 2.4 Analysis units
 
@@ -380,7 +380,7 @@ questions joined them as exemplars Top-1 rose 74.5% → 87.9%
   `[1, 1, 1]` at `calibration_weight: 1.0` (each token votes for its best 8
   files, `vote_top_k: 8`, each kept vote square-rooted, `vote_power: 0.5`; a
   file reads as a z-score among files of its own extension, `normalize:
-  kind_z`); the `guidance` and `journals` groups weigh content `[0, 1, 1]`,
+  kind`); the `guidance` and `journals` groups weigh content `[0, 1, 1]`,
   calibration `[0, 0, 1]`, at `calibration_weight: 0.25`. A calibration is
   never itself a candidate, a working-set member, or a dialogue probe.
 - **Resumed like the tools' corpus.** Ahead of each ingest pass, a layer's
@@ -522,9 +522,9 @@ replay of the conversation remains the end-to-end check after the gate passes.
 | The boundary rule | `candle-conversation/src/provenance/boundaries.rs`, stepped by the decode loop (`scheduler/decode_state.rs`, `scheduler/reprojection.rs`) |
 | Windows from a stored turn | `candle-conversation/src/projection/belief_files.rs`, replacing `subwindow_bounds` over seams |
 | Per-file aggregation | `candle-conversation/src/projection/belief_files.rs` / the scan wrappers |
-| Probe construction | `scheduler/mod.rs` (the reproject probe) — the shape the windows mirror |
+| Probe construction | `scheduler/turn_probe.rs` — the shape the windows mirror |
 | Gates 3.1–3.3 | tests beside the rule and the scan |
-| The harness | `candle-conversation/examples/provenance_gates` — the sweep, gate 4 and the questions gate on the GPU gallery (`GalleryArena::scan_votes`) |
+| The harness | `candle-conversation/examples/provenance_gates` holds the version-2 signature's and the three phases' offline measurements (`docs/provenance_selection_v2.md`); the window gates of §3 and §4 are not among its commands |
 | Calibration questions (§2.5) | `zend/src/calibrate/` (spec, plan, questions, run); `Substrate::{CALIBRATES_KEY, calibrations, calibrations_of}`; the merge in `belief_files::assemble_file_scans` |
 
 ## 7. Open
@@ -535,4 +535,4 @@ replay of the conversation remains the end-to-end check after the gate passes.
   (`e7bca43c…`) now holds its dialogue turns' tokens but no signatures, so the
   gate has no probe; it needs a fresh replay, run off the serving cluster.
 - The `guidance` and `journals` groups' weightings (§2.5) differ from `scopes`';
-  sweep them against it (`provenance_gates layers`).
+  sweep them against it.

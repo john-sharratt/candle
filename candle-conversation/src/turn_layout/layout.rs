@@ -14,9 +14,8 @@ use super::*;
 /// The K/V range `phase` occupies within a turn's segment list.
 ///
 /// Taken as a slice so a caller holding persisted `TurnDecl.segments` can ask
-/// without cloning them into a [`TurnLayout`] first — the offline analysis path
-/// (`substrate_inspect --probe-phase` / `--gallery-phase`) reads exactly these,
-/// straight off the decls it walked out of the redo log.
+/// without cloning them into a [`TurnLayout`] first — the substrate's
+/// `turn_phase_span` reads exactly these, straight off a stored turn's decl.
 ///
 /// A phase may be split across several segments (a turn can carry more than one
 /// user segment — a tool response arrives as a further user turn), so the range

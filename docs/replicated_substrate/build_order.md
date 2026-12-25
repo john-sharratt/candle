@@ -2,8 +2,8 @@
 
 ## 15. Build order
 
-**This section is the anchor for building the design.** The work is ten chunks, in
-dependency order:
+**This section is the order the design was built in, and all ten chunks are built.** The
+work is ten chunks, in dependency order:
 
 - **Foundation first.** Chunks 1–3 depend on nothing else in this design, touch nothing
   that serves traffic, and can be built in parallel. Each is proven by CPU-only tests on
@@ -346,8 +346,8 @@ intact. A second gateway behind the public names waits on a second gateway machi
   substrate under its data directory;
 - `motherd` not deployed.
 
-**As run, 2026-10-12.** `.5` moved first; `.6` stays as it is until it is rebuilt on
-this framework.
+**As run, 2026-10-12.** `.5` moved first. The standalone npcd on `.6` was stopped, and
+WhiteWorld now runs `motherd` under keep as a member (`docs/deployment.md`).
 
 - **The gateway** took the `cluster:` block (`group_key_file: secrets/group.key`,
   written by `web --new-group-key`) and `cluster:` keys on the zend and npcd routes, each
@@ -364,9 +364,9 @@ this framework.
   as first run kept a mirror under `--data`, found none on its first start, ran with no
   mind, and relaunched onto the mirror once it was fetched; `docs/substrate_git.md`
   retired the mirror.
-- **`bot.tokera.com` falls back to `.6`.** While `motherd`'s npcd member is joined and
-  ready the gateway routes the name to it; with no npcd member it is back in dumb mode,
-  on the `.6` upstream.
+- **`bot.tokera.com` falls back to WhiteWorld's `motherd`.** While an npcd member is
+  joined and ready the gateway routes the name to it; with no npcd member it is back in
+  dumb mode, on the route's upstream, `http://192.168.1.3:8081` (`web/web.yaml`).
 
 The steps below are the general plan, for the machines still to move.
 

@@ -164,9 +164,9 @@ impl SizeClass {
 ///
 /// A slot is one `(head, palette-band, side)` of `CHUNK_SIZE` tokens, so
 /// `CHUNK_SIZE * sub_head_dim` elements. Passing `sub_head_dim` explicitly is
-/// deliberate: the legacy `arena_bytes_per_chunk` assumed
-/// `sub_head_dim == CHUNK_SIZE`, which holds only for `head_dim / N_PALETTE ==
-/// 32` and silently mis-sized every arena for any other geometry.
+/// deliberate: assuming `sub_head_dim == CHUNK_SIZE` holds only for
+/// `head_dim / N_PALETTE == 32` and silently mis-sizes every arena for any
+/// other geometry.
 #[inline]
 pub fn elems_per_chunk(sub_head_dim: usize) -> usize {
     CHUNK_SIZE * sub_head_dim

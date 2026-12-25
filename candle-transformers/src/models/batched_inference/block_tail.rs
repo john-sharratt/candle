@@ -187,9 +187,11 @@ impl BatchedInferenceSession {
     ///   failed call had just reserved and that nothing has decoded into.
     ///
     /// The operation that *is* a state-corrupting rewind is the token-granular
-    /// [`Self::truncate_sequence_to_tokens`], reached only from speculative
-    /// decode, and it is refused up front for a model that
-    /// [`ManagedBatchedModel::carries_recurrent_state`].
+    /// [`Self::truncate_sequence_to_tokens`]: speculative decode's rollback,
+    /// refused up front for a model that carries recurrent state and declares
+    /// no rewind (`ManagedBatchedModel::can_rewind_speculative_block`). The
+    /// backing's cut of the same name also takes back a failed forward's
+    /// undelivered tail (`heal_tail_divergence`, `rollback_sequence_to_tokens`).
     pub fn truncate_sequence_to_blocks(
         &mut self,
         seq_idx: usize,

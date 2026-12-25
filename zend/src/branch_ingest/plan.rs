@@ -1,6 +1,6 @@
 //! What one pass does to one layer, decided from keys alone
 //! (`docs/zend_branch_ingest.md` §7.1–§7.2): which units to ingest, and which
-//! conversations to tombstone.
+//! records to tombstone.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,8 +16,8 @@ pub struct Live<'a> {
     pub subject: &'a str,
 }
 
-/// A committed conversation of the layer: its key, the path or folder it is
-/// of, and the stamp of its first turn's declaration.
+/// A committed record of the layer — a file's or a folder's, named by its scan
+/// id: its key, the path or folder it is of, and its stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Committed {
     pub timeline: TimelineId,
@@ -32,12 +32,12 @@ pub struct Committed {
 /// One pass over one layer.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
-    /// Indices into the units to ingest of those no conversation holds, in
+    /// Indices into the units to ingest of those no record holds, in
     /// the order given.
     pub queued: Vec<usize>,
-    /// Conversations to tombstone now: of a key not among the units to
+    /// Records to tombstone now: of a key not among the units to
     /// retain, whose path or folder has nothing queued to replace it — and
-    /// every conversation of a key but the one that holds it.
+    /// every record of a key but the one that holds it.
     pub tombstone: Vec<TimelineId>,
 }
 
@@ -51,13 +51,13 @@ pub struct Plan {
 /// that replacement commits — its ingest tombstones it then — so a path is
 /// never missing from the layer while it is being read again.
 ///
-/// **A key is held by its conversation with the lowest stamp, unless a better
+/// **A key is held by its record with the lowest stamp, unless a better
 /// model wrote one** (`docs/replicated_substrate.md` §10.4, [`holder_of`]).
 /// Two members can ingest one unit before either sees the other's; both
-/// conversations arrive everywhere, and every member keeps the same one and
+/// records arrive everywhere, and every member keeps the same one and
 /// tombstones the other, whatever order they arrived in.
 ///
-/// **A conversation under a newer [`KEY_VERSION`] is not this member's to
+/// **A record under a newer [`KEY_VERSION`] is not this member's to
 /// judge.** A peer upgraded first writes units this build cannot key, so none
 /// of them is ever in `retain`, and planned as this member's they would all be
 /// tombstoned — while the peer, planning the same layer, tombstones this
@@ -69,9 +69,9 @@ pub fn plan(ingest: &[Live<'_>], retain: &HashSet<&str>, committed: &[Committed]
         .iter()
         .filter(|c| key_version(&c.key) <= KEY_VERSION)
         .collect();
-    // Decided per key over all its conversations, never pair by pair: "better
+    // Decided per key over all its records, never pair by pair: "better
     // quantization, else the lower stamp" between pairs is no order once a
-    // conversation with no quantization is among them (a Q4 beats a Q3, the
+    // record with no quantization is among them (a Q4 beats a Q3, the
     // Q3 an unrecorded one by stamp, that one the Q4 by stamp), and members
     // seeing them in different orders would keep different holders.
     let mut by_key: HashMap<&str, Vec<&Committed>> = HashMap::new();
@@ -106,10 +106,10 @@ pub fn plan(ingest: &[Live<'_>], retain: &HashSet<&str>, committed: &[Committed]
     Plan { queued, tombstone }
 }
 
-/// The conversation that holds a key, of every one committed under it.
+/// The record that holds a key, of every one committed under it.
 ///
 /// **The one there first, unless a better model wrote one.** When every
-/// conversation records its model's quantization ([`Committed::quant`]), the
+/// record carries its model's quantization ([`Committed::quant`]), the
 /// highest holds — a member on a Q4 pack replaces what a Q3 member read, and
 /// the Q3 copy is tombstoned whichever arrived first — the lowest stamp
 /// breaking a tie. When any does not (one written before the quantization was

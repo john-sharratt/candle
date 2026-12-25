@@ -13,16 +13,17 @@ document. It supersedes the hot→warm quantize of
 memory beside the forwards and must fence them, §1; a thread that only copies
 does not).
 
-## 1. What is wrong now
+## 1. What was wrong before the gap
 
 Measured on BlackWorld, 2026-11-11, conversations `01bbad1e…` and `c322c8f2…`.
 Both were codebase tours, 9 and 7 model rounds, run on build 4819-e022ff2f.
 
-K/V is written to VRAM native (R16/F16) and stays native until the persistence
-thread's hot→warm pass reaches it. That pass quantizes the K/V, copies the
-quantized bytes to host RAM, and swaps each residence's hot copy for its
+K/V was written to VRAM native (R16/F16) and stayed native until the persistence
+thread's hot→warm pass reached it. That pass quantized the K/V, copied the
+quantized bytes to host RAM, and swapped each residence's hot copy for its
 quantized form (`persistence/thread/mod.rs`, `migrate_group_hot_to_warm` and
-`install_hot_to_warm`). Four costs follow from that.
+`install_hot_to_warm`, both since replaced by the copy-only pass, §6). Four
+costs followed from that.
 
 | Symptom | Cause | Measured |
 |---|---|---|
@@ -90,7 +91,7 @@ still names the native blocks, which are still valid.
 ```
  forward ─▶ native writer chunk + newly complete native blocks
    │
- gap N ─▶ select + claim + convert   (one batched launch set, primary stream)
+ gap N ─▶ select + claim + convert   (one batched launch set, the gap's stream)
    │       summary and completion word written to mapped memory
    │       event E_gap recorded
    │
@@ -491,8 +492,8 @@ The scheduler writes one `kv_gap` line for each second in which a gap ran,
 summed over that second's gaps: blocks converted, blocks deferred and the class
 that ran dry, gaps that quantized nothing because one was outstanding, native
 bytes standing, lease bytes held, and the gaps' device time. It replaces the
-`kv_reserve: pass` line, which each attachment's persistence thread writes
-today about the one shared pool, so that every pass is logged once per tenant.
+`kv_reserve: pass` line, which each attachment's persistence thread wrote
+about the one shared pool, so that every pass was logged once per tenant.
 §7's production gates are read from this line.
 
 ### 3.8 Ownership: why the gap cannot race
@@ -815,11 +816,11 @@ Paths and line numbers are as of the current tree.
 - `candle-nn/src/kv_cache/chunked/sequence_ops/tail.rs`: the per-sequence cursor
   beside `writer_start_idx`; `truncate_sequence_to_tokens` (`:305`) keeps the
   cursor at or below the committed block.
-- `candle-nn/src/kv_cache/chunked/types/live_chunk.rs:89`: `ChunkWindow` (`gids`, `meta`),
+- `candle-nn/src/kv_cache/chunked/types/live_chunk.rs:90`: `ChunkWindow` (`gids`, `meta`),
   the source of a row's pointers.
 - `batched_inference/seal_guard.rs:59`, `assert_sealed_layers_aligned`: the every-layer
   rule the builder applies per block.
-- `batched_inference/mod.rs:127`, the `layer_seal_cap` field (read through
+- `batched_inference/mod.rs:129`, the `layer_seal_cap` field (read through
   `layer_seal_policies` in `batched_inference/construction.rs`): the per-layer level that puts a
   row in its policy group.
 - `candle-nn/src/kv_cache/chunked/selection_batches.rs:25`, `SELECTION_BUDGET_BYTES`: the
@@ -895,16 +896,16 @@ Paths and line numbers are as of the current tree.
   to today's seal band for band, and covers a truncate under the gap, the
   natives' return, the lease's surplus and a deferred block installed by the
   next gap. `gap/ownership_tests.rs` is the randomised model test of §7.
-- `candle-nn/src/kv_cache/chunked/backing/record_pool.rs:414`, `fill_records_on_device`,
+- `candle-nn/src/kv_cache/chunked/backing/record_pool.rs:413`, `fill_records_on_device`,
   and `meta_pool.rs:146`, `serialize_kv_heads`: the record, unchanged.
 - `candle-nn/src/kv_cache/chunked/types/chunk_edit.rs`, `edit_chunk`, the mark;
   `gpu_chunks/guard.rs`, `extend_decode`, and `types/gpu_sync.rs`: the header
   re-serialisation and its upload at the next sync.
 
 **6. The gap call (§3, §3.7).**
-- `candle-conversation/src/scheduler/run/scheduler_loop.rs:680`: the gap. Catch-up before
+- `candle-conversation/src/scheduler/run/scheduler_loop.rs:695`: the gap. Catch-up before
   `create_deferred_arenas`; the quantize after `compact_kv_if_fragmented`
-  (`scheduler/prefill/pack_pools.rs:245`).
+  (`scheduler/prefill/pack_pools.rs:247`).
 - `candle-conversation/src/scheduler/decode/decode_step.rs` (the rollback):
   the table is built after it.
 - `candle-nn/src/kv_cache/chunked/gap/cycle.rs`, `GapCycle`: the gap's state
@@ -948,8 +949,8 @@ Paths and line numbers are as of the current tree.
 - `candle-conversation/src/persistence/`: `PersistenceTrigger::warm`, a
   cold-to-warm read on the persistence thread. `persistence/warm_ledger.rs`
   gives each thread its share of the warm budget, as today.
-- `candle-nn/src/kv_cache/chunked/migrate_flight.rs:131` (`MigrateFlight`, the
-  quantize lock §6 deletes) and `:212` (`HeldChunks`, kept).
+- `candle-nn/src/kv_cache/chunked/migrate_flight.rs:129` (`MigrateFlight`, the
+  quantize lock §6 deletes) and `:210` (`HeldChunks`, kept).
 - `candle-conversation/src/persistence/group_cap.rs` and `reserve_log.rs`:
   deleted.
 
@@ -1013,8 +1014,9 @@ Paths and line numbers are as of the current tree.
   gap's is declined or grown later.
 - The persistence copy gathers into device staging before the DtoH
   (`chunk_ops/tier_migration.rs`). That staging is transient VRAM and stays small.
-- The lease never buys ground from the experts. Deferral is the release valve,
-  and a run of deferrals is a finding to log, not a reason to raise the lease.
+- Only firm demand buys ground from the experts, and spare demand never does
+  (§3.2). Past that, deferral is the release valve, and a run of deferrals is a
+  finding to log, not a reason to raise the lease.
 - Pinned staging is charged to system commit under WDDM. WhiteWorld already
   commits 119 of 206 GB, so the copy's staging stays bounded and the warm tier
   stays pageable.
@@ -1045,14 +1047,14 @@ the single place that tracks them.
    same file stay. Section persist's `try_hold_chunk_locations` also lives there.
 2. **`run_palette4`'s host readback is still present.**
    `candle-nn/src/kv_cache/chunked/sampled_selection/gpu/paged_inputs.rs`
-   defines it (`:49`) and calls it from the two selection paths (`:624`,
-   `:816`). The gap's summary carries what that readback returns (§3.4); §6
+   defines it (`:49`) and calls it from the two selection paths (`:623`,
+   `:815`). The gap's summary carries what that readback returns (§3.4); §6
    deletes the readback.
 3. **The persistence pass still calls `device.synchronize()`.**
-   `persistence/thread/pass.rs` fences before the copy (`:62`) and after the
-   groups (`:250`). §5 removes both once the copy runs on its own stream.
+   `persistence/thread/pass.rs` fences before the copy (`:67`) and after the
+   groups (`:255`). §5 removes both once the copy runs on its own stream.
 4. **The per-thread copy stream and the `E_gap` wait are not built.** The pass
-   copies on the device's primary stream (`pass.rs:183`, `cuda.cuda_stream()`);
+   copies on the device's primary stream (`pass.rs:188`, `cuda.cuda_stream()`);
    no code records or waits on a gap event. §3.8 rule 6's ordering holds
    because a block reaches persistence only after its install, and the pass's
    fences are what order the copy after the forwards' writes.

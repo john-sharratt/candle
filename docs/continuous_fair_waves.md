@@ -19,23 +19,23 @@ smash at its source, so there is nothing to cool down from.
 
 ## 1. The problem it solves
 
-The current loop dispatches one forward at a time and flips between a small
-(decode) forward and a large (prefill/glue) forward. A large prefill forward runs
+The flip loop dispatched one forward at a time and flipped between a small
+(decode) forward and a large (prefill/glue) forward. A large prefill forward ran
 **all layers, all 128 experts/layer** in one shot. On the streaming box (weights
-don't fit; experts DMA from pinned RAM), that one forward loads every expert of
-every layer into the LRU and **evicts the tail — which is exactly the working set
-the live decode conversations were riding.** The next several decodes are cold:
-they re-stream their experts from RAM and run far below steady state.
+don't fit; experts DMA from pinned RAM), that one forward loaded every expert of
+every layer into the LRU and **evicted the tail — which is exactly the working set
+the live decode conversations were riding.** The next several decodes were cold:
+they re-streamed their experts from RAM and ran far below steady state.
 
-The flip design papers over this with a *recovery cooldown* — after a large wave,
+The flip design papered over this with a *recovery cooldown* — after a large wave,
 run decode-only waves until decode tps recovers before allowing the next large
 wave. That is a scheduling band-aid over a structural problem: **decode and the
-big prefill are fighting over the same resident-expert LRU because they never
-share the layer traversal.**
+big prefill were fighting over the same resident-expert LRU because they never
+shared the layer traversal.**
 
 ## 2. Core idea — decouple the layer wave from the inference wave
 
-Two distinct notions of "wave" are conflated today:
+Two distinct notions of "wave" were conflated in the flip loop:
 
 - **Layer wave** — the traversal `layer 0 → 1 → … → N-1`. This is where the
   expensive work is: per layer, load/prefetch this layer's experts (Markov
@@ -44,7 +44,7 @@ Two distinct notions of "wave" are conflated today:
 - **Inference wave** — the logical unit of *output*: one decode token, or one
   completed prefill forward.
 
-Today these are locked together: an inference wave *is* one full layer traversal.
+There they were locked together: an inference wave *was* one full layer traversal.
 Continuous fair waves **decouples them**. The layer wave runs continuously; two
 independent cursors move through it at different speeds:
 
@@ -83,6 +83,9 @@ New per-layer metadata in `projection.yaml`:
 The priority is the **decode-to-prefill airtime ratio** `R` — how many decode
 tokens are produced for each prefill forward that completes:
 
+Each band's ratio is a tunable (`forward.ratio_low`, `forward.ratio_normal`,
+`forward.ratio_high`); the defaults:
+
 | priority | R (decode tokens per completed prefill) | effect |
 |---|---:|---|
 | Low    | 1  | prefill drains at full speed; least decode protection (bulk ingest) |
@@ -120,7 +123,7 @@ With nothing decoding there is nothing to protect, and the creep runs its `N / R
 That bound is the decode cadence only where the creep **yields** to a decode
 beside it — an outranking band, or `High` beside `High`. Beside only decodes of
 its own band (`R = 1`) the slice takes the same arrival bound a decode-less creep
-does (`DECODE_LESS_SLICE`, 250 ms): those decodes are owed equal airtime and no
+does (`forward.decode_less_slice_ms`, 250 ms): those decodes are owed equal airtime and no
 more, and a decode-only step's worth of layers under-paid the creep even that,
 since the debt — its share over a decode-only step — is repaid by the next decode
 step, which is longer. BlackWorld's layer ingest (2026-10-29: 3,072-row `Low`
@@ -146,7 +149,7 @@ than throughput there, so a `Normal` or `Low` creep beside a decode of its own
 band runs whole, co-batched with it.
 
 **A live creep (`High` or `Urgent`) beside a decode of its own band shares airtime at `R = 2`**
-(`HIGH_BESIDE_HIGH_RATIO`). A conversation is never on both sides: while it
+(`forward.high_beside_high_ratio`). A conversation is never on both sides: while it
 prefills (a turn, a tool result) it is not decoding. The collision is between two
 conversations of one band — two zend dialogues, or a dialogue and a client's
 passthrough conversation. When only an outranking decode counted, a same-band
@@ -194,8 +197,8 @@ its band, ratio, budget and rows at debug on
 The throttle is nearly the whole of priority. Every band's decode rows ride
 every decode step — decode is width-bound, so a row beside the dialogue's costs
 it little and is the other row's whole progress — and each band's prefill
-creeps at the ratio of the decodes that outrank it, a `High` one beside a `High`
-decode paced in tokens. Priority orders the rows (the highest band leads, so
+creeps at the ratio of the decodes that outrank it, a live one beside a decode
+of its own band sharing airtime (§3). Priority orders the rows (the highest band leads, so
 the one-adapter rule keeps the dialogue's), admission's per-band offer, and the
 keep-one-alive head (the highest band's first queued turn).
 
@@ -331,7 +334,7 @@ The background launches (`scheduler/background_scans.rs`) — raw group-vote
 scans and the chunk-exclusion learner's held launches — are the one piece of
 background work that does not ride a forward: they run on the loop thread, one
 launch per loop iteration, which a decode quantum bounds to one per
-`WAVE_SLICE`.
+wave slice (`forward.wave_slice_ms`).
 
 ## 4. Glue rides with prefill
 
@@ -378,7 +381,7 @@ per-cursor layer-advance throttle driven by `decode_priority`.
 
 The decode *quantum* — the batch of decode steps one scheduler-loop iteration
 runs before returning to the top — is bounded by **wall-clock, not step count**.
-It is clipped to `WAVE_SLICE` (2 s) regardless of whether the in-flight
+It is clipped to the wave slice (`forward.wave_slice_ms`, 2 s) regardless of whether the in-flight
 generations have finished; unfinished sequences persist in `active_decodes` and
 resume in the next quantum, so clipping simply passes the remaining work forward.
 (A large `MAX_DECODE_STEPS` backstop only engages if steps ever run far under the
@@ -397,7 +400,7 @@ telemetry. It is **not** the cadence of the creep: every decode step is a wave.
   across quantum boundaries, the debt kept on the scheduler (`creep_owed`). At
   `R = 1` decode and creep get equal airtime; at `R = 64` decode gets 64 times the
   creep's. The creep used to ride only a quantum's first step: whenever anything
-  decoded, a prefill advanced once per `WAVE_SLICE` — an 8K chunk that runs in
+  decoded, a prefill advanced once per wave slice — an 8K chunk that runs in
   120 ms went once every 2 s, and a dialogue's tool result waited out the rest of
   another conversation's slice before its prefill moved.
 - **The debt is the creep's share, not the step's length over `R`.** Owing

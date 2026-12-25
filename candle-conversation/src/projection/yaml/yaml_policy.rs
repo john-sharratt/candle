@@ -4,7 +4,7 @@
 //! A named preset sets the base, individual fields override it, and an absent
 //! block inherits unchanged. The fusion mode, the case unit, the gallery keep, the
 //! votes per token and the power are validated together. The non-additive fusion
-//! modes score each fold group by its own one-vote scan, and the validation
+//! modes score each signed layer by its own one-vote scan, and the validation
 //! refuses settings that would not do that.
 
 use super::*;
@@ -32,7 +32,7 @@ pub(super) struct YamlPolicy {
     pub(super) budget: Option<YamlPolicyBudget>,
     #[serde(default)]
     pub(super) tags: Option<Vec<String>>,
-    /// Per-fold-group vote weights (`[g0, g1, g2]`); omitted ⇒ inherit / uniform.
+    /// Per-signed-layer vote weights (`[g0, g1, g2]`); omitted ⇒ inherit / uniform.
     #[serde(default)]
     pub(super) layer_weights: Option<Vec<f32>>,
     /// `layer_weights` for the calibration competition's votes; omitted ⇒
@@ -300,7 +300,7 @@ pub(super) fn validate_scan(name: &str, s: &ScanPolicy) -> Result<(), Constructi
             VoteLaw::MAX_TOP_K
         )));
     }
-    // The non-additive modes score each fold group by its own one-vote scan.
+    // The non-additive modes score each signed layer by its own one-vote scan.
     if s.law.top_k > 1 && s.fusion != FusionMode::Additive {
         return Err(bad("vote_top_k above 1 needs fusion: additive"));
     }

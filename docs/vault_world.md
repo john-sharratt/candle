@@ -417,9 +417,9 @@ thing was worth keeping at all, which is the judgement an archive makes first.
 Most of what a world throws off is not worth keeping, and the refusals are
 written down beside the bench so that whoever comes after can disagree with them.
 
-**None of the tools these parts name are implemented.** They are identifiers on
-the parts, so they appear in a Maker's reach and refuse — the same state the
-original 56 were in when the building was first drawn.
+**The acts at these parts are the engine's.** Each names the parts it works at
+(`Tool::at`, `npcd/src/engine/station.rs`), so it is in a Maker's reach while
+it stands there, and `npcd/src/engine/work/dispatch.rs` performs it.
 
 ## The plant the building's idle events stand on
 
@@ -475,5 +475,3 @@ vault per world, so the filter *is* the building.
 - **The per-level caps.** The plan affords sixteen everywhere; the chronicle and
   the portrait level both want fewer live at once, for the reasons above. Those
   numbers belong to the contention rules and are not set.
-- **Nothing is wired to the substrate.** The tools a room puts within reach are
-  identifiers; no Maker has yet been handed a percept and asked what to do.

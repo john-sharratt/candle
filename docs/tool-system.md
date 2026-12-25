@@ -4,7 +4,7 @@
 
 The backend serves two clients with different tool semantics over the same OpenAI-compatible `/v1/chat/completions` endpoint. Continue sends a request naming the `passthrough` model with its own `tools` array, and the backend treats those tools as client-executed: it renders them into the prompt, emits the model's calls as `tool_calls`, returns immediately, and lets Continue post the results back as `role: "tool"` messages; no server tool runs for that client. The web chat passes no tools, so the backend injects its own server-registered tool set, executes any tool calls itself in a loop, and streams the turn to the client.
 
-This document specifies the server-registered tools of `zend-tools`; `zend-tools/src/registry.rs` (`register_all`) lists every one, including the git, journal, `run_*` and operations tools that sit beside the groups below. Seven are the shared computing and web-read tools — `web_search`, `web_fetch`, `datetime`, `calculator`, `unit_convert`, `random`, and `weather`. A passthrough (Continue) request is not offered them: the daemon contributes the engine only (see Continue path under Execution Flow). The web chat is offered every tool its mode's grants cover, among them: the virtual-filesystem tools (`file_*` and `write`, including `file_search` to find a file by name and `file_grep` to find code by content), four notes tools (`notes_*`) for cross-conversation persistent memory, three credential tools (`credential_*`), six SSH session tools (open, exec, exec_async, poll, list, close), four Telnet session tools, four HTTP session tools, five TCP session tools, five UDP session tools, five TLS session tools (`tls_session_*`), four SQL session tools, ten remote-filesystem session tools (`remote_fs_session_*`), six network diagnostic tools (`dns_lookup`, `ping_icmp`, `trace_route`, `port_scan`, `ip_scan`, `host_info`), three security utilities (`hash_scan`, `hash_compute`, `totp`), eight cryptographic primitives (AEAD encrypt/decrypt, HMAC, signature verify/sign, KDF derive, HKDF extract, HKDF-Expand-Label), three running-hash-state tools (`hash_state_*`), four byte-encoding utilities (`bytes_transcode`, `bytes_pack`, `bytes_unpack`, `bytes_xor`), and five code execution tools (`code_run`, `code_session_*`). Also registered, and specified under File transfers, Journals, Git, Commands, Guides, Tasks and Operations: `file_move`, `file_image`, `file_download`, `file_upload`, twelve `git_*` tools, seven `journal_*` tools, `run_command` / `run_output`, `guide_list` / `guide_read`, three `repo_task_*` tools, and the cluster, job, timeline, bot and image tools.
+This document specifies the server-registered tools of `zend-tools`; `zend-tools/src/registry.rs` (`register_all`) lists every one, including the git, journal, `run_*` and operations tools that sit beside the groups below. Seven are the shared computing and web-read tools — `web_search`, `web_fetch`, `datetime`, `calculator`, `unit_convert`, `random`, and `weather`. A passthrough (Continue) request is not offered them: the daemon contributes the engine only (see Continue path under Execution Flow). The web chat is offered every tool its mode's grants cover, among them: the virtual-filesystem tools (`file_*` and `write`, including `file_search` to find a file by name and `file_grep` to find code by content), four notes tools (`notes_*`) for cross-conversation persistent memory, three credential tools (`credential_*`), six SSH session tools (open, exec, exec_async, poll, list, close), four Telnet session tools, four HTTP session tools, five TCP session tools, five UDP session tools, five TLS session tools (`tls_session_*`), four SQL session tools, ten remote-filesystem session tools (`remote_fs_session_*`), six network diagnostic tools (`dns_lookup`, `ping_icmp`, `trace_route`, `port_scan`, `ip_scan`, `host_info`), three security utilities (`hash_scan`, `hash_compute`, `totp`), eight cryptographic primitives (AEAD encrypt/decrypt, HMAC, signature verify/sign, KDF derive, HKDF extract, HKDF-Expand-Label), three running-hash-state tools (`hash_state_*`), four byte-encoding utilities (`bytes_transcode`, `bytes_pack`, `bytes_unpack`, `bytes_xor`), and five code execution tools (`code_run`, `code_session_*`). Also registered, and specified under File transfers, Journals, Memories, Git, Commands, Guides, Tasks and Operations: `file_move`, `file_image`, `file_download`, `file_upload`, twelve `git_*` tools, seven `journal_*` tools, five `memory_*` tools, `run_command` / `run_output`, `guide_list` / `guide_read`, three `repo_task_*` tools, and the cluster, job, timeline, bot and image tools.
 
 The remote-filesystem tools are one URI-addressed group rather than a group per protocol; the model picks an operation and the URI scheme carries the protocol. Only SFTP is built; FTP, FTPS, NFS and SMB are not.
 
@@ -175,10 +175,10 @@ One assistant turn may make up to `MAX_TOOL_CALLS_PER_TURN` (12) calls — OpenA
 
 ```
 <tool_call>
-{"name": "file_read", "arguments": {"repo": "app", "path": "src/main.rs", "page": 1}}
+{"name": "file_read", "arguments": {"repo": "app", "path": "src/main.rs", "list": 1}}
 </tool_call>
 <tool_call>
-{"name": "file_read", "arguments": {"repo": "app", "path": "Cargo.toml", "page": 1}}
+{"name": "file_read", "arguments": {"repo": "app", "path": "Cargo.toml", "list": 1}}
 </tool_call>
 ```
 
@@ -748,7 +748,8 @@ entries carrying `dir: true`, a trailing `/`, and no `bytes`.
 
 ```json
 {
-  "files": [
+  "repo": "app",
+  "entries": [
     {"path": "Cargo.toml", "bytes": 142},
     {"path": "docs/", "dir": true},
     {"path": "src/", "dir": true}
@@ -795,7 +796,7 @@ Find files by **name or path** anywhere in the project, without knowing which di
   "properties": {
     "repo": {
       "type": "string",
-      "description": "The repository to search."
+      "description": "The repository to search, or `*` for every repository in the workspace."
     },
     "query": {
       "type": "string",
@@ -819,11 +820,14 @@ Find files by **name or path** anywhere in the project, without knowing which di
 
 ```json
 {
-  "repo": "zend",
-  "files": ["zend-tools/src/tools/web_search.rs", "zend-tools/src/tools/web_fetch.rs"],
+  "repos": [
+    {"repo": "zend", "files": ["zend-tools/src/tools/web_search.rs", "zend-tools/src/tools/web_fetch.rs"]}
+  ],
   "paging": {"page": 1, "pages": 1, "per_page": 60, "total": 2, "next_page": null}
 }
 ```
+
+The hits are grouped by repository, in the workspace's order, and paged across every group.
 
 **Examples**
 
@@ -845,7 +849,7 @@ Find files by **name or path** anywhere in the project, without knowing which di
 
 Search the **contents** of every file in the project for a string or regular expression, returning matching lines with their paths and line numbers. Use for: finding where a function, type, constant or error message is defined or used; checking whether something exists in the codebase at all; tracing callers of an API; locating a config key, a magic string, or a TODO. Triggered by "where is X defined", "who calls", "find all uses of", "search the code for", "does the codebase contain", "grep for", "which file has", "find the string".
 
-**This is the tool for finding code by content**, and the line numbers it returns feed straight into `file_read`: line N is on page `(N - 1) / 200 + 1`.
+**This is the tool for finding code by content**, and what it returns feeds straight into `file_read` and `file_edit`: each hit names the part of the file it is in (`part`) and its line in that part (`at`), and its `line` is what `file_read`'s `lines` takes.
 
 **Parameters**
 
@@ -855,7 +859,7 @@ Search the **contents** of every file in the project for a string or regular exp
   "properties": {
     "repo": {
       "type": "string",
-      "description": "The repository to search."
+      "description": "The repository to search, or `*` for every repository in the workspace."
     },
     "pattern": {
       "type": "string",
@@ -884,14 +888,17 @@ Search the **contents** of every file in the project for a string or regular exp
 
 ```json
 {
-  "repo": "zend",
-  "matches": [
-    {"path": "zend-tools/src/tools/web_search.rs", "line": 66, "text": "let Some(api_key) = ctx.secrets.tavily_api_key() else {"}
+  "repos": [
+    {"repo": "zend", "matches": [
+      {"path": "zend-tools/src/tools/web_search.rs", "line": 66, "part": "KehT", "at": "+30", "scope": "impl Tool for WebSearch > fn run", "text": "let Some(api_key) = ctx.secrets.tavily_api_key() else {"}
+    ]}
   ],
   "paging": {"page": 1, "pages": 1, "per_page": 40, "total": 1, "next_page": null},
   "files_searched": 4127
 }
 ```
+
+The hits are grouped by repository. `part` is the anchor of the part the hit is in, as `file_read` names it, `at` the hit's line in that part, and `scope` the part's code path or first line; `modified: true` marks a hit in a file the session has changed.
 
 **Examples**
 
@@ -951,7 +958,7 @@ Delete a file from a repository in this conversation's overlay (a whiteout over 
 
 ### `file_present`
 
-Display one or more VFS files to the user inline in the chat, drawing attention to specific files the model wants to highlight as deliverables. Use after creating or editing files the user explicitly asked for, when handing back finished work, when the user says "show me the result", or when surfacing a file for review. Triggered by "show the user", "present this file", "here's the file", "display the result", or implicitly when finishing work on user-requested files. Renders content inline for small files (under ~200 lines), as openable preview cards for larger ones. Distinct from passive Files-panel visibility — `file_present` is an explicit foreground gesture by the model.
+Display one or more VFS files to the user inline in the chat, drawing attention to specific files the model wants to highlight as deliverables. Use after creating or editing files the user explicitly asked for, when handing back finished work, when the user says "show me the result", or when surfacing a file for review. Triggered by "show the user", "present this file", "here's the file", "display the result", or implicitly when finishing work on user-requested files. Returns which of the paths were found and which were missing. `file_present` is an explicit foreground gesture by the model.
 
 **Parameters**
 
@@ -993,9 +1000,9 @@ Display one or more VFS files to the user inline in the chat, drawing attention 
 
 The `missing` array lists any paths that did not exist in the VFS at call time, so the model can correct itself rather than the call silently dropping files.
 
-**Implementation.** Validates which paths exist in the VFS, then emits a single `event: file_present` SSE frame with metadata for each file (path, size, line count, language hint inferred from extension) and a content-included flag per file. For `inline` mode the full content is included in the frame; for `preview` mode the frontend fetches content on demand from `GET /v1/sessions/{id}/files/{path}` when the user clicks to expand, which keeps the SSE frame small for files the user might never open. The `auto` mode threshold is roughly 200 lines or 8 KiB, whichever is smaller.
+**Implementation.** Reads each path in the repository's store and sorts it into `presented` or `missing`; a workspace file that cannot be read (oversize, not UTF-8) counts as missing rather than failing the call (`zend-tools/src/tools/file/present.rs`). `title` and `mode` are accepted and not read. The call and its result reach the page as every tool's do, in the `tool` frames. **Not built:** an `event: file_present` SSE frame, the inline and preview renderings `mode` names, and a route serving a presented file's content.
 
-**Errors.** Empty `paths` array is rejected by schema validation. If all requested paths are missing, returns `{"error": "no_files_found", "missing": [...]}` rather than emitting an empty present event.
+**Errors.** Empty `paths` array is rejected by schema validation. If all requested paths are missing, returns `no_files_found`.
 
 ### `file_move`
 
@@ -1055,9 +1062,9 @@ Sends a repository file to a public URL by `PUT` (the default) or `POST`, withou
 
 The VFS is scoped to a single conversation — each has its own overlay per repository, and what one conversation writes, edits or deletes is never what another reads — and lives in memory. What it holds is the conversation's changes as deltas, never a copy of the result: a whole-file write is one replace, an edit is only the lines it changed (or, when it changes more than half the file's lines, a replace of the whole file), a delete is a marker, and a read replays them onto the repository's file. The deltas are capped at 10 MiB per repository per conversation (enforced on every write and edit); the unchanged part of an edited file costs nothing against it.
 
-User uploads (drag-and-drop into the web chat) are inserted into the VFS automatically at a path like `uploads/<filename>`, and a system message is appended to the conversation noting the new file's existence so the model knows it can read it.
+User uploads (drag-and-drop into the web chat) go into the daemon's own `uploads` repository (`zend/src/workspace.rs`), under a safe, unused name: an uploaded file is addressed like every other, `repo: uploads, path: notes.py`. The upload is saved as the conversation's file events, so it recovers and replicates with the conversation, and is read into the per-file ingest layer so the model knows it (`zend/src/api/files.rs`, `zend/src/session/uploads.rs`).
 
-The VFS should be visible to the user as a collapsible "Files" panel in the web chat UI — listing current paths, sizes, and last-modified turn, with each file expandable to show contents (and ideally a diff view for edits). Otherwise the model's edits feel like they vanish into the void from the user's perspective. The panel is populated by `event: vfs_update` SSE frames emitted by the orchestrator after each successful tool call that mutates the VFS (`write`, `file_edit`, `file_delete`). The `file_present` tool emits a separate `event: file_present` frame for in-conversation rendering — these two event types serve different purposes (passive panel state vs. active surfacing) and the frontend handles them independently.
+The web chat's files pane lists the conversation's uploads (`GET /v1/conversations/{id}/files`). **Not built:** a panel of the overlay's changed files fed by `event: vfs_update` SSE frames, and a `file_present` frame; the stream carries neither, and a tool's change to the overlay reaches the page as that call's result in the `tool` frames.
 
 ### VFS execution
 
@@ -1270,7 +1277,7 @@ invented. Three rules follow, and they shape the whole surface:
 
 ### Pages cost the same whatever they count
 
-Every reader's `page` is **required**, as `file_read`'s is: a call with no
+Every reader's `page` is **required**, as `file_list`'s is: a call with no
 page cannot be decoded, so there is no unpaged read to fall into. And a page
 is sized in what it costs, not in how many things it holds, because the items
 differ by an order of magnitude:
@@ -1657,6 +1664,16 @@ Both go to the runner (held for approval after outside reads), return `{answer}`
 ### `journal_move`
 
 `{repo, line, journal}`. `line` is the line file's path relative to the repository (an `<id>.yaml`, never a `journal.yaml`) and `journal` the target journal's folder, relative to the repository, which must already hold a `journal.yaml`. The name and bytes are kept. Held until committed; run `journal_check` first. **Returns** `{repo, line, to}`. Errors are file-family codes (`invalid_arguments` when the target is no journal or the path is no line).
+
+## Memories
+
+The household's memories (`docs/memories.md` §3): what is true now of its people, projects and interests, one fact a line, in memory files beside the journals. These tools declare no capability. Each goes to the daemon's runner, which runs the implementation the MCP connector reaches as the conversation's person, and holds a write from a turn that read outside content for that person's approval. `category` is `profile`, `people`, `areas` or `topics`; `name` is a kebab-case slug of at most 40 characters.
+
+- `memory_read {category?, name?}`: with nothing, every category and its memories; with a `category`, its memories; with both, that memory whole, its facts numbered.
+- `memory_grep {pattern, category?}`: every fact and line holding the pattern, ignoring case, each with its memory and, for a fact, its number.
+- `memory_add {category, name, fact, how?, description?, sensitivity?}`: one fact of at most 1000 characters, opening the memory when it is new. `how` is `stated` (default) or `inferred`. For a new memory, `description` is a line of at most 300 characters and `sensitivity` is `public`, `general` (default) or `confidential`.
+- `memory_edit {category, name, fact, text}`: rewrites the fact numbered `fact` as `text`.
+- `memory_remove {category, name, fact?}`: removes one fact by its number, or the whole memory when `fact` is left out.
 
 ## Network Sessions and Credentials
 
@@ -3955,7 +3972,7 @@ Two paths: `code_run` evaluates a snippet in a fresh VM, and `code_session_*` ke
 
 - **Limits.** A loop-iteration ceiling of 100,000,000 and a recursion (call-stack) depth of 2,000. A synchronous eval cannot be interrupted by a clock, so these two counts are the only guard against a runaway script. `timeout_sec` is accepted but advisory and enforces nothing.
 - **Globals.** `console.log` / `info` / `debug` write to stdout and `console.warn` / `error` to stderr. A non-string argument is `JSON.stringify`'d. Arguments are joined by a space and each call adds a newline. The value of the script's final expression, when not `undefined`, comes back stringified as `result`. Neither stream has a size cap.
-- **`vfs`** is a frozen object over the same file store the `file_*` tools use: the conversation's overlay in the modes that never write the host, the workspace on disk in the one mode granted `disk_write`. Its guards apply, so a write under `secrets/` throws.
+- **`vfs`** is a frozen object over the same file store the `file_*` tools use: the conversation's overlay of the named repository, in every mode. Its guards apply, so a write under `secrets/` throws.
 
 | Call | Returns |
 |---|---|
@@ -4138,7 +4155,7 @@ A request naming the `passthrough` model sends its whole context; the daemon con
 
 `web_search` is bounded by the provider's own quota; it holds no cache and no per-session rate limit. `web_fetch` is the most exposed tool, with SSRF guards (DNS pre-resolution, then a connection pinned to the checked address, against a private-IP blocklist, every redirect checked again; `zend-tools/src/public_fetch/`) and an HTML-to-text walk that drops scripts. `datetime`, `unit_convert`, and `random` have no I/O surface and need no rate limiting beyond a per-call output cap on `random`. `calculator` is bounded by a 1024-character input limit and uses an evaluator with no code-execution path. `weather` calls Open-Meteo without an API key and holds no cache and no per-session rate limit.
 
-The `file_*` tools have no security surface in the conventional sense — they work on the conversation's own in-memory overlay of each repository; nothing they do writes the disk, and `.git` and `secrets/` directories are refused. The bound on writes is the 10 MiB session-layer cap per repository, which prevents a runaway model from exhausting server memory through repeated writes. Path traversal sequences (`..`, absolute paths) are normalised rather than rejected, because the overlay confines every path to the repository root. `file_present` is purely a UI signal and has no surface beyond the SSE frame it emits.
+The `file_*` tools have no security surface in the conventional sense — they work on the conversation's own in-memory overlay of each repository; nothing they do writes the disk, and `.git` and `secrets/` directories are refused. The bound on writes is the 10 MiB session-layer cap per repository, which prevents a runaway model from exhausting server memory through repeated writes. Path traversal sequences (`..`, absolute paths) are normalised rather than rejected, because the overlay confines every path to the repository root. `file_present` only tests which paths can be read and has no surface beyond its result.
 
 The `notes_*` tools keep notes in the daemon's memory, shared by every conversation it serves, unscoped by user, unencrypted, and lost on restart. Each note is capped at 1 MiB and each key at 256 bytes; there is no total quota and no way to remove a note. Because notes are shared across conversations in one daemon, treat them as non-secret facts (infrastructure topology, naming conventions, schema details) and put secrets in the credential store.
 

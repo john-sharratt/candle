@@ -14,7 +14,7 @@ differ. Of §4.2's block, `budget_tokens`, `folder_tokens`, `guidance_tokens`,
   Whole-file membership charged against `budget_tokens`, `max_admits`, the
   dislodge margin and the `max_file_tokens` refusal (§4.3, §4.4) go.
 - The slot fill places whole turns under caps that are shares of the room:
-  readings 22.5%, folders 2%, guides 5%, journals 10.5%, the dialogue 60%.
+  readings 12%, folders 1%, guides 3%, journals 6%, the dialogue 78%.
   `budget_tokens`, `folder_tokens`, `guidance_tokens` and `max_file_tokens`
   (§4.2) become those shares.
 - Type shares (§4.10) bind on the pool.
@@ -225,7 +225,7 @@ On the dialogue layer, replacing `fast_path_window` (deleted):
   - name: dialogue
     working_set:
       reserve_tokens: 16384      # what arrives between two projections; the slot is the engine's trained window less this
-      shares: { readings: 0.225, folders: 0.02, guides: 0.05, journals: 0.105, dialogue: 0.6 }
+      shares: { readings: 0.12, folders: 0.01, guides: 0.03, journals: 0.06, dialogue: 0.78 }
       beta: 0.2                  # per-piece momentum leak (§4.3)
       min_momentum: 100          # below this a piece is not a pool candidate
       type_shares: …             # §4.10
@@ -332,7 +332,7 @@ stays in-memory and rebuilds from the scan within a few reprojections.
 A `working_set` selection rule, declared on `repo_map/structure` and
 `code_reading/scopes`, replaces their `top_k` —
 `selection: { kind: working_set, share: folders }` on the folder group,
-`{ kind: working_set, share: remainder }` on the file group
+`{ kind: working_set, share: readings }` on the file group
 (`SelectionRule::WorkingSet { share }`; a collection may not declare it):
 
 the group's working-set members, whole, in the working set's order (§4.3) —
@@ -397,10 +397,10 @@ anchor before stating a fact: that rule sent it to re-read the seed it held
 a file's contents.
 
 **The loop withholds what it read** (`zend::session::withhold_read_files`,
-`zend::working_set::corpus::readings_of_all`, `WorkingSet::withhold`). After a
-round, every successful `file_read`'s file, at the version the read returned,
-names its ingested readings, and those are kept from entering the working set
-for the rest of the turn's loop:
+`zend::working_set::corpus::read_files`, `ConversationEngine::files_withhold`).
+After a round, every successful `file_read`'s file, at the version the read
+returned, is kept out of the dialogue's knowledge base for the rest of the
+turn's loop:
 
 1. **Entry is blocked; nothing is evicted.** A withheld conversation cannot be
    admitted, but keeps its momentum. One already placed when the model reads
@@ -625,7 +625,7 @@ probe's dump carries it, so an offline evaluation places as production does.
   slot is the engine's trained window less the 16K reserve, and one fill
   places everything in it after the system prompt — floors, then rounds by
   score (`hit_driven_projection.md` §7.2). The `shares:` of §4.2 (readings
-  22.5%, folders 2%, guides 5%, journals 10.5%, the dialogue 60%) are caps on that fill, not reservations, so a
+  12%, folders 1%, guides 3%, journals 6%, the dialogue 78%) are caps on that fill, not reservations, so a
   thin working set leaves its room to the dialogue and a short dialogue leaves
   it to the working set. A reserve that passes the trained window fills YaRN
   ×2 with one warning. A slot's rung follows its deepest
@@ -670,8 +670,8 @@ window's slot less the reserve (D10); the §7 measurement watches these numbers.
 | Pool size by card; per-kind fill shares; type shares | `candle-conversation/src/working_set/pool_size.rs`, `fill_shares.rs`, `type_shares.rs` |
 | Filling the groups; off the flexbox, emitted verbatim | `projection/project/pipeline/sink.rs` (Step 4b), `projection/working_set_pick.rs` |
 | The dialogue group holds lineage + its own turns; members per group | `projection/resolver/targeted_read.rs` (`TargetedRead::group_turns`, `working_set_members`) |
-| Withheld files: the set of files a turn's loop read for real, kept out of provenance's newcomers | `candle-conversation/src/working_set/state.rs` (`withhold`, `clear_withheld`), `substrate/registry.rs` / `engine/retrieval.rs` (`working_set_withhold`, `working_set_clear_withheld`) |
-| Which ingested readings stand for a file, and whether a reading covers it whole | `zend/src/working_set/corpus.rs`, `zend/src/working_set/coverage.rs` |
+| Withheld files: the set of files a turn's loop read for real, kept out of its knowledge base | `candle-conversation/src/substrate/files_sets.rs` (`files_withhold`, `files_clear_withheld`), `substrate/registry.rs` / `engine/retrieval.rs` (`files_withhold`, `working_set_clear_withheld`) |
+| Which of the knowledge base's files a turn's reads name, and the bodies its tool responses carry | `zend/src/working_set/corpus.rs` (`read_files`), `zend/src/working_set/coverage.rs` (`response_bodies`) |
 | The dialogue layer's `working_set:` block | `zend/src/working_set.rs` (`dialogue_config`) |
 | Seed resolution | `zend/src/working_set/seeds.rs` |
 | Open, the read files withheld after each round, cleared at a new question | `zend/src/session/inference_stream/stream_turn.rs` (`run_inference_stream`), `zend/src/session/working_reads.rs` (`withhold_read_files`) |
@@ -715,7 +715,7 @@ window's slot less the reserve (D10); the §7 measurement watches these numbers.
 | D7 | Provenance unit | Whole files and folders are what enters and leaves. A reading of any size is pooled whole, and the fill keeps the floor and best-scored page turns of one too large for its share (§4.4). |
 | D8 | Seed list | The `seeds:` list in `zend/src/prompts/projection.yaml`. |
 | D9 | Fade rate | Per-file momentum at β 0.2, leaking by its own value. |
-| D10 | Default budget | The pool is the card's (`PoolSize`); the `shares:` (readings 22.5%, folders 2%, guides 5%, journals 10.5%, dialogue 60%) cap one fill of the trained window less the 16K reserve (`docs/hit_driven_projection.md` §4, §7.2). Strength is momentum lifted by the model's own hits (§4.3, `hit_driven_projection.md` §7.1). |
+| D10 | Default budget | The pool is the card's (`PoolSize`); the `shares:` (readings 12%, folders 1%, guides 3%, journals 6%, dialogue 78%) cap one fill of the trained window less the 16K reserve (`docs/hit_driven_projection.md` §4, §7.2). Strength is momentum lifted by the model's own hits (§4.3, `hit_driven_projection.md` §7.1). |
 | D11 | Momentum store | In `WorkingSet`, not the belief carry; in-memory. |
 | D12 | Restart | Nothing is restored: seeds re-enter at open and momentum rebuilds from the scan. |
 | D13 | Folder vs file budget | Each kind holds its `per_kind` minimum in the pool, and its `shares:` entry caps what the fill places. |

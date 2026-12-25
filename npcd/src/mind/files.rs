@@ -8,7 +8,8 @@
 //!   ([`substrate_git::member::Repos`]): the tree indexed once when the
 //!   snapshot is taken, each file's bytes read in process on demand. There is
 //!   no folder: what a member reads is exactly what the log names.
-//! - **A folder**, for a daemon run on a `--mind` that is no git repository.
+//! - **A folder**, read as it stands: a test's fixture. No daemon flag names
+//!   one (`docs/substrate_git.md` §9).
 //!
 //! A snapshot never changes. When the mind's branch moves, the holder takes a
 //! new one ([`super::Mind::replace`]).

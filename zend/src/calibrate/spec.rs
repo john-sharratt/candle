@@ -27,9 +27,8 @@
 //!         Write <<n>> questions a worker might ask itself …
 //! ```
 //!
-//! Nothing here names a layer: any layer whose conversations are units — a
-//! file's reading, an analysis of it, a day — may declare one, and each of its
-//! units is calibrated the same way ([`super::run`]).
+//! Nothing here names a layer: the block's units are the sections of the
+//! knowledge base's files, each calibrated the same way ([`super::run`]).
 
 use std::slice;
 

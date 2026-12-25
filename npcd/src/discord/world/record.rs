@@ -18,8 +18,8 @@
 //!   channels, which a character without a bot of its own speaks through. Its
 //!   token is sealed for the record ([`crate::discord::seal::Sealer::seal_for`]):
 //!   whoever holds it posts in that channel under any name;
-//! - `discord/character/<npc>` — the channel of a character without a bot of
-//!   its own, `#<name>`, which everyone may read and write in: every person's
+//! - `discord/character/<npc>` — a character's own channel, `#<name>`, which
+//!   everyone may read and write in: every person's
 //!   DM with the character is posted there, and a post there is a message to
 //!   it. Its `last_seen_discord` is the channel's, which its DMs share.
 //!
@@ -64,8 +64,7 @@ pub const HOOK_PREFIX: &str = "discord/webhook/";
 /// character.
 pub const CHARACTER_PREFIX: &str = "discord/character/";
 
-/// The channel of a character without a bot of its own, shared by everyone
-/// who talks to it.
+/// A character's own channel, shared by everyone who talks to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Own {
@@ -89,12 +88,12 @@ pub struct Guild {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    /// The world's open channel, `#the-channel`.
+    /// The world's open channel, `#home`.
     Channel,
     /// A named group: a text channel only its members see.
     Group,
-    /// A person and a character without a bot of its own, posted in the
-    /// character's own channel ([`Own`]), which its other DMs share.
+    /// A person and a character, posted in the character's own channel
+    /// ([`Own`]), which its other DMs share.
     Dm,
     /// A channel a person made in the server: a channel of the world, with
     /// the whole cast on it ([`super::rooms`]).

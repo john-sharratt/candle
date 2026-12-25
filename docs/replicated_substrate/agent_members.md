@@ -82,13 +82,16 @@ member:
 
 | Route | |
 |---|---|
-| `POST /v1/jobs` | A run, `{ "job": "run", repo, branch, overlay, program, args, timeout_secs }`, a push, `{ "job": "push", repo, bundle, specs: [{ target, to, expect }] }`, or a fetch, `{ "job": "fetch", repo, branch, have }` (`agent/src/wire.rs`). Answers the job's view: its id, its status, its log's size, and once it has ended a run's outcome, a push's refs, or a fetch's `fetched: { tips, bundle }`. |
+| `POST /v1/jobs` | A run, `{ "job": "run", repo, branch, overlay, program, args, timeout_secs }`, a push, `{ "job": "push", repo, bundle, specs: [{ target, to, expect }] }`, a fetch, `{ "job": "fetch", repo, branch, have, refresh }`, or a listing of origin's refs that fetches nothing, `{ "job": "list", repo }` (`agent/src/wire.rs`). Answers the job's view: its id, its status, its log's size, and once it has ended a run's outcome, a push's refs, or a fetch's `fetched: { tips, bundle }`. |
 | `GET /v1/jobs` | Whether the agent takes jobs, its slots, and its newest jobs (`?limit=<n>`, 40 by default), each with its kind, its command line, its branch, its status, its log's size, when it started and ended, and the files a run changed (§11.7). |
 | `GET /v1/jobs/:id` | Status: queued, running, exited, timed out, cancelled, refused or failed. `?wait=<s>` holds the answer until the job ends, up to 30 s. |
 | `GET /v1/jobs/:id/log` | The log from its first byte. |
 | `GET /v1/jobs/:id/tail?from=<byte>` | Up to 256 KiB of the log from byte `from`, base64 — a chunk can end inside a character — with the log's length, and whether the job had ended before the read (§11.7). |
+| `POST /v1/jobs/:id/read` | A question of the log — a summary, a tail, a range of lines, a search — answered on the agent. |
 | `DELETE /v1/jobs/:id` | Cancel, killing the process tree. |
 | `PUT /v1/agent` | `{ enabled }`: switch the agent on or off (§11.7). |
+| `POST /v1/bridge` | Work a device on the house network. |
+| `POST /v1/lights` | Play a world's light show, owning its lights (`agent/src/lights.rs`). |
 
 `overlay` is the conversation's or operation's store `Snapshot` (`zend-vfs/src/vfs/snapshot.rs`),
 its base included, which the 10 MiB store cap keeps small. That answers the open question

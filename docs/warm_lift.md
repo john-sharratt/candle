@@ -55,8 +55,8 @@ bytes.
   `cuMemHostRegister` on the source pages costs more than copying them and locks the
   memory the weights need. The CPU copy stays, and is made fast (§3.3).
 - **The pinned memory the lift uses is bounded and fixed**: allocated once, never grown,
-  so the weights' budget is a known number. Today's scratch grows to the size of the
-  largest lift.
+  so the weights' budget is a known number. The per-layer path's scratch grew to the size
+  of the largest lift.
 - **No host synchronisation on any stream** (`AGENTS.md`, hot-path invariants 3–5). The
   host may wait only to reuse a buffer of its own (§3.5).
 - **One path.** The per-layer path is replaced, not kept beside it.

@@ -190,14 +190,10 @@ impl Indexer {
     }
 
     /// The Indexer's roped per-head query for the token at `pos`, flattened to a
-    /// single band `[n_heads * head_dim]` in `(head, dim)` order — the exact
-    /// input to `WideQSig::from_band` (Artifact D of
-    /// docs/deepseek/deepseek_turn_seal_persistence.md). The provenance wide-Q for a
-    /// DeepSeek turn is `sign` of this band per Indexer head: the model's
-    /// LEARNED significance space, read straight from the Indexer, rather than
-    /// the R16 cross-layer sign-fold every other model uses. The head ordering
-    /// matches `from_band`'s `(head × head_dim + dim)` bit layout, so the packed
-    /// signature plugs into the unchanged selection scan.
+    /// single band `[n_heads * head_dim]` in `(head, dim)` order (Artifact D of
+    /// docs/deepseek/deepseek_turn_seal_persistence.md). The band is the model's
+    /// LEARNED significance space, read straight from the Indexer; its `sign`
+    /// per Indexer head packs to one bit per dim at `(head × head_dim + dim)`.
     pub fn query_band(
         &self,
         x: &Tensor,
@@ -362,10 +358,9 @@ mod tests {
     use candle::{Device, IndexOp};
 
     /// `query_band` (Artifact D wide-Q source) returns the roped per-head
-    /// Indexer query flattened in `(head, dim)` order — exactly the band
-    /// `WideQSig::from_band` signs and packs. Locks length + ordering against
-    /// `query_space`'s q, and demonstrates the `from_band` sign-pack rule over
-    /// that ordering.
+    /// Indexer query flattened in `(head, dim)` order. Locks length + ordering
+    /// against `query_space`'s q, and demonstrates the per-head sign-pack rule
+    /// over that ordering.
     #[test]
     fn query_band_matches_query_space_pack_order() -> Result<()> {
         let dev = Device::Cpu;
@@ -398,7 +393,7 @@ mod tests {
             assert_eq!(a.to_bits(), b.to_bits(), "band[{i}] != query_space q[{i}]");
         }
 
-        // `from_band`'s pack rule (bit i of head hh set iff band[hh*hd+i] >= 0)
+        // The sign-pack rule (bit i of head hh set iff band[hh*hd+i] >= 0)
         // over that ordering is well-defined and deterministic.
         let wph = hd.div_ceil(64);
         let mut words = vec![0u64; h * wph];

@@ -785,11 +785,9 @@ fn print_distribution(label: &str, values: &[f32], num_buckets: usize) {
 }
 
 // ---------------------------------------------------------------------------
-// (Removed) test_q0_v_calibrate_tables — the legacy votes-based curve
-// picker. Superseded by `test_q0_v_iterative_curve_selection` which uses
-// the production Q0_V kernel as a greedy set-cover oracle on the actual
-// data. Scale/centroid/peak emit will be re-derived from the new curves
-// once the family pool is finalised.
+// The Q0_V curves are picked by `test_q0_v_iterative_curve_selection`, which
+// uses the production Q0_V kernel as a greedy set-cover oracle on the actual
+// data.
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------

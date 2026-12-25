@@ -9,10 +9,10 @@ measurements.
 
 The QSA index cache holds, per sequence and per full-attention layer, one pooled,
 RMS-normed, **un-rotated** key per block of `ratio` tokens: 128 channels, `ratio`
-4, on the released Flash-Next's 12 full-attention layers. Every key is `F32`
-today — on the card in the span's QSA-index arenas, and on disk in a turn's
-carried state and its positional index pages. This document moves every
-completed key to **Q8_0**, everywhere, with no second format left behind.
+4, on the released Flash-Next's 12 full-attention layers. Every key was `F32`
+— on the card in the span's QSA-index arenas, and on disk in a turn's
+carried state and its positional index pages. Every completed key is now
+**Q8_0**, everywhere, with no second format left behind.
 
 ## 1. Why
 

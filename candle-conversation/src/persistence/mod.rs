@@ -264,7 +264,7 @@ pub const SUBSTRATE_DIR: &str = "substrate";
 /// needs its own writes avoids opening it.
 pub struct SubstratePersistence {
     /// The segmented redo log — the active append segment plus the sealed
-    /// segment set under `substrate/`. Replaces the single monolithic log:
+    /// segment set under `substrate/`:
     /// reads route to the segment holding each record by `(segment, offset)`.
     segments: SegmentedLog,
     manifest: Manifest,

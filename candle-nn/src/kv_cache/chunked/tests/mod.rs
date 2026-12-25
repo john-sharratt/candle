@@ -2,7 +2,7 @@
 //!
 //! This module organizes comprehensive tests for all major files:
 //!
-//! - `types_tests` - Tests for ChunkHandle, ChunkRef, SlotState, ChunkedState
+//! - `types_tests` - Tests for ChunkGid, SequenceState, BlockTableState
 //! - `arena_tests` - Tests for Arena, ArenaKey, ArenaStorage, StoragePolicy, ChunkStatus
 //! - `backing_tests` - Tests for ChunkedKvBacking constructors and accessors
 //! - `alloc_tests` - Tests for allocation methods

@@ -1,7 +1,7 @@
 //! Every probe token's statistics in one scan — what the statistics mode of
 //! the paged scan hands back (`docs/incremental_chunk_exclusion.md` §4.5): per
-//! probe token, per fold group the launch scanned, per segment, the leading and
-//! runner-up cases with their best agreements and the agreement sums its vote
+//! probe token, per layer group the launch scanned, per segment, the leading and
+//! runner-up cases with their best readings and the reading sums its vote
 //! would have been made of.
 
 use candle_kernels::provenance::BdpStats;
@@ -14,7 +14,7 @@ pub struct TokenStats {
     pub rows: Vec<BdpStats>,
     /// The full-width tokens each probe contributed, in probe order.
     pub per_probe: Vec<usize>,
-    /// The fold groups the launch scanned, in row order.
+    /// The layer groups the launch scanned, in row order.
     pub groups: Vec<usize>,
     /// The tokens each segment scanned — its `n`.
     pub seg_tokens: Vec<u64>,

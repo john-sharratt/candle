@@ -22,8 +22,9 @@ A member whose manifest lacks one of the conversation's repositories cannot serv
 
 ### 10.2 zend uploads
 
-Uploads stop being files in `substrate/conv-files/` (`zend/src/legacy_uploads.rs`).
-Each one becomes a `ReplaceBinary` delta (`zend-vfs/src/file_delta.rs`) in the
+Uploads are not files in `substrate/conv-files/`: a folder an older daemon left is
+taken in once at startup and removed (`zend/src/legacy_uploads.rs`).
+Each one is a `ReplaceBinary` delta (`zend-vfs/src/file_delta.rs`) in the
 conversation's `uploads` store, the folder repository that already exists
 (`docs/zend_workspace_execution.md` §3.2), and so it replicates as a `VfsEvent`. The
 store's 10 MiB cap (`MAX_BYTES` in `zend-vfs/src/vfs/limits.rs`) applies, and an upload past it is
@@ -31,7 +32,7 @@ refused with the cap named.
 
 ### 10.3 npcd: an operation-scoped store over the mind repository
 
-The mind folder is a git repository (`docs/the_effector.md`). npcd gains the `zend-vfs`
+The mind folder is a git repository (`docs/the_effector.md`). npcd holds a `zend-vfs`
 store over it.
 
 **The mind is a repository the agents hold** (`npcd/src/mind/mod.rs`), named the way
@@ -91,13 +92,14 @@ operation's, and every mission that carries one of its steps works in it.
   of a different operation. A writer's draft is in front of the reviewer, the fixer and
   the checker of the same operation, and of no one else.
 
-**What changes in the bench.** `Bench::commit` stops writing to disk
+**The bench.** `Bench::commit` writes nothing to disk
 (`Bench::commit`, `npcd/src/sim/bench.rs`). It records the change into the operation's store, so
 it replicates as a `VfsEvent`. Its collision check (in `bench.rs`) compares against
 the store, where the operation's earlier steps are what moved the document.
 
-**Nothing unverified reaches the record.** Today every step commits straight into the
-mind folder, so three mechanisms keep half-finished work out of the way. All three go:
+**Nothing unverified reaches the record.** Every step commits into the operation's
+store, never into the mind folder, so the three mechanisms that kept half-finished work
+out of the way there are gone:
 
 - **`held_drafts`** kept unsettled operations'
   documents out of memory ingest. The mind now holds only published work, so the
@@ -127,7 +129,7 @@ passed:
       canon:
         by: another
         next:
-          pass: publish          # was: done
+          pass: publish
           reject: fix
       publish:
         by: maker
@@ -144,7 +146,7 @@ passed:
 - **Only a publish step leads to `done`.** That is a load error otherwise
   (`npcd/src/engine/workflow/validate.rs`). It is what makes "after verification" a rule
   of the format rather than a habit of whoever writes the YAML.
-- **A step may name its own `desk`.** The workflow format gains `desk` as a step key,
+- **A step may name its own `desk`.** The workflow format has `desk` as a step key,
   overriding the workflow's desk for that step. `offer_step` builds each step's mission
   at the workflow's desk by default (`mission_gen/run.rs`), so a step at the merge
   table needs the key. The story is written at the story desk; its publish step sends a
@@ -339,7 +341,9 @@ siblings is not given up.
 Two members can still both finish a reading: one was not joined, or both passed the
 grant. Both units' conversations arrive everywhere. **The conversation whose first
 turn has the lower version stamp (§6.2) holds the unit**, the timeline breaking a
-tie, and the planner tombstones the other (`zend/src/branch_ingest/plan.rs`) — the
+tie — unless every one records its model's quantization, when the highest holds and
+the stamp breaks a tie (`holder_of`) — and the planner tombstones the other
+(`zend/src/branch_ingest/plan.rs`) — the
 same choice on every member in any arrival order, since the stamps and timelines
 are the records' own. Compaction then drops the tombstoned conversation's records,
 as it drops any record §6.5 makes dead. Unlike two turns at one index (§6.6), two

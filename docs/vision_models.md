@@ -52,7 +52,7 @@ pub const FLASH_NEXT_VISION: PinnedPack = PinnedPack {
     checkpoint: PinnedFile { repo, rev, file },
     // The text model's tokenizer — the one whose `<|image_pad|>`s its rows
     // stand for, which its pack records.
-    tokenizer: PinnedTokenizer::Json { repo, rev },
+    tokenizer: PinnedTokenizer::Json { repo, rev, file },
     // The position table, kept as the file has it (`qwen_vision/source.rs`).
     verbatim: VISION_VERBATIM,
 };
@@ -67,6 +67,7 @@ never re-reads a pack's header.
 |---|---|---|
 | Flash-Next | `quantized_qwen38_moe::FLASH_NEXT_VISION`, `name = "qwen3.8-flash-next"` | `unsloth/Qwen3.8-Flash-Next-GGUF` @ `f5d175de…`, `mmproj-F16.gguf`, 904 004 000 B |
 | Qwen3.6-35B-A3B | `quantized_qwen36_moe::QWEN36_VISION`, `name = "qwen3.6-35b-a3b"` | `unsloth/Qwen3.6-35B-A3B-MTP-GGUF` @ `5bc3e238…` (the checkpoint's own pinned commit), `mmproj-F16.gguf`, 899 283 584 B, `71f3cbc1…` |
+| Qwen4-35B-A3B | `QWEN4_35B_VISION` (`candle-conversation/src/models/qwen4.rs`), `name = "qwen4-35b-a3b"` | `OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF` @ `81a0b3d8…` (the checkpoint's own pinned commit), `mmproj-Qwen4-35B-A3B-Uncensored-BF16.gguf`, 902 822 528 B, `b655d0be…` |
 
 ### 2.2 Its spec names the tower
 
@@ -156,7 +157,7 @@ named it is named `outside` as well, which is never released.
 - The tests that read a pinned tower are `#[ignore]`d: their first run fetches
   both `mmproj`s (~1.8 GB) and builds their packs.
 
-## 5. Adding a third model
+## 5. Adding another model
 
 A model whose release carries this tower:
 

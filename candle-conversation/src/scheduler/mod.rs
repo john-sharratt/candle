@@ -16,7 +16,7 @@
 //! - `cleanup`: disposes of finished and abandoned turns.
 //! - `compression`: the decode-only pass that writes a summary's assistant half.
 //! - `compression_turn`: the summary probe over a summary-tree node.
-//! - `construct`: startup, the provenance fold, and substrate replay.
+//! - `construct`: startup, the signature parameters, and substrate replay.
 //! - `counters`: process-wide hot-path counters and timers.
 //! - `decode_state`: per-turn decode state from first token to seal.
 //! - `handle_request_now`: the SubmitTurn handler.
@@ -45,7 +45,7 @@ mod admission_split;
 use crate::tuning::PREFILL_WIDTH;
 
 pub mod admission_view;
-/// Rate-based wave budgeting — **compiled and tested, not yet wired.**
+/// Rate-based wave budgeting.
 ///
 /// Admission: [`admit::fill`] is the path, and [`admit_ground::AdmitPass`] is
 /// the engine's answer to its `Ground` trait. An offer joins the wave while the
@@ -332,11 +332,12 @@ const CODE_READ_WINDOW_TURNS: usize = 8;
 /// each closing is one telemetry sample (`phase_ring::push_wave`).
 const WAVE_WINDOW: Duration = Duration::from_secs(2);
 
-/// Runs a continuous loop:
+/// Runs the continuous fair-wave loop:
 /// 1. Drain pending submissions (non-blocking)
 /// 2. If idle, block waiting for work
-/// 3. Process one prefill (complete, single-mode)
-/// 4. Run one decode step for all active sequences
+/// 3. Admit queued prefills and relieve VRAM pressure
+/// 4. Fire one co-batched forward: a decode step for all active sequences,
+///    the prefill cohort creeping through the layers beside it
 /// 5. Clean up finished sequences, send `Done` events
 pub(crate) struct Scheduler {
     /// Channel receiving work from caller threads.
@@ -622,9 +623,9 @@ pub(crate) struct Scheduler {
     /// [`SchedulerRequest::NewSequence`] / [`SchedulerRequest::ResumeSequence`]
     /// time and consumed by both the
     /// [`SchedulerRequest::SubmitTurn`] handler (running the projection)
-    /// and the seal step (writing turns into the substrate).  Replaces
-    /// the per-request `seal_target` / `projection_inputs.target`
-    /// threading: callers no longer pass the target on every submit.
+    /// and the seal step (writing turns into the substrate).  The target
+    /// is pinned on the slot, not threaded through each request: callers
+    /// do not pass it on every submit.
     slot_targets: HashMap<SequenceId, ProjectionTarget>,
 
     /// Slots created ephemeral ([`SchedulerRequest::NewEphemeralSequence`]) — the
@@ -750,9 +751,9 @@ pub(crate) struct Scheduler {
     /// engine construction and passed into the scheduler.
     ///
     /// Turns own their own boundaries — `Sequence::submit_prefill_unit` bakes
-    /// the opener and closer into the turn's grid — so the assembler no longer
-    /// emits anything around a `Sealed::Turn` and reads only `causal_only_glue`
-    /// from here. What still reads the token forms is the scheduler itself: the
+    /// the opener and closer into the turn's grid — so the assembler
+    /// emits nothing around a `Sealed::Turn` and reads only `causal_only_glue`
+    /// from here. What reads the token forms is the scheduler itself: the
     /// compression turn, which builds its grid directly and therefore has to
     /// bake its own head and tail, and the summary probe, which frames a
     /// synthetic user→assistant exchange so the model responds rather than

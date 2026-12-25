@@ -149,13 +149,13 @@ impl HeadGids {
         &self.0[h * GIDS_PER_HEAD + p * 2 + 1]
     }
 
-    /// Return the K GID for head `h`, palette 0 (backward-compat alias).
+    /// Return the K GID for head `h`, palette 0.
     #[inline]
     pub fn k_gid(&self, h: usize) -> &ChunkGid {
         self.k_gid_pal(h, 0)
     }
 
-    /// Return the V GID for head `h`, palette 0 (backward-compat alias).
+    /// Return the V GID for head `h`, palette 0.
     #[inline]
     pub fn v_gid(&self, h: usize) -> &ChunkGid {
         self.v_gid_pal(h, 0)

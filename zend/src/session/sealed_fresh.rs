@@ -61,8 +61,8 @@ use crate::types::ToolMode;
 /// The most tokens either side decodes.
 pub const MAX_TOKENS: usize = 1024;
 
-/// The level a collection member's K/V is sealed at
-/// (`Scheduler::section_compression_policy_member`).
+/// The level a collection member's K/V is sealed at when its collection
+/// declares none (`candle_conversation::projection`'s `MEMBER_KV_LEVEL`).
 const MEMBER_LEVEL: u8 = 4;
 
 /// What to decode.

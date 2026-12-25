@@ -8,7 +8,7 @@ pub const PASS_NAME: &str = "repo_map";
 /// Strip auto-summarization from a [`SequenceConfig`] before using it to
 /// build an ingest base.
 ///
-/// The legacy per-turn tree summarization (`summarize_every`) stays off, and
+/// The per-turn tree summarization (`summarize_every`) stays off, and
 /// so does mid-decode reprojection: an ingest base and every conversation
 /// forked from it is append-only. Ingest quantizes at C5, fully adaptive for
 /// both K and V.

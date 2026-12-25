@@ -3,8 +3,8 @@
 //! §6.5's table and Figures 9.12-5 and 9.12-6 are drawn from.
 //!
 //! A point governs the decode from its `start_token` until the next point. A
-//! file is *placed at* token `t` when the point governing `t` placed turns of
-//! a reading of it. The turn's think block spans tokens `0..think`, so the
+//! file is *placed at* token `t` when the point governing `t` placed a section
+//! of it from the knowledge base, or turns of a reading of it. The turn's think block spans tokens `0..think`, so the
 //! reasoning's last token is `think − 1` and the answer's first is `think`;
 //! the reprojection queued on the committed `</think>` is recorded one token
 //! on, so the answer's first token is read at `think + 1`.

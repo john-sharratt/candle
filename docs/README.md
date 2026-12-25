@@ -27,7 +27,7 @@ else in this directory extends one of them.
 
 | Doc | Covers |
 |---|---|
-| [`unbounded_agents.md`](unbounded_agents.md) | **"One Card, One Stack", v2 (in preparation)** — the canonical technical report. The published **v1** is [`unbounded_agents_v1.md`](unbounded_agents_v1.md), archived unchanged with an erratum; *that* file is what `tokera.com/papers/one-card` renders live (see [`web_gateway_design.md`](web_gateway_design.md) §4), so an edit there is an edit to the public paper. Asymptotic Numerical Stability theorem (O(1) error at unbounded context depth), the four integrated system contributions (Markov expert prediction, adaptive KV quantization, attentional provenance indexing, three-tier paged context), and the measured throughput numbers. Read this first. |
+| [`unbounded_agents.md`](unbounded_agents.md) | **"One Card, One Stack", v3 (working draft)** — the canonical technical report, rendered live at `tokera.com/papers/one-card-v3`. The published **v2** (25 November 2026) is [`unbounded_agents_v2.md`](unbounded_agents_v2.md), rendered at `tokera.com/papers/one-card-v2`, and the published **v1** is [`unbounded_agents_v1.md`](unbounded_agents_v1.md), archived unchanged with an erratum and rendered at `tokera.com/papers/one-card` (`web/content/tokera/papers.yaml`; see [`web_gateway_design.md`](web_gateway_design.md) §4), so an edit to any of the three is an edit to a public paper. What v3 changes from v2 is recorded in [`unbounded_agents_v3_changes.md`](unbounded_agents_v3_changes.md). Asymptotic Numerical Stability theorem (O(1) error at unbounded context depth), the four integrated system contributions (Markov expert prediction, adaptive KV quantization, attentional provenance indexing, three-tier paged context), and the measured throughput numbers. Read this first. |
 | [`theory_of_the_mind.md`](theory_of_the_mind.md) | "The Conversations a Mind Needs" — functional decomposition of the cognitive substrate into parallel sub-conversations (specialists, affect, goals, relationships, self), argued from engineering constraints and clinical phenomenology. Underlies `npc_mind_design.md`, `cognitive_coding.md`, and `sdlc_agent.md`. |
 | [`what_is_consciousness.md`](what_is_consciousness.md) | Substrate Composition Theory — consciousness as the compound effect of attention-weighted composition over specialised parallel sub-minds; reports an experimental protocol run on the substrate architecture. Read for the theoretical grounding behind the multi-layer substrate design, not for build details. |
 | [`democratic-ai.md`](democratic-ai.md) | "Toward Democratic AI" — the position piece on what running the whole stack on one card, owned by its user, changes about who holds AI. |
@@ -41,10 +41,16 @@ score selection — the mechanism that picks *what* enters context at each step.
 | Doc | Covers |
 |---|---|
 | [`attention_provenance.md`](attention_provenance.md) | Attentional Provenance Indexing — the original paper on capturing live Q vectors as cognitive-state fingerprints, the three-depth-band fingerprint format, and the flat CPU scan that replaces hierarchical retrieval. |
-| [`gallery_residency.md`](gallery_residency.md) | Which turns may be resident in the VRAM-resident gallery arena (`candle-conversation/src/provenance/gallery_arena/`), and when each kind goes: shared turns and conversation turns. How a page is laid out, uploaded and scanned is in the archived original, [`archived/paged_gallery_arena.md`](archived/paged_gallery_arena.md) (built, target met), including the tensor-core (`bdp_bmma.cu`) and scalar (`bdp_scan.cu`) scan backends. |
+| [`gallery_residency.md`](gallery_residency.md) | Which turns may be resident in the VRAM-resident gallery arena (`candle-conversation/src/provenance/gallery_arena/`), and when each kind goes: shared turns and conversation turns. How a page is laid out, uploaded and scanned is in the archived original, [`archived/paged_gallery_arena.md`](archived/paged_gallery_arena.md) (built, target met); the scan backends it describes are replaced by the version-2 INT8 tensor-core scan (`candle-kernels/src/provenance/bdp_v2.cu`, [`provenance_selection_v2.md`](provenance_selection_v2.md)). |
 | [`gallery_dedup.md`](gallery_dedup.md) | The dedup overlay: near-duplicate tokens within a turn are kept off the card while the substrate keeps every token. |
 | [`incremental_chunk_exclusion.md`](incremental_chunk_exclusion.md) | The anomalous-chunk exclusion learned incrementally from a fixed sample of calibration questions, kept as mergeable per-question records replicated in the substrate. |
-| [`provenance_scoped_signatures.md`](provenance_scoped_signatures.md) | **Partly built.** Gallery windows cut by the same boundary formula and to the same shape as projection's probes: the boundary rule (`provenance::boundaries`), the windows (`provenance::probe_windows`) and the aggregations (`provenance::window_score`) are built and measured offline; the doc carries the gates — boundary parity, capture coverage, self-retrieval — and what remains. |
+| [`provenance_scoped_signatures.md`](provenance_scoped_signatures.md) | **Partly built.** Gallery windows cut by the same boundary formula and to the same shape as projection's probes: the boundary rule (`provenance::boundaries`) and the windows (`provenance::probe_windows`) are built; the window aggregations were measured offline and did not ship, and their code is not in the tree. The doc carries the gates — boundary parity, capture coverage, self-retrieval — and what remains. |
+| [`provenance_signature_v2.md`](provenance_signature_v2.md) | **Built and switched (2026-12-02).** The provenance signature: three unfolded signed layers, 256 bytes a token (`candle-conversation/src/provenance/sig_v2/`), which replaced the folded three-group signature. |
+| [`provenance_selection_v2.md`](provenance_selection_v2.md) | **The three phases select the knowledge base live (2026-12-06).** Selection on the GPU over the version-2 signature: the scan, then phase locks, reverse attention and forward attention (`candle-conversation/src/provenance/three_phase/`). |
+| [`provenance_on_device.md`](provenance_on_device.md) | Provenance on the device: what runs at a boundary, and the pass that moves the tally and the normalization onto the card. |
+| [`calibration_ranking.md`](calibration_ranking.md) | Calibration ranking: forced ranks for questions and content, and the dials that cut by them. |
+| [`calibration_experience.md`](calibration_experience.md) | Calibration as experience: calibration questions run as conversations in rounds, and what they found is proposed at every reprojection. |
+| [`reasoning_driven_retrieval.md`](reasoning_driven_retrieval.md) | **Parked (2026-12-14).** Steering the think block so reprojection answers what the reasoning asks; `calibration_experience.md` is the direction taken instead. |
 | [`provenance_score_normalization.md`](provenance_score_normalization.md) | **Built** (`candle-conversation/src/normalization/`). Normalizing raw per-candidate provenance scores against the candidate's background so they are comparable across candidates of very different scale. |
 | [`provenance_adaptive_projection.md`](provenance_adaptive_projection.md) | **Built (Concepts A–D, F, G; E rejected).** Scoring coverage, attention budgets, turn locality, anchors, probe composition and consensus fusion in the projection policy. |
 | [`hit_driven_projection.md`](hit_driven_projection.md) | A dialogue's slot holds what the model's own indexer keeps asking for, with a pool up to four times the slot standing behind it in the warm tier; what the indexer would have read is loaded at the next projection. |
@@ -52,7 +58,7 @@ score selection — the mechanism that picks *what* enters context at each step.
 | [`qsa_index_q8.md`](qsa_index_q8.md) | **Built.** QSA index keys stored in Q8_0, with the INT8 tensor-core scoring arm. |
 | [`tool_provenance_distillation.md`](tool_provenance_distillation.md) | How a calibration turn's tokens/KV are discarded after its Q-signature (`WideQSig`) is captured, via a `Distilled` substrate marker — shrinks the tool-calibration corpus to signature-only. |
 | [`tool_calibration.md`](tool_calibration.md) | How tools are calibrated for provenance selection. |
-| [`tool_selection_provenance_results.md`](tool_selection_provenance_results.md) | **Shipped 2026-07-06.** The production tool-selection mechanism (per-token `WideQSig` folding, late-fusion `z × margin` scorer) and the `belief-*` harness subcommands used to evaluate it. §§1–22 are research history; §23+ is the shipped design. |
+| [`tool_selection_provenance_results.md`](tool_selection_provenance_results.md) | **Shipped 2026-07-06.** The production tool-selection mechanism (per-token signatures in the `WideQSig` record, late-fusion `z × margin` vote) and the `belief-*` harness subcommands that evaluated it. The folded signature and the CPU scorer it was measured on are replaced by the version-2 signature and the GPU scan. §§1–22 are research history; §23+ is the shipped design. |
 
 ## KV cache, tiering & VRAM residency
 
@@ -100,6 +106,7 @@ and glue together, and the machinery around one wave.
 | [`wave_feeder.md`](wave_feeder.md) | The wave feeder — a fat pipe, a smart valve, and a simulator to tune it. §4.11 is the admission design as built; §4.1–§4.10 are the kept record of what was tried before it and why each attempt was falsified. |
 | [`wave_step.md`](wave_step.md) | The wave step: where a residual lives between forwards (the co-batched step and the creep), for how long, and what it costs. |
 | [`prefill_gangs.md`](prefill_gangs.md) | How a prefill group divides its budget between the prompts waiting on it, and why background ingest is divided differently from dialogue. |
+| [`prefill_decode_handoff.md`](prefill_decode_handoff.md) | The prefill → decode handoff: the checkpoint, resuming, admission while a turn waits, and the background phases. |
 | [`decode_graphs.md`](decode_graphs.md) | Decode CUDA graphs — the hybrid wave run as multiple graphs chained with no host sync (`candle-core` `cuda_backend/graph/`), with status per model and the measurements that chose the design. |
 | [`phased_buffers.md`](phased_buffers.md) | The transient tier placed by a typed program: how the device ground one forward's intermediates live on is bought and placed. |
 | [`cooperative_admission.md`](cooperative_admission.md) | How a zend cluster places turns across members: decodes concentrated where weights are resident, prefill kept off the decode set's card. Placement itself is now [`static_placement.md`](static_placement.md). |
@@ -116,6 +123,9 @@ forked and rewound like KV.
 | [`deltanet_timeline.md`](deltanet_timeline.md) | **Implemented.** One state buffer per layer with a timeline of rows, and a partial accept that picks a row (replacing the verify stash). |
 | [`recurrent_state_behavioural_tests.md`](recurrent_state_behavioural_tests.md) | The behavioural test catalogue for conversational memory on a recurrent stack. |
 | [`progressive_yarn.md`](progressive_yarn.md) | **Built.** A per-slot RoPE schedule for every model. |
+| [`qwen4_35b_a3b.md`](qwen4_35b_a3b.md) | Qwen4-35B-A3B for the NPC cast: its geometry, the loader gaps and the order of work. |
+| [`flash_next_vision.md`](flash_next_vision.md) | Flash-Next vision: images in a turn — the tower, preprocessing, virtual ids in the wave and the conversation layer. |
+| [`vision_models.md`](vision_models.md) | Images for any model with a Qwen3-VL tower: what a model plugs in. [`vision_handover.md`](vision_handover.md) records what of image turns is built, proven and left. |
 
 ## DeepSeek-V4-Flash (`docs/deepseek/`)
 
@@ -151,6 +161,13 @@ are archived; the code under `candle-conversation/src/projection/` and
 | [`projection_swap_cap.md`](projection_swap_cap.md) | A mid-decode reprojection brings only a few new conversations into each selected group; the rest wait for the next reprojection. |
 | [`substrate_lock_free.md`](substrate_lock_free.md) | The substrate without locks: the audit of every critical section around a substrate, its redo log and zend's engine, and the design that removed them. |
 | [`section_scaffold.md`](section_scaffold.md) | **Built.** The attention tree over stored sections: each knowledge-base section sealed under a header that says what it is — its file, its lines, a paragraph the model writes of it, the names it defines — and only the headers of the placed sections read live, in one run. Why a sealed section was misread, why a header anchors only when it is both sealed and read, the trial that measures it, and the prior work. |
+| [`provenance_system_collection.md`](provenance_system_collection.md) | The `files` collection: what provenance retrieves is placed in the system prompt as members of a knowledge base, not as reading turns. [`provenance_system_collection_build.md`](provenance_system_collection_build.md) is its build plan and status, stage by stage. |
+| [`placed_section_layout.md`](placed_section_layout.md) | Placed-section layout: a reserved position range for each placed section, ordered by relevance, per layer. |
+| [`kv_placed_unmask.md`](kv_placed_unmask.md) | Placed K/V: where the reading error of a stored section is, measured, and the corrections tried against it. [`kv_placed_unmask_theory.md`](kv_placed_unmask_theory.md) is the theory review: error bounds, kernel cost, and why the bottom KV layers read best computed from each section alone. |
+| [`kv_reading_adapter.md`](kv_reading_adapter.md) | The reading adapter: a low-rank correction of what attention reads from placed sections, fitted in closed form. |
+| [`reprojection_batching.md`](reprojection_batching.md) | Reprojection batching: what a reprojection's prepare costs, the batch, and the cool-off. |
+| [`fork_and_merge.md`](fork_and_merge.md) | **Built (§9 steps 1–2).** One mind, a branch per request: a character's trunk, a fork for each request, and the merge behind the head. |
+| [`substrate_scale.md`](substrate_scale.md) | Substrate cost proportional to what is used, not to what is stored: what the open reads and keeps, and what the in-RAM index costs. |
 | [`guidance_layer.md`](guidance_layer.md) | Guides and journals placed by provenance, calibrated as they are used. |
 | [`shared_journal_sections.md`](shared_journal_sections.md) | Shared journal sections. |
 | [`turn_handover.md`](turn_handover.md) | **Built.** A member that leaves hands its turns on. |
@@ -196,6 +213,8 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 | [`jobs.md`](jobs.md) | **Built (2026-11-19).** Everything that runs longer than a call is a job, watched, read, searched, listed and stopped with the same five tools. |
 | [`journal.md`](journal.md) | The journal: a short, dated record a character keeps beyond the tail of its conversation. |
 | [`memory_backbone.md`](memory_backbone.md) | **Built** (`journals/`). One master journal per group, in git. |
+| [`memories.md`](memories.md) | **Design (2026-11-29).** Memories: what the household's assistants remember of the people they talk to, kept as markdown files beside the journals. |
+| [`journal_markdown.md`](journal_markdown.md) | **Design, not built.** Journals as markdown: each journal one markdown file in place of a folder of YAML. |
 | [`zen_memory_and_guides.md`](zen_memory_and_guides.md) | Zen's memory, guides and task driving: the build plan from the 2026-11-08 audits; the branch is merged to `main`. |
 | [`private_mode.md`](private_mode.md) | **Built.** Private mode and diaries. |
 | [`cluster_status_story.md`](cluster_status_story.md) | **Partly built.** A failed install: what the member does, and what `cluster_status` says. |
@@ -216,7 +235,13 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 | [`npcd_anchored_edits.md`](npcd_anchored_edits.md) | **Implemented.** Anchored document edits in npcd and zend. |
 | [`npcd_workflows.md`](npcd_workflows.md) | npcd operation workflows; [`npcd_workflows_current.yaml`](npcd_workflows_current.yaml) is the hardcoded pipeline as it runs, in the workflow format. |
 | [`npcd_guardian.md`](npcd_guardian.md) | npcd guardian: proposal. |
+| [`npc_mind_layout.md`](npc_mind_layout.md) | **Design.** The mind's layout: six regions on one native window. |
+| [`npc_trials.md`](npc_trials.md) | Trial turns: a suspended character, one turn at a time. |
+| [`drone_hall.md`](drone_hall.md) | **Agreed 2026-11-29.** The work hall: Drones as directors, work as missions. |
 | [`npcd_discord.md`](npcd_discord.md) | npcd on Discord. |
+| [`npcd_discord_voice.md`](npcd_discord_voice.md) | npcd on Discord voice: the transport, the audio, the voice parasite and the link to Zen. [`npcd_discord_voice_progress.md`](npcd_discord_voice_progress.md) records where it stands. |
+| [`voice_ground_compaction.md`](voice_ground_compaction.md) | The voice parasite's ground, lent from the expert zone: the block, its lend and return and the accounting are built; the parasite's mount onto it is not. |
+| [`house_lights.md`](house_lights.md) | The house's lights: a look for every mode and time of day (looks, schedule and settings built 2026-12-18), and a show when the lights follow the decks (design). |
 | [`mission_generator.md`](mission_generator.md) | The Command Table's mission generator. |
 | [`mission_templates.md`](mission_templates.md) | Mission templates. |
 | [`the_effector.md`](the_effector.md) | The effector device and `http://local`: the fixed surface, the dynamic world API, and the stencil that makes the model call it well. |
@@ -234,12 +259,15 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 | Doc | Covers |
 |---|---|
 | [`zenj.md`](zenj.md) | **Built (`zenj/`, 2026-11-08); the spikes of §12 run on BlackWorld against it; first use New Year's Eve 2026.** Zen running the music on BlackWorld: rekordbox 7.2.19 as the engine with the DDJ-FLX4 attached, TIDAL for audio, Spotify for taste and phone requests; the `zenj` cluster member; the brain (set plan, next-track shortlist with Zen choosing, transition plans), the beat-accurate conductor over a virtual MIDI controller, human/assist/ZenJ hand-off, the four-screen visuals, failure ladder, spikes and build order. |
+| [`zenj_scenarios.md`](zenj_scenarios.md) | ZenJ — the rekordbox scenarios: window and screen state, navigation, loading to a deck, recovery. |
+| [`zenj_simulation.md`](zenj_simulation.md) | ZenJ's night, simulated: the simulated rekordbox (`sim`), the run, the judge and the mishaps. |
 
 ## Web tier & deployment
 
 | Doc | Covers |
 |---|---|
 | [`web_gateway_design.md`](web_gateway_design.md) | **Built.** The `web` crate: one front door for the estate. Host→site→upstream routing with layered content roots, tokera.com rendered from markdown (blog and the papers, read live from this directory), OIDC sign-in whose parent-domain cookie carries one account across `code.` and `bot.`, per-upstream backoff with readable error pages, and websocket tunnelling. Read before touching anything under `web/`. |
+| [`gateway_deception.md`](gateway_deception.md) | **Built (2026-12-16).** The gateway's deception: a client the gateway is sure is attacking is answered with what looks like success, slowed, and recorded. |
 | [`parasite_model.md`](parasite_model.md) | **Design, not built.** One card, several models. The card's primary is chosen by its size: Qwen3.6-35B below 32 GB, Flash-Next from 32 GB. Each tenant names its own model, and every other model is a parasite, mounted into ground the primary gives up, held while used and unmounted when the primary wants it back. That covers another tenant's LLM (a switch mode with a slice), the image generator and matte model (mounts with a cooldown), and vision towers (companions of their text model). One expert cache per card, shared across models. Supersedes `shared_model_host.md` decision 7 and §5. |
 | [`shared_model_host.md`](shared_model_host.md) | **Built (phases 1–7, §6.1).** One host process for every daemon: the `host` crate's startup, server, shared endpoints and identity rule; zend and npcd as its tenants on one engine core, each with its own substrate bound to the prescribed model; `motherd`, both in one process. Read before touching `host/`, a tenant's routes, or how a daemon starts. |
 | [`replicated_substrate.md`](replicated_substrate.md) | **Built in §15's order (chunks 1–10).** zend, npcd and CPU agents started with `--cluster` dial one or more active-active gateways over one authenticated WebSocket per app and become their upstreams; every substrate record replicates to the other members, applied so arrival order never changes the result, with sender retransmit and a header-first catch-up; a member cut off keeps writing and rejoins behind a Paxos-decided generation; Paxos among the members decides world authorities and group values; file-backed state moves into VFS records published by git merges that agents run; a per-app build floor, model lock, A/B certification and self-installing rollouts govern builds. |
@@ -291,8 +319,8 @@ Each is listed in full in its document's **Open items** section.
 | Where | What |
 |---|---|
 | [`kv_quantize_in_the_gap.md`](kv_quantize_in_the_gap.md) | `MigrateFlight` still taken by the warm copy; the `run_palette4` host readback; persistence's `device.synchronize`. |
-| [`deltanet_state_persistence.md`](deltanet_state_persistence.md) §13 | The rewind and `truncate_sequence_to_tokens` survive; `WQS3`/`WQS4` records still score without the fold check; `substrate_inspect` strides by the locked head count. |
-| [`wave_feeder.md`](wave_feeder.md) | `scan_width`, `per_conversation_kv`, `SCAN_POOL_WAIT_CAP` and the AIMD fields of `AdmissionSection` survive. |
+| [`deltanet_state_persistence.md`](deltanet_state_persistence.md) §13 | The rewind and `truncate_sequence_to_tokens` survive. |
+| [`wave_feeder.md`](wave_feeder.md) | The AIMD fields of `AdmissionSection` and `Scheduler::admit_budget` survive. |
 | [`deepseek/deepseek_batched_paged_attention_plan.md`](deepseek/deepseek_batched_paged_attention_plan.md), [`deepseek/deepseek_int8_hot_corpus.md`](deepseek/deepseek_int8_hot_corpus.md) | `latent_moe/footprint.rs` accounts the corpus as f32 while the gallery stores int8 + BF16: the footprint is wrong. |
 | [`deepseek/deepseek_hot_path_invariants.md`](deepseek/deepseek_hot_path_invariants.md) | The q/kv F32→BF16 input casts, the `PrefillSel::Host` arm, per-row `kernel_attn_decode_capture`, the pageable warm tier, the `CorpusCache::build` zeroing. |
 | [`deepseek/deepseek_v4_speculative_decode.md`](deepseek/deepseek_v4_speculative_decode.md) | The scheduler-driven engine attaches no drafter; the drafter's 64 GiB gate keeps the 16 and 24 GB cards from it. |

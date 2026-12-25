@@ -4,7 +4,7 @@
 //! An index is valid only while every turn it names still carries the run id it
 //! was built against. That is checked per turn rather than by a device-wide
 //! generation, so another conversation's uploads leave it alone. An index that
-//! scans more fold groups than a reader weighs serves that reader exactly, since
+//! scans more layer groups than a reader weighs serves that reader exactly, since
 //! groups are scanned independently. A stale index is removed at once, because a
 //! moved turn keeps its new run id and can never be valid again. An index that
 //! goes unused for a long time is dropped, and the least recently used one goes
@@ -13,7 +13,7 @@
 use super::*;
 
 impl GalleryArena {
-    /// Reuse the cached index if it matches `fingerprint`, scans every fold
+    /// Reuse the cached index if it matches `fingerprint`, scans every layer
     /// group each segment weighs (`weighed`, one set per segment), AND every
     /// turn it references is still resident on the run it was built against —
     /// in which case this **leases** it, holding its turns as one for the scan.

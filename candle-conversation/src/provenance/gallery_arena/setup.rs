@@ -90,7 +90,7 @@ impl GalleryArena {
         Ok(addr)
     }
 
-    /// The CUDA device the arena's slabs live on.
+    /// The CUDA device the arena's pages live on.
     #[inline]
     pub fn device(&self) -> &Device {
         &self.device

@@ -17,14 +17,11 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyPreset {
     /// Stable, correct, small tool scope on the **normalized band** (Concept A,
-    /// `docs/provenance_score_normalization.md` §3.2): β0.40, min 112 / evict
-    /// 60, budget 1..4, plus an early-decode grace window (35/26 through the
-    /// first cadence reprojection). The thresholds come from the full-corpus
-    /// sweep on the hit-level band that preceded it (results doc §25.8: 745 turns ×
-    /// 93 tools — true-tool normalized scores sit at p25 ≈ 949 / p50 ≈ 1394;
-    /// min 112 at budget 4 holds ~99.1 % recall at ~65 % exact-1 / 0.5 mean
-    /// FP; the budget-3 recall ceiling on the grown corpus is 99.2 %, budget 4
-    /// recovers 99.6 %). A committed tool is held stable across its
+    /// `docs/provenance_score_normalization.md` §3.2): β0.40, min 800 / evict
+    /// 600, budget 1..3, plus an early-decode grace window (250/187.5 through
+    /// the first 64 generated tokens). A genuine sustained tool match sits
+    /// near 1000 on the band, so the gate admits only strong matches. A
+    /// committed tool is held stable across its
     /// `<tool_call>` block by the scheduler suppressing reprojection there,
     /// not by pinning the selection. Default for the `tools` collection.
     CommittedToolScope,
@@ -195,12 +192,11 @@ impl PolicyConfig {
 /// An empty `tags` list admits **only turns that are themselves untagged** — it
 /// is not "everything". A non-empty list admits only turns carrying one of the
 /// named tags, and excludes untagged ones. See the gather in
-/// [`super::resolver`], and `substrate::tests::an_empty_tag_filter_admits_only_untagged_turns`
+/// [`super::resolver`], and `substrate::tests_listing::an_empty_tag_filter_admits_only_untagged_turns`
 /// which pins both halves.
 ///
-/// This comment previously read "all projections in scope", which is the
-/// opposite of what the code does, and the difference is not cosmetic: it is
-/// what lets one corpus serve many scopes. Content ingested untagged is shared
+/// The difference is not cosmetic: it is what lets one corpus serve many
+/// scopes. Content ingested untagged is shared
 /// by every node declaring no filter; content ingested with a tag is reachable
 /// only from a node naming it. Were "empty" to mean everything, every tagged
 /// turn would be visible from every unfiltered node — silently, since nothing
@@ -209,24 +205,18 @@ impl PolicyConfig {
 pub struct SelectionPolicy {
     pub config: PolicyConfig,
     pub tags: Vec<String>,
-    /// Per-layer-group weights on the belief scorer's `z × margin` vote
-    /// (`layer_weights[g]` scales fold-group `g`; missing / empty ⇒ uniform 1.0).
-    /// The fold is `[46, 1, 1]` (§ `wide_sig`): group 0 = L0–45, group 1 = L46,
-    /// group 2 = L47. Tools keep uniform weighting (their identity is spread across
-    /// the upper groups); repo_map peaks on group 1 (L46), where cluster identity
-    /// concentrates — see `docs/tool_selection_provenance_results.md` §83. Set via
-    /// the node's `policy.layer_weights` in the YAML.
+    /// Per-signed-layer weights on the belief scorer's vote (`layer_weights[g]`
+    /// scales signed layer `g` of the `SIG_LAYERS` a signature holds, in the
+    /// order the model's `SigParams` lists them; missing / empty ⇒ uniform 1.0).
+    /// Set via the node's `policy.layer_weights` in the YAML.
     pub layer_weights: Vec<f32>,
     /// [`Self::layer_weights`] for the calibration competition's votes (missing
     /// / empty ⇒ uniform 1.0). A file's calibration questions and thinking
-    /// carry its identity in other fold groups than its content does — over
-    /// `code_reading`'s live-turn probes the top group alone, against groups
-    /// 1–2 for content (`docs/results/provenance_gates_2026-10-26.md`) — so the
-    /// two competitions are weighed apart. Set via `policy.calibration_layer_weights`.
+    /// carry its identity in other layers than its content does, so the two
+    /// competitions are weighed apart. Set via `policy.calibration_layer_weights`.
     pub calibration_layer_weights: Vec<f32>,
     /// Scan-side knobs (`docs/provenance_adaptive_projection.md`): fusion mode
     /// (Concept G), question pinning (Concept F), mass constants (Concept B).
-    /// Defaults = today's behavior.
     pub scan: ScanPolicy,
 }
 

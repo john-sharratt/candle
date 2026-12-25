@@ -114,9 +114,10 @@ pub enum RecordType {
     ///
     /// [`Survival::Resident`]: super::survival::Survival::Resident
     Distilled = 16,
-    /// A turn's wide per-token `sign(Q)` window (all heads, all layers) — the decode→decode
-    /// (`Q·Q`) consensus substrate. Opaque payload encoded by `provenance::wide_sig`, keyed
-    /// by the turn's stream id, last-writer-wins (each (re)projection overwrites the window).
+    /// A turn's per-token signature window (256 bytes a token over three signed layers,
+    /// every head's signs) — what provenance scans. Opaque payload, a history encoded by
+    /// `provenance::sig_v2::record`, keyed by the turn's stream id, last-writer-wins (each
+    /// (re)projection overwrites the window).
     WideQSig = 17,
     /// A batch of header digests for the records appended since the
     /// previous `HeaderIndex`, plus a link to that previous index — the

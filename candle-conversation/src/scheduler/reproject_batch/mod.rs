@@ -16,9 +16,10 @@
 //! 5. each rebuild, one after another.
 //!
 //! A batch is gathered by the cool-off (`cooloff`): after a batch, the next
-//! waits a share of the last one's time — `projection.cooloff_pct` — so the
-//! turns that come due meanwhile ride it together. A `High` or `Urgent` turn
-//! does not wait.
+//! waits a share of the last one's time — `projection.cooloff_pct` — or its
+//! band's floor (`projection.cooloff_<band>_ms`) if longer, so the turns that
+//! come due meanwhile ride it together. A `High` turn's floor is short; an
+//! `Urgent` turn's is 0, and it does not wait.
 //!
 //! - `cooloff`: when the next batch may run.
 //! - `local_arena`: the gallery arena as a batch's threads reach it.

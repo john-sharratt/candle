@@ -240,7 +240,7 @@ impl Scheduler {
         // reconstructs each projection's effective interval `[pos_i, pos_{i+1})`
         // and its throughput from the *sequence* of events; there is nothing to
         // close or flush. Marking the point advances a decode's span cursor for
-        // the next reprojection / final seal. (The wide `sign(Q)` history is
+        // the next reprojection / final seal. (The signature history is
         // captured continuously and persisted at seal — it is not tied to
         // reprojections; the event is just a marker.)
         {

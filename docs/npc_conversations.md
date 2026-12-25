@@ -173,19 +173,21 @@ Both are in `engine/talk/key.rs`. Its conversation id is
 counted from `g0`, and `{party}` is a slug: a person's public handle with `-`
 replaced by `_` (`npc-7-talk-u_8812-g0`), or `npc{id}` for an NPC party. Any
 member holding the character's lease rejoins the newest generation (§9). It
-does not roll over with the world day or chapter. `retire_superseded`
-(`engine/mind/conversation.rs`) sweeps only `npc-{id}-day-` and
-`narrator-{id}-day-`.
+does not roll over with the world day or chapter. The sweep made as a
+character's trunk opens (`Minds::open_conversation` in
+`engine/mind/conversation.rs`, over `left_behind` in `engine/mind/trunk.rs`)
+takes only `npc-{id}-day-` and `narrator-{id}-day-`.
 
 - **A conversation is resumed only under the frame it was decoded under.** npcd
   rejoins a timeline only when the rendered frame's fingerprint matches
-  (`resumable` in `engine/mind/conversation.rs`, matching `META_FRAME` against
+  (`Minds::open_talk` in `engine/mind/talk.rs`, matching `META_FRAME` against
   `frame_fingerprint`), because a history the character can no longer produce is
   worse than none. A conversation's frame is the shared prompt rendered under
   the `talking` stance (§6.5).
 - **When the frame changes**, the next message opens generation `n+1`. The
   `talk.*` state is carried over, and generations below `n+1` are retired by
-  prefix, as `retire_superseded` does. History before the change is recalled
+  prefix (`open_talk` tombstones every other generation under
+  `key::generations_of`). History before the change is recalled
   from the journal (§5). This is why every conversation's content also lands in
   the journal.
 - **Lifecycle.** `retire_npc` (`engine/mind/conversation.rs`, through
@@ -837,7 +839,8 @@ and a `talking` stance branch:
 at **Low** (`talk_band` in `engine/talk/turn.rs`), through the timeline's
 `decode_band` metadata (`DecodePriority::METADATA_KEY` in
 `candle-conversation/src/projection/schema/layer.rs`; `scheduler/band.rs`), at
-most `MAX_DECODE_WIDTH` = 64 decodes a wave (`candle-conversation/src/scheduler/mod.rs`).
+most `scheduler.decode_width` decodes a wave, 64 by default
+(`candle-conversation/src/tuning/scheduler.rs`).
 
 **What a turn waits on runs at the turn's band.** A conversation's frame —
 its system prompt, sealed as it opens — and every section submitted to it
