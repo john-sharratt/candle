@@ -5,7 +5,7 @@
 //! searches that list alone (BlackWorld, 7.2.20, 2026-12-24). The keys do not
 //! reach the field, and a list of results is no playlist they could open.
 
-use super::browser::{plain, Browser};
+use super::browser::{headers_y, plain, Browser};
 use super::ui::Ui;
 use super::{root, Drive, Fault, OPEN_MS, SETTLE_MS};
 use crate::next::Source;
@@ -35,7 +35,7 @@ const ROW_MIN: i32 = 12;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grid {
     pub x: i32,
-    /// The first and the last row read.
+    /// The first row under the headers and the last one read.
     pub first: i32,
     pub last: i32,
     /// From one row to the next.
@@ -72,17 +72,22 @@ impl<U: Ui> Drive<U> {
 
     /// Where the open list's rows are; one row alone has no next.
     pub fn grid(&mut self) -> Result<Grid, Fault> {
-        let rows = Browser::of(&self.ready()?.read).rows;
+        let v = self.ready()?;
+        let rows = Browser::of(&v.read).rows;
         let ys: Vec<i32> = rows.iter().map(|r| r.at.centre().1).collect();
         let (Some(r), Some(&last)) = (rows.first(), ys.last()) else {
             return Err(Fault::NotFound("a row of the open list".into()));
         };
         let apart = ys.windows(2).map(|w| w[1] - w[0]);
+        let pitch = apart.filter(|d| *d >= ROW_MIN).min().unwrap_or(ROW_MIN);
+        // The row selected is white on blue and may not be read: the first is
+        // the last a pitch still finds under the headers.
+        let top = headers_y(&v.read).map_or(ys[0], |h| h + pitch / 2);
         Ok(Grid {
             x: r.at.x + ROW_IN,
-            first: ys[0],
+            first: ys[0] - (ys[0] - top - 1).max(0) / pitch * pitch,
             last,
-            pitch: apart.filter(|d| *d >= ROW_MIN).min().unwrap_or(ROW_MIN),
+            pitch,
         })
     }
 

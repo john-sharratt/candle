@@ -174,6 +174,10 @@ mod tests {
                 ]),
             ];
             for (i, r) in s.rows.iter().skip(s.top).take(SHOWN).enumerate() {
+                // The row selected is white on blue, and is not read.
+                if s.selected == Some(s.top + i) {
+                    continue;
+                }
                 let y = TOP_Y + i as i32 * PITCH;
                 lines.push(line(&[(r.title.as_str(), 842, y, 60)]));
             }
@@ -210,7 +214,8 @@ mod tests {
             assert!((1545..1735).contains(&x) && s.title == "Spotify");
             s.searched.push(text.into());
             s.rows = s.results.clone();
-            (s.top, s.selected) = (0, None);
+            // The first of them comes selected.
+            (s.top, s.selected) = (0, (!s.rows.is_empty()).then_some(0));
             Ok(())
         }
 

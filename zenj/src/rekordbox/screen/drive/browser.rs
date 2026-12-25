@@ -86,6 +86,11 @@ pub struct Browser {
 /// and `Date Added`, at the headers' height.
 const LIST_ONLY: [&str; 4] = ["#", "Preview", "Artwork", "Track Title"];
 
+/// The middle of the column headers' line, when a list is showing.
+pub(super) fn headers_y(read: &Read) -> Option<i32> {
+    header_line(read).map(|(l, _)| l.at.centre().1)
+}
+
 /// The column headers' line: the one holding the most of them, those left of
 /// the first that only the list has dropped as the tree's.
 fn header_line(read: &Read) -> Option<(&Line, Vec<Column>)> {
