@@ -12,10 +12,11 @@ use super::memory::Memory;
 /// 7.2.20: 7500 in the row the list shows at 75.00).
 const ROW_TEMPO: usize = 0x3A8;
 /// Its length in seconds, as its Time column shows it (BlackWorld, 7.2.20,
-/// 2026-12-25: 498 in a row shown as 08:18).
+/// 2026-12-25: 498 in a row shown as 08:18), in 16 bits: the two bytes after
+/// them are whatever was there before (65824 in a row 288 s long).
 const ROW_LENGTH: usize = 0x3D8;
 /// The lengths that are one, in seconds: up to a whole evening's mix.
-const LENGTHS: RangeInclusive<i32> = 1..=36_000;
+const LENGTHS: RangeInclusive<u16> = 1..=36_000;
 /// The tempos that are one, in hundredths: a song without one has 0.
 const TEMPOS: RangeInclusive<i32> = 4_000..=22_000;
 
@@ -39,11 +40,11 @@ pub fn listed(mem: &dyn Memory, f: &Found) -> Option<Vec<Listed>> {
                 mem.read_into(r + at, &mut b).ok()?;
                 Some(i32::from_le_bytes(b))
             };
-            let (tempo, length) = (field(ROW_TEMPO)?, field(ROW_LENGTH)?);
+            let (tempo, length) = (field(ROW_TEMPO)?, field(ROW_LENGTH)? as u16);
             Some(Listed {
                 row: row(mem, r)?,
                 length_ms: match LENGTHS.contains(&length) {
-                    true => length as u64 * 1000,
+                    true => u64::from(length) * 1000,
                     false => 0,
                 },
                 bpm: TEMPOS.contains(&tempo).then_some(tempo as f32 / 100.0),
@@ -77,15 +78,15 @@ mod tests {
     }
 
     /// **A row's length is what the list shows**, in whole seconds; one that
-    /// is none, or no length, is 0.
+    /// has none is 0, and what lies after it is no part of it.
     #[test]
     fn the_lengths_listed_are_read() {
         let mut m = image();
-        for (i, s) in [498i32, 0, -7].into_iter().enumerate() {
+        for (i, s) in [498i32, 0, 65_824].into_iter().enumerate() {
             m.write(ROWS_AT + i * 0x10_000 + ROW_LENGTH, &s.to_le_bytes());
         }
         let all = listed(&m, &found(&m)).unwrap();
         let said: Vec<u64> = all.iter().map(|l| l.length_ms).collect();
-        assert_eq!(said, [498_000, 0, 0]);
+        assert_eq!(said, [498_000, 0, 288_000]);
     }
 }
