@@ -31,12 +31,12 @@ The stored sections hold the content; nothing stored can hold the coherence
 between sections that were never computed together. So the coherence is computed
 live, and kept thin:
 
-- **The trunk** is one live run: the prompt, then every placed section's header,
+- **The stem** is one live run: the prompt, then every placed section's header,
   in the order the sections entered, attention and recurrence both running on
   from one header to the next.
 - **A branch** is a section's stored body: prefilled once, at its seal, and
   reused untouched.
-- **A knot** is the section's header. It is the last thing the trunk reads
+- **A knot** is the section's header. It is the last thing the stem reads
   before the branch and the first thing the branch was sealed behind, so it is
   in both: the live run computes it among the other headers, and the stored body
   was computed looking at the same text.
@@ -119,7 +119,7 @@ stored rows (`candle-conversation/src/scheduler/section_heads/`,
   reordered (`docs/placed_section_layout.md` §3.2): a run only reads on.
 - Heads are keyed by what they were computed behind (`chain.rs`), so two
   conversations that opened on the same files share them (`store.rs`), and a
-  range's mandatory files are read once for all (`runs.rs`, a trunk).
+  range's mandatory files are read once for all (`runs.rs`).
 - Heads are quantized at the collection's level as they are made; a pass the
   device has no room for ends the run, the sections left are placed as sealed,
   and the next layout asks again.

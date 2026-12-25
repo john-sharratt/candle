@@ -33,11 +33,14 @@ papers:
     summary: >-
       v3 of One Card, One Stack, in progress. What provenance retrieves is
       placed as sealed sections of a knowledge base at the end of the system
-      prompt, re-laid at every decode step by the index's attention, each
-      section computed behind the listings of the repository and folder it
-      belongs to — in place of v2's reading turns, which the model read as one
-      confused dialogue. The 128-question battery is being rerun on it; its
-      results are marked pending until then.
+      prompt and read through an attention tree: each stored section is
+      sealed under a header the model writes for it, and only the headers of
+      the placed sections are computed live, in one run. The run is the stem,
+      each stored section a branch, the header the knot in both. On questions
+      the memory had failed with their answer files placed, replies name 75%
+      of those files against 19% from the sections as stored. The
+      128-question battery is being rerun on it; its results are marked
+      pending until then.
 
   - slug: one-card-v2
     title: "One Card, One Stack"
