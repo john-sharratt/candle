@@ -881,7 +881,7 @@ research agree on:
   the blend to ride its half at that pace; otherwise the 8% bound holds.
 - **A sweep comes in at its own tempo.** A pair too far apart to blend is swept: the playing track
   is filtered down over four bars, and the next starts on the phrase at its own tempo — its sync let
-  go and its tempo reset (`Move::Own`) rather than matched, or it would play the whole track
+  go, its tempo reset and the tempo read back until it is there (`Move::Own`), or it would play the whole track
   stretched to the old one's tempo and hand that tempo on to every track after it — and is
   filtered in from where the playing one was filtered to over two bars, so the level never jumps.
   The playing deck plays on unheard until then, since the plan runs by its beat.
@@ -1214,7 +1214,7 @@ and `click` the whole desktop's, so it can be studied and answered. `zenj screen
 **The open list must be in its own order.** rekordbox's memory gives a list's rows in the order of their
 numbers whatever column the screen sorts them by, so on a list sorted by title a row counted to is another
 song's: in the rehearsal of 2026-12-26 Radio Crash went on for Miami 2 Ibiza. A click on the sliver of a row
-showing under the headings had sorted it. So no row is clicked nearer the headings than three quarters
+showing under the headings most likely sorted it. So no row is clicked nearer the headings than three quarters
 of a row (`drive::search::first_row`), and before a row is chosen the numbers down the list are read, and `#`
 clicked when they do not run on (`Drive::in_own_order`).
 

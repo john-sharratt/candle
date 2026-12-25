@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+use super::own::Own;
 use super::ride::Ride;
 use super::seek::Seek;
 use crate::control::{Button, Knob};
@@ -42,6 +43,8 @@ pub struct Runner {
     ramps: Vec<Ramp>,
     /// The tempo rides under way.
     rides: Vec<Ride>,
+    /// The decks being put at their own tempo.
+    owns: Vec<Own>,
     /// The seeks under way.
     seeks: Vec<Seek>,
     /// The beat each deck was sought to: where it enters.
@@ -95,6 +98,7 @@ impl Runner {
             ran_to: now,
             ramps: Vec::new(),
             rides: Vec::new(),
+            owns: Vec::new(),
             seeks: Vec::new(),
             entries: BTreeMap::new(),
             start,
@@ -152,6 +156,7 @@ impl Runner {
         self.ran_to >= self.plan.end
             && self.ramps.is_empty()
             && self.rides.is_empty()
+            && self.owns.is_empty()
             && self.seeks.is_empty()
             && self.start.is_none()
     }
@@ -315,11 +320,9 @@ impl Runner {
                         out.extend((0..semitones.abs()).map(|_| Send::Press(step)));
                     }
                 }
-                Move::Own { deck: d } if zenj => {
-                    if deck.deck(d).is_some_and(|x| x.lamps.sync) {
-                        out.push(Send::Press(Button::Sync(d)));
-                    }
-                    out.push(Send::Press(Button::TempoReset(d)));
+                Move::Own { deck: d, bpm } if zenj => {
+                    self.owns.retain(|o| o.deck != d);
+                    self.owns.push(Own::new(d, bpm, now));
                 }
                 Move::Match { deck: d } if zenj => {
                     // The deck on air leads: beat sync starts a deck on the
@@ -368,6 +371,15 @@ impl Runner {
             out.extend(press.map(Send::Press));
             if !over {
                 self.rides.push(r);
+            }
+        }
+        let owns = std::mem::take(&mut self.owns);
+        for mut o in owns.into_iter().filter(|_| zenj) {
+            let Some(d) = deck.deck(o.deck) else { continue };
+            let (press, over) = o.look(d, now);
+            out.extend(press.map(Send::Press));
+            if !over {
+                self.owns.push(o);
             }
         }
         // A seek goes on while ZenJ has the decks and the deck's beat is read.

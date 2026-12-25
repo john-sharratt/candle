@@ -19,6 +19,7 @@
 pub mod channel;
 pub mod hold;
 pub mod loader;
+pub mod own;
 #[cfg(test)]
 mod press_tests;
 pub mod ride;

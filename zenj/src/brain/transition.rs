@@ -525,7 +525,10 @@ pub fn build(
     // Before any style: the next deck silent, key locked, and synced — or,
     // too far in tempo to meet the playing one, at its own tempo.
     let tempo = match style {
-        Style::FilterSweep => Move::Own { deck: b },
+        Style::FilterSweep => Move::Own {
+            deck: b,
+            bpm: pair.to.grid.bpm,
+        },
         _ => Move::Match { deck: b },
     };
     // Its mids are out for as long as only its drums should be heard. Laid over
@@ -1744,7 +1747,13 @@ mod tests {
         assert_eq!(p.style, Style::FilterSweep);
         let s = p.start;
         let m = moves(&p);
-        assert!(m.contains(&(s - 16.0, Move::Own { deck: 2 })));
+        assert!(m.contains(&(
+            s - 16.0,
+            Move::Own {
+                deck: 2,
+                bpm: 115.0
+            }
+        )));
         assert!(!m.iter().any(|(_, x)| matches!(x, Move::Match { .. })));
         let filter = |deck| Knob::Filter(deck);
         assert!(m.contains(&(

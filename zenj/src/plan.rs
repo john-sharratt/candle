@@ -25,10 +25,11 @@ pub enum Move {
     /// Sync a deck's tempo and beat to the deck on air, made the master, if
     /// rekordbox does not light it as synced.
     Match { deck: u8 },
-    /// Play a deck at its track's own tempo: its beat sync off if lit, its
-    /// tempo fader reset — for a next too far in tempo to meet the playing
-    /// one, which comes in at its own tempo and leads from there.
-    Own { deck: u8 },
+    /// Play a cued deck at its track's own tempo, `bpm`: its beat sync let go and
+    /// its tempo fader reset until the reader sees it there — for a next too far in
+    /// tempo to meet the playing one, which comes in at its own and leads from
+    /// there.
+    Own { deck: u8, bpm: f32 },
     /// Key lock a deck if rekordbox does not light it as locked, so a tempo
     /// matched to another's leaves its key where it is.
     KeyLock { deck: u8 },
