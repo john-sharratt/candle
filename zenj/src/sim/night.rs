@@ -36,6 +36,7 @@ use crate::brain::budget::Budget;
 use crate::brain::curve::Curve;
 use crate::brain::night::Night;
 use crate::brain::run::{Ask, Brain, Loop};
+use crate::brain::serving::Service;
 use crate::conductor::{Command, Conductor, Doing, State as ConductorState};
 use crate::control::{Control, Knob};
 use crate::deck::Known;
@@ -46,6 +47,7 @@ use crate::live::Live;
 use crate::midi::{Map, Reading, Touch};
 use crate::mixer::Mixer;
 use crate::music::{Profile, TrackId};
+use crate::next::Source;
 use crate::rekordbox::collection::Collection;
 use crate::rekordbox::spotify_log::Refusals;
 
@@ -200,6 +202,7 @@ pub fn run(setup: Setup) -> Outcome {
         landing: Arc::new(AtomicU32::new(0.5f32.to_bits())),
         rekordbox: Arc::new(AtomicBool::new(true)),
         known,
+        service: Service::of(Source::Spotify),
         through: Arc::new(Mutex::new(None)),
         mixing: None,
     };

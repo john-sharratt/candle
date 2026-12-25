@@ -26,6 +26,13 @@ pub enum Source {
 }
 
 impl Source {
+    /// The service `s` names, as the tools and the config do.
+    pub fn parse(s: &str) -> Option<Source> {
+        [Source::Spotify, Source::Tidal]
+            .into_iter()
+            .find(|x| x.name().eq_ignore_ascii_case(s.trim()))
+    }
+
     /// Its name as rekordbox's browser shows it.
     pub fn name(self) -> &'static str {
         match self {
@@ -85,5 +92,7 @@ mod tests {
         let s: Source = serde_yaml::from_str("tidal").unwrap();
         assert_eq!((s, s.name()), (Source::Tidal, "TIDAL"));
         assert_eq!(Source::default().name(), "Spotify");
+        assert_eq!(Source::parse("Tidal"), Some(Source::Tidal));
+        assert_eq!(Source::parse("apple"), None);
     }
 }

@@ -76,7 +76,7 @@ pub struct RekordboxCfg {
     /// Its executable, started to open it for the house; the release it is
     /// picks the reader's offsets (`offsets/rekordbox.txt`).
     pub program: PathBuf,
-    /// The service its browser takes *NYE Next* from: `spotify` (the
+    /// The service the decks play from when ZenJ starts: `spotify` (the
     /// default) or `tidal`. ZenJ keeps the playlist on both.
     #[serde(default)]
     pub source: Source,

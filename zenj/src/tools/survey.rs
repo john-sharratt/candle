@@ -148,17 +148,18 @@ mod tests {
         brain.await.unwrap();
     }
 
-    /// **A playlist named is studied, and a study is stopped**; TIDAL's are
-    /// not studied.
+    /// **A playlist named is studied, on either service, and a study is**
+    /// **stopped.**
     #[tokio::test]
     async fn a_playlist_is_studied_until_stopped() {
         let (dj, mut rx) = dj();
-        let tidal = json!({"source": "tidal", "playlist": "NYE"});
-        assert!(call(&dj, &tidal).await.is_error);
         let brain = tokio::spawn(async move {
             match rx.recv().await.unwrap() {
-                Ask::Study { of, reply, .. } => {
-                    assert_eq!(of, Of::Playlist("NYE Ascent".into()));
+                Ask::Study { source, of, reply } => {
+                    assert_eq!(
+                        (source, of),
+                        (Source::Tidal, Of::Playlist("NYE Ascent".into()))
+                    );
                     reply.send("studying".into()).unwrap();
                 }
                 _ => panic!(),
@@ -168,7 +169,7 @@ mod tests {
                 _ => panic!(),
             }
         });
-        let study = json!({"source": "spotify", "playlist": "NYE Ascent"});
+        let study = json!({"source": "tidal", "playlist": "NYE Ascent"});
         assert_eq!(call(&dj, &study).await, Answer::ok("studying"));
         let stop = json!({"source": "spotify", "stop": true});
         assert_eq!(call(&dj, &stop).await, Answer::ok("stopping"));

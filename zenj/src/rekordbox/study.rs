@@ -21,15 +21,33 @@ use super::spotify_log::{FAILED, WHY};
 use crate::deck::browser::Row;
 use crate::library::matching::same_song;
 use crate::library::streams::stream_id;
+use crate::next::Source;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::midi_hands::ABSENT;
 
-/// The pause after each song.
-const PAUSE_S: u64 = 30;
+/// How long a study rests, in seconds: after each song, and after a batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pace {
+    pub pause: u64,
+    pub rest: u64,
+}
+
+impl Pace {
+    /// How gently `source` is asked: Spotify refuses an account that streams
+    /// too many songs too soon.
+    pub fn of(source: Source) -> Pace {
+        match source {
+            Source::Spotify => Pace {
+                pause: 30,
+                rest: 240,
+            },
+            Source::Tidal => Pace { pause: 2, rest: 30 },
+        }
+    }
+}
+
 /// The songs between two rests.
 const BATCH: usize = 25;
-/// The rest after a batch.
-const REST_S: u64 = 240;
 /// The wait after a first refusal, doubled after each more to the longest.
 const COOL_S: u64 = 30 * 60;
 const COOL_MAX_S: u64 = 2 * 60 * 60;
@@ -88,6 +106,8 @@ impl Streams {
 
 /// What a study works on: rekordbox, its analysis files and the clock.
 pub trait Ground {
+    /// How long it rests.
+    fn pace(&self) -> Pace;
     /// Every row of the playlist studied.
     fn rows(&mut self) -> Result<Vec<Row>, String>;
     /// Whether no deck plays: a study leaves the decks to whoever does.
@@ -233,8 +253,8 @@ pub fn study(g: &mut impl Ground, first: &[Song], mut streams: Streams) -> Resul
         }
         next = left.next();
         let rest = match studied > 0 && studied % BATCH == 0 {
-            true => REST_S,
-            false => PAUSE_S,
+            true => g.pace().rest,
+            false => g.pace().pause,
         };
         if next.is_some() && !g.wait(rest) {
             return Ok(ended(studied, "stopped"));
@@ -269,6 +289,9 @@ mod tests {
     }
 
     impl Ground for Fake {
+        fn pace(&self) -> Pace {
+            Pace::of(Source::Spotify)
+        }
         fn idle(&mut self) -> bool {
             let idle = self.busy == 0;
             self.busy = self.busy.saturating_sub(1);
@@ -337,7 +360,7 @@ mod tests {
             Ok("done: 3 of 3 songs studied".into())
         );
         assert_eq!(f.loaded, [4, 1, 2]);
-        assert_eq!(f.waited, [PAUSE_S, PAUSE_S]);
+        assert_eq!(f.waited, [30, 30]);
         assert_eq!(f.kept.0, BTreeMap::from([("b".into(), "x".into())]));
         let mut again = fake(&["a", "b", "c", "b", "d"], vec![]);
         again.analysed = f.analysed;
@@ -440,6 +463,6 @@ mod tests {
         let ids: Vec<&'static str> = ids.into_iter().map(|s| &*s.leak()).collect();
         let mut f = fake(&ids, ids.iter().map(|&i| Ok(i)).collect());
         assert!(study(&mut f, &[], Streams::default()).is_ok());
-        assert_eq!(f.waited[23..], [PAUSE_S, REST_S, PAUSE_S]);
+        assert_eq!(f.waited[23..], [30, 240, 30]);
     }
 }

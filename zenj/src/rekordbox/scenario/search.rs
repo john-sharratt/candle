@@ -143,6 +143,8 @@ mod tests {
         deck: Option<(String, String)>,
         plays: bool,
         loads: usize,
+        /// How often the screen was read.
+        looks: usize,
         /// The looks for which the lengths are not in yet.
         unfilled: usize,
     }
@@ -152,6 +154,7 @@ mod tests {
 
     impl Ui for Fake {
         fn look(&mut self) -> Result<View, String> {
+            self.0.borrow_mut().looks += 1;
             let s = self.0.borrow();
             let mut lines = vec![
                 line(&[("Your", 99, 632, 30), ("Library", 135, 632, 46)]),
@@ -374,5 +377,39 @@ mod tests {
         f.0.borrow_mut().results.clear();
         let got = look_for(&mut hands, &mut screen, Source::Spotify, "None").unwrap();
         assert_eq!(got, []);
+    }
+
+    /// **The row chosen is sent to a deck and not waited for**; another than
+    /// it is not, nor anything onto a deck that plays.
+    #[test]
+    fn a_chosen_row_is_sent_to_a_deck() {
+        let f = rekordbox();
+        let mut hands = MidiHands::new(f.clone(), Arc::default());
+        let mut screen = Drive::new(f.clone());
+        look_for(&mut hands, &mut screen, Source::Spotify, "Mix").unwrap();
+        choose(&mut hands, &mut screen, "spotify:track:id3").unwrap();
+        assert!(matches!(
+            hands.begin_load(2, "spotify:track:id4"),
+            Err(Fault::NotFound(_))
+        ));
+        assert_eq!(hands.begin_load(2, "spotify:track:id3"), Ok(()));
+        f.0.borrow_mut().plays = true;
+        assert!(matches!(
+            hands.begin_load(2, "spotify:track:id3"),
+            Err(Fault::Refused(_))
+        ));
+        assert_eq!(f.0.borrow().loads, 1);
+    }
+
+    /// **A search after another looks at the screen once.**
+    #[test]
+    fn a_second_search_looks_once() {
+        let f = rekordbox();
+        let mut screen = Drive::new(f.clone());
+        screen.search(Source::Spotify, "One").unwrap();
+        f.0.borrow_mut().looks = 0;
+        screen.search(Source::Spotify, "Two").unwrap();
+        assert_eq!(f.0.borrow().looks, 1);
+        assert_eq!(f.0.borrow().searched, ["One", "Two"]);
     }
 }

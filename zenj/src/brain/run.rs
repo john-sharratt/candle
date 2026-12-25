@@ -26,6 +26,7 @@ use super::job::Job;
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::outage::{Miss, Outage};
 use super::play_through::{Deck, PlayThrough, Step, View};
+use super::serving::{Reply, Service};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
 use super::studying::{Of, Studied};
@@ -68,7 +69,7 @@ pub const RETIME_LEAD: f64 = 96.0;
 const RUNG: TimeDelta = TimeDelta::seconds(5);
 
 /// `m`'s value, a poisoned lock's as it was left.
-fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -133,6 +134,12 @@ pub enum Ask {
         wanted: Wanted,
         deck: u8,
         reply: oneshot::Sender<String>,
+    },
+    /// The decks played from `source` from the next track on: answered once
+    /// ZenJ has its songs as that service has them, or why not.
+    Serve {
+        source: Source,
+        reply: Reply,
     },
     /// Every playlist of `source` read into the inventory: answered as it
     /// starts, its outcome an event.
@@ -216,6 +223,8 @@ pub struct Brain {
     pub rekordbox: Arc<AtomicBool>,
     /// Every track the decks can name: ZenJ's library, then rekordbox's.
     pub known: Arc<Known>,
+    /// The service the decks play from.
+    pub service: Service,
     /// The playlist being played through, when one is.
     pub through: Arc<Mutex<Option<PlayThrough>>>,
     /// The next of a mix a person asked for, its plan armed, until the next
@@ -389,6 +398,7 @@ impl Brain {
                 });
                 let _ = reply.send(said);
             }
+            Ask::Serve { source, reply } => self.serve(source, Some(reply)),
             Ask::Pin { query, reply } => {
                 let said = match self.find(&query) {
                     Some(t) => {
@@ -1055,6 +1065,7 @@ impl Brain {
     /// the next chosen, booked moments due, the next stocked, made ready,
     /// loaded and armed, and the view published.
     pub fn tick(&mut self, l: &mut Loop, now: DateTime<Local>, at: Instant) {
+        self.take_up(l);
         let Loop {
             asking,
             stocked,
@@ -1173,13 +1184,17 @@ impl Brain {
                         now,
                         Kind::Fault,
                         format!(
-                            "Spotify gives no songs: {} asked for again in {} s",
+                            "{} gives no songs: {} asked for again in {} s",
+                            self.service.source.name(),
                             self.title(&next.track),
                             wait.as_secs()
                         ),
                     );
                     *sent = false;
                     *prepared_at = None;
+                    // The other service may have it, and what follows it.
+                    let other = self.service.other();
+                    self.serve(other, None);
                 }
                 if miss == Some(Miss::Another) && self.night.refuse(&next.track) {
                     self.events.push_at(
@@ -1354,8 +1369,11 @@ impl Brain {
                     *prepared_at = None;
                 }
                 if loaded && outage.over() {
-                    self.events
-                        .push_at(now, Kind::Next, "Spotify gives songs again");
+                    self.events.push_at(
+                        now,
+                        Kind::Next,
+                        format!("{} gives songs again", self.service.source.name()),
+                    );
                 }
                 if ours && !loaded && cond.loading.is_none() && !*sent && !outage.waits(at) {
                     match self.steer(&next.track) {
@@ -1501,6 +1519,19 @@ pub struct Loop {
     started: Option<(TrackId, Instant)>,
     /// The songs in a row Spotify has not given (§7.2).
     outage: Outage,
+}
+
+impl Loop {
+    /// What was made ready or given up on another service forgotten: the
+    /// next is made ready afresh.
+    pub(super) fn begin_again(&mut self) {
+        self.asking = None;
+        self.stocked = None;
+        self.sent = false;
+        self.prepared_at = None;
+        self.late_for = None;
+        self.outage = Outage::default();
+    }
 }
 
 #[cfg(test)]

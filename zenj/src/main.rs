@@ -63,6 +63,7 @@ use zenj::brain::curve::Curve;
 use zenj::brain::effects::{surveyed, World};
 use zenj::brain::night::Night;
 use zenj::brain::run::{Ask, Brain};
+use zenj::brain::serving::Service;
 use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
@@ -2319,7 +2320,7 @@ async fn serve(
             None
         }
     };
-    let brain = Brain {
+    let mut brain = Brain {
         night,
         snapshot,
         conductor,
@@ -2330,7 +2331,7 @@ async fn serve(
             zen,
             next: nye_next,
             exe: EXE.to_string(),
-            source: config.rekordbox.source,
+            source: Arc::new(ArcSwap::from_pointee(config.rekordbox.source)),
             browser: browser.clone(),
             keys: browser_vt,
             commands,
@@ -2340,6 +2341,8 @@ async fn serve(
             chains,
             refusals: Refusals::of(&config.rekordbox.dir),
             share: config.rekordbox.dir.join("share"),
+            library: config.library_path(),
+            people: config.names(),
         }),
         studying: Arc::new(Mutex::new(None)),
         browser,
@@ -2351,9 +2354,14 @@ async fn serve(
         landing,
         rekordbox: rekordbox_running.clone(),
         known: known.clone(),
+        service: Service::of(config.rekordbox.source),
         through: Arc::new(Mutex::new(None)),
         mixing: None,
     };
+    // Another service than the library's own: its songs taken up at the start.
+    if config.rekordbox.source != Source::Spotify {
+        brain.serve(config.rekordbox.source, None);
+    }
     tokio::spawn(brain.run(ask_rx));
 
     // rekordbox itself, opened and closed for the house: by Zen's tool, and

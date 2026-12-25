@@ -8,6 +8,7 @@ use tokio::sync::oneshot;
 use super::{text, Answer, Dj, Tool};
 use crate::brain::run::Ask;
 use crate::hands::Holder;
+use crate::next::Source;
 
 pub struct HandsTool;
 
@@ -21,6 +22,7 @@ impl Tool for HandsTool {
             "inputSchema": {"type": "object", "properties": {
                 "hands": {"type": "string", "enum": ["human", "assist", "zenj"]},
                 "confirmed": {"type": "boolean", "description": "A person at the party said yes to this, in this chat."},
+                "source": {"type": "string", "enum": ["spotify", "tidal"], "description": "The service the decks play from, from the next track on: each song as it was mirrored there, those rekordbox has analysed there. ZenJ turns to the other one itself when Spotify gives no songs."},
                 "rehearse_from": {"type": "string", "description": "HH:MM of the night, with `zenj` or `assist`: a rehearsal. The night's clock is set there and runs on — the curve, the ranking's pace, midnight and all — with nothing played yet, and the house's stereo is never taken while it lasts. `human` ends it."}
             }, "required": ["hands"]},
         })
@@ -43,6 +45,38 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
             holder.name()
         ));
     }
+    let served = match args
+        .get("source")
+        .and_then(Value::as_str)
+        .map(Source::parse)
+    {
+        None => None,
+        Some(None) => return Answer::error("`source` is spotify or tidal"),
+        Some(Some(source)) => {
+            let (reply, rx) = oneshot::channel();
+            if dj.asks.send(Ask::Serve { source, reply }).await.is_err() {
+                return Answer::error("the brain is not running");
+            }
+            match rx.await {
+                Ok(Ok(line)) => Some(line),
+                Ok(Err(why)) => return Answer::error(why),
+                Err(_) => return Answer::error("the brain did not answer"),
+            }
+        }
+    };
+    let handed = hand(dj, args, holder).await;
+    Answer {
+        text: served
+            .into_iter()
+            .chain([handed.text])
+            .collect::<Vec<_>>()
+            .join("; "),
+        ..handed
+    }
+}
+
+/// The decks handed to `holder`, the night rehearsed when it is asked for.
+async fn hand(dj: &Dj, args: &Value, holder: Holder) -> Answer {
     let Some(from) = args.get("rehearse_from").and_then(Value::as_str) else {
         return dj.ask(|reply| Ask::Hands { holder, reply }).await;
     };
@@ -109,6 +143,36 @@ mod tests {
         assert_eq!(
             call(&dj, &from("zenj", "20:00")).await,
             Answer::ok("rehearsing; the decks are now zenj's")
+        );
+        brain.await.unwrap();
+    }
+
+    /// **A service is taken up before the decks are handed over**, and they
+    /// are not when it cannot be; one that is none is refused.
+    #[tokio::test]
+    async fn a_service_is_taken_up_then_the_decks_handed_over() {
+        let (dj, mut rx) = dj();
+        let on = |s: &str| json!({"hands": "zenj", "confirmed": true, "source": s});
+        assert!(call(&dj, &on("apple")).await.is_error);
+        let brain = tokio::spawn(async move {
+            for said in [Err("too few".to_string()), Ok("from TIDAL".to_string())] {
+                match rx.recv().await.unwrap() {
+                    Ask::Serve { source, reply } => {
+                        assert_eq!(source, Source::Tidal);
+                        reply.send(said).unwrap();
+                    }
+                    _ => panic!(),
+                }
+            }
+            match rx.recv().await.unwrap() {
+                Ask::Hands { reply, .. } => reply.send("zenj's".into()).unwrap(),
+                _ => panic!(),
+            }
+        });
+        assert_eq!(call(&dj, &on("tidal")).await, Answer::error("too few"));
+        assert_eq!(
+            call(&dj, &on("tidal")).await,
+            Answer::ok("from TIDAL; zenj's")
         );
         brain.await.unwrap();
     }

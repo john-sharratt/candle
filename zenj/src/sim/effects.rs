@@ -25,7 +25,9 @@ use tokio::runtime::{Builder, Runtime};
 use super::rekordbox::Rekordbox;
 use super::scenario::{SimEyes, SimHands};
 use crate::ascent::Question;
-use crate::brain::effects::{surveyed, Answered, Done, Effects, Listed, Prepared, Stocked};
+use crate::brain::effects::{
+    surveyed, Answered, Done, Effects, Listed, Prepared, Serving, Stocked,
+};
 use crate::brain::job;
 use crate::brain::studying::Studied;
 use crate::deck::browser::Row;
@@ -287,6 +289,11 @@ impl Effects for SimEffects {
     /// The simulated service holds every song already.
     fn mirror(&self, _job: job::Job, _playlist: String, _kb: PathBuf, done: Done) {
         done(Ok("done: 0 of 0 songs are there".into()));
+    }
+
+    /// The simulated night has one service.
+    fn serve(&self, source: Source, done: Serving) {
+        done(Err(format!("{} is not simulated", source.name())));
     }
 
     /// The playlist opened and its rows read, as long as a load's fetch.

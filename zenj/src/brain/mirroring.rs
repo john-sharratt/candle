@@ -30,6 +30,8 @@ pub struct MirrorDesk {
     pub worker: Worker,
     /// The knowledge base's folder, for its `studied.json`.
     pub kb: PathBuf,
+    /// The deck the next track added is analysed on.
+    pub deck: u8,
     /// Where what each song became is kept.
     pub kept: PathBuf,
 }
@@ -125,6 +127,14 @@ impl Ground for MirrorDesk {
         self.worker.run(WHO, |h| {
             add_found(h, &mut self.screen(), list, words, path).map_err(|f| f.to_string())
         })
+    }
+
+    fn analyse(&mut self, path: &str) -> Result<(), String> {
+        // In turn, so each has the time of two songs.
+        let deck = self.deck;
+        self.deck = 3 - deck;
+        self.worker
+            .run(WHO, |h| h.begin_load(deck, path).map_err(|f| f.to_string()))
     }
 
     fn idle(&mut self) -> bool {

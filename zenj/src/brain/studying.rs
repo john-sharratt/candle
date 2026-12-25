@@ -18,7 +18,7 @@ use crate::rekordbox::scenario::search::load_found;
 use crate::rekordbox::scenario::target::Target;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
-use crate::rekordbox::study::{Ground, Streams};
+use crate::rekordbox::study::{Ground, Pace, Streams};
 
 /// The deck a study loads its songs to.
 const DECK: u8 = 2;
@@ -84,6 +84,10 @@ impl Desk {
 }
 
 impl Ground for Desk {
+    fn pace(&self) -> Pace {
+        Pace::of(self.what.job.source)
+    }
+
     fn rows(&mut self) -> Result<Vec<Row>, String> {
         let (source, playlist) = match &self.what.of {
             Of::Playlist(name) => (self.what.job.source, name.clone()),

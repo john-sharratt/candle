@@ -204,6 +204,17 @@ impl Night {
         }
     }
 
+    /// `library` played from now on: a next or a midnight track it cannot
+    /// play is let go, to be chosen again, and what would not load from the
+    /// other service may from this one.
+    pub fn serve_from(&mut self, library: Library) {
+        self.library = library;
+        let plays = |t: &TrackId| self.library.get(t).is_some_and(|p| p.anlz.is_some());
+        self.next = self.next.take().filter(|n| plays(&n.track));
+        self.midnight_track = self.midnight_track.take().filter(plays);
+        self.refused.clear();
+    }
+
     pub fn track(&self, id: &TrackId) -> Option<&Profile> {
         self.library.get(id)
     }
@@ -816,6 +827,41 @@ mod tests {
             .map(|s| s.id.0)
             .collect();
         assert!(ids.contains(&"a".to_string()) && ids.contains(&"c".to_string()));
+    }
+
+    /// **Another service's library is taken up mid-night**: a next it cannot
+    /// play is let go and one it can stands, what was refused is offered
+    /// again, and what has played stays played.
+    #[test]
+    fn another_services_library_is_taken_up() {
+        let mut n = night();
+        n.see(&on("a", 0.0), at(22, 0));
+        n.choose(TrackId("c".into()), "x".into());
+        assert!(n.refuse(&TrackId("c".into())));
+        n.choose(TrackId("b".into()), "x".into());
+        n.midnight_track = Some(TrackId("m".into()));
+        let mut tracks = n.library.playable();
+        for t in tracks.iter_mut().filter(|t| t.id.0 == "m") {
+            t.anlz = None;
+        }
+        n.serve_from(Library::new(tracks.clone()));
+        let next = |n: &Night| n.next.as_ref().map(|x| x.track.0.clone());
+        assert_eq!(
+            (next(&n), n.midnight_track.clone()),
+            (Some("b".into()), None)
+        );
+        assert_eq!(n.played.len(), 1);
+        let ids: Vec<String> = n
+            .shortlist(at(22, 2), at(22, 2), 0.5)
+            .into_iter()
+            .map(|s| s.id.0)
+            .collect();
+        assert!(ids.contains(&"c".to_string()));
+        for t in tracks.iter_mut().filter(|t| t.id.0 == "b") {
+            t.anlz = None;
+        }
+        n.serve_from(Library::new(tracks));
+        assert_eq!(next(&n), None);
     }
 
     /// **A new track on air is played once, and clears the next if it was

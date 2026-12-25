@@ -214,7 +214,7 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    much an account streams, so a playlist is studied slowly (`rekordbox::study`, `brain::studying`;
    `zenj_survey {source: spotify, playlist}`). Each song with no analysis is loaded to deck 2, the
    ranking's high-priority songs first, and stays until its phrases and its sound are written, then
-   30 s pass before the next and 4 min after every 25. Nothing is loaded while a deck plays. When
+   30 s pass before the next and 4 min after every 25 (2 s and 30 s on TIDAL). Nothing is loaded while a deck plays. When
    Spotify refuses (`rekordbox::spotify_log`) nothing is asked for 30 min, then an hour, then two
    hours at a time, the same song each time; six refusals in a row end the study. Asked again it goes on where
    it was: the ids rekordbox streams a playlist's songs by are kept in `streams.json` beside the
@@ -239,12 +239,22 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    20 s longer or more, at the same tempo and under 12 min; else the same recording, within 3 s;
    else the same mix within 30 s, said to be only the nearest. Another remix, a live take, a cover,
    an instrumental or a mixed album's stretch is never taken for a song that is none. It is gentle —
-   5 s after each song, 2 min after every 40, nothing while a deck plays — and what each song became
+   1 s after each song, 30 s after every 40, nothing while a deck plays — and what each song became
    is kept in `mirror.json` beside the library, so asked again it goes on where it was. At the end
    the playlist is read back, and what is not in it is added once more.
    TIDAL's copies have analyses of their own — a longer cut has other phrases, and the same recording
    begins some milliseconds off in another service's file — so the mirrored playlist is studied as
-   Spotify's is (`zenj_survey {source: tidal, playlist}`).
+   Spotify's is (`zenj_survey {source: tidal, playlist}`). Most of that is done as it is mirrored: each
+   track added is sent to a deck, the two in turn, where rekordbox analyses it while the next songs are
+   looked for; the study after takes those that were not done in time.
+
+8. **Played from TIDAL** (`library::stand_ins`, `brain::serving`; `zenj_hands` with `source`, or
+   `rekordbox.source`). Each song is played as the track it was mirrored as: that one's title, artists
+   and length, and rekordbox's analysis of it. It keeps its own id, so its rank, its card and whose it
+   is stand; when it is sung is taken from the words only where the two are as long. A song with no
+   stand-in, or none analysed, is not played from there, and TIDAL is not played from with fewer than
+   40 songs ready. The service can change while the night runs: a track on a deck stays as it is there,
+   a next the other service cannot play is chosen again, and what has played stays played.
 
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else
@@ -1207,7 +1217,7 @@ music.
 | A request is not on TIDAL | Answered, not dropped: "not on TIDAL — closest: …" on the screen and in the chat |
 | Deck reader is blind (§4.2) | ZenJ mixes nothing while it is; the deck on air plays on, and ZenJ mixes again once the reader sees |
 | A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
-| Spotify gives no songs (§6.2, `brain::outage`) | The first song not given is given up for another; from the second in a row the next is kept, and asked for again after 20 s, 1, 3 and then every 10 minutes until one loads; the track on air is held in a loop meanwhile (§7.3) |
+| Spotify gives no songs (§6.2, `brain::outage`) | The first song not given is given up for another; from the second in a row the next is kept, and asked for again after 20 s, 1, 3 and then every 10 minutes until one loads; the track on air is held in a loop meanwhile (§7.3). From the second on ZenJ turns to TIDAL as well (§4.1, step 8), and plays from there until a person turns it back; with too few songs ready there it goes on asking Spotify |
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |

@@ -25,6 +25,9 @@ use crate::conductor::Command;
 use crate::deck::browser::{Browser, Row, Vtables};
 use crate::deck::offsets::DeckChains;
 use crate::deck::tree::same_name;
+use crate::library::stand_ins::stand_in;
+use crate::library::streams::found;
+use crate::library::Library;
 use crate::music::Profile;
 use crate::next::{Next, Source};
 use crate::rekordbox::hands_lock::{take, WAIT};
@@ -57,6 +60,20 @@ pub type Done = Box<dyn FnOnce(Result<String, String>) + Send>;
 /// When a playlist is read: its rows, or why they were not.
 pub type Listed = Box<dyn FnOnce(Result<Vec<Row>, String>) + Send>;
 
+/// The fewest songs ready to play that a service is played from with: some
+/// hours of a night.
+const FEWEST: usize = 40;
+
+/// ZenJ's library as a service has its songs, to play from it.
+pub struct Served {
+    pub source: Source,
+    pub library: Library,
+    /// How many of its songs can be played.
+    pub playable: usize,
+}
+/// When a service is ready to be played from, or why it is not.
+pub type Serving = Box<dyn FnOnce(Result<Served, String>) + Send>;
+
 /// The brain's effects on the world.
 pub trait Effects: Send + Sync {
     /// Zen asked `question`; `done` with its answer, or why there is none
@@ -82,6 +99,9 @@ pub trait Effects: Send + Sync {
     /// (`rekordbox::mirror`), the lengths of its songs those the knowledge
     /// base at `kb` has; `done` with what came of it, hours later.
     fn mirror(&self, job: Job, playlist: String, kb: PathBuf, done: Done);
+    /// ZenJ's library as `source` has it (`library::stand_ins`), and the
+    /// next tracks loaded from there; `done` with it.
+    fn serve(&self, source: Source, done: Serving);
     /// `source`'s `playlist` opened and read; `done` with its rows.
     fn rows(&self, source: Source, playlist: String, done: Listed);
 }
@@ -96,8 +116,8 @@ pub struct World {
     pub next: Arc<Next>,
     /// rekordbox's process, whose screen the scenario works.
     pub exe: String,
-    /// The service rekordbox's browser takes *NYE Next* from.
-    pub source: Source,
+    /// The service rekordbox's browser takes its songs from.
+    pub source: Arc<ArcSwap<Source>>,
     /// rekordbox's browser as its memory shows it.
     pub browser: Arc<ArcSwap<Option<Browser>>>,
     /// The browser's classes in rekordbox's executable, which the keys are
@@ -116,6 +136,9 @@ pub struct World {
     pub chains: Vec<DeckChains>,
     /// The tracks Spotify refused, as rekordbox logs them.
     pub refusals: Refusals,
+    /// Where ZenJ's library is kept, and whose it is.
+    pub library: PathBuf,
+    pub people: Vec<String>,
     /// rekordbox's `share` folder, where its analysis files are.
     pub share: PathBuf,
 }
@@ -254,7 +277,7 @@ impl Effects for World {
     }
 
     fn prepare(&self, playlist: &'static str, song: Song, done: Prepared) {
-        let (exe, source) = (self.exe.clone(), self.source);
+        let (exe, source) = (self.exe.clone(), **self.source.load());
         let eyes = Memory {
             browser: self.browser.clone(),
         };
@@ -321,6 +344,7 @@ impl Effects for World {
 
     fn mirror(&self, job: Job, playlist: String, kb: PathBuf, done: Done) {
         let mut desk = MirrorDesk {
+            deck: 1,
             job,
             playlist,
             worker: self.worker(),
@@ -333,10 +357,55 @@ impl Effects for World {
         });
     }
 
+    fn serve(&self, source: Source, done: Serving) {
+        let (path, kept) = (self.library.clone(), self.hands.join(mirror::FILE));
+        let (share, people) = (self.share.clone(), self.people.clone());
+        let from = self.source.clone();
+        tokio::task::spawn_blocking(move || {
+            let served = served(source, &path, &kept, &share, &people);
+            if served.is_ok() {
+                from.store(Arc::new(source));
+            }
+            done(served);
+        });
+    }
+
     fn rows(&self, source: Source, playlist: String, done: Listed) {
         self.with_keys("a playlist read", done, move |h| {
             h.open(source, &playlist).map_err(|f| f.to_string())
         });
+    }
+}
+
+/// The library kept at `path` as `source` has its songs: Spotify's as it is
+/// kept, another's as its songs were mirrored there (`kept`).
+fn served(
+    source: Source,
+    path: &Path,
+    kept: &Path,
+    share: &Path,
+    people: &[String],
+) -> Result<Served, String> {
+    let mut library = Library::load(path)?;
+    let mirror = Mirror::load(kept)?;
+    // A library matched to TIDAL by a sync is TIDAL's already.
+    if source == Source::Tidal && !mirror.0.is_empty() {
+        let done = stand_in(&mut library, &mirror, &found(share), share, people);
+        for f in done.failed {
+            tracing::warn!("a stand-in is not played: {f}");
+        }
+    }
+    let playable = library.tracks.iter().filter(|t| t.anlz.is_some()).count();
+    match playable < FEWEST {
+        true => Err(format!(
+            "{} has {playable} of the songs ready to play, fewer than {FEWEST}",
+            source.name()
+        )),
+        false => Ok(Served {
+            source,
+            library,
+            playable,
+        }),
     }
 }
 
@@ -358,4 +427,51 @@ pub fn surveyed(source: Source, read: &Surveyed) -> String {
         line += &format!("; not read: {}", missed.join("; "));
     }
     line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::versions::{Cut, Why};
+    use crate::music::track::fixture::club;
+    use crate::rekordbox::mirror::Placed;
+
+    /// **A service is played from with enough songs, and not with fewer**:
+    /// Spotify's library as it is kept, TIDAL's by its songs' stand-ins.
+    #[test]
+    fn a_service_is_played_from_with_enough_songs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, kept) = (dir.path().join("library.json"), dir.path().join("m.json"));
+        let song = |n: usize| {
+            let mut p = club(&format!("t{n}"), 120.0, "8A", 0.5);
+            p.spotify_id = Some(format!("s{n}"));
+            p.anlz = Some(format!("/PIONEER/USBANLZ/{n}/ANLZ0000.DAT"));
+            p
+        };
+        let keep = |n: usize| Library::new((0..n).map(song).collect()).save(&path);
+        let ask = |source| served(source, &path, &kept, dir.path(), &[]).map(|s| s.playable);
+        keep(FEWEST).unwrap();
+        assert_eq!(ask(Source::Spotify), Ok(FEWEST));
+        assert_eq!(ask(Source::Tidal), Ok(FEWEST), "matched by a sync");
+        let cut = Cut {
+            title: "T".into(),
+            artist: "A".into(),
+            path: "tidal:tracks:1".into(),
+            length_ms: 1000,
+            bpm: None,
+        };
+        let placed = Placed {
+            ours: cut.clone(),
+            cut,
+            why: Why::Same,
+            same: None,
+            words: String::new(),
+        };
+        let mirror = Mirror([("spotify:track:s0".to_string(), placed)].into());
+        mirror.save(&kept).unwrap();
+        let none = "TIDAL has 0 of the songs ready to play, fewer than 40";
+        assert_eq!(ask(Source::Tidal), Err(none.into()), "not analysed there");
+        keep(FEWEST - 1).unwrap();
+        assert!(ask(Source::Spotify).is_err());
+    }
 }
