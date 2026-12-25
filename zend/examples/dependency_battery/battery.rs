@@ -267,18 +267,8 @@ mod tests {
         assert_eq!(battery.categories, want);
         let v = violations(&battery, &repo());
         assert!(v.is_empty(), "{}", v.join("\n"));
-        // The questions whose answer files the version-2 signature switch
-        // removed, and no others, are retired.
-        let retired: Vec<&str> = battery
-            .questions
-            .iter()
-            .filter(|q| q.retired.is_some())
-            .map(|q| q.id.as_str())
-            .collect();
-        assert_eq!(
-            retired,
-            vec!["t01", "t19", "a06", "a18", "a19", "a20", "a21", "a23"]
-        );
+        // Every question is asked: none is retired.
+        assert!(battery.questions.iter().all(|q| q.retired.is_none()));
     }
 
     /// **A question's own checks are the asked questions'**: a missing file

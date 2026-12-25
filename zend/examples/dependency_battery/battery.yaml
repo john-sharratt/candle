@@ -475,19 +475,17 @@ questions:
 
   # ── Transitive ────────────────────────────────────────────────────────────
   - id: t01
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: transitive
     question: >-
-      The provenance signature's fold is derived per model. Trace what has to
-      agree with it: from where the fold's group sizes are derived, through
-      the constant and helper that split a signature into fold groups, to the
-      scoring code that votes per group.
-    expect: ["FoldParams", "FOLD_GROUPS", "heads_per_group", "window_score"]
+      The provenance signature's parameters are derived per model. Trace what
+      has to agree with them: the type that carries the parameters, the
+      constant that fixes how many layers a signature keeps, and the scoring
+      code that sums the layers' phase locks for a section.
+    expect: ["SigParams", "SIG_LAYERS", "section_locks|section_score|summed"]
     files:
-      - candle-conversation/src/provenance/wide_sig.rs
-      - candle-conversation/src/provenance/scan.rs
-      - candle-conversation/src/provenance/window_score.rs
+      - candle-conversation/src/provenance/sig_v2/params.rs
+      - candle-conversation/src/provenance/sig_v2/record.rs
+      - candle-conversation/src/provenance/sig_v2/lock_score.rs
     names_file: false
 
   - id: t02
@@ -722,8 +720,6 @@ questions:
     names_file: false
 
   - id: t19
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: transitive
     question: >-
       In the GPU arena's paged belief scan, which function decides whether to
@@ -734,7 +730,7 @@ questions:
       - candle-conversation/src/provenance/gallery_arena/scan/index_cache.rs
       - candle-conversation/src/provenance/gallery_arena/scan_plan.rs
       - candle-conversation/src/provenance/gallery_arena/scan/launch.rs
-      - candle-conversation/src/provenance/gpu.rs
+      - candle-conversation/src/provenance/tally.rs
     names_file: true
 
   - id: t20
@@ -1129,15 +1125,16 @@ questions:
     names_file: false
 
   - id: a06
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
-      What happens when two provenance signatures folded with different fold
-      parameters are compared, and which type carries those parameters?
-    expect: ["FoldParams", "refus|reject|mismatch"]
+      What happens when a stored history of provenance signatures signed under
+      one model's parameters is decoded under another's, and which type
+      carries those parameters?
+    expect: ["SigParams", "OtherParams|refus|reject|mismatch"]
     files:
-      - candle-conversation/src/provenance/wide_sig.rs
+      - candle-conversation/src/provenance/sig_v2/record.rs
+      - candle-conversation/src/provenance/sig_v2/params.rs
+      - candle-conversation/src/provenance/sig_v2/active.rs
     names_file: false
 
   - id: a07
@@ -1287,65 +1284,55 @@ questions:
     names_file: true
 
   - id: a18
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       To size a signature window stored in the log without reading its
       tokens, the substrate reads only a fixed-length prefix of the record.
-      Which constant names that length, and which header parser reads it?
-    expect: ["WIDE_HEADER", "parse_wide_header"]
+      Which constant names that length, and which function reads the token
+      count from it?
+    expect: ["HISTORY_HEADER", "history_len"]
     files:
-      - candle-conversation/src/provenance/wide_sig.rs
+      - candle-conversation/src/provenance/sig_v2/record.rs
       - candle-conversation/src/provenance/sig_window.rs
-      - candle-conversation/src/substrate/live_state.rs
-    names_file: false
+    names_file: true
 
   - id: a19
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
-      The Rust host code and the CUDA scalar provenance kernel must agree on
-      how many query tokens one block tile holds. Which constant names it, and
-      which kernel source file holds its mirror?
-    expect: ["BDP_TQ", "bdp_scan.cu"]
+      The Rust host code and the CUDA phase-lock scoring kernel must agree on
+      how many question rows one score pass holds. Which constant names it on
+      the host, and which kernel source file holds its mirror?
+    expect: ["LOCK_QUESTION_ROWS", "prov_lock_score.cu"]
     files:
-      - candle-conversation/src/provenance/gpu.rs
-      - candle-conversation/src/provenance/gallery_arena/scan/launch.rs
-      - candle-kernels/src/provenance/bdp_scan.cu
+      - candle-conversation/src/provenance/gallery_arena/lock_score.rs
+      - candle-kernels/src/provenance/prov_lock_score.cu
     names_file: false
 
   - id: a20
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       The GPU gallery arena stores each turn's signatures in fixed-size
-      group-major pages. Which constant names the page size on the host, and
-      what does the scalar CUDA kernel call its copy?
-    expect: ["PAGE_TOKENS", "BDP_PAGE_TOKENS"]
+      pages. Which constant names the page size on the host, and what do the
+      CUDA scan kernels call their copy?
+    expect: ["PAGE_TOKENS", "V2_PAGE_TOKENS"]
     files:
       - candle-conversation/src/provenance/gallery_arena/pages.rs
-      - candle-conversation/src/provenance/gallery_arena/index_entries.rs
-      - candle-kernels/src/provenance/bdp_scan.cu
-      - candle-kernels/src/provenance/bdp_bmma.cu
+      - candle-kernels/src/provenance/bdp_v2_chunk.cuh
+      - candle-kernels/src/provenance/prov_lock_score.cu
     names_file: false
 
   - id: a21
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
-      Four separate scoring paths each keep only the top share of probe
-      tokens by summed vote size before tallying. Which constant do they all
-      share, and in which file is it defined?
-    expect: ["NEEDLE_KEEP_FRAC", "scan.rs"]
+      Two readers of the knowledge base, the turn's first reading and the
+      widening its reasoning asks for, each take only the last tokens of
+      their text as the question. Which constant do they share, and in which
+      file is it defined?
+    expect: ["QUESTION_WINDOW", "question_window.rs"]
     files:
-      - candle-conversation/src/provenance/scan.rs
-      - candle-conversation/src/provenance/gpu.rs
-      - candle-conversation/src/provenance/window_score.rs
-      - candle-conversation/src/projection/chunk_exclusion/cut.rs
+      - candle-conversation/src/provenance/three_phase/question_window.rs
+      - candle-conversation/src/scheduler/first_reading_choice.rs
+      - candle-conversation/src/scheduler/reasoning_widen.rs
     names_file: false
 
   - id: a22
@@ -1363,21 +1350,17 @@ questions:
     names_file: false
 
   - id: a23
-    retired: >-
-      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
-      Three fast paths assume the locked width of one layer group in the
-      folded signature: the CPU's vector popcount and the two tensor-core GPU
-      backends. Which constant names it on the CPU side, and what do the CUDA
-      kernels call it?
-    expect: ["GROUP_WORDS", "BMMA_GW|IMMA_GW"]
+      A gallery page keeps each token's signs and level bits at one layer in a
+      locked number of 64-bit words, which the host's page layout and the
+      CUDA scan kernels must agree on. Which constant names that width on the
+      host, and what do the kernels call the two parts in bytes?
+    expect: ["GROUP_WORDS", "V2_SIGN_BYTES|V2_LEVEL_BYTES"]
     files:
-      - candle-conversation/src/provenance/popcount.rs
-      - candle-conversation/src/provenance/gallery_arena/scan/launch.rs
-      - candle-kernels/src/provenance/bdp_bmma.cu
-      - candle-kernels/src/provenance/bdp_imma.cu
-    names_file: true
+      - candle-conversation/src/provenance/gallery_arena/pages.rs
+      - candle-kernels/src/provenance/bdp_v2_chunk.cuh
+    names_file: false
 
   - id: a24
     category: architectural
