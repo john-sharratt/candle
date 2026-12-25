@@ -5,6 +5,8 @@
 //! The question is the last [`QUESTION_WINDOW`] tokens of the turn's user half
 //! ([`question_window`]), so whatever frames it — the turn's header, a standing
 //! instruction ahead of it — is read only as far as the window reaches back.
+//! One too short to rank by is read behind the tail of the question the slot
+//! read before it ([`borrowed`]).
 //! Its lock rows, raw Q and raw K come off the view's R16 blocks — its
 //! admission leaves it native for exactly this (`seal_first_reading_natively`)
 //! — and the phases' launches run here, on the scheduler thread, where the
@@ -19,7 +21,7 @@ use std::sync::Arc;
 use super::*;
 use crate::provenance::sig_v2::active_params;
 use crate::provenance::three_phase::chosen::FilesChoice;
-use crate::provenance::three_phase::question_window::question_window;
+use crate::provenance::three_phase::question_window::{borrowed, question_window};
 use crate::provenance::three_phase::run::Captured;
 
 /// Where the question at turn tokens `window` sits in blocks of `chunk`
@@ -39,7 +41,8 @@ impl Scheduler {
     /// half of `user_half` tokens; `turn_tokens` are the turn's prefill. With
     /// the choice, the question as captured, which the turn's reasoning
     /// windows attend with (`reasoning_widen`); `None` when there was no
-    /// question to read.
+    /// question to read. `earlier` is the question the slot read before this
+    /// one, as captured, which a short question is read behind.
     pub(super) fn choose_first_reading_files(
         &self,
         view_id: SequenceId,
@@ -47,6 +50,7 @@ impl Scheduler {
         user_half: usize,
         turn_tokens: &[u32],
         policy: &ReprojectionPolicy,
+        earlier: Option<&Captured>,
     ) -> Result<(FilesChoice, Option<Arc<Captured>>), ConversationError> {
         let fail = |m: String| ConversationError::Other(format!("first reading: {m}"));
         let schema = policy.projection.schema();
@@ -87,8 +91,14 @@ impl Scheduler {
                 turn_tokens.len()
             ))
         })?;
-        let captured = Captured::of(&rows, &q, &k, params, skip..end, ids)
+        let mut captured = Captured::of(&rows, &q, &k, params, skip..end, ids)
             .map_err(ConversationError::Model)?;
+        if let Some(earlier) = earlier {
+            let take = borrowed(captured.n, earlier.n);
+            captured = captured
+                .behind(earlier, take, params.n_kv_head)
+                .map_err(ConversationError::Model)?;
+        }
         let question = Arc::new(captured.clone());
         let choice = policy
             .substrate

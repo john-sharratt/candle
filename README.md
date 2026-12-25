@@ -1,12 +1,13 @@
 # Candle — One Card, One Stack
 
-This is the **candle** repository: an unbounded-context LLM inference engine, and the daemons built on it — `zend`, the coding assistant, and `npcd`, the minds of game characters. Start with [ARCHITECTURE.md](ARCHITECTURE.md), which maps the system to its crates and files; [docs/README.md](docs/README.md) indexes every design document, and [AGENTS.md](AGENTS.md) has the rules for working here.
+This is the **candle** repository: an unbounded-context LLM inference engine, and the daemons built on it — `zend`, the coding assistant, and `npcd`, the minds of game characters, which run together in one process, `motherd`, behind the `web` gateway. Start with [ARCHITECTURE.md](ARCHITECTURE.md), which maps the system to its crates and files; [docs/README.md](docs/README.md) indexes every design document, and [AGENTS.md](AGENTS.md) has the rules for working here.
 
 **Constraint-Driven Architecture for Asymptotically Stable Inference over Unbounded Agent Memory**
 
 > Research fork of [Hugging Face Candle](https://github.com/huggingface/candle).
 >
-> - Technical report, **v2**: [docs/unbounded_agents_v2.md](docs/unbounded_agents_v2.md) — including its direct tests: output fidelity against depth (§9.6.8), recall past the working set (§9.11.2) and the codebase dependency battery (§9.12)
+> - Technical report, **v3 (working draft)**: [docs/unbounded_agents.md](docs/unbounded_agents.md)
+> - Technical report, **v2 (published 25 November 2026)**: [docs/unbounded_agents_v2.md](docs/unbounded_agents_v2.md) · [10.5281/zenodo.24529143](https://zenodo.org/records/24529143) — including its direct tests: output fidelity against depth (§9.6.8), recall past the working set (§9.11.2) and the codebase dependency battery (§9.12)
 > - Technical report, **v1 (published 13 May 2026)**: [docs/unbounded_agents_v1.md](docs/unbounded_agents_v1.md) · [10.5281/zenodo.20156060](https://zenodo.org/records/20156060)
 > - **Every measured number, and every outside figure it is compared with**: [docs/performance.md](docs/performance.md), with the raw rows in [docs/results/](docs/results/)
 
@@ -32,7 +33,7 @@ Measured on three machines — an **RTX 4090 Laptop GPU (16 GB, 32 GB host RAM)*
 
 2. **Context length is free.** From 32K to 128K tokens, Flash-Next keeps **99% of its prefill and 111% of its decode** — decode is faster at 128K — and its speculative head accepts exactly 4.85 tokens a step on every row from 8K to 128K. The bound here is the model's own trained sparse-attention indexer, which caps each token's attended set; the engine adds no depth-dependent cost on top of it, where published llama.cpp runs of the same model lose a third of their decode between 6K and 110K. It is the bounded-working-set principle the theorem rests on, not a measurement of provenance. **[I3 · I4 · E49]**
 
-3. **Up to 7.6× KV-cache compression, written inline, every output validated — no calibration data.** Each 32-token block is compressed in the forward that produced it, choosing its own format. The top rung reaches **4.1×–7.6×** across the fleet, and with it on, prefill stays within 5% of uncompressed at every depth and runs faster at 128K. llama.cpp's q8_0 cache gives 1.9× and vLLM's FP8 2×. **[I5 · I6 · I7 · E64 · E72]**
+3. **Up to 7.6× KV-cache compression, written inline, every output validated — no calibration data.** Each 32-token block is compressed in the forward that produced it, choosing its own format. The top rung reaches **4.35×–7.6×** across the fleet, and with it on, prefill stays within 5% of uncompressed at every depth and runs faster at 128K. llama.cpp's q8_0 cache gives 1.9× and vLLM's FP8 2×. **[I5 · I6 · I7 · E64 · E72]**
 
 4. **Nearly 4× the compression of llama.cpp's q8_0 cache — while slowing decode less.** At 8K the top rung costs 0–8% of decode for 3.3×–6.3×. At 32K it costs 27–31% on the largest hybrids for 6.3–7.5×, where q8_0 costs 35% for 1.9×. **[I5 · I7 · E64 · E73]**
 
@@ -62,21 +63,22 @@ Every row is a test. Run one `cargo` process per model, with the card to itself:
 
 ```bash
 cargo test --release --features cuda -p candle-transformers --lib \
-  models::quantized_qwen38_moe::tests::test_parallel_batched_forwarding \
+  models::quantized_qwen38_moe::tests_gpu_engine::tests::test_parallel_batched_forwarding \
   -- --exact --ignored --nocapture --test-threads=1
 ```
 
 | Model | Gate |
 |---|---|
-| Qwen3.8-Flash-Next (180B) | `models::quantized_qwen38_moe::tests::test_parallel_batched_forwarding` |
+| Qwen3.8-Flash-Next (180B) | `models::quantized_qwen38_moe::tests_gpu_engine::tests::test_parallel_batched_forwarding` |
 | DeepSeek-V4-Flash (284B) | `models::deepseek4::tests::test_parallel_batched_forwarding` |
 | Qwen3.6-35B-A3B | `models::quantized_qwen36_moe::tests::test_parallel_batched_forwarding_36_35b` |
 | Qwen3.5-35B-A3B | `models::quantized_qwen35_moe::tests::test_parallel_batched_forwarding_35b` |
-| Qwen3-30B-A3B | `models::quantized_qwen3_moe::tests::test_parallel_batched_forwarding` |
+| Qwen3-30B-A3B | `models::quantized_qwen3_moe::tests_gates::tests::test_parallel_batched_forwarding` |
 | Qwen3.8-27B | `models::quantized_qwen38::tests::test_parallel_batched_forwarding_27b` |
-| Qwen3.5-9B / 0.8B | `models::quantized_qwen35::tests::test_parallel_batched_forwarding_9b` / `_0_8b` |
-| Qwen3-8B | `models::quantized_qwen3::tests::test_parallel_batched_forwarding` |
-| Llama-2-7B / Llama-3.2-3B | `models::quantized_llama::tests::test_parallel_batched_forwarding_llama2` / `_llama3` |
+| Qwen3.5-9B | `models::quantized_qwen35::tests_story_and_lora::tests::test_parallel_batched_forwarding_9b` |
+| Qwen3.5-0.8B | `models::quantized_qwen35::tests_pinned_throughput::tests::test_parallel_batched_forwarding_0_8b` |
+| Qwen3-8B | `models::quantized_qwen3::tests_gate::tests::test_parallel_batched_forwarding` |
+| Llama-2-7B / Llama-3.2-3B | `models::quantized_llama::tests_gates::tests::test_parallel_batched_forwarding_llama2` / `_llama3` |
 | Qwen2-0.5B | `models::quantized_qwen2::tests::test_parallel_batched_forwarding` |
 
 Each gate prints a `Performance Comparison` table. Its `t/s (bulk)` column is **prefill** and `t/s (single)` is **decode**, summed across the batch ([§2.3](docs/performance.md)). Each row validates every session's rewritten story against its expected text; across the 213 rows of the RTX 3090 sweep, the 192 of the laptop sweep and the 212 of the Blackwell sweep, not one session failed.
@@ -85,11 +87,11 @@ Each gate prints a `Performance Comparison` table. Its `t/s (bulk)` column is **
 
 ```bash
 cargo test --release --features cuda -p candle-transformers --lib \
-  models::quantized_qwen38_moe::tests::profile_story_rewrite_vs_depth \
+  models::quantized_qwen38_moe::tests_profiling::tests::profile_story_rewrite_vs_depth \
   -- --exact --ignored --nocapture --test-threads=1
 ```
 
-`profile_decode_vs_depth` is the `Coherence` variant. The `long_context_*` tests in each model file run the same depth sweep for the rest of the fleet.
+`profile_decode_vs_depth`, in the same module, is the `Coherence` variant. The `long_context_*` tests beside each model's gate run the same depth sweep for the rest of the fleet.
 
 **The engine probe** — the whole engine under load (claim 10):
 
@@ -124,7 +126,7 @@ The Asymptotic Numerical Stability theorem is proven over this architecture. Und
 
 **Provenance indexing:** Q vectors are captured live during decode as persistent cognitive-state fingerprints. Each token keeps a 256-byte signature of three layers' Q, signs and level bits, and an INT8 tensor-core scan ranks the whole corpus on the GPU over a VRAM-resident paged gallery; the knowledge base is then selected in three phases on the card: phase locks, reverse attention and forward attention.
 
-**Mid-decode reprojection:** every 64 decoded tokens, or at a line break once more than 16 have passed, the signatures of the last 256 decoded tokens drive a scan, and its result assembles the working set for the next forward, so the scan never blocks the current one. A probe session that would decode ahead of the real one (Speculative Context Decode, paper §6.5) is specified and not built.
+**Mid-decode reprojection:** every 64 decoded tokens, or at a line break once more than 16 have passed, the signatures of the last 128 decoded tokens (zend's setting; the engine's default reach is 256) drive a scan, and its result assembles the working set for the next forward, so the scan never blocks the current one. A probe session that would decode ahead of the real one (Speculative Context Decode, paper §6.5) is specified and not built.
 
 ### 4. Native quantized inference stack
 
@@ -142,7 +144,7 @@ Standard GEMM libraries dequantize weight matrices to full precision before comp
 
 A persistent AI coding assistant with genuine long-term memory across sessions:
 
-- `zend` — background daemon hosting the conversation engine
+- `zend` — the daemon hosting the conversation engine; in production it runs beside `npcd` in one process, `motherd`, behind the `web` gateway
 - `zen-vscode` — VS Code extension (Continue fork) consuming the API
 - Shared KV prefix across developer workspace forks
 - Institutional memory: facts, decisions and code relationships accumulate across all sessions
@@ -156,6 +158,10 @@ An NPC narrative game where each agent maintains unbounded memory across story b
 ## Crate architecture
 
 ```
+web                        (the gateway)
+       ↓
+motherd = host + zend, npcd (the daemons, one process)
+       ↓
 candle-conversation        (conversation engine)
        ↓
 candle-transformers        (batched inference, MoE and hybrid models)
@@ -209,10 +215,11 @@ cargo clippy --workspace --tests --examples -- -D warnings
 
 | Model | Size | Notes |
 |---|---|---|
+| **Qwen4-35B-A3B StyleTune** | 35B / 3B active | the model every daemon runs (`qwen4exp`; [docs/qwen4_35b_a3b.md](docs/qwen4_35b_a3b.md)); not one of the twelve benchmarked above |
 | DeepSeek-V4-Flash-0731 | 284B / 13B active | native-sparse latent attention, MXFP4 experts |
 | Qwen3.8-Flash-Next | 180B / 6B active | hybrid + MoE with MTP drafter; Q3_KO experts under 64 GB |
 | Qwen3.5-35B-A3B, Qwen3.6-35B-A3B | 35B / 3B active | DeltaNet hybrid + MoE |
-| Qwen3-30B-A3B | 30B / 3B active | MoE |
+| Qwen3-30B-A3B | 30B / 3B active | MoE; the benchmarking MoE |
 | Qwen3.8-27B | 27B dense | hybrid |
 | Qwen3.5-9B, Qwen3-8B, Llama-2-7B, Llama-3.2-3B, Qwen3.5-0.8B, Qwen2-0.5B | 0.5–9B dense | |
 

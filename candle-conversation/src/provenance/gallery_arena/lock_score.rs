@@ -367,7 +367,7 @@ impl GalleryArena {
                 rows.len()
             );
         }
-        let counts = hit_counts(&stream.memcpy_dtov(&*d_hit).w()?, sample.len());
+        let counts = hit_counts(&stream.memcpy_dtov(&*d_hit).w()?, rows.len(), sample.len());
         let weights = row_weights(&counts, q_rows, beta);
         let d_weight = Held::from_host(dev, &weights)?;
         // Every section, under those spreads and weights.

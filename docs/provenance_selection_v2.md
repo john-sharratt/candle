@@ -29,7 +29,7 @@ decode tokens. Each run has four steps:
      keys;
    - its phase-1 rank.
 
-   These three are fused into one ranking.
+   These are joined into one ranking, on the host (§7).
 
    **As measured (hit maps §7.7–§7.8):** the lock shortlists, reverse attention cuts the
    shortlist to a handful of files, and **phase 3**, forward attention over those on the card from
@@ -42,9 +42,12 @@ repo_map and npcd's groups. There is one selection, not one per group. A group's
 (its `VoteLaw`, its pool bounds, its weights) are parameters of the one pipeline, each measured
 on that group's own held-out probes.
 
-Every step runs on the GPU against the resident gallery arena. The host issues launches. It reads
-back one thing, the pool's final ranking: a few hundred file ids and scores, once per selection
-(§9.5).
+Every reading — the scan, the lock, reverse attention, forward attention — runs on the GPU against
+the resident gallery arena or pages staged for the launch. The host issues the launches and reads
+back each phase's raw readings: every section's lock score, the reverse passes' maxima and sums,
+the forward launch's partials. The joins between the phases — the exact matches, the
+standardising, the cut, the order and the fill of the budget — are computed on the host from
+those (§7, §9.5).
 
 What each phase is for, as measured:
 
@@ -92,7 +95,9 @@ They live beside the model's KV factors, keyed by the model's identity (`ModelKe
 A probe has three windows, as phase 1 is measured:
 1. **question**: the user's words;
 2. **early reasoning**: the first 64 reasoning tokens;
-3. **reasoning**: up to the last 256 reasoning tokens.
+3. **reasoning**: up to the last 256 reasoning tokens. (As built, the knowledge base's reasoning
+   windows are the decode's last 64 tokens, read at 64 decoded tokens and every 256 after — below
+   — so 192 of every 256 decoded tokens are read by no window.)
 
 The question window is the turn's **user text** in every group:
 - in code reading, tools and dialogue, the user's message;
@@ -101,6 +106,10 @@ The question window is the turn's **user text** in every group:
 The three phases read the **last 64 tokens** of it (`QUESTION_WINDOW`, two blocks): a user half
 ends with what is asked, and whatever frames it — the turn's header, a standing instruction, pasted
 context — is the same for every question it frames. A message of 64 tokens or fewer is read whole.
+One under 32 tokens (`SHORT_QUESTION`) — "why?", "continue" — asks about what was asked before it and
+has too little of its own to rank by, so it is read behind the tail of the question the slot read
+before it, as much as fills the 64 (`question_window::borrowed`, `Captured::behind`). A
+conversation's first question, and the first after a restart, has none before it and is read alone.
 Read by its head instead, the window was mostly framing: the battery's memory arms open every
 question with a 30-token instruction, and on the selection probe that alone took the answer file's
 placement from 39 of 128 questions to 27.
@@ -230,6 +239,9 @@ Nothing is learned ahead of it, and nothing comes from calibration time.
     in place of the mean and SD, so a handful of loud files does not move the bar
     (`normalization::robust_z::robust_band`).
   - A file that scored zero reads zero.
+  - **A MAD of zero** — at least half the kind's scoring files on the median — is replaced by
+    the mean absolute deviation about the median, scaled to a standard deviation by `√(π/2)`
+    (`MEAN_AD_TO_SD`); a kind whose scoring files all score alike has no spread and reads z 0.
   - A group whose candidates have no extension (tools, dialogue, npcd) reads each candidate's
     robust z among all of the group's candidates on this probe.
   - **A kind too small to have a spread is read against every kind**
@@ -256,8 +268,8 @@ Nothing is learned ahead of it, and nothing comes from calibration time.
   - Once version-2 data is in, the cut is lowered to where its recall shows diminishing returns.
     A better phase 1 (scales on both sides, §4.2) should let a smaller pool hold the same
     answers, and phase 2's cost is linear in the pool.
-- The median, MAD, threshold and top-`P_max` selection are one small device pass over the file
-  scores (§9.4). The pool, as file ids, stays on the device.
+- The median, MAD, threshold and top-`P_max` selection are computed on the host over the file
+  scores (`normalization::robust_z`, §9.9): a few thousand numbers a selection.
 
 ## 5. Phase 2a: phase locks, the lock-on logic
 
@@ -305,7 +317,8 @@ so does plain smoothness. Only an ordered run survives.
   above it too few sections clear θ to fill the shortlist (4 places 32 of the battery's 128, 5.7
   places 8).
 - **A section's score is its largest run sum**; a file takes its best section. Phase 1 keeps each
-  question's **100** best files.
+  question's **50** best files (`formulas::SHORTLIST`), ranked by the lock joined with the exact
+  matches (§5.8).
 - **A file's best is not corrected for how many sections it has.** Ranked instead by how unlikely
   its best would be among `n^α` sections that do not answer — `−ln(1 − F(s)^(n^α))`, `F` the
   question's own section scores (`three_phase::formulas::file_locks_corrected`, tabled by
@@ -314,9 +327,11 @@ so does plain smoothness. Only an ordered run survives.
   the battery 73 against 73, 72, 71, 69 and 67. The answers are themselves files of many
   sections; what buries them is files whose runs score higher, not files with more draws.
 
-Measured (hit maps §7.5–§7.8): over the depth-2 knowledge base (16 questions, 392 files, 3.0 M
-tokens), sum θ 1 puts the answer first on 7, in the top 10 on 12, and in the top 100 on all 16.
-This is the shortlist the three phases place 15 of 16 answers from (§6.6). The weakest layer at
+Measured before the sweep, at the θ of 1 and the shortlist of 100 the score was first built with
+(hit maps §7.5–§7.8): over the depth-2 knowledge base (16 questions, 392 files, 3.0 M tokens), the
+sum at θ 1 puts the answer first on 7, in the top 10 on 12, and in the top 100 on all 16. That
+was the shortlist the three phases placed 15 of 16 answers from (§6.6); production runs θ 2 and
+a shortlist of 50 (above, §9.10). The weakest layer at
 θ 2, the score first built, locks the answer on 3 of 16 and nothing on the other 13. The "16 of
 16 first" first reported for it was the sweep's ranking counting a question every file scored 0
 on as its answer tied for first. A shortlist needs the answer in it more than it needs it first,
@@ -522,6 +537,10 @@ For a content token `t` (query) and a question token `j` (key), at layer `l` and
 > every answer the lock shortlisted (14 of 16). As a ranker inside the shortlist it is first on
 > 8; its worth is the cut. Phase 3, forward attention over what it keeps, brings the survivors
 > within the projection's budget.
+>
+> **In production** (§9.10, the sweep of §10.1): T = 8 (`lse ×8`), L47's heads alone, every
+> question key's density averaged, standardised across the shortlist, joined with phase 1's
+> score at weight 0.5 and the sum's z cut at **τ = 0**, which keeps about half the shortlist.
 
 The reading that worked for forward attention was **per key, hard, and free of length**
 (attention §3, §3.1). Mirrored, for question key `j` and file `f`, over the file's content
@@ -543,6 +562,12 @@ statistic the scan kernel already keeps per (row, case).
 - the file's reading is its best case's.
 
 ### 6.4 From keys to a file score
+
+> **As built** (`three_phase::formulas::reverse_scores`, `cut_scores`): per layer-head, a
+> section's reading is the mean of **every** question key's density; a file takes its best
+> section; the readings of L47's two heads are averaged, with no `w²`; and that one score a
+> file is standardised across the shortlist, on the host. The list below is the design as first
+> written.
 
 - Per (case, layer, head), the case's reading is the mean of its **best 3 question keys'**
   `D(j, f)`. The best 1–3 query tokens carried forward attention; the mean over every token was
@@ -582,7 +607,9 @@ answer first on 14 of 16 (hit maps §7.1) — and here it reads only the survivo
 
 **Measured** (hit maps §7.8, 16 depth-2 questions, lock top 100 → reverse cut at lse ×4 τ 1.0 →
 forward): per-key ×16 on L43 + L47, the question's tokens averaged, puts the answer first on 12
-and within a 57,344-token budget on 15 of 16; the miss is the one the cut dropped.
+and within a 57,344-token budget on 15 of 16; the miss is the one the cut dropped. That was
+before the sweep: production reads per-key **×4** on L43 alone, the mean of the question's 3
+largest tokens (§9.10).
 
 **Where it runs: the card, over keys made resident for it (§9.11).** Production reads one layer,
 L43, its keys requantized to Q2_K and held beside the signatures. The host path below reads the
@@ -631,6 +658,26 @@ large wrong file ranked just above the answer can take the budget's room (hit ma
 budget is full.
 
 ## 7. Fusion
+
+**As built, the phases are joined on the host, by standardised scores, not fused by rank on the
+device** (`three_phase::exact`, `formulas`, `place`; §9.10). There is no reciprocal rank fusion
+and no device-side ranking. The host reads back each phase's raw readings and computes:
+- **the shortlist**: each candidate file's lock and its exact value, each standardised over the
+  candidates, the exact value weighted 2, the best 50 (`exact::joined_scores`);
+- **the cut**: the reverse score and phase 1's joined score, each standardised over the
+  shortlist, the joined weighted 0.5, the sum standardised again and cut at 0
+  (`formulas::cut_scores`);
+- **the order**: the forward score, plus the cut score weighted 0.5, less the file's size (its
+  tokens' log) weighted 0.5, each standardised over the kept files (`formulas::order_scores`);
+- **the fill**: sections placed in that order, in rounds, into the budget
+  (`formulas::fill_sections`).
+
+A file a phase has no reading of — a shortlisted file with no reverse summary, a kept file phase
+3 did not read — takes no part in that phase's mean or spread: it reads negative infinity, so
+it is cut, or ordered last, alone, and every other file's score is what it is without it
+(`formulas::standardised`).
+
+The rest of this section is the design as first written, which was not built.
 
 Per pool file, phase 2 has six features:
 1. its phase-1 rank within the pool;
@@ -790,10 +837,17 @@ to stand for "agrees with nothing".
     operation.
   - Each case's best is exact; float sums follow the atomics' order.
 - `prov_lock_score.cu`: the phase-lock score, fused — statistics, levels, filter, the layers
-  added, and runs in one launch, on the same chunk machinery (§5.6).
+  added, and runs in two launches (`run_prov_lock_count`, then `run_prov_lock_score`, the host
+  turning the first's hits into row weights between them), on the same chunk machinery (§5.6).
 - Each is held to its CPU reference on hand-built pages (`sig_v2::gpu_scan_tests`).
 
 ### 9.4 Reductions (new, small)
+
+**As built, each of these runs on the host** over what the launches read back: the tally
+(`provenance::tally`), the robust-z cut (`normalization::robust_z`, §9.9), and the three phases'
+joins (§7, §9.10) — reverse attention's aggregate is the mean of every question key's density on
+L47's heads, with no `w²`, and there is no rank fusion. The list below is the design as first
+written.
 
 - **Tally:** per (probe, case), `Σ_l w¹_l Σ_i raise(vote)`; per window per √tokens; windows
   summed; a file's best section.
@@ -806,8 +860,16 @@ Each is a reduction over at most (files × layers × heads) numbers.
 
 ### 9.5 What leaves the device
 
-Only the fused ranking of the pool: file ids and scores, a few KB per selection. Today the host
-reads every probe token's votes and tallies them.
+Each phase's raw readings, from which the host computes the joins (§7):
+- **phase 1's scan**: every probe token's votes, tallied on the host (`provenance::tally`);
+- **the lock**: each question row's spreads and sample hits, and every pool section's score,
+  `[question × sections]` (`gallery_arena::lock_score::LockScores`);
+- **reverse attention**: for every shortlisted section, at each question key and layer-head, the
+  largest logit and the exp-sum at each temperature;
+- **forward attention**: each segment's partial — the largest scaled logit and a sum a
+  temperature for each (row, head) — merged on the host by log-sum-exp (§9.11).
+
+No fused ranking is computed on the device.
 
 ### 9.6 Removed
 
@@ -859,8 +921,8 @@ spreads are measured on the host beside the kernel's. On the depth-2 pool (824 s
 tokens) with the 16 captured questions, under the weakest-layer score at θ 2 the route then
 computed: every one of 316 sections scored as the host scores it, the spreads equal to the last
 bit, no level at the clamp, and the answers ranked as the CPU sweep ranks them — first on e11,
-e13 and e14, no lock on the other 13. The route computes sum θ 1 (§5.4) from the build that
-carries it.
+e13 and e14, no lock on the other 13. The route computes the layers' sum at θ 2 (§5.4,
+`sig_v2::lock_score::THETA`), or at the `theta` its request names (§10.1).
 
 ### 9.8 The chunk exclusion
 
@@ -934,7 +996,11 @@ about three placements, so a difference of one or two between neighbouring setti
 |---|---|
 | 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
 | 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist; **joined with phase 1's score** (its z across the shortlist, weighted **0.5**), the sum's z **cut at τ 0** |
-| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; sections placed in that order into **57,344 tokens** **in rounds: each file its best section not yet placed that fits**, a typed file's within its type's **`max_share`** of the budget |
+| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; sections placed in that order into **180,224 tokens** (`formulas::BUDGET`: what is left of the range's 360,448 past the seed's half) **in rounds: each file its best section not yet placed that fits**, a typed file's within its type's **`max_share`** of the budget |
+
+**The sweep's budget was 57,344 tokens.** Every table and count in this section was measured
+placing into 57,344, the budget production had when the formulas were swept; production now
+places into 180,224, and no figure here was re-measured at it.
 
 **Phase 1's best goes first.** Under the settings above phase 3 ordered a file phase 1 ranked
 first past the budget's reach for 4 of the battery's 128 (d11, d19, t30, a18), and phase 2 cut
@@ -1122,7 +1188,8 @@ set beside `evaluate`'s.
 
 Phase 3 reads one layer, **L43**, its K requantized to **Q2_K** (hit maps §7.9: one late layer
 places every answer phase 3 can reach, and Q2_K places them as the stored keys do, at a
-temperature of ×8 rather than ×16).
+temperature of ×8 rather than ×16). That was the setting before the sweep of §10.1; production
+reads at **×4** (`formulas::FORWARD_TEMP`, §9.10).
 
 **The K pages.** A section phase 3 reads has, for the launch, a run of K pages, one a 32 tokens:
 K page `i` holds the L43 K of tokens `32 i ..`, `[head][token]` of one Q2_K block (256 values,
@@ -1189,8 +1256,9 @@ rows a question take 1.4 ms, 128 rows 10.5 ms.
 by phase 3. With every K page already built and on the card, phase 3 took 0.29 s against the
 host path's 0.5 s; staging a launch's pages adds their copy over the bus (5.4 MB for 16 sections
 of 2,000 tokens, under a millisecond at the 3090's 12 GB/s). A cold first call takes 6.4 s,
-almost all of it reading the keys off the log and quantizing them. Production places 14 of 16, as on the host, and the figures equal the host
-requant harness's for Q2_K at ×8.
+almost all of it reading the keys off the log and quantizing them. At the ×8 it was measured
+under, before the sweep moved production to ×4, it placed 14 of 16, as on the host, and the
+figures equal the host requant harness's for Q2_K at ×8.
 
 ## 10. Measuring and sweeping
 

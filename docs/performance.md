@@ -8,10 +8,11 @@ and §4 — the limits — is as load-bearing as the tables.
 
 ## Headline results
 
-Ten results, each measured by a test in this repository and set against what has
-been published elsewhere. Notation: **[I*n*]** is one of our own results
+Eleven results, each measured by a test in this repository and set against what
+has been published elsewhere. Notation: **[I*n*]** is one of our own results
 (internal references, below); **[E*n*]** is an outside result (external
-references, below and in full in §6.8).
+references, below and in full in §6.8). The outside results were collected on
+2026-09-30 and 2026-10-05.
 
 1. **A 180B-parameter model runs on a 16 GB laptop GPU with 32 GB of system
    RAM — and every output validates.** Qwen3.8-Flash-Next (180B total, 6B
@@ -22,31 +23,44 @@ references, below and in full in §6.8).
    laptop-GPU run of this model has been published, and the published
    single-GPU runs that state their host use 64–128 GB of RAM
    **[E49 · E51 · E52]**. On a 24 GB RTX 3090 with 64 GB of RAM the same
-   artifact decodes **138.1 t/s at one session and 543.8 t/s aggregate at
-   ×16**, every session validated, where the published llama.cpp run on an RTX
-   3090 with 128 GB decodes 15 t/s single-stream — one session on the 3090 is
-   above every published llama.cpp run of the model, the RTX 5090's 48.0
-   included, and at four sessions its 320.5 t/s aggregate is five times the only
-   published single-card aggregate (Strata's 63.1 at four sessions) **[I18 · E51 ·
-   E52 · E92]**. Single-stream it is now ahead of Strata at an equal expert
-   footprint, on a slower bus: 138.1 t/s on a PCIe 3.0 RTX 3090 with 36–49% of
-   the experts in VRAM, against 93–94 on a PCIe 5.0 RTX 5070 with 14% **[E90]**
-   and 93.0 on a PCIe Gen4 RTX 3090 at 3-bit **[E93]**. On Strata's own benchmark
-   requests on Blackwell, Strata still leads single-session decode by 5–14%,
-   median against median: 179.4 / 175.7 / 165.0 t/s on an RTX 5090 against our
-   168.4 / 167.2 / 141.6 on the RTX PRO 5000 at 4K / 32K / 128K, and our fastest
-   single run at 4K reached 181.9; our prefill leads at 4K, 6,064.3 against
-   4,269.8 (§6.5).
+   Q2_KO-expert artifact decodes **138.1 t/s at one session and 543.8 t/s
+   aggregate at ×16** (2026-10-10, `c375834c8`), every session validated, where
+   the published llama.cpp run on an RTX 3090 with 128 GB decodes 15 t/s
+   single-stream — one session on the 3090 is above every published run of the
+   model that names llama.cpp, the RTX 5090's 48.0 included, and at four sessions
+   its 320.5 t/s aggregate is five times the only published single-card
+   aggregate (Strata's 63.1 at four sessions, also on 2-bit experts) **[I18 ·
+   E51 · E52 · E92]**. On the Q3_KO experts every card under 64 GiB has run since
+   2026-10-11, the same gate on the 3090 reads 93.4 t/s at one session, 238.3 at
+   four (3.8 times Strata's 63.1) and 342.5 at ×16, every session validated
+   (2026-10-21, `fa230fec3`,
+   `results/baseline_rtx_3090_24gb_2026-10-21_flash_next.md`) **[I18]**.
+   Single-stream it is ahead of Strata at an equal 2-bit expert footprint, on a
+   slower bus: 138.1 t/s on a PCIe 3.0 RTX 3090 with 36–49% of the experts in
+   VRAM, against 94 on a PCIe 5.0 RTX 5070 with 14% **[E90]**; at 3-bit it is
+   level, 93.4 against 93.0 on a PCIe Gen4 RTX 3090 **[E93]**. On Strata's own
+   benchmark requests on Blackwell we trail its single-session decode by 5–14%,
+   median against median, at the best median recorded at each length: 179.4 /
+   175.7 / 165.0 t/s on an RTX 5090 against our 168.4 (engine, 2026-11-10,
+   `3e51cb8c0`) / 167.2 (forward bench, the same build) / 141.6 (engine,
+   2026-10-10, `21c36efbd`) on the RTX PRO 5000 at 4K / 32K / 128K; the
+   2026-11-10 engine alone reads 168.4 / 159.1 / 125.3, 6–24% behind. Our
+   fastest single run at 4K reached 181.9, and our prefill leads at 4K, 6,064.3
+   against 4,269.8 (§6.5).
 
-2. **Context length is free.** Flash-Next keeps **99% of its prefill and 111% of
-   its decode from 32K to 128K** — decode is *faster* at 128K — while the other
-   hybrid models keep 25–30% of prefill over the same range **[I3]**.
+2. **Context length is free.** On the RTX PRO 5000 72 GB depth gate (2026-09-03,
+   one context) Flash-Next keeps **99% of its prefill and 111% of its decode
+   from 32K to 128K** — decode is *faster* at 128K — and 94–96% of its prefill
+   and 93–107% of its decode on §3.6's two profiles, while the other hybrid
+   models keep 25–30% of prefill over the same range **[I3]**.
    Speculative acceptance holds at exactly 4.85 tokens a step from 8K to 128K
    **[I4]**. Published llama.cpp runs of the same model lose a third of
    their decode between 6K and 110K **[E49]**.
 
 3. **Up to 7.6× KV-cache compression with every output validated.** The
-   adaptive per-block ladder's top rung compresses the KV cache 4.1× to 7.6× on
+   adaptive per-block ladder's top rung compresses the KV cache 4.35× (Llama-3.2-3B
+   on the RTX 3090, 2026-10-10) to 7.63× (Qwen3.5-35B-A3B at 128K on the RTX PRO
+   5000 72 GB, 2026-09-03) on
    every model in the fleet that compresses, quantizes 100% of blocks, and still
    reproduces the rewrite correctly —
    including a story retrieved from behind 128,897 tokens of padding **[I4 · I5 ·
@@ -56,10 +70,12 @@ references, below and in full in §6.8).
 4. **Nearly 4× the compression of llama.cpp's q8_0 KV cache — while slowing
    decode less, done inline, at no measurable prefill cost.** Every
    32-token block is compressed as it is written, in the forward that produced
-   it; there is no separate compression pass. Prefill under C10 lands within 5%
+   it; there is no separate compression pass. On the RTX PRO 5000 72 GB
+   (2026-09-03, one context) prefill under C10 lands within 5.1%
    of uncompressed at every depth measured, and at 128K all six models prefill
    marginally *faster* under C10 than uncompressed **[I5 · I7]**. Decode pays
-   0–8% at 8K for 3.3×–6.3× on every model measured there **[I7]**, 3–31% at 32K
+   0–8% at 4K–8K for 3.3×–6.3× (C5 and C10) on every model measured there
+   **[I7]**, 0–31% at 32K
    for 4.6×–7.5×, and just 19% on Flash-Next at 128K for ~7× **[I5]**. Per unit
    of compression that is cheaper than the shipping formats: llama.cpp's q8_0
    gives ~1.9× for 35% of decode at 32K and 45% at 64K **[E64]**, vLLM's
@@ -67,32 +83,40 @@ references, below and in full in §6.8).
    K/V type pair without a compiled flash-attention kernel drops its prefill
    10–45× **[E66 · E67]**.
 
-5. **In aggregate, one card out-decodes llama.cpp's best published rate — by
-   38× like for like.** Serving concurrent conversations from one card, this engine's
+5. **In aggregate, one card out-decodes llama.cpp's best published single-stream
+   rate — by up to 38× with sixteen sessions and the MTP head against one stream
+   without, and 6.4× stream for stream.** Serving concurrent conversations from
+   one card, this engine's
    aggregate decode beats the best published llama.cpp single-stream figure for
    the same model on the same class of card: **2.6–36.3× on the RTX 3090**
-   (Qwen3-8B 383.8 vs 115.3 t/s; Qwen3.5-35B-A3B 1,228.8 vs 111.2; Qwen3.8-27B
+   (Qwen3-8B 383.8 vs 115.3 t/s; Qwen3.5-35B-A3B 1,228.8 vs 142.2; Qwen3.8-27B
    358.7 vs 65.3 with MTP; Flash-Next 543.8 at ×16 vs 15, the published run at
    a 130K context on UD-Q4_K_XL against our ~700-token prompt on Q2_KO experts, so
-   the least like-for-like row),
+   the least like-for-like row, and 342.5 vs 15, 22.8×, on the Q3_KO experts the
+   card has run since 2026-10-11),
    **1.4–3.7× on 16 GB cards** (Qwen3-8B; Qwen3.6-35B-A3B; Flash-Next), and
    **3.2–37.9× on Blackwell** (Flash-Next 1,819.3 at ×16 vs 48.02 on an RTX 5090,
-   both from a short prompt, ours on 4-bit experts to its 2-bit — the most
-   like-for-like row; Qwen3.5-35B-A3B 2,869.9 vs 194.0) **[I8 · I16 · I18 ·
-   E1 · E17 · E19 · E21 · E27 · E45 · E46 · E51]**. On 16 GB that now includes the
+   both from a short prompt, ours sixteen sessions with the MTP head on 4-bit
+   experts on a 72 GB card against its one stream without MTP on 2-bit experts
+   on a 32 GB card, and 308.2 vs 48.02, 6.4×, one stream against one;
+   Qwen3.5-35B-A3B 2,869.9 vs 194.0) **[I8 · I16 · I18 ·
+   E1 · E17 · E19 · E21 · E27 · E40 · E45 · E46 · E51 · E52]**. On 16 GB that
+   now includes the
    35B MoEs: a 3-bit quant that fits wholly in VRAM decodes a single stream at
    183–249 t/s, and ours reaches 336.7 aggregate with its Q6_K experts streamed
-   **[I11 · E45]**. The 35B MoEs reach
-   **2,761–2,870 t/s aggregate at ×64** on one 72 GB card, 6–12 times their
+   **[I11 · E45]**. On the 2026-10-10 build (`21c36efbd`, WDDM) the 35B MoEs
+   reach **2,761–2,870 t/s aggregate at ×64** on one 72 GB card, 6–12 times their
    single-session rate, and Qwen3.5-0.8B serves **256 concurrent sessions**
-   **[I8]**; the published single-card serving runs of the same models stop at
-   5–10 concurrent requests **[E47 · E48]**.
+   **[I8]**; on the later 2026-11-10 build (`3e51cb8c0`, TCC) the same ×64 rows
+   read 1,782.5 and 2,263.8. The published single-card serving runs of the same
+   models stop at 5–10 concurrent requests, the highest 1,313.8 t/s aggregate at
+   8 **[E47 · E48 · E86]**.
 
 6. **Workstation-class throughput from a laptop.** On the 16 GB laptop,
    Qwen3.5-0.8B prefills 32 concurrent sessions at **46,057 t/s** — above the
    24 GB RTX 3090's 42,982 t/s on the same rung — and decodes them at **3,811 t/s
-   aggregate** under C8 compression, and Qwen3-30B-A3B prefills at **6,139 t/s
-   with its experts streaming** **[I9 · I10]**. One wave engine carries
+   aggregate** under C8 compression, and Qwen3-30B-A3B prefills twenty sessions
+   at **6,139 t/s aggregate with its experts streaming** **[I9 · I10]**. One wave engine carries
    prefill rows and decode rows in the same forward, which is what the engine
    probe runs under load **[I15]**.
 
@@ -100,16 +124,19 @@ references, below and in full in §6.8).
    ~28 GB of weights — serves ×16 at **~330 t/s aggregate with 6.4–7.0× KV
    compression** on the 16 GB laptop, every session validated **[I11]**. The
    published 16 GB runs of these models are single-stream, at smaller quants
-   **[E43 · E44]**.
+   **[E44 · E45]**.
 
 8. **A 284B model at sixteen-way concurrency on one GPU.** DeepSeek-V4-Flash on a
-   single 72 GB card prefills at **1,177 t/s** — above every published
-   single-GPU figure for the model, whose best is 748 t/s — and decodes
+   single 72 GB card prefills sixteen ~700-token prompts at **1,177 t/s
+   aggregate** — the best published single-GPU figure for the model is 748 t/s
+   single-stream, and ours at one stream is 319 — and decodes
    **114.4 t/s aggregate**, 4.1× the best published single-GPU decode
-   (28 t/s, single-stream) **[I12 · E59 · E63]**.
+   (28 t/s, single-stream; ours at one stream is 18.9), on the 2026-10-10 build
+   (`21c36efbd`); the later 2026-11-10 build (`3e51cb8c0`) reads 1,130.9 and
+   89.6, 3.2× **[I12 · E59 · E63]**.
 
 9. **One engine, every card.** The same gates pass on a PCIe 3.0 RTX 3090 with
-   no native FP8, an Ada laptop and a Blackwell workstation card — 213 ladder
+   no native FP8, an Ada laptop and a Blackwell workstation card — 193 ladder
    rows on the 3090 and 192 on the laptop, no session failing on either — with
    the engine sizing its own memory partition to each card. On the 3090's current
    build C10 compresses the Qwen3.5-35B to **7.03×**, every session validated
@@ -126,28 +153,36 @@ references, below and in full in §6.8).
     Flash-Next's decode on that card went from **24.3 to 138.1 t/s at one session
     and from 95.6 to 361.6 t/s at C10 ×8**, with zero loss of validation **[I17]**.
 
+11. **The model every daemon runs, at width on the current build.**
+    Qwen4-35B-A3B at Q8_0 on the RTX PRO 5000 Blackwell 72 GB (2026-12-25, build
+    `e1cc69931`, TCC, sampled decode) prefills four sessions at **13,012.7 t/s
+    aggregate** and decodes sixteen at **1,933.3 t/s aggregate**, 6.6 times its
+    single-session 293.8, and compresses its KV cache **6.67× at C10**, every
+    row validated **[I19]**.
+
 ### Internal references — our results
 
 | Ref | Result | Where |
 |---|---|---|
 | **I1** | Flash-Next on the RTX 4090 Laptop GPU: full ladder, 8/8 validated. Build `21c36efbd` (2026-10-10): BF16 ×8 1,127.5 / **108.5** t/s, C5 ×8 1,127.6 / 107.9, BF16 ×1 145.4 / **33.4** (cold) and 269.1 / 34.9 (warm), C10 ×8 1,128.7 / 101.3, C10 5.79–5.82×. Build `856a0fc40` (2026-10-07): C5 ×8 71.5, BF16 ×1 26.2 (cold). Build `bf291341c` (2026-09-30): BF16 ×8 495.4 / 64.7, C10 ×8 59.5 at 5.43–5.44× | §3.9 *Qwen3.8-Flash-Next*; `results/sweep_rtx_4090_mobile_16gb_2026-10-10.md`; `results/performance_rtx_4090_mobile_16gb_rows.tsv` (last nine rows, 2026-09-30) |
 | **I2** | The laptop's host: Core Ultra 9 185H, 31.5 GiB RAM, 16 GB VRAM; Flash-Next's 180B / 6B-active size | §1 machine table; §3.1 and its note ¹ |
-| **I3** | Flash-Next depth retention 32K → 128K: prefill 99%, decode 111%; the rest of the fleet 25–30% prefill | §3.2, §3.3 |
+| **I3** | Flash-Next depth retention 32K → 128K on the RTX PRO 5000 72 GB, 2026-09-03, one context: prefill 99%, decode 111% on the `Coherence` depth gate; 94% / 107% on the `Coherence` profile and 96% / 93% on the `Rewrite` profile; the rest of the fleet 25–30% prefill | §3.2, §3.3, §3.6 |
 | **I4** | `Rewrite` at 8K–128K: acceptance 4.85 on every row; the story validated behind 128,897 tokens | §3.6 *Rewrite* |
-| **I5** | C10 at 128K: 4.63×–7.63× compression; Flash-Next 6.97× at −19% decode; 100% of blocks quantized | §3.2, §3.5 |
-| **I6** | C10 across the fleet's ladders: 4.11× (Qwen3.5-0.8B) to 7.03× (Qwen3.5-35B, RTX 3090) at width; 7.63× at 128K depth | §3.7–§3.9 ladders; §3.2 |
-| **I7** | Compression at 8K: 0–8% of decode for 3.3×–6.3× | §3.4 |
-| **I8** | Width, RTX PRO 5000, build `21c36efbd` (2026-10-10): Qwen3.5-35B / Qwen3.6-35B 2,869.9 / 2,761.0 t/s aggregate at ×64 C10 against 230.2 / 476.6 at ×1 BF16 (12.5× / 5.8×); Qwen3.6-35B prefill 10,582.4 → 17,642.4 over the same range; Qwen3.5-0.8B at ×256 | §3.7; `results/sweep_rtx_pro_5000_72gb_2026-10-10_main.md` |
+| **I5** | C10 at 128K on the RTX PRO 5000 72 GB, 2026-09-03, one context: 4.63×–7.63× compression; Flash-Next 6.97× at −19% decode; 100% of blocks quantized | §3.2, §3.5 |
+| **I6** | C10 across the fleet's ladders: 4.35× (Llama-3.2-3B, RTX 3090, 2026-10-10) to 7.14× (Flash-Next, RTX PRO 5000 72 GB) at width, Qwen4-35B-A3B 6.66–6.67×; 7.63× at 128K depth (Qwen3.5-35B-A3B, 72 GB, 2026-09-03). The 2026-09-13 sweep's 4.11× for Qwen3.5-0.8B is §4's | §3.6 *Width*, §3.8–§3.9 ladders, §3.12; §3.2; §4 |
+| **I7** | Compression at 4K–8K, C5 and C10, on the RTX PRO 5000 72 GB, 2026-09-03, one context: 0–8% of decode for 3.3×–6.3× | §3.4 |
+| **I8** | Width, RTX PRO 5000, build `21c36efbd` (2026-10-10): Qwen3.5-35B / Qwen3.6-35B 2,869.9 / 2,761.0 t/s aggregate at ×64 C10 against 230.2 / 476.6 at ×1 BF16 (12.5× / 5.8×); Qwen3.6-35B prefill 10,582.4 → 17,642.4 over the same range; Qwen3.5-0.8B at ×256. Build `3e51cb8c0` (2026-11-10, TCC), the later of the two: 1,782.5 / 2,263.8 at ×64 C10, Qwen3.6-35B 536.0 at ×1 BF16 and 2,215.0 at ×16 C10 | §3.7; `results/sweep_rtx_pro_5000_72gb_2026-10-10_main.md`, `results/sweep_rtx_pro_5000_72gb_2026-11-10.md` |
 | **I9** | Qwen3.5-0.8B C8 ×32 on the laptop: prefill 46,056.8, decode 3,810.7 t/s (2026-10-10, `21c36efbd`) | §3.9 *Qwen3.5-0.8B* |
 | **I10** | Qwen3-30B-A3B Q8_0 ×20: 6,139.1 t/s prefill on the laptop with its experts streamed; Qwen3.5-0.8B C8 ×32 prefill 46,056.8 on the laptop (2026-10-10, `21c36efbd`) against 42,982.2 on the RTX 3090 (2026-10-10, `c375834c8`) | §3.9, §3.8; `results/sweep_rtx_4090_mobile_16gb_2026-10-10.md`, `results/sweep_rtx_3090_24gb_2026-10-10.md` |
 | **I11** | Qwen3.5/3.6-35B-A3B C10 ×16 on the laptop: 330.8 / 336.7 t/s aggregate, 7.01× / 6.42× (2026-10-10, `21c36efbd`) | §3.9 *Qwen3.5-35B-A3B*, *Qwen3.6-35B-A3B* |
-| **I12** | DeepSeek-V4-Flash on the 72 GB card, build `21c36efbd` (2026-10-10): ×16 1,177.1 t/s prefill, 114.4 t/s aggregate decode | §3.7; `results/sweep_rtx_pro_5000_72gb_2026-10-10_main.md` |
-| **I13** | Thirteen gates: 213 rows on the RTX 3090 and 192 on the laptop with no failing session; the same gates on the 72 GB card | §3.7–§3.9; §5 provenance table |
-| **I14** | C10 on the RTX 3090's current build: Qwen3.5-35B 7.03×, Qwen3.6-35B 6.45×, Qwen3-8B 5.82×, Flash-Next 5.80× at ×8, every session validated | §3.8 |
+| **I12** | DeepSeek-V4-Flash on the 72 GB card, build `21c36efbd` (2026-10-10): ×16 1,177.1 t/s aggregate prefill, 114.4 t/s aggregate decode; ×1 warm 319.0 / 18.9. Build `3e51cb8c0` (2026-11-10), the later of the two: ×16 1,130.9 / 89.6 | §3.7; `results/sweep_rtx_pro_5000_72gb_2026-10-10_main.md`, `results/sweep_rtx_pro_5000_72gb_2026-11-10.md` |
+| **I13** | Thirteen gates: 193 rows on the RTX 3090 and 192 on the laptop with no failing session; the same gates on the 72 GB card | §3.7–§3.9; §5 provenance table |
+| **I14** | C10 on the RTX 3090's current build: Qwen3.5-35B 7.03×, Qwen3.6-35B 6.43×, Qwen3-8B 5.82×, Flash-Next 5.80× at ×8, every session validated | §3.8 |
 | **I15** | Engine probes. RTX 3090 (2026-10-05): Qwen3-30B-A3B 20/20, Qwen3.6-35B-A3B 16/16 with speculative decode, Flash-Next 8/8; worst sustained efficiency 99% / 99% / 98%; weight zone at its limit in all three. Again on 2026-10-07 at `7aecbeab3`, the same stories, 99% / 98% / 97%. On 2026-10-10 at `c375834c8`, the same stories, 59% / 98% / 79% — the Qwen3-30B and Flash-Next probes failing the efficiency gate. RTX 4090 Mobile, Flash-Next: story 8/8, efficiency 100%, uptake 73% (2026-09-30) and 88% (2026-09-29) | §3.8 *Engine probes*; §3.9 *Engine probes* |
-| **I16** | Aggregate decode against llama.cpp's best published single-stream rate, same model and card class. Each of ours is the best validated decode row of the latest sweep on that card. RTX 3090 (2026-10-10, `c375834c8`): Qwen3-8B C8 ×10 383.8 vs 115.3; Qwen3-30B-A3B BF16 ×10 400.5 vs 153.6; Qwen3.5-35B C10 ×16 1,228.8 vs 111.2; Qwen3.6-35B C10 ×16 1,346.3 vs 157.66; Qwen3.8-27B C8 ×20 358.7 vs 65.28 (MTP); Llama-2-7B BF16 ×48 934.9 vs 161.89; Flash-Next BF16 ×16 543.8 vs 15 (published at 130K context, UD-Q4_K_XL; ours Q2_KO experts, ~700-token prompt; I18). 16 GB (RTX 4090 Mobile, 2026-10-10, `21c36efbd`): Qwen3-8B C8 ×10 308.4 vs 102.7 (RTX 4080); Qwen3.6-35B C10 ×16 336.7 vs 183.29 / 249.33 MTP (RTX 4080, IQ3_S resident); Flash-Next BF16 ×8 108.5 vs 27.5–29 (RTX 5080). Blackwell (our RTX PRO 5000 vs a published RTX 5090; the best validated row of the 2026-10-10 sweep at `21c36efbd` and the 2026-11-10 sweep at `3e51cb8c0`, `results/sweep_rtx_pro_5000_72gb_2026-11-10.md`): Flash-Next BF16 ×16 1,819.3 vs 48.02 (E52, UD-Q2_K_XL, short prompt; ours Q4_KOEXP, ~700-token prompt); Qwen3-8B C8 ×10 632.9 vs 200.4; Qwen3-30B-A3B BF16 ×10 997.4 vs 226.1; Qwen3.5-35B C10 ×64 2,869.9 vs 194.0; Qwen3.6-35B C10 ×64 2,761.0 vs 333.55 (MTP); Llama-2-7B BF16 ×48 1,675.0 vs 300.40 | §3.7–§3.9 ladders; §6.2–§6.5 |
+| **I16** | Aggregate decode against llama.cpp's best published single-stream rate, same model and card class. Each of ours is the best validated decode row recorded on that card, from the sweep named. RTX 3090 (2026-10-10, `c375834c8`): Qwen3-8B C8 ×10 383.8 vs 115.3; Qwen3-30B-A3B BF16 ×10 400.5 vs 153.6; Qwen3.5-35B C10 ×16 1,228.8 vs 142.2 (E40; 111.2 in E17's series); Qwen3.6-35B C10 ×16 1,346.3 vs 157.66; Qwen3.8-27B C8 ×20 358.7 vs 65.28 (MTP); Llama-2-7B BF16 ×48 934.9 vs 161.89; Flash-Next BF16 ×16 543.8 vs 15 (published at 130K context, UD-Q4_K_XL; ours Q2_KO experts, ~700-token prompt; 342.5 vs 15 on Q3_KO experts, 2026-10-21, `fa230fec3`; I18). 16 GB (RTX 4090 Mobile, 2026-10-10, `21c36efbd`): Qwen3-8B C8 ×10 308.4 vs 102.7 (RTX 4080); Qwen3.6-35B C10 ×16 336.7 vs 183.29 / 249.33 MTP (RTX 4080, IQ3_S resident); Flash-Next BF16 ×8 108.5 vs 27.5–29 (RTX 5080). Blackwell (our RTX PRO 5000 vs a published RTX 5090; the best validated row of the 2026-10-10 sweep at `21c36efbd` and the 2026-11-10 sweep at `3e51cb8c0`, `results/sweep_rtx_pro_5000_72gb_2026-11-10.md`): Flash-Next BF16 ×16 1,819.3 vs 48.02 (E52, UD-Q2_K_XL, short prompt, one stream without MTP; ours Q4_KOEXP, ~700-token prompt, sixteen sessions with MTP; one stream against one, 308.2 vs 48.02, 6.4×); Qwen3-8B C8 ×10 632.9 vs 200.4; Qwen3-30B-A3B BF16 ×10 997.4 vs 226.1; Qwen3.5-35B C10 ×64 2,869.9 vs 194.0 (2026-10-10; 1,782.5 on 2026-11-10); Qwen3.6-35B C10 ×64 2,761.0 vs 333.55 (MTP) (2026-10-10; 2,263.8 on 2026-11-10); Llama-2-7B BF16 ×48 1,675.0 vs 300.40 | §3.6 *Width*, §3.7–§3.9 ladders; §6.2–§6.5 |
 | **I17** | Flash-Next gate on the RTX 3090, build `e596fad8d` (2026-09-30) → `5776799ac` (2026-10-05) → `7aecbeab3` (2026-10-07) → `c375834c8` (2026-10-10): warm ×1 decode 24.3 → 73.3 → 122.8 → 138.1 t/s, ×8 113.2 → 233.8 → 413.7 → 477.2, C10 ×8 95.6 → 255.1 → 306.3 → 361.6, BF16 ×4 prefill 1,033.4 → 1,229.5 → 1,351.8 → 1,570.5, every row validated on all four. On the laptop, builds `9be7b182c` → `a475e852c`: prefill 430.7 → 627.0 t/s (BF16 ×4) | §3.8 *Qwen3.8-Flash-Next*; `results/performance_rtx_3090_24gb_rows_2026-09-30.tsv`, `results/performance_rtx_3090_24gb_rows_2026-10-05.tsv`, `results/sweep_rtx_3090_24gb_2026-10-07.md`, `results/sweep_rtx_3090_24gb_2026-10-10.md`; §7.3 |
-| **I18** | Flash-Next on the RTX 3090 (i7-10700K, 64 GB RAM), Q2_KO experts, build `c375834c8` (2026-10-10): full ladder incl. ×16, every row validated; BF16 ×1 warm 556.5 / 138.1 t/s, ×4 1,570.5 prefill and 320.5 aggregate decode, ×8 477.2, ×16 2,301.9 / 543.8, C10 ×8 361.6, C10 5.80–5.83×; engine probe story 8/8, efficiency 79% (97% at `7aecbeab3`), 110% weight uptake | §3.8 *Qwen3.8-Flash-Next*; `results/sweep_rtx_3090_24gb_2026-10-10.md` |
+| **I18** | Flash-Next on the RTX 3090 (i7-10700K, 64 GB RAM), Q2_KO experts, build `c375834c8` (2026-10-10): full ladder incl. ×16, every row validated; BF16 ×1 warm 556.5 / 138.1 t/s, ×4 1,570.5 prefill and 320.5 aggregate decode, ×8 477.2, ×16 2,301.9 / 543.8, C10 ×8 361.6, C10 5.80–5.83×; engine probe story 8/8, efficiency 79% (97% at `7aecbeab3`), 110% weight uptake. Q3_KO experts, the card's configuration since 2026-10-11, build `fa230fec3` (2026-10-21): every session validated; BF16 ×1 warm 319.6 / 93.4 t/s, ×4 958.0 prefill and 238.3 aggregate decode, ×8 326.4, ×16 1,855.0 / 342.5, C10 ×8 196.5, C10 5.90–5.94× | §3.8 *Qwen3.8-Flash-Next*; `results/sweep_rtx_3090_24gb_2026-10-10.md`, `results/baseline_rtx_3090_24gb_2026-10-21_flash_next.md` |
+| **I19** | Qwen4-35B-A3B Q8_0 on the RTX PRO 5000 72 GB, build `e1cc69931` (2026-12-25, TCC), sampled decode, every row validated: BF16 ×1 8,678.8 / 293.8 t/s, ×4 13,012.7 / 738.8, ×16 12,802.9 prefill and 1,933.3 aggregate decode, C10 ×8 12,933.1 / 1,189.4 at 6.66×, C10 ×2 6.67× | §3.12; `results/gate_qwen4_35b_a3b_2026-12-25.md` |
 
 ### External references — published results
 
@@ -158,6 +193,7 @@ references, below and in full in §6.8).
 | **E19** | Hardware Corner, RTX 4080 LLM benchmarks (2026) | https://www.hardware-corner.net/gpu-llm-benchmarks/rtx-4080/ |
 | **E21** | Hardware Corner, RTX 5090 LLM benchmarks (2026-03) | https://www.hardware-corner.net/gpu-llm-benchmarks/rtx-5090/ |
 | **E27** | jonidimo, "Qwen3.8-27B on One RTX 3090: 14h Measured Benchmark" (2026-08) | https://jonidimo.github.io/qwen38-3090-benchmark/benchmark.html |
+| **E40** | Amine Raji, "Qwen3.6 on 24GB VRAM: Benchmark, Config, and Every Mistake" (2026-04-18, updated 2026-09-19) | https://aminrj.com/posts/llamacpp-qwen36-35b/ |
 | **E43** | InsiderLLM, "Best Way to Run Qwen 3.6 35B MoE Locally" (2026-07) | https://insiderllm.com/guides/best-way-run-qwen-3-6-35b-moe-locally/ |
 | **E44** | Magnus919, "Running a 35B MoE Model on a 16GB Consumer GPU" (2026-05-27) | https://magnus919.com/2026/05/running-a-35b-moe-model-on-a-16gb-consumer-gpu/ |
 | **E45** | ByteShape, "If It Fits, It Sits: Qwen 3.6 35B" (2026-05-19) | https://byteshape.com/blogs/Qwen3.6-35B-A3B/ |
@@ -174,6 +210,11 @@ references, below and in full in §6.8).
 | **E67** | llama.cpp issue #24485 (2026-06-11) | https://github.com/ggml-org/llama.cpp/issues/24485 |
 | **E72** | vLLM Blog, "The State of FP8 KV-Cache and Attention Quantization in vLLM" (2026-04-22) | https://vllm.ai/blog/2026-04-22-fp8-kvcache |
 | **E73** | vLLM Blog, "A First Comprehensive Study of TurboQuant: Accuracy and Performance" (2026-05-11) | https://vllm.ai/blog/2026-05-11-turboquant |
+| **E86** | Neroued, "NInfer" README, "Concurrent MTP3 decode" (RTX 5090; accessed 2026-10-05) | https://github.com/Neroued/ninfer |
+| **E90** | Niko1221, "Strata" README, engine 0.1.36 (accessed 2026-10-05) | https://github.com/Niko1221/Strata |
+| **E91** | hagope, Strata community run, RTX 5090, Strata 0.1.29 (2026-09-30) | https://github.com/Niko1221/Strata/tree/main/bench/results/2026-09-30-community-rtx-5090 |
+| **E92** | Niko1221, Strata `docs/BATCHING.md` (accessed 2026-10-05) | https://github.com/Niko1221/Strata/blob/main/docs/BATCHING.md |
+| **E93** | Niko1221/Strata `bench/results/2026-09-29-rtx3090-epyc-milan`, Strata v0.1.26 | https://github.com/Niko1221/Strata/tree/main/bench/results/2026-09-29-rtx3090-epyc-milan |
 
 ---
 
@@ -188,7 +229,9 @@ references, below and in full in §6.8).
 >   depth measurement here. The depth tables (§3.2–§3.5, §3.6's curves) are the
 >   depth+width sweep of 2026-09-03. The width tables (§3.6 *Width*, §3.7) are
 >   the 2026-10-10 sweep at build `21c36efbd`, with Flash-Next's rows also from
->   the 2026-11-10 sweep at build `3e51cb8c0`, the best of three runs a row. The
+>   the 2026-11-10 sweep at build `3e51cb8c0`, the best of three runs a row, and
+>   the other gates' widest rows of that sweep beside them (§3.7). Qwen4-35B-A3B's
+>   width ladder is 2026-12-25 at build `e1cc69931` (§3.12). The
 >   earlier width-only sweeps — 2026-09-13 (build `2c5f065c` + working tree) and
 >   2026-09-15, run twice (build `23623c6b`, the decode-slot refresh regression
 >   fixed) — are what §4 compares, and their rows are in §5's files.
@@ -197,7 +240,9 @@ references, below and in full in §6.8).
 >   §3.7, run one model at a time, plus all three `kv_fragmentation` engine
 >   probes (§2.2). Ten of the fleet's models, the two AntiLoop+StyleTune hybrids,
 >   and **Qwen3.8-Flash-Next** from the same Q2_KO-expert artifact the 4090
->   Mobile runs; the 284B DeepSeek was not run. **No depth curves** — the
+>   Mobile runs; the 284B DeepSeek was not run. Flash-Next's gate was run again
+>   on 2026-10-21 at build `fa230fec3` on the Q3_KO experts the card has run
+>   since 2026-10-11 (§3.8). **No depth curves** — the
 >   `long_context_*` and `profile_*` gates were not run on this card, so the 3090
 >   appears in the width tables only.
 > - **RTX 4090 Mobile 16 GB** — a width/throughput gate sweep on 2026-10-10
@@ -230,13 +275,14 @@ residency are properties of the card a row ran on.
 | **Host↔GPU link** | PCIe 5.0 ×16 | **PCIe 3.0 ×16 (~12 GB/s)** | **PCIe 4.0 ×8 (~12 GB/s)**: live width read 2026-10-16 |
 | **Max SM / mem clock** | 3,090 / 14,001 MHz | — | 3,105 / 9,001 MHz |
 | **OS** | Windows 11 Pro (26200) | Windows 11 Pro (26200) | Windows 11 Pro (26200) |
-| **GPU driver model** | WDDM (not TCC) | WDDM (not TCC) | WDDM (not TCC), driver 596.08 |
+| **GPU driver model** | WDDM through 2026-10-10; TCC from the 2026-11-10 sweep | WDDM (not TCC) | WDDM (not TCC), driver 596.08 |
 | **Build** | `--release --features cuda` | `--release --features cuda` | `--release --features cuda` |
-| **Measured here** | depth + width (§3.2–§3.7) | width gate sweep + engine probes (§3.8) | width gate sweep + engine probes (§3.9) |
+| **Measured here** | depth + width (§3.2–§3.7, §3.12) | width gate sweep + engine probes (§3.8) | width gate sweep + engine probes (§3.9) |
 
 Properties that shape several results, worth stating before the tables:
 
-- **WDDM, not TCC**, on all three cards. Kernel launches carry the Windows
+- **WDDM, not TCC**, on the RTX 3090 and the RTX 4090 Mobile, and on the 72 GB
+  card for every row before 2026-11-10. Kernel launches carry the Windows
   display-driver model's submission overhead, which is the floor under
   single-session decode on every small model here. Recording each forward as a
   chain of CUDA graphs (`docs/decode_graphs.md`) removes most of the per-launch
@@ -280,11 +326,12 @@ before the model loads. Three unit tests pin the check, including the boundary
 that actually bites: a prompt that fits with fewer than `generate` positions to
 spare does not fit once decoding starts.
 
-Production holds to the same window. zend's Flash-Next dialogue runs in a slot
+Production holds to the same window. zend's dialogue runs in a slot
 of the trained window less its `reserve_tokens`, filled by the indexer's own
 hits from a larger pool (`docs/hit_driven_projection.md`), so a live turn's
-attended context is at most 262,144 positions and every position is under the
-trained RoPE. The only exception is a working set whose locks and reserve pass
+attended context is at most the checkpoint's window — 1,048,576 positions on
+the Qwen4-35B-A3B every daemon runs (§3.11), 262,144 on Flash-Next (§3.10) —
+and every position is under the trained RoPE. The only exception is a working set whose locks and reserve pass
 the window: it fills YaRN ×2 and logs a warning. A production figure quoted
 beside a gate row is therefore an in-window figure too, unless that warning
 was logged.
@@ -299,6 +346,7 @@ not always the number the file advertises:
 | Qwen3.8-Flash-Next | 262,144 | as above |
 | Qwen3-30B-A3B-Instruct-2507 | 262,144 | as above (the 2507 release; the original is 32K) |
 | DeepSeek-V4-Flash-0731 | 1,048,576 | as above |
+| Qwen4-35B-A3B | 1,048,576 | as above (`qwen4exp::tests_gate` asserts it) |
 | Qwen3-8B | 40,960 | `context_length`; 131K needs YaRN, which is not used |
 | Qwen2-0.5B-Instruct | 32,768 | `context_length` |
 | **Llama-3.2-3B (Nidum)** | **8,192** | **not** its declared 131,072 — see below |
@@ -338,7 +386,7 @@ it has read the padding:
 
 The task is a parameter rather than a constant because it moves the decode
 number more than most engine changes do: on the flagship the draft head accepts
-4.85 tokens a step on `Rewrite` against ~2.3 on `Coherence`, and decode rate is
+4.85 tokens a step on `Rewrite` against ~2.1 on `Coherence`, and decode rate is
 steps/sec × accepted/step. **Rows from different tasks are not comparable**, and
 naming the task at each call site is what keeps that from being rediscovered.
 
@@ -433,7 +481,8 @@ model's `prefill_ground_bytes`, and submits it whole when it fits. The width cap
 prices a one-sequence wave, so it is printed beside the decision but does not
 make it: obeying it cut the Qwen3.8-27B's ×20 prefill into six passes its tier
 never needed. A wave that does not fit goes in passes as wide as the placement
-takes. In the 2026-10-11 sweep on the 16 GB card that was 11 rows: four of the
+takes. In the 2026-10-11 sweep on the 16 GB card, whose rows are recorded only
+here, that was 11 rows: four of the
 Qwen3.8-27B's and four of the Qwen3-30B-A3B's, where the KV ground free at that
 moment was small, and three of Qwen3.8-Flash-Next's 4,160-row ×8 Q3_KO waves.
 Every other row went whole.
@@ -451,11 +500,12 @@ a measurement and an error.
 
 ## 3. Results
 
-**§3.2 through §3.7 are the RTX PRO 5000 72 GB reference machine** — the only
-card with a depth sweep. The **RTX 3090 24 GB** gate sweep is **§3.8** and the
-**RTX 4090 Mobile 16 GB** gate sweep **§3.9**, each with its own methodology note;
-where the cards ran the same `test_parallel_batched_forwarding*` gate, those
-sections set them side by side.
+**§3.2 through §3.7 and §3.12 are the RTX PRO 5000 72 GB reference machine** —
+the only card with a depth sweep. The **RTX 3090 24 GB** gate sweep is **§3.8**
+and the **RTX 4090 Mobile 16 GB** gate sweep **§3.9**, each with its own
+methodology note; where the cards ran the same
+`test_parallel_batched_forwarding*` gate, those sections set them side by side.
+§3.10 and §3.11 are live-service measurements and name their machines.
 
 ### 3.1 The models
 
@@ -472,6 +522,7 @@ sections set them side by side.
 | Qwen3.6-35B-A3B | 35B / 3B active | Q6_K | hybrid + MoE | 262,144 | 32K, 128K |
 | Qwen3.8-27B | 27B dense | Q6_K/Q8 | hybrid | 262,144 | 32K, 128K |
 | Qwen3.8-Flash-Next | 180B / 6B active ¹ | Q4_KOEXP | hybrid + **QSA** + MoE | 262,144 | 32K, 128K |
+| Qwen4-35B-A3B | 35B / 3B active | Q8_0 | hybrid + MoE (`qwen4exp`, 40 layers, ten attention) | 1,048,576 | none — width in §3.12 |
 | DeepSeek-V4-Flash-0731 | 284B / 13B active | MXFP4_KO | native-sparse | 1,048,576 | none — §4 |
 
 ¹ Qwen3.8-Flash-Next's published size is **125B trunk + 51B n-gram embedding
@@ -480,9 +531,11 @@ table + 4B MTP head = 180B, 6B activated** (the Qwen model card, and
 Earlier revisions of this document gave "250B / 13B active", which was wrong, and
 the sweep TSVs up to 2026-09-15 still carry that label in their `label` column.
 
-The weights are the 72 GB card's. The RTX 4090 Mobile runs Qwen3.8-Flash-Next
-from a **Q2_KO-expert** artifact instead (§3.9); every other model loads the same
-checkpoint on every card. "Depths measured" is the 72 GB card's alone — the other
+The weights are the 72 GB card's. The RTX 3090 and the RTX 4090 Mobile ran
+Qwen3.8-Flash-Next from a **Q2_KO-expert** artifact in their 2026-10-10 sweeps
+(§3.8, §3.9), and every card under 64 GiB has run **Q3_KO** experts since
+`6c3b34f24` (2026-10-11; the 3090's row is in §3.8); every other model loads
+the same checkpoint on every card. "Depths measured" is the 72 GB card's alone — the other
 two have no depth sweep.
 
 ### 3.2 Depth: 32K → 128K, one context
@@ -504,8 +557,8 @@ Every row valid. `Coherence` task, 64 generated tokens.
 | Qwen3.8-27B | BF16 | 691.7 | 192.0 | 30.6 | 17.7 | — |
 | | C10 | 656.7 | 196.7 | 26.0 | 11.5 | 5.44× |
 
-C5 was also measured at 32K on every model: 2.85×–4.20× compression at 1–22% of
-decode. Full rows are in the provenance file.
+C5 was also measured at 32K on every model: 2.85×–4.20× compression, with decode
+from 6% faster (Flash-Next, 28.1 against 26.5) to 22% slower (Qwen3.5-9B). Full rows are in the provenance file.
 
 ### 3.3 What survives a 4× depth increase
 
@@ -522,7 +575,7 @@ Fraction of BF16 throughput kept from 32K to 128K.
 
 **Flash-Next is flat.** Prefill 1,282 → 1,270 t/s and decode 26.5 → **29.5** t/s
 across a 4× depth increase — decode is *higher* at 128K than at 32K. This is the
-architecture's central claim and it is what the rest of the fleet's 26–30%
+architecture's central claim and it is what the rest of the fleet's 25–30%
 prefill retention exists to be read against. QSA attends a selected subset rather
 than the full prefix, so the depth-dependent term the other models pay is not
 merely reduced, it is absent within measurement noise.
@@ -594,8 +647,10 @@ model that has enough KV for it to matter. Prefill is unaffected throughout — 
 
 | Model | C10 decode cost @8K | @32K | @128K |
 |---|---:|---:|---:|
-| Qwen2-0.5B | −3% | — | — |
+| Qwen2-0.5B ¹ | −3% | — | — |
 | Qwen3-8B | −2% | — | — |
+| Llama-3.2-3B | −5% | — | — |
+| Llama-2-7B | −6% (at 4K) | — | — |
 | Qwen3-30B-A3B | −8% | — | — |
 | Qwen3.5-0.8B | — | +1% | −3% |
 | **Qwen3.8-Flash-Next** | — | **−3%** | **−19%** |
@@ -603,6 +658,8 @@ model that has enough KV for it to matter. Prefill is unaffected throughout — 
 | Qwen3.6-35B-A3B | — | −27% | −48% |
 | Qwen3.5-9B | — | −31% | −48% |
 | Qwen3.5-35B-A3B | — | −30% | −51% |
+
+¹ 0% of Qwen2-0.5B's blocks quantized (§4).
 
 The effect scales with the model's KV volume: the 0.8B, which has the least KV
 per token, barely shows it; the 9B and the two 35B MoEs, which have the most,
@@ -677,7 +734,7 @@ and the ladder's differ **only** in context length:
 Three things this pair establishes.
 
 **Neither curve has a depth term the measurement can see.** Prefill *rises* from
-8K to 16K and then holds within 8% to 128K on both tasks — the 8K row is the
+8K to 16K and then holds within 9% to 128K on both tasks — the 8K row is the
 slowest, not the fastest. Decode over the same 16× range keeps 87% on `Rewrite`
 (62.3 → 53.9) and is flat within noise on `Coherence` (24.7 → 26.4).
 
@@ -687,8 +744,8 @@ the task fixed, so the drafter's hit rate does not drift with depth and the
 decode column measures the engine rather than the task. On `Coherence` it sits
 near 2.1 with no trend.
 
-**The two tasks differ by ~2.3× at equal depth** — 53.9 against 26.4 t/s at
-128K — entirely because of what is being asked. A rewrite is largely copying
+**The two tasks differ by 2.0–2.5× at equal depth** — 53.9 against 26.4 t/s at
+128K, 62.3 against 24.7 at 8K — entirely because of what is being asked. A rewrite is largely copying
 tokens the drafter can see; free continuation it must guess. This is the
 clearest illustration of why the task is a parameter and why rows from different
 tasks are never set side by side.
@@ -732,14 +789,15 @@ BF16 at one context against each model's widest measured point. Prompts are
 ~700 tokens, so this axis is unaffected by context windows. Every cell is the
 2026-10-10 sweep at build `21c36efbd`
 (`results/sweep_rtx_pro_5000_72gb_2026-10-10_main.md`), except Flash-Next's, from
-the 2026-11-10 sweep at `3e51cb8c0` (§3.6).
+the 2026-11-10 sweep at `3e51cb8c0` (§3.6), and Qwen4-35B-A3B's, from 2026-12-25
+at `e1cc69931` (§3.12).
 
-| Model | ctx=1 prefill / decode | widest measured | prefill / decode |
+| Model | ctx=1 prefill / decode | widest measured | prefill / aggregate decode |
 |---|---|---|---|
 | Qwen2-0.5B | 54,944.4 / 560.3 | ×60 (F16) | 139,750.4 / 6,558.3 |
 | Qwen3.5-0.8B | 43,068.5 / 347.1 | ×256 (C8) | 77,753.9 / 10,805.3 |
 | Llama-3.2-3B | 7,312.9 / 144.3 (F16) ¹ | ×10 (C8) | 25,512.0 / 1,152.2 |
-| Qwen3-30B-A3B | 10,446.8 / 147.0 (warm) | ×20 (Q8_0) | 16,668.1 / 874.3 |
+| Qwen3-30B-A3B | 10,446.8 / 147.0 (warm; 10,450.6 / 136.6 at the head of the ladder) | ×20 (Q8_0) | 16,668.1 / 874.3 |
 | Qwen3.5-35B-A3B | 11,034.6 / 230.2 | ×64 (C10) | 18,237.2 / 2,869.9 |
 | Qwen3.6-35B-A3B | 10,582.4 / 476.6 | ×64 (C10) | 17,642.4 / 2,761.0 |
 | Qwen3-8B | 9,717.2 / 102.2 | ×10 (C8) | 10,962.5 / 622.3 |
@@ -747,6 +805,7 @@ the 2026-11-10 sweep at `3e51cb8c0` (§3.6).
 | Qwen3.5-9B | 10,192.3 / 199.8 | ×20 (C8) | 11,620.1 / 1,607.7 |
 | Qwen3.8-27B | 3,282.2 / 75.4 | ×40 (C10) | 3,420.7 / 734.3 |
 | Qwen3.8-Flash-Next | 4,970.0 / 308.2 (warm) ² | ×16 | 6,655.6 / 1,819.3 |
+| Qwen4-35B-A3B ³ | 8,678.8 / 293.8 | ×16 | 12,802.9 / 1,933.3 |
 | DeepSeek-V4-Flash | 319.0 / 18.9 (warm) | ×16 | 1,177.1 / 114.4 |
 
 ¹ The ladder's early rows run slow: from Q4_0 ×4 on every row prefills at
@@ -756,11 +815,39 @@ the 2026-11-10 sweep at `3e51cb8c0` (§3.6).
 the drafter. On Strata's free-text requests the engine decodes 168.4 t/s at 4K on the
 same build (§6.5).
 
+³ 2026-12-25, build `e1cc69931`, TCC, sampled decode (§2.2), so not comparable
+with the greedy rows above; the full ladder is §3.12.
+
+**The 2026-11-10 sweep** (build `3e51cb8c0`, TCC) re-ran each gate's widest
+validated decode row, the later of the two builds for these models
+(`results/sweep_rtx_pro_5000_72gb_2026-11-10.md`). Aggregate decode, t/s:
+
+| Model | Row | 2026-10-10 (`21c36efbd`, WDDM) | 2026-11-10 (`3e51cb8c0`, TCC) |
+|---|---|---:|---:|
+| Qwen3.5-0.8B | C8 ×256 | 10,805.3 | 3,408.6 / 3,560.7 (two runs) |
+| Llama-3.2-3B | C10 ×5 | — | 874.7 |
+| Qwen3-8B | C8 ×10 | 622.3 | 632.9 |
+| Llama-2-7B | BF16 ×48 | 1,638.4 | 1,675.0 |
+| Qwen3.5-9B | C10 ×10 | — | 1,398.1 |
+| Qwen3-30B-A3B | BF16 ×10 | 939.2 | 997.4 |
+| Qwen3.5-35B-A3B | C10 ×64 | 2,869.9 | 1,782.5 |
+| Qwen3.6-35B-A3B | BF16 ×1 | 476.6 | 536.0 |
+| Qwen3.6-35B-A3B | C10 ×16 | 2,178.2 | 2,215.0 |
+| Qwen3.6-35B-A3B | C10 ×64 | 2,761.0 | 2,263.8 |
+| Qwen3.8-27B | C10 ×40 | 734.3 | 469.2 |
+| DeepSeek-V4-Flash | BF16 ×16, prefill / decode | 1,177.1 / 114.4 | 1,130.9 / 89.6 |
+
+The rows that fell are the widest rows of the models whose per-wave device
+allocations still go to the driver, which under TCC are synchronous
+(`results/sweep_rtx_pro_5000_72gb_2026-11-10.md`, *The other gates*);
+Flash-Next, whose runtime allocations are all off the driver, rose (§3.6
+*Width*).
+
 Two shapes appear here. **Prefill saturates early** on every model — most are
 within 20% of their ×1 rate by ×4, and the 35Bs gain about two thirds from ×1 to
 ×64 — while **decode scales nearly linearly with width** until it too flattens.
-The 35B MoEs reach 2,761–2,870 t/s aggregate decode at 64 concurrent sessions
-against 230–477 at one, a 6–12× return on concurrency.
+On the 2026-10-10 build the 35B MoEs reach 2,761–2,870 t/s aggregate decode at
+64 concurrent sessions against 230–477 at one, a 6–12× return on concurrency.
 
 DeepSeek-V4-Flash is the exception whose prefill is still climbing at ×16
 (319 → 1,177 t/s), having not yet reached the saturation the others hit by ×4.
@@ -779,7 +866,7 @@ runs its own ladder of KV modes and context counts at a fixed ~700-token prompt,
 so it measures aggregate throughput and the compression ladder, **not** depth —
 the `long_context_*` and `profile_*` depth gates were not run here. Numbers are
 single measurements, so the 1–4 % noise floor (§5) applies to each cell alone.
-Every gate passed: no session in any of the 213 rows failed its check. Two engine
+Every gate passed: no session in any of the 193 rows failed its check. Two engine
 probes failed their efficiency gate (below). The run and its comparison with the
 2026-10-07 sweep (`7aecbeab3`) are in `results/sweep_rtx_3090_24gb_2026-10-10.md`;
 the 2026-10-07 run, its earlier runs that day and the commits before it are in
@@ -1147,7 +1234,31 @@ for cold waits and the blended read-ahead predictor added 12–18% more by 2026-
 and prefill at ×4–×16 rose 16–38%. C10 here is the retuned row (K 1.35, V 1.9):
 5.80× at ×8, 5.83× at ×2.
 
-**Against the 4090 Mobile (§3.9, 2026-10-10), same artifact.** BF16 decode at
+**On Q3_KO experts, the card's configuration since 2026-10-11.** Every card
+under 64 GiB has run Q3_KO experts since `6c3b34f24`, so the figures above are
+the Q2_KO artifact's and these are the current configuration's: one run of the
+same gate on 2026-10-21 at build `fa230fec3`, speculation on, every session in
+every row validated
+(`results/baseline_rtx_3090_24gb_2026-10-21_flash_next.md`).
+
+| KvMode | Ctx | Valid | prefill t/s | decode t/s | Compress | Peak tok |
+|---|--:|:-:|--:|--:|--:|--:|
+| BF16 | 1 (cold) | ✓ | 276.4 | 71.9 | - | 905 |
+| BF16 | 1 (warm) | ✓ | 319.6 | 93.4 | - | 905 |
+| BF16 | 4 | ✓ | 958.0 | 238.3 | - | 3662 |
+| BF16 | 8 | ✓ | 1398.8 | 326.4 | - | 7284 |
+| BF16 | 16 | ✓ | 1855.0 | 342.5 | - | 14554 |
+| C0 | 2 | ✓ | 593.1 | 163.6 | 2.20x | 1850 |
+| C5 | 2 | ✓ | 595.2 | 157.4 | 3.81x | 1850 |
+| C5 | 8 | ✓ | 1511.6 | 309.3 | 3.81x | 7284 |
+| C8 | 2 | ✓ | 576.1 | 132.3 | 4.91x | 1850 |
+| C10 | 2 | ✓ | 577.6 | 106.8 | 5.94x | 1466 |
+| C10 | 8 | ✓ | 1419.9 | 196.5 | 5.90x | 5748 |
+
+One warm session decodes 93.4 t/s and sixteen reach 342.5 t/s aggregate: 68%
+and 63% of the Q2_KO rows, with prefill at ×16 at 81%.
+
+**Against the 4090 Mobile (§3.9, 2026-10-10), same Q2_KO artifact.** BF16 decode at
 ×8 is 477.2 against 108.5 t/s (4.4×), one warm session 138.1 against 34.9, and
 the 3090 adds a ×16 row; prefill at ×4 is 1,570.5 against 793.4.
 
@@ -1254,7 +1365,7 @@ build `c375834c8`, the same day as this one.
   Flash-Next 108.5 vs 543.8 (the 3090 adds a ×16 row). Expert streaming
   is the expected cause (above): a bigger card buys speed, not feasibility.
 - **Compression at C10** is now the same calibration on both cards: 7.03× / 6.43×
-  on the two 35Bs here against the 3090's 7.03× / 6.45×.
+  on the two 35Bs here against the 3090's 7.03× / 6.43×.
 
 **Flash-Next against the 72 GB card** is the same build (`21c36efbd`) but not a
 like-for-like comparison: that card runs Q4_KOEXP experts almost wholly resident
@@ -1264,7 +1375,8 @@ against 1,008.2 there — is the expert tier more than the card.
 **Engine probes.** They were not run in this sweep. The table is the 2026-09-30
 sweep's, build `bf291341c`; the 2026-10-06 sweep on this card
 (`results/sweep_rtx_4090_mobile_16gb_2026-10-06.md`) read Flash-Next 8/8 at 100%
-efficiency and 97% uptake, and the 30B 20/20 at 66% efficiency. Both
+efficiency and 97% uptake, and the 30B 20/20 at 66% efficiency; after the
+2026-10-11 settle fix the 30B reads 100% (§4). Both
 `kv_fragmentation` probes (§2.2) ran after the gates, under the same
 card-to-itself rule:
 
@@ -1559,7 +1671,7 @@ C10 ×2. Prefill at ×8 is 1,051.3 → 1,127.5.
 
 ### 3.10 Short prompts in live service — a short span a step
 
-Under live load rather than the width gate. `3c73da839` lets a prompt of up to
+Under live load rather than the width gate, on 2026-11-23. `3c73da839` lets a prompt of up to
 four short spans (4 × 8 rows on Flash-Next) skip the time-sliced creep. It rides
 whole sweeps a span at a time, the way a tool stencil does, and it is charged no
 long-span scratch at admission (`docs/continuous_fair_waves.md` §3). The figures
@@ -1646,18 +1758,29 @@ The Q8 experts cost no speed: every one stands on the card at either width.
 
 ### 3.12 Qwen4-35B-A3B width ladder
 
-**RTX PRO 5000 Blackwell 72 GB**, Qwen4-35B-A3B at Q8_0, build `e1cc69931`, TCC, 2026-12-25, the gate
-`test_qwen4_35b_batched_forwarding` alone on the card. Prefill and aggregate decode; every row
-validated (`docs/results/gate_qwen4_35b_a3b_2026-12-25.md`).
+**RTX PRO 5000 Blackwell 72 GB**, Qwen4-35B-A3B with Q8_0 experts, all
+resident, int8 mode Precision, build `e1cc69931`, TCC, 2026-12-25, the gate
+`qwen4exp::tests_gate::test_qwen4_35b_batched_forwarding` alone on the card: a
+~700-token prompt and 256 generated tokens a session, sampled decode (§2.2), so
+these rows are not comparable with the greedy rows of §3.6–§3.9. Aggregate
+prefill and aggregate decode; every row validated
+(`results/gate_qwen4_35b_a3b_2026-12-25.md`).
 
 | KV mode | Contexts | Prefill t/s | Decode t/s | Compression |
 |---|---:|---:|---:|---:|
 | BF16 | 1 | 8,678.8 | 293.8 | — |
-| BF16 | 4 | 13,012.7 | 738.8 | — |
-| BF16 | 16 | 12,802.9 | 1,933.3 | — |
+| BF16 | 4 | **13,012.7** | 738.8 | — |
+| BF16 | 8 | 12,971.9 | 1,307.2 | — |
+| BF16 | 16 | 12,802.9 | **1,933.3** | — |
+| C0 | 2 | 12,356.7 | 487.7 | 2.21× |
+| C5 | 2 | 12,367.2 | 450.1 | 4.07× |
 | C5 | 8 | 12,925.7 | 1,148.3 | 4.07× |
+| C8 | 2 | 12,323.9 | 468.0 | 5.35× |
+| C10 | 2 | 12,321.5 | 454.3 | **6.67×** |
 | C10 | 8 | 12,933.1 | 1,189.4 | 6.66× |
-| C10 | 2 | 12,321.5 | 454.3 | 6.67× |
+
+Decode returns 6.6× the single-session rate at sixteen contexts (293.8 →
+1,933.3), and prefill is flat from ×4 to ×16 (12,803–13,013).
 
 ---
 
@@ -1818,9 +1941,10 @@ Two more defects came out of reading the same runs.
 
 ### Validation at extreme width under maximum compression
 
-Qwen3.6-35B-A3B's width ladder fails its 100% threshold at the two widest C10
+On the RTX PRO 5000 72 GB in the 2026-09-03 sweep, Qwen3.6-35B-A3B's width
+ladder fails its 100% threshold at the two widest C10
 rungs: **31/32 sessions at ×32 and 61/64 at ×64**. Throughput is healthy at both
-(6,519.6 / 973.9 and 6,645.6 / 1,144.9 t/s), and the same model passes every
+(prefill / aggregate decode 6,519.6 / 973.9 and 6,645.6 / 1,144.9 t/s), and the same model passes every
 depth rung and every narrower width rung. Its sibling Qwen3.5-35B-A3B passes the
 same ×32 and ×64 C10 rungs outright.
 
@@ -1837,10 +1961,11 @@ sessions in sixty-four; it stays open, recorded as not reproduced.
 
 ### Compression ratios moved between the two sweeps, in both directions
 
-The width tables keep the **higher** ratio of the two sweeps, which for most
-models is the first sweep's. So their `Compress` cells overstate what the
-2026-09-13 build achieves at the top of the ladder on those models, and the
-difference is recorded here rather than absorbed by the maximum:
+The width tables of earlier revisions kept the **higher** ratio of the
+2026-09-03 and 2026-09-13 sweeps on the RTX PRO 5000 72 GB, which for most
+models was the first sweep's. Today's width tables are the 2026-10-10
+calibration (§3.6 *Width*, §3.8, §3.9), and this table is the record of that
+earlier movement:
 
 | Model | C10, 09-03 → 09-13 | C8, 09-03 → 09-13 |
 |---|---:|---:|
@@ -1848,7 +1973,7 @@ difference is recorded here rather than absorbed by the maximum:
 | Llama-3.2-3B | 4.63× → 4.34× | 3.90× → 3.95× |
 | Qwen3-8B | 6.21× → 5.85× | 4.85× → 4.85× |
 | Qwen3.5-9B | 6.29× → 5.87× | 4.96× → 4.91× |
-| Qwen3.5-35B-A3B | 7.10–7.14× → 6.20–6.23× | 5.40× → 5.13× |
+| Qwen3.5-35B-A3B | 7.09–7.14× → 6.20–6.23× | 5.40× → 5.13× |
 | Qwen3.6-35B-A3B | 6.65–6.68× → 6.04–6.06× | 5.18× → 5.04× |
 | Qwen3.8-Flash-Next | 6.89–6.93× → 6.73–6.75× | 5.43× → 5.43× |
 | **Qwen3.8-27B** | **5.44–5.45× → 5.56×** | **4.53× → 4.77×** |
@@ -1933,7 +2058,7 @@ What this document has not measured, and what it would take to measure it, is
 ## 5. Provenance
 
 Every row measured in each sweep — including the ones the tables above omit —
-is beside this file, one TSV per sweep, all with the columns `test, label,
+is in `results/`, one TSV per sweep, all with the columns `test, label,
 depth, prompt_tokens, mode, int8, contexts, valid, prefill_tps, decode_tps,
 quantized_pct, compress, peak_tokens`, scraped from the run logs:
 
@@ -1948,12 +2073,17 @@ quantized_pct, compress, peak_tokens`, scraped from the run logs:
 | `performance_rtx_3090_24gb_rows_2026-09-30.tsv` | RTX 3090 · 2026-09-30 — Flash-Next gate only, build `e596fad8d` | 10 |
 | `performance_rtx_3090_24gb_rows_2026-10-04.tsv` | RTX 3090 · 2026-10-04 — width gate sweep, build `8d061e4fc` (baseline: `baseline_rtx_3090_24gb_2026-10-04.md`) | 188 |
 | `performance_rtx_3090_24gb_rows_2026-10-04_live_dispatch.tsv` | RTX 3090 · 2026-10-04 — width gate sweep, live MoE dispatch (`moe_live_dispatch_rtx_3090_24gb_2026-10-04.md`) | 188 |
-| `performance_rtx_3090_24gb_rows_2026-10-05.tsv` | RTX 3090 · 2026-10-05 — width gate sweep, build `5776799ac`; §3.8 (`sweep_rtx_3090_24gb_2026-10-05.md`) | 193 |
+| `performance_rtx_3090_24gb_rows_2026-10-05.tsv` | RTX 3090 · 2026-10-05 — width gate sweep, build `5776799ac` (`sweep_rtx_3090_24gb_2026-10-05.md`) | 193 |
 | `performance_rtx_4090_mobile_16gb_rows_2026-10-10.tsv` | RTX 4090 Mobile · 2026-10-10 — width gate sweep, build `21c36efbd`; §3.9 (`sweep_rtx_4090_mobile_16gb_2026-10-10.md`) | 192 |
+| `performance_rtx_3090_24gb_rows_2026-10-21_flash_next.tsv` | RTX 3090 · 2026-10-21 — Flash-Next gate only, Q3_KO experts, build `fa230fec3`; §3.8 (`baseline_rtx_3090_24gb_2026-10-21_flash_next.md`) | 11 |
 
-The 72 GB width cells of §3.6 *Width* and §3.7 are not rows of these files: they
-are in `sweep_rtx_pro_5000_72gb_2026-10-10_main.md` and
-`sweep_rtx_pro_5000_72gb_2026-11-10.md`. The 2026-09-15 files list gates in sweep order, which puts
+The 72 GB width cells of §3.6 *Width* and §3.7 are not rows of these files. Of
+the 2026-10-10 cells, `sweep_rtx_pro_5000_72gb_2026-10-10_main.md` carries each
+gate's best prefill, best decode and best compression and its ×1 and
+widest-point decode; the other 2026-10-10 cells are recorded only here. The
+2026-11-10 cells are in `sweep_rtx_pro_5000_72gb_2026-11-10.md`, and §3.12's
+rows in `gate_qwen4_35b_a3b_2026-12-25.md`. §3.8's 2026-10-10 ladders are in
+`sweep_rtx_3090_24gb_2026-10-10.md`, which has no TSV. The 2026-09-15 files list gates in sweep order, which puts
 Llama-2-7B before Qwen3-8B and Qwen3.8-27B before Qwen3-30B-A3B. The 3090 and
 4090 Mobile TSVs hold the width-sweep axis only — their `depth` column is blank
 and `prompt_tokens` is `~700`, the gate's fixed prompt. The 4090 Mobile's engine
@@ -1971,6 +2101,7 @@ command in its test's `#[ignore]` attribute.
 | §3.6 Width, §3.7 | `test_parallel_batched_forwarding*` (72 GB) |
 | §3.8 | `test_parallel_batched_forwarding*` and `kv_fragmentation::{qwen3_30b_a3b_q4, qwen36_35b_a3b_q4, qwen38_flash_next}` (RTX 3090) |
 | §3.9 | `test_parallel_batched_forwarding*` (RTX 4090 Mobile, 2026-10-10) and `kv_fragmentation::{qwen3_30b_a3b_q4, qwen38_flash_next}` (RTX 4090 Mobile, 2026-09-30) |
+| §3.12 | `qwen4exp::tests_gate::test_qwen4_35b_batched_forwarding` (72 GB, 2026-12-25) |
 
 All runs, in every sweep and on all three cards, were strictly sequential — one
 `cargo test` invocation per model, so exactly one model was ever resident and no
@@ -2056,9 +2187,9 @@ llama.cpp CUDA, pp512 / tg128, batch 1, f16 KV unless stated:
 | *RTX PRO 6000 Blackwell* | llama.cpp, FA on | Q4_K_M | f16 | tg128 | — | 464.85 | E10 |
 | *RTX PRO 6000 Blackwell Max-Q* | llama.cpp | Q4_K_M | f16 | pp8096 / tg128 | 16,879.10 | 426.27 | E11 |
 | *RTX 4090 Laptop 16 GB* — ***Llama-3.2-1B*** (low trust) | LocalScore (llamafile) | Q4_K_M | n/s | not stated | 11,965 | 207 | E12 |
-| RTX 3090 **(ours, §3.8)** | this engine, F16 ×1 / C8 ×10 (no flash-attn) | Q4_K_M | F16 / C8 | ~700-tok prompt | 10,508.9 / 9,966.1 | 183.4 / 789.1 | — |
-| RTX 4090 Mobile **(ours, §3.9)** | this engine, F16 ×1 / C8 ×10 | Q4_K_M | F16 / C8 | ~700-tok prompt | 13,319.6 / 14,240.2 | 138.5 / 688.7 | — |
-| RTX PRO 5000 **(ours, §3.7)** | this engine, C0 ×1 / C8 ×10 | Q4_K_M | C0 / C8 | ~700-tok prompt | 20,789.1 / 25,512.0 | 191.2 / 1,152.2 | — |
+| RTX 3090 **(ours, §3.8)** | this engine, F16 ×1 / C8 ×10 (no flash-attn) | Q4_K_M | F16 / C8 | ~700-tok prompt | 10,508.9 / 9,966.1 | 183.4 / 789.1 (aggregate) | — |
+| RTX 4090 Mobile **(ours, §3.9)** | this engine, F16 ×1 / C8 ×10 | Q4_K_M | F16 / C8 | ~700-tok prompt | 13,319.6 / 14,240.2 | 138.5 / 688.7 (aggregate) | — |
+| RTX PRO 5000 **(ours, §3.7)** | this engine, C0 ×1 / C8 ×10 | Q4_K_M | C0 / C8 | ~700-tok prompt | 20,789.1 / 25,512.0 | 191.2 / 1,152.2 (aggregate) | — |
 
 No source measured Llama-3.2-3B on an RTX 3090.
 
@@ -2092,7 +2223,8 @@ three card classes:
 
 Batched: *RTX 5090*, vLLM 0.12, NVFP4 weights, 8 concurrent — aggregate decode
 411 t/s at 8K and 232 t/s at 16K (E23). Ours at ×1 / widest: RTX 3090
-4,914.3 / 85.6 and C8 ×10 383.8 aggregate; RTX 4090 Mobile 5,938.5 / 63.0 and C8
+4,914.3 / 85.6 and C8 ×10 383.8 aggregate; RTX 4090 Mobile 5,651.7 / 60.5 on
+the same unbatched BF16 row (5,938.5 / 63.0 at F16) and C8
 ×10 308.4 aggregate; RTX PRO 5000 9,717.2 / 102.2 and C8 ×10 622.3 aggregate
 (Q6_K weights, ~700-token prompt).
 
@@ -2116,9 +2248,9 @@ RTX 4090 Mobile 6,983.6 / 74.4; RTX PRO 5000 10,192.3 / 199.8.
 | *RTX 5090* | vLLM, NVFP4 | NVFP4 | **fp8** | 1 / 4 / 16 concurrent | — | 67 / 326 / 579 aggregate | E31 |
 | *RTX PRO 6000 Blackwell* | vLLM 0.27.1 | FP8 | bf16 | 262,144 max | — | 46.8; 62.2 **MTP** | E32 |
 | *RTX PRO 5000 **48 GB*** | vLLM | FP8 | bf16 | 200K | — | "approximately 80" (sub-version unstated) | E33 |
-| RTX 3090 **(ours, §3.8)** | this engine, BF16 ×1 / C10 ×10 | Q6_K/Q8 | BF16 / C10 | ~700-tok prompt | 1,854.7 / 2,007.6 | 70.8 / 341.6 | — |
+| RTX 3090 **(ours, §3.8)** | this engine, BF16 ×1 / C10 ×10 | Q6_K/Q8 | BF16 / C10 | ~700-tok prompt | 1,854.7 / 2,007.6 | 70.8 / 341.6 (aggregate) | — |
 | RTX 4090 Mobile **(ours, §3.9)** | this engine, BF16 ×1 / BF16 ×4 / C10 ×10 | Q6_K/Q8 | BF16 / C10 | ~700-tok prompt | 1,259.1 / 2,318.9 / 2,225.6 | 8.2 / 219.7 / 79.7 (aggregate at ×4, ×10) | — |
-| RTX PRO 5000 **(ours, §3.7)** | this engine, BF16 ×1 / C10 ×40 | Q6_K/Q8 | BF16 / C10 | ~700-tok prompt | 3,282.2 / 3,420.7 | 75.4 / 734.3 | — |
+| RTX PRO 5000 **(ours, §3.7)** | this engine, BF16 ×1 / C10 ×40 | Q6_K/Q8 | BF16 / C10 | ~700-tok prompt | 3,282.2 / 3,420.7 | 75.4 / 734.3 (aggregate; 469.2 on 2026-11-10, §3.7) | — |
 
 ### 6.4 Mid-size MoE models
 
@@ -2138,7 +2270,7 @@ RTX 4090 Mobile 6,983.6 / 74.4; RTX PRO 5000 10,192.3 / 199.8.
 | *RTX PRO 6000 Blackwell* | vLLM (*Coder*) | AWQ | none | **fp8** | 8K, ~400 concurrent | — | 8,425 aggregate | E36 |
 | RTX 3090 **(ours, §3.8)** | this engine, BF16 ×1 / BF16 ×10 / Q8_0 ×20 | Q4_K_M | expert cache | BF16 / Q8_0 | ~700-tok prompt | 4,117.2 / 6,821.5 / 6,671.8 | 69.9 / 400.5 / 377.7 aggregate | — |
 | RTX 4090 Mobile **(ours, §3.9)** | this engine, BF16 ×1 / Q8_0 ×20 | Q4_K_M | experts streamed | BF16 / Q8_0 | ~700-tok prompt | 1,807.3 / 6,139.1 | 26.7 / 299.6 aggregate | — |
-| RTX PRO 5000 **(ours, §3.7)** | this engine, BF16 ×1 / BF16 ×10 / Q8_0 ×20 | Q4_K_M | expert cache | BF16 / Q8_0 | ~700-tok prompt | 10,450.6 / 16,966.7 / 16,668.1 | 136.6 / 939.2 / 874.3 aggregate | — |
+| RTX PRO 5000 **(ours, §3.7)** | this engine, BF16 ×1 / BF16 ×10 / Q8_0 ×20 | Q4_K_M | expert cache | BF16 / Q8_0 | ~700-tok prompt | 10,450.6 / 16,966.7 / 16,668.1 | 136.6 (147.0 on the ladder's second, warm ×1 row, §3.7) / 939.2 / 874.3 aggregate | — |
 
 No source ran Qwen3-30B-A3B with its experts offloaded on a 16 GB card.
 
@@ -2159,9 +2291,9 @@ No source ran Qwen3-30B-A3B with its experts offloaded on a 16 GB card.
 | *RTX 5090* | 3.6 | NInfer (C++/CUDA), MTP3 | INT group-64 | none | INT8 group-64 | 8,192 generated; C=1 / 2 / 4 / 8 | — | 593.0 / 877.7 / 1,166.0 / 1,313.8 aggregate | E86 |
 | *RTX PRO 6000 Blackwell* | 3.5 | vLLM | FP8 | none | full | 1K / 256K; 10 concurrent | 34,509 peak | 160.3 / 97.7; 598.5 aggregate | E47 |
 | *RTX PRO 6000 Blackwell* | 3.6 | vLLM | FP8 | none | full | 1K / 32K / 256K; 5 concurrent | 41,105 | 196.4 / 183 / 116.3; 449.0 aggregate | E48 |
-| RTX 3090 **(ours, §3.8)** | 3.5 / 3.6 | this engine, BF16 ×1 / C10 ×16 | Q6_K | expert cache | BF16 / C10 | ~700-tok prompt | 1,610.8 / 1,094.2 (×1) | 78.1 / 228.0 (×1); 1,228.8 / 1,346.3 (×16) | — |
-| RTX 4090 Mobile **(ours, §3.9)** | 3.5 / 3.6 | this engine, BF16 ×1 / C10 ×16 | Q6_K | experts streamed | BF16 / C10 | ~700-tok prompt | 571.4 / 439.1 (×1) | 24.2 / 71.6 (×1); 330.8 / 336.7 (×16) | — |
-| RTX PRO 5000 **(ours, §3.7)** | 3.5 / 3.6 | this engine, BF16 ×1 / C10 ×64 | Q6_K | expert cache | BF16 / C10 | ~700-tok prompt | 11,034.6 / 10,582.4 (×1) | 230.2 / 476.6 (×1); 2,869.9 / 2,761.0 (×64) | — |
+| RTX 3090 **(ours, §3.8)** | 3.5 / 3.6 | this engine, BF16 ×1 / C10 ×16 | Q6_K | expert cache | BF16 / C10 | ~700-tok prompt | 1,610.8 / 1,094.2 (×1) | 78.1 / 228.0 (×1); 1,228.8 / 1,346.3 (×16, aggregate) | — |
+| RTX 4090 Mobile **(ours, §3.9)** | 3.5 / 3.6 | this engine, BF16 ×1 / C10 ×16 | Q6_K | experts streamed | BF16 / C10 | ~700-tok prompt | 571.4 / 439.1 (×1) | 24.2 / 71.6 (×1); 330.8 / 336.7 (×16, aggregate) | — |
+| RTX PRO 5000 **(ours, §3.7)** | 3.5 / 3.6 | this engine, BF16 ×1 / C10 ×64 | Q6_K | expert cache | BF16 / C10 | ~700-tok prompt | 11,034.6 / 10,582.4 (×1) | 230.2 / 476.6 (×1); 2,869.9 / 2,761.0 (×64, aggregate, 2026-10-10; 1,782.5 / 2,263.8 on 2026-11-10, §3.7) | — |
 
 ### 6.5 Large MoE models with expert offload
 
@@ -2184,9 +2316,10 @@ Qwen3.8-Flash-Next is 125B + 51B n-gram + 4B MTP, 6B active** (§3.1, E60).
 | *RTX 5090* | Core Ultra 9 285K, 64 GB, PCIe 5 x16 | Strata 0.1.29 (d6708a4) | IQ2_XS | 17,463 expert slots (23.4 GiB, 71% of the experts) in VRAM, misses on the CPU | INT8 | 4K / 32K / 128K | 4,269.8 / 5,543.2 / 5,778.7 | 179.4 / 175.7 / 165.0 (**MTP**) | E91 |
 | *RTX 5070 12 GB* | Ryzen 5 7600, 64 GB DDR5-5200 | Strata 0.1.36 | Q2_0 / IQ3_S | ~4.8 GiB expert cache (14% of the experts) in VRAM, misses on the CPU | n/s | 4K answers, 32K prompt | 2,650 / 1,620 | 94 / 53 (**MTP**) | E90 |
 | *RTX 5070 12 GB* | same | Strata 0.1.36, HTTP server, 4 concurrent | Q2_0 | same | n/s | 32K | — | 63.1 aggregate (70.7 for the same four requests run one at a time) | E92 |
-| RTX 3090 **(ours, §3.8)** | i7-10700K, 64 GB | this engine, BF16 ×1 warm / BF16 ×8 / C10 ×8 | Q2_KO experts | experts streamed VRAM→pinned RAM | BF16 / C10 | ~700-tok prompt | 556.5 / 2,051.7 / 2,078.9 | 138.1 / 477.2 / 361.6 (**MTP**) | — |
-| RTX 4090 Mobile **(ours, §3.9, `21c36efbd`)** | Core Ultra 9 185H, 32 GB | this engine, BF16 ×1 cold / ×1 warm / ×8 / C5 ×8 / C10 ×8 | Q2_KO experts | experts streamed VRAM→RAM→NVMe | BF16 / C5 / C10 | ~700-tok prompt | 145.4 / 269.1 / 1,127.5 / 1,127.6 / 1,128.7 | 33.4 / 34.9 / 108.5 / 107.9 / 101.3 (**MTP**) | — |
-| RTX PRO 5000 **(ours, §3.6)** | Ryzen 9 9950X3D, 189 GB | this engine, ×1 warm / ×8 | Q4_KOEXP | expert cache, mostly resident (20.6–24.6K of 25,088 experts, misses from pinned RAM) | BF16 | ~700-tok prompt | 4,970.0 / 7,164.4 | 308.2 / 1,272.8 (**MTP**) | — |
+| RTX 3090 **(ours, §3.8)** | i7-10700K, 64 GB | this engine, BF16 ×1 warm / BF16 ×8 / C10 ×8 | Q2_KO experts | experts streamed VRAM→pinned RAM | BF16 / C10 | ~700-tok prompt | 556.5 / 2,051.7 / 2,078.9 | 138.1 / 477.2 / 361.6 (**MTP**; ×8 aggregate; 2026-10-10, `c375834c8`) | — |
+| RTX 3090 **(ours, §3.8, Q3_KO, 2026-10-21, `fa230fec3`)** | i7-10700K, 64 GB | this engine, BF16 ×1 warm / BF16 ×8 / C10 ×8 | Q3_KO experts, the card's configuration since 2026-10-11 | experts streamed VRAM→pinned RAM | BF16 / C10 | ~700-tok prompt | 319.6 / 1,398.8 / 1,419.9 | 93.4 / 326.4 / 196.5 (**MTP**; ×8 aggregate) | — |
+| RTX 4090 Mobile **(ours, §3.9, `21c36efbd`)** | Core Ultra 9 185H, 32 GB | this engine, BF16 ×1 cold / ×1 warm / ×8 / C5 ×8 / C10 ×8 | Q2_KO experts | experts streamed VRAM→RAM→NVMe | BF16 / C5 / C10 | ~700-tok prompt | 145.4 / 269.1 / 1,127.5 / 1,127.6 / 1,128.7 | 33.4 / 34.9 / 108.5 / 107.9 / 101.3 (**MTP**; ×8 aggregate) | — |
+| RTX PRO 5000 **(ours, §3.6, 2026-11-10, `3e51cb8c0`, best of three)** | Ryzen 9 9950X3D, 189 GB | this engine, ×1 warm / ×8 | Q4_KOEXP | expert cache, mostly resident (20.6–24.6K of 25,088 experts, misses from pinned RAM) | BF16 | ~700-tok prompt | 4,970.0 / 7,164.4 | 308.2 / 1,272.8 (**MTP**; ×8 aggregate) | — |
 | RTX PRO 5000 **(ours, Strata's workload, 2026-10-10)** | same | this engine through `ConversationEngine` (`kv_fragmentation::qwen38_flash_next_strata`), ×1 median of 3 | Q4_KOEXP | same | C5 | 4K / 32K / 128K | 6,019.5 / 5,397.9 / 4,776.9 | 156.6 / 152.5 / 141.6 (**MTP**, ceiling 4) | — |
 | RTX PRO 5000 **(ours, Strata's workload, 2026-11-10)** | same | the same, `3e51cb8c0` | Q4_KOEXP | same | C5 | 4K / 32K / 128K | 5,794.4 / 5,228.2 / 4,065.2 | 168.4 / 159.1 / 125.3 (**MTP**, ceiling 4) | — |
 | RTX PRO 5000 **(ours, Strata's workload, forward, 2026-11-10)** | same | the model's batched forward (`strata_bench_single_session`), ×1 median of 3 | Q4_KOEXP | same | BF16 | 4K / 32K / 128K | 6,064.3 / 5,249.3 / 4,273.2 | 146.6 / 167.2 / 113.6 (**MTP**, ceiling 4; fastest run 181.9 at 4K) | — |
@@ -2199,12 +2332,12 @@ sits in VRAM and how misses are served:
 
 | Engine | GPU, host | Experts in VRAM | Misses served by | Decode ×1 t/s | Ref |
 |---|---|---|---|---:|---|
-| Strata 0.1.26 | RTX 5070 12 GB (PCIe 5.0), Ryzen 5 7600, 64 GB DDR5-5200 | ~3,500 slots, 4.8 GiB, 14% | CPU, from pinned RAM | 93.0 (4K) | E90 |
-| this engine | RTX 3090 24 GB, i7-10700K, 64 GB, PCIe 3.0 | 8,677 → 11,772 slots, 11.2 → 15.2 GiB, 36–49% | PCIe upload | 138.1 (warm, ~700-token prompt) | I18 |
+| Strata 0.1.36 | RTX 5070 12 GB (PCIe 5.0), Ryzen 5 7600, 64 GB DDR5-5200 | ~3,500 slots, 4.8 GiB, 14% | CPU, from pinned RAM | 94 (4K answers, 32K prompt) | E90 |
+| this engine | RTX 3090 24 GB, i7-10700K, 64 GB, PCIe 3.0 | 8,677 → 11,772 slots, 11.2 → 15.2 GiB, 36–49% | PCIe upload | 138.1 (warm, ~700-token prompt; 2026-10-10, Q2_KO) | I18 |
 | Strata 0.1.26 | RTX 3090 24 GB (one of two in the host; PCIe Gen4 x16, 23–26 GB/s probed), EPYC 7453, 165 GiB | IQ3_XXS experts (43 GB, ~1.75 MB a slot), share not stated | CPU, from pinned RAM | 93.0 (1K) / 89.2 (4K) / 90.6 (32K) / 79.3 (128K), draft acceptance 0.74 | E93 |
 | Strata 0.1.29 | RTX 5090 32 GB, Core Ultra 9 285K, 64 GB | 17,463 slots, 23.4 GiB, 71% | CPU, from pinned RAM | 179.4 (4K) | E91 |
 
-Our 3090 decodes 48% faster than the 5070 (138.1 against 93.0) with about three
+Our 3090 decodes 47% faster than the 5070 (138.1 against 94) with about three
 times its resident share, on a quarter of its link bandwidth: the 5070 is a PCIe
 5.0 card on a Ryzen 5 7600 with DDR5-5200, our 3090 a PCIe 3.0 card on an
 i7-10700K with DDR4, with a different miss path (CPU compute from pinned RAM
@@ -2233,7 +2366,7 @@ remaining gap is the cost of a verify step, not the drafter: our MTP head commit
 2.7–3.2 tokens a step on these prompts against Strata's ~2.7 (its `engine.log`),
 and a step costs us 17.1–19.3 ms against its ~14–15. Its prompt-lookup ("suffix")
 drafter fired 0–3 times per 256-token answer there and is not what separates the
-two. The 295.2 above is our story-rewrite row, a different and easier task for the
+two. The 308.2 above is our story-rewrite row, a different and easier task for the
 drafter, and is not comparable to the 179.4. Our ×8 aggregate on the PRO 5000 is
 1,272.8; Strata publishes no 4-bit row (its largest, IQ3_S, is 50 GB) and no
 batched run on a Blackwell card.
@@ -2242,9 +2375,11 @@ batched run on a Blackwell card.
 so no row compares the two engines on it. The nearest is Strata's own RTX 3090
 24 GB (E93): the same card, with a Gen4 link, 2.0× ours, an EPYC 7453 host and
 3-bit experts. Its experts are ~30% larger than ours, so the same VRAM holds a
-smaller share of them than our 36–49%. We decode 138.1 against its 93.0 at 1K and
+smaller share of them than our 36–49%. On Q2_KO experts (2026-10-10) we decode
+138.1 against its 93.0 at 1K and
 90.6 at 32K (+48% and above), while its prefill is 869.7 at 1K and 2,160.4 at 32K
-against our 556.5. The card, the quant class and MTP match; the bus (Gen4 against
+against our 556.5; on 3-bit Q3_KO experts (2026-10-21) we decode 93.4 and
+prefill 319.6. The card, the quant class and MTP match; the bus (Gen4 against
 Gen3), the host (EPYC against an i7-10700K), the prompt (ours ~700 tokens) and the
 miss path (CPU compute against PCIe upload) differ.
 
@@ -2280,7 +2415,7 @@ Engine-level KV quantization, with the same setup measured with and without it:
 | custom engine (NInfer) | INT8 → E8 4-bit | Qwen3.8-27B | RTX 4090 24 GB | 262K | 134.2 decode | 126.6 decode | E70 |
 | ExLlamaV2 | FP16 → Q4 / Q8 | Llama-3-8B | not stated | 20K | 36.24 | Q4 24.06; Q8 25.07 | E71 |
 | vLLM | BF16 → FP8 | Llama-3.1-8B | *H100* (reference) | ~20K in / 2K out, 8 concurrent | 450.3 out tok/s | 517.5 (+14.9%); "2x KV-cache capacity" | E72 |
-| vLLM TurboQuant | k8v4 / 3-bit | Qwen3-30B-A3B-2507 | *2× H100* (reference) | up to 256K, load | BF16 = 100% | 80% / 73% of BF16 throughput; FP8 ≈ BF16 | E73 |
+| vLLM TurboQuant | k8v4 / 3-bit | Qwen3-30B-A3B-2507 | *2× H100* (reference) | up to 256K, load | BF16 = 100% | 80% (k8v4) / 73% (3bit-nc) of BF16 throughput, and 75% / 66% on Llama-3.3-70B on 4× H100; capacity 2.4× (k8v4) to 3.4× (4bit-nc); FP8 ≈ BF16 | E73 |
 | TensorRT-LLM vs vLLM | FP8 / INT8 | Llama-3.1-8B | *H100 PCIe* (reference) | up to 256/512 batch | BF16 | TRT-LLM up to 1.09× (prefill-heavy), 1.45× (decode-heavy); vLLM FP8 "did not improve throughput" | E74 |
 | NVFP4 KV (TRT Model Optimizer) | FP8 → NVFP4 | Qwen3-Coder-480B | Blackwell (reference) | — | FP8 | "up to 50%" less memory than FP8; "up to 3x better TTFT" | E75 |
 | SGLang | BF16 → FP4 | 235B+ models | n/s | — | — | "~3.56× more tokens than BF16" | E76 |
@@ -2324,30 +2459,39 @@ figures, not a controlled comparison.
   published partial-offload runs on 12–16 GB cards reach 38.9 (RTX 3060 12 GB,
   `--n-cpu-moe 24`, E43), and a 16 GB card fully resident at a 10.88 GB quant
   121 (E44). At ×16 ours reaches 330.8–336.7 aggregate.
-- **Flash-Next at one session now leads Strata at an equal expert footprint, and
-  trails it on Blackwell; its width leads every published run.** Strata decodes
-  93–94 t/s on a 12 GB RTX 5070 (PCIe 5.0) at Q2_0 with 14% of the experts in VRAM
+- **Flash-Next at one session leads Strata at an equal 2-bit expert footprint,
+  is level with it at 3-bit, and trails it on Blackwell; its width leads every
+  published run.** Strata decodes
+  94 t/s on a 12 GB RTX 5070 (PCIe 5.0) at Q2_0 with 14% of the experts in VRAM
   (E90), against our 138.1 at ×1 on the PCIe 3.0 RTX 3090 with 36–49% of ours
-  resident — 2-bit experts of the same size on both, MTP on both, a quarter of the
+  resident (2026-10-10, Q2_KO) — 2-bit experts of the same size on both, MTP on
+  both, a quarter of the
   link bandwidth (§6.5). On the same card, a PCIe Gen4 RTX 3090 with an EPYC host,
-  Strata decodes 93.0 at 1K and 90.6 at 32K on larger 3-bit experts (E93). Its
-  prefill is 2,650 on the 5070 and 869.7–2,160.4 on that 3090, against our 556.5.
+  Strata decodes 93.0 at 1K and 90.6 at 32K on larger 3-bit experts (E93), against
+  our 93.4 on the Q3_KO experts the 3090 has run since 2026-10-11 (2026-10-21,
+  §3.8). Its
+  prefill is 2,650 on the 5070 and 869.7–2,160.4 on that 3090, against our 556.5
+  on Q2_KO and 319.6 on Q3_KO.
   **On its own 5090 workload, rebuilt and run through our engine on the 72 GB
   Blackwell card, we decode 141.6–168.4 t/s against its 165.0–179.4** (§6.5, *The
-  Blackwell pair*): the like-for-like single-session row, and we trail it by
+  Blackwell pair*), the best median of either bench on either build at each
+  length: the like-for-like single-session row, and we trail it by
   5–14%, median against median, on step cost rather than drafting, while
-  prefilling faster at 4K. The
+  prefilling faster at 4K; the 2026-11-10 engine alone reads 125.3–168.4, 6–24%
+  behind. The
   llama.cpp runs are far behind both: 15 t/s on an RTX 3090 with 128 GB of host
   RAM (E51, UD-Q4_K_XL, q8_0 KV at a 130K context) and 27.5–29 on an RTX 5080
   16 GB (E51) and 48.02 on an RTX 5090 (E52). Our 138.1 on the 3090 is above all
-  of them, on Q2_KO experts and a ~700-token prompt. The one published Flash-Next
+  of them, on Q2_KO experts and a ~700-token prompt, and so is its 93.4 on Q3_KO.
+  The one published Flash-Next
   aggregate on a single card is Strata's 63.1 at four sessions, below its own 70.7
-  one at a time (E92); ours is 361.6 at C10 ×8 on the 3090 and 107.9 at C5 ×8 on
-  the 16 GB laptop. On the 72 GB card our 295.2 t/s at ×1 with MTP (the story
-  rewrite) is above the RTX PRO 6000's published 100 without MTP and 170 with it
+  one at a time (E92); ours is 361.6 at C10 ×8 on the 3090 (Q2_KO; 196.5 on Q3_KO)
+  and 107.9 at C5 ×8 on
+  the 16 GB laptop. On the 72 GB card our 308.2 t/s at ×1 with MTP (the story
+  rewrite, 2026-11-10; 295.2 on 2026-10-10) is above the RTX PRO 6000's published 100 without MTP and 170 with it
   (E53, on an unstated artifact and task), and our ×8 aggregate is 1,272.8.
 - **Quantized KV and decode depth.** llama.cpp's q8_0 KV costs Qwen3-8B 18% of
-  decode at 8K and 45% at 64K (E64, A100); our C10 costs 3–31% at 32K and
+  decode at 8K and 45% at 64K (E64, A100); our C10 costs 0–31% at 32K and
   19–51% at 128K (§3.5) at 4.6–7.6× compression, against q8_0's ~1.9×. Both
   engines pay for quantized reads as the cache deepens; no source measured a
   4–7× KV format with its throughput on these cards. Since April 2026
@@ -2612,15 +2756,15 @@ one; community posts are dated by their thread.
   commit d6708a4aae15b4860000d54c8af9e84d684bce09; IQ2_XS, MTP `--spec 4`,
   greedy, 256 output tokens, median of 3.
   https://github.com/Niko1221/Strata/tree/main/bench/results/2026-09-30-community-rtx-5090
+- **E92** — Niko1221, Strata `docs/BATCHING.md`: RTX 5070 12 GB, Q2_0, 32K,
+  `"parallel": 4` → 63.1 t/s total against 70.7 one request at a time.
+  https://github.com/Niko1221/Strata/blob/main/docs/BATCHING.md
 - **E93** — Niko1221/Strata `bench/results/2026-09-29-rtx3090-epyc-milan`
   (issue #165), Strata v0.1.26 at ac8b251: IQ3_XXS on one RTX 3090 (2× 3090,
   EPYC 7453, 165 GiB, PCIe Gen4 x16 reported, 23–26 GB/s probed), int8 KV, MTP,
   median of 3. Decode 93.0 / 89.2 / 90.6 / 79.3 / 67.3 and prefill 869.7 /
   1,772.2 / 2,160.4 / 2,173.6 / 1,725.6 at 1K / 4K / 32K / 128K / 262K.
   https://github.com/Niko1221/Strata/tree/main/bench/results/2026-09-29-rtx3090-epyc-milan
-- **E92** — Niko1221, Strata `docs/BATCHING.md`: RTX 5070 12 GB, Q2_0, 32K,
-  `"parallel": 4` → 63.1 t/s total against 70.7 one request at a time.
-  https://github.com/Niko1221/Strata/blob/main/docs/BATCHING.md
 
 ---
 
@@ -2640,10 +2784,9 @@ section beside the existing ones rather than overwriting them.
   gets §3.2–§3.6's depth axis. The interesting row is Flash-Next with its experts
   streamed: whether QSA's flat curve (§3.3) holds when the step is dominated by
   expert uploads rather than resident expert work.
-- **The Qwen3-30B probe's efficiency shortfall** (§4, *The 30B engine probe
-  holds ground that is not KV*). Bisect the compaction errors the 2026-09-30 run
-  logged against the earlier runs that did not, then establish whether they
-  account for the 43%.
+- **The Qwen3-30B probe in a sweep after the 2026-10-11 settle fix** (§4, *The
+  30B engine probe holds ground that is not KV*), which read 100% worst
+  sustained on two runs.
 - **DeepSeek-V4-Flash.** Never run on this card; whether its width ladder runs
   through the expert cache's streaming tiers at 16 GB is unmeasured.
 
@@ -2658,9 +2801,10 @@ section beside the existing ones rather than overwriting them.
 
 ### 7.3 Runnable — RTX PRO 5000 Blackwell 72 GB
 
-- **A re-sweep of the width gates on a current build.** The newest 72 GB width
-  rows are from 2026-10-10, and only Flash-Next's from 2026-11-10 (§3.6 *Width*,
-  §3.7). Flash-Next shows what a build can move: on the 16 GB card its hot-path
+- **A re-sweep of the width gates on a current build.** The newest full 72 GB
+  width sweep is 2026-10-10; 2026-11-10 re-ran Flash-Next's ladder and the other
+  gates' widest rows (§3.6 *Width*, §3.7), and 2026-12-25 added Qwen4-35B-A3B
+  (§3.12). Flash-Next shows what a build can move: on the 16 GB card its hot-path
   changes — hyper-connection kernels, a once-quantized MoE input, the head's
   mix — raised its gate prefill by 32–46% (BF16 ×4 430.7 → 627.0 t/s, build
   `9be7b182c` against `a475e852c`).

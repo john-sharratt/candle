@@ -114,8 +114,8 @@ and glue together, and the machinery around one wave.
 
 ## Recurrent (DeltaNet) models
 
-The hybrid Qwen3.5/3.6/3.8 lineage, whose recurrent state has to be saved,
-forked and rewound like KV.
+The hybrid Qwen3.5/3.6/3.8 lineage and Qwen4-35B-A3B, the model the daemons
+run, whose recurrent state has to be saved, forked and rewound like KV.
 
 | Doc | Covers |
 |---|---|
@@ -123,7 +123,7 @@ forked and rewound like KV.
 | [`deltanet_timeline.md`](deltanet_timeline.md) | **Implemented.** One state buffer per layer with a timeline of rows, and a partial accept that picks a row (replacing the verify stash). |
 | [`recurrent_state_behavioural_tests.md`](recurrent_state_behavioural_tests.md) | The behavioural test catalogue for conversational memory on a recurrent stack. |
 | [`progressive_yarn.md`](progressive_yarn.md) | **Built.** A per-slot RoPE schedule for every model. |
-| [`qwen4_35b_a3b.md`](qwen4_35b_a3b.md) | Qwen4-35B-A3B for the NPC cast: its geometry, the loader gaps and the order of work. |
+| [`qwen4_35b_a3b.md`](qwen4_35b_a3b.md) | **The model every daemon runs** (`MODEL` in `zend/src/model.rs` and `npcd/src/model.rs`). Qwen4-35B-A3B StyleTune: its geometry (the `qwen4exp` architecture), how the loader gaps were closed, and the order of work. |
 | [`flash_next_vision.md`](flash_next_vision.md) | Flash-Next vision: images in a turn — the tower, preprocessing, virtual ids in the wave and the conversation layer. |
 | [`vision_models.md`](vision_models.md) | Images for any model with a Qwen3-VL tower: what a model plugs in. [`vision_handover.md`](vision_handover.md) records what of image turns is built, proven and left. |
 
@@ -161,7 +161,7 @@ are archived; the code under `candle-conversation/src/projection/` and
 | [`projection_swap_cap.md`](projection_swap_cap.md) | A mid-decode reprojection brings only a few new conversations into each selected group; the rest wait for the next reprojection. |
 | [`substrate_lock_free.md`](substrate_lock_free.md) | The substrate without locks: the audit of every critical section around a substrate, its redo log and zend's engine, and the design that removed them. |
 | [`section_scaffold.md`](section_scaffold.md) | **Built.** The attention tree over stored sections: each knowledge-base section sealed under a header that says what it is — its file, its lines, a paragraph the model writes of it, the names it defines — and only the headers of the placed sections read live, in one run. Why a sealed section was misread, why a header anchors only when it is both sealed and read, the trial that measures it, and the prior work. |
-| [`provenance_system_collection.md`](provenance_system_collection.md) | The `files` collection: what provenance retrieves is placed in the system prompt as members of a knowledge base, not as reading turns. [`archived/provenance_system_collection_build.md`](archived/provenance_system_collection_build.md) is its build plan and status, stage by stage. |
+| [`provenance_system_collection.md`](provenance_system_collection.md) | The `files` collection: what provenance retrieves is placed in the system prompt as members of a knowledge base, not as reading turns. [`archived/provenance_system_collection_build.md`](archived/provenance_system_collection_build.md) is its **archived** build plan and status, stage by stage. |
 | [`placed_section_layout.md`](placed_section_layout.md) | Placed-section layout: a reserved position range for each placed section, ordered by relevance, per layer. |
 | [`kv_placed_unmask.md`](kv_placed_unmask.md) | Placed K/V: where the reading error of a stored section is, measured, and the corrections tried against it. [`kv_placed_unmask_theory.md`](kv_placed_unmask_theory.md) is the theory review: error bounds, kernel cost, and why the bottom KV layers read best computed from each section alone. |
 | [`archived/kv_reading_adapter.md`](archived/kv_reading_adapter.md) | **Superseded, archived.** The reading adapter: a low-rank correction of what attention reads from placed sections, fitted in closed form. |
@@ -213,7 +213,7 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 | [`jobs.md`](jobs.md) | **Built (2026-11-19).** Everything that runs longer than a call is a job, watched, read, searched, listed and stopped with the same five tools. |
 | [`journal.md`](journal.md) | The journal: a short, dated record a character keeps beyond the tail of its conversation. |
 | [`memory_backbone.md`](memory_backbone.md) | **Built** (`journals/`). One master journal per group, in git. |
-| [`memories.md`](memories.md) | **Design (2026-11-29).** Memories: what the household's assistants remember of the people they talk to, kept as markdown files beside the journals. |
+| [`memories.md`](memories.md) | **Built, except the sensitivity filter (§1.3).** Memories: what the household's assistants remember of the people they talk to, kept as markdown files beside the journals. |
 | [`journal_markdown.md`](journal_markdown.md) | **Design, not built.** Journals as markdown: each journal one markdown file in place of a folder of YAML. |
 | [`zen_memory_and_guides.md`](zen_memory_and_guides.md) | Zen's memory, guides and task driving: the build plan from the 2026-11-08 audits; the branch is merged to `main`. |
 | [`private_mode.md`](private_mode.md) | **Built.** Private mode and diaries. |
@@ -268,7 +268,7 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 |---|---|
 | [`web_gateway_design.md`](web_gateway_design.md) | **Built.** The `web` crate: one front door for the estate. Host→site→upstream routing with layered content roots, tokera.com rendered from markdown (blog and the papers, read live from this directory), OIDC sign-in whose parent-domain cookie carries one account across `code.` and `bot.`, per-upstream backoff with readable error pages, and websocket tunnelling. Read before touching anything under `web/`. |
 | [`gateway_deception.md`](gateway_deception.md) | **Built (2026-12-16).** The gateway's deception: a client the gateway is sure is attacking is answered with what looks like success, slowed, and recorded. |
-| [`parasite_model.md`](parasite_model.md) | **Design, not built.** One card, several models. The card's primary is chosen by its size: Qwen3.6-35B below 32 GB, Flash-Next from 32 GB. Each tenant names its own model, and every other model is a parasite, mounted into ground the primary gives up, held while used and unmounted when the primary wants it back. That covers another tenant's LLM (a switch mode with a slice), the image generator and matte model (mounts with a cooldown), and vision towers (companions of their text model). One expert cache per card, shared across models. Supersedes `shared_model_host.md` decision 7 and §5. |
+| [`parasite_model.md`](parasite_model.md) | **Being built (step 1 on main).** One card, several models. Each tenant names its own model, and tenants on one model share one engine slot (built, `host/src/slots.rs`). The card's primary is chosen by its size: Qwen4-35B-A3B below 32 GB, Flash-Next from 32 GB. Every other model is a parasite, mounted into ground the primary gives up, held while used and unmounted when the primary wants it back (not built). That covers another tenant's LLM (a switch mode with a slice), the image generator and matte model (mounts with a cooldown), and vision towers (companions of their text model). One expert cache per card, shared across models. Supersedes `shared_model_host.md` decision 7 and §5. |
 | [`shared_model_host.md`](shared_model_host.md) | **Built (phases 1–7, §6.1).** One host process for every daemon: the `host` crate's startup, server, shared endpoints and identity rule; zend and npcd as its tenants on one engine core, each with its own substrate bound to the prescribed model; `motherd`, both in one process. Read before touching `host/`, a tenant's routes, or how a daemon starts. |
 | [`replicated_substrate.md`](replicated_substrate.md) | **Built in §15's order (chunks 1–10).** zend, npcd and CPU agents started with `--cluster` dial one or more active-active gateways over one authenticated WebSocket per app and become their upstreams; every substrate record replicates to the other members, applied so arrival order never changes the result, with sender retransmit and a header-first catch-up; a member cut off keeps writing and rejoins behind a Paxos-decided generation; Paxos among the members decides world authorities and group values; file-backed state moves into VFS records published by git merges that agents run; a per-app build floor, model lock, A/B certification and self-installing rollouts govern builds. |
 | [`substrate_git.md`](substrate_git.md) | Git in the substrate: repositories replicate as packs (stages 1–4 built). |
@@ -291,7 +291,8 @@ Each stays in its document as the plan of record, marked **Not built** there.
 
 | Where | What |
 |---|---|
-| [`parasite_model.md`](parasite_model.md) | The whole design: the per-tenant model, the card's expert cache, guests as mounts, the card driver and LLM parasites. |
+| [`parasite_model.md`](parasite_model.md) | Steps 2–6 and step 7's measurement: the card's expert cache, guests as mounts, the card driver and LLM parasites. The per-tenant model (step 1) is built. |
+| [`memories.md`](memories.md) §1.3 | The sensitivity filter. |
 | [`guest_access.md`](guest_access.md) §3–§4 | The guest queue, `Cost` and `people_busy`. |
 | [`guest_draw_orchestration.md`](guest_draw_orchestration.md) §4 | Release (b): `MemberState::Paused` and `GuestOccupancy`. |
 | [`cluster_status_story.md`](cluster_status_story.md) §2.3–§2.5 | A build stranded after its retries are spent; `restored_from`; a connector that follows its daemon out of rotation. |

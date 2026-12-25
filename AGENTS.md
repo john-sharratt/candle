@@ -30,7 +30,7 @@ This powers two products:
 - **Zen Code** — a persistent AI coding assistant (`zend` daemon + `zen-vscode` Continue fork) with institutional memory across sessions and shared KV prefix across developer forks
 - **Battle Cities** — an NPC narrative game with unbounded agent memory
 
-**Paper**: v1 published May 13, 2026 (Zenodo 10.5281/zenodo.20156060), archived at `docs/unbounded_agents_v1.md`; v2, published 25 November 2026 (Zenodo 10.5281/zenodo.24529143, typeset by `web/examples/paper_pdf`), is archived at `docs/unbounded_agents_v2.md` and served from there at tokera.com/papers/one-card-v2. v3 is drafted in `docs/unbounded_agents.md` — the knowledge base as placed sections, and reading them as reliably as text by making each section's first two KV layers its own (`docs/unbounded_agents_v3_changes.md` §2.9, `docs/kv_placed_unmask_theory.md` §7), its battery numbers marked **[pending §9.12]** until the final run — then the 2027 conference round. This repository is public: no file, comment or commit message names a venue either paper is submitted to, its deadlines, or its review status.
+**Paper**: v1 published May 13, 2026 (Zenodo 10.5281/zenodo.20156060), archived at `docs/unbounded_agents_v1.md`; v2, published 25 November 2026 (Zenodo 10.5281/zenodo.24529143, typeset by `web/examples/paper_pdf`), is archived at `docs/unbounded_agents_v2.md` and served from there at tokera.com/papers/one-card-v2. v3 is drafted in `docs/unbounded_agents.md` — the knowledge base as placed sections, and reading them as reliably as text by making each section's first two KV layers its own (`docs/unbounded_agents_v3_changes.md` §2.9, `docs/kv_placed_unmask_theory.md` §7), its battery numbers marked **[pending §9.12]** until the final run. This repository is public: no file, comment or commit message names a venue either paper is submitted to, its deadlines, or its review status.
 
 ---
 
@@ -40,14 +40,14 @@ This powers two products:
 Under provenance-selected attention (not full-sequence attention), total numerical error per step is **O(1)** independent of context depth. All design choices (two-phase quantization, attention sink protection, Q4_KS/Q8_KS formats) serve this property.
 
 ### Adaptive Quantization (C0–C10)
-Every 32-token block is independently evaluated. The `CompressionPolicy` selects K/V formats per block based on cosine distance thresholds:
-- **C0** — near-lossless (K: R16/F16 fallback, V: Q8_0). Reference quality.
+Every 32-token block is independently evaluated. The `CompressionPolicy` selects K/V formats per block, for each of a head's four sub-bands, against normalised reconstruction-error thresholds:
+- **C0** — near-lossless (K: Q8_KS, V: Q4_0 or Q8_0). Reference quality.
 - **C4–C5** — moderate compression (K: Q4_0 … Q8_0, V: Q3_0 … Q8_0; Q5_0/Q5_1 fill the Q4_1 → Q8_0 gap on C4–C6, and on K at C7)
-- **C9–C10** — maximum compression (sub-4-bit formats down to Q0_V/Q1_S); C10 is calibrated just inside each model's validation edge by its `*_KV_FACTORS` row in `sampled_selection/params/` (`dense_factors.rs`, `moe_factors.rs`), and reaches 4.1×–7.6× across the fleet
+- **C9–C10** — maximum compression (sub-4-bit formats down to Q0_V/Q1_S); C10 is calibrated just inside each model's validation edge by its `*_KV_FACTORS` row in `sampled_selection/params/` (`dense_factors.rs`, `moe_factors.rs`), and reaches 4.35×–7.6× across the fleet
 
 **Asymmetric K/V**: Keys are sensitive by channel, Values by token. Separate threshold tables exist for each (`PRODUCTION_K_QREL_*`, `PRODUCTION_V_QREL_*`).
 
-**Attention sink protection**: The first 4 tokens (positions 0–3) use a dedicated fine scale (Q4_KS/Q8_KS) to prevent global scale inflation from attention sink magnitudes.
+**Attention sink protection**: the selector detects sink tokens by Q·K alignment, tightens that block's V threshold by its strongest sink, and caps the head scale at its 95th percentile so a few sink elements cannot stretch it (`candle-kernels/src/quantize/select_kv_format.cuh`). Q8_KS, offered to K at C0–C1, also gives a 32-element block's first 4 elements a scale of their own (its 4/28 sub-blocks).
 
 ### Attentional Provenance Retrieval
 Q vectors are captured live during decode (not pre-computed from embeddings) and kept as a 256-byte signature a token: three layers unfolded, signs and level bits (`candle-conversation/src/provenance/sig_v2/`). A paged GPU scan over the resident gallery arena (INT8 tensor cores, `candle-kernels/src/provenance/bdp_v2.cu`; `candle-conversation/src/provenance/gallery_arena/scan/`) completes in milliseconds across the full unbounded corpus, and the knowledge base is selected over it in three phases — phase locks, reverse attention, forward attention (`provenance/three_phase/`, `docs/provenance_selection_v2.md`). Results prefetch from warm/cold tiers while GPU decodes the next token.
@@ -522,7 +522,7 @@ beside it supplying only what is genuinely its own.
 implementing `Arch`. If it changes the *latent geometry*, `geometry::SUPPORTED`
 documents the three extra kernel-side steps. The kernels are templates over
 `<HEAD_DIM, ROPE_DIM, NPAL>`; `paged_latent_api_bf16.cu` pins the live triple, and
-`paged::assert_kernel_geometry` refuses a host/kernel mismatch at load — a
+`paged::assert_geometry` refuses a host/kernel mismatch at load — a
 divergence there is wrong attention, not a fault.
 
 ---
@@ -536,7 +536,8 @@ The most complex part of the codebase. Key files:
 | `mod.rs` | Public API, `KvFormat`, `QuantFormat`, `PagedKvArenas` trait |
 | `cache/` | `Cache`, `KvCache` (contiguous, simple baseline) |
 | `rotating.rs` | `RotatingKvCache`, `ScatteredKvCache` |
-| `arena_table.rs` | `PerHeadTable`, `ArenaLocation`, palette indexing |
+| `arena_table.rs` | `ArenaLocation`, palette indexing (`N_PALETTE = 4` sub-bands a head) |
+| `chunked/meta_pool.rs` | The per-chunk device-resident `KvHead` record the paged attention kernels read: formats, scales and palette map for each sub-band |
 | `chunked/mod.rs` | Exports, constants |
 | `chunked/backing/` | `ChunkedKvBacking` — core cache state |
 | `chunked/arena.rs` | `Arena` enum (Float/Quantized), `ArenaKey`, `StoragePolicy` |
@@ -555,12 +556,13 @@ The most complex part of the codebase. Key files:
 > warm→hot on demand (`elevate_to_hot`), cold is the redo log's segment files under `substrate/`.
 > Two divergences from the `docs/archived/kv_tier_migration.md` target remain: warm residency
 > is *pageable* CPU arenas (not the doc's pinned `warm_pool.rs`, which was never built —
-> so warm↔hot runs at ~½ PCIe bandwidth), and the hot→warm copy runs on the primary
-> stream (no dedicated overlap stream). See `docs/archived/kv_tier_migration.md` for the design.
+> a warm block is copied by host threads into a small pinned ring and scattered from there
+> into its VRAM slots, at the lower of the link and the host copy, `docs/warm_lift.md`), and
+> the hot→warm copy runs on the primary stream (no dedicated overlap stream). See `docs/archived/kv_tier_migration.md` for the design.
 
 **`KvFormat`**: `Float(DType)` or `Quantized(QuantFormat)`. All quant blocks = 32 elements.
 
-**`CompressionPolicy`**: Given a level (C0–C10), returns ordered candidate lists for K and V. Evaluation in `chunked/sampled_selection/sampler.rs` picks smallest format passing cosine distance threshold.
+**`CompressionPolicy`**: Given a level (C0–C10), returns ordered candidate lists for K and V. Evaluation in `chunked/sampled_selection/sampler.rs` picks smallest format passing its normalised reconstruction-error threshold.
 
 ---
 

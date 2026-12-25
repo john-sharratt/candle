@@ -4,8 +4,8 @@
 //! evaluation of the same data are one computation. The constants are the
 //! sweep's best on the tuning questions (§10.1: 102 questions none of the
 //! battery's 128 asks), each question read by the last tokens of its user
-//! half and phase 1 at its θ of 2: 49 of the 102, and on the held-out 128 an
-//! answer file placed for 54 against 40 under the settings before it.
+//! half and phase 1 at its θ of 2: under the sweep's budget of 57,344 tokens
+//! an answer file placed for 72 of the 102, and for 85 of the held-out 128.
 //!
 //! 1. **Shortlist**: a file's lock is its best section's; the lock's
 //!    candidates ranked by it and their exact matches with the question
@@ -170,34 +170,70 @@ pub fn reverse_scores(files: &[Vec<&Attn>], temp: usize, lhs: &[usize]) -> Vec<f
 }
 
 /// `scores` standardised: each less their mean, over their standard
-/// deviation (the population's, never below `f32::EPSILON`).
+/// deviation (the population's, never below `f32::EPSILON`). A score that is
+/// not finite — a file with no reading — takes no part in the mean or the
+/// deviation and reads negative infinity, below every file that has one, so
+/// the others read exactly as they do without it.
 pub fn standardised(scores: &[f32]) -> Vec<f32> {
-    let n = scores.len().max(1) as f64;
-    let mean = scores.iter().map(|&s| s as f64).sum::<f64>() / n;
-    let var =
-        (scores.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / n - mean * mean).max(0.0);
+    let finite = || scores.iter().filter(|s| s.is_finite()).map(|&s| s as f64);
+    let n = finite().count().max(1) as f64;
+    let mean = finite().sum::<f64>() / n;
+    let var = (finite().map(|s| s * s).sum::<f64>() / n - mean * mean).max(0.0);
     let sd = (var.sqrt() as f32).max(f32::EPSILON);
-    scores.iter().map(|&s| (s - mean as f32) / sd).collect()
+    scores
+        .iter()
+        .map(|&s| {
+            if s.is_finite() {
+                (s - mean as f32) / sd
+            } else {
+                f32::NEG_INFINITY
+            }
+        })
+        .collect()
+}
+
+/// `scores` of the files `read` has a finite reading of, negative infinity
+/// for every other: what a term joined to `read` is standardised over.
+fn of_the_read(scores: &[f32], read: &[f32]) -> Vec<f32> {
+    scores
+        .iter()
+        .zip(read)
+        .map(|(&s, r)| if r.is_finite() { s } else { f32::NEG_INFINITY })
+        .collect()
 }
 
 /// Phase 2's cut scores: the reverse scores and phase 1's joined scores
 /// (`prior`), each standardised over the shortlist, the joined weighted `w`,
 /// and the sum standardised again so a cut means the same spread at every
-/// weight. At `w` 0 they are the reverse scores standardised.
+/// weight. At `w` 0 they are the reverse scores standardised. A file with no
+/// finite reverse score scores negative infinity and takes part in neither
+/// term's mean or deviation, so it alone is cut.
 pub fn cut_scores(reverse: &[f32], prior: &[f32], w: f32) -> Vec<f32> {
     let zr = standardised(reverse);
     if w == 0.0 {
         return zr;
     }
-    let zp = standardised(prior);
-    let sum: Vec<f32> = zr.iter().zip(&zp).map(|(r, p)| r + w * p).collect();
+    let zp = standardised(&of_the_read(prior, reverse));
+    let sum: Vec<f32> = zr
+        .iter()
+        .zip(&zp)
+        .map(|(&r, &p)| {
+            if r.is_finite() && p.is_finite() {
+                r + w * p
+            } else {
+                f32::NEG_INFINITY
+            }
+        })
+        .collect();
     standardised(&sum)
 }
 
 /// Phase 3's order scores over the kept files: the forward score, plus the
 /// cut score weighted `prior`, less the tokens' log weighted `size`, each
 /// standardised over the kept files. At both weights 0 they are the forward
-/// scores themselves.
+/// scores themselves. A file with no finite forward score — one phase 3 did
+/// not read — scores negative infinity and takes part in no term's mean or
+/// deviation, so it is ordered last and the others as without it.
 pub fn order_scores(
     forward: &[f32],
     cut: &[f32],
@@ -210,11 +246,17 @@ pub fn order_scores(
     }
     let (zf, zc, zt) = (
         standardised(forward),
-        standardised(cut),
-        standardised(ln_tokens),
+        standardised(&of_the_read(cut, forward)),
+        standardised(&of_the_read(ln_tokens, forward)),
     );
     (0..forward.len())
-        .map(|i| zf[i] + prior * zc[i] - size * zt[i])
+        .map(|i| {
+            if zf[i].is_finite() && zc[i].is_finite() && zt[i].is_finite() {
+                zf[i] + prior * zc[i] - size * zt[i]
+            } else {
+                f32::NEG_INFINITY
+            }
+        })
         .collect()
 }
 
@@ -452,6 +494,87 @@ mod tests {
             order_scores(&fwd, &cut, &size, 0.0, 1.0),
             [-r + s, -r, 2.0 * r - s],
         );
+    }
+
+    /// **A file with no reverse reading is cut alone.** Read files only, as
+    /// before: reverse 1, 3 with an even prior standardise to −1 and 1 (mean
+    /// 2, spread 1) and the cut at 0 keeps the second. A file of reverse −∞
+    /// ahead of them reads −∞ and leaves those two at −1 and 1 and the cut
+    /// the same file. With unequal priors at weight 1, the read files' scores
+    /// are to the bit what they are without the unread file, whatever its
+    /// prior.
+    #[test]
+    fn a_file_with_no_reverse_reading_is_cut_alone() {
+        let read = cut_scores(&[1.0, 3.0], &[0.0, 0.0], 0.5);
+        assert_eq!(read, vec![-1.0, 1.0]);
+        assert_eq!(cut(&read, 0.0), vec![1]);
+
+        let z = cut_scores(&[f32::NEG_INFINITY, 1.0, 3.0], &[0.0, 0.0, 0.0], 0.5);
+        assert_eq!(z, vec![f32::NEG_INFINITY, -1.0, 1.0]);
+        assert_eq!(cut(&z, 0.0), vec![2]);
+
+        let without = cut_scores(&[0.0, 0.0, 3.0], &[3.0, 0.0, 0.0], 1.0);
+        let with = cut_scores(
+            &[f32::NEG_INFINITY, 0.0, 0.0, 3.0],
+            &[7.0, 3.0, 0.0, 0.0],
+            1.0,
+        );
+        assert_eq!(with[0], f32::NEG_INFINITY);
+        assert_eq!(with[1..], without[..]);
+        assert_eq!(cut(&with, 0.0), vec![1, 3]);
+        assert_eq!(cut(&without, 0.0), vec![0, 2]);
+    }
+
+    /// **A kept file phase 3 did not read is ordered last.** Read files
+    /// only, as before: forward 0, 2 with even cut scores and sizes
+    /// standardise to −1 and 1. A file of forward −∞ ahead of them reads −∞,
+    /// leaves those two at −1 and 1 and goes last. With unequal cut scores
+    /// and sizes at weights 1, the read files' scores are to the bit what
+    /// they are without the unread file, whatever its cut score and size; at
+    /// both weights 0 the scores are the forward scores, and it is last too.
+    #[test]
+    fn an_unread_file_is_ordered_last() {
+        let read = order_scores(&[0.0, 2.0], &[0.0; 2], &[0.0; 2], 0.5, 0.5);
+        assert_eq!(read, vec![-1.0, 1.0]);
+        assert_eq!(best_first(&read), vec![1, 0]);
+
+        let s = order_scores(
+            &[f32::NEG_INFINITY, 0.0, 2.0],
+            &[0.0; 3],
+            &[0.0; 3],
+            0.5,
+            0.5,
+        );
+        assert_eq!(s, vec![f32::NEG_INFINITY, -1.0, 1.0]);
+        assert_eq!(best_first(&s), vec![2, 1, 0]);
+
+        let without = order_scores(
+            &[0.0, 0.0, 3.0],
+            &[3.0, 0.0, 0.0],
+            &[0.0, 1.0, 2.0],
+            1.0,
+            1.0,
+        );
+        let with = order_scores(
+            &[f32::NEG_INFINITY, 0.0, 0.0, 3.0],
+            &[9.0, 3.0, 0.0, 0.0],
+            &[5.0, 0.0, 1.0, 2.0],
+            1.0,
+            1.0,
+        );
+        assert_eq!(with[0], f32::NEG_INFINITY);
+        assert_eq!(with[1..], without[..]);
+        assert_eq!(best_first(&without), vec![0, 2, 1]);
+        assert_eq!(best_first(&with), vec![1, 3, 2, 0]);
+
+        let raw = order_scores(
+            &[f32::NEG_INFINITY, 0.0, 2.0],
+            &[0.0; 3],
+            &[0.0; 3],
+            0.0,
+            0.0,
+        );
+        assert_eq!(best_first(&raw), vec![2, 1, 0]);
     }
 
     /// A section summary of one layer-head over `n` keys, every key's lse

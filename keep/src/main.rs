@@ -43,6 +43,12 @@
 //! exit; its services keep running, and its supervisor starts keep again,
 //! which adopts them — how a new keep binary is put in place.
 //!
+//! Every local request is one a program on this machine wrote, never a web
+//! page's: its `Host` is keep's own loopback address and it carries no
+//! `Origin`, or it is refused 403 before it is routed; and an executable's
+//! path is a full path on a fixed drive of this machine, never a share
+//! (`local_only`).
+//!
 //! What keep starts is manageable by the account it runs as from any of its
 //! sessions (`owner_access`), so a restart, a look at a service's threads or a
 //! stack sample needs no elevation.
@@ -65,9 +71,10 @@ use board::BOARD;
 use cluster::reserve::watch::{read_once, watch};
 use cluster::reserve::{machine as reservation, Reservation};
 use cluster::upgrade::artifacts::RunProbe;
-use cluster::upgrade::switch::SWITCH_ADDR;
+use cluster::upgrade::switch::{SWITCH_ADDR, SWITCH_PORT};
 use hyper::StatusCode;
 use launched::{accept_launched, switch_launched, LAUNCH_WAIT};
+use local_only::{posted_path, refused};
 use place::{accept, discard_failed, previous_of, restore, same_file, swap_back};
 use procs::{alive, find, kill_pid, ByName};
 use serde::Deserialize;
@@ -78,6 +85,7 @@ mod graceful;
 mod guard;
 mod hold;
 mod launched;
+mod local_only;
 #[cfg(windows)]
 mod owner_access;
 mod park;
@@ -740,61 +748,9 @@ fn stop(svc: &Service, live: &mut Live) {
 
 fn handle(mut stream: TcpStream, slots: &[Slot]) {
     let answer = match read_request(&mut stream) {
-        Ok(Request {
-            target,
-            body,
-            forced,
-        }) => match route(&target) {
-            Route::Switch => dispatch(body.trim(), slots, Hand::Trial, forced),
-            Route::Accept => dispatch(body.trim(), slots, Hand::Accept, forced),
-            Route::Service(action, name) => service_request(action, name, slots, forced),
-            Route::Trial => {
-                let (status, body) = remote::trial_job(body.as_bytes(), slots, &RunProbe);
-                json_answer(status, body.to_string())
-            }
-            Route::Park => match park::park(&body) {
-                Ok(node) => {
-                    eprintln!("keep: the queue of agent {node} is parked here");
-                    json_answer(200, "{}".into())
-                }
-                Err(e) => json_answer(400, e),
-            },
-            Route::Unpark => match park::unpark(&body) {
-                Ok(park) => json_answer(200, park),
-                Err(e) => json_answer(400, e),
-            },
-            Route::Exit if !forced && !park::held().is_empty() => Answer {
-                status: 409,
-                reason: "Conflict",
-                body: format!(
-                    "refused: keep holds the parked queues of agents {} until their processes \
-                     take them back; send `{}: 1` to exit anyway\n",
-                    park::held().join(", "),
-                    guard::FORCE_HEADER
-                ),
-            },
-            Route::Exit => {
-                let _ = write_answer(
-                    &mut stream,
-                    &Answer {
-                        status: 200,
-                        reason: "OK",
-                        body: "exiting; the supervisor starts keep again\n".into(),
-                    },
-                );
-                // The services are detached and keep running; the keep the
-                // supervisor starts next finds them by name and adopts them.
-                eprintln!("keep: exiting on request");
-                std::process::exit(0);
-            }
-            Route::Unknown => Answer {
-                status: 404,
-                reason: "Not Found",
-                body: "POST / or /accept with an executable's path, \
-                       POST /restart|stop|start/<service>, POST /trial, /park or /unpark \
-                       with JSON, or POST /exit\n"
-                    .into(),
-            },
+        Ok(request) => match refused(&request.head, SWITCH_PORT) {
+            Some(refused) => refused,
+            None => carry_out(request, &mut stream, slots),
         },
         Err(e) => Answer {
             status: 400,
@@ -803,6 +759,69 @@ fn handle(mut stream: TcpStream, slots: &[Slot]) {
         },
     };
     let _ = write_answer(&mut stream, &answer);
+}
+
+/// The answer to `request`, which [`refused`] let through, once what it asks
+/// is done. An exit answers on `stream` itself and does not return.
+fn carry_out(request: Request, stream: &mut TcpStream, slots: &[Slot]) -> Answer {
+    let Request {
+        target,
+        body,
+        forced,
+        ..
+    } = request;
+    match route(&target) {
+        Route::Switch => dispatch(body.trim(), slots, Hand::Trial, forced),
+        Route::Accept => dispatch(body.trim(), slots, Hand::Accept, forced),
+        Route::Service(action, name) => service_request(action, name, slots, forced),
+        Route::Trial => {
+            let (status, body) = remote::trial_job(body.as_bytes(), slots, &RunProbe);
+            json_answer(status, body.to_string())
+        }
+        Route::Park => match park::park(&body) {
+            Ok(node) => {
+                eprintln!("keep: the queue of agent {node} is parked here");
+                json_answer(200, "{}".into())
+            }
+            Err(e) => json_answer(400, e),
+        },
+        Route::Unpark => match park::unpark(&body) {
+            Ok(park) => json_answer(200, park),
+            Err(e) => json_answer(400, e),
+        },
+        Route::Exit if !forced && !park::held().is_empty() => Answer {
+            status: 409,
+            reason: "Conflict",
+            body: format!(
+                "refused: keep holds the parked queues of agents {} until their processes \
+                 take them back; send `{}: 1` to exit anyway\n",
+                park::held().join(", "),
+                guard::FORCE_HEADER
+            ),
+        },
+        Route::Exit => {
+            let _ = write_answer(
+                stream,
+                &Answer {
+                    status: 200,
+                    reason: "OK",
+                    body: "exiting; the supervisor starts keep again\n".into(),
+                },
+            );
+            // The services are detached and keep running; the keep the
+            // supervisor starts next finds them by name and adopts them.
+            eprintln!("keep: exiting on request");
+            std::process::exit(0);
+        }
+        Route::Unknown => Answer {
+            status: 404,
+            reason: "Not Found",
+            body: "POST / or /accept with an executable's path, \
+                   POST /restart|stop|start/<service>, POST /trial, /park or /unpark \
+                   with JSON, or POST /exit\n"
+                .into(),
+        },
+    }
 }
 
 /// What a request's target asks for.
@@ -946,7 +965,8 @@ fn target<'a>(body: &str, slots: &'a [Slot]) -> Result<(PathBuf, &'a Slot), Answ
             body: "the body is the path of the new executable\n".into(),
         });
     }
-    let path = PathBuf::from(body);
+    // Refused on its text, before the file is looked at: a share is not opened.
+    let path = posted_path(body)?;
     if !path.is_file() {
         return Err(Answer {
             status: 400,
@@ -1033,8 +1053,10 @@ fn switch(path: PathBuf, slot: &Slot, hand: Hand, forced: bool) -> Answer {
     answer
 }
 
-/// A request's target and body, and whether it carries [`guard::FORCE_HEADER`].
+/// A request's start line and headers, its target and body, and whether it
+/// carries [`guard::FORCE_HEADER`].
 struct Request {
+    head: String,
     target: String,
     body: String,
     forced: bool,
@@ -1108,6 +1130,7 @@ fn read_request(stream: &mut TcpStream) -> io::Result<Request> {
     let body = String::from_utf8(body)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the body is not utf-8"))?;
     Ok(Request {
+        head: header,
         target,
         body,
         forced,

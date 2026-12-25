@@ -2,26 +2,41 @@
 
 A dialogue's slot is the model's native window, on the rotation it was trained
 with, holding the K/V of whatever the model's own indexer keeps asking for. A
-pool up to four times that size stands behind it, its index rows on the device
+pool sized by the card (§7.2) stands behind it, its index rows on the device
 and its K/V in the warm tier. The indexer scores the whole pool as it prefills
 and decodes; what it would have read, had the K/V been there, is loaded at the
 next projection, and what it stops reading leaves.
 
-Admission runs in two phases. The pool admits whole conversations — a file's
-reading, a guide, the dialogue itself — by provenance's score and their hits.
+Admission runs in two phases. The pool admits whole conversations — the
+dialogue itself, its inherited lineage, a conversation a working-set group
+holds — by provenance's score and their hits.
 The slot admits rounds of those conversations: a request and its answer, a
 call and its result, each carved where a real conversation could have been
-cut, so a large file is read a few pages at a time.
+cut.
+
+The knowledge base's files are not conversations and take neither phase. Each
+is cut into sections sealed as members of the system prompt's `files`
+collection, chosen for a question in three phases and placed in the
+collection's own range (`docs/provenance_system_collection.md`,
+`docs/placed_section_layout.md` §3.1–§3.5, `docs/provenance_selection_v2.md`,
+`docs/section_scaffold.md`). A placed section is one round to the hit
+machinery (`RoundKey::of_section`, `projection/rounds.rs`): §5 and §6 count
+its hits as they count a turn's. Where §7 and §8 name a reading, a folder
+summary, a guide or a journal note as a piece, they mean a conversation of
+that kind placed as turns; zend's knowledge base holds none
+(`projection/files_kinds.rs`).
 
 This replaces the minimum YaRN factor and the dialogue's fixed budgets as its
 admission rule: the `working_set` shares in `zend/src/prompts/projection.yaml`
-stay only as caps inside the score-ordered slot fill (§7.2). It is written
-for Qwen3.8-Flash-Next and every model whose attention selects; a model whose
+stay only as caps inside the score-ordered slot fill (§7.2). It applies to
+every model whose attention selects — Qwen4-35B-A3B, which every daemon runs
+(`docs/qwen4_35b_a3b.md`), and Qwen3.8-Flash-Next; a model whose
 attention reads every position takes none of it.
 
 ## 1. Why
 
-The findings this answers are in
+The findings this answers were measured on Qwen3.8-Flash-Next, whose trained
+window is 262,144 positions, and are in
 `docs/results/model_not_seeing_context_2026-11-12.md`,
 `docs/results/theorem_depth_tests_2026-11-10.md` and
 `docs/qsa_stratified_selection.md`. In short:
@@ -47,24 +62,25 @@ The findings this answers are in
 |---|---|
 | **Rotation** | Every sequence on rung 1, the trained RoPE. The slot stays inside the trained window unless one exchange's floors alone pass it. |
 | **Pinned ranges** | Declared ranges of the system prompt that every attention query attends, outside the selection budget, in their declared place. |
-| **Pool** | Whole conversations as candidates — the dialogue, its inherited lineage, and every reading provenance proposes — up to 2M / 500K / 256K tokens by card, at least 6 / 4 / 4 of each kind. Index rows only, at the sampled layers; no K/V moves until the fill places a round. |
+| **Pool** | Whole conversations as candidates — the dialogue, its inherited lineage, and every conversation provenance proposes — up to 2M / 500K / 256K tokens by card, at least 6 / 4 / 4 of each kind. Index rows only, at the sampled layers; no K/V moves until the fill places a round. |
 | **Rounds** | The carving unit: one whole turn. Every slot of rounds opens each exchange on its request and closes it on its answer. |
-| **Slot** | The pool's best rounds, K/V loaded, at most the trained window (262,144 positions) less one append's reserve, seated at compact positions and selected in 256K windows. |
+| **Slot** | The pool's best rounds, K/V loaded, at most the trained window (1,048,576 positions on Qwen4-35B-A3B) less one append's reserve, seated at compact positions and selected in windows of 262,144. |
 | **Hits** | Per round, how often the indexer selected its blocks (loaded) or would have (unloaded, the shadow scan), on a sample of the selecting layers, over every prefilled and decoded query. |
 | **Openings** | A turn's opening is prefilled once, in chunks of at most `reserve_tokens` with a boundary between them; its hits move the slot at the next boundary. |
 | **Projection** | At each projection boundary, hits move each round's score, the pool is re-chosen by conversation, and the slot by round: pins, floors, then score, each kind under its share of the room. |
 | **Journals** | What leaves the pool is carried by journal notes. |
+| **Knowledge base** | Files as sections of the `files` collection, in a range of their own; a placed section's hits are counted as a round's (`docs/placed_section_layout.md`). |
 | **Kept objects** | What the substrate holds that no model computed — accounts, threads, tokens, world state, journal text — is exported as text before the model changes and imported after (§13.4). |
 
 ## 3. Terms
 
-- **Piece**: one conversation the pool admits or drops whole: a file's reading,
-  a folder summary, a guide or journal note, one link of the inherited lineage,
+- **Piece**: one conversation the pool admits or drops whole: a conversation a
+  working-set group holds, one link of the inherited lineage,
   or the dialogue itself.
 - **Round**: one unit the slot places or removes whole, carved from a piece by
   the round grammar (§8.1): one whole turn of it.
 - **Cell, block, chunk**: a cell is one position. A block is `ratio` cells
-  (four on Flash-Next), one row of the index and the unit the selection ranks
+  (four on Qwen4-35B-A3B and on Flash-Next), one row of the index and the unit the selection ranks
   (`qsa_select.rs`); the checkpoint's budget is 2,051 cells, about 512 blocks.
   A chunk is the 32-token unit K/V is stored and quantized in, and plays no
   part in selection or hits. Hits are counted per block.
@@ -72,7 +88,7 @@ The findings this answers are in
 - **Slot**: the rounds of the pool whose K/V is loaded. Only the slot is
   attended.
 - **Selecting layers**: the layers that have a QSA index, in layer order
-  (twelve on Flash-Next: layers 3, 7, … 47).
+  (ten on Qwen4-35B-A3B; twelve on Flash-Next, layers 3, 7, … 47).
 - **Sampled layers**: the selecting layers at the configured percentiles
   (§6.1).
 - **Hit**: one block chosen by one query at one sampled layer, by the real
@@ -88,7 +104,7 @@ The findings this answers are in
 
 The slot holds at most `L0` positions, the schedule's trained window: the
 checkpoint's own `qwen4exp.context_length` (`Qwen4ExpConfig::max_position_embeddings`,
-`qwen4exp::rope::schedule`), 262,144 on Flash-Next. A sequence's rung is a function of
+`qwen4exp::rope::schedule`): 1,048,576 on Qwen4-35B-A3B, 262,144 on Flash-Next. A sequence's rung is a function of
 its reach (`docs/progressive_yarn.md` §8), so a slot inside `L0` is on rung 1
 at every wave: the frequencies and the temperature the checkpoint was trained
 with.
@@ -105,8 +121,8 @@ with.
   attention layer, every block's K and V were computed by layers that attended
   under ×2. No model-derived record is carried across. zend's and npcd's
   substrates are moved aside on every member when the build rolls out
-  (§13.4); the priming chain is primed again, code readings come back as they
-  are asked for, and zend's conversations and npcd's NPC memory start empty.
+  (§13.4); the knowledge base's sections are sealed again by ingest,
+  and zend's conversations and npcd's NPC memory start empty.
   What no model computed — the custom objects and the blobs they name, and
   npcd's cast — is exported as text first and imported into the new
   substrates. Journals are git repositories outside the substrate and are
@@ -139,7 +155,7 @@ at every selecting layer, whatever its score.
   instructions (`reasoning_stance`, `thinking_effort`, `response_length`),
   the `role` and `driven` options, `history_stance`, both grounding variants,
   `journal_intro`, `journal` and `tools_overview`: the short text that says
-  how the model works, which beside a knowledge base of ~145K has to win a
+  how the model works, which beside a knowledge base range of 360,448 has to win a
   seat among a query's 2,048 to be read at all. The tools' signatures are not
   pinned, and are selected by score. Projection marks each emitted section
   with its pin
@@ -207,7 +223,8 @@ it does not put the range into their state.
 `hits.layers` is a list of percentiles over the selecting layers, default
 `[40, 65, 90]`. Percentile `p` over `n` selecting layers is the layer at index
 `round(p / 100 · (n − 1))`; two percentiles that land on one layer use it
-once. On Flash-Next that is the 5th, 8th and 11th selecting layers: model
+once. On Qwen4-35B-A3B's ten selecting layers that is the 5th, 7th and 9th; on
+Flash-Next's twelve, the 5th, 8th and 11th: model
 layers 19, 31 and 43.
 
 Only the sampled layers hold index rows for unloaded pieces, and only they
@@ -385,8 +402,8 @@ At each boundary:
 
 1. **Pool, by piece: the candidate set.** The pool is the only set the slot
    fill draws working-set rounds from. Its pieces are the ones holding a
-   floor (§8.5), then pieces by strength (§7.1) — seeds at the seed
-   momentum, a file the turn's loop just read withheld
+   floor (§8.5), then pieces by strength (§7.1) — one the turn's loop
+   withheld left out
    (`docs/zend_working_set.md` §4.5) — kind by kind. A piece enters or leaves
    the pool whole, with its index pages only: no K/V moves for a pooled
    piece until the fill places one of its rounds.
@@ -395,7 +412,7 @@ At each boundary:
      score, not their strength — and then by strength
      (`WorkingSet::choose`). Hits reorder what the question ranks; they never
      push it out of the pool. Without this, a piece the indexer had read
-     during the opening — a seed, or whatever else the slot held — out-ranked
+     during the opening — whatever the slot held — out-ranked
      by its lifted strength a piece the question named.
    - **Size, per card: the larger of a token budget and a count per kind.**
      2,000,000 tokens on the 72 GB card, 500,000 on the 24 GB card, 256,000
@@ -483,26 +500,31 @@ At each boundary:
    another out and the slot never passes the trained window, whatever the
    system prompt's tools section or the reply's length:
 
-   | Cap | Share of the room | At a 233K room |
+   | Cap | Share of the room | At a 646K room |
    |---|---:|---:|
-   | `readings` | 22.5% | ≈ 52K |
-   | `folders` | 2% | ≈ 5K |
-   | `guides` | 5% | ≈ 12K |
-   | `journals` | 10.5% | ≈ 24K |
-   | `window` — the dialogue's own rounds and the inherited lineage, its floors included | 60% | ≈ 140K |
+   | `readings` | 12% | ≈ 78K |
+   | `folders` | 1% | ≈ 6K |
+   | `guides` | 3% | ≈ 19K |
+   | `journals` | 6% | ≈ 39K |
+   | `window` — the dialogue's own rounds and the inherited lineage, its floors included | 78% | ≈ 504K |
 
-   The room is `262,144 − 16,384` (the reserve) less the system prompt, about
-   12K with the tools section at its widest, less the turn's own appended
-   tokens. A round whose kind is at its cap is skipped and the fill goes on to
+   The room is `L0 − 16,384` (the reserve) less the system prompt as emitted,
+   its reserved ranges at their full size — the knowledge base's 360,448
+   among them — less the turn's own appended tokens: about 646K on
+   Qwen4-35B-A3B's 1,048,576 slot (`zend/src/prompts/projection.yaml`, the
+   dialogue layer's `working_set:` block). A round whose kind is at its cap is
+   skipped and the fill goes on to
    the next by score. Floors count toward their kind's cap but are never
-   skipped for it.
+   skipped for it. The caps bound conversations placed as turns: inside the
+   knowledge base's range the kinds compete on one band, uncapped by these
+   shares (`docs/placed_section_layout.md` §3.5).
 
    **A reading has a minimum and a maximum** (`projection/fill.rs`). Before
    the rounds by score, the readings the pool ranks highest by momentum each
    take their best-scored round and their floor, strongest first, until half
    of `readings` is placed this way (`minimum_cap`); what the minimum places
    does not leave at that boundary. No one reading takes more than two fifths
-   of `readings` (`reading_piece_cap`, ≈ 21K at a 233K room): its next round
+   of `readings` (`reading_piece_cap`, ≈ 31K at a 646K room): its next round
    is skipped and the room goes on to the next by score. Without them, one
    large file took the budget: on 2026-11-20 (e) the largest reading held
    70–87% of `readings` in the projections measured — `scheduler/mod.rs`
@@ -538,15 +560,16 @@ At each boundary:
 
 ### 7.3 Membership and positions
 
-**Amended by `docs/placed_section_layout.md` §3.7.** The dialogue's own
-exchanges are placed by birth, not re-chosen by score: at every boundary of a
+The dialogue's own
+exchanges are placed by birth, not re-chosen by score
+(`docs/placed_section_layout.md` §3.7): at every boundary of a
 request the slot holds the current exchange and the newest past exchanges its
 window holds — its share of the room before the request appended anything,
 the same at every boundary since the system prompt's ranges are their full
 size whatever they hold — every turn of each, none shed
 (`projection/dialogue_fill.rs`). Between requests the oldest whole exchanges
 drop out of the window's far end. Step 4's floors, `recent` and scored older
-rounds no longer apply to the dialogue's own exchanges; the knowledge base
+rounds do not apply to the dialogue's own exchanges; the knowledge base
 is placed by relevance in its own range (§3.1–§3.5 there).
 
 The slot's membership changes only at a boundary, and a reply crosses many of
@@ -618,35 +641,27 @@ rebuilt slot, the recurrent state folded on top — was built and withdrawn
 the recurrent state twice, and the reasoning it ran under looped.
 
 **A request is read twice; every other opening once.** The question a new
-user message opens is first prefilled, on the conversation's own slot, against
-the projection with the dialogue's seeds held out (`WorkingSet::holds_out`),
+user message opens is first prefilled, on the conversation's own slot,
 to the token before its last, so nothing is sampled. That reading is scored
-like a boundary — its fresh scores feed the working set's momentum, and the
-boundary takes the question, which brings the seeds back. Its hits on the
+like a boundary — the question chooses the knowledge base's sections through
+the three phases (`scheduler/first_reading_choice.rs`,
+`docs/provenance_selection_v2.md` §9.10), its fresh scores feed the working
+set's momentum, and the
+boundary takes the question. Its hits on the
 knowledge base's sections are kept as the range's first step
 (`docs/placed_section_layout.md` §3.2). They count the mandatory seed files,
-which the knowledge base places in both readings; only the dialogue's seed
-conversations are held out. Their rates seed the files set's hit momentum,
+which the knowledge base places in both readings. Their rates seed the files set's hit momentum,
 and the opening orders the range by it, as the first decode step would. What
 the reading's hits rate is where the question's attention went, whatever slot
 held it. Its hits on the conversation rounds are discarded, as is its view:
 nothing was sealed, so the parent stands where it stood. The turn is then
-submitted again unchanged, and its opening projection places the seeds and
-what the question ranked in one ranking, chosen whole, before the question is
+submitted again unchanged, and its opening projection places
+what the question ranked, chosen whole, before the question is
 prefilled the second time and the reply decodes
 (`scheduler/first_reading.rs`). The second reading only prefills: like every
 opening it takes no boundary at its end, so its slot is the first reading's
-ranking until the decode's own boundaries move it. Scored there again —
-inside the seeded slot, a different probe — the question replaced the first
-reading's ranking with another, and on BlackWorld (2026-11-20) dropped
-`recorded_reply.rs` at reply token 1 though the opening had just placed it. A
+ranking until the decode's own boundaries move it. A
 first reading that cannot be scored fails the turn.
-
-The seeds are background every conversation keeps; the question read against
-them is a different probe. On BlackWorld (2026-11-20) the question naming
-`recorded_reply` scored `recorded_reply.rs` second (3,224) read alone and
-fifth (1,609) read against the seeds, where `scheduler/mod.rs`'s pages filled
-the readings cap first.
 
 A tool result, a turn group's case, a calibration's staged prefill and a
 replay are read once. The failure that would have justified reading them twice
@@ -762,54 +777,24 @@ from the request to the answer.
 - **Seated in their own order.** Kept turns keep the order they were read in,
   so the pages they hold read in file order.
 
-### 8.2 A file's reading is carved
+### 8.2 A file is sections, not a reading
 
-**Amended by `docs/provenance_system_collection.md` §7 and
-`docs/placed_section_layout.md` §3.1–§3.5.** A file is not read as a
+A file is not read as a
 conversation of `file_read` rounds: `zend/src/code_read/` cuts it into chunks
-of whole lines and seals each into the knowledge base as a member, its text
+of whole lines, at most `PAGE_LINES` (200) each, and seals each into the
+knowledge base as a member, its text
 prefilled and never decoded, and the knowledge base places those sections by
-relevance in its own range of the system prompt. The reading's carving, one
-`file_read` a reply and `opening_prompt` below describe the form this replaced.
-
-A code reading is one piece. Its request asks for the
-file, its tool rounds each read one range of it, and its answer summarises it.
-The pool holds the whole reading; the slot holds its first and last turns and
-the pages the indexer asks for. Placing a 306K-token file in a dialogue does
-not cost 306K, only the pages the question reads, under the readings' cap.
-
-- **One read per reply.** The reading asks for one `file_read` per reply, one
-  range of at most `PAGE_LINES` (200) lines each, so each tool round is one page
-  and carves at that page's cost. A reply that batched `MAX_TOOL_CALLS_PER_TURN`
-  (12) reads would make a round of twelve pages, placed or dropped together.
-  Code-reading ingest bounds its own replies to one call
-  (`opening_prompt`, `zend/src/code_read/reading.rs`, the reading's tool
-  grammar), and its round limit is the file's page count, so a file of any
-  length reads to its end in rounds of one page.
-- **Scored per turn, on the band.** Each page turn has its own hit counter
-  and base. Its base is provenance's normalized score for that turn (§7.1),
-  lifted by its hits, and a page with no base that the indexer reads is
-  credited `lineage_base · gain · h`. A page enters the fill at that score
-  alone; its piece's strength ranks the piece for the pool and never enters
-  the fill. A floor pair enters at the better of its two turns, and ties go
-  to the oldest page.
-- **No reading is too long to pool.** It is pooled whole like any piece, and
-  the slot holds its floor and best pages under the readings' cap, which one
-  reading may take whole.
-- **The fill did not run on the daemon until 2026-11-18.** Every placed turn
-  of 30 dialogue prompts was whole, with the working-set groups past their
-  64K budget each time. `SubstrateRead` answered the trait's default
-  `trained_window` of `None` to `TargetedRead`, so every dialogue projected
-  as if its engine did not select. `trained_window` now has no default.
-- **The reading's own projection is not carved.** While a reading is being
-  ingested its conversation is its own target and selected whole
-  (`target_is_ingest_self`), as it is today.
+relevance in its own range of the system prompt
+(`docs/provenance_system_collection.md` §7,
+`docs/placed_section_layout.md` §3.1–§3.5). A placed section is one round,
+named by its scan id (`RoundKey::of_section`), with a hit counter of its own.
 
 ### 8.3 The dialogue
 
 The dialogue is carved by the same grammar, in whole turns, and each exchange
 is a piece of it for the floor rule: its first turn and its last, never the
-user's turn without its answer.
+user's turn without its answer. Its own exchanges are placed by birth (§7.3);
+the two rules below act on the other groups of its layer and on the lineage.
 
 - **Recent exchanges are floors, whole.** The current exchange and the
   `recent` (16) before it hold every turn they have, and give way only as
@@ -828,10 +813,12 @@ user's turn without its answer.
 
 ### 8.4 The inherited lineage
 
-Every dialogue descends from the priming chain (`branch_ingest/prime.rs`): a
-repository's root listing, then its README, ARCHITECTURE, AGENTS and CLAUDE,
-about 40K tokens and capped by `Substrate::INHERITED_CHAIN_TOKEN_CAP`. Today
-the lineage was inviolate in a dialogue. Here each turn of it is scored like the
+A conversation's inherited lineage is its ancestors' turns, capped by
+`Substrate::INHERITED_CHAIN_TOKEN_CAP` (64,000 tokens). zend's dialogues are
+forked from no priming chain — a repository's root listing and its README,
+ARCHITECTURE, AGENTS and CLAUDE are the knowledge base's mandatory files
+(`zend/src/files/seed.rs`) — so the lineage is what a fork inherits from the
+conversation it was forked from. Each turn of it is scored like the
 conversation's history from a base of its own — `lineage_base` on the
 conversation group's selection, default one full-strength hit (1,000,
 `LINEAGE_BASE`), with the ancestor whisker that makes the oldest ancestor go
@@ -873,7 +860,7 @@ had said it is read back as something it said
 
 | Piece | File |
 |---|---|
-| `rope: min_yarn_factor` removed with its schema field, error and identity argument; the substrate moved aside under the new key, its kept objects exported and imported | `zend/src/prompts/projection.yaml`, `candle-conversation/src/projection/{schema/mod,error,builder/mod}.rs`, `candle-conversation/src/models/{builder/mod.rs,identity/rope_key.rs}` |
+| The rung from the schedule alone, no minimum factor; kept objects exported and imported across a model change | `zend/src/prompts/projection.yaml`, `candle-conversation/src/projection/{schema/mod,error,builder/mod}.rs`, `candle-conversation/src/models/{builder/mod.rs,identity/rope_key.rs}` |
 | `hits:` block; `pin: true` on system-prompt items and `pin_tokens`; `reserve_tokens`; `lineage_base` on the conversation rule; each kind's share of the room as the fill's caps; `slot_tokens` and `lock_tokens` removed, the slot read from the engine's `L0` | `zend/src/prompts/projection.yaml`, `candle-conversation/src/projection/{yaml/mod,schema/mod}.rs` |
 | Pinned ranges in place of the prompt span; forced in every row; one window over the slot | `candle-transformers/src/models/qwen4exp/{indexer/mod,qsa_select,wave/mod}.rs`, `candle-kernels/src/simple/qsa_topk.cu` |
 | Sampled layers from percentiles | `candle-transformers/src/models/selection_strata.rs` beside `StrataTokens` |
@@ -896,8 +883,7 @@ had said it is read back as something it said
   most about 680 MB at a 2M pool (about 1.77M unloaded), about 300 MB at 1M
   and about 110 MB at 512K. A per-kind minimum count past the token budget
   adds what those pieces hold. Pages are shared per card, so dialogues
-  pooling the same readings pay for them once; the slot's twelve layers are
-  about 400 MB a sequence.
+  pooling the same pieces pay for them once.
 - **Pool admission.** A pooled piece's index pages are read from memory when
   resident and from the redo log when cold, at the boundary it ranks in.
   The reads are the `pool:index_read` span; their count, bytes and time are
@@ -908,9 +894,9 @@ had said it is read back as something it said
   that finds twelve queries kept (§6.3): up to 64 queries per layer against the unloaded keys, about
   680 MB a sequence at a 2M pool. A stride reads those keys once for all its
   queries, against once per token if it ran in the forward.
-- **Ingest.** One read per reply makes a reading take one reply per page:
-  more, shorter turns than batched reads.
-- **K/V.** At most the trained window, against about 428K of budget today.
+- **Ingest.** A file's sections are prefilled and nothing is decoded but each
+  section's summary (`docs/section_scaffold.md`).
+- **K/V.** At most the trained window.
 - **Decode.** One window instead of two halves the cells a query reads at a
   full slot. The pinned ranges add their cells to every query's read.
 
@@ -921,8 +907,8 @@ had said it is read back as something it said
   dialogue it can be attended and not used (`theorem_depth_tests_2026-11-10.md`).
   This design loads what the indexer asks for. It does not change what a loaded
   piece's K/V says.
-- **The recurrent layers never see the slot.** Thirty-six of Flash-Next's
-  forty-eight layers carry a state that ran over the conversation's own stream
+- **The recurrent layers never see the slot.** Thirty of Qwen4-35B-A3B's
+  forty layers carry a state that ran over the conversation's own stream
   and nothing placed beside it, pinned ranges included.
 
 ## 12. Built
@@ -1079,13 +1065,13 @@ the slot's held turns recorded at each scanned boundary
 
 18. **The pool is the fill's candidate set (§7.2 step 1).** The fill draws
     working-set rounds from every pooled piece, not only from working-set
-    members. Momentum, seeds and the withheld set move onto pool membership
+    members. Momentum and the withheld set move onto pool membership
     (`docs/zend_working_set.md` §4.3, §4.5); whole-file membership charged
     against a budget, the two admits per reprojection, the dislodge margin
     and the `max_file_tokens` refusal go.
 19. **Pool size and kinds (§7.2 step 1).** 2M / 500K / 256K tokens by card, and
     at least 6 / 4 / 4 pieces of each kind; type shares on the pooled
-    readings.
+    pieces.
 20. **Unthrottled pool admission (§7.2 step 1).** `POOL_ADMITS_PER_BOUNDARY`
     goes; every piece that ranks in is admitted at its boundary, its index
     pages read in the `pool:index_read` sub-span of the reprojection's pool
@@ -1097,8 +1083,8 @@ the slot's held turns recorded at each scanned boundary
     turn's provenance score lifted by its hit momentum; a pooled round with
     no base is credited `lineage_base · gain · h`. Piece strength never
     enters the fill (`dialogue_fill::piece_round_score` goes).
-23. **Caps as shares of the room (§7.2 step 4).** Readings 22.5%, folders
-    2%, guides 5%, journals 10.5%, the dialogue's window 60%; no per-piece
+23. **Caps as shares of the room (§7.2 step 4).** Readings 12%, folders
+    1%, guides 3%, journals 6%, the dialogue's window 78%; no per-piece
     cap; guides and journals are kinds of their own.
 24. **A third per boundary (§7.2 step 5).** Each working-set kind admits at
     most a third of its cap per boundary, floors included, rounded up to
@@ -1131,19 +1117,11 @@ the slot's held turns recorded at each scanned boundary
     whether or not its set exists yet — built 2026-11-20. The opening's end
     takes no boundary, the reply no early ones, and the cadence counts from
     the last boundary with nothing fired inside a tool call.
-29. **A request is read twice (§7.4).** First without the seeds, scored and
-    discarded; then submitted again with the seeds and what it ranked —
-    `scheduler/first_reading.rs`, `scheduler/turn_probe.rs`,
-    `WorkingSet::holds_out` — built 2026-11-20.
+29. **A request is read twice (§7.4).** First scored and
+    discarded; then submitted again with what it ranked —
+    `scheduler/first_reading.rs`, `scheduler/first_reading_choice.rs`.
 
-## 13. Handover
-
-### 13.1 Rules
-
-AGENTS.md binds every change: no env-var flags, no compatibility paths, no
-TODOs or stubs, files changed with the file tools only, tests beside the code
-(kernel and codec tests against raw expected bytes), present-tense comments,
-the hot-path invariants. No AI attribution in commits.
+## 13. Tests and changing the model
 
 ### 13.2 Tests
 
@@ -1175,14 +1153,9 @@ Every item of §12 is unit-tested beside its code. Beyond them:
 - **Gates.** `/fast-test` and `/sweep` against a local, unclustered motherd
   (AGENTS "Test locally, not clustered"), and the MCP latency gate.
 
-### 13.3 Builds
+### 13.4 Changing the model
 
-Push to `main` and build and test on BW through the MCP (`repo_job_start`),
-not on another machine.
-
-### 13.4 Rollout
-
-The new build's identity key is another model's as far as the cluster is
+A build whose model identity key differs is another model's as far as the cluster is
 concerned: its substrate refuses the old one, and the app's model lock closes
 it 4412 at the handshake, so it is never a candidate, never certified and
 never distributed (`replicated_substrate.md` §3.6). It goes out by that
@@ -1240,12 +1213,11 @@ done before step 3.
    key written, none left as it was. A key left as it was means something was
    written between the start and the import (a sign-in, a thread) and is
    reported for a decision.
-8. **Ingest.** The priming chain is built at boot, before a member reports
-   `ready` (`zend/src/session/ingesting.rs`, `prime`), so it is already primed when
-   step 7 runs and writes nothing the export holds. The code readings come
-   back as they are asked for, after the import.
-9. **Check.** On each card, a dialogue places its pins, carves a reading by
-   round and stays on rung 1; every character is back with its owner; Claude's
+8. **Ingest.** The knowledge base's sections are sealed again by ingest
+   (`zend/src/session/ingesting.rs`, `zend/src/files/ingest.rs`); it writes
+   nothing the export holds.
+9. **Check.** On each card, a dialogue places its pins and its knowledge
+   base's sections and stays on rung 1; every character is back with its owner; Claude's
    Zen connector answers without signing in again.
 
 Journals, keep's stable binaries, machine configs and the moved-aside

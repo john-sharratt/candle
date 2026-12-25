@@ -3,9 +3,16 @@
 //!
 //! Production's own path: a fork of the dialogue's base with the files pinned
 //! in the order given, the seed's ahead of them, decoded argmax. What an arm
-//! changes is each file's stored members — sealed again with a header, behind
-//! other files' headers, or as they stand — and how many of each section's first
-//! tokens are read live.
+//! changes is each file's stored members — sealed again for the trial under a
+//! header of the arm's own or behind other files' headers, or the ingest's own
+//! records — and how many of each section's first tokens are read live.
+//!
+//! The ingest seals every section under its header (`files::headed`), so the
+//! arm that seals nothing ([`Arm::ingested`]) places sections under the
+//! ingest's headers, and with `live` absent reads those headers live: the full
+//! scaffold. No arm stores a section with no header and nothing ahead of it:
+//! §4's rows named "as it stands" are of sections stored so, which this trial
+//! does not make.
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
@@ -68,26 +75,33 @@ pub enum Says {
     Summary,
     /// The paragraph Zen writes of it, and the bare names.
     Paragraph,
-    /// Zen's line or paragraph by the section's size, none for a short one
-    /// ([`Length::of`]), and the bare names.
+    /// Zen's paragraph for a section whose stored member is long enough
+    /// ([`Length::of`] of the member's tokens, its ingest header's among them),
+    /// none for a shorter one, and the bare names.
     Sized,
 }
 
 /// How an arm stores and reads the placed files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct Arm {
-    /// Each section opens on its header.
+    /// Each section is sealed again under the header `says` gives it, in place
+    /// of the ingest's. Unset with a crowd, a section is sealed again as its
+    /// text alone; unset with none, the ingest's records are placed, each
+    /// section under the ingest's header.
     pub header: bool,
-    /// Each file is sealed behind this many other files' headers.
+    /// Each file is sealed again behind this many other files' headers.
     pub crowd: usize,
     /// How those headers stand ahead of it.
     #[serde(default)]
     pub stand: Stand,
-    /// What the headers say.
+    /// What the headers the trial writes say: a probe's own and its crowd's.
+    /// The ingest's headers say what the ingest wrote.
     #[serde(default)]
     pub says: Says,
     /// Each placed section's first tokens read live, this many; absent, its
-    /// header as its record gives it.
+    /// header as its record gives it — the ingest's for the ingest's records,
+    /// the trial's for a probe sealed under one; a probe sealed without one
+    /// gives none.
     #[serde(default)]
     pub live: Option<usize>,
 }
@@ -101,8 +115,9 @@ impl Arm {
         (self.header, self.crowd, self.stand, self.says)
     }
 
-    /// Whether the arm places the members as they are stored.
-    fn as_stored(&self) -> bool {
+    /// Whether the arm seals nothing and places the ingest's own records:
+    /// every section under the header the ingest sealed it with.
+    fn ingested(&self) -> bool {
         !self.header && self.crowd == 0
     }
 
@@ -151,7 +166,9 @@ pub struct ArmAnswer {
 pub struct Trial {
     /// The files placed, in order.
     pub placed: Vec<String>,
-    /// The headers Zen summarised the placed sections in, for the arms that store them.
+    /// The headers the trial writes for the placed sections under each `says`
+    /// an arm asks Zen's words for. Their summaries are this process's own
+    /// writing (`Summariser::summary`), not the ones the ingest's records keep.
     pub summaries: Vec<String>,
     pub answers: Vec<ArmAnswer>,
 }
@@ -250,7 +267,7 @@ impl ZendSession {
             .arms
             .iter()
             .map(|&arm| {
-                if !arm.as_stored() && !probes.held.contains_key(&arm.stored()) {
+                if !arm.ingested() && !probes.held.contains_key(&arm.stored()) {
                     // Held as they are made, so a failure retires those before it.
                     probes.held.insert(arm.stored(), Vec::new());
                     for record in &placed {
@@ -408,7 +425,8 @@ fn headed_texts(
                     let line = length
                         .map(|l| zen.summary(&name, path, c.lines, text, l))
                         .transpose()?;
-                    named_header(path, c.lines, total, text, line.as_deref())
+                    let line = line.as_deref().filter(|l| !l.is_empty());
+                    named_header(path, c.lines, total, text, line)
                 }
             })
         })
@@ -606,6 +624,25 @@ mod tests {
             groups: None,
             headers: None,
         }
+    }
+
+    /// **Only the arm with no header of its own and no crowd places the
+    /// ingest's records**; every other is sealed for the trial, under a tag
+    /// that tells its probes from the ingest's.
+    #[test]
+    fn only_the_arm_that_seals_nothing_places_the_ingests_records() {
+        let arm = |header, crowd| Arm {
+            header,
+            crowd,
+            stand: Stand::Near,
+            says: Says::Paragraph,
+            live: None,
+        };
+        assert!(arm(false, 0).ingested());
+        assert!(!arm(true, 0).ingested());
+        assert!(!arm(false, 8).ingested());
+        assert_eq!(arm(true, 0).tag(), "~s10ny");
+        assert_eq!(arm(false, 8).tag(), "~s08ny");
     }
 
     /// **A crowd is the files nearest in the tree**, each once, neither the

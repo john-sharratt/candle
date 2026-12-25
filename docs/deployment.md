@@ -322,7 +322,15 @@ dies says its exit code and how long it ran.
 `keep` is a separate process and a failsafe only. The last known-good `web` and
 `motherd` are the files `keep/stable/web.exe` and `keep/stable/motherd.exe`. On startup
 `keep` runs those files with the arguments in `keep/keep.yaml`. A switch is one POST to
-`127.0.0.1:8092` whose body is the path of a staged executable (`keep/stage/`). `keep`
+`127.0.0.1:8092` whose body is the path of a staged executable (`keep/stage/`). The
+request is one a program on the machine wrote: its `Host` is `127.0.0.1:8092`,
+`localhost:8092` or `[::1]:8092` and it carries no `Origin` (and no `Sec-Fetch-Site`
+but `none`), or it is refused 403 — a web page's cross-site POST and a rebound name
+are not callers; and the path is a full path on a fixed drive, never a share, a
+device path or a relative path, or it is refused 400
+(`docs/claude_zend_gateway.md` §8.4). A `motherd` built before its handoff and its
+agent named the port in `Host` is refused by this `keep`, so roll `motherd` before
+`keep`. `keep`
 stops the running process, moves the stable file aside (`<name>.exe.prev`), copies the
 staged file onto the stable path and starts it there. Windows firewall allows a
 program by the path it was started from, and a self-heal relaunch starts the path it

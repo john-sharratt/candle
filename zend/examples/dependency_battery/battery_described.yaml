@@ -96,10 +96,11 @@ questions:
     category: described
     question: >-
       In the candle-conversation crate, one function looks up every live conversation whose custom fields hold a given key and value, so that an ingest can skip what is already there. Which source file defines it, and which source files call it outside of tests?
-    expect: ["resolver/metadata.rs", "sequence_history.rs", "engine/metadata.rs"]
+    expect: ["resolver/metadata.rs", "sequence_history.rs", "sequence_merge.rs", "engine/metadata.rs"]
     files:
       - candle-conversation/src/projection/resolver/metadata.rs
       - candle-conversation/src/conversation/sequence_history.rs
+      - candle-conversation/src/conversation/sequence_merge.rs
       - candle-conversation/src/engine/metadata.rs
     names_file: false
 
@@ -118,10 +119,9 @@ questions:
     category: described
     question: >-
       In the candle-conversation crate, one function derives the storage id of the recurrent state left by a whole system prompt, from the prompt's content rather than its section numbers. Which source file defines it, and which source files call it outside of tests?
-    expect: ["content_hash.rs", "record/mod.rs", "resolver/recurrent_state.rs"]
+    expect: ["content_hash.rs", "resolver/recurrent_state.rs"]
     files:
       - candle-conversation/src/persistence/content_hash.rs
-      - candle-conversation/src/persistence/record/mod.rs
       - candle-conversation/src/projection/resolver/recurrent_state.rs
     names_file: false
 
@@ -139,7 +139,7 @@ questions:
     category: described
     question: >-
       In the candle-conversation crate, one function updates the K/V copies that were dropped but are still queued to be freed, after a compaction has moved their chunks. Which source file defines it, and which source files call it outside of tests?
-    expect: ["residence.rs", "pack_pools.rs"]
+    expect: ["substrate/residence.rs", "pack_pools.rs"]
     files:
       - candle-conversation/src/substrate/residence.rs
       - candle-conversation/src/scheduler/prefill/pack_pools.rs
@@ -169,20 +169,20 @@ questions:
     category: described
     question: >-
       In the candle-transformers crate, one function builds the batch test's opening message for one numbered session, with a person's name filled in, as token ids. Which source file defines it, and which source files call it outside of tests?
-    expect: ["utils/params.rs", "recurrent_gates.rs"]
+    expect: ["utils/params.rs"]
     files:
       - candle-transformers/src/models/batch_test/utils/params.rs
-      - candle-transformers/src/models/qwen35/recurrent_gates.rs
     names_file: false
 
   - id: x17
     category: described
     question: >-
       In the candle-conversation crate, one function decides whether a conversation is deleted for good, which is to say tombstoned and never distilled. Which source file defines it, and which source files call it outside of tests?
-    expect: ["dominance.rs", "remote/adopt.rs", "replicated_state.rs"]
+    expect: ["dominance.rs", "remote/adopt.rs", "kv_census/mod.rs", "replicated_state.rs"]
     files:
       - candle-conversation/src/substrate/dominance.rs
       - candle-conversation/src/persistence/remote/adopt.rs
+      - candle-conversation/src/substrate/kv_census/mod.rs
       - candle-conversation/src/substrate/replicated_state.rs
     names_file: false
 
@@ -200,10 +200,9 @@ questions:
     category: described
     question: >-
       In the candle-transformers crate, one function unpacks chosen token rows from the 1,024-wide 8-bit operand layout for the CPU to compute experts on. Which source file defines it, and which source files call it outside of tests?
-    expect: ["kernel/act.rs", "gpu_parity.rs", "cpu_pool/service.rs"]
+    expect: ["kernel/act.rs", "cpu_pool/service.rs"]
     files:
       - candle-transformers/src/models/expert_lre/cpu_pool/kernel/act.rs
-      - candle-transformers/src/models/expert_lre/cpu_pool/gpu_parity.rs
       - candle-transformers/src/models/expert_lre/cpu_pool/service.rs
     names_file: false
 
@@ -252,7 +251,7 @@ questions:
     category: described
     question: >-
       In the candle-core crate, one function makes printed tensors show all their elements instead of a shortened view. Which source file defines it, and which source files call it outside of tests?
-    expect: ["display.rs", "tensor-tools/src/main.rs"]
+    expect: ["src/display.rs", "tensor-tools/src/main.rs"]
     files:
       - candle-core/src/display.rs
       - tensor-tools/src/main.rs
@@ -292,7 +291,7 @@ questions:
     category: described
     question: >-
       In the zend crate, one function puts replacement or added passages into half of a conversation turn, each at its own offset. Which source file defines it, and which source files call it outside of tests?
-    expect: ["splice.rs", "session/diag.rs"]
+    expect: ["diag/splice.rs", "session/diag.rs"]
     files:
       - zend/src/session/diag/splice.rs
       - zend/src/session/diag.rs
@@ -312,7 +311,7 @@ questions:
     category: described
     question: >-
       In the candle-nn crate, one function releases a K/V slot but gives its block table back to the caller, so that a long conversation's layers can be dropped together. Which source file defines it, and which source files call it outside of tests?
-    expect: ["alloc.rs", "sequences.rs"]
+    expect: ["sequence_ops/alloc.rs", "sequences.rs"]
     files:
       - candle-nn/src/kv_cache/chunked/sequence_ops/alloc.rs
       - candle-transformers/src/models/batched_inference/sequences.rs
@@ -342,7 +341,7 @@ questions:
     category: described
     question: >-
       In the candle-nn crate, one function recognises the error raised when a forward's temporary memory had no room to be placed. Which source file defines it, and which source files call it outside of tests?
-    expect: ["refusals.rs", "failure.rs", "prefill_cohort.rs"]
+    expect: ["refusals.rs", "decode/failure.rs", "prefill_cohort.rs"]
     files:
       - candle-nn/src/kv_cache/chunked/backing/refusals.rs
       - candle-conversation/src/scheduler/decode/failure.rs
@@ -415,7 +414,7 @@ questions:
     category: described
     question: >-
       In the web crate, one function supplies made-up figures on how full each part of a game character's mind is, for the demonstration pages. Which source file defines it, and which source files call it outside of tests?
-    expect: ["data.rs", "npcd/api.rs"]
+    expect: ["npcd/data.rs", "npcd/api.rs"]
     files:
       - web/src/mock/npcd/data.rs
       - web/src/mock/npcd/api.rs

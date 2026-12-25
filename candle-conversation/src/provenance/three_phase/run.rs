@@ -236,6 +236,61 @@ impl Captured {
         })
     }
 
+    /// This question read behind the last `take` tokens of the one `earlier`
+    /// read before it, of `heads` query heads a layer: what a short question
+    /// is ranked by (`question_window::borrowed`). Tokens keep the order they
+    /// were asked in.
+    pub fn behind(self, earlier: &Captured, take: usize, heads: usize) -> candle::Result<Self> {
+        if take == 0 {
+            return Ok(self);
+        }
+        if take > earlier.n || take > earlier.keys.len() {
+            candle::bail!(
+                "a question borrows {take} tokens of an earlier one of {}",
+                earlier.n
+            );
+        }
+        let from = earlier.n - take;
+        let queries = earlier
+            .queries
+            .iter()
+            .zip(&self.queries)
+            .map(|(e, own)| {
+                if heads == 0 || e.len() % (heads * earlier.n) != 0 {
+                    candle::bail!("{} query values over {heads} heads", e.len());
+                }
+                let dim = e.len() / (heads * earlier.n);
+                if own.len() != heads * self.n * dim {
+                    candle::bail!(
+                        "a question of {} query values behind one of {dim} a token",
+                        own.len()
+                    );
+                }
+                let mut out = Vec::with_capacity(heads * (take + self.n) * dim);
+                for h in 0..heads {
+                    let head = &e[h * earlier.n * dim..(h + 1) * earlier.n * dim];
+                    out.extend_from_slice(&head[from * dim..]);
+                    out.extend_from_slice(&own[h * self.n * dim..(h + 1) * self.n * dim]);
+                }
+                Ok(out)
+            })
+            .collect::<candle::Result<Vec<_>>>()?;
+        let joined = |e: &[ProbeRows], own: Vec<ProbeRows>| {
+            let mut out = e[from..].to_vec();
+            out.extend(own);
+            out
+        };
+        let mut tokens = earlier.tokens[from..].to_vec();
+        tokens.extend(self.tokens);
+        Ok(Captured {
+            rows: joined(&earlier.rows, self.rows),
+            keys: joined(&earlier.keys, self.keys),
+            queries,
+            tokens,
+            n: take + self.n,
+        })
+    }
+
     /// `question` read by a window of its reasoning: phase 1 locks and
     /// matches the window's `rows` and token `ids`, and phases 2 and 3 attend
     /// with the question's keys and queries. The rows and ids are one each a
@@ -893,6 +948,37 @@ mod tests {
             vec![7, 4, 9]
         );
         assert_eq!(fold_calibrations(&[5, 2], 2, &[]), vec![5, 2]);
+    }
+
+    /// **A short question is read behind the tail of the one before it**: one
+    /// token behind the last two of three, two heads of one dim, keeps each
+    /// head's queries together and the tokens in the order they were asked;
+    /// borrowing none leaves it as it was, and more than there is is refused.
+    #[test]
+    fn a_short_question_is_read_behind_the_one_before() {
+        let earlier = Captured {
+            rows: vec![probe(1), probe(2), probe(3)],
+            queries: vec![vec![1.0, 2.0, 3.0, 10.0, 20.0, 30.0]],
+            keys: vec![probe(4), probe(5), probe(6)],
+            tokens: vec![11, 12, 13],
+            n: 3,
+        };
+        let short = Captured {
+            rows: vec![probe(7)],
+            queries: vec![vec![9.0, 90.0]],
+            keys: vec![probe(8)],
+            tokens: vec![14],
+            n: 1,
+        };
+        let read = short.clone().behind(&earlier, 2, 2).unwrap();
+        assert_eq!(read.rows, vec![probe(2), probe(3), probe(7)]);
+        assert_eq!(read.keys, vec![probe(5), probe(6), probe(8)]);
+        assert_eq!(read.tokens, vec![12, 13, 14]);
+        assert_eq!(read.queries, vec![vec![2.0, 3.0, 9.0, 20.0, 30.0, 90.0]]);
+        assert_eq!(read.n, 3);
+        let alone = short.clone().behind(&earlier, 0, 2).unwrap();
+        assert_eq!((alone.tokens, alone.n), (vec![14], 1));
+        assert!(short.behind(&earlier, 4, 2).is_err());
     }
 
     /// **A reasoning window brings phase 1 its own rows and tokens, and
