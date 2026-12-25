@@ -66,7 +66,7 @@ Four subsystems implement this thesis:
    32-token block granularity, async migration.
 3. **Adaptive per-block KV quantization** (§4) — 11 compression levels
    (`compression_level` 0–10, "C0–C10"), K/V format chosen independently per
-   block from cosine-distance thresholds.
+   block from normalised reconstruction-error thresholds.
 4. **Markov expert prediction + wave-batched MoE** (§6) — prior-layer routing
    predicts current-layer expert loads; many sessions step through layers
    together so PCIe expert loads amortise across the whole batch.
@@ -269,10 +269,11 @@ mismatch is wrong attention, not a compile error.
   the gallery arena of §5.2) reuses.
 - **`HeadGids`** (`chunked/head_gids.rs`) — per-head/palette chunk-GID
   collection for one sequence.
-- **`PerHeadTable`** (`arena_table.rs`) — the persistent GPU tensor of
-  per-head metadata (base pointer, byte offset, chunk stride, format metadata
-  for each palette sub-band) the attention kernel reads once per tile; there
-  is no per-arena table.
+- **`KvHead`** (`chunked/meta_pool.rs`) — the per-chunk device-resident record
+  of per-head metadata (palette map, and a format, scale and resolved device
+  pointer for each palette sub-band) the attention kernel reads once per tile;
+  it lives in a device slab and travels with the chunk. There is no per-arena
+  table.
 - **`SealedSequence` / `SealedChunk`** (`chunked/types/sealed.rs`) — the immutable,
   byte-stable representation of a completed sequence's KV; the unit
   persistence and tier migration operate on.
@@ -283,7 +284,7 @@ mismatch is wrong attention, not a compile error.
 `chunked/sampled_selection/params/`) carries a `compression_level: u8`
 (0–10) plus per-model K/V error-threshold factors. `production_adaptive_candidates(level)`
 returns ordered K and V candidate format lists; `sampled_selection/sampler.rs` evaluates each
-candidate at seal time against a cosine-distance threshold and keeps the
+candidate at seal time against a normalised reconstruction-error threshold and keeps the
 smallest format that passes. Levels 0–1 are the `"quality"` tier, 2–4 are
 `"sweet"`, 5–10 are `"compress"` (`PRODUCTION_LEVEL_TIER`). Thresholds are
 **asymmetric between K and V** — K is channel-sensitive, V is token-sensitive
@@ -293,11 +294,13 @@ and are **per-model** (one `*_KV_FACTORS` row per family: `LLAMA_KV_FACTORS`,
 `QWEN36_MOE_KV_FACTORS`, `QWEN38_KV_FACTORS`, `QWEN4EXP_KV_FACTORS`, and
 `QWEN4_35B_KV_FACTORS` for the model the daemons run, in
 `sampled_selection/params/dense_factors.rs` and `moe_factors.rs`) because thresholds must be
-re-derived per model family. **Attention sink protection**: positions 0–3 use a dedicated fine
-scale (Q4_KS/Q8_KS) so attention-sink magnitude outliers cannot inflate the
-global scale for the rest of a block. Format is selected **per head, not per
-block** — one format per KV head, read once per attention tile and broadcast
-across the warp.
+re-derived per model family. **Attention sink protection**: the selector detects sink tokens by Q·K
+alignment, tightens the block's V threshold by its strongest sink, and caps
+the head scale at its 95th percentile so sink outliers cannot stretch it
+(`candle-kernels/src/quantize/select_kv_format.cuh`); Q8_KS, offered to K at
+C0–C1, also gives a 32-element block's first 4 elements a scale of their own. Format is selected
+**per chunk, per head, per palette sub-band** — four K and four V formats a
+head, read once per attention tile and broadcast across the warp.
 
 ### 4.3 The three tiers and migration
 

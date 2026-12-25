@@ -24,7 +24,7 @@ The fix here is to decouple the tokens that take part in a step from the tokens 
 
 The system came from two constraints held together: persistent agent conversations, the hardest form of the memory problem (verbatim recall across unbounded sessions, many agents at once), and a single 16 GB consumer GPU. Each constraint closed the standard solution: GEMM dequantisation OOMed, so the matmul kernels read quantized weights natively; full context could not be held hot, so attention became provenance-selected; materialising turns at F16 OOMed, so quantization became two-phase (§11.5). The result, on that card and two larger ones:
 
-- A **180B-parameter MoE model** (Qwen3.8-Flash-Next, 6B active) on a 16 GB laptop GPU with 32 GB of RAM, experts streamed VRAM → RAM → NVMe, decoding one session at 34.9 t/s against the 27.5–29 published for an RTX 5080 with 64 GB [32], and eight at 108.5 t/s aggregate — above every published llama.cpp run of it, each on a host with 64–128 GB, and above Strata's published 63.1 t/s across four sessions (§9.6.5).
+- A **180B-parameter MoE model** (Qwen3.8-Flash-Next, 6B active) on a 16 GB laptop GPU with 32 GB of RAM, experts streamed VRAM → RAM → NVMe, decoding one session at 34.9 t/s against the 27.5–29 published for an RTX 5080 with 64 GB [32], and eight at 108.5 t/s aggregate — above every published llama.cpp run of it, each on a host with 64–128 GB, and above Strata's published 63.1 t/s across four sessions (§9.6.4, §9.6.5).
 - **Throughput flat in depth**: 96–99% of prefill and 93–111% of decode kept from 32K to 128K across two tasks on the RTX PRO 5000 (§9.6.2).
 - **KV compression up to 7.6×**, each 32-token block choosing its format as it is sealed; at 8K the top level costs 2–8% of decode for 4.6–6.3× (§9.6.3).
 - **Concurrency**: aggregate decode 1.4–37.9× the best published llama.cpp rate for the same model and card class, 2,869.9 t/s across 64 sessions on one card; a 284B model at sixteen sessions on one GPU, 4.1× the best published single-GPU decode (§9.6.4, §9.6.6).
@@ -34,7 +34,7 @@ The system came from two constraints held together: persistent agent conversatio
 
 The agent use case is the existence proof that the parts run together; it is not the subject of the paper. To our knowledge no prior serving system states a bound on per-step error exposure at unbounded depth. An 80 GB card holds more tokens at full precision, but once a token is compressed or evicted it is in the same position as on a 16 GB card (§11.2).
 
-### 1.2 Technical Contributions
+### 1.1 Technical Contributions
 
 1. **Online Markov expert prediction** (§4) — a transition matrix learned from live routing, with no calibration, and a wave-batched grouped GEMM that amortises each expert's transfer across the sessions that route to it.
 2. **Two-phase KV quantization** (§5) — K/V re-prefilled from the finished turn at its seal, removing decode drift, then a per-block format chosen independently for K and V by error metrics matched to K's softmax-amplified and V's linear error paths [AsymKV, COLING 2025].
@@ -49,21 +49,21 @@ The agent use case is the existence proof that the parts run together; it is not
 
 ### 2.1 MoE Expert Offloading
 
-Fiddler [Kamahori et al., 2024] and HybriMoE [Zhong et al., 2025] partition experts between CPU and GPU by activation frequency; DAOP [DATE 2025] adds data-aware prefetching. All rely on offline profiling or trained predictors, which degrade on novel distributions. Our Markov predictor learns online from live routing, and the wave-batched kernel coalesces expert work across concurrent requests (§4.3, §9.7).
+Fiddler [Kamahori et al., ICLR 2025] places experts on CPU or GPU by activation frequency profiled offline; HybriMoE [Zhong et al., DAC 2025] schedules each layer's experts across CPU and GPU at run time, with score-based caching and prefetching from the next layers' gating; DAOP [Zhang et al., DATE 2025] places experts per input sequence and pre-calculates the experts it predicts for the next layer on the CPU. Our Markov predictor learns online from live routing (§4.2), and the wave-batched kernel coalesces expert work across concurrent requests (§4.4, §9.7).
 
 ### 2.2 KV Cache Quantization
 
-**KIVI** [Liu et al., ICML 2024] established channel-wise outliers in K and token-wise structure in V, quantizing both uniformly at 2 bits. **KVQuant** [Hooper et al., NeurIPS 2024] added per-vector outlier handling and first-token special-casing, under 0.1 perplexity at 3 bits. **TurboQuant** [Zandieh et al., ICLR 2026] rotates and Lloyd-Max quantizes, with its advantage below 3 bits; community benchmarks on Qwen3 find Q4_0 matching its residual implementation at 4–5×. **KITTY** [Xia et al., 2025] boosts 12.5–25% of K channels to 4 bits by an offline magnitude ranking and names adaptive selection as future work. Token eviction (H2O, TOVA, StreamingLLM) is lossy by design, DMS needs fine-tuning, SVD approaches (xKV, LoRC) are per-prompt, and KVTC [Staniszewski & Łańcucki, ICLR 2026] compresses ~20× offline for storage rather than live inference. OTT [Su et al., ACL 2025] finds outlier tokens cluster at block boundaries, independently motivating our 4/28 sub-block structure.
+**KIVI** [Liu et al., ICML 2024] established channel-wise outliers in K and token-wise structure in V, quantizing K per channel and V per token, down to 2 bits. **KVQuant** [Hooper et al., NeurIPS 2024] added per-vector outlier handling and first-token special-casing, under 0.1 perplexity degradation at 3 bits. **TurboQuant** [Zandieh et al., ICLR 2026] rotates and Lloyd-Max quantizes, quality-neutral at 3.5 bits a channel and marginally degraded at 2.5; community implementations of it in llama.cpp reach 3.8–5.1× and are matched or beaten by q4_0 on perplexity [5]. **Kitty** [Xia et al., 2025] boosts 12.5–25% of K channels to 4 bits by a magnitude ranking computed at run time and names adaptive selection as future work. Token eviction (H2O [63], TOVA [64], StreamingLLM [9]) is lossy by design, DMS [65] needs fine-tuning, SVD approaches (xKV [66], LoRC [67]) are per-prompt, and KVTC [Staniszewski & Łańcucki, ICLR 2026] compresses ~20× offline for storage rather than live inference. OTT [Su et al., ACL 2025] finds that a few tokens with keys of unusually low magnitude break the channel-wise pattern, and keeps them at full precision; our 4/28 sub-block structure likewise keeps the elements that break a block's scale on a scale of their own.
 
-Every one of these optimises the compression *primitive*. None treats format assignment as a per-block decision with a quality guarantee, and none states a result on error scaling with depth. Here each (layer, head) block chooses its own K and V formats, by Q-projected error for K and normalised L2 for V, along an 11-point Pareto curve (C0–C10) that runs on dense, MoE and DeltaNet-hybrid models up to 180B with no per-model calibration data beyond a threshold scale (§9.9).
+Every one of these optimises the compression *primitive*. None treats format assignment as a per-block decision with a quality guarantee, and none states a result on error scaling with depth. Here each (layer, head) block chooses K and V formats for each of its four sub-bands, by its largest errors against a threshold scaled by the block's Q relevance for K and by normalised mean-squared error for V, along an 11-point Pareto curve (C0–C10) that runs on dense, MoE and DeltaNet-hybrid models up to 180B with no per-model calibration data beyond a K and a V threshold scale (§9.9).
 
 ### 2.3 Autoregressive Error Accumulation
 
-GEAR [Kang et al., 2024] showed quantization error in autoregressive decode compounds across steps. RefreshKV [Xu et al., ACL 2025] regenerates the KV periodically with full attention, as a standalone technique. Our refresh is turn-boundary-triggered and feeds the per-block format selection directly; RelayCaching [2026] confirms prefill and decode K/V agree closely, so prefill is the right ground truth.
+GEAR [Kang et al., 2024] showed quantization error in autoregressive decode compounds across steps. RefreshKV [Xu et al., ACL 2025] periodically attends over the full context and re-selects its small cache from that step, as a standalone technique. Our refresh is turn-boundary-triggered and feeds the per-block format selection directly; RelayCaching [Geng et al., ICML 2026] confirms prefill and decode K/V agree closely, so prefill is the right ground truth.
 
 ### 2.4 Attention Sinks
 
-StreamingLLM [Xiao et al., ICLR 2024] showed initial tokens carry disproportionate attention; KVSink [Su & Yuan, COLM 2025] extended this to mid-sequence sinks. Here, on attention-only models, turn-boundary sinks are recomputed in the current frame at every assembly rather than stored (§5). KVTuner [2025] and [llama.cpp #20969, 2026] find boundary layers more sensitive to K quantization on Qwen3.
+StreamingLLM [Xiao et al., ICLR 2024] showed initial tokens carry disproportionate attention; KVSink [Su & Yuan, COLM 2025] extended this to mid-sequence sinks. Here a turn's boundary tokens are sealed with the turn's own K/V at its re-prefill (§5.1), and a sink the selector detects in a block tightens that block's V threshold (§5). KVTuner [Li et al., ICML 2025] finds layer sensitivity to KV precision is a property of the model, keys more than values, with the earliest layers flagged on Qwen2.5.
 
 ### 2.5 KV-Based Retrieval
 
@@ -71,7 +71,7 @@ RetrievalAttention [Liu et al., NeurIPS 2025] measured the Q→K gap: Q vectors 
 
 ### 2.6 Reusing K/V Computed Apart
 
-Position-independent caching encodes each retrieved chunk once and concatenates the caches, and loses what the chunks would have computed of one another. The repairs recompute part of it: CacheBlend [50] the tokens whose K/V deviates most, EPIC [51] the first tokens of each chunk, at most 32. Block-Attention [52] and APE [53] train or rescale the model to read blocks encoded apart; KVLink [56] reads trained link tokens between documents, and KV Packet [57] wraps each in trained soft-token headers and trailers so nothing is recomputed. SurroKV [58] changes the construction instead, encoding every chunk behind one fixed surrogate text that is then discarded, and CacheClip [59] behind a shared prefix. HYPIC [60] and LinearKV [61] carry the reuse to models with recurrent layers, as the model here has. Peng et al. [62] find that reuse loses most when the other chunks are of the target's kind, the model naming a similar passage's entity — the failure §9.12 isolates on look-alike source files. The attention tree (§6.5) shares an ingredient with several of these and is none of them: its header is written for its section, in words, with no training; it is sealed with the section and recomputed live among the other sections' headers; and §9.12 measures that it works only as both.
+Position-independent caching encodes each retrieved chunk once and concatenates the caches, and loses what the chunks would have computed of one another. The repairs recompute part of it: CacheBlend [50] the tokens whose K/V deviates most, EPIC [51] the first tokens of each chunk after the first, at most 32. Block-Attention [52] and APE [53] train or rescale the model to read blocks encoded apart; KVLink [56] fine-tunes the model to read trained link tokens between documents, and KV Packet [57] wraps each in trained soft-token headers and trailers, the same for every document, so nothing is recomputed. SurroKV [58] changes the construction, encoding every chunk behind one fixed surrogate text that is then discarded, and recomputes a tenth of the tokens online by the query's attention; CacheClip [59] encodes each chunk behind the system prompt as a shared prefix, kept once at read, and picks the tokens to recompute with a fine-tuned auxiliary model. HYPIC [60] and LinearKV [61] carry the reuse to models with recurrent layers, as the model here has. Peng et al. [62] find that reuse loses more when the other chunks are of the target's kind, the model naming a similar passage's entity — the failure §9.12 isolates on look-alike source files. The attention tree (§6.5) shares an ingredient with several of these and is none of them: its header is written for its section, in words, with no training; it is sealed with the section and recomputed live among the other sections' headers; and §9.12 measures that it works only as both.
 
 ---
 
@@ -80,7 +80,7 @@ Position-independent caching encodes each retrieved chunk once and concatenates 
 One requirement organises the system: the tokens attending any step must be bounded independently of context depth, the property §11.2 uses. Figure 3-1 shows one decode step and the two loops that feed it. No component materialises an intermediate the next operation does not consume: there is no dequantised weight copy and no BF16 expansion between the logits and the sampling modifiers. What the scan selects is not recomputed either: it enters the working set as stored K/V, hung as branches from a live stem of section headers (the attention tree, §6.5).
 
 <figure class="fig">
-<svg viewBox="0 0 640 292" role="img" aria-label="Figure 3-1. One decode step: embedding, attention over a working set, MoE experts streamed from VRAM, RAM and NVMe, a fused sampling kernel, and the next token. Every 64 decoded tokens the last 128 Q signatures are scanned against the VRAM gallery, in about 9.5 ms over 591 thousand tokens and a median 83 ms over the 36.1 million-token production gallery, off the critical path, and the result lays out the knowledge base the next forward reads, at the end of the system prompt. When a turn ends it is re-prefilled and each 32-token block is sealed in its own format, C0 to C10, into three tiers: VRAM hot, RAM warm, disk cold, which also hold the gallery.">
+<svg viewBox="0 0 640 292" role="img" aria-label="Figure 3-1. One decode step: embedding, attention over a working set, MoE experts streamed from VRAM, RAM and NVMe, a fused sampling kernel, and the next token. Every 64 decoded tokens the last 128 Q signatures are scanned against the VRAM gallery, in about 9.5 ms over 591 thousand tokens and a median 83 ms over v2's 36.1 million-token production gallery, off the critical path, and the result lays out the knowledge base the next forward reads, at the end of the system prompt. When a turn ends it is re-prefilled and each 32-token block is sealed in its own format, C0 to C10, into three tiers: VRAM hot, RAM warm, disk cold, which also hold the gallery.">
   <text class="ttl" x="16" y="20">Figure 3-1 · One decode step, and the loops that feed it</text>
   <text class="ttl-sub" x="16" y="36">each forward attends a working set, never the whole context</text>
   <rect class="box" x="16" y="56" width="96" height="52" rx="6"/>
@@ -127,7 +127,7 @@ Qwen3-30B-A3B has 48 MoE layers of 128 experts, ~18 GB at Q4_K_M. With half of a
 
 ### 4.2 Online Markov Transition Matrix
 
-After each forward the predictor credits a `[128 × 128]` count table per layer pair, `T[L][from][to]`, only when `to` was not already active at the source layer, so it learns the *cold* experts a prefetch must cover. Production keeps one table per hop ahead and stays silent until a table has seen 64 arrivals. Successors are scored by pointwise mutual information, which discounts globally popular experts already cached:
+After each forward the predictor credits a `[128 × 128]` count table per layer pair, `T[L][from][to]`, only when `to` was not already active at the source layer, so it learns the *cold* experts a prefetch must cover. Production keeps one table per hop ahead, five hops, credits them from decode routing alone as each layer's summary is read, and stays silent until a table has seen 64 arrivals. Successors are scored by pointwise mutual information, which discounts globally popular experts already cached:
 
 ```
 PMI(α)[j] = Σ_i P(j | i) / P(j)^α,   i ∈ active experts at L,   α = 0.5
@@ -139,7 +139,7 @@ In v1 candidates were staged into free slots only, so a misprediction was inert;
 
 Timestamp eviction cascades — a miss at L evicts an expert L+5 needs — and halved single-token decode. Four rules remove the cascade: evict the bottom 5% by timestamp at the end of each pass, leaving ~140 free slots; on a forced eviction, evict from completed layers first; pin layers 0 and 1, which have no compute ahead to hide a reload; prefetch into free slots only. Frequency-weighted recency cuts the miss rate from LRU's 22.9% to 14.7% at half the working set, where a learned recurrence model did worse than LRU (39.5%) (§9.7).
 
-**Production: three tiers.** The production cache treats the on-disk expert pack as authoritative and VRAM and pinned RAM as independent copies of it, so eviction never writes back. Its key is access frequency weighted by the wrapped distance to the layer's next use — Bélády's ordering, exact because the layer wave is a cycle — and doubled for an expert whose only other copy is on NVMe, so an expert whose miss costs an NVMe read is protected over one whose miss is a pinned copy, and the experts a row routed on its last visit go last (Figure 4-1). The same gate on the laptop now measures 6,139.1 t/s at twenty contexts with its experts streaming (§9.6).
+**Production: three tiers.** The production cache treats the on-disk expert pack as authoritative and VRAM and pinned RAM as independent copies of it, so eviction never writes back. Its key is access frequency weighted by the wrapped distance to the layer's next use — Bélády's direction, and computed rather than predicted, because the layer wave is a cycle — and doubled for an expert whose only other copy is on NVMe, so an expert whose miss costs an NVMe read is protected over one whose miss is a pinned copy, and the experts a row routed on its last visit go last. Against the two-tier cache it lifts prefill 12–88% (Figure 4-1); the figure's Q8_0 ×20 gate now measures 6,139.1 t/s on the laptop with its experts streaming (§9.6.5).
 
 <figure class="fig">
 <svg viewBox="0 0 640 262" role="img" aria-label="Figure 4-1. Aggregate prefill on Qwen3-30B-A3B, RTX 4090 Laptop GPU, two-tier against three-tier expert cache. F16 one context 377.5 to 708.1 t/s, plus 88 percent. BF16 one context 509.4 to 780.6, plus 53 percent. BF16 ten contexts 1,931.4 to 2,726.1, plus 41 percent. Q8_0 twenty contexts 2,448.1 to 2,732.5, plus 12 percent. C9 two contexts 951.4 to 1,463.1, plus 54 percent.">
@@ -185,7 +185,7 @@ Timestamp eviction cascades — a miss at L evicts an expert L+5 needs — and h
 
 ### 4.4 Wave-Batched Grouped GEMM
 
-Routing prefill and decode requests through the expert layer together as a wave makes the expert hot set the *union* of the requests' activations, smaller than their sum because similar content routes alike: when two requests need expert 7, its weights load once. In MoE this coalescing is the real batch dimension. The production dispatch (`docs/moe_live_dispatch_design.md`) keeps routing on the device. Per layer, a kernel classifies each routed expert as VRAM, pinned RAM or cold and writes a summary into a mapped host ring; the grouped GEMM reads VRAM experts in place and copies pinned ones itself; only a cold expert waits, on a mapped word the stager publishes. No host CUDA call reads the routing. Modelled on the held-out trace at 60% residency, prefetch and eviction leave ≈13% of accesses as stalling misses, and 7.8% when tuned for stall cost rather than hit rate (§9.7); the live predictor's precision is 66–85%, typically 74%.
+Routing prefill and decode requests through the expert layer together as a wave makes the expert hot set the *union* of the requests' activations, smaller than their sum because similar content routes alike: when two requests need expert 7, its weights load once. In MoE this coalescing is the real batch dimension. The production dispatch (`docs/moe_live_dispatch_design.md`) keeps routing on the device. Per layer, a kernel classifies each routed expert as VRAM, host RAM or cold and writes a summary into a mapped host ring; the grouped GEMM reads VRAM experts in place and copies the host ones itself, or hands them to a host CPU pool that computes them where they sit; the device waits only for a cold expert, on a mapped word the stager publishes, and for the rows it handed the pool. No host CUDA call reads the routing. Modelled on the held-out trace at 60% residency, prefetch and eviction leave ≈13% of accesses as stalling misses, and 7.8% when tuned for stall cost rather than hit rate (§9.7); the live predictor's precision is 66–85%, typically 74%.
 
 ### 4.5 Early-Layer Pinning and Prediction
 
@@ -197,12 +197,12 @@ Layers 0 and 1 stay resident: they have no compute ahead of them to hide a trans
 
 Two error sources need separate fixes. **Decode drift**: each decoded token's K/V is computed over already-quantized predecessors, so error compounds along the causal chain [GEAR, Kang et al., 2024]. **Per-block noise**: a sealed 32-token block's error is bounded by its own activations and does not propagate. The two phases answer each (Figure 5-1).
 
-**Phase 1 — seal each block as it fills.** Every 32-token block is quantized the moment it seals, its K and V formats chosen against its live activations, so the F16 working footprint is one block per session. Materialising whole turns instead — 200 sessions of 500 tokens on Qwen3-30B-A3B, 96 KB a token — would need ~9.8 GB beyond the weights. The unsealed tail is always at F16 precision — its K in R16, F16 beside the space its Q capture takes, so a live token is half as large again as the 96 KB — and the most recent tokens are always read at full precision.
+**Phase 1 — quantize each block in the gap after the forward that filled it.** Every complete 32-token block is quantized by the scheduler in the gap before the next forward, its K and V formats chosen against its live activations, and takes its native copy's place one gap later, so what stands at F16 between forwards is each session's unfinished block and the blocks one gap from their place. Materialising whole turns instead — 200 sessions of 500 tokens on Qwen3-30B-A3B, 96 KB a token — would need ~9.8 GB beyond the weights. The unsealed tail is always at F16 precision — its K in R16, F16 beside the space its Q capture takes, so a live token is half as large again as the 96 KB — and the most recent tokens are always read at full precision.
 
-**Phase 2 — re-prefill the finished turn.** At turn completion one batched prefill recomputes the turn's tokens in parallel, none depending on a quantized predecessor, and the clean K/V replaces the drifted blocks. It costs the turn's length, not the context's; RelayCaching [2026] confirms prefill gives the ground-truth K/V.
+**Phase 2 — re-prefill the finished turn.** At turn completion one batched prefill recomputes the turn's tokens in parallel, none depending on a quantized predecessor, and the clean K/V replaces the drifted blocks. It costs the turn's length, not the context's; RelayCaching [Geng et al., ICML 2026] confirms prefill gives the ground-truth K/V.
 
 <figure class="fig">
-<svg viewBox="0 0 640 214" role="img" aria-label="Figure 5-1. Two-phase quantization. During decode each 32-token block is sealed and quantized as it fills, its format chosen per block, while the unsealed tail stays F16. When the turn ends it is re-prefilled in parallel, giving fresh K/V with no decode drift, and every block is quantized again.">
+<svg viewBox="0 0 640 214" role="img" aria-label="Figure 5-1. Two-phase quantization. During decode each complete 32-token block is quantized in the gap after the forward that filled it, its format chosen per block, while the unsealed tail stays F16. When the turn ends it is re-prefilled in parallel, giving fresh K/V with no decode drift, and every block is quantized again.">
   <text class="ttl" x="16" y="20">Figure 5-1 · Two phases: seal as you go, refresh at the turn's end</text>
   <text class="ttl-sub" x="16" y="36">one turn, 32-token blocks · colour = the block's own format, cheapest first</text>
   <text class="cat" x="16" y="76">during decode</text>
@@ -215,7 +215,7 @@ Two error sources need separate fixes. **Decode drift**: each decoded token's K/
   <rect class="q3" x="474" y="58" width="50" height="28" rx="3"/>
   <rect class="box weights" x="528" y="58" width="34" height="28" rx="3"/>
   <text class="t-dim" x="568" y="76">tail, F16</text>
-  <text class="t-dim" x="150" y="102">each block sealed as it fills · K/V computed over quantized predecessors</text>
+  <text class="t-dim" x="150" y="102">each block quantized in the gap after it fills · K/V over quantized predecessors</text>
   <path class="ax" d="M356 108 V128"/>
   <path class="t-dim" d="M356 134 l-3.5 -6 h7 z"/>
   <text class="t-dim" x="364" y="124">turn ends: re-prefill the whole turn at once</text>
@@ -238,11 +238,11 @@ Two error sources need separate fixes. **Decode drift**: each decoded token's K/
 </svg>
 </figure>
 
-**Why the refresh sets the floor.** Under §11.2 a step's error is bounded by ε_hot + C_ret. Hot tokens — the current turn, pinned system context, refreshed recent history — are attended at every step, so their error is the permanent floor; the refresh keeps ε_hot ≈ 0. Retrieved warm and cold tokens share a fixed budget and contribute at most C_ret = W_warm_max · ε_ret: bounded, not vanishing. Compression can therefore be aggressive outside the hot tier only as far as the per-block threshold bounds ε_ret.
+**Why the refresh sets the floor.** Under §11.2 a step's error is bounded by $\varepsilon_{\text{hot}} + W_{\text{warm\_max}} \cdot \varepsilon_{\text{ret}}$. Hot tokens — the current turn, pinned system context, refreshed recent history — are attended at every step, so their error is the permanent floor; the refresh keeps $\varepsilon_{\text{hot}} \approx 0$. Retrieved warm and cold tokens share a fixed budget and contribute at most $W_{\text{warm\_max}} \cdot \varepsilon_{\text{ret}}$: bounded, not vanishing. Compression can therefore be aggressive outside the hot tier only as far as the per-block threshold bounds $\varepsilon_{\text{ret}}$.
 
-### Boundary Reconstruction via Projection Segments
+### 5.1 Boundary Reconstruction via Projection Segments
 
-The two phases cover **interior content**. The 4–6 **structural template tokens** at each seam — `<|im_start|>role\n`, `<|im_end|>\n`, block envelopes, role markers — carry no content but are heavily attended as orientation markers, and their K encodes the content before them. Under provenance selection every projection assembles a different prefix, so a structural token's K/V baked against one prefix is wrong for the next. This is a third error class, frame drift, independent of quantization noise and decode drift: a structural token can be numerically perfect and still describe scaffolding that is no longer there.
+The two phases cover **interior content**. The 4–6 **structural template tokens** at each seam — `<|im_start|>role\n`, `<|im_end|>\n`, block envelopes, role markers — carry no content but are heavily attended as orientation markers, and their K encodes the content before them. Under provenance selection every projection assembles a different prefix, so a structural token's K/V baked against one prefix is wrong for the next. This is a third error class, frame drift, independent of quantization noise and decode drift: a structural token can be numerically perfect and still describe a prefix that is no longer there.
 
 A projection is a sequence of segments: **`Sealed`** segments patch stored K/V onto the slot by reference, in microseconds; **`Generated`** segments name template tokens from the model's dialect catalog and are live-prefilled against whatever actually precedes them, adjacent ones in one `forward_batched` run batched with the other slots' prefills; **`NewUserMessage`** carries the incoming turn, committed at its seal. Computed runs are cached by a hash of their whole causal prefix, so a match is reused and any change misses; K is stored un-rotated, so a cached run stays exact under a position shift. A generated run is fresh F16, never quantized and never persisted, and the gallery's signatures cover content tokens only (§6.6). v1 and v2 generated every turn's markers this way on attention-only models. A recurrent model — the DeltaNet layers of Flash-Next and of the production model — cannot compute a token inserted mid-sequence, so a turn's opener and closer are sealed into the turn's own K/V and fall under the interior bound (`docs/deltanet_state_persistence.md` §4.6–§4.7d); production now seals them so on every model, and what is still generated is the system prompt's own template runs. The attention tree (§6.5) brings the live segment back in a form a recurrence can run: not tokens inserted between sealed pieces, but one run that only reads on — the prompt, then a header for each placed section — whose rows are laid over the first blocks of what is stored.
 
@@ -292,7 +292,7 @@ v1 indexed each item by six INT8 K and Q band averages, scored by a CPU dot prod
 
 ### 6.3 Scoring: Every Probe Token Votes
 
-Per probe token and signed layer (in v2, fold group), each candidate's best-agreeing token gives it an agreement, the agreements are read against their distribution over the gallery, and each candidate the token picks gets a vote of `z × margin`. A candidate's raw score is its summed votes. Four findings set the formula (§9.12 states and measures it):
+Per probe token and signed layer (in v2, fold group), each candidate's best-agreeing token gives it an agreement, the agreements are read against their distribution over the gallery, and each candidate the token picks gets a vote of `z × margin`. A candidate's raw score is its summed votes. Four findings set the formula (§9.12, *Ranking, apart from the answers*, measures it):
 
 - **Vote for the best several.** On the 6,854-file gallery of 2026-11-16, one vote per token gave any vote to only 20–67 files, and seven answer files scored exactly zero. Voting for the best eight, each vote square-rooted, raised the answer file's MRR from 0.508 to 0.713. Tool selection keeps one vote: a tool probe has one clean match.
 - **Only the strongest tokens count.** A needle gate keeps the quarter of probe tokens with the largest summed vote; most are function words and template.
@@ -314,9 +314,9 @@ normalized(c | x) = 1000 × −ln P(Z ≥ z) / ln(1 / 0.01)
 
 ### 6.5 Retrieval During Decode: Reprojection, and the Think Block as a Speculative Probe
 
-**The knowledge base, hung from a live scaffold.** What provenance selects is placed in a reserved range at the end of the system prompt, never as turns of a conversation, which the model read as one confused dialogue (§9.12). Every item of the prompt takes a fixed slot, and the part of a range nothing fills is a hole: positions no K/V occupies. Whatever the range places, nothing after it moves. A file is placed as sections, each sealed behind its repository's root listing and its own folder's, so it is computed as the part of the repository it is, not as the first thing read. Every 64 decoded tokens, inside the think block as in the answer, the last 128 tokens' signatures are scanned against the gallery for candidates, and the placed sections are rated by their share of the QSA index's attention: one the selection stopped reading leaves, and a candidate read strongly enters beside the question, after everything placed. Nothing placed is reordered (`docs/placed_section_layout.md`).
+**The knowledge base, placed in a reserved range.** What provenance selects is placed in a reserved range at the end of the system prompt, never as turns of a conversation, which the model read as one confused dialogue (§9.12). Every item of the prompt takes a fixed slot, and the part of a range nothing fills is a hole: positions no K/V occupies. Whatever the range places, nothing after it moves. A file is placed as sections, each sealed behind its repository's root listing and its own folder's, so it is computed as the part of the repository it is, not as the first thing read. Every 64 decoded tokens, inside the think block as in the answer, the last 128 tokens' signatures are scanned against the gallery for candidates, and the placed sections are rated by their share of the attention of the model's trained sparse-attention indexer (QSA): one the selection stopped reading leaves, and a candidate read strongly enters beside the question, after everything placed. Nothing placed is reordered (`docs/placed_section_layout.md`).
 
-**The attention tree.** Sections sealed apart share nothing computed together, and the model read them so: it found a section's text and credited it to the file beside it (§9.12). Each section is therefore sealed under a header that says what it is — its file and lines, a paragraph of at most 128 tokens the model writes of the section at ingest, and the names it defines — and when a range is laid out, the headers of its sections are computed live, in one run: the prompt, then each header in the order its section entered, attention and recurrence running on from one to the next, laid over the stored rows on every KV layer the model reads with. The run is the tree's **stem**; each stored body is a **branch**, prefilled once and reused untouched; and the header is the **knot**, the last thing the stem computes before a branch and the first thing that branch was sealed behind (Figure 6-3). A branch never sees another file's branch — a file's later sections are sealed behind its earlier ones, and behind nothing else of the store — so what files share passes through the knots. A section that enters costs its own header, about 200 tokens, read on from where the run stood, which is why what enters goes last: a stem only reads on (`docs/section_scaffold.md`).
+**The attention tree.** Sections sealed apart share nothing computed together, and the model read them so: it found a section's text and credited it to the file beside it (§9.12). Each section is therefore sealed under a header that says what it is — its file and lines, a paragraph of at most 128 tokens the model writes of the section at ingest, and the names it defines — and when a range is laid out, the headers of its sections are computed live, in one run: the prompt, then each header in the order its section entered, attention and recurrence running on from one to the next, laid over the stored rows on every KV layer the model reads with. The run is the tree's **stem**; each stored body is a **branch**, prefilled once and reused untouched; and the header is the **knot**, the last thing the stem computes before a branch and the first thing that branch was sealed behind (Figure 6-2). A branch never sees another file's branch — a file's later sections are sealed behind its earlier ones, and behind nothing else of the store — so what files share passes through the knots. A section that enters costs its own header, about 200 tokens, read on from where the run stood, which is why what enters goes last: a stem only reads on (`docs/section_scaffold.md`).
 
 The method is three steps, and trains nothing:
 
@@ -327,8 +327,8 @@ The method is three steps, and trains nothing:
 A branch is never recomputed and never sees another file's branch. A knot is computed when its section enters, behind every knot its run has read, and kept while the section stays. The same text stands at the foot of the stem and the head of the branch, and §9.12 measures that this is the whole of what makes it work: a knot computed live above a branch sealed without it reads no better than no knot at all.
 
 <figure class="fig">
-<svg viewBox="0 0 640 236" role="img" aria-label="Figure 6-3. The attention tree. A live stem runs from the prompt through the header of each placed section to the question. Each stored section body hangs below its header as a branch. The header is the knot: the last thing the stem computes before a branch and the first thing that branch was sealed behind.">
-  <text class="ttl" x="16" y="20">Figure 6-3 · The attention tree</text>
+<svg viewBox="0 0 640 236" role="img" aria-label="Figure 6-2. The attention tree. A live stem runs from the prompt through the header of each placed section to the question. Each stored section body hangs below its header as a branch. The header is the knot: the last thing the stem computes before a branch and the first thing that branch was sealed behind.">
+  <text class="ttl" x="16" y="20">Figure 6-2 · The attention tree</text>
   <text class="ttl-sub" x="16" y="36">a live stem of headers; each stored section hangs from its own, the knot</text>
   <rect class="box" x="16" y="56" width="92" height="44" rx="6"/>
   <text class="t-lbl mid" x="62" y="75">Prompt</text>
@@ -365,13 +365,13 @@ A branch is never recomputed and never sees another file's branch. A knot is com
 
 **The think block is the speculative probe.** A probe that decodes ahead of the answer, never enters memory, and chooses the answer's context is what the reasoning block already is. Each boundary inside it reprojects from what it has just reasoned, the reprojection on `</think>` assembles the answer's working set from the whole thought, and at seal its K/V is dropped and the exchange re-prefilled without it (§5). By the first answer token the context has been steered by everything the model thought. From the projection records of the 128-question battery (§9.12):
 
-**Figure 6-2 · The reasoning brings in the answer's file** — an answer file in the knowledge base at the opening and at the first answer token, per arm. **[pending §9.12]**
+**Figure 6-3 · The reasoning brings in the answer's file** — an answer file in the knowledge base at the opening and at the first answer token, per arm. **[pending §9.12]**
 
-The bound of §11.2 is unchanged by how often the working set is updated: each update selects at most B tokens, so reprojection changes the aim of updates, not the bound. On attention-only models each reprojection re-resolves its structural segments (§5); on the recurrent production model they are sealed and cost nothing. Re-selecting during reasoning lets later reasoning be decoded against what the earlier reasoning reached for; §9.12 measures what that is worth.
+The bound of §11.2 is unchanged by how often the working set is updated: each update selects at most B tokens, so reprojection changes the aim of updates, not the bound. v1 and v2 re-resolved the structural segments at each reprojection on attention-only models (§5.1); production seals them on every model, and they cost nothing. Re-selecting during reasoning lets later reasoning be decoded against what the earlier reasoning reached for; §9.12 measures what that is worth.
 
 ### 6.6 The Signature and the Resident Gallery
 
-v2's signature, on which §9.10–§9.12's ranking figures were measured, is `WideQSig`; v3's, three layers unfolded, is §6.7's. `WideQSig` folds each token's `sign(Q)` over every attention layer into three groups — all but the top two layers, then each of the top two alone (`[n − 2, 1, 1]`), each layer bit-rotated before the XOR so correlated layers do not cancel — of one 128-bit signature per KV head: 3 × 4 × 128 bits, 192 bytes a token. It is the successor of v1's two-layer fold (§9.10), over every layer and with no K term. Signatures cover content tokens only, never the template's self-similar structural tokens, and are persisted beside the turn's K/V at its seal.
+v2's signature, on which §9.10–§9.12's ranking figures were measured, is `WideQSig`; v3's, three layers unfolded, is §6.7's. `WideQSig` folds each token's `sign(Q)` over every attention layer into three groups — all but the top two layers, then each of the top two alone (`[n − 2, 1, 1]`), each layer bit-rotated before the XOR so correlated layers do not cancel — of one 128-bit signature per KV head: 3 × 4 × 128 bits, 192 bytes a token. It is the successor of v1's two-layer fold (`docs/unbounded_agents_v1.md` §9.10), over every layer and with no K term. Signatures cover content tokens only, never the template's self-similar structural tokens, and are persisted beside the turn's K/V at its seal.
 
 Re-uploading signatures every scan was the first GPU implementation's bottleneck, so they stay **resident in VRAM** in a paged gallery arena modelled on the KV cache — 32-token pages, a free-list pool, a pre-resolved pointer table the kernel reads in place. Its warm and cold tiers are the substrate's persisted signatures. v2 had three scan backends, **bit-identical** under an adversarial parity test: a scalar reference; 1-bit tensor cores (`BMMA.88128.XOR.POPC`, sm_75–sm_89), ~9.5 ms over a 591K-token gallery on the RTX 4090 Laptop GPU; and INT8 tensor cores (`mma.m16n8k32.s8`), the path on Blackwell, which dropped the 1-bit instruction. v3 has one, INT8 tensor cores from sm_80 over the stored signs and level bits, checked against a CPU reference. On BlackWorld's 36.1M-token v2 gallery, with sixteen sessions in flight, 1,277 reprojections scanned in a median 83 ms (p90 182 ms; `docs/results/battery_128/reproject_scans.md`), every 64 decoded tokens and off the decode's critical path.
 
@@ -385,20 +385,20 @@ Reading raw Q against the content's own keys showed what v2's folded signature a
 
 What raised the hit rate was swept on 102 tuning questions and read on the battery's 128, which no dial was fitted to:
 
-- **The exact match is the lever.** A direct question's phrase naming a function locks with the header of any function, a run of ten tokens, while the identifier's own run is three to six. Joined with exact matches the lock puts an answer file among its best five for 60 of the battery's 128 questions against 37, and among its best fifty for 100 against 69. Weighting rows by rarity, by Q magnitude, or by run shape moved the tuning questions and not the held-out ones, and is not used.
+- **The exact match is the lever.** A direct question's phrase naming a function locks with the signature line of any function, a run of ten tokens, while the identifier's own run is three to six. Joined with exact matches the lock puts an answer file among its best five for 60 of the battery's 128 questions against 37, and among its best fifty for 100 against 69. Weighting rows by rarity, by Q magnitude, or by run shape moved the tuning questions and not the held-out ones, and is not used.
 - **The question is read by its last 64 tokens.** A user half ends with what is asked; what frames it is the same for every question it frames. Read by its head, the battery's own 30-token instruction took the answer file's placement from 39 questions of 128 to 27.
 - **The cut reads phase 1's evidence too.** Cutting on reverse attention alone kept an answer for 77 of 94 shortlisted and placed 64 of 128; cutting on both places 74.
 - **Calibration questions stay out of the lock.** Locked beside each section's content they cost placements at every setting (23 of 128 at production's). They vote where a probe has one clean match: tools and dialogue (§6.3).
 - **The reasoning widens the range.** The first reading fills the range, so a reprojection could only reorder what the question alone found: on the battery of 2026-12-13 the memory placed an answer file for 60.4% of answers at the opening and the same 60.4% at the first answer token. Once the decode is 64 tokens in, and every 256 after, its last 64 tokens are a window through the same three phases, read with the question's keys; the best of what it places enters the range beside the question, a new branch on the stem (§6.5), and the rest stands ready for the decode's reads to admit.
 - **A section brings its part of the file.** A section that enters brings the sections its item spans — the rest of an `impl`, a heading's subtree — under an eighth of the readings' budget, and a code file's head stays while any section of it is placed.
 
-Under the swept formulas a question's first reading places an answer file inside a 57,344-token budget for 85 of the battery's 128 questions, against 40 under the phases' first settings — 74 before phase 3's order was swept and 80 before the rounds; a probe run again moves by about three placements. Production's range now places 180,224 tokens. What the range holds by the first answer token, with the reasoning's windows, is Figure 6-2.
+Under the swept formulas a question's first reading places an answer file inside a 57,344-token budget for 85 of the battery's 128 questions, against 40 under the phases' first settings — 74 before phase 3's order was swept and 80 before the rounds; a probe run again moves by about three placements. Production's range now places 180,224 tokens. What the range holds by the first answer token, with the reasoning's windows, is Figure 6-3.
 
 ---
 
 ## 7. Unbounded Three-Tier Paged Context
 
-The context is paged in 32-token blocks aligned to turn and system-prompt boundaries, so sinks stay block-local, refresh triggers on clean boundaries and promotion moves whole units, across three tiers (Figure 7-1). Each block's KV heads choose their K and V formats at seal, recorded in the per-head descriptor table the paged attention kernels read (`PerHeadTable`), one read per tile. A slot's positions are not its tokens: a reserved range's unused part is a hole, held as the lead of the block after it, and the index places its pages past it as the K/V does, so a rebuild that places, moves or removes sections re-lays the holes from where the pieces stand. Under the attention tree (§6.5) a placed section is two things in the slot: the blocks of its knot, computed on the stem and held hot with the run that made them, and the blocks of its branch, the stored K/V, promoted and demoted across the tiers as any sealed unit is.
+The context is paged in 32-token blocks aligned to turn and system-prompt boundaries, so sinks stay block-local, refresh triggers on clean boundaries and promotion moves whole units, across three tiers (Figure 7-1). Each block's KV heads choose their K and V formats at seal — four sub-bands a head, each with its own format and scale — recorded in the block's own device-resident head record, which the paged attention kernels read in place, one read per tile. A slot's positions are not its tokens: a reserved range's unused part is a hole, held as the lead of the block after it, and the index places its pages past it as the K/V does, so a rebuild that places, moves or removes sections re-lays the holes from where the pieces stand. Under the attention tree (§6.5) a placed section is two things in the slot: the blocks of its knot, computed on the stem and held hot with the run that made them, and the blocks of its branch, the stored K/V, promoted and demoted across the tiers as any sealed unit is.
 
 <figure class="fig">
 <svg viewBox="0 0 640 214" role="img" aria-label="Figure 7-1. The three tiers. VRAM hot holds the working set, attended at full speed. RAM warm holds recent history in CPU arenas, promoted to hot on demand. Disk cold is the append-only redo log holding every sealed turn's K/V, tokens and signatures. Selected blocks are promoted to hot; hot blocks migrate to warm on the persistence thread; every sealed turn is written to the log. Under full attention every block is read every step; under provenance selection a step reads at most its budget, from any tier.">
@@ -426,7 +426,7 @@ The context is paged in 32-token blocks aligned to turn and system-prompt bounda
 
 **Cold blocks are read only when selected.** Under full attention the oldest blocks are read by every later token. Under provenance selection a cold block is read only by the steps that select it, and the budget caps how many any step takes. A relevant block is still selected at any depth and contributes its full error, so cold quality sets part of the theorem's constant — which is why blocks reach cold storage quantized from refreshed, prefill-quality activations.
 
-**The log stores K/V, not tokens.** Re-prefilling tokens does not reproduce the stored K/V under provenance selection, because the original activations were computed against the working set selected at the time, so a token-only store would raise ε_hot. The redo log (segment files under `substrate/`) holds each sealed turn's K/V, its tokens and its signatures; the system prompt's template runs are rebuilt live (§5). The tokens keep a turn's text when its K/V is lost: layers that can be ingested again are, and dialogue K/V is not recomputed. A substrate is valid only for the model whose K/V it holds (§9.13). Warm residency is pageable CPU memory, so warm→hot runs at roughly half the PCIe bandwidth a pinned pool would reach.
+**The log stores K/V, not tokens.** Re-prefilling tokens does not reproduce the stored K/V under provenance selection, because the original activations were computed against the working set selected at the time, so a token-only store would raise $\varepsilon_{\text{hot}}$. The redo log (segment files under `substrate/`) holds each sealed turn's K/V, its tokens and its signatures; the system prompt's template runs are rebuilt live (§5.1). The tokens keep a turn's text when its K/V is lost: layers that can be ingested again are, and dialogue K/V is not recomputed. A substrate is valid only for the model whose K/V it holds (§9.13). Warm residency is pageable CPU memory — pinned host memory is the experts' — so a warm block is copied by host threads into a small pinned ring and scattered from there into its VRAM slots, at the lower of the link and the host copy: 6.2 GB/s for a whole lift on the RTX PRO 5000 (`docs/warm_lift.md`).
 
 ---
 
@@ -466,7 +466,7 @@ Mixed prefill and decode put anywhere from 1 to 500+ tokens on an expert per wav
 
 ### 8.3 Fused Sampling Kernel
 
-Temperature, top-k, top-p, repetition, frequency and presence penalties and DRY run in one kernel: the logits are read once into shared memory and the sampled index written back. One kernel per modifier moves ~12 MB per token; the fused kernel moves ~600 KB. Templates specialise the common combinations, and a generic path handles the rest.
+Temperature, top-k, top-p, repetition, frequency and presence penalties and DRY run in one kernel, one launch for every sequence in the wave: the logits stay where the LM head wrote them and are walked five times instead of eight — four radix-select passes and one collecting pass, each applying the penalties as it reads; only the top-k candidates enter shared memory, and the sampled index is written back. Templates specialise the common combinations, and a generic path handles the rest.
 
 ---
 
@@ -481,36 +481,36 @@ No published engine combines unbounded context, per-block KV quantization, prove
 Three machines, each measured separately; the engine sizes its VRAM partition from the card it finds.
 
 | | RTX 4090 Laptop GPU | RTX 3090 | RTX PRO 5000 Blackwell |
-|---|---|---|---|
+|--|----|----|----|
 | VRAM | 16 GB | 24 GB | 72 GB |
 | Architecture | Ada, sm_89, native FP8 | Ampere, sm_86, **no native FP8** | Blackwell, sm_120 |
 | Host | Core Ultra 9 185H, **32 GB RAM** | i7-10700K, 64 GB RAM | Ryzen 9 9950X3D, 189 GB RAM |
 | Host link | PCIe 4.0, **trained ×8**, ~12 GB/s | **PCIe 3.0 ×16**, ~12 GB/s | PCIe 5.0 ×16 |
 | Driver model | WDDM | WDDM (GeForce: no TCC) | WDDM for the 2026-10-10 sweep; TCC from 2026-11 |
-| Measured | width ladder, engine probe | width ladder | width ladder and depth to 128K |
+| Measured | width ladder, engine probes | width ladder, engine probes | width ladder, engine probes and depth to 128K |
 
-The laptop is the design constraint; the RTX 3090 runs the integer-only path (no native FP8; the INT8 tensor-core provenance scan at Ampere's lower int8 rate) over a link no faster than the laptop's; the Blackwell card holds every model but the 284B resident and runs the depth sweeps. BlackWorld's driver moved from WDDM to TCC between its two sweeps, and §9.6 names the sweep a Blackwell row comes from; WDDM demotes VRAM past capacity and charges system commit for every allocation, TCC refuses and charges nothing (`docs/driver_model.md`). Every row is a test in this repository, run one model per `cargo` process with the card to itself; the commands and source rows are in `README.md` and `docs/performance.md`.
+The laptop is the design constraint; the RTX 3090 runs the integer-only path (no native FP8; the INT8 tensor-core provenance scan at Ampere's lower int8 rate) over a link no faster than the laptop's; the Blackwell card holds every model but the 284B and Flash-Next wholly resident (Flash-Next 20.6–24.6K of its 25,088 experts) and runs the depth sweeps. BlackWorld's driver moved from WDDM to TCC between its two sweeps, and §9.6 names the sweep a Blackwell row comes from; WDDM demotes VRAM past capacity and charges system commit for every allocation, TCC refuses and charges nothing (`docs/driver_model.md`). Every row is a test in this repository, run one model per `cargo` process with the card to itself; the commands and source rows are in `README.md` and `docs/performance.md`.
 
 ### 9.3 Models
 
 Thirteen models, spanning dense, mixture-of-experts, DeltaNet-hybrid and native-sparse latent attention, from 0.5B to 284B parameters. Each runs inside its checkpoint's own native context window, with no position scaling applied.
 
 | Model | Size | Architecture | Weights |
-|---|---|---|---|
+|------|------|--------|------------|
 | DeepSeek-V4-Flash-0731 | 284B / 13B active | native-sparse latent attention, MoE | MXFP4_KO |
-| Qwen3.8-Flash-Next | 180B / 6B active: a 125B trunk, a 51B n-gram table, a 4B MTP head | hybrid + QSA + MoE, MTP drafter | Q4_KOEXP (72 GB); Q2_KO experts (16 GB) |
-| Qwen4-35B-A3B | 35B / 3B active | Flash-Next's architecture at 40 layers: hybrid + QSA + MoE, MTP drafter | Q8_0 |
+| Qwen3.8-Flash-Next | 180B / 6B active: a 125B trunk, a 51B n-gram table, a 4B MTP head | hybrid + QSA + MoE, MTP drafter | Q4_KOEXP (72 GB); Q2_KO experts (16 GB, 24 GB) |
+| Qwen4-35B-A3B | 35B / 3B active | Flash-Next's architecture at 40 layers: hybrid + QSA + MoE, MTP drafter | Q8_0: `Qwen4-35B-A3B-Uncensored-Q8_0.gguf` (`OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF`) with the `output.weight` of `Qwen4-35B-A3B-StyleTune.Q8_0.gguf` (`mradermacher/Qwen4-35B-A3B-StyleTune-GGUF`) |
 | Qwen3.5-35B-A3B, Qwen3.6-35B-A3B | 35B / 3B active | DeltaNet hybrid + MoE | Q6_K |
 | Qwen3-30B-A3B | 30B / 3B active | MoE, 48 layers × 128 experts, top-8 | Q4_K_M |
 | Qwen3.8-27B | 27B dense | hybrid | Q6_K/Q8 |
 | Qwen3.5-9B, Qwen3.5-0.8B | 9B, 0.8B dense | DeltaNet hybrid | Q6_K |
 | Qwen3-8B, Llama-2-7B, Llama-3.2-3B, Qwen2-0.5B | 0.5–8B dense | full attention | Q6_K, Q4_0, Q4_K_M, Q4_0 |
 
-§9.4–§9.5 and §9.10 were measured on Qwen3-30B-A3B at Q4_K_M, as in v1.
+§9.4–§9.5 and §9.10 were measured on Qwen3-30B-A3B at Q4_K_M, as in v1. The two Qwen3.6-35B hybrid rows of §9.6.1 are variants of Qwen3.6-35B-A3B, AntiLoop's trunk under StyleTune's head, at the int8 loader's Precision and Performance postures.
 
 ### 9.4 Quantized Matmul Kernel Benchmarks
 
-The weight formats (**qmatmul**) and the KV formats share one block structure and dispatch; the KV-only formats (Q8_KS, Q4_KS, Q4_1, Q3_0, Q2_0) are validated by the per-block selector instead, since KV quality is attention-output fidelity, not reconstruction error. Figure 9.4-1 measures the weight kernels on the RTX 4090 Laptop GPU, 200 Criterion.rs samples a format on a 1024×1024 weight at batch 1, throughput counted in weight elements, with no BF16 weight copy at any point. FP8 data formats ran at ~80.5 GiB/s, level with F16's 82.7, with no gain, and their non-uniform spacing suits block-normalised KV worse than integer formats, so FP8 left the KV ladder; E4M3 survives only as the `_KS` sub-block scale.
+The weight formats (**qmatmul**) and the KV formats share one block structure and dispatch; the KV-only formats (Q8_KS, Q3_0, Q3_1, Q2_A, Q2_S, Q1_S, Q1_A and the sub-bit Q0 family) are validated by the per-block selector instead, since KV quality is attention-output fidelity, not reconstruction error. Figure 9.4-1 measures the weight kernels on the RTX 4090 Laptop GPU, 200 Criterion.rs samples a format on a 1024×1024 weight at batch 1, throughput counted in weight elements, with no BF16 weight copy at any point. FP8 data formats ran at ~80.5 GiB/s, level with F16's 82.7, with no gain, and their non-uniform spacing suits block-normalised KV worse than integer formats, so FP8 left the KV ladder; the `_KS` format's two sub-block scales are 8-bit ratios of the block's F16 scale.
 
 <figure class="fig">
 <svg viewBox="0 0 640 302" role="img" aria-label="Figure 9.4-1. Native quantized matmul bandwidth on the RTX 4090 Laptop GPU, GiB per second. F32 84.5, F16 82.7. Q8_0 59.7, Q8_1 59.4, Q8_K 59.6, Q6_K 57.9, Q5_0 58.9, Q5_1 59.8, Q5_K 59.0, Q4_0 59.9, Q4_1 59.6, Q4_K 59.3. Q3_K 34.0, Q2_K 35.0.">
@@ -539,7 +539,7 @@ The weight formats (**qmatmul**) and the KV formats share one block structure an
 </svg>
 </figure>
 
-Q3_K and Q2_K run at ~42% of peak, the cost of non-power-of-two packing.
+Q3_K and Q2_K run at 40–41% of peak, the cost of non-power-of-two packing.
 
 ### 9.5 Quantized Matmul Kernel Accuracy
 
@@ -569,18 +569,21 @@ RTX PRO 5000 Blackwell 72 GB: each cell is the model's best validated row on the
 | Llama-2-7B | 11,676.0 (F16 ×8) | 1,675.0 (BF16 ×48)† | 3.56× (Q4_0) |
 | Qwen3.5-9B | 12,348.5 (C9 ×5) | 1,607.7 (C8 ×20) | 5.57× (C10) |
 | Qwen3-8B | 11,269.1 (F16 ×2) | 632.9 (C8 ×10)† | 5.82× (C10) |
+| Qwen3.8-27B | 3,602.6 (BF16 ×4) | 734.3 (C10 ×40) | 5.09× (C10) |
 | Qwen3-30B-A3B | 17,019.5 (C5 ×8) | 997.4 (BF16 ×10)† | 5.45× (C10) |
 | Qwen3.5-35B-A3B | 19,092.3 (C8 ×5) | 2,869.9 (C10 ×64) | 7.03× (C10) |
 | Qwen3.6-35B-A3B | 18,516.5 (C8 ×5) | 2,761.0 (C10 ×64) | 6.43× (C10) |
 | Qwen3.6-35B hybrid, Precision | 18,819.9 (C8 ×5) | 2,829.5 (C10 ×64) | 6.47× (C10) |
 | Qwen3.6-35B hybrid, Performance | 19,577.9 (C8 ×5) | 2,892.5 (C10 ×64) | 6.45× (C10) |
 | Qwen4-35B-A3B‡ | 13,012.7 (BF16 ×4) | 1,933.3 (BF16 ×16) | 6.67× (C10) |
-| Qwen3.8-Flash-Next | 7,024.1 (BF16 ×4) | 1,819.3 (BF16 ×16)† | 7.13× (C10) |
+| Qwen3.8-Flash-Next | 7,164.4 (BF16 ×8)† | 1,819.3 (BF16 ×16)† | 7.14× (C10)† |
 | DeepSeek-V4-Flash | 1,177.1 (BF16 ×16) | 114.4 (BF16 ×16) | — |
 
-Prefill saturates early while aggregate decode keeps climbing with width: Qwen3.5-35B-A3B goes from 230.2 t/s at one session to **2,869.9 t/s across sixty-four** (12.5×) and Qwen3.6-35B-A3B from 476.6 to **2,761.0** (5.8×), at C10 with prefill flat. This is §4.4's wave batching measured: one expert load serves every session routed to it.
+Prefill saturates early while aggregate decode keeps climbing with width: Qwen3.5-35B-A3B goes from 230.2 t/s at one session to **2,869.9 t/s across sixty-four** (12.5×) and Qwen3.6-35B-A3B from 476.6 to **2,761.0** (5.8×), BF16 at one session against C10 at sixty-four, while prefill gains about two thirds (10,582.4 → 17,642.4 t/s on Qwen3.6-35B-A3B). This is §4.4's wave batching measured: one expert load serves every session routed to it.
 
 #### 9.6.2 Depth: throughput does not fall with context
+
+The depth rows here and in §9.6.3 are Blackwell's depth sweep of 2026-09-03 (`docs/performance.md` §3.2–§3.5); Figure 9.6-1 is what each model keeps of its 32K rate at 128K.
 
 <figure class="fig">
 <svg viewBox="0 0 640 258" role="img" aria-label="Figure 9.6-1. Share of the 32K rate kept at 128K, one context, BF16, RTX PRO 5000. Qwen3.8-Flash-Next keeps 99 percent of prefill and 111 percent of decode. Qwen3.8-27B 28 and 58. Qwen3.5-9B 30 and 48. Qwen3.6-35B-A3B 26 and 49. Qwen3.5-35B-A3B 26 and 47. Qwen3.5-0.8B 25 and 86.">
@@ -626,11 +629,11 @@ Prefill saturates early while aggregate decode keeps climbing with width: Qwen3.
 </svg>
 </figure>
 
-On Flash-Next the cost per token does not depend on history: the engine runs its full-attention layers through their trained sparse-attention indexer (QSA), which caps each token's attended set at 2,051 positions, where the hybrids read the whole prefix. The attention kernel costs the same at shallow depth on both (0.382 ms at 32K on Flash-Next, 0.394 ms at 8K on Qwen3.5-35B), then stays within 6% to 128K on Flash-Next and grows 3.71× for 4× depth on the 35B. Qwen3.5-0.8B keeps 86% of decode because its step is dominated by depth-independent work. Flash-Next's speculative head accepts exactly **4.85 tokens a step at every depth from 8K to 128K**, and the story is reproduced from behind 128,897 tokens of padding, decode on that rewrite task keeping 93% from 32K (57.8 → 53.9 t/s) and prefill 96%. The published llama.cpp run of the same model on an RTX 4090 24 GB keeps 64% of prefill and 65% of decode from 6K to 110K [31], so the engine adds no depth-dependent cost of its own. This is the principle §11.2 rests on, measured: a working set bounded independently of depth costs the same at any depth.
+On Flash-Next the cost per token does not depend on history (Figure 9.6-1): the engine runs its full-attention layers through their trained sparse-attention indexer (QSA), which caps each token's attended set at 2,051 positions, where the hybrids read the whole prefix. The attention kernel costs the same at shallow depth on both (0.382 ms at 32K on Flash-Next, 0.394 ms at 8K on Qwen3.5-35B), then stays within 6% to 128K on Flash-Next and grows 3.71× for 4× depth on the 35B. Qwen3.5-0.8B keeps 86% of decode because its step is dominated by depth-independent work. Flash-Next's speculative head accepts exactly **4.85 tokens a step at every depth from 8K to 128K**, and the story is reproduced from behind 128,897 tokens of padding, decode on that rewrite task keeping 93% from 32K (57.8 → 53.9 t/s) and prefill 96%. The published llama.cpp run of the same model on an RTX 4090 24 GB keeps 63% of prefill and 65% of decode from 6K to 110K [31], so the engine adds no depth-dependent cost of its own. This is the principle §11.2 rests on, measured: a working set bounded independently of depth costs the same at any depth.
 
 #### 9.6.3 Compression: the top level, inline, validated
 
-Each 32-token block is compressed in the forward that produced it. C10 against BF16 at 8K, one context, Blackwell (`docs/performance.md` §3.4):
+Each 32-token block is compressed in the gap after the forward that produced it. C10 against BF16 at 8K, one context, Blackwell (`docs/performance.md` §3.4):
 
 | Model | Prefill BF16 / C10 (t/s) | Decode BF16 / C10 (t/s) | C10 compression |
 |---|---|---|---:|
@@ -639,11 +642,11 @@ Each 32-token block is compressed in the forward that produced it. C10 against B
 | Llama-2-7B (4K) | 3,684.7 / 3,851.1 | 47.1 / 44.1 | 4.81× |
 | Llama-3.2-3B | 6,195.9 / 5,936.8 | 69.9 / 66.1 | 4.62× |
 
-At 8K the top level costs **2–8% of decode for 4.6–6.3×**. At 32K the largest hybrids pay 27–31% for 6.3–7.5×; at 128K the cache compresses 4.63–7.63× with every block quantized, Flash-Next paying 19% for 6.97× and the whole-prefix hybrids 35–51%, the cost of reading quantized K/V growing with the number of reads (`docs/performance.md` §3.5). C10 prefill runs within 5% of BF16 at every depth and is marginally *faster* at 128K, with fewer bytes to read. llama.cpp's q8_0 cache gives ~1.9× for 35% of decode at 32K and 45% at 64K, its q4_0 ~3.56× for 39% and 50% [35]; vLLM's FP8 gives 2× [36], TurboQuant 2.4–3.4× for 20–27% [37]. At 32K the top level holds **nearly 4× q8_0's compression while slowing decode less**.
+At 8K the top level costs **2–8% of decode for 4.6–6.3×**. At 32K the 9B and the two 35B hybrids pay 27–31% for 6.3–7.5×; at 128K the cache compresses 4.63–7.63× with every block quantized, Flash-Next paying 19% for 6.97× and the whole-prefix hybrids of 9B and larger 35–51% (the 0.8B 3%), the cost of reading quantized K/V growing with the number of reads (`docs/performance.md` §3.5). C10 prefill runs within 5% of BF16 at every depth and is marginally *faster* at 128K, with fewer bytes to read. llama.cpp's q8_0 cache gives ~1.9× for 35% of decode at 32K and 45% at 64K, its q4_0 ~3.56× for 39% and 50% [35]; vLLM's FP8 gives 2× [36], TurboQuant 2.4–3.4× for 20–27% on Qwen3-30B [37]. At 32K the top level holds **nearly 4× q8_0's compression while slowing decode less**.
 
 #### 9.6.4 Against the published record
 
-Figure 9.6-2 sets our aggregate decode, serving concurrent sessions, against the best published llama.cpp single-stream decode for the same model on the same class of card; the Blackwell rows compare our RTX PRO 5000, each at its best validated row of §9.6.1, with published RTX 5090 figures. Aggregate against single-stream is the comparison the llama.cpp record allows, and it answers how much work one card does. The published aggregates are larger engines on larger cards: vLLM serves Qwen3.6-35B-A3B at 449.0 t/s across five concurrent requests on a 96 GB RTX PRO 6000 [41], where this engine serves it at 2,761.0 across sixty-four on a 72 GB card, 6.1×; Strata serves Flash-Next at 63.1 t/s across four on a 12 GB card [49], where the 16 GB laptop serves eight at 108.5. Published single-card serving of the 35B models stops at 5–10 concurrent requests [40, 41]; this engine runs them at 64, and Qwen3.5-0.8B at 256.
+Figure 9.6-2 sets our aggregate decode, serving concurrent sessions, against the best published llama.cpp single-stream decode for the same model on the same class of card; the Blackwell rows compare our RTX PRO 5000, each at its best validated row of §9.6.1, with published RTX 5090 figures. Aggregate against single-stream is the comparison the llama.cpp record allows, and it answers how much work one card does. The published aggregates are larger engines on larger cards: vLLM serves Qwen3.6-35B-A3B at 449.0 t/s across five concurrent requests on a 96 GB RTX PRO 6000 [41], where this engine serves it at 2,761.0 across sixty-four on a 72 GB card, 6.1×; Strata serves Flash-Next at 63.1 t/s across four on a 12 GB card [49], where the 16 GB laptop serves eight at 108.5. The published single-card sweeps of the 35B models measure 5–10 concurrent requests [40, 41]; this engine runs them at 64, and Qwen3.5-0.8B at 256.
 
 <figure class="fig">
 <svg viewBox="0 0 640 468" role="img" aria-label="Figure 9.6-2. Our aggregate decode against the best published llama.cpp single-stream decode, same model and card class, on a log scale. RTX 3090: Qwen3.5-35B-A3B 11.1 times, Qwen3.6-35B-A3B 8.5, Llama-2-7B 5.8, Qwen3-8B 3.3, Qwen3.8-27B 5.5, Qwen3-30B-A3B 2.6. 16 GB: Qwen3.6-35B-A3B 1.4 to 1.8, Qwen3-8B 3.0, Flash-Next 3.7. Blackwell: Qwen3.5-35B-A3B 14.8, Qwen3.6-35B-A3B 8.3, Flash-Next 37.9, Llama-2-7B 5.6, Qwen3-30B-A3B 4.4, Qwen3-8B 3.2.">
@@ -690,29 +693,30 @@ Figure 9.6-2 sets our aggregate decode, serving concurrent sessions, against the
 </svg>
 </figure>
 
-The 16 GB Qwen3.6-35B row sets our streamed Q6_K experts against a 3-bit quant that fits wholly in VRAM, which decodes one stream faster: 1.4–1.8×. Every Flash-Next figure here decodes with the model's own MTP head, part of its 180B; [42]'s llama.cpp build had not implemented it, and the four n-gram speculation modes it tried instead were each slower than plain decoding, while [32]'s RTX 5080 drafts from the model's n-gram table.
+The 16 GB Qwen3.6-35B row sets our streamed Q6_K experts against a 3-bit quant that fits wholly in VRAM, which decodes one stream faster: 1.4–1.8×. Every Flash-Next figure here decodes with the model's own MTP head, part of its 180B; [42]'s llama.cpp build had not implemented it, and the four n-gram speculation modes it tried instead were each slower than plain decoding, while [32]'s RTX 5080 gains 24.7 → 27.5–29 t/s from one of them, `ngram-mod`.
 
 #### 9.6.5 The 16GB laptop
 
 The RTX 4090 Laptop GPU with 32 GB of RAM is the constraint the architecture was designed under.
 
-- **A 180B model.** Qwen3.8-Flash-Next (a 125B trunk of 512 experts, a 51B n-gram table and a 4B MTP head; 6B active) runs from a ~88 GB Q2_KO-expert artifact, streaming VRAM → pinned RAM → NVMe, every rung validating 8/8. One session prefills at 269.1 t/s and decodes at 34.9; eight decode at **108.5 t/s aggregate**, and C10 at 5.79–5.82× costs 6.6% of that. Every published single-GPU run that states its host uses 64–128 GB of RAM: an RTX 5090 with 128 GB decodes one stream at 48.02 t/s [42], an RTX 5080 with 64 GB at 27.5–29 [32], the latter drafting from the n-gram table as ours drafts from the MTP head (§9.6.4).
+- **A 180B model.** Qwen3.8-Flash-Next (a 125B trunk of 512 experts, a 51B n-gram table and a 4B MTP head; 6B active) runs from a ~88 GB Q2_KO-expert artifact, streaming VRAM → pinned RAM → NVMe, every rung validating 8/8. One session prefills at 269.1 t/s and decodes at 34.9; eight decode at **108.5 t/s aggregate**, and C10 at 5.79–5.82× costs 6.6% of that. Every published single-GPU run that states its host uses 64–128 GB of RAM: an RTX 5090 with 128 GB decodes one stream at 48.02 t/s [42], an RTX 5080 with 64 GB at 27.5–29 [32], the latter with llama.cpp's `ngram-mod` speculation where ours drafts from the MTP head (§9.6.4).
 - **A 30B MoE streaming its experts** prefills at **6,139.1 t/s** (Qwen3-30B-A3B, Q8_0 ×20).
 - **A 35B MoE serving sixteen.** Qwen3.5- and Qwen3.6-35B-A3B at Q6_K, ~28 GB of weights, serve ×16 at **330.8 and 336.7 t/s aggregate**, C10 at 7.01× and 6.42×. Published 16 GB runs are single-stream at quants that fit resident [38].
-- **A small model at workstation rate.** Qwen3.5-0.8B at C8 ×32 prefills at **46,056.8 t/s** and decodes at **3,810.7 t/s aggregate**, above the RTX 3090's 42,982.2 on the same rung.
+- **A small model at workstation rate.** Qwen3.5-0.8B at C8 ×32 prefills at **46,056.8 t/s**, above the RTX 3090's 42,982.2 on the same rung, and decodes at **3,810.7 t/s aggregate**.
 
-C10 compresses the 35B to 7.01× on the laptop and 7.03× on the RTX 3090: the same selector and thresholds make the same decisions on different GPUs and links.
+C10 compresses Qwen3.5-35B-A3B to 7.03× on the laptop, on the RTX 3090 and on Blackwell alike (7.01× at the laptop's ×16): the same selector and thresholds make the same decisions on different GPUs and links.
 
 #### 9.6.6 A 284B model on one GPU
 
 DeepSeek-V4-Flash (284B total, 13B active) on one RTX PRO 5000 72GB, sixteen concurrent sessions: **1,177.1 t/s prefill and 114.4 t/s aggregate decode**, build `21c36efbd`. The best published single-GPU prefill for the model is 748.4 t/s (RTX PRO 6000 Max-Q, all experts on the CPU, 8K) [43], and the best published single-GPU decode is 28 t/s (RTX 5090, KTransformers + SGLang, INT4 experts on the CPU) [44] — every published run holding the routed experts in host RAM, as this one does. The aggregate is 4.1× that decode, and the prefill is above every published single-GPU figure for the model.
+
 #### 9.6.7 Where published engines lead
 
-Single-stream decode on a model that fits wholly in VRAM is llama.cpp's strength: a 3-bit Qwen3.6-35B-A3B resident on a 16 GB card decodes one stream at 183.29 t/s (249.33 with MTP) [38], where our sixteen-session aggregate with Q6_K experts streamed is 336.7 — more work in total, less per stream. vLLM prefills Qwen3.6-35B-A3B at 41,105 t/s on an RTX PRO 6000 [41], against 10,582.4 here at one session. Against Strata's RTX 5090 single-session benchmark [49], replayed through the conversation engine at C5 (`kv_fragmentation::qwen38_flash_next_strata`, median of three), ours leads prefill at 4K — 5,794.4 t/s against 4,269.8 — and trails decode: 168.4 / 159.1 / 125.3 t/s against 179.4 / 175.7 / 165.0 at 4K / 32K / 128K, 94%, 91% and 76% of Strata. Strata has a PCIe 5.0 card and a dedicated CUDA graph path; here one segment submission per MoE layer is the floor.
+Single-stream decode on a model that fits wholly in VRAM is llama.cpp's strength: a 3-bit Qwen3.6-35B-A3B resident on a 16 GB card decodes one stream at 183.29 t/s (249.33 with MTP) [38], where our sixteen-session aggregate with Q6_K experts streamed is 336.7 — more work in total, less per stream. vLLM prefills Qwen3.6-35B-A3B at 41,105 t/s on an RTX PRO 6000 [41], against 10,582.4 here at one session. Against Strata's RTX 5090 single-session benchmark [49], replayed through the conversation engine at C5 (`kv_fragmentation::qwen38_flash_next_strata`, median of three), ours leads prefill at 4K — 5,794.4 t/s against 4,269.8 — and trails decode: 168.4 / 159.1 / 125.3 t/s against 179.4 / 175.7 / 165.0 at 4K / 32K / 128K, 94%, 91% and 76% of Strata. Both cards sit on PCIe 5.0 ×16, and the gap is the cost of a verify step, not the drafter: our MTP head commits 2.7–3.2 tokens a step on these prompts against Strata's ~2.7, and a step costs 17.1–19.3 ms here against its ~14–15 (`docs/performance.md` §6.5).
 
 #### 9.6.8 Output fidelity against depth
 
-Throughput says compression is cheap, not how far it moves the output or whether that grows with what a step reads. At each depth a needle prompt — four random codes spread through filler, asked back at the end — is prefilled, sealed at the mode's level, and the answer read back teacher-forced against BF16 over the same prefix (`batch_test::fidelity`; `docs/results/theorem_depth_tests_2026-11-10.md`).
+Throughput says compression is cheap, not how far it moves the output or whether that grows with what a step reads. At each depth a needle prompt — four random codes spread through filler, asked back at the end — is prefilled, sealed at the mode's level, and the answer read back teacher-forced against BF16 over the same prefix (Figure 9.6-3; `batch_test::fidelity`; `docs/results/theorem_depth_tests_2026-11-10.md`).
 
 <figure class="fig">
 <svg viewBox="0 0 640 246" role="img" aria-label="Figure 9.6-3. Mean KL divergence from BF16, in nats, against context depth, RTX PRO 5000. Flash-Next at C10: 5.9e-2 at 4K, 3.0e-2 at 16K, 1.08e-1 at 64K, 1.16e-1 at 124K. Flash-Next at C5: 9.8e-3, 1.1e-2, 2.1e-2, 7.6e-3. Qwen3.5-9B at C10: 6.5e-3, 1.2e-3, 1.7e-3, 3.5e-3. Qwen3.5-9B at C5: 6.6e-3, 1.0e-3, 9.4e-4, 3.6e-3. Qwen3-8B at C10 to 32K: 3.2e-2, 1.1e-2, 3.9e-2.">
@@ -741,7 +745,7 @@ Throughput says compression is cheap, not how far it moves the output or whether
 </svg>
 </figure>
 
-Top-1 agreement with BF16 is 95.8–100% in every cell, with run-to-run spread 0 on the 8B and 9B and at most 4.3e-5 on Flash-Next. Where attention reads the whole prefix, divergence does not grow across a 30× range of depth: the exposure §11.2 bounds grows, the output error does not (§11.1). On Flash-Next at C5, the level production seals at, it stays flat from 4K to 124K; C10 is the one series that grows, about 2×, the price of its extra compression on a model whose attention selects.
+Top-1 agreement with BF16 is 95.8–100% in every cell, with run-to-run spread 0 on the 8B and 9B and at most 4.3e-5 on Flash-Next. Where attention reads the whole prefix, divergence does not grow across a 30× range of depth: the exposure §11.2 bounds grows, the output error does not (§11.1). On Flash-Next at C5, the level production seals at, it stays flat from 4K to 124K; C10 is the one series that grows, about 2×, the price of its extra compression on a model whose attention selects. At C0 Flash-Next sits below every series drawn: 2.2e-4 nats at 4K, 1.3e-4 at 16K, 4.4e-4 at 64K and 1.4e-4 at 124K.
 
 #### 9.6.9 Memory: what keeps a large context on one card
 
@@ -756,7 +760,7 @@ The native kernels keep weights at their stored size (§8.1) and per-block quant
 
 From C0 to C10 the cache shrinks 3.2× further for 8% of decode; C5, the level everything is sealed at, holds 4.15× the tokens of BF16 at C0's throughput.
 
-**The substrate.** The dialogue and every ingest layer seal at C5. On 2026-11-23 BlackWorld's redo log held 103 segments, 409 GiB, ≈ 8.0 KB on disk per resident token with every record included; the galleries held 54.7M signature tokens over 29,747 turns and 7,830 code files. The K/V census (`GET /v1/kv/census`, `docs/results/battery_128/census_start_5470.json`) — exact chunk bytes from the chunk index, the sub-band format mix from a sample of 4,096 chunk heads (4,157 chunks) — finds 16,006,522 chunks holding 504.9M layer-tokens, 42.1M tokens over Flash-Next's 12 K/V layers, in 275.3 GiB of K/V standing for 976.7 GiB at BF16: **3.55×**. By lead format 68.7% of chunks are Q4_0, 18.8% Q4_1, 10.5% Q5_0 and 1.3% Q8_0; 46% of the V sub-bands are Q1_S, Q2_A or Q2_S, while no K sub-band falls below Q4_0.
+**The substrate.** The dialogue and every ingest layer seal at C5. On 2026-11-23, with Flash-Next serving v2's battery, BlackWorld's redo log held 103 segments, 409 GiB, ≈ 8.0 KB on disk per resident token with every record included; the galleries held 54.7M signature tokens over 29,747 turns and 7,830 code files. The K/V census (`GET /v1/kv/census`, `docs/results/battery_128/census_start_5470.json`) — exact chunk bytes from the chunk index, the sub-band format mix from a sample of 4,096 chunk heads (4,157 chunks) — finds 16,006,522 chunks holding 504.9M layer-tokens, 42.1M tokens over Flash-Next's 12 K/V layers, in 275.3 GiB of K/V standing for 976.7 GiB at BF16: **3.55×**. By lead format 68.7% of chunks are Q4_0, 18.8% Q4_1, 10.5% Q5_0 and 1.3% Q8_0; 46% of the V sub-bands are Q1_S, Q2_A or Q2_S, while no K sub-band falls below Q4_0.
 
 **The span.** The daemon reserves one contiguous span per card and divides it between persistent tensors, KV regions, a per-wave transient tier and expert weights, with an elastic boundary between the KV side and the experts (§10.2; Figure 9.6-4). Behind it the warm tier holds 14.4 GiB of payload in host RAM.
 
@@ -777,7 +781,7 @@ From C0 to C10 the cache shrinks 3.2× further for 8% of decode; C5, the level e
 </svg>
 </figure>
 
-**Under load.** The battery's load is sampled every five seconds from `/v1/telemetry` and `/v1/memory` beside the answers in flight (`docs/results/battery_128/fig_9_6_telemetry.csv`, 6,786 loaded samples). VRAM is the newest wave's accounting by tenant; the tokens are the format census of every VRAM-resident residence, a token counted once across its layers; their BF16 size is 24.9 KB a token, 2,076 bytes a layer over 12 K/V layers. The KV figure is the arenas the span holds, at least the payload in them, so compression against it is a floor.
+**Under load.** The load of v2's battery, on Flash-Next, is sampled every five seconds from `/v1/telemetry` and `/v1/memory` beside the answers in flight (`docs/results/battery_128/fig_9_6_telemetry.csv`, 6,786 loaded samples). VRAM is the newest wave's accounting by tenant; the tokens are the format census of every VRAM-resident residence, a token counted once across its layers; their BF16 size is 24.9 KB a token, 2,076 bytes a layer over 12 K/V layers. The KV figure is the arenas the span holds, at least the payload in them, so compression against it is a floor.
 
 <figure class="fig">
 <svg viewBox="0 0 640 324" role="img" aria-label="Figure 9.6-5. The card's memory by tenant over the battery's 10.2 hours, stacked, in GiB: dense 5.3 GiB on average, 5.3 at peak, experts 36.0 GiB on average, 50.1 at peak, KV 6.2 GiB on average, 11.2 at peak, activations 0.4 GiB on average, 3.7 at peak, state 15.5 GiB on average, 23.1 at peak; with 8.5 answers in flight on average and 16 at most.">
@@ -924,11 +928,11 @@ From C0 to C10 the cache shrinks 3.2× further for 8% of decode; C5, the level e
 | Effective compression (BF16 / arenas held) | 2.16× | 2.70× |
 | Expert zone (GiB) | 36.0 | 50.1 |
 
-The card holds 571 thousand tokens of context on average and 945 thousand at its peak — 13.3 and 21.9 GiB at BF16 — in 6.2 and 11.2 GiB of KV arenas, while the expert zone gives up ground, from 51.0 GiB at rest to 36.0 on average, and takes it back as sessions finish. The larger tenant under load is not the KV but the recurrent state of Flash-Next's DeltaNet layers, one per session and fork: 15.5 GiB on average and 23.1 at peak, against 4.9 at rest. **The format mix does not move with load**: with eight answers in flight and with sixteen, 22% of resident tokens are Q4_0, 14% Q1_S and 11% Q8_0, to within a point (`table_9_6_load_bands.csv`), because a block's format is set as it is sealed, by its level and its own error, never by the pressure on the card. Compression against the arenas is 2.16× at eight answers and 2.20× at sixteen, below the stored K/V's 3.55×; the difference is ground the span holds beyond the payload, at a load far from the card's limit. (The battery ran sixteen at once for its first 142 answers and eight for the rest.)
+The card holds 571 thousand tokens of context on average and 945 thousand at its peak — 13.2 and 21.9 GiB at BF16 — in 6.2 and 11.2 GiB of KV arenas (Figure 9.6-7), while the expert zone gives up ground, from 51.0 GiB at rest to 36.0 on average, and takes it back as sessions finish. The larger tenant under load is not the KV but the recurrent state of Flash-Next's DeltaNet layers, one per session and fork: 15.5 GiB on average and 23.1 at peak, against 4.9 at rest. **The format mix does not move with load** (Figure 9.6-6): with eight answers in flight and with sixteen, 22% of resident tokens are Q4_0, 14% Q1_S and 11% Q8_0, to within a point (`docs/results/battery_128/table_9_6_load_bands.csv`), because a block's format is set as it is sealed, by its level and its own error, never by the pressure on the card. Compression against the arenas is 2.16× at eight answers and 2.20× at sixteen, below the stored K/V's 3.55×; the difference is ground the span holds beyond the payload, at a load far from the card's limit. (The battery ran sixteen at once for its first 142 answers and eight for the rest.)
 
 ### 9.7 Ablation: Expert Prediction and Eviction Policy
 
-The three-tier cache's effect is Figure 4-1 (+12% to +88% prefill). A cleaner ablation came from replacing the MoE dispatch with the live, device-side one: the dense models in the same sweep, which do not touch it, moved −1.2% to +0.5% on prefill and −1.6% to +0.2% on decode — a control reading as a control should — while Qwen3.5-35B-A3B gained 24–36% prefill and 11–23% decode, Qwen3.6-35B-A3B likewise, and Qwen3-30B-A3B's single-session decode went from 45.8 to 54.9 t/s (+20%) on the same card and artifact (`docs/results/moe_live_dispatch_rtx_3090_24gb_2026-10-04.md`).
+The three-tier cache's effect is Figure 4-1 (+12% to +88% prefill). A cleaner ablation came from replacing the MoE dispatch with the live, device-side one: the dense models in the same sweep, which do not touch it, moved −1.2% to +0.5% on prefill and −1.6% to +0.2% on decode — a control reading as a control should — while the four Qwen3.5- and Qwen3.6-35B rows gained 24–36% of best prefill and 11–23% of best decode (Qwen3.5-35B-A3B 25% and 12%, Qwen3.6-35B-A3B 24% and 23%), and Qwen3-30B-A3B's single-session decode went from 45.8 to 54.9 t/s (+20%) on the same card and artifact (`docs/results/moe_live_dispatch_rtx_3090_24gb_2026-10-04.md`).
 
 **The predictor and eviction, isolated** on a captured Qwen3-30B-A3B routing trace of 21 prompts (code, prose, facts, maths, lists) by 21-fold leave-one-out, each prompt predicted by a model trained on the other twenty and learning causally as it decodes (`docs/archived/markov_expert_prediction_eval.md`). Coverage is the share of *cold* experts a prefetch of fan-out k would have staged.
 
@@ -946,9 +950,9 @@ At eight candidates a layer the best model stages 67.7% of cold experts. Per-lay
 | LRU | 22.9% | 21.0% |
 | LFU | 28.4% | 13.0% |
 | Learned recurrence model | 39.5% | 29.1% |
-| **Frequency-weighted recency** (`last_used + ln(1 + freq) · 16`) | **14.7%** | **12.7%** |
+| **Frequency-weighted recency** (`last_used + ln(1 + freq) · 16 · cohort`) | **14.7%** | **12.7%** |
 
-At 60% residency ≈82% of accesses hit, ≈5% become overlapped loads by prediction and ≈13% stall; tuned for stall cost (a stall weighed at ten converted loads) the stalling share falls to 7.8% and the stall cost by 52%. In the batched wave, prediction pays between the working set fitting and the link saturating; past about 256 concurrent decodes, prefetching every missing expert of the next layer matches the tuned optimum within 1–4%. Live precision in production is 66–85%, typically 74%.
+At 60% residency and eight candidates a layer ≈82% of accesses hit, ≈5% become overlapped loads by prediction and ≈13% stall; tuned for stall cost (a stall weighed at ten converted loads) the stalling share falls from the four-candidate setting's 16.6% to 7.8% and the stall cost by 52%. In the batched wave, prediction pays between the working set fitting and the link saturating; past about 256 concurrent decodes, prefetching every missing expert of the next layer matches the tuned optimum within 1–4%. Live precision in production is 66–85%, typically 74%.
 
 ### 9.8 Quality Evaluation: Multi-Session Identity Discrimination
 
@@ -956,7 +960,7 @@ Up to 256 sessions run in one batch, each assigned a distinct character (name an
 
 ### 9.9 Cross-Architecture Transfer: Held-Out Model Validation
 
-The selector was derived from two reference models, Qwen3-30B-A3B (MoE) and Llama-3.2-3B (dense). Deployed unchanged on held-out Qwen3-8B it compressed *more* than either — 7.42× in v1 against 7.04× and 5.02×, and **6.31×** against 5.94× and 4.62× on the current 8K gates (§9.6.3) — the opposite of what overfitting would produce. It now runs on ten of the fleet's twelve models, dense, MoE and DeltaNet-hybrid, 0.8B to 180B, reaching 4.1–7.6× at the top level on each, with no calibration data (Qwen2-0.5B's ladder has no compressed rung, and DeepSeek-V4-Flash runs its latent K/V at BF16): a model carries at most a scale on its thresholds (`*_KV_FACTORS`), set by stepping C10 to the story gate's edge. Unlike GPTQ, AWQ or KVQuant's sensitivity profiles, the kernel responds to each block's distribution at inference time. Qwen4-35B-A3B, released after v2, is the latest case: with its own threshold row every rung of its ladder validates, 4.07× at C5 and 6.67× at C10 (§9.6.1), and the signature, the selection and the memory moved to it with no change of design — v3's memory is the one it writes (§9.12).
+The selector was derived from two reference models, Qwen3-30B-A3B (MoE) and Llama-3.2-3B (dense). Deployed unchanged on held-out Qwen3-8B it compressed *more* than either — 7.42× in v1 against 7.04× and 5.02×, and **6.31×** against 5.94× and 4.62× on the current 8K gates (§9.6.3) — the opposite of what overfitting would produce. It now runs on eleven of the fleet's thirteen models, dense, MoE and DeltaNet-hybrid, 0.8B to 180B, reaching 4.1–7.6× at the top level on each, with no calibration data (Qwen2-0.5B's ladder has no compressed rung, and DeepSeek-V4-Flash runs its latent K/V at BF16): a model carries at most a scale on its thresholds (`*_KV_FACTORS`), set by stepping C10 to the story gate's edge. Unlike GPTQ [68], AWQ [69] or KVQuant's sensitivity profiles, the kernel responds to each block's distribution at inference time. Qwen4-35B-A3B, released after v2, is the latest case: with its own threshold row every rung of its ladder validates, 4.07× at C5 (`docs/results/gate_qwen4_35b_a3b_2026-12-25.md`) and 6.67× at C10 (§9.6.1), and the signature, the selection and the memory moved to it with no change of design — v3's memory is the one it writes (§9.12).
 
 ### 9.10 Attentional Provenance Indexing: The Signal, and Tool Selection
 
@@ -999,7 +1003,7 @@ Scoring a whole stored turn instead overstates the rate (97.4–97.8% Top-1), be
 
 ### 9.11 Concurrent Persistent-Memory Session Result
 
-The width ladder never builds the conversation engine. The **engine probe** (`candle-conversation/tests/kv_fragmentation.rs`) does — admission, per-turn projection, sealing, compaction and tier migration all live — and checks every session's story. On the latest run on each card (laptop `bf291341c`, RTX 3090 `c375834c8`, RTX PRO 5000 `21c36efbd`) every story is correct: Flash-Next 8/8 on all three cards, Qwen3-30B-A3B 20/20 and Qwen3.6-35B-A3B 16/16 on both desktops, with no non-finite layer in any log. Flash-Next is the stronger test, the one model carrying recurrent state outside the paged K/V. On the RTX 3090 its gate went from 24.3 to 138.1 t/s single-session decode, and from 95.6 to 361.6 at C10 ×8, in ten days with every row validated: the throughput work did not trade against correctness.
+The width ladder never builds the conversation engine. The **engine probe** (`candle-conversation/tests/kv_fragmentation.rs`) does — admission, per-turn projection, sealing, compaction and tier migration all live — and checks every session's story. On v2's run on each card (laptop `bf291341c`, RTX 3090 `c375834c8`, RTX PRO 5000 `21c36efbd`) every story is correct: Flash-Next 8/8 on all three cards, Qwen3-30B-A3B 20/20 and Qwen3.6-35B-A3B 16/16 on both desktops, with no non-finite layer in any log. Flash-Next is the stronger test, carrying recurrent state outside the paged K/V, an MTP drafter and QSA together. On the RTX 3090 its gate went from 24.3 to 138.1 t/s single-session decode, and from 95.6 to 361.6 at C10 ×8, in ten days with every row validated: the throughput work did not trade against correctness.
 
 #### 9.11.1 Retrieval on the live gallery
 
@@ -1034,12 +1038,12 @@ Retrieval over the system's own Candle fork (2.2M lines of Rust and CUDA): wheth
 
 **The claim.** *Provenance projection supplies the memory the answers come from, and re-selecting the working set while the model reasons brings in the files a question does not name.* The battery isolates the memory, the seed files a conversation opens on, reprojection during reasoning, and continuous reprojection against a single retrieval, holding all else equal, and measures the memory against retrieval-augmented generation over the same repository.
 
-**Questions.** 128 (`zend/examples/dependency_battery/battery.yaml`): 43 direct, 43 transitive, 42 architectural, each listing the items a correct answer must name, its answer files, and whether it names its answer's file — all from the source and committed before the first run with the analysis; no question spells an item it expects. Each asks one thing, and its items are two to four identifiers or file names written in its answer files, never a value, a formula or a reason to work out, so a question is answered by reading what the memory placed (`battery.rs` holds every item to its files). The battery and its results are never ingested: `zend.ignore` (`motherd/motherd.yaml`) has kept them out of the memory since 2026-11-16, a week before the first run, as they are kept out of R1's index. The direct questions are generated mechanically (`direct.rs`: a public function defined once and called from one to three other non-test files, picked by a seeded hash), so their selection carries no judgement; the rest are the 24-question pilot's 16 transitive and architectural questions and 69 more, written by hand against the lines they cite. *Direct:* where `tier_fits` is defined and what calls it. *Transitive:* how MoE routing reaches the expert kernels with no host readback — the bucketize kernel, the mapped ring, the stager's word, the cold expert's wait. *Architectural:* the elastic boundary between KV and experts (`weight_floor`) and the check that refuses a tier crossing it.
+**Questions.** 128 (`zend/examples/dependency_battery/battery.yaml`): 43 direct, 43 transitive, 42 architectural, each listing the items a correct answer must name, its answer files, and whether it names its answer's file — all from the source and committed before the first run with the analysis; no question spells an item it expects. Each asks one thing, and its items are two to four identifiers or file names written in its answer files, never a value, a formula or a reason to work out, so a question is answered by reading what the memory placed (`zend/examples/dependency_battery/battery.rs` holds every item to its files). The battery and its results are never ingested: `zend.ignore` (`motherd/motherd.yaml`) has kept them out of the memory since 2026-11-16, a week before the first run, as they are kept out of R1's index. The direct questions are generated mechanically (`zend/examples/dependency_battery/direct.rs`: a public function defined once and called from one to three other non-test files, picked by a seeded hash), so their selection carries no judgement; the rest are the 24-question pilot's 16 transitive and architectural questions and 69 more, written by hand against the lines they cite. *Direct:* where `tier_fits` is defined and what calls it. *Transitive:* how MoE routing reaches the expert kernels with no host readback — the bucketize kernel, the mapped ring, the stager's word, the cold expert's wait. *Architectural:* the elastic boundary between KV and experts (`weight_floor`) and the check that refuses a tier crossing it.
 
 **Arms.** Three request-level dials: `projection` *Full* or *Minimal* (the tool catalog alone, and so nothing with tools off); `seed` on or off; and reprojection through the think block, held in it, or at the opening only:
 
 | Arm | Seed | Projection | Reprojection | What it isolates |
-|---|---|---|---|---|
+|--|--|---|--------|----------|
 | A0 | off | Minimal | — | the model alone |
 | A1 | on | Minimal | — | the seed files alone |
 | D1 | on | Full | at the opening; none in thinking or at `</think>` | retrieve once, before reasoning |
@@ -1051,13 +1055,13 @@ Retrieval over the system's own Candle fork (2.2M lines of Rust and CUDA): wheth
 | P1 | off | Minimal | — | the memory's own selection, as text under R1's budget |
 | T1 | off | Minimal | — | reading the repository with tools, for reference |
 
-The two baselines project no memory. **R1** ranks the repository's source and document files (twelve extensions, up to 1 MiB each) by BM25 over identifier terms of path and body (`zend/examples/dependency_battery/rag/`), the battery and its results left out of the index, and packs the best-ranked files, whole, into the prompt ahead of the question until 96,000 characters, 24,000 tokens at four a token, cutting the file that reaches the budget; its prompt is those files and then the question, with no instruction, as the memory arms'. **P1** asks C1 the question first, takes the files of the sections its governing projection point placed, ranked by the projection point each entered at, the opening's first, and packs them whole under R1's budget and prompt, so it differs from R1 in the selection alone and from C1 in reading text instead of K/V. **T1** may call the workspace's read and search tools and answers once it has read what it needs.
+The three reference arms project no memory. **R1** ranks the repository's source and document files (twelve extensions, up to 1 MiB each) by BM25 over identifier terms of path and body (`zend/examples/dependency_battery/rag/`), the battery and its results left out of the index, and packs the best-ranked files, whole, into the prompt ahead of the question until 96,000 characters, 24,000 tokens at four a token, cutting the file that reaches the budget; its prompt is those files and then the question, with no instruction, as the memory arms'. **P1** asks C1 the question first, takes the files of the sections its governing projection point placed, ranked by the projection point each entered at, the opening's first, and packs them whole under R1's budget and prompt, so it differs from R1 in the selection alone and from C1 in reading text instead of K/V. **T1** may call the workspace's read and search tools and answers once it has read what it needs.
 
 **Running.** On BlackWorld through the daemon's chat API (`dependency_battery run`), started only once the member reported its memory settled — every file ingested, calibrated and normalized. One fresh conversation per question, its arm's dials on the request, deleted once its answer and projection points (`GET /v1/conversations/{id}/placements`) are read; every memory arm's turn runs with no tools and asks its question alone, with no instruction ahead of it, and the order mixes the arms throughout, so drift falls on every arm alike. Build, concurrency and answer count: **[pending §9.12]**.
 
 **Scoring.** Recall is the share of a question's expected items the answer names, any spelling, case-insensitive; a question's score in an arm is its mean over the arm's runs. Intervals are 95% bootstrap intervals over questions (10,000 resamples, paired for differences); contrasts are Wilcoxon signed-rank on per-question differences, Holm-corrected across the five pre-registered, and the four against the baselines as a family of their own. Every figure's data and `summary.md` will be in `docs/results/` beside v2's (`docs/results/battery_128/`).
 
-> **Draft.** Figures 9.12-1 to 9.12-6 and 9.12-2b below are v2's, kept for their layout until `dependency_battery figures` redraws them from the final run; every number in this section's prose and tables marked **[pending §9.12]** comes from that run.
+> **Draft.** Figures 9.12-1 to 9.12-7 and 9.12-2b below are v2's, kept for their layout until `dependency_battery figures` redraws them from the final run; every number in this section's prose and tables marked **[pending §9.12]** comes from that run.
 
 <figure class="fig">
 <svg viewBox="0 0 640 306" role="img" aria-label="Figure 9.12-1. Mean recall by arm over 128 questions, each with its 95% bootstrap interval: A0 0.4% (0.1% to 0.9%); A1 0.5% (0.1% to 1.0%); D1 30.6% (25.0% to 36.4%); B0 31.9% (26.1% to 37.7%); B1 32.2% (26.8% to 37.6%); C0 36.7% (30.8% to 42.6%); C1 37.5% (31.7% to 43.1%); R1 52.6% (46.1% to 58.9%); P1 44.0% (37.4% to 50.9%); T1 95.3% (93.3% to 97.1%). Of the memory arms, the reprojecting C0 and C1 recall the most; R1 is handed BM25's files as text, P1 the memory's own selection as text, and T1 reads the repository with tools.">
@@ -1175,7 +1179,7 @@ The two baselines project no memory. **R1** ranks the repository's source and do
 </svg>
 </figure>
 
-Recall by arm, and full marks in every run: **[pending §9.12]**. The direct questions are drawn mechanically, so they include call sites no document describes, which makes the 128 harder than the pilot's 24.
+Recall by arm, and full marks in every run (Figure 9.12-1): **[pending §9.12]**. The direct questions are drawn mechanically, so they include call sites no document describes, which makes the 128 harder than the pilot's 24.
 
 <figure class="fig">
 <svg viewBox="0 0 640 294" role="img" aria-label="Figure 9.12-2. The effect of each contrast on mean recall over 128 paired questions, with its 95% bootstrap interval and Holm-corrected Wilcoxon p-value: The memory (C1 − A1 · Holm p = 1.9e-17), +37.0 points (+31.3 to +42.6); Reasoning-time reprojection (C1 − B1 · Holm p = 2.8e-6), +5.3 points (+3.2 to +7.4); Continuous against retrieve-once (C1 − D1 · Holm p = 1.7e-4), +6.9 points (+3.6 to +10.1); Reasoning-time reprojection without the seed (C0 − B0 · Holm p = 0.007), +4.9 points (+1.7 to +8.2); The seed files (C1 − C0 · Holm p = 0.539), +0.7 points (−1.7 to +3.3).">
@@ -1387,7 +1391,7 @@ Recall by arm, and full marks in every run: **[pending §9.12]**. The direct que
 </svg>
 </figure>
 
-Questions above, below and on the diagonal: **[pending §9.12]**.
+Questions above, below and on the diagonal (Figure 9.12-3): **[pending §9.12]**.
 
 <figure class="fig">
 <svg viewBox="0 0 640 174" role="img" aria-label="Figure 9.12-4. The gain in mean recall of reprojecting during the reasoning (C1) over the held projection (B1), split by whether the question names its answer file, with 95% bootstrap intervals: Names its file (n=17), +2.6 points (−2.3 to +7.2); Does not (n=111), +5.7 points (+3.5 to +8.0).">
@@ -1412,7 +1416,7 @@ Questions above, below and on the diagonal: **[pending §9.12]**.
 </svg>
 </figure>
 
-The gain on the 112 questions that do not name their answer's file, and on the 16 that do — a split fixed before any run: **[pending §9.12]**.
+The gain on the 112 questions that do not name their answer's file, and on the 16 that do — a split fixed before any run (Figure 9.12-4): **[pending §9.12]**.
 
 <figure class="fig">
 <svg viewBox="0 0 640 324" role="img" aria-label="Figure 9.12-5. The share of answers whose projection held an answer file, by decoded token, with 95% bootstrap bands: C1 from 51.5% at the first token to 58.6% at token 4,096; B1 from 51.6% at the first token to 56.2% at token 4,096; D1 from 48.7% at the first token to 54.9% at token 4,096.">
@@ -1447,7 +1451,7 @@ The gain on the 112 questions that do not name their answer's file, and on the 1
 </svg>
 </figure>
 
-The share of answers with an answer file in the knowledge base, by decoded token, per arm: **[pending §9.12]**.
+The share of answers with an answer file in the knowledge base, by decoded token, per arm (Figure 9.12-5): **[pending §9.12]**.
 
 <figure class="fig">
 <svg viewBox="0 0 640 188" role="img" aria-label="Figure 9.12-6. Mean recall of the answers by whether their projection held an answer file for the first answer token, with 95% bootstrap intervals: answer file placed (1,534 answers): 51.4% (49.6% to 53.2%); not placed (1,282 answers): 13.7% (12.1% to 15.3%).">
@@ -1474,7 +1478,7 @@ The share of answers with an answer file in the knowledge base, by decoded token
 </svg>
 </figure>
 
-Recall with and without the answer file placed for the first answer token: **[pending §9.12]**.
+Recall with and without the answer file placed for the first answer token (Figure 9.12-6): **[pending §9.12]**.
 
 **Against retrieval-augmented generation.** R1 hands the model the files BM25 ranks best for the question, as text, under a 24,000-token budget; P1 hands it the memory's own selection the same way; T1 reads the repository with tools. Their contrasts form a second Holm family, so the five above are corrected without them:
 
@@ -1515,7 +1519,7 @@ Recall with and without the answer file placed for the first answer token: **[pe
 </svg>
 </figure>
 
-Recall against each baseline: **[pending §9.12]**. Each expected item is looked for in the text the model held as its answer began — for C1, the sections the governing projection point placed; for R1 and P1, the files their prompts carried — by the same spellings recall matches (`zend/examples/dependency_battery/view.rs`):
+Recall against each baseline (Figure 9.12-2b): **[pending §9.12]**. Each expected item is looked for in the text the model held as its answer began — for C1, the sections the governing projection point placed; for R1 and P1, the files their prompts carried — by the same spellings recall matches (`zend/examples/dependency_battery/view.rs`):
 
 | Arm | Items | In an answer file's text | Named, when there | Named, when not | Anywhere in view | Named, when anywhere |
 |---|---:|---:|---:|---:|---:|---:|
@@ -1523,9 +1527,9 @@ Recall against each baseline: **[pending §9.12]**. Each expected item is looked
 | R1 (BM25 files) | | | | | | |
 | P1 (the memory's selection, as text) | | | | | | |
 
-**Reading what is placed.** v2 placed the memory's files as sealed reading turns. The model named 69.9% of the expected items such a turn carried against 97.6% from BM25's plain text (v2 §9.12), and given the same selection as text (P1) it named 96.0%: the gap was the model's reading of the placement, not provenance's selection. On seven questions whose answer files it held whole and named nothing from, the model read the slot as one confused dialogue, crediting a file's content to its neighbour. Re-prefilling every piece fresh changed nothing, so the presentation, not the K/V, was at fault. The same selection placed at the end of the system prompt, in the model's own knowledge format, named 16 of 16 in-view items where the turns named 0 (`docs/results/placement_probe_2026-11-26/`); v3 places the memory there (§6.5). One failure survives the move: two files of one shape (two repositories' `Cargo.toml`) sealed apart are told apart by nothing but which sits nearer the question, though a fresh prefill of the same prompt tells them apart wherever they sit. Entity bindings ride an ordering — *the first, the second* — that a separately computed section cannot take part in [Feng & Steinhardt, ICLR 2024; Dai et al., EMNLP 2024], so each section is sealed behind its repository's root listing and its folder's, and every collection behind a record of its own kind that is never placed. T1, reading the source with tools, is the reference for what the questions allow: **[pending §9.12]**.
+**Reading what is placed.** v2 placed the memory's files as sealed reading turns. The model named 69.9% of the expected items such a turn carried against 97.6% from BM25's plain text (v2 §9.12), and given the same selection as text (P1) it named 96.0%: the gap was the model's reading of the placement, not provenance's selection. On seven questions whose answer files it held whole and named nothing from, the model read the slot as one confused dialogue, crediting a file's content to its neighbour. Re-prefilling every piece fresh changed nothing, so the presentation, not the K/V, was at fault. The same selection placed at the end of the system prompt, in the model's own knowledge format, named 16 of 16 in-view items where the turns named 0 (`docs/results/placement_probe_2026-11-26/`); v3 places the memory there (§6.5). One failure survives the move: two files of one shape (two repositories' `Cargo.toml`) sealed apart are told apart by nothing but which sits nearer the question, though a fresh prefill of the same prompt tells them apart wherever they sit. Entity bindings ride an ordering — *the first, the second* — that a separately computed section cannot take part in [Feng & Steinhardt, ICLR 2024; Dai et al., EMNLP 2024], so each section is sealed behind its repository's root listing and its folder's — its *bearings* — and every collection behind a record of its own kind that is never placed. T1, reading the source with tools, is the reference for what the questions allow: **[pending §9.12]**.
 
-**Reading what is sealed.** Placed and bound, the model still second-guessed the file it held. A question about `ground_lens.rs` would open "the knowledge base shows the file at …? Actually …", and once it took another file's content for the asked one's. Through production's own sealed turn on 16 held-out questions, 6 read their file cleanly, taking it from the knowledge base without doubting its path or reaching for a tool to read it, where a fresh prefill of the same prompt read all 16. A transplant puts the loss in the sealed K/V, not the reader's recurrent state or the selection: fresh K/V under production's recurrence reads 16, and the sealed K/V reads 10 under either recurrence. Most of it sits in one layer's keys, KV layer 0, which has three Gated DeltaNet blocks below it and no attention at all. So what goes wrong there goes wrong in the recurrence the seal carried into the section (§11.2, *What the recurrence carries into a sealed section*). The bottom layers' K/V carries the seal prefix's listings — the very lines that name the file and its siblings — along every key direction the section never overwrites, which for a path or an identifier is most of them. The reader's query for the path then finds rows of other files answering to it.
+**Reading what is sealed.** Placed and bound, the model still second-guessed the file it held. A question about `ground_lens.rs` (`crates/sim/src/ascii_map/ground_lens.rs` in the workspace's `battle-cities` repository) would open "the knowledge base shows the file at …? Actually …", and once it took another file's content for the asked one's. Through production's own sealed turn on 16 held-out questions, 6 read their file cleanly, taking it from the knowledge base without doubting its path or reaching for a tool to read it, where a fresh prefill of the same prompt read all 16. A transplant puts the loss in the sealed K/V, not the reader's recurrent state or the selection: fresh K/V under production's recurrence reads 16, and the sealed K/V reads 10 under either recurrence. Most of it sits in one layer's keys, KV layer 0, which has three Gated DeltaNet blocks below it and no attention at all. So what goes wrong there goes wrong in the recurrence the seal carried into the section (§11.2, *What the recurrence carries into a sealed section*). The bottom layers' K/V carries the seal prefix's listings — the very lines that name the file and its siblings — along every key direction the section never overwrites, which for a path or an identifier is most of them. The reader's query for the path then finds rows of other files answering to it.
 
 The fix is to make the bottom of each section its own. At its seal, each section is prefilled a second time, alone, from an empty state through the model's first eight layers, and its first two KV layers, K and V, replace the ones its prefixed prefill wrote. Every layer above keeps the bearings it was sealed behind. The layers are a function of the section's tokens alone, so they are the same wherever it lands, and they cost a fifth of a seal's prefill once and nothing at read:
 
@@ -1541,24 +1545,24 @@ The fix is to make the bottom of each section its own. At its seal, each section
 
 Seed 1's rows from the section alone carry the flat dimensions of K only, seed 2's every dimension; the flat arm read 17 of 29 on seed 2. Two things in that table are worth a second look. The layer recomputed exactly as a fresh prefill would — the one nearest the right answer by any distance — reads worse than one restarted at every section, because in a sealed slot its upper layers were computed behind each section's own bearings, and an exact bottom then carries a second foreign context rather than the right one. And a section with no prefix at all reads best at the bottom and worst everywhere, so the bearings are needed above and harmful below. Both layers and both of K and V are needed: layer 0 alone, or V alone, reads as the restart does. Stored at the seal's own formats, Q8_0 or Q4_0, they lose nothing the draws can tell (`docs/kv_placed_unmask.md` §12.3–§13, `docs/kv_placed_unmask_theory.md` §7). The battery's memory is sealed this way.
 
-**Reading sections together.** With bearings above and its own layers below, a section still met the fault of §9.11 in another form. Alone with the prompt the model read its file every time; beside three or more other files it named the right file in 1 case of 9 where a fresh prefill of the same prompt named it in 8, at Q8 as at C5, and under the reader's own recurrent state, which a fresh K/V read correctly. Nothing stored was wrong; nothing stored had been computed in the presence of anything beside it, and the failures took a function found in one file for a neighbour's. Recomputing the first 1,024 tokens of every placed section in one continuous run repaired it — 11 of 11 hard cases, and 47.2% against 40.8% on the light battery — at eleven seconds an opening and a third of every section re-read: the content was no longer the store's.
+**Reading sections together.** With bearings above and its own layers below, a section still met the fault of §9.11.2 in another form. Alone with the prompt the model read its file every time; beside three or more other files it named the right file in 1 case of 9 where a fresh prefill of the same prompt named it in 8, at Q8 as at C5, and under the reader's own recurrent state, which a fresh K/V read correctly. Nothing stored was wrong; nothing stored had been computed in the presence of anything beside it, and the failures took a function found in one file for a neighbour's. Recomputing the first 1,024 tokens of every placed section in one continuous run repaired it — 11 of 11 hard cases, and 47.2% against 40.8% on the light battery's 120 questions — at eleven seconds an opening and a third of every section re-read: the content was no longer the store's.
 
 What the repair needed was not the tokens but the run. Each section is sealed under a header written for it, its knot (§6.5), and only the knots are computed live, on one stem; the branches are the store's. On questions of the battery that the memory had answered wrongly or in part with an answer file placed — the answer files and ten of the files that run had placed, the answer files beside the question or farthest from it — scored by the share of its answer files a reply names (`docs/section_scaffold.md` §4):
 
 | Each section stored | Computed live | Cases | Answer files named | Wait before the first token |
-|---|---|---:|---:|---:|
+|----------|-------|--:|----:|---:|
 | as it stands | nothing | 26 | 41% | 4.1 s |
 | as it stands | its first 128 tokens | 26 | 47% | 5.5 s |
-| under a header of its file's opening comment and its items' names | nothing | 26 | 52% | 4.5 s |
+| under a header of its file's opening comment and its parts' scopes | nothing | 26 | 52% | 4.5 s |
 | **under its header** | **its first 128 tokens, the header first** | 26 | **64%** | **4.9 s** |
 | as it stands | its first 1,024 tokens | 26 | 63% | 15.9 s |
 | as it stands, a header computed live above it | the header | 22 | 36% (38% with none) | |
 | under a 48-token line the model writes | the header's 160 tokens | 14 | 50% (38% as it stands) | 5.9 s |
-| **under a 128-token paragraph the model writes** | **the header's 256 tokens** | 14 | **69%** (38% as it stands) | 4.9 s |
+| **under a 128-token paragraph the model writes** | **its first 256 tokens, which hold the header** | 14 | **69%** (38% as it stands) | 4.9 s |
 
-Three things in that table carry the mechanism. A header computed live above a body that was sealed without it does nothing, and a header sealed with the body and never recomputed does a little: it anchors only as the text that is in both, the knot the stored branch was sealed behind and the stem computes among the others. What it says matters — a paragraph that names what the section calls and is called by reads far better than a line that only says what it is — because the bodies see one another through nothing else. And the live cost is the headers', about 200 tokens a section, whatever the sections' size and whatever the depth of the context. Sealing each file behind its neighbours' headers, with gaps where their bodies would stand, reads 70% on the 26 cases against the header's 64%, inside their noise, so the ingest keeps its seal (`docs/section_scaffold.md` §4.4). Sections under 256 tokens say their file's opening line in place of a summary. The battery runs on a memory sealed under these headers: **[pending §9.12]**.
+Three things in that table carry the mechanism. A header computed live above a body that was sealed without it does nothing, and a header sealed with the body and never recomputed does a little: it anchors only as the text that is in both, the knot the stored branch was sealed behind and the stem computes among the others. What it says matters — a paragraph that names what the section calls and is called by reads far better than a line that only says what it is — because the bodies see one another through nothing else: under the paragraph the model finishes an answer naming its files in 67% of the 14 cases, against 17% from the sections as they stand (`docs/section_scaffold.md` §4.3). And the live cost is the headers', about 200 tokens a section, whatever the sections' size and whatever the depth of the context. Sealing each file behind its neighbours' headers, with gaps where their bodies would stand, reads 70% on the 26 cases against the header's 64%, inside their noise, so the ingest keeps its seal (`docs/section_scaffold.md` §4.4). Sections under 256 tokens say their file's opening line in place of a summary. The battery runs on a memory sealed under these headers: **[pending §9.12]**.
 
-**Ranking, apart from the answers.** A scoring lab (`provenance_gates lab`) probes each question once through the daemon — prefilled and decoded through its thinking — scans its votes against every ingested file on the resident gallery, and re-ranks on the host under formulas read from a file, so every variant scores the same votes. It found the binding limit was votes per token (§6.3); every non-linear alternative tried scored below summed `z × margin` (`docs/results/provenance_scoring_lab_2026-11-16.md`). Over the whole battery, on the gallery of 2026-11-24 — 7,943 files, 36.1M tokens, every probe fresh (`docs/results/battery_128/needle.md`) — 121 questions rank; seven name only files since split away:
+**Ranking, apart from the answers.** A scoring lab (`provenance_gates lab`) probes each question once through the daemon — prefilled and decoded through its thinking — scans its votes against every ingested file on the resident gallery, and re-ranks on the host under formulas read from a file, so every variant scores the same votes. It found the binding limit was votes per token (§6.3); every non-linear alternative tried scored below summed `z × margin` (`docs/results/provenance_scoring_lab_2026-11-16.md`). Over the whole battery, on the gallery of 2026-11-24 — 7,943 files, 36.1M tokens, every probe fresh (`docs/results/battery_128/needle.md`) — 121 questions rank (Figure 9.12-7); seven name only files since split away:
 
 | Probe | Questions | hit@1 | hit@5 | hit@10 | hit@100 | MRR |
 |---|---:|---:|---:|---:|---:|---:|
@@ -1566,7 +1570,7 @@ Three things in that table carry the mechanism. A header computed live above a b
 | Same, the pilot's 23 file-answered questions (2026-11-20) | 23 | 0.65 | 0.83 | 0.87 | | 0.713 |
 | The pilot's 23, decoded thinking alone | 23 | 0.61 | 0.83 | 0.83 | | 0.676 |
 | The pilot's 23, the question alone | 23 | 0.43 | 0.78 | 0.78 | | 0.573 |
-| A random ranking of 7,943 files | | 0.0003 | 0.0016 | 0.0032 | 0.032 | |
+| A random ranking of 7,943 files | | 0.00032 | 0.0016 | 0.0032 | 0.032 | |
 
 <figure class="fig">
 <svg viewBox="0 0 640 334" role="img" aria-label="Figure 9.12-7. The share of the 121 questions whose best-ranked answer file lies within the top k of the gallery's 7,943 files, with a 95% bootstrap band over questions: 49% at k = 1, 69% at k = 5, 74% at k = 10, 88% at k = 100; a random ranking of the gallery would reach 3% at k = 100.">
@@ -1612,26 +1616,24 @@ An answer file is first of 7,943 on 49% of questions and in the top five on 69%,
 
 **What is public.** The source, the raw measurement rows, the battery with its ground truth and analysis (`zend/examples/dependency_battery/`, `docs/results/battery_128/`), the pilot's results and the scoring lab with its formulas (`candle-conversation/examples/provenance_gates`) are in the repository (Appendix A). The live system is open to signed-in users; the ingested conversation is not released.
 
----
-
 ### 9.13 The System as Its Own Workload
 
 The system is also in use, and the use exercises what no benchmark can: memory that outlives the process that wrote it, written by one model and read by another. The journal store — one master journal per group, with `people/`, `conversations/`, `topics/`, `threads/` and `bots/` — holds minute-stamped records written by whichever agent is speaking, each naming its author and account, so the memory is in no model's weights and swapping the reader does not orphan it. Entries fold as the KV cache does, steps into days into weeks into years, so a years-long journal reads in one prompt. Each group declares what its members may read; provenance ranks only what a reader may see. The retrieval numbers of §9.11.1 and §9.12 come from this live gallery, scanned over HTTP while it is written to. What this buys — sessions that survive restarts, a model swap that costs a re-ingest, an attributable record across agents and months — is operating experience, not a measured result, and is reported as such.
 
-#### 9.13.1 This revision, as a workload
+#### 9.13.1 v2's revision, as a workload
 
-Much of an earlier draft of this version was revised by the system: a Flash-Next session on the production daemon, asked to critique and then revise the paper, ran 85 tool rounds over ~320K tokens and made thirty-one edits (`docs/results/paper_revision_session_2026-11-09.md`). Asked to fill §9.12's then-empty results table, it searched for a measured table, found none, wrote that the battery was not yet run, and corrected the other places that claimed its results; it missed some, which a later review found. Its failures were mechanical — stale anchors after neighbouring edits — a defect of the editing tools.
+Much of an earlier draft of v2 was revised by the system: a Flash-Next session on the production daemon, asked to critique and then revise the paper, ran 85 tool rounds over ~320K tokens and made thirty-one edits (`docs/results/paper_revision_session_2026-11-09.md`). Asked to fill §9.12's then-empty results table, it searched for a measured table, found none, wrote that the battery was not yet run, and corrected the other places that claimed its results; it missed some, which a later review found. Its failures were mechanical — stale anchors after neighbouring edits — a defect of the editing tools.
 
 It decoded one token for every 2.9 prefilled (82,963 against 238,619). Every token was prefilled once, the earlier turns' K/V projected back rather than resent, where a client re-sending its history would have sent on the order of eighty times as much. Decode held at ~102 t/s at 48K–130K tokens, ~110 at 162K–237K and ~106 at 309K–321K: the working set does not grow with the history.
 
-OpenRouter's picture of agent traffic is ~87% cached prompt, 12% novel prompt and 1% output, "because an agent re-sends its whole context on every step" [OpenRouter, *Cache is Crucial*, October 2026; 47]; on SWE-bench Verified under OpenHands, input tokens dominate the cost of agentic coding even with caching [Bai et al., arXiv:2604.22750; 48]. Against genuinely new input, this session wrote about four times as much per token read (Figure 9.13-1). OpenRouter's novel prompt includes re-reads a provider failed to cache, so this is a comparison, not a result; counted as a re-sending client counts it, ~19M tokens, the session would be 1 : 230. What the architecture changes is not how much a long session would re-read, but that it does not.
+OpenRouter's picture of agent traffic is ~87% cached prompt, 12% novel prompt and 1% output, because "an agent re-sends its whole context on every step" [OpenRouter, *Cache is Crucial*, October 2026; 47]; on SWE-bench Verified under OpenHands, input tokens are 97–99% of what agentic coding consumes, and still most of its cost with caching [Bai et al., arXiv:2604.22750; 48]. Against genuinely new input, this session wrote about four times as much per token read (Figure 9.13-1). OpenRouter does not say what its novel prompt holds, so this is a comparison, not a result; counted as a re-sending client counts it, ~19M tokens, the session would be 1 : 230. What the architecture changes is not how much a long session would re-read, but that it does not.
 
 <figure class="fig">
-<svg viewBox="0 0 640 128" role="img" aria-label="Figure 9.13-1. Tokens written per token of new input. This revision session decoded one token for every 2.9 prefilled, 0.348. OpenRouter's agentic mix, output against novel prompt, about one in twelve, 0.083.">
+<svg viewBox="0 0 640 128" role="img" aria-label="Figure 9.13-1. Tokens written per token of new input. The v2 revision session decoded one token for every 2.9 prefilled, 0.348. OpenRouter's agentic mix, output against novel prompt, about one in twelve, 0.083.">
   <text class="ttl" x="16" y="20">Figure 9.13-1 · Written per token newly read</text>
   <text class="ttl-sub" x="16" y="36">decoded or output tokens ÷ new input tokens · amber: published agent traffic</text>
   <path class="grid base" d="M200 48 V104"/>
-  <text class="cat" x="16" y="64">This session</text>
+  <text class="cat" x="16" y="64">The v2 revision session</text>
   <text class="cat-sub" x="16" y="77">82,963 ÷ 238,619</text>
   <rect class="us" x="200" y="54" width="310.3" height="16"/>
   <text class="v-us" x="516.3" y="67">1 : 2.9</text>
@@ -1644,11 +1646,13 @@ OpenRouter's picture of agent traffic is ~87% cached prompt, 12% novel prompt an
 
 A restart during the session resumed its open tool round on a second member while the first still ran it, and the duplicate rounds reverted one edit; the files were rebuilt edit by edit from the session's own record, and the fault — a resumed turn that took no claim on its conversation — is fixed. The record outlived both processes that wrote it.
 
+---
+
 ## 10. Analysis
 
 ### 10.1 Why Coherence Produces Disproportionate Results
 
-Each component has precedents; their combination does not. More concurrent requests coalesce more expert work, shrinking the hot set the Markov prefetch must cover. Refreshed activations make the selector's thresholds measure real quality and keep ε_hot ≈ 0. Turn-aligned blocks make signatures temporally coherent. V blocks landing at Q2–Q3 fit 3× more tokens in the warm tier, and the theorem bounds what that costs: however deep the cold tier grows, at most the retrieval budget enters a step, each block within its threshold. Above all, provenance selection bounds the working set independently of N and the refresh keeps the hot floor near zero; together they give §11.2's bound, which no KV quantization system states, because none decouples depth from the working set.
+Each component has precedents; their combination does not. More concurrent requests coalesce more expert work, shrinking the hot set the Markov prefetch must cover. Refreshed activations make the selector's thresholds measure real quality and keep $\varepsilon_{\text{hot}} \approx 0$. Turn-aligned blocks make signatures temporally coherent. V blocks landing at Q2–Q3 fit 3× more tokens in the warm tier, and the theorem bounds what that costs: however deep the cold tier grows, at most the retrieval budget enters a step, each block within its threshold. Above all, provenance selection bounds the working set independently of N and the refresh keeps the hot floor near zero; together they give §11.2's bound, which no KV quantization system states, because none decouples depth from the working set.
 
 ### 10.2 The VRAM Budget
 
@@ -1745,7 +1749,7 @@ The first term is a convex combination of the δv_t, so its norm is at most ε_V
 
 For (b), $\tilde{p}_r = 1 / (1 + \sum_{t \neq r} e^{\tilde{s}_t - \tilde{s}_r})$, and s̃_r − s̃_t ≥ Δ − 2η for each of the n − 1 other tokens, so each term of the sum is at most $e^{-(\Delta - 2\eta)}$. The upper bound on the exact weight is the same sum with each term at least $e^{-\Delta_{max}}$.
 
-(c) is (a) and (b) with n ≤ B under selection and n = N under full attention: under selection the ratio of the needed token's weight to the perturbation is at least $1 / [(1 + (B - 1) e^{-(\Delta - 2\eta)}) (\varepsilon_V + (e^{2\eta} - 1) R_V)]$, which names no N. □
+Part (c) is (a) and (b) with n ≤ B under selection and n = N under full attention: under selection the ratio of the needed token's weight to the perturbation is at least $1 / [(1 + (B - 1) e^{-(\Delta - 2\eta)}) (\varepsilon_V + (e^{2\eta} - 1) R_V)]$, which names no N. □
 
 **Averaging does not rescue full attention.** If the value errors are independent and zero-mean with spread σ, the value term Σ_t p̃_t δv_t is smaller than (a)'s worst case: its size is about σ‖p̃‖₂, which for weight spread over N comparable tokens is σ/√N. But the needed token's weight in that regime is Θ(1/N), so the ratio of signal to perturbation still falls as Θ(1/√N) with depth. Under selection both are set by B and the thresholds, at any N.
 
@@ -1773,13 +1777,13 @@ $$\sum_{t \in \mathcal{W}} \varepsilon(t) \leq B \cdot \theta, \qquad \text{ever
 
 ### 11.3 Compression Architecture vs. Compression Primitive
 
-KIVI, KVQuant and TurboQuant optimise the compression *primitive*: given that every block gets a format, which format is best. This paper optimises the *architecture*: when to quantize, what quality to guarantee per block, how to separate error sources, and how error scales with depth. Per-block selection absorbs a primitive's failures — a block Q4_0 cannot represent gets Q8_0 — which is why the adaptive system holds quality where a rotation fails at 4–5×. KVQuant's outlier insight is subsumed by the `_KS` sub-block formats and sink protection. On Llama-3.2-3B, adaptive C5 at 3.27× passes the multi-session identity test (§9.8) where uniform Q4_0 at 3.17× fails, and the query-aware K metric removed the cross-session contamination an isotropic metric produced at C8–C9.
+KIVI, KVQuant and TurboQuant optimise the compression *primitive*: given that every block gets a format, which format is best. This paper optimises the *architecture*: when to quantize, what quality to guarantee per block, how to separate error sources, and how error scales with depth. Per-block selection absorbs a primitive's failures — a block Q4_0 cannot represent gets Q8_0 — which is why the adaptive system holds quality where a rotation fails at 4–5×. KVQuant's outlier insight is subsumed by the selector's sink protection — a detected sink tightens its block's V threshold and cannot stretch the head's scale — and, at the two near-lossless levels, by the `_KS` sub-block format. On Llama-3.2-3B, adaptive C5 at 3.27× passes the multi-session identity test (§9.8) where uniform Q4_0 at 3.17× fails, and the query-aware K metric removed the cross-session contamination an isotropic metric produced at C8–C9.
 
 ### 11.4 Attention Was Always Retrieval
 
 Attention is retrieval: Q queries K, scores select, V is aggregated by relevance. This system runs it at two scales — approximate low-bit attention over the whole unbounded context to select the working set (§6.6), then exact attention over what it selected — hierarchical retrieval at constant exact-attention cost per step, the scan's linear low-bit work running every 64 tokens off the decode's critical path, where standard attention is flat retrieval over N at every step. What it retrieves is read as retrieved only when it is placed as knowledge and computed with its bearings — behind the listing of the repository and folder it belongs to — not as a turn of the conversation or the only thing of its kind, and only when its bottom layers carry nothing but itself: bearings above, nothing below (§9.12). And what is retrieved together is read together only through something computed together: the knots of the attention tree, each sealed with its branch and recomputed on one live stem. The store keeps the content; the coherence is computed, and kept thin.
 
-It is not RAG, and the difference is structural. *The signal*: RAG retrieves from text, so iterative RAG (FLARE, Self-RAG) must wait for the model to write a query; Q vectors carry what the model is reaching for before any text forms. *Causal continuity*: RAG injects text into a fresh context, while this system promotes stored K/V computed in its original causal context, K stored un-rotated and positioned on read. *Leading the answer*: reprojection inside the think block, whose K/V is dropped at seal, steers the answer's context by everything the model thought (§6.5). A RAG system given Q→Q matching, causal K/V continuity and retrieval from Q during generation would no longer be RAG; it would be this architecture. §9.12 shows it working: the answer file found among 7,943 by sign agreement alone, and a single retrieval before reasoning 6.9 points below continuous reprojection.
+It is not RAG, and the difference is structural. *The signal*: RAG retrieves from text, so iterative RAG (FLARE, Self-RAG) must wait for the model to write a query; Q vectors carry what the model is reaching for before any text forms. *Causal continuity*: RAG injects text into a fresh context, while this system promotes stored K/V computed in its original causal context, K stored un-rotated and positioned on read. *Leading the answer*: reprojection inside the think block, whose K/V is dropped at seal, steers the answer's context by everything the model thought (§6.5). A RAG system given Q→Q matching, causal K/V continuity and retrieval from Q during generation would no longer be RAG; it would be this architecture. §9.12 shows it working: the answer file found among 7,943 by sign agreement alone, and in v2's battery a single retrieval before reasoning 6.9 points below continuous reprojection.
 
 ### 11.5 Constraint-Driven Innovation as a Methodology
 
@@ -1789,7 +1793,7 @@ The system was designed bottom-up from two constraints accepted together: the ha
 - **Provenance-selected attention.** The full context could not be held hot; selecting a bounded working set turned out to be the property the theorem uses.
 - **Two-phase quantization.** Materialising turns at F16 across hundreds of sessions OOMed; sealing per block and refreshing per turn separates two error mechanisms the literature conflates.
 - **Online expert prediction.** At 44% residency prediction was required; learning online from live routing, with a cross-prompt prior, covers 4.7× the cold experts popularity does, with no calibration (§9.7).
-- **Live structural segments.** Rotating system-prompt sections made stored template K/V silently wrong; storing only portable content and prefilling the template against the live prefix closes the error on attention-only models (§5).
+- **Live structural segments.** Rotating system-prompt sections made stored template K/V silently wrong; storing only portable content and prefilling the template against the live prefix closes the error on attention-only models (§5.1).
 - **The attention tree.** Sections sealed apart were read as one another's. Recomputing a third of every placed section in one run repaired it at eleven seconds an opening, and what was read was no longer the store's; a knot per section, sealed with its branch and computed live on one stem, reads as well for a second (§6.5, §9.12).
 
 In each case the replacement is more efficient in the dimension the constraint bounds, and that efficiency generalised because the constraint exposed an avoidable cost. It is a pattern from one system, not a law, and its counterexample is in the list: the structural-segment design had to be set aside for the recurrent production model, and came back as the attention tree's stem, a live run a recurrence can carry. The evaluation followed the same rule — the system's own codebase as the test, checkable by anyone who reads it.
@@ -1798,9 +1802,9 @@ In each case the replacement is more efficient in the dimension the constraint b
 
 ## 12. Conclusion
 
-The five contributions — online Markov expert prediction with wave-batched GEMM, per-block adaptive KV quantization with two-phase refresh, attentional provenance indexing, the attention tree its selections are read through, and an unbounded three-tier context, over the native quantized kernels that support them — have precedents individually and had not been integrated.
+The six contributions — online Markov expert prediction with wave-batched GEMM, per-block adaptive KV quantization with two-phase refresh, attentional provenance indexing, the attention tree its selections are read through, an unbounded three-tier context, and the native quantized kernels that support them — have precedents individually and had not been integrated.
 
-Together they run a 180B MoE model for eight sessions on a 16 GB laptop GPU, above every published llama.cpp run of it, on hosts with two to four times the memory; keep throughput flat from 32K to 128K; compress the KV cache up to 7.6× inline, nearly 4× llama.cpp's q8_0 for less decode at 32K, with every session of every width row reproducing its reference; and serve concurrent sessions at 1.4–37.9× the best published single-stream rate for the same model and card class, up to 2,869.9 t/s across 64 sessions, with a 284B model at sixteen sessions on one GPU at 4.1× the best published single-GPU decode. The memory behind it is a 42M-token substrate held at C5, its code gallery 36.1M tokens; under sixteen concurrent answers the card's resident context peaks at 945 thousand tokens, 21.9 GiB at full precision, while the expert zone streams the rest of the model. The most comparable published study found standard frameworks degrade beyond two concurrent users on an RTX 5090 [Herz et al., arXiv:2512.23029].
+Together they run a 180B MoE model for eight sessions on a 16 GB laptop GPU, above every published llama.cpp run of it, on hosts with two to four times the memory; keep throughput flat from 32K to 128K; compress the KV cache up to 7.6× inline, nearly 4× llama.cpp's q8_0 for less decode at 32K, with every session of every width row reproducing its reference; and serve concurrent sessions at 1.4–37.9× the best published single-stream rate for the same model and card class, up to 2,869.9 t/s across 64 sessions, with a 284B model at sixteen sessions on one GPU at 4.1× the best published single-GPU decode. The memory behind it is a 42M-token substrate held at C5, its code gallery 36.1M tokens; under sixteen concurrent answers the card's resident context peaks at 945 thousand tokens, 21.9 GiB at full precision, while the expert zone streams the rest of the model. The most comparable published study found llama.cpp's per-request throughput drops steeply beyond two concurrent users on an RTX 5090 [Khalil et al., arXiv:2512.23029].
 
 The Asymptotic Numerical Stability theorem bounds a step's signal-to-perturbation ratio below, and its lemma the summed stored error entering a step above, independently of depth, where under full attention a needed token's weight falls as 1/N and the exposure grows linearly. What it changes is the question the KV quantization literature asks — not how small each token's error can be made inside the full-attention regime, but whether the regime can be left. Provenance selection leaves it, and §9.11.2 shows the premise holds: every planted turn selected from a history twelve times the working set, at the top compression level as at near-lossless.
 
@@ -1816,9 +1820,9 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [3] Su, Y., Zhou, Y., Qiu, Q., et al. (2025). **Accurate KV Cache Quantization with Outlier Tokens Tracing.** ACL 2025. https://aclanthology.org/2025.acl-long.631/
 
-[4] Zandieh, A., et al. (2026). **TurboQuant: Online Vector Quantization for Quantized KV Cache in Large Language Models.** ICLR 2026. https://arxiv.org/abs/2504.19874
+[4] Zandieh, A., Daliri, M., Hadian, M., Mirrokni, V. (2026). **TurboQuant: Online Vector Quantization with Near-optimal Distortion Rate.** ICLR 2026. https://arxiv.org/abs/2504.19874
 
-[5] TurboQuant community benchmarks on Qwen3. llama.cpp discussion #20969, 2026. https://github.com/ggml-org/llama.cpp/discussions/20969
+[5] kth8 et al. (2026). **TurboQuant - Extreme KV Cache Quantization.** llama.cpp discussion #20969. https://github.com/ggml-org/llama.cpp/discussions/20969
 
 [6] Kang, H., et al. (2024). **GEAR: An Efficient KV Cache Compression Recipe for Near-Lossless Generative Inference of LLM.** arXiv:2403.05527. https://arxiv.org/abs/2403.05527
 
@@ -1828,25 +1832,25 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [9] Xiao, G., Tian, Y., Chen, B., Han, S., Lewis, M. (2024). **Efficient Streaming Language Models with Attention Sinks.** ICLR 2024. https://arxiv.org/abs/2309.17453
 
-[10] Pan, S.J., Yuan, M. (2025). **KVTuner: Sensitivity-Aware Layer-Wise Mixed-Precision KV Cache Quantization.** https://arxiv.org/abs/2502.04420
+[10] Li, X., Xing, Z., Li, Y., Qu, L., Zhen, H.-L., Liu, W., Yao, Y., Pan, S. J., Yuan, M. (2025). **KVTuner: Sensitivity-Aware Layer-Wise Mixed-Precision KV Cache Quantization for Efficient and Nearly Lossless LLM Inference.** ICML 2025. https://arxiv.org/abs/2502.04420
 
 [11] Xia, H., et al. (2025). **Kitty: Accurate and Efficient 2-bit KV Cache Quantization with Dynamic Channel-wise Precision Boost.** arXiv:2511.18643. https://arxiv.org/abs/2511.18643
 
-[12] Tao, et al. (2024). **AsymKV: Enabling 1-Bit Quantization of KV Cache with Layer-Wise Asymmetric Quantization Configurations.** COLING 2025. https://arxiv.org/abs/2410.13212
+[12] Tao, Q., Yu, W., Zhou, J. (2025). **AsymKV: Enabling 1-Bit Quantization of KV Cache with Layer-Wise Asymmetric Quantization Configurations.** COLING 2025, pp. 2316–2328. https://arxiv.org/abs/2410.13212
 
-[13] Liu, D., et al. (2024). **RetrievalAttention: Accelerating Long-Context LLM Inference via Vector Retrieval.** NeurIPS 2025. https://arxiv.org/abs/2409.10516
+[13] Liu, D., et al. (2025). **RetrievalAttention: Accelerating Long-Context LLM Inference via Vector Retrieval.** NeurIPS 2025. https://arxiv.org/abs/2409.10516
 
 [14] Kamahori, K., Tang, T., Gu, Y., Zhu, K., & Kasikci, B. (2025). **Fiddler: CPU-GPU Orchestration for Fast Inference of Mixture-of-Experts Models.** ICLR 2025. https://arxiv.org/abs/2402.07033
 
-[15] DAOP: Data-Aware Offloading and Predictive Pre-Calculation for Efficient MoE Inference. DATE 2025. https://arxiv.org/html/2501.10375
+[15] Zhang, Y., Aggarwal, S., Mitra, T. (2025). **DAOP: Data-Aware Offloading and Predictive Pre-Calculation for Efficient MoE Inference.** DATE 2025. https://arxiv.org/abs/2501.10375
 
 [16] Chen, H., et al. (2025). **KTransformers: Unleashing the Full Potential of CPU/GPU Hybrid Inference for MoE Models.** SOSP 2025. https://doi.org/10.1145/3731569.3764843
 
 [17] NVIDIA Technical Blog. (2025). **Optimizing Inference for Long Context and Large Batch Sizes with NVFP4 KV Cache.** https://developer.nvidia.com/blog/optimizing-inference-for-long-context-and-large-batch-sizes-with-nvfp4-kv-cache/
 
-[18] KVSink: Sink-Aware KV Cache Quantization for Attention Sinks. COLM 2025. https://arxiv.org/abs/2508.04257
+[18] Su, Z., Yuan, K. (2025). **KVSink: Understanding and Enhancing the Preservation of Attention Sinks in KV Cache Quantization for LLMs.** COLM 2025. https://arxiv.org/abs/2508.04257
 
-[19] Quantization Error Propagation in Large Language Models. arXiv:2504.09629, 2025.
+[19] Arai, Y., Ichikawa, Y. (2025). **Quantization Error Propagation: Revisiting Layer-Wise Post-Training Quantization.** NeurIPS 2025. https://arxiv.org/abs/2504.09629
 
 [20] Kamradt, G. (2023). **LLM Test: Needle In A Haystack.** https://github.com/gkamradt/LLMTest_NeedleInAHaystack
 
@@ -1854,11 +1858,11 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [22] hardware-corner.net. (2025). **The Definitive GPU Ranking for LLMs: Token Generation & Prompt Processing Performance.** https://www.hardware-corner.net/gpu-ranking-local-llm/
 
-[23] ToolHalla. (2026). **Best Local LLMs for RTX 4090 in 2026: 7 Models That Maximize 24GB.** https://toolhalla.ai/blog/best-local-llms-rtx-4090-2026
+[23] ToolHalla. (2026). **RTX 4090 Local LLM Fit Guide: What Fits in 24GB (2026).** https://toolhalla.ai/blog/best-local-llms-rtx-4090-2026
 
-[24] Herz, M., et al. (2025). **Viability and Performance of a Private LLM Server for SMBs: A Benchmark Analysis of Qwen3-30B on Consumer-Grade Hardware.** arXiv:2512.23029.
+[24] Khalil, A., Heilles, G., Parraga, M., Heilles, S. (2025). **Viability and Performance of a Private LLM Server for SMBs: A Benchmark Analysis of Qwen3-30B on Consumer-Grade Hardware.** arXiv:2512.23029. https://arxiv.org/abs/2512.23029
 
-[25] Jiang, Z., et al. (2023). **FLARE: Active Retrieval Augmented Generation.** EMNLP 2023. https://arxiv.org/abs/2305.06983
+[25] Jiang, Z., Xu, F. F., Gao, L., et al. (2023). **Active Retrieval Augmented Generation** (FLARE). EMNLP 2023. https://arxiv.org/abs/2305.06983
 
 [26] Asai, A., et al. (2024). **Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection.** ICLR 2024. https://arxiv.org/abs/2310.11511
 
@@ -1870,9 +1874,9 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [29] Hardware Corner. (2026). **RTX 4080 LLM benchmarks.** https://www.hardware-corner.net/gpu-llm-benchmarks/rtx-4080/
 
-[30] jonidimo. (2026). **Qwen3.8-27B on One RTX 3090: 14h Measured Benchmark.** https://jonidimo.github.io/qwen38-3090-benchmark/benchmark.html
+[30] jonidimo. (2026). **Qwen3.8-27B on one RTX 3090.** https://jonidimo.github.io/qwen38-3090-benchmark/benchmark.html
 
-[31] ryan4yin. (2026). **Best llama.cpp config for Qwen3.8-Flash-Next (RTX 4090 24GB).** https://gist.github.com/ryan4yin/48617bbddacc7067f10799770b7cc33f
+[31] ryan4yin. (2026). **Strata v0.1.42 now: 5.2K t/s prefill @16K, 164 t/s decode on RTX 4090 (Qwen3.8-Flash-Next IQ3_S).** Gist `Qwen3.8-Flash-Next.md`, its llama.cpp configuration table. https://gist.github.com/ryan4yin/48617bbddacc7067f10799770b7cc33f
 
 [32] unsloth/Qwen3.8-Flash-Next-GGUF discussion #3. (2026). **Share your model speed here.** https://huggingface.co/unsloth/Qwen3.8-Flash-Next-GGUF/discussions/3
 
@@ -1900,7 +1904,7 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [44] RockmSockmJesus. (2026). **DeepSeek-V4-Flash (284B MoE) at ~28 tok/s on 1x RTX 5090.** https://gist.github.com/RockmSockmJesus/30a195ccd9b62e981ec2676a99a57b7e
 
-*Further works cited in the text by author and year.*
+*Further works.*
 
 [45] Staniszewski, K., Łańcucki, A. (2026). **KV Cache Transform Coding for Compact Storage in LLM Inference.** ICLR 2026. https://arxiv.org/abs/2511.01815
 
@@ -1908,15 +1912,15 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [47] OpenRouter. (2026). **Cache is Crucial.** *Inferred*, no. 3. https://openrouter.ai/data/newsletter/cache-is-crucial
 
-[48] Bai, L., Huang, Z., Wang, X., et al. (2026). **How Do AI Agents Spend Your Money? Analyzing and Predicting Token Consumption in Agentic Coding Tasks.** arXiv:2604.22750. https://arxiv.org/abs/2604.22750
+[48] Bai, L., Huang, Z., Zeng, H., et al. (2026). **How Do AI Agents Spend Your Money? Analyzing and Predicting Token Consumption in Agentic Coding Tasks.** arXiv:2604.22750. https://arxiv.org/abs/2604.22750
 
-[49] Niko1221 and contributors. (2026). **Strata.** Community RTX 5090 run, Strata 0.1.29 (d6708a4), IQ2_XS, MTP, median of 3, https://github.com/Niko1221/Strata/tree/main/bench/results/2026-09-30-community-rtx-5090; batching, RTX 5070 12 GB, https://github.com/Niko1221/Strata/blob/main/docs/BATCHING.md
+[49] Niko1221 and contributors. (2026). **Strata.** Community RTX 5090 run, Strata 0.1.29 (d6708a4), IQ2_XS, MTP, median of 3, https://github.com/Niko1221/Strata/tree/main/docs/bench-results/2026-09-30-community-rtx-5090; batching, RTX 5070 12 GB, https://github.com/Niko1221/Strata/blob/main/docs/BATCHING.md
 
 [50] Yao, J., Li, H., Liu, Y., et al. (2025). **CacheBlend: Fast Large Language Model Serving for RAG with Cached Knowledge Fusion.** EuroSys 2025. https://arxiv.org/abs/2405.16444
 
 [51] Hu, J., Huang, W., Wang, W., et al. (2025). **EPIC: Efficient Position-Independent Caching for Serving Large Language Models.** ICML 2025. https://arxiv.org/abs/2410.15332
 
-[52] Ma, D., Wang, Y., et al. (2025). **Block-Attention for Efficient Prefilling.** ICLR 2025. https://arxiv.org/abs/2409.15355
+[52] Ma, D., Wang, Y., Tian, L. (2025). **Block-Attention for Efficient Prefilling.** ICLR 2025. https://arxiv.org/abs/2409.15355
 
 [53] Yang, X., Chen, T., Chen, B. (2025). **APE: Faster and Longer Context-Augmented Generation via Adaptive Parallel Encoding.** ICLR 2025. https://arxiv.org/abs/2502.05431
 
@@ -1938,6 +1942,20 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [62] Peng, Y., Tang, Z., Jia, W. (2026). **Where Should a KV-Cache Repair Budget Go? Distractor Structure and Contextual Compatibility in Non-Prefix Reuse.** arXiv:2611.06397. https://arxiv.org/abs/2611.06397
 
+[63] Zhang, Z., Sheng, Y., Zhou, T., Chen, T., Zheng, L., Cai, R., Song, Z., Tian, Y., Ré, C., Barrett, C., Wang, Z., Chen, B. (2023). **H₂O: Heavy-Hitter Oracle for Efficient Generative Inference of Large Language Models.** arXiv:2306.14048. https://arxiv.org/abs/2306.14048
+
+[64] Oren, M., Hassid, M., Yarden, N., Adi, Y., Schwartz, R. (2024). **Transformers are Multi-State RNNs** (TOVA). arXiv:2401.06104. https://arxiv.org/abs/2401.06104
+
+[65] Łańcucki, A., Staniszewski, K., Nawrot, P., Ponti, E. M. (2025). **Inference-Time Hyper-Scaling with KV Cache Compression** (DMS). NeurIPS 2025. https://arxiv.org/abs/2506.05345
+
+[66] Chang, C.-C., Lin, W.-C., Lin, C.-Y., Chiang, H.-Y., Akhauri, Y., Dai, X., Jiang, H., Li, Y., Ceze, L., Wu, K.-C., Abdelfattah, M. S. (2026). **xKV: Cross-Layer KV-Cache Compression via Aligned Singular Vector Extraction.** ICML 2026. https://arxiv.org/abs/2503.18893
+
+[67] Zhang, R., Wang, K., Liu, L., Wang, S., Cheng, H., Zhang, C., Shen, Y. (2024). **LoRC: Low-Rank Compression for LLMs KV Cache with a Progressive Compression Strategy.** arXiv:2410.03111. https://arxiv.org/abs/2410.03111
+
+[68] Frantar, E., Ashkboos, S., Hoefler, T., Alistarh, D. (2023). **GPTQ: Accurate Post-Training Quantization for Generative Pre-trained Transformers.** ICLR 2023. https://arxiv.org/abs/2210.17323
+
+[69] Lin, J., Tang, J., Tang, H., Yang, S., Chen, W.-M., Wang, W.-C., Xiao, G., Dang, X., Gan, C., Han, S. (2024). **AWQ: Activation-aware Weight Quantization for LLM Compression and Acceleration.** MLSys 2024. https://arxiv.org/abs/2306.00978
+
 [17] and [19]–[23] are background reading and are not cited in the text.
 
 ---
@@ -1950,6 +1968,6 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 **What is released.** The engine, and the raw measurement rows behind every figure — `docs/performance.md` and `docs/results/`, each naming its build, machine and test — with the tests that produce them; the §9.12 battery's questions, ground truth, harness, analysis and per-answer scores (`zend/examples/dependency_battery/`, `docs/results/battery_128/`, and the pilot's `docs/results/dependency_battery_2026-11-*.md`); and the tests behind §9.6.8 and §9.11.2. Not released: the live substrate, a KV archive valid only for its model and holding conversations that are not this paper's to publish, and a view of which signatures matched at each reprojection. A turn's `projection`, `seed` and reprojection are dials of the request, so every arm of §9.12 is a setting a caller can choose.
 
-**Versions.** v1 (13 May 2026, [10.5281/zenodo.20156060](https://zenodo.org/records/20156060)) is archived with an erratum at `docs/unbounded_agents_v1.md`; its "509 t/s" and "2,446 t/s" headlines were prefill rates and are withdrawn. v2 adds a measured evaluation across three machines and twelve models from 0.5B to 284B parameters (§9.6), every number produced by a test in this repository and recorded in `docs/performance.md`, and runs the retrieval evaluation on the production system (§9.11–§9.12). §4.1–§4.3 describe the v1 design on Qwen3-30B-A3B; provenance as production runs it is §6. v2 (25 November 2026, [10.5281/zenodo.24529143](https://zenodo.org/records/24529143)) is archived at `docs/unbounded_agents_v2.md`. v3 places what provenance retrieves as sealed sections of a knowledge base at the end of the system prompt, in place of v2's reading turns, reads them through the attention tree — stored branches hung from a live stem of their headers (§6.5, §9.12) — and reruns the battery on it.
+**Versions.** v1 (13 May 2026, [10.5281/zenodo.20156060](https://zenodo.org/records/20156060)) is archived with an erratum at `docs/unbounded_agents_v1.md`; its "509 t/s" and "2,446 t/s" headlines were prefill rates and are withdrawn. v2 (25 November 2026, [10.5281/zenodo.24529143](https://zenodo.org/records/24529143)), archived at `docs/unbounded_agents_v2.md`, added a measured evaluation across three machines and twelve models from 0.5B to 284B parameters (§9.6), every number produced by a test in this repository and recorded in `docs/performance.md`, and ran the retrieval evaluation on the production system (§9.11–§9.12). v3 moves the daemons to Qwen4-35B-A3B, the fleet's thirteenth model (§9.3); places what provenance retrieves as sections of a knowledge base at the end of the system prompt, each sealed behind its header, in place of v2's reading turns (§6.5); signs each token with three layers unfolded and selects the knowledge base in three phases (§6.7); makes each section's first two KV layers its own (§9.12); reads the sections through the attention tree — stored branches hung from a live stem of their headers (§6.5, §9.12) — and reruns the battery on it. §4.1–§4.3 describe the v1 design on Qwen3-30B-A3B; provenance as production runs it is §6.
 
 **Invitation.** Critical review of this paper is welcome. The v1 erratum stays part of the record; every figure here names its build, machine and test. Validation, stress tests and optimisations are welcome through the GitHub repository.
