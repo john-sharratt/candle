@@ -307,6 +307,15 @@ impl Browser {
                 }
             })
         };
+        // Without headers the tree is every line read, and the open folder'"'"'s
+        // name is also the title of its empty list: the tree'"'"'s own lies left.
+        if self.columns.is_empty() {
+            let left = |is: &dyn Fn(&Line) -> bool| {
+                let named = self.tree.iter().filter(|l| is(l));
+                named.min_by_key(|l| l.at.x)
+            };
+            return left(&|l| bare(l) == want).or_else(|| left(&after_scraps));
+        }
         let tree = || self.tree.iter();
         tree()
             .find(|l| bare(l) == want)

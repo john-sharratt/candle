@@ -155,6 +155,8 @@ pub const NOTHING: &str = "the search, which brought no results,";
 /// before a song not among them is taken as absent.
 const SEARCH_MS: u64 = 20_000;
 const RESULTS_STEADY_MS: u64 = 3000;
+/// How long the results' lengths are given to come in, after the results.
+const LENGTHS_MS: u64 = 8000;
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -1086,13 +1088,27 @@ impl<K: Keys> MidiHands<K> {
                 false => 0,
             };
             if still >= RESULTS_STEADY_MS {
-                return self.keys.detailed().unwrap_or_default();
+                return self.lengths();
             }
             last = rows;
             self.keys.wait(POLL_MS);
             waited += POLL_MS;
         }
         Vec::new()
+    }
+
+    /// The list's rows with their lengths, which rekordbox fills in after the
+    /// rows themselves: once every row has one, or as they stand after a while.
+    fn lengths(&mut self) -> Vec<Listed> {
+        let mut waited = 0;
+        loop {
+            let rows = self.keys.detailed().unwrap_or_default();
+            if waited >= LENGTHS_MS || rows.iter().all(|r| r.length_ms > 0) {
+                return rows;
+            }
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
+        }
     }
 
     /// Whatever row is selected in the list showing loaded to `deck`: the

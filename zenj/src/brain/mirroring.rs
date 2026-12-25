@@ -93,8 +93,13 @@ impl Ground for MirrorDesk {
     }
 
     fn there(&mut self) -> Result<HashSet<String>, String> {
+        // By the screen first, which knows the folders it is in: the keys know
+        // the way to a playlist only once its folders have been open.
         let rows = self.worker.run(WHO, |h| {
-            h.every_row(self.job.source, &self.playlist)
+            let source = self.job.source;
+            self.screen()
+                .open_playlist(source, &self.playlist)
+                .and_then(|_| h.every_row(source, &self.playlist))
                 .map_err(|f| f.to_string())
         })?;
         Ok(rows.into_iter().map(|r| r.path).collect())

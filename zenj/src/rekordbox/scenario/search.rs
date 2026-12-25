@@ -143,6 +143,8 @@ mod tests {
         deck: Option<(String, String)>,
         plays: bool,
         loads: usize,
+        /// The looks for which the lengths are not in yet.
+        unfilled: usize,
     }
 
     #[derive(Clone)]
@@ -256,12 +258,18 @@ mod tests {
         }
 
         fn detailed(&mut self) -> Option<Vec<Listed>> {
+            let mut s = self.0.borrow_mut();
+            let filled = s.unfilled == 0;
+            s.unfilled = s.unfilled.saturating_sub(1);
             let of = |(i, row): (usize, &Row)| Listed {
                 row: row.clone(),
-                length_ms: 200_000 + i as u64 * 1000,
+                length_ms: match filled {
+                    true => 200_000 + i as u64 * 1000,
+                    false => 0,
+                },
                 bpm: None,
             };
-            Some(self.0.borrow().rows.iter().enumerate().map(of).collect())
+            Some(s.rows.iter().enumerate().map(of).collect())
         }
 
         fn listed(&mut self) -> Option<Browser> {
@@ -341,11 +349,13 @@ mod tests {
         assert_eq!(f.0.borrow().loads, 0);
     }
 
-    /// **What a search brings is read whole, each row with its length**, and
+    /// **What a search brings is read whole, each row with its length**, waited
+    /// for as the rows come before their lengths; and
     /// a track it does not bring is added to nothing.
     #[test]
     fn what_a_search_brings_is_read() {
         let f = rekordbox();
+        f.0.borrow_mut().unfilled = 3;
         let mut hands = MidiHands::new(f.clone(), Arc::default());
         let mut screen = Drive::new(f.clone());
         let got = look_for(&mut hands, &mut screen, Source::Spotify, "Mix").unwrap();

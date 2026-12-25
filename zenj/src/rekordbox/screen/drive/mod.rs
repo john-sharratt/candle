@@ -80,6 +80,8 @@ const QUITS: &str = "Exit";
 const DIALOGS: usize = 8;
 /// How far apart in height two words may be and lie on one line.
 const ROW_HEIGHT: i32 = 6;
+/// How far down the window, as a share of its height, the tree is turned at.
+const TREE_DOWN: f32 = 0.8;
 /// The share of the window's height the top bar lies in.
 const TOP_BAR: f32 = 0.12;
 
@@ -450,22 +452,29 @@ impl<U: Ui> Drive<U> {
         Ok(self.shows(&top, source)?.then_some(top))
     }
 
-    /// The tree scrolled up until its first line holds: at its top.
+    /// The tree scrolled up until it holds still: at its top.
     fn scrolled_up(&mut self, mut v: View) -> Result<View, Fault> {
         for _ in 0..SCROLLS {
-            let b = Browser::of(&v.read);
-            let Some(first) = b.tree.first().cloned() else {
-                return Ok(v);
-            };
-            let (x, y) = (b.list_left.max(200) / 2, first.at.y + 200);
-            self.ui.wheel(x, y, NOTCHES * 3).map_err(Fault::Ui)?;
-            self.ui.wait(SETTLE_MS / 2);
+            let before = Browser::of(&v.read).tree;
+            self.turn_tree(&v, NOTCHES * 3)?;
             v = self.ready()?;
-            if Browser::of(&v.read).tree.first().map(|l| &l.text) == Some(&first.text) {
+            if Browser::of(&v.read).tree == before {
                 return Ok(v);
             }
         }
         Ok(v)
+    }
+
+    /// The tree of `v` turned `notches`, up when positive, well down the
+    /// window: a folder chosen shows no list and no headers, so nothing read
+    /// says where the tree begins, and higher up lie the decks.
+    fn turn_tree(&mut self, v: &View, notches: i32) -> Result<(), Fault> {
+        let main = main_of(&v.windows).ok_or_else(|| Fault::NotRunning("no window".into()))?;
+        let y = main.at.y + (main.at.h as f32 * TREE_DOWN) as i32;
+        let x = Browser::of(&v.read).list_left.max(200) / 2;
+        self.ui.wheel(x, y, notches).map_err(Fault::Ui)?;
+        self.ui.wait(SETTLE_MS / 2);
+        Ok(())
     }
 
     /// The browser on `source`: its icon clicked — where it was found before,
@@ -518,16 +527,12 @@ impl<U: Ui> Drive<U> {
             if let Some(l) = Browser::of(&v.read).item(name).cloned() {
                 return Ok((v, l));
             }
-            let b = Browser::of(&v.read);
-            let Some(top) = b.tree.first() else { break };
-            let (x, y) = (b.list_left.max(200) / 2, top.at.y + 200);
             // Down first; past that, back up from the top.
             let notches = match turn < SCROLLS {
                 true => -NOTCHES,
                 false => NOTCHES,
             };
-            self.ui.wheel(x, y, notches).map_err(Fault::Ui)?;
-            self.ui.wait(SETTLE_MS / 2);
+            self.turn_tree(&v, notches)?;
             v = self.ready()?;
         }
         Err(Fault::NotFound(format!("\"{name}\" in the browser's tree")))

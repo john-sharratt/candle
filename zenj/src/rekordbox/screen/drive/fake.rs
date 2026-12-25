@@ -331,16 +331,25 @@ impl Fake {
                 lines.push(line("Log in", 390, y));
             }
         }
+        // A folder chosen shows no list, so no headers, under its own name
+        // (BlackWorld, 2026-12-25).
+        let folder = match self.focus.as_deref() {
+            Some(f @ ("My Collection" | "Playlists")) if self.open.is_none() => Some(f.to_string()),
+            _ => None,
+        };
         let title = match (&self.open, self.on) {
+            _ if folder.is_some() => folder.clone().unwrap_or_default(),
             (Some(o), _) => format!("{o} ({} Tracks)", self.tracks().len()),
             (None, Some(s)) => super::root(s).to_string(),
             (None, None) => "Collection (2 Tracks)".into(),
         };
         lines.push(line(&title, 480, 614));
-        lines.push(line("#", HASH_X, 639));
-        lines.push(line("Preview", 627, 639));
-        lines.push(line("Track Title", TITLE_X, 639));
-        lines.push(line("Artist", ARTIST_X, 639));
+        if folder.is_none() {
+            lines.push(line("#", HASH_X, 639));
+            lines.push(line("Preview", 627, 639));
+            lines.push(line("Track Title", TITLE_X, 639));
+            lines.push(line("Artist", ARTIST_X, 639));
+        }
         for (i, (t, a)) in self.tracks().iter().enumerate() {
             let y = LIST_Y + i as i32 * ROW;
             lines.push(line(t, TITLE_X, y));
@@ -556,8 +565,9 @@ impl Ui for Fake {
         Ok(())
     }
 
-    fn wheel(&mut self, x: i32, _y: i32, notches: i32) -> Result<(), String> {
-        if x < LIST_LEFT {
+    fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<(), String> {
+        // Higher up lie the decks, which the wheel does nothing to.
+        if x < LIST_LEFT && y >= self.first_y() {
             let max = self.rows().len().saturating_sub(self.visible);
             self.scroll = (self.scroll as i32 - notches).clamp(0, max as i32) as usize;
         }
