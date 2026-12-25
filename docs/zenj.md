@@ -239,10 +239,15 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    20 s longer or more, at the same tempo and under 12 min; else the same recording, within 3 s;
    else the same mix within 30 s, said to be only the nearest. Another remix, a live take, a cover,
    an instrumental or a mixed album's stretch is never taken for a song that is none, nor a remake or
-   remix another artist leads; what a song was mirrored as by an older rule is looked for again. It is gentle —
-   1 s after each song, 30 s after every 40, nothing while a deck plays — and what each song became
+   remix another artist leads, nor a remix for the song it was made of, though as long; what a song was mirrored as by an older rule is looked for again. It is gentle —
+   6 s after each song, 30 s after every 40, nothing while a deck plays, and when TIDAL answers nothing
+   ("Network Error") nothing for 10 min, then longer each time — and what each song became
    is kept in `mirror.json` beside the library, so asked again it goes on where it was. At the end
    the playlist is read back, and what is not in it is added once more.
+   TIDAL may list no playlists in rekordbox, and grey its menu, while its search and its songs are as
+   ever (BlackWorld, 2026-12-25: `Playlists` empty, a refresh a "Network Error"). The songs are matched
+   and analysed all the same then, each chosen in its search, and added by the mirroring that finds
+   the playlist showing.
    TIDAL's copies have analyses of their own — a longer cut has other phrases, and the same recording
    begins some milliseconds off in another service's file — so the mirrored playlist is studied as
    Spotify's is (`zenj_survey {source: tidal, playlist}`). Most of that is done as it is mirrored: each
@@ -252,7 +257,9 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
 
 8. **Played from TIDAL** (`library::stand_ins`, `brain::serving`; `zenj_hands` with `source`, or
    `rekordbox.source`). Each song is played as the track it was mirrored as: that one's title, artists
-   and length, and rekordbox's analysis of it. It keeps its own id, so its rank, its card and whose it
+   and length, and rekordbox's analysis of it. It is found to load by TIDAL's own search, by the words
+   and the id it was mirrored with, so the night does not hang on TIDAL listing its playlists. It keeps
+   its own id, so its rank, its card and whose it
    is stand; when it is sung is taken from the words only where the two are as long. A song with no
    stand-in, or none analysed, is not played from there, and TIDAL is not played from with fewer than
    40 songs ready. The service can change while the night runs: a track on a deck stays as it is there,

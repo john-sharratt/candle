@@ -13,10 +13,11 @@ use super::matching::{normal, LENGTH_SLACK_MS};
 
 /// The words that make a bracket, or what follows ` - `, say which version a
 /// track is; without one it names a guest, or is part of the title.
-const TELLS: [&str; 29] = [
+const TELLS: [&str; 30] = [
     "remix",
     "mix",
     "mixed",
+    "mixx",
     "edit",
     "version",
     "dub",
@@ -44,6 +45,9 @@ const TELLS: [&str; 29] = [
     "demo",
     "commentary",
 ];
+/// The words that say a track is made anew of another: such a one is told by
+/// whose it is, and never by its length.
+const REMADE: [&str; 6] = ["remix", "bootleg", "rework", "remode", "mashup", "dub"];
 /// The words that name no version of their own: another cut of one mix
 /// differs from it in these alone.
 const PLAIN: [&str; 26] = [
@@ -257,7 +261,8 @@ fn tempos_agree(a: Option<f32>, b: Option<f32>) -> bool {
 /// of those named one, unless ours is one itself; else the same recording;
 /// else the same mix, the nearest in length within [`NEAR_MS`]. A track that
 /// another artist leads is no other cut of ours, nor ours by its length
-/// alone; of two the same, the one naming more of our artists is. A track of a
+/// alone, and no more is a remix, or anything when ours is one; of two the same,
+/// the one naming more of our artists is. A track of a
 /// mixed album is none of them, unless ours is one.
 pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
     let (title, v) = (normal(&folded(&ours.title)), Version::of(&ours.title));
@@ -274,6 +279,7 @@ pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
         .filter(|(c, _)| apart(c) <= LENGTH_SLACK_MS)
         .chain(
             (of_song.iter())
+                .filter(|(_, w)| !v.says(&REMADE) && !w.says(&REMADE))
                 .filter(|(c, _)| apart(c) <= ALIKE_MS && led_by(&ours.artist, &c.artist)),
         )
         .map(|(c, _)| *c)
@@ -444,6 +450,23 @@ mod tests {
         let west = "Loyal (West Coast Version) (feat. Lil Wayne & Tyga)";
         let cuts = [cut(east, "Chris Brown", 264), cut(west, "Chris Brown", 265)];
         assert_eq!(taken(&ours, &cuts), Some((cuts[1].path.clone(), Why::Same)));
+    }
+
+    /// **A remix is not the song it was made of, nor another remix**, though
+    /// they be as long (TIDAL, 2026-12-25).
+    #[test]
+    fn a_remix_is_told_by_its_name() {
+        let plain = cut("Shivers", "Ed Sheeran", 207);
+        let remix = cut("Shivers (Jax Jones Remix)", "Ed Sheeran", 207);
+        let other = cut("Shivers (Navos Remix)", "Ed Sheeran", 207);
+        for (ours, theirs) in [(&plain, &remix), (&remix, &plain), (&remix, &other)] {
+            assert_eq!(taken(ours, std::slice::from_ref(theirs)), None);
+        }
+        let both = [remix.clone(), plain.clone()];
+        assert_eq!(taken(&plain, &both), Some((plain.path.clone(), Why::Same)));
+        let radio = cut("Freed From Desire - Radio Edit", "Gala", 213);
+        let mixx = cut("Freed From Desire (Full Vocals Mixx)", "Gala, Molella", 255);
+        assert_eq!(taken(&radio, &[mixx]), None);
     }
 
     /// **A radio edit gives way to the full song**, however that is titled.

@@ -1,5 +1,5 @@
 //! A playlist of Spotify's mirrored on another service (`rekordbox::mirror`)
-//! on the real rekordbox: the songs as the inventory read them, each with the
+//! on the real rekordbox: the songs as its browser lists them, each with the
 //! length and tempo studied of it; the other service searched and added to by
 //! the screen (`scenario::search`). It holds rekordbox's hands only for one
 //! search or one add at a time, and waits while a deck plays.
@@ -15,9 +15,9 @@ use crate::library::streams::stream_id;
 use crate::library::versions::Cut;
 use crate::next::Source;
 use crate::rekordbox::mirror::{Ground, Mirror};
-use crate::rekordbox::scenario::search::{add_found, look_for};
+use crate::rekordbox::scenario::search::{add_found, look_for, show_found};
 use crate::rekordbox::screen::drive::ui::Screen;
-use crate::rekordbox::screen::drive::Drive;
+use crate::rekordbox::screen::drive::{Drive, Fault};
 
 /// Who the hands are held by.
 const WHO: &str = "a mirroring";
@@ -66,10 +66,12 @@ impl MirrorDesk {
 impl Ground for MirrorDesk {
     fn ours(&mut self) -> Result<Vec<Cut>, String> {
         let known = known(studied::load(&self.kb)?);
-        let rows = self
-            .worker
-            .read(Source::Spotify, &self.playlist)
-            .ok_or_else(|| format!("Spotify's {} has not been read", self.playlist))?;
+        // Read whole now: the inventory's may be a part of it, kept as a load
+        // from it found its song among the first pages.
+        let rows = self.worker.run(WHO, |h| {
+            h.every_row(Source::Spotify, &self.playlist)
+                .map_err(|f| f.to_string())
+        })?;
         let mut unknown = Vec::new();
         let mut seen = HashSet::new();
         let mut ours = Vec::new();
@@ -94,7 +96,7 @@ impl Ground for MirrorDesk {
         Ok(ours)
     }
 
-    fn there(&mut self) -> Result<HashSet<String>, String> {
+    fn there(&mut self) -> Result<Option<HashSet<String>>, String> {
         // By the screen first, which knows the folders it is in: the keys know
         // the way to a playlist only once its folders have been open.
         let rows = self.worker.run(WHO, |h| {
@@ -102,12 +104,26 @@ impl Ground for MirrorDesk {
             // A rekordbox just opened reads its services first.
             let mut screen = self.screen();
             screen.dismiss().map_err(|f| f.to_string())?;
-            screen
-                .open_playlist(source, &self.playlist)
-                .and_then(|_| h.every_row(source, &self.playlist))
-                .map_err(|f| f.to_string())
+            match screen.open_playlist(source, &self.playlist) {
+                // TIDAL may list no playlists while its search and its songs
+                // are as ever (BlackWorld, 2026-12-25).
+                Err(f @ Fault::NotFound(_)) => Ok(Err(f.to_string())),
+                Err(f) => Err(f.to_string()),
+                Ok(_) => (h.every_row(source, &self.playlist))
+                    .map(Ok)
+                    .map_err(|f| f.to_string()),
+            }
         })?;
-        Ok(rows.into_iter().map(|r| r.path).collect())
+        Ok(match rows {
+            Ok(rows) => Some(rows.into_iter().map(|r| r.path).collect()),
+            Err(f) => {
+                self.say(format!(
+                    "{} does not show, so songs are matched now and added later: {f}",
+                    self.playlist
+                ));
+                None
+            }
+        })
     }
 
     fn search(&mut self, words: &str) -> Result<Vec<Cut>, String> {
@@ -132,6 +148,15 @@ impl Ground for MirrorDesk {
         self.worker.run(WHO, |h| {
             self.screen()
                 .past_dialogs(|s| add_found(h, s, list, words, path))
+                .map_err(|f| f.to_string())
+        })
+    }
+
+    fn show(&mut self, words: &str, path: &str) -> Result<(), String> {
+        let source = self.job.source;
+        self.worker.run(WHO, |h| {
+            self.screen()
+                .past_dialogs(|s| show_found(h, s, source, words, path))
                 .map_err(|f| f.to_string())
         })
     }

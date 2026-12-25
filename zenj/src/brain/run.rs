@@ -902,7 +902,7 @@ impl Brain {
             true => (RANKED, self.unlisted.clone()),
             false => (NEXT, self.unready.clone()),
         };
-        let (track, title) = (track.clone(), p.title.clone());
+        let (track, title, tidal) = (track.clone(), p.title.clone(), p.tidal_id);
         let song = Song {
             title: p.title,
             artists: p.artists,
@@ -910,6 +910,7 @@ impl Brain {
         self.effects.prepare(
             playlist,
             song,
+            tidal,
             Box::new(move |done| {
                 match done {
                     Ok(()) => {

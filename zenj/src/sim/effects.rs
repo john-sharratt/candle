@@ -228,7 +228,7 @@ impl Effects for SimEffects {
         );
     }
 
-    fn prepare(&self, playlist: &'static str, song: Song, done: Prepared) {
+    fn prepare(&self, playlist: &'static str, song: Song, _: Option<String>, done: Prepared) {
         let rb = self.rekordbox.clone();
         self.after(
             PREPARE_MS,

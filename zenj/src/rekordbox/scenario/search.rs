@@ -6,7 +6,8 @@
 //! none but the id's own is taken.
 //!
 //! What a search brings is also read whole ([`look_for`]), and one of its rows
-//! added to a playlist of the service's ([`add_found`]).
+//! selected ([`show_found`]), to load or to add to a playlist of the service's
+//! ([`add_found`]).
 
 use super::keys::Keys;
 use super::midi_hands::{MidiHands, ABSENT};
@@ -49,15 +50,20 @@ pub fn look_for<K: Keys, U: Ui>(
 ) -> Result<Vec<Listed>, Fault> {
     let before = hands.listed();
     screen.search(source, words)?;
-    Ok(hands.results(before.as_ref()))
+    let found = hands.results(before.as_ref());
+    if found.is_empty() {
+        // Nothing found, or a dialog that says nothing was answered.
+        screen.ready()?;
+    }
+    Ok(found)
 }
 
-/// The track `path` added to `source`'s `playlist`: its row chosen in the
-/// list showing, or in what a search for `words` brings when it is not there.
-pub fn add_found<K: Keys, U: Ui>(
+/// The track `path` selected: its row chosen in the list showing, or in what a
+/// search of `source` for `words` brings when it is not there.
+pub fn show_found<K: Keys, U: Ui>(
     hands: &mut MidiHands<K>,
     screen: &mut Drive<U>,
-    (source, playlist): (Source, &str),
+    source: Source,
     words: &str,
     path: &str,
 ) -> Result<(), Fault> {
@@ -68,7 +74,19 @@ pub fn add_found<K: Keys, U: Ui>(
             return Err(Fault::Refused(ABSENT.into()));
         }
     }
-    choose(hands, screen, path)?;
+    choose(hands, screen, path)
+}
+
+/// The track `path`, found as [`show_found`] finds it, added to `source`'s
+/// `playlist`.
+pub fn add_found<K: Keys, U: Ui>(
+    hands: &mut MidiHands<K>,
+    screen: &mut Drive<U>,
+    (source, playlist): (Source, &str),
+    words: &str,
+    path: &str,
+) -> Result<(), Fault> {
+    show_found(hands, screen, source, words, path)?;
     screen.add_to_playlist(source, playlist)
 }
 

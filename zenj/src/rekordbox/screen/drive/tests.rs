@@ -466,3 +466,23 @@ fn link_is_switched_on_only_when_off() {
     assert!(d.ui.link);
     assert_eq!(d.ui.clicks, 1);
 }
+
+/// **A service that answers nothing is not asked again**: its dialog is
+/// cleared, and it is a refusal.
+#[test]
+fn a_network_error_is_a_refusal() {
+    let mut d = drive();
+    d.ui.dialogs.push(Dialog::new(
+        NETWORK,
+        &["Fix your internet connection environment then try again."],
+        false,
+        &["OK"],
+    ));
+    let mut done = 0;
+    let came = d.past_dialogs(|d| {
+        done += 1;
+        d.ready().map(|_| ())
+    });
+    assert_eq!((came, done), (Err(Fault::Refused(NETWORK.into())), 1));
+    assert!(d.ui.dialogs.is_empty());
+}
