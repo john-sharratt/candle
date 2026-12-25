@@ -51,7 +51,7 @@ the fixed selection budget, so together they contribute at most
 `W_warm_max` tokens' error per step regardless of how large either grows.
 A retrieved cold token still contributes its full error at any depth, so
 cold-tier compression sets the size of the constant, not whether the bound
-holds: the highest-compression formats (C7–C9, §4) on cold/V-cache blocks
+holds: the highest-compression formats (C7–C10, §4) on cold/V-cache blocks
 are a capacity trade-off held in check by each block's seal-time threshold.
 Nor is this "just" a compression scheme: full attention over a maximally
 compressed history still accumulates O(N) error, since removing the error
@@ -60,8 +60,8 @@ term requires removing tokens from the working set, not shrinking them.
 Four subsystems implement this thesis:
 
 1. **Provenance-selected attention** (§5) — Q vectors captured live during
-   decode; a Binary Directional Provenance (BDP) scan on the GPU ranks the whole
-   corpus in ~9.5 ms (RTX 4090 Laptop GPU) regardless of corpus size.
+   decode; an INT8 tensor-core scan on the GPU ranks the resident gallery
+   (§5.3), always off the forward's critical path.
 2. **Three-tier paged KV cache** (§4) — GPU hot / CPU RAM warm / NVMe cold,
    32-token block granularity, async migration.
 3. **Adaptive per-block KV quantization** (§4) — 11 compression levels
@@ -76,8 +76,16 @@ Four subsystems implement this thesis:
 ## 2. The crate stack
 
 ```
-zend                    OpenAI-compatible daemon: HTTP API, repo ingest
-                         (repo_map / code_read), tools, web UI
+web                      the gateway: host → site → upstream routing,
+                         sign-in, the cluster's front door
+       ↓  one authenticated WebSocket per app (cluster)
+motherd                  zend + npcd in one process (host): one HTTP
+                         server, one engine per model the tenants name;
+                         supervised by keep
+       ↓
+zend / npcd              the tenants. zend: OpenAI-compatible API, repo
+                         ingest (repo_map / code_read), tools, web UI.
+                         npcd: the minds of game characters
        ↓
 candle-conversation      conversation substrate, projection builder,
 (~50 KLOC)               scheduler/wave engine, provenance retrieval,
@@ -98,11 +106,46 @@ candle-kernels           720+ AOT-compiled CUDA kernels: paged-decode/,
 ```
 
 Each layer only calls down; `candle-kernels` never depends on anything above
-it, and `zend` is the only crate that speaks HTTP. `candle-conversation` owns
+it. `candle-conversation` owns
 everything that makes this an *engine* rather than a model-forward library:
 the scheduler thread, the provenance index, the persistence layer, and the
 projection/substrate system that assembles context windows. `candle-examples`
 and integration tests sit alongside `candle-conversation` as consumers.
+
+**The daemon process.** `zend` and `npcd` are tenants of one host process:
+`host::run([tenant, …])` (`host/src/run.rs`) owns the runtime, logging,
+signals, one engine slot per model the tenants name (`slots.rs`), the one HTTP
+server (`server.rs`), the endpoints every tenant shares (`endpoints/` —
+`/v1/status`, `/v1/telemetry`, `/ws/logs`) and the web UIs, embedded in the
+binary (`ui.rs`); each tenant keeps its own routes and its own substrate.
+`motherd` (`motherd/src/main.rs`) is both tenants in one process, and is what
+runs in production. Both name the same model — **Qwen4-35B-A3B StyleTune**,
+`MODEL` in `zend/src/model.rs` and `npcd/src/model.rs` — so they share one
+engine. On each machine **keep** (`keep/`, `keep/keep.yaml`) supervises `web`,
+`motherd` and `mcp`: it runs each from a stable path, starts a new executable
+as a trial, and puts the last known-good file back unless the trial prints
+`INFO serving` within ten minutes. Design:
+[`docs/shared_model_host.md`](docs/shared_model_host.md).
+
+**The gateway and the cluster.** Clients reach a daemon through `web`, the
+gateway ([`docs/web_gateway_design.md`](docs/web_gateway_design.md)). A daemon
+started with `--cluster` dials each gateway over one authenticated WebSocket
+per app (`/v1/cluster/:app`) and, once ready, is that app's upstream there: the
+gateway dispatches each request as its route declares
+(`web/src/cluster/route.rs`) and carries it to a member as a virtual connection
+on that member's socket, where the host's own router serves it
+(`host/src/cluster/serve.rs`). The `cluster` crate is the protocol — the
+handshake over the group key, sessions, claims, Paxos among an app's members,
+replication — with `web/src/cluster/` the gateway's end and `host/src/cluster/`
+the member's. Every substrate record a member writes replicates to the other
+members of its app (§8.3). A newer build joins as a candidate, is certified
+against the older members, and is then fetched and installed by each member
+through its own keep. `mcp` (`mcp/src/`) is the connector's server, an
+aggregator over the MCP servers zend and npcd each run, and everything that
+runs longer than a call is a job. Designs:
+[`docs/replicated_substrate.md`](docs/replicated_substrate.md),
+[`docs/claude_zend_gateway.md`](docs/claude_zend_gateway.md),
+[`docs/jobs.md`](docs/jobs.md).
 
 ---
 
@@ -113,6 +156,14 @@ happens, module by module, from an HTTP request to a sampled token landing on
 disk.
 
 ```
+Client → web gateway                         web/src/proxy.rs, web/src/cluster/
+   dispatched as the route declares to a ready cluster member, over a
+   stream on that member's socket (the configured upstream while no
+   member is ready)
+   ↓
+motherd — the member's one HTTP server       host/src/cluster/serve.rs,
+   (host), which mounts each tenant's routes   host/src/server.rs
+   ↓
 HTTP POST /v1/chat/completions              zend/src/api/chat.rs
    ↓
 ZendSession resolves/creates a Sequence     zend/src/session/mod.rs
@@ -122,16 +173,18 @@ Substrate append + projection Builder       substrate/mod.rs; projection/
    (turns/sections appended; content         builder/mod.rs, resolver/mod.rs,
    resolved via ContentResolver)             project/mod.rs
    ↓
-SchedulerRequest over channel                scheduler/mod.rs
-   (single background thread owns all GPU state)
+SchedulerRequest over channel                scheduler/requests.rs
+   (single background thread owns the forward)
    ↓
-SCHEDULER LOOP — admission + wave forming    scheduler/run/mod.rs
+SCHEDULER LOOP — admission + wave forming    scheduler/run/scheduler_loop.rs
    drain_submissions → promote_new_prefills (VRAM-gated admission)
    form a wave: decode + prefill + glue row-groups for this quantum
    (continuous fair waves: decode sweeps every layer every wave; a
    large prefill/glue creeps through layers at a throttled rate, §6)
    ↓
-FORWARD DISPATCH, per layer                  batched_*.rs (candle-transformers)
+FORWARD DISPATCH, per layer                  candle-transformers/src/models/
+                                             batched_model/, batched_layer/,
+                                             batched_inference/
    paged_decode / paged_prefill / paged_glue attention kernels each
    fill their disjoint rows of one [total_tokens, hidden] buffer
    → shared o_proj → shared MoE grouped-GEMM pass (§6) → residual
@@ -146,7 +199,8 @@ RETRIEVAL / RESELECTION, per reprojection
      (provenance/gallery_arena/, candle-kernels/src/provenance/)
    → the knowledge base's three phases: phase locks, reverse
      attention, forward attention (provenance/three_phase/)
-   → per-scope normalized scores (candle-conversation/src/normalization/)
+   → each competition's scores as robust-z bands on the probe at hand
+     (candle-conversation/src/normalization/)
    → belief update (provenance/gather.rs, belief.rs)
    → feeds the projection Builder for the NEXT reprojection
    ↓
@@ -169,7 +223,7 @@ PERSISTENCE                                  candle-conversation/src/persistence
    hot→warm migration on the persistence thread (thread/mod.rs);
    substrate metadata (streams, manifest) kept consistent
    ↓
-Streaming response back to zend → HTTP client (SSE)
+Streaming response back to zend → gateway → HTTP client (SSE)
 ```
 
 Two structural points are easy to miss reading the code piecewise.
@@ -180,8 +234,7 @@ them against the resident gallery, and the next context window is assembled
 while the current one is still decoding. **Selection and
 forward execution are decoupled by a full wave**: the scheduler never blocks
 a forward pass on the scan — the scan's result feeds the *next*
-reprojection, which is what keeps the ~9.5 ms scan off the forward's critical
-path.
+reprojection, which is what keeps the scan off the forward's critical path.
 
 ---
 
@@ -195,9 +248,11 @@ runs on.
 
 ### 4.1 Chunking, arenas, GIDs
 
-Every KV block is `CHUNK_SIZE = 32` tokens — a constant shared verbatim
-between Rust (`chunked/types/mod.rs`) and CUDA (`arena_table.cuh`), enforced by
-the build so a mismatch cannot silently compile.
+Every KV block is 32 tokens. The constant is written in three places that
+must agree: `CHUNK_SIZE` in `candle-nn` (`chunked/types/mod.rs`),
+`candle_kernels::CHUNK_SIZE` (`candle-kernels/src/lib.rs`) and
+`ARENA_CHUNK_SIZE` in `arena_table.cuh`. No build step compares them, so a
+mismatch is wrong attention, not a compile error.
 
 - **`Arena`** (`chunked/arena.rs`) — one-dimensional byte slab of fixed-stride
   slots per `SizeClass` (`ArenaKind::Band` for K/V payload, `ArenaKind::Record`
@@ -235,7 +290,9 @@ smallest format that passes. Levels 0–1 are the `"quality"` tier, 2–4 are
 — tracked as separate `PRODUCTION_K_QREL_*` / `PRODUCTION_V_QREL_*` tables,
 and are **per-model** (one `*_KV_FACTORS` row per family: `LLAMA_KV_FACTORS`,
 `QWEN3_8B_KV_FACTORS`, `QWEN3_MOE_KV_FACTORS`, `QWEN35_MOE_KV_FACTORS`,
-`QWEN36_MOE_KV_FACTORS`, `QWEN38_KV_FACTORS`, …) because thresholds must be
+`QWEN36_MOE_KV_FACTORS`, `QWEN38_KV_FACTORS`, `QWEN4EXP_KV_FACTORS`, and
+`QWEN4_35B_KV_FACTORS` for the model the daemons run, in
+`sampled_selection/params/dense_factors.rs` and `moe_factors.rs`) because thresholds must be
 re-derived per model family. **Attention sink protection**: positions 0–3 use a dedicated fine
 scale (Q4_KS/Q8_KS) so attention-sink magnitude outliers cannot inflate the
 global scale for the rest of a block. Format is selected **per head, not per
@@ -256,7 +313,8 @@ across the warp.
   evicted `SealedSequence` becomes `ArenaLocation::Cpu` with its GIDs
   re-pointed via `HeadGids::map_unique`; the original GPU GIDs drop,
   reclaiming VRAM through the allocator's RAII.
-- **Cold** — the append-only redo log at `substrate/substrate.log` (§8.3).
+- **Cold** — the append-only redo log, the segment files
+  `substrate/seg-<id>.log` (§8.3).
   Cold storage persists **KV cache blocks, not raw tokens** —
   `docs/unbounded_agents.md` §7 explains why: replaying prefill over stored
   tokens would not reproduce the same KV values the model attended with
@@ -270,9 +328,12 @@ single kernel (`candle-kernels/src/simple/kv_migrate.cu`,
 `kv_migrate_copy` — one thread block per copy record, 16-byte-vectorised
 where alignment allows) and orchestrated host-side by
 `candle-nn/src/kv_cache/chunked/migrate.rs` (`MigrationPlan`,
-`MigrationRecord`). The scheduler tick is one plan, one launch per direction
-— independent of how many sequences are involved — on a **dedicated copy
-CUDA stream** that overlaps with ongoing decode. Archived original design:
+`MigrationRecord`). A persistence pass is one plan and one launch per
+direction, however many sequences it moves, issued by the persistence thread
+on the device's one stream, which the thread leases for the group's copy
+(`CudaDevice::cuda_stream`, `persistence/thread/pass.rs`). There is no separate
+copy stream: the copy runs in issue order with the wave's launches, not
+overlapped with them. Archived original design:
 [`docs/archived/kv_tier_migration.md`](docs/archived/kv_tier_migration.md).
 
 ---
@@ -338,12 +399,17 @@ and `prov_dedup_codes.cu` names each token's gallery dedup code
 
 ### 5.4 Scoring, normalization, and feeding selection
 
-Raw dot-product scores are converted to a stable 0–1000 scale by
-`candle-conversation/src/normalization/` — an asymmetric-EWMA "hit level" per
-candidate, per *score-competition scope* (a turn group, a section
-collection — never across scopes, never at the token-budget "layer" level),
-so one selection threshold works uniformly across heterogeneous content.
-Design: [`docs/archived/provenance_score_normalization.md`](docs/archived/provenance_score_normalization.md).
+Raw scores are not comparable across candidates, so
+`candle-conversation/src/normalization/` reads each competition's candidates
+as robust z-scores among themselves on the probe at hand, places the z on a
+band where 1000 is "1 in 100", and cuts the competition to a bounded pool
+(`robust_z.rs`). A competition is a turn group or a section collection —
+never across scopes, never at the token-budget "layer" level. Nothing is
+learned from traffic: a candidate reads the same on its first probe as on its
+thousandth. Design:
+[`docs/provenance_selection_v2.md`](docs/provenance_selection_v2.md) §4.5; the
+learned-background engine it replaced is recorded in
+`docs/archived/provenance_score_normalization.md`.
 Normalized scores update an online per-tool/per-turn belief
 (`provenance/gather.rs::belief_step`, `provenance/belief.rs::ToolBelief`)
 that `projection::Builder`/`resolver/mod.rs` reads on the *next* reprojection to
@@ -368,7 +434,10 @@ global root. Archived original design: [`docs/archived/immutable_summary_forest.
 
 ## 6. The MoE expert pipeline and Markov prefetch
 
-MoE inference (Qwen3-30B-A3B: 30B total, 3B active) cannot hold every expert
+Every daemon runs **Qwen4-35B-A3B StyleTune** (35B total, 3B active, the
+`qwen4exp` architecture — `MODEL` in `zend/src/model.rs` and
+`npcd/src/model.rs`, [`docs/qwen4_35b_a3b.md`](docs/qwen4_35b_a3b.md))
+whatever the card. A MoE model of that size cannot hold every expert
 resident on a 16 GB card, so `candle-transformers/src/models/expert_lre/`
 keeps every expert readable by the GPU at all times — from a VRAM slot, from
 pinned host memory, or, cold, from the NVMe pack once a stager thread has
@@ -396,7 +465,8 @@ measured worth and cut at a cap (`expert_lre/blend.rs`). Prediction is worth
 nothing at prefill width, where the next layer routes to most of its experts;
 a prefill-width row promotes the next row's scored experts instead. Eviction
 inside a wave prefers **the layer the wave just left** (`L-1`, wrapping) — the
-longest reuse distance until the next full sweep (`cache::behind_protection`).
+longest reuse distance until the next full sweep (`cache/policy.rs`,
+`behind_protection`).
 
 **Wave-batched grouped GEMM** (`expert_lre/dispatch/`) steps every
 in-flight session through a layer together, so an expert loaded over PCIe is
@@ -428,9 +498,11 @@ image to load, so a new card is a new entry there, and
 creation. Archives link statically (`cargo:rustc-link-lib=static=<group>`) into
 the final binary; there is no runtime kernel-loading step.
 
-`CHUNK_SIZE = 32` is defined once in Rust (`kv_cache/chunked/types/mod.rs`) and
-once in CUDA (`arena_table.cuh`, mirrored as `candle-kernels::CHUNK_SIZE`) —
-the build treats a mismatch as a correctness bug, not a tuning knob.
+The 32-token block size is written three times — `CHUNK_SIZE` in `candle-nn`
+(`kv_cache/chunked/types/mod.rs`), `candle_kernels::CHUNK_SIZE`
+(`candle-kernels/src/lib.rs`) and `ARENA_CHUNK_SIZE` in `arena_table.cuh` — and
+no build step compares them (§4.1): it is a correctness constant, not a tuning
+knob.
 
 | Directory | Contents |
 |---|---|
@@ -441,6 +513,8 @@ the build treats a mismatch as a correctness bug, not a tuning knob.
 | `delta-net/` | DeltaNet decode-step, conv-step and fused prefill-scan kernels for the hybrid recurrent models |
 | `quantized/` | Native quantized matmul (GEMV/GEMM ladder, greedy decomposition), `impl/` and `loader/` subtrees |
 | `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `prov_lock_score.cu` (the fused phase-lock score), `prov_forward_q2k.cu` (phase 3's forward attention over Q2_K key pages), `prov_dedup_codes.cu` (the gallery dedup codes), shared `bdp_chunk.cuh`, `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
+| `dit-attn/` | Dense INT8 tensor-core attention for the diffusion-transformer image model (`dit_attn_int8.cu`) |
+| `rope/` | The RoPE rung tables every paged attention kernel takes (`rope_table.cuh`) |
 | `sampling/` | The fused all-modifier sampling kernel |
 | `simple/` | Small utility kernels, including `kv_migrate.cu` (the tier-migration copy kernel) |
 | `dequant/`, `quantize/`, `convert/`, `mma/` | Format conversion and MMA building blocks shared across the above |
@@ -448,7 +522,8 @@ the build treats a mismatch as a correctness bug, not a tuning knob.
 **Adding a kernel**: add the `.cu`/`.cuh` under the right `src/<subdir>/`,
 register it in that subdir's archive group in `build.rs` (SHA-256 picks up
 the change automatically), declare the `extern "C"` FFI signature in that
-subdir's `api.rs` (re-exported from `candle-kernels/src/lib.rs`), and call it
+subdir's `api.rs` — or, in `simple/`, in a `<kernel>.rs` beside the `.cu`,
+declared in `simple/mod.rs` — (re-exported from `candle-kernels/src/lib.rs`), and call it
 `unsafe` from `candle-core/src/cuda_backend/`, or directly from
 `candle-nn`/`candle-transformers` for paged/provenance kernels that touch
 chunked-cache internals.
@@ -478,8 +553,11 @@ Schema
 
 Selection rules are a closed set (`SelectionRule`, `projection/schema/selection.rs`) —
 `always_visible`, `top_k(k)`, `single`, `conversation { recent,
-historical_top_k }` (`Sequence`), the collection-only `named` and `offered`,
-and `working_set` — evaluated by score (except the explicit `named` pick), but
+historical_top_k, lineage_base }` (`Sequence`), `birth { window }` (a
+conversation by birth: its lineage, then its newest exchanges whole while they
+fit), the collection-only `named` and `offered`, and `working_set { share }` —
+evaluated by score (except the explicit `named` pick and `birth`, which goes by
+recency), but
 turns always **emit in insertion order** (score decides who's in-window;
 sequence order decides how it reads). Archived original design:
 [`docs/archived/conversation_builder.md`](docs/archived/conversation_builder.md).
@@ -500,10 +578,11 @@ YAML itself.
 ### 8.3 The redo log and why persistence is mandatory
 
 `candle-conversation/src/persistence/` is a generalized (not
-conversation-specific) module: an append-only, content-addressed redo log at
-`substrate/substrate.log`, split into ~4 GiB segment files (`segment.rs`,
-`segmented_log.rs` — [`docs/archived/segmented_substrate_log.md`](docs/archived/segmented_substrate_log.md))
-once large. **There is no in-memory-only mode** — `Substrate` cannot be
+conversation-specific) module: an append-only, content-addressed, segmented
+redo log — the files `substrate/seg-<id>.log`, each sealed at ~4 GiB
+(`SEGMENT_TARGET_BYTES`) with a fresh one opened above it (`segment.rs`,
+`segmented_log.rs` — [`docs/archived/segmented_substrate_log.md`](docs/archived/segmented_substrate_log.md)).
+**There is no in-memory-only mode** — `Substrate` cannot be
 constructed without a backing log; every turn append and section ingest goes
 through this layer, no `Option<Persistence>` seam. One concern per file:
 framing (`record/mod.rs`), the append/fsync log itself (`log_file.rs`), the
@@ -517,16 +596,32 @@ warm→hot promotion (`elevate.rs`), and the NVMe→VRAM bridge
 (`cold_load.rs`). Archived original design:
 [`docs/archived/kv_tier_migration.md`](docs/archived/kv_tier_migration.md) §13.
 
+**Replication.** In a cluster a substrate is one member's full copy of a store
+every member of its app holds. Each record carries its origin, its sequence
+there and a version stamp, and is applied so that the greatest stamp on every
+value wins whatever order records arrive in (`substrate/apply_records.rs`).
+The persistence layer tracks which records of each origin this member holds,
+so a catch-up asks only for what is missing (`persistence/replication.rs`,
+`replica/`, `remote/`); the `cluster` crate carries the records between
+members over the gateways' sockets (`cluster/src/replicate/`), driven from the
+member's side by `host/src/cluster/store.rs`. Replication stays off the hot
+path: a remote record enters the substrate cold, and `elevate_to_hot` brings it
+to VRAM when a projection first reads it. Design:
+[`docs/replicated_substrate.md`](docs/replicated_substrate.md) §6–§7.
+
 ---
 
 ## 9. The `zend` daemon (`zend/`)
 
-`zend` is the binary that turns the conversation engine into a running
-service: an OpenAI-compatible HTTP API (`zend/src/api/`, `axum` router in
-`api/mod.rs` — `/v1/chat/completions`, `/v1/models`, `/v1/substrate/*`
-introspection routes, `/v1/conversations/*`, a `/ws/logs` websocket, plus the
-embedded web UI) fronting a `ZendSession` (`session/mod.rs`) that owns the
-`ConversationEngine`.
+`zend` turns the conversation engine into a running service, as a tenant of
+the host process (§2; in production inside `motherd`, beside `npcd`). Its
+OpenAI-compatible routes (`zend/src/api/`, built in `api/mod.rs` —
+`/v1/chat/completions`, `/v1/models`, the `/v1/substrate/zend/*` introspection
+routes, `/v1/conversations/*`) are mounted on the host's one server, beside
+the endpoints every tenant shares (`host/src/endpoints/` — `/v1/status`,
+`/v1/telemetry`, the `/ws/logs` websocket) and the web UIs the host embeds
+(`host/src/ui.rs`). They front a `ZendSession` (`session/mod.rs`) that owns
+the `ConversationEngine`.
 
 **Ingest** populates non-dialogue layers of the projection schema with no
 per-layer code: `ingest.rs` derives a load plan purely from the schema's
@@ -561,18 +656,22 @@ section collection and selected into context by the same
 provenance/normalization machinery as everything else (§5.4).
 
 **Projection schema**: `zend/src/prompts/projection.yaml` is the concrete
-schema zend runs — the layer list (`dialogue`, `repo_map`, `code_reading`,
-identity/mood collections, …), each layer's `decode_priority` for the
-continuous-fair-waves throttle (§6), and their budgets.
+schema zend runs — its layers (`repo_map`, `code_reading`, `dialogue`), the
+system prompt's collections, the dialogue layer's `decode_priority: urgent`
+for the continuous-fair-waves throttle (§6; a layer that states none is
+`Low`), and their budgets.
 
 ---
 
 ## 10. Concurrency and the VRAM governor
 
 The scheduler (`candle-conversation/src/scheduler/`) is a **single background
-thread** that owns all GPU state — model weights, KV arenas, the expert pool,
-the provenance gallery arena. Caller threads never touch the GPU directly;
-they submit `SchedulerRequest`s over a channel and receive `TurnHandle`s.
+thread** that owns the forward — model weights, KV arenas, the expert pool,
+the provenance gallery arena. The other threads that issue device work — the
+persistence thread's tier copies (§4.3), the expert pipeline — do so on the
+device's one stream, under a lease. Caller threads never touch the GPU; they
+submit `SchedulerRequest`s (`scheduler/requests.rs`) over a channel and
+receive `TurnHandle`s (`handle.rs`).
 
 **Waves.** A wave is the unit of scheduling: a mixed forward whose rows are
 the union of in-flight decode (`q_len == 1`), prefill, and glue tokens for
@@ -609,12 +708,21 @@ the persistence thread's drain (§4.3). Startup measurement design:
 
 | Concern | Directory / file |
 |---|---|
-| HTTP API, daemon entry point | `zend/src/api/`, `zend/src/main.rs` |
+| Gateway (routing, sign-in, the cluster's front door) | `web/src/`, `web/src/cluster/` — `docs/web_gateway_design.md` |
+| Daemon process: startup, the one server, shared endpoints, UIs, engine slots | `host/src/` (`run.rs`, `server.rs`, `endpoints/`, `ui.rs`, `slots.rs`) — `docs/shared_model_host.md` |
+| Daemon entry points | `motherd/src/main.rs` (zend + npcd, what production runs), `zend/src/main.rs`, `npcd/src/main.rs` |
+| The model the daemons run | `zend/src/model.rs`, `npcd/src/model.rs` (`MODEL`) — `docs/qwen4_35b_a3b.md` |
+| Supervision, trials, last known-good binaries | `keep/src/`, `keep/keep.yaml` — `docs/replicated_substrate.md` §3.5–§3.11 |
+| Cluster socket, consensus, membership, rollouts | `cluster/src/`, `host/src/cluster/`, `web/src/cluster/` — `docs/replicated_substrate.md` |
+| Substrate replication | `candle-conversation/src/persistence/replication.rs`, `replica/`, `remote/`, `substrate/apply_records.rs`, `cluster/src/replicate/` |
+| NPC daemon | `npcd/src/` — `docs/npc_engine_design.md` |
+| MCP connector, jobs | `mcp/src/`, `zend/src/mcp/`, `agent/src/jobs.rs` — `docs/claude_zend_gateway.md`, `docs/mcp_app.md`, `docs/jobs.md` |
+| zend's HTTP API | `zend/src/api/` |
 | Repo/code ingest | `zend/src/repo_scan/`, `zend/src/code_read/`, `zend/src/branch_ingest/` |
 | Knowledge base (files as placed sections) | `zend/src/files/`, `candle-conversation/src/provenance/three_phase/` |
 | Tool catalog | `zend/src/tools/`, `zend-tools/definitions/` |
 | Conversation engine entry point | `candle-conversation/src/engine/mod.rs` |
-| Scheduler / wave loop | `candle-conversation/src/scheduler/run/mod.rs`, `mod.rs` |
+| Scheduler / wave loop | `candle-conversation/src/scheduler/run/scheduler_loop.rs`, `scheduler/requests.rs`, `scheduler/mod.rs` |
 | Projection schema + builder | `candle-conversation/src/projection/` |
 | Substrate (turns/sections storage) | `candle-conversation/src/substrate/` |
 | Summary forest | `candle-conversation/src/summary_tree/`, `tree/` |
@@ -625,8 +733,8 @@ the persistence thread's drain (§4.3). Startup measurement design:
 | Chunked KV cache (paging, arenas, GIDs) | `candle-nn/src/kv_cache/chunked/` |
 | Adaptive quantization policy | `candle-nn/src/kv_cache/chunked/compression_policy.rs`, `sampled_selection/` |
 | Migration kernel binding | `candle-nn/src/kv_cache/chunked/migrate.rs` |
-| Batched inference API | `candle-transformers/src/models/batched_inference/mod.rs`, `batched_model.rs`, `batched_layer/mod.rs` |
-| MoE model + expert pipeline | `candle-transformers/src/models/quantized_qwen3_moe/mod.rs`, `expert_lre/` |
+| Batched inference API | `candle-transformers/src/models/batched_inference/mod.rs`, `batched_model/mod.rs`, `batched_layer/mod.rs` |
+| MoE models + expert pipeline | `candle-transformers/src/models/qwen4exp/` (the daemons' model), `quantized_qwen3_moe/mod.rs` (the benchmarking MoE), `expert_lre/` |
 | VRAM governor | `candle-core/src/vram/` |
 | CUDA kernels (AOT) | `candle-kernels/src/` (see §7 table), `build.rs`/`build_utils.rs` |
-| Design docs (authoritative) | `docs/*.md` |
+| Design docs (authoritative) | `docs/*.md`, `docs/deepseek/*.md` (index: `docs/README.md`) |
