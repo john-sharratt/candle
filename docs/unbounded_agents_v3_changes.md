@@ -335,7 +335,7 @@ reordered, which replaces §2.4's per-step reorder and §2.5's lock.
 the memory had failed with them placed, 41% as stored, 64% under a header read
 live, 63% with the first 1,024 tokens of every section recomputed (at three
 times the wait); a header read live above a body sealed without it, no gain; a
-128-token paragraph 75% against 19% as stored on the first eight cases.
+128-token paragraph 69% against 38% as stored on fourteen cases.
 
 Design: `docs/section_scaffold.md`. Seal recipe `own-kv-layers-2+header-1`: every
 section sealed again, the calibrations kept.
