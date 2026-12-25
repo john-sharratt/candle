@@ -43,6 +43,9 @@ struct Args {
     /// The site's stylesheets the figures are drawn with, in the page's order.
     #[arg(long, default_values = ["web/content/common/base.css", "web/content/tokera/site.css"])]
     stylesheet: Vec<PathBuf>,
+    /// The folder the site serves, which a figure's `/img/…` is read from.
+    #[arg(long, default_value = "web/content/tokera")]
+    site: PathBuf,
     #[arg(long, default_value = "target/paper_pdf")]
     work: PathBuf,
     #[arg(long, default_value = "pandoc")]
@@ -73,10 +76,11 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .map(|p| absolute(p).map(|p| file_url(&p)))
         .collect::<anyhow::Result<_>>()?;
+    let site = file_url(&absolute(&args.site)?);
     for (i, fig) in lifted.figures.iter().enumerate() {
         let html = work.join(format!("fig-{:02}.html", i + 1));
         let pdf = work.join(format!("fig-{:02}.pdf", i + 1));
-        fs::write(&html, sheet(fig, &styles))?;
+        fs::write(&html, sheet(fig, &styles, &site))?;
         run(Command::new(&args.chrome)
             .arg("--headless=new")
             .arg("--disable-gpu")

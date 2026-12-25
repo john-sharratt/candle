@@ -72,8 +72,11 @@ pub fn view_box(html: &str) -> anyhow::Result<(f64, f64)> {
 }
 
 /// A sheet holding one figure and nothing else, its page exactly the figure's
-/// size, styled by the site's own stylesheets so it prints as the page shows it.
-pub fn sheet(fig: &Figure, stylesheets: &[String]) -> String {
+/// size, styled by the site's own stylesheets so it prints as the page shows it,
+/// without the padding the page sets around it: the sheet has no room for any,
+/// and would crop the figure by it. An image the figure names from the site's
+/// root (`/img/…`) is read from `site`, the folder the site serves, as a URL.
+pub fn sheet(fig: &Figure, stylesheets: &[String], site: &str) -> String {
     let links: String = stylesheets
         .iter()
         .map(|href| format!("<link rel=\"stylesheet\" href=\"{href}\">"))
@@ -84,12 +87,12 @@ pub fn sheet(fig: &Figure, stylesheets: &[String]) -> String {
          html,body{{margin:0;padding:0;width:{w}px;height:{h}px;overflow:hidden;background:#fff}}\
          .prose.paper{{margin:0;padding:0;border:none;max-width:none}}\
          .prose .fig{{margin:0}}\
-         .prose.paper .fig svg{{border:none}}\
+         .prose.paper .fig svg{{border:none;padding:0}}\
          .prose.paper>figure::before{{display:none}}\
          </style></head><body class=\"tokera\"><article class=\"prose paper\">{html}</article></body></html>",
         w = fig.width,
         h = fig.height,
-        html = fig.html,
+        html = fig.html.replace("href=\"/img/", &format!("href=\"{site}/img/")),
     )
 }
 
@@ -150,7 +153,7 @@ mod tests {
             height: 292.0,
         };
         let styles = ["file:///D:/a/base.css", "file:///D:/a/site.css"].map(String::from);
-        let s = sheet(&fig, &styles);
+        let s = sheet(&fig, &styles, "file:///D:/a");
         assert!(s.starts_with(
             "<!doctype html><html><head><meta charset=\"utf-8\">\
              <link rel=\"stylesheet\" href=\"file:///D:/a/base.css\">\
@@ -162,6 +165,18 @@ mod tests {
             "<body class=\"tokera\"><article class=\"prose paper\">\
              <figure class=\"fig\"><svg/></figure></article></body></html>"
         ));
+    }
+
+    #[test]
+    fn the_sheet_prints_a_figure_unpadded_and_reads_its_images_from_the_site() {
+        let fig = Figure {
+            html: "<svg><image href=\"/img/papers/a.png\"/></svg>".into(),
+            width: 640.0,
+            height: 120.0,
+        };
+        let s = sheet(&fig, &[], "file:///D:/site");
+        assert!(s.contains(".prose.paper .fig svg{border:none;padding:0}"));
+        assert!(s.contains("<svg><image href=\"file:///D:/site/img/papers/a.png\"/></svg>"));
     }
 
     #[test]
