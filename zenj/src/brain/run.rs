@@ -45,6 +45,7 @@ use crate::live::{DeckView, Live, LoopView, NextView};
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
 use crate::plan::{Move, Plan};
+use crate::rekordbox::mirror::Again;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::target::Wanted;
 
@@ -157,10 +158,12 @@ pub enum Ask {
     },
     /// Spotify's `playlist` made again on `source` through rekordbox's own
     /// search (`rekordbox::mirror`): answered as it starts, each song and
-    /// its end an event.
+    /// its end an event. The songs of `again`, by their streams' ids, are
+    /// matched afresh, whatever they were mirrored as.
     Mirror {
         source: Source,
         playlist: String,
+        again: Vec<Again>,
         reply: oneshot::Sender<String>,
     },
     /// The study or the mirroring stopped, after the song it is on.
@@ -513,9 +516,10 @@ impl Brain {
             Ask::Mirror {
                 source,
                 playlist,
+                again,
                 reply,
             } => {
-                let _ = reply.send(self.mirror(source, playlist));
+                let _ = reply.send(self.mirror(source, playlist, again));
             }
             Ask::StudyStop { reply } => {
                 let said = match &*locked(&self.studying) {
@@ -728,14 +732,14 @@ impl Brain {
 
     /// Spotify's `playlist` begun to be mirrored on `source`; what is
     /// answered.
-    fn mirror(&self, source: Source, playlist: String) -> String {
+    fn mirror(&self, source: Source, playlist: String, again: Vec<Again>) -> String {
         let Some(ranking) = &self.night.ranking else {
             return "no ranking is loaded: the songs' lengths are not known".into();
         };
         let kb = PathBuf::from(&ranking.kb);
         let name = format!("{playlist} on {}", source.name());
         self.begin(source, name.clone(), |job, done| {
-            self.effects.mirror(job, playlist, kb, done);
+            self.effects.mirror(job, playlist, again, kb, done);
             format!(
                 "mirroring {name}: each song is searched for and added, about half a minute \
                  each; zenj_events says how it goes"

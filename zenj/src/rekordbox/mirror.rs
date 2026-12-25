@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::library::matching::normal;
 use crate::library::streams::stream_id;
-use crate::library::versions::{choose, is_extended, mix_of, Cut, Why};
+use crate::library::versions::{asked_for, choose, is_extended, mix_of, Cut, Why};
 use crate::rekordbox::screen::drive::NETWORK;
 
 /// The pause after each song.
@@ -53,6 +53,15 @@ pub struct Placed {
     pub words: String,
 }
 
+/// A song to be matched afresh, whatever it was mirrored as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Again {
+    /// Its stream's id.
+    pub id: String,
+    /// The artist and title of the track to take in its place.
+    pub instead: Option<(String, String)>,
+}
+
 /// Each song mirrored, by the path of ours.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -74,6 +83,15 @@ impl Mirror {
         fs::write(&part, text)
             .and_then(|()| fs::rename(&part, path))
             .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Without what the songs of `again` were placed as, so they are
+    /// matched afresh.
+    fn without(mut self, again: &[Again]) -> Mirror {
+        let named =
+            |path: &String| stream_id(path).is_some_and(|id| again.iter().any(|a| a.id == id));
+        self.0.retain(|path, _| !named(path));
+        self
     }
 
     /// What was placed as the stream `id`.
@@ -167,7 +185,7 @@ fn found(g: &mut impl Ground, ours: &Cut) -> Result<Option<Placed>, String> {
         let enough = match t.why {
             Why::Longer => true,
             Why::Same => n > 0 || last == 0 || is_extended(&ours.title),
-            Why::Near => n == last,
+            Why::Near | Why::Asked => n == last,
         };
         if !enough {
             continue;
@@ -184,9 +202,38 @@ fn found(g: &mut impl Ground, ours: &Cut) -> Result<Option<Placed>, String> {
     Ok(None)
 }
 
-/// The songs of `g` mirrored, `mirror` those done before: what came of it, or
+/// The track `title` of `artist`, asked for in the place of `ours`, as a
+/// search for it brings it.
+fn named_for(
+    g: &mut impl Ground,
+    ours: &Cut,
+    (artist, title): &(String, String),
+) -> Result<Option<Placed>, String> {
+    let want = Cut {
+        artist: artist.clone(),
+        title: title.clone(),
+        ..ours.clone()
+    };
+    for words in searches(&want) {
+        let cuts = g.search(&words)?;
+        if let Some(cut) = asked_for(ours, artist, title, &cuts) {
+            return Ok(Some(Placed {
+                ours: ours.clone(),
+                cut: cut.clone(),
+                why: Why::Asked,
+                same: None,
+                words,
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// The songs of `g` mirrored, `mirror` those done before, but for those of
+/// `again`: what came of it, or
 /// why it ended early.
-pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String> {
+pub fn mirror(g: &mut impl Ground, mirror: Mirror, again: &[Again]) -> Result<String, String> {
+    let mut mirror = mirror.without(again);
     let ours = g.ours()?;
     // With no playlist to be seen the songs are matched and analysed all the
     // same, and added by the mirroring that finds it.
@@ -202,7 +249,11 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
     let mut asked = 0;
     for song in &ours {
         // One no longer taken for the song is looked for again.
-        let still = |p: &Placed| choose(song, slice::from_ref(&p.cut)).is_some();
+        let still =
+            |p: &Placed| p.why == Why::Asked || choose(song, slice::from_ref(&p.cut)).is_some();
+        let instead = (again.iter())
+            .find(|a| stream_id(&song.path) == Some(&a.id))
+            .and_then(|a| a.instead.as_ref());
         let kept = mirror.0.remove(&song.path).filter(still);
         let done = |p: &Placed| !shown || there.contains(&p.cut.path);
         if let Some(p) = kept.clone().filter(done) {
@@ -219,7 +270,10 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
         let came = loop {
             let placed = match kept.clone() {
                 Some(p) => Ok(Some(p)),
-                None => found(g, song),
+                None => match instead {
+                    Some(named) => named_for(g, song, named),
+                    None => found(g, song),
+                },
             };
             let came = placed.and_then(|p| {
                 let Some(p) = p else { return Ok(None) };
@@ -266,6 +320,7 @@ pub fn mirror(g: &mut impl Ground, mut mirror: Mirror) -> Result<String, String>
                     Why::Same => "the same",
                     Why::Longer => "longer",
                     Why::Near => "the nearest",
+                    Why::Asked => "as asked",
                 };
                 g.say(format!("{} is {why}: {}", named(song), named(&p.cut)));
                 mirror.0.insert(song.path.clone(), p);
@@ -335,11 +390,12 @@ fn ended(
         false => "matched, to be added once the playlist shows",
     };
     let mut out = format!(
-        "{why}: {} of {all} songs are {how}, {} the same, {} longer, {} the nearest",
+        "{why}: {} of {all} songs are {how}, {} the same, {} longer, {} the nearest, {} as asked",
         held().count(),
         of(Why::Same),
         of(Why::Longer),
-        of(Why::Near)
+        of(Why::Near),
+        of(Why::Asked)
     );
     if !missing.is_empty() {
         out += &format!("; not: {}", missing.join("; "));
@@ -467,9 +523,9 @@ mod tests {
     fn a_playlist_is_mirrored() {
         let mut f = songs();
         assert_eq!(
-            mirror(&mut f, Mirror::default()),
+            mirror(&mut f, Mirror::default(), &[]),
             Ok(
-                "done: 3 of 4 songs are there, 2 the same, 1 longer, 0 the nearest; \
+                "done: 3 of 4 songs are there, 2 the same, 1 longer, 0 the nearest, 0 as asked; \
                  not: A, B — Four (3:00)"
                     .into()
             )
@@ -501,15 +557,56 @@ mod tests {
     fn a_mirroring_goes_on_where_it_was() {
         let mut f = songs();
         f.stop_after = Some(2);
-        let said = mirror(&mut f, Mirror::default()).unwrap();
+        let said = mirror(&mut f, Mirror::default(), &[]).unwrap();
         assert!(said.starts_with("stopped: 2 of 4"), "{said}");
         let mut again = songs();
         again.list = vec!["t1x".into()];
         again.lose = vec!["t3".into()];
-        let said = mirror(&mut again, f.kept).unwrap();
+        let said = mirror(&mut again, f.kept, &[]).unwrap();
         assert!(said.starts_with("done: 3 of 4"), "{said}");
         assert_eq!(again.list, ["t1x", "t2", "t3"]);
         assert_eq!(again.searched.len(), 4);
+    }
+
+    /// **A song named is matched afresh**, by its stream's id, and every other
+    /// stands as it was placed.
+    #[test]
+    fn a_song_named_is_let_go() {
+        let placed = Placed {
+            ours: cut("One", 200, "s1"),
+            cut: cut("One", 200, "t1"),
+            why: Why::Same,
+            same: None,
+            words: String::new(),
+        };
+        let of = |id: &str| (format!("?/spotify:track:{id}"), placed.clone());
+        let all = Mirror([of("s1"), of("s2")].into());
+        assert_eq!(
+            all.without(&[Again {
+                id: "s1".into(),
+                instead: None,
+            }]),
+            Mirror([of("s2")].into())
+        );
+    }
+
+    /// **A track asked for in a song's place is taken**, though its length and
+    /// title are another's, and stands when the mirroring is begun again.
+    #[test]
+    fn a_track_asked_for_stands() {
+        let mut f = songs();
+        f.ours = vec![cut("Four", 180, "spotify:track:s4")];
+        let again = [Again {
+            id: "s4".into(),
+            instead: Some(("A".into(), "One (Extended Mix)".into())),
+        }];
+        let said = mirror(&mut f, Mirror::default(), &again).unwrap();
+        assert!(said.ends_with("1 as asked"), "{said}");
+        assert_eq!(f.list, ["t1x"]);
+        let kept = f.kept.clone();
+        f.searched.clear();
+        mirror(&mut f, kept, &[]).unwrap();
+        assert!(f.searched.is_empty());
     }
 
     /// **What is no longer taken for a song is looked for again**, though the
@@ -527,7 +624,7 @@ mod tests {
             words: "A One".into(),
         };
         let kept = Mirror([("s1".to_string(), wrong)].into());
-        let said = mirror(&mut f, kept).unwrap();
+        let said = mirror(&mut f, kept, &[]).unwrap();
         assert!(said.starts_with("done: 1 of 1"), "{said}");
         assert_eq!(f.kept.0["s1"].cut.path, "t1x");
     }
@@ -539,12 +636,12 @@ mod tests {
         let mut f = songs();
         f.ours.truncate(1);
         f.refuses = 2;
-        let said = mirror(&mut f, Mirror::default()).unwrap();
+        let said = mirror(&mut f, Mirror::default(), &[]).unwrap();
         assert!(said.starts_with("done: 1 of 1"), "{said}");
         assert_eq!(f.waited, [600, 1200, PAUSE_S]);
         let mut f = songs();
         f.refuses = 100;
-        let said = mirror(&mut f, Mirror::default()).unwrap_err();
+        let said = mirror(&mut f, Mirror::default(), &[]).unwrap_err();
         assert!(said.starts_with("refused 6 times: 0 of 4"), "{said}");
         assert_eq!(f.waited, [600, 1200, 2400, 3600, 3600, 3600]);
     }
@@ -556,7 +653,7 @@ mod tests {
     fn a_playlist_not_shown_is_added_to_later() {
         let mut f = songs();
         f.hidden = 9;
-        let said = mirror(&mut f, Mirror::default()).unwrap();
+        let said = mirror(&mut f, Mirror::default(), &[]).unwrap();
         assert!(
             said.starts_with("done: 3 of 4 songs are matched, to be added once the playlist shows"),
             "{said}"
@@ -566,13 +663,13 @@ mod tests {
         assert_eq!(f.chosen, ["t1x", "t2", "t3"]);
         let mut again = songs();
         again.ours.truncate(3);
-        let said = mirror(&mut again, f.kept).unwrap();
+        let said = mirror(&mut again, f.kept, &[]).unwrap();
         assert!(said.starts_with("done: 3 of 3 songs are there"), "{said}");
         assert_eq!(again.list, ["t1x", "t2", "t3"]);
         assert_eq!(again.searched, Vec::<String>::new());
         let mut f = songs();
         f.hidden = 2;
-        let said = mirror(&mut f, Mirror::default()).unwrap();
+        let said = mirror(&mut f, Mirror::default(), &[]).unwrap();
         assert!(said.starts_with("done: 3 of 4 songs are there"), "{said}");
         assert_eq!(f.list, ["t1x", "t2", "t3"]);
     }
@@ -598,7 +695,7 @@ mod tests {
         let mut f = songs();
         f.ours.push(cut("Five", 180, "s5"));
         f.fails = true;
-        let said = mirror(&mut f, Mirror::default()).unwrap_err();
+        let said = mirror(&mut f, Mirror::default(), &[]).unwrap_err();
         assert!(
             said.starts_with("5 songs in a row failed: 0 of 5"),
             "{said}"

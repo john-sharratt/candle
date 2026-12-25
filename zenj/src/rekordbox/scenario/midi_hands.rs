@@ -43,7 +43,7 @@ use crate::deck::display::TOP;
 use crate::deck::listed::Listed;
 use crate::deck::mixes::{is_song, row_of};
 use crate::deck::tree::{route, same_name, Item, Route};
-use crate::library::streams::stream_id;
+use crate::library::streams::{service_of, stream_id};
 use crate::next::Source;
 use crate::rekordbox::screen::drive::Fault;
 use crate::rekordbox::spotify_log::newly;
@@ -209,6 +209,13 @@ fn free(l: &Look, deck: u8) -> Result<(), Fault> {
     Err(Fault::Refused(format!(
         "deck {deck} {why} ({artist} — {title}): a deck on air is never loaded"
     )))
+}
+
+/// Whether `rows` are another service's than `source`'s, as their paths name
+/// it: two services may each hold a playlist of one name.
+fn foreign(rows: &[Row], source: Source) -> bool {
+    let named = rows.iter().find_map(|r| service_of(&r.path));
+    named.is_some_and(|s| s != source)
 }
 
 impl<K: Keys> MidiHands<K> {
@@ -696,13 +703,30 @@ impl<K: Keys> MidiHands<K> {
         }
     }
 
-    /// Whether the list of `playlist` comes to hold `song` within `within`,
+    /// Whether `source`'s `playlist` is open, and not another service's of
+    /// that name.
+    fn stands_on(&mut self, source: Source, playlist: &str) -> Result<bool, Fault> {
+        if !same_name(&self.look(false)?.place, playlist) {
+            return Ok(false);
+        }
+        let list = self.look(true)?.list;
+        Ok(!list.is_some_and(|b| foreign(&b.rows, source)))
+    }
+
+    /// Whether `source`'s `playlist`, open, comes to hold `song` within `within`,
     /// while its rows are fetched.
-    fn rows_hold(&mut self, playlist: &str, song: &Song, within: u64) -> Result<bool, Fault> {
+    fn rows_hold(
+        &mut self,
+        source: Source,
+        playlist: &str,
+        song: &Song,
+        within: u64,
+    ) -> Result<bool, Fault> {
         let held = |l: &Look| {
             same_name(&l.place, playlist)
                 && l.list
                     .as_ref()
+                    .filter(|b| !foreign(&b.rows, source))
                     .is_some_and(|b| row_of(&b.rows, &song.title, &song.artists).is_some())
         };
         Ok(self.shows(within, true, &held)?.is_some())
@@ -712,17 +736,17 @@ impl<K: Keys> MidiHands<K> {
     /// off it and back in the tree — when it is open without the song, as
     /// a playlist is fetched from its service as it opens.
     fn holds(&mut self, source: Source, playlist: &str, song: &Song) -> Result<(), Fault> {
-        let place = self.look(false)?.place;
-        if same_name(&place, playlist) {
-            if self.rows_hold(playlist, song, AFRESH_MS)? {
+        if self.stands_on(source, playlist)? {
+            if self.rows_hold(source, playlist, song, AFRESH_MS)? {
                 return Ok(());
             }
+            let place = self.look(false)?.place;
             self.back_from(&place)?;
             self.walk(1)?;
             self.walk(-1)?;
         }
         self.playlist(source, playlist)?;
-        match self.rows_hold(playlist, song, ROWS_MS)? {
+        match self.rows_hold(source, playlist, song, ROWS_MS)? {
             true => Ok(()),
             false => Err(Fault::NotFound(format!("\"{}\" on {playlist}", song.title))),
         }
@@ -738,7 +762,7 @@ impl<K: Keys> MidiHands<K> {
     pub fn open(&mut self, source: Source, playlist: &str) -> Result<Vec<Row>, Fault> {
         // Taken before going: once there, the old rows read under the new name.
         let before = self.before(playlist);
-        if !same_name(&self.look(false)?.place, playlist) {
+        if !self.stands_on(source, playlist)? {
             self.playlist(source, playlist)?;
         }
         self.fetched(source, playlist, before)
@@ -771,7 +795,7 @@ impl<K: Keys> MidiHands<K> {
                 .list
                 .map(|b| b.rows)
                 .filter(|r| same_name(&l.place, playlist) && !r.is_empty())
-                .filter(|r| before.as_ref() != Some(r));
+                .filter(|r| before.as_ref() != Some(r) && !foreign(r, source));
             match (rows, &last) {
                 (Some(r), Some(was)) if &r == was => {
                     if still >= ROWS_STEADY_MS {
@@ -1654,6 +1678,28 @@ mod tests {
         let r = h.load_target(&t("Spotify/NYE Next/#0"), 2).unwrap();
         assert_eq!(r.title, "The Pact");
         assert_eq!(deck(&h, 2), Some("The Pact"));
+    }
+
+    /// **A playlist is its service's**: with TIDAL's of the same name open,
+    /// Spotify's is gone to for its rows and for a song on both, and TIDAL's
+    /// again after it.
+    #[test]
+    fn a_playlist_is_not_another_services_of_its_name() {
+        let mut h = hands();
+        let of = |title: &str, path: &str| Row {
+            path: path.into(),
+            ..row(title, "Anyma")
+        };
+        h.keys.sources[1].1[2].1 = vec![of("The Pact", "?/spotify:track:s1")];
+        h.keys.sources[2].1[1].1 = vec![of("The Pact", "?/tidal:tracks:1")];
+        let paths = |rows: Vec<Row>| rows.into_iter().map(|r| r.path).collect::<Vec<_>>();
+        let tidal = h.open(Source::Tidal, "NYE Next").unwrap();
+        assert_eq!(paths(tidal), ["?/tidal:tracks:1"]);
+        let spotify = h.open(Source::Spotify, "NYE Next").unwrap();
+        assert_eq!(paths(spotify), ["?/spotify:track:s1"]);
+        let pact = song("The Pact", "Anyma");
+        h.holds(Source::Tidal, "NYE Next", &pact).unwrap();
+        assert_eq!(h.keys.top, 2, "on TIDAL");
     }
 
     /// **A playlist in the tab memory does not hold is reached through the

@@ -34,6 +34,7 @@ use crate::deck::browser::Row;
 use crate::deck::tree::same_name;
 use crate::music::Profile;
 use crate::next::{Source, NAME};
+use crate::rekordbox::mirror::Again;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::load::ready_to_load;
 use crate::rekordbox::scenario::midi_hands::Surveyed;
@@ -287,7 +288,14 @@ impl Effects for SimEffects {
     }
 
     /// The simulated service holds every song already.
-    fn mirror(&self, _job: job::Job, _playlist: String, _kb: PathBuf, done: Done) {
+    fn mirror(
+        &self,
+        _job: job::Job,
+        _playlist: String,
+        _again: Vec<Again>,
+        _kb: PathBuf,
+        done: Done,
+    ) {
         done(Ok("done: 0 of 0 songs are there".into()));
     }
 

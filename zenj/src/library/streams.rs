@@ -17,6 +17,7 @@ use super::matching::same_song;
 use super::store::Library;
 use super::sync::{land, Analysed};
 use crate::music::TrackId;
+use crate::next::Source;
 use crate::rekordbox::anlz::parse;
 use crate::spotify::api::Track;
 use crate::spotify::Spotify;
@@ -44,6 +45,12 @@ pub fn stream_id(path: &str) -> Option<&str> {
     let after = |s: &&str| Some(path.find(*s)? + s.len());
     let at = SERVICES.iter().find_map(after)?;
     Some(&path[at..]).filter(|id| !id.is_empty())
+}
+
+/// The service whose stream a path names; none for a file's.
+pub fn service_of(path: &str) -> Option<Source> {
+    let at = SERVICES.iter().position(|s| path.contains(s))?;
+    Some([Source::Spotify, Source::Tidal][at])
 }
 
 /// Whether a stream's id is TIDAL's, which are numbers; Spotify's are 22
@@ -214,6 +221,9 @@ mod tests {
         assert_eq!(stream_id("C:/Music/a.mp3"), None);
         assert_eq!(stream_id("tidal:tracks:48503967"), Some("48503967"));
         assert!(is_tidal("48503967") && !is_tidal("43r2SAjisIVS2gcTwwWD8N"));
+        assert_eq!(service_of("?/spotify:track:43r2"), Some(Source::Spotify));
+        assert_eq!(service_of("?/tidal:tracks:485"), Some(Source::Tidal));
+        assert_eq!(service_of("D:/music/a.flac"), None);
         assert_eq!(stream_id("spotify:track:"), None);
     }
 

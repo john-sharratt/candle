@@ -131,6 +131,8 @@ pub enum Why {
     Longer,
     /// It is the same mix, and the nearest in length there is.
     Near,
+    /// A person asked for it in the song's place.
+    Asked,
 }
 
 /// The track taken, and the same recording where a longer cut was taken over
@@ -268,7 +270,8 @@ fn tempos_agree(a: Option<f32>, b: Option<f32>) -> bool {
 /// else the same mix, the nearest in length within [`NEAR_MS`]. A track that
 /// another artist leads is no other cut of ours, nor ours by its length
 /// alone, and no more is a remix, or anything when ours is one; of two the same,
-/// the one naming more of our artists is. A track of a
+/// the one naming more of our artists is, then the one with fewer guests that
+/// ours does not name. A track of a
 /// mixed album is none of them, unless ours is one.
 pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
     let (title, v) = (normal(&folded(&ours.title)), Version::of(&ours.title));
@@ -289,7 +292,7 @@ pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
                 .filter(|(c, _)| apart(c) <= ALIKE_MS && led_by(&ours.artist, &c.artist)),
         )
         .map(|(c, _)| *c)
-        .min_by_key(|c| (unnamed(ours, c), apart(c)));
+        .min_by_key(|c| (unnamed(ours, c), unnamed(c, ours), apart(c)));
     let radio = v.says(&["radio"]);
     let longer = of_mix()
         .filter(|_| !v.says(&["extended"]))
@@ -318,6 +321,27 @@ pub fn choose<'a>(ours: &Cut, cuts: &'a [Cut]) -> Option<Taken<'a>> {
             why: Why::Near,
             same: None,
         })
+}
+
+/// Which of `cuts` is the track `title` of `artist`, asked for in the place of
+/// `ours`: of that mix and no other; of several, the one titled as asked,
+/// then with the fewest guests not named, then the nearest ours in length.
+pub fn asked_for<'a>(ours: &Cut, artist: &str, title: &str, cuts: &'a [Cut]) -> Option<&'a Cut> {
+    let want = Cut {
+        title: title.into(),
+        artist: artist.into(),
+        ..ours.clone()
+    };
+    let (bare, v) = (normal(&folded(title)), Version::of(title));
+    cuts.iter()
+        .filter(|c| normal(&folded(&c.title)) == bare && artists_agree(artist, &c.artist))
+        .map(|c| (c, Version::of(&c.title)))
+        .filter(|(_, w)| w.mix == v.mix && w.mixed() == v.mixed())
+        .min_by_key(|(c, w)| {
+            let apart = c.length_ms.abs_diff(ours.length_ms);
+            (w.said != v.said, unnamed(c, &want), apart)
+        })
+        .map(|(c, _)| c)
 }
 
 /// Whether `title` says it is an extended cut, so no longer one is looked
@@ -407,6 +431,48 @@ mod tests {
         let long = cut("Song (Extended Mix)", "A", 300);
         let longer = [cut("Song (Extended Mix)", "A", 400), long.clone()];
         assert_eq!(taken(&long, &longer), Some((long.path.clone(), Why::Same)));
+    }
+
+    /// **The song itself is taken before one made again with guests** that ours
+    /// does not name, a second nearer in length as it is; with no other there,
+    /// that one is, as a catalogue may name a guest where ours leaves one out.
+    #[test]
+    fn the_song_itself_is_before_its_guests() {
+        let ours = cut("Shivers", "Ed Sheeran", 207);
+        let cuts = [
+            cut(
+                "Shivers (feat. Jessi & SUNMI)",
+                "Ed Sheeran, Jessi, SUNMI",
+                207,
+            ),
+            cut("Shivers", "Ed Sheeran", 208),
+        ];
+        assert_eq!(taken(&ours, &cuts), Some(("Shivers|208".into(), Why::Same)));
+        assert_eq!(
+            taken(&ours, &cuts[..1]),
+            Some(("Shivers (feat. Jessi & SUNMI)|207".into(), Why::Same))
+        );
+    }
+
+    /// **A track asked for by name is that one**, at whatever length: not
+    /// another's remix of it, and before a cut titled otherwise.
+    #[test]
+    fn a_track_asked_for_is_taken_by_its_name() {
+        let ours = cut("Jump Around - 30 Years Remaster", "House Of Pain", 219);
+        let cuts = [
+            cut("Jump Around (Pete Rock Remix)", "House Of Pain", 219),
+            cut("Jump Around (Remastered)", "House Of Pain", 217),
+            cut("Jump Around", "House Of Pain", 214),
+            cut("Jump Around", "Someone Else", 219),
+        ];
+        let of =
+            |title: &str| asked_for(&ours, "House Of Pain", title, &cuts).map(|c| c.path.as_str());
+        assert_eq!(of("Jump Around"), Some("Jump Around|214"));
+        assert_eq!(
+            of("Jump Around (Pete Rock Remix)"),
+            Some("Jump Around (Pete Rock Remix)|219")
+        );
+        assert_eq!(of("Shamrocks"), None);
     }
 
     /// **A longer cut at another tempo is another version, and one past

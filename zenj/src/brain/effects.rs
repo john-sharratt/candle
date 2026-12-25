@@ -30,7 +30,7 @@ use crate::library::Library;
 use crate::music::Profile;
 use crate::next::{Next, Source};
 use crate::rekordbox::hands_lock::{take, WAIT};
-use crate::rekordbox::mirror::{self, mirror, Mirror, Placed};
+use crate::rekordbox::mirror::{self, mirror, Again, Mirror, Placed};
 use crate::rekordbox::scenario::clearing::Clearing;
 use crate::rekordbox::scenario::eyes::Memory;
 use crate::rekordbox::scenario::goal::Song;
@@ -98,8 +98,9 @@ pub trait Effects: Send + Sync {
     fn study(&self, what: Studied, first: Vec<Song>, done: Done);
     /// Spotify's `playlist` mirrored on `job`'s source, song by song
     /// (`rekordbox::mirror`), the lengths of its songs those the knowledge
-    /// base at `kb` has; `done` with what came of it, hours later.
-    fn mirror(&self, job: Job, playlist: String, kb: PathBuf, done: Done);
+    /// base at `kb` has, and those of `again` matched afresh; `done` with what
+    /// came of it, hours later.
+    fn mirror(&self, job: Job, playlist: String, again: Vec<Again>, kb: PathBuf, done: Done);
     /// ZenJ's library as `source` has it (`library::stand_ins`), and the
     /// next tracks loaded from there; `done` with it.
     fn serve(&self, source: Source, done: Serving);
@@ -358,7 +359,7 @@ impl Effects for World {
         });
     }
 
-    fn mirror(&self, job: Job, playlist: String, kb: PathBuf, done: Done) {
+    fn mirror(&self, job: Job, playlist: String, again: Vec<Again>, kb: PathBuf, done: Done) {
         let mut desk = MirrorDesk {
             deck: 1,
             job,
@@ -369,7 +370,7 @@ impl Effects for World {
         };
         thread::spawn(move || {
             let kept = Mirror::load(&desk.kept);
-            done(kept.and_then(|m| mirror(&mut desk, m)));
+            done(kept.and_then(|m| mirror(&mut desk, m, &again)));
         });
     }
 
