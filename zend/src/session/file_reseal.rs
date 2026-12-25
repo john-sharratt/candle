@@ -15,7 +15,6 @@
 
 use std::collections::HashSet;
 
-use candle_conversation::files::FileUnit;
 use serde::Serialize;
 
 use super::*;
@@ -23,8 +22,7 @@ use crate::calibrate::failures;
 use crate::calibrate::review::{review, Review};
 use crate::calibrate::run::MARKER_KEY;
 use crate::calibrate::spec::CalibrateSpec;
-use crate::files::crowded_reseal::retire_for_reseal;
-use crate::files::records;
+use crate::files::crowded_reseal::retire_path;
 use crate::layers::keys::SUBJECT_KEY;
 
 /// Why a named file's members are retired, as the log records it.
@@ -151,7 +149,10 @@ impl ZendSession {
             })
             .collect();
         let mut out = Vec::with_capacity(paths.len());
-        for path in paths {
+        // A path named twice is retired once: by the second a pass can have
+        // sealed it again.
+        let mut named: HashSet<&str> = HashSet::with_capacity(paths.len());
+        for path in paths.iter().filter(|p| named.insert(p.as_str())) {
             let mut done = FileResealed {
                 path: path.clone(),
                 records: 0,
@@ -159,10 +160,13 @@ impl ZendSession {
                 calibrations: 0,
                 failures: 0,
             };
-            for record in records::of_path(conversation, path)
-                .into_iter()
-                .filter(|r| r.unit == FileUnit::File)
-            {
+            let retired = match retire_path(conversation, path, WHY) {
+                Ok(retired) => retired,
+                Err(e) => return Some(Err(e)),
+            };
+            done.records = retired.records.len();
+            done.streams = retired.streams;
+            for record in &retired.records {
                 for c in &record.chunks {
                     let unit = format!("{}#{}-{}", record.content_key, c.lines.first, c.lines.last);
                     if failures::recorded(conversation, &unit).is_some() {
@@ -172,11 +176,6 @@ impl ZendSession {
                         done.failures += 1;
                     }
                 }
-                match retire_for_reseal(conversation, &record, WHY) {
-                    Ok(n) => done.streams += n,
-                    Err(e) => return Some(Err(e)),
-                }
-                done.records += 1;
             }
             let one: HashSet<&str> = HashSet::from([path.as_str()]);
             for tl in calibrations_of(&subjects, &one) {

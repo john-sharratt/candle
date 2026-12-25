@@ -13,6 +13,7 @@
 use super::*;
 use crate::persistence::resume::grid_gap;
 use crate::scheduler::restore_split::RestoreSplit;
+use crate::substrate::StandingGeneration;
 
 impl Scheduler {
     /// Install a persisted section as a **cold-marker** — `cold = Some`,
@@ -408,7 +409,9 @@ impl Scheduler {
                 let mut run = PrefixRun::new(n_layers);
                 // Prefix sections whose stored layers disagree, retired below
                 // once the read guard is gone — retiring takes the write lock.
-                let mut skewed: Vec<(SectionId, StreamId, &str)> = Vec::new();
+                // Each with the generation its copy was sealed in, while that
+                // stands: a section sealed again since is not the one at fault.
+                let mut skewed: Vec<(SectionId, (StreamId, StandingGeneration), &str)> = Vec::new();
                 // Each piece as placed: the position the K/V should reach past
                 // it, and where the index stands after it — read back only
                 // when the two disagree at the end.
@@ -465,10 +468,8 @@ impl Scheduler {
                         // rebuild replaces it, say nothing more.
                         let stored_tokens = sealed.iter().map(|s| s.token_count).max().unwrap_or(0);
                         let lost = source[0].token_count < stored_tokens;
-                        let retire = lost.then(|| view.section_stream(prefix_id));
-                        if let Some(stream) =
-                            retire.flatten().filter(|s| !view.is_section_tombstoned(*s))
-                        {
+                        let retire = lost.then(|| view.section_sealed_in(prefix_id));
+                        if let Some(sealed_in) = retire.flatten() {
                             tracing::warn!(
                                 section = prefix_id.raw(),
                                 stored_tokens,
@@ -479,7 +480,7 @@ impl Scheduler {
                             );
                             skewed.push((
                                 prefix_id,
-                                stream,
+                                sealed_in,
                                 "layers sealed with different token windows",
                             ));
                         }
@@ -494,14 +495,12 @@ impl Scheduler {
                             source[0].token_count,
                             lost.then_some(stored_tokens),
                         );
-                        if let Some(stream) = misfit
-                            .then(|| view.section_stream(prefix_id))
-                            .flatten()
-                            .filter(|s| !view.is_section_tombstoned(*s))
+                        if let Some(sealed_in) =
+                            misfit.then(|| view.section_sealed_in(prefix_id)).flatten()
                         {
                             skewed.push((
                                 prefix_id,
-                                stream,
+                                sealed_in,
                                 "index page sealed over another width than its K/V",
                             ));
                         }
@@ -512,8 +511,10 @@ impl Scheduler {
                         );
                     }
                 }
-                for (section, stream, why) in skewed {
-                    if let Err(e) = conversation.retire_section_generation(stream, why) {
+                for (section, (stream, generation), why) in skewed {
+                    if let Err(e) =
+                        conversation.retire_section_generations(stream, &[generation], why)
+                    {
                         tracing::warn!(
                             "prepare_section_ingest: prefix section {} could not be retired: {e}",
                             section.raw()

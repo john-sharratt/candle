@@ -8,7 +8,7 @@
 //! the live records' members (`Conversation::kb_pool`), so they cost nothing
 //! there; this ends their persisted generations, so segment maintenance can
 //! reclaim their bytes. Each is retired as a rebuild is
-//! ([`Conversation::retire_section_generation`]): a conversation still reading
+//! ([`Conversation::retire_section_generations`]): a conversation still reading
 //! one keeps its resident copy.
 //!
 //! **What is never swept.** A member is sealed before its record is written,
@@ -36,7 +36,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::Conversation;
-use candle_conversation::substrate::UnrecordedMembers;
+use candle_conversation::substrate::{StandingGeneration, UnrecordedMembers};
 
 use crate::ingest_report::IngestReport;
 
@@ -91,18 +91,25 @@ pub fn records_whole(report: Option<&IngestReport>, backlog_empty: bool) -> bool
 /// retired.
 pub fn sweep(conversation: &Conversation, now_ms: u64, whole: bool) -> Result<usize, Refusal> {
     let cutoff = now_ms.saturating_sub(DECLARED_GRACE.as_millis() as u64);
-    let (found, recorded) = {
-        let view = conversation.read();
-        (
-            view.unrecorded_member_streams(cutoff),
-            view.recorded_section_streams().len(),
-        )
-    };
+    // One view for what is unrecorded and what it stands as: a member sealed
+    // again while the sweep retires keeps its new generation.
+    let view = conversation.read();
+    let found = view.unrecorded_member_streams(cutoff);
+    let recorded = view.recorded_section_streams().len();
     let streams = sweepable(&found, recorded, whole)?;
+    let seen: Vec<(StreamId, Vec<StandingGeneration>)> = streams
+        .iter()
+        .map(|&stream| (stream, view.section_generations(stream)))
+        .collect();
+    drop(view);
     let mut retired = 0;
-    for &stream in streams {
-        match conversation.retire_section_generation(stream, "no live file record names it") {
-            Ok(()) => retired += 1,
+    for (stream, generations) in seen {
+        match conversation.retire_section_generations(
+            stream,
+            &generations,
+            "no live file record names it",
+        ) {
+            Ok(ended) => retired += usize::from(ended > 0),
             Err(e) => tracing::warn!(
                 target: "zend::files",
                 stream = stream.0,

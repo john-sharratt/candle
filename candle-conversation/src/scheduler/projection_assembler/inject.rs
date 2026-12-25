@@ -27,6 +27,9 @@ pub(super) fn inject_sealed_section(
     // The page is keyed by the section's content address: `sid` is this
     // substrate's schema's own id, and names another section in a tenant's.
     let stream = ctx.conversation.read().section_stream(sid);
+    // What a fault found in this copy ends: the generation it was sealed in,
+    // while it stands.
+    let sealed_in = ctx.conversation.read().section_sealed_in(sid);
     let page = stream.and_then(|s| ctx.section_positional.get(s)).cloned();
     let sealed = match sealed {
         Some(s) => s,
@@ -59,29 +62,29 @@ pub(super) fn inject_sealed_section(
     // stored layers disagree, so every slot that borrows it gets the common
     // prefix and the stored record never improves. Ending its generation makes
     // the next request for the section prefill it fresh; this copy keeps serving
-    // until then. Once ended, later borrows of the same copy say nothing more.
+    // until then. Once ended, later borrows of the same copy say nothing more —
+    // and a copy whose stream was sealed again since ends nothing: the
+    // generation that stands there is not the one the fault is in.
     if injected.was_cut() {
-        if let Some(stream) = stream {
-            let retired = ctx.conversation.read().is_section_tombstoned(stream);
-            if !retired {
-                report_cut(
-                    &what,
-                    parent_id,
-                    &sealed,
-                    &injected,
-                    "ending its generation so the next request prefills it fresh",
+        if let Some((stream, generation)) = sealed_in {
+            report_cut(
+                &what,
+                parent_id,
+                &sealed,
+                &injected,
+                "ending its generation so the next request prefills it fresh",
+            );
+            if let Err(e) = ctx.conversation.retire_section_generations(
+                stream,
+                &[generation],
+                "layers sealed with different token windows",
+            ) {
+                tracing::warn!(
+                    "apply_projection: section {} could not be retired: {e}",
+                    sid.raw()
                 );
-                if let Err(e) = ctx
-                    .conversation
-                    .retire_section_generation(stream, "layers sealed with different token windows")
-                {
-                    tracing::warn!(
-                        "apply_projection: section {} could not be retired: {e}",
-                        sid.raw()
-                    );
-                }
             }
-        } else {
+        } else if stream.is_none() || ctx.conversation.is_section_transient(sid) {
             report_cut(
                 &what,
                 parent_id,
@@ -148,18 +151,22 @@ pub(super) fn inject_sealed_section(
                 false
             }
             Err(e) => {
-                let retired = stream.is_some_and(|s| {
-                    ctx.conversation.read().is_section_tombstoned(s)
-                        || ctx
-                            .conversation
-                            .retire_section_generation(s, "its index page cannot be read")
-                            .is_ok()
-                });
+                let ended = match sealed_in {
+                    Some((stream, generation)) => ctx
+                        .conversation
+                        .retire_section_generations(
+                            stream,
+                            &[generation],
+                            "its index page cannot be read",
+                        )
+                        .map_err(ConversationError::Model)?,
+                    None => 0,
+                };
                 tracing::warn!(
                     slot = parent_id.0,
-                    retired,
+                    ended,
                     "apply_projection: section {} index page refused ({e}) — placed as a gap; \
-                     its generation ended so the next request prefills it fresh",
+                     the generation it was sealed in ends, so the next request prefills it fresh",
                     sid.raw()
                 );
                 true

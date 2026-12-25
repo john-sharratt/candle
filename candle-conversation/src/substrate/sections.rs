@@ -213,6 +213,8 @@ impl Substrate {
             block_range: (0, 0),
             tokens,
             residence,
+            generation: self.resolved_generation(stream_id),
+            shared: self.is_shared_section_stream(stream_id),
         };
         let prev = self
             .sections
@@ -251,6 +253,8 @@ impl Substrate {
             block_range: (0, 0),
             tokens,
             residence,
+            generation: self.resolved_generation(stream_id),
+            shared: self.is_shared_section_stream(stream_id),
         };
         let prev = self
             .sections
@@ -376,22 +380,28 @@ impl Substrate {
         self.sections
             .values()
             .filter_map(|entry| {
-                let slot = self.residences.get(entry.residence);
-                if !Self::section_cold_pending(slot) {
+                if !self.section_cold_pending(entry) {
                     return None;
                 }
+                let slot = self.residences.get(entry.residence);
                 slot.hot()
                     .map(|hot| (entry.residence, slot.stream_id, hot.to_vec()))
             })
             .collect()
     }
 
-    /// Whether a section residence awaits its redo-log write.
-    pub(super) fn section_cold_pending(slot: &Residence) -> bool {
+    /// Whether a section entry awaits its redo-log write.
+    ///
+    /// Not one of a generation that was retired and sealed again before it was
+    /// written: its chunks would go out under the stream's new generation, over
+    /// the bytes that replaced them.
+    pub(super) fn section_cold_pending(&self, entry: &SectionEntryData) -> bool {
+        let slot = self.residences.get(entry.residence);
         slot.has_hot()
             && !slot.has_cold()
             && slot.stream_id != StreamId::default()
             && !slot.has_flag(PENDING_QUANTIZE)
+            && !self.is_of_a_replaced_generation(entry)
     }
 
     /// Count of section residences awaiting their redo-log write — the COUNT
@@ -401,7 +411,7 @@ impl Substrate {
     pub fn pending_section_cold_count(&self) -> usize {
         self.sections
             .values()
-            .filter(|entry| Self::section_cold_pending(self.residences.get(entry.residence)))
+            .filter(|entry| self.section_cold_pending(entry))
             .count()
     }
 
@@ -422,6 +432,25 @@ impl Substrate {
     /// and persist them.
     pub fn clear_section_pending_quantize(&self, residence: ResidenceIndex) {
         self.residences.get(residence).clear_flag(PENDING_QUANTIZE);
+    }
+
+    /// End a section residence's quantize: install `quantized`, made from
+    /// `native`, and let the persistence thread write whatever the residence
+    /// holds. Returns whether `quantized` was installed.
+    ///
+    /// **The quantize is over either way.** A residence that no longer holds
+    /// `native` keeps the copy it has, and no drain owes it another: left
+    /// flagged, that copy would never be written, and the section would be
+    /// neither searched nor restored.
+    pub fn settle_section_quantize(
+        &self,
+        residence: ResidenceIndex,
+        native: &Arc<HotKv>,
+        quantized: Vec<SealedSequence>,
+    ) -> bool {
+        let installed = self.replace_section_hot(residence, native, quantized);
+        self.clear_section_pending_quantize(residence);
+        installed
     }
 
     pub fn set_section_block_range(

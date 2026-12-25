@@ -26,6 +26,7 @@ use candle_conversation::projection::Conversation;
 
 use super::lead::listing_paths;
 use super::records;
+use crate::code_read::file_claim::claim;
 
 /// Whether `line` of the listing of `folder` — repository-relative, ending in
 /// `/`, empty for the repository's root — is a summary line as
@@ -80,28 +81,52 @@ pub fn led_by_crowded<'a>(
         .collect()
 }
 
-/// Retire `record` for its seal again, `why` naming the reason: end the
-/// persisted generation of every member's stream, then retire the record. The
-/// streams retired.
-pub fn retire_for_reseal(
+/// What retiring a path for its seal again retired.
+#[derive(Debug, Default)]
+pub struct RetiredPath {
+    /// Its file records, one per version the knowledge base held.
+    pub records: Vec<FileRecord>,
+    /// The member streams whose generations it ended, each once: two versions
+    /// share the members of their common head.
+    pub streams: usize,
+}
+
+/// Retire the file `path` for its seal again, `why` naming the reason: end the
+/// persisted generations of every member's stream, then retire each record.
+///
+/// **While no pass seals it**: the path is claimed from the records read to
+/// the last retired (`code_read::file_claim`), so what is retired is what
+/// stands, and a seal that was under way is retired whole with its record.
+pub fn retire_path(
     conversation: &Conversation,
-    record: &FileRecord,
+    path: &str,
     why: &str,
-) -> anyhow::Result<usize> {
-    for chunk in &record.chunks {
-        conversation
-            .retire_section_generation(section_stream_id(chunk.member.address), why)
-            .map_err(|e| anyhow::anyhow!("retiring a member of {}: {e}", record.path))?;
+) -> anyhow::Result<RetiredPath> {
+    let _claim = claim(path);
+    let mut retired = RetiredPath::default();
+    for record in records::of_path(conversation, path)
+        .into_iter()
+        .filter(|r| r.unit == FileUnit::File)
+    {
+        for chunk in &record.chunks {
+            let ended = conversation
+                .retire_section_generation(section_stream_id(chunk.member.address), why)
+                .map_err(|e| anyhow::anyhow!("retiring a member of {path}: {e}"))?;
+            retired.streams += usize::from(ended > 0);
+        }
+        records::retire(conversation, &record)?;
+        retired.records.push(record);
     }
-    records::retire(conversation, record)?;
-    Ok(record.chunks.len())
+    Ok(retired)
 }
 
 #[cfg(test)]
 mod tests {
     use candle_conversation::files::{ChunkRecord, LineSpan, MemberRef};
     use candle_conversation::persistence::content_hash::ContentHash;
-    use candle_conversation::persistence::streams::ContentAddress;
+    use candle_conversation::persistence::streams::{ContentAddress, StreamId};
+    use std::thread;
+    use std::time::Duration;
 
     use super::*;
 
@@ -207,17 +232,58 @@ mod tests {
         );
     }
 
-    /// **Retiring a file retires its record**: the ingest finds it unsealed.
+    /// Declare `record`'s one member, as its seal does.
+    fn declare(conversation: &Conversation, record: &FileRecord) -> StreamId {
+        conversation
+            .declare_section_stream(record.chunks[0].member.address, "shared/files/a@b#1-1")
+            .unwrap()
+    }
+
+    /// **Retiring a file retires every version's record and each member once**:
+    /// two versions sharing their one member end it once, and leave no unnamed
+    /// end behind for the second.
     #[test]
-    fn retiring_a_file_retires_its_record() {
+    fn retiring_a_file_retires_its_records_and_each_member_once() {
         let conversation = Conversation::new();
         let file = record("journals/imports/claude-ai/a.md", FileUnit::File);
-        records::put(&conversation, &file).unwrap();
-        assert_eq!(records::of_path(&conversation, &file.path).len(), 1);
-        assert_eq!(
-            retire_for_reseal(&conversation, &file, "a test").unwrap(),
-            1
-        );
+        let other = FileRecord {
+            content_key: "v8:journals/imports/claude-ai/a.md@c".into(),
+            blob: "c".into(),
+            ..file.clone()
+        };
+        let stream = declare(&conversation, &file);
+        for r in [&file, &other] {
+            records::put(&conversation, r).unwrap();
+        }
+        let retired = retire_path(&conversation, &file.path, "a test").unwrap();
+        assert_eq!(retired.records, vec![file.clone(), other]);
+        assert_eq!(retired.streams, 1);
         assert!(records::of_path(&conversation, &file.path).is_empty());
+        let view = conversation.read();
+        assert!(view.is_section_tombstoned(stream));
+        assert_eq!(view.ended_unstamped_sections().count(), 0);
+    }
+
+    /// **A reseal waits out the seal under way and retires what it wrote**:
+    /// begun while a pass holds the path, it finds the record the pass then
+    /// writes, and leaves no live record over a member it ended.
+    #[test]
+    fn a_reseal_waits_out_a_seal_under_way() {
+        let conversation = Conversation::new();
+        let file = record("claim-test/reseal.md", FileUnit::File);
+        let sealing = claim(&file.path);
+        let resealing = thread::spawn({
+            let (conversation, path) = (conversation.clone(), file.path.clone());
+            move || retire_path(&conversation, &path, "a test").unwrap()
+        });
+        thread::sleep(Duration::from_millis(100));
+        let stream = declare(&conversation, &file);
+        records::put(&conversation, &file).unwrap();
+        drop(sealing);
+
+        let retired = resealing.join().unwrap();
+        assert_eq!((retired.records.len(), retired.streams), (1, 1));
+        assert!(records::of_path(&conversation, &file.path).is_empty());
+        assert!(conversation.read().is_section_tombstoned(stream));
     }
 }

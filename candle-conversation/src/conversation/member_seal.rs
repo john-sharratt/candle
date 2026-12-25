@@ -34,7 +34,7 @@ use std::collections::HashSet;
 use super::prefix_state::{chain_on, continue_state, state_after};
 use super::{alloc_scratch_slot_on, Sequence};
 use crate::error::ConversationError;
-use crate::files::{files_owner, member_stream_name, KNOWLEDGE_BAND};
+use crate::files::{member_stream_name, KNOWLEDGE_BAND};
 use crate::persistence::content_hash::{
     boundary_member_prefix, hash_tokens, section_stream_id, shared_section_prefix, ContentChain,
     ContentHash,
@@ -367,6 +367,24 @@ impl Sequence {
         Ok(out)
     }
 
+    /// Name each of `members` as the knowledge base's, and let go of the
+    /// sections the names held before, here and in the scheduler's tables.
+    pub(super) fn register_members<'a>(
+        &self,
+        members: impl IntoIterator<Item = (&'a str, SectionId)>,
+    ) {
+        let replaced: Vec<SectionId> = members
+            .into_iter()
+            .filter_map(|(name, section)| self.substrate.register_member(name, section))
+            .collect();
+        if !replaced.is_empty() {
+            let _ = self.scheduler_tx.send(SchedulerRequest::RetireSections {
+                conversation: self.substrate.clone(),
+                sections: replaced,
+            });
+        }
+    }
+
     /// Seal one member after `before`, starting from `handed` when the member
     /// just before it was prefilled here; returns it and the state its
     /// prefill ended on.
@@ -412,10 +430,7 @@ impl Sequence {
             .ok_or_else(|| ConversationError::Other("owned section ids are exhausted".into()))?;
         // Named only once it holds its K/V: a member whose seal fails leaves
         // no name resolving to an empty section.
-        let register = || {
-            self.substrate
-                .register_owned_section(files_owner(), &spec.name, section)
-        };
+        let register = || self.register_members([(spec.name.as_str(), section)]);
         let member = SealedMember {
             section,
             stream,

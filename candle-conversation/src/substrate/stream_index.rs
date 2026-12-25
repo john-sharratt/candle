@@ -161,6 +161,18 @@ impl StreamIndex {
             .map(|rt| &**rt)
     }
 
+    /// Every writer's stream of the id `stream_id`, by writer.
+    pub fn writers_of(
+        &self,
+        stream_id: StreamId,
+    ) -> impl Iterator<Item = (u64, &StreamRuntime)> + '_ {
+        self.streams
+            .get(&stream_id)
+            .into_iter()
+            .flat_map(|writers| writers.iter())
+            .map(|(writer, rt)| (*writer, &**rt))
+    }
+
     /// One writer's stream, created empty if the index has none — unshared for
     /// editing, so an older version keeps the stream as it was.
     pub fn entry(&mut self, key: StreamKey) -> &mut StreamRuntime {

@@ -3,13 +3,13 @@
 //! `DELETE`, retired so the ingest's next pass seals them again behind the
 //! listings as they now read (`files::crowded_reseal`).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use candle_conversation::files::FileUnit;
 
 use super::*;
 use crate::api::substrate::CrowdedListings;
-use crate::files::crowded_reseal::{led_by_crowded, listing_is_crowded, retire_for_reseal};
+use crate::files::crowded_reseal::{led_by_crowded, listing_is_crowded, retire_path};
 use crate::files::{records, unit_sections};
 
 impl ZendSession {
@@ -42,9 +42,10 @@ impl ZendSession {
         let led = led_by_crowded(&all, &crowded);
         let mut retired_streams = 0;
         if retire {
-            for record in &led {
-                match retire_for_reseal(conversation, record, "sealed behind a crowded listing") {
-                    Ok(n) => retired_streams += n,
+            let paths: BTreeSet<&str> = led.iter().map(|r| r.path.as_str()).collect();
+            for path in paths {
+                match retire_path(conversation, path, "sealed behind a crowded listing") {
+                    Ok(retired) => retired_streams += retired.streams,
                     Err(e) => return Some(Err(e)),
                 }
             }

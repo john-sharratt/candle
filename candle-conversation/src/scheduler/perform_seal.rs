@@ -312,8 +312,8 @@ impl Scheduler {
                         // whose head_dim the palette4 path doesn't support)
                         // must not abort the turn seal.
                         if let Err(e) = self.quantize_pending_sections(&conversation) {
-                            // The failed batch was this substrate's alone and has
-                            // left the queue; every other substrate's stays.
+                            // The failed batch was this substrate's alone and stays
+                            // owed, drained again at its next turn's seal.
                             tracing::warn!(
                                 "turn-seal section quantize drain failed (seal continues): {e}"
                             );

@@ -226,8 +226,9 @@ own. Owners come from the conversations the substrate holds at start and from
 every journal carried since, for a day after the last.
 
 The sweep runs only after a pass that found every due run sealed, with none
-still sealing, so the current set it spares is whole. It retires by ending the generation
-(`retire_section_generation`), which leaves a resident copy serving.
+still sealing, so the current set it spares is whole. It retires by ending the generations it
+found each stream in (`retire_section_generations`), which leaves a resident copy serving, and
+a run sealed again meanwhile standing.
 
 ## 8. Tests
 

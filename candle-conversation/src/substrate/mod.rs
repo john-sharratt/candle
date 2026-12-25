@@ -50,12 +50,16 @@ pub mod kv_census;
 mod label_records;
 mod located;
 mod lock;
+mod member_entries;
 #[cfg(test)]
 mod order_independence_tests;
 pub mod pcoll;
 mod pending;
 mod replicated_state;
 pub mod residence;
+mod section_generations;
+#[cfg(test)]
+mod section_reseal_tests;
 mod stamps;
 mod stream_index;
 mod supersession;
@@ -133,6 +137,7 @@ pub use pending::PendingGauge;
 use pending::{PendingChild, PendingChildren};
 pub use residence::{HotKv, Residence, ResidenceGauge, ResidenceSlab};
 use residence::{COLD_PENDING, EVICT_WHEN_COLD, NO_COLD_PERSIST, PENDING_QUANTIZE, SPLICE_SOURCE};
+pub use section_generations::StandingGeneration;
 use stamps::{take, take_keyed};
 pub use stamps::{StreamIds, TimelineIds};
 use stream_index::{Declared, StreamIndex};

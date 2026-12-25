@@ -16,12 +16,13 @@
 //! members the records this seal replaced named, and each is released only if
 //! no live record names it now, so a member two versions share stays.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use candle_conversation::files::FileRecord;
 use candle_conversation::persistence::content_hash::section_stream_id;
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::Conversation;
+use candle_conversation::substrate::StandingGeneration;
 
 /// The member streams `replaced` named that no stream of `recorded` — every
 /// live record's members — is, each once, in the records' order.
@@ -38,15 +39,41 @@ pub fn released(replaced: &[FileRecord], recorded: &HashSet<StreamId>) -> Vec<St
     out
 }
 
+/// The generations each member stream stands in, by stream.
+pub type Standing = HashMap<StreamId, Vec<StandingGeneration>>;
+
+/// What the members of `records` stand as now: read before a file is sealed
+/// again, so that what replaces them releases these and no later seal of the
+/// same member, here or on another member of the cluster.
+pub fn standing(conversation: &Conversation, records: &[FileRecord]) -> Standing {
+    let view = conversation.read();
+    records
+        .iter()
+        .flat_map(|r| &r.chunks)
+        .map(|c| section_stream_id(c.member.address))
+        .map(|stream| (stream, view.section_generations(stream)))
+        .collect()
+}
+
 /// Retire the member streams of `replaced` that no live record of
-/// `conversation` names, once the record replacing them is written. How many
-/// were retired.
-pub fn retire(conversation: &Conversation, path: &str, replaced: &[FileRecord]) -> usize {
+/// `conversation` names, once the record replacing them is written, each in
+/// the generations `standing` read it in. How many were retired.
+pub fn retire(
+    conversation: &Conversation,
+    path: &str,
+    replaced: &[FileRecord],
+    standing: &Standing,
+) -> usize {
     let recorded = conversation.read().recorded_section_streams();
     let mut retired = 0;
     for stream in released(replaced, &recorded) {
-        match conversation.retire_section_generation(stream, "replaced by the file's new seal") {
-            Ok(()) => retired += 1,
+        let seen = standing.get(&stream).map_or(&[][..], Vec::as_slice);
+        match conversation.retire_section_generations(
+            stream,
+            seen,
+            "replaced by the file's new seal",
+        ) {
+            Ok(ended) => retired += usize::from(ended > 0),
             Err(e) => tracing::warn!(
                 target: "zend::code_read::ingest",
                 file = %path,
@@ -127,5 +154,36 @@ mod tests {
             vec![streams(&old)[1]]
         );
         assert!(released(from_ref(&new), &recorded).is_empty());
+    }
+
+    /// **A member sealed again since the replaced record was read stays**: of
+    /// two replaced members, the one still in the generation read is retired,
+    /// and the one retired and declared again meanwhile stands.
+    #[test]
+    fn a_member_sealed_again_since_is_not_released() {
+        let conversation = Conversation::new();
+        let old = record("aa", 1, &[2, 3]);
+        let declare = |i: usize| {
+            conversation
+                .declare_section_stream(
+                    old.chunks[i].member.address,
+                    "shared/files/candle/a.rs@aa#1-3",
+                )
+                .unwrap()
+        };
+        let (kept, gone) = (declare(0), declare(1));
+        let seen = standing(&conversation, from_ref(&old));
+        conversation
+            .retire_section_generation(kept, "resealed elsewhere")
+            .unwrap();
+        declare(0);
+
+        assert_eq!(
+            retire(&conversation, "candle/a.rs", from_ref(&old), &seen),
+            1
+        );
+        let view = conversation.read();
+        assert!(!view.is_section_tombstoned(kept));
+        assert!(view.is_section_tombstoned(gone));
     }
 }

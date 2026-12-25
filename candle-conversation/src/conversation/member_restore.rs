@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 use super::prefix_state::chain_on;
 use super::{MembersPrefix, Sequence};
 use crate::error::ConversationError;
-use crate::files::files_owner;
 use crate::persistence::content_hash::{
     hash_tokens, section_stream_id, shared_section_prefix, ContentChain,
 };
@@ -157,15 +156,19 @@ impl Sequence {
         let mut whole = Vec::with_capacity(chains.len());
         for (chain, walk) in chains.iter().zip(walks) {
             let restored = walk.alive && walk.installed.len() == chain.members.len();
-            for (member, &section) in chain.members.iter().zip(&walk.installed) {
-                self.substrate
-                    .register_owned_section(files_owner(), &member.name, section);
-                if !restored {
-                    // A member's stream is shared: releasing its entry ends
-                    // nothing on disk.
-                    self.substrate
-                        .release_owned_section(files_owner(), section)
-                        .map_err(ConversationError::Model)?;
+            if restored {
+                self.register_members(
+                    chain
+                        .members
+                        .iter()
+                        .map(|m| m.name.as_str())
+                        .zip(walk.installed),
+                );
+            } else {
+                // Never named, so a copy an earlier seal named serves on until
+                // the pass seals the file.
+                for section in walk.installed {
+                    self.substrate.release_member(section);
                 }
             }
             whole.push(restored);
