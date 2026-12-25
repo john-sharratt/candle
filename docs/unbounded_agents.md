@@ -1862,17 +1862,17 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 
 [55] Dai, Q., Heinzerling, B., Inui, K. (2024). **Representational Analysis of Binding in Language Models.** EMNLP 2024. https://aclanthology.org/2024.emnlp-main.967/
 
-[56] Yang, J., Hou, B., et al. (2025). **KVLink: Accelerating Large Language Models via Efficient KV Cache Reuse.** NeurIPS 2025. https://arxiv.org/abs/2502.16002
+[56] Yang, J., Hou, B., Wei, W., Bao, Y., Chang, S. (2025). **KVLink: Accelerating Large Language Models via Efficient KV Cache Reuse.** NeurIPS 2025. https://arxiv.org/abs/2502.16002
 
 [57] Chen, C., Zhang, G. L., Yin, X., Zhuo, C., Li, B., Schlichtmann, U. (2026). **KV Packet: Recomputation-Free Context-Independent KV Caching for LLMs.** NeurIPS 2026. https://arxiv.org/abs/2604.13226
 
-[58] **Construct Before You Repair: Surrogate Contexts for Non-Prefix KV Cache Reuse.** (2026). arXiv:2612.32638. https://arxiv.org/abs/2612.32638
+[58] Zhong, Y., Pang, J., Ching, C.-W., Kim, C., Zhang, R., Qian, C., Hu, L. (2026). **Construct Before You Repair: Surrogate Contexts for Non-Prefix KV Cache Reuse.** ICLR 2027. https://arxiv.org/abs/2612.32638
 
-[59] **CacheClip: Accelerating RAG with Effective KV Cache Reuse.** (2025). arXiv:2510.10129. https://arxiv.org/abs/2510.10129
+[59] Yang, B., Leng, Q., Zeng, J., Wu, Z. (2025). **CacheClip: Accelerating RAG with Effective KV Cache Reuse.** arXiv:2510.10129. https://arxiv.org/abs/2510.10129
 
-[60] Liu, Y., Wu, J., et al. (2026). **HYPIC: Position-Independent Caching for Hybrid-Attention LLM Serving.** USENIX ATC 2026. https://arxiv.org/abs/2607.01299
+[60] Liu, Y., Wu, J., Liu, Y., Hu, J., Li, M., Chen, X., Chen, W. (2026). **HYPIC: Position-Independent Caching for Hybrid-Attention LLM Serving.** arXiv:2607.01299. https://arxiv.org/abs/2607.01299
 
-[61] Liu, Y., Qi, R., et al. (2026). **LinearKV: One Cached State Suffices for Position-Independent Caching in Hybrid LLMs.** arXiv:2608.11231. https://arxiv.org/abs/2608.11231
+[61] Liu, Y., Qi, R., Wang, L., Wu, X., Chen, J., Jin, Y., Shao, J., Li, X. (2026). **LinearKV: One Cached State Suffices for Position-Independent Caching in Hybrid LLMs.** arXiv:2608.11231. https://arxiv.org/abs/2608.11231
 
 [62] Peng, Y., Tang, Z., Jia, W. (2026). **Where Should a KV-Cache Repair Budget Go? Distractor Structure and Contextual Compatibility in Non-Prefix Reuse.** arXiv:2611.06397. https://arxiv.org/abs/2611.06397
 
