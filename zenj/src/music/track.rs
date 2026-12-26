@@ -172,15 +172,16 @@ impl Profile {
             .find(|p| p.kind == kind && p.start >= beat)
     }
 
-    /// The phrase boundaries — every phrase's start, and the last one's end
-    /// — or, for a track with no phrases, every 32nd beat.
+    /// The phrase boundaries — every phrase's start, and the bar the last one
+    /// ends in, since a song may end part way through one — or, for a track
+    /// with no phrases, every 32nd beat.
     pub fn boundaries(&self) -> Vec<u32> {
         if self.phrases.is_empty() {
             return (0..=self.beats()).step_by(32).collect();
         }
         let mut b: Vec<u32> = self.phrases.iter().map(|p| p.start).collect();
         if let Some(last) = self.phrases.last() {
-            b.push(last.end);
+            b.push((last.end / 4 * 4).max(last.start));
         }
         b.dedup();
         b
@@ -292,6 +293,10 @@ mod tests {
         assert_eq!(t.boundaries(), vec![0, 32, 64, 128, 160, 224, 256]);
         let bare = track("b", 120.0, "8A", 0.5, 100, &[]);
         assert_eq!(bare.boundaries(), vec![0, 32, 64, 96]);
+        // A last phrase over a beat into a bar: the bar is the boundary.
+        let mut late = club("c", 128.0, "8A", 0.7);
+        late.phrases.last_mut().unwrap().end = 253;
+        assert_eq!(late.boundaries(), vec![0, 32, 64, 128, 160, 224, 252]);
     }
 
     #[test]

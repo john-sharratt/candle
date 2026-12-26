@@ -12,9 +12,9 @@ use zenj::ascent::Ranked;
 use zenj::brain::entry::{entry, REPEATS};
 use zenj::brain::method::bars::Bars;
 use zenj::brain::method::SPECIAL;
-use zenj::brain::transition::{plan, Pair};
+use zenj::brain::transition::{plan, tempo_gap, Pair};
 use zenj::control::{Band, Knob};
-use zenj::music::Profile;
+use zenj::music::{Profile, TrackId};
 use zenj::plan::{Move, Plan, Style};
 use zenj::sim::night::Outcome;
 
@@ -185,6 +185,53 @@ fn assert_heard(o: &Outcome) {
         }
     }
     assert!(short.is_empty(), "{short:?}");
+}
+
+/// **Each song leads into the next**: over the night few steps are too far in
+/// tempo to blend, and the energy moves little from one song to the next.
+#[test]
+fn each_song_leads_into_the_next() {
+    let lib = measured_tracks();
+    let o = ascent_night(
+        lib.clone(),
+        ranking(),
+        None,
+        at(20, 0, 0),
+        at(3, 0, 0),
+        Vec::new(),
+    );
+    let track = |id: &TrackId| lib.iter().find(|t| t.id == *id).unwrap();
+    let steps: Vec<(f32, f32)> = o
+        .played
+        .windows(2)
+        .map(|w| {
+            let (a, b) = (track(&w[0].track), track(&w[1].track));
+            let gap = tempo_gap(a.grid.bpm, b.grid.bpm);
+            let step = (b.energy - a.energy).abs();
+            println!(
+                "{} {:.0} → {:.0} BPM, energy {:.2} → {:.2}: {} → {}",
+                w[1].at.format("%H:%M"),
+                a.grid.bpm,
+                b.grid.bpm,
+                a.energy,
+                b.energy,
+                a.title,
+                b.title
+            );
+            (gap, step)
+        })
+        .collect();
+    let over = |most: f32| steps.iter().filter(|s| s.0 > most).count();
+    let (apart, far) = (over(0.08), over(0.16));
+    let big = steps.iter().filter(|s| s.1 > 0.12).count();
+    let mean = steps.iter().map(|s| s.1).sum::<f32>() / steps.len() as f32;
+    println!(
+        "{} steps: {apart} over 8% in tempo, {far} over 16%; {big} over 0.12 in energy, {mean:.3} on average",
+        steps.len()
+    );
+    assert!(apart <= 8 && far <= 1, "{apart} and {far}");
+    assert!(big <= 14 && mean < 0.05, "{big}, {mean:.3}");
+    assert_clean(&o);
 }
 
 /// **Every special way of mixing has pairs on the night's songs**, and none

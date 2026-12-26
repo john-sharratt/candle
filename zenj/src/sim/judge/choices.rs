@@ -42,6 +42,9 @@ pub const WIND_DOWN_RISE: f32 = 0.05;
 pub const RANKED_RISE: f32 = 0.15;
 /// How many ranks a step along the ranking may go the wrong way.
 pub const WRONG_WAY: u32 = 20;
+/// The last of the climb before midnight: only a song that ends in time for
+/// the midnight track may start in it, and few near the pace do.
+pub const RUN_UP: Duration = Duration::minutes(10);
 
 /// The ranking a night walks, and its midnight: up to it, held for the
 /// hour after, down from there.
@@ -73,10 +76,11 @@ impl Choices {
     }
 
     /// How far the step from rank `from` to `to` at `at` goes against the
-    /// night's way, in ranks.
+    /// night's way, in ranks. It has none in the [`RUN_UP`], when a song is
+    /// taken for the time it lasts.
     fn wrong_way(&self, from: u32, to: u32, at: DateTime<Local>) -> u32 {
         let Some(w) = &self.walked else { return 0 };
-        if at < w.midnight {
+        if at < w.midnight - RUN_UP {
             from.saturating_sub(to)
         } else if at < w.midnight + Duration::hours(1) {
             0

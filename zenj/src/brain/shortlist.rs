@@ -60,14 +60,24 @@ const W_ENERGY: f32 = 0.30;
 /// The pace's weight, in the energy's place: the ranking is the night's
 /// shape, so it leads the taste and the balance.
 const W_PACE: f32 = 0.60;
+/// What a step in energy costs beside the pace, at [`MOOD_STEP`]: neighbours
+/// in the ranking differ by a tenth and more, and the walk alone would take
+/// them down and up again. Less than a high priority is worth
+/// ([`W_WANTED`]), so a song wanted is not passed over for a small step.
+const W_STEP: f32 = 0.20;
+/// The step in energy that costs nothing: the night climbs by these.
+const STEP_FREE: f32 = 0.05;
+/// The tempo gap at which a candidate's tempo fit is −1, from 0 at
+/// [`TEMPO_MAX`]: of two songs too far apart to blend, the nearer is taken.
+const TEMPO_FAR: f32 = 0.24;
 const W_TASTE: f32 = 0.20;
 const W_REQUEST: f32 = 0.35;
 const W_OWED: f32 = 0.30;
 const W_LIKE_NOW: f32 = 0.10;
-/// What a high priority is worth: about seven ranks of the pace — enough to
+/// What a high priority is worth: eight ranks of the pace — enough to
 /// be taken over its neighbours that mix as well, never over a request, nor
 /// over one that mixes when it does not.
-const W_WANTED: f32 = 0.20;
+const W_WANTED: f32 = 0.24;
 /// What opening a special method on the playing track is worth at its best
 /// (`Night::shortlist`): it settles between songs that fit alike.
 pub const W_TRICK: f32 = 0.08;
@@ -115,9 +125,42 @@ pub struct Moment<'a> {
 pub struct Paced<'a> {
     pub ranking: &'a Ranking,
     pub want: u32,
+    /// The energy of this part of the night: the middle one of the songs
+    /// within [`PACE_SPAN`] of the want; none when there are none.
+    level: Option<f32>,
 }
 
-impl Paced<'_> {
+impl<'a> Paced<'a> {
+    /// The walk of `ranking` at `want`, with `candidates` left to play.
+    pub fn new(ranking: &'a Ranking, want: u32, candidates: &[Profile]) -> Paced<'a> {
+        let mut near: Vec<f32> = candidates
+            .iter()
+            .filter(|c| {
+                ranking
+                    .rank_of(c)
+                    .is_some_and(|r| r.abs_diff(want) as f32 <= PACE_SPAN)
+            })
+            .map(|c| c.energy)
+            .collect();
+        near.sort_by(f32::total_cmp);
+        Paced {
+            ranking,
+            want,
+            level: near.get(near.len() / 2).copied(),
+        }
+    }
+
+    /// What the energy of `c` costs after `after`: nothing up to
+    /// [`STEP_FREE`], [`W_STEP`] at [`MOOD_STEP`]. A step back to the
+    /// [`level`](Self::level) of this part of the night is no jump, or one
+    /// loud song would carry the night away with it.
+    fn step(&self, c: &Profile, after: Option<&Profile>) -> f32 {
+        let from = |e: f32| (c.energy - e).abs();
+        let step = after.map_or(0.0, |a| from(a.energy));
+        let step = self.level.map_or(step, |l| step.min(from(l)));
+        W_STEP * (step - STEP_FREE).max(0.0) / (MOOD_STEP - STEP_FREE)
+    }
+
     /// How near `c` is to the pace's want: 1 on it, 0 [`PACE_SPAN`] ranks
     /// off, −1 from twice that, so no song however well it mixes is taken
     /// from far along the night; `None` when the ranking does not hold it.
@@ -257,6 +300,15 @@ fn likeness(a: &Profile, b: &Profile) -> f32 {
     (tags + same_crate + years) / 3.0
 }
 
+/// How well a tempo `gap` mixes: 1 at none, 0 at [`TEMPO_MAX`], where it no
+/// longer rides, and −1 from [`TEMPO_FAR`].
+fn tempo_fit(gap: f32) -> f32 {
+    if gap <= TEMPO_MAX {
+        return 1.0 - gap / TEMPO_MAX;
+    }
+    -((gap - TEMPO_MAX) / (TEMPO_FAR - TEMPO_MAX)).min(1.0)
+}
+
 /// `c`'s score now; `None` when a hard rule puts it out.
 pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
     if out(c, m).is_some() {
@@ -264,7 +316,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
     }
     let (tempo, key, like_now) = match m.after {
         Some(a) => (
-            (1.0 - tempo_gap(a.grid.bpm, c.grid.bpm) / TEMPO_MAX).max(0.0),
+            tempo_fit(tempo_gap(a.grid.bpm, c.grid.bpm)),
             match (a.key, c.key) {
                 (Some(x), Some(y)) if x.nudge(y).is_some() => NUDGED,
                 (Some(x), Some(y)) => x.fit(y).score(),
@@ -279,7 +331,10 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
     let asked = m.requests.contains_key(&c.id);
     let fit = m.pace.and_then(|p| p.fit(c));
     let (pace, w_mood) = match fit.map(|f| if asked { f.max(0.0) } else { f }) {
-        Some(fit) => (fit, W_PACE * fit),
+        Some(fit) => {
+            let step = m.pace.map_or(0.0, |p| p.step(c, m.after));
+            (fit, W_PACE * fit - step)
+        }
         None => (0.0, W_ENERGY * energy),
     };
     let people: Vec<&String> = m.budget.people().collect();
@@ -351,7 +406,8 @@ fn leads_on(c: &Profile, followers: &[&Profile], m: &Moment<'_>) -> bool {
 /// The best `n` of `candidates` now, best first; ties go to the id, so one
 /// moment has one shortlist. A track that leads nowhere ([`leads_on`]) is
 /// not offered while one that does is, unless it was asked for. When the
-/// rules leave nothing — or, walking a ranking, nothing that leads on — they
+/// rules leave nothing — or, walking a ranking, nothing that blends and leads
+/// on — they
 /// give way ([`Moment::cut`]), so the list is empty only when every track is
 /// out for another reason.
 pub fn shortlist(candidates: &[Profile], m: &Moment<'_>, n: usize) -> Vec<Scored> {
@@ -391,7 +447,9 @@ fn listed(candidates: &[Profile], m: &Moment<'_>, n: usize) -> (Vec<Scored>, boo
         .iter()
         .filter(|s| {
             let on = by_id.get(&s.id).is_some_and(|c| leads_on(c, &followers, m));
-            found |= on;
+            // A song too far in tempo to blend is no way on while the rules
+            // can still give way to one that is.
+            found |= on && (m.cut || m.pace.is_none() || s.tempo > 0.0);
             on || m.requests.contains_key(&s.id)
         })
         .take(n)
@@ -504,10 +562,7 @@ mod tests {
         let unranked = club("u", 134.0, "8A", 0.8);
         let w = World::new();
         let paced = Moment {
-            pace: Some(Paced {
-                ranking: &r,
-                want: 350,
-            }),
+            pace: Some(Paced::new(&r, 350, &[])),
             ..w.moment(&now, 0.8)
         };
         assert_eq!(out(&unranked, &paced), Some(Out::Unranked));
@@ -540,7 +595,7 @@ mod tests {
         let w = World::new();
         let at = |want| Moment {
             wishes: Some(&r),
-            pace: Some(Paced { ranking: &r, want }),
+            pace: Some(Paced::new(&r, want, &[])),
             ..w.moment(&now, 0.8)
         };
         let both = [plain.clone(), adagio.clone()];
@@ -575,10 +630,7 @@ mod tests {
         let w = World::new();
         let m = Moment {
             wishes: Some(&r),
-            pace: Some(Paced {
-                ranking: &r,
-                want: 416,
-            }),
+            pace: Some(Paced::new(&r, 416, &[])),
             ..w.moment(&now, 0.8)
         };
         for (bpm, key) in [(136.0, "2B"), (120.0, "8A")] {
@@ -587,6 +639,52 @@ mod tests {
             let ids: Vec<&str> = l.iter().map(|s| s.id.as_str()).collect();
             assert_eq!(ids, ["r416", "r415"], "{bpm} BPM in {key}");
         }
+    }
+
+    /// **A step back to the energy of this part of the night costs nothing**:
+    /// after a song at 0.64 among songs at 0.46, one at 0.46 is free and one
+    /// further up, at 0.76, is not.
+    #[test]
+    fn a_step_back_to_the_level_costs_nothing() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let left = [40, 45, 50].map(|n| ranked(&r, n, 92.0, "8A", 0.46));
+        let p = Paced::new(&r, 45, &left);
+        let loud = ranked(&r, 46, 92.0, "8A", 0.64);
+        assert_eq!(p.step(&left[0], Some(&loud)), 0.0);
+        let louder = ranked(&r, 47, 92.0, "8A", 0.76);
+        assert!((p.step(&louder, Some(&loud)) - 0.20 * 0.07 / 0.15).abs() < 1e-6);
+        assert!((p.step(&loud, Some(&left[0])) - 0.20 * 0.13 / 0.15).abs() < 1e-6);
+    }
+
+    /// **The further a tempo is from riding, the worse it fits.**
+    #[test]
+    fn a_far_tempo_fits_worse_than_a_near_one() {
+        assert_eq!(tempo_fit(0.0), 1.0);
+        assert_eq!(tempo_fit(0.06), 0.0);
+        assert!((tempo_fit(0.15) + 0.5).abs() < 1e-6);
+        assert_eq!(tempo_fit(0.24), -1.0);
+        assert_eq!(tempo_fit(0.44), -1.0);
+    }
+
+    /// **Walking a ranking, the energy moves by small steps**: of two songs
+    /// that mix as well, the one level with the playing track is taken over
+    /// one 0.16 under it, though that lies four ranks nearer the pace's want;
+    /// ten ranks nearer, the walk comes first.
+    #[test]
+    fn walking_a_ranking_the_energy_moves_by_small_steps() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let now = ranked(&r, 412, 136.0, "8A", 0.8);
+        let w = World::new();
+        let m = Moment {
+            pace: Some(Paced::new(&r, 416, &[])),
+            ..w.moment(&now, 0.8)
+        };
+        let drops = ranked(&r, 416, 136.0, "8A", 0.64);
+        let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
+        let near = [drops.clone(), ranked(&r, 420, 136.0, "8A", 0.8)];
+        assert_eq!(ids(shortlist(&near, &m, 8)), ["r420", "r416"]);
+        let far = [drops, ranked(&r, 426, 136.0, "8A", 0.8)];
+        assert_eq!(ids(shortlist(&far, &m, 8)), ["r416", "r426"]);
     }
 
     /// **Walking a ranking, a tempo leap is never taken twice running**:
@@ -600,10 +698,7 @@ mod tests {
         let leaps = ranked(&r, 350, 120.0, "8A", 0.8);
         let w = World::new();
         let paced = Moment {
-            pace: Some(Paced {
-                ranking: &r,
-                want: 350,
-            }),
+            pace: Some(Paced::new(&r, 350, &[])),
             ..w.moment(&now, 0.8)
         };
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
@@ -683,15 +778,34 @@ mod tests {
         let w = World::new();
         let m = Moment {
             falling: true,
-            pace: Some(Paced {
-                ranking: &r,
-                want: 435,
-            }),
+            pace: Some(Paced::new(&r, 435, &[])),
             ..w.moment(&now, 0.95)
         };
         assert_eq!(out(&all[0], &m), Some(Out::Sink));
         assert_eq!(out(&all[5], &m), None);
         let ids: Vec<String> = shortlist(&all, &m, 8).into_iter().map(|s| s.id.0).collect();
+        assert_eq!(ids, ["r434", "r436", "r433", "r431", "r430"]);
+    }
+
+    /// **Songs far off the tempo that only follow one another are no way
+    /// on**: four at 160 BPM lead on to each other, and the floor still gives
+    /// way to the ones that blend.
+    #[test]
+    fn a_leap_is_no_way_on_while_a_blend_is() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let now = ranked(&r, 435, 134.0, "8A", 0.9);
+        let mut all: Vec<Profile> = [430, 431, 433, 434, 436]
+            .iter()
+            .map(|x| ranked(&r, *x, 134.0, "8A", 0.8))
+            .collect();
+        all.extend([419, 420, 421, 422].map(|x| ranked(&r, x, 160.0, "8A", 0.9)));
+        let w = World::new();
+        let m = Moment {
+            falling: true,
+            pace: Some(Paced::new(&r, 435, &[])),
+            ..w.moment(&now, 0.95)
+        };
+        let ids: Vec<String> = shortlist(&all, &m, 5).into_iter().map(|s| s.id.0).collect();
         assert_eq!(ids, ["r434", "r436", "r433", "r431", "r430"]);
     }
 
@@ -710,10 +824,7 @@ mod tests {
         };
         assert_eq!(out(&louder, &curve), Some(Out::Rise));
         let walking = Moment {
-            pace: Some(Paced {
-                ranking: &r,
-                want: 434,
-            }),
+            pace: Some(Paced::new(&r, 434, &[])),
             ..curve
         };
         assert_eq!(out(&louder, &walking), None);

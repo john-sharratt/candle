@@ -13,9 +13,12 @@
 mod common;
 
 use std::sync::Arc;
+use std::thread;
 
 use chrono::{DateTime, Local};
-use common::{ascent_night, assert_clean, at, ranked_tracks, ranking, set, tracks, zen};
+use common::{
+    ascent_night, assert_clean, at, measured_tracks, ranked_tracks, ranking, set, tracks, zen,
+};
 use zenj::ascent::{read, Priority, Ranking};
 use zenj::brain::run::Ask;
 use zenj::music::{Profile, TrackId};
@@ -180,41 +183,48 @@ fn the_afternoon_then_the_ranking_to_the_end() {
 #[test]
 fn the_night_leans_to_the_high_priority_songs() {
     let r = ranking();
-    let lib = ranked_tracks(6);
-    let o = ascent_night(
-        lib.clone(),
-        r.clone(),
-        None,
-        at(20, 0, 0),
-        at(3, 10, 0),
-        Vec::new(),
-    );
-    let line = timeline(&o, &lib, &r);
-    assert_clean(&o);
-    let played: Vec<u32> = ranks(&o, &lib, &r)
-        .into_iter()
-        .filter_map(|(_, x)| x)
-        .collect();
     let is_high = |x: u32| r.get(x).is_some_and(|t| t.priority == Priority::High);
     let share = |of: &[u32]| of.iter().filter(|x| is_high(**x)).count() as f64 / of.len() as f64;
     let first: Vec<u32> = (1..=r.shape().end).collect();
-    let up: Vec<u32> = played
-        .iter()
-        .copied()
-        .take_while(|x| *x <= r.shape().end)
-        .collect();
-    let (high, ranked) = (share(&up), share(&first));
-    let minutes = 420.0 / played.len() as f64;
-    println!(
-        "{} played, {minutes:.2} minutes each; the first {}: {high:.2} high priority against {ranked:.2} ranked there; {} in all\n{line}",
-        played.len(),
-        up.len(),
-        played.iter().filter(|x| is_high(**x)).count()
-    );
-    assert!(high > 1.5 * ranked, "{high:.2} of {ranked:.2}:\n{line}");
-    assert!(minutes < 4.0, "{minutes:.2} minutes each:\n{line}");
-    let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
-    assert!(at_0010 >= r.shape().peak_lo, "{line}");
+    let ranked = share(&first);
+    // On the songs as they measure, and on songs made up at their tempos.
+    let night = |lib: Vec<Profile>| {
+        let o = ascent_night(
+            lib.clone(),
+            r.clone(),
+            None,
+            at(20, 0, 0),
+            at(3, 10, 0),
+            Vec::new(),
+        );
+        let line = timeline(&o, &lib, &r);
+        assert_clean(&o);
+        let played: Vec<u32> = ranks(&o, &lib, &r)
+            .into_iter()
+            .filter_map(|(_, x)| x)
+            .collect();
+        let climb: Vec<u32> = played
+            .iter()
+            .copied()
+            .take_while(|x| *x <= r.shape().end)
+            .collect();
+        let high = share(&climb);
+        let minutes = 420.0 / played.len() as f64;
+        println!(
+            "{} played, {minutes:.2} minutes each; the first {}: {high:.2} high priority against {ranked:.2} ranked there; {} in all\n{line}",
+            played.len(),
+            climb.len(),
+            played.iter().filter(|x| is_high(**x)).count()
+        );
+        assert!(high > 1.5 * ranked, "{high:.2} of {ranked:.2}:\n{line}");
+        assert!(minutes < 4.0, "{minutes:.2} minutes each:\n{line}");
+        let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
+        assert!(at_0010 >= r.shape().peak_lo, "{line}");
+    };
+    thread::scope(|s| {
+        s.spawn(|| night(measured_tracks()));
+        s.spawn(|| night(ranked_tracks(6)));
+    });
 }
 
 /// The ask the room makes: `who` says `text`.

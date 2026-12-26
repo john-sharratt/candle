@@ -519,7 +519,7 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    mix of the song that would be the midnight track, unless it was asked for. A track that leads nowhere — fewer than
    three others could follow it on a blend — is left out while one that leads on is offered, unless
    it was asked for. The music never stops: when the rules leave nothing (or, walking a ranking,
-   nothing that leads on), the ones that keep the mix smooth give way — a step too far in tempo or
+   nothing that blends and leads on), the ones that keep the mix smooth give way — a step too far in tempo or
    key is cut in, and a track may lie under the falling curve. The top eight, with their scores, go
    to Zen.
    A candidate that a special way of mixing would bring in (§5.3) is worth up to 0.08 more
@@ -615,7 +615,7 @@ one recording from any service is one rank.
     ends at 3:04; silent 1:30–2:05.`
 - **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
   also on John's own. The rest are in the ranking with no lean.
-- **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.20) is worth less
+- **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.24) is worth less
   than a tempo that rides or a key that matches (`W_TEMPO` and `W_KEY`, 0.25 each), and under a
   request (0.35); the pace (`W_PACE`, 0.60) is over them all. So between songs that mix alike the
   shared favourite is taken, and it is passed over for a song that mixes well where it does not. It
@@ -637,8 +637,14 @@ one recording from any service is one rank.
   no song is taken from far along the night for how well it mixes, save one asked for — takes
   the energy term's place at twice its weight. The ranking's stages lie at their own tempos and
   keys (R&B near 95 BPM, trance near 134), so the tempo and key rules are lifted then: a step too far
-  to blend is swept in (§5.3) and scored down, never ruled out, or the walk would stall at the
-  first stage it crossed. A leap is taken once: after a track that came in on one, the shortlist
+  to blend is swept in (§5.3) and scored down, the more the further it is (`shortlist::tempo_fit`: 0 at
+  6%, −1 at 24%), never ruled out, or the walk would stall at the
+  first stage it crossed. **The energy moves by small steps**: one over 0.05 from the playing track
+  costs, up to 0.20 at 0.2 (`shortlist::W_STEP`), unless it goes back to the energy of this part of
+  the night — the middle one of the songs within twenty ranks of the want — or one loud song would
+  carry the night off with it. On the measured songs a simulated night has some 11 steps over 0.12
+  in 140 and 2 over 8% in tempo, where the pace alone took 18 and 8 (`tests/measured.rs`).
+  A leap is taken once: after a track that came in on one, the shortlist
   keeps only what can be blended and lies within the pace's twenty ranks, while anything does — a
   step that blends is no reason to leave the walk.
 - **Zen is asked over the knowledge base** (`ascent::question`, `ascent::pick`). The question is
