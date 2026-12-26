@@ -26,6 +26,7 @@ use super::chain::HeadKey;
 use super::overlay::{head_extent, leading};
 use super::runs::Run;
 use super::store::PlacedHeads;
+use super::times::ReadPart;
 
 /// One section riding a pass.
 struct Riding {
@@ -102,6 +103,7 @@ impl Scheduler {
 
     /// One pass over the sections each lane has `riding`.
     fn read_pass(&mut self, lanes: &mut [Lane], riding: Vec<Vec<Riding>>) -> Result<(), Unmade> {
+        let began = Instant::now();
         let (kv_layers, layer_end) = self.head_layers();
         let mut firsts = Vec::with_capacity(lanes.len());
         let (mut seqs, mut inputs, mut widths) = (Vec::new(), Vec::new(), Vec::new());
@@ -138,6 +140,8 @@ impl Scheduler {
         let mut residual = self
             .model
             .claim_residual(&self.session, widths.iter().sum())?;
+        self.head_runs.times.since(ReadPart::Lay, began);
+        let began = Instant::now();
         self.model.forward_wave(
             &mut self.session,
             &[],
@@ -150,6 +154,7 @@ impl Scheduler {
             layer_end,
             Some(&mut residual),
         )?;
+        self.head_runs.times.since(ReadPart::Forward, began);
         for (&seq, &width) in seqs.iter().zip(&widths) {
             self.session.advance_sequence(seq, width)?;
             self.session.trim_empty_tail_chunks(seq)?;
@@ -170,6 +175,7 @@ impl Scheduler {
         first: usize,
         kv_layers: usize,
     ) -> Result<(), Unmade> {
+        let began = Instant::now();
         let seq = lane.run.seq.0;
         let mut at = first;
         let mut read: Vec<(SectionId, HeadKey, Range<usize>)> = Vec::with_capacity(riding.len());
@@ -184,6 +190,8 @@ impl Scheduler {
             read.push((r.placed.id, key, blocks));
         }
         self.keep_heads(lane.level, made)?;
+        self.head_runs.times.since(ReadPart::Keep, began);
+        let began = Instant::now();
         for (id, key, blocks) in read {
             let head = self.section_heads.get(key).unwrap_or_default();
             for (backing, rows) in self.session.backings().iter().zip(head) {
@@ -191,6 +199,7 @@ impl Scheduler {
             }
             lane.heads.insert(id, key);
         }
+        self.head_runs.times.since(ReadPart::Splice, began);
         Ok(())
     }
 

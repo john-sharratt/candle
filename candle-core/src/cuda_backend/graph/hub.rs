@@ -32,6 +32,7 @@
 //! does not. A wave whose shape, tier placement or launch scalars differ from
 //! the last one therefore replays correctly with no key and no epoch to check.
 
+use super::allowance::Allowance;
 use super::capture;
 use super::cuts::CutCounter;
 use super::exec::{audit, divergence, explaining, reshaped_at, Template};
@@ -54,7 +55,7 @@ use std::panic::Location;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::ThreadId;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What the wave captures on a device have done since it was created.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -167,7 +168,8 @@ type Graveyard = Vec<Box<dyn Send>>;
 /// held, proven topology there — and a locked library would drift towards
 /// running everything eagerly. Recorded once in this many, the ordinal learns
 /// its topology again: a held one folds into its executable and it is back on
-/// graphs; anything else runs once, unkept, at the cost of one instantiation.
+/// graphs; anything else runs once, unkept, at the cost of one instantiation
+/// out of the allowance (`allowance`), which a due recheck waits for.
 pub(super) const RECHECK_EVERY: u32 = 32;
 
 #[derive(Default)]
@@ -177,6 +179,8 @@ struct HubState {
     library: ExecLibrary,
     /// What the library keeps, learned and trialled (`regime`).
     regime: Regime,
+    /// What misses may still take of the wave thread (`allowance`).
+    allowance: Allowance,
     /// Device time of the segments on trial.
     timer: SegmentTimer,
     /// Where waves are cut into segments, by the site that asked (`cuts`).
@@ -850,6 +854,8 @@ impl CaptureHub {
             }
             Folded::Transient => {
                 st.stats.transient += 1;
+                st.allowance
+                    .spend(Instant::now(), Duration::from_micros(fold_us));
                 st.stats.instantiated_us += fold_us;
                 st.library.drop_if_empty(key);
                 // Locked, a recorded segment the library holds nothing for is
@@ -888,8 +894,9 @@ impl CaptureHub {
     /// holds. Such a run is credited to nothing ([`CaptureStats::leased_eager`]).
     ///
     /// An ordinal that has run as issued on its prediction alone
-    /// [`RECHECK_EVERY`] times in a row is recorded once, so its prediction
-    /// follows what the wave now puts there.
+    /// [`RECHECK_EVERY`] times in a row is recorded once, as soon as a miss is
+    /// afforded (`allowance`), so its prediction follows what the wave now
+    /// puts there.
     ///
     /// The key is a prediction: a segment's real key is known only once it has
     /// been recorded. A miss either way is harmless — a recorded segment whose
@@ -908,11 +915,14 @@ impl CaptureHub {
         // at whatever shape: every shape of it folds into its executable.
         let held = predicted.is_some_and(|t| st.library.holds(t));
         st.regime.start(predicted);
-        let unkept = st.regime.runs_unkept(predicted, held, missed_twice);
+        let affords = st.allowance.affords(Instant::now());
+        let unkept = st
+            .regime
+            .runs_unkept(predicted, held, missed_twice, affords);
         let runs = &mut o.eager_runs[ordinal];
         let mode = if unkept {
-            *runs += 1;
-            if *runs > RECHECK_EVERY {
+            *runs = runs.saturating_add(1);
+            if *runs > RECHECK_EVERY && affords {
                 *runs = 0;
                 Mode::Graph
             } else {
@@ -1132,6 +1142,7 @@ impl CaptureHub {
         st.library = ExecLibrary::with_budget(budget);
         st.regime = Regime::default();
         st.timer = SegmentTimer::default();
+        st.allowance = Allowance::default();
         st.ordinals.clear();
     }
 

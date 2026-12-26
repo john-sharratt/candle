@@ -18,7 +18,8 @@
 //!   device-memory budget (`budget`), and decided by measurement (`regime`): a
 //!   learn fills it, a trial times each topology graphed against eager and bans
 //!   what is rarely hit or not faster, and once a trial keeps nothing new the
-//!   library locks. Segment device time comes from event pairs (`timing`).
+//!   library locks, and what it then spends on graphs it does not keep comes
+//!   out of an allowance (`allowance`). Segment device time comes from event pairs (`timing`).
 //! * `ExecSlot` (`slot`) — one topology's executable, which every recapture
 //!   of it folds into whatever its grids and kernel variants; a second only
 //!   where the driver refuses the fold.
@@ -32,6 +33,7 @@
 //! recorded nor ordered — and the build refuses code that reaches it
 //! (`candle-core/build.rs`, `candle-kernels/build_lints.rs`).
 
+mod allowance;
 mod budget;
 pub(crate) mod capture;
 mod cuts;

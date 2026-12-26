@@ -19,7 +19,8 @@
 //! - [`overlay`]: a head laid over its section's stored layers;
 //! - [`runs`]: the runs kept, for the next section to be read on from;
 //! - [`build`]: which run reads what;
-//! - [`prefill`]: the prefill that makes the heads.
+//! - [`prefill`]: the prefill that makes the heads;
+//! - [`times`]: where that took its time.
 
 pub(super) mod build;
 pub(super) mod chain;
@@ -27,6 +28,7 @@ pub(super) mod overlay;
 mod prefill;
 pub(super) mod runs;
 pub(super) mod store;
+mod times;
 
 use std::time::Duration;
 

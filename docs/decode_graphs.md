@@ -199,6 +199,14 @@ executable (§2.2), so a new row count or kernel variant never costs a byte of i
    (`starts_candidate`/`starts_other`/`starts_unpredicted`), the candidate segments whose
    prediction named another shape (`hits_missed`), and the most-hit candidates'
    `hits/graphed/eager` — what the verdicts were drawn from.
+   **What the lock spends on graphs it does not keep is bounded by the clock**
+   (`graph/allowance.rs`). A miss — a recording the library holds nothing for — builds an
+   executable for one launch, about 18 ms on the wave thread for a daemon's segments. Rechecks
+   counted by runs alone come at the traffic's rate, ordinals × wave kinds × steps a second: a
+   conversation decoding on BlackWorld (2026-12-26) spent 42 s of 340 s on them. So misses are
+   paid out of an allowance of one part in 200 of the wall clock, 100 ms saved at most. While it
+   is spent, a due recheck waits, and an ordinal that has missed once runs as issued instead of
+   recording again; one predicted as a topology the library holds still records.
 4. **A lock with room reopens.** A learn's traffic is whatever ran while it learned, and one
    at startup sees startup's: on `.5` (2026-10-17) a learn went quiet after 185 waves of
    background ingest and locked at 185 MiB of a 2 GiB budget, to run every shape the
