@@ -74,6 +74,8 @@ pub fn heard(snap: &Snapshot, mixer: &Mixer, tracks: &[(u8, Grid, u64)]) -> Hear
 pub struct Lent {
     /// Who had them.
     pub to: Holder,
+    /// Since when.
+    pub since: Instant,
     touched: Instant,
     /// What was heard at the last look, once there was one.
     heard: Option<Heard>,
@@ -85,6 +87,7 @@ impl Lent {
     pub fn new(to: Holder, now: Instant) -> Lent {
         Lent {
             to,
+            since: now,
             touched: now,
             heard: None,
             out: false,
@@ -94,6 +97,13 @@ impl Lent {
     /// A hand is on the decks.
     pub fn touched(&mut self, now: Instant) {
         self.touched = now;
+    }
+
+    /// rekordbox is gone: the silence is its own, though it stopped the decks
+    /// before it went.
+    pub fn gone(&mut self) {
+        self.heard = None;
+        self.out = false;
     }
 
     /// How long until they go back, with `heard` heard at `now`, if they are
@@ -207,6 +217,8 @@ mod tests {
         l.back_in(Heard::One(Some(90.0)), t, COOL);
         assert_eq!(l.back_in(Heard::Nothing, t + s(5), COOL), None);
         assert_eq!(l.back_in(Heard::Bare, t + s(90), COOL), None);
+        l.gone();
+        assert_eq!(l.back_in(Heard::Bare, t + s(91), COOL), Some(s(0)));
         let none = Snapshot::blind("gone");
         assert_eq!(heard(&none, &Mixer::default(), &[]), Heard::Bare);
     }

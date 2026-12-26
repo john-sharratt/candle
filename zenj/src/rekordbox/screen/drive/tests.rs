@@ -68,6 +68,9 @@ fn a_source_found_before_is_clicked_at_once() {
     d.ui.on = None;
     d.source(Source::Tidal).unwrap();
     assert_eq!(d.ui.clicks, first + 1, "its icon, remembered");
+    let mut later = Drive::knowing(Fake::new(), d.icons.clone());
+    later.source(Source::Tidal).unwrap();
+    assert_eq!(later.ui.clicks, 1, "by the next piece of work too");
 }
 
 /// **A click that does not take is made again** (C19, I57): the first click

@@ -122,6 +122,8 @@ pub struct State {
     /// While the decks are lent to a person, the seconds until they go back
     /// if nobody touches them: none while their silence lasts.
     pub back_in_s: Option<u64>,
+    /// Whether they are lent, and go back by themselves.
+    pub lent: bool,
     /// The armed plan's pair and style, while one runs.
     pub armed: Option<String>,
     pub loading: Option<String>,
@@ -169,6 +171,9 @@ pub struct Conductor {
 /// says is its answer to rekordbox's greeting, and no hand: opened, rekordbox
 /// asks the controller where everything stands, and it says so all at once.
 const GREETING: Duration = Duration::from_secs(20);
+/// How long before rekordbox stopped running a first touch is the FLX4's
+/// answer to its leaving, and no hand: it lets go of the controller first.
+const PARTING: Duration = Duration::from_secs(20);
 
 struct Pending {
     slot: u8,
@@ -191,8 +196,12 @@ pub struct Doing {
     settling: Option<Runner>,
     /// The decks lent to a person.
     lent: Option<Lent>,
+    /// What each deck held as a person took them.
+    held: Vec<(u8, Option<TrackId>)>,
     /// Since when rekordbox has been in sight.
     seen: Option<Instant>,
+    /// Whether rekordbox did not run at the last look.
+    gone: bool,
     last_bar: Option<i64>,
     /// Whether the deck on air is heard.
     channel: Channel,
@@ -308,9 +317,17 @@ impl Conductor {
                 None => self.put(&[(Knob::Crossfader, 0.5)]),
             }
         }
+        // A deck a person put another track on holds nothing of ZenJ's.
+        let held = take(&mut d.held);
+        let theirs = |n: u8| {
+            let was = held.iter().find(|(x, _)| *x == n);
+            was.is_some_and(|(_, t)| snap.deck(n).is_some_and(|x| x.track != *t))
+        };
         self.publish(|s| {
             s.holder = holder;
             s.back_in_s = None;
+            s.lent = false;
+            s.loaded.retain(|(n, _)| !theirs(*n));
         });
     }
 
@@ -323,6 +340,10 @@ impl Conductor {
         d.settling = None;
         d.load = None;
         d.opening.clear();
+        if self.hands.holder() != Holder::Human && d.walk.is_none() {
+            let on = |x: &Deck| (x.number, x.track.clone());
+            d.held = snap.decks.iter().map(on).collect();
+        }
         if d.walk.is_none() {
             let air = snap.on_air().map(|x| x.number);
             d.walk = beat.and_then(|at| {
@@ -349,6 +370,7 @@ impl Conductor {
         }
         d.lent = Some(Lent::new(had, now));
         self.let_go(d, snap, beat);
+        self.publish(|s| s.lent = true);
         self.events.push(
             Kind::Hands,
             format!(
@@ -383,6 +405,9 @@ impl Conductor {
         let Some(l) = d.lent.as_mut().filter(|_| d.walk.is_none()) else {
             return;
         };
+        if snap.gone() {
+            l.gone();
+        }
         let heard = heard(snap, &self.mixer.load(), &d.tracks);
         let (to, left) = (l.to, l.back_in(heard, now, self.cooldown));
         if left == Some(Duration::ZERO) {
@@ -498,6 +523,19 @@ impl Conductor {
             Some(_) => None,
             None => d.seen.or(Some(now)),
         };
+        let left = read.gone() && !d.gone;
+        d.gone = read.gone();
+        if let Some(l) = d.lent.as_ref().filter(|_| left) {
+            if now.duration_since(l.since) < PARTING {
+                let to = l.to;
+                self.give(d, to, &snap);
+                let line = format!(
+                    "it was rekordbox closing, not a hand: the decks are {}'s again",
+                    to.name()
+                );
+                self.events.push(Kind::Hands, line);
+            }
+        }
         let greeted = !read.decks.iter().any(|x| x.loaded)
             && d.seen.is_none_or(|t| now.duration_since(t) < GREETING);
         for c in changes {
@@ -544,7 +582,10 @@ impl Conductor {
                 Ok(Command::Hand(Holder::Human)) => {
                     // Theirs until somebody gives them back.
                     d.lent = None;
-                    self.publish(|s| s.back_in_s = None);
+                    self.publish(|s| {
+                        s.back_in_s = None;
+                        s.lent = false;
+                    });
                     self.let_go(d, &snap, beat);
                 }
                 Ok(Command::Hand(m)) => self.give(d, m, &snap),

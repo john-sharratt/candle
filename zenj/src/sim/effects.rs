@@ -40,6 +40,7 @@ use crate::rekordbox::scenario::load::ready_to_load;
 use crate::rekordbox::scenario::midi_hands::Surveyed;
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::target::{pick, Target, Wanted};
+use crate::rekordbox::screen::drive::yielding::{free, Theirs};
 use crate::zen::Zen;
 
 /// The real Zen, asked from a simulated night on a runtime of its own.
@@ -87,6 +88,8 @@ pub struct SimEffects {
     pub rekordbox: Arc<Mutex<Rekordbox>>,
     /// The virtual clock: milliseconds since the night began.
     pub clock: Arc<AtomicU64>,
+    /// Whether a person has the decks: the browser is left to them.
+    theirs: Theirs,
     zen: Option<SimZen>,
     calls: Mutex<Vec<ZenCall>>,
     due: Mutex<Vec<(u64, Job)>>,
@@ -96,11 +99,13 @@ impl SimEffects {
     pub fn new(
         rekordbox: Arc<Mutex<Rekordbox>>,
         clock: Arc<AtomicU64>,
+        theirs: Theirs,
         zen: Option<SimZen>,
     ) -> SimEffects {
         SimEffects {
             rekordbox,
             clock,
+            theirs,
             zen,
             calls: Mutex::new(Vec::new()),
             due: Mutex::new(Vec::new()),
@@ -230,10 +235,13 @@ impl Effects for SimEffects {
     }
 
     fn prepare(&self, playlist: &'static str, song: Song, _: Option<String>, done: Prepared) {
-        let rb = self.rekordbox.clone();
+        let (rb, theirs) = (self.rekordbox.clone(), self.theirs.clone());
         self.after(
             PREPARE_MS,
             Box::new(move || {
+                if let Err(taken) = free(&theirs) {
+                    return done(Err(taken));
+                }
                 let eyes = SimEyes(rb.clone());
                 let mut hands = SimHands(rb);
                 done(run(
@@ -367,7 +375,7 @@ mod tests {
     #[test]
     fn a_night_without_zen_is_told_at_once() {
         let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
-        let fx = SimEffects::new(rb, Arc::new(AtomicU64::new(0)), None);
+        let fx = SimEffects::new(rb, Arc::new(AtomicU64::new(0)), Arc::new(|| false), None);
         let said = Arc::new(Mutex::new(None));
         let s = said.clone();
         let q = Question {
@@ -389,7 +397,7 @@ mod tests {
     fn an_effect_is_done_when_the_clock_reaches_it() {
         let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
         let clock = Arc::new(AtomicU64::new(1_000));
-        let fx = SimEffects::new(rb.clone(), clock.clone(), None);
+        let fx = SimEffects::new(rb.clone(), clock.clone(), Arc::new(|| false), None);
         let heard = Arc::new(Mutex::new(false));
         let h = heard.clone();
         fx.stock(

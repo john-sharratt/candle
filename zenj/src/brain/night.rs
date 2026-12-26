@@ -27,6 +27,7 @@ use super::transition::{early_out, tempo_gap, Pair, LEAD};
 use crate::ascent::pace::minutes;
 use crate::ascent::saved::saved;
 use crate::ascent::{pace, Ranked, Ranking};
+use crate::deck::players::Song;
 use crate::deck::Snapshot;
 use crate::library::matching::{normal, same_song};
 use crate::library::Library;
@@ -164,9 +165,9 @@ pub struct Night {
     /// The playing track's beat, as last seen.
     beat: f64,
     pub on_air: Option<(u8, TrackId)>,
-    /// The track on air when the library does not hold it: one a person put
-    /// on, as rekordbox knows it, which the next is mixed from like any other.
-    guest: Option<Profile>,
+    /// The tracks a person brought that the library does not hold, as
+    /// rekordbox knows them: mixed from and into like any other.
+    guests: HashMap<TrackId, Profile>,
     pub next: Option<Next>,
     pub requests: Vec<Request>,
     pub bookings: Vec<Booking>,
@@ -201,7 +202,7 @@ impl Night {
             bars: Bars::default(),
             beat: 0.0,
             on_air: None,
-            guest: None,
+            guests: HashMap::new(),
             next: None,
             requests: Vec::new(),
             bookings: Vec::new(),
@@ -292,8 +293,9 @@ impl Night {
         self.raise_bars();
     }
 
+    /// `id`, the library's or a person's own.
     pub fn track(&self, id: &TrackId) -> Option<&Profile> {
-        self.library.get(id)
+        self.library.get(id).or_else(|| self.guests.get(id))
     }
 
     /// What `s` changes: a new track on air is played, counted to whoever's
@@ -326,22 +328,37 @@ impl Night {
     /// The playing track, when the reader names one the library holds.
     pub fn playing(&self) -> Option<&Profile> {
         let (_, t) = self.on_air.as_ref()?;
-        let guest = self.guest.as_ref().filter(|g| g.id == *t);
-        self.library.get(t).or(guest)
+        self.track(t)
     }
 
-    /// The track on air is `profile`, which the library does not hold.
+    /// Whether the track on air is one nothing is known of.
+    pub fn strange(&self) -> bool {
+        self.on_air.is_some() && self.playing().is_none()
+    }
+
+    /// A person left deck `deck` playing a song no library names, but by what
+    /// rekordbox shows of it: it is on air, and nothing can be planned from it.
+    pub fn stranger(&mut self, deck: u8, song: Option<&Song>) {
+        let name = song.map_or("a song unnamed".into(), |s| {
+            format!("{} – {}", s.artist, s.title)
+        });
+        self.on_air = Some((deck, TrackId(name)));
+    }
+
+    /// `profile` is a person's own, which the library does not hold.
     pub fn host(&mut self, profile: Profile) {
-        self.guest = Some(profile);
+        self.guests.insert(profile.id.clone(), profile);
     }
 
     /// `track`, cued by a person on the deck that is not on air, taken as the
-    /// next where they left off: a song the night can mix, not one played or
-    /// given up on, nor the one kept for midnight. Whether it was.
-    pub fn adopt(&mut self, track: &TrackId) -> bool {
-        let theirs = self.library.get(track).is_some()
-            && !self.played_set.contains(track)
-            && !self.refused.contains(track)
+    /// next where they left off: a song the night can mix, but the one kept
+    /// for midnight. One they put there themselves is their word on it,
+    /// though it was played or given up on; one found there is not, which may
+    /// be what was mixed out of before. Whether it was taken.
+    pub fn adopt(&mut self, track: &TrackId, put: bool) -> bool {
+        let spent = self.played_set.contains(track) || self.refused.contains(track);
+        let theirs = self.track(track).is_some()
+            && (put || !spent)
             && self.midnight_track.as_ref() != Some(track)
             && self.next.as_ref().map(|n| &n.track) != Some(track);
         if theirs {
@@ -830,7 +847,7 @@ impl Night {
         let next = self.next.as_ref()?;
         let to = self.voiced(Profile {
             sound: sound(&next.track),
-            ..self.library.get(&next.track)?.clone()
+            ..self.track(&next.track)?.clone()
         });
         let mut pair = Pair {
             from: &from,

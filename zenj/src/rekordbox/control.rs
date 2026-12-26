@@ -118,7 +118,14 @@ impl Rekordbox {
         }
     }
 
-    /// While ZenJ mixes, rekordbox gone without anybody asking is opened
+    /// Whether rekordbox is opened again when it goes: while ZenJ mixes, or a
+    /// person does on decks lent them, unless somebody asked for it closed.
+    fn wanted(&self) -> bool {
+        let l = self.live.load();
+        (l.holder == Holder::Zenj || l.lent) && !self.closed.load(Ordering::Relaxed)
+    }
+
+    /// Through the night, rekordbox gone without anybody asking is opened
     /// again (`docs/zenj.md` §7.2), looked at every [`KEEP_EVERY`].
     pub async fn keep_open(&self) {
         let mut gone = Gone::default();
@@ -130,12 +137,10 @@ impl Rekordbox {
             if runs && gone.since.is_some() {
                 self.closed.store(false, Ordering::Relaxed);
             }
-            let mixes = self.live.load().holder == Holder::Zenj;
-            let wanted = mixes && !self.closed.load(Ordering::Relaxed);
-            if gone.due(runs, wanted, Instant::now()) {
+            if gone.due(runs, self.wanted(), Instant::now()) {
                 self.events.push(
                     Kind::Fault,
-                    "rekordbox is gone while ZenJ mixes: opening it again",
+                    "rekordbox is gone in the middle of the night: opening it again",
                 );
                 // What came of it is an event of its own, and one that did
                 // not open is tried again.
@@ -282,6 +287,29 @@ mod tests {
         assert!(!g.due(false, true, at(71)), "gone afresh");
         assert!(!g.due(false, false, at(80)), "nobody wants it");
         assert!(g.due(false, true, at(81)));
+    }
+
+    /// **It is wanted by ZenJ and by a person the decks are lent to**, not by
+    /// one who asked for them, nor once somebody asked for it closed.
+    #[test]
+    fn it_is_wanted_through_a_loan() {
+        let r = rekordbox(false);
+        let night = |holder, lent| {
+            r.live.store(Arc::new(Live {
+                holder,
+                lent,
+                ..Live::default()
+            }))
+        };
+        night(Holder::Zenj, false);
+        assert!(r.wanted());
+        night(Holder::Human, true);
+        assert!(r.wanted());
+        r.closed.store(true, Ordering::Relaxed);
+        assert!(!r.wanted());
+        r.closed.store(false, Ordering::Relaxed);
+        night(Holder::Human, false);
+        assert!(!r.wanted());
     }
 
     /// **One somebody asked closed stays closed**, until it is asked open.

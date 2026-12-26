@@ -11,6 +11,7 @@ use rtrb::{Producer, RingBuffer};
 use super::{Command, Conductor, Doing, State};
 use crate::control::{Band, Button, Control, Knob};
 use crate::deck::lamps::Lamps;
+use crate::deck::memory::NOT_RUNNING;
 use crate::deck::{Deck, Snapshot};
 use crate::events::Events;
 use crate::hands::{Combos, Hands, Holder};
@@ -234,6 +235,39 @@ fn the_controllers_answer_to_rekordbox_is_no_touch() {
     d.see(opened(), 50.0);
     assert_eq!(d.holder(), Holder::Human);
     d.see(opened(), 11.0);
+    assert_eq!(d.holder(), Holder::Zenj);
+}
+
+/// **Nor is what it says as rekordbox closes**: ZenJ has the decks again the
+/// moment rekordbox is gone. A person who had them a while keeps them, and one
+/// out of sight a moment is not gone.
+#[test]
+fn the_controllers_parting_word_is_no_touch() {
+    let gone = || Snapshot::blind(NOT_RUNNING);
+    let mut d = Desk::new();
+    d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+    d.pass(1.0);
+    d.hand(Control::Unnamed, Reading::Pressed);
+    d.pass(3.0);
+    assert_eq!(d.holder(), Holder::Human);
+    d.see(Snapshot::blind("a tempo of 0"), 0.5);
+    assert_eq!(d.holder(), Holder::Human);
+    d.see(gone(), 0.1);
+    assert_eq!(d.holder(), Holder::Zenj);
+
+    let mut d = Desk::new();
+    d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+    d.pass(1.0);
+    d.hand(Button::Jog(1), Reading::Pressed);
+    d.pass(25.0);
+    // It stops its decks before it goes: nobody's silence.
+    let mut stopped = (**d.snapshot.load()).clone();
+    stopped.decks[0].playing = false;
+    d.see(stopped, 1.0);
+    d.see(gone(), 1.0);
+    assert_eq!(d.holder(), Holder::Human);
+    assert!(d.conductor.state.load().lent);
+    d.see(gone(), 40.0);
     assert_eq!(d.holder(), Holder::Zenj);
 }
 

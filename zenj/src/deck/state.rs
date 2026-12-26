@@ -10,6 +10,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use super::lamps::Lamps;
+use super::memory::NOT_RUNNING;
 use super::players::Song;
 use crate::music::{Grid, TrackId};
 
@@ -86,6 +87,11 @@ impl Snapshot {
             master: None,
             blind: Some(why.into()),
         }
+    }
+
+    /// Whether rekordbox does not run at all, not only out of sight.
+    pub fn gone(&self) -> bool {
+        self.blind.as_deref() == Some(NOT_RUNNING)
     }
 
     pub fn deck(&self, number: u8) -> Option<&Deck> {

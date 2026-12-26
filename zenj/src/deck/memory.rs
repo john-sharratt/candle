@@ -15,10 +15,13 @@ pub enum MemError {
     Open(String),
 }
 
+/// What is said of a rekordbox that does not run.
+pub const NOT_RUNNING: &str = "rekordbox is not running";
+
 impl std::fmt::Display for MemError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            MemError::NotRunning => f.write_str("rekordbox is not running"),
+            MemError::NotRunning => f.write_str(NOT_RUNNING),
             MemError::Read { at } => write!(f, "rekordbox's memory at {at:#x} could not be read"),
             MemError::Open(why) => write!(f, "rekordbox could not be opened: {why}"),
         }

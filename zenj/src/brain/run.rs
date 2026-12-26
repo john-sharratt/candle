@@ -52,6 +52,7 @@ use crate::plan::{Move, Plan};
 use crate::rekordbox::mirror::Again;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::target::Wanted;
+use crate::rekordbox::screen::drive::yielding::TAKEN;
 use crate::zen::patience;
 
 /// How often the brain looks.
@@ -993,6 +994,9 @@ impl Brain {
                             format!("{title} ready to load from {playlist}"),
                         );
                     }
+                    // Left where a person's touch found it: no fault of the
+                    // song's.
+                    Err(f) if f.contains(TAKEN) => {}
                     Err(f) => {
                         locked(&missed).insert(track);
                         events.push(
@@ -1103,6 +1107,7 @@ impl Brain {
         self.live.store(Arc::new(Live {
             holder: c.holder,
             back_in_s: c.back_in_s,
+            lent: c.lent,
             decks,
             next,
             requests,
@@ -1156,6 +1161,7 @@ impl Brain {
             outage,
             opened,
             holder,
+            found,
             level,
         } = l;
         {
@@ -1204,6 +1210,15 @@ impl Brain {
                 *prepared_at = None;
                 *late_for = None;
                 *locked(&self.prepared) = None;
+                if let Some(d) = snap.on_air().filter(|d| d.track.is_none()) {
+                    self.night.stranger(d.number, d.song.as_ref());
+                    let line = format!(
+                        "on air, deck {}: {}, which no library knows: the next is started as it ends",
+                        d.number,
+                        self.night.on_air.as_ref().map_or("", |(_, t)| t.0.as_str())
+                    );
+                    self.events.push_at(now, Kind::Track, line);
+                }
                 let air = self.night.on_air.as_ref().map(|(d, _)| *d);
                 // With nothing on air yet, one left at its start opens the
                 // night.
@@ -1218,11 +1233,26 @@ impl Brain {
                     .filter(|d| !d.playing)
                     .and_then(|d| d.track.clone().map(|t| (d.number, t)))
                     .filter(|c| !cond.loaded.contains(c));
-                if let Some((_, track)) = cued.filter(|(_, t)| self.night.adopt(t)) {
+                let put = cued.as_ref().is_some_and(|c| !found.contains(c));
+                if let Some((_, t)) = &cued {
+                    if self.night.track(t).is_none() {
+                        if let Some(p) = self.known.profile(t) {
+                            self.night.host(p);
+                        }
+                    }
+                }
+                if let Some((_, track)) = cued.filter(|(_, t)| self.night.adopt(t, put)) {
                     *asking = None;
                     let line = format!("next: {} — cued by hand", self.title(&track));
                     self.events.push_at(now, Kind::Next, line);
                 }
+            }
+            if cond.holder == Holder::Human && *holder != Holder::Human {
+                *found = snap
+                    .decks
+                    .iter()
+                    .filter_map(|d| Some((d.number, d.track.clone()?)))
+                    .collect();
             }
             *holder = cond.holder;
 
@@ -1373,6 +1403,9 @@ impl Brain {
                     .on_air
                     .as_ref()
                     .is_none_or(|(d, _)| snap.deck(*d).is_none_or(|d| !d.loaded));
+            // One nothing is known of plays on to its end, which its stopping
+            // is: a person who stopped it would have the decks.
+            let strange = self.night.strange();
             // Late (§7.3): a next not on its deck within [`LATE_GRACE`] of
             // the watchdog saying so is given up for one that can be, chosen
             // at once; a choice still with Zen is taken from the shortlist.
@@ -1383,7 +1416,7 @@ impl Brain {
             let ran_out = silent
                 && last.is_none()
                 && now < self.night.end
-                && (bare || ends.is_some_and(|e| e <= now + RAN_OUT));
+                && (bare || strange || ends.is_some_and(|e| e <= now + RAN_OUT));
             let late = ran_out
                 || cond.holder == Holder::Zenj
                     && cond.late.is_some()
@@ -1469,7 +1502,7 @@ impl Brain {
             let closes = ends.unwrap_or(now) >= self.night.end;
             if self.night.next.is_none()
                 && asking.is_none()
-                && (self.night.playing().is_some() || bare)
+                && (self.night.playing().is_some() || bare || strange)
                 && !closes
             {
                 let landing = f32::from_bits(self.landing.load(Ordering::Relaxed));
@@ -1719,6 +1752,9 @@ pub struct Loop {
     outage: Outage,
     /// Who had the decks at the last look.
     holder: Holder,
+    /// What each deck held when a person last took them: anything else on one
+    /// after is what they put there.
+    found: Vec<(u8, TrackId)>,
     /// The hour's level, as the conductor was last told it.
     level: Option<f32>,
 }

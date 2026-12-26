@@ -134,6 +134,13 @@ makes it, and its answer is written in the night's log. And it may carry a perso
 deck faded out and left running, a track let run to its end — and ZenJ has them back when
 `docs/zenj.md` §6.3 says, with nothing wrong heard from half a minute after.
 
+`tests/person.rs` has a person play: a song of their own blended in, one the night's library does not
+hold (`Mishap::Dragged`), one nothing names (`Mishap::Unnamed`), one cued and left; a blend finished or
+turned back by hand; the music stopped for a toast, or for good; the tempo, a loop, the EQ and the
+crossfader left odd; rekordbox gone while they have the decks; and a touch every five seconds of a song
+and both its blends. Every control ZenJ moves is kept with its time (`Outcome::moved`): while the decks
+are theirs it presses nothing, and moves no knob but in the four beats it walks its own back.
+
 `cargo test -p zenj --test night` runs the afternoon into the doors, an hour of the party, and New
 Year's Eve from 14:00 to 03:20, each clean; `--test mishaps` runs the mishaps; `--test play_through`
 plays a playlist through as listed (`docs/zenj.md` §5.4); `--test ascent` walks the ranking from
