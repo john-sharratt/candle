@@ -18,10 +18,9 @@ impl Tool for HandsTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "Hand the decks between a person and ZenJ: `human` (a person mixes; ZenJ only keeps the next track ready), `assist` (ZenJ also loads and cues the next on the idle deck), `zenj` (ZenJ mixes). Moving to assist or zenj needs a person at the party to have said yes in this chat: set `confirmed` only then.",
+            "description": "Hand the decks between a person and ZenJ: `human` (a person mixes; ZenJ only keeps the next track ready) until somebody hands them back, `lend` (the same, as a touch on the decks does it: ZenJ has them back by itself once nobody has touched them for a while, and a rehearsal goes on), `assist` (ZenJ also loads and cues the next on the idle deck), `zenj` (ZenJ mixes). Moving to assist or zenj needs a person at the party to have said yes in this chat: set `confirmed` only then.",
             "inputSchema": {"type": "object", "properties": {
-                "hands": {"type": "string", "enum": ["human", "assist", "zenj"]},
-                "lend": {"type": "boolean", "description": "With `human`: lend the decks, as a touch on them does. ZenJ has them back by itself once nobody has touched them for a while, and a rehearsal goes on. Without it they are the person's until somebody hands them back."},
+                "hands": {"type": "string", "enum": ["human", "lend", "assist", "zenj"]},
                 "confirmed": {"type": "boolean", "description": "A person at the party said yes to this, in this chat."},
                 "source": {"type": "string", "enum": ["spotify", "tidal"], "description": "The service the decks play from, from the next track on: each song as it was mirrored there, those rekordbox has analysed there. ZenJ turns to the other one itself when Spotify gives no songs."},
                 "rehearse_from": {"type": "string", "description": "HH:MM of the night, with `zenj` or `assist`: a rehearsal. The night's clock is set there and runs on — the curve, the ranking's pace, midnight and all — with nothing played yet, and the house's stereo is never taken while it lasts. `human` ends it."}
@@ -31,9 +30,12 @@ impl Tool for HandsTool {
 }
 
 pub async fn call(dj: &Dj, args: &Value) -> Answer {
-    let holder = match text(args, "hands").map(Holder::parse) {
-        Ok(Some(h)) => h,
-        Ok(None) => return Answer::error("`hands` is human, assist or zenj"),
+    let holder = match text(args, "hands") {
+        Ok("lend") => return lend(dj).await,
+        Ok(name) => match Holder::parse(name) {
+            Some(h) => h,
+            None => return Answer::error("`hands` is human, lend, assist or zenj"),
+        },
         Err(a) => return a,
     };
     let confirmed = args
@@ -45,12 +47,6 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
             "handing the decks to {} needs a person at the party to say yes first: ask them, then call again with confirmed",
             holder.name()
         ));
-    }
-    if args.get("lend").and_then(Value::as_bool).unwrap_or(false) {
-        return match holder {
-            Holder::Human => lend(dj).await,
-            _ => Answer::error("decks are lent to a person: `lend` goes with human"),
-        };
     }
     let served = match args
         .get("source")
@@ -197,13 +193,12 @@ mod tests {
         brain.await.unwrap();
     }
 
-    /// **Decks are lent to a person only**, with no yes needed, and what the
+    /// **The decks are lent to a person** with no yes needed, and what the
     /// brain says of it is the answer.
     #[tokio::test]
     async fn the_decks_are_lent_to_a_person() {
         let (dj, mut rx) = dj();
-        let to = |hands: &str| json!({"hands": hands, "lend": true, "confirmed": true});
-        assert!(call(&dj, &to("zenj")).await.is_error);
+        let args = json!({"hands": "lend"});
         let brain = tokio::spawn(async move {
             for said in [Ok("lent".to_string()), Err("theirs already".to_string())] {
                 match rx.recv().await.unwrap() {
@@ -212,11 +207,8 @@ mod tests {
                 }
             }
         });
-        assert_eq!(call(&dj, &to("human")).await, Answer::ok("lent"));
-        assert_eq!(
-            call(&dj, &json!({"hands": "human", "lend": true})).await,
-            Answer::error("theirs already")
-        );
+        assert_eq!(call(&dj, &args).await, Answer::ok("lent"));
+        assert_eq!(call(&dj, &args).await, Answer::error("theirs already"));
         brain.await.unwrap();
     }
 

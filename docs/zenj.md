@@ -1161,7 +1161,7 @@ decks back once nobody has touched them for `midi.cooldown_s` (60 s), each touch
 
 `zenj_now` says how long is left, and the screens say it for the last 15 s. Decks a person asked for
 by name — `zenj_hands human`, the end of a rehearsal — are theirs until they are handed over. Handing
-them over is otherwise explicit: the pads, at once, or a word to Zen. `zenj_hands human` with `lend`
+them over is otherwise explicit: the pads, at once, or a word to Zen. `zenj_hands lend`
 lends them as a touch does, and a rehearsal goes on through a loan.
 
 **The lights and the scenes do not ask who mixes.** They read the decks and the mixer, which a hand
@@ -1630,7 +1630,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, the next track with its reason, and the house's stereo beside its volume plan (§11.1) |
 | `zenj_queue` | *NYE Next* and the set plan; reorder or pin |
 | `zenj_request` | add a request, with an optional note and urgency |
-| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); Human with `lend` until the decks are let alone (§6.3) |
+| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); `lend`: a person's until the decks are let alone (§6.3) |
 | `zenj_rekordbox` | open or close rekordbox; closing with a deck playing needs `force` (`docs/house_modes.md` §3) |
 | `zenj_moment` | schedule a moment: a track at a time, a dedication, an effect |
 | `zenj_sfx` | fire a sampler slot now or on the next beat or bar |
