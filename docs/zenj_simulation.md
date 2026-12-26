@@ -136,7 +136,8 @@ deck faded out and left running, a track let run to its end — and ZenJ has the
 
 `tests/person.rs` has a person play: a song of their own blended in, one the night's library does not
 hold (`Mishap::Dragged`), one nothing names (`Mishap::Unnamed`), one cued and left; a blend finished or
-turned back by hand; the music stopped and left, by them or by nobody at the decks; a fader or a trim
+turned back by hand; the music stopped by them and played again, or never; stopped by nobody at the
+decks; a second deck started over the first; a fader or a trim
 turned with ZenJ mixing on; the tempo, a loop, the EQ and the
 crossfader left odd; rekordbox gone while they have the decks; and a touch every five seconds of a song
 and both its blends. Every control ZenJ moves is kept with its time (`Outcome::moved`): while the decks

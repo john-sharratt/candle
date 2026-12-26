@@ -1169,8 +1169,19 @@ decks back once nobody has touched them for `midi.cooldown_s` (60 s), each touch
 |---|---|
 | a track, or a blend left standing | after the cooldown |
 | one track with under a minute left | after 15 s without a touch: nobody is there to follow it |
-| nothing: it played out, was stopped or was faded out | after 15 s without a touch: the party has no use for a silence, whoever made it |
+| nothing: a person stopped it | not until play is pressed again (below) |
+| nothing: it played out, was faded out, or stopped with nobody's hand on the decks | after 15 s without a touch: nobody asked for that silence |
 | nothing, every deck empty, or rekordbox out of sight | after the cooldown |
+
+**Stop pauses ZenJ, and play lets it go on** (`Conductor::pause`). Music a person stops — no deck
+playing within 3 s of a touch — stays stopped for as long as they like: nothing is started, loaded or
+moved, and the screens say that play ends it. When a deck plays again and nothing but play was
+pressed, ZenJ mixes on from it a second later, the time the deck takes to answer; the same holds for a
+play pressed at any other time. It is a person mixing, with the loan above, once they do more: a jog,
+a pad, a knob that is no volume, or a deck started while another plays. What they did before they
+stopped the music no longer counts. A rekordbox that closes or crashes ends a pause, and the cooldown
+runs. A stop made on rekordbox's own screen, while ZenJ has the decks, cannot be told from a stop of
+rekordbox's own making, and the music is put on again (§7.3): the FLX4's button is the one that pauses.
 
 **A volume turned is no touch** (`Control::is_volume`): a channel fader, a trim, the master, the
 headphones' level and their mix. ZenJ keeps the decks and mixes on from where the knob was left; a fade
@@ -1187,7 +1198,7 @@ too, before rekordbox is gone: a loan begun within 20 s of that was no hand's, a
 back at once (`conductor::PARTING`), to open rekordbox again (§7.2). It is opened again under a person
 the decks are lent to as well.
 
-`zenj_now` says how long is left, and the screens say it for the last 15 s. Decks a person asked for
+`zenj_now` says how long is left, or that the music is paused, and the screens say it for the last 15 s. Decks a person asked for
 by name — `zenj_hands human`, the end of a rehearsal — are theirs until they are handed over. Handing
 them over is otherwise explicit: the pads, at once, or a word to Zen. `zenj_hands lend`
 lends them as a touch does, and a rehearsal goes on through a loan.
