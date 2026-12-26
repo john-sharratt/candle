@@ -7,6 +7,7 @@
 //!
 //! - `alloc`: allocating and freeing slots.
 //! - `fork`: forking a sequence into another slot.
+//! - `open`: fresh chunks, laid for rows still to be computed.
 //! - `position_gap`: holes in a slot's position space.
 //! - `queries`: per-block metadata reads.
 //! - `sealed`: injecting and splicing sealed chunks.
@@ -37,6 +38,7 @@ use crate::kv_cache::{active_kv_formats, KvFormat};
 
 mod alloc;
 mod fork;
+mod open;
 mod position_gap;
 mod queries;
 mod sealed;

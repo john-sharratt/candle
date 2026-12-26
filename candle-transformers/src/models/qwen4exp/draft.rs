@@ -108,6 +108,10 @@ pub struct HeadWave<'a> {
     pub prefill: &'a [PrefillGroup<'a>],
     /// Where each sequence's rows sit in the packed buffer.
     pub spans: &'a [SeqSpan],
+    /// How many of the spans, and of the rows, write past their sequences' ends. The
+    /// rest stand inside slots whose rows at the head's layer are the stored ones:
+    /// the head writes nothing there.
+    pub grown: (usize, usize),
     /// Every row's sequence position, decode rows then prefill rows.
     pub offsets_all: &'a [usize],
     /// Each span's slot position runs, for a prefill span; `None` for a decode
@@ -227,26 +231,30 @@ impl Qwen4ExpBatched {
         // attention layer does — same indexer weights, same budget — because a
         // proposal has to be scored against the context the verify will score
         // it against.
-        let qsa = self.layer_selection(
-            w.kv_layer,
-            *compress_ratio,
-            indexer,
-            w.index_rope,
-            &h,
-            w.spans,
-            w.offsets_all,
-            w.token_runs,
-            idx_map,
-            // The head's cache advances over a verify block exactly as the
-            // trunk's do — it runs the same rows in the same wave — so it has
-            // to be captured, or a partial accept would rewind twelve caches
-            // and leave the thirteenth holding the rejected tokens' keys.
-            capture.as_deref_mut(),
-            total_rows,
-            // The head's own phase: its tables are read by this pass's
-            // attention and nothing after it.
-            head_ticket,
-        )?;
+        let (grown, rows_grown) = w.grown;
+        let qsa = match rows_grown {
+            0 => None,
+            _ => self.layer_selection(
+                w.kv_layer,
+                *compress_ratio,
+                indexer,
+                w.index_rope,
+                &h.narrow(0, 0, rows_grown)?,
+                &w.spans[..grown],
+                &w.offsets_all[..grown],
+                &w.token_runs[..grown],
+                idx_map,
+                // The head's cache advances over a verify block exactly as the
+                // trunk's do — it runs the same rows in the same wave — so it has
+                // to be captured, or a partial accept would rewind twelve caches
+                // and leave the thirteenth holding the rejected tokens' keys.
+                capture.as_deref_mut(),
+                rows_grown,
+                // The head's own phase: its tables are read by this pass's
+                // attention and nothing after it.
+                head_ticket,
+            )?,
+        };
         let dec_sel = match &qsa {
             Some(s) if w.n_decode > 0 => Some(s.rows_slice(0, w.n_decode)?),
             _ => None,

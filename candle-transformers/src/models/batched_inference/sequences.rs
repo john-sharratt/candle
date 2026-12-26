@@ -30,6 +30,10 @@ pub(super) struct SequenceState {
     pub(super) adapter: Option<Arc<str>>,
     /// What the gap quantizes this sequence's complete blocks under.
     pub(super) seal: GapSeal,
+    /// Where the rows of its next prefill stand in the slot it already holds
+    /// ([`BatchedInferenceSession::place_prefill`]); `None` for one that writes past
+    /// its end.
+    pub(super) places: Option<Arc<[SharedRow]>>,
 }
 
 impl BatchedInferenceSession {
@@ -84,6 +88,7 @@ impl BatchedInferenceSession {
             // The session's policy until the caller names the sequence's own
             // ([`Self::set_sequence_seal`]).
             seal: GapSeal::Session,
+            places: None,
         });
 
         Ok(idx)

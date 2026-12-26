@@ -1,12 +1,34 @@
-//! Which of a section's tokens are its anchors, and the chunks that hold them
-//! (`docs/knots_and_twigs.md` §1).
+//! Which of a placed section's tokens are computed live
+//! (`docs/knots_and_twigs.md` §3.1).
 //!
 //! A section is its header, then its parts, each in a markdown block whose fence
-//! names the file, the part's anchor, its lines and its scope. The header is a
-//! knot and each fence a twig. K/V is held in chunks, so an anchor is computed
-//! over the whole chunks its tokens touch.
+//! names the file, the part's anchor, its lines and its scope. The header is a knot
+//! and each fence a twig.
 
+use std::hash::Hash;
 use std::ops::Range;
+
+/// What is read live of a range beside its sections' headers, and over what.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AnchorRead {
+    /// The fences of the parts, those of at least this many tokens; none of them when
+    /// absent.
+    pub twigs: Option<u16>,
+    /// The sealed bodies stand between the live rows, which attend to them.
+    pub bodies: bool,
+}
+
+/// The live tokens of a section whose tokens the vocabulary spells `words`: its
+/// header's `head`, and the fences of its parts of at least `twigs` tokens.
+pub(super) fn live_spans(words: &[String], head: usize, twigs: Option<u16>) -> Vec<Range<usize>> {
+    let knot = 0..head.min(words.len());
+    let fences = twigs.map_or(Vec::new(), |least| fences(words, usize::from(least)));
+    [knot]
+        .into_iter()
+        .chain(fences.into_iter().map(|f| f.start.max(head)..f.end))
+        .filter(|s| s.start < s.end)
+        .collect()
+}
 
 /// The token ranges of the part fences among `tokens`, each a token as the
 /// vocabulary spells it, a line's end `Ċ`: from the opening backticks to the end
@@ -47,31 +69,6 @@ pub(super) fn fences(tokens: &[String], least: usize) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// The chunks, of a section whose chunks hold `widths` tokens, that hold the
-/// anchors at the token ranges `spans`, ascending: runs of whole chunks, those
-/// that meet joined. A run ends where a chunk is not full (`full` tokens): a
-/// pass writes chunks full to its last.
-pub(super) fn live_chunks(
-    widths: &[usize],
-    spans: &[Range<usize>],
-    full: usize,
-) -> Vec<Range<usize>> {
-    let mut at = 0;
-    let mut live = vec![false; widths.len()];
-    for (i, &w) in widths.iter().enumerate() {
-        live[i] = spans.iter().any(|s| s.start < at + w && at < s.end);
-        at += w;
-    }
-    let mut out: Vec<Range<usize>> = Vec::new();
-    for (i, _) in live.iter().enumerate().filter(|(_, &l)| l) {
-        match out.last_mut() {
-            Some(r) if r.end == i && widths[i - 1] == full => r.end = i + 1,
-            _ => out.push(i..i + 1),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,18 +95,15 @@ mod tests {
         assert!(fences(&toks(&["a", "Ċ"]), 0).is_empty());
     }
 
-    /// **An anchor takes the whole chunks it touches**: 30..40 the first two,
-    /// 70..80 the third, which joins them; past a short chunk a run ends.
+    /// **A section's live tokens are its header and its fences**, apart and in order; a
+    /// section with no header has its fences, and with no part either, none.
     #[test]
-    fn an_anchor_takes_the_chunks_it_touches() {
-        let w = [32, 32, 32, 32, 7, 32];
-        let live = |spans: &[(usize, usize)]| {
-            let spans: Vec<Range<usize>> = spans.iter().map(|&(a, b)| a..b).collect();
-            ends(&live_chunks(&w, &spans, 32))
-        };
-        assert_eq!(live(&[(30, 40)]), [(0, 2)]);
-        assert_eq!(live(&[(30, 40), (70, 80)]), [(0, 3)]);
-        assert_eq!(live(&[(0, 10), (100, 140)]), [(0, 1), (3, 5), (5, 6)]);
-        assert!(live(&[]).is_empty());
+    fn a_sections_live_tokens_are_its_header_and_its_fences() {
+        let t = toks(&["##", "Ġa", "Ċ", "```", "Ġpart=", "Ċ", "Ġx", "Ċ"]);
+        assert_eq!(ends(&live_spans(&t, 3, Some(0))), [(0, 3), (3, 6)]);
+        assert_eq!(ends(&live_spans(&t, 3, None)), [(0, 3)]);
+        assert_eq!(ends(&live_spans(&t, 0, Some(0))), [(3, 6)]);
+        assert_eq!(ends(&live_spans(&t, 4, Some(0))), [(0, 4), (4, 6)]);
+        assert!(live_spans(&toks(&["a", "Ċ"]), 0, Some(0)).is_empty());
     }
 }

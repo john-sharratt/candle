@@ -117,6 +117,8 @@ mod tests_gate;
 /// Where a Qwen4-35B speculative step spends its host time, by draft budget.
 #[cfg(all(test, feature = "cuda"))]
 mod tests_profile;
+#[cfg(test)]
+mod tests_shared_sweep;
 /// Qwen4-35B-A3B's speculation sweep, one width per process.
 #[cfg(all(test, feature = "cuda"))]
 mod tests_sweep;

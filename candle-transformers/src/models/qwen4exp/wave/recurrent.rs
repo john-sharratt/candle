@@ -216,63 +216,6 @@ impl Qwen4ExpBatched {
         Ok(())
     }
 
-    /// `child`, a view of `parent`, enters its next wave on `through`'s recurrent
-    /// state and embedding history, both shared or copied small, and with
-    /// `parent`'s index, whose blocks its rows select from. What it leaves is
-    /// dropped (`RecurrentStateStore::passing`).
-    pub fn pass_through(&self, parent: usize, child: usize, through: usize) -> Result<()> {
-        self.install_staged(through)?;
-        self.refuse_parked(through)?;
-        self.clear_pristine(child);
-        let lost = |what: &str| candle::Error::Msg(format!("qwen4exp: {what} lock poisoned"));
-        let store = self
-            .recurrent
-            .write()
-            .map_err(|_| lost("recurrent"))?
-            .get_mut(&through)
-            .ok_or_else(|| {
-                candle::Error::Msg(format!(
-                    "qwen4exp: sequence {through} holds no state to pass through"
-                ))
-            })?
-            .passing()?;
-        let ple = self
-            .ple
-            .read()
-            .map_err(|_| lost("ple"))?
-            .get(&through)
-            .map(PleState::snapshot);
-        let index = self
-            .index
-            .read()
-            .map_err(|_| lost("index"))?
-            .get(&parent)
-            .map(|caches| {
-                caches
-                    .iter()
-                    .map(IndexCache::fork)
-                    .collect::<Result<Vec<_>>>()
-            })
-            .transpose()?;
-        self.recurrent
-            .write()
-            .map_err(|_| lost("recurrent"))?
-            .insert(child, store);
-        if let Some(ple) = ple {
-            self.ple
-                .write()
-                .map_err(|_| lost("ple"))?
-                .insert(child, ple);
-        }
-        if let Some(index) = index {
-            self.index
-                .write()
-                .map_err(|_| lost("index"))?
-                .insert(child, index);
-        }
-        self.mark_seeded(child)
-    }
-
     /// Claim `seq`'s carried state now — the recurrent store, the PLE history
     /// and its spare, the draft head's seeds — whatever of it the sequence does
     /// not already hold.

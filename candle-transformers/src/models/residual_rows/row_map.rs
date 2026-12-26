@@ -4,7 +4,8 @@
 //! `[decode | single-token prefills | multi-token prefills | glue]`: a
 //! one-token prefill is a decode and rides the decode group. Callers name rows
 //! in **caller** order `[decode | prefill (caller order) | glue]`. The two differ
-//! only by where the single-token prefills sit, so the mapping between them is a
+//! only by where the single-token prefills sit, and the prefills that stand inside
+//! their slots, which are packed last: the mapping between them is a
 //! handful of contiguous runs — each multi-token prefill moves as one block.
 //!
 //! Every copy into or out of a residual — a segment's input assembled from the
@@ -50,25 +51,32 @@ impl RowMap {
     }
 
     /// A forward's internal layout for `n_decode` decode rows, prefills of
-    /// `pre_lens` tokens each (caller order) and `glue_rows` glue rows.
-    pub fn wave(n_decode: usize, pre_lens: &[usize], glue_rows: usize) -> Self {
-        let singles = pre_lens.iter().filter(|&&l| l == 1).count();
+    /// `pre_lens` tokens each (caller order) and `glue_rows` glue rows. The prefills
+    /// at `placed` (ascending) stand inside their slots and are packed behind the
+    /// others, whatever their length.
+    pub fn wave(n_decode: usize, pre_lens: &[usize], placed: &[usize], glue_rows: usize) -> Self {
+        let inside = |i: usize| placed.binary_search(&i).is_ok();
+        let single = |i: usize| pre_lens[i] == 1 && !inside(i);
+        let singles = (0..pre_lens.len()).filter(|&i| single(i)).count();
+        let of_placed: usize = placed.iter().map(|&i| pre_lens[i]).sum();
+        let all: usize = pre_lens.iter().sum();
         let mut map = Self { runs: Vec::new() };
         map.push(0, 0, n_decode);
         let mut caller = n_decode;
         let mut next_single = n_decode;
         let mut next_multi = n_decode + singles;
-        for &l in pre_lens {
-            if l == 1 {
-                map.push(caller, next_single, 1);
-                next_single += 1;
-            } else {
-                map.push(caller, next_multi, l);
-                next_multi += l;
-            }
+        let mut next_placed = n_decode + all - of_placed;
+        for (i, &l) in pre_lens.iter().enumerate() {
+            let next = match (inside(i), single(i)) {
+                (true, _) => &mut next_placed,
+                (_, true) => &mut next_single,
+                _ => &mut next_multi,
+            };
+            map.push(caller, *next, l);
+            *next += l;
             caller += l;
         }
-        map.push(caller, next_multi, glue_rows);
+        map.push(caller, n_decode + all, glue_rows);
         map
     }
 
@@ -164,11 +172,20 @@ mod tests {
         RowCopy { src, dst, len }
     }
 
+    /// **A prefill that stands inside its slot is packed behind the others**, one of a
+    /// single token among them: of 3, 1, 4 and 2 tokens behind a decode row, the
+    /// second and third are placed.
+    #[test]
+    fn placed_prefills_are_packed_last() {
+        let map = RowMap::wave(1, &[3, 1, 4, 2], &[1, 2], 0);
+        assert_eq!(map.runs(), &[run(0, 0, 4), run(4, 6, 5), run(9, 4, 2)]);
+    }
+
     /// Two decode rows, prefills of 1, 3, 1 and 2 tokens, two glue rows: the
     /// one-token prefills move up beside the decode rows.
     #[test]
     fn single_prefills_move_up_beside_the_decode_rows() {
-        let map = RowMap::wave(2, &[1, 3, 1, 2], 2);
+        let map = RowMap::wave(2, &[1, 3, 1, 2], &[], 2);
         assert_eq!(
             map.runs(),
             &[run(0, 0, 3), run(3, 4, 3), run(6, 3, 1), run(7, 7, 4)]
@@ -179,7 +196,7 @@ mod tests {
 
     #[test]
     fn with_no_single_prefill_the_layout_is_the_identity() {
-        let map = RowMap::wave(3, &[4, 2], 1);
+        let map = RowMap::wave(3, &[4, 2], &[], 1);
         assert_eq!(map, RowMap::identity(10));
         assert!(map.is_identity());
     }
@@ -187,7 +204,7 @@ mod tests {
     #[test]
     fn an_empty_layout_has_no_rows() {
         assert_eq!(RowMap::identity(0).rows(), 0);
-        assert_eq!(RowMap::wave(0, &[], 0).rows(), 0);
+        assert_eq!(RowMap::wave(0, &[], &[], 0).rows(), 0);
     }
 
     /// Between two identity layouts a range is one copy.
@@ -202,7 +219,7 @@ mod tests {
     /// back: the two plans are inverses, row for row.
     #[test]
     fn internal_to_caller_and_back_round_trips() {
-        let internal = RowMap::wave(2, &[1, 3, 1, 2], 2);
+        let internal = RowMap::wave(2, &[1, 3, 1, 2], &[], 2);
         let caller = RowMap::identity(11);
         let out = plan_copies(&internal, 0, &caller, 0, 11).unwrap();
         assert_eq!(
@@ -233,8 +250,8 @@ mod tests {
     /// A sub-range is split exactly where either layout's run boundary falls.
     #[test]
     fn a_sub_range_splits_at_both_layouts_boundaries() {
-        let src = RowMap::wave(2, &[1, 3, 1, 2], 2);
-        let dst = RowMap::wave(1, &[2, 1], 0);
+        let src = RowMap::wave(2, &[1, 3, 1, 2], &[], 2);
+        let dst = RowMap::wave(1, &[2, 1], &[], 0);
         // Caller rows 2..6 of `src` onto caller rows 0..4 of `dst`.
         assert_eq!(
             plan_copies(&src, 2, &dst, 0, 4).unwrap(),

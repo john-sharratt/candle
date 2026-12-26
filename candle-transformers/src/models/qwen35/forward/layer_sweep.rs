@@ -302,6 +302,7 @@ pub(super) fn sweep_layers(
                 // The image rows the wave uploads and copies over their
                 // placeholders.
                 image_rows: image_rows_n,
+                placed_bytes: 0,
                 // A one-row prefill group takes the decode kernels, so it carves
                 // no span-table entry and, alone, no scan transient.
                 prefill_spans: pre_q.iter().filter(|&&l| l > 1).count(),

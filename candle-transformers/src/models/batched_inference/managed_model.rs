@@ -788,14 +788,6 @@ pub trait ManagedBatchedModel {
         Ok(())
     }
 
-    /// `child`, a view of `parent`, enters its next wave on the state `through`
-    /// holds and keeps nothing of what it leaves: a sequence computed for its K/V
-    /// alone. Any number may pass through one state in one wave, for the memory of
-    /// one. It runs one wave and is released.
-    fn pass_through(&self, _parent: usize, _child: usize, _through: usize) -> Result<()> {
-        Ok(())
-    }
-
     /// Read `seq`'s recurrent state back for the turn-seal snapshot record.
     ///
     /// Returns `(schedule_hash, layers)`, or `None` for a model that carries no

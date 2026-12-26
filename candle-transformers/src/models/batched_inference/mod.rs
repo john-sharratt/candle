@@ -49,6 +49,7 @@ use crate::models::kv_cache_utils::{new_kv_caches, KvCaches};
 use crate::models::layer_parallel;
 use crate::models::piece_key::PieceKey;
 use crate::models::positional_piece::PositionalPiece;
+use crate::models::prefill_utils::SharedRow;
 use crate::models::residual_rows::CreepResidual;
 use crate::models::rope_schedule::RungSelect;
 #[cfg(feature = "cuda")]
@@ -178,6 +179,7 @@ mod kv_arenas;
 mod kv_layers;
 mod managed_model;
 mod model_core;
+mod places;
 mod positions;
 mod prefill_slabs;
 mod provenance;

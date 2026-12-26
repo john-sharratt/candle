@@ -466,6 +466,7 @@ impl WaveBuffer {
             Self::HeadScoredResidual => dense(w.scored_rows, g.hidden, g.act_dtype),
             Self::HeadScoredRows => dense(w.scored_rows, 1, DType::U32),
             Self::QsaSelection => dense(w.qsa_bytes, 1, DType::U8),
+            Self::PlacedTables => dense(w.placed_bytes, 1, DType::U8),
             // The forward's setup tables: only the multi-stream stack builds
             // them on its forward span — every other stack's are its own.
             // A wave of no tokens is not a forward and builds no setup.

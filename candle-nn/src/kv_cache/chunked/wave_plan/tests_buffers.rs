@@ -198,6 +198,7 @@ pub(super) mod tests {
                         ),
                         look_ahead_hops: rows,
                         image_rows: rows,
+                        placed_bytes: rows,
                     };
                     let s = b.shape(&g, width);
                     if conditional {

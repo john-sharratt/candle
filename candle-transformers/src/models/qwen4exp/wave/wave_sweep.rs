@@ -2,7 +2,9 @@
 //!
 //! The KV layers a sweep writes are one set everywhere they are named: admission claims them, the failure rollback restores them and the sweep writes them, since a claim short of the sweep allocates inside the forward and a rollback short of it leaves the draft head a token ahead. The tier is priced and placed before the forward opens, and the carried state is bracketed so a failed wave leaves it as it entered. A successful speculative wave hands its entry snapshots to the verify capture rather than copying them. A device fault the sweep gave up on is taken before the commit, so no store keeps state written after the fault.
 
+use super::placed::ordinary;
 use super::*;
+use crate::models::prefill_utils::SharedRows;
 
 impl WaveSweep for Qwen4ExpBatched {
     fn device(&self) -> &Device {
@@ -188,6 +190,13 @@ impl WaveSweep for Qwen4ExpBatched {
         let (dec_q, pre_q) = q_lens.split_at(n_decode);
         let pre_rows: usize = pre_q.iter().sum();
         let total_rows = n_decode + pre_rows;
+        // The prefills whose rows stand inside their slots, the last of the wave's.
+        let places: Vec<Option<Arc<[SharedRow]>>> = seq_ids[n_decode..]
+            .iter()
+            .map(|&s| session.places(s))
+            .collect();
+        let n_ordinary = ordinary(&places)?;
+        let places: Vec<Arc<[SharedRow]>> = places.into_iter().flatten().collect();
 
         // Attention metadata from the session's shared borrow. The group is the
         // session's STREAM layers — the draft head's layer is stepped by the
@@ -223,7 +232,9 @@ impl WaveSweep for Qwen4ExpBatched {
         let t_pre = profile_now();
         let (kv_start, kv_end) = self.kv_layer_range(layer_start, layer_end);
         if !in_step {
-            admit_wave_kv(contexts, n_decode, n_prefill, kv_start, kv_end)?;
+            // What stands inside a slot is written into chunks already laid there.
+            let grow = &mut contexts[..n_decode + n_ordinary];
+            admit_wave_kv(grow, n_decode, n_ordinary, kv_start, kv_end)?;
         }
         pipeline_record("q4e:pre:admit", t_pre);
 
@@ -315,29 +326,40 @@ impl WaveSweep for Qwen4ExpBatched {
                 } else {
                     0
                 };
+                // A placed prefill's launch has a row for each of its places, and
+                // selects as far as the deepest of them sees.
+                let mut rows_q = pre_q[..n_ordinary].to_vec();
+                let mut rows_at = pre_off[..n_ordinary].to_vec();
+                let mut seen = positions.clone();
+                let (mut placed_bytes, mut placed_headers) = (0, 0);
+                for (i, places) in places.iter().enumerate() {
+                    rows_q.extend(places.iter().map(|p| p.len));
+                    rows_at.extend(places.iter().map(|p| p.token));
+                    let tokens = places.iter().map(|p| p.len).sum();
+                    placed_bytes += SharedRows::table_bytes(places.len(), tokens);
+                    placed_headers += SharedRows::header_bytes(places.len());
+                    let deepest = places.iter().map(|p| p.position + p.len).max();
+                    let of = n_decode + n_ordinary + i;
+                    seen[of] = deepest.unwrap_or(0).saturating_sub(q_lens[of]);
+                }
                 let width = WaveWidth {
                     prefill_rows: pre_rows,
                     decode_rows: n_decode,
                     scored_rows,
                     // A one-row prefill group takes the decode kernels, so it
                     // carves no span-table entry and, alone, no scan transient.
-                    prefill_spans: pre_q.iter().filter(|&&l| l > 1).count(),
+                    prefill_spans: rows_q.iter().filter(|&&l| l > 1).count(),
                     // The caller's accept walk selects on the head's span only
                     // when it reads the logits there.
                     accept_rows: if accept_in_place { scored_rows } else { 0 },
                     stencil_rows,
-                    qsa_bytes: self.wave_qsa_bytes(
-                        seq_ids,
-                        &q_lens,
-                        &positions,
-                        layer_start,
-                        layer_end,
-                    )?,
+                    qsa_bytes: placed_headers
+                        + self.wave_qsa_bytes(seq_ids, &q_lens, &seen, layer_start, layer_end)?,
                     // The prefill launch's carve: up to one key chunk of each
                     // bulk chunk's sequence, and the carry beside it.
                     kv_stage: PrefillKvStageLayout::new(
-                        pre_q,
-                        pre_off,
+                        &rows_q,
+                        &rows_at,
                         geometry.n_head,
                         geometry.n_kv_head,
                         geometry.head_dim,
@@ -347,6 +369,7 @@ impl WaveSweep for Qwen4ExpBatched {
                     // The rows the gather's second table holds: one per
                     // virtual id among the wave's inputs.
                     image_rows: count_image_rows(&inputs.iter().collect::<Vec<_>>())?,
+                    placed_bytes,
                 };
                 let per_phase = [
                     plan.phase_bytes(LayerPhase::Attention, width),
@@ -472,6 +495,7 @@ impl WaveSweep for Qwen4ExpBatched {
             (dec_off, dec_q, pre_off, pre_q),
             (dec_pos, pre_pos),
             (total_rows, pre_rows),
+            &places,
             (layer_start, layer_end),
             x_in,
             decode_headers,

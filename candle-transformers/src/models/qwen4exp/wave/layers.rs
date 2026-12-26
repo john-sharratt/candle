@@ -2,6 +2,7 @@
 //!
 //! The residual is one buffer that every combine updates in place, and each layer's attention and FFN run as two phases that share their ground in turn. A window that stops short of the last layer hands its residual back, and the draft head runs behind the window that completes the trunk. Numerical faults are reported through the wave's drain rather than read back here, since a readback is the fence those faults stop reproducing under. Look-ahead votes for the next rows' experts are cast beside each layer's own routing, so the expert cache can copy them before they are needed.
 
+use super::placed::PlacedSpan;
 use super::*;
 use crate::models::qwen4exp::sum_scale::ACT_SUM_SCALE;
 
@@ -143,6 +144,9 @@ impl Qwen4ExpBatched {
         // these; attention reads the offsets.
         pos: (&[usize], &[usize]),
         rows: (usize, usize),
+        // Where the rows of the last prefill sequences stand inside their slots, a
+        // sequence each.
+        places: &[Arc<[SharedRow]>],
         range: (usize, usize),
         x_in: Option<ResidualIn<'_>>,
         decode_headers: DecodeHeaders,
@@ -288,9 +292,13 @@ impl Qwen4ExpBatched {
         // The launches the prefill rows take: the verify blocks apart from a
         // prompt's rows (`prefill_groups`). A wave with an image is one launch,
         // its rotation being one table over the group.
+        // The placed sequences are attended apart, behind them all.
+        let n_ordinary = pre_q.len() - places.len();
+        let placed_rows: usize = pre_q[n_ordinary..].iter().sum();
+        let ordinary_rows = total_rows - placed_rows;
         let cuts = match images.is_some() {
-            true => vec![(0..pre_q.len(), 0..pre_rows)],
-            false => prefill_cuts(pre_q),
+            true => vec![(0..n_ordinary, 0..pre_rows - placed_rows)],
+            false => prefill_cuts(&pre_q[..n_ordinary]),
         };
         let dec_rope = LazyRope::new(|| {
             m.rotary
@@ -380,6 +388,28 @@ impl Qwen4ExpBatched {
                 _ => Ok(None),
             })
             .collect::<Result<_>>()?;
+        let mut from = ordinary_rows;
+        let placed: Vec<PlacedSpan> = places
+            .iter()
+            .enumerate()
+            .map(|(i, places)| {
+                let at = n_decode + n_ordinary + i;
+                let rows = from..from + pre_q[n_ordinary + i];
+                from = rows.end;
+                let cache = contexts[at].kv_caches.caches.first().ok_or_else(|| {
+                    candle::Error::msg("a placed prefill on a slot with no layers")
+                })?;
+                PlacedSpan::new(
+                    (at, seq_ids[at], rows),
+                    places,
+                    cache,
+                    generation,
+                    dev,
+                    fwd_ticket,
+                )
+            })
+            .collect::<Result<_>>()?;
+        let n_grow = n_decode + n_ordinary;
         let mut idx_map = self
             .index
             .write()
@@ -717,30 +747,33 @@ impl Qwen4ExpBatched {
                     // more visible cells than the budget, which is where it
                     // stops being the identity (§12.5).
                     let g_sel = crate::models::profile::gpu_span("q4e:qsa_select", dev);
-                    let qsa = self.layer_selection(
-                        kv,
-                        *compress_ratio,
-                        indexer,
-                        &index_rope,
-                        &h,
-                        &spans,
-                        &offsets_all,
-                        &token_runs,
-                        &mut idx_map,
-                        cap_map.as_mut(),
-                        total_rows,
-                        // **The mixer's span, not the forward's.** These tables
-                        // are rebuilt for every attention layer and dead by the
-                        // end of it, so the forward-scoped span — sized for the
-                        // handful of kilobytes a wave builds ONCE — filled up
-                        // partway through the sweep and the rest fell back to
-                        // the pool. A per-layer span resets under them, which is
-                        // exactly their lifetime.
-                        #[cfg(feature = "cuda")]
-                        mix_wave.as_ref().map(|g| g.ticket()),
-                        #[cfg(not(feature = "cuda"))]
-                        None,
-                    )?;
+                    let qsa = match ordinary_rows {
+                        0 => None,
+                        _ => self.layer_selection(
+                            kv,
+                            *compress_ratio,
+                            indexer,
+                            &index_rope,
+                            &h.narrow(0, 0, ordinary_rows)?,
+                            &spans[..n_grow],
+                            &offsets_all[..n_grow],
+                            &token_runs[..n_grow],
+                            &mut idx_map,
+                            cap_map.as_mut(),
+                            ordinary_rows,
+                            // **The mixer's span, not the forward's.** These tables
+                            // are rebuilt for every attention layer and dead by the
+                            // end of it, so the forward-scoped span — sized for the
+                            // handful of kilobytes a wave builds ONCE — filled up
+                            // partway through the sweep and the rest fell back to
+                            // the pool. A per-layer span resets under them, which is
+                            // exactly their lifetime.
+                            #[cfg(feature = "cuda")]
+                            mix_wave.as_ref().map(|g| g.ticket()),
+                            #[cfg(not(feature = "cuda"))]
+                            None,
+                        )?,
+                    };
                     g_sel.end();
                     let dec_sel = match &qsa {
                         Some(s) if n_decode > 0 => Some(s.rows_slice(0, n_decode)?),
@@ -898,6 +931,29 @@ impl Qwen4ExpBatched {
                             dev,
                         )?;
                     }
+                    for p in &placed {
+                        let g_attn = crate::models::profile::gpu_span("q4e:attn_placed", dev);
+                        let index =
+                            idx_map.get(&p.seq).and_then(|c| c.get(kv)).ok_or_else(|| {
+                                candle::Error::Msg(format!(
+                                    "sequence {} has no index for a placed prefill",
+                                    p.seq
+                                ))
+                            })?;
+                        let out = self.placed_attention(
+                            &alayer,
+                            (indexer, *compress_ratio),
+                            p,
+                            &h,
+                            &mut *cache_refs[p.at],
+                            index,
+                            token_runs[p.at].as_deref(),
+                            generation,
+                            mix_wave.as_ref(),
+                        )?;
+                        g_attn.end();
+                        combine_rows(&mut res, &out, &inject, p.rows.start, p.rows.len(), dev)?;
+                    }
                     None
                 }
             };
@@ -1054,6 +1110,7 @@ impl Qwen4ExpBatched {
                     dec_params: &dec_params,
                     prefill: &prefill,
                     spans: &spans,
+                    grown: (n_grow, ordinary_rows),
                     offsets_all: &offsets_all,
                     token_runs: &token_runs,
                     index_rope: &index_rope,

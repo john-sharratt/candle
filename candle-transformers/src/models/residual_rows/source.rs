@@ -195,7 +195,7 @@ mod tests {
                 len: 1,
             },
         ];
-        let target = RowMap::wave(2, &[3, 1], 1);
+        let target = RowMap::wave(2, &[3, 1], &[], 1);
         assert!(!target.is_identity());
         let input = ResidualIn::new(parts, target).unwrap();
         let dst = Tensor::zeros((1, 7, 2), DType::F32, &Device::Cpu).unwrap();
@@ -236,7 +236,7 @@ mod tests {
     fn the_creeps_segment_takes_its_rows_from_both_sides() {
         // First segment: no creep, so its caller rows are `[decode | glue]`.
         let first = SpanRows::new(&numbered(3, 0.), 2).unwrap();
-        let first_layout = RowMap::wave(1, &[], 2);
+        let first_layout = RowMap::wave(1, &[], &[], 2);
         // The creep's committed half, caller order.
         let creep = SpanRows::new(&numbered(4, 10.), 2).unwrap();
         let parts = segment_parts(
@@ -257,7 +257,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gathered(parts, RowMap::wave(1, &[3, 1], 2)),
+            gathered(parts, RowMap::wave(1, &[3, 1], &[], 2)),
             vec![0., 13., 10., 11., 12., 1., 2.]
         );
     }
@@ -271,7 +271,7 @@ mod tests {
         // Physical rows of the creep's segment: decode 20, the one-token member
         // 21, the three-token one 22..25, glue 25, 26.
         let window = SpanRows::new(&numbered(7, 20.), 2).unwrap();
-        let window_layout = RowMap::wave(1, &[3, 1], 2);
+        let window_layout = RowMap::wave(1, &[3, 1], &[], 2);
         let parts = segment_parts(
             Some(HandedOn {
                 store: &window,
@@ -285,7 +285,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            gathered(parts, RowMap::wave(1, &[], 2)),
+            gathered(parts, RowMap::wave(1, &[], &[], 2)),
             vec![20., 25., 26.]
         );
     }
@@ -319,7 +319,7 @@ mod tests {
         let forward = SpanRows::new(&numbered(7, 0.), 2).unwrap();
         // Caller `[decode 2 | creep 3, 1 | glue 1]`: the one-token member sits at
         // physical row 2, the three-token one at 3..6.
-        let layout = RowMap::wave(2, &[3, 1], 1);
+        let layout = RowMap::wave(2, &[3, 1], &[], 1);
         let out = SpanRows::new(&numbered(4, -1.), 2).unwrap();
         // Caller rows 2..6 are the creep, back in caller order.
         move_rows(&forward, &layout, 2, &out, &RowMap::identity(4), 0, 4).unwrap();

@@ -31,8 +31,8 @@ use candle_conversation::projection::{
 };
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
-    AnchorRead, HeadFrom, HeadRead, Knots, MemberSpec, MembersPrefix, SamplingConfig, SealAs,
-    SealedMember, Sequence, TurnOptions,
+    AnchorRead, HeadRead, MemberSpec, MembersPrefix, SamplingConfig, SealAs, SealedMember,
+    Sequence, TurnOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -106,13 +106,8 @@ pub struct Arm {
     /// gives none.
     #[serde(default)]
     pub live: Option<usize>,
-    /// What is read live of each section starts from the recurrent state the
-    /// prompt leaves; unset, from the one the section before it left. It
-    /// attends to what was read live of the sections ahead of it either way.
-    #[serde(default)]
-    pub from_prompt: bool,
     /// Its header and its parts' fences read live in their places
-    /// (`docs/knots_and_twigs.md` §8.5), in place of what `live` says.
+    /// (`docs/knots_and_twigs.md`), in place of what `live` says.
     #[serde(default)]
     pub anchors: Option<Anchors>,
 }
@@ -120,9 +115,6 @@ pub struct Arm {
 /// The anchors an arm reads live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct Anchors {
-    /// Every section's header; unset, the one that leads each file.
-    #[serde(default)]
-    pub every_header: bool,
     /// The fences of the parts of at least this many tokens; absent, none.
     #[serde(default)]
     pub twigs: Option<u16>,
@@ -134,10 +126,6 @@ pub struct Anchors {
 impl Anchors {
     fn read(self) -> HeadRead {
         HeadRead::Anchors(AnchorRead {
-            knots: match self.every_header {
-                true => Knots::Section,
-                false => Knots::File,
-            },
             twigs: self.twigs,
             bodies: self.bodies,
         })
@@ -339,11 +327,7 @@ fn read_live(base: &Sequence, arm: Arm, timeline: TimelineId) -> anyhow::Result<
         (None, Some(n)) => HeadRead::First(n),
         (None, None) => HeadRead::Header,
     };
-    let from = match arm.from_prompt {
-        true => HeadFrom::Prompt,
-        false => HeadFrom::Carried,
-    };
-    base.read_collection_behind_prompt(FILES_COLLECTION, read, from, Some(timeline))
+    base.read_collection_behind_prompt(FILES_COLLECTION, read, Some(timeline))
         .map_err(|e| anyhow::anyhow!("setting what is read live: {e}"))
 }
 
@@ -682,7 +666,6 @@ mod tests {
             stand: Stand::Near,
             says: Says::Paragraph,
             live: None,
-            from_prompt: false,
             anchors: None,
         };
         assert!(arm(false, 0).ingested());

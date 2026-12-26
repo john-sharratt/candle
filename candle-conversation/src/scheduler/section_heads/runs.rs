@@ -4,15 +4,16 @@
 //! A run is a sequence holding the prompt and the heads read so far, with the
 //! recurrent state they leave. A section that enters a range costs its own head
 //! on its slot's run; without it, every head before it would be read again for
-//! the state alone. Its K/V is the store's own copies, so what a run costs is
-//! its recurrent store, ~144 MiB on the 35B.
+//! the state alone. Its K/V is the store's own copies and the sections' sealed
+//! chunks, so what a run costs is its recurrent store, ~144 MiB on the 35B. A section
+//! that leaves the range leaves a run that holds bodies, or its K/V would stay on the
+//! card for the run alone.
 //!
 //! **A trunk** is a run that read a range's mandatory sections and no more:
 //! every conversation opens on them, so each opening's run starts from it.
 
-use std::collections::HashMap;
-
-use candle_transformers::models::batched_inference::DecodeTables;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use super::chain::Chain;
 use super::ride::HeadRide;
@@ -32,11 +33,60 @@ pub(super) const IDLE_RUNS: usize = 2;
 /// The trunks kept: a range's mandatory sections with tools and without.
 const TRUNKS: usize = 2;
 
-/// One run: its sequence and what it has read.
+/// One section laid on a run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) struct Laid {
+    pub(super) stream: StreamId,
+    pub(super) blocks: usize,
+    pub(super) tokens: usize,
+}
+
+/// One run: its sequence, what it has read, and what stands on it.
 pub(in super::super) struct Run {
     pub(super) seq: SequenceId,
     pub(super) chain: Chain,
+    /// The blocks the prompt takes, and the position it ends at.
+    pub(super) prompt: (usize, usize),
+    /// The sections on it, in order, behind the prompt.
+    pub(super) laid: Vec<Laid>,
 }
+
+impl Run {
+    /// What it is, on the sequence it is on: what a fork starts from.
+    pub(super) fn shared(&self) -> Self {
+        Self {
+            seq: self.seq,
+            chain: self.chain.clone(),
+            prompt: self.prompt,
+            laid: self.laid.clone(),
+        }
+    }
+
+    /// The sections on it that `stays` does not hold, those that meet as one, the last
+    /// first: their place among [`Self::laid`], their blocks and their positions.
+    pub(super) fn left(&self, stays: &HashSet<StreamId>) -> Vec<Gone> {
+        let mut out: Vec<Gone> = Vec::new();
+        let (mut block, mut position) = self.prompt;
+        for (i, l) in self.laid.iter().enumerate() {
+            let (b, p) = (block + l.blocks, position + l.tokens);
+            if !stays.contains(&l.stream) {
+                match out.last_mut() {
+                    Some((of, blocks, positions)) if of.end == i => {
+                        (of.end, blocks.end, positions.end) = (i + 1, b, p);
+                    }
+                    _ => out.push((i..i + 1, block..b, position..p)),
+                }
+            }
+            (block, position) = (b, p);
+        }
+        out.reverse();
+        out
+    }
+}
+
+/// Sections to be taken off a run: their places among its, their blocks and their
+/// positions.
+pub(super) type Gone = (Range<usize>, Range<usize>, Range<usize>);
 
 /// See the module documentation.
 #[derive(Default)]
@@ -46,8 +96,6 @@ pub(in super::super) struct HeadRuns {
     /// Oldest first.
     trunks: Vec<Run>,
     clock: u64,
-    /// The slot tables of the views anchors were computed in, for the next.
-    pub(super) tables: Vec<DecodeTables>,
     /// Where the reads since the last line took their time.
     pub(super) times: ReadTimes,
     /// The heads a decode step carries (`ride`): their runs are here, not in
@@ -61,7 +109,7 @@ impl HeadRuns {
     pub(super) fn reads_on(&self, slot: SequenceId) -> bool {
         self.slots
             .get(&slot)
-            .is_some_and(|(run, _)| run.chain.streams().len() < RUN_SECTIONS)
+            .is_some_and(|(run, _)| run.laid.len() < RUN_SECTIONS)
     }
 
     /// The slots with a run.
@@ -132,11 +180,37 @@ mod tests {
         Run {
             seq: SequenceId(seq),
             chain,
+            prompt: (0, 0),
+            laid: Vec::new(),
         }
     }
 
     fn seqs(runs: Vec<Run>) -> Vec<usize> {
         runs.into_iter().map(|r| r.seq.0).collect()
+    }
+
+    /// **What left a run is named by where it stands**, sections that meet as one and
+    /// the last first: behind a prompt of 3 blocks ending at 100, sections 2 and 3, of
+    /// 2 blocks and 50 tokens each, and 5.
+    #[test]
+    fn what_left_a_run_is_named_by_where_it_stands() {
+        let run = Run {
+            prompt: (3, 100),
+            laid: (1..=5)
+                .map(|s| Laid {
+                    stream: StreamId(s),
+                    blocks: 2,
+                    tokens: 50,
+                })
+                .collect(),
+            ..run(1, &[])
+        };
+        let stays = |s: &[u64]| -> HashSet<StreamId> { s.iter().map(|&s| StreamId(s)).collect() };
+        assert_eq!(
+            run.left(&stays(&[1, 4])),
+            [(4..5, 11..13, 300..350), (1..3, 5..9, 150..250)]
+        );
+        assert!(run.left(&stays(&[1, 2, 3, 4, 5, 6])).is_empty());
     }
 
     /// **An opening starts from the trunk that has read the most of what it

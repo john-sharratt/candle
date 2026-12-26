@@ -21,29 +21,27 @@
 //! - [`build`]: which run reads what;
 //! - [`prefill`]: the prefill that makes the heads;
 //! - [`ride`]: the heads a decode step reads on its way;
-//! - [`anchor_spans`]: a section's header and part fences, by token and chunk;
-//! - [`anchored`]: those read live in their places, over the stored rows;
+//! - [`spans`]: which of a section's tokens are read live;
 //! - [`times`]: where a read took its time.
 
-mod anchor_spans;
-mod anchored;
 pub(super) mod build;
 pub(super) mod chain;
 pub(super) mod overlay;
 mod prefill;
 mod ride;
 pub(super) mod runs;
+mod spans;
 pub(super) mod store;
 mod times;
 
 use std::time::Duration;
 
-pub use anchored::{AnchorRead, Knots};
+pub use build::HeadRead;
 pub(crate) use build::HeadRoot;
-pub use build::{HeadFrom, HeadRead};
 pub(super) use chain::headed_stamp;
 pub(super) use ride::Layout;
 pub(super) use runs::HeadRuns;
+pub use spans::AnchorRead;
 pub(super) use store::{HeadStore, PlacedHeads};
 
 /// The lowest KV layers a head is computed on: every one the 35B's trunk

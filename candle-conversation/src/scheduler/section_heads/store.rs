@@ -9,12 +9,13 @@
 //! its chunks and find nobody naming the copies.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use candle_nn::kv_cache::{rewrite_sealed, SealedSequence, Sweep};
 
 use super::chain::HeadKey;
-use super::overlay::headed;
+use super::overlay::laid;
 use crate::projection::SectionId;
 
 /// The head each of a slot's placed sections is read under.
@@ -25,10 +26,10 @@ pub(in super::super) type PlacedHeads = HashMap<SectionId, HeadKey>;
 pub(super) const UNPLACED_BYTES: u64 = 512 << 20;
 
 struct Head {
-    /// Chunks of the lowest layers, layer `i` the head's KV layer `i`.
+    /// Live rows of the lowest layers, layer `i` the head's KV layer `i`.
     layers: Vec<SealedSequence>,
-    /// The section's chunk each of those chunks stands for.
-    at: Vec<usize>,
+    /// The section's tokens they are, in order.
+    spans: Vec<Range<usize>>,
     bytes: u64,
     /// The store's clock when a plan last named it.
     used: u64,
@@ -42,11 +43,6 @@ pub(in super::super) struct HeadStore {
 }
 
 impl HeadStore {
-    /// The head held under `key`.
-    pub(super) fn get(&self, key: HeadKey) -> Option<&[SealedSequence]> {
-        self.heads.get(&key).map(|h| h.layers.as_slice())
-    }
-
     /// `sealed`, a section's layers, under the head held as `key`; as they are
     /// when none is held.
     pub(in super::super) fn over(
@@ -55,17 +51,34 @@ impl HeadStore {
         sealed: &Arc<Vec<SealedSequence>>,
     ) -> Result<Arc<Vec<SealedSequence>>, String> {
         match self.heads.get(&key) {
-            Some(h) => headed(sealed, &h.layers, &h.at).map(Arc::new),
+            Some(h) => laid(sealed, &h.layers, &h.spans, true).map(Arc::new),
             None => Ok(Arc::clone(sealed)),
         }
+    }
+
+    /// `sealed` under the head held as `key`, as a run lays it: with its body, or its
+    /// live rows alone.
+    pub(super) fn laid(
+        &self,
+        key: HeadKey,
+        sealed: &[SealedSequence],
+        bodies: bool,
+    ) -> Result<Vec<SealedSequence>, String> {
+        let h = self.heads.get(&key).ok_or("a head no longer held")?;
+        laid(sealed, &h.layers, &h.spans, bodies)
     }
 
     pub(super) fn holds(&self, key: HeadKey) -> bool {
         self.heads.contains_key(&key)
     }
 
-    /// Hold `layers` under `key`, chunk `j` of each the section's chunk `at[j]`.
-    pub(super) fn insert(&mut self, key: HeadKey, layers: Vec<SealedSequence>, at: Vec<usize>) {
+    /// Hold `layers` under `key`, the section's tokens `spans`.
+    pub(super) fn insert(
+        &mut self,
+        key: HeadKey,
+        layers: Vec<SealedSequence>,
+        spans: Vec<Range<usize>>,
+    ) {
         let bytes = layers
             .iter()
             .flat_map(|l| l.chunks.iter())
@@ -76,7 +89,7 @@ impl HeadStore {
             key,
             Head {
                 layers,
-                at,
+                spans,
                 bytes,
                 used: self.clock,
             },
@@ -138,6 +151,7 @@ impl HeadStore {
 }
 
 #[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
     use candle_nn::kv_cache::{ArenaLocation, ChunkGid, CompactionMap, SealedChunk, GID_STRIDE};
 
@@ -164,7 +178,7 @@ mod tests {
         own_device_frees();
         let mut s = HeadStore::default();
         for k in 1..=3u64 {
-            s.insert(HeadKey(k), head(k as i64, 100), vec![0]);
+            s.insert(HeadKey(k), head(k as i64, 100), vec![0..32]);
         }
         s.touch([HeadKey(2)]);
         assert_eq!(s.trim(&HashSet::from([HeadKey(1)]), 100), 100);
@@ -180,12 +194,12 @@ mod tests {
         own_device_frees();
         let (src, dst) = ((5 * GID_STRIDE + 2) as i64, (GID_STRIDE + 1) as i64);
         let mut s = HeadStore::default();
-        s.insert(HeadKey(1), head(src, 100), vec![0]);
+        s.insert(HeadKey(1), head(src, 100), vec![0..32]);
         let mut map = CompactionMap::new();
         map.insert(src, ChunkGid::detached(dst), 0x4000);
         let mut sweep = Sweep::new(&map);
         assert_eq!(s.rewrite_for_compaction(&mut sweep).unwrap(), 1);
-        let held = s.get(HeadKey(1)).unwrap();
+        let held = &s.heads[&HeadKey(1)].layers;
         assert_eq!(held[0].chunks[0].gids.as_slice()[0].raw(), dst);
     }
 }

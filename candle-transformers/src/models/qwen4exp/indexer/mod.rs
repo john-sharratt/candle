@@ -18,6 +18,7 @@
 //! - `rotate`: rotates rows at their own positions and rungs.
 //! - `score`: scores a segment's queries into the wave's score buffer.
 //! - `select`: builds the wave's selection table.
+//! - `select_shared`: the selection of rows that stand inside one sequence.
 //! - Tests: `tests_device`, `tests_kernel`, `tests_pages`, `tests_placement`, `tests_pricing`, `tests_record`, `tests_rewind`, `tests_support`.
 
 use candle::engine_events::note;
@@ -168,6 +169,7 @@ mod rewind;
 mod rotate;
 mod score;
 mod select;
+mod select_shared;
 #[cfg(test)]
 mod tests_device;
 #[cfg(test)]
@@ -193,4 +195,5 @@ pub use pages::*;
 pub use project::*;
 pub use rotate::*;
 pub use select::*;
+pub use select_shared::select_shared;
 pub use token_pages::*;

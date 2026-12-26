@@ -367,6 +367,8 @@ mod fallbacks;
 mod mixed_layer;
 mod prefill_attn;
 mod projection_meta;
+#[cfg(feature = "cuda")]
+mod shared_attn;
 #[cfg(test)]
 mod tests_prefill;
 
@@ -375,3 +377,5 @@ pub use fallbacks::*;
 pub use mixed_layer::*;
 use prefill_attn::*;
 pub use projection_meta::*;
+#[cfg(feature = "cuda")]
+pub use shared_attn::forward_attn_shared;

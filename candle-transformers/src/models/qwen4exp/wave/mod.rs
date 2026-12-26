@@ -94,7 +94,7 @@ use crate::models::operand_guard::expect_dense_view;
 use crate::models::piece_key::PieceKey;
 use crate::models::positional_piece::PositionalPiece;
 use crate::models::prefill_utils::paged_decode_q8_head_dim;
-use crate::models::prefill_utils::SharedPm;
+use crate::models::prefill_utils::{SharedPm, SharedRow};
 use crate::models::profile::{pipeline_record, profile_now, span, ProfileSnapshot};
 use crate::models::qsa_selection::QsaSelection;
 use crate::models::quantized_matmul::QMatMul;
@@ -302,6 +302,8 @@ mod delegates;
 mod experts;
 mod layers;
 mod model_core;
+#[cfg(feature = "cuda")]
+mod placed;
 mod positional;
 #[cfg(test)]
 mod pricing;
