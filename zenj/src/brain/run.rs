@@ -1205,8 +1205,16 @@ impl Brain {
                 *late_for = None;
                 *locked(&self.prepared) = None;
                 let air = self.night.on_air.as_ref().map(|(d, _)| *d);
-                let cued = air
-                    .and_then(|d| snap.deck(idle_deck(Some(d))))
+                // With nothing on air yet, one left at its start opens the
+                // night.
+                let left = match air {
+                    Some(d) => snap.deck(idle_deck(Some(d))),
+                    None => snap
+                        .decks
+                        .iter()
+                        .find(|d| d.loaded && d.position_ms < AT_START_MS),
+                };
+                let cued = left
                     .filter(|d| !d.playing)
                     .and_then(|d| d.track.clone().map(|t| (d.number, t)))
                     .filter(|c| !cond.loaded.contains(c));
@@ -1348,18 +1356,34 @@ impl Brain {
                 opened.retain(|(n, _)| *n != d.number);
                 opened.push((d.number, track));
             }
+            // rekordbox out of sight may be another when it is seen again: its
+            // browser is nobody's then, and what could not be found in it is
+            // looked for afresh.
+            if snap.blind.is_some() {
+                *locked(&self.prepared) = None;
+                *prepared_at = None;
+                locked(&self.unlisted).clear();
+                locked(&self.unready).clear();
+            }
+            // Nothing to leave alone: no track has been on air, or the deck
+            // it was on holds none, rekordbox having been opened again.
+            let bare = silent
+                && self
+                    .night
+                    .on_air
+                    .as_ref()
+                    .is_none_or(|(d, _)| snap.deck(*d).is_none_or(|d| !d.loaded));
             // Late (§7.3): a next not on its deck within [`LATE_GRACE`] of
             // the watchdog saying so is given up for one that can be, chosen
             // at once; a choice still with Zen is taken from the shortlist.
-            // The track played to its end with nothing mixed in is later still:
-            // the next is started cold as soon as it is on its deck. A deck
-            // stopped before its end was stopped by somebody, and stays so.
-            let ran_out = cond.holder == Holder::Zenj
-                && snap.blind.is_none()
-                && !snap.decks.iter().any(|d| d.playing)
+            // The track played to its end with nothing mixed in is later still,
+            // as are bare decks: the next is started cold as soon as it is on
+            // its deck. A deck stopped before its end was stopped by somebody,
+            // and stays so.
+            let ran_out = silent
                 && last.is_none()
                 && now < self.night.end
-                && ends.is_some_and(|e| e <= now + RAN_OUT);
+                && (bare || ends.is_some_and(|e| e <= now + RAN_OUT));
             let late = ran_out
                 || cond.holder == Holder::Zenj
                     && cond.late.is_some()
@@ -1377,7 +1401,8 @@ impl Brain {
             }
             if late && cond.loading.is_none() {
                 if let Some(next) = self.night.next.clone() {
-                    let idle = idle_deck(self.night.on_air.as_ref().map(|(d, _)| *d));
+                    let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
+                    let idle = deck_for(on_air, &snap, &next.track);
                     let loaded = holds(&cond, &snap, idle, &next.track);
                     let waited = match late_for {
                         Some((t, since)) if *t == next.track => at.duration_since(*since),
@@ -1392,9 +1417,14 @@ impl Brain {
                         });
                         if ran_out && !pressed {
                             *started = Some((next.track.clone(), at));
+                            // Opening the night is no fault.
+                            let kind = match on_air {
+                                Some(_) => Kind::Fault,
+                                None => Kind::Next,
+                            };
                             self.events.push_at(
                                 now,
-                                Kind::Fault,
+                                kind,
                                 format!(
                                     "nothing on air: {} started on deck {idle}",
                                     self.title(&next.track)
@@ -1412,6 +1442,8 @@ impl Brain {
                         // The browser is one cursor: while it is made ready for
                         // this next, another would only wait behind it.
                         && !self.preparing.load(Ordering::SeqCst)
+                        // Ready for it, its load is this look's to send.
+                        && locked(&self.prepared).as_ref() != Some(&next.track)
                         && self.night.refuse(&next.track)
                     {
                         self.events.push_at(
@@ -1437,7 +1469,7 @@ impl Brain {
             let closes = ends.unwrap_or(now) >= self.night.end;
             if self.night.next.is_none()
                 && asking.is_none()
-                && self.night.playing().is_some()
+                && (self.night.playing().is_some() || bare)
                 && !closes
             {
                 let landing = f32::from_bits(self.landing.load(Ordering::Relaxed));
@@ -1498,7 +1530,7 @@ impl Brain {
                 // One on its deck already is to be found by nobody.
                 let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
                 let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
-                let idle = idle_deck(on_air);
+                let idle = deck_for(on_air, &snap, &next.track);
                 let loaded = holds(&cond, &snap, idle, &next.track);
                 let needed = !loaded && (!ours || !self.listed(&next.track));
                 if needed && stocked.as_ref() != Some(&next.track) {
@@ -1515,7 +1547,8 @@ impl Brain {
                 }
                 // A deck still fading out of a blend a person left is loaded
                 // once it has stopped.
-                let free = !snap.deck(idle).is_some_and(|d| d.playing);
+                // Nothing is made ready or loaded in a rekordbox out of sight.
+                let free = snap.deck(idle).is_some_and(|d| !d.playing);
                 if ours && free && !loaded && cond.loading.is_none() && !*sent && !outage.waits(at)
                 {
                     match self.steer(&next.track) {
@@ -1532,6 +1565,11 @@ impl Brain {
                                     },
                                 });
                                 *sent = true;
+                                // Its grace is for the load now, the browser
+                                // having taken its own time.
+                                if let Some((_, since)) = late_for {
+                                    *since = at;
+                                }
                             }
                         }
                         Steer::Prepare => {
@@ -1604,6 +1642,19 @@ fn idle_deck(on_air: Option<u8>) -> u8 {
         Some(1) => 2,
         _ => 1,
     }
+}
+
+/// The deck `track` is to play from: the one not on air; with none on air yet,
+/// the one that holds it, else the first that is empty.
+fn deck_for(on_air: Option<u8>, s: &Snapshot, track: &TrackId) -> u8 {
+    if on_air.is_some() {
+        return idle_deck(on_air);
+    }
+    let two = || s.decks.iter().take(2);
+    two()
+        .find(|d| d.track.as_ref() == Some(track))
+        .or_else(|| two().find(|d| !d.loaded))
+        .map_or(1, |d| d.number)
 }
 
 /// Whether `deck` holds `track` ready to play: loaded there by the

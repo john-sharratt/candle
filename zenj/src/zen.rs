@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::header::RETRY_AFTER;
 use reqwest::StatusCode;
@@ -58,6 +58,9 @@ const PICK_READY: Duration = Duration::from_secs(45);
 /// most.
 const AGAIN: Duration = Duration::from_secs(3);
 const AGAIN_MOST: Duration = Duration::from_secs(20);
+/// How long Zen is asked again while it refuses: a gateway restarting is back
+/// within it, and a model still loading takes minutes the next has not got.
+const REFUSED_MOST: Duration = Duration::from_secs(20);
 
 /// How long a pick may take when the playing track may be left in `left`.
 pub fn patience(left: Duration) -> Duration {
@@ -167,9 +170,10 @@ impl Zen {
     /// fresh one, which the night then goes on with: each question carries
     /// what has played. One refused for now, or that reached no gateway, is
     /// asked again on the same conversation, when the refusal says or shortly,
-    /// for as long as there is time.
+    /// while there is time and for [`REFUSED_MOST`] at most.
     async fn turn(&self, within: Duration, body: impl Fn(&str) -> Value) -> Result<String, String> {
         let refused = Mutex::new(None);
+        let began = Instant::now();
         let call = async {
             let mut failed = false;
             loop {
@@ -177,6 +181,9 @@ impl Zen {
                 asked["delete_after_idle_min"] = json!(self.cfg.delete_after_idle_min);
                 let why = match self.post(&asked).await {
                     Err(Failed::Busy(why, wait)) => {
+                        if began.elapsed() + wait > REFUSED_MOST {
+                            return Err(Failed::Call(why));
+                        }
                         *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
                         tokio::time::sleep(wait).await;
                         continue;
@@ -365,6 +372,22 @@ mod tests {
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         let first = "mcp:1f4a71d405ec76da:zenj/2026-12-31";
         assert_eq!(asked.recv().unwrap(), first);
+    }
+
+    /// **A Zen that goes on refusing is not waited for**: twenty seconds, and
+    /// the refusal is the answer, whatever time the track would give.
+    #[tokio::test]
+    async fn a_zen_that_goes_on_refusing_is_left() {
+        let (gateway, asked) = gateway(vec![("503 Service Unavailable", "still loading"); 9]);
+        let t0 = Instant::now();
+        let why = zen(gateway).ask("S", "U").await.unwrap_err();
+        assert!(why.ends_with("still loading"), "{why}");
+        assert!(
+            t0.elapsed() <= Duration::from_secs(21),
+            "{:?}",
+            t0.elapsed()
+        );
+        assert_eq!(asked.try_iter().count(), 7, "every 3 s");
     }
 
     /// **A pick is waited for as long as the playing track gives**, within

@@ -11,7 +11,7 @@
 
 use super::keys::Keys;
 use super::midi_hands::{MidiHands, ABSENT};
-use crate::deck::browser::Row;
+use crate::deck::browser::{Browser, Row};
 use crate::deck::listed::Listed;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::search::Grid;
@@ -58,8 +58,14 @@ pub fn look_for<K: Keys, U: Ui>(
     Ok(found)
 }
 
+/// rekordbox's own collection, as its list is titled: what it opens on. It has
+/// no order of its own to be put back in, and is drawn sorted by a column while
+/// memory gives its rows unsorted, so no row of it is reached by counting.
+const COLLECTION: &str = "Collection";
+
 /// The track `path` selected: its row chosen in the list showing, or in what a
-/// search of `source` for `words` brings when it is not there.
+/// search of `source` for `words` brings when it is not there, or the list is
+/// the [`COLLECTION`].
 pub fn show_found<K: Keys, U: Ui>(
     hands: &mut MidiHands<K>,
     screen: &mut Drive<U>,
@@ -68,7 +74,8 @@ pub fn show_found<K: Keys, U: Ui>(
     path: &str,
 ) -> Result<(), Fault> {
     let shows = |rows: &[Row]| rows.iter().any(|r| r.path == path);
-    if !hands.listed().is_some_and(|b| shows(&b.rows)) {
+    let counted = |b: &Browser| b.playlist != COLLECTION && shows(&b.rows);
+    if !hands.listed().is_some_and(|b| counted(&b)) {
         let rows = look_for(hands, screen, source, words)?;
         if !rows.iter().any(|l| l.row.path == path) {
             return Err(Fault::Refused(ABSENT.into()));
@@ -145,7 +152,6 @@ mod tests {
 
     use super::*;
     use crate::control::Button;
-    use crate::deck::browser::Browser;
     use crate::rekordbox::scenario::keys::Look;
     use crate::rekordbox::scenario::midi_hands::NOTHING;
     use crate::rekordbox::screen::dialogs::Shown;
@@ -406,6 +412,24 @@ mod tests {
         show_found(&mut hands, &mut screen, source, "Mix12", path).unwrap();
         let s = f.0.borrow();
         assert_eq!((s.sorted.is_none(), s.selected), (true, Some(12)));
+    }
+
+    /// **A song rekordbox's own collection shows is searched for all the same**:
+    /// the rows drawn there are not in the order memory gives them.
+    #[test]
+    fn no_row_is_chosen_in_the_collection() {
+        let f = rekordbox();
+        f.0.borrow_mut().title = "Collection".into();
+        f.0.borrow_mut().rows = rows(5, 60);
+        let mut hands = MidiHands::new(f.clone(), Arc::default());
+        let mut screen = Drive::new(f.clone());
+        let (source, path) = (Source::Spotify, "spotify:track:id12");
+        show_found(&mut hands, &mut screen, source, "Mix12", path).unwrap();
+        let s = f.0.borrow();
+        assert_eq!(
+            (s.searched.join("|"), s.selected),
+            ("Mix12".into(), Some(12))
+        );
     }
 
     /// **A search that brings nothing is said to**: it is not a fault of
