@@ -29,8 +29,9 @@ use serde_json::json;
 
 use super::assistant::Chat;
 use super::fakes::Tried;
+use crate::guard::asn::Network;
 use crate::guard::bans::Key;
-use actors::rules::{block_of, Signature};
+use actors::rules::{block_of, network, Signature};
 use actors::{Actors, Linked, REMEMBERED};
 use features::{features, reading, Maker};
 use recover::Seed;
@@ -94,6 +95,14 @@ pub struct Source {
     pub ja4: String,
     pub ja4h: String,
     pub agent: String,
+}
+
+impl Source {
+    /// The hosting network the source is on — its operator's lead number
+    /// ([`network`]) — or none: a visitor's provider, or a network unknown.
+    pub fn hosting_network(&self) -> Option<u32> {
+        (self.network == Network::Hosting.name() && self.asn != 0).then(|| network(self.asn))
+    }
 }
 
 /// One request of a visit.
@@ -516,6 +525,25 @@ mod tests {
             clue_followed: false,
             followed_link: false,
         }
+    }
+
+    /// **A hosting network is named by its operator's lead number**; an
+    /// internet provider's is none, nor is one with no number.
+    #[test]
+    fn a_hosting_network_is_its_operators() {
+        let on = |asn: u32, network: &str| {
+            Source {
+                asn,
+                network: network.into(),
+                ..Source::default()
+            }
+            .hosting_network()
+        };
+        assert_eq!(on(396_982, "hosting"), Some(15_169));
+        assert_eq!(on(8_075, "hosting"), Some(8_075));
+        assert_eq!(on(137_409, "isp"), None);
+        assert_eq!(on(0, "hosting"), None);
+        assert_eq!(on(0, ""), None);
     }
 
     /// **A visit keeps its requests in order**, stamped from its opening, each

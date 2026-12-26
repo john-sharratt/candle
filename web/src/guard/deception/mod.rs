@@ -186,7 +186,8 @@ impl Deception {
     /// holding nothing (`burst`); past those too, or once the token budget of
     /// the client's actor is spent (`honeytoken::PER_ACTOR`, counted across
     /// every client of it, and of `known`, the campaign its fingerprint met,
-    /// if any) for anything but the assistant and its MCP server, `None`, for
+    /// if any) or the allowance of the hosting network it is on
+    /// (`budget::PER_NETWORK`), for anything but the assistant and its MCP server, `None`, for
     /// a plain refusal, which [`Self::refused`] records.
     pub async fn respond(
         &self,
@@ -207,7 +208,8 @@ impl Deception {
             pool.extend(self.campaigns.clients(&known.campaign));
         }
         let actor: Vec<Key> = pool.into_iter().collect();
-        if !talks && self.tokens.spent(&actor, unix_secs()) {
+        let network = source.hosting_network();
+        if !talks && self.tokens.spent(&actor, network, unix_secs()) {
             self.refused(seen, watched);
             return None;
         }
@@ -238,6 +240,7 @@ impl Deception {
             clues: &self.clues,
             client: seen.client,
             actor: &actor,
+            network,
             path: seen.path,
             gave: Vec::new(),
         };
@@ -763,7 +766,7 @@ mod tests {
             .touch(Key::of(issuer), issuer, &Source::default(), Instant::now());
         let token = d
             .tokens
-            .mint(issuer, &[Key::of(issuer)], "/backup/")
+            .mint(issuer, &[Key::of(issuer)], None, "/backup/")
             .unwrap();
         let path = format!("/backup/snapshot-{token}/");
         d.watch(
@@ -809,7 +812,10 @@ mod tests {
     fn an_exempt_or_cloudflare_client_teaches_no_campaign() {
         let d = Deception::default();
         let issuer = ip("198.51.100.7");
-        let token = d.tokens.mint(issuer, &[Key::of(issuer)], "/.env").unwrap();
+        let token = d
+            .tokens
+            .mint(issuer, &[Key::of(issuer)], None, "/.env")
+            .unwrap();
         let auth = format!("Bearer {token}");
         let exempt = Who {
             exempt: true,
@@ -921,7 +927,7 @@ mod tests {
     async fn a_stolen_password_at_a_fake_login_is_caught_and_almost_works() {
         let d = Deception::default();
         let who = ip("203.0.113.9");
-        let token = d.tokens.mint(who, &[Key::of(who)], "/.env").unwrap();
+        let token = d.tokens.mint(who, &[Key::of(who)], None, "/.env").unwrap();
         let form = format!("username=orchard&password={token}");
         let w = d.watch(
             &who_is(who),
@@ -1038,7 +1044,11 @@ mod tests {
             )
             .await;
         assert!(first.is_some());
-        while d.tokens.mint(who, &[Key::of(who)], "/backup/").is_some() {}
+        while d
+            .tokens
+            .mint(who, &[Key::of(who)], None, "/backup/")
+            .is_some()
+        {}
         assert!(d
             .respond(
                 &seen(who, &get, "/backup/", ""),
@@ -1089,7 +1099,7 @@ mod tests {
         let who = ip("203.0.113.9");
         let own = [Key::of(who)];
         for _ in 0..PER_ACTOR - 4 {
-            d.tokens.mint(who, &own, "/backup/").unwrap();
+            d.tokens.mint(who, &own, None, "/backup/").unwrap();
         }
         let get = Method::GET;
         let res = d
@@ -1105,7 +1115,7 @@ mod tests {
             .unwrap();
         assert_eq!(found_in(&body).len(), 4, "{body}");
         assert!(body.contains("OPS_ASSISTANT_TOKEN=\n"), "{body}");
-        assert_eq!(d.tokens.mint(who, &own, "/.env"), None, "spent at 64");
+        assert_eq!(d.tokens.mint(who, &own, None, "/.env"), None, "spent at 64");
     }
 
     /// **An actor's budget is one, however many addresses it rotates
@@ -1131,7 +1141,7 @@ mod tests {
             .is_some());
         while d
             .tokens
-            .mint(first, &[Key::of(first)], "/backup/")
+            .mint(first, &[Key::of(first)], None, "/backup/")
             .is_some()
         {}
         assert!(d
@@ -1163,6 +1173,54 @@ mod tests {
             .is_some());
     }
 
+    /// **A hosting network's allowance is one, however many actors it opens**:
+    /// with a hundred and twenty taken by two Google Cloud actors, a third's
+    /// `.env` on another of Google's numbers carries what its page asks for up
+    /// to the last eight, and a fourth is refused at its first act; the same
+    /// request from an internet provider, or another host's, is answered.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_actor_on_a_spent_hosting_network_is_refused() {
+        let d = Deception::default();
+        for (client, n) in [("192.0.2.1", 64), ("198.51.100.1", 56)] {
+            let client = ip(client);
+            for _ in 0..n {
+                d.tokens
+                    .mint(client, &[Key::of(client)], Some(15_169), "/backup/")
+                    .unwrap();
+            }
+        }
+        let on = |asn: u32, network: &str, agent: &str| Source {
+            asn,
+            network: network.into(),
+            agent: agent.into(),
+            ..Source::default()
+        };
+        let get = Method::GET;
+        let ask = |client: &str, source: Source| {
+            let (d, get, client) = (&d, &get, ip(client));
+            async move {
+                let res = d
+                    .respond(
+                        &seen(client, get, "/.env", ""),
+                        &source,
+                        Watched::default(),
+                        None,
+                    )
+                    .await?;
+                let body = res.into_body().collect().await.unwrap().to_bytes();
+                let body = String::from_utf8(body.to_vec()).unwrap();
+                Some(found_in(&body).len())
+            }
+        };
+        assert_eq!(
+            ask("203.0.113.9", on(396_982, "hosting", "a")).await,
+            Some(8)
+        );
+        assert_eq!(ask("192.0.2.200", on(15_169, "hosting", "b")).await, None);
+        assert_eq!(ask("198.18.0.9", on(15_169, "isp", "c")).await, Some(8));
+        assert_eq!(ask("198.18.9.9", on(8_075, "hosting", "d")).await, Some(8));
+    }
+
     /// A campaign whose harvester took `taken` tokens, one of them replayed by
     /// enough exits that `H` is learned as its print.
     fn replayed_harvest(taken: u32) -> Deception {
@@ -1174,7 +1232,7 @@ mod tests {
         for _ in 0..taken {
             let token = d
                 .tokens
-                .mint(issuer, &[Key::of(issuer)], "/backup/")
+                .mint(issuer, &[Key::of(issuer)], None, "/backup/")
                 .unwrap();
             path = format!("/backup/snapshot-{token}/");
         }

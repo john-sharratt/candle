@@ -10,8 +10,9 @@ use crate::guard::bans::Key;
 
 /// The secrets and clues a fake is made with.
 pub trait Mint {
-    /// A token, minted for the client — or, once its actor's budget is spent
-    /// partway through the page, an empty value: nothing worth taking.
+    /// A token, minted for the client — or, once its actor's budget or its
+    /// network's allowance is spent partway through the page, an empty value:
+    /// nothing worth taking.
     fn token(&mut self) -> String;
     /// The path a clue of `kind` names, given to the client.
     fn clue(&mut self, kind: Kind) -> String;
@@ -25,6 +26,9 @@ pub struct Books<'a> {
     /// The clients of the client's actor, its own among them: whose budget
     /// each token is taken from.
     pub actor: &'a [Key],
+    /// The hosting network the client is on, if it is on one: whose allowance
+    /// each token is taken from besides.
+    pub network: Option<u32>,
     pub path: &'a str,
     /// What the fake set off, for its visit: the clues it gave.
     pub gave: Vec<String>,
@@ -33,7 +37,7 @@ pub struct Books<'a> {
 impl Mint for Books<'_> {
     fn token(&mut self) -> String {
         self.tokens
-            .mint(self.client, self.actor, self.path)
+            .mint(self.client, self.actor, self.network, self.path)
             .unwrap_or_default()
     }
 
