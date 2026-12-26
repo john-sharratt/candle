@@ -47,13 +47,13 @@ fn an_hour() -> u32 {
 /// How long a plain question may take.
 pub const DEADLINE: Duration = Duration::from_secs(90);
 /// The least and the most a pick is waited for, and how long before the
-/// playing track may be left it must be in, for the next to be loaded and its
-/// mix laid out. Between them it is waited for as long as the track gives; when
+/// playing track may be left it must be in, for the next to be loaded, slow as
+/// the browser may be, and its mix laid out. Between them it is waited for as long as the track gives; when
 /// the next is needed sooner the brain takes the shortlist's best without
 /// waiting (`brain::run`).
 const PICK_LEAST: Duration = Duration::from_secs(45);
 const PICK_MOST: Duration = Duration::from_secs(240);
-const PICK_READY: Duration = Duration::from_secs(45);
+const PICK_READY: Duration = Duration::from_secs(90);
 /// How long a refused turn waits to be asked again when it is not told, and at
 /// most.
 const AGAIN: Duration = Duration::from_secs(3);
@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn a_pick_is_waited_for_as_long_as_the_track_gives() {
         let of = |s| patience(Duration::from_secs(s)).as_secs();
-        assert_eq!([of(0), of(60), of(150), of(600)], [45, 45, 105, 240]);
+        assert_eq!([of(0), of(60), of(166), of(600)], [45, 45, 76, 240]);
     }
 
     /// **A conversation zend has deleted, or fails a turn on, is left for a

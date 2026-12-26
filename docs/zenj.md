@@ -534,7 +534,7 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    an artist who is not on the song (`brain::credits`).
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
-never felt. If Zen does not answer in time (`zen::patience`: until 45 s before the playing track may be left,
+never felt. If Zen does not answer in time (`zen::patience`: until 90 s before the playing track may be left,
 45 s at least and 4 minutes at most; a turn refused as no member is ready, or that
 finds the gateway restarting, is asked again for 20 s at most: a model still loading takes minutes),
 when the next is late (§7.3), or when it answers out of form, the shortlist's top entry is taken and the reason says why.
