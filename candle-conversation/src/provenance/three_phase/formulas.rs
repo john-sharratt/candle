@@ -45,13 +45,11 @@ pub const REVERSE_TEMP: usize = 3;
 pub const REVERSE_LAYERS: [usize; 1] = [2];
 /// Phase 2's cut, in standard deviations across the shortlist.
 pub const CUT_TAU: f32 = 0.0;
-/// Phase 1's best this many files are kept whatever phase 2 reads of them. The
-/// budget is filled a section of each file at a time, so a file more costs the
-/// others a later section, not a place. Over 348 windows of 49 calibration
-/// conversations it places 15.3% of the files a tool went on to open against 8.9%
-/// with none spared (+6.4 ± 1.7 points), and keeps 80% of the sections placed of
-/// the files each window attended to (`docs/provenance_selection_v2.md` §6.6).
-pub const CUT_SPARES: usize = 30;
+/// Phase 1's best this many files are kept whatever phase 2 reads of them. None:
+/// 30 placed more of the files calibration conversations went on to open, and the
+/// battery's answers were no better for it (`docs/provenance_selection_v2.md`
+/// §6.6).
+pub const CUT_SPARES: usize = 0;
 /// Phase 1's joined score's weight beside the reverse score in phase 2's
 /// cut. The reverse score alone keeps an answer for 61 of the 102 tuning
 /// questions and places one for 58; joined at 0.5 and cut at 0 it keeps 72
