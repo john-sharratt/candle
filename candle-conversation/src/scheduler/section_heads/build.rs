@@ -32,6 +32,9 @@ use crate::files::names::chunk_name;
 use crate::persistence::streams::StreamId;
 use crate::projection::SubstrateRef;
 
+/// The conversations read another way that are remembered.
+const OWN_ROOTS: usize = 16;
+
 /// What the knowledge base's range is read behind on one substrate: the prompt
 /// before it as its members are sealed behind it, the recurrent state that
 /// prompt leaves, and the level a member is sealed at.
@@ -169,6 +172,35 @@ impl Scheduler {
         self.head_roots.push((substrate, root));
     }
 
+    /// Read `timeline`'s knowledge base behind `root` instead, from its next
+    /// layout on. The oldest past [`OWN_ROOTS`] is forgotten.
+    pub(in super::super) fn set_own_head_root(&mut self, timeline: TimelineId, root: HeadRoot) {
+        self.own_head_roots.retain(|(t, _)| *t != timeline);
+        self.own_head_roots.push((timeline, root));
+        if self.own_head_roots.len() > OWN_ROOTS {
+            self.own_head_roots.remove(0);
+        }
+    }
+
+    /// What `slot`'s knowledge base, `conversation`'s, is read behind.
+    pub(super) fn head_root(
+        &self,
+        slot: SequenceId,
+        conversation: &Conversation,
+    ) -> Option<&HeadRoot> {
+        let target = self.slot_targets.get(&slot).map(|t| t.timeline);
+        self.own_head_roots
+            .iter()
+            .find(|(t, _)| Some(*t) == target)
+            .map(|(_, r)| r)
+            .or_else(|| {
+                self.head_roots
+                    .iter()
+                    .find(|(s, _)| s.is(conversation))
+                    .map(|(_, r)| r)
+            })
+    }
+
     /// The model layers `[0, end)` that write the head's KV layers, and how
     /// many KV layers it has: [`HEAD_KV_LAYERS`], or all of a smaller stack's.
     pub(super) fn head_layers(&self) -> (usize, usize) {
@@ -188,12 +220,7 @@ impl Scheduler {
         conversation: &Conversation,
         segments: &[ProjectionSegment],
     ) {
-        let root = self
-            .head_roots
-            .iter()
-            .find(|(s, _)| s.is(conversation))
-            .map(|(_, r)| r.clone());
-        let Some(root) = root else {
+        let Some(root) = self.head_root(slot, conversation).cloned() else {
             return;
         };
         // They stay the slot's while it is read on, for what relief a pass
@@ -295,7 +322,8 @@ impl Scheduler {
         self.recall_heads(slot);
         if let HeadRead::Anchors(read) = root.read {
             let outcome = self.read_anchored(conversation, root, read, placed, heads);
-            self.report_anchored(slot, placed.len(), began, outcome);
+            let split = self.head_runs.times.take().to_string();
+            self.report_anchored(slot, placed.len(), began, &split, outcome);
             return;
         }
         let run = self.head_runs.take(slot);
@@ -366,15 +394,17 @@ impl Scheduler {
         slot: SequenceId,
         sections: usize,
         began: Instant,
+        split: &str,
         outcome: Result<usize, Unmade>,
     ) {
         match outcome.map_err(Unmade::into_error) {
-            Ok(passes) => tracing::info!(
+            Ok(anchors) => tracing::info!(
                 target: "candle_conversation::scheduler::section_heads",
                 slot = slot.0,
                 sections,
-                passes,
+                anchors,
                 ms = began.elapsed().as_millis() as u64,
+                split,
                 "anchors read"
             ),
             Err(e) => tracing::error!(
@@ -399,7 +429,7 @@ impl Scheduler {
         let streams: Vec<StreamId> = placed.iter().map(|p| p.stream).collect();
         let trunk = self
             .head_runs
-            .trunk_of(&streams)
+            .trunk_of(root.key, &streams)
             .map(|t| (t.seq, t.chain.clone()));
         let run = match trunk {
             Some((seq, chain)) => self.fork_run(seq, chain)?,

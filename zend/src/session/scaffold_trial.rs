@@ -26,7 +26,9 @@ use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{
     ChunkRecord, FileRecord, FileUnit, FilesPin, MemberRef, SectionHeader, SectionKey,
 };
-use candle_conversation::projection::{Conversation, DecodePriority, PrefixItem, SectionId};
+use candle_conversation::projection::{
+    Conversation, DecodePriority, PrefixItem, SectionId, TimelineId,
+};
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
     AnchorRead, HeadFrom, HeadRead, Knots, MemberSpec, MembersPrefix, SamplingConfig, SealAs,
@@ -312,22 +314,9 @@ impl ZendSession {
                     }
                 }
                 let records = probes.held.get(&arm.stored()).unwrap_or(&placed);
-                read_live(
-                    &state.base_conv,
-                    match (arm.anchors, arm.live) {
-                        (Some(anchors), _) => anchors.read(),
-                        (None, Some(n)) => HeadRead::First(n),
-                        (None, None) => HeadRead::Header,
-                    },
-                    match arm.from_prompt {
-                        true => HeadFrom::Prompt,
-                        false => HeadFrom::Carried,
-                    },
-                )?;
                 answer(&state, req, arm, records)
             })
             .collect::<anyhow::Result<Vec<ArmAnswer>>>();
-        read_live(&state.base_conv, HeadRead::Header, HeadFrom::Carried)?;
         let mut summaries = Vec::new();
         for says in [Says::Summary, Says::Paragraph, Says::Sized] {
             if req.arms.iter().any(|a| a.says == says) {
@@ -342,8 +331,19 @@ impl ZendSession {
     }
 }
 
-fn read_live(base: &Sequence, read: HeadRead, from: HeadFrom) -> anyhow::Result<()> {
-    base.read_collection_behind_prompt(FILES_COLLECTION, read, from)
+/// Read `arm`'s conversation, `timeline`, as the arm says; every other goes on
+/// as it was.
+fn read_live(base: &Sequence, arm: Arm, timeline: TimelineId) -> anyhow::Result<()> {
+    let read = match (arm.anchors, arm.live) {
+        (Some(anchors), _) => anchors.read(),
+        (None, Some(n)) => HeadRead::First(n),
+        (None, None) => HeadRead::Header,
+    };
+    let from = match arm.from_prompt {
+        true => HeadFrom::Prompt,
+        false => HeadFrom::Carried,
+    };
+    base.read_collection_behind_prompt(FILES_COLLECTION, read, from, Some(timeline))
         .map_err(|e| anyhow::anyhow!("setting what is read live: {e}"))
 }
 
@@ -362,6 +362,7 @@ fn answer(
     let timeline = conv.timeline_id();
     engine.conversation().mark_timeline_transient(timeline);
     engine.set_timeline_summarize(timeline, false);
+    read_live(&state.base_conv, arm, timeline)?;
     let keys: Vec<SectionKey> = records.iter().flat_map(|r| r.section_keys()).collect();
     engine.files_pin(timeline, FilesPin::Only(keys));
     conv.set_projection(turn_projection(

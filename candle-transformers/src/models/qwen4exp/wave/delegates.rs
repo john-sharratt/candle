@@ -564,8 +564,12 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::positional_page_tokens(self, page)
     }
 
-    fn positional_page_part(&self, page: &[u8], tokens: Range<usize>) -> Result<Vec<u8>> {
-        paged_index::aux_part(page, tokens, &self.attention_ratios())
+    fn positional_page_parts(&self, page: &[u8], parts: &[Range<usize>]) -> Result<Vec<Vec<u8>>> {
+        paged_index::aux_parts_of(page, parts, &self.attention_ratios())
+    }
+
+    fn push_positional_states(&self, seq: usize, pages: &[(&[u8], PieceKey)]) -> Result<()> {
+        Qwen4ExpBatched::push_positional_states(self, seq, pages)
     }
 
     fn creep_residual_bytes(&self, session: &BatchedInferenceSession, rows: usize) -> usize {

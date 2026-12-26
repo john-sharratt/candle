@@ -590,12 +590,19 @@ pub fn decode_aux(blob: &[u8]) -> Result<(Vec<u8>, Vec<SealedIndex>)> {
     Ok((ple.to_vec(), pages))
 }
 
-/// The part of `blob`'s pages that covers `tokens` of its piece, as a piece of
-/// its own: each layer's rows over them, at that layer's `ratios`. A row pools
-/// `ratio` tokens from the piece's start, so the part opens on a row of every
-/// layer and closes on one, or where the piece does.
-pub fn aux_part(blob: &[u8], tokens: Range<usize>, ratios: &[usize]) -> Result<Vec<u8>> {
+/// The parts of `blob`'s pages that cover each of `parts`' tokens of its piece,
+/// each as a piece of its own: every layer's rows over them, at that layer's
+/// `ratios`. A row pools `ratio` tokens from the piece's start, so a part opens on
+/// a row of every layer and closes on one, or where the piece does.
+pub fn aux_parts_of(blob: &[u8], parts: &[Range<usize>], ratios: &[usize]) -> Result<Vec<Vec<u8>>> {
     let (_, layers) = decode_aux(blob)?;
+    parts
+        .iter()
+        .map(|tokens| aux_part(&layers, tokens.clone(), ratios))
+        .collect()
+}
+
+fn aux_part(layers: &[SealedIndex], tokens: Range<usize>, ratios: &[usize]) -> Result<Vec<u8>> {
     if layers.len() != ratios.len() {
         candle::bail!(
             "index part: a piece of {} layers against {} ratios",
@@ -917,8 +924,8 @@ mod page_planes_tests {
     use super::super::index_keys::scale_bytes;
     use super::super::key_q8::Q8Keys;
     use super::{
-        aux_part, decode_aux, decode_page, encode_aux, encode_page, page_planes, section_tokens,
-        SealedIndex,
+        aux_parts_of, decode_aux, decode_page, encode_aux, encode_page, page_planes,
+        section_tokens, SealedIndex,
     };
 
     /// **A part of a piece's page is its rows over those tokens**: of 4 rows of
@@ -943,7 +950,10 @@ mod page_planes_tests {
             open: Vec::new(),
         };
         let blob = encode_aux(&[1, 2], &[page.clone(), bare.clone()]).unwrap();
-        let part = |r| aux_part(&blob, r, &[4, 0]).map(|b| decode_aux(&b).unwrap().1);
+        let part = |r| {
+            aux_parts_of(&blob, std::slice::from_ref(&r), &[4, 0])
+                .map(|b| decode_aux(&b[0]).unwrap().1)
+        };
         let mid = part(4..12).unwrap();
         assert_eq!(mid[0].keys.scales, [11, 12]);
         assert_eq!(mid[0].keys.codes, page.keys.codes[dim..3 * dim]);

@@ -951,8 +951,15 @@ impl Scheduler {
                 true
             }
 
-            SchedulerRequest::SetHeadRoot { conversation, root } => {
-                self.set_head_root(conversation.substrate_ref(), root);
+            SchedulerRequest::SetHeadRoot {
+                conversation,
+                root,
+                only,
+            } => {
+                match only {
+                    Some(timeline) => self.set_own_head_root(timeline, root),
+                    None => self.set_head_root(conversation.substrate_ref(), root),
+                }
                 true
             }
 

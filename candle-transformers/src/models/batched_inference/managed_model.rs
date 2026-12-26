@@ -1124,12 +1124,18 @@ pub trait ManagedBatchedModel {
         Ok(Vec::new())
     }
 
-    /// The part of `page` that covers `tokens` of its piece, as a page of its
-    /// own: what a piece laid in parts pushes for each. Refused where the part
-    /// does not fall on the page's rows. Empty for a model that carries no
-    /// per-position state.
-    fn positional_page_part(&self, _page: &[u8], _tokens: Range<usize>) -> Result<Vec<u8>> {
+    /// The parts of `page` that cover each of `parts`' tokens of its piece, each
+    /// as a page of its own: what a piece whose rows are read in parts pushes.
+    /// Refused where a part does not fall on the page's rows. Empty for a model
+    /// that carries no per-position state.
+    fn positional_page_parts(&self, _page: &[u8], _parts: &[Range<usize>]) -> Result<Vec<Vec<u8>>> {
         Ok(Vec::new())
+    }
+
+    /// [`Self::push_positional_state`] for `pages` one after another, those not
+    /// resident placed together.
+    fn push_positional_states(&self, _seq: usize, _pages: &[(&[u8], PieceKey)]) -> Result<()> {
+        Ok(())
     }
 
     /// Device bytes a creep residual for `rows` holds while its sweep runs —

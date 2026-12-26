@@ -41,7 +41,7 @@ use crate::persistence::content_hash::{
 };
 use crate::persistence::streams::{ContentAddress, StreamId};
 use crate::projection::{
-    prefix_before_collection, PrefixItem, SectionId, SystemPromptItem, MEMBER_KV_LEVEL,
+    prefix_before_collection, PrefixItem, SectionId, SystemPromptItem, TimelineId, MEMBER_KV_LEVEL,
 };
 use crate::scheduler::exported_state::SharedState;
 use crate::scheduler::section_heads::{HeadFrom, HeadRead, HeadRoot};
@@ -303,6 +303,7 @@ impl Sequence {
         collection: &str,
         read: HeadRead,
         from: HeadFrom,
+        only: Option<TimelineId>,
     ) -> crate::Result<()> {
         let behind = self.members_prefix(collection)?;
         let state = state_after(&self.scheduler_tx, &self.substrate, &behind.prefix)?;
@@ -327,6 +328,7 @@ impl Sequence {
                     from,
                     key,
                 },
+                only,
             })
             .map_err(|_| ConversationError::SchedulerGone)
     }

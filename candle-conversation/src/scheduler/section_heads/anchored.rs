@@ -18,6 +18,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Instant;
 
 use candle_nn::kv_cache::SealedSequence;
 use candle_transformers::models::delta_net::TIMELINE_ROWS;
@@ -31,6 +32,7 @@ use super::overlay::cut;
 use super::prefill::Made;
 use super::runs::Run;
 use super::store::PlacedHeads;
+use super::times::ReadPart;
 
 /// The most anchors one wave computes: each is a sequence of its own while it
 /// runs.
@@ -169,6 +171,10 @@ impl Scheduler {
         heads: &mut PlacedHeads,
         views: &mut Vec<SequenceId>,
     ) -> Result<usize, Unmade> {
+        let began = Instant::now();
+        // Every piece's part of its section's index page, placed together once
+        // the whole range is laid.
+        let mut pages: Vec<Vec<u8>> = Vec::new();
         let mut led: HashSet<Arc<str>> = HashSet::new();
         let mut making: Vec<Making> = Vec::new();
         let (mut knots, mut twigs): (Vec<Anchor>, Vec<Anchor>) = (Vec::new(), Vec::new());
@@ -178,11 +184,11 @@ impl Scheduler {
                 Knots::File => led.insert(Arc::clone(&p.path)),
             };
             let laid = self.laid(conversation, p, knot, read)?;
+            let pieces = laid.pieces(read.bodies);
+            pages.extend(self.pages_of(&laid, &pieces)?);
             if laid.live().is_empty() {
                 run.chain.read(p.stream, None);
-                for piece in laid.pieces(read.bodies) {
-                    self.lay(run.seq, &laid, &laid.stored, piece)?;
-                }
+                self.lay(run.seq, &laid.stored, &pieces)?;
                 continue;
             }
             let key = run.chain.read(p.stream, p.held);
@@ -192,31 +198,41 @@ impl Scheduler {
                     .section_heads
                     .over(key, &laid.stored)
                     .map_err(|e| Unmade::Fault(ConversationError::Channel(e)))?;
-                for piece in laid.pieces(read.bodies) {
-                    self.lay(run.seq, &laid, &over, piece)?;
-                }
+                self.lay(run.seq, &over, &pieces)?;
                 continue;
             }
-            for piece in laid.pieces(read.bodies) {
-                let anchor = || Anchor {
+            self.session.trim_empty_tail_chunks(run.seq.0)?;
+            self.session.seal_writer_boundary(run.seq.0)?;
+            let mut block = self.session.sequence_block_count(run.seq.0).unwrap_or(0);
+            let mut position = self.session.sequence_position(run.seq.0).unwrap_or(0);
+            for piece in &pieces {
+                let anchor = Anchor {
                     section: making.len(),
                     chunks: piece.clone(),
-                    block: self.session.sequence_block_count(run.seq.0).unwrap_or(0),
-                    position: self.session.sequence_position(run.seq.0).unwrap_or(0),
+                    block,
+                    position,
                 };
-                if laid.knot.contains(&piece) {
-                    knots.push(anchor());
-                } else if laid.twigs.contains(&piece) {
-                    twigs.push(anchor());
+                if laid.knot.contains(piece) {
+                    knots.push(anchor);
+                } else if laid.twigs.contains(piece) {
+                    twigs.push(anchor);
                 }
-                self.lay(run.seq, &laid, &laid.stored, piece)?;
+                block += piece.len();
+                position += laid.tokens_of(piece).len();
             }
+            self.lay(run.seq, &laid.stored, &pieces)?;
             making.push(Making {
                 laid,
                 key,
                 rows: Vec::new(),
             });
         }
+        let keyed: Vec<(&[u8], PieceKey)> = pages
+            .iter()
+            .map(|p| (p.as_slice(), PieceKey::of(p)))
+            .collect();
+        self.model.push_positional_states(run.seq.0, &keyed)?;
+        self.head_runs.times.since(ReadPart::Lay, began);
         let made = knots.len() + twigs.len();
         for anchors in [knots, twigs] {
             for wave in anchors.chunks(WAVE_ANCHORS) {
@@ -235,7 +251,9 @@ impl Scheduler {
                 }
             })
             .collect();
+        let began = Instant::now();
         self.keep_heads(root.level, made_rows)?;
+        self.head_runs.times.since(ReadPart::Keep, began);
         Ok(made)
     }
 
@@ -307,25 +325,34 @@ impl Scheduler {
         })
     }
 
-    /// Lay chunks `chunks` of `rows` — section `laid`'s, every layer — at the
-    /// run's end, with the part of its index page that covers them.
+    /// Lay `pieces` of `rows`, a section's every layer, at the run's end.
     fn lay(
         &mut self,
         seq: SequenceId,
-        laid: &Laid,
         rows: &[SealedSequence],
-        chunks: Range<usize>,
+        pieces: &[Range<usize>],
     ) -> Result<(), Unmade> {
-        self.session.trim_empty_tail_chunks(seq.0)?;
-        self.session.seal_writer_boundary(seq.0)?;
-        let part: Vec<SealedSequence> = rows.iter().map(|s| cut(s, chunks.clone())).collect();
-        self.session.inject_sealed_at_tail(seq.0, &part)?;
-        let page = self
-            .model
-            .positional_page_part(&laid.page, laid.tokens_of(&chunks))?;
-        self.model
-            .push_positional_state(seq.0, &page, &PieceKey::of(&page))?;
+        // Pieces that meet are laid as one.
+        let mut joined: Vec<Range<usize>> = Vec::new();
+        for p in pieces {
+            match joined.last_mut() {
+                Some(last) if last.end == p.start => last.end = p.end,
+                _ => joined.push(p.clone()),
+            }
+        }
+        for chunks in joined {
+            self.session.trim_empty_tail_chunks(seq.0)?;
+            self.session.seal_writer_boundary(seq.0)?;
+            let part: Vec<SealedSequence> = rows.iter().map(|s| cut(s, chunks.clone())).collect();
+            self.session.inject_sealed_at_tail(seq.0, &part)?;
+        }
         Ok(())
+    }
+
+    /// The parts of section `laid`'s index page that cover each of `pieces`.
+    fn pages_of(&self, laid: &Laid, pieces: &[Range<usize>]) -> Result<Vec<Vec<u8>>, Unmade> {
+        let tokens: Vec<Range<usize>> = pieces.iter().map(|p| laid.tokens_of(p)).collect();
+        Ok(self.model.positional_page_parts(&laid.page, &tokens)?)
     }
 
     /// Compute `anchors` side by side over the run `seq`, and put what each leaves
@@ -338,6 +365,7 @@ impl Scheduler {
         anchors: &[Anchor],
         views: &mut Vec<SequenceId>,
     ) -> Result<(), Unmade> {
+        let began = Instant::now();
         let (kv_layers, layer_end) = self.head_layers();
         let mut inputs = Vec::with_capacity(anchors.len());
         let mut widths = Vec::with_capacity(anchors.len());
@@ -369,6 +397,8 @@ impl Scheduler {
         let mut residual = self
             .model
             .claim_residual(&self.session, widths.iter().sum())?;
+        self.head_runs.times.since(ReadPart::Lay, began);
+        let began = Instant::now();
         self.model.forward_wave(
             &mut self.session,
             &[],
@@ -381,6 +411,8 @@ impl Scheduler {
             layer_end,
             Some(&mut residual),
         )?;
+        self.head_runs.times.since(ReadPart::Forward, began);
+        let began = Instant::now();
         for ((a, &view), &width) in anchors.iter().zip(&of_wave).zip(&widths) {
             self.session.advance_sequence(view, width)?;
             self.session.trim_empty_tail_chunks(view)?;
@@ -393,6 +425,7 @@ impl Scheduler {
             making[a.section].rows.push((a.chunks.clone(), rows));
         }
         self.release_views(std::mem::take(views));
+        self.head_runs.times.since(ReadPart::Splice, began);
         Ok(())
     }
 

@@ -40,6 +40,7 @@ pub(in super::super) fn headed_stamp(
 /// What a run has read so far.
 #[derive(Clone)]
 pub(super) struct Chain {
+    root: u64,
     read: DefaultHasher,
     streams: Vec<StreamId>,
 }
@@ -50,6 +51,7 @@ impl Chain {
         let mut read = DefaultHasher::new();
         read.write_u64(root);
         Self {
+            root,
             read,
             streams: Vec::new(),
         }
@@ -63,6 +65,11 @@ impl Chain {
         self.read.write_u64(key.0);
         self.streams.push(stream);
         key
+    }
+
+    /// The prompt it was read behind.
+    pub(super) fn root(&self) -> u64 {
+        self.root
     }
 
     /// The sections read, in order.

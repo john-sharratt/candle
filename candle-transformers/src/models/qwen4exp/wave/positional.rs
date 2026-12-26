@@ -657,11 +657,28 @@ impl Qwen4ExpBatched {
     /// `key` is the page's [`PieceKey`], taken by the caller.
     #[cfg(feature = "cuda")]
     pub fn push_positional_state(&self, seq: usize, blob: &[u8], key: &PieceKey) -> Result<()> {
+        // Resolved before the lock is taken: a placement is a launch.
+        let layers = self.resident_pages(blob, key, |_| true)?;
+        self.push_placed(seq, layers)
+    }
+
+    /// [`Self::push_positional_state`] for `pages` one after another, those not
+    /// resident placed in one launch.
+    #[cfg(feature = "cuda")]
+    pub fn push_positional_states(&self, seq: usize, pages: &[(&[u8], PieceKey)]) -> Result<()> {
+        for layers in self.resident_pages_of(pages, |_| true)? {
+            self.push_placed(seq, layers)?;
+        }
+        Ok(())
+    }
+
+    /// Install one piece's resident pages, one a KV layer, ahead of `seq`'s live
+    /// tail.
+    #[cfg(feature = "cuda")]
+    fn push_placed(&self, seq: usize, layers: Vec<Option<Arc<ResidentPage>>>) -> Result<()> {
         let cfg = &self.model.cfg;
         let want = cfg.kv_layers().total();
         let ratios = self.attention_ratios();
-        // Resolved before the lock is taken: a placement is a launch.
-        let layers = self.resident_pages(blob, key, |_| true)?;
         let mut map = self
             .index
             .write()
