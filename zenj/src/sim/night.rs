@@ -124,6 +124,8 @@ pub struct Outcome {
     pub ignored: BTreeMap<String, u32>,
     /// Every pick Zen was asked, with its answer and how long it took.
     pub zen: Vec<ZenCall>,
+    /// The fault still standing at its end, as ZenJ is asked for it.
+    pub fault: Option<String>,
 }
 
 fn locked(rb: &Mutex<Rekordbox>) -> MutexGuard<'_, Rekordbox> {
@@ -187,7 +189,7 @@ pub fn run(setup: Setup) -> Outcome {
     let mut brain = Brain {
         night,
         snapshot: snapshot.clone(),
-        conductor: state,
+        conductor: state.clone(),
         commands: commands.clone(),
         events: events.clone(),
         live: Arc::new(ArcSwap::from_pointee(Live::default())),
@@ -332,5 +334,6 @@ pub fn run(setup: Setup) -> Outcome {
         log,
         ignored: r.ignored.clone(),
         zen: effects.calls(),
+        fault: state.load().fault.clone(),
     }
 }

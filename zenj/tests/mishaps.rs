@@ -86,6 +86,7 @@ fn recovered(what: Mishap, gave_up: &str) {
         v.of(Rule::Fault).iter().any(|f| f.what.ends_with(gave_up)),
         "given up:\n{v}"
     );
+    assert_eq!(o.fault, None, "it does not stand once a next has loaded");
 }
 
 /// **A next that will not load**: given up at its failed load for another.

@@ -18,6 +18,7 @@ pub mod choose;
 pub mod curve;
 pub mod effects;
 pub mod entry;
+pub mod hour;
 pub mod job;
 pub mod landing;
 pub mod method;

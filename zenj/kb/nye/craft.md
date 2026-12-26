@@ -107,7 +107,8 @@ JSON only, on one line:
 The reason gives this pick's own deciding facts — what set it apart from the
 other candidates this time. Never reuse an earlier answer's wording: every
 pick is a fresh judgement, and a reason copied from the last one says
-nothing.
+nothing. The time is the one this question gives: a time in an earlier answer is
+past, and no reason counts down from it.
 
 The screen line is what a DJ would say on the mic as the track comes in: at
 most 8 words, about this song or this moment, in the room's own language —

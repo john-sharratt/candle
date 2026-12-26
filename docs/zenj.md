@@ -528,7 +528,8 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
 2. **Zen chooses.** It reads the shortlist with what only it has — the conversation, the moment, the
    note on a request, who has not heard one of theirs in a while — and picks one of it. It says why in
    one line for John, and one line for the room. The reason goes into the journal; the room's line
-   goes on the screens.
+   goes on the screens. A line that counts down more than ten minutes before midnight, or greets the
+   year before it, is not shown (`brain::hour`): the screens then name the song.
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
 never felt. If Zen does not answer in time (`zen::patience`: until 45 s before the playing track may be left,
@@ -1303,8 +1304,9 @@ not given up while the browser is being made ready for it: the browser is one cu
 and another next would only wait behind it. A next that is loaded but not armed is armed again.
 
 **The track ran out.** When the track on air plays to its end with nothing mixed in, the next is
-started cold as soon as it is on its deck (`Command::Start`: its EQ at rest, its way to the master
-open), and one not yet chosen is chosen at once. A deck stopped before its track's end was stopped by
+started cold as soon as it is on its deck, its EQ at rest and its way to the master open
+(`Command::Start`), and at its own tempo: with nothing on air a track waiting at its start is put there
+at once, whoever starts it (`Command::Open`). One not yet chosen is chosen at once. A deck stopped before its track's end was stopped by
 somebody, and is left alone.
 
 **The track on air held** (`conductor::hold`). With ZenJ mixing, no plan armed and 24 bars left, the

@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use self::channel::{open, Channel};
 use self::hold::Hold;
 use self::loader::{Load, Meant, Step};
+use self::own::Own;
 use self::runner::{Runner, Send};
 use self::watchdog::{fault, Watched};
 use crate::control::{Band, Button, Control, Knob};
@@ -85,6 +86,9 @@ pub enum Command {
     Tracks(Vec<(u8, Grid, u64)>),
     /// Give the decks to a person, to ZenJ beside them, or to ZenJ.
     Hand(Holder),
+    /// `deck` holds a track to be heard with nothing on air before it: put at
+    /// that track's own tempo, `bpm`, whatever the last one left it at.
+    Open { deck: u8, bpm: f32 },
     /// Fire sampler slot `slot`.
     Sample { slot: u8, when: Quant },
     /// `deck` started with nothing on air: any plan let go, its EQ at rest
@@ -167,6 +171,9 @@ pub struct Doing {
     last: Option<TrackId>,
     /// The deck on air looped while no next is ready.
     hold: Hold,
+    /// The decks being put at their own tempo to open on, and whether each is
+    /// to be started once it is there.
+    opening: Vec<(Own, bool)>,
 }
 
 impl Conductor {
@@ -208,6 +215,13 @@ impl Conductor {
     fn press(&mut self, buttons: Vec<Button>) {
         let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
         self.send(&sends);
+    }
+
+    /// `deck` started, unless it plays.
+    fn play(&mut self, snap: &Snapshot, deck: u8) {
+        if !snap.deck(deck).is_some_and(|x| x.playing) {
+            self.send(&[Send::Press(Button::Play(deck))]);
+        }
     }
 
     /// `air` looped near its end while ZenJ mixes and no plan is armed for
@@ -398,15 +412,33 @@ impl Conductor {
                     let rest = [Band::High, Band::Mid, Band::Low].map(|b| (Knob::Eq(deck, b), 0.5));
                     self.put(&rest);
                     self.put(&open(deck, None));
-                    if !snap.deck(deck).is_some_and(|x| x.playing) {
-                        self.send(&[Send::Press(Button::Play(deck))]);
+                    match d.opening.iter_mut().find(|(o, _)| o.deck == deck) {
+                        Some((_, play)) => *play = true,
+                        None => self.play(&snap, deck),
                     }
                     self.publish(|s| s.armed = None);
+                }
+                Ok(Command::Open { deck, bpm }) => {
+                    d.opening.retain(|(o, _)| o.deck != deck);
+                    d.opening.push((Own::new(deck, bpm, now), false));
                 }
                 Ok(Command::Last(track)) => d.last = Some(track),
                 Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+
+        for (mut own, play) in take(&mut d.opening) {
+            let zenj = self.hands.holder() == Holder::Zenj;
+            if let Some(x) = snap.deck(own.deck).filter(|_| zenj) {
+                let (press, over) = own.look(x, now);
+                self.press(press.into_iter().collect());
+                match over {
+                    false => d.opening.push((own, play)),
+                    true if play => self.play(&snap, own.deck),
+                    true => {}
+                }
             }
         }
 
@@ -449,6 +481,8 @@ impl Conductor {
                         .push(Kind::Next, format!("{track} loaded on deck {deck}"));
                     self.publish(|s| {
                         s.loading = None;
+                        // A deck loaded since is what the last fault asked for.
+                        s.fault = None;
                         s.loaded.retain(|(d, _)| *d != deck);
                         s.loaded.push((deck, track));
                     });

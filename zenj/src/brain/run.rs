@@ -22,6 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::choose::{choice, question};
 use super::effects::{Done, Effects};
+use super::hour;
 use super::job::Job;
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::outage::{Miss, Outage};
@@ -58,6 +59,8 @@ pub const PREPARE_AGAIN: Duration = Duration::from_secs(30);
 /// before it is given up for another (§7.3): a load through the browser
 /// takes seconds, and 32 bars at 128 BPM are a minute.
 pub const LATE_GRACE: Duration = Duration::from_secs(15);
+/// How far in a stopped deck still waits at its track's start.
+const AT_START_MS: f64 = 1_000.0;
 /// How near its end a deck that stopped has played its track out.
 pub const RAN_OUT: TimeDelta = TimeDelta::seconds(1);
 /// How long a next started cold has to be seen playing before it is started
@@ -868,9 +871,18 @@ impl Brain {
             }
         };
         let title = self.title(&track);
+        // A line for another hour is left out.
+        let screen = Some(screen)
+            .filter(|s| hour::fits(s, &title, now, self.night.midnight))
+            .unwrap_or_default();
         let line = match screen.is_empty() {
             true => format!("next: {title} — {why}"),
             false => format!("next: {title} — {why} — “{screen}”"),
+        };
+        // With no line the room is told the song, not why ZenJ took it.
+        let screen = match screen.is_empty() {
+            true => title,
+            false => screen,
         };
         self.events.push_at(now, Kind::Next, line);
         self.night.choose_said(track, why, screen);
@@ -1094,6 +1106,7 @@ impl Brain {
             late_for,
             started,
             outage,
+            opened,
         } = l;
         {
             let snap = self.snapshot.load_full();
@@ -1224,6 +1237,28 @@ impl Brain {
                     *sent = false;
                     *prepared_at = None;
                 }
+            }
+            // With nothing on air there is no tempo to meet: a track waiting at
+            // its start is put at its own, before anybody starts it.
+            let silent = cond.holder == Holder::Zenj
+                && snap.blind.is_none()
+                && !snap.decks.iter().any(|d| d.playing);
+            if !silent {
+                opened.clear();
+            }
+            for d in snap.decks.iter().filter(|_| silent) {
+                let Some(track) = d.track.clone().filter(|_| d.position_ms < AT_START_MS) else {
+                    continue;
+                };
+                if opened.contains(&(d.number, track.clone())) {
+                    continue;
+                }
+                if let Some(p) = self.known.profile(&track) {
+                    let (deck, bpm) = (d.number, p.grid.bpm);
+                    let _ = self.commands.send(Command::Open { deck, bpm });
+                }
+                opened.retain(|(n, _)| *n != d.number);
+                opened.push((d.number, track));
             }
             // Late (§7.3): a next not on its deck within [`LATE_GRACE`] of
             // the watchdog saying so is given up for one that can be, chosen
@@ -1534,6 +1569,9 @@ pub struct Loop {
     late_for: Option<(TrackId, Instant)>,
     /// The next started with nothing on air, and when.
     started: Option<(TrackId, Instant)>,
+    /// The tracks waiting on a deck with nothing on air, each told to the
+    /// conductor once to be put at its own tempo.
+    opened: Vec<(u8, TrackId)>,
     /// The songs in a row Spotify has not given (§7.2).
     outage: Outage,
 }

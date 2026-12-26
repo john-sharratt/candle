@@ -355,6 +355,15 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
         );
     }
     let _ = writeln!(u, "Each track's card in the knowledge base says the rest.");
+    // Said last, where it is nearest the answer: the conversation holds the
+    // times its earlier answers were given at.
+    let left = minutes(0, 0) - now;
+    if left > 0 {
+        let _ = writeln!(
+            u,
+            "Midnight is {left} min away: any other time said earlier is past."
+        );
+    }
     Question {
         user: u,
         knowledge_base: kb,
@@ -433,6 +442,7 @@ Shortlist, each against the playing track:
 7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) (vocal) — #350, +4 places, 1 ahead of the pace; tempo +0.8%, rides; key clash
 8. OceanLab – Satellite (Original Above & Beyond Mix) (vocal) — #365, +19 places, 16 ahead of the pace; tempo +2.2%, rides; key clash
 Each track's card in the knowledge base says the rest.
+Midnight is 35 min away: any other time said earlier is past.
 "
         );
         assert_eq!(q.offers, 8);
@@ -517,6 +527,7 @@ Shortlist, each against the playing track:
 7. Rihanna – We Found Love (energy 0.85, vocal) — #287, +29 places, 23 ahead of the pace; tempo +2.4%, rides; key clash
 8. Kideko – The Jam (energy 0.75, vocal) — #255, -3 places, 9 behind the pace (the wrong way); tempo -0.8%, rides; key same key
 Each track's card in the knowledge base says the rest.
+Midnight is 60 min away: any other time said earlier is past.
 "
         );
     }
