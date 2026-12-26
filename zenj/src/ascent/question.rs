@@ -17,6 +17,7 @@ use std::fmt::Write;
 
 use super::pace::{minutes, pace};
 use super::ranking::{artists_of, Ranking};
+use super::saved::{saved, sets, SAVED_UNTIL};
 use super::songs::{names, Priority};
 use super::Voice;
 
@@ -24,10 +25,6 @@ use super::Voice;
 pub const NEAR: usize = 12;
 /// How far apart, in ranks, those neighbours are.
 pub const NEAR_STEP: i64 = 3;
-/// How many anthems are saved for midnight and the hour after it.
-pub const SAVED: usize = 4;
-/// Until when they are saved.
-pub const SAVED_UNTIL: (u32, u32) = (23, 45);
 /// An energy at or over this is high.
 pub const RUN_HIGH: f32 = 0.8;
 /// After this many high-energy tracks in a row the floor wants a breath.
@@ -104,10 +101,6 @@ fn sound(r: &Ranking, rank: u32) -> String {
     }
 }
 
-fn sets(r: &Ranking, rank: u32) -> u32 {
-    r.get(rank).map_or(0, |t| t.sets)
-}
-
 /// How long it is since a track with no voice, of those the question names:
 /// said outright, so nobody counts it.
 fn voices(r: &Ranking, s: &Scene<'_>) -> Option<String> {
@@ -152,16 +145,8 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
     let pc = pace(now, s.here, &done, shape);
     let promised: HashSet<u32> = s.promises.iter().map(|p| p.rank).collect();
 
-    // Saved: the night's biggest unplayed anthems at the dance end, kept for
-    // midnight and the hour after it.
-    let mut saved: Vec<u32> = Vec::new();
-    if now < minutes(SAVED_UNTIL.0, SAVED_UNTIL.1) {
-        saved = (shape.saved_from..=top)
-            .filter(|x| !done.contains(x) && !promised.contains(x) && sets(r, *x) > 1)
-            .collect();
-        saved.sort_by(|a, b| sets(r, *b).cmp(&sets(r, *a)).then(a.cmp(b)));
-        saved.truncate(SAVED);
-    }
+    let gone: HashSet<u32> = done.union(&promised).copied().collect();
+    let saved = saved(r, &gone, now);
 
     // Placed: neighbours first, then what has played and is promised, the
     // ranking, the craft guide, the playing track's card, the candidates'.

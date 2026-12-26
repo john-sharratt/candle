@@ -25,6 +25,7 @@ use super::shortlist::{
 };
 use super::transition::{early_out, tempo_gap, Pair, LEAD};
 use crate::ascent::pace::minutes;
+use crate::ascent::saved::saved;
 use crate::ascent::{pace, Ranked, Ranking};
 use crate::deck::Snapshot;
 use crate::library::matching::{normal, same_song};
@@ -444,8 +445,8 @@ impl Night {
     /// `when` if they beat-mix and at `ends` if not. The midnight track, once
     /// chosen, waits for its run-in, and a track that would leave it stranded
     /// from either is not offered; a song heard tonight is not offered again
-    /// under another id, nor any mix of the one kept for midnight, unless it
-    /// was asked for.
+    /// under another id, nor any mix of the one kept for midnight, nor an anthem
+    /// saved for midnight before its hour, unless it was asked for.
     pub fn shortlist(
         &self,
         when: DateTime<Local>,
@@ -454,6 +455,7 @@ impl Night {
     ) -> Vec<Scored> {
         let sung = self.sung();
         let kept = self.kept_for_midnight(when);
+        let saved = self.saved_anthems(when);
         let is_kept = |c: &Profile| {
             kept.as_ref().is_some_and(|m| {
                 (m.id == c.id || same_song(&m.title, &m.artist_line(), &c.title, &c.artists))
@@ -469,6 +471,7 @@ impl Night {
                     && !(when < self.midnight && self.midnight_track.as_ref() == Some(&c.id))
                     && !sung(c)
                     && !is_kept(c)
+                    && !saved(c)
                     && !self.strands_midnight(c, when)
                     && !self.strands_midnight(c, ends)
             })
@@ -619,6 +622,28 @@ impl Night {
         let pick = self.midnight_pick()?.id;
         self.midnight_track = Some(pick.clone());
         Some(pick)
+    }
+
+    /// Whether a track is one of the anthems the ranking saves for midnight
+    /// (`ascent::saved`) at `when`: played or asked for, it is not.
+    fn saved_anthems(&self, when: DateTime<Local>) -> impl Fn(&Profile) -> bool + '_ {
+        let ranks: HashSet<u32> = self.ranking.as_deref().map_or_else(HashSet::new, |r| {
+            let asked = self
+                .requests
+                .iter()
+                .filter_map(|q| self.library.get(&q.track));
+            let gone = played_ranks(self, r)
+                .into_iter()
+                .chain(asked.filter_map(|p| r.rank_of(p)))
+                .collect();
+            saved(r, &gone, minutes(when.hour(), when.minute()))
+                .into_iter()
+                .collect()
+        });
+        move |c| {
+            let rank = || self.ranking.as_deref()?.rank_of(c);
+            !ranks.is_empty() && rank().is_some_and(|x| ranks.contains(&x))
+        }
     }
 
     /// The song kept for midnight while the night walks its ranking up to
@@ -1141,6 +1166,39 @@ mod tests {
             now: false,
         });
         assert!(ids(&n).contains(&"r288".to_string()));
+    }
+
+    /// **An anthem saved for midnight is not offered before 23:45** (As The
+    /// Rush Comes, #383), unless someone asks for it.
+    #[test]
+    fn a_saved_anthem_waits_for_its_hour() {
+        let mut n = night();
+        let track = |rank: u32| analysed(&format!("r{rank}"), 135.0, "8A", 0.8);
+        let r = nye();
+        let named = |rank: u32| {
+            let mut p = track(rank);
+            let (artists, title) = r.get(rank).unwrap().song.split_once(" – ").unwrap();
+            p.title = title.to_string();
+            p.artists = artists.split(", ").map(str::to_string).collect();
+            p
+        };
+        n.library = Library::new([370, 373, 383, 408].map(named).to_vec());
+        n.ranking = Some(Arc::new(nye()));
+        n.see(&on("r370", 0.0), at(23, 30));
+        let offered = |n: &Night, m: u32| {
+            let list = n.shortlist(at(23, m), at(23, m), 0.5);
+            list.iter().any(|s| s.id.0 == "r383")
+        };
+        assert!(!offered(&n, 44));
+        assert!(offered(&n, 45));
+        n.request(Request {
+            track: TrackId("r383".into()),
+            by: "yen".into(),
+            note: String::new(),
+            urgency: 1.0,
+            now: false,
+        });
+        assert!(offered(&n, 40));
     }
 
     /// **The shortlist leaves out what has played; a request leads it, and

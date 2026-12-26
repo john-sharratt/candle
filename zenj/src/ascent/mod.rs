@@ -26,6 +26,7 @@ pub mod pick;
 pub mod place;
 pub mod question;
 pub mod ranking;
+pub mod saved;
 pub mod shape;
 pub mod songs;
 pub mod studied;

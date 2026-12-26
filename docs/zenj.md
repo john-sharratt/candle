@@ -645,7 +645,9 @@ one recording from any service is one rank.
   `knowledge_base` (twelve neighbours of the want, the history's and the promises', the ranking,
   the craft, the playing track's, then the candidates'), and locks the answer to one form with a
   `response_format` JSON schema: `{"pick": 1..N, "reason": ≤300, "screen": ≤60}`. A request becomes
-  a promise in the question; midnight's anthems are listed as saved until 23:45.
+  a promise in the question; midnight's four biggest
+  anthems (`ascent::saved`) are listed as saved, and the shortlist offers none of them for a play
+  before 23:45 unless someone asked for it.
 
 Zen is asked through the gateway's `/v1/chat/completions`, as the service `zenj` — a service key,
 as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools and
