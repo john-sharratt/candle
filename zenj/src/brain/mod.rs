@@ -15,6 +15,7 @@
 pub mod ambience;
 pub mod budget;
 pub mod choose;
+pub mod credits;
 pub mod curve;
 pub mod effects;
 pub mod entry;

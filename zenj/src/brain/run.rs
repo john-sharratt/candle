@@ -21,6 +21,7 @@ use chrono::{DateTime, Local, TimeDelta};
 use tokio::sync::{mpsc, oneshot};
 
 use super::choose::{choice, question};
+use super::credits;
 use super::effects::{Done, Effects};
 use super::hour;
 use super::job::Job;
@@ -871,10 +872,11 @@ impl Brain {
             }
         };
         let title = self.title(&track);
-        // A line for another hour is left out.
+        // A line for another hour, or that names the wrong people, is left out.
         let screen = Some(screen)
             .filter(|s| hour::fits(s, &title, now, self.night.midnight))
             .filter(|s| !self.gives_away(s, &track, &title))
+            .filter(|s| !self.miscredits(s, &track, &title))
             .unwrap_or_default();
         let line = match screen.is_empty() {
             true => format!("next: {title} — {why}"),
@@ -887,6 +889,18 @@ impl Brain {
         };
         self.events.push_at(now, Kind::Next, line);
         self.night.choose_said(track, why, screen);
+    }
+
+    /// Whether `line`, said for `track`, names an artist who is not on it
+    /// (`credits`): the ranking's name for the song counts as well as the
+    /// player's.
+    fn miscredits(&self, line: &str, track: &TrackId, title: &str) -> bool {
+        self.night.ranking.as_ref().is_some_and(|r| {
+            let p = self.known.profile(track);
+            let ranked = p.and_then(|p| r.get(r.rank_of(&p)?));
+            let song = ranked.map_or("", |t| t.song.as_str());
+            credits::wrong(line, &format!("{title} {song}"), r)
+        })
     }
 
     /// Whether `line`, said for `track`, names the midnight track before its
