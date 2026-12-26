@@ -138,11 +138,14 @@ struct Stride {
 /// queries of one decode step occupy a few of the card's processors for as long
 /// as a full stride would. Scanned at every step, a codebase tour's pool —
 /// twice the range — took 9 ms at each of the three sampled layers, half of
-/// every step (BlackWorld, 2026-12-24). Every query is still scored: a stride
-/// holds [`KEEP_SLOTS`] and this is reached in four or five steps, so what the
-/// scan finds enters that much later at most.
+/// every step (BlackWorld, 2026-12-24). At twelve queries, reached in three or
+/// four steps, it still took a tenth of the wall: 10.5 ms a layer, three times a
+/// second (2026-12-26). Half a stride is reached in eight to ten steps, about a
+/// quarter of a second, and what the scan finds enters that much later at most.
+/// Every query is still scored, and a rate is taken over the queries, so the
+/// bars read the same rate from more of them.
 #[cfg(feature = "cuda")]
-const SCAN_QUERIES: u32 = 12;
+const SCAN_QUERIES: u32 = KEEP_SLOTS as u32 / 2;
 
 /// Whether a wave scans: the counters were read since the last scan, and the
 /// first sampled layer's `kept` slots hold enough queries to be worth one.

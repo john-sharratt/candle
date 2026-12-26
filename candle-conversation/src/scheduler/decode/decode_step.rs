@@ -23,7 +23,20 @@ impl Scheduler {
     /// instead (`stencil_wave`). One wave carries them all.
     pub(in super::super) fn batch_decode_step(&mut self) {
         let mut stencil = StencilWave::default();
+        let began = std::time::Instant::now();
+        self.step_decodes.clear();
         self.decode_rows_step(&mut stencil);
+        // Charge the step's FULL duration to every sequence it decoded — this
+        // is decode-busy time per turn, the denominator of the reported tok/s.
+        // The forward's launches alone return before the device has run them:
+        // the wait for it is in the scoring, and a rate over the launches read
+        // 95 tok/s for a turn that decoded 49 (BlackWorld, 2026-12-26).
+        let step_us = began.elapsed().as_micros() as u64;
+        for id in &self.step_decodes {
+            if let Some(st) = self.active_decodes.get_mut(id) {
+                st.decode_busy_us = st.decode_busy_us.saturating_add(step_us);
+            }
+        }
         // After the step, so the wave's span is released before a heal can run
         // the next forward.
         self.settle_stencil_wave(stencil);
@@ -539,15 +552,9 @@ impl Scheduler {
         profile::record(draft_name, draft_elapsed);
         profile::record(verify_name, fwd_elapsed.saturating_sub(draft_elapsed));
         let fwd_ms = fwd_elapsed.as_millis() as u64;
-        // Charge the forward's FULL duration to every sequence in it — this is
-        // decode-busy time per turn, the denominator of the reported tok/s.
         // Microseconds, so short forwards do not truncate to zero.
         let fwd_us = fwd_elapsed.as_micros() as u64;
-        for &id in seq_ids.iter() {
-            if let Some(st) = self.active_decodes.get_mut(&id) {
-                st.decode_busy_us = st.decode_busy_us.saturating_add(fwd_us);
-            }
-        }
+        self.step_decodes.extend(&seq_ids);
         super::super::record_phase(t_fwd, "decode_forward");
         // Rows, not sequences: a speculative step scores a block per drafted
         // sequence, and pricing it as one row each would understate the wave.

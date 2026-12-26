@@ -147,7 +147,8 @@ pub(super) struct DecodeState {
     pub(super) finish: FinishReason,
     /// Decode start time (for stats).
     pub(super) decode_start: Instant,
-    /// Microseconds this turn actually spent INSIDE decode forwards.
+    /// Microseconds this turn actually spent INSIDE decode steps: drafting, the
+    /// forward, the wait for it, and the commit.
     ///
     /// Not the same as `decode_start.elapsed()`, which is turn wall-clock and
     /// therefore includes every wave the turn merely *survived* — prefill
@@ -156,9 +157,9 @@ pub(super) struct DecodeState {
     /// throughput label: a 200-token summary alive for 60 s of wall-clock read
     /// as "3 tok/s" no matter how fast the model actually stepped.
     ///
-    /// Each co-batched forward adds its FULL duration to every participating
+    /// Each co-batched step adds its FULL duration to every participating
     /// sequence (not a 1/N share): the question this answers is "while this turn
-    /// was being decoded, how fast did it go", and a forward costs nearly the
+    /// was being decoded, how fast did it go", and a step costs nearly the
     /// same whether it carries one sequence or eight. Summing to more than
     /// wall-clock across sequences is expected and correct.
     pub(super) decode_busy_us: u64,

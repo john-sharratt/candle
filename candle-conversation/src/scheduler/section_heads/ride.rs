@@ -189,6 +189,26 @@ impl Scheduler {
         }
     }
 
+    /// Take `slot`'s heads off the ride before the step, its run its slot's
+    /// again: a layout that comes meanwhile reads on it.
+    ///
+    /// **A run aboard is not a run lost.** A reprojection whole can fall between
+    /// the drain that boarded a slot's heads and the step that would carry them,
+    /// and with no run to read on it read every head of the range again, 80
+    /// sections in 1.7 s (BlackWorld, 2026-12-26).
+    pub(super) fn recall_heads(&mut self, slot: SequenceId) {
+        let ride = &mut self.head_runs.ride;
+        if ride.rode {
+            return;
+        }
+        let Some(i) = ride.aboard.iter().position(|p| p.slot == slot) else {
+            return;
+        };
+        let p = ride.aboard.remove(i);
+        let old = self.head_runs.keep(slot, p.lane.run);
+        self.release_runs(old);
+    }
+
     /// Keep the heads the last step carried, so the layouts that wait for them
     /// find them held. Heads no step will carry — every turn they are for has
     /// ended — leave.
@@ -416,6 +436,18 @@ mod tests {
         s.land_heads();
         assert!(s.head_runs.ride.aboard.is_empty());
         assert!(s.head_runs.reads_on(SLOT));
+    }
+
+    /// **A layout that comes before the step has the run back**, and nothing of
+    /// that slot rides.
+    #[test]
+    fn a_layout_before_the_step_has_its_run_back() {
+        let (mut s, _) = aboard(&[3, 1, 4]);
+        s.recall_heads(SequenceId(7));
+        assert_eq!(s.head_runs.ride.aboard.len(), 1, "another slot's stay");
+        s.recall_heads(SLOT);
+        assert!(s.head_runs.reads_on(SLOT));
+        assert_eq!(s.heads_aboard(false), (vec![], vec![]));
     }
 
     /// Heads that rode for a slot retired meanwhile keep no run for it.

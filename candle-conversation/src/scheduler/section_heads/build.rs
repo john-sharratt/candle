@@ -252,6 +252,7 @@ impl Scheduler {
             return;
         }
         let began = Instant::now();
+        self.recall_heads(slot);
         let run = self.head_runs.take(slot);
         let outcome = match run {
             Some(run) if run.chain.streams().len() < RUN_SECTIONS => {

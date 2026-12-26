@@ -898,6 +898,9 @@ pub(crate) struct Scheduler {
     /// Rows the last decode step carried — decode rows and static runs — the
     /// denominator of the tokens each row commits a step.
     step_rows: usize,
+    /// The sequences the last step's forward decoded, which its time is
+    /// charged to.
+    step_decodes: Vec<SequenceId>,
     /// Ephemeral-fork requests whose parent had a turn in flight when they
     /// arrived, answered at the turn boundary. See [`ephemeral_fork`].
     parked_forks: Vec<ephemeral_fork::ParkedFork>,
