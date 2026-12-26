@@ -1,9 +1,10 @@
 //! A person and ZenJ on the same mixer (§6.3). ZenJ observes everything the
 //! FLX4 sends, so it knows where each physical control sits and whether a
-//! person is playing. Any touch — a fader, a knob, a jog, a pad, the browse
-//! knob — gives the whole mixer to the person at once, and ZenJ has it back
-//! when they have let it alone for a while (`conductor::lent`), or at once by
-//! a pad combination or a word to Zen.
+//! person is playing. Any touch — a knob, the crossfader, a jog, a pad, the
+//! browse knob — gives the whole mixer to the person at once, and ZenJ has it
+//! back when they have let it alone for a while (`conductor::lent`), or at
+//! once by a pad combination or a word to Zen. A volume turned is not one
+//! ([`Control::is_volume`]): ZenJ mixes on from where it was left.
 //!
 //! **No jump on hand-back.** The FLX4's controls are not motorised: a control
 //! ZenJ moved in software sits somewhere the hardware does not. Handing the
@@ -151,7 +152,7 @@ impl Hands {
                 self.down.remove(&b);
                 return None;
             }
-            (Control::Unnamed, _) => {}
+            (Control::Unnamed | Control::Volume, _) => {}
             _ => return None,
         }
         Some(Change::Touched(t.control))

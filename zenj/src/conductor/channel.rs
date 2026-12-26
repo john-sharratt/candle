@@ -6,6 +6,7 @@
 
 use crate::control::Knob;
 use crate::deck::Snapshot;
+use crate::mixer::HEARD;
 
 /// The bars a deck may play unheard before its way is opened.
 pub const UNHEARD_BARS: u32 = 2;
@@ -48,14 +49,15 @@ impl Channel {
 }
 
 /// Where the knobs on `deck`'s way go for it to be heard: the crossfader in
-/// the middle, its filter open, its fader where ZenJ `held` it, or up.
+/// the middle, its filter open, its fader where it was `held`, by ZenJ or a
+/// hand, or up when nobody would hear it there.
 pub fn open(deck: u8, held: Option<f32>) -> [(Knob, f32); 3] {
     [
         (Knob::Crossfader, 0.5),
         (Knob::Filter(deck), 0.5),
         (
             Knob::Fader(deck),
-            held.filter(|at| *at > 0.0).unwrap_or(1.0),
+            held.filter(|at| *at > HEARD).unwrap_or(1.0),
         ),
     ]
 }
@@ -121,6 +123,7 @@ mod tests {
             ]
         );
         assert_eq!(fader(Some(0.0)), (Knob::Fader(2), 1.0));
+        assert_eq!(fader(Some(0.05)), (Knob::Fader(2), 1.0));
         assert_eq!(fader(None), (Knob::Fader(2), 1.0));
     }
 }

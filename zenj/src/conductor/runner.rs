@@ -135,6 +135,19 @@ impl Runner {
         self.plan.steps.retain(|s| moves(&s.act) != Some(knob));
     }
 
+    /// `knob` turned to `at` by a hand while this plan goes on: a ramp under
+    /// way on it goes from there to where it was going, in the time it had
+    /// left.
+    pub fn turned(&mut self, knob: Knob, at: f32) {
+        self.sent.insert(knob, at);
+        for r in self.ramps.iter_mut().filter(|r| r.knob == knob) {
+            let end = r.start + r.beats;
+            r.from = at;
+            r.start = self.ran_to;
+            r.beats = (end - self.ran_to).max(f64::EPSILON);
+        }
+    }
+
     /// The beat the plan runs by, as `snap` has it: its playing deck's, which
     /// rekordbox may make another's follower part way through a blend, counted
     /// straight through a loop the plan set on it; the plan's end once that
@@ -851,6 +864,50 @@ mod tests {
             "behind its line half way"
         );
         assert!(!r.done());
+    }
+
+    /// **A fade a hand moves goes on from the hand**, to where it was going
+    /// and by when; a knob with no ramp on it stays where it was put.
+    #[test]
+    fn a_fade_goes_on_from_the_hand() {
+        let knob = Knob::Fader(2);
+        let mut r = Runner::new(
+            Plan {
+                steps: vec![crate::plan::Step {
+                    at: 104.0,
+                    act: Move::Ramp {
+                        knob,
+                        to: 1.0,
+                        beats: 16.0,
+                    },
+                }],
+                start: 104.0,
+                end: 124.0,
+                ..plan(&Pair {
+                    from: &club("a", 128.0, "8A", 0.6),
+                    from_deck: 1,
+                    to: &club("b", 128.0, "8A", 0.6),
+                    to_deck: 2,
+                    now: 100.0,
+                    night: 0.5,
+                    level: 1.0,
+                    early: false,
+                    entered: 0,
+                    urban: false,
+                })
+            },
+            100.0,
+        );
+        let mut h = mixing();
+        h.moved(knob, 0.0);
+        let s = snapshot(true, true, 128.0);
+        assert_eq!(r.tick(112.0, 0.0, &s, &mut h), [Send::Set(knob, 0.5)]);
+        r.turned(knob, 0.25);
+        assert_eq!(r.tick(112.0, 0.0, &s, &mut h), []);
+        assert_eq!(r.tick(116.0, 0.0, &s, &mut h), [Send::Set(knob, 0.625)]);
+        assert_eq!(r.tick(120.0, 0.0, &s, &mut h), [Send::Set(knob, 1.0)]);
+        r.turned(knob, 0.5);
+        assert_eq!(r.tick(123.0, 0.0, &s, &mut h), []);
     }
 
     /// **A control left to a person is left alone**, ramps and all; and with

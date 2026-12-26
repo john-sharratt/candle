@@ -120,6 +120,20 @@ pub enum Control {
     /// One of the FLX4's no map names — the browse knob, the jog's turning,
     /// shift — of which only that a hand is on it is known.
     Unnamed,
+    /// One of the FLX4's own volumes — the master's, the headphones' — which
+    /// no map names.
+    Volume,
+}
+
+impl Control {
+    /// Whether it says only how loud something is: a fader, a trim, the
+    /// master, the headphones. Turned, it takes the decks from nobody (§6.3).
+    pub fn is_volume(self) -> bool {
+        matches!(
+            self,
+            Control::Volume | Control::Knob(Knob::Fader(_) | Knob::Trim(_))
+        )
+    }
 }
 
 impl Knob {
@@ -211,6 +225,7 @@ impl fmt::Display for Control {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Control::Unnamed => f.write_str("a control no map names"),
+            Control::Volume => f.write_str("a volume no map names"),
             Control::Knob(k) => match k {
                 Knob::Fader(d) => write!(f, "deck{d}.fader"),
                 Knob::Trim(d) => write!(f, "deck{d}.trim"),

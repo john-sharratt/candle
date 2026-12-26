@@ -120,7 +120,7 @@ pub enum Command {
 pub struct State {
     pub holder: Holder,
     /// While the decks are lent to a person, the seconds until they go back
-    /// if nobody touches them: none while their silence lasts.
+    /// if nobody touches them.
     pub back_in_s: Option<u64>,
     /// Whether they are lent, and go back by themselves.
     pub lent: bool,
@@ -400,23 +400,33 @@ impl Conductor {
         }
     }
 
+    /// A volume turned by hand while ZenJ has the decks: it keeps them, and
+    /// goes on from where the hand left the knob, a fade under way on it too.
+    fn turned(&mut self, d: &mut Doing, control: Control) {
+        let Control::Knob(k) = control else { return };
+        let Some(at) = self.hands.physical(k) else {
+            return;
+        };
+        self.hands.moved(k, at);
+        for r in d.runner.iter_mut().chain(d.settling.iter_mut()) {
+            r.turned(k, at);
+        }
+    }
+
     /// Lent decks looked at: given back once they have been let alone.
     fn look_after(&mut self, d: &mut Doing, snap: &Snapshot, now: Instant) {
         let Some(l) = d.lent.as_mut().filter(|_| d.walk.is_none()) else {
             return;
         };
-        if snap.gone() {
-            l.gone();
-        }
         let heard = heard(snap, &self.mixer.load(), &d.tracks);
         let (to, left) = (l.to, l.back_in(heard, now, self.cooldown));
-        if left == Some(Duration::ZERO) {
+        if left.is_zero() {
             self.give(d, to, snap);
             let line = format!("nobody is at the decks: they are {}'s again", to.name());
             self.events.push(Kind::Hands, line);
             return;
         }
-        let secs = left.map(|x| x.as_secs_f64().ceil() as u64);
+        let secs = Some(left.as_secs_f64().ceil() as u64);
         if self.state.load().back_in_s != secs {
             self.publish(|s| s.back_in_s = secs);
         }
@@ -541,6 +551,13 @@ impl Conductor {
         for c in changes {
             match c {
                 Change::Touched(_) if greeted => {}
+                Change::Touched(control)
+                    if control.is_volume()
+                        && d.walk.is_none()
+                        && self.hands.holder() != Holder::Human =>
+                {
+                    self.turned(d, control)
+                }
                 Change::Touched(control) => self.touched(d, control, &snap, beat, now),
                 Change::Asked(m) => {
                     self.give(d, m, &snap);
@@ -597,6 +614,11 @@ impl Conductor {
                 }),
                 Ok(Command::Start(deck)) => {
                     d.runner = None;
+                    // One the plan let go of had set, for its way in: it
+                    // would play round and round.
+                    if snap.deck(deck).is_some_and(|x| x.lamps.loop_active) {
+                        self.press(vec![Button::Reloop(deck)]);
+                    }
                     let rest = [Band::High, Band::Mid, Band::Low].map(|b| (Knob::Eq(deck, b), 0.5));
                     self.put(&rest);
                     self.put(&open(deck, None));

@@ -82,19 +82,31 @@ pub fn output_names() -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Whether `m` is a hand on the controller, whatever it is on: a button
-/// pressed, a knob turned.
-fn by_hand(m: &Message) -> bool {
-    match m {
-        Message::NoteOn { velocity, .. } => *velocity > 0,
-        Message::Control { .. } => true,
-        _ => false,
+/// The channel of the FLX4's mixer.
+const MIXER: u8 = 6;
+/// The first CC past those of the knobs that hold a position, each an MSB
+/// below 0x20 and its LSB 0x20 above it: the browse knob's turning is there.
+const TURNING: u8 = 0x40;
+
+/// What a hand is on that no map names, if `m` is one's doing at all: a
+/// button pressed, or a knob turned. The mixer's knobs a map does not name
+/// are the volumes — the master's, the headphones' and their mix.
+fn by_hand(m: &Message) -> Option<Control> {
+    match *m {
+        Message::NoteOn { velocity, .. } => (velocity > 0).then_some(Control::Unnamed),
+        Message::Control {
+            channel, control, ..
+        } => Some(match channel == MIXER && control < TURNING {
+            true => Control::Volume,
+            false => Control::Unnamed,
+        }),
+        _ => None,
     }
 }
 
 /// The FLX4, observed: every message decoded through `map` and each control
 /// it names pushed to `touches`, and one it does not name as a hand on an
-/// unnamed one. A full queue drops the touch: the hands' reader is behind, and
+/// unnamed one ([`by_hand`]). A full queue drops the touch: the hands' reader is behind, and
 /// the next touch says where the control is.
 pub fn observe(
     mut map: Map,
@@ -122,7 +134,7 @@ pub fn observe(
                 }
                 for m in &out {
                     let named = map.decode(m);
-                    let unnamed = || by_hand(m).then_some((Control::Unnamed, Reading::Pressed));
+                    let unnamed = || Some((by_hand(m)?, Reading::Pressed));
                     if let Some((control, reading)) = named.or_else(unnamed) {
                         let _ = touches.push(Touch {
                             control,
@@ -213,21 +225,36 @@ mod tests {
             note: 0x41,
             velocity,
         };
-        assert!(by_hand(&note(127)));
-        assert!(!by_hand(&note(0)));
-        let (channel, control, value) = (6, 0x40, 1);
-        assert!(by_hand(&Message::Control {
-            channel,
-            control,
-            value
-        }));
-        let (program, note, velocity) = (0, 0x41, 0);
-        assert!(!by_hand(&Message::Program { channel, program }));
-        assert!(!by_hand(&Message::NoteOff {
+        assert_eq!(by_hand(&note(127)), Some(Control::Unnamed));
+        assert_eq!(by_hand(&note(0)), None);
+        let (channel, program, note, velocity) = (6, 0, 0x41, 0);
+        assert_eq!(by_hand(&Message::Program { channel, program }), None);
+        let off = Message::NoteOff {
             channel,
             note,
-            velocity
-        }));
+            velocity,
+        };
+        assert_eq!(by_hand(&off), None);
+    }
+
+    /// **The mixer's knobs no map names are its volumes**: the headphones'
+    /// mix, both its bytes, and no browse knob, jog or beat FX.
+    #[test]
+    fn a_volume_is_told_from_a_turn() {
+        let turn = |channel, control| {
+            let value = 1;
+            by_hand(&Message::Control {
+                channel,
+                control,
+                value,
+            })
+        };
+        assert_eq!(turn(6, 0x0C), Some(Control::Volume));
+        assert_eq!(turn(6, 0x2C), Some(Control::Volume));
+        assert_eq!(turn(6, 0x40), Some(Control::Unnamed), "the browse knob");
+        assert_eq!(turn(6, 0x64), Some(Control::Unnamed), "with shift");
+        assert_eq!(turn(0, 0x22), Some(Control::Unnamed), "a jog");
+        assert_eq!(turn(4, 0x02), Some(Control::Unnamed), "the beat FX");
     }
 
     #[test]

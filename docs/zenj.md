@@ -1155,7 +1155,7 @@ mode (`docs/house_modes.md`), of which the decks are one part — each visible o
 
 | Hands | Entered | ZenJ does |
 |---|---|---|
-| **Human** | any touch on the FLX4 | keeps *NYE Next* stocked with the next and the next track profiled; never touches a deck that is on air |
+| **Human** | any touch on the FLX4 but a volume (below) | keeps *NYE Next* stocked with the next and the next track profiled; never touches a deck that is on air |
 | **Assist** | explicitly: a pad combination or "help me" to Zen | also loads the next track on the idle deck and cues its in point |
 | **ZenJ** | explicitly: a pad combination or "take over" to Zen; again by itself after a loan (below) | mixes: the brain chooses, the conductor plays the plan |
 
@@ -1168,9 +1168,17 @@ decks back once nobody has touched them for `midi.cooldown_s` (60 s), each touch
 | The room hears | They go back |
 |---|---|
 | a track, or a blend left standing | after the cooldown |
-| one track with under a minute left, or that has played out | after 15 s without a touch: nobody is there to follow it |
-| nothing, a person having stopped it or faded it out | not while the silence lasts; the cooldown begins as the music does |
-| nothing, every deck empty, or rekordbox gone | after the cooldown: nobody made that silence |
+| one track with under a minute left | after 15 s without a touch: nobody is there to follow it |
+| nothing: it played out, was stopped or was faded out | after 15 s without a touch: the party has no use for a silence, whoever made it |
+| nothing, every deck empty, or rekordbox out of sight | after the cooldown |
+
+**A volume turned is no touch** (`Control::is_volume`): a channel fader, a trim, the master, the
+headphones' level and their mix. ZenJ keeps the decks and mixes on from where the knob was left; a fade
+under way on that fader goes on from there to where it was going, by when it was to be there
+(`Runner::turned`). A fader pulled so far down that nothing is heard is brought up again as any deck
+playing unheard is (§7.3). While the decks are a person's already, a volume turned is a hand at work and
+begins the cooldown again. The volumes the map does not name are known by where they speak: a CC under
+0x40 on the mixer's channel (`midi::ports`).
 
 rekordbox asks the FLX4 where everything stands as it opens, and the FLX4 says it all at once. With
 every deck empty, what it says until 20 s after rekordbox has come into sight is that answer and no
@@ -1370,8 +1378,10 @@ and another next would only wait behind it. A next that is loaded but not armed 
 **The track ran out.** When the track on air plays to its end with nothing mixed in, the next is
 started cold as soon as it is on its deck, its EQ at rest and its way to the master open
 (`Command::Start`), and at its own tempo: with nothing on air a track waiting at its start is put there
-at once, whoever starts it (`Command::Open`). One not yet chosen is chosen at once. A deck stopped before its track's end was stopped by
-somebody, and is left alone.
+at once, whoever starts it (`Command::Open`). One not yet chosen is chosen at once. A track stopped
+before its end, by a person who then left or on the screen, is followed the same way once nothing has
+played for 3 s with the decks ZenJ's (`STOPPED`). The deck started leaves any loop it waited in: a
+blend let go of may have set one for its way in.
 
 **Bare decks.** Given the decks with nothing played yet, ZenJ opens the night itself: with the song a
 person left cued at its start, else with one it chooses, in a night that walks its ranking from the

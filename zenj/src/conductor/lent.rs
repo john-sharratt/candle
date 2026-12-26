@@ -7,13 +7,12 @@
 //! - **music heard**: after the cooldown, a blend left standing too, or sooner
 //!   when one track plays alone and is about to end with nobody at the decks
 //!   to follow it;
-//! - **none, its track played out**: soon, since that is a silence nobody
-//!   made;
-//! - **none, stopped or its fader down**: not at all. A person made that
-//!   silence, for a toast or a word to the room, and ZenJ does not break it;
-//!   the cooldown begins again as the music does;
-//! - **none, every deck empty**: after the cooldown. Nobody stopped anything:
-//!   nothing was loaded yet, or rekordbox was opened again.
+//! - **none**, played out, stopped or its fader down: soon. The party has no
+//!   use for a silence, whoever made it: a hand still at work keeps the decks,
+//!   and one that has gone has left them to ZenJ;
+//! - **none, every deck empty** or out of sight: after the cooldown. A person
+//!   is choosing what to put on, or rekordbox cannot be read, and what the
+//!   room hears is not known.
 
 use std::time::{Duration, Instant};
 
@@ -22,13 +21,11 @@ use crate::hands::Holder;
 use crate::mixer::{Mixer, HEARD};
 use crate::music::Grid;
 
-/// How long untouched is nobody at the decks, for a track about to end or
-/// played out.
+/// How long untouched is nobody at the decks, for a track about to end or a
+/// silence.
 const SOON: Duration = Duration::from_secs(15);
 /// A track with this much left is about to end: a load and a blend's worth.
 const ENDING_S: f64 = 60.0;
-/// A deck that stops with this much left has played its track out.
-const OUT_S: f64 = 1.0;
 
 /// What the room hears of the decks.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -77,10 +74,6 @@ pub struct Lent {
     /// Since when.
     pub since: Instant,
     touched: Instant,
-    /// What was heard at the last look, once there was one.
-    heard: Option<Heard>,
-    /// Whether what was last heard played out to its end.
-    out: bool,
 }
 
 impl Lent {
@@ -89,8 +82,6 @@ impl Lent {
             to,
             since: now,
             touched: now,
-            heard: None,
-            out: false,
         }
     }
 
@@ -99,39 +90,15 @@ impl Lent {
         self.touched = now;
     }
 
-    /// rekordbox is gone: the silence is its own, though it stopped the decks
-    /// before it went.
-    pub fn gone(&mut self) {
-        self.heard = None;
-        self.out = false;
-    }
-
     /// How long until they go back, with `heard` heard at `now`, if they are
-    /// let alone; none while a person's silence lasts.
-    pub fn back_in(&mut self, heard: Heard, now: Instant, cooldown: Duration) -> Option<Duration> {
-        // A deck emptied in a person's silence leaves it theirs.
-        let kept = self.heard == Some(Heard::Nothing) && !self.out;
-        let heard = match heard {
-            Heard::Bare if kept => Heard::Nothing,
-            heard => heard,
-        };
-        let was = self.heard.replace(heard);
-        if heard == Heard::Nothing {
-            if was != Some(Heard::Nothing) {
-                self.out = matches!(was, Some(Heard::One(Some(left))) if left <= OUT_S);
-            }
-        } else if was == Some(Heard::Nothing) && !self.out {
-            // Music again after a person's silence.
-            self.touched = now;
-        }
-        let soon = SOON.min(cooldown);
+    /// let alone.
+    pub fn back_in(&self, heard: Heard, now: Instant, cooldown: Duration) -> Duration {
         let wait = match heard {
-            Heard::Nothing if self.out => soon,
-            Heard::Nothing => return None,
-            Heard::One(Some(left)) if left <= ENDING_S => soon,
+            Heard::Nothing => SOON.min(cooldown),
+            Heard::One(Some(left)) if left <= ENDING_S => SOON.min(cooldown),
             Heard::One(_) | Heard::Two | Heard::Bare => cooldown,
         };
-        Some(wait.saturating_sub(now.saturating_duration_since(self.touched)))
+        wait.saturating_sub(now.saturating_duration_since(self.touched))
     }
 }
 
@@ -170,55 +137,42 @@ mod tests {
         let t = Instant::now();
         let mut l = Lent::new(Holder::Zenj, t);
         let one = Heard::One(Some(200.0));
-        assert_eq!(l.back_in(one, t + s(20), COOL), Some(s(40)));
+        assert_eq!(l.back_in(one, t + s(20), COOL), s(40));
         l.touched(t + s(30));
-        assert_eq!(l.back_in(one, t + s(60), COOL), Some(s(30)));
-        assert_eq!(l.back_in(Heard::Two, t + s(60), COOL), Some(s(30)));
-        assert_eq!(l.back_in(one, t + s(90), COOL), Some(s(0)));
+        assert_eq!(l.back_in(one, t + s(60), COOL), s(30));
+        assert_eq!(l.back_in(Heard::Two, t + s(60), COOL), s(30));
+        assert_eq!(l.back_in(one, t + s(90), COOL), s(0));
     }
 
-    /// **A track about to end does not wait for the cooldown**, and one played
-    /// out unattended is followed.
+    /// **A track about to end does not wait for the cooldown.**
     #[test]
     fn a_track_near_its_end_brings_zenj_sooner() {
         let t = Instant::now();
-        let mut l = Lent::new(Holder::Zenj, t);
-        l.back_in(Heard::One(Some(65.0)), t, COOL);
-        let ending = Heard::One(Some(59.0));
-        assert_eq!(l.back_in(ending, t + s(6), COOL), Some(s(9)));
-        l.touched(t + s(60));
-        l.back_in(Heard::One(Some(0.5)), t + s(65), COOL);
-        assert_eq!(l.back_in(Heard::Nothing, t + s(66), COOL), Some(s(9)));
-        assert_eq!(l.back_in(Heard::Nothing, t + s(75), COOL), Some(s(0)));
+        let l = Lent::new(Holder::Zenj, t);
+        assert_eq!(l.back_in(Heard::One(Some(61.0)), t + s(6), COOL), s(54));
+        assert_eq!(l.back_in(Heard::One(Some(59.0)), t + s(6), COOL), s(9));
     }
 
-    /// **A silence a person made lasts as long as they like**, and the
-    /// cooldown begins again with the music.
+    /// **A silence does not either**, and a hand still at work in it keeps the
+    /// decks.
     #[test]
-    fn a_silence_made_by_hand_is_kept() {
+    fn a_silence_brings_zenj_sooner() {
         let t = Instant::now();
         let mut l = Lent::new(Holder::Zenj, t);
-        l.back_in(Heard::One(Some(90.0)), t, COOL);
-        assert_eq!(l.back_in(Heard::Nothing, t + s(5), COOL), None);
-        assert_eq!(l.back_in(Heard::Nothing, t + s(900), COOL), None);
-        let again = Heard::One(Some(90.0));
-        assert_eq!(l.back_in(again, t + s(901), COOL), Some(COOL));
+        assert_eq!(l.back_in(Heard::Nothing, t + s(5), COOL), s(10));
+        l.touched(t + s(14));
+        assert_eq!(l.back_in(Heard::Nothing, t + s(28), COOL), s(1));
+        assert_eq!(l.back_in(Heard::Nothing, t + s(29), COOL), s(0));
+        assert_eq!(l.back_in(Heard::Nothing, t + s(17), s(5)), s(2));
     }
 
-    /// **Empty decks are nobody's silence**: they go back after the cooldown,
-    /// but where a person had stopped the music first.
+    /// **Decks empty or out of sight go back after the cooldown.**
     #[test]
     fn empty_decks_go_back() {
         let t = Instant::now();
-        let mut l = Lent::new(Holder::Zenj, t);
-        assert_eq!(l.back_in(Heard::Bare, t + s(20), COOL), Some(s(40)));
-        assert_eq!(l.back_in(Heard::Bare, t + s(60), COOL), Some(s(0)));
-        let mut l = Lent::new(Holder::Zenj, t);
-        l.back_in(Heard::One(Some(90.0)), t, COOL);
-        assert_eq!(l.back_in(Heard::Nothing, t + s(5), COOL), None);
-        assert_eq!(l.back_in(Heard::Bare, t + s(90), COOL), None);
-        l.gone();
-        assert_eq!(l.back_in(Heard::Bare, t + s(91), COOL), Some(s(0)));
+        let l = Lent::new(Holder::Zenj, t);
+        assert_eq!(l.back_in(Heard::Bare, t + s(20), COOL), s(40));
+        assert_eq!(l.back_in(Heard::Bare, t + s(60), COOL), s(0));
         let none = Snapshot::blind("gone");
         assert_eq!(heard(&none, &Mixer::default(), &[]), Heard::Bare);
     }

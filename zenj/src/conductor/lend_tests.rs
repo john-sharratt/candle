@@ -27,6 +27,16 @@ impl Sink for Dropped {
     }
 }
 
+/// A port that keeps what it is sent.
+struct Kept(Arc<Mutex<Vec<Message>>>);
+
+impl Sink for Kept {
+    fn send(&mut self, messages: &[Message]) -> Result<(), String> {
+        self.0.lock().unwrap().extend_from_slice(messages);
+        Ok(())
+    }
+}
+
 /// A conductor with a deck playing, its clock and its beat moved by hand.
 struct Desk {
     conductor: Conductor,
@@ -159,6 +169,36 @@ fn a_touch_borrows_the_decks() {
     assert_eq!(d.at(BASS), Some(0.5));
 }
 
+/// **A volume turned borrows nothing**: ZenJ has the decks still, the knob
+/// where the hand left it; turned while they are a person's, it is a hand at
+/// work.
+#[test]
+fn a_volume_turned_borrows_nothing() {
+    let mut d = Desk::new();
+    d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+    d.pass(1.0);
+    for k in [Knob::Fader(1), Knob::Trim(1)] {
+        for at in [0.9, 0.7, 0.6] {
+            d.hand(k, Reading::At(at));
+        }
+        d.pass(5.0);
+        assert_eq!(d.holder(), Holder::Zenj, "{k:?}");
+        assert_eq!(d.at(k), Some(0.6));
+        assert_eq!(d.conductor.hands.held(k), Some(0.6));
+    }
+    d.hand(Control::Volume, Reading::Pressed);
+    d.pass(5.0);
+    assert_eq!(d.holder(), Holder::Zenj);
+
+    d.hand(Button::Jog(1), Reading::Pressed);
+    d.pass(50.0);
+    d.hand(Knob::Fader(1), Reading::At(0.8));
+    d.pass(50.0);
+    assert_eq!(d.holder(), Holder::Human, "at work");
+    d.pass(11.0);
+    assert_eq!(d.holder(), Holder::Zenj);
+}
+
 /// **Decks asked for by name are kept**, and are ZenJ's again only when it is
 /// asked for; the same word ends a loan.
 #[test]
@@ -260,14 +300,59 @@ fn the_controllers_parting_word_is_no_touch() {
     d.pass(1.0);
     d.hand(Button::Jog(1), Reading::Pressed);
     d.pass(25.0);
-    // It stops its decks before it goes: nobody's silence.
-    let mut stopped = (**d.snapshot.load()).clone();
-    stopped.decks[0].playing = false;
-    d.see(stopped, 1.0);
     d.see(gone(), 1.0);
     assert_eq!(d.holder(), Holder::Human);
     assert!(d.conductor.state.load().lent);
     d.see(gone(), 40.0);
+    assert_eq!(d.holder(), Holder::Zenj);
+}
+
+/// **A deck started with nothing on air leaves the loop it waited in**, set
+/// for the way in of a blend that was let go of; one in no loop is only
+/// started.
+#[test]
+fn a_deck_started_leaves_its_loop() {
+    for (looped, presses) in [
+        (true, [Button::Reloop(1), Button::Play(1)].as_slice()),
+        (false, &[Button::Play(1)]),
+    ] {
+        let mut d = Desk::new();
+        d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+        d.pass(1.0);
+        let mut waiting = (**d.snapshot.load()).clone();
+        waiting.decks[0].playing = false;
+        waiting.decks[0].lamps.loop_active = looped;
+        d.see(waiting.clone(), 0.5);
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        d.conductor.out = Some(Box::new(Kept(sent.clone())));
+        d.commands.send(Command::Start(1)).unwrap();
+        d.see(waiting, 0.0);
+        let map = Map::hands();
+        let want: Vec<Message> = presses
+            .iter()
+            .flat_map(|&b| map.press(Control::Button(b)).unwrap())
+            .collect();
+        sent.lock()
+            .unwrap()
+            .retain(|m| !matches!(m, Message::Control { .. }));
+        assert_eq!(*sent.lock().unwrap(), want);
+    }
+}
+
+/// **Music stopped by hand is not left stopped**: ZenJ has the decks 15 s
+/// after the last touch.
+#[test]
+fn a_silence_is_not_kept() {
+    let mut d = Desk::new();
+    d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+    d.pass(1.0);
+    d.hand(Button::Play(1), Reading::Pressed);
+    d.pass(0.0);
+    let mut stopped = (**d.snapshot.load()).clone();
+    stopped.decks[0].playing = false;
+    d.see(stopped.clone(), 14.0);
+    assert_eq!(d.holder(), Holder::Human);
+    d.see(stopped, 1.0);
     assert_eq!(d.holder(), Holder::Zenj);
 }
 

@@ -1828,7 +1828,7 @@ fn send(control: &str, at: Option<f32>) -> anyhow::Result<()> {
     let msgs = match (c, at) {
         (Control::Knob(k), Some(v)) => map.set(k, v.clamp(0.0, 1.0)),
         (Control::Knob(_), None) => return Err(anyhow!("{c} is a knob: say where, 0 to 1")),
-        (Control::Button(_) | Control::Unnamed, _) => map.press(c),
+        (Control::Button(_) | Control::Unnamed | Control::Volume, _) => map.press(c),
     }
     .ok_or_else(|| anyhow!("{c} is not in the {} map", map.port))?;
     let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
@@ -1869,7 +1869,9 @@ fn learn(config: &Config) -> anyhow::Result<()> {
                 .iter()
                 .flat_map(|v| map.set(k, *v).unwrap_or_default())
                 .collect(),
-            Control::Button(_) | Control::Unnamed => map.press(c).unwrap_or_default(),
+            Control::Button(_) | Control::Unnamed | Control::Volume => {
+                map.press(c).unwrap_or_default()
+            }
         };
         out.send(&msgs).map_err(|e| anyhow!(e))?;
         println!("sent");

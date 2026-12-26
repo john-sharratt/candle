@@ -67,6 +67,9 @@ pub const LATE_GRACE: Duration = Duration::from_secs(15);
 const AT_START_MS: f64 = 1_000.0;
 /// How near its end a deck that stopped has played its track out.
 pub const RAN_OUT: TimeDelta = TimeDelta::seconds(1);
+/// How long nothing has to play, with the decks ZenJ's, for a track to have
+/// been stopped before its end.
+pub const STOPPED: Duration = Duration::from_secs(3);
 /// How long a next started cold has to be seen playing before it is started
 /// again.
 pub const START_AGAIN: Duration = Duration::from_secs(5);
@@ -1158,6 +1161,7 @@ impl Brain {
             last,
             late_for,
             started,
+            quiet,
             outage,
             opened,
             holder,
@@ -1410,13 +1414,17 @@ impl Brain {
             // the watchdog saying so is given up for one that can be, chosen
             // at once; a choice still with Zen is taken from the shortlist.
             // The track played to its end with nothing mixed in is later still,
-            // as are bare decks: the next is started cold as soon as it is on
-            // its deck. A deck stopped before its end was stopped by somebody,
-            // and stays so.
+            // as are bare decks and a track stopped before its end, whoever
+            // stopped it: the next is started cold as soon as it is on its
+            // deck.
+            if !silent {
+                *quiet = None;
+            }
+            let stopped = silent && at.duration_since(*quiet.get_or_insert(at)) >= STOPPED;
             let ran_out = silent
                 && last.is_none()
                 && now < self.night.end
-                && (bare || strange || ends.is_some_and(|e| e <= now + RAN_OUT));
+                && (bare || strange || stopped || ends.is_some_and(|e| e <= now + RAN_OUT));
             let late = ran_out
                 || cond.holder == Holder::Zenj
                     && cond.late.is_some()
@@ -1745,6 +1753,8 @@ pub struct Loop {
     late_for: Option<(TrackId, Instant)>,
     /// The next started with nothing on air, and when.
     started: Option<(TrackId, Instant)>,
+    /// Since when nothing has played, with the decks ZenJ's.
+    quiet: Option<Instant>,
     /// The tracks waiting on a deck with nothing on air, each told to the
     /// conductor once to be put at its own tempo.
     opened: Vec<(u8, TrackId)>,

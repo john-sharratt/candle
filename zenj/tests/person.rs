@@ -260,7 +260,7 @@ fn what_they_cued_is_next() {
 #[test]
 fn a_blend_taken_over_is_finished_by_hand() {
     let o = Person::default()
-        .knob(at(21, 12, 22), Knob::Fader(2), 0.5)
+        .press(at(21, 12, 22), Button::Jog(2))
         .blends(at(21, 12, 23), 1, 2)
         .press(at(21, 12, 32), Button::Play(1))
         .visits();
@@ -280,17 +280,76 @@ fn a_blend_turned_back_leaves_the_old_song() {
     went_on(&o);
 }
 
-/// **A toast lasts as long as it lasts**: the music they stopped stays
-/// stopped, and is theirs for a minute once it is on again.
+/// **Music stopped and left is put on again**, whenever they stop it: the
+/// decks are ZenJ's 15 s after, and the next is on within another ten.
 #[test]
-fn music_stopped_for_a_toast_waits_for_them() {
-    let o = Person::default()
-        .press(mid_song(0), Button::Play(1))
-        .press(mid_song(400), Button::Play(1))
-        .visits();
-    let back = went_on(&o);
-    let held = (back - mid_song(400)).num_seconds();
-    assert!((60..=61).contains(&held), "{held} s after it was on again");
+fn music_stopped_is_put_on_again() {
+    for s in (-90..150).step_by(15) {
+        // Both decks, in a blend.
+        let stop = |ms| mid_song(s) + TimeDelta::milliseconds(ms);
+        let o = Person::default()
+            .press(mid_song(s), Button::Jog(1))
+            .befalls(stop(200), Mishap::Stop)
+            .befalls(stop(400), Mishap::Stop)
+            .visits();
+        let back = went_on(&o);
+        let held = (back - mid_song(s)).num_seconds();
+        assert!((15..=16).contains(&held), "{held} s of {s}");
+        let started = |(t, l): &&(DateTime<Local>, String)| *t >= back && l.contains(" started on");
+        let on = o.log.iter().find(started).expect("nothing was started").0;
+        let took = (on - back).num_seconds();
+        assert!(took <= 10, "{took} s of {s}\n{}", log(&o, back, on));
+    }
+}
+
+/// **Music stopped by nobody at the decks**, on the screen or by rekordbox
+/// itself, is on again as soon.
+#[test]
+fn music_stopped_under_zenj_is_put_on_again() {
+    for s in (-90..150).step_by(15) {
+        let o = Person::default()
+            .befalls(mid_song(s), Mishap::Stop)
+            .visits();
+        assert_eq!(loans(&o), [], "{s} s");
+        let quiet: Vec<_> = o
+            .verdict
+            .failures
+            .iter()
+            .filter(|f| f.at > mid_song(s + 15))
+            .collect();
+        assert!(quiet.is_empty(), "{s} s\n{}\n{}", o.verdict, set(&o));
+        let after = o.played.iter().filter(|p| p.at > mid_song(s)).count();
+        let said = || log(&o, mid_song(s - 5), mid_song(s + 480));
+        assert!(after >= 5, "{s} s\n{}\n{}", set(&o), said());
+    }
+}
+
+/// **A volume turned leaves ZenJ mixing**, whenever it is: a fader or a trim,
+/// either deck's, in a blend and out of one, brought back by nobody.
+#[test]
+fn a_volume_turned_leaves_zenj_mixing() {
+    let turned = [
+        (Knob::Fader(1), 0.7),
+        (Knob::Fader(2), 0.7),
+        (Knob::Trim(1), 0.4),
+        (Knob::Fader(1), 0.0),
+    ];
+    for (k, to) in turned {
+        for s in (-60..90).step_by(15) {
+            let o = Person::default().knob(mid_song(s), k, to).visits();
+            assert_eq!(loans(&o), [], "{k:?} {s} s");
+            let settled = mid_song(s + 10);
+            let late: Vec<_> = o
+                .verdict
+                .failures
+                .iter()
+                .filter(|f| f.at > settled || f.rule == Rule::Trainwreck)
+                .collect();
+            assert!(late.is_empty(), "{k:?} {s} s\n{}\n{}", o.verdict, set(&o));
+            let after = o.played.iter().filter(|p| p.at > mid_song(s)).count();
+            assert!(after >= 5, "{k:?} {s} s\n{}", set(&o));
+        }
+    }
 }
 
 /// **Somebody who keeps coming back is let in each time**: mid-song, as the
@@ -437,19 +496,4 @@ fn whenever_they_cue_a_song_it_is_next() {
         let next = aired(&o, "sim0443").1;
         assert_eq!(next.0, "their own", "{s} s\n{}", set(&o));
     }
-}
-
-/// **Music stopped for good stays stopped**: nobody but a person starts it.
-#[test]
-fn a_silence_is_never_broken() {
-    let o = Person::default()
-        .press(mid_song(0), Button::Play(1))
-        .visits();
-    let since = mid_song(1);
-    let moved: Vec<_> = o.moved.iter().filter(|(t, _)| *t > since).collect();
-    let presses = moved
-        .iter()
-        .filter(|(_, c)| matches!(c, Control::Button(_)));
-    assert_eq!(presses.count(), 0, "{moved:?}");
-    assert!(!o.played.iter().any(|p| p.at > since), "{}", set(&o));
 }
