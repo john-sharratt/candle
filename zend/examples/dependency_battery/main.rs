@@ -121,7 +121,7 @@ use cluster::dispatch::BODY_LIMIT;
 use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 
-use arms::Arm;
+use arms::{Arm, HELD};
 use asked::current;
 use battery::{checked, Battery, Question};
 use client::{request, Zend};
@@ -187,6 +187,9 @@ enum Cmd {
         /// its tokens, so R2 is not asked without it.
         #[arg(long)]
         tokenizer: Option<PathBuf>,
+        /// The calibration set the held arms draw on; E1 is not asked without it.
+        #[arg(long)]
+        set: Option<String>,
     },
     /// Pack R2's files for every question and check each request against
     /// what the daemon takes, asking nothing: the tokens its files fill, as
@@ -413,7 +416,7 @@ fn retrieval(
                 retriever.retrieve_tokens(&q.question, MEMORY_BUDGET_TOKENS, &count)?;
             let text = prompt(Arm::R2, &q.question, &packed.text);
             let whole = count.tokens(&text)?;
-            r2_fits(&q.id, n, whole, &request("", &text, Arm::R2))?;
+            r2_fits(&q.id, n, whole, &request("", &text, Arm::R2, None))?;
             tokens.push(n);
             blocks.insert(q.id.clone(), packed);
         }
@@ -499,8 +502,12 @@ async fn main() -> anyhow::Result<()> {
             seed,
             only,
             tokenizer,
+            set,
         } => {
             let arms = arm_runs(&arms, runs)?;
+            if set.is_none() && arms.iter().any(|(a, _)| HELD.contains(a)) {
+                bail!("a held arm draws on a calibration set: name it with --set");
+            }
             let battery_path = battery.unwrap_or_else(default_battery);
             let battery = checked(Battery::load(&battery_path)?, &repo, &only)?;
             let questions: Vec<Question> = battery
@@ -546,6 +553,7 @@ async fn main() -> anyhow::Result<()> {
                 arms,
                 retrieval,
                 selection,
+                set,
                 seed,
                 concurrency,
                 out: &out,
