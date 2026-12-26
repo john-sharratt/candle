@@ -78,7 +78,8 @@ included, eight side by side reading one another as sealed. So its attention was
 not cut off. But its heads were 512 tokens on 8 layers, which was itself too little
 far from the question. With the state carried and the size the same, one of the
 same four was read; at 1,024 tokens on all 10 layers with the state carried, every
-far case was. The size did most of it, and what the state did was not told apart.
+far case was. The size did most of it. Asked on today's headers, the static state
+reads as well far from the question as the carried one does (§8.5, S1).
 
 The second is the last row: a twig's own words are nearer the bare names than the
 paragraph. It was measured with one anchor a
@@ -401,6 +402,24 @@ first that does not hold**, so trying many does not make a lucky pass likelier.
 
 **S1. The state.** Today's headers, carried against static, each with attention over
 the headers ahead of it. Nothing else differs. Judged far from the question first.
+
+**[Measured]** (BlackWorld, 2026-12-26, build `7d50caefc`, the scaffold trial's
+`from_prompt`): 29 questions of the battery, each with its answer files first of the
+files (far) and last (near), beside up to ten others, 900 tokens decoded argmax, the
+ingest's own headers. The share of its answer files a reply names, thinking included:
+
+| | Cases | Carried | Static | Static better / worse / same |
+|---|---:|---:|---:|---:|
+| Far | 29 | 60% | 64% | 5 / 4 / 20 |
+| Near | 29 | 78% | 76% | 2 / 3 / 24 |
+| **Both** | **58** | **69%** | **70%** | 7 / 7 / 44 |
+
+The mean difference is +1 point with a standard error of 4. There is no collapse far
+from the question: replies naming none of their files are 6 of 29 there against 5.
+That is not yet §8.4's bound, which needs the control set. The per-layer
+embedding's few tokens of history ran on in both arms. Read a pass a header, as the
+trial reads them, the static headers took 4.1 s to a first token against 1.4 s; one
+batch (§3.4) is what would take that away.
 
 **S2. What anchors see.** Knots alone; knots and their own file; everything ahead.
 Read with its cost: the least that reads as well is kept.
