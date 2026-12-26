@@ -144,7 +144,12 @@ stored rows (`candle-conversation/src/scheduler/section_heads/`,
   blocks, as a static run's do, and the layout that brings it waits for them one
   step, never two. Read on its own a head is a forward no turn decodes in: 137 ms
   a layout, once a second, on a conversation's tour of the workspace
-  (BlackWorld, 2026-12-26). An opening, a range that brings more than 1,024
+  (BlackWorld, 2026-12-26). A read's cost is the experts its few hundred rows
+  touch, nearly every one whatever the rows, so it is paid per read and not per
+  section: a step's re-layout rests 500 ms from the slot's last
+  (`projection.layout_rest_ms`), and what enters meanwhile shares it. A
+  reprojection's heads ride too, and it does not rest. A turn's first
+  reprojection, an opening, a range that brings more than 1,024
   tokens of heads, and a step that refuses them read their heads as passes of
   their own.
 - Heads are quantized at the collection's level as they are made, a pass's all

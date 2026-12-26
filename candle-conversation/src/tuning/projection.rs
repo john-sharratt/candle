@@ -57,6 +57,23 @@ pub static COOLOFF_URGENT_MS: Tunable = Tunable::new(
     10_000.0,
 );
 
+/// How long after a slot was laid out a decoding turn waits before what its
+/// steps bring is laid out again, ms. A layout costs one read of the new
+/// sections' heads and one rebuild however many it brings, so what arrives
+/// close together shares them; a reprojection waits for none of it.
+pub static LAYOUT_REST_MS: Tunable = Tunable::new(
+    "projection.layout_rest_ms",
+    "ms a decoding turn's slot stands before the sections its steps bring are laid out",
+    500.0,
+    0.0,
+    10_000.0,
+);
+
+/// [`LAYOUT_REST_MS`], as a duration.
+pub fn layout_rest() -> Duration {
+    Duration::from_secs_f64(LAYOUT_REST_MS.get().max(0.0) / 1000.0)
+}
+
 /// The cool-off of `band`, as a duration.
 pub fn cooloff_of(band: DecodePriority) -> Duration {
     let t = match band {
@@ -69,12 +86,13 @@ pub fn cooloff_of(band: DecodePriority) -> Duration {
 }
 
 /// Every projection tunable, for the tuning API's listing.
-pub static PROJECTION: [&Tunable; 5] = [
+pub static PROJECTION: [&Tunable; 6] = [
     &COOLOFF_PCT,
     &COOLOFF_LOW_MS,
     &COOLOFF_NORMAL_MS,
     &COOLOFF_HIGH_MS,
     &COOLOFF_URGENT_MS,
+    &LAYOUT_REST_MS,
 ];
 
 #[cfg(test)]

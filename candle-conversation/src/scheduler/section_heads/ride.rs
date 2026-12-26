@@ -61,7 +61,21 @@ pub(in super::super) struct HeadRide {
     through: Vec<SequenceId>,
 }
 
+/// Which layout waits for heads to ride.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in super::super) enum Layout {
+    /// A step's change to the range (`section_relayout`).
+    Range,
+    /// A reprojection whole.
+    Whole,
+}
+
 impl HeadRide {
+    /// The tokens aboard.
+    fn tokens(&self) -> usize {
+        self.aboard.iter().map(|p| p.ids.len()).sum()
+    }
+
     /// The runs aboard, to be let go of.
     pub(super) fn take_runs(&mut self) -> Vec<super::runs::Run> {
         self.rode = false;
@@ -73,23 +87,41 @@ impl HeadRide {
 }
 
 impl Scheduler {
-    /// Take aboard the heads `relayouts` bring, each of a turn that decodes and
-    /// has a run to read on; what is left to be laid out now. The layouts that
-    /// wait are queued again.
-    pub(in super::super) fn board_heads(&mut self, relayouts: Vec<SequenceId>) -> Vec<SequenceId> {
-        let through = std::mem::take(&mut self.head_runs.ride.through);
-        if !self.head_runs.ride.aboard.is_empty() {
-            return relayouts;
-        }
-        let mut now = Vec::with_capacity(relayouts.len());
-        let mut room = RIDE_TOKENS;
-        for view in relayouts {
+    /// The views whose heads have ridden, or were refused, since this was last
+    /// asked: laid out at this drain, whatever else their ranges bring.
+    pub(in super::super) fn heads_through(&mut self) -> Vec<SequenceId> {
+        std::mem::take(&mut self.head_runs.ride.through)
+    }
+
+    /// Take aboard the heads `views`' layouts bring, each of a turn that decodes
+    /// live and has a run to read on; the views left are to be laid out now.
+    /// Those that wait are queued again, for the `layout` they were queued for.
+    ///
+    /// **A turn's first reprojection waits for nothing**: it is what the reply's
+    /// second token is decoded on, the prompt having just been read
+    /// (`run/decode_loop.rs`).
+    pub(in super::super) fn board_heads(
+        &mut self,
+        views: Vec<SequenceId>,
+        through: &[SequenceId],
+        layout: Layout,
+    ) -> Vec<SequenceId> {
+        let mut now = Vec::with_capacity(views.len());
+        let mut room = RIDE_TOKENS.saturating_sub(self.head_runs.ride.tokens());
+        for view in views {
             let waits = !through.contains(&view)
-                && self.active_decodes.get(&view).is_some_and(|d| !d.finished);
+                && !self.head_runs.ride.rode
+                && self.active_decodes.get(&view).is_some_and(|d| {
+                    !d.finished && d.recorded_reply.is_none() && d.generated_tokens.len() > 1
+                });
             match waits.then(|| self.passenger(view, &mut room)).flatten() {
                 Some(p) => {
                     self.head_runs.ride.aboard.push(p);
-                    Self::queue_reprojection(&mut self.pending_relayouts, view);
+                    let queue = match layout {
+                        Layout::Range => &mut self.pending_relayouts,
+                        Layout::Whole => &mut self.pending_reprojections,
+                    };
+                    Self::queue_reprojection(queue, view);
                 }
                 None => now.push(view),
             }
@@ -418,8 +450,9 @@ mod tests {
         let (mut s, _) = aboard(&[3, 1, 4]);
         s.heads_refused(true);
         assert!(s.head_runs.reads_on(SLOT), "the run is the slot's again");
-        assert_eq!(s.head_runs.ride.through, [VIEW]);
-        assert_eq!(s.board_heads(vec![VIEW]), [VIEW]);
+        let through = s.heads_through();
+        assert_eq!(through, [VIEW]);
+        assert_eq!(s.board_heads(vec![VIEW], &through, Layout::Range), [VIEW]);
         assert!(s.head_runs.ride.through.is_empty());
         assert!(s.pending_relayouts.is_empty());
     }

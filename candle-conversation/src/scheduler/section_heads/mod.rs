@@ -37,6 +37,7 @@ use std::time::Duration;
 pub use build::HeadRead;
 pub(crate) use build::HeadRoot;
 pub(super) use chain::headed_stamp;
+pub(super) use ride::Layout;
 pub(super) use runs::HeadRuns;
 pub(super) use store::{HeadStore, PlacedHeads};
 

@@ -19,11 +19,13 @@
 //! published, and a gather that reads a row the background reader claimed
 //! first uses its own copy and writes nothing.
 //!
+//! **Written, it is locked in RAM** (`ple_lock`): its rows are touched too
+//! rarely for the OS to leave them there by itself.
+//!
 //! **A wide gather copies its rows side by side.** Hashed rows fall one to a
-//! page, so each copy waits on memory the last one did not touch: about 10 µs a
-//! row on BlackWorld (2026-12-26), 64 ms of a step that carried 400 rows of a
-//! prompt and 0.8 s of a 5,000-token one. The rows are independent, so past
-//! [`SPLIT_ROWS`] they are copied by as many threads as the pool has.
+//! page, so each copy waits on memory the last one did not touch. The rows are
+//! independent, so past [`SPLIT_ROWS`] they are copied by as many threads as
+//! the pool has.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -32,6 +34,7 @@ use candle::Result;
 use rayon::prelude::*;
 
 use super::ple_cache::{PleCacheStats, PleRowFetch, PleRows};
+use super::ple_lock::hold_in_ram;
 use super::ple_misses::Misses;
 
 /// Bytes the background reader reads in one go.
@@ -150,6 +153,12 @@ impl<F: PleRowFetch> ResidentTable<F> {
         unread
     }
 
+    /// Keep the table's pages in RAM.
+    fn lock(&self) -> Result<()> {
+        // SAFETY: `bytes` is this table's own allocation of that many bytes.
+        unsafe { hold_in_ram(self.bytes, self.rows * self.record_bytes) }
+    }
+
     /// Rows held, of the table's.
     pub fn held(&self) -> usize {
         self.ready
@@ -240,12 +249,23 @@ pub fn fill_in_background<F: PleRowFetch + 'static>(table: Arc<ResidentTable<F>>
         .spawn(move || {
             let t = std::time::Instant::now();
             match table.fill() {
-                Ok(()) => tracing::info!(
-                    rows = table.rows,
-                    mib = (table.rows * table.record_bytes) >> 20,
-                    ms = t.elapsed().as_millis() as u64,
-                    "ple: the whole table is held in RAM"
-                ),
+                Ok(()) => {
+                    let mib = (table.rows * table.record_bytes) >> 20;
+                    match table.lock() {
+                        Ok(()) => tracing::info!(
+                            rows = table.rows,
+                            mib,
+                            ms = t.elapsed().as_millis() as u64,
+                            "ple: the whole table is held in RAM, locked"
+                        ),
+                        Err(e) => tracing::warn!(
+                            rows = table.rows,
+                            mib,
+                            "ple: the whole table is read, but its pages are not locked and \
+                             the OS may take them back: {e}"
+                        ),
+                    }
+                }
                 Err(e) => tracing::warn!(
                     held = table.held(),
                     rows = table.rows,

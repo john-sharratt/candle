@@ -126,6 +126,9 @@ pub(in super::super) struct SlotState {
     /// until an assembly lays it out or a rebuild finds the slot already
     /// holds it, so a re-layout that was declined is asked again.
     pub(in super::super) layout_owed: bool,
+    /// When the slot was last assembled, which a step's re-layout rests from
+    /// (`tuning::projection::LAYOUT_REST_MS`).
+    pub(in super::super) laid_at: Option<Instant>,
     /// The question the turn's first reading captured, held for the turn:
     /// each reasoning window widening the knowledge base attends with it
     /// (`docs/provenance_selection_v2.md` §3.1, §3.2). Replaced by the next
@@ -538,6 +541,7 @@ impl SlotState {
             applied_segments: Vec::new(),
             applied_composition: None,
             layout_owed: false,
+            laid_at: None,
             // A fork answers no question of the parent's: it widens nothing
             // until a first reading of its own captures one.
             question: None,
@@ -616,6 +620,7 @@ impl SlotState {
         self.applied_segments = segments.to_vec();
         self.applied_composition = None;
         self.layout_owed = false;
+        self.laid_at = Some(Instant::now());
     }
 
     /// Install a projection's working set; the one it replaces is held as

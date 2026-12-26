@@ -59,9 +59,11 @@ libc = { workspace = true }
 # The CPU expert pool's core topology and pinning on Windows
 # (`expert_lre::cpu_pool`): `GetSystemCpuSetInformation` names physical and
 # performance cores, and `SetThreadSelectedCpuSets` keeps each worker on one.
+# `VirtualLock` keeps the resident PLE table in RAM (`qwen4exp::ple_lock`).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_System_Memory",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
 ] }
