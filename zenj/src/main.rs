@@ -2177,14 +2177,19 @@ fn night(config: Config) -> anyhow::Result<()> {
             mixer: mixing,
             midnight,
             sample_rate: rate,
+            stop: stop.clone(),
         },
         screen_pcm,
     );
     if screens.scenes() == 0 {
-        let dir = config.screens.presets.display();
+        let (dir, list) = (&config.screens.presets, &config.screens.list);
         events.push(
             Kind::Fault,
-            format!("the screens have no scenes: no preset in {dir}"),
+            format!(
+                "the screens have no scenes: {} names no preset in {}",
+                list.display(),
+                dir.display()
+            ),
         );
     }
     let _keep_capture = capture;

@@ -17,6 +17,7 @@
 //! | [`input`] | clicks, the wheel, text and keys, as real input |
 //! | [`pixels`] | crops, enlargement, brightness, PNG references |
 //! | [`session`] | whether the screen is drawn and takes input: connected, unlocked |
+//! | [`stand`] | where rekordbox's window stands, beside the scenes |
 
 pub mod cover;
 pub mod desktop;
@@ -27,6 +28,7 @@ pub mod input;
 pub mod ocr;
 pub mod pixels;
 pub mod session;
+pub mod stand;
 
 pub use desktop::{capture, Screen};
 pub use pixels::Rect;

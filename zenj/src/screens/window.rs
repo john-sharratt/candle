@@ -3,7 +3,8 @@
 //! ([`crate::visual`]) and the beat, and ZenJ's own layer over it with glyphon. One GPU device for
 //! all of them; every window redraws each frame the display gives it.
 
-use std::path::PathBuf;
+use std::fs;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,17 +31,22 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use super::ahead::{LoadTime, Prefetch};
+use super::catalogue::{scenes, Scene};
 use super::overlay::{overlay, Overlay};
 use super::pictures::Pictures;
-use super::place::{beside, work, Place};
-use super::scene::{presets, Scenes};
+use super::place::{halves, work, Place};
+use super::scene::{next_change, How, Scenes};
 use crate::beat::{reading, BeatClock};
 use crate::clock;
 use crate::config::ScreensCfg;
+use crate::deck::reader::EXE;
 use crate::deck::Snapshot;
 use crate::live::Live;
 use crate::mixer::Mixer;
+use crate::rekordbox::screen::stand::keep;
+use crate::rekordbox::screen::Rect;
 use crate::visual::mix;
+use crate::visual::moment::{moment, Moment};
 use crate::visual::playing::Playing;
 use crate::visual::tone::Tone;
 
@@ -59,6 +65,8 @@ pub struct Shared {
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub midnight: DateTime<Local>,
     pub sample_rate: u32,
+    /// Set as ZenJ stops.
+    pub stop: Arc<AtomicBool>,
 }
 
 struct Gpu {
@@ -97,19 +105,20 @@ struct Screen {
 
 /// Load `scenes`' current preset from `library` into `engine` — from the
 /// bytes read ahead when they are there — timing the load into `took`; one
-/// that does not load is passed over, a few at most. Then the next phrase's
-/// file is read ahead.
+/// that does not load is passed over for another that suits `m`, a few at
+/// most.
 fn load(
-    library: &[PathBuf],
+    library: &[Scene],
     engine: &mut Engine,
     scenes: &mut Scenes,
+    m: &Moment,
     transition: Transition,
     prefetch: &mut Option<Prefetch>,
     took: &mut LoadTime,
 ) {
     for _ in 0..library.len().min(8) {
         let Some(i) = scenes.current() else { return };
-        let path = &library[i];
+        let path = &library[i].path;
         let name = path
             .file_stem()
             .map(|n| n.to_string_lossy().into_owned())
@@ -117,7 +126,7 @@ fn load(
         let ahead = prefetch.as_mut().and_then(|p| p.take(i));
         let started = Instant::now();
         let loaded = ahead
-            .map_or_else(|| std::fs::read(path), Ok)
+            .map_or_else(|| fs::read(path), Ok)
             .map_err(|e| e.to_string())
             .and_then(|b| {
                 engine
@@ -128,14 +137,25 @@ fn load(
         match loaded {
             Ok(()) => {
                 took.took(started.elapsed());
-                *prefetch = scenes
-                    .next()
-                    .map(|n| Prefetch::start(n, library[n].clone()));
+                tracing::info!(
+                    scene = name,
+                    family = library[i].family,
+                    lively = library[i].lively,
+                    hue = library[i].look.hue,
+                    section = ?m.kind,
+                    strength = m.strength,
+                    key_hue = m.hue,
+                    into = m.into,
+                    load_ms = started.elapsed().as_millis() as u64,
+                    "screens: a scene"
+                );
                 return;
             }
             Err(e) => {
                 tracing::debug!("screens: {name}: {e}");
-                scenes.skip();
+                if scenes.failed(library, m).is_none() {
+                    return;
+                }
             }
         }
     }
@@ -149,7 +169,7 @@ pub struct Screens {
     screens: Vec<(WindowId, Screen)>,
     fonts: FontSystem,
     swash: SwashCache,
-    library: Vec<PathBuf>,
+    library: Vec<Scene>,
     pictures: Pictures,
     start: Instant,
 }
@@ -157,7 +177,11 @@ pub struct Screens {
 impl Screens {
     /// The screens `cfg` names, each fed by its own of `pcm`.
     pub fn new(cfg: ScreensCfg, shared: Shared, pcm: Vec<Consumer<f32>>) -> Screens {
-        let library = presets(&cfg.presets);
+        let list = fs::read_to_string(&cfg.list).unwrap_or_else(|e| {
+            tracing::warn!("screens: {}: {e}", cfg.list.display());
+            String::new()
+        });
+        let library = scenes(&cfg.presets, &list);
         let pictures = Pictures::read(&cfg.textures);
         tracing::info!(
             presets = library.len(),
@@ -185,7 +209,6 @@ impl Screens {
 
     fn open(&mut self, el: &ActiveEventLoop) {
         let monitors: Vec<_> = el.available_monitors().collect();
-        let total = self.cfg.outputs.len();
         for (n, out) in self.cfg.outputs.clone().into_iter().enumerate() {
             let Some(monitor) = monitors.get(out.monitor).cloned() else {
                 tracing::warn!(
@@ -203,8 +226,13 @@ impl Screens {
                 h: size.height,
             };
             let attrs = Window::default_attributes().with_title("ZenJ");
-            let attrs = match beside(whole, work(whole), out.clear_left) {
-                Some(p) => attrs
+            let shared = out.beside_decks.then(|| halves(work(whole)));
+            if let Some((left, _)) = shared {
+                let left = Rect::new(left.x, left.y, left.w as i32, left.h as i32);
+                keep(EXE, left, self.shared.stop.clone());
+            }
+            let attrs = match shared {
+                Some((_, p)) => attrs
                     .with_decorations(false)
                     .with_resizable(false)
                     .with_position(PhysicalPosition::new(p.x, p.y))
@@ -276,7 +304,7 @@ impl Screens {
                 color_space: SurfaceColorSpace::Auto,
             };
             surface.configure(&gpu.device, &config);
-            let mut scenes = Scenes::new(self.library.len(), n, total);
+            let mut scenes = Scenes::new(n);
             let mut prefetch = None;
             let mut load_time = LoadTime::default();
             let mut engine = Engine::new(
@@ -295,10 +323,13 @@ impl Screens {
             .ok();
             if let Some(e) = engine.as_mut() {
                 e.set_texture_provider(Box::new(self.pictures.clone()));
+                let m = moment(None, 0.0);
+                scenes.at(&self.library, &m, 0.0, 0.0);
                 load(
                     &self.library,
                     e,
                     &mut scenes,
+                    &m,
                     Transition::Cut,
                     &mut prefetch,
                     &mut load_time,
@@ -360,7 +391,7 @@ impl Screens {
         let library = &self.library;
         let s = &mut self.screens[i].1;
 
-        // The scene: fed, changed on a phrase, drawn.
+        // The scene: fed, changed with the music, drawn.
         s.pcm_buf.clear();
         while let Ok(x) = s.pcm.pop() {
             s.pcm_buf.push(x);
@@ -392,23 +423,37 @@ impl Screens {
             }
         }
         // The change begins early by the screen's lag and by how long its
-        // loads take, so the new scene is up when the phrase is.
+        // loads take, so the new scene is up when the section is.
         let lead_ms = s.latency_ms + s.load_time.lead_ms();
-        let change = s
-            .clock
-            .beat_at(instant)
-            .zip(s.clock.bpm())
-            .and_then(|(b, bpm)| s.scenes.at_beat(b, bpm as f32, lead_ms));
-        if change.is_some() {
-            if let Some(e) = s.engine.as_mut() {
+        if let Some(((b, bpm), air)) = beat.zip(snap.on_air()) {
+            let track = playing
+                .iter()
+                .find(|p| Some(&p.track) == air.track.as_ref());
+            let track = track.map(Arc::as_ref);
+            let (beat_s, seen) = (60.0 / bpm, b + lead_ms * bpm / 60_000.0);
+            let m = moment(track, seen);
+            let change = s.scenes.at(library, &m, time, beat_s);
+            if let Some((how, e)) = change.zip(s.engine.as_mut()) {
+                let transition = match how {
+                    How::Cut => Transition::Cut,
+                    How::Fade(beats) => Transition::Soft {
+                        seconds: beats * beat_s,
+                    },
+                };
                 load(
                     library,
                     e,
                     &mut s.scenes,
-                    Transition::Soft { seconds: 2.0 },
+                    &m,
+                    transition,
                     &mut s.prefetch,
                     &mut s.load_time,
                 );
+                s.prefetch = next_change(&m, seen).and_then(|then| {
+                    let at = time + (then - seen) * beat_s;
+                    let n = s.scenes.next(library, &moment(track, then), at, beat_s)?;
+                    Some(Prefetch::start(n, library[n].path.clone()))
+                });
             }
         }
 

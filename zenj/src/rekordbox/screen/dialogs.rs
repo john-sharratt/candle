@@ -22,7 +22,7 @@ pub struct Shown {
 }
 
 /// The main window's title.
-const MAIN: &str = "rekordbox";
+pub const MAIN: &str = "rekordbox";
 /// A window this small, untitled, is a tooltip or a drop shadow.
 const TOOLTIP: i32 = 200;
 

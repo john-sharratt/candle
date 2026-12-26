@@ -1,185 +1,353 @@
-//! Which scene each screen shows (§8): a MilkDrop preset from the library,
-//! changed on a phrase of the track on air — every 32 beats — so a change
-//! lands with the music. Each screen starts at its own place in the library,
-//! so no two show the same scene. The beat is read early by the screen's own
-//! lag, so the change lands when the room sees it.
+//! When each screen's scene changes and to what (§8): on the music's own
+//! section boundaries, and within a long section on its bars, the oftener the
+//! harder it hits. A chorus that hits is cut to on its beat; a breakdown is
+//! faded into over bars. A track keeps its scenes: its second chorus comes
+//! back to what its first showed, so the scenes are the song's as its
+//! sections are. No other track of the hours around shows them.
+//!
+//! Pure but for the draw it is given: the music's moment in, a change out. The
+//! caller reads the moment early by the screen's own lag and by how long a
+//! scene takes to load, so the change lands when the room hears it.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use sha2::{Digest, Sha256};
+use super::catalogue::Scene;
+use super::choose::choose;
+use crate::music::{PhraseKind, TrackId};
+use crate::visual::moment::Moment;
 
-/// Beats a phrase lasts.
-pub const PHRASE: f64 = 32.0;
+/// How many of the scenes shown last are not another track's yet.
+const REMEMBERED: usize = 400;
+/// The least beats a scene is up, but where a chorus begins.
+const LEAST: f64 = 8.0;
+/// The least beats up where a chorus begins: a loop let go on it, a deck
+/// thrown in.
+const LEAST_TO_CHORUS: f64 = 2.0;
 
-/// The presets in `dir`: every `.milk` file, at any depth but under a folder
-/// whose name begins with `!`, where a pack keeps its fades to black. They are
-/// in an order of their own, the same each time, which follows neither folder
-/// nor name: a pack keeps its presets by their look, a thousand of one kind
-/// together, and one phrase's scene should be unlike the last's.
-pub fn presets(dir: &Path) -> Vec<PathBuf> {
-    let place = |p: &PathBuf| {
-        let named = p.strip_prefix(dir).unwrap_or(p).to_string_lossy();
-        <[u8; 32]>::from(Sha256::digest(named.replace('\\', "/")))
-    };
-    let mut out = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&d) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                if !e.file_name().to_string_lossy().starts_with('!') {
-                    stack.push(p);
-                }
-            } else if p
-                .extension()
-                .is_some_and(|x| x.eq_ignore_ascii_case("milk"))
-            {
-                out.push(p);
-            }
-        }
+/// How many beats a scene is held in a section this strong: two scenes to a
+/// phrase of 32 where it hits, one to two phrases where it is calm.
+pub fn held(strength: f32) -> f64 {
+    match strength {
+        s if s >= 0.7 => 16.0,
+        s if s >= 0.45 => 32.0,
+        _ => 64.0,
     }
-    out.sort_by_cached_key(place);
-    out
 }
 
-/// One screen's place in the library and in the music.
+/// Where in a track a scene belongs: the section, and which of its scenes.
+#[derive(Debug, Clone, PartialEq)]
+struct Slot {
+    track: Option<TrackId>,
+    section: usize,
+    nth: u32,
+}
+
+/// The slot `m` is in. A section's last scene is up until its end when fewer
+/// than [`LEAST`] beats would be left for another.
+fn slot(m: &Moment) -> Slot {
+    let held = held(m.strength);
+    let last = ((m.into + m.left - LEAST) / held).floor().max(0.0);
+    Slot {
+        track: m.track.clone(),
+        section: m.section,
+        nth: (m.into / held).floor().min(last) as u32,
+    }
+}
+
+/// How one scene gives way to the next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum How {
+    /// At once.
+    Cut,
+    /// Over this many beats.
+    Fade(f64),
+}
+
+/// How a scene comes in where `m` begins, `within` its section or with it.
+fn how(m: &Moment, within: bool) -> How {
+    match (m.kind, m.strength) {
+        (PhraseKind::Chorus, s) if s >= 0.6 && !within => How::Cut,
+        (_, s) if s >= 0.7 => How::Fade(1.0),
+        (PhraseKind::Up, _) => How::Fade(2.0),
+        (_, s) if s >= 0.45 => How::Fade(4.0),
+        _ => How::Fade(8.0),
+    }
+}
+
+/// One screen's scenes.
 #[derive(Debug, Clone)]
 pub struct Scenes {
-    count: usize,
-    at: usize,
-    /// The phrase the screen last changed on.
-    phrase: Option<i64>,
+    /// Which screen, so no two draw the same.
+    screen: usize,
+    at: Option<usize>,
+    slot: Option<Slot>,
+    /// When it last changed, in seconds.
+    changed: f64,
+    /// The sections of one kind running on, and how many scenes they have
+    /// had: what a scene of the track is remembered by.
+    run: Option<(PhraseKind, u32)>,
+    /// The track's scenes, by the run and the place in it they are for.
+    own: BTreeMap<(u8, u32), usize>,
+    shown: VecDeque<usize>,
+    /// Those that would not load.
+    bad: BTreeSet<usize>,
 }
 
 impl Scenes {
-    /// A screen, the `screen`th of `screens`, over `count` presets.
-    pub fn new(count: usize, screen: usize, screens: usize) -> Scenes {
+    pub fn new(screen: usize) -> Scenes {
         Scenes {
-            count,
-            at: if screens == 0 {
-                0
-            } else {
-                count * screen / screens.max(1)
-            },
-            phrase: None,
+            screen,
+            at: None,
+            slot: None,
+            changed: f64::NEG_INFINITY,
+            run: None,
+            own: BTreeMap::new(),
+            shown: VecDeque::new(),
+            bad: BTreeSet::new(),
         }
     }
 
+    /// The scene up now.
     pub fn current(&self) -> Option<usize> {
-        (self.count > 0).then_some(self.at % self.count.max(1))
+        self.at
     }
 
-    /// The preset the next phrase changes to, without changing to it: what
-    /// is read ahead.
-    pub fn next(&self) -> Option<usize> {
-        (self.count > 0).then(|| (self.at + 1) % self.count)
-    }
-
-    /// The preset to change to at `beat` — read `lead_ms` early at `bpm` —
-    /// when a new phrase has begun; a preset that failed to load is passed
-    /// over by calling again with `skip`.
-    pub fn at_beat(&mut self, beat: f64, bpm: f32, lead_ms: f64) -> Option<usize> {
-        if self.count == 0 {
+    /// The change `m` calls for at `now` seconds, `beat_s` a beat, if it calls
+    /// for one: how; the scene is then [`Scenes::current`].
+    pub fn at(&mut self, scenes: &[Scene], m: &Moment, now: f64, beat_s: f64) -> Option<How> {
+        let slot = slot(m);
+        if self.slot.as_ref() == Some(&slot) {
             return None;
         }
-        let seen = beat + lead_ms * bpm as f64 / 60_000.0;
-        let phrase = (seen / PHRASE).floor() as i64;
-        match self.phrase {
+        let was = self.slot.replace(slot.clone());
+        let new_track = was.as_ref().is_none_or(|w| w.track != slot.track);
+        let within = !new_track && was.is_some_and(|w| w.section == slot.section);
+        let to_chorus = m.kind == PhraseKind::Chorus && self.run.is_none_or(|r| r.0 != m.kind);
+        let least = if to_chorus { LEAST_TO_CHORUS } else { LEAST };
+        if new_track {
+            self.own.clear();
+        }
+        self.run = Some(match self.run {
+            Some((kind, n)) if kind == m.kind && !new_track => (kind, n + 1),
+            _ => (m.kind, 0),
+        });
+        // A little under, for a beat is only as exact as its tempo.
+        if now - self.changed < (least - 0.5) * beat_s {
+            return None;
+        }
+        self.pick(scenes, m)?;
+        self.changed = now;
+        Some(how(m, within))
+    }
+
+    /// The scene that would not load passed over for another for `m`.
+    pub fn failed(&mut self, scenes: &[Scene], m: &Moment) -> Option<usize> {
+        let bad = self.at?;
+        self.bad.insert(bad);
+        self.own.retain(|_, i| *i != bad);
+        self.pick(scenes, m)
+    }
+
+    /// What a change at `m` would show, without changing: what is read ahead.
+    pub fn next(&self, scenes: &[Scene], m: &Moment, now: f64, beat_s: f64) -> Option<usize> {
+        let mut then = self.clone();
+        then.at(scenes, m, now, beat_s)?;
+        then.at
+    }
+
+    /// The scene for `m`: the track's own for this place in a run of this
+    /// kind, else one drawn that has not been up of late.
+    fn pick(&mut self, scenes: &[Scene], m: &Moment) -> Option<usize> {
+        let (kind, n) = self.run.unwrap_or((m.kind, 0));
+        let place = (kind as u8, n);
+        let i = match self.own.get(&place).filter(|i| Some(**i) != self.at) {
+            Some(i) => *i,
             None => {
-                self.phrase = Some(phrase);
-                None
+                let track = m.track.as_ref().map_or("", TrackId::as_str);
+                let seed = format!("{}/{track}/{kind:?}/{n}", self.screen);
+                let mut not = self.bad.clone();
+                not.extend(self.shown.iter());
+                // A library smaller than what is remembered shows the oldest
+                // again.
+                for old in &self.shown {
+                    if not.len() < scenes.len() {
+                        break;
+                    }
+                    if !self.bad.contains(old) && Some(*old) != self.at {
+                        not.remove(old);
+                    }
+                }
+                choose(scenes, m, &seed, &not)?
             }
-            Some(p) if phrase != p => {
-                self.phrase = Some(phrase);
-                self.skip()
-            }
-            Some(_) => None,
+        };
+        self.own.insert(place, i);
+        self.shown.retain(|s| *s != i);
+        self.shown.push_back(i);
+        if self.shown.len() > REMEMBERED {
+            self.shown.pop_front();
         }
+        self.at = Some(i);
+        Some(i)
     }
+}
 
-    /// The next preset along.
-    pub fn skip(&mut self) -> Option<usize> {
-        if self.count == 0 {
-            return None;
-        }
-        self.at = (self.at + 1) % self.count;
-        Some(self.at)
-    }
+/// The next beat at which `m`, read at `beat`, may call for a change: its
+/// section's end or its next scene's place, whichever is sooner; none when
+/// neither is known.
+pub fn next_change(m: &Moment, beat: f64) -> Option<f64> {
+    let held = held(m.strength);
+    let nth = ((m.into / held).floor() + 1.0) * held - m.into;
+    let left = if m.left - nth >= LEAST { nth } else { m.left };
+    (left.is_finite() && left > 0.0).then_some(beat + left)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::music::track::fixture::club;
+    use crate::screens::look::Look;
+    use crate::visual::moment::{moment, Feel};
+    use crate::visual::playing::Playing;
 
+    /// Half a second a beat.
+    const BEAT_S: f64 = 0.5;
+
+    fn library(n: usize) -> Vec<Scene> {
+        (0..n)
+            .map(|i| Scene {
+                path: format!("{i}.milk").into(),
+                family: "Dancer".into(),
+                look: Look::default(),
+                lively: i as f32 / n as f32,
+            })
+            .collect()
+    }
+
+    /// Intro 0, up 32, chorus 64, down 128, chorus 160, outro 224 to 256.
+    fn track(id: &str) -> Playing {
+        let p = club(id, 120.0, "8A", 1.0);
+        Playing {
+            track: p.id.clone(),
+            sound: p.sound.clone(),
+            feel: Feel::of(&p),
+        }
+    }
+
+    /// The changes over `track` from beat 0, a look every quarter beat from
+    /// `from` seconds: the beat, how, and the scene.
+    fn played(s: &mut Scenes, lib: &[Scene], t: &Playing, from: f64) -> Vec<(f64, How, usize)> {
+        (0..256 * 4)
+            .map(|k| f64::from(k) / 4.0)
+            .filter_map(|b| {
+                let how = s.at(lib, &moment(Some(t), b), from + b * BEAT_S, BEAT_S)?;
+                Some((b, how, s.current().unwrap()))
+            })
+            .collect()
+    }
+
+    /// **The scenes change where the song does**: on each of its sections, a
+    /// chorus cut to on its first beat and changed every four bars, a
+    /// breakdown faded into and held.
     #[test]
-    fn screens_start_apart_and_change_on_each_phrase() {
-        assert_eq!(Scenes::new(100, 0, 4).current(), Some(0));
-        assert_eq!(Scenes::new(100, 3, 4).current(), Some(75));
-        assert_eq!(Scenes::new(0, 1, 4).current(), None);
-        assert_eq!(Scenes::new(100, 3, 4).next(), Some(76));
-        assert_eq!(Scenes::new(100, 0, 1).next(), Some(1));
-        assert_eq!(Scenes::new(0, 0, 1).next(), None);
-        let mut s = Scenes::new(10, 0, 1);
+    fn the_scenes_change_where_the_song_does() {
+        let lib = library(1000);
+        let all = played(&mut Scenes::new(0), &lib, &track("a"), 0.0);
+        let when: Vec<(f64, How)> = all.iter().map(|c| (c.0, c.1)).collect();
         assert_eq!(
-            s.at_beat(5.0, 120.0, 0.0),
-            None,
-            "the first look only learns the phrase"
+            when,
+            [
+                (0.0, How::Fade(8.0)),
+                (32.0, How::Fade(1.0)),
+                (48.0, How::Fade(1.0)),
+                (64.0, How::Cut),
+                (80.0, How::Fade(1.0)),
+                (96.0, How::Fade(1.0)),
+                (112.0, How::Fade(1.0)),
+                (128.0, How::Fade(8.0)),
+                (160.0, How::Cut),
+                (176.0, How::Fade(1.0)),
+                (192.0, How::Fade(1.0)),
+                (208.0, How::Fade(1.0)),
+                (224.0, How::Fade(8.0)),
+            ]
         );
-        assert_eq!(s.at_beat(31.0, 120.0, 0.0), None);
-        assert_eq!(s.at_beat(32.0, 120.0, 0.0), Some(1));
-        assert_eq!(s.at_beat(40.0, 120.0, 0.0), None);
-        // 500 ms early at 120 BPM is a beat early: 63 is seen as 64.
-        assert_eq!(s.at_beat(63.0, 120.0, 500.0), Some(2));
-        assert_eq!(s.skip(), Some(3));
     }
 
+    /// **The second chorus comes back to the first's scenes**; nothing else is
+    /// shown twice, and another track shows none of them.
     #[test]
-    fn the_library_is_every_milk_file_but_the_fades() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("pack")).unwrap();
-        fs::create_dir_all(dir.path().join("! Transition")).unwrap();
-        fs::write(dir.path().join("b.milk"), "").unwrap();
-        fs::write(dir.path().join("pack").join("a.MILK"), "").unwrap();
-        fs::write(dir.path().join("! Transition").join("black.milk"), "").unwrap();
-        fs::write(dir.path().join("readme.txt"), "").unwrap();
-        let mut names: Vec<String> = presets(dir.path())
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["a.MILK", "b.milk"]);
-    }
-
-    /// **One phrase's scene is unlike the last's**: of two folders of fifty,
-    /// about half the changes are to the other's, in the same order wherever
-    /// the library is.
-    #[test]
-    fn the_folders_are_mixed_the_same_way_each_time() {
-        let order = || {
-            let dir = tempfile::tempdir().unwrap();
-            for kind in ["Dancer", "Fractal"] {
-                fs::create_dir_all(dir.path().join(kind)).unwrap();
-                for n in 0..50 {
-                    fs::write(dir.path().join(kind).join(format!("{n}.milk")), "").unwrap();
-                }
-            }
-            let under = |p: PathBuf| p.strip_prefix(dir.path()).unwrap().to_path_buf();
-            presets(dir.path())
-                .into_iter()
-                .map(under)
-                .collect::<Vec<_>>()
+    fn a_track_keeps_its_scenes() {
+        let lib = library(1000);
+        let mut s = Scenes::new(0);
+        let a = played(&mut s, &lib, &track("a"), 0.0);
+        let of = |v: &[(f64, How, usize)], from: f64, to: f64| -> Vec<usize> {
+            let there = v.iter().filter(|c| (from..to).contains(&c.0));
+            there.map(|c| c.2).collect()
         };
-        let one = order();
-        assert_eq!(one.len(), 100);
-        assert_eq!(one, order());
-        let changes = one
-            .windows(2)
-            .filter(|w| w[0].parent() != w[1].parent())
-            .count();
-        assert!((35..=65).contains(&changes), "{changes}");
+        assert_eq!(of(&a, 64.0, 128.0), of(&a, 160.0, 224.0));
+        let unlike: BTreeSet<usize> = a.iter().map(|c| c.2).collect();
+        assert_eq!(unlike.len(), 9, "thirteen changes, four of them back");
+        let b = played(&mut s, &lib, &track("b"), 200.0);
+        assert!(b.iter().all(|c| !unlike.contains(&c.2)));
+        let other = played(&mut Scenes::new(1), &lib, &track("a"), 0.0);
+        assert_ne!(of(&a, 0.0, 256.0), of(&other, 0.0, 256.0), "another screen");
+    }
+
+    /// **What is read ahead is what then comes**, at the beat it was said for.
+    #[test]
+    fn the_next_scene_is_known_before_it_comes() {
+        let (lib, t) = (library(1000), track("a"));
+        let mut s = Scenes::new(0);
+        let mut b = 0.0;
+        let mut changes = 0;
+        while s
+            .at(&lib, &moment(Some(&t), b), b * BEAT_S, BEAT_S)
+            .is_some()
+        {
+            changes += 1;
+            let Some(then) = next_change(&moment(Some(&t), b), b) else {
+                break;
+            };
+            let m = moment(Some(&t), then);
+            let ahead = s.next(&lib, &m, then * BEAT_S, BEAT_S);
+            let mut real = s.clone();
+            real.at(&lib, &m, then * BEAT_S, BEAT_S);
+            assert_eq!(ahead, (then < 256.0).then_some(real.current()).flatten());
+            b = then;
+        }
+        assert_eq!(changes, 13);
+    }
+
+    /// **A deck jumping about does not flicker the screen**: a scene is up for
+    /// two bars at least, but where a chorus comes in.
+    #[test]
+    fn a_scene_is_up_a_while() {
+        let (lib, t) = (library(1000), track("a"));
+        let mut s = Scenes::new(0);
+        let mut at = |beat: f64, now: f64| s.at(&lib, &moment(Some(&t), beat), now, BEAT_S);
+        assert!(at(30.0, 0.0).is_some());
+        assert_eq!(at(33.0, 1.5), None, "three beats on");
+        assert_eq!(at(64.0, 2.0), Some(How::Cut), "a chorus, four beats on");
+        assert_eq!(at(130.0, 3.0), None);
+        assert_eq!(at(140.0, 60.0), None, "its place passed, the scene stays");
+    }
+
+    /// **One that would not load is passed over and never drawn again**, and
+    /// a library smaller than what is remembered still changes.
+    #[test]
+    fn a_scene_that_fails_is_passed_over() {
+        let (lib, t) = (library(3), track("a"));
+        let mut s = Scenes::new(0);
+        let m = moment(Some(&t), 0.0);
+        s.at(&lib, &m, 0.0, BEAT_S);
+        let bad = s.current().unwrap();
+        assert_ne!(s.failed(&lib, &m), Some(bad));
+        let mut last = s.current();
+        for (b, _, i) in played(&mut s, &lib, &t, 100.0) {
+            assert_ne!(i, bad, "at {b}");
+            assert_ne!(Some(i), last, "at {b}");
+            last = Some(i);
+        }
+        assert_eq!(Scenes::new(0).at(&[], &m, 0.0, BEAT_S), None);
     }
 }

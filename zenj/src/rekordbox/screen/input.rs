@@ -90,10 +90,10 @@ mod windows_input {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         BringWindowToTop, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW,
-        GetWindowThreadProcessId, IsIconic, PostMessageW, SetForegroundWindow, SetWindowPos,
-        ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
-        WM_CLOSE,
+        GetWindowThreadProcessId, IsIconic, IsZoomed, PostMessageW, SetForegroundWindow,
+        SetWindowPos, ShowWindow, HWND_NOTOPMOST, HWND_TOPMOST, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE, WM_CLOSE,
     };
 
     use super::super::super::process::id_of;
@@ -221,6 +221,25 @@ mod windows_input {
         // SAFETY: a message posted to a window found a moment ago.
         match unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } {
             0 => Err(format!("\"{title}\" could not be asked to close")),
+            _ => Ok(()),
+        }
+    }
+
+    /// The window `title` of `exe`'s, standing at `at`, stood at `to`: out of
+    /// full size first, since a window at full size keeps its place.
+    pub fn stand_at(exe: &str, title: &str, at: Rect, to: Rect) -> Result<(), String> {
+        let hwnd = window(exe, title, at)?;
+        // SAFETY: a window found a moment ago; each call fails, harmlessly, on
+        // one gone since.
+        let moved = unsafe {
+            if IsZoomed(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let quietly = SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(hwnd, null_mut(), to.x, to.y, to.w, to.h, quietly)
+        };
+        match moved {
+            0 => Err(format!("\"{title}\" could not be moved")),
             _ => Ok(()),
         }
     }
@@ -409,7 +428,7 @@ mod windows_input {
 
 #[cfg(windows)]
 pub use windows_input::{
-    click, click_desktop, close, desk, enter_text, escape_in, press, type_text, wheel,
+    click, click_desktop, close, desk, enter_text, escape_in, press, stand_at, type_text, wheel,
 };
 #[cfg(windows)]
 pub(crate) use windows_input::{escape, front};
@@ -421,6 +440,11 @@ pub fn click_desktop(_x: i32, _y: i32) -> Result<Cover, String> {
 
 #[cfg(not(windows))]
 pub fn close(_exe: &str, _title: &str, _at: Rect) -> Result<(), String> {
+    Err("rekordbox is not running".into())
+}
+
+#[cfg(not(windows))]
+pub fn stand_at(_exe: &str, _title: &str, _at: Rect, _to: Rect) -> Result<(), String> {
     Err("rekordbox is not running".into())
 }
 

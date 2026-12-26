@@ -1341,15 +1341,35 @@ house's show follows the deck on air, and a light failure changes nothing above.
 
 Four outputs: three monitors on BlackWorld's card and the TV on a fourth, wired output (an adapter
 if the card's outputs are DisplayPort) — not cast, which adds seconds of delay. One borderless window per output, rendered with `wgpu`:
-the whole monitor, or, where rekordbox stands on it, what is right of the decks and above the taskbar
-(`clear_left`, `screens/place.rs`).
+the whole monitor, or, where rekordbox stands on it (`beside_decks`), the right half of it above the
+taskbar (`screens/place.rs`). rekordbox is given the left half each time it opens, whatever size it
+was closed at, and then left: a person who moves it has it where they put it
+(`rekordbox/screen/stand.rs`).
 
-- **Scenes**: visuals driven by the beat position (§4.2) and the visual feed (below), so a scene
-  change lands on a phrase. `lactea` runs the MilkDrop preset library in Rust, so
-  there are thousands of scenes from the first day: projectM's *Cream of the Crop* pack, 9,791 of them
-  (`presets`), and its texture pack for the pictures some draw with (`textures`, `screens/pictures.rs`).
-  They are played in an order that follows neither folder nor name (`screens/scene.rs`), as the pack keeps
-  like with like. A library with none in it is a fault, said as ZenJ starts.
+- **Scenes**: `lactea` runs the MilkDrop preset library in Rust, so there are thousands of scenes
+  from the first day: projectM's *Cream of the Crop* pack, 9,791 of them (`presets`), and its texture
+  pack for the pictures some draw with (`textures`, `screens/pictures.rs`).
+- **What each scene looks like** is measured, since a pack says nothing of a preset but its name and
+  its folder: every one is drawn off screen to a steady beat (`tests/scenes.rs`), and how bright it
+  is, how much it moves, how far it swings within a beat, its colour and how long a frame takes are
+  kept a line each in the scenes' list, `kb/nye/scenes.tsv` (`list`, `screens/look.rs`,
+  `screens/catalogue.rs`). One that is black, stands still, does not load or is too slow to fade
+  between two of is not in the list, and one not in the list is not shown. A list that names nothing
+  on the disk is a fault, said as ZenJ starts.
+- **The scene suits the music** (`screens/choose.rs`), chosen as it plays and scripted for no song.
+  What is known of the music is where it is in its track (`visual/moment.rs`): the section from
+  rekordbox's phrase map, how hard that section hits, the key's colour and the genre. Those are the
+  same the house's lights are given (`music/feel.rs`, §9), so the room and the screens say one thing.
+  Liveliness weighs the most: a drop has the scenes that move and strike the most, a breakdown the
+  calm and dark ones. Then the key's colour, for a scene that is of one colour; the pulse, in a build
+  or a chorus; the pack's own families (*Dancer*, *Hypnotic*, *Sparkle*, …) against the section and
+  the genre; and chance.
+- **It changes when the music does** (`screens/scene.rs`): on every section boundary, and within a
+  section every 4 bars where it hits hard, every 8 where it hits less, every 16 where it is calm. A
+  chorus that hits is cut to on its first beat; a breakdown is faded into over two bars; the rest
+  fade over one to four beats. A scene is up two bars at least, so a deck jumping about does not
+  flicker the screen, but where a chorus comes in. A track keeps its scenes: its second chorus comes
+  back to what its first showed. No scene of the last 400 is shown for another track.
 - **The visual feed** (`zenj/src/visual/`) is made from the decks, not from sound, so it is there with
   the stereo off. Every playing track's low, mid and high come beat by beat from rekordbox's own
   waveform of it (§5.3), at the deck's beat, through the mixer as it stands: the faders and the
@@ -1357,7 +1377,7 @@ the whole monitor, or, where rekordbox stands on it, what is right of the decks 
   scenes with both tracks and a bass cut takes the bass out of them. lactea reads samples, so the
   bands are given to it as three tones: the low struck on the beat, the high on the half beat, the
   mids held. With no named track playing, the captured audio (§4.4) moves the scenes. The lights read the same:
-  a section's energy is half its kind and half how loud its beats are (`lights/feed.rs`), and their
+  a section's energy is half its kind and half how loud its beats are (`music/feel.rs`), and their
   reactions are the same mixer's moves, ZenJ's as well as a hand's.
 - **The layer we own**: now playing and next, a request arriving ("Yen's request is up next"), Zen's
   one-line reasons, who has the decks (§6.3), and the midnight countdown, which takes over every
@@ -1367,7 +1387,7 @@ the whole monitor, or, where rekordbox stands on it, what is right of the decks 
   the time it is published — predicted between readings and coasting through a gap in them for two
   bars. A scene change begins early by the screen's lag (the TV's measured `latency_ms`) and by how
   long its preset loads have been taking, the slowest of late counted (`screens/ahead.rs`), and the
-  next preset's file is read off the render thread a phrase ahead, so no change waits on the disk.
+  next preset's file is read off the render thread one change ahead, so no change waits on the disk.
 - **The end of the world.** On New Year's Eve the main screen is Battle Cities' Phase 20: the set
   builds to midnight, and on the midnight drop Zen levels the game's planet on the beat, then hunts
   down what is left until the last time zone reaches the new year. Until then the game's planet is

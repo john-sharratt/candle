@@ -118,9 +118,11 @@ screens:
   # for the pictures some of its presets draw with. Cloned with core.longpaths.
   presets: D:/zenj/presets
   textures: D:/zenj/textures
+  # The presets fit to be shown and what each looks like, measured by tests/scenes.rs.
+  list: zenj/kb/nye/scenes.tsv
   outputs:
-    # rekordbox stands at its left, 1828 wide: the scenes are drawn beside it.
-    - {monitor: 0, clear_left: 1828}
+    # rekordbox is stood in its left half and the scenes are drawn in its right.
+    - {monitor: 0, beside_decks: true}
     - {monitor: 1}
     - {monitor: 2}
     # The TV, on its own wired output: its scenes lead by its lag.
