@@ -119,7 +119,44 @@ pub async fn manifest(state: &State) -> Arc<Manifest> {
 /// The manifest's name in the site's content.
 const MANIFEST: &str = "papers.yaml";
 
-/// The left pane: every published paper, with the one being read marked.
+/// The manifest's papers as works: the versions of one paper share its title,
+/// and stand newest first, as the manifest lists them. A work stands where its
+/// newest version does.
+fn works(m: &Manifest) -> Vec<Vec<&Paper>> {
+    let mut works: Vec<Vec<&Paper>> = Vec::new();
+    for p in &m.papers {
+        match works.iter_mut().find(|w| w[0].title == p.title) {
+            Some(w) => w.push(p),
+            None => works.push(vec![p]),
+        }
+    }
+    works
+}
+
+/// A paper's date and status, as the pane's small line gives them.
+fn dated(p: &Paper) -> String {
+    [p.date.as_str(), p.status.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The link's marks when it is the page being read.
+fn marks(here: bool) -> (&'static str, &'static str) {
+    if here {
+        (" aria-current=\"page\"", "is-current")
+    } else {
+        ("", "")
+    }
+}
+
+/// The left pane: every published paper once, with the one being read marked.
+///
+/// A paper with several versions is one entry that opens its newest, marked
+/// `latest`, and its earlier versions fold away under it; the fold stands open
+/// while one of them is being read. Every version keeps its own address.
 ///
 /// Rendered on both routes so it survives navigation — that is the whole point
 /// of the two panes. `current` is `None` on the index.
@@ -127,33 +164,70 @@ fn pane_index(m: &Manifest, current: Option<&str>) -> String {
     if m.papers.is_empty() {
         return "<p class=\"empty\">No papers are published yet.</p>".to_string();
     }
-    let items = m
-        .papers
+    let items = works(m)
         .iter()
-        .map(|p| {
-            let here = current == Some(p.slug.as_str());
+        .map(|versions| {
+            let newest = versions[0];
+            let earlier = &versions[1..];
+            let (aria, cls) = marks(current == Some(newest.slug.as_str()));
+            let mut meta = dated(newest);
+            if !earlier.is_empty() {
+                meta.push_str(" · latest");
+            }
+            let fold = if earlier.is_empty() {
+                String::new()
+            } else {
+                let open = earlier.iter().any(|p| current == Some(p.slug.as_str()));
+                let links = earlier
+                    .iter()
+                    .map(|p| {
+                        let (aria, cls) = marks(current == Some(p.slug.as_str()));
+                        format!(
+                            "<li><a href=\"/papers/{slug}\"{aria} class=\"{cls}\">\
+                             <span class=\"m\">{meta}</span></a></li>",
+                            slug = page::esc(&p.slug),
+                            meta = page::esc(&dated(p)),
+                        )
+                    })
+                    .collect::<String>();
+                format!(
+                    "<details class=\"pane-earlier\"{open}><summary>Earlier versions</summary>\
+                     <ul>{links}</ul></details>",
+                    open = if open { " open" } else { "" },
+                )
+            };
             format!(
                 "<li><a href=\"/papers/{slug}\"{aria} class=\"{cls}\">\
                    <span class=\"t\">{title}</span>\
                    <span class=\"m\">{meta}</span>\
-                 </a></li>",
-                slug = page::esc(&p.slug),
-                aria = if here { " aria-current=\"page\"" } else { "" },
-                cls = if here { "is-current" } else { "" },
-                title = page::esc(&p.title),
-                meta = page::esc(
-                    &[p.date.as_str(), p.status.as_str()]
-                        .iter()
-                        .filter(|s| !s.is_empty())
-                        .cloned()
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                ),
+                 </a>{fold}</li>",
+                slug = page::esc(&newest.slug),
+                title = page::esc(&newest.title),
+                meta = page::esc(&meta),
             )
         })
         .collect::<String>();
 
     format!("<p class=\"pane-title\">Papers</p><ul class=\"pane-list\">{items}</ul>")
+}
+
+/// The line above an earlier version, naming the newest and linking to it.
+/// Empty for a paper that is its work's newest version.
+fn superseded(m: &Manifest, paper: &Paper) -> String {
+    let newest = works(m)
+        .into_iter()
+        .find(|w| w.iter().any(|p| p.slug == paper.slug))
+        .map(|w| w[0]);
+    match newest {
+        Some(newest) if newest.slug != paper.slug => format!(
+            "<p class=\"paper-earlier\">This is an earlier version ({this}). \
+             The latest is <a href=\"/papers/{slug}\">{latest}</a>.</p>",
+            this = page::esc(&dated(paper)),
+            slug = page::esc(&newest.slug),
+            latest = page::esc(&dated(newest)),
+        ),
+        _ => String::new(),
+    }
 }
 
 /// `/papers` opens the paper at the top of the manifest.
@@ -235,10 +309,11 @@ pub async fn show(state: Arc<State>, slug: &str, req: &HeaderMap) -> Response {
         &meta,
         &pane_index(&m, Some(slug)),
         &format!(
-            "{title}{sheet}<article class=\"prose paper\">{head}{body}</article>{cite}\
+            "{title}{earlier}{sheet}<article class=\"prose paper\">{head}{body}</article>{cite}\
              <script type=\"module\" src=\"/lib/paper.js\"></script>",
             title = page::title_block(&meta),
-            sheet = toolbar(paper),
+            earlier = superseded(&m, paper),
+            sheet = toolbar(paper, &version_menu(&m, paper)),
             head = sheet_head(
                 &doc.title.clone().unwrap_or_else(|| full_title(paper)),
                 &byline
@@ -302,15 +377,55 @@ fn citation(p: &Paper) -> String {
     s
 }
 
-/// Read / print / download, above the document.
+/// The drop-down in the reader's toolbar that changes the version being read:
+/// it names this one, and opens on every version of the paper, newest first,
+/// each at its own address. Empty for a paper with one version.
+///
+/// It is a `<details>`, so it opens with script disabled.
+fn version_menu(m: &Manifest, paper: &Paper) -> String {
+    let versions = works(m)
+        .into_iter()
+        .find(|w| w.iter().any(|p| p.slug == paper.slug))
+        .unwrap_or_default();
+    if versions.len() < 2 {
+        return String::new();
+    }
+    let label = |p: &Paper| {
+        let latest = if p.slug == versions[0].slug {
+            " · latest"
+        } else {
+            ""
+        };
+        format!("{}{latest}", page::esc(&dated(p)))
+    };
+    let links = versions
+        .iter()
+        .map(|p| {
+            let (aria, class) = marks(p.slug == paper.slug);
+            format!(
+                "<li><a href=\"/papers/{slug}\" class=\"{class}\"{aria}>{label}</a></li>",
+                slug = page::esc(&p.slug),
+                label = label(p),
+            )
+        })
+        .collect::<String>();
+    format!(
+        "<details class=\"pt-versions\"><summary class=\"pt\">Version: {this}</summary>\
+         <ul>{links}</ul></details>",
+        this = label(paper),
+    )
+}
+
+/// Version / read / print / download, above the document.
 ///
 /// `print` and `copy` need script; `download` is a plain link, so the one
 /// control that matters most to somebody archiving the paper still works with
 /// script disabled.
-fn toolbar(p: &Paper) -> String {
+fn toolbar(p: &Paper, versions: &str) -> String {
     let mut s = String::from("<div class=\"paper-tools\" data-citation=\"");
     s.push_str(&page::esc(&citation(p)));
     s.push_str("\">");
+    s.push_str(versions);
     s.push_str("<button type=\"button\" class=\"pt\" data-act=\"copy\">Copy citation</button>");
     s.push_str("<button type=\"button\" class=\"pt\" data-act=\"print\">Print</button>");
     if !p.pdf.is_empty() {
@@ -441,6 +556,88 @@ mod tests {
             citation(&m.papers[1]),
             "A. Author. (2026). One Card. Zenodo. https://doi.org/10.5281/zenodo.1"
         );
+    }
+
+    /// Three versions of one paper and one other paper, newest first.
+    fn versions() -> Manifest {
+        Manifest::parse(
+            "papers:\n  \
+             - slug: one-v3\n    title: One Card\n    date: 26 December 2026\n    \
+               status: v3\n    source: a.md\n  \
+             - slug: one-v2\n    title: One Card\n    date: 25 November 2026\n    \
+               status: v2\n    source: b.md\n  \
+             - slug: pal\n    title: PalQuant\n    date: 16 May 2026\n    source: c.md\n  \
+             - slug: one\n    title: One Card\n    date: 13 May 2026\n    \
+               status: v1\n    source: d.md\n",
+        )
+        .unwrap()
+    }
+
+    /// **A paper's versions are one entry**: it opens the newest, marked
+    /// latest, and the earlier ones fold under it at their own addresses. A
+    /// paper with one version has no fold and no mark.
+    #[test]
+    fn the_versions_of_a_paper_are_one_entry_that_opens_its_newest() {
+        assert_eq!(
+            pane_index(&versions(), Some("one-v3")),
+            "<p class=\"pane-title\">Papers</p><ul class=\"pane-list\">\
+             <li><a href=\"/papers/one-v3\" aria-current=\"page\" class=\"is-current\">\
+             <span class=\"t\">One Card</span>\
+             <span class=\"m\">26 December 2026 · v3 · latest</span></a>\
+             <details class=\"pane-earlier\"><summary>Earlier versions</summary><ul>\
+             <li><a href=\"/papers/one-v2\" class=\"\">\
+             <span class=\"m\">25 November 2026 · v2</span></a></li>\
+             <li><a href=\"/papers/one\" class=\"\">\
+             <span class=\"m\">13 May 2026 · v1</span></a></li>\
+             </ul></details></li>\
+             <li><a href=\"/papers/pal\" class=\"\">\
+             <span class=\"t\">PalQuant</span>\
+             <span class=\"m\">16 May 2026</span></a></li></ul>"
+        );
+    }
+
+    /// **Reading an earlier version opens the fold on it**, and the newest is
+    /// no longer the page marked.
+    #[test]
+    fn an_earlier_version_being_read_stands_open_and_marked() {
+        let pane = pane_index(&versions(), Some("one-v2"));
+        assert!(pane.contains("<a href=\"/papers/one-v3\" class=\"\">"));
+        assert!(pane.contains(
+            "<details class=\"pane-earlier\" open><summary>Earlier versions</summary><ul>\
+             <li><a href=\"/papers/one-v2\" aria-current=\"page\" class=\"is-current\">"
+        ));
+    }
+
+    /// **An earlier version says so and links to the newest**; the newest, and
+    /// a paper with one version, say nothing.
+    #[test]
+    fn an_earlier_version_names_the_latest() {
+        let m = versions();
+        assert_eq!(
+            superseded(&m, &m.papers[3]),
+            "<p class=\"paper-earlier\">This is an earlier version (13 May 2026 · v1). \
+             The latest is <a href=\"/papers/one-v3\">26 December 2026 · v3</a>.</p>"
+        );
+        assert_eq!(superseded(&m, &m.papers[0]), "");
+        assert_eq!(superseded(&m, &m.papers[2]), "");
+    }
+
+    /// **The reader's toolbar changes the version**: it names the one being
+    /// read and lists every version of the paper, newest first; a paper with
+    /// one version has no menu.
+    #[test]
+    fn the_toolbar_lists_a_papers_versions_and_names_the_one_read() {
+        let m = versions();
+        assert_eq!(
+            version_menu(&m, &m.papers[1]),
+            "<details class=\"pt-versions\"><summary class=\"pt\">Version: 25 November 2026 · v2</summary>\
+             <ul><li><a href=\"/papers/one-v3\" class=\"\">26 December 2026 · v3 · latest</a></li>\
+             <li><a href=\"/papers/one-v2\" class=\"is-current\" aria-current=\"page\">25 November 2026 · v2</a></li>\
+             <li><a href=\"/papers/one\" class=\"\">13 May 2026 · v1</a></li></ul></details>"
+        );
+        assert_eq!(version_menu(&m, &m.papers[2]), "");
+        assert!(toolbar(&m.papers[0], &version_menu(&m, &m.papers[0]))
+            .contains("\"><details class=\"pt-versions\"><summary class=\"pt\">Version: 26 December 2026 · v3 · latest</summary>"));
     }
 
     #[test]
