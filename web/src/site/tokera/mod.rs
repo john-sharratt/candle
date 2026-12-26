@@ -614,8 +614,8 @@ mod tests {
         );
         assert_eq!(
             html.matches("aria-current=\"page\"").count(),
-            2,
-            "exactly one paper and one nav item should be current"
+            3,
+            "one nav item, and the paper in the index and in its version menu, should be current"
         );
     }
 

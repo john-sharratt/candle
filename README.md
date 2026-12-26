@@ -6,7 +6,7 @@ This is the **candle** repository: an unbounded-context LLM inference engine, an
 
 > Research fork of [Hugging Face Candle](https://github.com/huggingface/candle).
 >
-> - Technical report, **v3 (26 December 2026)**: [docs/unbounded_agents.md](docs/unbounded_agents.md)
+> - Technical report, **v3 (published 26 December 2026)**: [docs/unbounded_agents_v3.md](docs/unbounded_agents_v3.md) · [10.5281/zenodo.25646655](https://zenodo.org/records/25646655)
 > - Technical report, **v2 (published 25 November 2026)**: [docs/unbounded_agents_v2.md](docs/unbounded_agents_v2.md) · [10.5281/zenodo.24529143](https://zenodo.org/records/24529143) — including its direct tests: output fidelity against depth (§9.6.8), recall past the working set (§9.11.2) and the codebase dependency battery (§9.12)
 > - Technical report, **v1 (published 13 May 2026)**: [docs/unbounded_agents_v1.md](docs/unbounded_agents_v1.md) · [10.5281/zenodo.20156060](https://zenodo.org/records/20156060)
 > - **Every measured number, and every outside figure it is compared with**: [docs/performance.md](docs/performance.md), with the raw rows in [docs/results/](docs/results/)

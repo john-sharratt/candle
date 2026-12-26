@@ -28,9 +28,12 @@ papers:
       unbounded agent memory
     authors: "Johnathan Paul Sharratt"
     date: "26 December 2026"
+    published: "2026-12-26"
+    doi: "10.5281/zenodo.25646655"
+    zenodo: "https://zenodo.org/records/25646655"
     status: "v3"
-    source: unbounded_agents.md
-    pdf: "/pdf/one-card-v3.pdf"
+    source: unbounded_agents_v3.md
+    pdf: "https://zenodo.org/records/25646655/files/one-card-v3.pdf?download=1"
     summary: >-
       v3 of One Card, One Stack. What provenance retrieves is
       placed as sealed sections of a knowledge base at the end of the system
