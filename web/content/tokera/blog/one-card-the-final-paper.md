@@ -12,6 +12,11 @@ summary: >-
   a theorem that says exactly what is bounded — all on one card.
 ---
 
+> **Update, 26 December 2026.** There is a version 3 after all, and it is the
+> follow-up this post ends on: [read it here](/papers/one-card-v3), or cite
+> [10.5281/zenodo.25646655](https://doi.org/10.5281/zenodo.25646655). What
+> follows is as it was written for version 2.
+
 In August I wrote about [One Card, One Stack](/blog/one-card-unbounded-context),
 and near the bottom of that post sat a box with one phrase in bold: **the full
 quantitative table is held for v2**. That was an IOU, and today it's paid.

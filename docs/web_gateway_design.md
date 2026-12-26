@@ -125,6 +125,13 @@ blurb: metadata that has no business inside a document still being edited, and
 which means revising a working document's heading cannot rename a published
 paper.
 
+A paper's page also carries its citation, from the same manifest: the
+`citation_*` tags Google Scholar and reference managers read, and a
+`ScholarlyArticle` naming its authors, its DOI and the PDF of record. The
+versions of one paper are one entry in the pane, opening the newest, and the
+reader's toolbar changes the version; every version keeps its own address and
+its own DOI.
+
 `papers:` is deliberately **not** a content root. A root would make every
 document in `docs/` fetchable as a raw file.
 

@@ -24,9 +24,9 @@ use crate::config::Cache as Policy;
 /// Measured, from the headline results of `docs/performance.md` (claims 1, 3, 5).
 const STATS: [(&str, &str); 4] = [
     ("180B", "parameters on a 16 GB laptop"),
-    ("2,419", "tokens/sec across 64, one card"),
+    ("2,869", "tokens/sec across 64, one card"),
     ("7.6×", "KV cache compression"),
-    ("24×", "llama.cpp's best decode, one card"),
+    ("37.9×", "llama.cpp's best single stream, one card"),
 ];
 
 /// One tile. `span` is twelfths of the grid — the mosaic runs 5+7, then 4+4+4,
@@ -86,7 +86,8 @@ const WORK: [Work; 6] = [
             "A 180B model serving eight people from a 16 GB laptop with 32 GB of RAM",
             "Context grows from 32K to 128K, and decode gets faster",
             "KV cache compressed up to 7.6× as it is written, every answer checked",
-            "One card out-decodes llama.cpp's best published rate by 24×",
+            "A 48.7-million-token memory, questioned with no file opened: 53% recalled, 1.6% without it",
+            "One card's sessions together decode up to 37.9× llama.cpp's best published single stream",
             "A 284B model serving sixteen people from a single GPU",
         ],
         links: &[
@@ -369,6 +370,7 @@ fn render() -> String {
         kind: Kind::Site,
         image: None,
         published: None,
+        cited: None,
     };
 
     let tiles = WORK.iter().map(tile).collect::<String>();

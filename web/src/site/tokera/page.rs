@@ -43,6 +43,77 @@ pub struct Meta<'a> {
     pub image: Option<&'a str>,
     /// `YYYY-MM-DD`, for an article.
     pub published: Option<&'a str>,
+    /// What cites this page's paper, for a [`Kind::Paper`]; `None` elsewhere.
+    pub cited: Option<Cited<'a>>,
+}
+
+/// A paper as a citation index records it.
+///
+/// The fields are the deposit's, not the page's: an index matches this page to
+/// the archived record by them. A field with no value is empty and is left out.
+#[derive(Clone, Copy, Default)]
+pub struct Cited<'a> {
+    /// The full title, subtitle included.
+    pub title: &'a str,
+    /// Comma-separated, as the byline gives them.
+    pub authors: &'a str,
+    /// `YYYY-MM-DD` of the deposit.
+    pub published: &'a str,
+    /// Bare, with no `https://doi.org/`.
+    pub doi: &'a str,
+    pub pdf: &'a str,
+}
+
+impl<'a> Cited<'a> {
+    fn authors(&self) -> impl Iterator<Item = &'a str> {
+        self.authors
+            .split(',')
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+    }
+
+    /// The `citation_*` tags Google Scholar and the reference managers read.
+    fn tags(&self) -> String {
+        let date = self.published.replace('-', "/");
+        let mut tags = vec![("citation_title", self.title)];
+        tags.extend(self.authors().map(|a| ("citation_author", a)));
+        tags.extend([
+            ("citation_publication_date", date.as_str()),
+            ("citation_doi", self.doi),
+            ("citation_pdf_url", self.pdf),
+        ]);
+        tags.iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(name, v)| format!("\n<meta name=\"{name}\" content=\"{}\">", esc(v)))
+            .collect()
+    }
+
+    /// The members of the paper's JSON-LD that only a citation has: who wrote
+    /// it, its DOI, and the PDF of record.
+    fn json(&self) -> String {
+        let mut s = String::new();
+        let authors = self
+            .authors()
+            .map(|a| format!(r#"{{"@type":"Person","name":"{}"}}"#, json_str(a)))
+            .collect::<Vec<_>>()
+            .join(",");
+        if !authors.is_empty() {
+            s.push_str(&format!(r#","author":[{authors}]"#));
+        }
+        if !self.doi.is_empty() {
+            let doi = json_str(self.doi);
+            s.push_str(&format!(
+                r#","identifier":{{"@type":"PropertyValue","propertyID":"DOI","value":"{doi}"}},"sameAs":"https://doi.org/{doi}""#
+            ));
+        }
+        if !self.pdf.is_empty() {
+            s.push_str(&format!(
+                r#","encoding":{{"@type":"MediaObject","encodingFormat":"application/pdf","contentUrl":"{}"}}"#,
+                json_str(self.pdf)
+            ));
+        }
+        s
+    }
 }
 
 /// What a page is, which decides its Open Graph type and its JSON-LD.
@@ -240,7 +311,7 @@ fn doc_open(m: &Meta) -> String {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>{title}</title>
-<meta name="description" content="{description}">{canonical_tag}
+<meta name="description" content="{description}">{canonical_tag}{citation}
 <meta name="robots" content="{robots}">
 <meta property="og:site_name" content="Tokera">
 <meta property="og:type" content="{og_type}">
@@ -266,6 +337,7 @@ fn doc_open(m: &Meta) -> String {
 "#,
         root = m.width.root_class(),
         description = esc(m.description),
+        citation = m.cited.map(|c| c.tags()).unwrap_or_default(),
         nav = nav_bar(m.nav),
         ld = json_ld(m, &canonical, &image),
         analytics = ANALYTICS_BEACON,
@@ -315,10 +387,15 @@ fn json_ld(m: &Meta, canonical: &str, image: &str) -> String {
                 .published
                 .map(|d| format!(r#","datePublished":"{}""#, json_str(d)))
                 .unwrap_or_default();
+            // A paper names the people who wrote it; a post is the site's.
+            let by = m
+                .cited
+                .map(|c| c.json())
+                .unwrap_or_else(|| format!(r#","author":{{"@id":"{ORIGIN}/#org"}}"#));
             format!(
                 r#"{{"@type":"{ty}","@id":"{canonical}#page","headline":"{head}",
-"description":"{desc}","url":"{canonical}","image":"{image}"{date},
-"author":{{"@id":"{ORIGIN}/#org"}},"publisher":{{"@id":"{ORIGIN}/#org"}},
+"description":"{desc}","url":"{canonical}","image":"{image}"{date}{by},
+"publisher":{{"@id":"{ORIGIN}/#org"}},
 "mainEntityOfPage":"{canonical}"}}"#,
                 head = json_str(m.heading),
                 desc = json_str(m.description),
@@ -620,7 +697,57 @@ mod tests {
             kind: Kind::Article,
             image: None,
             published: Some("2026-01-02"),
+            cited: None,
         }
+    }
+
+    /// **A paper page carries its citation**, in the tags an index reads and in
+    /// its structured data; what the deposit lacks is left out, and a page that
+    /// is not a paper has none.
+    #[test]
+    fn a_paper_carries_its_citation_tags() {
+        let cited = Cited {
+            title: "One Card: A \"Stack\"",
+            authors: "A. Author, B. Author",
+            published: "2026-12-26",
+            doi: "10.5281/zenodo.1",
+            pdf: "https://zenodo.org/records/1/files/a.pdf?download=1",
+        };
+        assert_eq!(
+            cited.tags(),
+            "\n<meta name=\"citation_title\" content=\"One Card: A &quot;Stack&quot;\">\
+             \n<meta name=\"citation_author\" content=\"A. Author\">\
+             \n<meta name=\"citation_author\" content=\"B. Author\">\
+             \n<meta name=\"citation_publication_date\" content=\"2026/12/26\">\
+             \n<meta name=\"citation_doi\" content=\"10.5281/zenodo.1\">\
+             \n<meta name=\"citation_pdf_url\" content=\"https://zenodo.org/records/1/files/a.pdf?download=1\">"
+        );
+        let page = head(&Meta {
+            kind: Kind::Paper,
+            cited: Some(cited),
+            ..meta()
+        });
+        let ld = page
+            .split("application/ld+json\">")
+            .nth(1)
+            .and_then(|s| s.split("</script>").next())
+            .expect("structured data");
+        let ld: serde_json::Value = serde_json::from_str(ld).expect("valid JSON");
+        let paper = &ld["@graph"][1];
+        assert_eq!(paper["@type"], "ScholarlyArticle");
+        assert_eq!(paper["author"][1]["name"], "B. Author");
+        assert_eq!(paper["identifier"]["value"], "10.5281/zenodo.1");
+        assert_eq!(paper["sameAs"], "https://doi.org/10.5281/zenodo.1");
+
+        let undeposited = Cited {
+            title: "T",
+            ..Cited::default()
+        };
+        assert_eq!(
+            undeposited.tags(),
+            "\n<meta name=\"citation_title\" content=\"T\">"
+        );
+        assert!(!head(&meta()).contains("citation_"));
     }
 
     /// Every kind of page reports to the analytics site exactly once, inside

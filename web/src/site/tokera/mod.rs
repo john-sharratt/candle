@@ -150,6 +150,7 @@ fn message(nav: Nav, heading: &str, detail: &str) -> Html<String> {
         kind: Kind::Error,
         image: None,
         published: None,
+        cited: None,
     };
     Html(format!(
         "{}{}<p class=\"empty\">{}</p>{}",

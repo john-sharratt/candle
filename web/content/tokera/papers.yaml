@@ -42,9 +42,11 @@ papers:
       the placed sections are computed live, in one run. The run is the stem,
       each stored section a branch, the header the knot in both. On questions
       the memory had failed with their answer files placed, replies name 69%
-      of those files against 38% from the sections as stored. The
-      128-question battery is being rerun on it; its results are marked
-      pending until then.
+      of those files against 38% from the sections as stored. Answering 128
+      questions from a memory of 13,974 files and 48.7 million tokens, with
+      tools forbidden, the model recalls 53.0% against 1.6% without the
+      memory, in 49% of the median time that reading the source with tools
+      takes to recall 99.3%.
 
   - slug: one-card-v2
     title: "One Card, One Stack"
