@@ -29,11 +29,11 @@ pub fn is_song(rows: &[Row], shown: &str, by: &str, title: &str, artists: &[Stri
     if !same_song(shown, by, title, artists) {
         return false;
     }
-    let own = row_of(rows, title, artists).map(|n| &rows[n]);
-    match own {
-        Some(own) if own.title != shown => !rows
+    let titled = |r: &Row| r.title.to_lowercase() == shown.to_lowercase();
+    match row_of(rows, title, artists) {
+        Some(own) if !titled(&rows[own]) => !rows
             .iter()
-            .any(|r| r.title == shown && same_song(&r.title, &r.artist, title, artists)),
+            .any(|r| titled(r) && same_song(&r.title, &r.artist, title, artists)),
         _ => true,
     }
 }
@@ -79,6 +79,28 @@ mod tests {
         assert_eq!(row_of(&rows, "Children", &miles), Some(3));
         assert_eq!(row_of(&rows, "Children - Edit Mix", &miles), Some(2));
         assert_eq!(row_of(&rows, "Silence", &avicii), None);
+    }
+
+    /// **A title is its title in any capitals**: a list with the song twice,
+    /// each release writing it its own way, has it on both rows.
+    #[test]
+    fn capitals_make_no_other_mix() {
+        let tiesto = ["Tiësto".to_string()];
+        let mut b = Browser {
+            playlist: "Search Tracks".into(),
+            rows: vec![
+                row("Adagio For Strings", "Tiësto"),
+                row("Adagio for Strings", "Tiësto"),
+                row("Adagio For Strings (Radio Edit)", "Tiësto"),
+            ],
+            selected: Some(0),
+        };
+        for (n, is) in [(0, true), (1, true), (2, false)] {
+            b.selected = Some(n);
+            for title in ["Adagio for Strings", "Adagio For Strings"] {
+                assert_eq!(b.selects(title, &tiesto), is, "{n} {title}");
+            }
+        }
     }
 
     /// **A mix listed beside the song is not the song**; one the list does
