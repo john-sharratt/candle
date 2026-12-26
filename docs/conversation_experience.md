@@ -339,7 +339,7 @@ Four questions, each with its arms. The first of each is where it starts.
 | Arm | Recursion runs | For it | Against it |
 |---|---|---|---|
 | **A1** | after phase 1 | reaches furthest; all later phases can read what it finds | starts from the noisiest list |
-| **A2** | after phase 2 | starts from cleaner files: the first ten hold an answer for 59% of questions after the locks, 39% before | what it finds has missed phase 2 |
+| **A2** | after phase 2 | starts from cleaner files: the top file is an answer for 29% of questions after the locks, 9% before, and the top ten hold one for 59%, 54% before | what it finds has missed phase 2 |
 | **A3** | after phase 3 | starts from the best there is | latest, and needs a pass of its own for what it finds |
 | **A4** | in a loop: phases 1 and 2, step on, again | each hop is cleaned before the next | the dearest, a phase 2 a hop |
 | **A5** | beside phase 1, from the words alone | adds least to the wait | loses the way in by files |
