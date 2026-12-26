@@ -174,7 +174,14 @@ impl IndexCache {
         let page_cols = self.page_row_span();
         let live_cols = cand_max.saturating_sub(page_cols);
         let tail_in_paged = live_cols > 0 && route(t, live_cols) == TailRoute::Paged;
-        let paged_cols = if tail_in_paged { cand_max } else { page_cols };
+        // Rows that stand inside their sequence have pages after the last of them.
+        // `out` is as wide as the furthest row sees, so the launch stops there: a
+        // column more would be the next row's first, and past the buffer on the last.
+        let paged_cols = if tail_in_paged {
+            cand_max
+        } else {
+            page_cols.min(cand_max)
+        };
         if paged_cols > 0 {
             self.score_paged(
                 &q,

@@ -20,6 +20,8 @@ mod tests {
 
     /// The layers a sweep runs: all, the draft head behind them.
     const LAYERS: usize = 40;
+    /// The last position the rope's first rung serves.
+    const RUNG: usize = 262_144;
     /// Tokens left empty ahead of a pass's first row in its first chunk.
     const LEAD: usize = 20;
     const TEXT: &str = include_str!("wave/wave_sweep.rs");
@@ -156,6 +158,32 @@ mod tests {
         }
     }
 
+    /// How many times over the text of the rows stands again after them.
+    const FOLLOWING: usize = 6;
+
+    /// The tokens a sequence holds ahead of its hole.
+    const AHEAD: usize = 512;
+
+    /// A sequence of `ids`, `hole` positions left empty behind the first [`AHEAD`].
+    fn holding(
+        model: &Qwen4ExpBatched,
+        session: &mut BatchedInferenceSession,
+        ids: &[u32],
+        hole: usize,
+    ) -> Result<usize> {
+        let seq = session.create_sequence()?;
+        prefill(model, session, seq, &ids[..AHEAD])?;
+        if hole > 0 {
+            model.close_positional_page(seq)?;
+            session.trim_empty_tail_chunks(seq)?;
+            session.seal_writer_boundary(seq)?;
+            session.push_sequence_position_gap(seq, hole)?;
+            model.push_positional_gap(seq, hole)?;
+        }
+        prefill(model, session, seq, &ids[AHEAD..])?;
+        Ok(seq)
+    }
+
     #[test]
     #[ignore = "loads the Qwen4-35B routed pack; GPU, the card alone. Run with: cargo test \
                 --release --features cuda -p candle-transformers --lib \
@@ -176,18 +204,22 @@ mod tests {
         // prefilled: the state runs on through both, so they are one computation.
         // Below the selection's budget and past it.
         let n = ids.len() / CHUNK_SIZE * CHUNK_SIZE;
-        for (at, len, cuts) in [(1024, 256, 4), (n - 512, 512, 8)] {
-            let whole = session.create_sequence()?;
-            prefill(&model, &mut session, whole, &ids[..at])?;
+        // And past the positions its rope's first rung serves, one row staged.
+        let cases = [
+            (1024, 256, 4, 0),
+            (n - 512, 512, 8, 0),
+            (n - 640, 640, 2, RUNG),
+        ];
+        for (at, len, cuts, hole) in cases {
+            let whole = holding(&model, &mut session, &ids[..at], hole)?;
             prefill(&model, &mut session, whole, &ids[at..at + len])?;
             let truth = rows_of(&model, &session, whole, at, len)?;
 
             // The same tokens ahead, then the stretch as it was sealed, its index with
             // it, its rows not yet written.
-            let inside = session.create_sequence()?;
-            prefill(&model, &mut session, inside, &ids[..at])?;
+            let inside = holding(&model, &mut session, &ids[..at], hole)?;
             let page = model
-                .seal_positional_range(whole, at)?
+                .seal_positional_range(whole, at + hole)?
                 .ok_or_else(|| candle::Error::msg("no index to seal"))?;
             model.close_positional_page(inside)?;
             model.push_positional_state(inside, &page, &PieceKey::of(&page))?;
@@ -200,25 +232,38 @@ mod tests {
                 .map(|b| b.record_turn_blocks(whole, blocks.0, blocks.1))
                 .collect::<Result<Vec<_>>>()?;
             session.inject_sealed_at_tail(inside, &tail)?;
+            // Text after the last row, which no row sees.
+            for _ in 0..FOLLOWING {
+                session.inject_sealed_at_tail(inside, &tail)?;
+                model.push_positional_state(inside, &page, &PieceKey::of(&page))?;
+            }
             let step = len / cuts;
-            let rows: Vec<SharedRow> = (0..cuts).map(|i| row(at + i * step, step)).collect();
+            let rows: Vec<SharedRow> = (0..cuts)
+                .map(|i| SharedRow {
+                    position: at + i * step + hole,
+                    ..row(at + i * step, step)
+                })
+                .collect();
             place(&model, &mut session, inside, &rows, &ids)?;
             let got = apart(&rows_of(&model, &session, inside, at, len)?, &truth);
-            println!("{len} tokens at {at} in {cuts} places, from a prefill: {got:.5?}");
+            println!("{len} tokens at {at} + {hole} in {cuts} places, from a prefill: {got:.5?}");
             assert!(worst(&got) < 0.05, "{got:?}");
         }
 
-        // Rows spread through a sequence, each of its own length: written where they
-        // stand, and nothing else.
-        let deep = session.create_sequence()?;
-        prefill(&model, &mut session, deep, &ids[..n])?;
+        // Rows spread through a sequence, each of its own length, on either side of the
+        // rung's end: written where they stand, and nothing else.
+        let hole = RUNG - n / 2;
+        let deep = holding(&model, &mut session, &ids[..n], hole)?;
         session.trim_empty_tail_chunks(deep)?;
         session.seal_writer_boundary(deep)?;
         let sealed = rows_of(&model, &session, deep, 0, n)?;
         let rows: Vec<SharedRow> = (1..13)
             .map(|i| {
                 let at = i * n / 14 / CHUNK_SIZE * CHUNK_SIZE;
-                row(at, CHUNK_SIZE * (1 + i % 3))
+                SharedRow {
+                    position: at + hole,
+                    ..row(at, CHUNK_SIZE * (1 + i % 9))
+                }
             })
             .collect();
         device.synchronize()?;
@@ -256,6 +301,64 @@ mod tests {
             }
             at = r.end();
         }
+        Ok(())
+    }
+
+    /// **As many rows as a wave takes, in a range as deep as a conversation's**: a
+    /// sealed text laid forty times over, 300,000 tokens, and 128 rows of 64 spread
+    /// through it. A depth no prefill of the test's own reaches: at 105 sections and
+    /// 280,000 tokens such a pass faulted the card (BlackWorld, 2026-12-27).
+    #[test]
+    #[ignore = "loads the Qwen4-35B routed pack; GPU, the card alone. Run with: cargo test \
+                --release --features cuda -p candle-transformers --lib \
+                qwen4exp::tests_shared_sweep -- --ignored --nocapture --test-threads=1"]
+    fn a_wave_of_rows_is_written_through_a_deep_range() -> Result<()> {
+        let device = Device::new_cuda(0)?;
+        let model = Qwen4ExpBatched::new(Qwen4ExpGpu::load(&uncensored_pack(&device)?, &device)?)?;
+        let tok = tokenizers::Tokenizer::from_bytes(tokenizer_json()?.as_bytes())
+            .map_err(|e| candle::Error::Msg(e.to_string()))?;
+        let mut ids = tok
+            .encode(TEXT, false)
+            .map_err(|e| candle::Error::Msg(e.to_string()))?
+            .get_ids()
+            .to_vec();
+        let text = ids.len() / CHUNK_SIZE * CHUNK_SIZE;
+        ids.truncate(text);
+        let mut session = model.create_batched_session(BatchedConfig::default())?;
+        let whole = session.create_sequence()?;
+        prefill(&model, &mut session, whole, &ids)?;
+        let page = model
+            .seal_positional_range(whole, 0)?
+            .ok_or_else(|| candle::Error::msg("no index to seal"))?;
+        session.trim_empty_tail_chunks(whole)?;
+        let sealed = session
+            .backings()
+            .iter()
+            .map(|b| b.record_turn(whole))
+            .collect::<Result<Vec<_>>>()?;
+        // The rows enter on the state the text leaves.
+        const TIMES: usize = 40;
+        let deep = whole;
+        model.close_positional_page(deep)?;
+        session.seal_writer_boundary(deep)?;
+        for _ in 1..TIMES {
+            session.inject_sealed_at_tail(deep, &sealed)?;
+            model.push_positional_state(deep, &page, &PieceKey::of(&page))?;
+        }
+        let all: Vec<u32> = ids.iter().copied().cycle().take(text * TIMES).collect();
+        const ROWS: usize = 128;
+        let step = all.len() / ROWS / CHUNK_SIZE * CHUNK_SIZE;
+        let rows: Vec<SharedRow> = (0..ROWS)
+            .map(|i| row(i * step + CHUNK_SIZE, CHUNK_SIZE * 2))
+            .collect();
+        println!("{} rows in {} tokens", ROWS, all.len());
+        let began = Instant::now();
+        place(&model, &mut session, deep, &rows, &all)?;
+        device.synchronize()?;
+        println!("written: {:?}", began.elapsed());
+        let at = rows[ROWS - 1];
+        let got = rows_of(&model, &session, deep, at.token, at.len)?;
+        assert!(got.iter().flatten().all(|x| x.is_finite()));
         Ok(())
     }
 }

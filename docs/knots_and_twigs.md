@@ -141,6 +141,10 @@ twig ahead of it, as they are now, as one long prefill would.
   decimals.
 - On the released model, 64 tokens placed inside a finished context are the 64 a
   prefill gives there, equal on all nine attention layers.
+- Text after the last row changes nothing in the rows before it, bit for bit. A row
+  that stands inside its slot has index pages after it, and it is scored against the
+  ones it sees and no others: its scores have a column for each and no more
+  (`IndexCache::score_rows`).
 - 128 rows of 40 tokens over 65,536 positions, 512 blocks a query: 6 ms to write and
   29 ms to read a layer.
 
