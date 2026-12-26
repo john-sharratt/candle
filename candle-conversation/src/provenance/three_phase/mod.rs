@@ -43,5 +43,6 @@ pub mod pool_tokens;
 pub mod question_window;
 pub mod read_placement;
 pub mod readings;
+pub mod recurse;
 pub mod reverse;
 pub mod run;

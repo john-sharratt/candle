@@ -63,6 +63,7 @@ impl RecurrentStateStore {
             // nothing for a reset to destroy.
             seeded: false,
             step: None,
+            passing: false,
             device: device.clone(),
         })
     }

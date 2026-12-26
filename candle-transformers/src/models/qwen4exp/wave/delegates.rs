@@ -402,6 +402,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     /// A view finalizes: its decoded blocks transfer to the parent, and its
     /// carried state goes with them.
+    fn pass_through(&self, parent: usize, child: usize, through: usize) -> Result<()> {
+        Qwen4ExpBatched::pass_through(self, parent, child, through)
+    }
+
     fn move_recurrent(&self, child: usize, parent: usize) -> Result<()> {
         Qwen4ExpBatched::move_recurrent(self, child, parent)
     }

@@ -12,6 +12,7 @@
 //! - `store_waves`: opening, advancing, committing and rolling back a wave.
 //! - `folding`: folding pending rows into the state.
 //! - `store_steps`: steps, undo, and forks.
+//! - `passing`: stores that share a state and keep nothing they leave.
 //! - `store_io`: export, import and the decode addresses.
 //! - `snapshots`: checked snapshots and the layout hash.
 //! - `compaction`: moving halves into lower slots.
@@ -87,6 +88,8 @@ pub struct RecurrentStateStore {
     seeded: bool,
     /// The step open on this store, if any — see [`Self::begin_step`].
     step: Option<StepRecord>,
+    /// It names another store's state and keeps nothing (`passing`).
+    passing: bool,
     device: Device,
 }
 
@@ -94,6 +97,7 @@ mod compaction;
 mod folding;
 mod host_buffers;
 mod layers;
+mod passing;
 mod snapshots;
 mod store_access;
 mod store_io;

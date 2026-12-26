@@ -37,6 +37,12 @@ impl RecurrentStateStore {
             candle::bail!("recurrent store: a span of no rows for layer {layer_index}");
         }
         let long = len > TIMELINE_ROWS;
+        if self.passing && !long {
+            candle::bail!(
+                "recurrent store: a {len}-row span for layer {layer_index} on a store passing \
+                 through another's state — its timeline is shared"
+            );
+        }
         let at = self
             .slots
             .iter()
@@ -138,7 +144,17 @@ impl RecurrentStateStore {
     /// ran layers and handed none of them to a long span ends the sequence's
     /// prefill, and the scratch goes back; one that ran no layer — a segment of
     /// attention layers only — leaves it.
+    ///
+    /// A passing store keeps nothing: its live state is another's, and the scratch
+    /// every store sharing it wrote over.
     pub fn commit_wave(&mut self) {
+        if self.passing {
+            for slot in &mut self.slots {
+                slot.advanced = false;
+            }
+            self.open = false;
+            return;
+        }
         // An exchange inside a step is not one an undo can take back.
         if self.slots.iter().any(|s| s.advanced) {
             self.break_step();
