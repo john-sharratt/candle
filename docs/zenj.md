@@ -806,7 +806,11 @@ research agree on:
   bar by bar with each beat's verdict. Entry points fall every four bars and on every phrase, up to the arrival — or, with no
   sound read, the end of the intro. Warming up, the earliest clean point is taken,
   the track's whole lead-in under the outro; at the peak (the night's target energy 0.7 or more)
-  the latest, the shortest run to where the track arrives. A silent lead-in is never looped. With no
+  the latest, up to where the track is loud — its first eight bars at 75% of its loudest — or its
+  voice comes in, whichever is sooner: a club mix may hold a pad a minute before its energy. Of the
+  286 loud songs (energy 0.7 or more, 118 BPM or more), half are strong within 13 s of playing alone
+  and nine in ten within 55 s; to the first arrival it was 26 s and 87 s (measured 2026-12-26). A
+  silent lead-in is never looped. With no
   sound read, a point inside the intro counts as clean. A track with no clean point enters at the
   last phrase before it arrives with its mids turned out for the loop, which takes its voice and its
   melody down and leaves its drums. The mid EQ, and not rekordbox's stems: STEMS is not available for

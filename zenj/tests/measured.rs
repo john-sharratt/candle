@@ -187,3 +187,40 @@ fn every_special_way_has_its_pairs() {
     println!("{} songs: {possible:?}", songs.len());
     assert!(possible.iter().all(|(_, n)| *n >= 100), "{possible:?}");
 }
+
+/// How long, in seconds, after a blend of `len` beats lets `t` in, its first
+/// eight bars at `full` of its loudest or more begin; none for a track with
+/// no such bars.
+fn until_strong(t: &Profile, len: u32, full: f32) -> Option<f64> {
+    let e = entry(t, len, 0.9);
+    let alone = e.at + len - e.held();
+    let strong = (0..4096u32)
+        .step_by(16)
+        .find(|&b| b + 32 > alone && t.sound.strength(b, b + 32).is_some_and(|s| s >= full))?;
+    Some(f64::from(strong.saturating_sub(alone)) * t.grid.ms_per_beat() / 1000.0)
+}
+
+/// **The energy is in soon after a blend at the peak**: half the loud songs
+/// are strong within fifteen seconds of playing alone, nine in ten within a
+/// minute.
+#[test]
+fn the_energy_is_in_soon_after_a_blend() {
+    let lib = measured_tracks();
+    let mut waits: Vec<(f64, &str)> = lib
+        .iter()
+        .filter(|t| t.energy >= 0.7 && t.grid.bpm >= 118.0)
+        .filter_map(|t| Some((until_strong(t, 64, 0.75)?, t.title.as_str())))
+        .collect();
+    waits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let n = waits.len();
+    println!(
+        "{n}: median {:.0}, p75 {:.0}, p90 {:.0}",
+        waits[n / 2].0,
+        waits[n * 3 / 4].0,
+        waits[n * 9 / 10].0
+    );
+    for (w, t) in waits.iter().rev().take(12) {
+        println!("{w:.0} {t}");
+    }
+    assert!(waits[n / 2].0 < 15.0 && waits[n * 9 / 10].0 < 60.0);
+}

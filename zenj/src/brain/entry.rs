@@ -5,8 +5,9 @@
 //! the track arrives as the blend ends.
 //!
 //! The night decides between clean points. Warming up, the earliest: the
-//! track's whole lead-in under the outro. At the peak, the latest: the
-//! shortest run to where the track arrives, the energy straight in. A silent
+//! track's whole lead-in under the outro. At the peak, the latest, up to
+//! where the track is loud or its voice comes in: a club mix may hold a pad a
+//! minute before its energy, and that minute is passed over. A silent
 //! lead-in is never looped. A track with no clean point enters at the last
 //! phrase before it arrives with its mids turned out for the loop, which
 //! leaves its drums clean wherever it is.
@@ -87,6 +88,21 @@ fn arrival(to: &Profile, from: u32, len: u32) -> u32 {
         .unwrap_or(from + len)
 }
 
+/// How strong eight bars are, of the track's loudest, when its energy is in.
+const STRONG: f32 = 0.75;
+
+/// Where the energy of `to` comes in: its first eight bars at [`STRONG`] or
+/// more, from a phrase it starts, or its voice when that is sooner — nobody
+/// skips a singer; none when its sound is not known.
+fn energy_in(to: &Profile) -> Option<u32> {
+    let strong = |p: &&Phrase| {
+        let s = to.sound.strength(p.start, p.start + 2 * GRID);
+        s.is_some_and(|s| s >= STRONG)
+    };
+    let at = to.phrases.iter().find(strong)?.start;
+    Some((0..at).find(|&b| to.sound.sings(b)).unwrap_or(at))
+}
+
 /// Whether `beats` from `at` make a clean loop: by the sound when it is
 /// known, else by lying in the intro with nobody singing.
 fn clean(to: &Profile, at: u32, beats: u32) -> bool {
@@ -105,7 +121,11 @@ fn clean(to: &Profile, at: u32, beats: u32) -> bool {
 /// The entry for `to` into a blend `len` beats long, with the night's target
 /// energy at `night`.
 pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
-    let limit = arrival(to, 0, len);
+    let first = arrival(to, 0, len);
+    let limit = match night >= PEAK {
+        true => energy_in(to).map_or(first, |x| x.max(first)),
+        false => first,
+    };
     let mut points: Vec<u32> = (0..limit).step_by(GRID as usize).collect();
     // On a bar: a song that opens on a pickup has its intro mapped from a
     // beat within one.
@@ -394,6 +414,44 @@ mod tests {
         let t = sounding(&[(FULL, 3), (DRUMS, 17), (FULL, 1), (DRUMS, 43)]);
         let e = entry(&t, 32, 0.5);
         assert_eq!((e.at, e.beats, e.mids_out), (16, 4, false), "{e:?}");
+    }
+
+    /// **At the peak the energy comes straight in**: a long bare opening with
+    /// a pad early in it is passed over for the last clean bars before the
+    /// song is loud; warming up it is all played, and a voice is never
+    /// skipped.
+    #[test]
+    fn a_bare_opening_is_passed_over_at_the_peak() {
+        const BARE: BeatSound = BeatSound {
+            low: 40,
+            mid: 15,
+            high: 25,
+            held: 8,
+        };
+        const PAD: BeatSound = BeatSound {
+            low: 20,
+            mid: 45,
+            high: 10,
+            held: 45,
+        };
+        let mut t = track(
+            "t",
+            128.0,
+            "8A",
+            0.9,
+            512,
+            &[(PhraseKind::Intro, 0, 192), (PhraseKind::Chorus, 192, 512)],
+        );
+        let mut beats = vec![BARE; 32];
+        beats.resize(64, PAD);
+        beats.resize(192, BARE);
+        beats.resize(512, FULL);
+        t.sound = Sound::from_beats(beats);
+        assert_eq!(entry(&t, 32, 0.5).at, 0);
+        assert_eq!(entry(&t, 32, PEAK).at, 176);
+        let ms = |b: u32| (f64::from(b) * t.grid.ms_per_beat() + t.grid.first_beat_ms) as u32;
+        t.sound = t.sound.clone().sung(&[(ms(100), ms(120))], &t.grid);
+        assert!(entry(&t, 32, PEAK).at < 100);
     }
 
     /// **No clean point turns the mids out**: full all the way to the arrival
