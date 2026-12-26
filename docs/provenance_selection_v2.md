@@ -540,7 +540,8 @@ For a content token `t` (query) and a question token `j` (key), at layer `l` and
 >
 > **In production** (§9.10, the sweep of §10.1): T = 8 (`lse ×8`), L47's heads alone, every
 > question key's density averaged, standardised across the shortlist, joined with phase 1's
-> score at weight 0.5 and the sum's z cut at **τ = 0**, which keeps about half the shortlist.
+> score at weight 0.5 and the sum's z cut at **τ = 0**, which keeps about half the shortlist —
+> and phase 1's best **30** beside them, whatever phase 2 read (`CUT_SPARES`, §6.6).
 
 The reading that worked for forward attention was **per key, hard, and free of length**
 (attention §3, §3.1). Mirrored, for question key `j` and file `f`, over the file's content
@@ -657,6 +658,29 @@ large wrong file ranked just above the answer can take the budget's room (hit ma
 32 K). Phase 3 reads the sections phase 2 ranked high and places sections in its order until the
 budget is full.
 
+**What the cut cost once the range was filled by section** (BlackWorld, 2026-12-27;
+`candle-conversation/examples/experience_arms`, `--cut`). The cut was tuned at openings, under a
+57,344-token budget. At 180,224 tokens, filled a section of each file at a time, a file it drops
+frees no place: it gives the others a later section. 348 windows of 49 calibration conversations,
+almost all of them taken inside the reasoning, each placed again under a looser cut. *Opened* is
+the share placed of the files the conversation went on to open with a tool, which selection had
+not given it; *depth*, the share still placed of the sections it had placed of the files that
+window attended to. Errors are with a conversation the unit.
+
+| Cut | Opened | Over today's | Depth | Files | Tokens |
+|---|---|---|---|---|---|
+| at 0 | 8.9% | | 100% | 23.6 | 177,079 |
+| at −0.5 | 11.5% | +2.6 ± 1.1 | 77% | 33.2 | 178,201 |
+| at −1 | 15.3% | +6.4 ± 1.7 | 69% | 40.6 | 178,427 |
+| none | 16.6% | +7.7 ± 1.8 | 65% | 47.4 | 178,594 |
+| at 0, phase 1's best 10 spared | 10.6% | +1.7 ± 1.0 | 96% | 25.7 | 177,236 |
+| at 0, phase 1's best 20 spared | 13.2% | +4.3 ± 1.4 | 89% | 29.8 | 177,606 |
+| **at 0, phase 1's best 30 spared** | **15.3%** | **+6.4 ± 1.7** | **80%** | 35.0 | 177,975 |
+
+Sparing phase 1's best 30 gains what a cut at −1 does and keeps more of the depth.
+Chosen on those 49, it was read again on the eight conversations that ended after, 55 windows:
+26.6% opened against 18.8%, **+7.8 ± 2.7**, with 85% of the depth.
+
 ## 7. Fusion
 
 **As built, the phases are joined on the host, by standardised scores, not fused by rank on the
@@ -666,7 +690,7 @@ and no device-side ranking. The host reads back each phase's raw readings and co
   candidates, the exact value weighted 2, the best 50 (`exact::joined_scores`);
 - **the cut**: the reverse score and phase 1's joined score, each standardised over the
   shortlist, the joined weighted 0.5, the sum standardised again and cut at 0
-  (`formulas::cut_scores`);
+  (`formulas::cut_scores`), phase 1's best 30 kept whatever they read;
 - **the order**: the forward score, plus the cut score weighted 0.5, less the file's size (its
   tokens' log) weighted 0.5, each standardised over the kept files (`formulas::order_scores`);
 - **the fill**: sections placed in that order, in rounds, into the budget
@@ -1134,7 +1158,7 @@ is made resident in the gallery for it.
   questions run in groups whose accumulators stay within 16 M elements (about 16 questions),
   phases 2 and 3 a group at a time.
 - Phase 3: on the card (§9.11), over **the sections of each question's files the cut keeps**, and
-  of phase 1's best `lock_reserve` (`place::phase3_files`) — every file placement reads a forward
+  of phase 1's best `lock_reserve` and `cut_spares` (`place::phase3_files`) — every file placement reads a forward
   score of, and no other, so placement is what it would be were every shortlisted section read.
   Each section's L43 K pages come from the host's cache, or from its stored K chunk records of
   L43, read as `vfs_events` and `blob` read (the owner makes one short call to say where they

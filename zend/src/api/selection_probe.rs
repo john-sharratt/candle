@@ -65,6 +65,9 @@ pub struct SelectionProbeReq {
     /// alone.
     #[serde(default)]
     pub order_prior: Option<f32>,
+    /// Phase 1's best this many files kept whatever phase 2 reads of them.
+    #[serde(default)]
+    pub cut_spares: Option<usize>,
     /// The weight of a file's size taken from phase 3's order.
     #[serde(default)]
     pub order_size: Option<f32>,

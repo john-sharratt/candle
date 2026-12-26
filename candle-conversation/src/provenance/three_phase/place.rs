@@ -197,7 +197,10 @@ fn phase2_cut(dump: &Dump, pool: &Pool, reverse: &[SectionAttn], dials: &Dials) 
         dials.cut_prior,
     );
     let mut kept_at = cut(&z, dials.cut_tau);
-    kept_at.extend((0..shortlist.len()).filter(|&i| pool.spared.contains(&shortlist[i])));
+    kept_at.extend(
+        (0..shortlist.len())
+            .filter(|&i| i < dials.cut_spares || pool.spared.contains(&shortlist[i])),
+    );
     kept_at.sort_unstable();
     kept_at.dedup();
     Cut {
@@ -410,7 +413,7 @@ mod tests {
     /// 0 for the rest, phase-3 per-key values of 0, 1, 2, 0, 1, 2. The dials
     /// are production's under a budget of 57,344, which the 20,000- and
     /// 40,000-token files do not both fit: what is placed is the order's, not
-    /// the production budget's.
+    /// the production budget's; and phase 1 spares none the cut.
     fn six_files() -> (Dump, QuestionDump, Dials) {
         let tokens = [10u32, 20_000, 40_000, 10, 10, 10];
         let dump = Dump {
@@ -462,6 +465,7 @@ mod tests {
         };
         let base = Dials {
             budget: 57_344,
+            cut_spares: 0,
             ..Dials::production()
         };
         (dump, q, base)
@@ -575,6 +579,17 @@ mod tests {
         assert_eq!(p.order, vec![1, 2, 0]);
         assert_eq!(p.placed, vec![1, 0]);
 
+        // Phase 1's best three spared the cut: file 0 is kept beside the two
+        // it stood for, and phase 3 orders all three.
+        let spares = Dials {
+            cut_spares: 3,
+            ..base.clone()
+        };
+        let p = place(&dump, &q, &spares);
+        assert_eq!(p.kept, vec![1, 2, 0]);
+        assert!(p.placed.contains(&0));
+        assert!(p.spared.is_empty());
+
         // Phase 3 reads the files the cut keeps and the reserve, and no
         // other: placement from their forward data alone is placement from
         // every file's, under each setting above.
@@ -583,6 +598,7 @@ mod tests {
             (&base, vec![1, 2]),
             (&reserved, vec![1, 2]),
             (&three, vec![0, 1, 2]),
+            (&spares, vec![0, 1, 2]),
         ] {
             let read = phase3_files(
                 &dump,

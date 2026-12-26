@@ -13,6 +13,7 @@ use candle_conversation::provenance::three_phase::dump::Dump;
 use candle_conversation::provenance::three_phase::place::{place, shortlist};
 use candle_conversation::provenance::three_phase::recurse::Step;
 use candle_conversation::provenance::three_phase::run::Captured;
+use clap::ValueEnum;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -36,6 +37,25 @@ struct Named {
 struct Read {
     conversations: Vec<Conversation>,
     sections: Vec<Named>,
+}
+
+/// What a record says its reasoning made use of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Label {
+    /// What it opened or searched out with a tool, which selection had not placed.
+    Found,
+    /// That, and what it attended to in the range. Some sections draw attention
+    /// whatever is asked, so this counts files no question needed.
+    Used,
+}
+
+impl Label {
+    fn of(self, r: &ExperienceRecord) -> Vec<u64> {
+        match self {
+            Label::Found => r.found.clone(),
+            Label::Used => r.used().map(|s| s.0).collect(),
+        }
+    }
 }
 
 /// One window asked.
@@ -65,7 +85,44 @@ pub struct Set {
     pub asked: Vec<Asked>,
 }
 
-pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
+/// The files each captured window's reasoning attended to in its range, in the
+/// order of [`Set::steps`] and as [`Set::files`]' indices, which the sections name
+/// first.
+pub fn attended(set: &Path) -> anyhow::Result<Vec<BTreeSet<u32>>> {
+    let read: Read = serde_json::from_slice(&fs::read(set)?)?;
+    let mut at: HashMap<&str, u32> = HashMap::new();
+    let of: HashMap<u64, u32> = read
+        .sections
+        .iter()
+        .map(|s| {
+            let next = at.len() as u32;
+            (s.key, *at.entry(s.path.as_str()).or_insert(next))
+        })
+        .collect();
+    Ok(read
+        .conversations
+        .iter()
+        .flat_map(|c| c.turns.iter().flat_map(|t| &t.records))
+        .filter(|r| r.capture.is_some())
+        .map(|r| {
+            r.hits
+                .iter()
+                .filter(|h| h.used)
+                .filter_map(|h| of.get(&h.section).copied())
+                .collect()
+        })
+        .collect())
+}
+
+/// The set, its steps teaching what `taught` says each used, its questions asked for
+/// what `needed` says the rest of their conversation did.
+pub fn load(
+    set: &Path,
+    windows: &Path,
+    dumps: &Path,
+    taught: Label,
+    needed: Label,
+) -> anyhow::Result<Set> {
     let read: Read = serde_json::from_slice(&fs::read(set)?)?;
     let mut files: Vec<String> = Vec::new();
     let mut at: HashMap<String, u32> = HashMap::new();
@@ -90,6 +147,7 @@ pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
         out
     };
     let mut steps = Vec::new();
+    let mut wanted: Vec<Vec<u32>> = Vec::new();
     let mut captured = Vec::new();
     let mut names: Vec<(u64, u64, bool)> = Vec::new();
     let mut standing: Vec<BTreeSet<u32>> = Vec::new();
@@ -105,8 +163,9 @@ pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
                 conversation: c.timeline,
                 place: place as u32,
                 stood: distinct(&mut r.reading.iter().copied()),
-                used: distinct(&mut r.used().map(|s| s.0)),
+                used: distinct(&mut taught.of(r).into_iter()),
             });
+            wanted.push(distinct(&mut needed.of(r).into_iter()));
             names.push((c.timeline, name, r.window.part == SpanPart::User));
             standing.push(
                 distinct(&mut r.standing.iter().map(|&(s, _)| s))
@@ -118,7 +177,7 @@ pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
     // What each step's conversation still went on to use from it.
     let mut ahead: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); steps.len()];
     for i in (0..steps.len()).rev() {
-        let mut set: BTreeSet<u32> = steps[i].used.iter().copied().collect();
+        let mut set: BTreeSet<u32> = wanted[i].iter().copied().collect();
         if let Some(next) = steps
             .get(i + 1)
             .filter(|n| n.conversation == steps[i].conversation)

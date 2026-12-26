@@ -431,25 +431,32 @@ scored over hundreds of records in minutes **[E]**, beside the conversations.
 **Losers are removed**, not left behind a switch. The arms belong to the harness. Production
 has one path.
 
-### 8.7 First readings
+### 8.7 What the first set said
 
-**[Measured]** on five pilot conversations, 105 windows (BlackWorld, 2026-12-27;
-`candle-conversation/examples/experience_arms`). Too few to choose an arm by, enough to
-choose what is worth trying:
+**[Measured]** on 49 conversations, 348 windows (BlackWorld, 2026-12-27;
+`candle-conversation/examples/experience_arms`): a task each, drawn from the code's own map.
 
-- **The phases throw out what a walk brings.** Of 255 files the conversations went on to
-  need and phase 1 had not listed, put into its pool by hand, the question's own cut kept
-  20%. Spared the cut, all were placed, and not one direct file was lost to them: a range
-  has room for a section more of a few files. So arm **B3** is the design: what the walk
-  finds is spared phase 2 and ordered by phase 3. And nothing is swapped out (**C2**):
-  there was nothing to gain by it.
-- **Of what a conversation goes on to need, the three phases place about a sixth** at a
-  given window. That is the room there is.
-- **The most used files alone beat the walk here.** Five conversations about neighbouring
-  code share their centre, and naming it is enough. An arm has to beat that on a set wide
-  enough to have no centre, so it stands in every comparison (`popular`).
-- **A window's mean signature row finds as well as its rows one by one**, so likeness is
-  read on the host in milliseconds (`three_phase/likeness.rs`).
+- **What a window attends to is not what its question needed.** One design document was
+  "used" by all 49 conversations, whatever they were about, and a handful of files by a third
+  of them. Scored by that, naming the five most used files matched every walk, and both looked
+  like ten points of recall. The label that says something is what the conversation **went on
+  to open with a tool**, which selection had not given it: 235 over the 164 windows that had
+  any.
+- **By that label the walk finds nothing yet**: 0 to 3 of the 235, as a random draw does. No
+  arm has won, so none is live.
+- **Why: the set does not cover the code.** Of 95 files these conversations opened, 6 were
+  opened by any other. A walk can only find what some conversation has reached. That share is
+  what to watch as conversations accumulate, and it can be read before any arm is scored.
+- **The question's cut was the loss within reach.** Of the needed files phase 1 had already
+  listed, phase 2 threw out near half. Sparing phase 1's best 30 is worth 6.4 ± 1.7 points of
+  what was opened, and 7.8 ± 2.7 on eight later conversations. It is in production
+  (`docs/provenance_selection_v2.md` §6.6).
+- **What a walk finds must be spared too.** Needed files put into the pool by hand are kept
+  7% of the time by the cut, and 99% spared it. So arm **B3** is the design.
+- **Six at a time, briefly.** A conversation deep in a tool loop holds some 3 GB of the card,
+  and past what the decodes can carry selection stops being run at all
+  (`decode_floor_holds_after`), so a wide set of long conversations records nothing. Four wide,
+  a question each and closed after six minutes, gave 40 an hour.
 
 ## 9. Building it while the conversations run
 

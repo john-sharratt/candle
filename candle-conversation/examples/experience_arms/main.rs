@@ -9,6 +9,7 @@
 //! placed, no window reading its own conversation.
 
 mod ceiling;
+mod cut;
 mod data;
 mod likeness;
 mod score;
@@ -18,6 +19,7 @@ use std::path::PathBuf;
 use clap::Parser;
 
 use candle_conversation::provenance::three_phase::recurse::Walk;
+use data::Label;
 use likeness::Reading;
 use score::{Arm, Gains, Scored};
 
@@ -32,11 +34,33 @@ struct Args {
     /// How two windows are read against each other.
     #[arg(long, value_enum, default_value = "tokens")]
     likeness: Reading,
+    /// What a step teaches.
+    #[arg(long, value_enum, default_value = "used")]
+    taught: Label,
+    /// What a question is scored by.
+    #[arg(long, value_enum, default_value = "found")]
+    needed: Label,
+    /// Write every window's phase 1 pool here, and stop: what `cut`'s dumps are to
+    /// have phase 3 read.
+    #[arg(long)]
+    pools: Option<PathBuf>,
+    /// Dumps with the whole pool read forward: what a looser cut places, and stop.
+    #[arg(long)]
+    cut: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
     let args = Args::parse();
-    let set = data::load(&args.set, &args.windows, &args.dumps)?;
+    if let Some(out) = &args.pools {
+        return cut::write_pools(&args.dumps, out);
+    }
+    let set = data::load(
+        &args.set,
+        &args.windows,
+        &args.dumps,
+        args.taught,
+        args.needed,
+    )?;
     println!(
         "{} conversations, {} windows, {} asked, {} files",
         set.conversations,
@@ -44,6 +68,9 @@ fn main() -> anyhow::Result<()> {
         set.asked.len(),
         set.files.len()
     );
+    if let Some(dumps) = &args.cut {
+        return cut::print(&set, &data::attended(&args.set)?, dumps);
+    }
     let alike = likeness::matrix(&set.windows, args.likeness);
     let mut arms = vec![Arm::floor()];
     for (name, by_words, by_files) in [
