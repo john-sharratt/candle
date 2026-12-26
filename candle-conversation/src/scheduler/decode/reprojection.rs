@@ -14,8 +14,9 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::scheduler::section_heads::Layout;
 use crate::scheduler::{ReprojectFront, ReprojectInFlight};
-use crate::tuning::projection::{cooloff_of, COOLOFF_PCT};
+use crate::tuning::projection::{cooloff_of, layout_rest, COOLOFF_PCT};
 
 impl Scheduler {
     /// Log the expert-pipeline cost of one gap-fill wave as a before/after
@@ -103,6 +104,31 @@ impl Scheduler {
             .wait(share, cooloff_of(self.decode_priority_or_high(view)))
     }
 
+    /// Of `relayouts`, those whose slot has stood its rest since it was last
+    /// laid out ([`layout_rest`]); the rest are queued again. Only a live
+    /// decode rests: a played-back turn's layouts fall where its recording's
+    /// did.
+    fn rested(&mut self, relayouts: Vec<SequenceId>) -> Vec<SequenceId> {
+        let rest = layout_rest();
+        let (due, waiting): (Vec<SequenceId>, Vec<SequenceId>) =
+            relayouts.into_iter().partition(|v| {
+                let live = self
+                    .active_decodes
+                    .get(v)
+                    .is_some_and(|d| !d.finished && d.recorded_reply.is_none());
+                let laid = self
+                    .turn_views
+                    .get(v)
+                    .and_then(|view| self.slot_projection_state.get(&view.parent_id))
+                    .and_then(|slot| slot.laid_at);
+                !live || laid.is_none_or(|at| at.elapsed() >= rest)
+            });
+        for view in waiting {
+            Self::queue_reprojection(&mut self.pending_relayouts, view);
+        }
+        due
+    }
+
     /// Drain the queue of views whose decoded count crossed an
     /// `every_n_tokens` boundary, as one batch (`reproject_batch`).
     ///
@@ -116,6 +142,8 @@ impl Scheduler {
     /// turns that come due meanwhile share one batch. It runs once its most
     /// impatient turn's wait is up (`Self::patience`).
     pub(in super::super) fn drain_pending_reprojections(&mut self) {
+        // What the last step read on its way is held before anything is laid out.
+        self.land_heads();
         if self.pending_reprojections.is_empty() && self.pending_relayouts.is_empty() {
             return;
         }
@@ -138,6 +166,12 @@ impl Scheduler {
             .into_iter()
             .filter(|v| !pending.contains(v))
             .collect();
+        // What a decoding turn's layout brings rides the next step first, and a
+        // re-layout rests a while from the last.
+        let relayouts = self.rested(relayouts);
+        let through = self.heads_through();
+        let pending = self.board_heads(pending, &through, Layout::Whole);
+        let relayouts = self.board_heads(relayouts, &through, Layout::Range);
 
         // Phase 1 — prepare each view: provenance scan + projection + tier elevate +
         // inject the sealed prefix + build the gap-fill descriptor. Removes the
@@ -336,6 +370,7 @@ impl Scheduler {
 
         // Phase 3 — complete each view: finish (deferred user + restore tail) +
         // carve the new view + re-key. Independent per view.
+        self.step_census.laid_out();
         for inflight in inflights {
             let view_id = inflight.view_id;
             if let Err(e) = self.reproject_view_complete(inflight, glue_ms) {

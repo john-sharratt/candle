@@ -12,10 +12,23 @@
 use super::*;
 use candle::DeviceLocation;
 use candle_nn::kv_cache::{region_stats, span_partition, vram_bands, REGION_BYTES};
+use candle_transformers::models::expert_lre::PipelineStats;
 
 use crate::tuning::{mode, Mode};
 
 impl Scheduler {
+    /// The expert pipeline's counters as its thread last published them, read
+    /// without waiting for it. The settled read
+    /// ([`ManagedBatchedModel::expert_stats`]) waits for that thread to serve
+    /// every queued layer, and so for the device to reach the last forward's
+    /// end: asked for the two-second reports, up to two seconds a minute of the
+    /// wave thread (BlackWorld, 2026-12-26), for counters a step fresher.
+    pub(super) fn published_expert_stats(&self) -> Option<PipelineStats> {
+        self.model
+            .expert_stats_shared()
+            .map(|shared| PipelineStats::snapshot(&shared))
+    }
+
     /// Publish what admission and the background phases are doing
     /// (`admission_view`): read from what the scheduler holds, once a window.
     fn publish_admission_view(&self) {
@@ -106,8 +119,7 @@ impl Scheduler {
             ),
             _ => (None, None),
         };
-        // One read for the window: it settles the pipeline thread.
-        let expert_stats = self.model.expert_stats();
+        let expert_stats = self.published_expert_stats();
         let resident_experts = expert_stats
             .as_ref()
             .map_or(0, |s| s.resident_vram_bytes as u64);

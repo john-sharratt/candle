@@ -1097,8 +1097,10 @@ writes exists:
   path captures no CUDA graph, so nothing is invalidated by a new table.
 - **Placement is in place.** A change is a splice of the slot's tables, not a
   reprojection's choice of the slot. As built (`scheduler/section_relayout.rs`)
-  a step's change is laid out at the next wave from the segments the slot was
-  last assembled from, the range rewritten from the files set's scope
+  a step's change is laid out from the segments the slot was last assembled
+  from, once the slot has stood 500 ms since it was last laid out
+  (`projection.layout_rest_ms`) and the new sections' heads have ridden a step
+  (`docs/section_scaffold.md` §3.4), the range rewritten from the files set's scope
   (`files_relayout`): no probe, no scan, no projection. The rebuild is the
   reprojection's own (`reproject_rebuild`): the turn's tail captured, the
   pieces before the range kept, the range spliced in where it changed, the

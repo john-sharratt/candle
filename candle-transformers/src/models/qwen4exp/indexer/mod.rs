@@ -49,7 +49,7 @@ use super::rows_matmul::rows_matmul_t;
 use super::spec::SpecCapture;
 use crate::models::decode_diag::{self, RawSelection};
 use crate::models::delta_net::mix::SeqSpan;
-use crate::models::delta_net::RecurrentCompaction;
+use crate::models::delta_net::{RecurrentCompaction, TIMELINE_ROWS};
 use crate::models::operand_guard::{expect_dense, expect_dense_dtype};
 use crate::models::profile::gpu_span;
 use crate::models::qsa_selection::QsaSelection;

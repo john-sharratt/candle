@@ -2109,8 +2109,9 @@ forward path (`strata_bench`).
   thirty-two tiles into one 262-row tile, so the bound is 150.5 MB
   (`a_fresh_deep_chunk_prices_one_score_tile`), where the turn's first chunk
   scores through the paged tables in kilobytes. The score
-  buffer itself is carved per **run** of the wave's spans — bulk prompt chunks
-  together, decode and verify rows together (`indexer::score_runs`) — each as
+  buffer itself is carved per **run** of the wave's spans — spans of a prompt's
+  rows, more than eight, together, decode and verify rows together
+  (`indexer::score_runs`) — each as
   wide as its own deepest row. One width for the wave priced a chunk's thousands
   of rows at the candidates of whatever deep decode row rode beside it: an
   8,202-row wave carved 78,939 columns, 2.6 GB on every attention layer's phase,

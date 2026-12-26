@@ -18,17 +18,31 @@
 //! [`ResidentTable::publish`]); a reader copies a row only once it is
 //! published, and a gather that reads a row the background reader claimed
 //! first uses its own copy and writes nothing.
+//!
+//! **Written, it is locked in RAM** (`ple_lock`): its rows are touched too
+//! rarely for the OS to leave them there by itself.
+//!
+//! **A wide gather copies its rows side by side.** Hashed rows fall one to a
+//! page, so each copy waits on memory the last one did not touch. The rows are
+//! independent, so past [`SPLIT_ROWS`] they are copied by as many threads as
+//! the pool has.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use candle::Result;
+use rayon::prelude::*;
 
 use super::ple_cache::{PleCacheStats, PleRowFetch, PleRows};
+use super::ple_lock::hold_in_ram;
 use super::ple_misses::Misses;
 
 /// Bytes the background reader reads in one go.
 const FILL_BYTES: usize = 64 << 20;
+
+/// Rows one task of a wide gather copies; a gather of no more, a decode step's,
+/// is copied where it stands.
+const SPLIT_ROWS: usize = 128;
 
 /// Bit `i` of a bitmap of words.
 fn bit(words: &[AtomicU64], i: usize) -> (&AtomicU64, u64) {
@@ -125,6 +139,26 @@ impl<F: PleRowFetch> ResidentTable<F> {
         unsafe { std::slice::from_raw_parts(self.bytes.add(row * rb), rb) }
     }
 
+    /// Copy the rows of `ids` that are written into `out`, each at its place;
+    /// the places of those that are not.
+    fn copy_held(&self, ids: &[u32], out: &mut [u8]) -> Vec<usize> {
+        let rb = self.record_bytes;
+        let mut unread = Vec::new();
+        for (at, (&id, dst)) in ids.iter().zip(out.chunks_exact_mut(rb)).enumerate() {
+            match self.is_ready(id as usize) {
+                true => dst.copy_from_slice(self.row(id as usize)),
+                false => unread.push(at),
+            }
+        }
+        unread
+    }
+
+    /// Keep the table's pages in RAM.
+    fn lock(&self) -> Result<()> {
+        // SAFETY: `bytes` is this table's own allocation of that many bytes.
+        unsafe { hold_in_ram(self.bytes, self.rows * self.record_bytes) }
+    }
+
     /// Rows held, of the table's.
     pub fn held(&self) -> usize {
         self.ready
@@ -161,17 +195,23 @@ impl<F: PleRowFetch> PleRows for ResidentTable<F> {
         let rb = self.record_bytes;
         out.clear();
         out.resize(ids.len() * rb, 0);
+        if let Some(id) = ids.iter().find(|&&id| id as usize >= self.rows) {
+            candle::bail!("ple: row {id} past the {}-row table", self.rows);
+        }
         let mut missing = Misses::default();
-        for (pos, &id) in ids.iter().enumerate() {
-            let row = id as usize;
-            if row >= self.rows {
-                candle::bail!("ple: row {id} past the {}-row table", self.rows);
+        let unread: Vec<Vec<usize>> = match ids.len() > SPLIT_ROWS {
+            true => ids
+                .par_chunks(SPLIT_ROWS)
+                .zip(out.par_chunks_mut(SPLIT_ROWS * rb))
+                .map(|(ids, out)| self.copy_held(ids, out))
+                .collect(),
+            false => vec![self.copy_held(ids, out)],
+        };
+        for (chunk, unread) in unread.into_iter().enumerate() {
+            for at in unread {
+                let pos = chunk * SPLIT_ROWS + at;
+                missing.note(pos, ids[pos]);
             }
-            if self.is_ready(row) {
-                out[pos * rb..(pos + 1) * rb].copy_from_slice(self.row(row));
-                continue;
-            }
-            missing.note(pos, id);
         }
         // A repeat of a row this gather reads is served by that read.
         let misses = missing.ids.len();
@@ -209,12 +249,23 @@ pub fn fill_in_background<F: PleRowFetch + 'static>(table: Arc<ResidentTable<F>>
         .spawn(move || {
             let t = std::time::Instant::now();
             match table.fill() {
-                Ok(()) => tracing::info!(
-                    rows = table.rows,
-                    mib = (table.rows * table.record_bytes) >> 20,
-                    ms = t.elapsed().as_millis() as u64,
-                    "ple: the whole table is held in RAM"
-                ),
+                Ok(()) => {
+                    let mib = (table.rows * table.record_bytes) >> 20;
+                    match table.lock() {
+                        Ok(()) => tracing::info!(
+                            rows = table.rows,
+                            mib,
+                            ms = t.elapsed().as_millis() as u64,
+                            "ple: the whole table is held in RAM, locked"
+                        ),
+                        Err(e) => tracing::warn!(
+                            rows = table.rows,
+                            mib,
+                            "ple: the whole table is read, but its pages are not locked and \
+                             the OS may take them back: {e}"
+                        ),
+                    }
+                }
                 Err(e) => tracing::warn!(
                     held = table.held(),
                     rows = table.rows,
@@ -298,6 +349,24 @@ mod tests {
             }
         );
         assert!(t.gather(&[300], &mut out).is_err(), "past the table");
+    }
+
+    /// **A gather past [`SPLIT_ROWS`] reads as one that is not**: every row in
+    /// its place, held or read now, a repeat across two tasks read once.
+    #[test]
+    fn a_wide_gather_lays_every_row_in_its_place() {
+        let t = table(1000, 4);
+        let mut out = Vec::new();
+        t.gather(&[3, 501], &mut out).unwrap();
+        let ids: Vec<u32> = (0..2 * SPLIT_ROWS as u32 + 5)
+            .map(|i| i * 7 % 256)
+            .collect();
+        t.gather(&ids, &mut out).unwrap();
+        for (i, (row, id)) in out.chunks(4).zip(&ids).enumerate() {
+            assert_eq!(row, &[*id as u8; 4][..], "row {i}");
+        }
+        assert_eq!(t.held(), 257, "256 rows gathered wide and row 501");
+        assert_eq!(t.fetch.reads.lock().unwrap().len(), 257, "each read once");
     }
 
     /// **A fill running beside gathers leaves every row its own bytes.**

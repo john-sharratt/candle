@@ -163,6 +163,20 @@ out — is computed by composing the source's and the destination's maps into
 `(source row, destination row, length)` copies. No buffer is ever reordered in
 place and no intermediate is built to reorder through.
 
+## 4.1 The short spans' attention is a launch of its own
+
+A verify block or a static run is a few rows over a whole conversation, and the
+prefill kernel serves a launch of only such spans by fanning each row's walk of
+its history over up to 64 shards. The fan-out is the launch's, set by its widest
+span: beside a prompt's rows the grid is full, nothing is split, and one block
+walks a deep row's selection alone. So qwen4exp launches the short spans that
+lead a wave's prefill rows apart from the longer ones behind them
+(`qwen4exp/prefill_groups.rs`), each group its own slice of the layer's
+selection, its output combined into its own rows of the residual. Measured on
+BlackWorld (2026-12-26, a conversation at 360K positions, 10 attention layers):
+10.6 ms a layer in a step that carried 400 rows of a prompt in the same launch,
+0.9 ms in a step that carried none.
+
 ## 5. What this replaced
 
 The residual between forwards used to be a session-held pool of

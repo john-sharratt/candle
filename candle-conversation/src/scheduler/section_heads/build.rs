@@ -85,6 +85,16 @@ pub(super) enum Unmade {
     Fault(ConversationError),
 }
 
+impl Unmade {
+    /// As the error it is, for a read with no later pass to wait for room.
+    pub(super) fn into_error(self) -> ConversationError {
+        match self {
+            Unmade::NoRoom(why) => ConversationError::Channel(why),
+            Unmade::Fault(e) => e,
+        }
+    }
+}
+
 impl From<candle::Error> for Unmade {
     fn from(e: candle::Error) -> Self {
         match waits_for_ground(&e) {
@@ -112,7 +122,8 @@ impl Scheduler {
             .iter()
             .any(|(s, r)| s.same(&substrate) && r.key == root.key);
         if !same {
-            let runs = self.head_runs.take_all();
+            let mut runs = self.head_runs.take_all();
+            runs.extend(self.head_runs.ride.take_runs());
             self.release_runs(runs);
         }
         self.head_roots
@@ -173,7 +184,7 @@ impl Scheduler {
     /// The knowledge-base sections `segments` places on `slot`, from the front
     /// of the range that `read_as` gives a head, each with the head `was` gave it
     /// if that is still held.
-    fn placed_sections(
+    pub(super) fn placed_sections(
         &self,
         slot: SequenceId,
         conversation: &Conversation,
@@ -241,6 +252,7 @@ impl Scheduler {
             return;
         }
         let began = Instant::now();
+        self.recall_heads(slot);
         let run = self.head_runs.take(slot);
         let outcome = match run {
             Some(run) if run.chain.streams().len() < RUN_SECTIONS => {
@@ -395,21 +407,10 @@ impl Scheduler {
         let mut slots: Vec<SequenceId> = Vec::new();
         let mut entering: Vec<(Conversation, u8, Vec<Placed>)> = Vec::new();
         for (slot, conversation, segments) in asks {
-            let read = self
-                .head_roots
-                .iter()
-                .find(|(s, _)| s.is(conversation))
-                .map(|(_, r)| (r.level, r.read));
-            let (Some((level, read_as)), true) = (read, self.head_runs.reads_on(*slot)) else {
+            let Some((level, entered)) = self.entering(*slot, conversation, segments) else {
                 continue;
             };
-            let was = self.heads_of(*slot);
-            let entered: Vec<Placed> = self
-                .placed_sections(*slot, conversation, segments, &was, read_as)
-                .into_iter()
-                .filter(|p| p.held.is_none())
-                .collect();
-            if !entered.is_empty() && !slots.contains(slot) {
+            if !slots.contains(slot) {
                 slots.push(*slot);
                 entering.push((conversation.clone(), level, entered));
             }
@@ -607,7 +608,7 @@ impl Scheduler {
     }
 
     /// Bring `sections` onto the card.
-    fn bring_hot(
+    pub(super) fn bring_hot(
         &mut self,
         conversation: &Conversation,
         sections: &[SectionId],

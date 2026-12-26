@@ -89,6 +89,54 @@ pub(super) fn headed(
     Ok(out)
 }
 
+/// `heads`, each its lowest layers, as one sequence a layer of a stack of
+/// `n_layers`: every head's chunks one after another, nothing on the layers
+/// above theirs. `None` for no head.
+pub(super) fn joined(
+    heads: &[Vec<SealedSequence>],
+    n_layers: usize,
+) -> Option<Vec<SealedSequence>> {
+    let of = heads.first()?.first()?;
+    Some(
+        (0..n_layers)
+            .map(|layer| {
+                let parts = || heads.iter().filter_map(|h| h.get(layer));
+                SealedSequence {
+                    chunks: parts().flat_map(|s| s.chunks.iter().cloned()).collect(),
+                    token_count: parts().map(|s| s.token_count).sum(),
+                    chunk_size: of.chunk_size,
+                    location: of.location,
+                }
+            })
+            .collect(),
+    )
+}
+
+/// `all`, what [`joined`] made of `heads`, cut back into them.
+pub(super) fn parted(
+    all: &[SealedSequence],
+    heads: &[Vec<SealedSequence>],
+) -> Vec<Vec<SealedSequence>> {
+    let mut at = vec![0; all.len()];
+    heads
+        .iter()
+        .map(|head| {
+            head.iter()
+                .zip(all)
+                .zip(&mut at)
+                .map(|((mine, all), at)| {
+                    let from = *at;
+                    *at += mine.chunks.len();
+                    SealedSequence {
+                        chunks: all.chunks[from..*at].to_vec(),
+                        ..mine.clone()
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use candle_nn::kv_cache::{ArenaLocation, SealedChunk};
@@ -163,5 +211,36 @@ mod tests {
         assert!(headed(&stored, &[layer(900, &[32, 5, 1])]).is_err());
         let two = [layer(1, &[32]), layer(2, &[32])];
         assert!(headed(&stored, &two).is_err());
+    }
+
+    /// **Heads joined for one launch come back as they were**, each its own
+    /// chunks and tokens on its own layers, and the layers above hold nothing.
+    #[test]
+    fn heads_joined_come_apart_again() {
+        own_device_frees();
+        let heads = vec![
+            vec![layer(10, &[32, 7]), layer(20, &[32, 7])],
+            vec![layer(30, &[32]), layer(40, &[32])],
+        ];
+        let all = joined(&heads, 3).expect("two heads");
+        let shape = |s: &SealedSequence| (s.chunks.len(), s.token_count);
+        assert_eq!(
+            all.iter().map(shape).collect::<Vec<_>>(),
+            [(3, 71), (3, 71), (0, 0)]
+        );
+        let back = parted(&all, &heads);
+        let gids = |h: &[SealedSequence]| -> Vec<Vec<String>> {
+            h.iter()
+                .map(|s| s.chunks.iter().map(|c| format!("{c:?}")).collect())
+                .collect()
+        };
+        for (mine, theirs) in heads.iter().zip(&back) {
+            assert_eq!(gids(mine), gids(theirs));
+            assert_eq!(
+                mine.iter().map(shape).collect::<Vec<_>>(),
+                theirs.iter().map(shape).collect::<Vec<_>>()
+            );
+        }
+        assert!(joined(&[], 3).is_none());
     }
 }

@@ -20,12 +20,14 @@
 //! - [`runs`]: the runs kept, for the next section to be read on from;
 //! - [`build`]: which run reads what;
 //! - [`prefill`]: the prefill that makes the heads;
-//! - [`times`]: where that took its time.
+//! - [`ride`]: the heads a decode step reads on its way;
+//! - [`times`]: where a read took its time.
 
 pub(super) mod build;
 pub(super) mod chain;
 pub(super) mod overlay;
 mod prefill;
+mod ride;
 pub(super) mod runs;
 pub(super) mod store;
 mod times;
@@ -35,6 +37,7 @@ use std::time::Duration;
 pub use build::HeadRead;
 pub(crate) use build::HeadRoot;
 pub(super) use chain::headed_stamp;
+pub(super) use ride::Layout;
 pub(super) use runs::HeadRuns;
 pub(super) use store::{HeadStore, PlacedHeads};
 

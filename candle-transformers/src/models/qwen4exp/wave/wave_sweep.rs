@@ -400,16 +400,6 @@ impl WaveSweep for Qwen4ExpBatched {
         #[cfg(not(feature = "cuda"))]
         let fwd_ticket: Option<candle::cuda_backend::wave_provenance::WaveTicket> = None;
 
-        // Built AFTER the span opens, so its three tables land on it. They are
-        // the wave's ragged prefill offsets — read by every layer, written once
-        // — which is the forward span's stated purpose. Nothing above needs
-        // them, so moving the construction down costs only this comment.
-        let t_pre = profile_now();
-        let prefill_headers = DecodeHeaders::Prefill(BatchedPrefillMeta::new_ragged(
-            pre_off, pre_q, &m.device, fwd_ticket,
-        )?);
-        pipeline_record("q4e:pre:meta", t_pre);
-
         let t_pre = profile_now();
         let index_snapshot: Vec<(usize, Vec<IndexSnapshot>)> = {
             let idx = self
@@ -484,7 +474,7 @@ impl WaveSweep for Qwen4ExpBatched {
             (total_rows, pre_rows),
             (layer_start, layer_end),
             x_in,
-            (decode_headers, prefill_headers),
+            decode_headers,
             generation,
             eps,
             fwd_ticket,

@@ -269,6 +269,7 @@ impl Scheduler {
             stencil_rows: Vec::new(),
             urgent_hold: urgent_hold::UrgentHold::default(),
             step_rows: 0,
+            step_decodes: Vec::new(),
             parked_forks: Vec::new(),
             parked_turns: VecDeque::new(),
             background_phase: prefill::PhaseClock::new(),

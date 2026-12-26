@@ -15,7 +15,7 @@
 //! drain each bring a section or two, and a forward costs nearly the same for
 //! two sections as for sixteen, so their runs ride one pass, each a row of it.
 //!
-//! Each pass's heads are quantized into the store and the run given the store's
+//! Each pass's heads are quantized together, in one gap, into the store and the run given the store's
 //! copies, so a kept run holds no rows of its own.
 
 use candle_nn::kv_cache::{CompressionPolicy, SealedSequence};
@@ -23,18 +23,18 @@ use candle_nn::kv_cache::{CompressionPolicy, SealedSequence};
 use super::super::*;
 use super::build::{sealed_of, Placed, Unmade};
 use super::chain::HeadKey;
-use super::overlay::{head_extent, leading};
+use super::overlay::{head_extent, joined, leading, parted};
 use super::runs::Run;
 use super::store::PlacedHeads;
 use super::times::ReadPart;
 
 /// One section riding a pass.
-struct Riding {
-    placed: Placed,
-    stored: Arc<Vec<SealedSequence>>,
-    ids: Arc<Vec<u32>>,
-    chunks: usize,
-    tokens: usize,
+pub(super) struct Riding {
+    pub(super) placed: Placed,
+    pub(super) stored: Arc<Vec<SealedSequence>>,
+    pub(super) ids: Arc<Vec<u32>>,
+    pub(super) chunks: usize,
+    pub(super) tokens: usize,
 }
 
 /// One run, the sections it is to read, and the heads it has named.
@@ -68,7 +68,7 @@ impl Scheduler {
     /// The next of `lane`'s sections the pass takes, `left` the tokens it has
     /// room for: until one ends inside a chunk, and the first of an empty pass
     /// (`first`) whatever its size.
-    fn board(
+    pub(super) fn board(
         &self,
         lane: &mut Lane,
         left: &mut usize,
@@ -168,7 +168,7 @@ impl Scheduler {
 
     /// Hold the heads `lane`'s run read from block `first` on, and give the run
     /// the store's copies in place of its own rows.
-    fn keep_read(
+    pub(super) fn keep_read(
         &mut self,
         lane: &mut Lane,
         riding: Vec<Riding>,
@@ -228,47 +228,34 @@ impl Scheduler {
             .collect()
     }
 
-    /// Quantize `made` at `level`, one launch a layer, and hold each under its
-    /// key.
+    /// Quantize `made` at `level`, every head and layer in one gap waited for
+    /// once, and hold each under its key. What the ground cannot cover stays
+    /// native, read as any native chunk is.
     fn keep_heads(
         &mut self,
         level: u8,
         made: Vec<(HeadKey, Vec<SealedSequence>)>,
     ) -> Result<(), ConversationError> {
-        let Some(layers) = made.first().map(|(_, l)| l.len()) else {
+        let policy = CompressionPolicy::new(level);
+        let (keys, heads): (Vec<HeadKey>, Vec<Vec<SealedSequence>>) = made.into_iter().unzip();
+        let Some(mut joined) = joined(&heads, self.session.num_layers()) else {
             return Ok(());
         };
-        let policy = CompressionPolicy::new(level);
-        let device = self.session.device().clone();
-        let copy_stream = match &device {
-            Device::Cuda(d) => d.cuda_stream(),
-            _ => {
-                return Err(ConversationError::Channel(
-                    "section heads are quantized on a CUDA device".into(),
-                ))
-            }
-        };
-        let mut kept: Vec<Vec<SealedSequence>> =
-            made.iter().map(|_| Vec::with_capacity(layers)).collect();
-        for layer in 0..layers {
-            let inputs: Vec<&SealedSequence> = made.iter().map(|(_, l)| &l[layer]).collect();
-            let out = quantize_sealed_in_place(
-                &self.session.backings()[layer],
-                &inputs,
-                &policy,
-                &device,
-                &copy_stream,
-                &mut self.quantize_pinned_scratch,
-            )
-            .map_err(ConversationError::Model)?;
-            for (head, rows) in kept.iter_mut().zip(out) {
-                head.push(rows);
+        let began = Instant::now();
+        while let Some(done) = self
+            .session
+            .gap_quantize_sealed(&policy, &joined)
+            .map_err(ConversationError::Model)?
+        {
+            self.kv_gap.sealed(&done.caught);
+            self.kv_gap.residence(&done);
+            joined = done.seqs;
+            if done.installed == 0 || done.deferred > 0 {
+                break;
             }
         }
-        copy_stream
-            .synchronize()
-            .map_err(|e| ConversationError::Channel(format!("section heads' quantize: {e}")))?;
-        for ((key, _), layers) in made.into_iter().zip(kept) {
+        self.kv_gap.spent(began.elapsed());
+        for (key, layers) in keys.into_iter().zip(parted(&joined, &heads)) {
             self.section_heads.insert(key, layers);
         }
         Ok(())

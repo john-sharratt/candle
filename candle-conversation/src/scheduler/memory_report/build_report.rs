@@ -224,8 +224,7 @@ impl Scheduler {
         // is already reported above, so split it back out rather than double
         // count it in a whole-card sum.
         let resident_expert_bytes = self
-            .model
-            .expert_stats()
+            .published_expert_stats()
             .map(|s| s.resident_vram_bytes as u64);
         let weights = WeightSection {
             base_bytes: self

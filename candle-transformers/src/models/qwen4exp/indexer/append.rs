@@ -201,8 +201,8 @@ pub fn widest_candidates(
 }
 
 /// The wave's spans, by index, cut into the runs that are scored together: a run
-/// of prompt chunks (at least [`PREFILL_KV_STAGE_MIN_Q_LEN`] rows each) or a run
-/// of narrow spans — decode rows and verify windows. Each run's score buffer is
+/// of a prompt's rows (more than [`TIMELINE_ROWS`] each) or a run of short spans —
+/// decode rows, verify windows and static runs. Each run's score buffer is
 /// as wide as its own deepest row ([`select_layer`], `select_bytes`).
 ///
 /// **One width for the whole wave priced every row at the deepest one's.** A
@@ -212,12 +212,18 @@ pub fn widest_candidates(
 /// 2.6 GB on every attention layer's phase, bought from the expert zone — where
 /// the chunk's own rows ranked under 16K. Runs are contiguous in the wave's
 /// packed order, so each one's rows are a row range of the selection table.
+///
+/// **Short is what a decode step's own spans are, not what a bulk chunk is not.**
+/// Cut at the bulk chunk's 256 rows, the 192 rows of a section's header riding a
+/// deep turn's step were scored over the turn's candidates, and such a step took
+/// 120–156 ms where one carrying twice the rows took 92–115 (BlackWorld,
+/// 2026-12-26).
 pub fn score_runs(spans: &[SeqSpan]) -> Vec<Range<usize>> {
-    let bulk = |s: &SeqSpan| s.len >= PREFILL_KV_STAGE_MIN_Q_LEN;
+    let prompt = |s: &SeqSpan| s.len > TIMELINE_ROWS;
     let mut runs: Vec<Range<usize>> = Vec::new();
     for (i, s) in spans.iter().enumerate() {
         match runs.last_mut() {
-            Some(r) if bulk(&spans[r.start]) == bulk(s) => r.end = i + 1,
+            Some(r) if prompt(&spans[r.start]) == prompt(s) => r.end = i + 1,
             _ => runs.push(i..i + 1),
         }
     }

@@ -57,6 +57,7 @@ use super::engine::GpuLayerMix;
 use super::hyper::{hc_combine, hc_combine_gated, hc_mix, hc_mix_with_operand};
 use super::indexer::{IndexCache, IndexSnapshot};
 use super::mtp::MtpHead;
+use super::prefill_groups::PrefillGroup;
 use super::spec::SpecCapture;
 use super::sum_scale::ACT_SUM_SCALE;
 use super::wave::Qwen4ExpBatched;
@@ -101,12 +102,10 @@ pub type SeedStore = HashMap<usize, Tensor>;
 pub struct HeadWave<'a> {
     /// Decode rows, which lead the packed buffer.
     pub n_decode: usize,
-    /// Prefill rows, which follow them.
-    pub pre_rows: usize,
     pub dec_off: &'a [usize],
-    pub pre_off: &'a [usize],
     pub dec_params: &'a BatchedAttentionParams<'a>,
-    pub pre_params: &'a BatchedAttentionParams<'a>,
+    /// The prefill rows, which follow them, as the launches take them.
+    pub prefill: &'a [PrefillGroup<'a>],
     /// Where each sequence's rows sit in the packed buffer.
     pub spans: &'a [SeqSpan],
     /// Every row's sequence position, decode rows then prefill rows.
@@ -252,10 +251,6 @@ impl Qwen4ExpBatched {
             Some(s) if w.n_decode > 0 => Some(s.rows_slice(0, w.n_decode)?),
             _ => None,
         };
-        let pre_sel = match &qsa {
-            Some(s) if w.pre_rows > 0 => Some(s.rows_slice(w.n_decode, w.pre_rows)?),
-            _ => None,
-        };
 
         let alayer = Qwen4ExpAttentionLayer {
             w: aw,
@@ -289,21 +284,23 @@ impl Qwen4ExpBatched {
                 head_wave.as_ref(),
             )?;
         }
-        if w.pre_rows > 0 {
+        for g in w.prefill {
+            let (at, rows) = (w.n_decode + g.rows.start, g.rows.len());
             let x_g = TensorCat::from_cat_tensor(
-                h.narrow(0, w.n_decode, w.pre_rows)?
-                    .reshape((1, w.pre_rows, n_embd))?
+                h.narrow(0, at, rows)?
+                    .reshape((1, rows, n_embd))?
                     .contiguous()?,
                 0,
             )?;
+            let sel = qsa.as_ref().map(|s| s.rows_slice(at, rows)).transpose()?;
             forward_attn_batched(
                 &alayer,
-                pre_c,
+                &mut pre_c[g.seqs.clone()],
                 &x_g,
-                w.pre_off,
-                w.pre_params,
+                g.offsets,
+                &g.params,
                 w.kv_layer,
-                pre_sel.as_ref(),
+                sel.as_ref(),
                 head_wave.as_ref(),
             )?;
         }

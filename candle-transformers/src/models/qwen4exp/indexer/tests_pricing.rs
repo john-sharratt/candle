@@ -119,11 +119,11 @@ pub(super) mod tests {
         Ok(())
     }
 
-    /// Runs follow the spans' packed order: a bulk span joins the bulk spans
-    /// around it and a narrow one the narrow ones, and every span is in
+    /// Runs follow the spans' packed order: a prompt's span joins the prompt
+    /// spans around it and a short one the short ones, and every span is in
     /// exactly one run.
     #[test]
-    fn spans_are_scored_in_runs_of_bulk_and_narrow() {
+    fn spans_are_scored_in_runs_of_prompt_and_short() {
         let span = |start: usize, len: usize| SeqSpan {
             seq: start,
             start,
@@ -139,6 +139,11 @@ pub(super) mod tests {
         ];
         assert_eq!(score_runs(&spans), vec![0..2, 2..4, 4..5]);
         assert_eq!(score_runs(&spans[..1]), vec![0..1]);
+        // A section's header behind a verify block is a prompt's span.
+        assert_eq!(
+            score_runs(&[span(0, TIMELINE_ROWS), span(TIMELINE_ROWS, 192)]),
+            vec![0..1, 1..2]
+        );
         assert!(score_runs(&[]).is_empty());
     }
 
