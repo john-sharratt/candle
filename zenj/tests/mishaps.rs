@@ -169,6 +169,35 @@ fn empty_decks_are_opened_on() {
     assert!(o.played.len() >= 6, "{:#?}", o.played);
 }
 
+/// The night of seed 3 from 21:00, its decks left as `first` has them.
+fn opened_on(first: Vec<Mishap>) -> Outcome {
+    let start = at(21, 0, 0);
+    let first: Vec<_> = first.into_iter().map(|m| (start, m)).collect();
+    nye(3, start, at(21, 40, 0), &first)
+}
+
+/// **A track a person left at its start opens the night**, on the deck it is
+/// on.
+#[test]
+fn a_track_left_cued_is_opened_on() {
+    let track = library(3, 800, &[])[5].id.clone();
+    let o = opened_on(vec![Mishap::Cued(track.clone())]);
+    let first = &o.played[0];
+    assert_eq!((&first.track, first.deck), (&track, 2), "{:#?}", o.log);
+    assert!(o.played.len() >= 6, "{:#?}", o.played);
+}
+
+/// **A wrong track that a load put on a deck does not open the night**: it is
+/// nobody's cue, and another is chosen.
+#[test]
+fn a_track_mislaid_is_not_opened_on() {
+    let track = library(3, 800, &[])[5].id.clone();
+    let o = opened_on(vec![Mishap::Gone(0), Mishap::Mislaid(track.clone())]);
+    assert!(o.log.iter().any(|(_, l)| l.contains("a load failed: ")));
+    assert_ne!(o.played[0].track, track, "{:#?}", o.log);
+    assert!(heard_after(&o, at(21, 0, 0)) <= 60, "{:#?}", o.log);
+}
+
 /// **rekordbox goes and is opened again**, before the next is on its deck, with
 /// it waiting there, and in a blend: with its decks empty the music is heard
 /// again within half a minute, and the night mixes on.

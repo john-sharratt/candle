@@ -1360,7 +1360,10 @@ somebody, and is left alone.
 **Bare decks.** Given the decks with nothing played yet, ZenJ opens the night itself: with the song a
 person left cued at its start, else with one it chooses, in a night that walks its ranking from the
 rank an even walk from the doors would have come to by then. It does the same when the deck its track
-was on is empty, rekordbox having been opened again. Out of sight, rekordbox is asked for nothing, and
+was on is empty, rekordbox having been opened again. A track that a failed load left on a deck is
+nobody's cue, and opens nothing. Newly opened, rekordbox shows its own collection, drawn sorted by a
+column while memory gives its rows unsorted: no row is chosen there, and a song is searched for on its
+service instead (`scenario::search::show_found`). Out of sight, rekordbox is asked for nothing, and
 what was loaded, made ready or not found in it is forgotten.
 
 **The track on air held** (`conductor::hold`). With ZenJ mixing, no plan armed and 24 bars left, the

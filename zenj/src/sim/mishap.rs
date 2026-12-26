@@ -44,6 +44,12 @@ pub enum Mishap {
     /// rekordbox goes, as when it crashes, and is open again this many seconds
     /// later: its decks empty, no playlist open.
     Gone(u32),
+    /// The decks as a person may leave them to open on: this track waiting at
+    /// its start on deck 2, every other deck empty.
+    Cued(TrackId),
+    /// The next load, pressed however often, puts this track on the deck in
+    /// place of the one meant.
+    Mislaid(TrackId),
 }
 
 /// A mishap, and when it happens.
@@ -105,6 +111,11 @@ impl Mishap {
             }
             Mishap::Automix => rb.automix = true,
             Mishap::Gone(seconds) => rb.go(f64::from(*seconds) * 1_000.0),
+            Mishap::Cued(track) => {
+                rb.go(0.0);
+                rb.load(2, track);
+            }
+            Mishap::Mislaid(track) => rb.mislaid = Some((None, track.clone())),
         }
     }
 }

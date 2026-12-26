@@ -1205,8 +1205,16 @@ impl Brain {
                 *late_for = None;
                 *locked(&self.prepared) = None;
                 let air = self.night.on_air.as_ref().map(|(d, _)| *d);
-                let cued = air
-                    .and_then(|d| snap.deck(idle_deck(Some(d))))
+                // With nothing on air yet, one left at its start opens the
+                // night.
+                let left = match air {
+                    Some(d) => snap.deck(idle_deck(Some(d))),
+                    None => snap
+                        .decks
+                        .iter()
+                        .find(|d| d.loaded && d.position_ms < AT_START_MS),
+                };
+                let cued = left
                     .filter(|d| !d.playing)
                     .and_then(|d| d.track.clone().map(|t| (d.number, t)))
                     .filter(|c| !cond.loaded.contains(c));
@@ -1365,19 +1373,6 @@ impl Brain {
                     .on_air
                     .as_ref()
                     .is_none_or(|(d, _)| snap.deck(*d).is_none_or(|d| !d.loaded));
-            // A track a person left at its start opens the night.
-            if bare && self.night.next.is_none() && self.night.on_air.is_none() {
-                let cued = snap
-                    .decks
-                    .iter()
-                    .filter(|d| d.position_ms < AT_START_MS)
-                    .find_map(|d| d.track.clone().filter(|t| self.night.adopt(t)));
-                if let Some(track) = cued {
-                    *asking = None;
-                    let line = format!("next: {} — cued by hand", self.title(&track));
-                    self.events.push_at(now, Kind::Next, line);
-                }
-            }
             // Late (§7.3): a next not on its deck within [`LATE_GRACE`] of
             // the watchdog saying so is given up for one that can be, chosen
             // at once; a choice still with Zen is taken from the shortlist.

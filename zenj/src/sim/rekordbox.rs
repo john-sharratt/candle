@@ -89,6 +89,9 @@ pub struct Rekordbox {
     pub refused: Arc<Mutex<Option<String>>>,
     /// How many loads were refused.
     pub refusals: u32,
+    /// The track put on a deck in place of the next one a load is pressed
+    /// for, that one named once it is.
+    pub mislaid: Option<(Option<TrackId>, TrackId)>,
     /// How long it is still not running, in milliseconds: it takes nothing,
     /// and its memory cannot be read.
     pub gone_ms: f64,
@@ -131,6 +134,7 @@ impl Rekordbox {
             withheld_ms: 0.0,
             refused: Arc::default(),
             refusals: 0,
+            mislaid: None,
             gone_ms: 0.0,
         }
     }
@@ -246,6 +250,13 @@ impl Rekordbox {
                     *self.refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(line);
                     return;
                 }
+                let selected = selected.map(|t| match &mut self.mislaid {
+                    Some((meant, wrong)) => match *meant.get_or_insert_with(|| t.clone()) == t {
+                        true => wrong.clone(),
+                        false => t,
+                    },
+                    None => t,
+                });
                 if let (false, Some(t)) = (self.dialog, selected) {
                     self.loading.retain(|l| l.deck != n);
                     self.loading.push(Loading {
