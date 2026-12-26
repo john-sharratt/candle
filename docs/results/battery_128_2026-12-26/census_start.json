@@ -1,0 +1,107 @@
+{
+  "chunks": 17134821,
+  "tokens": 543843058,
+  "stored_bytes": 348576413414,
+  "by_lead_format": {
+    "Q4_0": {
+      "chunks": 3581488,
+      "tokens": 110904193,
+      "bytes": 70585727392
+    },
+    "Q4_1": {
+      "chunks": 9647509,
+      "tokens": 308208317,
+      "bytes": 196501638598
+    },
+    "Q5_0": {
+      "chunks": 3846158,
+      "tokens": 122965372,
+      "bytes": 79790119556
+    },
+    "Q5_1": {
+      "chunks": 37105,
+      "tokens": 1180044,
+      "bytes": 891323982
+    },
+    "Q8_0": {
+      "chunks": 693,
+      "tokens": 22152,
+      "bytes": 17250630
+    },
+    "Q8_KS": {
+      "chunks": 21868,
+      "tokens": 562980,
+      "bytes": 790353256
+    }
+  },
+  "sample": {
+    "asked": 4096,
+    "unreadable": 0,
+    "tally": {
+      "chunks": 4001,
+      "tokens": 127148,
+      "formats": {
+        "Q1_S": {
+          "k_bands": 0,
+          "v_bands": 2627,
+          "bytes": 840640
+        },
+        "Q2_A": {
+          "k_bands": 0,
+          "v_bands": 3301,
+          "bytes": 2112640
+        },
+        "Q2_S": {
+          "k_bands": 0,
+          "v_bands": 3452,
+          "bytes": 1988352
+        },
+        "Q3_0": {
+          "k_bands": 0,
+          "v_bands": 11189,
+          "bytes": 10025344
+        },
+        "Q3_1": {
+          "k_bands": 0,
+          "v_bands": 3693,
+          "bytes": 3781632
+        },
+        "Q4_0": {
+          "k_bands": 2118,
+          "v_bands": 3725,
+          "bytes": 6731136
+        },
+        "Q4_1": {
+          "k_bands": 5148,
+          "v_bands": 0,
+          "bytes": 6589440
+        },
+        "Q5_0": {
+          "k_bands": 11823,
+          "v_bands": 3740,
+          "bytes": 21912704
+        },
+        "Q5_1": {
+          "k_bands": 4675,
+          "v_bands": 0,
+          "bytes": 7180800
+        },
+        "Q8_0": {
+          "k_bands": 8228,
+          "v_bands": 281,
+          "bytes": 18515584
+        },
+        "Q8_KS": {
+          "k_bands": 16,
+          "v_bands": 0,
+          "bytes": 36864
+        }
+      },
+      "kv_bytes": 79715136,
+      "bf16_bytes": 262209536,
+      "side_bytes": 1464238,
+      "unresolved": 0
+    }
+  },
+  "bf16_bytes_estimate": 1125902493678
+}
