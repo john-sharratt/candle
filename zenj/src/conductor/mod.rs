@@ -165,6 +165,11 @@ pub struct Conductor {
     pub mixer: Arc<ArcSwap<Mixer>>,
 }
 
+/// How long after rekordbox comes into sight with its decks empty what the FLX4
+/// says is its answer to rekordbox's greeting, and no hand: opened, rekordbox
+/// asks the controller where everything stands, and it says so all at once.
+const GREETING: Duration = Duration::from_secs(20);
+
 struct Pending {
     slot: u8,
     when: Quant,
@@ -186,6 +191,8 @@ pub struct Doing {
     settling: Option<Runner>,
     /// The decks lent to a person.
     lent: Option<Lent>,
+    /// Since when rekordbox has been in sight.
+    seen: Option<Instant>,
     last_bar: Option<i64>,
     /// Whether the deck on air is heard.
     channel: Channel,
@@ -333,8 +340,9 @@ impl Conductor {
         });
     }
 
-    /// The decks lent to a person at `now`, unless they are a person's.
-    fn lend(&mut self, d: &mut Doing, snap: &Snapshot, beat: Option<f64>, now: Instant) {
+    /// The decks lent to a person at `now`, unless they are a person's; `by`
+    /// says what lent them.
+    fn lend(&mut self, d: &mut Doing, snap: &Snapshot, beat: Option<f64>, now: Instant, by: &str) {
         let had = self.hands.holder();
         if had == Holder::Human || d.walk.is_some() {
             return;
@@ -344,7 +352,7 @@ impl Conductor {
         self.events.push(
             Kind::Hands,
             format!(
-                "the decks are a person's: {} has them back {} s after the last touch",
+                "the decks are a person's ({by}): {} has them back {} s after the last touch",
                 had.name(),
                 self.cooldown.as_secs()
             ),
@@ -366,7 +374,7 @@ impl Conductor {
         }
         match d.lent.as_mut() {
             Some(l) => l.touched(now),
-            None => self.lend(d, snap, beat, now),
+            None => self.lend(d, snap, beat, now, &format!("{control} touched")),
         }
     }
 
@@ -486,8 +494,15 @@ impl Conductor {
         if let Some(m) = mixed {
             self.mixer.store(Arc::new(m));
         }
+        d.seen = match read.blind {
+            Some(_) => None,
+            None => d.seen.or(Some(now)),
+        };
+        let greeted = !read.decks.iter().any(|x| x.loaded)
+            && d.seen.is_none_or(|t| now.duration_since(t) < GREETING);
         for c in changes {
             match c {
+                Change::Touched(_) if greeted => {}
                 Change::Touched(control) => self.touched(d, control, &snap, beat, now),
                 Change::Asked(m) => {
                     self.give(d, m, &snap);
@@ -533,7 +548,7 @@ impl Conductor {
                     self.let_go(d, &snap, beat);
                 }
                 Ok(Command::Hand(m)) => self.give(d, m, &snap),
-                Ok(Command::Lend) => self.lend(d, &snap, beat, now),
+                Ok(Command::Lend) => self.lend(d, &snap, beat, now, "asked for"),
                 Ok(Command::Sample { slot, when }) => d.pending.push(Pending {
                     slot,
                     when,

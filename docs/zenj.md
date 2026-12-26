@@ -1170,6 +1170,11 @@ decks back once nobody has touched them for `midi.cooldown_s` (60 s), each touch
 | a track, or a blend left standing | after the cooldown |
 | one track with under a minute left, or that has played out | after 15 s without a touch: nobody is there to follow it |
 | nothing, a person having stopped it or faded it out | not while the silence lasts; the cooldown begins as the music does |
+| nothing, every deck empty | after the cooldown: nobody made that silence |
+
+rekordbox asks the FLX4 where everything stands as it opens, and the FLX4 says it all at once. With
+every deck empty, what it says until 20 s after rekordbox has come into sight is that answer and no
+hand (`conductor::GREETING`); the pads ask for the decks all the same.
 
 `zenj_now` says how long is left, and the screens say it for the last 15 s. Decks a person asked for
 by name — `zenj_hands human`, the end of a rehearsal — are theirs until they are handed over. Handing
@@ -1363,7 +1368,8 @@ rank an even walk from the doors would have come to by then. It does the same wh
 was on is empty, rekordbox having been opened again. A track that a failed load left on a deck is
 nobody's cue, and opens nothing. Newly opened, rekordbox shows its own collection, drawn sorted by a
 column while memory gives its rows unsorted: no row is chosen there, and a song is searched for on its
-service instead (`scenario::search::show_found`). Out of sight, rekordbox is asked for nothing, and
+service instead (`scenario::search::show_found`), once rekordbox has started (`Drive::started`, 40 s at
+most). Out of sight, rekordbox is asked for nothing, and
 what was loaded, made ready or not found in it is forgotten.
 
 **The track on air held** (`conductor::hold`). With ZenJ mixing, no plan armed and 24 bars left, the

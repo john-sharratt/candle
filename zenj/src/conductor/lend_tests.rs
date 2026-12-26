@@ -74,6 +74,15 @@ impl Desk {
         desk
     }
 
+    /// `seconds` with `snap` read, a tick every tenth.
+    fn see(&mut self, snap: Snapshot, seconds: f64) {
+        self.snapshot.store(Arc::new(snap));
+        for _ in 0..=(seconds * 10.0).round() as u32 {
+            self.now += Duration::from_millis(100);
+            assert!(self.conductor.tick(&mut self.doing, self.now));
+        }
+    }
+
     /// `seconds` at 120 BPM, a tick every tenth.
     fn pass(&mut self, seconds: f64) {
         for _ in 0..=(seconds * 10.0).round() as u32 {
@@ -186,6 +195,46 @@ fn a_hand_is_neither_fought_nor_a_silence() {
     d.pass(5.0);
     assert_eq!(d.at(Knob::Filter(1)), Some(0.7));
     assert_eq!(d.at(Knob::Fader(1)), Some(1.0), "still heard");
+}
+
+/// rekordbox just opened, one deck and nothing on it.
+fn opened() -> Snapshot {
+    Snapshot {
+        decks: vec![Deck {
+            number: 1,
+            loaded: false,
+            song: None,
+            track: None,
+            bpm: 0.0,
+            position_ms: 0.0,
+            beat: None,
+            playing: false,
+            looping: None,
+            lamps: Lamps::default(),
+        }],
+        master: None,
+        blind: None,
+    }
+}
+
+/// **The FLX4 answering rekordbox as it opens is no hand**; one on it later
+/// is, and with every deck empty ZenJ has them back all the same.
+#[test]
+fn the_controllers_answer_to_rekordbox_is_no_touch() {
+    let mut d = Desk::new();
+    d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+    d.see(Snapshot::blind("not running"), 5.0);
+    d.hand(Control::Unnamed, Reading::Pressed);
+    d.see(Snapshot::blind("not running"), 1.0);
+    d.see(opened(), 9.0);
+    d.hand(Control::Unnamed, Reading::Pressed);
+    d.see(opened(), 15.0);
+    assert_eq!(d.holder(), Holder::Zenj);
+    d.hand(Control::Unnamed, Reading::Pressed);
+    d.see(opened(), 50.0);
+    assert_eq!(d.holder(), Holder::Human);
+    d.see(opened(), 11.0);
+    assert_eq!(d.holder(), Holder::Zenj);
 }
 
 /// **The pads give the decks straight back**, though the first of them was a

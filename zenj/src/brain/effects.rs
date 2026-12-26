@@ -289,8 +289,12 @@ impl Effects for World {
         if source == Source::Tidal {
             if let Some(p) = self.stand_in(tidal.as_deref()) {
                 return self.with_keys("the night's browser", done, move |h| {
-                    Drive::new(Screen::new(exe))
-                        .past_dialogs(|s| show_found(h, s, source, &p.words, &p.cut.path))
+                    let mut screen = Drive::new(Screen::new(exe));
+                    screen
+                        .started()
+                        .and_then(|()| {
+                            screen.past_dialogs(|s| show_found(h, s, source, &p.words, &p.cut.path))
+                        })
                         .map_err(|f| f.to_string())
                 });
             }
@@ -310,6 +314,9 @@ impl Effects for World {
             let mut screen = ScreenHands {
                 drive: Drive::new(Screen::new(exe)),
             };
+            if let Err(f) = screen.drive.started() {
+                return done(Err(f.to_string()));
+            }
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
             let goals = ready_to_load(source, playlist, &song);
             let clearing = Arc::new(Mutex::new(Clearing::of(&screen.drive.ui.exe)));
