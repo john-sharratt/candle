@@ -32,8 +32,8 @@ So the conversations teach the hops:
 
 **Capture comes first.** A selection routine can be rewritten and scored again in
 minutes over what was recorded. What was not recorded means running the
-conversations again. So the order is: the record (§4), the conversations (§5, §6),
-then the routines (§8).
+conversations again. So the record (§4) is right before any conversation runs. The
+routine (§8) is then built while they run, not after (§9).
 
 ## 2. What there is, and what changes
 
@@ -214,49 +214,137 @@ offered with its connection, so what is brought in comes with its reason.
 - **tombstoned**, if it added nothing. Its records of what was passed over are kept
   with the run first.
 
-## 8. Then the routines
+## 8. The recursive routine
 
-With the records held, a routine is scored without a decode:
+### 8.1 Where it goes
 
-1. Take each record's signature and the conversations its reader may draw on, less its
-   own tree.
-2. Run the routine, and compare what it offers with what was used and what a tool had
-   to find.
-3. Report found and missed by hop count and by kind of edge, with what it cost.
+It is part of **phase 1** of selection (`provenance_selection_v2.md` §4), the scan that
+decides which files are considered at all. Phase 1 matches words with words, so a file
+some hops from the question never becomes a candidate, and no later phase can bring it
+back. In the probe, 29 of the 36 questions with no answer file placed were lost there
+(`calibration_experience.md` §1).
 
-Leaving out a record's own tree is what keeps this honest: a conversation would
-otherwise find its own answer.
+**The first hop is built.** A live reasoning window is scanned against stored reasoning
+windows, and the 32 it most resembles vote for the sections that reasoning used
+(`files/experience_table/by_signature.rs`). It stops after that hop, it runs only for
+reasoning and never for a question, and it joins what it finds beside the phases rather
+than ahead of them.
+
+### 8.2 How it goes
+
+1. **Start** with the question's window, or a reasoning window.
+2. **Scan** it against the content, as today, and against the records of the
+   conversations this reader may draw on (§3).
+3. **Collect** the sections the best-matched records used. They are candidates.
+4. **Step on.** Each matched record was followed by another in its conversation, or by a
+   child. Those records' own stored signatures are the next probes.
+5. **Repeat** from 2 with the new probes.
+6. **Stop** when a hop brings nothing new, when every path's score is under a floor, or
+   at a cap on hops.
+
+**So it follows how earlier reasoning went on, without decoding any.** The next probe is
+already stored, and a hop is one scan with every probe in it. The cap starts at three
+hops; the sweep sets it.
+
+### 8.3 How a path is scored
+
+```
+path = match at each hop, multiplied · decay for each hop
+section = sum over its paths, over the root of how many records point to it
+```
+
+- **Decay** keeps a near find ahead of a far one unless several paths agree.
+- **The division** is the one the experience table uses: a section every path ends at
+  does not crowd out the one wanted.
+- **A record is stepped through once**, so a circle ends.
+- **Agreement counts by conversation**, not by record (§6).
+
+### 8.4 What keeps it from wandering
+
+- **Later phases still judge, but fairly.** Phases 2 and 3 read a candidate against the
+  question. A file two hops away does not resemble the question, which is why it was
+  missed, so judged that way it would be thrown out again. A candidate found by a hop is
+  judged against **the probe that found it**.
+- **It has seats of its own.** What it finds takes a share of phase 1's candidates and
+  never more, so it cannot push out what the words found. When calibration questions were
+  scanned beside content they outranked the content that answers
+  (`calibration_ranking.md` §8). The share is a dial.
+- **With no records it is today's phase 1**, unchanged.
+
+Each candidate keeps the path that brought it, so a wrong one can be traced to its hop.
+
+## 9. Building it while the conversations run
+
+### 9.1 The method
+
+Once reading is settled, the conversations start and the routine is built beside them.
+Neither waits for the other to finish. Scoring a routine needs records and no decode,
+and records arrive from the first conversation on.
+
+- **Every new tree is a test before it is a teacher.** As a tree finishes, the current
+  routine is scored on it with nothing of it held. Only then does it join. So the test
+  set is always fresh, and no tree is ever scored against itself.
+- **Routines are compared on one snapshot.** The set grows, so a score from an hour ago
+  and one from now are not the same test. Each comparison names a snapshot, and every
+  routine in it is scored there.
+- **A curve comes free:** how much is found against how many trees are held. Where it
+  goes flat, more conversations stop paying, and the run can end early.
+- **Trees run in mixed order**, by area and by kind, so an early snapshot is a small
+  version of the whole and not one corner of it.
+- **Misses steer nothing but the map.** A connection the routine misses may be walked
+  again by another task. A battery result never chooses a task (§5.3).
+
+### 9.2 What is measured
+
+For each record: of what was used, and of what a tool had to find, how much the routine
+offers, by hops. Beside it, how many candidates that took, how many were passed over, and
+the time of the scans.
+
+| Compared | Tells |
+|---|---|
+| Phase 1 today | the floor |
+| One hop | what stored reasoning adds |
+| Two and three hops | what the recursion adds |
+| The same number of sections by the map alone | whether the conversations earn their cost |
+| The same number at random from the same folders | that a gain is not just more candidates |
 
 **What this cannot see.** The records come from conversations led by today's selection,
 so a routine that would have led the reasoning elsewhere is scored on a path it would
-not have taken. Tools stay on, so a conversation can reach what it was not offered.
-A routine that wins here is then tried live.
+not have taken. Tools stay on, so a conversation can reach what it was not offered. A
+routine that wins here is then tried live.
 
-**Routines to try**, none chosen: by signature against past needs; by walking the graph
-from what is being read; by journal text; and these together, weighed by how many
-conversations agree.
+### 9.3 Order
 
-## 9. Order
+| | Step | Waits for |
+|---|---|---|
+| 1 | Reading: knots and twigs, on a short sweep | the two checks now running |
+| 2 | The record with its sources, the rule and the marker | nothing; built beside 1 |
+| 3 | The map, and selection asked for each edge | nothing; built beside 1 |
+| 4 | A first batch of about ten trees, checked for anything the record lacks | 1, 2, 3 |
+| 5 | The conversations go on, in mixed order | 4 |
+| 6 | The recursive routine, built and tuned on snapshots | about ten trees; beside 5 |
+| 7 | The routine live, then the light battery on the marked set | 5 and 6 |
 
-1. **The record** (§4), and each connection's source (§3.1).
-2. **The rule and the marker** (§3), with the check that fails a test.
-3. **The map** (§5.1), and selection asked for each edge.
-4. **A pilot of 20 conversations**, with children. It must show that one routine can be
-   scored from the records alone, that a holdout reads the marked set and nothing
-   else, and what a conversation costs. What was not kept is found here.
-5. **The set**, once knots and twigs (`docs/knots_and_twigs.md`) are settled and the
-   sections are sealed again: how well a file is read decides what a conversation
-   finds useful, and shapes its signatures.
-6. **The routines** (§8), then the light battery on the marked set.
+**Step 4 is the one gate not to skip.** A field missing from the record is missing from
+every conversation after it.
 
-Steps 1 to 4 do not wait for knots and twigs.
+**One thing on the card at a time.** The sweep and the conversations both need it, and
+conversations beside a sweep would spoil its times. The routine's scans take milliseconds
+and can share.
 
-**If reading changes after the set is made**, its tokens can be decoded again as they
-stand to take new signatures. The path stays the one that was taken. It costs a
-decode of every token, so it is a repair and not a plan.
+**The short sweep** settles the state an anchor starts from, one knot a file, and twigs
+live or sealed, on the cases far from the question first. The whole ladder of
+`docs/knots_and_twigs.md` §8 is many hours of card time and follows later. If it changes
+how files are read, the conversations' tokens can be decoded again as they stand to take
+new signatures. The path stays the one that was taken.
 
-**The cost [E].** The old runs went at about 140 an hour. If a conversation costs ten
-of them, 500 take about a day and a half with the card full. The pilot measures it.
+**A first night [E].** Steps 1 to 4, step 5 begun and step 6 on its first snapshots. At
+the old runs' 140 an hour, and ten runs to a conversation, that is about 14 conversations
+an hour: some tens by morning, not the full set. Enough to see whether recursion helps,
+not enough to settle its dials.
+
+**Sealing the sections again** does not come first. It keeps every section's key, so
+records stay good, and it can follow.
 
 ## 10. Open
 
@@ -269,5 +357,10 @@ of them, 500 take about a day and a half with the card full. The pilot measures 
 - **Does a child keep its parent's whole context**, or only the reasoning up to the gap?
   The first is truer and costs more.
 - **The budget:** trees, children to a tree, and depth.
+- **Does a hop step to the next record alone**, or to every later one in its
+  conversation, weaker as they get further? The first is cleaner. The second reaches
+  further for one scan.
+- **Does the question's own window take part from the first reading?** That scan is on
+  the way to the first token, so its hops add to the wait.
 - **What happens to the per-section runs** already built: removed, or kept for sections
   no walk reaches?
