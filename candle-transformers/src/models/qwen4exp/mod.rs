@@ -79,6 +79,7 @@ mod ple_misses;
 pub mod ple_resident;
 /// A prompt's PLE rows read into the row cache before its forward.
 mod ple_warm;
+mod prefill_groups;
 /// The prepared engine artifact — recipe, sources, requant, build.
 pub mod prepare;
 pub mod qsa;

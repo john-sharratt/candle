@@ -145,7 +145,7 @@ impl Qwen4ExpBatched {
         rows: (usize, usize),
         range: (usize, usize),
         x_in: Option<ResidualIn<'_>>,
-        headers: (DecodeHeaders, DecodeHeaders),
+        decode_headers: DecodeHeaders,
         generation: &candle::quantized::pinned_staging::Generation,
         eps: f64,
         // The forward-scoped span's ticket — the home for every per-wave table
@@ -156,7 +156,6 @@ impl Qwen4ExpBatched {
         let (dec_at, pre_at) = pos;
         let (total_rows, pre_rows) = rows;
         let (layer_start, layer_end) = range;
-        let (decode_headers, prefill_headers) = headers;
         let m = &self.model;
         let cfg = &m.cfg;
         let dev = &m.device;
@@ -286,22 +285,36 @@ impl Qwen4ExpBatched {
                 pre_pos.push((o + i) as u32);
             }
         }
+        // The launches the prefill rows take: the verify blocks apart from a
+        // prompt's rows (`prefill_groups`). A wave with an image is one launch,
+        // its rotation being one table over the group.
+        let cuts = match images.is_some() {
+            true => vec![(0..pre_q.len(), 0..pre_rows)],
+            false => prefill_cuts(pre_q),
+        };
         let dec_rope = LazyRope::new(|| {
             m.rotary
                 .rope_cos_sin(&dec_pos, theta, DType::F32, dev, fwd_ticket)
         });
         let half = cfg.attn_head_dim / 2;
-        let pre_rope = LazyRope::new(|| {
-            let (cos, sin) = m
-                .rotary
-                .rope_cos_sin(&pre_pos, theta, DType::F32, dev, fwd_ticket)?;
-            Ok((
-                cos.reshape((1, pre_rows, half))?,
-                sin.reshape((1, pre_rows, half))?,
-            ))
-        });
+        let pre_ropes: Vec<LazyRope<'_>> = cuts
+            .iter()
+            .map(|(_, rows)| {
+                let at = &pre_pos[rows.clone()];
+                LazyRope::new(move || {
+                    let (cos, sin) =
+                        m.rotary
+                            .rope_cos_sin(at, theta, DType::F32, dev, fwd_ticket)?;
+                    Ok((
+                        cos.reshape((1, at.len(), half))?,
+                        sin.reshape((1, at.len(), half))?,
+                    ))
+                })
+            })
+            .collect();
         let dec_pm: std::cell::RefCell<Option<SharedPm>> = std::cell::RefCell::new(None);
-        let pre_pm: std::cell::RefCell<Option<SharedPm>> = std::cell::RefCell::new(None);
+        let pre_pms: Vec<std::cell::RefCell<Option<SharedPm>>> =
+            cuts.iter().map(|_| Default::default()).collect();
         let dec_params = BatchedAttentionParams::new(
             &dec_rope,
             false,
@@ -324,16 +337,29 @@ impl Qwen4ExpBatched {
             )?),
             None => None,
         };
-        let pre_params = BatchedAttentionParams::new(
-            &pre_rope,
-            false,
-            &self.rope,
-            prefill_headers,
-            pre_q,
-            generation,
-            &pre_pm,
-        )
-        .with_image_rotation(image_rotation.as_ref());
+        // Each launch's three tables are its ragged offsets — read by every
+        // layer, written once — so they stand on the forward span.
+        let prefill: Vec<PrefillGroup<'_>> = cuts
+            .iter()
+            .zip(&pre_ropes)
+            .zip(&pre_pms)
+            .map(|(((seqs, rows), rope), pm)| {
+                let (offsets, q) = (&pre_off[seqs.clone()], &pre_q[seqs.clone()]);
+                let headers = DecodeHeaders::Prefill(BatchedPrefillMeta::new_ragged(
+                    offsets, q, dev, fwd_ticket,
+                )?);
+                Ok(PrefillGroup {
+                    seqs: seqs.clone(),
+                    rows: rows.clone(),
+                    offsets,
+                    params: BatchedAttentionParams::new(
+                        rope, false, &self.rope, headers, q, generation, pm,
+                    )
+                    .with_image_rotation(image_rotation.as_ref()),
+                    short: q.iter().all(|&l| l <= TIMELINE_ROWS),
+                })
+            })
+            .collect::<Result<_>>()?;
 
         // QSA: the indexer's rotation table and this wave's index caches.
         // Absolute positions per row, in the wave's packed order — decode
@@ -476,10 +502,9 @@ impl Qwen4ExpBatched {
             .iter()
             .zip(pre_q)
             .any(|(s, &l)| l > 1 && !verify_seqs.contains(s));
-        let (attn_prefill_span, moe_span) = if bulk_prefill {
-            ("q4e:attn_prefill", "q4e:moe_routed:bulk")
-        } else {
-            ("q4e:attn_verify", "q4e:moe_routed:step")
+        let moe_span = match bulk_prefill {
+            true => "q4e:moe_routed:bulk",
+            false => "q4e:moe_routed:step",
         };
 
         dev.record_launches()?;
@@ -721,10 +746,6 @@ impl Qwen4ExpBatched {
                         Some(s) if n_decode > 0 => Some(s.rows_slice(0, n_decode)?),
                         _ => None,
                     };
-                    let pre_sel = match &qsa {
-                        Some(s) if pre_rows > 0 => Some(s.rows_slice(n_decode, pre_rows)?),
-                        _ => None,
-                    };
                     let alayer = Qwen4ExpAttentionLayer {
                         w,
                         n_head: cfg.num_attention_heads,
@@ -818,24 +839,32 @@ impl Qwen4ExpBatched {
                             dev,
                         )?;
                     }
-                    if pre_rows > 0 {
+                    for g in &prefill {
+                        let (at, rows) = (n_decode + g.rows.start, g.rows.len());
+                        let caches = &mut pre_c[g.seqs.clone()];
+                        let sel = qsa.as_ref().map(|s| s.rows_slice(at, rows)).transpose()?;
                         let x_g = TensorCat::from_cat_tensor(
-                            h.narrow(0, n_decode, pre_rows)?
-                                .reshape((1, pre_rows, n_embd))?,
+                            h.narrow(0, at, rows)?.reshape((1, rows, n_embd))?,
                             0,
                         )?;
-                        // Starts at row `n_decode` of `h`; the projections
+                        // Starts at row `at` of `h`; the projections
                         // address it from its own first element.
                         expect_dense_view(x_g.as_cat_tensor(), "q4e prefill attention rows")?;
-                        let g_attn = crate::models::profile::gpu_span(attn_prefill_span, dev);
+                        let g_attn = crate::models::profile::gpu_span(
+                            match g.short {
+                                true => "q4e:attn_verify",
+                                false => "q4e:attn_prefill",
+                            },
+                            dev,
+                        );
                         let out = forward_attn_batched(
                             &alayer,
-                            pre_c,
+                            caches,
                             &x_g,
-                            pre_off,
-                            &pre_params,
+                            g.offsets,
+                            &g.params,
                             kv,
-                            pre_sel.as_ref(),
+                            sel.as_ref(),
                             mix_wave.as_ref(),
                         )?;
                         g_attn.end();
@@ -844,17 +873,17 @@ impl Qwen4ExpBatched {
                             site("q4e.mix.y.L", li),
                             &out,
                             x_g.as_cat_tensor(),
-                            pre_q,
-                            pre_c,
+                            &pre_q[g.seqs.clone()],
+                            caches,
                             |c| {
                                 forward_attn_batched(
                                     &alayer,
                                     c,
                                     &x_g,
-                                    pre_off,
-                                    &pre_params,
+                                    g.offsets,
+                                    &g.params,
                                     kv,
-                                    pre_sel.as_ref(),
+                                    sel.as_ref(),
                                     mix_wave.as_ref(),
                                 )
                             },
@@ -862,10 +891,10 @@ impl Qwen4ExpBatched {
                         )?;
                         combine_rows(
                             &mut res,
-                            &out.reshape((pre_rows, n_embd))?,
+                            &out.reshape((rows, n_embd))?,
                             &inject,
-                            n_decode,
-                            pre_rows,
+                            at,
+                            rows,
                             dev,
                         )?;
                     }
@@ -1021,11 +1050,9 @@ impl Qwen4ExpBatched {
                     .map_err(|_| candle::Error::Msg("seed lock poisoned".into()))?;
                 let hw = HeadWave {
                     n_decode,
-                    pre_rows,
                     dec_off,
-                    pre_off,
                     dec_params: &dec_params,
-                    pre_params: &pre_params,
+                    prefill: &prefill,
                     spans: &spans,
                     offsets_all: &offsets_all,
                     token_runs: &token_runs,

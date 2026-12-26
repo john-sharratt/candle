@@ -57,6 +57,7 @@ use super::paged_index;
 use super::paged_index::SealedIndex;
 use super::ple::{PleSpan, PleState};
 use super::ple_fused::ple_apply_spans_fused;
+use super::prefill_groups::{prefill_cuts, PrefillGroup};
 use super::qsa::IndexerWeights;
 use super::qsa_select::{budget_fits_kernel, coalesce_ranges, Strata, MAX_PINS};
 use super::resident_page::{PageRegistry, ResidentPage};
