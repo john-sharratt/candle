@@ -136,7 +136,7 @@ impl Conversation {
                     std::slice::from_ref(&question),
                     &[Asked {
                         id: "live".into(),
-                        answers: Vec::new(),
+                        ..Asked::default()
                     }],
                     &pool,
                     &CalibrationEntries::default(),

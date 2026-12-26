@@ -417,9 +417,15 @@ pub fn path_types(paths: &[String], declared: Option<&TypeShares>) -> Vec<u32> {
 
 /// One question as the phases are asked it: its id and the files that
 /// answer it, both carried into the dump.
+#[derive(Debug, Clone, Default)]
 pub struct Asked {
     pub id: String,
     pub answers: Vec<String>,
+    /// Files phases 2 and 3 read for it whatever phase 1 thinks of them, so a
+    /// dump holds what a candidate found another way would have scored
+    /// (`docs/conversation_experience.md` §8.5). They are in no shortlist and
+    /// change nothing production places.
+    pub also: Vec<String>,
 }
 
 /// Phase 1's calibration entries: each kept question of each section, and the
@@ -522,6 +528,16 @@ impl Conversation {
             .enumerate()
             .map(|(i, f)| (f.as_str(), i as u32))
             .collect();
+        // The files each question is asked to read besides its shortlist's.
+        let also: Vec<BTreeSet<u32>> = asked
+            .iter()
+            .map(|a| {
+                a.also
+                    .iter()
+                    .filter_map(|p| file_of.get(p.as_str()).copied())
+                    .collect()
+            })
+            .collect();
         let sections: Vec<PoolSection> = pool
             .turns
             .iter()
@@ -614,15 +630,27 @@ impl Conversation {
             .collect();
         timings.exact_ms += t.elapsed().as_secs_f64() * 1e3;
 
-        // Each question's sections: every section of its shortlisted files.
+        // Each question's sections: every section of its shortlisted files, and
+        // of those it is asked to read as well.
+        let sections_of = |mut files: Vec<u32>, also: &BTreeSet<u32>| -> Vec<usize> {
+            files.extend(
+                also.iter()
+                    .filter(|f| !files.contains(f))
+                    .copied()
+                    .collect::<Vec<_>>(),
+            );
+            files
+                .iter()
+                .flat_map(|&f| file_sections[f as usize].iter().copied())
+                .collect()
+        };
         let read_by: Vec<Vec<usize>> = locks
             .iter()
             .zip(&exact)
-            .map(|(l, e)| {
-                shortlist(&dump, l, e, dials.exact_weight, dials.shortlist)
-                    .iter()
-                    .flat_map(|&f| file_sections[f as usize].iter().copied())
-                    .collect()
+            .zip(&also)
+            .map(|((l, e), also)| {
+                let listed = shortlist(&dump, l, e, dials.exact_weight, dials.shortlist);
+                sections_of(listed, also)
             })
             .collect();
         let union: BTreeSet<usize> = read_by.iter().flatten().copied().collect();
@@ -713,10 +741,10 @@ impl Conversation {
                 .clone()
                 .zip(&group_reverse)
                 .map(|(qi, rev)| {
-                    phase3_files(&dump, &locks[qi], &exact[qi], rev, dials)
-                        .iter()
-                        .flat_map(|&f| file_sections[f as usize].iter().copied())
-                        .collect()
+                    sections_of(
+                        phase3_files(&dump, &locks[qi], &exact[qi], rev, dials),
+                        &also[qi],
+                    )
                 })
                 .collect();
             reverse.extend(group_reverse);

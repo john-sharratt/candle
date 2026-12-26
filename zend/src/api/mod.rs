@@ -420,6 +420,12 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Dispatch::Best,
             get(experience::read),
         )
+        .route(
+            "/v1/substrate/zend/experience/replay",
+            Role::User,
+            Dispatch::Best,
+            post(experience::replay),
+        )
         // Every member reaches every agent through its gateway, so any one
         // answers for them.
         .route("/v1/agents", Role::Admin, Dispatch::Any, get(agents::list))
@@ -712,6 +718,7 @@ mod tests {
                 ("/v1/substrate/zend/scaffold-trial", "user"),
                 ("/v1/substrate/zend/experience/end", "user"),
                 ("/v1/substrate/zend/experience/sets/:set", "user"),
+                ("/v1/substrate/zend/experience/replay", "user"),
                 ("/v1/agents", "admin"),
                 ("/v1/agents/:node", "admin"),
                 ("/v1/agents/:node/jobs/:id", "admin"),

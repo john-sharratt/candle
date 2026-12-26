@@ -8,7 +8,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 
 use crate::mcp::ownership::{may_open, Viewer};
-use crate::session::experience::{EndReq, SetRead};
+use crate::session::experience::{EndReq, ReplayReq, SetRead};
 use crate::session::ZendSession;
 
 type Refused = (StatusCode, String);
@@ -46,4 +46,13 @@ pub async fn read(
     blocking(move || session.read_set(&set, |conv_id| viewer.may_open(conv_id)))
         .await
         .map(Json)
+}
+
+/// `POST …/experience/replay`: a set's windows through the three phases again,
+/// answered as the dump of every phase's data.
+pub async fn replay(
+    State(session): State<Arc<ZendSession>>,
+    Json(req): Json<ReplayReq>,
+) -> Result<Vec<u8>, Refused> {
+    blocking(move || session.replay_set(&req)).await
 }

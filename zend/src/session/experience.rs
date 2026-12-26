@@ -1,13 +1,17 @@
 //! A calibration set's conversations, from outside (`crate::experience`): what a
 //! request asks recorded, each one ended, and the whole set read back.
 
+use std::fs;
+
 use anyhow::Context;
-use candle_conversation::files::FileRecord;
+use candle_conversation::files::{window_log, FileRecord};
 use candle_conversation::projection::{decode_events, ExperienceRecord};
+use candle_conversation::provenance::three_phase::run::Asked;
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::experience::{sets, ExperienceAsk, Lessons, Source, ENDED_KEY, SET_KEY};
+use crate::experience::{set_name, sets, ExperienceAsk, Lessons, Source, ENDED_KEY, SET_KEY};
+use crate::retrieval_scope::Reader;
 
 /// How a set's conversation ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -25,6 +29,25 @@ pub enum Ended {
 pub struct EndReq {
     pub conv_id: String,
     pub ended: Ended,
+}
+
+/// Windows of a set to be read again.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReplayReq {
+    pub set: String,
+    pub windows: Vec<ReplayWindow>,
+}
+
+/// One window: whose it is, its record's `capture`, the files known to answer it
+/// and those to be read for it whatever phase 1 thinks.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReplayWindow {
+    pub timeline: u64,
+    pub capture: u64,
+    #[serde(default)]
+    pub answers: Vec<String>,
+    #[serde(default)]
+    pub also: Vec<String>,
 }
 
 /// A section as a reader of the set sees it.
@@ -139,6 +162,34 @@ impl ZendSession {
         engine.distill_timeline(timeline, DistillMode::ProvenanceOnly)?;
         state.retrieval_scope.set_lessons(state.lessons());
         Ok(())
+    }
+
+    /// Run windows kept for a set through the three phases again: `req`'s, each by
+    /// its conversation and name, in the order asked. The dump of every phase's
+    /// data is their answer.
+    pub fn replay_set(&self, req: &ReplayReq) -> anyhow::Result<Vec<u8>> {
+        let state = self.loaded().context("the model is not loaded")?;
+        let set = set_name(&req.set).map_err(anyhow::Error::msg)?;
+        let mut windows = Vec::with_capacity(req.windows.len());
+        let mut asked = Vec::with_capacity(req.windows.len());
+        for w in &req.windows {
+            let timeline = TimelineId::from_raw(w.timeline).context("timeline 0")?;
+            let path = window_log::path_of(
+                &sets::windows_folder(state.workspace.root(), set, timeline),
+                w.capture,
+            );
+            let bytes = fs::read(&path).with_context(|| path.display().to_string())?;
+            windows.push(window_log::decode(&bytes)?);
+            asked.push(Asked {
+                id: format!("{}/{}", w.timeline, w.capture),
+                answers: w.answers.clone(),
+                also: w.also.clone(),
+            });
+        }
+        let reader = Reader::nobody();
+        let ctx = { state.base_conv.probe_ctx() };
+        let report = ctx.replay_windows(&windows, &asked, |path| reader.reads(path))?;
+        Ok(report.dump.encode())
     }
 
     /// Everything set `set`'s conversations recorded, of those `opens` admits.
