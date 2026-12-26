@@ -31,6 +31,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use super::ahead::{LoadTime, Prefetch};
 use super::overlay::{overlay, Overlay};
+use super::pictures::Pictures;
 use super::place::{beside, work, Place};
 use super::scene::{presets, Scenes};
 use crate::beat::{reading, BeatClock};
@@ -149,6 +150,7 @@ pub struct Screens {
     fonts: FontSystem,
     swash: SwashCache,
     library: Vec<PathBuf>,
+    pictures: Pictures,
     start: Instant,
 }
 
@@ -156,7 +158,12 @@ impl Screens {
     /// The screens `cfg` names, each fed by its own of `pcm`.
     pub fn new(cfg: ScreensCfg, shared: Shared, pcm: Vec<Consumer<f32>>) -> Screens {
         let library = presets(&cfg.presets);
-        tracing::info!(presets = library.len(), "screens: scene library read");
+        let pictures = Pictures::read(&cfg.textures);
+        tracing::info!(
+            presets = library.len(),
+            pictures = pictures.count(),
+            "screens: scene library read"
+        );
         Screens {
             cfg,
             shared,
@@ -166,6 +173,7 @@ impl Screens {
             fonts: FontSystem::new(),
             swash: SwashCache::new(),
             library,
+            pictures,
             start: Instant::now(),
         }
     }
@@ -286,6 +294,7 @@ impl Screens {
             .map_err(|e| tracing::warn!("screens: the scene engine could not start: {e}"))
             .ok();
             if let Some(e) = engine.as_mut() {
+                e.set_texture_provider(Box::new(self.pictures.clone()));
                 load(
                     &self.library,
                     e,

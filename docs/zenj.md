@@ -535,7 +535,8 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
 never felt. If Zen does not answer in time (`zen::patience`: until 45 s before the playing track may be left,
-45 s at least and 4 minutes at most; a turn refused as no member is ready is asked again until then),
+45 s at least and 4 minutes at most; a turn refused as no member is ready, or that
+finds the gateway restarting, is asked again until then),
 when the next is late (§7.3), or when it answers out of form, the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
@@ -1345,7 +1346,10 @@ the whole monitor, or, where rekordbox stands on it, what is right of the decks 
 
 - **Scenes**: visuals driven by the beat position (§4.2) and the visual feed (below), so a scene
   change lands on a phrase. `lactea` runs the MilkDrop preset library in Rust, so
-  there are thousands of scenes from the first day. A library with none in it is a fault, said as ZenJ starts.
+  there are thousands of scenes from the first day: projectM's *Cream of the Crop* pack, 9,791 of them
+  (`presets`), and its texture pack for the pictures some draw with (`textures`, `screens/pictures.rs`).
+  They are played in an order that follows neither folder nor name (`screens/scene.rs`), as the pack keeps
+  like with like. A library with none in it is a fault, said as ZenJ starts.
 - **The visual feed** (`zenj/src/visual/`) is made from the decks, not from sound, so it is there with
   the stereo off. Every playing track's low, mid and high come beat by beat from rekordbox's own
   waveform of it (§5.3), at the deck's beat, through the mixer as it stands: the faders and the

@@ -49,6 +49,8 @@ hyper-util   = { version = "0.1", features = ["server", "server-auto", "http1", 
 # rekordbox's executable decoded, so the deck reader's bases are found again
 # in each release by the code that reaches them (`rekordbox::binary`).
 iced-x86     = "1.21"
+# The pictures scenes are made with (`screens::pictures`).
+image        = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 lactea      = "0.2.2"
 mcp-server   = { path = "../mcp-server" }
 # The FLX4 observed and the virtual controller driven (§6).

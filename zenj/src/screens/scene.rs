@@ -7,11 +7,21 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 /// Beats a phrase lasts.
 pub const PHRASE: f64 = 32.0;
 
-/// The presets in `dir`, by name: every `.milk` file, at any depth.
+/// The presets in `dir`: every `.milk` file, at any depth but under a folder
+/// whose name begins with `!`, where a pack keeps its fades to black. They are
+/// in an order of their own, the same each time, which follows neither folder
+/// nor name: a pack keeps its presets by their look, a thousand of one kind
+/// together, and one phrase's scene should be unlike the last's.
 pub fn presets(dir: &Path) -> Vec<PathBuf> {
+    let place = |p: &PathBuf| {
+        let named = p.strip_prefix(dir).unwrap_or(p).to_string_lossy();
+        <[u8; 32]>::from(Sha256::digest(named.replace('\\', "/")))
+    };
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -21,7 +31,9 @@ pub fn presets(dir: &Path) -> Vec<PathBuf> {
         for e in entries.flatten() {
             let p = e.path();
             if p.is_dir() {
-                stack.push(p);
+                if !e.file_name().to_string_lossy().starts_with('!') {
+                    stack.push(p);
+                }
             } else if p
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("milk"))
@@ -30,7 +42,7 @@ pub fn presets(dir: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    out.sort();
+    out.sort_by_cached_key(place);
     out
 }
 
@@ -126,20 +138,48 @@ mod tests {
     }
 
     #[test]
-    fn the_library_is_every_milk_file_by_name() {
+    fn the_library_is_every_milk_file_but_the_fades() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("pack")).unwrap();
+        fs::create_dir_all(dir.path().join("! Transition")).unwrap();
         fs::write(dir.path().join("b.milk"), "").unwrap();
         fs::write(dir.path().join("pack").join("a.MILK"), "").unwrap();
+        fs::write(dir.path().join("! Transition").join("black.milk"), "").unwrap();
         fs::write(dir.path().join("readme.txt"), "").unwrap();
-        let names: Vec<String> = presets(dir.path())
+        let mut names: Vec<String> = presets(dir.path())
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(
-            names,
-            ["b.milk", "a.MILK"],
-            "sorted by path: b.milk sorts before pack/"
-        );
+        names.sort();
+        assert_eq!(names, ["a.MILK", "b.milk"]);
+    }
+
+    /// **One phrase's scene is unlike the last's**: of two folders of fifty,
+    /// about half the changes are to the other's, in the same order wherever
+    /// the library is.
+    #[test]
+    fn the_folders_are_mixed_the_same_way_each_time() {
+        let order = || {
+            let dir = tempfile::tempdir().unwrap();
+            for kind in ["Dancer", "Fractal"] {
+                fs::create_dir_all(dir.path().join(kind)).unwrap();
+                for n in 0..50 {
+                    fs::write(dir.path().join(kind).join(format!("{n}.milk")), "").unwrap();
+                }
+            }
+            let under = |p: PathBuf| p.strip_prefix(dir.path()).unwrap().to_path_buf();
+            presets(dir.path())
+                .into_iter()
+                .map(under)
+                .collect::<Vec<_>>()
+        };
+        let one = order();
+        assert_eq!(one.len(), 100);
+        assert_eq!(one, order());
+        let changes = one
+            .windows(2)
+            .filter(|w| w[0].parent() != w[1].parent())
+            .count();
+        assert!((35..=65).contains(&changes), "{changes}");
     }
 }

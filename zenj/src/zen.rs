@@ -165,8 +165,9 @@ impl Zen {
     /// no longer has is left for the next, however many are gone. One it fails
     /// a turn on fails every turn after it, so the turn is asked once more on a
     /// fresh one, which the night then goes on with: each question carries
-    /// what has played. One refused for now is asked again on the same
-    /// conversation when the refusal says, for as long as there is time.
+    /// what has played. One refused for now, or that reached no gateway, is
+    /// asked again on the same conversation, when the refusal says or shortly,
+    /// for as long as there is time.
     async fn turn(&self, within: Duration, body: impl Fn(&str) -> Value) -> Result<String, String> {
         let refused = Mutex::new(None);
         let call = async {
@@ -219,7 +220,10 @@ impl Zen {
             .json(body)
             .send()
             .await;
-        let res = sent.map_err(|e| Failed::Call(format!("{url}: {e}")))?;
+        let res = sent.map_err(|e| match e.is_connect() {
+            true => Failed::Busy(format!("{url}: {e}"), AGAIN),
+            false => Failed::Call(format!("{url}: {e}")),
+        })?;
         let status = res.status();
         let after = res.headers().get(RETRY_AFTER);
         let after = after.and_then(|v| v.to_str().ok()?.trim().parse().ok());
@@ -242,7 +246,8 @@ enum Failed {
     Gone(String),
     /// zend took it and failed it: the conversation is broken.
     Turn(String),
-    /// None was ready for it: to be asked again after so long.
+    /// None was ready for it, or the gateway took no connection, as while it
+    /// restarts: to be asked again after so long.
     Busy(String, Duration),
     /// It did not reach a model, or was refused.
     Call(String),
@@ -286,8 +291,17 @@ mod tests {
     fn gateway(replies: Vec<(&'static str, &'static str)>) -> (String, Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = format!("http://{}", listener.local_addr().unwrap());
+        (at, serve(move || listener, replies))
+    }
+
+    /// What the gateway `up` opens, in its own time, is asked.
+    fn serve(
+        up: impl FnOnce() -> TcpListener + Send + 'static,
+        replies: Vec<(&'static str, &'static str)>,
+    ) -> Receiver<String> {
         let (tell, asked) = channel();
         thread::spawn(move || {
+            let listener = up();
             for (status, reply) in replies {
                 let (mut s, _) = listener.accept().unwrap();
                 let mut read = BufReader::new(s.try_clone().unwrap());
@@ -312,7 +326,45 @@ mod tests {
                 .unwrap();
             }
         });
-        (at, asked)
+        asked
+    }
+
+    fn zen(gateway: String) -> Zen {
+        Zen {
+            cfg: ZenCfg {
+                gateway,
+                host: "zen".into(),
+                key_file: PathBuf::new(),
+                night: "2026-12-31".into(),
+                delete_after_idle_min: 60,
+            },
+            key: "k".into(),
+            http: reqwest::Client::new(),
+            left: AtomicU32::new(0),
+        }
+    }
+
+    /// **A gateway that is restarting is asked again until it is back**, on
+    /// the same conversation; one that stays away is named when the time runs
+    /// out.
+    #[tokio::test]
+    async fn a_gateway_that_is_restarting_is_asked_again() {
+        let good = r#"{"choices": [{"message": {"content": "yes"}}]}"#;
+        let port = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = port.local_addr().unwrap();
+        drop(port);
+        let zen = zen(format!("http://{at}"));
+        let short = Duration::from_secs(4);
+        let why = zen.turn(short, |on| body(on, "S", "U")).await.unwrap_err();
+        assert!(why.contains("error sending request"), "{why}");
+        let back = move || {
+            thread::sleep(Duration::from_secs(3));
+            TcpListener::bind(at).unwrap()
+        };
+        let asked = serve(back, vec![("200 OK", good)]);
+        assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
+        let first = "mcp:1f4a71d405ec76da:zenj/2026-12-31";
+        assert_eq!(asked.recv().unwrap(), first);
     }
 
     /// **A pick is waited for as long as the playing track gives**, within
@@ -340,18 +392,7 @@ mod tests {
             ("200 OK", good),
             ("503 Service Unavailable", "none ready"),
         ]);
-        let zen = Zen {
-            cfg: ZenCfg {
-                gateway,
-                host: "zen".into(),
-                key_file: PathBuf::new(),
-                night: "2026-12-31".into(),
-                delete_after_idle_min: 60,
-            },
-            key: "k".into(),
-            http: reqwest::Client::new(),
-            left: AtomicU32::new(0),
-        };
+        let zen = zen(gateway);
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         let short = Duration::from_millis(500);

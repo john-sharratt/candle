@@ -114,7 +114,10 @@ zen:
   delete_after_idle_min: 60 # Zen deletes a night's conversation this long after its last turn
 
 screens:
+  # projectM's packs: presets-cream-of-the-crop, and presets-milkdrop-texture-pack
+  # for the pictures some of its presets draw with. Cloned with core.longpaths.
   presets: D:/zenj/presets
+  textures: D:/zenj/textures
   outputs:
     # rekordbox stands at its left, 1828 wide: the scenes are drawn beside it.
     - {monitor: 0, clear_left: 1828}

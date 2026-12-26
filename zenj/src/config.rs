@@ -113,6 +113,8 @@ pub struct ScreenCfg {
 pub struct ScreensCfg {
     /// The MilkDrop presets the scenes are drawn from.
     pub presets: PathBuf,
+    /// The pictures some of them draw with, by name.
+    pub textures: PathBuf,
     pub outputs: Vec<ScreenCfg>,
 }
 
