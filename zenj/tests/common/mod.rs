@@ -142,13 +142,25 @@ pub fn nye_touched(
     until: DateTime<Local>,
     touches: Vec<Touched>,
 ) -> Outcome {
+    nye_visited(seed, from, until, touches, &[])
+}
+
+/// The night from `from` until `until`, on library `seed`, a person's hands
+/// on the FLX4 as `touches` has them, and what else befalls it.
+pub fn nye_visited(
+    seed: u64,
+    from: DateTime<Local>,
+    until: DateTime<Local>,
+    touches: Vec<Touched>,
+    mishaps: &[(DateTime<Local>, Mishap)],
+) -> Outcome {
     setup_night(
         tracks(seed),
         None,
         None,
         from,
         until,
-        &[],
+        mishaps,
         BTreeMap::new(),
         Vec::new(),
         touches,

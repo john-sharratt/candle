@@ -1170,11 +1170,14 @@ decks back once nobody has touched them for `midi.cooldown_s` (60 s), each touch
 | a track, or a blend left standing | after the cooldown |
 | one track with under a minute left, or that has played out | after 15 s without a touch: nobody is there to follow it |
 | nothing, a person having stopped it or faded it out | not while the silence lasts; the cooldown begins as the music does |
-| nothing, every deck empty | after the cooldown: nobody made that silence |
+| nothing, every deck empty, or rekordbox gone | after the cooldown: nobody made that silence |
 
 rekordbox asks the FLX4 where everything stands as it opens, and the FLX4 says it all at once. With
 every deck empty, what it says until 20 s after rekordbox has come into sight is that answer and no
-hand (`conductor::GREETING`); the pads ask for the decks all the same.
+hand (`conductor::GREETING`); the pads ask for the decks all the same. It has a word as rekordbox closes
+too, before rekordbox is gone: a loan begun within 20 s of that was no hand's, and ZenJ has the decks
+back at once (`conductor::PARTING`), to open rekordbox again (§7.2). It is opened again under a person
+the decks are lent to as well.
 
 `zenj_now` says how long is left, and the screens say it for the last 15 s. Decks a person asked for
 by name — `zenj_hands human`, the end of a rehearsal — are theirs until they are handed over. Handing
@@ -1196,9 +1199,17 @@ would be shut out stays up. Its plan and any load under way are dropped.
 As it takes over, ZenJ starts from where the person left the mixer. The track on air — in a blend left
 standing, the one far louder if there is one — is made the master and plays on, its loop left, its EQ,
 filter and the crossfader eased to the middle over four beats and its fader to the hour's level over
-sixteen. The other deck is faded out and stopped. A song left cued on the idle deck, one the night
-can play and has not, is the next. A song on air that the night's library does not hold is mixed out
-of by rekordbox's own reading of it.
+sixteen. The other deck is faded out and stopped.
+
+**Their songs are kept.** One they put on the idle deck and left is the next, in place of ZenJ's own,
+though it has played tonight or was given up on; one found there that they did not touch is, unless it
+has. A song that the night's library does not hold, on air or cued, is mixed from and into by
+rekordbox's own reading of it. One nothing names plays to its end, a next waiting on the other deck,
+which is started as it stops.
+
+**Nothing of rekordbox is worked under their hands.** The night's own work in the browser stops at the
+touch, wherever it had come to: not a click or a key of it follows (`screen::drive::yielding`, and the
+browse keys the same). The song it was for is not at fault and is made ready again after.
 
 ### 6.4 The screen
 
@@ -1342,7 +1353,7 @@ music.
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
-| rekordbox crashes | Opened again by ZenJ while it mixes, once it has been gone 3 s and then every 30 s until it runs (`Rekordbox::keep_open`); one somebody asked closed stays closed. Its decks come back empty, and ZenJ opens on them (§7.3). With the decks a person's it is opened by Zen (`zenj_rekordbox`) or by hand. The crates live in TIDAL, so nothing is lost |
+| rekordbox crashes | Opened again by ZenJ while it mixes or the decks are lent (§6.3), once it has been gone 3 s and then every 30 s until it runs (`Rekordbox::keep_open`); one somebody asked closed stays closed. Its decks come back empty, and ZenJ opens on them (§7.3). With the decks a person's by name it is opened by Zen (`zenj_rekordbox`) or by hand. The crates live in TIDAL, so nothing is lost |
 | motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 
 ### 7.3 Watchdog

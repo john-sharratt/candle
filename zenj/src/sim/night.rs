@@ -26,9 +26,9 @@ use super::judge::failure::Verdict;
 use super::judge::moment::Moment;
 use super::judge::phase::Party;
 use super::judge::Judge;
-use super::mishap::Befalls;
+use super::mishap::{Befalls, Mishap};
 use super::rekordbox::Rekordbox;
-use super::sink::SimSink;
+use super::sink::{Moved, SimSink};
 use crate::ascent::ranking::PLAYLIST;
 use crate::ascent::Ranking;
 use crate::brain::ambience::{tagged, Ambience};
@@ -139,6 +139,8 @@ pub struct Outcome {
     pub zen: Vec<ZenCall>,
     /// The fault still standing at its end, as ZenJ is asked for it.
     pub fault: Option<String>,
+    /// Every control ZenJ moved or pressed, and when.
+    pub moved: Vec<(DateTime<Local>, Control)>,
 }
 
 fn locked(rb: &Mutex<Rekordbox>) -> MutexGuard<'_, Rekordbox> {
@@ -160,8 +162,14 @@ pub fn run(setup: Setup) -> Outcome {
     }
     locked(&rb).playlists.extend(setup.playlists);
     let library = Library::new(setup.library.clone());
+    // What a person brings is named by rekordbox's library, not the night's.
+    let brought = setup.mishaps.iter().filter_map(|b| match &b.what {
+        Mishap::Dragged(_, p) => Some((**p).clone()),
+        _ => None,
+    });
+    let named = setup.library.iter().cloned().chain(brought).collect();
     let known = Arc::new(Known::new(
-        library.clone(),
+        Library::new(named),
         Arc::new(Collection::new(&setup.collection, &setup.collection)),
     ));
     let mut night = Night::new(
@@ -179,11 +187,15 @@ pub fn run(setup: Setup) -> Outcome {
     let state = Arc::new(ArcSwap::from_pointee(ConductorState::default()));
     let (commands, received) = mpsc::channel();
     let (mut touch, touches) = RingBuffer::new(64);
+    let clock = Arc::new(AtomicU64::new(0));
+    let moved = Moved::default();
     let mut conductor = Conductor {
         map: setup.map.clone(),
         out: Some(Box::new(SimSink {
             rekordbox: rb.clone(),
             map: setup.map.clone(),
+            clock: clock.clone(),
+            moved: moved.clone(),
         })),
         touches,
         commands: received,
@@ -198,8 +210,13 @@ pub fn run(setup: Setup) -> Outcome {
         mixer: Arc::new(ArcSwap::from_pointee(Mixer::default())),
     };
     conductor.start();
-    let clock = Arc::new(AtomicU64::new(0));
-    let effects = Arc::new(SimEffects::new(rb.clone(), clock.clone(), setup.zen));
+    let has = state.clone();
+    let effects = Arc::new(SimEffects::new(
+        rb.clone(),
+        clock.clone(),
+        Arc::new(move || has.load().holder == Holder::Human),
+        setup.zen,
+    ));
     let mut brain = Brain {
         night,
         snapshot: snapshot.clone(),
@@ -355,7 +372,12 @@ pub fn run(setup: Setup) -> Outcome {
     }
     let r = locked(&rb);
     let m = Moment::of(&r, now, judge.phase(now), step_ms, setup.curve.target(now));
+    let moved = moved.lock().unwrap_or_else(|e| e.into_inner());
     Outcome {
+        moved: moved
+            .iter()
+            .map(|&(ms, c)| (setup.start + TimeDelta::milliseconds(ms as i64), c))
+            .collect(),
         played,
         verdict: judge.finish(&m),
         log,

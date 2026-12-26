@@ -84,7 +84,7 @@ use zenj::deck::rtti::class_of;
 use zenj::deck::tree;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
-use zenj::hands::Hands;
+use zenj::hands::{Hands, Holder};
 use zenj::http::router;
 use zenj::library::crates::crates_of;
 use zenj::library::ranked::{file_ranked, Analyses};
@@ -126,6 +126,7 @@ use zenj::rekordbox::scenario::keys::Keys as _;
 use zenj::rekordbox::scenario::live_keys::{Kept, LiveKeys, Press};
 use zenj::rekordbox::scenario::midi_hands::MidiHands;
 use zenj::rekordbox::scenario::target::{self, Target};
+use zenj::rekordbox::screen::drive::Icons;
 use zenj::rekordbox::spotify_log::Refusals;
 use zenj::rekordbox::study::{self, Streams};
 use zenj::room::capture;
@@ -2348,6 +2349,7 @@ async fn serve(
             None
         }
     };
+    let has = conductor.clone();
     let mut brain = Brain {
         night,
         snapshot,
@@ -2373,6 +2375,8 @@ async fn serve(
             share: config.rekordbox.dir.join("share"),
             library: config.library_path(),
             people: config.names(),
+            theirs: Arc::new(move || has.load().holder == Holder::Human),
+            icons: Icons::default(),
         }),
         studying: Arc::new(Mutex::new(None)),
         browser,

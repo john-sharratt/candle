@@ -6,7 +6,7 @@
 //! (`snapshot`, `browser`), so the night's code cannot tell it from the
 //! real one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use super::deck::Deck as SimDeck;
@@ -95,6 +95,8 @@ pub struct Rekordbox {
     /// How long it is still not running, in milliseconds: it takes nothing,
     /// and its memory cannot be read.
     pub gone_ms: f64,
+    /// Tracks no library names: a deck shows their title and artist alone.
+    pub unnamed: HashSet<TrackId>,
 }
 
 impl Rekordbox {
@@ -136,6 +138,7 @@ impl Rekordbox {
             refusals: 0,
             mislaid: None,
             gone_ms: 0.0,
+            unnamed: HashSet::new(),
         }
     }
 
@@ -424,14 +427,15 @@ impl Rekordbox {
             .enumerate()
             .map(|(i, d)| {
                 let number = i as u8 + 1;
+                let named = d.track.as_ref().filter(|t| !self.unnamed.contains(t));
                 Deck {
                     number,
                     loaded: d.track.is_some(),
-                    track: d.track.clone(),
+                    track: named.cloned(),
                     song: None,
                     bpm: d.bpm,
                     position_ms: d.position_ms,
-                    beat: d.track.as_ref().map(|_| d.beat()),
+                    beat: named.map(|_| d.beat()),
                     playing: d.playing,
                     looping: d.looping.map(|l| Looping {
                         length_ms: l.len_ms,

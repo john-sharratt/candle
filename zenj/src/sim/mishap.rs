@@ -7,7 +7,7 @@
 use chrono::{DateTime, Local};
 
 use super::rekordbox::Rekordbox;
-use crate::music::TrackId;
+use crate::music::{Profile, TrackId};
 use crate::next::NAME;
 
 /// One thing that goes wrong.
@@ -50,6 +50,11 @@ pub enum Mishap {
     /// The next load, pressed however often, puts this track on the deck in
     /// place of the one meant.
     Mislaid(TrackId),
+    /// A person drags this track of their own onto this deck, whatever is on
+    /// it: one ZenJ's library need not hold.
+    Dragged(u8, Box<Profile>),
+    /// The same, of a stream rekordbox has no analysis of to name it by.
+    Unnamed(u8, Box<Profile>),
 }
 
 /// A mishap, and when it happens.
@@ -116,6 +121,13 @@ impl Mishap {
                 rb.load(2, track);
             }
             Mishap::Mislaid(track) => rb.mislaid = Some((None, track.clone())),
+            Mishap::Dragged(deck, track) | Mishap::Unnamed(deck, track) => {
+                if matches!(self, Mishap::Unnamed(..)) {
+                    rb.unnamed.insert(track.id.clone());
+                }
+                rb.library.insert(track.id.clone(), (**track).clone());
+                rb.load(*deck, &track.id);
+            }
         }
     }
 }
@@ -164,6 +176,12 @@ mod tests {
         assert_eq!(rb.playlists[NAME], Vec::<TrackId>::new());
         Mishap::Withheld(2).befall(&mut rb);
         assert_eq!(rb.withheld_ms, 120_000.0);
+        Mishap::Dragged(1, Box::new(club("c", 99.0, "8A", 0.5))).befall(&mut rb);
+        assert_eq!(rb.decks[0].track, Some(TrackId("c".into())));
+        assert_eq!(rb.snapshot().decks[0].track, Some(TrackId("c".into())));
+        Mishap::Unnamed(1, Box::new(club("d", 99.0, "8A", 0.5))).befall(&mut rb);
+        let s = rb.snapshot();
+        assert_eq!((s.decks[0].loaded, &s.decks[0].track), (true, &None));
         Mishap::Gone(2).befall(&mut rb);
         assert_eq!(
             rb.snapshot().blind.as_deref(),

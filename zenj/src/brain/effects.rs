@@ -43,7 +43,8 @@ use crate::rekordbox::scenario::screen_hands::ScreenHands;
 use crate::rekordbox::scenario::search::show_found;
 use crate::rekordbox::scenario::target::Wanted;
 use crate::rekordbox::screen::drive::ui::Screen;
-use crate::rekordbox::screen::drive::Drive;
+use crate::rekordbox::screen::drive::yielding::{free, Theirs, Yielding};
+use crate::rekordbox::screen::drive::{Drive, Icons};
 use crate::rekordbox::spotify_log::Refusals;
 use crate::rekordbox::study::{study, Streams, FILE};
 use crate::zen::Zen;
@@ -145,11 +146,17 @@ pub struct World {
     pub people: Vec<String>,
     /// rekordbox's `share` folder, where its analysis files are.
     pub share: PathBuf,
+    /// Whether a person has the decks: the night's own work in rekordbox
+    /// stops where it stands then.
+    pub theirs: Theirs,
+    /// Where the browser's sources were found.
+    pub icons: Icons,
 }
 
 impl World {
     /// The browse keys, steered by rekordbox's memory, its dialogs cleared
-    /// before each.
+    /// before each, and none pressed while the decks are `theirs`.
+    #[allow(clippy::too_many_arguments)]
     fn midi(
         vt: Option<Vtables>,
         chains: Vec<DeckChains>,
@@ -158,8 +165,10 @@ impl World {
         clearing: Arc<Mutex<Clearing>>,
         refusals: Refusals,
         found: Kept,
+        theirs: Theirs,
     ) -> Result<MidiHands<LiveKeys>, String> {
         let press: Press = Box::new(move |b| {
+            free(&theirs)?;
             clearing.lock().unwrap_or_else(|p| p.into_inner()).clear();
             commands
                 .send(Command::Press(b))
@@ -170,6 +179,16 @@ impl World {
             LiveKeys::open(vt, chains, press, refusals, found)?,
             inventory,
         ))
+    }
+
+    /// rekordbox's screen for the night's own work, left alone once a person
+    /// has the decks.
+    fn screen(&self) -> Drive<Yielding<Screen>> {
+        let ui = Yielding {
+            ui: Screen::new(self.exe.clone()),
+            theirs: self.theirs.clone(),
+        };
+        Drive::knowing(ui, self.icons.clone())
     }
 
     /// `work`, named `who`, done with the browse keys on the blocking pool
@@ -239,6 +258,8 @@ impl Worker {
                 clearing.clone(),
                 self.refusals.clone(),
                 self.found.clone(),
+                // Asked for by a person, whoever has the decks.
+                Arc::new(|| false),
             )
             .and_then(|mut h| work(&mut h))
             .map_err(|e| {
@@ -286,10 +307,10 @@ impl Effects for World {
 
     fn prepare(&self, playlist: &'static str, song: Song, tidal: Option<String>, done: Prepared) {
         let (exe, source) = (self.exe.clone(), **self.source.load());
+        let mut screen = self.screen();
         if source == Source::Tidal {
             if let Some(p) = self.stand_in(tidal.as_deref()) {
                 return self.with_keys("the night's browser", done, move |h| {
-                    let mut screen = Drive::new(Screen::new(exe));
                     screen
                         .started()
                         .and_then(|()| {
@@ -306,22 +327,24 @@ impl Effects for World {
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
         let (hands, chains) = (self.hands.clone(), self.chains.clone());
         let (refusals, found) = (self.refusals.clone(), self.found.clone());
+        let theirs = self.theirs.clone();
         tokio::task::spawn_blocking(move || {
             let _held = match take(&hands, "the night's browser", WAIT) {
                 Ok(h) => h,
                 Err(e) => return done(Err(e)),
             };
-            let mut screen = ScreenHands {
-                drive: Drive::new(Screen::new(exe)),
-            };
+            let mut screen = ScreenHands { drive: screen };
             if let Err(f) = screen.drive.started() {
                 return done(Err(f.to_string()));
             }
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
             let goals = ready_to_load(source, playlist, &song);
-            let clearing = Arc::new(Mutex::new(Clearing::of(&screen.drive.ui.exe)));
+            let clearing = Arc::new(Mutex::new(Clearing::of(&exe)));
             let kept = inventory.clone();
-            let ran = match World::midi(vt, chains, commands, kept, clearing, refusals, found) {
+            let midi = World::midi(
+                vt, chains, commands, kept, clearing, refusals, found, theirs,
+            );
+            let ran = match midi {
                 Ok(mut midi) => run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait),
                 Err(e) => {
                     tracing::warn!("the browse keys cannot be steered ({e}): the screen alone");

@@ -16,6 +16,7 @@
 //! | [`lit`] | whether a label is drawn lit |
 //! | [`menu`] | the menu bar, and a row added to a playlist by it |
 //! | [`ui`] | the screen the commands read and work |
+//! | [`yielding`] | a screen no longer worked once a person has the decks |
 //!
 //! They are one pair of hands of rekordbox's scenarios
 //! (`rekordbox::scenario::screen_hands`).
@@ -26,6 +27,7 @@ pub mod menu;
 pub mod search;
 pub mod strip;
 pub mod ui;
+pub mod yielding;
 
 #[cfg(test)]
 pub mod fake;
@@ -34,6 +36,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
 
@@ -264,8 +267,14 @@ fn centre(l: &Line) -> (i32, i32) {
 pub struct Drive<U: Ui> {
     pub ui: U,
     /// Where each source's icon was found, so it is clicked first next time.
-    icons: HashMap<Source, (i32, i32)>,
+    icons: Icons,
 }
+
+/// Where each source's icon was found, for every piece of work after.
+pub type Icons = Arc<Mutex<HashMap<Source, (i32, i32)>>>;
+
+/// How far an icon may stand from where it was found and be the same one.
+const ICON_NEAR: i32 = 4;
 
 /// Why the screen could not be looked at, as a fault.
 fn unseen(e: String) -> Fault {
@@ -277,10 +286,16 @@ fn unseen(e: String) -> Fault {
 
 impl<U: Ui> Drive<U> {
     pub fn new(ui: U) -> Drive<U> {
-        Drive {
-            ui,
-            icons: HashMap::new(),
-        }
+        Drive::knowing(ui, Icons::default())
+    }
+
+    /// The commands on `ui`, the sources' icons where `icons` has them.
+    pub fn knowing(ui: U, icons: Icons) -> Drive<U> {
+        Drive { ui, icons }
+    }
+
+    fn known(&self) -> MutexGuard<'_, HashMap<Source, (i32, i32)>> {
+        self.icons.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn view(&mut self) -> Result<View, Fault> {
@@ -537,8 +552,18 @@ impl<U: Ui> Drive<U> {
         if let Some(v) = self.showing(v, source)? {
             return Ok(v);
         }
-        let mut tries: Vec<(i32, i32)> = self.icons.get(&source).copied().into_iter().collect();
-        tries.extend(strip(&shot));
+        // Where it was found before, while an icon still stands there.
+        let icons = strip(&shot);
+        let near = |a: i32, b: i32| (a - b).abs() <= ICON_NEAR;
+        let found = self.known().get(&source).copied();
+        let mut tries: Vec<(i32, i32)> = found
+            .and_then(|(x, y)| {
+                let mut stand = icons.iter().copied();
+                stand.find(|i| near(i.0, x) && near(i.1, y))
+            })
+            .into_iter()
+            .collect();
+        tries.extend(icons);
         for at in tries {
             // An icon whose click did not take — the tree unchanged — gets a
             // second; one that showed another source is passed.
@@ -555,7 +580,7 @@ impl<U: Ui> Drive<U> {
                 };
                 let after = Browser::of(&v.read).tree;
                 if let Some(v) = self.showing(v, source)? {
-                    self.icons.insert(source, at);
+                    self.known().insert(source, at);
                     return Ok(v);
                 }
                 let took = after != before;
