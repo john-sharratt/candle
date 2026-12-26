@@ -566,7 +566,9 @@ impl Regime {
     /// `missed_twice` whether the ordinal's last two recordings both missed
     /// the library (`Ordinals::missed_twice`):
     ///
-    /// - **an ordinal that has not missed twice running, never.** One miss
+    /// - **an ordinal that has not missed twice running, never** — while the
+    ///   library holds what it predicts, or another miss is afforded
+    ///   (`allowance`). One miss
     ///   trusted sent its ordinal eager until the periodic recheck; recorded
     ///   once more, a one-off costs one instantiation and the ordinal is back
     ///   on what the library holds. An ordinal that misses twice running has
@@ -590,9 +592,10 @@ impl Regime {
         predicted: Option<Key>,
         held: bool,
         missed_twice: bool,
+        affords: bool,
     ) -> bool {
         match (self.phase, predicted) {
-            (_, Some(_)) if !missed_twice => false,
+            (_, Some(_)) if !missed_twice && (held || affords) => false,
             (_, Some(k)) if self.banned(k) => true,
             (Phase::Learn | Phase::Trial, _) => false,
             (Phase::Lock, None) => true,
@@ -763,10 +766,10 @@ mod tests {
     fn a_trial_records_what_it_does_not_hold() {
         let mut r = Regime::default();
         assert!(
-            !r.runs_unkept(None, false, false),
+            !r.runs_unkept(None, false, false, true),
             "the learn records the unseen"
         );
-        assert!(!r.runs_unkept(Some(A), false, true));
+        assert!(!r.runs_unkept(Some(A), false, true, true));
         learned(&mut r, 2, &[A, B]);
         trial(&mut r, 2, &[(A, us(50), us(100)), (B, us(100), us(100))]);
         assert!(r.banned(B));
@@ -776,24 +779,27 @@ mod tests {
         assert_eq!(r.begin_trial([A, unheld]), 1);
         assert_eq!(r.phase(), Phase::Trial);
         assert!(
-            !r.runs_unkept(None, false, false),
+            !r.runs_unkept(None, false, false, true),
             "a trial records the unseen"
         );
         assert!(
-            !r.runs_unkept(Some(4), false, true),
+            !r.runs_unkept(Some(4), false, true, true),
             "a trial records an ordinal predicted as a topology it does not hold"
         );
-        assert!(!r.runs_unkept(Some(A), true, true));
-        assert!(r.runs_unkept(Some(B), true, true), "banned runs as issued");
+        assert!(!r.runs_unkept(Some(A), true, true, true));
+        assert!(
+            r.runs_unkept(Some(B), true, true, true),
+            "banned runs as issued"
+        );
 
         let mut locked = Regime::default();
         learned(&mut locked, 2, &[A]);
         trial(&mut locked, 2, &[(A, us(100), us(100))]);
         assert_eq!(locked.phase(), Phase::Lock);
-        assert!(locked.runs_unkept(None, false, false));
-        assert!(locked.runs_unkept(Some(4), false, true));
+        assert!(locked.runs_unkept(None, false, false, true));
+        assert!(locked.runs_unkept(Some(4), false, true, true));
         assert!(
-            locked.runs_unkept(Some(A), true, true),
+            locked.runs_unkept(Some(A), true, true, true),
             "A was banned as slower"
         );
     }
@@ -812,18 +818,18 @@ mod tests {
         assert_eq!(locked.phase(), Phase::Lock);
         let unheld: Key = 4;
         assert!(
-            !locked.runs_unkept(Some(unheld), false, false),
+            !locked.runs_unkept(Some(unheld), false, false, true),
             "a one-off unheld topology records"
         );
         assert!(
-            !locked.runs_unkept(Some(A), false, false),
+            !locked.runs_unkept(Some(A), false, false, true),
             "a one-off banned topology records"
         );
         assert!(
-            locked.runs_unkept(Some(unheld), false, true),
+            locked.runs_unkept(Some(unheld), false, true, true),
             "missed twice running, an unheld topology runs as issued"
         );
-        assert!(locked.runs_unkept(Some(A), false, true));
+        assert!(locked.runs_unkept(Some(A), false, true, true));
 
         let mut learning = Regime::default();
         learned(&mut learning, 2, &[A, B]);
@@ -833,8 +839,22 @@ mod tests {
             &[(A, us(50), us(100)), (B, us(100), us(100))],
         );
         assert!(learning.banned(B) && learning.admits());
-        assert!(!learning.runs_unkept(Some(B), false, false));
-        assert!(learning.runs_unkept(Some(B), false, true));
+        assert!(!learning.runs_unkept(Some(B), false, false, true));
+        assert!(learning.runs_unkept(Some(B), false, true, true));
+    }
+
+    /// **A miss the allowance does not cover is not risked.** An ordinal that
+    /// missed once records again only while a miss is afforded; one whose
+    /// prediction the library holds records either way.
+    #[test]
+    fn an_unafforded_miss_is_not_risked() {
+        let mut locked = Regime::default();
+        learned(&mut locked, 2, &[A]);
+        trial(&mut locked, 2, &[(A, us(100), us(100))]);
+        assert_eq!(locked.phase(), Phase::Lock);
+        assert!(!locked.runs_unkept(Some(B), false, false, true));
+        assert!(locked.runs_unkept(Some(B), false, false, false));
+        assert!(!locked.runs_unkept(Some(B), true, false, false));
     }
 
     /// A learn whose traffic has shown every shape ends on its own.
@@ -1019,7 +1039,7 @@ mod tests {
         assert_eq!(r.phase(), Phase::Lock);
         assert!(r.banned(A), "benched: not kept this cycle");
         assert_eq!(r.counts(), (0, 0), "but not banned for good");
-        assert!(r.runs_unkept(Some(A), false, true));
+        assert!(r.runs_unkept(Some(A), false, true, true));
     }
 
     /// A trial over `held` from wave `start` in which only `B` is hit — every

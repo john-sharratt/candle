@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 use super::chain::Chain;
+use super::times::ReadTimes;
 use crate::persistence::streams::StreamId;
 use crate::sequence_handle::SequenceId;
 
@@ -42,6 +43,8 @@ pub(in super::super) struct HeadRuns {
     /// Oldest first.
     trunks: Vec<Run>,
     clock: u64,
+    /// Where the reads since the last line took their time.
+    pub(super) times: ReadTimes,
 }
 
 impl HeadRuns {

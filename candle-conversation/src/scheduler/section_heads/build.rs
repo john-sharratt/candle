@@ -22,6 +22,7 @@ use super::overlay::aligned;
 use super::prefill::Lane;
 use super::runs::{Run, IDLE_RUNS, RUN_SECTIONS};
 use super::store::{PlacedHeads, UNPLACED_BYTES};
+use super::times::ReadPart;
 use super::{HEADS_REST, HEAD_KV_LAYERS};
 use crate::files::files_owner;
 use crate::files::names::chunk_name;
@@ -265,6 +266,7 @@ impl Scheduler {
             }
         };
         let (held, bytes) = self.section_heads.census();
+        let times = self.head_runs.times.take();
         match outcome {
             Ok((run, read)) => {
                 tracing::info!(
@@ -275,6 +277,7 @@ impl Scheduler {
                     read,
                     run = run.chain.streams().len(),
                     ms = began.elapsed().as_millis() as u64,
+                    split = %times,
                     held,
                     held_mib = bytes >> 20,
                     "section heads read"
@@ -435,6 +438,7 @@ impl Scheduler {
             }
         }
         let outcome = brought.and_then(|()| self.read_lanes(&mut lanes));
+        let times = self.head_runs.times.take();
         let (n, read) = (
             lanes.len(),
             lanes.iter().map(|l| l.heads.len()).sum::<usize>(),
@@ -456,6 +460,7 @@ impl Scheduler {
                 slots = n,
                 read,
                 ms = began.elapsed().as_millis() as u64,
+                split = %times,
                 "section heads read together"
             ),
             Err(Unmade::NoRoom(why)) => tracing::warn!(
@@ -607,6 +612,7 @@ impl Scheduler {
         conversation: &Conversation,
         sections: &[SectionId],
     ) -> Result<(), Unmade> {
+        let began = Instant::now();
         let backings = self.session.backings().to_vec();
         let device = self.session.device().clone();
         let ring = warm_lift_ring(&mut self.warm_lift_ring)?;
@@ -620,6 +626,7 @@ impl Scheduler {
             &[],
         )
         .map_err(ConversationError::Model)?;
+        self.head_runs.times.since(ReadPart::Lift, began);
         Ok(())
     }
 }
