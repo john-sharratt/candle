@@ -18,7 +18,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 
-use super::page::{self, Kind, Meta, Nav, Width};
+use super::page::{self, Cited, Kind, Meta, Nav, Width};
 use super::{page_answer, State};
 
 #[derive(Debug, Deserialize, Clone)]
@@ -290,6 +290,7 @@ pub async fn show(state: Arc<State>, slug: &str, req: &HeaderMap) -> Response {
         .collect::<Vec<_>>()
         .join(" · ");
     let path = format!("/papers/{slug}");
+    let cited_title = full_title(paper);
     let meta = Meta {
         heading: &paper.title,
         subtitle: (!paper.subtitle.is_empty()).then_some(paper.subtitle.as_str()),
@@ -302,7 +303,14 @@ pub async fn show(state: Arc<State>, slug: &str, req: &HeaderMap) -> Response {
         // the vocabulary Google Scholar reads.
         kind: Kind::Paper,
         image: None,
-        published: (!paper.date.is_empty()).then_some(paper.date.as_str()),
+        published: (!paper.published.is_empty()).then_some(paper.published.as_str()),
+        cited: Some(Cited {
+            title: &cited_title,
+            authors: &paper.authors,
+            published: &paper.published,
+            doi: &paper.doi,
+            pdf: &paper.pdf,
+        }),
     };
 
     let html = page::split(

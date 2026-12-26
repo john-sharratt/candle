@@ -174,6 +174,7 @@ pub async fn index(state: Arc<State>, req: &HeaderMap) -> Response {
         kind: Kind::Site,
         image: None,
         published: None,
+        cited: None,
     };
     // Unlike the papers section, `/blog` renders an index rather than
     // redirecting to the newest post: with summaries to read, choosing what to
@@ -240,6 +241,7 @@ pub async fn show(state: Arc<State>, slug: &str, req: &HeaderMap) -> Response {
         kind: Kind::Article,
         image: page::first_image(&doc.html),
         published: Some(&post.date),
+        cited: None,
     };
     // The tint goes on a wrapper around the whole document, so the heading
     // rules, links and callouts inside it all resolve `--post` to the same

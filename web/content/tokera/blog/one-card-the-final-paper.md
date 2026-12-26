@@ -1,7 +1,7 @@
 ---
 title: "AI: One Card, One Stack — the table I owed you"
 date: 2026-11-25
-feature: 1
+feature: 2
 tint: accent
 tags: [inference, architecture, research]
 summary: >-
@@ -11,6 +11,12 @@ summary: >-
   forbidden, re-selecting while it reasons worth 6.9 over retrieving once, and
   a theorem that says exactly what is bounded — all on one card.
 ---
+
+> **Update, 26 December 2026.** There is a version 3 after all, and it is the
+> follow-up this post ends on: [here's the story](/blog/retrieved-is-not-read),
+> [the paper](/papers/one-card-v3), and the DOI to cite,
+> [10.5281/zenodo.25646655](https://doi.org/10.5281/zenodo.25646655). What
+> follows is as it was written for version 2.
 
 In August I wrote about [One Card, One Stack](/blog/one-card-unbounded-context),
 and near the bottom of that post sat a box with one phrase in bold: **the full

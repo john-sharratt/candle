@@ -150,6 +150,7 @@ fn message(nav: Nav, heading: &str, detail: &str) -> Html<String> {
         kind: Kind::Error,
         image: None,
         published: None,
+        cited: None,
     };
     Html(format!(
         "{}{}<p class=\"empty\">{}</p>{}",
@@ -300,6 +301,7 @@ mod tests {
         let seen = listed_slugs(&html);
 
         let expected = [
+            "retrieved-is-not-read",
             "one-card-the-final-paper",
             "what-one-gpu-can-do",
             "waves-and-the-pcie-bottleneck",
