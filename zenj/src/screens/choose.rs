@@ -5,8 +5,10 @@
 //! - **how lively** ([`Scene::lively`]) against how hard the section hits: a
 //!   drop has the scenes that move and strike the most, a breakdown the calm,
 //!   dark ones. It weighs the most;
-//! - **its colour** against the key's, the same colour the house's lights take
-//!   from it, for a scene that is of one colour;
+//! - **its colour**, for a scene that is of one, against the key's, the same
+//!   colours the house's lights take from it: the key's own, its neighbour
+//!   where the track rests, and its contrast too on a chorus, so a song has
+//!   its colours and is not all one;
 //! - **its pulse**, in a build or a chorus, which are felt beat by beat;
 //! - **its family**, the pack's own word for its look, against the section and
 //!   the genre;
@@ -15,6 +17,7 @@
 use std::collections::BTreeSet;
 
 use effector_bridge::show::library::Genre;
+use effector_bridge::show::palette::Palette;
 use sha2::{Digest, Sha256};
 
 use super::catalogue::Scene;
@@ -23,7 +26,7 @@ use crate::visual::moment::Moment;
 
 /// What a scene as far from the section's strength as can be loses.
 const LIVELY: f32 = 4.0;
-/// What a scene wholly of the key's colour gains, and one of its opposite
+/// What a scene wholly of the section's colour gains, and one of its opposite
 /// loses.
 const COLOUR: f32 = 0.8;
 /// A scene this much of one colour is wholly of it: few are more.
@@ -65,11 +68,21 @@ fn near(a: f32, b: f32) -> f32 {
     1.0 - apart.min(360.0 - apart) / 90.0
 }
 
+/// How near `hue` is to the colours of `p` a section of `kind` is in.
+fn in_key(p: &Palette, kind: PhraseKind, hue: f32) -> f32 {
+    let to = |h: f64| near(h as f32, hue);
+    match kind {
+        PhraseKind::Chorus => to(p.a).max(to(p.b)),
+        PhraseKind::Down | PhraseKind::Bridge => to(p.c),
+        PhraseKind::Intro | PhraseKind::Up | PhraseKind::Outro => to(p.a),
+    }
+}
+
 /// How well `scene` suits `m`, chance apart; more is better.
 pub fn suits(scene: &Scene, m: &Moment) -> f32 {
     let look = &scene.look;
-    let colour = m.hue.map_or(0.0, |h| {
-        near(h, look.hue) * (look.colour / ONE_COLOUR).min(1.0)
+    let colour = m.palette.map_or(0.0, |p| {
+        in_key(&p, m.kind, look.hue) * (look.colour / ONE_COLOUR).min(1.0)
     });
     let beaten = matches!(m.kind, PhraseKind::Up | PhraseKind::Chorus);
     let pulse = if beaten { look.pulse.min(1.0) } else { 0.0 };
@@ -128,7 +141,11 @@ mod tests {
             strength,
             into: 0.0,
             left: 32.0,
-            hue: Some(210.0),
+            palette: Some(Palette {
+                a: 210.0,
+                b: 0.0,
+                c: 250.0,
+            }),
             genre: Some(Genre::House),
         }
     }
@@ -149,17 +166,22 @@ mod tests {
 
     /// **Of scenes as lively, the key's colour is preferred, and the families
     /// the section and the genre suit**: a scene of no one colour is neither
-    /// helped nor harmed.
+    /// helped nor harmed. A chorus is in the key's contrast too, and a
+    /// breakdown in its neighbour.
     #[test]
     fn the_keys_colour_and_the_genres_family_are_preferred() {
-        let m = at(PhraseKind::Chorus, 0.8);
-        let of = |f: &str, hue, colour| suits(&scene(f, 0.8, hue, colour), &m);
-        assert_eq!(of("Other", 210.0, 0.3), 0.8);
-        assert_eq!(of("Other", 30.0, 0.6), -0.8);
-        assert_eq!(of("Other", 120.0, 0.3), 0.0);
-        assert_eq!(of("Other", 30.0, 0.0), 0.0);
-        assert_eq!(of("Supernova", 0.0, 0.0), 0.25, "the section's");
-        assert_eq!(of("Dancer", 0.0, 0.0), 0.5, "the genre's too");
+        let of = |kind, f: &str, hue, colour| suits(&scene(f, 0.8, hue, colour), &at(kind, 0.8));
+        let up = |hue, colour| of(PhraseKind::Up, "Other", hue, colour);
+        assert_eq!(up(210.0, 0.3), 0.8);
+        assert_eq!(up(30.0, 0.6), -0.8);
+        assert_eq!(up(120.0, 0.3), 0.0);
+        assert_eq!(up(30.0, 0.0), 0.0);
+        let chorus = |f, hue, colour| of(PhraseKind::Chorus, f, hue, colour);
+        assert_eq!(chorus("Other", 210.0, 0.3), 0.8);
+        assert_eq!(chorus("Other", 0.0, 0.3), 0.8, "the contrast");
+        assert_eq!(of(PhraseKind::Down, "Other", 250.0, 0.3), 0.8);
+        assert_eq!(chorus("Supernova", 0.0, 0.0), 0.25, "the section's");
+        assert_eq!(chorus("Dancer", 0.0, 0.0), 0.5, "the genre's too");
         assert!((near(350.0, 20.0) - 2.0 / 3.0).abs() < 1e-6);
     }
 

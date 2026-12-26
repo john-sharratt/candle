@@ -15,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(not(windows))]
 use super::cover::Cover;
-#[cfg(not(windows))]
 use super::pixels::Rect;
 
 /// A key that is not text.
@@ -73,6 +72,18 @@ pub fn absolute(x: i32, y: i32, d: Desk) -> (i32, i32) {
     (scale(x, d.left, d.width), scale(y, d.top, d.height))
 }
 
+/// Where a window is to stand for what is drawn of it to be at `to`: standing
+/// at `at` it is drawn at `drawn`, and its border is the difference.
+#[cfg(any(windows, test))]
+fn with_border(at: Rect, drawn: Rect, to: Rect) -> Rect {
+    Rect {
+        x: to.x + at.x - drawn.x,
+        y: to.y + at.y - drawn.y,
+        w: to.w + at.w - drawn.w,
+        h: to.h + at.h - drawn.h,
+    }
+}
+
 #[cfg(windows)]
 mod windows_input {
     use std::mem::size_of;
@@ -81,7 +92,8 @@ mod windows_input {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use windows_sys::Win32::Foundation::{HWND, POINT};
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
     use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -101,7 +113,7 @@ mod windows_input {
     use super::super::desktop::windows_of;
     use super::super::pixels::Rect;
     use super::super::session::present;
-    use super::{absolute, Desk, Key};
+    use super::{absolute, with_border, Desk, Key};
 
     /// One wheel notch.
     const NOTCH: i32 = 120;
@@ -225,10 +237,36 @@ mod windows_input {
         }
     }
 
-    /// The window `title` of `exe`'s, standing at `at`, stood at `to`: out of
-    /// full size first, since a window at full size keeps its place.
-    pub fn stand_at(exe: &str, title: &str, at: Rect, to: Rect) -> Result<(), String> {
+    /// What is seen of the window `title` of `exe`'s, standing at `at`: a
+    /// window with Windows' own title bar has a border round it to be dragged
+    /// by, which is not drawn.
+    pub fn drawn_at(exe: &str, title: &str, at: Rect) -> Result<Rect, String> {
         let hwnd = window(exe, title, at)?;
+        // SAFETY: the bounds are read into a live `RECT` of the size given.
+        let (failed, r) = unsafe {
+            let mut r: RECT = std::mem::zeroed();
+            let failed = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&mut r as *mut RECT).cast(),
+                size_of::<RECT>() as u32,
+            );
+            (failed, r)
+        };
+        match failed {
+            0 => Ok(Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)),
+            e => Err(format!(
+                "\"{title}\" does not say where it is drawn: {e:#x}"
+            )),
+        }
+    }
+
+    /// The window `title` of `exe`'s, standing at `at`, stood so that what is
+    /// drawn of it, now at `drawn`, is at `to`: out of full size first, since a
+    /// window at full size keeps its place.
+    pub fn stand_at(exe: &str, title: &str, at: Rect, drawn: Rect, to: Rect) -> Result<(), String> {
+        let hwnd = window(exe, title, at)?;
+        let r = with_border(at, drawn, to);
         // SAFETY: a window found a moment ago; each call fails, harmlessly, on
         // one gone since.
         let moved = unsafe {
@@ -236,7 +274,7 @@ mod windows_input {
                 ShowWindow(hwnd, SW_RESTORE);
             }
             let quietly = SWP_NOZORDER | SWP_NOACTIVATE;
-            SetWindowPos(hwnd, null_mut(), to.x, to.y, to.w, to.h, quietly)
+            SetWindowPos(hwnd, null_mut(), r.x, r.y, r.w, r.h, quietly)
         };
         match moved {
             0 => Err(format!("\"{title}\" could not be moved")),
@@ -428,7 +466,8 @@ mod windows_input {
 
 #[cfg(windows)]
 pub use windows_input::{
-    click, click_desktop, close, desk, enter_text, escape_in, press, stand_at, type_text, wheel,
+    click, click_desktop, close, desk, drawn_at, enter_text, escape_in, press, stand_at, type_text,
+    wheel,
 };
 #[cfg(windows)]
 pub(crate) use windows_input::{escape, front};
@@ -444,7 +483,18 @@ pub fn close(_exe: &str, _title: &str, _at: Rect) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-pub fn stand_at(_exe: &str, _title: &str, _at: Rect, _to: Rect) -> Result<(), String> {
+pub fn drawn_at(_exe: &str, _title: &str, _at: Rect) -> Result<Rect, String> {
+    Err("rekordbox is not running".into())
+}
+
+#[cfg(not(windows))]
+pub fn stand_at(
+    _exe: &str,
+    _title: &str,
+    _at: Rect,
+    _drawn: Rect,
+    _to: Rect,
+) -> Result<(), String> {
     Err("rekordbox is not running".into())
 }
 
@@ -504,6 +554,17 @@ mod tests {
         };
         assert_eq!(absolute(-1920, 0, two), (0, 0));
         assert_eq!(absolute(0, 0, two).0, 28093);
+    }
+
+    /// **A window's undrawn border hangs over the edges of its place**, so what
+    /// is seen of it fills the place; one with no border stands on it.
+    #[test]
+    fn a_border_hangs_over_the_place() {
+        let half = Rect::new(0, 0, 2560, 1380);
+        let at = Rect::new(100, 50, 1000, 800);
+        let drawn = Rect::new(108, 50, 984, 792);
+        assert_eq!(with_border(at, drawn, half), Rect::new(-8, 0, 2576, 1388));
+        assert_eq!(with_border(at, at, half), half);
     }
 
     #[test]

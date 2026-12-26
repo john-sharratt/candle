@@ -1343,8 +1343,8 @@ Four outputs: three monitors on BlackWorld's card and the TV on a fourth, wired 
 if the card's outputs are DisplayPort) — not cast, which adds seconds of delay. One borderless window per output, rendered with `wgpu`:
 the whole monitor, or, where rekordbox stands on it (`beside_decks`), the right half of it above the
 taskbar (`screens/place.rs`). rekordbox is given the left half each time it opens, whatever size it
-was closed at, and then left: a person who moves it has it where they put it
-(`rekordbox/screen/stand.rs`).
+was closed at, so that what is drawn of it meets the scenes, and then left: a person who moves it
+has it where they put it (`rekordbox/screen/stand.rs`).
 
 - **Scenes**: `lactea` runs the MilkDrop preset library in Rust, so there are thousands of scenes
   from the first day: projectM's *Cream of the Crop* pack, 9,791 of them (`presets`), and its texture
@@ -1361,8 +1361,9 @@ was closed at, and then left: a person who moves it has it where they put it
   rekordbox's phrase map, how hard that section hits, the key's colour and the genre. Those are the
   same the house's lights are given (`music/feel.rs`, §9), so the room and the screens say one thing.
   Liveliness weighs the most: a drop has the scenes that move and strike the most, a breakdown the
-  calm and dark ones. Then the key's colour, for a scene that is of one colour; the pulse, in a build
-  or a chorus; the pack's own families (*Dancer*, *Hypnotic*, *Sparkle*, …) against the section and
+  calm and dark ones. Then the colours the lights take from the key, for a scene that is of one: the
+  key's own, its neighbour in a breakdown or a bridge, and its contrast as well on a chorus; the
+  pulse, in a build or a chorus; the pack's own families (*Dancer*, *Hypnotic*, *Sparkle*, …) against the section and
   the genre; and chance.
 - **It changes when the music does** (`screens/scene.rs`): on every section boundary, and within a
   section every 4 bars where it hits hard, every 8 where it hits less, every 16 where it is calm. A

@@ -9,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use super::dialogs::{shown, MAIN};
-use super::input::stand_at;
+use super::input::{drawn_at, stand_at};
 use super::pixels::Rect;
 use crate::rekordbox::process::id_of;
 
@@ -21,6 +21,15 @@ const LOOK: Duration = Duration::from_secs(1);
 const SETTLED: u32 = 5;
 /// How many times it is stood there before it is taken not to go.
 const TRIES: u32 = 10;
+/// How many pixels off an edge may be and be in its place: rekordbox rounds
+/// the size it is given.
+const NEAR: i32 = 2;
+
+/// Whether every edge of `a` is by `b`'s.
+fn by(a: Rect, b: Rect) -> bool {
+    let near = |a: i32, b: i32| (a - b).abs() <= NEAR;
+    near(a.x, b.x) && near(a.y, b.y) && near(a.x + a.w, b.x + b.w) && near(a.y + a.h, b.y + b.h)
+}
 
 /// What is known of the rekordbox running.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,7 +40,7 @@ pub struct Standing {
 }
 
 impl Standing {
-    /// Process `pid`'s main window seen at `seen`, to stand at `place`:
+    /// Process `pid`'s main window drawn at `seen`, to stand at `place`:
     /// whether it is to be moved there now.
     pub fn due(&mut self, pid: u32, seen: Rect, place: Rect) -> bool {
         if self.pid != pid {
@@ -43,7 +52,7 @@ impl Standing {
         if self.in_place >= SETTLED || self.tries >= TRIES {
             return false;
         }
-        if seen == place {
+        if by(seen, place) {
             self.in_place += 1;
             return false;
         }
@@ -68,10 +77,14 @@ pub fn keep(exe: &'static str, place: Rect, stop: Arc<AtomicBool>) {
             let Some(main) = windows.iter().find(|w| w.title == MAIN) else {
                 continue;
             };
-            if standing.due(pid, main.at, place) {
-                if let Err(e) = stand_at(exe, MAIN, main.at, place) {
-                    tracing::debug!("screens: rekordbox is not moved: {e}");
+            let stood = drawn_at(exe, MAIN, main.at).and_then(|drawn| {
+                if standing.due(pid, drawn, place) {
+                    stand_at(exe, MAIN, main.at, drawn, place)?;
                 }
+                Ok(())
+            });
+            if let Err(e) = stood {
+                tracing::debug!("screens: rekordbox is not moved: {e}");
             }
         }
     };
@@ -104,6 +117,13 @@ mod tests {
         }
         assert!(!s.due(7, OLD, HALF), "a person's");
         assert!(s.due(8, OLD, HALF), "opened again");
+    }
+
+    /// **A size rekordbox rounded is in its place**; a gap that shows is not.
+    #[test]
+    fn a_rounded_size_is_in_place() {
+        assert!(by(Rect::new(0, 0, 2560, 1379), HALF));
+        assert!(!by(Rect::new(8, 0, 2544, 1372), HALF));
     }
 
     #[test]

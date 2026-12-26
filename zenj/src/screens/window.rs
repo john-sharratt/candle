@@ -144,7 +144,8 @@ fn load(
                     hue = library[i].look.hue,
                     section = ?m.kind,
                     strength = m.strength,
-                    key_hue = m.hue,
+                    key_hue = m.palette.map(|p| p.a),
+                    genre = ?m.genre,
                     into = m.into,
                     load_ms = started.elapsed().as_millis() as u64,
                     "screens: a scene"
