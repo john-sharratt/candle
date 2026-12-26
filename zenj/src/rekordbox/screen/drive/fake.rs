@@ -97,6 +97,8 @@ type Playlist = (Source, String, Vec<(String, String)>);
 
 pub struct Fake {
     pub running: bool,
+    /// How many waits until its welcome gives way to its window.
+    pub welcomes: u32,
     pub title: String,
     /// The strip's icons: the source each shows, or another view.
     pub strip: Vec<Option<Source>>,
@@ -107,6 +109,8 @@ pub struct Fake {
     /// Tracks the service has that the list shows once opened afresh.
     pub pending: Vec<(String, (String, String))>,
     pub open: Option<String>,
+    /// The words entered in the search field, in turn.
+    pub searched: Vec<String>,
     pub focus: Option<String>,
     pub selected: Option<String>,
     pub dialogs: Vec<Dialog>,
@@ -150,6 +154,7 @@ impl Fake {
         let nye = vec![("Voices In My Head".to_string(), "Anyma".to_string())];
         Fake {
             running: true,
+            welcomes: 0,
             title: "rekordbox".into(),
             strip: vec![
                 None,
@@ -175,6 +180,7 @@ impl Fake {
             ],
             pending: Vec::new(),
             open: None,
+            searched: Vec::new(),
             focus: None,
             selected: None,
             dialogs: Vec::new(),
@@ -340,6 +346,9 @@ impl Fake {
         let title = match (&self.open, self.on) {
             _ if folder.is_some() => folder.clone().unwrap_or_default(),
             (Some(o), _) => format!("{o} ({} Tracks)", self.tracks().len()),
+            (None, Some(_)) if self.focus.as_deref() == Some("Search Tracks") => {
+                "Search Tracks".into()
+            }
             (None, Some(s)) => super::root(s).to_string(),
             (None, None) => "Collection (2 Tracks)".into(),
         };
@@ -544,8 +553,9 @@ impl Ui for Fake {
         Ok(())
     }
 
-    fn enter(&mut self, _x: i32, _y: i32, _text: &str) -> Result<(), String> {
-        Err("this rekordbox has no search".into())
+    fn enter(&mut self, _x: i32, _y: i32, text: &str) -> Result<(), String> {
+        self.searched.push(text.into());
+        Ok(())
     }
 
     fn close(&mut self, d: &Shown) -> Result<(), String> {
@@ -575,6 +585,12 @@ impl Ui for Fake {
     }
 
     fn wait(&mut self, _ms: u64) {
+        if self.welcomes > 0 {
+            self.welcomes -= 1;
+            if self.welcomes == 0 {
+                self.title = "rekordbox".into();
+            }
+        }
         for d in &mut self.dialogs {
             d.lasts = d.lasts.map(|n| n.saturating_sub(1));
         }

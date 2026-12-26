@@ -174,6 +174,28 @@ fn not_running_or_starting_is_said() {
     assert!(matches!(d.ready(), Err(Fault::NotRunning(_))));
 }
 
+/// **rekordbox starting is waited for**, and one that never starts is said.
+#[test]
+fn a_start_is_waited_for() {
+    let mut d = drive();
+    (d.ui.title, d.ui.welcomes) = ("welcom".into(), 12);
+    assert_eq!(d.started(), Ok(()));
+    assert_eq!(d.ui.title, "rekordbox");
+    d.ui.title = "welcom".into();
+    assert_eq!(d.started(), Err(Fault::Starting("welcom".into())));
+}
+
+/// **TIDAL is searched from its tree folded up**, as rekordbox opens on it:
+/// its root is opened for the item its search is under.
+#[test]
+fn tidal_is_searched_from_a_folded_tree() {
+    let mut d = drive();
+    d.ui.on = Some(Source::Tidal);
+    assert_eq!(d.search(Source::Tidal, "Galvanize"), Ok(()));
+    assert_eq!(d.ui.searched, ["Galvanize"]);
+    assert!(d.ui.expanded.contains("Tidal"));
+}
+
 /// **A dialog in front is read, and closed by Escape** (A6, A7, I58).
 #[test]
 fn a_dialog_is_read_and_closed_by_escape() {

@@ -112,6 +112,10 @@ impl<U: Ui> Drive<U> {
         // One search after another finds its own still open.
         if !(named(&Browser::of(&v.read)) && self.shows(&v, source)?) {
             if !named(&Browser::of(&self.source(source)?.read)) {
+                // Newly opened, rekordbox shows TIDAL's tree folded up.
+                if from != root(source) {
+                    self.expand(root(source), from)?;
+                }
                 let (_, l) = self.reveal(from)?;
                 self.click((l.at.x + ROOT_IN, l.at.centre().1))?;
                 self.ui.wait(OPEN_MS);

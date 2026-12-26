@@ -51,6 +51,9 @@ use crate::next::Source;
 const SETTLE_MS: u64 = 400;
 /// How long a playlist is given to open.
 const OPEN_MS: u64 = 900;
+/// How long rekordbox is given to start, and how often it is looked at then.
+const START_MS: u64 = 40_000;
+const START_LOOK_MS: u64 = 1_000;
 /// How many times the tree is scrolled looking for a name.
 const SCROLLS: u32 = 10;
 /// Notches turned each scroll.
@@ -307,6 +310,23 @@ impl<U: Ui> Drive<U> {
             });
         }
         Ok(v)
+    }
+
+    /// rekordbox started: waited for while it has no window yet, or only its
+    /// welcome. What stands in front of it then is the next look's to say.
+    pub fn started(&mut self) -> Result<(), Fault> {
+        for _ in 0..START_MS / START_LOOK_MS {
+            match self.ready() {
+                Err(Fault::Starting(_) | Fault::NotRunning(_) | Fault::Ui(_)) => {
+                    self.ui.wait(START_LOOK_MS);
+                }
+                _ => return Ok(()),
+            }
+        }
+        match self.ready() {
+            Ok(_) | Err(Fault::Dialog { .. }) => Ok(()),
+            Err(f) => Err(f),
+        }
     }
 
     /// Whether dialog `d` has gone, once rekordbox has had time to act.
