@@ -20,7 +20,7 @@ use effector_bridge::show::library::Genre;
 
 use super::decks::section_at;
 use crate::deck::{Deck, Known, Looping, Snapshot};
-use crate::music::{PhraseKind, Profile};
+use crate::music::{Phrase, PhraseKind, Profile};
 
 /// How many beats a held loop's section lasts: longer than any loop is held.
 pub const HELD: f64 = 4096.0;
@@ -48,6 +48,16 @@ fn genre(p: &Profile) -> Option<String> {
         .cloned()
 }
 
+/// How hard `phrase` hits: half what its kind says of it and half how loud its
+/// beats are against the track's loudest, or its kind alone where rekordbox's
+/// waveform was not read — the same bands the scenes are moved by
+/// ([`crate::visual`]).
+fn strength(profile: &Profile, phrase: &Phrase, energy: f32) -> f32 {
+    let kind = phrase.kind.weight();
+    let heard = profile.sound.strength(phrase.start, phrase.end);
+    heard.map_or(kind, |h| (kind + h) / 2.0) * (0.5 + 0.5 * energy)
+}
+
 /// The map of `profile` as `deck` plays it, at `now_ms` on the house's
 /// clock (Unix ms).
 pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
@@ -61,7 +71,7 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
             kind: kind(p.kind, energy).to_string(),
             beat: f64::from(p.start),
             beats: Some(f64::from(p.beats().max(1))),
-            energy: Some(p.kind.weight() * (0.5 + 0.5 * energy)),
+            energy: Some(strength(profile, p, energy)),
             transition: None,
         })
         .collect();
@@ -97,6 +107,14 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
 pub fn held(deck: &Deck, profile: &Profile, beat: f64, l: Looping, now_ms: f64) -> SongMap {
     let energy = profile.energy.clamp(0.0, 1.0);
     let phrase = section_at(profile, beat).unwrap_or(PhraseKind::Chorus);
+    let around = profile
+        .phrases
+        .iter()
+        .find(|p| (f64::from(p.start)..f64::from(p.end)).contains(&beat));
+    let looped = match around {
+        Some(p) => strength(profile, p, energy),
+        None => phrase.weight() * (0.5 + 0.5 * energy),
+    };
     SongMap {
         bpm: f64::from(deck.bpm.max(1.0)),
         first_beat_ms: now_ms - l.for_ms,
@@ -108,7 +126,7 @@ pub fn held(deck: &Deck, profile: &Profile, beat: f64, l: Looping, now_ms: f64) 
             kind: kind(phrase, energy).to_string(),
             beat: 0.0,
             beats: Some(HELD),
-            energy: Some(phrase.weight() * (0.5 + 0.5 * energy)),
+            energy: Some(looped),
             transition: None,
         }],
     }
@@ -146,6 +164,7 @@ mod tests {
     use super::*;
     use crate::deck::lamps::Lamps;
     use crate::library::Library;
+    use crate::music::sound::{BeatSound, Sound};
     use crate::music::{Camelot, TrackId};
     use crate::rekordbox::collection::Collection;
 
@@ -220,6 +239,26 @@ mod tests {
         assert_eq!(kinds, ["intro", "up", "drop", "down", "outro"]);
         assert_eq!(song.sections[2].beats, Some(128.0));
         assert!(arrange(&song).is_ok(), "the house can light it");
+    }
+
+    /// **A section is as strong as it sounds**: a chorus the waveform finds
+    /// half as loud as the track's loudest is given less than one as loud.
+    #[test]
+    fn a_section_is_as_strong_as_it_sounds() {
+        let mut p = profile();
+        let kind = p.phrases[2].kind.weight();
+        let of = |p: &Profile| song(&deck(Some(0.0), true), p, 0.0, 0.0).sections[2].energy;
+        assert_eq!(of(&p), Some(kind * 0.9), "its kind alone, unread");
+        let beat = |v: u8| BeatSound {
+            low: v,
+            mid: v,
+            high: v,
+            held: v,
+        };
+        let quiet = |b: u32| (128..256).contains(&b);
+        let beats = (0..384).map(|b| beat(if quiet(b) { 50 } else { 100 }));
+        p.sound = Sound::from_beats(beats.collect());
+        assert_eq!(of(&p), Some((kind + 0.5) / 2.0 * 0.9));
     }
 
     /// **With no deck on air the room's mood is the feed, and with neither,

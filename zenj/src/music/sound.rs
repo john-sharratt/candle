@@ -36,6 +36,14 @@ pub struct BeatSound {
     pub held: u8,
 }
 
+/// How strong each band is at a moment, `0..=1` of the track's fullest.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Bands {
+    pub low: f32,
+    pub mid: f32,
+    pub high: f32,
+}
+
 /// One column of the waveform: each band's height.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Column {
@@ -59,6 +67,9 @@ pub struct Sound {
     /// The track's fullest bass: the 90th percentile of its beats'.
     #[serde(default)]
     deepest: f32,
+    /// Each band's fullest: the 90th percentile of its beats'.
+    #[serde(default)]
+    most: BeatSound,
 }
 
 fn percentile(mut v: Vec<f32>, p: f32) -> f32 {
@@ -113,13 +124,53 @@ impl Sound {
         );
         let fullest = percentile(beats.iter().map(|b| f32::from(b.held)).collect(), 0.9);
         let deepest = percentile(beats.iter().map(|b| f32::from(b.low)).collect(), 0.9);
+        let most = |f: fn(&BeatSound) -> u8| {
+            percentile(beats.iter().map(|b| f32::from(f(b))).collect(), 0.9) as u8
+        };
+        let most = BeatSound {
+            low: most(|b| b.low),
+            mid: most(|b| b.mid),
+            high: most(|b| b.high),
+            held: most(|b| b.held),
+        };
         Sound {
             beats,
             voice: Vec::new(),
             loud,
             fullest,
             deepest,
+            most,
         }
+    }
+
+    /// How strong each band is on `beat`, each against the fullest beats of its
+    /// own band; nothing before the track or after it.
+    pub fn bands(&self, beat: f64) -> Bands {
+        let b = match beat >= 0.0 {
+            true => self.beats.get(beat as usize).copied().unwrap_or_default(),
+            false => BeatSound::default(),
+        };
+        let of = |v: u8, most: u8| (f32::from(v) / f32::from(most.max(1))).min(1.0);
+        let most = self.most;
+        Bands {
+            low: of(b.low, most.low),
+            mid: of(b.mid, most.mid),
+            high: of(b.high, most.high),
+        }
+    }
+
+    /// How strong the beats from `from` to `to` are together, `0..=1` of the
+    /// track's loudest; none when none of them were read.
+    pub fn strength(&self, from: u32, to: u32) -> Option<f32> {
+        let of = |b: &BeatSound| f32::from(b.low) + f32::from(b.mid) + f32::from(b.high);
+        let to = (to as usize).min(self.beats.len());
+        let these = self
+            .beats
+            .get(from as usize..to)
+            .filter(|b| !b.is_empty())?;
+        let mean = these.iter().map(of).sum::<f32>() / these.len() as f32;
+        let loudest = percentile(self.beats.iter().map(of).collect(), 0.9);
+        Some((mean / loudest.max(1.0)).min(1.0))
     }
 
     /// The track's fullest bass, `0..=255`.

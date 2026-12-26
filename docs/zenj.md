@@ -58,7 +58,7 @@ Automix is not a safety net under ZenJ: ZenJ recovers from its own faults (§7.4
  │                                   │                                           │
  │                         the conductor (§6) — beat-accurate, no model           │
  │                                   │ virtual MIDI          ▲ deck state        │
- │  visuals (§8) ◄── beat + audio     ▼                       │ (memory reader)   │
+ │  visuals (§8) ◄── beat + bands     ▼                       │ (memory reader)   │
  │  lights (§9)  ◄── beat + energy   UDP, no ack               │                   │
  └────────────────────────────── rekordbox 7 ─────────────────┘────────────────┘
                                     │ ▲
@@ -1333,9 +1333,18 @@ if the card's outputs are DisplayPort) — not cast, which adds seconds of delay
 the whole monitor, or, where rekordbox stands on it, what is right of the decks and above the taskbar
 (`clear_left`, `screens/place.rs`).
 
-- **Scenes**: audio-reactive visuals driven by the beat position (§4.2) and the captured audio
-  (§4.4), so a scene change lands on a phrase. `lactea` runs the MilkDrop preset library in Rust, so
+- **Scenes**: visuals driven by the beat position (§4.2) and the visual feed (below), so a scene
+  change lands on a phrase. `lactea` runs the MilkDrop preset library in Rust, so
   there are thousands of scenes from the first day. A library with none in it is a fault, said as ZenJ starts.
+- **The visual feed** (`zenj/src/visual/`) is made from the decks, not from sound, so it is there with
+  the stereo off. Every playing track's low, mid and high come beat by beat from rekordbox's own
+  waveform of it (§5.3), at the deck's beat, through the mixer as it stands: the faders and the
+  crossfader, the EQ and the filter, wherever a hand or ZenJ last left them. So a blend moves the
+  scenes with both tracks and a bass cut takes the bass out of them. lactea reads samples, so the
+  bands are given to it as three tones: the low struck on the beat, the high on the half beat, the
+  mids held. With no named track playing, the captured audio (§4.4) moves the scenes. The lights read the same:
+  a section's energy is half its kind and half how loud its beats are (`lights/feed.rs`), and their
+  reactions are the same mixer's moves, ZenJ's as well as a hand's.
 - **The layer we own**: now playing and next, a request arriving ("Yen's request is up next"), Zen's
   one-line reasons, who has the decks (§6.3), and the midnight countdown, which takes over every
   screen from 23:59:00.

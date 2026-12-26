@@ -139,6 +139,7 @@ use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
 use zenj::tidal::Tidal;
 use zenj::tools::{screen, Dj};
+use zenj::visual::playing::follow;
 use zenj::zen::Zen;
 
 /// The offsets for each rekordbox release, shipped in the binary: the
@@ -2109,6 +2110,8 @@ fn night(config: Config) -> anyhow::Result<()> {
             })?;
     }
 
+    // The tracks as the visual feed looks them up, and the mixer it reads.
+    let (seen, mixing) = (known.clone(), mixer.clone());
     // The brain, the tools and the cluster, on their runtime.
     let live = Arc::new(ArcSwap::from_pointee(Live::default()));
     let midnight = config.midnight().map_err(|e| anyhow!(e))?;
@@ -2157,12 +2160,21 @@ fn night(config: Config) -> anyhow::Result<()> {
             thread::park();
         }
     }
+    let playing = Arc::new(ArcSwap::from_pointee(Vec::new()));
+    {
+        let (snapshot, playing, stop) = (snapshot.clone(), playing.clone(), stop.clone());
+        thread::Builder::new()
+            .name("zenj-visual".into())
+            .spawn(move || follow(|| snapshot.load_full(), &seen, &playing, &stop))?;
+    }
     let event_loop = EventLoop::new()?;
     let mut screens = Screens::new(
         config.screens.clone(),
         Shared {
             live,
             snapshot,
+            playing,
+            mixer: mixing,
             midnight,
             sample_rate: rate,
         },

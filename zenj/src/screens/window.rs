@@ -1,11 +1,11 @@
 //! The screens' windows (§8): one borderless window per output, each
-//! drawing a MilkDrop scene with lactea from the room's captured audio and
-//! the beat, and ZenJ's own layer over it with glyphon. One GPU device for
+//! drawing a MilkDrop scene with lactea from the visual feed
+//! ([`crate::visual`]) and the beat, and ZenJ's own layer over it with glyphon. One GPU device for
 //! all of them; every window redraws each frame the display gives it.
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use chrono::{DateTime, Local};
@@ -38,6 +38,13 @@ use crate::clock;
 use crate::config::ScreensCfg;
 use crate::deck::Snapshot;
 use crate::live::Live;
+use crate::mixer::Mixer;
+use crate::visual::mix;
+use crate::visual::playing::Playing;
+use crate::visual::tone::Tone;
+
+/// The most sound a frame is given: one drawn later than this is behind.
+const LONGEST_FRAME: Duration = Duration::from_millis(100);
 
 /// What every window reads.
 pub struct Shared {
@@ -45,6 +52,10 @@ pub struct Shared {
     /// The deck reader's, read each frame for the beat: the live view's is a
     /// half-second old by the time it is published.
     pub snapshot: Arc<ArcSwap<Snapshot>>,
+    /// What the decks' tracks sound like and how the mixer stands, which move
+    /// the scenes.
+    pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
+    pub mixer: Arc<ArcSwap<Mixer>>,
     pub midnight: DateTime<Local>,
     pub sample_rate: u32,
 }
@@ -70,6 +81,9 @@ struct Screen {
     load_time: LoadTime,
     pcm: Consumer<f32>,
     pcm_buf: Vec<f32>,
+    tone: Tone,
+    /// When its last frame was drawn.
+    drawn: Instant,
     atlas: TextAtlas,
     text: TextRenderer,
     viewport: Viewport,
@@ -308,6 +322,8 @@ impl Screens {
                     load_time,
                     pcm,
                     pcm_buf: Vec::new(),
+                    tone: Tone::default(),
+                    drawn: Instant::now(),
                     atlas,
                     text,
                     viewport,
@@ -340,6 +356,27 @@ impl Screens {
         while let Ok(x) = s.pcm.pop() {
             s.pcm_buf.push(x);
         }
+        s.clock.read(instant, reading(&snap));
+        // What the decks play moves the scenes, as it will be when the screen
+        // shows it; with nothing on them, the room's sound as captured does.
+        let since = instant.duration_since(s.drawn).min(LONGEST_FRAME);
+        s.drawn = instant;
+        let (mixer, playing) = (self.shared.mixer.load(), self.shared.playing.load());
+        let parts = mix::parts(&snap, &mixer, &playing);
+        let beat = s.clock.beat_at(instant).zip(s.clock.bpm());
+        if let Some((b, bpm)) = beat.filter(|_| !parts.is_empty()) {
+            let rate = self.shared.sample_rate;
+            let n = (since.as_secs_f64() * f64::from(rate)).round() as usize;
+            let ahead = b + s.latency_ms * bpm / 60_000.0;
+            s.pcm_buf.clear();
+            s.tone.sound(
+                (ahead, bpm),
+                rate,
+                n,
+                |b| mix::at(&parts, b),
+                &mut s.pcm_buf,
+            );
+        }
         if let Some(e) = s.engine.as_mut() {
             if !s.pcm_buf.is_empty() {
                 e.push_pcm_f32(&s.pcm_buf, 1);
@@ -347,7 +384,6 @@ impl Screens {
         }
         // The change begins early by the screen's lag and by how long its
         // loads take, so the new scene is up when the phrase is.
-        s.clock.read(instant, reading(&snap));
         let lead_ms = s.latency_ms + s.load_time.lead_ms();
         let change = s
             .clock

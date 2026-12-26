@@ -68,4 +68,5 @@ pub mod spotify;
 pub mod stereo;
 pub mod tidal;
 pub mod tools;
+pub mod visual;
 pub mod zen;

@@ -572,7 +572,8 @@ out the room is put back as it was before the first script, bulb by bulb.
 **Two feeds** turn music into asks (`show::arrange`):
 
 - **The DJ set** gives the track ahead of time — its tempo, the instant of its first beat and its
-  phrase map from rekordbox (each section's kind, first beat and energy) — and the arrangement
+  phrase map from rekordbox (each section's kind, first beat and energy, the energy half its kind's
+  and half how loud the waveform finds its beats) — and the arrangement
   schedules a script `at` every section boundary, each with the transition the boundary calls for
   (a black bar and a hit into a drop, a fade into a breakdown, a cut on a chorus). A new track,
   a loop or a jump replaces what is scheduled from that point.

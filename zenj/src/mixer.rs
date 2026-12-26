@@ -1,7 +1,8 @@
-//! The mixer as the FLX4 has it (§6.6, `docs/house_lights.md` §6.6): every
-//! knob and fader where a hand last left it, and the buttons held down now —
-//! read from the controller's own messages, observed beside rekordbox — and
-//! from them how much of each deck the room hears.
+//! The mixer as it stands (§6.6, `docs/house_lights.md` §6.6): every knob and
+//! fader where a hand or ZenJ last left it, and the buttons held down now — a
+//! hand's read from the controller's own messages, observed beside rekordbox,
+//! ZenJ's as the conductor sends them — and from them how much of each deck the
+//! room hears.
 //!
 //! The FLX4 says where a control is only when it moves, so a control nobody
 //! has touched since ZenJ started is not known; a fader not known is taken to
@@ -14,7 +15,7 @@ use serde::Serialize;
 use crate::control::{Button, Control, Knob};
 use crate::midi::{Reading, Touch};
 
-/// The mixer as the hands have set it.
+/// The mixer as the hands and ZenJ have set it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Mixer {
     /// Each knob's last position, `0..=1`.
@@ -43,7 +44,12 @@ impl Mixer {
         }
     }
 
-    /// Where `k` was last left, when it has been touched.
+    /// ZenJ itself has put `k` at `to`.
+    pub fn moved(&mut self, k: Knob, to: f32) {
+        self.knobs.insert(k, to.clamp(0.0, 1.0));
+    }
+
+    /// Where `k` was last left, when it has been moved.
     pub fn knob(&self, k: Knob) -> Option<f32> {
         self.knobs.get(&k).copied()
     }

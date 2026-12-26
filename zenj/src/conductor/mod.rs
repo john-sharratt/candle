@@ -139,7 +139,8 @@ pub struct Conductor {
     pub hands: Hands,
     /// Beats sends lead the beat by, for the MIDI path's latency.
     pub lead_beats: f64,
-    /// The mixer as the FLX4's hands leave it, published as they move.
+    /// The mixer as the FLX4's hands and ZenJ leave it, published as they
+    /// move it.
     pub mixer: Arc<ArcSwap<Mixer>>,
 }
 
@@ -170,10 +171,16 @@ pub struct Doing {
 
 impl Conductor {
     fn send(&mut self, sends: &[Send]) {
+        let mut mixed: Option<Mixer> = None;
         let mut msgs: Vec<Message> = Vec::new();
         for s in sends {
             match *s {
-                Send::Set(k, v) => msgs.extend(self.map.set(k, v).unwrap_or_default()),
+                Send::Set(k, v) => {
+                    msgs.extend(self.map.set(k, v).unwrap_or_default());
+                    mixed
+                        .get_or_insert_with(|| (**self.mixer.load()).clone())
+                        .moved(k, v);
+                }
                 Send::Press(b) => match self.map.press(Control::Button(b)) {
                     Some(m) => msgs.extend(m),
                     None => {
@@ -182,6 +189,9 @@ impl Conductor {
                     }
                 },
             }
+        }
+        if let Some(m) = mixed {
+            self.mixer.store(Arc::new(m));
         }
         if msgs.is_empty() {
             return;
