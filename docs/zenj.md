@@ -720,7 +720,7 @@ From both tracks' phrase maps and the energy step between them:
 
 **A song is not played in full when the next can be beat-mixed** (`transition::early_out`). From the
 doors, when the pair is laid together (a blend, or drums in) and their tempos are within 8%, the
-playing track is left at the end of the first run of choruses past its second minute, and the mix is
+playing track is left at the end of the first run of choruses once it has played two minutes, and the mix is
 over before its next chorus, 16 bars at most. When it is still sung at the chorus's end, it is left
 instead at the next phrase nobody sings from for four bars, or four bars into one, up to 64 beats
 on; with neither, at the chorus's end. When all of that lies past three and a half minutes, it is
@@ -730,6 +730,12 @@ waited on to four minutes, and past them left at the last phrase before three an
 voice turned out: 42 of the 441 songs measured had no other way out before 3:35. A pair that
 does not beat-mix plays the song out to its outro. So do the afternoon's songs, the midnight track, and the night's last: a song that lasts to the set's end is not followed.
 The next is chosen for when the playing track may be left (`Night::leaves_at`).
+
+**Every song plays two minutes** (`transition::played`, 2026-12-26), counted from the beat it was let in
+on (`Pair::entered`) and not from the start of its file, whichever method takes it off; the three and a
+half and the four minutes above are counted the same way. A song that ends sooner, the run up to
+midnight, and a mix a person asks for now are the exceptions. Over a night on the songs as measured the
+shortest was on air 106 s to the next (`tests/measured.rs`).
 
 The plan is data — a list of `(bar, beat, action)` — written before it runs. So it can be shown,
 logged, overridden, and replayed in tests with no party and no rekordbox.
@@ -745,16 +751,16 @@ it, scoring 0.8 at most, so there is always a clean way to mix. The special ones
 | **Bass tease** (`bass_tease`) | in a long blend the bass is lent to the next for two bars, taken back, then given | a blend of 16 bars or more, bass in both where it is lent |
 | **Loop roll** (`loop_roll`) | the playing song caught in a loop that is halved and halved again, thinning out, into the next's drop | tempos close, a drop in the next |
 | **Fake-out** (`fake_out`) | the playing song builds to its chorus, a beat of nothing, and the next's chorus in its place | 110 BPM or more, tempos within 6%, a chorus in each that lands |
-| **Quick cut** (`quick_cut`) | a verse and a hook, then the next on the one | both R&B or hip hop, tempos within 8%, a phrase or four bars into one between 75 s and 165 s with no line running on |
+| **Quick cut** (`quick_cut`) | a verse and a hook, then the next on the one | both R&B or hip hop, tempos within 8%, a phrase or four bars into one, past its hook and between 2 and 3½ minutes played, with no line running on |
 
 - **Each says how well the pair suits it**, 0 to 1 (`Offer::fit`), from the two songs' beats, bass, choruses,
-  voices, keys and tempos. A next let in part way through must have 64 bars left to play.
+  voices, keys and tempos. A next let in part way through must have two minutes left to play alone.
 - **The bar is the music's own** (`method::bars`). Each method's fits over every two ranked songs within twenty
   places of each other are kept, and a pair is in only when it is among the best share of them: 3% of all
   the pairs for a double drop and a fake-out, 6% a loop roll, 10% a bass tease, 25% a quick cut, and never
   the worst quarter of those it can mix. New songs move the bar and nobody sets it. Of the pairs of the 441
-  songs measured a double drop can mix 1021, a fake-out 3553, a loop roll 1309, a bass tease 197 and
-  a quick cut 241 (`tests/measured.rs`, which also counts a whole night: 24 special mixes in 142).
+  songs measured a double drop can mix 858, a fake-out 3177, a loop roll 1283, a bass tease 249 and
+  a quick cut 433 (`tests/measured.rs`, which also counts a whole night: 28 special mixes in 137).
 - **The share follows the night** (`method::moment`): the big ones open with the energy the curve asks for.
 - **A method used is closed, and comes back little by little** (`method::used`): for a third of its rest
   not at all, then its share grows to the whole of it by the end — 45 minutes for a double drop, 40 a
@@ -762,8 +768,8 @@ it, scoring 0.8 at most, so there is always a clean way to mix. The special ones
   whichever they are.
 - **It scores from 0.6 at the edge of its share to 1 at the best pair there is**, so one that only just
   qualifies gives way to a good blend, and an outstanding one beats it.
-- **The song is heard first.** A song itself let in part way through is left to no special method until 75
-  s after (`Pair::since`).
+- **The song is heard first.** No special method takes a song off before it has played two minutes, as no
+  ordinary one does.
 - **A next that comes in at once is started a bar early with its fader down**, so it is in time and its first
   beat is heard whole.
 - **The playing deck's loop turns its beat back, and the plan runs by that beat**: `Runner::beat` counts

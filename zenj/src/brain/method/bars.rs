@@ -37,7 +37,7 @@ impl Bars {
                     to,
                     to_deck: 2,
                     now: 0.0,
-                    since: 0.0,
+                    entered: 0,
                     night: 1.0,
                     level: 1.0,
                     early: true,

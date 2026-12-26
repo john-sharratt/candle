@@ -4,14 +4,12 @@
 
 use super::traits::{bass, chorus_len, choruses, four_bars};
 use super::{Offer, UNHEARD};
-use crate::brain::transition::{at, set, tempo_gap, Enter, Pair, LEAD, TEMPO_BLEND};
+use crate::brain::transition::{
+    at, played, set, tempo_gap, Enter, Pair, HEARD_MS, LEAD, LONGEST_MS, TEMPO_BLEND,
+};
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
 
-/// How far into the playing song it may first come, in milliseconds.
-const HEARD_MS: f64 = 75_000.0;
-/// How far, past which the song has been heard and is mixed out of.
-const WITHIN_MS: f64 = 165_000.0;
 /// How far into the next it may be cut to, in beats: past its lead-in.
 const LEAD_IN: u32 = 64;
 /// How long the playing song's deck runs on unheard, in beats.
@@ -23,11 +21,8 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     if !pair.early || !pair.urban || gap > TEMPO_BLEND {
         return None;
     }
-    let soonest = pair
-        .since
-        .max(a.grid.beat_at(HEARD_MS))
-        .max(pair.now + LEAD);
-    let latest = a.grid.beat_at(WITHIN_MS);
+    let soonest = played(a, pair.entered, HEARD_MS).max(pair.now + LEAD);
+    let latest = played(a, pair.entered, LONGEST_MS);
     // The first phrase past its hook, or four bars into one, that no line
     // runs on into.
     let hook = choruses(a).next().map(|c| c + chorus_len(a, c))?;
@@ -71,16 +66,18 @@ mod tests {
     use super::super::fixture::{dropper, pair};
     use super::*;
 
-    /// **Out at the first phrase past the hook and a minute and a quarter, into the
-    /// next where it arrives**, and only in R&B and hip hop.
+    /// **Out at the first phrase, or four bars into one, past the hook and
+    /// two minutes, into the next where it arrives**, and only in R&B and hip
+    /// hop.
     #[test]
-    fn it_cuts_where_the_hook_ends() {
-        // 90 BPM: the first chorus ends at beat 160, 107 s in.
+    fn it_cuts_past_the_hook() {
+        // 90 BPM: the first chorus ends at beat 160, 107 s in; two minutes are
+        // up at beat 180.
         let (a, b) = (dropper("a", 90.0, "8A"), dropper("b", 92.0, "8A"));
         let mut p = pair(&a, &b);
         assert_eq!(offer(&p), None);
         p.urban = true;
         let o = offer(&p).unwrap();
-        assert_eq!((o.start, o.enter), (160, Enter::Run(28)));
+        assert_eq!((o.start, o.enter), (192, Enter::Run(28)));
     }
 }

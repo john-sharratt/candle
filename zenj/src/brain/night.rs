@@ -84,10 +84,6 @@ fn starts_for(t: &Profile, midnight: DateTime<Local>) -> DateTime<Local> {
     midnight - Duration::milliseconds((run * t.grid.ms_per_beat()) as i64)
 }
 
-/// How long a track let in part way through is heard before a special way of
-/// mixing takes it off, in milliseconds.
-const A_WHILE_MS: f64 = 75_000.0;
-
 /// How many of the conversation's lines Zen is shown.
 pub const SAID_KEPT: usize = 8;
 
@@ -260,13 +256,9 @@ impl Night {
         }
     }
 
-    /// The beat `p` has been heard a while from, by where it was let in.
-    fn heard_from(&self, p: &Profile) -> f64 {
-        let entered = self.entered.get(&p.id).copied().unwrap_or(0);
-        match entered {
-            0 => 0.0,
-            b => f64::from(b) + A_WHILE_MS / p.grid.ms_per_beat(),
-        }
+    /// The beat of its own `p` was let in on.
+    fn entered_at(&self, p: &Profile) -> u32 {
+        self.entered.get(&p.id).copied().unwrap_or(0)
     }
 
     /// The night begun afresh, before a rehearsal and after it: nothing
@@ -406,7 +398,8 @@ impl Night {
         // With its voice, as the plan will have it, so both leave it at once.
         let t = self.voiced(self.playing()?.clone());
         let beat = t.grid.beat_at(d.position_ms);
-        match early_out(&t, beat + LEAD).filter(|_| self.leaves_early(now)) {
+        let out = early_out(&t, beat + LEAD, self.entered_at(&t));
+        match out.filter(|_| self.leaves_early(now)) {
             Some(out) => {
                 let ms = (f64::from(out) - beat) * 60_000.0 / f64::from(d.bpm.max(1.0));
                 Some(ends.min(now + Duration::milliseconds(ms as i64)))
@@ -562,7 +555,7 @@ impl Night {
                 night: self.curve.target(when),
                 level: self.ambience.level_at(when),
                 early: self.leaves_early(when),
-                since: self.heard_from(&from),
+                entered: self.entered_at(&from),
                 urban: self.urban(&from) && self.urban(&to),
             };
             s.mix = Some(ordinary(&pair));
@@ -839,7 +832,7 @@ impl Night {
             night: self.curve.target(now),
             level: self.ambience.level_at(now),
             early: self.leaves_early(now),
-            since: self.heard_from(&from),
+            entered: self.entered_at(&from),
             urban: self.urban(&from) && self.urban(&to),
         };
         let form = self.form(now);
@@ -1046,7 +1039,7 @@ mod tests {
         assert_eq!((p.style, p.entered()), (Style::DoubleDrop, 64));
         n.armed(&p, at(23, 0));
         let e = n.library.get(&TrackId("e".into())).unwrap().clone();
-        assert!((n.heard_from(&e) - 224.0).abs() < 1e-6);
+        assert_eq!(n.entered_at(&e), 64);
         assert_eq!(n.used.rested(Style::DoubleDrop, at(23, 10)), 0.0);
     }
 

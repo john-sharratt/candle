@@ -468,7 +468,7 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         });
         let mut r = Runner::new(p, 100.0);
@@ -579,7 +579,7 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         });
         let end = p.end;
@@ -613,7 +613,7 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         });
         let step = |at| Step {
@@ -650,7 +650,7 @@ mod tests {
                 night: 0.5,
                 level: 1.0,
                 early: false,
-                since: 0.0,
+                entered: 0,
                 urban: false,
             });
             let s = snapshot(true, playing, 128.0);
@@ -694,7 +694,7 @@ mod tests {
                 night: 0.5,
                 level: 1.0,
                 early: false,
-                since: 0.0,
+                entered: 0,
                 urban: false,
             }),
             100.0,
@@ -729,7 +729,7 @@ mod tests {
                 night: 0.5,
                 level: 1.0,
                 early: false,
-                since: 0.0,
+                entered: 0,
                 urban: false,
             });
             p.steps = vec![
@@ -773,7 +773,7 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         });
         let step = |at, act| Step { at, act };
@@ -823,7 +823,7 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         });
         p.steps = vec![Step {
@@ -868,7 +868,7 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         });
         let mut r = Runner::new(p, 100.0);

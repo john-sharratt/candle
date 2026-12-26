@@ -318,7 +318,7 @@ mod tests {
             night: 0.8,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         }
     }

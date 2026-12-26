@@ -108,24 +108,30 @@ pub struct Pair<'a> {
     /// Whether the playing track may be left before its outro, for a next
     /// that blends ([`early_out`]).
     pub early: bool,
-    /// The playing track's beat from which it has been heard a while, having
-    /// come in part way through: no special method takes it off before.
-    pub since: f64,
+    /// The beat of its own the playing track was let in on: what it has
+    /// played is counted from there ([`played`]).
+    pub entered: u32,
     /// Whether both are R&B or hip hop, which are cut quickly.
     pub urban: bool,
 }
 
-/// How far into a track it may first be left early, in milliseconds: long
-/// enough to have been heard.
+/// How long a track plays, from where it was let in, before any method may
+/// take it off, in milliseconds: long enough to have been heard.
 pub const HEARD_MS: f64 = 120_000.0;
-/// How far into a track that beat-mixes it is left at the latest, where a
-/// phrase nobody sings from comes before that.
-const LONGEST_MS: f64 = 210_000.0;
+/// How long a track that beat-mixes plays at the most, where a phrase nobody
+/// sings from comes before that.
+pub const LONGEST_MS: f64 = 210_000.0;
 /// Past which a track is not waited on for a phrase nobody sings from.
 pub const LATEST_MS: f64 = 240_000.0;
 
-/// Where `track` may be left before its outro: the end of the first chorus
-/// to finish past `earliest` and past [`HEARD_MS`]. The crowd has had what
+/// The beat of `track` by which it has played `ms`, let in on `entered`.
+pub fn played(track: &Profile, entered: u32, ms: f64) -> f64 {
+    f64::from(entered) + ms / track.grid.ms_per_beat()
+}
+
+/// Where `track`, let in on its beat `entered`, may be left before its outro:
+/// the end of the first chorus to finish past `earliest` and once it has
+/// played [`HEARD_MS`]. The crowd has had what
 /// it came for, and what follows a chorus is thinner, so the next lies over
 /// it. When it is still sung there, the next phrase nobody sings from for
 /// four bars is taken instead, or four bars into one; with none near, the
@@ -134,9 +140,9 @@ pub const LATEST_MS: f64 = 240_000.0;
 /// that nobody sings from is taken, one that is no chorus before one that is;
 /// with none, and that end past [`LATEST_MS`], the last phrase before then,
 /// its voice turned out. None when no chorus is left to end there.
-pub fn early_out(track: &Profile, earliest: f64) -> Option<u32> {
-    let from = earliest.max(track.grid.beat_at(HEARD_MS));
-    let late = track.grid.beat_at(LONGEST_MS);
+pub fn early_out(track: &Profile, earliest: f64, entered: u32) -> Option<u32> {
+    let from = earliest.max(played(track, entered, HEARD_MS));
+    let late = played(track, entered, LONGEST_MS);
     let chorus = chorus_out(track, from);
     let leaves = chorus.unwrap_or_else(|| out_point(track, earliest, BLEND_DEFAULT));
     let within = |b: f64| b >= from && b <= late;
@@ -149,7 +155,7 @@ pub fn early_out(track: &Profile, earliest: f64) -> Option<u32> {
     if f64::from(leaves) <= late {
         return chorus;
     }
-    let sung = f64::from(leaves) > track.grid.beat_at(LATEST_MS);
+    let sung = f64::from(leaves) > played(track, entered, LATEST_MS);
     sooner(&|p| p.kind != PhraseKind::Chorus && quiet(track, p.start))
         .or_else(|| sooner(&|p| quiet(track, p.start)))
         .or_else(|| sooner(&|_| sung))
@@ -438,7 +444,7 @@ pub fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
 fn span(pair: &Pair<'_>, style: Style) -> (u32, u32, bool) {
     let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
     let early = match pair.early && style.lays() && gap <= TEMPO_BLEND {
-        true => early_out(pair.from, pair.now + LEAD),
+        true => early_out(pair.from, pair.now + LEAD, pair.entered),
         false => None,
     };
     if let Some(start) = early {
@@ -469,7 +475,7 @@ pub fn out_at(pair: &Pair<'_>) -> u32 {
     let earliest = pair.now + LEAD;
     Some(pair)
         .filter(|p| p.early)
-        .and_then(|p| early_out(p.from, earliest))
+        .and_then(|p| early_out(p.from, earliest, p.entered))
         .unwrap_or_else(|| out_point(pair.from, earliest, CLEAR))
 }
 
@@ -893,7 +899,7 @@ mod tests {
             night: 0.5,
             level: 1.0,
             early: false,
-            since: 0.0,
+            entered: 0,
             urban: false,
         }
     }
@@ -925,17 +931,19 @@ mod tests {
 
     /// **A song that beat-mixes is left before its end**: at the first
     /// chorus's end past two minutes, the blend over before its next chorus;
-    /// a next armed later leaves it at the chorus after.
+    /// a next armed later leaves it at the chorus after, and so does one let
+    /// in part way through, which has played two minutes only then.
     #[test]
     fn a_pair_that_beat_mixes_leaves_the_song_early() {
         let (a, b) = (song(), club("b", 126.0, "8A", 0.6));
         assert_eq!(
-            [0.0, 256.0, 257.0, 385.0].map(|beat| early_out(&a, beat)),
+            [0.0, 256.0, 257.0, 385.0].map(|beat| early_out(&a, beat, 0)),
             [Some(256), Some(256), Some(384), None]
         );
+        assert_eq!(early_out(&a, 0.0, 32), Some(384));
         let early = |now| Pair {
             early: true,
-            since: 0.0,
+            entered: 0,
             urban: false,
             ..pair(&a, &b, now)
         };
@@ -958,7 +966,7 @@ mod tests {
         let into = |b: &Profile| {
             let p = plan(&Pair {
                 early: true,
-                since: 0.0,
+                entered: 0,
                 urban: false,
                 ..pair(&a, b, 0.0)
             });
@@ -989,7 +997,7 @@ mod tests {
     /// phrase, four bars into one; and with none at all, at the chorus's end.
     #[test]
     fn a_song_is_left_where_nobody_sings() {
-        let out = |beats: &[(u32, u32)]| early_out(&sung(beats), 0.0);
+        let out = |beats: &[(u32, u32)]| early_out(&sung(beats), 0.0, 0);
         assert_eq!(out(&[(100, 256)]), Some(256));
         assert_eq!(out(&[(192, 270)]), Some(288), "the next phrase");
         assert_eq!(out(&[(192, 270), (290, 320)]), Some(272), "in the phrase");
@@ -1011,12 +1019,12 @@ mod tests {
             (Outro, 520, 600),
         ];
         let long = track("long", 120.0, "8A", 0.6, 600, &phrases);
-        assert_eq!(early_out(&long, 0.0), Some(320));
-        assert_eq!(early_out(&long, 330.0), Some(384), "a chorus unsung");
-        assert_eq!(early_out(&long, 390.0), Some(520), "no phrase left");
+        assert_eq!(early_out(&long, 0.0, 0), Some(320));
+        assert_eq!(early_out(&long, 330.0, 0), Some(384), "a chorus unsung");
+        assert_eq!(early_out(&long, 390.0, 0), Some(520), "no phrase left");
         let sound = long.sound.clone().sung(&[(150_000, 200_000)], &long.grid);
         let sung = Profile { sound, ..long };
-        assert_eq!(early_out(&sung, 0.0), Some(384));
+        assert_eq!(early_out(&sung, 0.0, 0), Some(384));
     }
 
     /// **One sung all the way is waited on for four minutes**: with its
@@ -1029,7 +1037,7 @@ mod tests {
             let phrases = [(Up, 0, 320), (Chorus, 320, end), (Outro, end, 600)];
             let t = track("s", 120.0, "8A", 0.6, 600, &phrases);
             let sound = t.sound.clone().sung(&[(0, 300_000)], &t.grid);
-            early_out(&Profile { sound, ..t }, 0.0)
+            early_out(&Profile { sound, ..t }, 0.0, 0)
         };
         assert_eq!(sung(520), Some(320));
         assert_eq!(sung(460), Some(460));
@@ -1071,7 +1079,7 @@ mod tests {
         let (a, b) = (sung(&[(192, 448)]), club("b", 128.0, "8A", 0.6));
         let p = plan(&Pair {
             early: true,
-            since: 0.0,
+            entered: 0,
             urban: false,
             ..pair(&a, &b, 0.0)
         });

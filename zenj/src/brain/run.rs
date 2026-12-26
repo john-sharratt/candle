@@ -837,7 +837,7 @@ impl Brain {
             night: self.night.curve.target(clock::now()),
             level: self.night.ambience.level_at(clock::now()),
             early: true,
-            since: 0.0,
+            entered: 0,
             urban: false,
         });
         let line = format!(

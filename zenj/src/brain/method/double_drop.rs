@@ -5,7 +5,7 @@
 use super::traits::{both_sing, chorus_len, choruses, first_drop, on_phrase, punch};
 use super::Offer;
 use crate::brain::transition::{
-    at, keys_together, ramp, set, Enter, Pair, HIGH_OUT, LATEST_MS, LEAD, MID_OUT,
+    at, keys_together, played, ramp, set, Enter, Pair, HEARD_MS, HIGH_OUT, LATEST_MS, LEAD, MID_OUT,
 };
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
@@ -20,8 +20,6 @@ const HELD: u32 = 32;
 const FADE: u32 = 16;
 /// The beats both may sing on.
 const SUNG: u32 = 8;
-/// How far into the playing song it may first come, in milliseconds.
-const HEARD_MS: f64 = 90_000.0;
 
 pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     let (a, b) = (pair.from, pair.to);
@@ -31,8 +29,8 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
         return None;
     }
     let (into, lands) = first_drop(b).filter(|(d, _)| chorus_len(b, *d) >= HELD)?;
-    let soonest = pair.since.max(a.grid.beat_at(HEARD_MS));
-    let latest = a.grid.beat_at(LATEST_MS);
+    let soonest = played(a, pair.entered, HEARD_MS);
+    let latest = played(a, pair.entered, LATEST_MS);
     let mut best: Option<Offer> = None;
     for drop in choruses(a) {
         let timely = (soonest..=latest).contains(&f64::from(drop));
@@ -140,13 +138,16 @@ mod tests {
         assert_eq!(offer(&pair(&x, &y)), None);
     }
 
-    /// **Not before the song has been heard**, its deck having come in part
-    /// way through it.
+    /// **Not before the song has played two minutes**, its deck having come in
+    /// part way through it.
     #[test]
     fn a_song_only_just_in_is_not_dropped_out_of() {
         let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "8A"));
         let mut p = pair(&a, &b);
-        p.since = 330.0;
+        // 256 beats at 128 BPM: played by its second chorus, at 320, or not.
+        p.entered = 64;
+        assert_eq!(offer(&p).map(|o| o.start), Some(288));
+        p.entered = 65;
         assert_eq!(offer(&p), None);
     }
 }
