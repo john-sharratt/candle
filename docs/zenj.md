@@ -529,7 +529,8 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    note on a request, who has not heard one of theirs in a while — and picks one of it. It says why in
    one line for John, and one line for the room. The reason goes into the journal; the room's line
    goes on the screens. A line that counts down more than ten minutes before midnight, or greets the
-   year before it, is not shown (`brain::hour`): the screens then name the song.
+   year before it, is not shown (`brain::hour`): the screens then name the song. So it is for
+   a line that names the song kept for midnight before that plays.
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
 never felt. If Zen does not answer in time (`zen::patience`: until 45 s before the playing track may be left,

@@ -85,7 +85,7 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
         .and_then(|m| r.get(r.rank_of(m)?))
         .map(|m| {
             format!(
-                "The midnight track is {} (#{}): it follows the track you pick, its drop on the countdown.",
+                "The midnight track is {} (#{}): it follows the track you pick, its drop on the countdown. Leave its name and its artist out of the screen line: the room learns it when it plays.",
                 m.song, m.rank
             )
         })

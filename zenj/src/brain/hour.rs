@@ -2,6 +2,7 @@
 //! count down only in the last minutes before midnight, and wish a happy new
 //! year only after it. Zen reads the clock wrong now and then, and the screens
 //! are read by a room that knows the time, so this is not left to it.
+//! Nor may it name the song kept for midnight before that plays.
 
 use chrono::{DateTime, Duration, Local};
 
@@ -28,6 +29,19 @@ pub fn fits(line: &str, title: &str, now: DateTime<Local>, midnight: DateTime<Lo
     let left = midnight - now;
     let counting = left > Duration::zero() && left <= COUNTDOWN;
     (counting || !says(&BEFORE)) && (left <= Duration::zero() || !says(&AFTER))
+}
+
+/// Whether `line`, said for the song `title`, names `kept`, the song kept for
+/// midnight, or one of its `artists`: the room learns it when it plays.
+pub fn gives_away(line: &str, title: &str, kept: &str, artists: &[String]) -> bool {
+    let (line, title) = (line.to_lowercase(), title.to_lowercase());
+    let kept = kept.split(" (").next().unwrap_or(kept);
+    artists
+        .iter()
+        .map(String::as_str)
+        .chain([kept])
+        .map(str::to_lowercase)
+        .any(|w| !w.is_empty() && line.contains(&w) && !title.contains(&w))
 }
 
 #[cfg(test)]
@@ -62,5 +76,19 @@ mod tests {
         };
         assert!(named("M83 — Midnight City"));
         assert!(!named("M83 — Midnight City, five minutes to go"));
+    }
+
+    /// **The midnight song is not named before it plays**, by its title or its
+    /// artist; a song of the same artist is still named.
+    #[test]
+    fn the_midnight_song_is_not_given_away() {
+        let kept = "Silence (feat. Sarah McLachlan) (Remix)";
+        let by = ["Delerium".to_string(), "Sarah McLachlan".to_string()];
+        let told = |line, title| gives_away(line, title, kept, &by);
+        let neba = "Gouryella — Neba";
+        assert!(told("Gouryella — Neba, then Delerium owns the year.", neba));
+        assert!(told("Neba, and Silence is coming", neba));
+        assert!(!told("Gouryella — Neba", neba));
+        assert!(!told("Delerium — After All", "Delerium — After All"));
     }
 }

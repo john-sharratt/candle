@@ -874,6 +874,7 @@ impl Brain {
         // A line for another hour is left out.
         let screen = Some(screen)
             .filter(|s| hour::fits(s, &title, now, self.night.midnight))
+            .filter(|s| !self.gives_away(s, &track, &title))
             .unwrap_or_default();
         let line = match screen.is_empty() {
             true => format!("next: {title} — {why}"),
@@ -886,6 +887,15 @@ impl Brain {
         };
         self.events.push_at(now, Kind::Next, line);
         self.night.choose_said(track, why, screen);
+    }
+
+    /// Whether `line`, said for `track`, names the midnight track before its
+    /// turn (`hour`).
+    fn gives_away(&self, line: &str, track: &TrackId, title: &str) -> bool {
+        let kept = self.night.midnight_track.as_ref().filter(|m| *m != track);
+        let kept = kept.filter(|m| !self.night.played.iter().any(|(p, _)| p == *m));
+        kept.and_then(|m| self.night.library.get(m))
+            .is_some_and(|m| hour::gives_away(line, title, &m.title, &m.artists))
     }
 
     /// What the loader is sent for `track` now, if anything (`steer`).
