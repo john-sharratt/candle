@@ -66,33 +66,13 @@ A few terms recur throughout.
 
 ## 2. Background and Related Work
 
-### 2.1 MoE Expert Offloading
+The system builds on six lines of prior work. Each is reviewed, with its references, in Appendix B.
 
-Fiddler [Kamahori et al., ICLR 2025] places experts on CPU or GPU by how often they activated in an offline profile. HybriMoE [Zhong et al., DAC 2025] schedules each layer's experts across CPU and GPU at run time, caching by score and prefetching from the next layers' gating. DAOP [Zhang et al., DATE 2025] places experts per input sequence, and computes ahead on the CPU the experts it predicts for the next layer. Our Markov predictor learns online from live routing (§4.2), and the wave-batched kernel merges expert work across concurrent requests (§4.4, §9.7).
-
-### 2.2 KV Cache Quantization
-
-**KIVI** [Liu et al., ICML 2024] showed that K has outliers by channel while V is structured by token, and so quantizes K per channel and V per token, down to 2 bits. **KVQuant** [Hooper et al., NeurIPS 2024] added per-vector outlier handling and first-token special-casing, under 0.1 perplexity degradation at 3 bits. **TurboQuant** [Zandieh et al., ICLR 2026] rotates and Lloyd-Max quantizes, quality-neutral at 3.5 bits a channel and marginally degraded at 2.5; community implementations of it in llama.cpp reach 3.8–5.1× and are matched or beaten by q4_0 on perplexity [5]. **Kitty** [Xia et al., 2025] boosts 12.5–25% of K channels to 4 bits by a magnitude ranking computed at run time and names adaptive selection as future work. Other approaches pay in other ways. Token eviction (H2O [63], TOVA [64], StreamingLLM [9]) is lossy by design; DMS [65] needs fine-tuning; SVD approaches (xKV [66], LoRC [67]) are per-prompt; and KVTC [Staniszewski & Łańcucki, ICLR 2026] compresses ~20× offline, for storage rather than live inference. OTT [Su et al., ACL 2025] finds that a few tokens with keys of unusually low magnitude break the channel-wise pattern, and keeps them at full precision; our `_KS` formats likewise give a block's first 4 elements a scale of their own, apart from the other 28.
-
-Every one of these optimises the compression *primitive*. None treats format assignment as a per-block decision with a quality guarantee, and none states a result on error scaling with depth. Here each (layer, head) block chooses its own K and V formats, one for each of its four sub-bands. K is judged by its largest errors, against a threshold scaled by how much the block's queries depend on it; V is judged by normalised mean-squared error. The choice runs along an 11-point Pareto curve (C0–C10), on dense, MoE and DeltaNet-hybrid models up to 180B, and needs no per-model calibration data beyond one threshold scale for K and one for V (§9.9).
-
-### 2.3 Autoregressive Error Accumulation
-
-GEAR [Kang et al., 2024] showed that quantization error compounds across the steps of autoregressive decode. RefreshKV [Xu et al., ACL 2025] periodically attends over the full context and re-selects its small cache from that step, as a standalone technique. Our refresh happens at the end of each turn and feeds the per-block format selection directly. RelayCaching [Geng et al., ICML 2026] confirms that prefill and decode K/V agree closely, so prefill is the right ground truth.
-
-### 2.4 Attention Sinks
-
-StreamingLLM [Xiao et al., ICLR 2024] showed that the first tokens of a sequence carry disproportionate attention, and KVSink [Su & Yuan, COLM 2025] extended this to sinks in mid-sequence. Here a turn's boundary tokens are sealed with the turn's own K/V when it is re-prefilled (§5.1), and a sink the selector detects in a block tightens that block's V threshold (§11.3). KVTuner [Li et al., ICML 2025] finds that sensitivity to KV precision varies by layer and is a property of the model, keys more sensitive than values, with the earliest layers flagged on Qwen2.5.
-
-### 2.5 KV-Based Retrieval
-
-RetrievalAttention [Liu et al., NeurIPS 2025] measured the gap between queries and keys: Q vectors sit more than 10× farther from K than K does from K, which degrades nearest-neighbour search across the two. Provenance indexing avoids the gap by storing Q signatures, so queries are matched with queries.
-
-### 2.6 Reusing K/V Computed Apart
-
-Position-independent caching encodes each retrieved chunk once and joins the caches end to end. What it loses is what the chunks would have computed of one another. One family of repairs recomputes part of it: CacheBlend [50] the tokens whose K/V deviates most, EPIC [51] the first tokens of each chunk after the first, at most 32. Another trains the model or the text around the chunks. Block-Attention [52] and APE [53] train or rescale the model to read blocks encoded apart; KVLink [56] fine-tunes the model to read trained link tokens between documents; and KV Packet [57] wraps each document in trained soft-token headers and trailers, the same for every document, so nothing is recomputed. A third changes how the chunk is encoded. SurroKV [58] encodes every chunk behind one fixed surrogate text that is then discarded, and recomputes a tenth of the tokens online by the query's attention. CacheClip [59] encodes each chunk behind the system prompt as a shared prefix, kept once at read, and picks the tokens to recompute with a fine-tuned auxiliary model. HYPIC [60] and LinearKV [61] carry the reuse to models with recurrent layers, as the model here has. Peng et al. [62] find that reuse loses more when the other chunks are of the target's kind, the model naming a similar passage's entity: the failure §9.12 isolates on look-alike source files.
-
-The attention tree (§6.5) shares an ingredient with several of these and is none of them. Its header is written for its own section, in words, with no training. It is sealed with the section and recomputed live among the other sections' headers, and §9.12 measures that it works only when it is both. To our knowledge no prior system combines these.
+- **MoE expert offloading** (Fiddler, HybriMoE, DAOP) places experts across CPU and GPU from an offline profile or a per-layer schedule. Ours predicts online from live routing and merges expert work across concurrent requests (§B.1).
+- **KV cache quantization** (KIVI, KVQuant, TurboQuant, Kitty) optimises the compression *primitive*. None treats format assignment as a per-block decision with a quality guarantee, and none states a result on error scaling with depth (§B.2).
+- **Error accumulation and attention sinks** (GEAR, RefreshKV, StreamingLLM, KVSink) are what the turn-end refresh and the selector's sink protection answer (§B.3, §B.4).
+- **KV-based retrieval** (RetrievalAttention) measured the gap between queries and keys, which provenance avoids by matching queries with queries (§B.5).
+- **Reusing K/V computed apart** (CacheBlend, EPIC, KV Packet, SurroKV and others) is the work nearest the attention tree, which shares an ingredient with several of these and is none of them: its header is written for its own section, in words, with no training, sealed with the section and recomputed live among the other sections' headers. To our knowledge no prior system combines these (§B.6).
 
 ---
 
@@ -1130,7 +1110,7 @@ Does selection still deliver the right working set when the history is many time
 
 What differs is the context the K/V was computed in. Moving the needles through the history shows a cliff: 4/4 with up to 18K tokens of conversation behind them at their seal, 1/4 at 31K, 0/4 from 44K. Crossing sealing context with reading context in a 2×2 recalls 4/4 exactly where the two match, in either direction. A sealed turn carries its context with it, and its K/V reads correctly only in that context.
 
-This is the cross-context reuse problem of position-independent KV caching (§2.6). The attention tree (§6.5, §9.12) makes a small part of the two contexts match on purpose: the header a section is sealed under is the text its reader computes live.
+This is the cross-context reuse problem of position-independent KV caching (§B.6). The attention tree (§6.5, §9.12) makes a small part of the two contexts match on purpose: the header a section is sealed under is the text its reader computes live.
 
 **A memory can be built so the contexts match.** One way is to make every ingested file its own conversation, sealed behind the system prompt alone, and to open every dialogue on a fixed priming chain, some 32K tokens of opening context, that no file is sealed behind. Measured directly, four turns sealed behind the 32K chain recall 4/4 when read with the chain ahead and 0/4 without it. Sealed alone and read behind the chain, which is this arrangement, they recall 4/4 (`recall_with_and_without_the_priming_prefix`). An earlier run of the 128-question battery, on Flash-Next, measured the arrangement end to end: an answer decoded with its answer file placed recalled **51.4%**, without it 13.7% [R30]. The needle test fails on the one arrangement this avoids, turns sealed 60–100K tokens deep inside one long conversation and read out of it. In production a file is sections of the knowledge base (§6.5), and what a section sealed apart still lacks beside other sections is §9.12's *Reading sections together*.
 
@@ -1896,7 +1876,7 @@ $$\sum_{t \in \mathcal{W}} \varepsilon(t) \leq B \cdot \theta, \qquad \text{ever
 
 ### 11.3 Compression Architecture vs. Compression Primitive
 
-KIVI, KVQuant and TurboQuant optimise the compression *primitive*: given that every block gets a format, which format is best. This paper optimises the *architecture*: when to quantize, what quality to guarantee per block, how to separate error sources, and how error scales with depth. Per-block selection absorbs a primitive's failures, because a block Q4_0 cannot represent gets Q8_0. That is why the adaptive system holds quality at ratios where a single rotation is matched or beaten by plain q4_0 (§2.2). The selector's sink protection covers KVQuant's insight about outliers: a detected sink tightens its block's V threshold and cannot stretch the head's scale. At the two near-lossless levels the `_KS` sub-block format covers it as well. On Llama-3.2-3B, adaptive C5 at 3.27× passes the multi-session identity test (§9.8) where uniform Q4_0 at 3.17× fails, and the query-aware K metric removed the cross-session contamination an isotropic metric produced at C8–C9.
+KIVI, KVQuant and TurboQuant optimise the compression *primitive*: given that every block gets a format, which format is best. This paper optimises the *architecture*: when to quantize, what quality to guarantee per block, how to separate error sources, and how error scales with depth. Per-block selection absorbs a primitive's failures, because a block Q4_0 cannot represent gets Q8_0. That is why the adaptive system holds quality at ratios where a single rotation is matched or beaten by plain q4_0 (§B.2). The selector's sink protection covers KVQuant's insight about outliers: a detected sink tightens its block's V threshold and cannot stretch the head's scale. At the two near-lossless levels the `_KS` sub-block format covers it as well. On Llama-3.2-3B, adaptive C5 at 3.27× passes the multi-session identity test (§9.8) where uniform Q4_0 at 3.17× fails, and the query-aware K metric removed the cross-session contamination an isotropic metric produced at C8–C9.
 
 ### 11.4 Attention Was Always Retrieval
 
@@ -2145,3 +2125,35 @@ On the system's own codebase, retrieval ranks an answer file first among 7,943 o
 **Licence.** This paper is published under CC BY 4.0; the code and the released measurement data are under MIT or Apache-2.0, at the user's choice.
 
 **Invitation.** Critical review of this paper is welcome. The erratum stays part of the record; every figure here names its build, machine and test. Validation, stress tests and optimisations are welcome through the GitHub repository.
+
+---
+
+## Appendix B: Background and Related Work
+
+### B.1 MoE Expert Offloading
+
+Fiddler [Kamahori et al., ICLR 2025] places experts on CPU or GPU by how often they activated in an offline profile. HybriMoE [Zhong et al., DAC 2025] schedules each layer's experts across CPU and GPU at run time, caching by score and prefetching from the next layers' gating. DAOP [Zhang et al., DATE 2025] places experts per input sequence, and computes ahead on the CPU the experts it predicts for the next layer. Our Markov predictor learns online from live routing (§4.2), and the wave-batched kernel merges expert work across concurrent requests (§4.4, §9.7).
+
+### B.2 KV Cache Quantization
+
+**KIVI** [Liu et al., ICML 2024] showed that K has outliers by channel while V is structured by token, and so quantizes K per channel and V per token, down to 2 bits. **KVQuant** [Hooper et al., NeurIPS 2024] added per-vector outlier handling and first-token special-casing, under 0.1 perplexity degradation at 3 bits. **TurboQuant** [Zandieh et al., ICLR 2026] rotates and Lloyd-Max quantizes, quality-neutral at 3.5 bits a channel and marginally degraded at 2.5; community implementations of it in llama.cpp reach 3.8–5.1× and are matched or beaten by q4_0 on perplexity [5]. **Kitty** [Xia et al., 2025] boosts 12.5–25% of K channels to 4 bits by a magnitude ranking computed at run time and names adaptive selection as future work. Other approaches pay in other ways. Token eviction (H2O [63], TOVA [64], StreamingLLM [9]) is lossy by design; DMS [65] needs fine-tuning; SVD approaches (xKV [66], LoRC [67]) are per-prompt; and KVTC [Staniszewski & Łańcucki, ICLR 2026] compresses ~20× offline, for storage rather than live inference. OTT [Su et al., ACL 2025] finds that a few tokens with keys of unusually low magnitude break the channel-wise pattern, and keeps them at full precision; our `_KS` formats likewise give a block's first 4 elements a scale of their own, apart from the other 28.
+
+Every one of these optimises the compression *primitive*. None treats format assignment as a per-block decision with a quality guarantee, and none states a result on error scaling with depth. Here each (layer, head) block chooses its own K and V formats, one for each of its four sub-bands. K is judged by its largest errors, against a threshold scaled by how much the block's queries depend on it; V is judged by normalised mean-squared error. The choice runs along an 11-point Pareto curve (C0–C10), on dense, MoE and DeltaNet-hybrid models up to 180B, and needs no per-model calibration data beyond one threshold scale for K and one for V (§9.9).
+
+### B.3 Autoregressive Error Accumulation
+
+GEAR [Kang et al., 2024] showed that quantization error compounds across the steps of autoregressive decode. RefreshKV [Xu et al., ACL 2025] periodically attends over the full context and re-selects its small cache from that step, as a standalone technique. Our refresh happens at the end of each turn and feeds the per-block format selection directly. RelayCaching [Geng et al., ICML 2026] confirms that prefill and decode K/V agree closely, so prefill is the right ground truth.
+
+### B.4 Attention Sinks
+
+StreamingLLM [Xiao et al., ICLR 2024] showed that the first tokens of a sequence carry disproportionate attention, and KVSink [Su & Yuan, COLM 2025] extended this to sinks in mid-sequence. Here a turn's boundary tokens are sealed with the turn's own K/V when it is re-prefilled (§5.1), and a sink the selector detects in a block tightens that block's V threshold (§11.3). KVTuner [Li et al., ICML 2025] finds that sensitivity to KV precision varies by layer and is a property of the model, keys more sensitive than values, with the earliest layers flagged on Qwen2.5.
+
+### B.5 KV-Based Retrieval
+
+RetrievalAttention [Liu et al., NeurIPS 2025] measured the gap between queries and keys: Q vectors sit more than 10× farther from K than K does from K, which degrades nearest-neighbour search across the two. Provenance indexing avoids the gap by storing Q signatures, so queries are matched with queries.
+
+### B.6 Reusing K/V Computed Apart
+
+Position-independent caching encodes each retrieved chunk once and joins the caches end to end. What it loses is what the chunks would have computed of one another. One family of repairs recomputes part of it: CacheBlend [50] the tokens whose K/V deviates most, EPIC [51] the first tokens of each chunk after the first, at most 32. Another trains the model or the text around the chunks. Block-Attention [52] and APE [53] train or rescale the model to read blocks encoded apart; KVLink [56] fine-tunes the model to read trained link tokens between documents; and KV Packet [57] wraps each document in trained soft-token headers and trailers, the same for every document, so nothing is recomputed. A third changes how the chunk is encoded. SurroKV [58] encodes every chunk behind one fixed surrogate text that is then discarded, and recomputes a tenth of the tokens online by the query's attention. CacheClip [59] encodes each chunk behind the system prompt as a shared prefix, kept once at read, and picks the tokens to recompute with a fine-tuned auxiliary model. HYPIC [60] and LinearKV [61] carry the reuse to models with recurrent layers, as the model here has. Peng et al. [62] find that reuse loses more when the other chunks are of the target's kind, the model naming a similar passage's entity: the failure §9.12 isolates on look-alike source files.
+
+The attention tree (§6.5) shares an ingredient with several of these and is none of them. Its header is written for its own section, in words, with no training. It is sealed with the section and recomputed live among the other sections' headers, and §9.12 measures that it works only when it is both. To our knowledge no prior system combines these.
