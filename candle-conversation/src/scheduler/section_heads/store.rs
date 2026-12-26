@@ -25,8 +25,10 @@ pub(in super::super) type PlacedHeads = HashMap<SectionId, HeadKey>;
 pub(super) const UNPLACED_BYTES: u64 = 512 << 20;
 
 struct Head {
-    /// The lowest layers' first chunks, layer `i` the head's KV layer `i`.
+    /// Chunks of the lowest layers, layer `i` the head's KV layer `i`.
     layers: Vec<SealedSequence>,
+    /// The section's chunk each of those chunks stands for.
+    at: Vec<usize>,
     bytes: u64,
     /// The store's clock when a plan last named it.
     used: u64,
@@ -52,8 +54,8 @@ impl HeadStore {
         key: HeadKey,
         sealed: &Arc<Vec<SealedSequence>>,
     ) -> Result<Arc<Vec<SealedSequence>>, String> {
-        match self.get(key) {
-            Some(head) => headed(sealed, head).map(Arc::new),
+        match self.heads.get(&key) {
+            Some(h) => headed(sealed, &h.layers, &h.at).map(Arc::new),
             None => Ok(Arc::clone(sealed)),
         }
     }
@@ -62,8 +64,8 @@ impl HeadStore {
         self.heads.contains_key(&key)
     }
 
-    /// Hold `layers` under `key`.
-    pub(super) fn insert(&mut self, key: HeadKey, layers: Vec<SealedSequence>) {
+    /// Hold `layers` under `key`, chunk `j` of each the section's chunk `at[j]`.
+    pub(super) fn insert(&mut self, key: HeadKey, layers: Vec<SealedSequence>, at: Vec<usize>) {
         let bytes = layers
             .iter()
             .flat_map(|l| l.chunks.iter())
@@ -74,6 +76,7 @@ impl HeadStore {
             key,
             Head {
                 layers,
+                at,
                 bytes,
                 used: self.clock,
             },
@@ -161,7 +164,7 @@ mod tests {
         own_device_frees();
         let mut s = HeadStore::default();
         for k in 1..=3u64 {
-            s.insert(HeadKey(k), head(k as i64, 100));
+            s.insert(HeadKey(k), head(k as i64, 100), vec![0]);
         }
         s.touch([HeadKey(2)]);
         assert_eq!(s.trim(&HashSet::from([HeadKey(1)]), 100), 100);
@@ -177,7 +180,7 @@ mod tests {
         own_device_frees();
         let (src, dst) = ((5 * GID_STRIDE + 2) as i64, (GID_STRIDE + 1) as i64);
         let mut s = HeadStore::default();
-        s.insert(HeadKey(1), head(src, 100));
+        s.insert(HeadKey(1), head(src, 100), vec![0]);
         let mut map = CompactionMap::new();
         map.insert(src, ChunkGid::detached(dst), 0x4000);
         let mut sweep = Sweep::new(&map);

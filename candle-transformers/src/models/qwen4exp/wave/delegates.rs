@@ -560,6 +560,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::positional_page_tokens(self, page)
     }
 
+    fn positional_page_part(&self, page: &[u8], tokens: Range<usize>) -> Result<Vec<u8>> {
+        paged_index::aux_part(page, tokens, &self.attention_ratios())
+    }
+
     fn creep_residual_bytes(&self, session: &BatchedInferenceSession, rows: usize) -> usize {
         // Two halves of the rows' hidden state — `CreepResidual::claim` — each
         // the region-sized blocks its arena claims.

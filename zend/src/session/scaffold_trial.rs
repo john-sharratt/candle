@@ -29,8 +29,8 @@ use candle_conversation::files::{
 use candle_conversation::projection::{Conversation, DecodePriority, PrefixItem, SectionId};
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
-    HeadFrom, HeadRead, MemberSpec, MembersPrefix, SamplingConfig, SealAs, SealedMember, Sequence,
-    TurnOptions,
+    AnchorRead, HeadFrom, HeadRead, Knots, MemberSpec, MembersPrefix, SamplingConfig, SealAs,
+    SealedMember, Sequence, TurnOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +109,37 @@ pub struct Arm {
     /// attends to what was read live of the sections ahead of it either way.
     #[serde(default)]
     pub from_prompt: bool,
+    /// Its header and its parts' fences read live in their places
+    /// (`docs/knots_and_twigs.md` §8.5), in place of what `live` says.
+    #[serde(default)]
+    pub anchors: Option<Anchors>,
+}
+
+/// The anchors an arm reads live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct Anchors {
+    /// Every section's header; unset, the one that leads each file.
+    #[serde(default)]
+    pub every_header: bool,
+    /// The fences of the parts of at least this many tokens; absent, none.
+    #[serde(default)]
+    pub twigs: Option<u16>,
+    /// The stored rows between the anchors stand ahead of the next one.
+    #[serde(default)]
+    pub bodies: bool,
+}
+
+impl Anchors {
+    fn read(self) -> HeadRead {
+        HeadRead::Anchors(AnchorRead {
+            knots: match self.every_header {
+                true => Knots::Section,
+                false => Knots::File,
+            },
+            twigs: self.twigs,
+            bodies: self.bodies,
+        })
+    }
 }
 
 /// How an arm stores a file.
@@ -283,7 +314,11 @@ impl ZendSession {
                 let records = probes.held.get(&arm.stored()).unwrap_or(&placed);
                 read_live(
                     &state.base_conv,
-                    arm.live.map_or(HeadRead::Header, HeadRead::First),
+                    match (arm.anchors, arm.live) {
+                        (Some(anchors), _) => anchors.read(),
+                        (None, Some(n)) => HeadRead::First(n),
+                        (None, None) => HeadRead::Header,
+                    },
                     match arm.from_prompt {
                         true => HeadFrom::Prompt,
                         false => HeadFrom::Carried,
@@ -647,6 +682,7 @@ mod tests {
             says: Says::Paragraph,
             live: None,
             from_prompt: false,
+            anchors: None,
         };
         assert!(arm(false, 0).ingested());
         assert!(!arm(true, 0).ingested());

@@ -21,8 +21,12 @@
 //! - [`build`]: which run reads what;
 //! - [`prefill`]: the prefill that makes the heads;
 //! - [`ride`]: the heads a decode step reads on its way;
+//! - [`anchor_spans`]: a section's header and part fences, by token and chunk;
+//! - [`anchored`]: those read live in their places, over the stored rows;
 //! - [`times`]: where a read took its time.
 
+mod anchor_spans;
+mod anchored;
 pub(super) mod build;
 pub(super) mod chain;
 pub(super) mod overlay;
@@ -34,6 +38,7 @@ mod times;
 
 use std::time::Duration;
 
+pub use anchored::{AnchorRead, Knots};
 pub(crate) use build::HeadRoot;
 pub use build::{HeadFrom, HeadRead};
 pub(super) use chain::headed_stamp;
