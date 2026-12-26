@@ -1,11 +1,11 @@
 //! Where in its track the music is, and how it feels there (§8): the section
-//! the beat is in, how hard that section hits, and the track's key, as the
-//! colour the house's lights give it, and its genre. What a scene is chosen by
+//! the beat is in, how hard that section hits, the track's key, as the colours
+//! the house's lights give it, and its genre. What a scene is chosen by
 //! ([`crate::screens::choose`]) and when it changes
 //! ([`crate::screens::scene`]).
 
 use effector_bridge::show::library::Genre;
-use effector_bridge::show::palette::of_key;
+use effector_bridge::show::palette::{of_key, Palette};
 
 use super::playing::Playing;
 use crate::music::feel::{genre, strength};
@@ -30,8 +30,8 @@ pub struct Section {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Feel {
     pub sections: Vec<Section>,
-    /// Its key's colour round the wheel, degrees.
-    pub hue: Option<f32>,
+    /// Its key's colours.
+    pub palette: Option<Palette>,
     pub genre: Option<Genre>,
     /// The whole track's energy, `0..=1`.
     pub energy: f32,
@@ -47,7 +47,7 @@ impl Feel {
         });
         Feel {
             sections: sections.collect(),
-            hue: p.key.map(|k| of_key(Some(&k.to_string())).a as f32),
+            palette: p.key.map(|k| of_key(Some(&k.to_string()))),
             genre: genre(p).and_then(Genre::parse),
             energy: p.energy.clamp(0.0, 1.0),
         }
@@ -67,7 +67,7 @@ pub struct Moment {
     /// that is not known.
     pub into: f64,
     pub left: f64,
-    pub hue: Option<f32>,
+    pub palette: Option<Palette>,
     pub genre: Option<Genre>,
 }
 
@@ -82,7 +82,7 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
         strength,
         into: beat.max(0.0),
         left: f64::INFINITY,
-        hue: None,
+        palette: None,
         genre: None,
     };
     let Some(p) = playing else {
@@ -107,7 +107,7 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
     };
     Moment {
         track: Some(p.track.clone()),
-        hue: feel.hue,
+        palette: feel.palette,
         genre: feel.genre,
         ..here
     }
@@ -137,7 +137,11 @@ mod tests {
         assert_eq!((m.section, m.kind), (2, PhraseKind::Chorus));
         assert_eq!((m.into, m.left), (6.5, 57.5));
         assert!((m.strength - 0.9).abs() < 1e-6);
-        assert_eq!((m.hue, m.genre), (Some(225.0), Some(Genre::Trance)));
+        assert_eq!(
+            m.palette.map(|p| (p.a, p.b, p.c)),
+            Some((225.0, 15.0, 265.0))
+        );
+        assert_eq!(m.genre, Some(Genre::Trance));
         let before = moment(Some(&playing(&p)), -3.0);
         assert_eq!((before.section, before.into), (0, 0.0));
         let after = moment(Some(&playing(&p)), 300.0);
@@ -155,6 +159,6 @@ mod tests {
         assert_eq!((m.section, m.into, m.left), (0, 40.0, f64::INFINITY));
         let m = moment(None, 40.0);
         assert_eq!((m.kind, m.strength), (PhraseKind::Bridge, 0.5));
-        assert_eq!((m.track, m.hue), (None, None));
+        assert_eq!((m.track, m.palette), (None, None));
     }
 }
