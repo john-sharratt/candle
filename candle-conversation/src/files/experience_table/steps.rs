@@ -9,7 +9,7 @@
 //! ([`FilesReader::draws_on`](crate::files::FilesReader::draws_on)), and those it
 //! may not are in no count of it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 
 use super::super::SectionKey;
@@ -41,6 +41,7 @@ pub const WALK: Walk = Walk {
     by_words: true,
     by_files: true,
     rematch: true,
+    damp: 0.5,
 };
 
 /// Every step learned.
@@ -192,6 +193,18 @@ impl Drawn<'_> {
     }
 }
 
+impl Drawn<'_> {
+    /// The conversations `found` came from, each once, ascending: what a holdout's
+    /// selection is held to its set by (`docs/conversation_experience.md` §3.2).
+    fn contributors(&self, found: &[(u32, Found)]) -> Vec<u64> {
+        let from: BTreeSet<u64> = found
+            .iter()
+            .map(|(_, f)| self.steps[f.by].conversation)
+            .collect();
+        from.into_iter().collect()
+    }
+}
+
 impl Reshape for Drawn<'_> {
     /// `pool`, and after it what the walk finds, spared the cut.
     fn reshape(&self, question: &Captured, pool: &Pool, files: &[String]) -> Pool {
@@ -200,6 +213,7 @@ impl Reshape for Drawn<'_> {
             return pool.clone();
         }
         let hops: Vec<usize> = found.iter().map(|(_, f)| f.hop).collect();
+        let from = self.contributors(&found);
         let named: Vec<&str> = found
             .iter()
             .map(|&(f, _)| files[f as usize].as_str())
@@ -209,6 +223,7 @@ impl Reshape for Drawn<'_> {
             steps = self.steps.len(),
             found = found.len(),
             ?hops,
+            ?from,
             files = %named.join(" "),
             "stored conversations found candidates"
         );
@@ -380,6 +395,8 @@ mod tests {
         assert_eq!(got, [5, 6, 10, 11]);
         assert_eq!(out.files[2].1, -1.0);
         assert_eq!(out.spared.iter().copied().collect::<Vec<_>>(), [10, 11]);
+        let found = drawn.find(&question([9, 0, 5]), &pool(), &files());
+        assert_eq!(drawn.contributors(&found), [1]);
     }
 
     /// **What stands or is pooled already takes no place.**

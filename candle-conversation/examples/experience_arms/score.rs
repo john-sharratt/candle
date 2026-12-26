@@ -44,10 +44,12 @@ impl Arm {
     pub fn walk(from: &str, walk: Walk, most: usize) -> Self {
         Self {
             name: format!(
-                "{from} h{}{} d{} m{most}",
+                "{from} h{}{} d{} r{} k{} m{most}",
                 walk.hops,
                 if walk.rematch { "+match" } else { "" },
-                walk.decay
+                walk.decay,
+                walk.damp,
+                walk.matches
             ),
             kind: Kind::Walk(walk),
             most,
@@ -79,9 +81,18 @@ impl Arm {
     }
 }
 
+/// By conversation: the needed files an arm's own finds placed, and how many were
+/// needed.
+pub type Gains = BTreeMap<u64, (usize, usize)>;
+
 /// An arm's tally, over the questions that needed anything.
 pub struct Scored {
     name: String,
+    pub most: usize,
+    pub gains: Gains,
+    /// Points of recall over *popular* of as many files, and their standard error
+    /// with a conversation the unit.
+    over: Option<(f64, f64)>,
     asked: usize,
     needed: usize,
     held: usize,
@@ -94,10 +105,29 @@ pub struct Scored {
 
 impl Scored {
     pub const HEADER: &'static str =
-        "arm                              held   of  gained added  right   recall  opening";
+        "arm                                      held   of  gained added  right   recall  opening   over popular";
 
     pub fn net(&self) -> f64 {
         self.held as f64
+    }
+
+    /// Read it against `popular`'s gains, question for question.
+    pub fn against(&mut self, popular: &Gains) {
+        let needed: usize = self.gains.values().map(|g| g.1).sum();
+        let conversations = self.gains.len();
+        if needed == 0 || conversations < 2 {
+            return;
+        }
+        let each: Vec<(f64, f64)> = self
+            .gains
+            .iter()
+            .map(|(c, g)| (g.0 as f64 - popular[c].0 as f64, g.1 as f64))
+            .collect();
+        let over = each.iter().map(|e| e.0).sum::<f64>() / needed as f64;
+        let spread: f64 = each.iter().map(|(d, n)| (d - over * n).powi(2)).sum();
+        let n = conversations as f64;
+        let error = (spread * n / (n - 1.0)).sqrt() / needed as f64;
+        self.over = Some((100.0 * over, 100.0 * error));
     }
 }
 
@@ -106,7 +136,7 @@ impl fmt::Display for Scored {
         let share = |(a, b): (usize, usize)| 100.0 * a as f64 / b.max(1) as f64;
         write!(
             f,
-            "{:30} {:6} {:4} {:7} {:5} {:5.1}% {:7.1}% {:7.1}%  ({} asked)",
+            "{:38} {:6} {:4} {:7} {:5} {:5.1}% {:7.1}% {:7.1}%  ({} asked)",
             self.name,
             self.held,
             self.needed,
@@ -116,7 +146,11 @@ impl fmt::Display for Scored {
             share((self.held, self.needed)),
             share(self.opening),
             self.asked
-        )
+        )?;
+        match self.over {
+            Some((d, e)) => write!(f, "  {d:+.1} ± {e:.1}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -193,9 +227,18 @@ pub fn score(set: &Set, alike: &Matrix, arm: &Arm) -> Scored {
             (q.opening, q.needed.len(), held + gained, gained, add.len())
         })
         .collect();
+    let mut gains = Gains::new();
+    for (q, e) in set.asked.iter().filter(|q| !q.needed.is_empty()).zip(&each) {
+        let g = gains.entry(set.steps[q.step].conversation).or_default();
+        g.0 += e.3;
+        g.1 += e.1;
+    }
     let sum = |p: &dyn Fn(&(bool, usize, usize, usize, usize)) -> usize| each.iter().map(p).sum();
     Scored {
         name: arm.name.clone(),
+        most: arm.most,
+        gains,
+        over: None,
         asked: each.len(),
         needed: sum(&|e| e.1),
         held: sum(&|e| e.2),

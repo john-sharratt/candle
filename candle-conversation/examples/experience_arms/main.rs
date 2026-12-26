@@ -19,7 +19,10 @@ use clap::Parser;
 
 use candle_conversation::provenance::three_phase::recurse::Walk;
 use likeness::Reading;
-use score::{Arm, Scored};
+use score::{Arm, Gains, Scored};
+
+/// Files an arm may add.
+const MOST: [usize; 4] = [3, 5, 10, 20];
 
 #[derive(Parser)]
 struct Args {
@@ -54,23 +57,26 @@ fn main() -> anyhow::Result<()> {
                     if hops == 1 && (rematch || decay > 0.5) {
                         continue;
                     }
-                    let walk = Walk {
-                        hops,
-                        decay,
-                        floor: 0.1,
-                        matches: 8,
-                        by_words,
-                        by_files,
-                        rematch,
-                    };
-                    for most in [3, 5, 10, 20] {
-                        arms.push(Arm::walk(name, walk, most));
+                    for (damp, matches) in [(0.0, 8), (0.25, 8), (0.5, 8), (0.0, 24)] {
+                        let walk = Walk {
+                            hops,
+                            decay,
+                            floor: 0.1,
+                            matches,
+                            by_words,
+                            by_files,
+                            rematch,
+                            damp,
+                        };
+                        for most in MOST {
+                            arms.push(Arm::walk(name, walk, most));
+                        }
                     }
                 }
             }
         }
     }
-    for most in [3, 5, 10, 20] {
+    for most in MOST {
         arms.push(Arm::random(most));
         arms.push(Arm::popular(most));
         arms.push(Arm::wider(most));
@@ -79,6 +85,15 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .map(|arm| score::score(&set, &alike, arm))
         .collect();
+    let popular: Vec<(usize, Gains)> = MOST
+        .into_iter()
+        .map(|m| (m, score::score(&set, &alike, &Arm::popular(m)).gains))
+        .collect();
+    for s in &mut scored {
+        if let Some((_, p)) = popular.iter().find(|(m, _)| *m == s.most) {
+            s.against(p);
+        }
+    }
     scored.sort_by(|a, b| b.net().total_cmp(&a.net()));
     println!("{}", Scored::HEADER);
     for s in &scored {

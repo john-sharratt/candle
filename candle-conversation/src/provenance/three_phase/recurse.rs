@@ -45,6 +45,10 @@ pub struct Walk {
     /// At each hop, look for steps that resemble the one reached, beside going
     /// on along its own conversation.
     pub rematch: bool,
+    /// The power of the number of steps that used a file its score is divided by:
+    /// none at zero, so a file every conversation uses keeps all of what is said
+    /// for it; at a half, one step's word for a rare file weighs more.
+    pub damp: f32,
 }
 
 /// A candidate and what brought it.
@@ -172,7 +176,7 @@ impl<'a> Steps<'a> {
                 each.sort_by(f32::total_cmp);
                 Found {
                     file,
-                    score: each.iter().sum::<f32>() / (self.users[&file] as f32).sqrt(),
+                    score: each.iter().sum::<f32>() / (self.users[&file] as f32).powf(dials.damp),
                     hop,
                     by,
                     agree: each.len(),
@@ -213,6 +217,7 @@ mod tests {
         by_words: true,
         by_files: false,
         rematch: false,
+        damp: 0.5,
     };
 
     fn files(found: &[Found]) -> Vec<(u32, f32, usize)> {
@@ -284,8 +289,15 @@ mod tests {
         ];
         let s = Steps::new(&steps);
         let found = s.walk(&[0.5; 4], &[], |_| vec![0.0; 4], &WALK);
-        let root = 2f32.sqrt();
+        let root = 2f32.powf(0.5);
         assert_eq!(files(&found), [(10, 1.0 / root, 1), (11, 0.5 / root, 1)]);
         assert_eq!((found[0].agree, found[1].agree), (2, 1));
+        let undamped = s.walk(
+            &[0.5; 4],
+            &[],
+            |_| vec![0.0; 4],
+            &Walk { damp: 0.0, ..WALK },
+        );
+        assert_eq!(files(&undamped), [(10, 1.0, 1), (11, 0.5, 1)]);
     }
 }
