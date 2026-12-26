@@ -169,6 +169,18 @@ main.split {
   margin-bottom: 4px;
 }
 .pane-list a.is-current .t { color: var(--ink); }
+/* A paper's earlier versions, folded under the entry that opens its newest. */
+.pane-earlier { margin: 0 0 8px 12px; }
+.pane-earlier summary {
+  cursor: pointer;
+  padding: 4px 12px;
+  color: var(--ink-ghost);
+  font-family: var(--mono);
+  font-size: .66rem;
+}
+.pane-earlier summary:hover { color: var(--ink-dim); }
+.pane-earlier ul { list-style: none; margin: 2px 0 0; padding: 0; }
+.pane-earlier a { padding: 6px 12px; }
 .pane-list .m {
   display: block;
   color: var(--ink-ghost);
@@ -1204,6 +1216,32 @@ html, body, .pane-view, .pane-index {
 .prose.paper .fig .q2, .prose.paper .fig .s1 { fill: #9b9b9b; }
 .prose.paper .fig .q3, .prose.paper .fig .s2 { fill: #626262; }
 .prose.paper .fig .q4, .prose.paper .fig .s3 { fill: #1c1c1c; stroke: #fff; }
+/* Print has only greys. Three more fills are hatched so a stack of seven can be
+   told apart, each falling back to a flat grey where its pattern is not defined,
+   and a label on a dark bar is white. */
+.prose.paper .fig .h0 { fill: url(#hatch-0) #262626; stroke: #1c1c1c; stroke-width: .4; }
+.prose.paper .fig .h2 { fill: url(#hatch-2) #9e9e9e; stroke: #1c1c1c; stroke-width: .4; }
+.prose.paper .fig .h3 { fill: url(#hatch-3) #cccccc; stroke: #626262; stroke-width: .4; }
+.prose.paper .fig .t-on { fill: #fff; }
+
+/* On screen a paper's figures keep their hues, the light theme's since the sheet
+   is white: its own series green, the compared one amber. Print and the typeset
+   PDF read the greys above. */
+@media screen {
+  .prose.paper .fig {
+    --post: #3d7f66;
+    --post-soft: rgba(61,127,102,.12);
+    --ok: #3d7f66;
+    --warn: #b0791a;
+    --crit: #a8462f;
+    --info: #3b6c93;
+    --violet: #6a589b;
+  }
+  .prose.paper .fig .q1, .prose.paper .fig .s0 { fill: #b9bcc2; }
+  .prose.paper .fig .q2, .prose.paper .fig .s1 { fill: var(--info); }
+  .prose.paper .fig .q3, .prose.paper .fig .s2 { fill: var(--warn); }
+  .prose.paper .fig .q4, .prose.paper .fig .s3 { fill: var(--violet); stroke: #fff; }
+}
 
 /* Margin numbering. These are BLOCK numbers, not typeset line numbers — CSS
    cannot count line boxes, and a script that measured them would be wrong on
@@ -1239,6 +1277,17 @@ html, body, .pane-view, .pane-index {
   user-select: none;
 }
 
+/* Above an earlier version: which one this is, and where the newest is. */
+.paper-earlier {
+  margin: 0 0 14px;
+  padding: 9px 13px;
+  border: 1px solid var(--line-2);
+  border-left: 3px solid var(--warn);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink-dim);
+  font-size: .86rem;
+}
 .paper-tools {
   display: flex;
   flex-wrap: wrap;
