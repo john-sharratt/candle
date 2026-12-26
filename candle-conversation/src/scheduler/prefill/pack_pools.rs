@@ -12,8 +12,6 @@
 
 use super::*;
 
-use candle_transformers::models::expert_lre::PipelineStats;
-
 /// [`Scheduler::frontier_holder`]'s answer when a KV arena stands on the top region.
 pub(in super::super) const KV_POOLS: &str = "the KV pools";
 
@@ -310,9 +308,7 @@ impl Scheduler {
             return true;
         };
         let zone_full = self
-            .model
-            .expert_stats_shared()
-            .map(|shared| PipelineStats::snapshot(&shared))
+            .published_expert_stats()
             .is_some_and(|s| s.zone_max_bytes > 0 && s.zone_bytes >= s.zone_max_bytes);
         let shape = PoolShape {
             live: stats.live,

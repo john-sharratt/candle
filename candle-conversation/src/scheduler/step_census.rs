@@ -242,6 +242,10 @@ impl Activity {
     }
 }
 
+/// The steps after a slot is laid out that are counted apart: what a layout
+/// costs the steps that follow it, which its own time does not say.
+const AFTER_LAYOUT: usize = 3;
+
 /// Steps and their wall time by shape, and the activities between them, since
 /// the census last reported.
 #[derive(Debug)]
@@ -255,6 +259,10 @@ pub(super) struct StepCensus {
     forwards: Duration,
     /// Of that rest, what each part took.
     host: [Duration; HOST_PARTS.len()],
+    /// The first, second, … step after a layout: how many, and their wall.
+    after: [(u64, Duration); AFTER_LAYOUT],
+    /// Steps since the last layout.
+    since_layout: usize,
 }
 
 impl Default for StepCensus {
@@ -272,7 +280,14 @@ impl StepCensus {
             spent: [Duration::ZERO; ACTIVITIES.len()],
             forwards: Duration::ZERO,
             host: [Duration::ZERO; HOST_PARTS.len()],
+            after: [(0, Duration::ZERO); AFTER_LAYOUT],
+            since_layout: AFTER_LAYOUT,
         }
+    }
+
+    /// A slot was laid out: the next steps are the ones after it.
+    pub(super) fn laid_out(&mut self) {
+        self.since_layout = 0;
     }
 
     /// File `took` of a step's wall as its forward.
@@ -293,6 +308,11 @@ impl StepCensus {
         let i = shape.index();
         self.steps[i] += 1;
         self.wall[i] += took;
+        if let Some((n, wall)) = self.after.get_mut(self.since_layout) {
+            *n += 1;
+            *wall += took;
+            self.since_layout += 1;
+        }
     }
 
     /// File `took` of wall the thread spent on `activity` between steps.
@@ -319,6 +339,14 @@ impl StepCensus {
                 )
             })
             .collect();
+        if self.after[0].0 > 0 {
+            let after: Vec<String> = self
+                .after
+                .iter()
+                .map(|(n, wall)| format!("{n}/{}ms", wall.as_millis()))
+                .collect();
+            parts.push(format!("after_layout[{}]", after.join(" ")));
+        }
         if !self.forwards.is_zero() {
             let named: Duration = self.host.iter().sum();
             let mut inside = vec![format!("forward={}ms", self.forwards.as_millis())];
@@ -356,7 +384,10 @@ impl StepCensus {
             outside.saturating_sub(spent).as_millis()
         ));
         parts.push(format!("around[{}]", around.join(" ")));
-        *self = Self::starting(now);
+        *self = Self {
+            since_layout: self.since_layout,
+            ..Self::starting(now)
+        };
         parts.join(" ")
     }
 }
@@ -500,6 +531,29 @@ mod tests {
         // And it starts again from the report.
         let line = c.take(t0 + Duration::from_secs(2));
         assert_eq!(line, "outside=1000ms of 1000ms around[other=1000ms]");
+    }
+
+    /// **The steps that follow a layout are counted apart**, first, second and
+    /// third, a layout starting the count again and a report not.
+    #[test]
+    fn the_steps_after_a_layout_are_counted_apart() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut c = StepCensus::starting(t0);
+        c.record(StepShape::DecodeAlone, ms(20));
+        c.laid_out();
+        c.record(StepShape::DecodeAlone, ms(60));
+        c.record(StepShape::DecodeAlone, ms(30));
+        c.laid_out();
+        c.record(StepShape::DecodeAlone, ms(50));
+        let line = c.take(t0 + ms(1_000));
+        assert!(
+            line.starts_with("alone=4/160ms after_layout[2/110ms 1/30ms 0/0ms] "),
+            "{line}"
+        );
+        // The second step after the last layout falls in the next minute.
+        c.record(StepShape::DecodeAlone, ms(25));
+        assert!(!c.take(t0 + ms(2_000)).contains("after_layout"));
     }
 
     /// The host's work is named by part, and `host` is what no part covered.

@@ -370,6 +370,7 @@ impl Scheduler {
 
         // Phase 3 — complete each view: finish (deferred user + restore tail) +
         // carve the new view + re-key. Independent per view.
+        self.step_census.laid_out();
         for inflight in inflights {
             let view_id = inflight.view_id;
             if let Err(e) = self.reproject_view_complete(inflight, glue_ms) {
