@@ -14,7 +14,7 @@
 //! - `paged_prefill`: prefill over chunked arenas.
 //! - `slot_headers`: the per-slot headers and the layer-invariant position map.
 //! - Tests: `tests_correctness`, `tests_launch`, `tests_pm_divergence`,
-//!   `tests_support`.
+//!   `tests_shared_slot`, `tests_support`.
 
 #[cfg(feature = "cuda")]
 use crate::models::profile::{gpu_span, pipeline_record, pipeline_record_duration, profile_now};
@@ -77,6 +77,8 @@ mod tests_correctness;
 mod tests_launch;
 #[cfg(test)]
 mod tests_pm_divergence;
+#[cfg(test)]
+mod tests_shared_slot;
 #[cfg(test)]
 mod tests_support;
 

@@ -411,6 +411,50 @@ pub(super) mod tests {
         }
     }
 
+    /// **Spans may enter on one state and leave it as it was**: three spans of
+    /// one launch read the same state and write what they leave to one buffer
+    /// nobody reads, and each one's rows are those it has alone on a state of its
+    /// own (`docs/knots_and_twigs.md` §3.3).
+    #[test]
+    fn spans_enter_on_one_state_and_leave_it() {
+        let Ok(gpu) = Device::new_cuda(0) else {
+            eprintln!("skipping: no CUDA device");
+            return;
+        };
+        let cpu = Device::Cpu;
+        let (h_v, d) = (4usize, 128usize);
+        let spans = [(0usize, 70usize), (70, 33), (103, 129)];
+        let t = 232;
+        let case = FusedCase::build(t, 2, h_v, 77, &cpu, &gpu);
+        let entering = lcg_tensor(&[h_v, d, d], 900, &cpu);
+        let state = entering.to_device(&gpu).unwrap();
+        let discard = Tensor::zeros((h_v, d, d), DType::F32, &gpu).unwrap();
+        fn span<'a>(state: &'a Tensor, out: &'a Tensor, at: (usize, usize)) -> TestSpan<'a> {
+            TestSpan {
+                tail: state,
+                tail_out: out,
+                state,
+                state_out: out,
+                start: at.0,
+                len: at.1,
+            }
+        }
+
+        let together = Tensor::zeros((t, h_v * d), DType::F32, &gpu).unwrap();
+        let rows = spans.map(|s| span(&state, &discard, s));
+        delta_net_prefill_scan(&case.fused(&together), &span_table(&rows)).unwrap();
+        let alone = Tensor::zeros((t, h_v * d), DType::F32, &gpu).unwrap();
+        for s in spans {
+            let own = Tensor::zeros((h_v, d, d), DType::F32, &gpu).unwrap();
+            delta_net_prefill_scan(&case.fused(&alone), &span_table(&[span(&state, &own, s)]))
+                .unwrap();
+        }
+
+        let bits = |t: &Tensor| t.flatten_all().unwrap().to_vec1::<f32>().unwrap();
+        assert!(bits(&together) == bits(&alone));
+        assert!(bits(&state) == bits(&entering));
+    }
+
     /// The conv half of the same property: every span's tail advanced in one
     /// launch must equal each advanced alone.
     #[test]

@@ -34,8 +34,8 @@ mod times;
 
 use std::time::Duration;
 
-pub use build::HeadRead;
 pub(crate) use build::HeadRoot;
+pub use build::{HeadFrom, HeadRead};
 pub(super) use chain::headed_stamp;
 pub(super) use ride::Layout;
 pub(super) use runs::HeadRuns;

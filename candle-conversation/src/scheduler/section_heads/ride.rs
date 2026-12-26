@@ -28,7 +28,7 @@ use std::ops::Range;
 use std::time::Instant;
 
 use super::super::*;
-use super::build::{sealed_of, Placed, Unmade};
+use super::build::{sealed_of, HeadFrom, Placed, Unmade};
 use super::overlay::leading;
 use super::prefill::{Lane, Riding};
 use super::store::PlacedHeads;
@@ -144,6 +144,7 @@ impl Scheduler {
             sections,
             heads: PlacedHeads::default(),
             read: 0,
+            restart: None,
         };
         let mut left = *room;
         let mut riding = self.board(&mut lane, &mut left, false).unwrap_or_default();
@@ -369,7 +370,8 @@ impl Scheduler {
     }
 
     /// The seal level and the sections `segments` brings to `slot`'s run whose
-    /// heads are not held; `None` for a slot with no run or nothing to read.
+    /// heads are not held; `None` for a slot with no run or nothing to read, and
+    /// for heads that each start from the prompt's state, which are read apart.
     pub(super) fn entering(
         &self,
         slot: SequenceId,
@@ -380,6 +382,7 @@ impl Scheduler {
             .head_roots
             .iter()
             .find(|(s, _)| s.is(conversation))
+            .filter(|(_, r)| r.from == HeadFrom::Carried)
             .map(|(_, r)| (r.level, r.read))?;
         if !self.head_runs.reads_on(slot) {
             return None;
@@ -422,6 +425,7 @@ mod tests {
                 sections: Vec::new(),
                 heads: PlacedHeads::default(),
                 read: 0,
+                restart: None,
             },
             riding: Vec::new(),
             first: 0,

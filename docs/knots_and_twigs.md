@@ -1,6 +1,7 @@
 # Knots and twigs: anchors computed live from one static state
 
-Status: **design, nothing built** (2026-12-26). It changes the live read of
+Status: **design, not built**; the kernel's part of §3.4 is tested
+(2026-12-26). It changes the live read of
 `docs/section_scaffold.md` §3.4. Until it is built, that document is what runs.
 
 A placed section is read as it was sealed, under a header computed live. This
@@ -65,17 +66,19 @@ marked **[E]** are estimates, to be replaced by the first sweep's.
 | An anchor works only when it is both sealed with the body and read live | `section_scaffold.md` §4.2 | A twig is sealed in place already, so it can |
 | A shared starting state reads better than one carried across files: 12 of 16 right against 9 of 16 | `kv_placed_unmask_theory.md` §7.1, §7.3, bottom K/V layers | The static state |
 | What harms in a carried state is another file in it | the same, §7.3 | The static state |
-| **Heads each computed from the prompt's state, as if their section came first, were read 4 of 4 near the question and 0 of 4 far from it** | 1,024-token heads, 2026-12-24; `section_heads/prefill.rs` | Against the static state. S1 |
+| **Heads each computed from the prompt's state, as if their section came first, were read 4 of 4 near the question and 0 of 4 far from it** | 512 tokens on 8 of the 10 KV layers, 2026-12-24 | The static state, less than it seems: below. S1 |
 | Everything prefilled fresh together reads 16 of 16 | the same, §7.1 | Anchors that see real bodies move toward it |
 | Sealed sections read 6 of 6 beside none or one other file, 1 of 9 beside three or more | `section_scaffold.md` §1 | Crowding, in the score (§4) |
 | A written paragraph names its file 69%, a written line 50%, bare names 45% | the same, §4.3 | Whether the later sections' headers can go (§8, S3) |
 
 **Two rows are evidence against this design.** The first is the heads far from the
-question. The code's account is that they were computed as if their section came
-first, which would leave what stood ahead of them out of their attention as well as
-their state; the record does not say which of the two failed them. Here attention
-sees everything ahead and only the state is static. S1 must settle it, on far cases,
-before anything is built on it.
+question. That build is this design's own shape: each head started from the prompt's
+state and attended to everything placed ahead of it, sealed bodies under their heads
+included, eight side by side reading one another as sealed. So its attention was
+not cut off. But its heads were 512 tokens on 8 layers, which was itself too little
+far from the question. With the state carried and the size the same, one of the
+same four was read; at 1,024 tokens on all 10 layers with the state carried, every
+far case was. The size did most of it, and what the state did was not told apart.
 
 The second is the last row: a twig's own words are nearer the bare names than the
 paragraph. It was measured with one anchor a
@@ -148,8 +151,10 @@ by attention.
 slot up to its own first token and writing its own rows into a gap in the slot.
 Nothing sealed is written.
 
-Read against the kernels (2026-12-26), this needs **no kernel change**. It has not
-been run.
+This needs **no kernel change**, and the kernels are tested doing it
+(`prefill_utils/tests_shared_slot.rs`, `delta_net/cuda/tests_prefill.rs`): rows of
+20 to 40 tokens over one slot of 224, one filling a chunk, one inside a chunk and
+one across two.
 
 | What it needs | What the kernels do |
 |---|---|
@@ -165,9 +170,24 @@ before any anchor's attention needs it. In one launch the writes and the reads
 would race, so a layer launches the attention twice: first with nothing selected,
 which only writes the gaps, then in full. A twig then reads its knot and every
 twig ahead of it as they are now, as one long prefill would, and one pass does what
-would have taken two. Two things to prove first: that a launch with an empty
-selection writes and costs next to nothing, and that a gap reads back what was
-written.
+would have taken two.
+
+**[Measured]** (BlackWorld, 2026-12-26, on random values, the gaps full of other
+values beforehand):
+
+- The first launch leaves in every gap exactly what was handed to it, and every
+  position outside the gaps with the bits it had.
+- Each row of the second launch equals the same row launched alone after the ones
+  ahead of it, to four decimals; through a selection of everything ahead, within
+  0.017. Read before the first launch, the later rows are 0.88 and 0.96 off.
+- 128 anchors of 40 tokens over 65,536 positions, 512 blocks a query: 6 ms to
+  write, 29 ms to read, building the headers and the map included in both. The
+  writing launch is a fifth of the reading one, not nothing.
+- Three spans of the recurrence entering on one state, and leaving theirs in one
+  buffer nobody reads, answer bit for bit as each does alone, and the state stands.
+
+What is not tested: gaps in a slot whose other chunks are quantized, the whole
+layer stack, and the host's part below.
 
 **The work is the host's.** It assumes a batch row is a sequence, with a slot, an
 offset at the slot's end and a state of its own. It has to learn a row that is a

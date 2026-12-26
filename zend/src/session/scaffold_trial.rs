@@ -29,7 +29,7 @@ use candle_conversation::files::{
 use candle_conversation::projection::{Conversation, DecodePriority, PrefixItem, SectionId};
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
-    HeadRead, MemberSpec, MembersPrefix, SamplingConfig, SealAs, SealedMember, Sequence,
+    HeadFrom, HeadRead, MemberSpec, MembersPrefix, SamplingConfig, SealAs, SealedMember, Sequence,
     TurnOptions,
 };
 use serde::{Deserialize, Serialize};
@@ -104,6 +104,11 @@ pub struct Arm {
     /// gives none.
     #[serde(default)]
     pub live: Option<usize>,
+    /// What is read live of each section starts from the recurrent state the
+    /// prompt leaves; unset, from the one the section before it left. It
+    /// attends to what was read live of the sections ahead of it either way.
+    #[serde(default)]
+    pub from_prompt: bool,
 }
 
 /// How an arm stores a file.
@@ -279,11 +284,15 @@ impl ZendSession {
                 read_live(
                     &state.base_conv,
                     arm.live.map_or(HeadRead::Header, HeadRead::First),
+                    match arm.from_prompt {
+                        true => HeadFrom::Prompt,
+                        false => HeadFrom::Carried,
+                    },
                 )?;
                 answer(&state, req, arm, records)
             })
             .collect::<anyhow::Result<Vec<ArmAnswer>>>();
-        read_live(&state.base_conv, HeadRead::Header)?;
+        read_live(&state.base_conv, HeadRead::Header, HeadFrom::Carried)?;
         let mut summaries = Vec::new();
         for says in [Says::Summary, Says::Paragraph, Says::Sized] {
             if req.arms.iter().any(|a| a.says == says) {
@@ -298,8 +307,8 @@ impl ZendSession {
     }
 }
 
-fn read_live(base: &Sequence, read: HeadRead) -> anyhow::Result<()> {
-    base.read_collection_behind_prompt(FILES_COLLECTION, read)
+fn read_live(base: &Sequence, read: HeadRead, from: HeadFrom) -> anyhow::Result<()> {
+    base.read_collection_behind_prompt(FILES_COLLECTION, read, from)
         .map_err(|e| anyhow::anyhow!("setting what is read live: {e}"))
 }
 
@@ -637,6 +646,7 @@ mod tests {
             stand: Stand::Near,
             says: Says::Paragraph,
             live: None,
+            from_prompt: false,
         };
         assert!(arm(false, 0).ingested());
         assert!(!arm(true, 0).ingested());

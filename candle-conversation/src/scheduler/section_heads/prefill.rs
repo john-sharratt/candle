@@ -46,6 +46,9 @@ pub(super) struct Lane {
     pub(super) heads: PlacedHeads,
     /// How many of `sections` have ridden.
     pub(super) read: usize,
+    /// The recurrent state every head starts from, each a pass of its own;
+    /// `None` when it runs on from one to the next.
+    pub(super) restart: Option<SharedState>,
 }
 
 impl Scheduler {
@@ -66,8 +69,8 @@ impl Scheduler {
     }
 
     /// The next of `lane`'s sections the pass takes, `left` the tokens it has
-    /// room for: until one ends inside a chunk, and the first of an empty pass
-    /// (`first`) whatever its size.
+    /// room for: until one ends inside a chunk, one alone when each starts from
+    /// the same state, and the first of an empty pass (`first`) whatever its size.
     pub(super) fn board(
         &self,
         lane: &mut Lane,
@@ -94,7 +97,7 @@ impl Scheduler {
                 chunks,
                 tokens,
             });
-            if tokens % CHUNK_SIZE != 0 {
+            if tokens % CHUNK_SIZE != 0 || lane.restart.is_some() {
                 break;
             }
         }
@@ -128,6 +131,10 @@ impl Scheduler {
                 {
                     backing.inject_sealed_at_tail(seq, &leading(rows, r.chunks, r.tokens))?;
                 }
+            }
+            if let Some(state) = &lane.restart {
+                self.model
+                    .stage_recurrent(seq, state.schedule_hash, Arc::clone(&state.layers))?;
             }
             let ids: Vec<u32> = riding
                 .iter()

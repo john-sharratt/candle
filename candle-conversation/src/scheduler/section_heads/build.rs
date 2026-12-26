@@ -39,7 +39,9 @@ pub(crate) struct HeadRoot {
     pub(crate) level: u8,
     /// How much of each section is its head.
     pub(crate) read: HeadRead,
-    /// The prompt's content and what is read.
+    /// The recurrent state each head starts from.
+    pub(crate) from: HeadFrom,
+    /// The prompt's content, what is read and what from.
     pub(crate) key: u64,
 }
 
@@ -60,6 +62,29 @@ impl HeadRead {
         match self {
             HeadRead::Header => 0,
             HeadRead::First(n) => n as u64 + 1,
+        }
+    }
+}
+
+/// The recurrent state a head starts from. Attention reads the heads ahead of it
+/// either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadFrom {
+    /// What the head before it left: the run's own state, running on.
+    Carried,
+    /// What the prompt leaves, for every head alike: a measurement's own choice
+    /// (`docs/knots_and_twigs.md` §8.5). The per-layer embedding's few tokens of
+    /// history run on as they do for [`Self::Carried`].
+    Prompt,
+}
+
+impl HeadFrom {
+    /// What tells one start's heads from the other's, beside
+    /// [`HeadRead::key`].
+    pub(crate) fn key(self) -> u64 {
+        match self {
+            HeadFrom::Carried => 0,
+            HeadFrom::Prompt => 1 << 63,
         }
     }
 }
@@ -381,6 +406,10 @@ impl Scheduler {
             sections: sections.to_vec(),
             heads: PlacedHeads::default(),
             read: 0,
+            restart: match root.from {
+                HeadFrom::Carried => None,
+                HeadFrom::Prompt => root.state.clone(),
+            },
         }];
         let outcome = self
             .bring_hot(conversation, &ids)
@@ -435,6 +464,7 @@ impl Scheduler {
                     sections,
                     heads: PlacedHeads::default(),
                     read: 0,
+                    restart: None,
                 });
             }
         }
@@ -642,4 +672,24 @@ pub(super) fn sealed_of(
         ConversationError::Channel(format!("section {} has no K/V on the card", id.raw()))
     })?;
     aligned(sealed).map_err(|e| ConversationError::Channel(format!("section {}: {e}", id.raw())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Heads read otherwise are other heads**: over one prompt, each reading
+    /// from each state gives the same section a key of its own, so none is
+    /// served for another.
+    #[test]
+    fn each_reading_from_each_state_has_its_own_heads() {
+        let mut keys = HashSet::new();
+        for read in [HeadRead::Header, HeadRead::First(1), HeadRead::First(1024)] {
+            for from in [HeadFrom::Carried, HeadFrom::Prompt] {
+                let root = 7u64.wrapping_add(read.key()).wrapping_add(from.key());
+                keys.insert(Chain::new(root).read(StreamId(1), None));
+            }
+        }
+        assert_eq!(keys.len(), 6);
+    }
 }
