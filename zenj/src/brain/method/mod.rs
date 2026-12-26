@@ -30,7 +30,8 @@ use chrono::{DateTime, Local};
 
 use self::bars::Bars;
 use self::used::Used;
-use super::transition::{build, plan, rides, Enter, Pair};
+use super::transition::{build, plan, played, rides, Enter, Pair, HEARD_MS};
+use crate::music::Profile;
 use crate::plan::{Plan, Style};
 
 /// What a special method scores at the edge of its share; at the best pair
@@ -71,10 +72,12 @@ pub struct Offer {
     pub why: String,
 }
 
-/// The beats of the next left to play once a special method has let it in part
-/// way through: 64 bars, or it is hardly heard, and the one after it has to be
-/// chosen and made ready in a hurry.
-const LEFT: u32 = 256;
+/// Whether `t`, let in on its beat `from` and alone `len` beats on, still has
+/// [`HEARD_MS`] to play: with less it is hardly heard, and the one after it has
+/// to be chosen and made ready in a hurry.
+fn lasts(t: &Profile, from: u32, len: u32) -> bool {
+    played(t, from + len, HEARD_MS) <= f64::from(t.beats())
+}
 
 /// `style`'s way of mixing `pair`, when it can.
 pub fn offer(style: Style, pair: &Pair<'_>) -> Option<Offer> {
@@ -87,7 +90,7 @@ pub fn offer(style: Style, pair: &Pair<'_>) -> Option<Offer> {
         _ => None,
     };
     offer.filter(|o| match o.enter {
-        Enter::Run(from) => from + o.len + LEFT <= pair.to.beats(),
+        Enter::Run(from) => lasts(pair.to, from, o.len),
         Enter::Looped(_) => true,
     })
 }
@@ -236,7 +239,7 @@ pub mod fixture {
             to,
             to_deck: 2,
             now: 32.0,
-            since: 0.0,
+            entered: 0,
             night: 0.9,
             level: 1.0,
             early: true,

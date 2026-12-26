@@ -3,7 +3,7 @@
 
 use super::traits::{choruses, first_drop, punch};
 use super::{Offer, UNHEARD};
-use crate::brain::transition::{at, set, Enter, Pair, LATEST_MS, LEAD};
+use crate::brain::transition::{at, played, set, Enter, Pair, HEARD_MS, LATEST_MS, LEAD};
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
 
@@ -11,8 +11,6 @@ use crate::plan::{Move, Step, Style};
 const TEMPO: f32 = 0.06;
 /// The slowest it is done at, in BPM: a beat any longer is a hole.
 const SLOWEST: f32 = 110.0;
-/// How far into the playing song it may first come, in milliseconds.
-const HEARD_MS: f64 = 90_000.0;
 /// The nothing, in beats.
 const GAP: f64 = 1.0;
 /// How long the playing song's deck runs on unheard, in beats.
@@ -25,11 +23,8 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
         return None;
     }
     let (into, lands) = first_drop(b)?;
-    let soonest = pair
-        .since
-        .max(a.grid.beat_at(HEARD_MS))
-        .max(pair.now + LEAD);
-    let latest = a.grid.beat_at(LATEST_MS);
+    let soonest = played(a, pair.entered, HEARD_MS).max(pair.now + LEAD);
+    let latest = played(a, pair.entered, LATEST_MS);
     let (start, due) = choruses(a)
         .filter(|&d| (soonest..=latest).contains(&f64::from(d)) && d.is_multiple_of(4))
         .filter_map(|d| Some((d, punch(a, d)?)))

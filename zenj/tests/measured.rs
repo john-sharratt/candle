@@ -29,7 +29,7 @@ fn mix(a: &Profile, b: &Profile) -> Plan {
         night: 0.7,
         level: 1.0,
         early: true,
-        since: 0.0,
+        entered: 0,
         urban: false,
     })
 }
@@ -166,6 +166,25 @@ fn the_special_mixes_of_the_night() {
     let shown = |m: &str| showpieces.iter().any(|s| s.name() == m);
     assert!(!made.windows(2).any(|w| shown(w[0]) && shown(w[1])));
     assert_clean(&o);
+    assert_heard(&o);
+}
+
+/// **Every song of the night is heard**: from the doors, two minutes from one
+/// coming on air to the next, less the part of a blend the next is on air
+/// for; but for a song cut into the run up to midnight.
+fn assert_heard(o: &Outcome) {
+    let mut short = Vec::new();
+    for w in o.played.windows(2) {
+        let secs = (w[1].at - w[0].at).num_seconds();
+        if secs < 120 {
+            println!("{} {:?} {secs} s", w[0].at.format("%H:%M:%S"), w[0].track);
+        }
+        let to_midnight = (at(23, 50, 0)..at(0, 1, 0)).contains(&w[1].at);
+        if secs < 105 && !to_midnight {
+            short.push((w[0].at, &w[0].track, secs));
+        }
+    }
+    assert!(short.is_empty(), "{short:?}");
 }
 
 /// **Every special way of mixing has pairs on the night's songs**, and none
