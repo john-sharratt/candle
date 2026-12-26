@@ -27,11 +27,12 @@ papers:
       Constraint-driven architecture for asymptotically stable inference over
       unbounded agent memory
     authors: "Johnathan Paul Sharratt"
-    date: "Working draft"
-    status: "v3 working draft"
+    date: "26 December 2026"
+    status: "v3"
     source: unbounded_agents.md
+    pdf: "/pdf/one-card-v3.pdf"
     summary: >-
-      v3 of One Card, One Stack, in progress. What provenance retrieves is
+      v3 of One Card, One Stack. What provenance retrieves is
       placed as sealed sections of a knowledge base at the end of the system
       prompt and read through an attention tree: each stored section is
       sealed under a header the model writes for it, and only the headers of
