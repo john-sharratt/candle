@@ -1,6 +1,6 @@
 //! Where a slot's reasoning stands: the sections it reads hardest, which an
-//! experience record keeps as its `reading` and a reprojection looks up the
-//! experience table by (`docs/calibration_experience.md` §2.1, §4).
+//! experience record keeps as its `reading` (`docs/conversation_experience.md`
+//! §4).
 
 use super::super::set::FilesSet;
 use super::super::SectionKey;
@@ -25,26 +25,6 @@ pub fn reading_of(set: &FilesSet) -> Vec<SectionKey> {
         }
     }
     out
-}
-
-/// [`reading_of`] with each section's share of the reading: its hit momentum
-/// over the reading's, a held lead standing at the reading's top.
-pub fn weighted_reading(set: &FilesSet) -> Vec<(SectionKey, f32)> {
-    let reading = reading_of(set);
-    let momenta: Vec<f32> = reading
-        .iter()
-        .map(|&s| set.order_score(s).unwrap_or(0.0).max(0.0))
-        .collect();
-    let total: f32 = momenta.iter().sum();
-    if total <= 0.0 {
-        let even = 1.0 / reading.len().max(1) as f32;
-        return reading.into_iter().map(|s| (s, even)).collect();
-    }
-    reading
-        .into_iter()
-        .zip(momenta)
-        .map(|(s, m)| (s, m / total))
-        .collect()
 }
 
 #[cfg(test)]
@@ -88,9 +68,6 @@ mod tests {
             reading_of(&set),
             vec![SectionKey(2), SectionKey(4), SectionKey(3), SectionKey(5)]
         );
-        let shares = weighted_reading(&set);
-        assert_eq!(shares.len(), 4);
-        assert_eq!(shares[0], (SectionKey(2), 90.0 / 230.0));
     }
 
     /// **A held lead is the reading's first**, and alone at the first reading.
@@ -103,7 +80,6 @@ mod tests {
             kind: kind(),
         });
         assert_eq!(reading_of(&set), vec![SectionKey(9)]);
-        assert_eq!(weighted_reading(&set), vec![(SectionKey(9), 1.0)]);
         set.observe_hits(&HashMap::from([(SectionKey(2), 40.0)]));
         assert_eq!(reading_of(&set), vec![SectionKey(9), SectionKey(2)]);
     }

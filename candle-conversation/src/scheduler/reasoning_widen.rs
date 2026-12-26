@@ -31,7 +31,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::remote_arena::RemoteArena;
 use super::*;
 use crate::files::experience_table::reading_of;
 use crate::persistence::identity::now_ms;
@@ -167,9 +166,6 @@ impl Scheduler {
         let whole = rows.clone();
         let (rows, ids) = window_tail(&rows, ids, QUESTION_WINDOW);
         let own = self.own_capture(view, policy, (from, held), &whole, &ids, params);
-        // The window's rows, kept for experience's signature scan after its
-        // phases take them.
-        let probe = rows.clone();
         // The decoded tokens the window reads: its experience record's span.
         let span = WindowSpan {
             part: SpanPart::Decoded,
@@ -245,30 +241,6 @@ impl Scheduler {
                         error = %e,
                         "a reasoning window could not widen the knowledge base"
                     ),
-                }
-                // Beside the phases: the window against the stored reasoning
-                // it may resemble (`files::experience_table::by_signature`).
-                let stored = !conversation.experience_table().cases().is_empty();
-                if let Some(arena) = stored.then(|| RemoteArena::connect(&tx)).flatten() {
-                    let t = Instant::now();
-                    let by = conversation.propose_by_signature(
-                        projection.schema(),
-                        target,
-                        &probe,
-                        &arena,
-                    );
-                    if by.proposed > 0 {
-                        tracing::info!(
-                            target: "candle_conversation::provenance",
-                            way = "signature",
-                            decoded,
-                            cases = by.cases,
-                            proposed = by.proposed,
-                            joined = by.joined,
-                            ms = t.elapsed().as_millis() as u64,
-                            "experience proposed sections",
-                        );
-                    }
                 }
             });
         if let Err(e) = spawned {

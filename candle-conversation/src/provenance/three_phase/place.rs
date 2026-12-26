@@ -5,7 +5,7 @@
 //! reads ([`phase3_files`]) are the ones that placement reads forward scores
 //! of, computed by the same cut.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::attn::Attn;
 use super::dials::Dials;
@@ -38,6 +38,9 @@ pub struct Placement {
     /// placing order, each file's sections best first — what a calibration
     /// run's record keeps as its hits (`docs/calibration_experience.md` §2.1).
     pub ranked: Vec<(u32, f32)>,
+    /// The placed files the pool spared the cut: those stored conversations
+    /// found.
+    pub spared: Vec<u32>,
 }
 
 /// `order`'s files' sections with their phase-3 scores, `per_file[i]` the
@@ -122,29 +125,66 @@ pub fn by_file<'a>(dump: &Dump, summaries: &'a [SectionAttn]) -> BTreeMap<u32, V
     out
 }
 
-/// One question's phase-2 cut: phase 1's shortlist, every shortlisted file's
-/// cut score, and the shortlist positions the cut keeps.
+/// The files phases 2 and 3 choose among for one question.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pool {
+    /// Each file with its score going in, best first.
+    pub files: Vec<(u32, f32)>,
+    /// Files the cut keeps whatever phase 2 reads of them: found through stored
+    /// conversations, they do not resemble the question phase 2 reads them by
+    /// (`docs/conversation_experience.md` §8.4).
+    pub spared: BTreeSet<u32>,
+}
+
+impl Pool {
+    /// Phase 1's shortlist under `dials`.
+    pub fn phase1(dump: &Dump, locks: &[u32], exact: &[FileExact], dials: &Dials) -> Self {
+        Self {
+            files: shortlist_scores(dump, locks, exact, dials.exact_weight, dials.shortlist)
+                .into_iter()
+                .map(|(f, s)| (f, s as f32))
+                .collect(),
+            spared: BTreeSet::new(),
+        }
+    }
+
+    /// `files`, in their order, in place of this pool's: one it held keeps its
+    /// score, and one it did not takes the weakest score held, whose place it has.
+    /// `spares` keeps those from the cut.
+    pub fn reshaped(&self, files: &[u32], spares: bool) -> Self {
+        let held: BTreeMap<u32, f32> = self.files.iter().copied().collect();
+        let weakest = held.values().copied().fold(f32::INFINITY, f32::min);
+        let weakest = if weakest.is_finite() { weakest } else { 0.0 };
+        Self {
+            files: files
+                .iter()
+                .map(|f| (*f, held.get(f).copied().unwrap_or(weakest)))
+                .collect(),
+            spared: match spares {
+                true => files
+                    .iter()
+                    .copied()
+                    .filter(|f| !held.contains_key(f))
+                    .collect(),
+                false => BTreeSet::new(),
+            },
+        }
+    }
+}
+
+/// One question's phase-2 cut: its pool, every file's cut score, and the pool
+/// positions the cut keeps.
 struct Cut {
     shortlist: Vec<u32>,
     z: Vec<f32>,
     kept_at: Vec<usize>,
 }
 
-/// The cut under `dials` of a question locked `locks`, its exact matches
-/// `exact` and its reverse summaries `reverse`.
-fn phase2_cut(
-    dump: &Dump,
-    locks: &[u32],
-    exact: &[FileExact],
-    reverse: &[SectionAttn],
-    dials: &Dials,
-) -> Cut {
+/// The cut under `dials` of a question's `pool`, its reverse summaries
+/// `reverse`.
+fn phase2_cut(dump: &Dump, pool: &Pool, reverse: &[SectionAttn], dials: &Dials) -> Cut {
     let nh = dump.n_kv_head as usize;
-    let (shortlist, prior): (Vec<u32>, Vec<f32>) =
-        shortlist_scores(dump, locks, exact, dials.exact_weight, dials.shortlist)
-            .into_iter()
-            .map(|(f, s)| (f, s as f32))
-            .unzip();
+    let (shortlist, prior): (Vec<u32>, Vec<f32>) = pool.files.iter().copied().unzip();
     let reverse = by_file(dump, reverse);
     let files: Vec<Vec<&Attn>> = shortlist
         .iter()
@@ -156,7 +196,10 @@ fn phase2_cut(
         &prior,
         dials.cut_prior,
     );
-    let kept_at = cut(&z, dials.cut_tau);
+    let mut kept_at = cut(&z, dials.cut_tau);
+    kept_at.extend((0..shortlist.len()).filter(|&i| pool.spared.contains(&shortlist[i])));
+    kept_at.sort_unstable();
+    kept_at.dedup();
     Cut {
         shortlist,
         z,
@@ -164,17 +207,11 @@ fn phase2_cut(
     }
 }
 
-/// The files phase 3 reads for a question under `dials`, ascending: those
-/// phase 2's cut keeps and phase 1's best [`Dials::lock_reserve`] — every file
+/// The files phase 3 reads for a question's `pool` under `dials`, ascending:
+/// those phase 2's cut keeps and phase 1's best [`Dials::lock_reserve`] — every file
 /// [`place`] reads a forward score of, and no other.
-pub fn phase3_files(
-    dump: &Dump,
-    locks: &[u32],
-    exact: &[FileExact],
-    reverse: &[SectionAttn],
-    dials: &Dials,
-) -> Vec<u32> {
-    let c = phase2_cut(dump, locks, exact, reverse, dials);
+pub fn phase3_files(dump: &Dump, pool: &Pool, reverse: &[SectionAttn], dials: &Dials) -> Vec<u32> {
+    let c = phase2_cut(dump, pool, reverse, dials);
     let mut files: Vec<u32> = c
         .kept_at
         .iter()
@@ -186,17 +223,28 @@ pub fn phase3_files(
     files
 }
 
-/// What selection places for `q` under `dials`. A shortlist longer than the
+/// What selection places for `q` under `dials` from phase 1's own shortlist
+/// ([`place_from`]). A shortlist longer than the
 /// one the dump was read for reads no phase-2 or phase-3 data for the files
 /// past it, and a file phase 3 did not read ([`phase3_files`] under the
 /// dials it was read for) reads no forward score.
 pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
+    place_from(
+        dump,
+        q,
+        &Pool::phase1(dump, &q.locks, &q.exact, dials),
+        dials,
+    )
+}
+
+/// What selection places for `q` under `dials` from `pool`.
+pub fn place_from(dump: &Dump, q: &QuestionDump, pool: &Pool, dials: &Dials) -> Placement {
     let nh = dump.n_kv_head as usize;
     let Cut {
         shortlist,
         z,
         kept_at,
-    } = phase2_cut(dump, &q.locks, &q.exact, &q.reverse, dials);
+    } = phase2_cut(dump, pool, &q.reverse, dials);
     let kept: Vec<u32> = kept_at.iter().map(|&i| shortlist[i]).collect();
 
     let forward = by_file(dump, &q.forward);
@@ -242,12 +290,12 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         .collect();
     // Each placing-order file's pool sections with their own forward
     // scores, by which each file gives its best section a round.
-    let pool = file_sections(dump);
+    let of_file = file_sections(dump);
     let fwd_of: BTreeMap<u32, &Attn> = q.forward.iter().map(|s| (s.section, &s.attn)).collect();
     let per_file: Vec<Vec<(usize, f32)>> = order
         .iter()
         .map(|&f| {
-            let ids = &pool[f as usize];
+            let ids = &of_file[f as usize];
             let attn: Vec<Option<&Attn>> = ids.iter().map(|s| fwd_of.get(s).copied()).collect();
             let read: Vec<&Attn> = attn.iter().flatten().copied().collect();
             let mut scores =
@@ -264,7 +312,7 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
                 .collect()
         })
         .collect();
-    let ranked = ranked_sections(&order, &pool, &per_file);
+    let ranked = ranked_sections(&order, &of_file, &per_file);
     let ranks: Vec<usize> = (0..order.len()).collect();
     let lane: Vec<Option<usize>> = order.iter().map(|&f| dump.type_of(f)).collect();
     let tokens = type_tokens(dump, dials.budget);
@@ -272,17 +320,26 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         lane: &lane,
         tokens: &tokens,
     };
-    let (placed, sections) = fill_sections(&ranks, &per_file, dials.budget, caps)
-        .into_iter()
-        .map(|(i, part)| {
-            let f = order[i];
-            (f, part.into_iter().map(|j| pool[f as usize][j]).collect())
-        })
-        .unzip();
+    let (placed, sections): (Vec<u32>, Vec<Vec<u32>>) =
+        fill_sections(&ranks, &per_file, dials.budget, caps)
+            .into_iter()
+            .map(|(i, part)| {
+                let f = order[i];
+                (
+                    f,
+                    part.into_iter().map(|j| of_file[f as usize][j]).collect(),
+                )
+            })
+            .unzip();
     Placement {
         shortlist,
         kept,
         order,
+        spared: placed
+            .iter()
+            .copied()
+            .filter(|f| pool.spared.contains(f))
+            .collect(),
         placed,
         sections,
         ranked,
@@ -319,6 +376,21 @@ mod tests {
             ranked_sections(&order, &pool, &per_file),
             vec![(4, 0.9), (2, 0.2), (1, 0.5), (0, 0.1)]
         );
+    }
+
+    /// **A pool reshaped keeps the scores it held**, gives what enters the weakest
+    /// of them, and spares it alone when asked to.
+    #[test]
+    fn a_reshaped_pool_keeps_the_scores_it_held() {
+        let pool = Pool {
+            files: vec![(4, 2.0), (7, 1.0), (9, -0.5)],
+            spared: BTreeSet::new(),
+        };
+        let spared = pool.reshaped(&[4, 7, 30], true);
+        assert_eq!(spared.files, [(4, 2.0), (7, 1.0), (30, -0.5)]);
+        assert_eq!(spared.spared, BTreeSet::from([30]));
+        assert!(pool.reshaped(&[4, 30], false).spared.is_empty());
+        assert_eq!(Pool::default().reshaped(&[3], true).files, [(3, 0.0)]);
     }
 
     /// A summary of `n` tokens at `lh` layer-heads, every lse `lse`.
@@ -512,7 +584,12 @@ mod tests {
             (&reserved, vec![1, 2]),
             (&three, vec![0, 1, 2]),
         ] {
-            let read = phase3_files(&dump, &q.locks, &q.exact, &q.reverse, dials);
+            let read = phase3_files(
+                &dump,
+                &Pool::phase1(&dump, &q.locks, &q.exact, dials),
+                &q.reverse,
+                dials,
+            );
             assert_eq!(read, files);
             let only = QuestionDump {
                 forward: q

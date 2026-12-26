@@ -38,7 +38,7 @@ use super::formulas::{file_locks, FORWARD_LAYERS, LOCK_KEEP};
 use super::forward::{chunks_per_layer, layer_chunks, layer_queries};
 use super::kstrip::{kstrip_from_records, K_DIM};
 use super::kstrip_cache::kstrips;
-use super::place::{phase3_files, place, shortlist, Placement};
+use super::place::{phase3_files, place_from, Placement, Pool};
 use super::pool_tokens::pool_tokens;
 use super::reverse::ReverseShape;
 use crate::conversation::lock_ranking::{kb_depth, kb_file_path};
@@ -415,6 +415,14 @@ pub fn path_types(paths: &[String], declared: Option<&TypeShares>) -> Vec<u32> {
         .collect()
 }
 
+/// Phase 1.5: what stored conversations make of phase 1's pool
+/// (`docs/conversation_experience.md` §8).
+pub trait Reshape: Sync {
+    /// The pool phases 2 and 3 read for `question` in place of `pool`, whose files
+    /// are indices into `files`.
+    fn reshape(&self, question: &Captured, pool: &Pool, files: &[String]) -> Pool;
+}
+
 /// One question as the phases are asked it: its id and the files that
 /// answer it, both carried into the dump.
 #[derive(Debug, Clone, Default)]
@@ -511,6 +519,7 @@ impl Conversation {
         beta: f64,
         params: &SigParams,
         launches_to: &dyn PhaseLaunches,
+        experience: Option<&dyn Reshape>,
         timings: &mut SelectionTimings,
     ) -> crate::Result<(Dump, Vec<Placement>)> {
         let fail = |m: String| ConversationError::Model(candle::Error::Msg(m));
@@ -644,14 +653,22 @@ impl Conversation {
                 .flat_map(|&f| file_sections[f as usize].iter().copied())
                 .collect()
         };
-        let read_by: Vec<Vec<usize>> = locks
+        let pools: Vec<Pool> = locks
             .iter()
             .zip(&exact)
-            .zip(&also)
-            .map(|((l, e), also)| {
-                let listed = shortlist(&dump, l, e, dials.exact_weight, dials.shortlist);
-                sections_of(listed, also)
+            .zip(caps)
+            .map(|((l, e), cap)| {
+                let pool = Pool::phase1(&dump, l, e, dials);
+                match experience {
+                    Some(widen) => widen.reshape(cap, &pool, &dump.files),
+                    None => pool,
+                }
             })
+            .collect();
+        let read_by: Vec<Vec<usize>> = pools
+            .iter()
+            .zip(&also)
+            .map(|(pool, also)| sections_of(pool.files.iter().map(|&(f, _)| f).collect(), also))
             .collect();
         let union: BTreeSet<usize> = read_by.iter().flatten().copied().collect();
         timings.sections += union.len();
@@ -741,10 +758,7 @@ impl Conversation {
                 .clone()
                 .zip(&group_reverse)
                 .map(|(qi, rev)| {
-                    sections_of(
-                        phase3_files(&dump, &locks[qi], &exact[qi], rev, dials),
-                        &also[qi],
-                    )
+                    sections_of(phase3_files(&dump, &pools[qi], rev, dials), &also[qi])
                 })
                 .collect();
             reverse.extend(group_reverse);
@@ -875,7 +889,8 @@ impl Conversation {
         let placements: Vec<Placement> = dump
             .questions
             .iter()
-            .map(|q| place(&dump, q, dials))
+            .zip(&pools)
+            .map(|(q, pool)| place_from(&dump, q, pool, dials))
             .collect();
         for (q, p) in dump.questions.iter_mut().zip(&placements) {
             q.placed = p.placed.clone();

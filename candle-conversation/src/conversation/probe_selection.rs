@@ -140,6 +140,7 @@ impl ProbeCtx {
             opts.beta,
             params,
             &RemotePhases(&self.scheduler_tx),
+            None,
             &mut timings,
         )?;
         Ok(SelectionReport {
@@ -173,6 +174,7 @@ impl ProbeCtx {
             LOCK_BETA,
             params,
             &RemotePhases(&self.scheduler_tx),
+            None,
             &mut timings,
         )?;
         Ok(SelectionReport {

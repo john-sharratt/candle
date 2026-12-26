@@ -38,6 +38,7 @@ pub mod formulas;
 pub mod forward;
 pub mod kstrip;
 pub mod kstrip_cache;
+pub mod likeness;
 pub mod place;
 pub mod pool_tokens;
 pub mod question_window;

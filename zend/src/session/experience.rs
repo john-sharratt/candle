@@ -10,7 +10,9 @@ use candle_conversation::provenance::three_phase::run::Asked;
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::experience::{set_name, sets, ExperienceAsk, Lessons, Source, ENDED_KEY, SET_KEY};
+use crate::experience::{
+    set_name, sets, ExperienceAsk, Lessons, Source, DRAWS_KEY, ENDED_KEY, SET_KEY,
+};
 use crate::retrieval_scope::Reader;
 
 /// How a set's conversation ended.
@@ -106,24 +108,90 @@ fn named(records: &[Arc<FileRecord>], keys: &HashSet<u64>) -> Vec<Named> {
 }
 
 impl InferenceState {
-    /// The conversations of sets that have ended: those that teach.
-    fn lessons(&self) -> Lessons {
-        self.engine
+    /// The conversations that teach at `now`, and whose each is: a set's once it
+    /// has ended, and a person's once it has ended well ([`ended_well`]).
+    fn lessons(&self, now: u64) -> Lessons {
+        let engine = &self.engine;
+        engine
             .known_conversations()
             .into_iter()
-            .filter_map(|(tl, _, _, _, _)| {
-                let set = self.engine.conversation_metadata_value(tl, SET_KEY)?;
-                self.engine.conversation_metadata_value(tl, ENDED_KEY)?;
-                Some((
-                    tl,
-                    Source {
+            .filter_map(|(tl, conv_id, _, _, _)| {
+                if let Some(set) = engine.conversation_metadata_value(tl, SET_KEY) {
+                    engine.conversation_metadata_value(tl, ENDED_KEY)?;
+                    let source = Source {
                         set: Some(set),
                         person: None,
-                    },
-                ))
+                    };
+                    return Some((tl, source));
+                }
+                // One held to a set's lessons is a test, and teaches nothing.
+                if engine.conversation_metadata_value(tl, DRAWS_KEY).is_some() {
+                    return None;
+                }
+                let person = self.retrieval_scope.reader_of(&conv_id).name()?.to_string();
+                let last = engine
+                    .timeline_turn_wall_ms(tl)
+                    .iter()
+                    .map(|&(_, ms)| ms)
+                    .max();
+                let answered = resume::unfinished(engine, tl).is_none();
+                ended_well(answered, last, now).then(|| {
+                    let source = Source {
+                        set: None,
+                        person: Some(person),
+                    };
+                    (tl, source)
+                })
             })
             .collect()
     }
+
+    /// Learn from every conversation that teaches now, and draw on them from the
+    /// next selection on.
+    fn learn(&self) {
+        let lessons = self.lessons(now_ms());
+        let teaching: Vec<TimelineId> = lessons.keys().copied().collect();
+        self.retrieval_scope.set_lessons(lessons);
+        let learned = self.engine.conversation().learn_steps(&teaching);
+        if learned.turns > 0 {
+            tracing::info!(
+                target: "zend::experience",
+                conversations = teaching.len(),
+                turns = learned.turns,
+                steps = learned.steps,
+                "learned from stored conversations",
+            );
+        }
+    }
+}
+
+/// How long a person's conversation is quiet before it teaches.
+const QUIET: Duration = Duration::from_secs(3600);
+
+/// How often what has ended since is learned from.
+const LEARN_EVERY: Duration = Duration::from_secs(600);
+
+/// Whether a person's conversation has ended well at `now`: its last turn
+/// `answered`, and nothing added for [`QUIET`] since `last`.
+fn ended_well(answered: bool, last: Option<u64>, now: u64) -> bool {
+    answered && last.is_some_and(|at| now.saturating_sub(at) >= QUIET.as_millis() as u64)
+}
+
+/// Learn once now, behind the load, and again every [`LEARN_EVERY`].
+pub(super) fn keep_learning(state: Arc<InferenceState>) {
+    tokio::spawn(async move {
+        loop {
+            let learning = Arc::clone(&state);
+            let done = tokio::task::spawn_blocking(move || learning.learn()).await;
+            if let Err(e) = done {
+                tracing::error!(target: "zend::experience", "learning panicked: {e}");
+            }
+            tokio::time::sleep(LEARN_EVERY).await;
+            if state.leaving.is_leaving() {
+                return;
+            }
+        }
+    });
 }
 
 impl ZendSession {
@@ -160,7 +228,7 @@ impl ZendSession {
         )?;
         engine.set_conversation_archived(timeline, true)?;
         engine.distill_timeline(timeline, DistillMode::ProvenanceOnly)?;
-        state.retrieval_scope.set_lessons(state.lessons());
+        state.learn();
         Ok(())
     }
 
@@ -236,5 +304,21 @@ impl ZendSession {
             conversations,
             sections: named(&conversation.files_records(), &keys),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A person's conversation teaches once it is answered and quiet**: not
+    /// with a reply unfinished, not within the hour, and not with no turn.
+    #[test]
+    fn a_conversation_teaches_once_answered_and_quiet() {
+        let hour = 3_600_000;
+        assert!(ended_well(true, Some(5), 5 + hour));
+        assert!(!ended_well(true, Some(5), 4 + hour));
+        assert!(!ended_well(false, Some(5), 5 + hour));
+        assert!(!ended_well(true, None, 9 * hour));
     }
 }

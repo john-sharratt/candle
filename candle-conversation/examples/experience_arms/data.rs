@@ -10,7 +10,7 @@ use candle_conversation::files::window_log;
 use candle_conversation::projection::{ExperienceRecord, SpanPart};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::Dump;
-use candle_conversation::provenance::three_phase::place::shortlist;
+use candle_conversation::provenance::three_phase::place::{place, shortlist};
 use candle_conversation::provenance::three_phase::recurse::Step;
 use candle_conversation::provenance::three_phase::run::Captured;
 use serde::Deserialize;
@@ -46,6 +46,10 @@ pub struct Asked {
     pub opening: bool,
     /// Phase 1's files, best first, as far as the dump goes.
     pub ranked: Vec<u32>,
+    /// The files standing in the range as it was taken.
+    pub standing: BTreeSet<u32>,
+    /// The files the three phases place from it.
+    pub placed: BTreeSet<u32>,
     /// What this window and the rest of its conversation went on to use that did
     /// not stand already.
     pub needed: BTreeSet<u32>,
@@ -55,6 +59,8 @@ pub struct Set {
     pub conversations: usize,
     pub files: Vec<String>,
     pub steps: Vec<Step>,
+    /// Each step's name in a dump, `<timeline>/<capture>`.
+    pub ids: Vec<String>,
     pub windows: Vec<Captured>,
     pub asked: Vec<Asked>,
 }
@@ -122,10 +128,11 @@ pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
         }
         ahead[i] = set;
     }
-    let step_of: BTreeMap<String, usize> = names
+    let ids: Vec<String> = names.iter().map(|(t, n, _)| format!("{t}/{n}")).collect();
+    let step_of: BTreeMap<&str, usize> = ids
         .iter()
         .enumerate()
-        .map(|(i, (t, n, _))| (format!("{t}/{n}"), i))
+        .map(|(i, id)| (id.as_str(), i))
         .collect();
     let dials = Dials::production();
     let mut asked = Vec::new();
@@ -138,7 +145,7 @@ pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
         let dump = Dump::decode(&fs::read(&path)?)?;
         let ours: Vec<u32> = dump.files.iter().map(|p| file(p)).collect();
         for q in &dump.questions {
-            let Some(&step) = step_of.get(&q.id) else {
+            let Some(&step) = step_of.get(q.id.as_str()) else {
                 continue;
             };
             let ranked = shortlist(&dump, &q.locks, &q.exact, dials.exact_weight, 300);
@@ -146,6 +153,12 @@ pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
             asked.push(Asked {
                 step,
                 opening: names[step].2,
+                standing: standing[step].clone(),
+                placed: place(&dump, q, &dials)
+                    .placed
+                    .iter()
+                    .map(|&f| ours[f as usize])
+                    .collect(),
                 ranked: ranked.iter().map(|&f| ours[f as usize]).collect(),
                 needed,
             });
@@ -155,6 +168,7 @@ pub fn load(set: &Path, windows: &Path, dumps: &Path) -> anyhow::Result<Set> {
         conversations: read.conversations.len(),
         files,
         steps,
+        ids,
         windows: captured,
         asked,
     })

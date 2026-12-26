@@ -5,9 +5,10 @@
 //! `GET …/experience/sets/{set}` answered it, its windows as the daemon kept them
 //! (`files::window_log`), and the dumps `POST …/experience/replay` made of them.
 //! Each window is asked what it and the rest of its conversation went on to need
-//! that was not standing already; every arm is scored by what its pool holds of
-//! that, no window reading its own conversation.
+//! that was not standing already; every arm is scored by how much of that is
+//! placed, no window reading its own conversation.
 
+mod ceiling;
 mod data;
 mod likeness;
 mod score;
@@ -25,9 +26,6 @@ struct Args {
     set: PathBuf,
     windows: PathBuf,
     dumps: PathBuf,
-    /// Files phase 1's pool holds.
-    #[arg(long, default_value_t = 50)]
-    pool: usize,
     /// How two windows are read against each other.
     #[arg(long, value_enum, default_value = "tokens")]
     likeness: Reading,
@@ -65,26 +63,26 @@ fn main() -> anyhow::Result<()> {
                         by_files,
                         rematch,
                     };
-                    for most in [5, 10, 20] {
+                    for most in [3, 5, 10, 20] {
                         arms.push(Arm::walk(name, walk, most));
                     }
                 }
             }
         }
     }
-    for most in [5, 10, 20] {
+    for most in [3, 5, 10, 20] {
         arms.push(Arm::random(most));
         arms.push(Arm::popular(most));
         arms.push(Arm::wider(most));
     }
     let mut scored: Vec<Scored> = arms
         .iter()
-        .map(|arm| score::score(&set, &alike, arm, args.pool))
+        .map(|arm| score::score(&set, &alike, arm))
         .collect();
     scored.sort_by(|a, b| b.net().total_cmp(&a.net()));
     println!("{}", Scored::HEADER);
     for s in &scored {
         println!("{s}");
     }
-    Ok(())
+    ceiling::print(&set, &args.dumps)
 }

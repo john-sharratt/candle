@@ -74,7 +74,6 @@ mod warm_split;
 
 mod ephemeral_fork;
 mod experience_pending;
-mod experience_propose;
 mod expert_counters;
 pub mod exported_state;
 mod first_reading;

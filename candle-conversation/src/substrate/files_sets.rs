@@ -42,18 +42,11 @@ impl Substrate {
         }
     }
 
-    /// Experience proposed `sections` for `target`, best first: those its
-    /// files set does not hold join it below every member
-    /// ([`FilesSet::propose`]). The sections that joined; none when `target`
-    /// has no set.
-    pub fn files_propose(
-        &mut self,
-        target: TimelineId,
-        sections: &[(SectionKey, FileKey, GroupId)],
-    ) -> Vec<SectionKey> {
-        match self.files_sets.get_mut(&target) {
-            Some(set) => Arc::make_mut(set).propose(sections),
-            None => Vec::new(),
+    /// Stored conversations found the files of `sections` for `target`
+    /// ([`FilesSet::note_experience`]).
+    pub fn files_note_experience(&mut self, target: TimelineId, sections: &[SectionKey]) {
+        if let Some(set) = self.files_sets.get_mut(&target) {
+            Arc::make_mut(set).note_experience(sections);
         }
     }
 

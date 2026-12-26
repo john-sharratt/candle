@@ -9,6 +9,7 @@
 //! member that takes it, and waits for those turns to settle. A conversation
 //! no one uses is released after a period, and a turn holding one keeps it.
 
+use super::experience::keep_learning;
 use super::*;
 use crate::files::member_sweep;
 use crate::{code_read, idle_delete, ingest_backlog, ingest_report};
@@ -494,6 +495,9 @@ impl ZendSession {
                                 Arc::clone(&session_for_loader),
                                 Arc::clone(&state),
                             );
+                            // What stored conversations teach selection
+                            // (`session::experience`).
+                            keep_learning(Arc::clone(&state));
                             // The calibration runs, behind the ranking
                             // (`session::calibration_runs`).
                             run_calibrations(

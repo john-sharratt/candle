@@ -97,12 +97,12 @@ impl<'a> Steps<'a> {
 
     /// Follow the walk from a question. `alike[i]` is how alike it is to step
     /// `i`, from 0 to 1; `strong` phase 1's strongest files and their weights;
-    /// `between(i, j)` how alike steps `i` and `j` are. Best first.
+    /// `between(i)` how alike step `i` is to every step. Best first.
     pub fn walk(
         &self,
         alike: &[f32],
         strong: &[(u32, f32)],
-        between: impl Fn(usize, usize) -> f32,
+        between: impl Fn(usize) -> Vec<f32>,
         dials: &Walk,
     ) -> Vec<Found> {
         let mut front: BTreeMap<usize, f32> = BTreeMap::new();
@@ -153,9 +153,10 @@ impl<'a> Steps<'a> {
                 }
                 if dials.rematch {
                     let probe = after.copied().unwrap_or(i);
-                    let near = (0..self.steps.len())
-                        .filter(|j| *j != probe && !seen.contains(j))
-                        .map(|j| (j, between(probe, j)));
+                    let near = between(probe)
+                        .into_iter()
+                        .enumerate()
+                        .filter(|(j, _)| *j != probe && !seen.contains(j));
                     for (j, a) in best(near, dials.matches) {
                         reach(j, kept * a);
                     }
@@ -189,60 +190,6 @@ fn best(scored: impl Iterator<Item = (usize, f32)>, most: usize) -> Vec<(usize, 
     v.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     v.truncate(most);
     v
-}
-
-/// Who gives way to what the walk found.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Swap {
-    /// The pool's first files, never dropped.
-    pub head: usize,
-    /// Files replaced at most.
-    pub most: usize,
-    /// How much better a candidate's chance of being needed must be.
-    pub margin: f32,
-}
-
-/// `pool`, phase 1's files best first, with the best of `found` in the places of
-/// its weakest. `direct(rank)` and `indirect(score)` are how often a file at that
-/// rank, or found at that score, turned out to be needed. A file of the pool the
-/// walk also found is not dropped, and moves up to the head's end. The length
-/// stays `pool`'s.
-pub fn swapped(
-    pool: &[u32],
-    found: &[Found],
-    direct: impl Fn(usize) -> f32,
-    indirect: impl Fn(f32) -> f32,
-    dials: &Swap,
-) -> Vec<u32> {
-    let head = dials.head.min(pool.len());
-    let ways: HashMap<u32, f32> = found.iter().map(|f| (f.file, f.score)).collect();
-    let (mut both, mut rest): (Vec<u32>, Vec<(u32, f32)>) = (Vec::new(), Vec::new());
-    for (rank, &f) in pool.iter().enumerate().skip(head) {
-        match ways.contains_key(&f) {
-            true => both.push(f),
-            false => rest.push((f, direct(rank))),
-        }
-    }
-    both.sort_by(|a, b| ways[b].total_cmp(&ways[a]).then(a.cmp(b)));
-    let held: HashSet<u32> = pool.iter().copied().collect();
-    let mut entering: Vec<u32> = Vec::new();
-    for f in found.iter().filter(|f| !held.contains(&f.file)) {
-        let Some(&(_, weakest)) = rest.last() else {
-            break;
-        };
-        if entering.len() >= dials.most || indirect(f.score) < weakest + dials.margin {
-            break;
-        }
-        rest.pop();
-        entering.push(f.file);
-    }
-    pool[..head]
-        .iter()
-        .copied()
-        .chain(both)
-        .chain(entering)
-        .chain(rest.into_iter().map(|(f, _)| f))
-        .collect()
 }
 
 #[cfg(test)]
@@ -284,14 +231,14 @@ mod tests {
         ];
         let s = Steps::new(&steps);
         let alike = [0.8, 0.0, 0.0];
-        let found = s.walk(&alike, &[], |_, _| 0.0, &WALK);
+        let found = s.walk(&alike, &[], |_| vec![0.0; 4], &WALK);
         assert_eq!(files(&found), [(10, 0.8, 1), (11, 0.4, 2), (12, 0.2, 3)]);
         assert_eq!(found[1].by, 1);
-        let two = s.walk(&alike, &[], |_, _| 0.0, &Walk { hops: 2, ..WALK });
+        let two = s.walk(&alike, &[], |_| vec![0.0; 4], &Walk { hops: 2, ..WALK });
         assert_eq!(files(&two), [(10, 0.8, 1), (11, 0.4, 2)]);
-        let none = s.walk(&alike, &[], |_, _| 0.0, &Walk { hops: 0, ..WALK });
+        let none = s.walk(&alike, &[], |_| vec![0.0; 4], &Walk { hops: 0, ..WALK });
         assert!(none.is_empty());
-        let floored = s.walk(&alike, &[], |_, _| 0.0, &Walk { floor: 0.6, ..WALK });
+        let floored = s.walk(&alike, &[], |_| vec![0.0; 4], &Walk { floor: 0.6, ..WALK });
         assert_eq!(files(&floored), [(10, 0.8, 1)]);
     }
 
@@ -307,7 +254,7 @@ mod tests {
             by_files: true,
             ..WALK
         };
-        let found = s.walk(&[0.0, 0.9], &[(2, 0.6)], |_, _| 0.0, &by_files);
+        let found = s.walk(&[0.0, 0.9], &[(2, 0.6)], |_| vec![0.0; 4], &by_files);
         assert_eq!(files(&found), [(10, 0.6, 1)]);
     }
 
@@ -321,7 +268,7 @@ mod tests {
             rematch: true,
             ..WALK
         };
-        let found = s.walk(&[1.0, 0.0], &[], |_, _| 0.8, &crossing);
+        let found = s.walk(&[1.0, 0.0], &[], |_| vec![0.8; 2], &crossing);
         assert_eq!(files(&found), [(10, 1.0, 1), (20, 0.4, 2)]);
     }
 
@@ -336,44 +283,9 @@ mod tests {
             step(3, 5, &[], &[11]),
         ];
         let s = Steps::new(&steps);
-        let found = s.walk(&[0.5; 4], &[], |_, _| 0.0, &WALK);
+        let found = s.walk(&[0.5; 4], &[], |_| vec![0.0; 4], &WALK);
         let root = 2f32.sqrt();
         assert_eq!(files(&found), [(10, 1.0 / root, 1), (11, 0.5 / root, 1)]);
         assert_eq!((found[0].agree, found[1].agree), (2, 1));
-    }
-
-    fn found(file: u32, score: f32) -> Found {
-        Found {
-            file,
-            score,
-            hop: 1,
-            by: 0,
-            agree: 1,
-        }
-    }
-
-    /// **The weakest give way to the strongest found, the head never**, one found
-    /// both ways moves up, and the pool keeps its size.
-    #[test]
-    fn the_weakest_give_way() {
-        let pool = [1, 2, 3, 4, 5, 6];
-        let direct = |rank: usize| 0.6 - 0.1 * rank as f32;
-        let swap = Swap {
-            head: 2,
-            most: 2,
-            margin: 0.0,
-        };
-        let f = [found(9, 0.5), found(5, 0.4), found(8, 0.3), found(7, 0.25)];
-        assert_eq!(swapped(&pool, &f, direct, |s| s, &swap), [1, 2, 5, 9, 8, 3]);
-        let one = Swap { most: 1, ..swap };
-        assert_eq!(swapped(&pool, &f, direct, |s| s, &one), [1, 2, 5, 9, 3, 4]);
-        let wide = Swap {
-            margin: 0.45,
-            ..swap
-        };
-        assert_eq!(swapped(&pool, &f, direct, |s| s, &wide), [1, 2, 5, 3, 4, 6]);
-        let all_head = Swap { head: 9, ..swap };
-        assert_eq!(swapped(&pool, &f, direct, |s| s, &all_head), pool);
-        assert_eq!(swapped(&pool, &[], direct, |s| s, &swap), pool);
     }
 }

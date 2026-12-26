@@ -23,12 +23,12 @@
 //! choice (`docs/provenance_selection_v2.md` §3.1).
 
 use std::borrow::Borrow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Instant;
 
 use super::dials::Dials;
 use super::place::file_sections;
-use super::run::{Asked, CalibrationEntries, Captured, PhaseLaunches, SelectionTimings};
+use super::run::{Asked, CalibrationEntries, Captured, PhaseLaunches, Reshape, SelectionTimings};
 use crate::files::names::chunk_name;
 use crate::files::{mandatory_records, FileKey, FileRecord, FilesReader, SectionKey};
 use crate::projection::files_kinds::kind_records;
@@ -51,6 +51,9 @@ pub struct FilesChoice {
     /// The [`RANKED_HITS`] best sections phase 3 scored, with their forward
     /// scores: placed files first, in placing order, each file's best first.
     pub ranked: Vec<(SectionKey, f32)>,
+    /// The placed sections of the files stored conversations found
+    /// (`docs/conversation_experience.md` §8).
+    pub found: Vec<SectionKey>,
 }
 
 /// What a reasoning window chose: [`FilesChoice`] and the sections of it
@@ -78,7 +81,10 @@ impl Conversation {
     ) -> crate::Result<FilesChoice> {
         let (choice, sections) =
             self.three_phase_choice(schema, target, question, params, launches)?;
-        self.update(|s| s.files_choose(target, &sections));
+        self.update(|s| {
+            s.files_choose(target, &sections);
+            s.files_note_experience(target, &choice.found);
+        });
         Ok(choice)
     }
 
@@ -99,8 +105,28 @@ impl Conversation {
         let (choice, sections) =
             self.three_phase_choice(schema, target, window, params, launches)?;
         let mut joined = Vec::new();
-        self.update(|s| joined = s.files_widen(target, &sections));
+        self.update(|s| {
+            joined = s.files_widen(target, &sections);
+            s.files_note_experience(target, &choice.found);
+        });
         Ok(FilesWidening { choice, joined })
+    }
+
+    /// The files `target`'s range holds a section of.
+    fn standing_files(&self, target: TimelineId) -> HashSet<String> {
+        let keys: HashSet<SectionKey> = self
+            .read()
+            .files_set_of(target)
+            .map(|set| set.standing().into_iter().map(|(k, _)| k).collect())
+            .unwrap_or_default();
+        if keys.is_empty() {
+            return HashSet::new();
+        }
+        self.files_records()
+            .iter()
+            .filter(|r| r.section_keys().iter().any(|k| keys.contains(k)))
+            .map(|r| r.path.clone())
+            .collect()
     }
 
     /// The three phases over every file section `target`'s reader reads, for
@@ -127,6 +153,12 @@ impl Conversation {
         }
         pool.retain_files(|path| readable(reader.as_deref(), path));
         timings.pool_ms = t.elapsed().as_secs_f64() * 1e3;
+        // The conversations it may draw on, and what stands in its range already.
+        let steps = self.stored_steps();
+        let drawn = steps
+            .drawn(|source| reader.as_deref().is_some_and(|r| r.draws_on(source)))
+            .map(|d| d.beside(self.standing_files(target)));
+        let mut found_files: BTreeSet<String> = BTreeSet::new();
         // The best sections phase 3 scored, by path and member name, with
         // their scores: a run's record's hits.
         let mut ranked_named: Vec<(String, String, f32)> = Vec::new();
@@ -145,9 +177,16 @@ impl Conversation {
                     LOCK_BETA,
                     params,
                     launches,
+                    drawn.as_ref().map(|d| d as &dyn Reshape),
                     &mut timings,
                 )?;
                 let pool_sections = file_sections(&dump);
+                found_files.extend(
+                    placements
+                        .iter()
+                        .flat_map(|p| &p.spared)
+                        .map(|&f| dump.files[f as usize].clone()),
+                );
                 if let Some(p) = placements.first() {
                     ranked_named = p
                         .ranked
@@ -190,12 +229,22 @@ impl Conversation {
         };
         let records = self.files_records();
         let sections = chosen_sections(&files, &records, |r| holding_kind(&kinds, r));
+        let found_keys: BTreeSet<FileKey> = records
+            .iter()
+            .filter(|r| found_files.contains(&r.path))
+            .map(|r| r.key())
+            .collect();
         Ok((
             FilesChoice {
                 files: files.into_iter().map(|(path, _)| path).collect(),
                 sections: sections.len(),
                 timings,
                 ranked: ranked_keys(&ranked_named, &records),
+                found: sections
+                    .iter()
+                    .filter(|(_, file, _)| found_keys.contains(file))
+                    .map(|&(section, _, _)| section)
+                    .collect(),
             },
             sections,
         ))

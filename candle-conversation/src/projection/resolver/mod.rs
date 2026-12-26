@@ -67,7 +67,7 @@ use super::working_set_pick::{SlotBoundary, WorkingSetMembers};
 use crate::cancel::CancelToken;
 use crate::conversation::section_end_state;
 use crate::error::ConversationError;
-use crate::files::experience_table::ExperienceTable;
+use crate::files::experience_table::StoredSteps;
 use crate::files::WindowLog;
 use crate::index_pages::StoredPages;
 use crate::normalization::{path_kind, pooled_band, robust_band, Pool};
@@ -207,11 +207,12 @@ pub struct Conversation {
     /// Sealed knowledge-base members' signatures, held until the persistence
     /// pass has written their chunks — see [`Self::persist_section_chunks`].
     held_section_sigs: Arc<HeldSectionSigs>,
-    /// The experience table as last folded (`files::experience_table`): a
-    /// snapshot every reprojection reads, replaced whole by each fold.
-    pub(crate) experience: Arc<ArcSwap<ExperienceTable>>,
-    /// Held by a fold, so two folds never fold the same turns into two
-    /// tables and lose one.
+    /// What stored conversations teach, as last learned
+    /// (`files::experience_table`): a snapshot every selection reads, replaced
+    /// whole by each lesson.
+    pub(crate) experience: Arc<ArcSwap<StoredSteps>>,
+    /// Held while one is learned, so two never learn the same turns apart and
+    /// lose one.
     pub(crate) experience_fold: Arc<Mutex<()>>,
     /// The conversations whose windows are kept whole (`files::window_log`).
     pub(crate) windows: Arc<WindowLog>,
