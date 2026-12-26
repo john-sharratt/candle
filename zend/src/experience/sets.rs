@@ -103,10 +103,10 @@ pub fn windows_folder(root: &Path, set: &str, timeline: TimelineId) -> PathBuf {
         .join(timeline.raw().to_string())
 }
 
-/// Keep `timeline`'s windows when its conversation is of a set.
-pub fn keep_windows(engine: &ConversationEngine, root: &Path, timeline: TimelineId) {
+/// Keep `timeline`'s windows when its conversation is of a set; whether it is.
+pub fn keep_windows(engine: &ConversationEngine, root: &Path, timeline: TimelineId) -> bool {
     let Some(set) = engine.conversation_metadata_value(timeline, SET_KEY) else {
-        return;
+        return false;
     };
     if let Err(e) = engine.keep_windows(timeline, windows_folder(root, &set, timeline)) {
         tracing::error!(
@@ -115,6 +115,7 @@ pub fn keep_windows(engine: &ConversationEngine, root: &Path, timeline: Timeline
             "the conversation's windows cannot be kept: {e}"
         );
     }
+    true
 }
 
 #[cfg(test)]

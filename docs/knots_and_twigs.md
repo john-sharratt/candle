@@ -1,8 +1,9 @@
 # Knots and twigs: anchors computed live from one static state
 
-Status: **design, not built**; the kernel's part of §3.4 is tested
-(2026-12-26). It changes the live read of
-`docs/section_scaffold.md` §3.4. Until it is built, that document is what runs.
+Status: **measured, not adopted** (2026-12-27). The scaffold trial reads knots and
+twigs as §3 has them, computed side by side over the stored bodies; the short sweep
+of `docs/conversation_experience.md` §9.3 did not show the gain it asks for (§8.9),
+so production reads headers as `docs/section_scaffold.md` §3.4 says.
 
 A placed section is read as it was sealed, under a header computed live. This
 design makes the live part denser and cheaper to place where it counts:
@@ -494,6 +495,37 @@ pinned files once an arm (`zend/src/session/scaffold_trial.rs`). It needs:
 The arms are the trial's own, not switches in production: production has one path,
 and it changes when the sweep has chosen. An arm seals nothing, since every one reads
 the ingest's own records.
+
+### 8.9 The short sweep
+
+**[Measured]** (BlackWorld, 2026-12-26 and 27; `anchored.rs`, `HeadRead::Anchors`). A
+control set of its own, drawn from the code by a script: which file defines this, which
+call it, which function this comment describes. Anything whose names or files the battery
+uses was dropped. The answer's files stand first of the range, far from the question. The
+score is the share of what was asked for that the reply names, in its reasoning or its
+answer, within 900 or 1,024 tokens.
+
+| Arm | 16 other files, about 40 sections (32 cases) | 45 other files, about 90 sections (22 cases) |
+|---|---|---|
+| Today's headers | 83% | 68% |
+| Headers, from the prompt's state | +5 ± 6 | −2 ± 8 |
+| Headers over the stored bodies, from the prompt's state | | −5 ± 9 |
+| One knot a file, twigs of 32 tokens and more | −2 ± 7 | |
+| **A header a section, twigs of 32 tokens and more** | **+2 ± 8** | **+5 ± 9** |
+
+- **No arm is better by two standard errors**, where 12 points were asked for. The best
+  is ahead in both sets and by little. The sets are too small to say it gains nothing.
+- **The static state costs nothing** that shows here either.
+- **What anchors see did not matter on its own**: the same headers over the stored bodies
+  read no better than over one another.
+- **The cost is the host's.** 726 anchors over 91 sections took 12 waves of up to 64 and
+  23 to 40 s, near 2 s a wave, with a calibration sweep beside them. A wave's rows are few; each
+  anchor's view rebuilds its own slot tables, a few thousand entries on ten layers. Views
+  now pass their tables on (`HeadRuns::tables`), which is not measured. Rows that share one
+  slot's tables, as §3.4 has them, would not build any.
+
+What would settle it: 60 cases or more of the crowded set, at the cost §3.4 promises and
+not at this one.
 
 ## 9. Order of work
 

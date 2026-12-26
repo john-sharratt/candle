@@ -55,7 +55,7 @@ use crate::branch_ingest::filter::IngestScope;
 use crate::branch_ingest::manifest::Hints;
 use crate::branch_ingest::units::{dir_of, TreeFile};
 use crate::code_read::is_upload_path;
-use crate::experience::{Drawing, Lessons, Rule, DRAWS_KEY};
+use crate::experience::{Drawing, Lessons, Rule, DRAWS_KEY, SET_KEY};
 
 /// The least time between two rebuilds a turn asks for.
 const REBUILD_EVERY: Duration = Duration::from_secs(1);
@@ -219,6 +219,7 @@ impl RetrievalScope {
         // files its reader reads (`candle_conversation::files::reader`).
         let rule = match e.conversation_metadata_value(target, DRAWS_KEY) {
             Some(set) => Rule::Set(set),
+            None if e.conversation_metadata_value(target, SET_KEY).is_some() => Rule::Nobody,
             None => Rule::Open(reader.name().map(str::to_string)),
         };
         e.set_files_reader(

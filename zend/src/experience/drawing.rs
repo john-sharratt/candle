@@ -27,8 +27,11 @@ pub type Lessons = HashMap<TimelineId, Source>;
 pub enum Rule {
     /// This set's and no others: a holdout's.
     Set(String),
-    /// What the person it works for may open, and every set's, which are
-    /// nobody's own.
+    /// Nobody's: a set's own conversation, which is chosen for by the three
+    /// phases alone, so what a walk would have added can be told from what they
+    /// found.
+    Nobody,
+    /// What the person it works for may open.
     Open(Option<String>),
 }
 
@@ -37,9 +40,8 @@ impl Rule {
     pub fn admits(&self, source: &Source) -> bool {
         match self {
             Rule::Set(set) => source.set.as_ref() == Some(set),
-            Rule::Open(person) => {
-                source.set.is_some() || (person.is_some() && source.person == *person)
-            }
+            Rule::Nobody => false,
+            Rule::Open(person) => person.is_some() && source.person == *person,
         }
     }
 }
@@ -85,19 +87,20 @@ mod tests {
         assert!(!rule.admits(&source(Some("w2"), None)));
         assert!(!rule.admits(&source(None, Some("ann"))));
         assert!(!rule.admits(&source(None, None)));
+        assert!(!Rule::Nobody.admits(&source(Some("w1"), None)));
     }
 
-    /// **Everyone else draws on their own person's and on every set's**, never on
-    /// another person's; one that works for nobody, on the sets' alone.
+    /// **Everyone else draws on their own person's**, never on another person's nor
+    /// a set's; one that works for nobody, on none.
     #[test]
     fn a_conversation_draws_on_its_own_persons() {
         let ann = Rule::Open(Some("ann".into()));
         assert!(ann.admits(&source(None, Some("ann"))));
-        assert!(ann.admits(&source(Some("w1"), None)));
+        assert!(!ann.admits(&source(Some("w1"), None)));
         assert!(!ann.admits(&source(None, Some("bob"))));
         assert!(!ann.admits(&source(None, None)));
         let nobody = Rule::Open(None);
-        assert!(nobody.admits(&source(Some("w1"), None)));
+        assert!(!nobody.admits(&source(Some("w1"), None)));
         assert!(!nobody.admits(&source(None, None)));
         assert!(!nobody.admits(&source(None, Some("ann"))));
     }
@@ -111,7 +114,7 @@ mod tests {
         );
         let d = Drawing {
             reader: Reader::nobody(),
-            rule: Rule::Open(None),
+            rule: Rule::Set("w1".into()),
             lessons: Arc::new(Lessons::from([(a, source(Some("w1"), None))])),
         };
         assert!(d.draws_on(a));

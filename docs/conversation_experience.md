@@ -1,6 +1,9 @@
 # Learning selection from conversations
 
-Status: **design, decided; nothing built** (2026-12-26). It changes how
+Status: **built up to the choice of an arm** (2026-12-27). The record, the marker, the
+rule, the windows kept whole, the map's tasks, the replay and the arms' harness are built,
+and a first set is running. The walk is in selection for a conversation held to a set
+(`experience.draws`), and for no other until an arm has won (§8.6). It changes how
 `docs/calibration_experience.md` gathers experience: instead of a run for each
 section's questions, a few hundred ordinary conversations chosen to walk the
 connections selection misses, and after them every conversation held. That
@@ -176,6 +179,10 @@ start. The first batch's figures move it.
 
 ## 6. The tree
 
+**A tree is one conversation.** Each gap it names is its next question, so a child has its
+parent's whole context, its reasoning with it, and many trees run side by side. What
+follows holds of its turns.
+
 - **The root** is a task.
 - **A step** is a record: in this state of the reasoning, this was needed, and this met
   it.
@@ -207,7 +214,10 @@ and that met it. What the conversation concluded is not offered as fact.
 | **Signature** | how the reasoning looked when the need arose | finding it again |
 | **Journal entry** | in words, what was needed, what met it and why they are connected, citing the turns | the model reading it, and a person checking it |
 
-A calibration conversation keeps a journal as any does, under its marker. An entry is
+A calibration conversation keeps a journal as any does, under its marker. Its reads of the
+knowledge base are answered by placing the sections, which costs no prefill
+(`calibrate::experience::placement`), and it draws on no lessons itself, so what a walk
+would have added can be told from what the phases found. An entry is
 offered with its connection, so what is brought in comes with its reason.
 
 **When it is done** a conversation is either:
@@ -420,6 +430,26 @@ scored over hundreds of records in minutes **[E]**, beside the conversations.
 
 **Losers are removed**, not left behind a switch. The arms belong to the harness. Production
 has one path.
+
+### 8.7 First readings
+
+**[Measured]** on five pilot conversations, 105 windows (BlackWorld, 2026-12-27;
+`candle-conversation/examples/experience_arms`). Too few to choose an arm by, enough to
+choose what is worth trying:
+
+- **The phases throw out what a walk brings.** Of 255 files the conversations went on to
+  need and phase 1 had not listed, put into its pool by hand, the question's own cut kept
+  20%. Spared the cut, all were placed, and not one direct file was lost to them: a range
+  has room for a section more of a few files. So arm **B3** is the design: what the walk
+  finds is spared phase 2 and ordered by phase 3. And nothing is swapped out (**C2**):
+  there was nothing to gain by it.
+- **Of what a conversation goes on to need, the three phases place about a sixth** at a
+  given window. That is the room there is.
+- **The most used files alone beat the walk here.** Five conversations about neighbouring
+  code share their centre, and naming it is enough. An arm has to beat that on a set wide
+  enough to have no centre, so it stands in every comparison (`popular`).
+- **A window's mean signature row finds as well as its rows one by one**, so likeness is
+  read on the host in milliseconds (`three_phase/likeness.rs`).
 
 ## 9. Building it while the conversations run
 

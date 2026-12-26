@@ -658,8 +658,11 @@ pub(in super::super) fn run_inference_stream(
                 tracing::warn!(conv_id = %conv_id, "clearing the withheld files panicked: {e}");
             }
         }
-        // A calibration set's conversation keeps every window it is chosen by.
-        keep_windows(&state.engine, state.workspace.root(), timeline);
+        // A calibration set's conversation keeps every window it is chosen by, and
+        // its reads of the knowledge base are answered by placing the sections:
+        // it costs no prefill, and what it reads stands where selection would
+        // have put it (`calibrate::experience::placement`).
+        let of_set = keep_windows(&state.engine, state.workspace.root(), timeline);
         // A calibration run's question leads with the section it was drafted
         // from (`docs/calibration_experience.md` §2), set once the question's
         // withheld files are cleared, before its first reading.
@@ -1579,6 +1582,27 @@ pub(in super::super) fn run_inference_stream(
                     tokens: Vec::new(),
                 })));
             });
+            let round = match of_set {
+                true => {
+                    let calls: Vec<(usize, &ToolCall)> = round
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, step)| match step {
+                            Step::Run(call) => Some((i, call)),
+                            _ => None,
+                        })
+                        .collect();
+                    let placed = run_reads(&state, &cs.files, calls.iter().map(|&(_, c)| c))
+                        .into_iter()
+                        .map(|(i, read)| {
+                            state.engine.files_promote(timeline, &read.sections);
+                            (calls[i].0, read.response)
+                        })
+                        .collect();
+                    tool_round::with_placed(round, placed)
+                }
+                false => round,
+            };
             let ran = tokio::task::spawn_blocking(move || {
                 run_watch::watching(watch, || tool_round::run(&ctx, round))
             })
@@ -1607,7 +1631,7 @@ pub(in super::super) fn run_inference_stream(
             }
             // A run's reads of the knowledge base were placed, so none is
             // withheld; and a run teaches nothing from its reads.
-            if start.run.is_none() {
+            if start.run.is_none() && !of_set {
                 withhold_read_files(&state, timeline, &cs.files, &results).await;
             }
             let guidance_reads = drawn_reads(&state, &results);
