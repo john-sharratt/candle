@@ -92,6 +92,10 @@ pub struct WaveWidth {
     /// counts them before the forward, from the wave's own ids; zero on a wave
     /// with no image in it.
     pub image_rows: usize,
+    /// Bytes of the tables a wave lays once for prefills whose rows stand inside
+    /// their slots — [`WaveBuffer::PlacedTables`]. The caller states them: they
+    /// follow how many places its rows are cut into. Zero on a wave with none.
+    pub placed_bytes: usize,
 }
 
 impl WaveWidth {
@@ -118,6 +122,7 @@ impl WaveWidth {
             kv_stage: PrefillKvStageLayout::NONE,
             look_ahead_hops: 0,
             image_rows: 0,
+            placed_bytes: 0,
         }
     }
 
@@ -135,6 +140,7 @@ impl WaveWidth {
             kv_stage: PrefillKvStageLayout::NONE,
             look_ahead_hops: 0,
             image_rows: 0,
+            placed_bytes: 0,
         }
     }
 

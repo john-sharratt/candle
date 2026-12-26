@@ -17,6 +17,8 @@ mod tests {
 
     use super::super::int8_prefill::paged_prefill_attn_varlen_chunks;
     use super::super::kv_stage::PrefillLaunchCut;
+    use super::super::shared_row::SharedRow;
+    use super::super::shared_rows::{SharedAttention, SharedRows};
     use super::super::tests_support::tests::{
         make_test_rope, max_abs_error, reference_attention, test_inv_freq,
     };
@@ -164,6 +166,38 @@ mod tests {
             Ok(out)
         }
 
+        /// `gaps`' rows written and then read, through production's tables.
+        fn attend(
+            &mut self,
+            gaps: &[Gap],
+            (q, k, v): (&Tensor, &Tensor, &Tensor),
+            sel: Option<&QsaSelection>,
+        ) -> Result<Tensor> {
+            let device = q.device();
+            let rungs = make_test_rope(HEAD_DIM, device)?;
+            let generation = self.backing.begin_stager_generation_required();
+            let rows = gaps
+                .iter()
+                .map(|&(at, len)| SharedRow {
+                    token: at,
+                    position: at,
+                    len,
+                })
+                .collect();
+            let shared = SharedRows::new(&self.cache, rows, &generation, device, None)?;
+            let shape = SharedAttention {
+                n_head: q.dim(1)?,
+                n_kv_head: N_KV_HEAD,
+                head_dim: HEAD_DIM,
+                rope: &rungs,
+                rope_interleaved: false,
+            };
+            let out = shared.attend(None, &mut self.cache, (q, k, v), shape, &generation, sel)?;
+            // The tables and the generation outlive the launches.
+            device.synchronize()?;
+            Ok(out)
+        }
+
         /// K and V of `[at, at + len)`, as bits.
         fn bits(&self, (at, len): Gap) -> Result<(Vec<f32>, Vec<f32>)> {
             let (k, v) = self.backing.read_contiguous(0, at, len)?;
@@ -255,8 +289,8 @@ mod tests {
         Tensor::cat(&parts, 0)
     }
 
-    /// **Rows sharing a slot are the rows computed one at a time, in order.** A
-    /// launch that selects nothing fills the gaps, the next reads them: every
+    /// **Rows sharing a slot are the rows computed one at a time, in order**
+    /// ([`SharedRows`]). One launch fills the gaps and the next reads them: every
     /// row then sees the ones ahead of it as they are now, dense or through a
     /// selection. The gaps hold what was written, and every other position the
     /// bits it held. One gap is a chunk, one lies inside a chunk, one runs over
@@ -281,7 +315,7 @@ mod tests {
         let mut shared = Slot::holding(&k0, &v0)?;
         let sealed: [Gap; 4] = [(0, 32), (64, 6), (90, 30), (160, 64)];
         let before = sealed.map(|g| shared.bits(g).unwrap());
-        shared.launch(&gaps, (&q, &k, &v), Some(&nothing(rows, &device)?))?;
+        let dense = shared.attend(&gaps, (&q, &k, &v), None)?;
         let mut row = 0;
         for &(at, len) in &gaps {
             let want = |t: &Tensor| {
@@ -296,8 +330,7 @@ mod tests {
             );
             row += len;
         }
-        let dense = shared.launch(&gaps, (&q, &k, &v), None)?;
-        let selected = shared.launch(
+        let selected = shared.attend(
             &gaps,
             (&q, &k, &v),
             Some(&newest(&gaps, tokens / RATIO, &device)?),

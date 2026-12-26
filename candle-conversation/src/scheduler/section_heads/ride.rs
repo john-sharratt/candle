@@ -20,24 +20,22 @@
 //! out every other step. A ride the step refuses is not offered again: its
 //! layouts read their own.
 //!
-//! The rows cross every layer the step does, so a run's layers above the heads'
-//! hold them live until they land, and the stored section's own after, as a
-//! pass of its own lays them.
+//! The sections are laid on the run as they board, their live places open, and the
+//! step's rows are written there. One that gets off before its step is taken off the
+//! run again.
 
-use std::ops::Range;
 use std::time::Instant;
 
 use super::super::*;
-use super::build::{sealed_of, HeadFrom, Placed, Unmade};
-use super::overlay::leading;
-use super::prefill::{Lane, Riding};
+use super::build::{Entering, Placed, Unmade};
+use super::prefill::{Boarded, Lane};
 use super::store::PlacedHeads;
 use crate::projection::ProjectionSegment;
 
-/// The most tokens of heads one step carries: about four sections' headers. A
+/// The most tokens of heads one step carries: about four sections' knots and twigs. A
 /// range that brings more is an opening's, or a selection's made anew, and is
 /// read on its own.
-const RIDE_TOKENS: usize = 1024;
+const RIDE_TOKENS: usize = 2048;
 
 /// One slot's rows aboard.
 struct Passenger {
@@ -45,10 +43,8 @@ struct Passenger {
     /// The view whose layout waits for them.
     view: SequenceId,
     lane: Lane,
-    riding: Vec<Riding>,
-    /// The run's first block the rows take.
-    first: usize,
-    ids: Vec<u32>,
+    /// Its sections, laid on its run.
+    laid: Boarded,
 }
 
 /// The heads aboard, and the layouts that wait for no more.
@@ -73,7 +69,7 @@ pub(in super::super) enum Layout {
 impl HeadRide {
     /// The tokens aboard.
     fn tokens(&self) -> usize {
-        self.aboard.iter().map(|p| p.ids.len()).sum()
+        self.aboard.iter().map(|p| p.laid.ids.len()).sum()
     }
 
     /// The runs aboard, to be let go of.
@@ -133,46 +129,50 @@ impl Scheduler {
     /// `room`. `None` when it brings nothing, has no run, or does not fit whole.
     fn passenger(&mut self, view: SequenceId, room: &mut usize) -> Option<Passenger> {
         let (slot, conversation, segments) = self.relayout_ask(view)?;
-        let (level, sections) = self.entering(slot, &conversation, &segments)?;
-        let ids: Vec<_> = sections.iter().map(|p: &Placed| p.id).collect();
+        let entering = self.entering(slot, &conversation, &segments)?;
+        let ids: Vec<_> = entering.sections.iter().map(|p: &Placed| p.id).collect();
         self.bring_hot(&conversation, &ids).ok()?;
-        let run = self.head_runs.take(slot)?;
+        let mut run = self.head_runs.take(slot)?;
+        if self
+            .leave(&mut run, entering.read, &entering.placed)
+            .is_err()
+        {
+            self.release_runs(Some(run));
+            return None;
+        }
         let mut lane = Lane {
             run,
             conversation,
-            level,
-            sections,
+            level: entering.level,
+            read_as: entering.read,
+            sections: entering.sections,
             heads: PlacedHeads::default(),
             read: 0,
-            restart: None,
         };
         let mut left = *room;
-        let mut riding = self.board(&mut lane, &mut left, false).unwrap_or_default();
-        // A KV compaction may run before they land, and it reaches no holder
-        // here: the stored layers are read again then.
-        for r in &mut riding {
-            r.stored = Arc::default();
-        }
-        let first = (lane.read == lane.sections.len())
-            .then(|| self.run_ready(lane.run.seq))
-            .and_then(|ready| ready.ok());
-        let Some(first) = first else {
+        let riding = self.board(&mut lane, &mut left, false).unwrap_or_default();
+        // One with nothing live has nothing for a step to carry.
+        if lane.read < lane.sections.len() || left == *room {
             let old = self.head_runs.keep(slot, lane.run);
             self.release_runs(old);
             return None;
-        };
-        *room = left;
-        Some(Passenger {
-            slot,
-            view,
-            lane,
-            ids: riding
-                .iter()
-                .flat_map(|r| r.ids[..r.tokens].iter().copied())
-                .collect(),
-            riding,
-            first,
-        })
+        }
+        match self.lay_pass(&lane, riding) {
+            Ok(laid) => {
+                *room = left;
+                Some(Passenger {
+                    slot,
+                    view,
+                    lane,
+                    laid,
+                })
+            }
+            // Laid in part, it is no longer what its chain says.
+            Err(_) => {
+                self.release_runs(Some(lane.run));
+                None
+            }
+        }
     }
 
     /// The sequences aboard and each one's tokens, for a step to carry behind
@@ -185,29 +185,14 @@ impl Scheduler {
         }
         ride.aboard
             .iter()
-            .map(|p| (p.lane.run.seq.0, p.ids.clone()))
+            .map(|p| (p.lane.run.seq.0, p.laid.ids.clone()))
             .unzip()
     }
 
     /// The step's wave wrote the rows aboard.
     pub(in super::super) fn heads_rode(&mut self) {
-        let rows: Vec<(SequenceId, usize)> = self
-            .head_runs
-            .ride
-            .aboard
-            .iter()
-            .map(|p| (p.lane.run.seq, p.ids.len()))
-            .collect();
-        for (seq, n) in rows {
-            if let Err(e) = self.session.advance_sequence(seq.0, n) {
-                tracing::error!(
-                    target: "candle_conversation::scheduler::section_heads",
-                    seq = seq.0,
-                    "a run did not take the rows a step wrote on it, its heads are read again: {e}"
-                );
-                self.heads_refused(false);
-                return;
-            }
+        for p in &self.head_runs.ride.aboard {
+            self.session.prefill_landed(p.lane.run.seq.0);
         }
         self.head_runs.ride.rode = true;
     }
@@ -219,12 +204,20 @@ impl Scheduler {
         self.head_runs.ride.rode = false;
         for p in std::mem::take(&mut self.head_runs.ride.aboard) {
             self.head_runs.ride.through.push(p.view);
-            let old = match intact {
-                true => self.head_runs.keep(p.slot, p.lane.run),
-                false => Some(p.lane.run),
-            };
-            self.release_runs(old);
+            match intact {
+                true => self.get_off(p),
+                false => self.release_runs(Some(p.lane.run)),
+            }
         }
+    }
+
+    /// `p`'s run its slot's again, without what was laid on it for the ride.
+    fn get_off(&mut self, p: Passenger) {
+        let old = match self.take_back(&p.lane.run, &p.laid) {
+            Ok(()) => self.head_runs.keep(p.slot, p.lane.run),
+            Err(_) => Some(p.lane.run),
+        };
+        self.release_runs(old);
     }
 
     /// Take `slot`'s heads off the ride before the step, its run its slot's
@@ -243,8 +236,7 @@ impl Scheduler {
             return;
         };
         let p = ride.aboard.remove(i);
-        let old = self.head_runs.keep(slot, p.lane.run);
-        self.release_runs(old);
+        self.get_off(p);
     }
 
     /// Keep the heads the last step carried, so the layouts that wait for them
@@ -277,21 +269,12 @@ impl Scheduler {
         let Passenger {
             slot,
             mut lane,
-            riding,
-            first,
-            ids,
+            laid,
             ..
         } = p;
         let began = Instant::now();
-        let (kv_layers, _) = self.head_layers();
-        let read = lane.sections.len();
-        let kept = self
-            .run_ready(lane.run.seq)
-            .and_then(|_| self.lay_stored(&lane, &riding, first, kv_layers))
-            .and_then(|()| {
-                self.keep_read(&mut lane, riding, first, kv_layers)
-                    .map_err(Unmade::into_error)
-            });
+        let (read, tokens) = (lane.sections.len(), laid.ids.len());
+        let kept = self.keep_read(&mut lane, laid).map_err(Unmade::into_error);
         let times = self.head_runs.times.take();
         if let Err(e) = kept {
             tracing::error!(
@@ -313,8 +296,8 @@ impl Scheduler {
             target: "candle_conversation::scheduler::section_heads",
             slot = slot.0,
             read,
-            tokens = ids.len(),
-            run = lane.run.chain.streams().len(),
+            tokens,
+            run = lane.run.laid.len(),
             ms = began.elapsed().as_millis() as u64,
             split = %times,
             "section heads rode a step"
@@ -323,75 +306,33 @@ impl Scheduler {
         self.release_runs(old);
     }
 
-    /// Give `lane`'s run the stored rows of the layers above the heads' in
-    /// place of what the step wrote there.
-    fn lay_stored(
-        &self,
-        lane: &Lane,
-        riding: &[Riding],
-        first: usize,
-        kv_layers: usize,
-    ) -> Result<(), ConversationError> {
-        let seq = lane.run.seq.0;
-        let mut at = first;
-        for r in riding {
-            let blocks: Range<usize> = at..at + r.chunks;
-            at = blocks.end;
-            // Read again: a compaction since it boarded may have moved them.
-            let stored = sealed_of(&lane.conversation, r.placed.id)?;
-            for (backing, rows) in self
-                .session
-                .backings()
-                .iter()
-                .zip(stored.iter())
-                .skip(kv_layers)
-            {
-                backing
-                    .splice_sequence_blocks(
-                        seq,
-                        blocks.start,
-                        blocks.end,
-                        &leading(rows, r.chunks, r.tokens),
-                    )
-                    .map_err(ConversationError::Model)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Close `seq`'s last chunk, so what comes next starts one of its own; the
-    /// blocks it holds.
-    fn run_ready(&mut self, seq: SequenceId) -> Result<usize, ConversationError> {
-        self.session
-            .trim_empty_tail_chunks(seq.0)
-            .and_then(|_| self.session.seal_writer_boundary(seq.0))
-            .map_err(ConversationError::Model)?;
-        Ok(self.session.sequence_block_count(seq.0).unwrap_or(0))
-    }
-
-    /// The seal level and the sections `segments` brings to `slot`'s run whose
-    /// heads are not held; `None` for a slot with no run or nothing to read, and
-    /// for heads that each start from the prompt's state, which are read apart.
+    /// What `segments` brings to `slot`'s run; `None` for a slot with no run, or
+    /// segments whose every head is held.
     pub(super) fn entering(
         &self,
         slot: SequenceId,
         conversation: &Conversation,
         segments: &[ProjectionSegment],
-    ) -> Option<(u8, Vec<Placed>)> {
-        let (level, read_as) = self
+    ) -> Option<Entering> {
+        let (level, read) = self
             .head_root(slot, conversation)
-            .filter(|r| r.from == HeadFrom::Carried)
             .map(|r| (r.level, r.read))?;
         if !self.head_runs.reads_on(slot) {
             return None;
         }
         let was = self.heads_of(slot);
-        let entered: Vec<Placed> = self
-            .placed_sections(slot, conversation, segments, &was, read_as)
-            .into_iter()
+        let placed = self.placed_sections(slot, conversation, segments, &was, read);
+        let sections: Vec<Placed> = placed
+            .iter()
             .filter(|p| p.held.is_none())
+            .cloned()
             .collect();
-        (!entered.is_empty()).then_some((level, entered))
+        (!sections.is_empty()).then_some(Entering {
+            level,
+            read,
+            placed,
+            sections,
+        })
     }
 }
 
@@ -400,6 +341,7 @@ mod tests {
     use super::super::super::tests_fixtures::tests::make_test_scheduler;
     use super::super::chain::Chain;
     use super::super::runs::Run;
+    use super::super::HeadRead;
     use super::*;
 
     const VIEW: SequenceId = SequenceId(40);
@@ -417,24 +359,24 @@ mod tests {
                 run: Run {
                     seq: SequenceId(seq),
                     chain: Chain::new(7),
+                    prompt: (0, 0),
+                    laid: Vec::new(),
                 },
                 conversation: Conversation::new(),
                 level: 5,
+                read_as: HeadRead::Header,
                 sections: Vec::new(),
                 heads: PlacedHeads::default(),
                 read: 0,
-                restart: None,
             },
-            riding: Vec::new(),
-            first: 0,
-            ids: ids.to_vec(),
+            laid: Boarded::of(ids),
         });
         (s, seq)
     }
 
     /// **A step carries what is aboard, once**: its run and its tokens, not
-    /// beside an adapted turn, and not again once a wave wrote them — which
-    /// moves the run past them.
+    /// beside an adapted turn, and not again once a wave wrote them, which have
+    /// their places on the run already.
     #[test]
     fn a_step_carries_what_is_aboard_once() {
         let (mut s, seq) = aboard(&[3, 1, 4]);
@@ -442,7 +384,7 @@ mod tests {
         assert_eq!(s.heads_aboard(true), (vec![], vec![]));
         s.heads_rode();
         assert_eq!(s.heads_aboard(false), (vec![], vec![]));
-        assert_eq!(s.session.sequence_offset(seq).unwrap(), 3);
+        assert_eq!(s.session.sequence_offset(seq).unwrap(), 0);
     }
 
     /// **A layout waits for one ride**: refused, its run goes back to its slot

@@ -121,8 +121,19 @@ pub(super) fn forward_core<S: WaveSweep + ?Sized>(
     // class, so the caller's `[decode | prefill]` output order is restored by a
     // stable inverse permutation at the end. `single` empty ⇒ no-op fast path.
     let pre_lens_in = input_len(prefill_inputs);
-    let single: Vec<usize> = (0..n_prefill_in).filter(|&i| pre_lens_in[i] == 1).collect();
-    let multi: Vec<usize> = (0..n_prefill_in).filter(|&i| pre_lens_in[i] != 1).collect();
+    //
+    // A prefill whose rows stand inside its slot is no decode whatever its length,
+    // and is packed behind the others (`BatchedInferenceSession::place_prefill`).
+    let placed: Vec<usize> = (0..n_prefill_in)
+        .filter(|&i| session.places(prefill_seqs[i]).is_some())
+        .collect();
+    let single: Vec<usize> = (0..n_prefill_in)
+        .filter(|&i| pre_lens_in[i] == 1 && !placed.contains(&i))
+        .collect();
+    let multi: Vec<usize> = (0..n_prefill_in)
+        .filter(|&i| pre_lens_in[i] != 1 && !placed.contains(&i))
+        .chain(placed.iter().copied())
+        .collect();
 
     let mut proc_decode_seqs: Vec<usize> = decode_seqs.to_vec();
     let mut proc_decode_inputs: Vec<Tensor> = decode_inputs.to_vec();
@@ -186,7 +197,7 @@ pub(super) fn forward_core<S: WaveSweep + ?Sized>(
     // caller order. A resumed residual is gathered straight into internal order
     // and one handed on is moved out of it, so nothing is reordered through a
     // buffer of its own. With no single-token prefill the two coincide.
-    let layout = RowMap::wave(n_decode_in, &pre_lens_in, glue_lens.iter().sum());
+    let layout = RowMap::wave(n_decode_in, &pre_lens_in, &placed, glue_lens.iter().sum());
     let x_in = match input {
         Some(parts) => Some(ResidualIn::new(parts, layout.clone())?),
         None => None,

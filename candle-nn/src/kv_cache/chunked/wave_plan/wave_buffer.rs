@@ -503,6 +503,10 @@ pub enum WaveBuffer {
     /// the most pairs a head holds, `head_dim / 2`. Zero on a wave with no
     /// image.
     ImageTurns,
+    /// The varlen tables and the empty selection of prefills whose rows stand inside
+    /// their slots, built once per forward and read by every attention layer, as the
+    /// caller states them ([`WaveWidth::placed_bytes`]).
+    PlacedTables,
     /// One attention layer's sparse selection, as the model states it — see
     /// [`WaveWidth::qsa_bytes`] for why the width cannot say it alone. Carved
     /// on the attention phase, after the pre-mix and ahead of the projections.

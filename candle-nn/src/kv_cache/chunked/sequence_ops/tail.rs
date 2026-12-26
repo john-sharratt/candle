@@ -11,6 +11,25 @@
 
 use super::*;
 
+/// `cw` as a sealed record names it: the same chunk, by the same ids. The record
+/// shares the live chunk's metadata where it is resident, which stays valid.
+pub(super) fn sealed_chunk(cw: &ChunkWindow, elems_per_chunk: usize) -> SealedChunk {
+    SealedChunk {
+        gids: cw.gids.clone(),
+        offset: cw.offset,
+        token_count: cw.usage as u16,
+        k_pal: cw.k_pal.clone(),
+        v_pal: cw.v_pal.clone(),
+        k_scale: cw.k_scale.clone(),
+        v_scale: cw.v_scale.clone(),
+        k_fmt: cw.k_fmt.clone(),
+        v_fmt: cw.v_fmt.clone(),
+        byte_size: cw.byte_size(elems_per_chunk),
+        meta: cw.meta.clone(),
+        sig_parts: cw.sig_parts.clone(),
+    }
+}
+
 impl ChunkedKvBacking {
     /// Snapshot the current turn as a [`SealedSequence`] of windows.
     ///
@@ -89,25 +108,7 @@ impl ChunkedKvBacking {
         // docs.
         let sealed_chunks: Vec<SealedChunk> = range_chunks
             .iter()
-            .map(|cw| {
-                let byte_size = cw.byte_size(elems_per_chunk);
-                SealedChunk {
-                    gids: cw.gids.clone(),
-                    offset: cw.offset,
-                    token_count: cw.usage as u16,
-                    k_pal: cw.k_pal.clone(),
-                    v_pal: cw.v_pal.clone(),
-                    k_scale: cw.k_scale.clone(),
-                    v_scale: cw.v_scale.clone(),
-                    k_fmt: cw.k_fmt.clone(),
-                    v_fmt: cw.v_fmt.clone(),
-                    byte_size,
-                    // Snapshot shares the live chunk's GIDs, so its record (if
-                    // resident) stays valid — propagate the handle.
-                    meta: cw.meta.clone(),
-                    sig_parts: cw.sig_parts.clone(),
-                }
-            })
+            .map(|cw| sealed_chunk(cw, elems_per_chunk))
             .collect();
 
         let token_count = sealed_chunks.iter().map(|sc| sc.token_count as usize).sum();

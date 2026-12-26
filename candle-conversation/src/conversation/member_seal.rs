@@ -44,7 +44,7 @@ use crate::projection::{
     prefix_before_collection, PrefixItem, SectionId, SystemPromptItem, TimelineId, MEMBER_KV_LEVEL,
 };
 use crate::scheduler::exported_state::SharedState;
-use crate::scheduler::section_heads::{HeadFrom, HeadRead, HeadRoot};
+use crate::scheduler::section_heads::{HeadRead, HeadRoot};
 use crate::scheduler::{RestoreItem, SchedulerRequest};
 use crate::token_buffer::TokenBuffer;
 use crate::SectionSeal;
@@ -296,27 +296,20 @@ impl Sequence {
 
     /// Have the sections `collection`'s range places read behind the prompt its
     /// members are sealed behind: from here on each is placed with its head,
-    /// as much of it as `read` says, computed there from the state `from` says
+    /// as much of it as `read` says, computed there
     /// (`docs/section_scaffold.md` §3.4). Asked again when the prompt changes.
     pub fn read_collection_behind_prompt(
         &self,
         collection: &str,
         read: HeadRead,
-        from: HeadFrom,
         only: Option<TimelineId>,
     ) -> crate::Result<()> {
         let behind = self.members_prefix(collection)?;
         let state = state_after(&self.scheduler_tx, &self.substrate, &behind.prefix)?;
-        if from == HeadFrom::Prompt && state.is_none() {
-            return Err(ConversationError::Channel(format!(
-                "the prompt ahead of {collection} leaves no state for a head to start from"
-            )));
-        }
         let key = chain_on(&self.substrate, ContentChain::new(), &behind.prefix)
             .prefix()
             .lo
-            .wrapping_add(read.key())
-            .wrapping_add(from.key());
+            .wrapping_add(read.key());
         self.scheduler_tx
             .send(SchedulerRequest::SetHeadRoot {
                 conversation: self.substrate.clone(),
@@ -325,7 +318,6 @@ impl Sequence {
                     state,
                     level: behind.level,
                     read,
-                    from,
                     key,
                 },
                 only,

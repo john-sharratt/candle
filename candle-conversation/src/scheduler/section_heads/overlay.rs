@@ -1,13 +1,15 @@
-//! A head laid over its section's stored layers.
+//! A section as it is read: its live rows laid over its sealed layers
+//! (`docs/knots_and_twigs.md` §3.5).
 //!
-//! Every layer of a placed section must cut its rows into the same chunk
-//! windows (`assert_sealed_layers_aligned`), so a head covers whole chunks of
-//! the section and is refused where its own windows differ.
+//! The live rows of a pass stand in chunks filled one after another, whatever sections
+//! they are of. A section takes slices of them where its live tokens are, and slices of
+//! its sealed chunks around them. Every layer of a slot is cut alike, those read as
+//! sealed too: they share one position map.
 
 use std::ops::Range;
 use std::sync::Arc;
 
-use candle_nn::kv_cache::SealedSequence;
+use candle_nn::kv_cache::{SealedChunk, SealedSequence};
 use candle_transformers::models::sealed_injection::reconcile_sealed_prefix;
 
 /// `sealed`, a section's layers, each holding the same chunks. A record can
@@ -32,134 +34,189 @@ pub(super) fn aligned(
     }
 }
 
-/// How much of a section its head covers: the chunks from its front that hold
-/// at least `head` tokens, or all of them, and the tokens they hold.
-pub(super) fn head_extent(stored: &SealedSequence, head: usize) -> (usize, usize) {
-    let mut tokens = 0;
-    for (i, c) in stored.chunks.iter().enumerate() {
-        if tokens >= head {
-            return (i, tokens);
+/// Tokens of a section that lie in one sealed chunk and, when they are live, in one
+/// live chunk: where they start in each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Piece {
+    len: u16,
+    sealed: (usize, u16),
+    pub(super) live: Option<(usize, u16)>,
+}
+
+/// Where chunks of `widths` tokens hold token `at`, and how many more from there.
+fn find(widths: &[u16], at: usize) -> Option<(usize, u16, u16)> {
+    let mut from = 0;
+    for (i, &w) in widths.iter().enumerate() {
+        let w = usize::from(w);
+        if at < from + w {
+            return Some((i, (at - from) as u16, (from + w - at) as u16));
         }
-        tokens += usize::from(c.token_count);
+        from += w;
     }
-    (stored.chunks.len(), tokens)
+    None
 }
 
-/// The first `chunks` chunks of `stored`, holding `tokens` tokens.
-pub(super) fn leading(stored: &SealedSequence, chunks: usize, tokens: usize) -> SealedSequence {
-    SealedSequence {
-        token_count: tokens,
-        ..cut(stored, 0..chunks)
-    }
-}
-
-/// `stored`'s chunks `chunks`.
-pub(super) fn cut(stored: &SealedSequence, chunks: Range<usize>) -> SealedSequence {
-    let chunks = stored.chunks[chunks].to_vec();
-    SealedSequence {
-        token_count: chunks.iter().map(|c| usize::from(c.token_count)).sum(),
-        chunks,
-        chunk_size: stored.chunk_size,
-        location: stored.location,
-    }
-}
-
-/// `stored`, a section's layers, with `head` — rows of its lowest layers, chunk
-/// `j` of them the section's chunk `at[j]` — in place of theirs. Refused, naming
-/// the first chunk the two part at, when they cut the section apart.
-pub(super) fn headed(
-    stored: &[SealedSequence],
-    head: &[SealedSequence],
-    at: &[usize],
-) -> Result<Vec<SealedSequence>, String> {
-    if head.len() > stored.len() {
+/// A section whose sealed chunks hold `sealed` tokens, cut where any edge falls: a
+/// chunk's, a span's of `spans`, ascending and apart, or that of a live chunk, of
+/// `live` tokens, that the spans take in order.
+pub(super) fn pieces(
+    sealed: &[u16],
+    live: &[u16],
+    spans: &[Range<usize>],
+) -> Result<Vec<Piece>, String> {
+    let sum = |w: &[u16]| w.iter().map(|&w| usize::from(w)).sum::<usize>();
+    let (tokens, wanted) = (sum(sealed), spans.iter().map(|s| s.len()).sum::<usize>());
+    if wanted != sum(live) || spans.last().is_some_and(|s| s.end > tokens) {
         return Err(format!(
-            "a head of {} layers for a section sealed on {}",
-            head.len(),
-            stored.len()
+            "{} live tokens for the {wanted} of {spans:?} in a section of {tokens}",
+            sum(live)
         ));
     }
-    let mut out = stored.to_vec();
-    for (layer, (mine, theirs)) in head.iter().zip(out.iter_mut()).enumerate() {
-        if mine.chunks.len() != at.len() {
-            return Err(format!(
-                "KV layer {layer}: a head of {} chunk(s) laid at {}",
-                mine.chunks.len(),
-                at.len()
-            ));
+    let mut out = Vec::new();
+    let (mut at, mut taken, mut next) = (0, 0, 0);
+    while at < tokens {
+        while spans.get(next).is_some_and(|s| s.end <= at) {
+            next += 1;
         }
-        let apart = at.iter().zip(&mine.chunks).find(|(&i, c)| {
-            theirs
-                .chunks
-                .get(i)
-                .is_none_or(|t| (t.offset, t.token_count) != (c.offset, c.token_count))
+        let (chunk, from, left) = find(sealed, at).ok_or("a section past its chunks")?;
+        let span = spans.get(next).filter(|s| s.start <= at);
+        let edge = match (span, spans.get(next)) {
+            (Some(s), _) => s.end,
+            (None, Some(s)) => s.start,
+            (None, None) => tokens,
+        };
+        let mut len = left.min((edge - at).min(usize::from(u16::MAX)) as u16);
+        let live = match span {
+            Some(_) => {
+                let (chunk, from, left) = find(live, taken).ok_or("live rows past their chunks")?;
+                len = len.min(left);
+                taken += usize::from(len);
+                Some((chunk, from))
+            }
+            None => None,
+        };
+        out.push(Piece {
+            len,
+            sealed: (chunk, from),
+            live,
         });
-        if let Some((&i, c)) = apart {
-            return Err(format!(
-                "KV layer {layer}: a head's chunk {i} holds {} token(s) at {}, the section's {:?}",
-                c.token_count,
-                c.offset,
-                theirs.chunks.get(i).map(|t| (t.offset, t.token_count)),
-            ));
-        }
-        for (&i, c) in at.iter().zip(&mine.chunks) {
-            theirs.chunks[i] = c.clone();
-        }
+        at += usize::from(len);
     }
     Ok(out)
 }
 
-/// `heads`, each its lowest layers, as one sequence a layer of a stack of
-/// `n_layers`: every head's chunks one after another, nothing on the layers
-/// above theirs. `None` for no head.
-pub(super) fn joined(
-    heads: &[Vec<SealedSequence>],
-    n_layers: usize,
-) -> Option<Vec<SealedSequence>> {
-    let of = heads.first()?.first()?;
-    Some(
-        (0..n_layers)
-            .map(|layer| {
-                let parts = || heads.iter().filter_map(|h| h.get(layer));
-                SealedSequence {
-                    chunks: parts().flat_map(|s| s.chunks.iter().cloned()).collect(),
-                    token_count: parts().map(|s| s.token_count).sum(),
-                    chunk_size: of.chunk_size,
-                    location: of.location,
-                }
-            })
-            .collect(),
-    )
+/// The tokens each chunk of `s` holds.
+pub(super) fn widths(s: &SealedSequence) -> Vec<u16> {
+    s.chunks.iter().map(|c| c.token_count).collect()
 }
 
-/// `all`, what [`joined`] made of `heads`, cut back into them.
-pub(super) fn parted(
-    all: &[SealedSequence],
-    heads: &[Vec<SealedSequence>],
-) -> Vec<Vec<SealedSequence>> {
-    let mut at = vec![0; all.len()];
-    heads
+/// `len` tokens of `chunk` from its `from`th.
+fn slice(chunk: &SealedChunk, from: u16, len: u16) -> SealedChunk {
+    SealedChunk {
+        offset: chunk.offset + from,
+        token_count: len,
+        byte_size: chunk.byte_size * u64::from(len) / u64::from(chunk.token_count.max(1)),
+        ..chunk.clone()
+    }
+}
+
+fn sequence(of: &SealedSequence, chunks: Vec<SealedChunk>) -> SealedSequence {
+    SealedSequence {
+        token_count: chunks.iter().map(|c| usize::from(c.token_count)).sum(),
+        chunks,
+        chunk_size: of.chunk_size,
+        location: of.location,
+    }
+}
+
+/// `sealed`, a section's layers, with `live`, rows of its lowest layers, where `spans`
+/// say; a layer above them keeps its sealed rows there, cut the same. Without `bodies`,
+/// the live tokens alone.
+pub(super) fn laid(
+    sealed: &[SealedSequence],
+    live: &[SealedSequence],
+    spans: &[Range<usize>],
+    bodies: bool,
+) -> Result<Vec<SealedSequence>, String> {
+    let Some(first) = sealed.first() else {
+        return Ok(Vec::new());
+    };
+    if live.len() > sealed.len() {
+        return Err(format!(
+            "live rows on {} layers of a section sealed on {}",
+            live.len(),
+            sealed.len()
+        ));
+    }
+    let shape = live.first().map(widths).unwrap_or_default();
+    let cut = pieces(&widths(first), &shape, spans)?;
+    if let Some(layer) = live.iter().position(|l| widths(l) != shape) {
+        return Err(format!(
+            "KV layer {layer}: live rows cut apart from layer 0's"
+        ));
+    }
+    if let Some(layer) = sealed.iter().position(|l| widths(l) != widths(first)) {
+        return Err(format!(
+            "KV layer {layer}: sealed rows cut apart from layer 0's"
+        ));
+    }
+    Ok(sealed
         .iter()
-        .map(|head| {
-            head.iter()
-                .zip(all)
-                .zip(&mut at)
-                .map(|((mine, all), at)| {
-                    let from = *at;
-                    *at += mine.chunks.len();
-                    SealedSequence {
-                        chunks: all.chunks[from..*at].to_vec(),
-                        ..mine.clone()
-                    }
+        .enumerate()
+        .map(|(layer, sealed)| {
+            let chunks = cut
+                .iter()
+                .filter(|p| bodies || p.live.is_some())
+                .map(|p| match (p.live, live.get(layer)) {
+                    (Some((chunk, from)), Some(live)) => slice(&live.chunks[chunk], from, p.len),
+                    _ => slice(&sealed.chunks[p.sealed.0], p.sealed.1, p.len),
                 })
-                .collect()
+                .collect();
+            sequence(sealed, chunks)
+        })
+        .collect())
+}
+
+/// Tokens `tokens` of each layer of `rows`.
+pub(super) fn part(rows: &[SealedSequence], tokens: &Range<usize>) -> Vec<SealedSequence> {
+    rows.iter()
+        .map(|layer| {
+            let mut chunks = Vec::new();
+            let mut at = 0;
+            for c in &layer.chunks {
+                let end = at + usize::from(c.token_count);
+                let (from, to) = (tokens.start.max(at), tokens.end.min(end));
+                if from < to {
+                    chunks.push(slice(c, (from - at) as u16, (to - from) as u16));
+                }
+                at = end;
+            }
+            sequence(layer, chunks)
         })
         .collect()
 }
 
+/// The chunks `slices` are of, in order, each as much of it as the slices that meet in
+/// it hold: what [`part`] cut, whole again.
+pub(super) fn whole(slices: impl Iterator<Item = SealedChunk>) -> Vec<SealedChunk> {
+    let mut out: Vec<SealedChunk> = Vec::new();
+    let id = |c: &SealedChunk| c.gids.as_slice().first().map(|g| g.raw());
+    for c in slices {
+        match out.last_mut() {
+            Some(l) if id(l) == id(&c) && l.offset + l.token_count == c.offset => {
+                l.token_count += c.token_count;
+                l.byte_size += c.byte_size;
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)]
 mod tests {
-    use candle_nn::kv_cache::{ArenaLocation, SealedChunk};
+    use candle_nn::kv_cache::ArenaLocation;
 
     use super::*;
     use crate::substrate::residence::own_device_frees;
@@ -177,10 +234,11 @@ mod tests {
         }
     }
 
-    fn raws(s: &SealedSequence) -> Vec<i64> {
+    /// Each chunk's id, where the slice starts in it, and its tokens.
+    fn read(s: &SealedSequence) -> Vec<(i64, u16, u16)> {
         s.chunks
             .iter()
-            .map(|c| c.gids.as_slice()[0].raw())
+            .map(|c| (c.gids.as_slice()[0].raw(), c.offset, c.token_count))
             .collect()
     }
 
@@ -196,84 +254,61 @@ mod tests {
         assert!(aligned(Arc::new(vec![layer(1, &[32, 5]), layer(9, &[32])])).is_err());
     }
 
-    /// **A head covers whole chunks**: thirty-two of 32 tokens of a longer
-    /// section, and the whole of a shorter one, its partial chunk included.
+    /// **A section is cut at every edge**: its header's end at 40, a fence at 70..75,
+    /// its own chunks' at 32 and 64, and the live chunks', which hold 20, 32 and then
+    /// what is left of the 45 live tokens.
     #[test]
-    fn a_head_covers_whole_chunks() {
+    fn a_section_is_cut_at_every_edge() {
         own_device_frees();
-        assert_eq!(head_extent(&layer(0, &[32; 40]), 1024), (32, 1024));
-        assert_eq!(head_extent(&layer(0, &[32, 32, 9]), 1024), (3, 73));
-        assert_eq!(head_extent(&layer(0, &[32; 16]), 1024), (16, 512));
-        assert_eq!(head_extent(&layer(0, &[]), 1024), (0, 0));
-    }
-
-    /// **The head's chunks stand in front of the section's on its layers
-    /// alone**; the rest of those layers, and every layer above, are the
-    /// section's.
-    #[test]
-    fn a_head_stands_on_its_layers_alone() {
-        own_device_frees();
-        let stored = [layer(100, &[32, 32, 5]), layer(200, &[32, 32, 5])];
-        let head = [layer(900, &[32, 32])];
-        let out = headed(&stored, &head, &[0, 1]).unwrap();
-        assert_eq!(raws(&out[0]), vec![900, 901, 102]);
-        assert_eq!(raws(&out[1]), vec![200, 201, 202]);
-        assert_eq!(out[0].token_count, 69);
-    }
-
-    /// **A head cut apart from its section is refused**, and so is one of more
-    /// layers than the section has.
-    #[test]
-    fn a_head_cut_apart_is_refused() {
-        own_device_frees();
-        let stored = [layer(100, &[32, 5])];
-        assert!(headed(&stored, &[layer(900, &[31])], &[0]).is_err());
-        assert!(headed(&stored, &[layer(900, &[32, 5, 1])], &[0, 1, 2]).is_err());
-        assert!(headed(&stored, &[layer(900, &[32])], &[0, 1]).is_err());
-        let two = [layer(1, &[32]), layer(2, &[32])];
-        assert!(headed(&stored, &two, &[0]).is_err());
-    }
-
-    /// **Rows laid further in take only their own chunks' places.**
-    #[test]
-    fn rows_laid_further_in_leave_the_rest() {
-        own_device_frees();
-        let stored = [layer(100, &[32, 32, 32, 7])];
-        let out = headed(&stored, &[layer(900, &[32, 7])], &[1, 3]).unwrap();
-        assert_eq!(raws(&out[0]), vec![100, 900, 102, 901]);
-        assert_eq!(out[0].token_count, 103);
-        assert_eq!(raws(&cut(&stored[0], 1..3)), vec![101, 102]);
-        assert_eq!(cut(&stored[0], 2..4).token_count, 39);
-    }
-
-    /// **Heads joined for one launch come back as they were**, each its own
-    /// chunks and tokens on its own layers, and the layers above hold nothing.
-    #[test]
-    fn heads_joined_come_apart_again() {
-        own_device_frees();
-        let heads = vec![
-            vec![layer(10, &[32, 7]), layer(20, &[32, 7])],
-            vec![layer(30, &[32]), layer(40, &[32])],
-        ];
-        let all = joined(&heads, 3).expect("two heads");
-        let shape = |s: &SealedSequence| (s.chunks.len(), s.token_count);
+        let sealed = [layer(100, &[32, 32, 20]), layer(200, &[32, 32, 20])];
+        let live = [part(&[layer(900, &[32, 32, 32])], &(12..57)).remove(0)];
+        let out = laid(&sealed, &live, &[0..40, 70..75], true).unwrap();
         assert_eq!(
-            all.iter().map(shape).collect::<Vec<_>>(),
-            [(3, 71), (3, 71), (0, 0)]
+            read(&out[0]),
+            [
+                (900, 12, 20),
+                (901, 0, 12),
+                (901, 12, 8),
+                (101, 8, 24),
+                (102, 0, 6),
+                (901, 20, 5),
+                (102, 11, 9),
+            ]
         );
-        let back = parted(&all, &heads);
-        let gids = |h: &[SealedSequence]| -> Vec<Vec<String>> {
-            h.iter()
-                .map(|s| s.chunks.iter().map(|c| format!("{c:?}")).collect())
-                .collect()
-        };
-        for (mine, theirs) in heads.iter().zip(&back) {
-            assert_eq!(gids(mine), gids(theirs));
-            assert_eq!(
-                mine.iter().map(shape).collect::<Vec<_>>(),
-                theirs.iter().map(shape).collect::<Vec<_>>()
-            );
-        }
-        assert!(joined(&[], 3).is_none());
+        assert_eq!(
+            read(&out[1]),
+            [
+                (200, 0, 20),
+                (200, 20, 12),
+                (201, 0, 8),
+                (201, 8, 24),
+                (202, 0, 6),
+                (202, 6, 5),
+                (202, 11, 9),
+            ]
+        );
+        assert_eq!((out[0].token_count, out[1].token_count), (84, 84));
+        let bare = laid(&sealed, &live, &[0..40, 70..75], false).unwrap();
+        assert_eq!(bare[0].token_count, 45);
+        // Rows that do not fill the spans, or on more layers than are sealed.
+        assert!(laid(&sealed, &live, &[0..40], true).is_err());
+        assert!(laid(&sealed[..1], &sealed, &[0..84], true).is_err());
+        // Nothing live is the section as it was sealed.
+        let same = laid(&sealed, &[], &[], true).unwrap();
+        assert_eq!(read(&same[1]), read(&sealed[1]));
+    }
+
+    /// **The slices of a pass's chunks are those chunks again**, two sections' that
+    /// meet inside one with them.
+    #[test]
+    fn slices_that_meet_are_their_chunk_again() {
+        own_device_frees();
+        let pass = [layer(900, &[32, 32, 6])];
+        let slices = [0..20, 20..45, 45..70]
+            .iter()
+            .flat_map(|r| part(&pass, r).remove(0).chunks);
+        let back = sequence(&pass[0], whole(slices));
+        assert_eq!(read(&back), [(900, 0, 32), (901, 0, 32), (902, 0, 6)]);
+        assert_eq!(back.token_count, 70);
     }
 }

@@ -110,7 +110,8 @@ impl WaveBuffer {
             | Self::DeltaNetDecodeTable
             | Self::RowTokenIds
             | Self::ImageRows
-            | Self::ImageTurns => Chain::ForwardSetup,
+            | Self::ImageTurns
+            | Self::PlacedTables => Chain::ForwardSetup,
             other => match other.phase() {
                 LayerPhase::Attention => Chain::Attention,
                 LayerPhase::Ffn => Chain::Ffn,
@@ -260,7 +261,8 @@ impl WaveBuffer {
             | Self::DeltaNetDecodeTable
             | Self::RowTokenIds
             | Self::ImageRows
-            | Self::ImageTurns => LayerPhase::Forward,
+            | Self::ImageTurns
+            | Self::PlacedTables => LayerPhase::Forward,
         }
     }
 }

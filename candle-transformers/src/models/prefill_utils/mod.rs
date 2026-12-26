@@ -12,6 +12,7 @@
 //! - `int8_prefill`: the INT8 prefix-attention prefill launch.
 //! - `kv_stage`: pre-staged keys and values for bulk prefill sequences.
 //! - `paged_prefill`: prefill over chunked arenas.
+//! - `shared_rows`: many prefill rows over one slot, each writing inside it.
 //! - `slot_headers`: the per-slot headers and the layer-invariant position map.
 //! - Tests: `tests_correctness`, `tests_launch`, `tests_pm_divergence`,
 //!   `tests_shared_slot`, `tests_support`.
@@ -70,6 +71,9 @@ mod glue_attn;
 mod int8_prefill;
 mod kv_stage;
 mod paged_prefill;
+mod shared_row;
+#[cfg(feature = "cuda")]
+mod shared_rows;
 mod slot_headers;
 #[cfg(test)]
 mod tests_correctness;
@@ -87,4 +91,7 @@ pub use glue_attn::*;
 pub(crate) use int8_prefill::*;
 pub use kv_stage::*;
 pub use paged_prefill::*;
+pub use shared_row::SharedRow;
+#[cfg(feature = "cuda")]
+pub use shared_rows::{SharedAttention, SharedRows};
 pub use slot_headers::*;
