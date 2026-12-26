@@ -9,7 +9,9 @@
 //! sections left are placed as they were sealed, and the next layout asks
 //! again.
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 use candle_nn::kv_cache::SealedSequence;
@@ -17,6 +19,7 @@ use candle_nn::kv_cache::SealedSequence;
 use super::super::own_layers::waits_for_ground;
 use super::super::projection_assembler::kb_sections;
 use super::super::*;
+use super::anchored::AnchorRead;
 use super::chain::{Chain, HeadKey};
 use super::overlay::aligned;
 use super::prefill::Lane;
@@ -28,6 +31,9 @@ use crate::files::files_owner;
 use crate::files::names::chunk_name;
 use crate::persistence::streams::StreamId;
 use crate::projection::SubstrateRef;
+
+/// The conversations read another way that are remembered.
+const OWN_ROOTS: usize = 16;
 
 /// What the knowledge base's range is read behind on one substrate: the prompt
 /// before it as its members are sealed behind it, the recurrent state that
@@ -54,6 +60,9 @@ pub enum HeadRead {
     /// Its first tokens, this many: a measurement's own choice
     /// (`docs/section_scaffold.md` §4).
     First(usize),
+    /// Its header and its parts' fences, in their places over the stored rows:
+    /// a measurement's own choice (`docs/knots_and_twigs.md` §8.5).
+    Anchors(AnchorRead),
 }
 
 impl HeadRead {
@@ -62,6 +71,11 @@ impl HeadRead {
         match self {
             HeadRead::Header => 0,
             HeadRead::First(n) => n as u64 + 1,
+            HeadRead::Anchors(read) => {
+                let mut h = DefaultHasher::new();
+                read.hash(&mut h);
+                h.finish()
+            }
         }
     }
 }
@@ -90,10 +104,12 @@ impl HeadFrom {
 }
 
 /// One placed section as a run reads it.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Placed {
     pub(super) id: SectionId,
     pub(super) stream: StreamId,
+    /// Its file.
+    pub(super) path: Arc<str>,
     /// The tokens its head holds.
     pub(super) head: usize,
     /// Never leaves the range: what a trunk reads.
@@ -156,6 +172,35 @@ impl Scheduler {
         self.head_roots.push((substrate, root));
     }
 
+    /// Read `timeline`'s knowledge base behind `root` instead, from its next
+    /// layout on. The oldest past [`OWN_ROOTS`] is forgotten.
+    pub(in super::super) fn set_own_head_root(&mut self, timeline: TimelineId, root: HeadRoot) {
+        self.own_head_roots.retain(|(t, _)| *t != timeline);
+        self.own_head_roots.push((timeline, root));
+        if self.own_head_roots.len() > OWN_ROOTS {
+            self.own_head_roots.remove(0);
+        }
+    }
+
+    /// What `slot`'s knowledge base, `conversation`'s, is read behind.
+    pub(super) fn head_root(
+        &self,
+        slot: SequenceId,
+        conversation: &Conversation,
+    ) -> Option<&HeadRoot> {
+        let target = self.slot_targets.get(&slot).map(|t| t.timeline);
+        self.own_head_roots
+            .iter()
+            .find(|(t, _)| Some(*t) == target)
+            .map(|(_, r)| r)
+            .or_else(|| {
+                self.head_roots
+                    .iter()
+                    .find(|(s, _)| s.is(conversation))
+                    .map(|(_, r)| r)
+            })
+    }
+
     /// The model layers `[0, end)` that write the head's KV layers, and how
     /// many KV layers it has: [`HEAD_KV_LAYERS`], or all of a smaller stack's.
     pub(super) fn head_layers(&self) -> (usize, usize) {
@@ -175,12 +220,7 @@ impl Scheduler {
         conversation: &Conversation,
         segments: &[ProjectionSegment],
     ) {
-        let root = self
-            .head_roots
-            .iter()
-            .find(|(s, _)| s.is(conversation))
-            .map(|(_, r)| r.clone());
-        let Some(root) = root else {
+        let Some(root) = self.head_root(slot, conversation).cloned() else {
             return;
         };
         // They stay the slot's while it is read on, for what relief a pass
@@ -235,20 +275,22 @@ impl Scheduler {
                 if read.section_tokens_of(id).len() < 2 {
                     return None;
                 }
+                let record = read.file_section_where(*key, |r, i| {
+                    let name = chunk_name(&r.path, &r.blob, r.chunks[i].lines);
+                    read.owned_section_named(files_owner(), &name) == Some(id)
+                });
+                let header = record.as_ref().map_or(0, |(r, i)| r.header_tokens(*i));
                 let head = match read_as {
                     HeadRead::First(n) => n,
-                    HeadRead::Header => read
-                        .file_section_where(*key, |r, i| {
-                            let name = chunk_name(&r.path, &r.blob, r.chunks[i].lines);
-                            read.owned_section_named(files_owner(), &name) == Some(id)
-                        })
-                        .map_or(0, |(r, i)| r.header_tokens(i)),
+                    HeadRead::Header | HeadRead::Anchors(_) => header,
                 };
-                if head == 0 {
+                // Read live or not, every section stands on an anchored run.
+                if head == 0 && !matches!(read_as, HeadRead::Anchors(_)) {
                     return None;
                 }
                 Some(Placed {
                     id,
+                    path: record.map_or_else(|| Arc::from(""), |(r, _)| Arc::from(r.path.as_str())),
                     head,
                     stream: read.section_stream(id)?,
                     mandatory: scope
@@ -278,13 +320,19 @@ impl Scheduler {
         }
         let began = Instant::now();
         self.recall_heads(slot);
+        if let HeadRead::Anchors(read) = root.read {
+            let outcome = self.read_anchored(conversation, root, read, placed, heads);
+            let split = self.head_runs.times.take().to_string();
+            self.report_anchored(slot, placed.len(), began, &split, outcome);
+            return;
+        }
         let run = self.head_runs.take(slot);
         let outcome = match run {
             Some(run) if run.chain.streams().len() < RUN_SECTIONS => {
                 let entered: Vec<Placed> = placed
                     .iter()
                     .filter(|p| p.held.is_none())
-                    .copied()
+                    .cloned()
                     .collect();
                 self.read_on(run, conversation, root, &entered, heads)
             }
@@ -340,6 +388,34 @@ impl Scheduler {
         }
     }
 
+    /// Say how the anchors of `slot`'s `sections` were read.
+    fn report_anchored(
+        &self,
+        slot: SequenceId,
+        sections: usize,
+        began: Instant,
+        split: &str,
+        outcome: Result<usize, Unmade>,
+    ) {
+        match outcome.map_err(Unmade::into_error) {
+            Ok(anchors) => tracing::info!(
+                target: "candle_conversation::scheduler::section_heads",
+                slot = slot.0,
+                sections,
+                anchors,
+                ms = began.elapsed().as_millis() as u64,
+                split,
+                "anchors read"
+            ),
+            Err(e) => tracing::error!(
+                target: "candle_conversation::scheduler::section_heads",
+                slot = slot.0,
+                sections,
+                "anchors not read, the sections left are placed as sealed: {e}"
+            ),
+        }
+    }
+
     /// Read a whole range, `placed`, on a run of its own: on from the trunk it
     /// begins with, or from the prompt, a trunk kept where its mandatory
     /// sections end. The run and how many sections it read.
@@ -353,7 +429,7 @@ impl Scheduler {
         let streams: Vec<StreamId> = placed.iter().map(|p| p.stream).collect();
         let trunk = self
             .head_runs
-            .trunk_of(&streams)
+            .trunk_of(root.key, &streams)
             .map(|t| (t.seq, t.chain.clone()));
         let run = match trunk {
             Some((seq, chain)) => self.fork_run(seq, chain)?,
@@ -508,7 +584,11 @@ impl Scheduler {
     }
 
     /// A run that has read `root`'s prompt and no section.
-    fn new_run(&mut self, conversation: &Conversation, root: &HeadRoot) -> Result<Run, Unmade> {
+    pub(super) fn new_run(
+        &mut self,
+        conversation: &Conversation,
+        root: &HeadRoot,
+    ) -> Result<Run, Unmade> {
         let run = Run {
             seq: SequenceId(self.session.create_sequence()?),
             chain: Chain::new(root.key),
@@ -676,6 +756,7 @@ pub(super) fn sealed_of(
 
 #[cfg(test)]
 mod tests {
+    use super::super::anchored::Knots;
     use super::*;
 
     /// **Heads read otherwise are other heads**: over one prompt, each reading
@@ -684,12 +765,26 @@ mod tests {
     #[test]
     fn each_reading_from_each_state_has_its_own_heads() {
         let mut keys = HashSet::new();
-        for read in [HeadRead::Header, HeadRead::First(1), HeadRead::First(1024)] {
+        let anchors = |bodies| {
+            HeadRead::Anchors(AnchorRead {
+                knots: Knots::File,
+                twigs: Some(16),
+                bodies,
+            })
+        };
+        let reads = [
+            HeadRead::Header,
+            HeadRead::First(1),
+            HeadRead::First(1024),
+            anchors(true),
+            anchors(false),
+        ];
+        for read in reads {
             for from in [HeadFrom::Carried, HeadFrom::Prompt] {
                 let root = 7u64.wrapping_add(read.key()).wrapping_add(from.key());
                 keys.insert(Chain::new(root).read(StreamId(1), None));
             }
         }
-        assert_eq!(keys.len(), 6);
+        assert_eq!(keys.len(), 10);
     }
 }

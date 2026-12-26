@@ -29,7 +29,7 @@ use cluster::dispatch::conversation_key;
 use cluster::gateway::NODE_HEADER;
 use zend::passthrough::{conv_id_of, conversation_timeline, PASSTHROUGH_MODEL};
 
-use crate::arms::Arm;
+use crate::arms::{Arm, HELD};
 use crate::placement::{answer_token, Point};
 use crate::view::governing;
 
@@ -74,8 +74,9 @@ pub fn conv_id(thread: &str, arm: Arm, run: u32, qid: &str) -> String {
 }
 
 /// The chat request asking `prompt` on `conv_id` under `arm`'s dials and
-/// tools mode, thinking at [`EFFORT`].
-pub fn request(conv_id: &str, prompt: &str, arm: Arm) -> Value {
+/// tools mode, thinking at [`EFFORT`]; held to the calibration set `set` when the
+/// arm is.
+pub fn request(conv_id: &str, prompt: &str, arm: Arm, set: Option<&str>) -> Value {
     let mut body = json!({
         "model": "zen-code",
         "stream": false,
@@ -87,6 +88,9 @@ pub fn request(conv_id: &str, prompt: &str, arm: Arm) -> Value {
     });
     if let (Some(b), Value::Object(dials)) = (body.as_object_mut(), arm.dials()) {
         b.extend(dials);
+        if let Some(set) = set.filter(|_| HELD.contains(&arm)) {
+            b.insert("experience".into(), json!({ "draws": set }));
+        }
     }
     body
 }
@@ -132,6 +136,8 @@ pub struct Answered {
 pub struct Zend {
     base: String,
     node: String,
+    /// The calibration set the held arms draw on.
+    set: Option<String>,
     http: Client,
 }
 
@@ -141,8 +147,15 @@ impl Zend {
         Ok(Self {
             base: base.trim_end_matches('/').to_string(),
             node: node_id(node)?,
+            set: None,
             http: Client::builder().timeout(ANSWER_TIMEOUT).build()?,
         })
+    }
+
+    /// Its held arms drawing on calibration set `set`.
+    pub fn drawing_on(mut self, set: Option<String>) -> Self {
+        self.set = set;
+        self
     }
 
     fn with_identity(&self, r: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -174,7 +187,7 @@ impl Zend {
         let started = Instant::now();
         let r = self
             .with_identity(self.http.post(format!("{}/v1/chat/completions", self.base)))
-            .json(&request(conv_id, prompt, arm))
+            .json(&request(conv_id, prompt, arm, self.set.as_deref()))
             .send()
             .await
             .context("the chat request")?;
@@ -508,7 +521,7 @@ mod tests {
         };
         let sent: Vec<(Arm, Value)> = ARMS
             .iter()
-            .map(|&arm| (arm, request("c", "Where?", arm)))
+            .map(|&arm| (arm, request("c", "Where?", arm, Some("w"))))
             .collect();
         assert_eq!(
             sent,
@@ -527,9 +540,13 @@ mod tests {
                 (Arm::CT1, body("restricted", true, "full", "full")),
             ]
         );
+        // The held arm is C1 and the set it draws on.
+        let mut held = body("none", true, "full", "full");
+        held["experience"] = json!({"draws": "w"});
+        assert_eq!(request("c", "Where?", Arm::E1, Some("w")), held);
         // The body as it goes on the wire, key by key.
         assert_eq!(
-            serde_json::to_string(&request("c", "Where?", Arm::A1)).unwrap(),
+            serde_json::to_string(&request("c", "Where?", Arm::A1, Some("w"))).unwrap(),
             r#"{"model":"zen-code","stream":false,"conv_id":"c","messages":[{"role":"user","content":"Where?"}],"effort":2,"think":true,"tools":"none","seed":true,"projection":"minimal","reprojection":"opening"}"#
         );
     }

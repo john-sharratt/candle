@@ -110,6 +110,7 @@ impl Conversation {
             held_section_sigs: Arc::default(),
             experience: Arc::default(),
             experience_fold: Arc::default(),
+            windows: Arc::default(),
         }
     }
 

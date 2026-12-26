@@ -113,7 +113,7 @@ pub struct FilesSet {
     /// [`Self::release_lead`] makes it an ordinary section.
     pub lead: Option<Lead>,
     /// The sections experience proposed this question that joined the set
-    /// ([`Self::propose`]): what the placements' telemetry attributes to
+    /// ([`Self::note_experience`]): what the placements' telemetry attributes to
     /// experience. Cleared by a new question.
     pub by_experience: BTreeSet<SectionKey>,
 }
@@ -226,39 +226,11 @@ impl FilesSet {
         joined
     }
 
-    /// Experience proposed `sections`, best first
-    /// (`docs/calibration_experience.md` §4): those the set does not hold join
-    /// it below every member, the first highest, so they stand behind every
-    /// section the three phases chose. Residency and the decode's own reads
-    /// decide whether they enter the range; nothing already held moves. The
-    /// sections that joined.
-    pub fn propose(&mut self, sections: &[(SectionKey, FileKey, GroupId)]) -> Vec<SectionKey> {
-        let fresh: Vec<&(SectionKey, FileKey, GroupId)> = sections
-            .iter()
-            .filter(|(k, _, _)| !self.members.contains_key(k))
-            .collect();
-        if fresh.is_empty() {
-            return Vec::new();
-        }
-        let floor = self
-            .members
-            .values()
-            .map(|s| s.momentum)
-            .fold(CHOSEN_TOP, f32::min);
-        let n = fresh.len() as f32;
-        let members = Arc::make_mut(&mut self.members);
-        for (i, &&(section, file, kind)) in fresh.iter().enumerate() {
-            members.insert(
-                section,
-                SectionStanding {
-                    momentum: floor * (n - i as f32) / (n + 1.0),
-                    kind,
-                    file,
-                },
-            );
-            self.by_experience.insert(section);
-        }
-        fresh.iter().map(|(k, _, _)| *k).collect()
+    /// `sections` are held because stored conversations found their files
+    /// (`docs/conversation_experience.md` §8).
+    pub fn note_experience(&mut self, sections: &[SectionKey]) {
+        let held = sections.iter().filter(|k| self.members.contains_key(k));
+        self.by_experience.extend(held);
     }
 
     /// A tool's read of the knowledge base asked for `sections`, best first
@@ -354,10 +326,19 @@ impl FilesSet {
 
     /// Every placed section with a hit momentum this question, top first.
     pub fn placed_momenta(&self) -> Vec<(SectionKey, f32)> {
+        self.standing()
+            .into_iter()
+            .filter(|&(k, _)| self.hits.score(k).is_some())
+            .collect()
+    }
+
+    /// Every placed section from the range's front, with its hit momentum, zero
+    /// for one not read yet.
+    pub fn standing(&self) -> Vec<(SectionKey, f32)> {
         self.scope.as_ref().map_or_else(Vec::new, |scope| {
             scope
                 .sections()
-                .filter_map(|e| self.hits.score(e.key).map(|m| (e.key, m)))
+                .map(|e| (e.key, self.hits.score(e.key).unwrap_or(0.0)))
                 .collect()
         })
     }
@@ -717,28 +698,15 @@ mod tests {
         assert!(!set.evicted.contains(&y));
     }
 
-    /// **Experience's proposals join below every member, first highest**,
-    /// are remembered as experience's until the next question, and leave
-    /// every member where it stood.
+    /// **What stored conversations found is told apart while its question
+    /// lasts**, of the sections the set holds.
     #[test]
-    fn proposals_join_below_every_member() {
-        let (a, b, p, q) = (SectionKey(1), SectionKey(2), SectionKey(5), SectionKey(6));
+    fn what_conversations_found_is_told_apart() {
+        let (a, b) = (SectionKey(1), SectionKey(2));
         let mut set = FilesSet::default();
         set.choose(&[(a, FileKey(10), kind(1)), (b, FileKey(20), kind(1))]);
-        let before = set.members.clone();
-        let joined = set.propose(&[
-            (p, FileKey(50), kind(1)),
-            (a, FileKey(10), kind(1)),
-            (q, FileKey(60), kind(1)),
-        ]);
-        assert_eq!(joined, vec![p, q]);
-        assert_eq!(set.members[&a], before[&a]);
-        assert_eq!(set.members[&b], before[&b]);
-        let ranked: Vec<SectionKey> = set.ranked(kind(1)).iter().map(|&(k, _)| k).collect();
-        assert_eq!(ranked, vec![a, b, p, q]);
-        assert_eq!(set.members[&p].momentum, 500.0 * 2.0 / 3.0);
-        assert_eq!(set.by_experience, BTreeSet::from([p, q]));
-        assert!(set.propose(&[(p, FileKey(50), kind(1))]).is_empty());
+        set.note_experience(&[b, SectionKey(9)]);
+        assert_eq!(set.by_experience, BTreeSet::from([b]));
         set.clear_withheld();
         assert!(set.by_experience.is_empty());
     }

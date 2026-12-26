@@ -593,6 +593,8 @@ pub(crate) enum SchedulerRequest {
     SetHeadRoot {
         conversation: Conversation,
         root: HeadRoot,
+        /// The one conversation it is for; every other when absent.
+        only: Option<TimelineId>,
     },
 
     /// Recover a previously-persisted section directly from the redo

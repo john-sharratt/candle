@@ -10,7 +10,10 @@
 //! - [`scope`] — a reserved range's placed sections in the order they
 //!   entered, and the per-step decisions that change them;
 //! - [`render`] — the notation, and the pieces the prompt seals it as;
-//! - [`reader`] — which files a conversation may be shown.
+//! - [`reader`] — which files a conversation may be shown, and whose experience
+//!   it draws on;
+//! - [`window_log`] — the whole windows a conversation was chosen by, for those
+//!   told to keep them.
 
 pub mod band;
 pub mod chunk;
@@ -29,6 +32,7 @@ pub mod render;
 pub mod scope;
 pub mod set;
 pub mod stream_name;
+pub mod window_log;
 
 pub use band::KNOWLEDGE_BAND;
 pub use chunk::Chunk;
@@ -45,3 +49,4 @@ pub use record::{
 pub use render::{assemble_pieces, knowledge_text, RenderedFile};
 pub use set::{FilesPin, FilesSet, SectionStanding, CHOSEN_TOP};
 pub use stream_name::{is_member_stream_name, member_name, member_stream_name};
+pub use window_log::WindowLog;

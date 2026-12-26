@@ -32,6 +32,7 @@ pub mod conv_overlay;
 pub mod conv_sweep;
 pub mod deletions;
 mod engine_asks;
+pub mod experience;
 pub mod file_commit;
 pub mod files;
 pub mod guidance;

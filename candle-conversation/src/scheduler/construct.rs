@@ -215,6 +215,7 @@ impl Scheduler {
             section_heads: HeadStore::default(),
             head_runs: HeadRuns::default(),
             head_roots: Vec::new(),
+            own_head_roots: Vec::new(),
             last_capture: 0,
             turn_views: HashMap::new(),
             turn_groups: HashMap::new(),

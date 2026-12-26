@@ -12,8 +12,9 @@
 
 use super::*;
 use crate::calibrate::experience::RUN_MODE_KEY;
+use crate::experience::sets::keep_windows;
 use crate::stops::STOPPED;
-use candle_conversation::projection::mark_tool_call;
+use candle_conversation::projection::{mark_read, mark_tool_call};
 use serde_json::Value;
 
 // The submit parameter list, threaded from the HTTP handler through
@@ -657,6 +658,11 @@ pub(in super::super) fn run_inference_stream(
                 tracing::warn!(conv_id = %conv_id, "clearing the withheld files panicked: {e}");
             }
         }
+        // A calibration set's conversation keeps every window it is chosen by, and
+        // its reads of the knowledge base are answered by placing the sections:
+        // it costs no prefill, and what it reads stands where selection would
+        // have put it (`calibrate::experience::placement`).
+        let of_set = keep_windows(&state.engine, state.workspace.root(), timeline);
         // A calibration run's question leads with the section it was drafted
         // from (`docs/calibration_experience.md` §2), set once the question's
         // withheld files are cleared, before its first reading.
@@ -1302,22 +1308,20 @@ pub(in super::super) fn run_inference_stream(
             // wherever the error landed, and a call in it was never finished.
             let is_final =
                 round.is_empty() || force_hires.is_some() || closing || turn_error.is_some();
-            // A calibration run answers its reads of knowledge-base files by
-            // placement (`calibrate::experience::placement`), decided from the
-            // calls alone: this turn's experience records count the sections
-            // they place used, and the turn's last record is its call's. The
-            // reads are answered when the round's tools run, at the next
-            // round (`session::calibration_runs`).
-            if start.run.is_some() && !is_final {
+            // What the round reads of the knowledge base, decided from the calls
+            // alone, is what this turn's experience records are marked by: used
+            // where a window ranked it, found where none did; and the turn's
+            // last record is its call's. A calibration run's reads are answered
+            // by placement (`calibrate::experience::placement`) when the round's
+            // tools run, at the next round (`session::calibration_runs`).
+            if !is_final {
                 let calls = round.iter().filter_map(|step| match step {
                     tool_round::Step::Run(call) => Some(call),
                     _ => None,
                 });
                 for (_, read) in run_reads(&state, &cs.files, calls) {
                     for &(section, _, _) in &read.sections {
-                        for record in resp.stats.experience.iter_mut() {
-                            record.mark_used(section);
-                        }
+                        mark_read(&mut resp.stats.experience, section);
                     }
                 }
                 mark_tool_call(&mut resp.stats.experience);
@@ -1578,6 +1582,27 @@ pub(in super::super) fn run_inference_stream(
                     tokens: Vec::new(),
                 })));
             });
+            let round = match of_set {
+                true => {
+                    let calls: Vec<(usize, &ToolCall)> = round
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, step)| match step {
+                            Step::Run(call) => Some((i, call)),
+                            _ => None,
+                        })
+                        .collect();
+                    let placed = run_reads(&state, &cs.files, calls.iter().map(|&(_, c)| c))
+                        .into_iter()
+                        .map(|(i, read)| {
+                            state.engine.files_promote(timeline, &read.sections);
+                            (calls[i].0, read.response)
+                        })
+                        .collect();
+                    tool_round::with_placed(round, placed)
+                }
+                false => round,
+            };
             let ran = tokio::task::spawn_blocking(move || {
                 run_watch::watching(watch, || tool_round::run(&ctx, round))
             })
@@ -1606,7 +1631,7 @@ pub(in super::super) fn run_inference_stream(
             }
             // A run's reads of the knowledge base were placed, so none is
             // withheld; and a run teaches nothing from its reads.
-            if start.run.is_none() {
+            if start.run.is_none() && !of_set {
                 withhold_read_files(&state, timeline, &cs.files, &results).await;
             }
             let guidance_reads = drawn_reads(&state, &results);

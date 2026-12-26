@@ -379,11 +379,9 @@ impl Scheduler {
         segments: &[ProjectionSegment],
     ) -> Option<(u8, Vec<Placed>)> {
         let (level, read_as) = self
-            .head_roots
-            .iter()
-            .find(|(s, _)| s.is(conversation))
-            .filter(|(_, r)| r.from == HeadFrom::Carried)
-            .map(|(_, r)| (r.level, r.read))?;
+            .head_root(slot, conversation)
+            .filter(|r| r.from == HeadFrom::Carried)
+            .map(|r| (r.level, r.read))?;
         if !self.head_runs.reads_on(slot) {
             return None;
         }

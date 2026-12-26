@@ -26,11 +26,13 @@ use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{
     ChunkRecord, FileRecord, FileUnit, FilesPin, MemberRef, SectionHeader, SectionKey,
 };
-use candle_conversation::projection::{Conversation, DecodePriority, PrefixItem, SectionId};
+use candle_conversation::projection::{
+    Conversation, DecodePriority, PrefixItem, SectionId, TimelineId,
+};
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
-    HeadFrom, HeadRead, MemberSpec, MembersPrefix, SamplingConfig, SealAs, SealedMember, Sequence,
-    TurnOptions,
+    AnchorRead, HeadFrom, HeadRead, Knots, MemberSpec, MembersPrefix, SamplingConfig, SealAs,
+    SealedMember, Sequence, TurnOptions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -109,6 +111,37 @@ pub struct Arm {
     /// attends to what was read live of the sections ahead of it either way.
     #[serde(default)]
     pub from_prompt: bool,
+    /// Its header and its parts' fences read live in their places
+    /// (`docs/knots_and_twigs.md` §8.5), in place of what `live` says.
+    #[serde(default)]
+    pub anchors: Option<Anchors>,
+}
+
+/// The anchors an arm reads live.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct Anchors {
+    /// Every section's header; unset, the one that leads each file.
+    #[serde(default)]
+    pub every_header: bool,
+    /// The fences of the parts of at least this many tokens; absent, none.
+    #[serde(default)]
+    pub twigs: Option<u16>,
+    /// The stored rows between the anchors stand ahead of the next one.
+    #[serde(default)]
+    pub bodies: bool,
+}
+
+impl Anchors {
+    fn read(self) -> HeadRead {
+        HeadRead::Anchors(AnchorRead {
+            knots: match self.every_header {
+                true => Knots::Section,
+                false => Knots::File,
+            },
+            twigs: self.twigs,
+            bodies: self.bodies,
+        })
+    }
 }
 
 /// How an arm stores a file.
@@ -281,18 +314,9 @@ impl ZendSession {
                     }
                 }
                 let records = probes.held.get(&arm.stored()).unwrap_or(&placed);
-                read_live(
-                    &state.base_conv,
-                    arm.live.map_or(HeadRead::Header, HeadRead::First),
-                    match arm.from_prompt {
-                        true => HeadFrom::Prompt,
-                        false => HeadFrom::Carried,
-                    },
-                )?;
                 answer(&state, req, arm, records)
             })
             .collect::<anyhow::Result<Vec<ArmAnswer>>>();
-        read_live(&state.base_conv, HeadRead::Header, HeadFrom::Carried)?;
         let mut summaries = Vec::new();
         for says in [Says::Summary, Says::Paragraph, Says::Sized] {
             if req.arms.iter().any(|a| a.says == says) {
@@ -307,8 +331,19 @@ impl ZendSession {
     }
 }
 
-fn read_live(base: &Sequence, read: HeadRead, from: HeadFrom) -> anyhow::Result<()> {
-    base.read_collection_behind_prompt(FILES_COLLECTION, read, from)
+/// Read `arm`'s conversation, `timeline`, as the arm says; every other goes on
+/// as it was.
+fn read_live(base: &Sequence, arm: Arm, timeline: TimelineId) -> anyhow::Result<()> {
+    let read = match (arm.anchors, arm.live) {
+        (Some(anchors), _) => anchors.read(),
+        (None, Some(n)) => HeadRead::First(n),
+        (None, None) => HeadRead::Header,
+    };
+    let from = match arm.from_prompt {
+        true => HeadFrom::Prompt,
+        false => HeadFrom::Carried,
+    };
+    base.read_collection_behind_prompt(FILES_COLLECTION, read, from, Some(timeline))
         .map_err(|e| anyhow::anyhow!("setting what is read live: {e}"))
 }
 
@@ -327,6 +362,7 @@ fn answer(
     let timeline = conv.timeline_id();
     engine.conversation().mark_timeline_transient(timeline);
     engine.set_timeline_summarize(timeline, false);
+    read_live(&state.base_conv, arm, timeline)?;
     let keys: Vec<SectionKey> = records.iter().flat_map(|r| r.section_keys()).collect();
     engine.files_pin(timeline, FilesPin::Only(keys));
     conv.set_projection(turn_projection(
@@ -647,6 +683,7 @@ mod tests {
             says: Says::Paragraph,
             live: None,
             from_prompt: false,
+            anchors: None,
         };
         assert!(arm(false, 0).ingested());
         assert!(!arm(true, 0).ingested());

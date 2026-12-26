@@ -103,7 +103,10 @@ mod tests {
         pending.mark_used([SectionKey(2)]);
         let taken = pending.take();
         assert_eq!(taken.len(), 2);
-        assert!(!taken[0].any_used() && taken[1].any_used());
+        assert_eq!(
+            taken.iter().map(|r| r.used().count()).collect::<Vec<_>>(),
+            [0, 1]
+        );
         assert!(pending.take().is_empty());
     }
 

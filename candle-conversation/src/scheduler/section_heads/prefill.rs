@@ -37,6 +37,15 @@ pub(super) struct Riding {
     pub(super) tokens: usize,
 }
 
+/// Rows computed for a section, to be held.
+pub(super) struct Made {
+    pub(super) key: HeadKey,
+    /// The lowest KV layers' rows, layer by layer.
+    pub(super) rows: Vec<SealedSequence>,
+    /// The section's chunk each chunk of them stands for.
+    pub(super) at: Vec<usize>,
+}
+
 /// One run, the sections it is to read, and the heads it has named.
 pub(super) struct Lane {
     pub(super) run: Run,
@@ -78,7 +87,7 @@ impl Scheduler {
         mut first: bool,
     ) -> Result<Vec<Riding>, Unmade> {
         let mut out = Vec::new();
-        while let Some(&placed) = lane.sections.get(lane.read) {
+        while let Some(placed) = lane.sections.get(lane.read).cloned() {
             let stored = sealed_of(&lane.conversation, placed.id)?;
             let ids = lane.conversation.read().section_tokens_of(placed.id);
             let (chunks, tokens) = stored
@@ -186,13 +195,17 @@ impl Scheduler {
         let seq = lane.run.seq.0;
         let mut at = first;
         let mut read: Vec<(SectionId, HeadKey, Range<usize>)> = Vec::with_capacity(riding.len());
-        let mut made: Vec<(HeadKey, Vec<SealedSequence>)> = Vec::new();
+        let mut made: Vec<Made> = Vec::new();
         for r in riding {
             let blocks = at..at + r.chunks;
             at = blocks.end;
             let key = lane.run.chain.read(r.placed.stream, r.placed.held);
-            if !self.section_heads.holds(key) && made.iter().all(|(k, _)| *k != key) {
-                made.push((key, self.rows_of(seq, blocks.clone(), kv_layers, r.tokens)?));
+            if !self.section_heads.holds(key) && made.iter().all(|m| m.key != key) {
+                made.push(Made {
+                    key,
+                    rows: self.rows_of(seq, blocks.clone(), kv_layers, r.tokens)?,
+                    at: (0..r.chunks).collect(),
+                });
             }
             read.push((r.placed.id, key, blocks));
         }
@@ -212,7 +225,7 @@ impl Scheduler {
 
     /// The rows `seq` holds in `blocks` on the head's layers, which must be
     /// `tokens` on each.
-    fn rows_of(
+    pub(super) fn rows_of(
         &self,
         seq: usize,
         blocks: Range<usize>,
@@ -238,13 +251,14 @@ impl Scheduler {
     /// Quantize `made` at `level`, every head and layer in one gap waited for
     /// once, and hold each under its key. What the ground cannot cover stays
     /// native, read as any native chunk is.
-    fn keep_heads(
+    pub(super) fn keep_heads(
         &mut self,
         level: u8,
-        made: Vec<(HeadKey, Vec<SealedSequence>)>,
+        made: Vec<Made>,
     ) -> Result<(), ConversationError> {
         let policy = CompressionPolicy::new(level);
-        let (keys, heads): (Vec<HeadKey>, Vec<Vec<SealedSequence>>) = made.into_iter().unzip();
+        let (places, heads): (Vec<(HeadKey, Vec<usize>)>, Vec<Vec<SealedSequence>>) =
+            made.into_iter().map(|m| ((m.key, m.at), m.rows)).unzip();
         let Some(mut joined) = joined(&heads, self.session.num_layers()) else {
             return Ok(());
         };
@@ -262,8 +276,8 @@ impl Scheduler {
             }
         }
         self.kv_gap.spent(began.elapsed());
-        for (key, layers) in keys.into_iter().zip(parted(&joined, &heads)) {
-            self.section_heads.insert(key, layers);
+        for ((key, at), layers) in places.into_iter().zip(parted(&joined, &heads)) {
+            self.section_heads.insert(key, layers, at);
         }
         Ok(())
     }

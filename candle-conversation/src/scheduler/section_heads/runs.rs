@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 
+use candle_transformers::models::batched_inference::DecodeTables;
+
 use super::chain::Chain;
 use super::ride::HeadRide;
 use super::times::ReadTimes;
@@ -44,6 +46,8 @@ pub(in super::super) struct HeadRuns {
     /// Oldest first.
     trunks: Vec<Run>,
     clock: u64,
+    /// The slot tables of the views anchors were computed in, for the next.
+    pub(super) tables: Vec<DecodeTables>,
     /// Where the reads since the last line took their time.
     pub(super) times: ReadTimes,
     /// The heads a decode step carries (`ride`): their runs are here, not in
@@ -78,12 +82,12 @@ impl HeadRuns {
             .map(|(old, _)| old)
     }
 
-    /// The trunk that has read the most of what a range of `streams` begins
-    /// with, and nothing else.
-    pub(super) fn trunk_of(&self, streams: &[StreamId]) -> Option<&Run> {
+    /// The trunk that has read, behind the prompt `root`, the most of what a
+    /// range of `streams` begins with, and nothing else.
+    pub(super) fn trunk_of(&self, root: u64, streams: &[StreamId]) -> Option<&Run> {
         self.trunks
             .iter()
-            .filter(|t| streams.starts_with(t.chain.streams()))
+            .filter(|t| t.chain.root() == root && streams.starts_with(t.chain.streams()))
             .max_by_key(|t| t.chain.streams().len())
     }
 
@@ -144,7 +148,7 @@ mod tests {
         assert!(r.keep_trunk(run(2, &[10, 11])).is_none());
         let of = |streams: &[u64]| {
             let streams: Vec<StreamId> = streams.iter().map(|&s| StreamId(s)).collect();
-            r.trunk_of(&streams).map(|t| t.seq.0)
+            r.trunk_of(7, &streams).map(|t| t.seq.0)
         };
         assert_eq!(of(&[10, 11, 12]), Some(2));
         assert_eq!(of(&[10, 12]), Some(1));

@@ -16,6 +16,8 @@
 use std::time::Instant;
 
 use super::*;
+use crate::provenance::sig_v2::lock_score::THETA;
+use crate::provenance::sig_v2::lock_weights::LOCK_BETA;
 use crate::provenance::sig_v2::{active_params, stored_probe};
 use crate::provenance::three_phase::dials::Dials;
 use crate::provenance::three_phase::dump::Dump;
@@ -125,6 +127,7 @@ impl ProbeCtx {
             .map(|q| Asked {
                 id: q.id.clone(),
                 answers: q.answers.clone(),
+                also: Vec::new(),
             })
             .collect();
         let (dump, placements) = self.substrate.three_phases(
@@ -137,6 +140,41 @@ impl ProbeCtx {
             opts.beta,
             params,
             &RemotePhases(&self.scheduler_tx),
+            None,
+            &mut timings,
+        )?;
+        Ok(SelectionReport {
+            dump,
+            placements,
+            timings,
+        })
+    }
+
+    /// Run recorded `windows` (`files::window_log`) — asked as `asked` — through
+    /// the three phases as production runs them, over the files `reads` admits.
+    pub fn replay_windows(
+        &self,
+        windows: &[Captured],
+        asked: &[Asked],
+        reads: impl Fn(&str) -> bool,
+    ) -> crate::Result<SelectionReport> {
+        let params = active_params().ok_or_else(|| {
+            ConversationError::Channel("replay: no signature parameters published".into())
+        })?;
+        let mut pool = self.substrate.kb_pool(None);
+        pool.retain_files(reads);
+        let mut timings = SelectionTimings::default();
+        let (dump, placements) = self.substrate.three_phases(
+            windows,
+            asked,
+            &pool,
+            &CalibrationEntries::default(),
+            &Dials::production(),
+            THETA,
+            LOCK_BETA,
+            params,
+            &RemotePhases(&self.scheduler_tx),
+            None,
             &mut timings,
         )?;
         Ok(SelectionReport {

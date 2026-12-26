@@ -153,6 +153,7 @@ impl RecurrentStateStore {
             long_this_wave: false,
             seeded: true,
             step: None,
+            passing: false,
             device: self.device.clone(),
         })
     }

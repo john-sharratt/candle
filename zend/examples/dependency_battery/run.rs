@@ -116,6 +116,8 @@ pub struct Plan<'a> {
     pub retrieval: HashMap<Arm, HashMap<String, Packed>>,
     /// What P1 reads its selected files from; `None` when P1 is not asked.
     pub selection: Option<Arc<Selection>>,
+    /// The calibration set the held arms draw on.
+    pub set: Option<String>,
     pub seed: u64,
     pub concurrency: usize,
     pub out: &'a Path,
@@ -495,7 +497,7 @@ async fn asked_line(
 
 /// Run `plan` to its end.
 pub async fn run(plan: Plan<'_>) -> anyhow::Result<()> {
-    let zend = Arc::new(Zend::new(plan.base, plan.node)?);
+    let zend = Arc::new(Zend::new(plan.base, plan.node)?.drawing_on(plan.set.clone()));
     let held = recorded(plan.out, &plan.questions)?;
     if held.reworded + held.rekeyed > 0 {
         println!(

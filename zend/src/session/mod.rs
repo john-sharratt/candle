@@ -234,6 +234,7 @@ use candle_conversation::vision::{
 use host::journal_text::JournalText;
 
 pub mod diag;
+pub mod experience;
 mod kv_census;
 mod memory_writer;
 mod prewarm;

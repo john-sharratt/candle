@@ -74,7 +74,6 @@ mod warm_split;
 
 mod ephemeral_fork;
 mod experience_pending;
-mod experience_propose;
 mod expert_counters;
 pub mod exported_state;
 mod first_reading;
@@ -668,6 +667,9 @@ pub(crate) struct Scheduler {
     section_heads: section_heads::HeadStore,
     head_runs: section_heads::HeadRuns,
     head_roots: Vec<(SubstrateRef, section_heads::HeadRoot)>,
+    /// Those read another way, each by its conversation, the newest last: a
+    /// measurement's own, beside conversations read as every other is.
+    own_head_roots: Vec<(TimelineId, section_heads::HeadRoot)>,
 
     last_capture: u64,
 

@@ -10,8 +10,6 @@
 
 use std::collections::BTreeSet;
 
-use candle_conversation::files::FilesReader;
-
 use crate::memory_paths::{self, is_memory_repo, Owner};
 
 /// The person a conversation reads the memory as, and the groups they read.
@@ -49,6 +47,11 @@ impl Reader {
         Self::default()
     }
 
+    /// The person it reads as.
+    pub fn name(&self) -> Option<&str> {
+        self.person.as_deref()
+    }
+
     /// Whether this reader retrieves the workspace-relative `at` — a file
     /// (`journals/groups/zen/…/x.yaml`) or a folder (`journals/groups/zen/`).
     /// Anything outside the memory is everyone's.
@@ -71,16 +74,14 @@ impl Reader {
     }
 }
 
-/// The knowledge base a conversation is chosen is the files its reader reads.
-impl FilesReader for Reader {
-    fn reads(&self, path: &str) -> bool {
-        Reader::reads(self, path)
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use candle_conversation::files::FilesReader;
+
     use super::*;
+    use crate::experience::{Drawing, Rule};
 
     fn john() -> Reader {
         Reader::person("john", ["zen".to_string(), "battle-cities".to_string()])
@@ -140,11 +141,17 @@ mod tests {
             assert!(!Reader::guest(["guest".to_string()]).reads(at), "{at}");
             assert!(!outsider.reads(at), "{at}");
         }
-        let kb: &dyn FilesReader = &Reader::nobody();
-        assert!(!kb.reads(import));
-        assert!(kb.reads("candle/zend/src/lib.rs"));
-        let kb: &dyn FilesReader = &john();
-        assert!(kb.reads(import));
+        let shown = |reader: Reader, path: &str| {
+            let kb: &dyn FilesReader = &Drawing {
+                reader,
+                rule: Rule::Open(None),
+                lessons: Arc::default(),
+            };
+            kb.reads(path)
+        };
+        assert!(!shown(Reader::nobody(), import));
+        assert!(shown(Reader::nobody(), "candle/zend/src/lib.rs"));
+        assert!(shown(john(), import));
     }
 
     /// **Nobody reads no journal; a guest reads only theirs.**

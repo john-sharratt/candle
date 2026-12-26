@@ -5,8 +5,10 @@ driver, the distill; and the live proposals (§4), by table and by signature. `e
 and the guards (§6) are next, then the scratch run (§5). The
 genre prompts and profiles (§5.1–§5.3) are built, to deploy with the run's build (§5).**
 
-How the experience is gathered is being designed again, from a few hundred conversations
-rather than a run a section: `docs/conversation_experience.md`. Nothing of that is built.
+Experience is gathered another way now, from a few hundred conversations rather than a
+run a section, and used another way: `docs/conversation_experience.md`. The proposals of
+§4, by table and by signature, are gone; a walk through stored conversations takes their
+place inside selection. The runs of §2 and §3 stand, their phase closed.
 
 Builds on:
 - `docs/calibration_ranking.md`: stored probes, the ranking and its pace, cuts by descriptor table;

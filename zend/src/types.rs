@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::experience::ExperienceAsk;
 use crate::retrieval_dials::RetrievalDials;
 
 // ── Roles ─────────────────────────────────────────────────────────────────────
@@ -232,6 +233,11 @@ pub struct ChatCompletionRequest {
     /// it. Absent, it is kept until somebody deletes it.
     #[serde(default)]
     pub delete_after_idle_min: Option<u32>,
+    /// The calibration set this conversation is of, or the one set it draws on
+    /// (`docs/conversation_experience.md` §3.2). Named with its first turn and
+    /// kept: a conversation that has begun takes neither.
+    #[serde(default)]
+    pub experience: Option<ExperienceAsk>,
 }
 
 /// The request's `response_format`.

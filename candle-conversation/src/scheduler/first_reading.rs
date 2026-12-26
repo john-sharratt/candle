@@ -26,7 +26,7 @@
 //! slot chosen half-way.
 
 use super::projection_assembler::section_rates;
-use super::reasoning_widen::Widening;
+use super::reasoning_widen::{keep_window, Widening};
 use super::*;
 use crate::files::experience_table::reading_of;
 use crate::projection::{ExperienceRecord, SpanPart, WindowSpan};
@@ -213,21 +213,28 @@ impl Scheduler {
         // run's lead, the one section read before the reasoning starts.
         if question.is_some() {
             let read = question_window(view_state.question_tokens);
-            let reading = policy
+            let target = policy.target.timeline;
+            let (reading, standing) = policy
                 .substrate
                 .read()
-                .files_set_of(policy.target.timeline)
-                .map(reading_of)
+                .files_set_of(target)
+                .map(|set| (reading_of(set), set.standing()))
                 .unwrap_or_default();
-            state.experience.push(ExperienceRecord::pending(
-                WindowSpan {
-                    part: SpanPart::User,
-                    start: read.start as u32,
-                    end: read.end as u32,
-                },
-                &choice.ranked,
-                &reading,
-            ));
+            let capture = question
+                .as_deref()
+                .and_then(|q| keep_window(&policy.substrate, target, q));
+            state.experience.push(
+                ExperienceRecord::pending(
+                    WindowSpan {
+                        part: SpanPart::User,
+                        start: read.start as u32,
+                        end: read.end as u32,
+                    },
+                    &choice.ranked,
+                    &reading,
+                )
+                .standing_on(&standing, capture),
+            );
         }
         state.question = question;
         state.widening = Widening::default();

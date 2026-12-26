@@ -402,6 +402,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     /// A view finalizes: its decoded blocks transfer to the parent, and its
     /// carried state goes with them.
+    fn pass_through(&self, parent: usize, child: usize, through: usize) -> Result<()> {
+        Qwen4ExpBatched::pass_through(self, parent, child, through)
+    }
+
     fn move_recurrent(&self, child: usize, parent: usize) -> Result<()> {
         Qwen4ExpBatched::move_recurrent(self, child, parent)
     }
@@ -558,6 +562,14 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     fn positional_page_tokens(&self, page: &[u8]) -> Result<Vec<usize>> {
         Qwen4ExpBatched::positional_page_tokens(self, page)
+    }
+
+    fn positional_page_parts(&self, page: &[u8], parts: &[Range<usize>]) -> Result<Vec<Vec<u8>>> {
+        paged_index::aux_parts_of(page, parts, &self.attention_ratios())
+    }
+
+    fn push_positional_states(&self, seq: usize, pages: &[(&[u8], PieceKey)]) -> Result<()> {
+        Qwen4ExpBatched::push_positional_states(self, seq, pages)
     }
 
     fn creep_residual_bytes(&self, session: &BatchedInferenceSession, rows: usize) -> usize {

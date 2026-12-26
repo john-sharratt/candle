@@ -37,6 +37,7 @@ use super::resident_page::ResidentPage;
 use crate::models::operand_guard::expect_dense;
 #[cfg(feature = "cuda")]
 use crate::models::rope_schedule::FactoredRope;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// One page of a reconstructed index — a single turn's sealed rows.
@@ -589,6 +590,56 @@ pub fn decode_aux(blob: &[u8]) -> Result<(Vec<u8>, Vec<SealedIndex>)> {
     Ok((ple.to_vec(), pages))
 }
 
+/// The parts of `blob`'s pages that cover each of `parts`' tokens of its piece,
+/// each as a piece of its own: every layer's rows over them, at that layer's
+/// `ratios`. A row pools `ratio` tokens from the piece's start, so a part opens on
+/// a row of every layer and closes on one, or where the piece does.
+pub fn aux_parts_of(blob: &[u8], parts: &[Range<usize>], ratios: &[usize]) -> Result<Vec<Vec<u8>>> {
+    let (_, layers) = decode_aux(blob)?;
+    parts
+        .iter()
+        .map(|tokens| aux_part(&layers, tokens.clone(), ratios))
+        .collect()
+}
+
+fn aux_part(layers: &[SealedIndex], tokens: Range<usize>, ratios: &[usize]) -> Result<Vec<u8>> {
+    if layers.len() != ratios.len() {
+        candle::bail!(
+            "index part: a piece of {} layers against {} ratios",
+            layers.len(),
+            ratios.len()
+        );
+    }
+    let parts = layers
+        .iter()
+        .zip(ratios)
+        .map(|(page, &ratio)| {
+            if ratio == 0 {
+                return Ok(page.clone());
+            }
+            let whole = page.page_tokens(ratio);
+            let opens = tokens.start.is_multiple_of(ratio);
+            let closes = tokens.end == whole || tokens.end.is_multiple_of(ratio);
+            if tokens.is_empty() || tokens.end > whole || !opens || !closes {
+                candle::bail!(
+                    "index part: tokens {tokens:?} of a page of {whole} do not fall on its \
+                     rows of {ratio}"
+                );
+            }
+            let (first, end) = (tokens.start / ratio, tokens.end.div_ceil(ratio));
+            let (codes, scales) = page.keys.rows(first, end - first);
+            let keys = Q8Keys::from_planes(codes.to_vec(), scales.to_vec(), page.dim())
+                .map_err(candle::Error::Msg)?;
+            Ok(SealedIndex {
+                keys,
+                last_cells: tokens.len() - (end - first - 1) * ratio,
+                open: Vec::new(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    encode_aux(&[], &parts)
+}
+
 /// What [`encode_aux`] wrote, unparsed: the PLE bytes and each attention
 /// layer's section, in layer order. A reader that wants some of the layers
 /// decodes those alone ([`decode_page`]), and one that only sizes them reads
@@ -872,7 +923,52 @@ pub fn migrate_aux(blob: &[u8]) -> Result<AuxMigration> {
 mod page_planes_tests {
     use super::super::index_keys::scale_bytes;
     use super::super::key_q8::Q8Keys;
-    use super::{decode_page, encode_page, page_planes, section_tokens, SealedIndex};
+    use super::{
+        aux_parts_of, decode_aux, decode_page, encode_aux, encode_page, page_planes,
+        section_tokens, SealedIndex,
+    };
+
+    /// **A part of a piece's page is its rows over those tokens**: of 4 rows of
+    /// 4 covering 14 tokens, 4..12 are the middle two whole and 8..14 the last
+    /// two with their short end; a cut off a row, past the page or empty is
+    /// refused, and a layer that indexes nothing passes as it is.
+    #[test]
+    fn a_part_of_a_page_is_its_rows_over_those_tokens() {
+        let dim = 32;
+        let page = SealedIndex {
+            keys: Q8Keys {
+                codes: (0..4 * dim).map(|i| i as u8).collect(),
+                scales: vec![10, 11, 12, 13],
+                dim,
+            },
+            last_cells: 2,
+            open: Vec::new(),
+        };
+        let bare = SealedIndex {
+            keys: Q8Keys::empty(dim),
+            last_cells: 1,
+            open: Vec::new(),
+        };
+        let blob = encode_aux(&[1, 2], &[page.clone(), bare.clone()]).unwrap();
+        let part = |r| {
+            aux_parts_of(&blob, std::slice::from_ref(&r), &[4, 0])
+                .map(|b| decode_aux(&b[0]).unwrap().1)
+        };
+        let mid = part(4..12).unwrap();
+        assert_eq!(mid[0].keys.scales, [11, 12]);
+        assert_eq!(mid[0].keys.codes, page.keys.codes[dim..3 * dim]);
+        assert_eq!(mid[0].last_cells, 4);
+        assert_eq!(mid[1], bare);
+        let end = part(8..14).unwrap();
+        assert_eq!(
+            (end[0].keys.scales.as_slice(), end[0].last_cells),
+            (&[12u16, 13][..], 2)
+        );
+        assert!(part(2..8).is_err());
+        assert!(part(4..10).is_err());
+        assert!(part(8..16).is_err());
+        assert!(part(4..4).is_err());
+    }
 
     /// **A section's width is its header's**: three rows of 4 with a last row
     /// of 1 cover 9 tokens, the open rows past them none; no rows cover none.

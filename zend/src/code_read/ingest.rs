@@ -136,9 +136,12 @@ pub fn ingest_jobs(
     // What a placed section's head is computed behind (`docs/section_scaffold.md`):
     // without it a file is placed as it was sealed, which reads worse and is no
     // reason to read none.
-    if let Err(e) =
-        base.read_collection_behind_prompt(FILES_COLLECTION, HeadRead::Header, HeadFrom::Carried)
-    {
+    if let Err(e) = base.read_collection_behind_prompt(
+        FILES_COLLECTION,
+        HeadRead::Header,
+        HeadFrom::Carried,
+        None,
+    ) {
         tracing::warn!(
             target: "zend::code_read::ingest",
             "the knowledge base's sections are placed without their heads: {e}"

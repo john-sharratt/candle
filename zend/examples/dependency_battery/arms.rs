@@ -52,10 +52,16 @@ pub enum Arm {
     U1,
     S2,
     Q1,
+    E1,
 }
 
 /// The probe arms: asked only when `--arms` names them.
 pub const PROBES: [Arm; 5] = [Arm::S1, Arm::M1, Arm::U1, Arm::S2, Arm::Q1];
+
+/// The arms held to a calibration set (`docs/conversation_experience.md` §3.2):
+/// E1 is C1 drawing on the set `--set` names and on no other conversation. Asked
+/// only when `--arms` names it.
+pub const HELD: [Arm; 1] = [Arm::E1];
 
 /// Every arm, in the order the paper tables them.
 pub const ARMS: [Arm; 12] = [
@@ -143,11 +149,15 @@ impl Arm {
             Arm::U1 => "u1",
             Arm::S2 => "s2",
             Arm::Q1 => "q1",
+            Arm::E1 => "e1",
         }
     }
 
     pub fn of(id: &str) -> Option<Self> {
-        ARMS.into_iter().chain(PROBES).find(|a| a.id() == id)
+        ARMS.into_iter()
+            .chain(PROBES)
+            .chain(HELD)
+            .find(|a| a.id() == id)
     }
 
     /// Whether the arm runs on the passthrough route with P1's selection.
@@ -157,7 +167,10 @@ impl Arm {
 
     /// Whether the arm's conversation opens on its seed files.
     pub fn seed(self) -> bool {
-        matches!(self, Arm::A1 | Arm::D1 | Arm::B1 | Arm::C1 | Arm::CT1)
+        matches!(
+            self,
+            Arm::A1 | Arm::D1 | Arm::B1 | Arm::C1 | Arm::CT1 | Arm::E1
+        )
     }
 
     /// Whether the arm projects the memory at all.
@@ -195,7 +208,7 @@ impl Arm {
             Arm::S1 | Arm::M1 | Arm::U1 | Arm::S2 | Arm::Q1 => None,
             Arm::A0 | Arm::A1 | Arm::R1 | Arm::R2 | Arm::P1 | Arm::T1 | Arm::D1 => Some("opening"),
             Arm::B0 | Arm::B1 => Some("held"),
-            Arm::C0 | Arm::C1 | Arm::CT1 => Some("full"),
+            Arm::C0 | Arm::C1 | Arm::CT1 | Arm::E1 => Some("full"),
         };
         let mut d = json!({
             "seed": self.seed(),
@@ -288,6 +301,8 @@ mod tests {
         assert_eq!(Arm::of("t1"), Some(Arm::T1));
         assert_eq!(Arm::of("r2"), Some(Arm::R2));
         assert_eq!(Arm::of("x"), None);
+        assert_eq!(Arm::of("e1"), Some(Arm::E1));
+        assert_eq!(Arm::E1.dials(), Arm::C1.dials());
         assert!(!Arm::R1.projects() && !Arm::P1.projects() && !Arm::T1.projects());
         assert!(!Arm::R2.projects());
     }

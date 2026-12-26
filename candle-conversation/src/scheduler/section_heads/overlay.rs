@@ -4,6 +4,7 @@
 //! windows (`assert_sealed_layers_aligned`), so a head covers whole chunks of
 //! the section and is refused where its own windows differ.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use candle_nn::kv_cache::SealedSequence;
@@ -47,19 +48,29 @@ pub(super) fn head_extent(stored: &SealedSequence, head: usize) -> (usize, usize
 /// The first `chunks` chunks of `stored`, holding `tokens` tokens.
 pub(super) fn leading(stored: &SealedSequence, chunks: usize, tokens: usize) -> SealedSequence {
     SealedSequence {
-        chunks: stored.chunks[..chunks].to_vec(),
         token_count: tokens,
+        ..cut(stored, 0..chunks)
+    }
+}
+
+/// `stored`'s chunks `chunks`.
+pub(super) fn cut(stored: &SealedSequence, chunks: Range<usize>) -> SealedSequence {
+    let chunks = stored.chunks[chunks].to_vec();
+    SealedSequence {
+        token_count: chunks.iter().map(|c| usize::from(c.token_count)).sum(),
+        chunks,
         chunk_size: stored.chunk_size,
         location: stored.location,
     }
 }
 
-/// `stored`, a section's layers, with `head` — its lowest layers' first chunks
-/// — in place of theirs. Refused, naming the first chunk the two part at, when
-/// they cut the section apart.
+/// `stored`, a section's layers, with `head` — rows of its lowest layers, chunk
+/// `j` of them the section's chunk `at[j]` — in place of theirs. Refused, naming
+/// the first chunk the two part at, when they cut the section apart.
 pub(super) fn headed(
     stored: &[SealedSequence],
     head: &[SealedSequence],
+    at: &[usize],
 ) -> Result<Vec<SealedSequence>, String> {
     if head.len() > stored.len() {
         return Err(format!(
@@ -70,13 +81,20 @@ pub(super) fn headed(
     }
     let mut out = stored.to_vec();
     for (layer, (mine, theirs)) in head.iter().zip(out.iter_mut()).enumerate() {
-        let apart = mine.chunks.iter().enumerate().find(|(i, c)| {
+        if mine.chunks.len() != at.len() {
+            return Err(format!(
+                "KV layer {layer}: a head of {} chunk(s) laid at {}",
+                mine.chunks.len(),
+                at.len()
+            ));
+        }
+        let apart = at.iter().zip(&mine.chunks).find(|(&i, c)| {
             theirs
                 .chunks
-                .get(*i)
+                .get(i)
                 .is_none_or(|t| (t.offset, t.token_count) != (c.offset, c.token_count))
         });
-        if let Some((i, c)) = apart {
+        if let Some((&i, c)) = apart {
             return Err(format!(
                 "KV layer {layer}: a head's chunk {i} holds {} token(s) at {}, the section's {:?}",
                 c.token_count,
@@ -84,7 +102,9 @@ pub(super) fn headed(
                 theirs.chunks.get(i).map(|t| (t.offset, t.token_count)),
             ));
         }
-        theirs.chunks[..mine.chunks.len()].clone_from_slice(&mine.chunks);
+        for (&i, c) in at.iter().zip(&mine.chunks) {
+            theirs.chunks[i] = c.clone();
+        }
     }
     Ok(out)
 }
@@ -195,7 +215,7 @@ mod tests {
         own_device_frees();
         let stored = [layer(100, &[32, 32, 5]), layer(200, &[32, 32, 5])];
         let head = [layer(900, &[32, 32])];
-        let out = headed(&stored, &head).unwrap();
+        let out = headed(&stored, &head, &[0, 1]).unwrap();
         assert_eq!(raws(&out[0]), vec![900, 901, 102]);
         assert_eq!(raws(&out[1]), vec![200, 201, 202]);
         assert_eq!(out[0].token_count, 69);
@@ -207,10 +227,23 @@ mod tests {
     fn a_head_cut_apart_is_refused() {
         own_device_frees();
         let stored = [layer(100, &[32, 5])];
-        assert!(headed(&stored, &[layer(900, &[31])]).is_err());
-        assert!(headed(&stored, &[layer(900, &[32, 5, 1])]).is_err());
+        assert!(headed(&stored, &[layer(900, &[31])], &[0]).is_err());
+        assert!(headed(&stored, &[layer(900, &[32, 5, 1])], &[0, 1, 2]).is_err());
+        assert!(headed(&stored, &[layer(900, &[32])], &[0, 1]).is_err());
         let two = [layer(1, &[32]), layer(2, &[32])];
-        assert!(headed(&stored, &two).is_err());
+        assert!(headed(&stored, &two, &[0]).is_err());
+    }
+
+    /// **Rows laid further in take only their own chunks' places.**
+    #[test]
+    fn rows_laid_further_in_leave_the_rest() {
+        own_device_frees();
+        let stored = [layer(100, &[32, 32, 32, 7])];
+        let out = headed(&stored, &[layer(900, &[32, 7])], &[1, 3]).unwrap();
+        assert_eq!(raws(&out[0]), vec![100, 900, 102, 901]);
+        assert_eq!(out[0].token_count, 103);
+        assert_eq!(raws(&cut(&stored[0], 1..3)), vec![101, 102]);
+        assert_eq!(cut(&stored[0], 2..4).token_count, 39);
     }
 
     /// **Heads joined for one launch come back as they were**, each its own
