@@ -13,6 +13,7 @@
 use std::collections::HashMap;
 
 use super::chain::Chain;
+use super::ride::HeadRide;
 use super::times::ReadTimes;
 use crate::persistence::streams::StreamId;
 use crate::sequence_handle::SequenceId;
@@ -45,6 +46,9 @@ pub(in super::super) struct HeadRuns {
     clock: u64,
     /// Where the reads since the last line took their time.
     pub(super) times: ReadTimes,
+    /// The heads a decode step carries (`ride`): their runs are here, not in
+    /// `slots`, until they land.
+    pub(super) ride: HeadRide,
 }
 
 impl HeadRuns {

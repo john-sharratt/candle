@@ -116,6 +116,8 @@ impl Scheduler {
     /// turns that come due meanwhile share one batch. It runs once its most
     /// impatient turn's wait is up (`Self::patience`).
     pub(in super::super) fn drain_pending_reprojections(&mut self) {
+        // What the last step read on its way is held before anything is laid out.
+        self.land_heads();
         if self.pending_reprojections.is_empty() && self.pending_relayouts.is_empty() {
             return;
         }
@@ -138,6 +140,8 @@ impl Scheduler {
             .into_iter()
             .filter(|v| !pending.contains(v))
             .collect();
+        // What a decoding turn's re-layout brings rides the next step first.
+        let relayouts = self.board_heads(relayouts);
 
         // Phase 1 — prepare each view: provenance scan + projection + tier elevate +
         // inject the sealed prefix + build the gap-fill descriptor. Removes the

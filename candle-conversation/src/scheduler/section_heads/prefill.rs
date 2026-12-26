@@ -29,12 +29,12 @@ use super::store::PlacedHeads;
 use super::times::ReadPart;
 
 /// One section riding a pass.
-struct Riding {
-    placed: Placed,
+pub(super) struct Riding {
+    pub(super) placed: Placed,
     stored: Arc<Vec<SealedSequence>>,
-    ids: Arc<Vec<u32>>,
-    chunks: usize,
-    tokens: usize,
+    pub(super) ids: Arc<Vec<u32>>,
+    pub(super) chunks: usize,
+    pub(super) tokens: usize,
 }
 
 /// One run, the sections it is to read, and the heads it has named.
@@ -68,7 +68,7 @@ impl Scheduler {
     /// The next of `lane`'s sections the pass takes, `left` the tokens it has
     /// room for: until one ends inside a chunk, and the first of an empty pass
     /// (`first`) whatever its size.
-    fn board(
+    pub(super) fn board(
         &self,
         lane: &mut Lane,
         left: &mut usize,
@@ -168,7 +168,7 @@ impl Scheduler {
 
     /// Hold the heads `lane`'s run read from block `first` on, and give the run
     /// the store's copies in place of its own rows.
-    fn keep_read(
+    pub(super) fn keep_read(
         &mut self,
         lane: &mut Lane,
         riding: Vec<Riding>,

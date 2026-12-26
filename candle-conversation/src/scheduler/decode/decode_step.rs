@@ -458,9 +458,22 @@ impl Scheduler {
             )
             .count();
         self.session.set_stencil_rows(stencil_rows);
-        let stencil_seqs = stencil.seqs();
+        // The heads of sections about to be placed ride behind the static runs
+        // (`section_heads::ride`): full-sweep members nothing samples from.
+        let adapted = seq_ids
+            .first()
+            .is_some_and(|id| self.session.sequence_adapter(id.0).is_some());
+        let (head_seqs, head_ids) = self.heads_aboard(adapted);
+        let mut stencil_seqs = stencil.seqs();
+        stencil_seqs.extend(&head_seqs);
         let t_wave = std::time::Instant::now();
-        let forwarded = stencil.inputs().and_then(|stencil_inputs| {
+        let inputs = stencil.inputs().and_then(|mut inputs| {
+            for ids in &head_ids {
+                inputs.push(Tensor::new(ids.as_slice(), &Device::Cpu)?.unsqueeze(0)?);
+            }
+            Ok(inputs)
+        });
+        let forwarded = inputs.and_then(|stencil_inputs| {
             self.decode_forward_cobatched(
                 &plan.decode_seqs,
                 &plan.decode_inputs,
@@ -479,6 +492,7 @@ impl Scheduler {
             Ok(l) => l,
             Err(e) => {
                 self.model.abort_verify(&spec_seqs);
+                self.heads_refused(is_step_refusal(&e));
                 // The static runs rode this forward, so its fate is theirs: a
                 // refusal holds their rows for the retry, a fault fails them.
                 let rode: Vec<SequenceId> = seq_ids.iter().copied().chain(stencil.ids()).collect();
@@ -494,6 +508,12 @@ impl Scheduler {
             }
         };
         forward_span.end();
+        if !head_seqs.is_empty() {
+            self.heads_rode();
+            // Its rows are a prompt's: the step teaches the decode-only costs
+            // nothing.
+            self.wave_cobatched = true;
+        }
         // The static runs' rows follow the plan's `[decode | verify]` prefix.
         // Taken now, while the span holds them; the walk reads only the prefix.
         if !stencil.rows.is_empty() {
