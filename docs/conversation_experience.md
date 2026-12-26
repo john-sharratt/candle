@@ -9,7 +9,8 @@ document's records (§2.1) and live proposals (§4) are what this builds on.
 This document is in the knowledge base. It names no battery question, answer or
 answer file, and neither may any task or record made under it.
 
-Figures marked **[E]** are estimates, to be replaced by the pilot's.
+Figures marked **[E]** are estimates, to be replaced by the first
+batch's.
 
 ---
 
@@ -155,7 +156,7 @@ The map cannot ask how parts fit together or why. Zen's model writes these from 
 documents and the map: broad questions, about a subsystem or an idea and not a name.
 
 About two in three tasks come from the map and one in three from the model, to
-start. The pilot's figures move it.
+start. The first batch's figures move it.
 
 ### 5.3 Kept apart from the battery
 
@@ -214,62 +215,117 @@ offered with its connection, so what is brought in comes with its reason.
 - **tombstoned**, if it added nothing. Its records of what was passed over are kept
   with the run first.
 
-## 8. The recursive routine
+## 8. Phase 1.5: the recursive routine
 
 ### 8.1 Where it goes
 
-It is part of **phase 1** of selection (`provenance_selection_v2.md` §4), the scan that
-decides which files are considered at all. Phase 1 matches words with words, so a file
-some hops from the question never becomes a candidate, and no later phase can bring it
-back. In the probe, 29 of the 36 questions with no answer file placed were lost there
-(`calibration_experience.md` §1).
-
-**The first hop is built.** A live reasoning window is scanned against stored reasoning
-windows, and the 32 it most resembles vote for the sections that reasoning used
-(`files/experience_table/by_signature.rs`). It stops after that hop, it runs only for
-reasoning and never for a question, and it joins what it finds beside the phases rather
-than ahead of them.
-
-### 8.2 How it goes
-
-1. **Start** with the question's window, or a reasoning window.
-2. **Scan** it against the content, as today, and against the records of the
-   conversations this reader may draw on (§3).
-3. **Collect** the sections the best-matched records used. They are candidates.
-4. **Step on.** Each matched record was followed by another in its conversation, or by a
-   child. Those records' own stored signatures are the next probes.
-5. **Repeat** from 2 with the new probes.
-6. **Stop** when a hop brings nothing new, when every path's score is under a floor, or
-   at a cap on hops.
-
-**So it follows how earlier reasoning went on, without decoding any.** The next probe is
-already stored, and a hop is one scan with every probe in it. The cap starts at three
-hops; the sweep sets it.
-
-### 8.3 How a path is scored
+**Between phase 1 and phase 2** of selection (`provenance_selection_v2.md` §1). Phase 1
+scans everything and keeps a pool of candidates, 30 to 300 files, strongest first. Phases
+2 and 3 then read that pool closely. Phase 1.5 follows stored conversations to find
+**strong candidates indirectly**, and gives them the places of the pool's **weakest**.
 
 ```
-path = match at each hop, multiplied · decay for each hop
+phase 1     scan all content             → a pool, strong to weak
+phase 1.5   follow stored reasoning      → indirect candidates
+            weakest of the pool out, strongest of these in
+phase 2, 3  read the pool closely        → what is placed
+```
+
+| Why here | |
+|---|---|
+| Phase 1 matches words with words | a file some hops away never becomes a candidate, and no later phase can bring it back. In the probe, 29 of the 36 questions with no answer file placed were lost there (`calibration_experience.md` §1) |
+| The pool keeps its size | phases 2 and 3 cost what they cost now. Phase 1.5 pays only for its own scans |
+| Phase 1 is untouched | with no records, or none that match, the pool passes through as it is |
+| Phase 1's strong finds are a place to start from | §8.2, the second way in |
+
+**One hop of it is built**, in another place. A live reasoning window is scanned against
+stored windows, and the 32 it most resembles vote for the sections that reasoning used
+(`files/experience_table/by_signature.rs`). It runs only for reasoning, after the phases,
+and joins what it finds below what they chose. Phase 1.5 takes its place.
+
+### 8.2 Finding them
+
+**Two ways in:**
+
+- **By the words.** The question's window, or a reasoning window, is scanned against the
+  records of the conversations this reader may draw on (§3). What it matches is reasoning
+  that looked like this.
+- **By the files.** Phase 1's strongest sections are looked up in the records: when
+  reasoning stood on these, what did it need next? This is a table on the host and costs
+  no scan. It works even when no earlier question was worded like this one.
+
+**Then the recursion:**
+
+1. **Collect** what the matched records used. These are indirect candidates.
+2. **Step on.** Each record was followed by another in its conversation, or by a child.
+   Those records' own stored signatures are the next probes, and what they stood on is
+   looked up in turn.
+3. **Repeat** until a hop brings nothing new, every path is under a floor, or a cap on
+   hops is reached. The cap starts at three; the sweep sets it.
+
+It follows how earlier reasoning went on without decoding any. A hop is one scan with
+every probe in it.
+
+**How a path is scored:**
+
+```
+path    = match at each hop, multiplied · decay for each hop
 section = sum over its paths, over the root of how many records point to it
 ```
 
-- **Decay** keeps a near find ahead of a far one unless several paths agree.
-- **The division** is the one the experience table uses: a section every path ends at
-  does not crowd out the one wanted.
-- **A record is stepped through once**, so a circle ends.
-- **Agreement counts by conversation**, not by record (§6).
+- Decay keeps a near find ahead of a far one unless several paths agree.
+- The division is the experience table's: a section every path ends at does not crowd out
+  the one wanted.
+- A record is stepped through once, so a circle ends.
+- Agreement counts by conversation, not by record (§6).
 
-### 8.4 What keeps it from wandering
+### 8.3 Who gives way
 
-- **Later phases still judge, but fairly.** Phases 2 and 3 read a candidate against the
-  question. A file two hops away does not resemble the question, which is why it was
-  missed, so judged that way it would be thrown out again. A candidate found by a hop is
-  judged against **the probe that found it**.
-- **It has seats of its own.** What it finds takes a share of phase 1's candidates and
-  never more, so it cannot push out what the words found. When calibration questions were
-  scanned beside content they outranked the content that answers
-  (`calibration_ranking.md` §8). The share is a dial.
-- **With no records it is today's phase 1**, unchanged.
+A direct score and an indirect one are not the same measure, so "weaker" needs one that
+is. **The records give it: how often a candidate at this score turned out to be used.**
+Each side's scores are read against that, from records outside the question's own tree,
+and both become a chance of being needed.
+
+Then:
+
+1. **The head is kept.** The strongest direct candidates are never dropped, however strong
+   the indirect ones are.
+2. **Found both ways is stronger.** A weak direct candidate that the recursion also reaches
+   moves up and is not dropped. This may be worth more than the swaps: it picks out which
+   of the weak ones to believe.
+3. **The rest is a swap.** The weakest direct candidate gives its place to the strongest
+   indirect one, while the second's chance is higher by a margin.
+4. **To a limit.** At most a share of the pool is replaced.
+
+| Dial | What it does |
+|---|---|
+| The head | how much of the pool is safe |
+| The margin | how much better an indirect candidate must be |
+| The share | how much of the pool can turn over |
+| Hops, decay, floor | how far it goes |
+
+If no records say how good a score is, nothing is swapped. The dials have no values here;
+§9 finds them.
+
+**What a swap risks.** The one dropped may have been the answer. In phase 1 as measured,
+84% of questions have an answer in the top 300 and 93% in the top 1,000, so weak places do
+hold answers. Every trial therefore counts **what was lost** beside what was gained (§9.2).
+
+### 8.4 Read fairly afterwards
+
+**Phases 2 and 3 judge a file against the question, and an indirect file does not resemble
+the question.** That is why phase 1 missed it. Judged so, it would be thrown out as soon as
+it was let in, and phase 1.5 would do nothing.
+
+So an indirect candidate is read against **the probe that found it**: the stored reasoning
+one step before it was used. Its scores are standardised among the others found so, and it
+carries its path's chance with it into the final order.
+
+This needs the later phases to read more than one probe in a pass. The stored signature is
+enough for the locks. Phases 2b and 3 read the question's own keys and queries off the live
+slot, and a record holds none, so either they read an indirect candidate by its locks
+alone, or a record keeps its keys as well. **To be settled before the record is fixed
+(§4), since it decides what is kept.**
 
 Each candidate keeps the path that brought it, so a wrong one can be traced to its hop.
 
@@ -296,17 +352,23 @@ and records arrive from the first conversation on.
 
 ### 9.2 What is measured
 
-For each record: of what was used, and of what a tool had to find, how much the routine
-offers, by hops. Beside it, how many candidates that took, how many were passed over, and
-the time of the scans.
+For each record, over a pool of the same size:
+
+- **gained:** used, or found by a tool, and in the pool only because of phase 1.5, by hops;
+- **lost:** used, and dropped to make room;
+- **moved up:** weak in phase 1, used, and kept because it was found both ways;
+- the time of the scans and lookups.
+
+A setting that gains less than it loses is refused, whatever else it does.
 
 | Compared | Tells |
 |---|---|
 | Phase 1 today | the floor |
-| One hop | what stored reasoning adds |
+| One hop, by words; by files; by both | what stored reasoning adds, and which way in earns it |
 | Two and three hops | what the recursion adds |
-| The same number of sections by the map alone | whether the conversations earn their cost |
-| The same number at random from the same folders | that a gain is not just more candidates |
+| The same swaps, chosen by the map alone | whether the conversations earn their cost |
+| The same swaps, at random from the same folders | that a gain is not only turning the pool over |
+| A pool larger by as much, with nothing dropped | whether the swap is needed at all |
 
 **What this cannot see.** The records come from conversations led by today's selection,
 so a routine that would have led the reasoning elsewhere is scored on a path it would
@@ -322,7 +384,7 @@ routine that wins here is then tried live.
 | 3 | The map, and selection asked for each edge | nothing; built beside 1 |
 | 4 | A first batch of about ten trees, checked for anything the record lacks | 1, 2, 3 |
 | 5 | The conversations go on, in mixed order | 4 |
-| 6 | The recursive routine, built and tuned on snapshots | about ten trees; beside 5 |
+| 6 | Phase 1.5, built and tuned on snapshots | about ten trees; beside 5 |
 | 7 | The routine live, then the light battery on the marked set | 5 and 6 |
 
 **Step 4 is the one gate not to skip.** A field missing from the record is missing from
@@ -360,7 +422,8 @@ records stay good, and it can follow.
 - **Does a hop step to the next record alone**, or to every later one in its
   conversation, weaker as they get further? The first is cleaner. The second reaches
   further for one scan.
-- **Does the question's own window take part from the first reading?** That scan is on
-  the way to the first token, so its hops add to the wait.
+- **Does phase 1.5 run at the first reading?** That is where files are lost, and it is on
+  the way to the first token, so its hops add to the wait. Proposed: yes, and measured.
+- **What does a record keep for phases 2b and 3** (§8.4): nothing, or its keys?
 - **What happens to the per-section runs** already built: removed, or kept for sections
   no walk reaches?
