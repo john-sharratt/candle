@@ -540,8 +540,7 @@ For a content token `t` (query) and a question token `j` (key), at layer `l` and
 >
 > **In production** (§9.10, the sweep of §10.1): T = 8 (`lse ×8`), L47's heads alone, every
 > question key's density averaged, standardised across the shortlist, joined with phase 1's
-> score at weight 0.5 and the sum's z cut at **τ = 0**, which keeps about half the shortlist —
-> and phase 1's best **30** beside them, whatever phase 2 read (`CUT_SPARES`, §6.6).
+> score at weight 0.5 and the sum's z cut at **τ = 0**, which keeps about half the shortlist.
 
 The reading that worked for forward attention was **per key, hard, and free of length**
 (attention §3, §3.1). Mirrored, for question key `j` and file `f`, over the file's content
@@ -675,11 +674,18 @@ window attended to. Errors are with a conversation the unit.
 | none | 16.6% | +7.7 ± 1.8 | 65% | 47.4 | 178,594 |
 | at 0, phase 1's best 10 spared | 10.6% | +1.7 ± 1.0 | 96% | 25.7 | 177,236 |
 | at 0, phase 1's best 20 spared | 13.2% | +4.3 ± 1.4 | 89% | 29.8 | 177,606 |
-| **at 0, phase 1's best 30 spared** | **15.3%** | **+6.4 ± 1.7** | **80%** | 35.0 | 177,975 |
+| at 0, phase 1's best 30 spared | 15.3% | +6.4 ± 1.7 | 80% | 35.0 | 177,975 |
 
 Sparing phase 1's best 30 gains what a cut at −1 does and keeps more of the depth.
 Chosen on those 49, it was read again on the eight conversations that ended after, 55 windows:
 26.6% opened against 18.8%, **+7.8 ± 2.7**, with 85% of the depth.
+
+**It is not in production: the answers were no better.** Sparing 30 ran as the battery's C1 and was
+stopped after 54 questions: 51.4% recall against 56.9% for the three earlier runs of the same
+questions with none spared (−5.5 ± 3.4). Part of one run settles nothing, but it leans the wrong
+way. What a conversation goes on to open is not, alone, a measure to choose a setting by.
+`CUT_SPARES`
+is 0.
 
 ## 7. Fusion
 
@@ -690,7 +696,7 @@ and no device-side ranking. The host reads back each phase's raw readings and co
   candidates, the exact value weighted 2, the best 50 (`exact::joined_scores`);
 - **the cut**: the reverse score and phase 1's joined score, each standardised over the
   shortlist, the joined weighted 0.5, the sum standardised again and cut at 0
-  (`formulas::cut_scores`), phase 1's best 30 kept whatever they read;
+  (`formulas::cut_scores`);
 - **the order**: the forward score, plus the cut score weighted 0.5, less the file's size (its
   tokens' log) weighted 0.5, each standardised over the kept files (`formulas::order_scores`);
 - **the fill**: sections placed in that order, in rounds, into the budget

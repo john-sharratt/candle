@@ -1,9 +1,9 @@
 # Learning selection from conversations
 
-Status: **built up to the choice of an arm** (2026-12-27). The record, the marker, the
-rule, the windows kept whole, the map's tasks, the replay and the arms' harness are built,
-and a first set is running. The walk is in selection for a conversation held to a set
-(`experience.draws`), and for no other until an arm has won (§8.6). It changes how
+Status: **parked** (2026-12-27), built up to the choice of an arm. The record, the marker, the
+rule, the windows kept whole, the map's tasks, the replay and the arms' harness are built. A set
+of 57 conversations was gathered; no arm has won on it (§8.7). The walk is in selection for a
+conversation held to a set (`experience.draws`), and for no other. It changes how
 `docs/calibration_experience.md` gathers experience: instead of a run for each
 section's questions, a few hundred ordinary conversations chosen to walk the
 connections selection misses, and after them every conversation held. That
@@ -449,7 +449,7 @@ has one path.
   what to watch as conversations accumulate, and it can be read before any arm is scored.
 - **The question's cut was the loss within reach.** Of the needed files phase 1 had already
   listed, phase 2 threw out near half. Sparing phase 1's best 30 is worth 6.4 ± 1.7 points of
-  what was opened, and 7.8 ± 2.7 on eight later conversations. It is in production
+  what was opened, but the battery's answers were no better for it, and it is not in production
   (`docs/provenance_selection_v2.md` §6.6).
 - **What a walk finds must be spared too.** Needed files put into the pool by hand are kept
   7% of the time by the cut, and 99% spared it. So arm **B3** is the design.
