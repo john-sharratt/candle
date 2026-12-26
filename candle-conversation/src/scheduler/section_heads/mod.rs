@@ -44,10 +44,6 @@ pub(super) use runs::HeadRuns;
 pub use spans::AnchorRead;
 pub(super) use store::{HeadStore, PlacedHeads};
 
-/// The lowest KV layers a head is computed on: every one the 35B's trunk
-/// reads. Its eleventh is the drafter's own.
-pub(super) const HEAD_KV_LAYERS: usize = 10;
-
 /// How long after a layout last asked after a slot's heads they are still
 /// needed, idle or not: longer than a turn is laid out again or admitted in.
 pub(super) const HEADS_REST: Duration = Duration::from_secs(60);

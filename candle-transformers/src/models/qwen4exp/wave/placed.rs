@@ -19,7 +19,7 @@ use crate::models::prefill_utils::SharedRows;
 use crate::models::qwen4exp::indexer::select_shared;
 
 /// One placed sequence of a wave.
-pub(in super::super) struct PlacedSpan {
+pub struct PlacedSpan {
     /// Its place among the wave's sequences.
     pub at: usize,
     pub seq: usize,
@@ -70,7 +70,7 @@ impl Qwen4ExpBatched {
     /// of `h`, over `cache` and `index`, that layer's of its sequence. `runs` is the
     /// slot's positions against its tokens.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn placed_attention<'w>(
+    pub(in super::super) fn placed_attention<'w>(
         &self,
         layer: &Qwen4ExpAttentionLayer<'_>,
         (indexer, ratio): (&IndexerWeights, usize),

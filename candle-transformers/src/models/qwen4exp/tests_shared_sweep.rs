@@ -7,7 +7,7 @@ mod tests {
     use std::time::Instant;
 
     use candle::{DType, Device, Result, Tensor};
-    use candle_nn::kv_cache::CHUNK_SIZE;
+    use candle_nn::kv_cache::{SealedChunk, SealedSequence, CHUNK_SIZE};
 
     use super::super::tests_gate::tests::{tokenizer_json, uncensored_pack};
     use super::super::{Qwen4ExpBatched, Qwen4ExpGpu};
@@ -18,8 +18,10 @@ mod tests {
     use crate::models::prefill_utils::SharedRow;
     use crate::models::wave_driver::WaveSweep;
 
-    /// The layers a sweep runs: all but the last, which the head follows.
-    const LAYERS: usize = 39;
+    /// The layers a sweep runs: all, the draft head behind them.
+    const LAYERS: usize = 40;
+    /// Tokens left empty ahead of a pass's first row in its first chunk.
+    const LEAD: usize = 20;
     const TEXT: &str = include_str!("wave/wave_sweep.rs");
 
     fn prefill(
@@ -82,12 +84,41 @@ mod tests {
         rows: &[SharedRow],
         ids: &[u32],
     ) -> Result<()> {
-        let (_, kv) = model.kv_layer_range(0, LAYERS);
-        for r in rows {
-            for backing in &session.backings()[..kv] {
-                let open = backing.open_chunks(r.len)?;
-                let (from, to) = (r.token / CHUNK_SIZE, r.end() / CHUNK_SIZE);
-                backing.splice_sequence_blocks(seq, from, to, &open)?;
+        // One chunk after another whatever row they are of, from inside the first, so a
+        // row's slices start and end inside chunks.
+        let all: usize = rows.iter().map(|r| r.len).sum();
+        for backing in session.backings() {
+            let open = backing.open_chunks(LEAD + all)?;
+            let mut at = LEAD;
+            for r in rows {
+                let mut slices = Vec::new();
+                let end = at + r.len;
+                while at < end {
+                    let from = at % CHUNK_SIZE;
+                    let len = (CHUNK_SIZE - from).min(end - at);
+                    slices.push(SealedChunk {
+                        offset: from as u16,
+                        token_count: len as u16,
+                        ..open.chunks[at / CHUNK_SIZE].clone()
+                    });
+                    at += len;
+                }
+                let row = SealedSequence {
+                    chunks: slices,
+                    token_count: r.len,
+                    ..open.clone()
+                };
+                // The blocks its tokens are now in: the ones before it may be more.
+                let mut held = 0;
+                let mut blocks = Vec::new();
+                for (i, c) in backing.record_turn(seq)?.chunks.iter().enumerate() {
+                    if held >= r.token && held < r.end() {
+                        blocks.push(i);
+                    }
+                    held += usize::from(c.token_count);
+                }
+                let (from, to) = (blocks[0], blocks[blocks.len() - 1] + 1);
+                backing.splice_sequence_blocks(seq, from, to, &row)?;
             }
         }
         session.trim_empty_tail_chunks(seq)?;
@@ -101,7 +132,6 @@ mod tests {
         let n = input.len();
         let input = Tensor::from_vec(input, (1, n), &Device::Cpu)?;
         session.place_prefill(seq, rows.to_vec())?;
-        let mut residual = model.claim_residual(session, n)?;
         let ran = model.forward_wave(
             session,
             &[],
@@ -112,7 +142,7 @@ mod tests {
             &[],
             0,
             LAYERS,
-            Some(&mut residual),
+            None,
         );
         session.prefill_landed(seq);
         ran.map(drop)

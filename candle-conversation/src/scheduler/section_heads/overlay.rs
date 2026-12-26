@@ -3,8 +3,8 @@
 //!
 //! The live rows of a pass stand in chunks filled one after another, whatever sections
 //! they are of. A section takes slices of them where its live tokens are, and slices of
-//! its sealed chunks around them. Every layer of a slot is cut alike, those read as
-//! sealed too: they share one position map.
+//! its sealed chunks around them. Every layer of a slot is cut alike: they share one
+//! position map, which names where in its chunk each token is.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -129,9 +129,8 @@ fn sequence(of: &SealedSequence, chunks: Vec<SealedChunk>) -> SealedSequence {
     }
 }
 
-/// `sealed`, a section's layers, with `live`, rows of its lowest layers, where `spans`
-/// say; a layer above them keeps its sealed rows there, cut the same. Without `bodies`,
-/// the live tokens alone.
+/// `sealed`, a section's layers, with `live`, rows of each, where `spans` say. Without
+/// `bodies`, the live tokens alone. A section with nothing live is given none.
 pub(super) fn laid(
     sealed: &[SealedSequence],
     live: &[SealedSequence],
@@ -141,7 +140,7 @@ pub(super) fn laid(
     let Some(first) = sealed.first() else {
         return Ok(Vec::new());
     };
-    if live.len() > sealed.len() {
+    if live.len() != sealed.len() && !(live.is_empty() && spans.is_empty()) {
         return Err(format!(
             "live rows on {} layers of a section sealed on {}",
             live.len(),
@@ -261,38 +260,30 @@ mod tests {
     fn a_section_is_cut_at_every_edge() {
         own_device_frees();
         let sealed = [layer(100, &[32, 32, 20]), layer(200, &[32, 32, 20])];
-        let live = [part(&[layer(900, &[32, 32, 32])], &(12..57)).remove(0)];
+        let open = [layer(900, &[32, 32, 32]), layer(800, &[32, 32, 32])];
+        let live = part(&open, &(12..57));
         let out = laid(&sealed, &live, &[0..40, 70..75], true).unwrap();
-        assert_eq!(
-            read(&out[0]),
+        let cut = |live: i64, sealed: i64| {
             [
-                (900, 12, 20),
-                (901, 0, 12),
-                (901, 12, 8),
-                (101, 8, 24),
-                (102, 0, 6),
-                (901, 20, 5),
-                (102, 11, 9),
+                (live, 12, 20),
+                (live + 1, 0, 12),
+                (live + 1, 12, 8),
+                (sealed + 1, 8, 24),
+                (sealed + 2, 0, 6),
+                (live + 1, 20, 5),
+                (sealed + 2, 11, 9),
             ]
-        );
-        assert_eq!(
-            read(&out[1]),
-            [
-                (200, 0, 20),
-                (200, 20, 12),
-                (201, 0, 8),
-                (201, 8, 24),
-                (202, 0, 6),
-                (202, 6, 5),
-                (202, 11, 9),
-            ]
-        );
+        };
+        assert_eq!(read(&out[0]), cut(900, 100));
+        assert_eq!(read(&out[1]), cut(800, 200));
+        // Cut alike on every layer: a slot has one position map.
+        assert!(reconcile_sealed_prefix(&out).is_none());
         assert_eq!((out[0].token_count, out[1].token_count), (84, 84));
         let bare = laid(&sealed, &live, &[0..40, 70..75], false).unwrap();
         assert_eq!(bare[0].token_count, 45);
-        // Rows that do not fill the spans, or on more layers than are sealed.
+        // Rows that do not fill the spans, or not on every layer.
         assert!(laid(&sealed, &live, &[0..40], true).is_err());
-        assert!(laid(&sealed[..1], &sealed, &[0..84], true).is_err());
+        assert!(laid(&sealed, &live[..1], &[0..40, 70..75], true).is_err());
         // Nothing live is the section as it was sealed.
         let same = laid(&sealed, &[], &[], true).unwrap();
         assert_eq!(read(&same[1]), read(&sealed[1]));

@@ -331,13 +331,18 @@ impl WaveSweep for Qwen4ExpBatched {
                 let mut rows_q = pre_q[..n_ordinary].to_vec();
                 let mut rows_at = pre_off[..n_ordinary].to_vec();
                 let mut seen = positions.clone();
-                let (mut placed_bytes, mut placed_headers) = (0, 0);
+                let (mut placed_bytes, mut placed_layer) = (0, 0);
                 for (i, places) in places.iter().enumerate() {
                     rows_q.extend(places.iter().map(|p| p.len));
                     rows_at.extend(places.iter().map(|p| p.token));
                     let tokens = places.iter().map(|p| p.len).sum();
                     placed_bytes += SharedRows::table_bytes(places.len(), tokens);
-                    placed_headers += SharedRows::header_bytes(places.len());
+                    placed_layer += SharedRows::layer_bytes(
+                        places,
+                        geometry.n_head,
+                        geometry.n_kv_head,
+                        geometry.head_dim,
+                    );
                     let deepest = places.iter().map(|p| p.position + p.len).max();
                     let of = n_decode + n_ordinary + i;
                     seen[of] = deepest.unwrap_or(0).saturating_sub(q_lens[of]);
@@ -353,7 +358,7 @@ impl WaveSweep for Qwen4ExpBatched {
                     // when it reads the logits there.
                     accept_rows: if accept_in_place { scored_rows } else { 0 },
                     stencil_rows,
-                    qsa_bytes: placed_headers
+                    qsa_bytes: placed_layer
                         + self.wave_qsa_bytes(seq_ids, &q_lens, &seen, layer_start, layer_end)?,
                     // The prefill launch's carve: up to one key chunk of each
                     // bulk chunk's sequence, and the carry beside it.

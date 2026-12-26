@@ -39,7 +39,7 @@ use serde::{Deserialize, Serialize};
 use super::builders::turn_projection;
 use super::sealed_fresh::{opening_selection, placeable_records, seed_paths, MAX_TOKENS};
 use super::sealed_fresh_reseal::member_texts;
-use super::{InferenceState, ZendSession};
+use super::{timeline_for, InferenceState, ZendSession};
 use crate::files::lead::lead_of;
 use crate::files::section_header::{about, header, named_header};
 use crate::files::section_summary::{Length, Summariser};
@@ -316,6 +316,19 @@ impl ZendSession {
             placed: placed.iter().map(|r| r.path.clone()).collect(),
             answers: answers?,
         })
+    }
+}
+
+impl ZendSession {
+    /// Read `anchors` live in `conv_id`'s conversation, from its next layout on; every
+    /// other goes on as it was.
+    pub fn read_anchors(&self, conv_id: &str, anchors: Anchors) -> anyhow::Result<()> {
+        let state = self.loaded().context("the model is not loaded")?;
+        let timeline = timeline_for(conv_id);
+        state
+            .base_conv
+            .read_collection_behind_prompt(FILES_COLLECTION, anchors.read(), Some(timeline))
+            .map_err(|e| anyhow::anyhow!("setting what is read live: {e}"))
     }
 }
 

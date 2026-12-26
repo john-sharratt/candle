@@ -26,7 +26,7 @@ pub(in super::super) type PlacedHeads = HashMap<SectionId, HeadKey>;
 pub(super) const UNPLACED_BYTES: u64 = 512 << 20;
 
 struct Head {
-    /// Live rows of the lowest layers, layer `i` the head's KV layer `i`.
+    /// Its live rows, a sequence a KV layer.
     layers: Vec<SealedSequence>,
     /// The section's tokens they are, in order.
     spans: Vec<Range<usize>>,
@@ -209,7 +209,8 @@ mod tests {
             location: ArenaLocation::Gpu,
         };
         let mut s = HeadStore::default();
-        s.insert(HeadKey(1), vec![layer(900, &[32])], vec![0..32]);
+        let live = vec![layer(900, &[32]), layer(800, &[32])];
+        s.insert(HeadKey(1), live, vec![0..32]);
         let sealed = Arc::new(vec![layer(1, &[32, 5]), layer(9, &[32, 5, 0])]);
         let out = s.over(HeadKey(1), &sealed).unwrap();
         let read = |l: &SealedSequence| -> Vec<(i64, u16)> {
@@ -219,7 +220,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(read(&out[0]), [(900, 32), (2, 5)]);
-        assert_eq!(read(&out[1]), [(9, 32), (10, 5)]);
+        assert_eq!(read(&out[1]), [(800, 32), (10, 5)]);
     }
 
     /// **The store is a holder a compaction reaches.**

@@ -157,8 +157,9 @@ the slot        live(knot) sealed(body) sealed(body) live(fence) sealed(body)
 
 - **Exactly the anchor's tokens are live.** The sealed chunk under a fence becomes the
   slice before it and the slice after it. Nothing of a body is computed again.
-- **Every layer is cut alike**, those read as sealed too, at every edge any layer has:
-  a slot's layers share one position map.
+- **Every layer is cut alike**, and every layer's live tokens are live, the drafter's
+  own among them: a slot's layers share one position map, which names where in its chunk
+  each token is. A layer that kept its sealed rows would hold them elsewhere in theirs.
 - **The chunks are quantized whole, before they are sliced**, in the gap a pass's
   headers are today. No chunk is ever written through one slice while another is
   quantized.
@@ -436,8 +437,3 @@ not at this one.
 2. **It is fast**: an opening and an entry timed on the card, beside today's headers.
 3. **It reads better**: the battery, beside today's headers. Production changes when it
    does, and what §6 lists goes with it.
-
-## 10. Open questions
-
-- Does the drafter need live anchors? Its own K/V layer reads the sealed rows, as it
-  does today.
