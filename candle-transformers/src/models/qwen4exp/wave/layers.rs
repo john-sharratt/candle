@@ -1111,6 +1111,7 @@ impl Qwen4ExpBatched {
                     prefill: &prefill,
                     spans: &spans,
                     grown: (n_grow, ordinary_rows),
+                    placed: &placed,
                     offsets_all: &offsets_all,
                     token_runs: &token_runs,
                     index_rope: &index_rope,

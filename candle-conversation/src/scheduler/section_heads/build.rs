@@ -28,14 +28,14 @@ use super::runs::{Run, IDLE_RUNS, RUN_SECTIONS};
 use super::spans::{live_spans, AnchorRead};
 use super::store::{PlacedHeads, UNPLACED_BYTES};
 use super::times::ReadPart;
-use super::{HEADS_REST, HEAD_KV_LAYERS};
+use super::HEADS_REST;
 use crate::files::files_owner;
 use crate::files::names::chunk_name;
 use crate::persistence::streams::StreamId;
 use crate::projection::SubstrateRef;
 
 /// The conversations read another way that are remembered.
-const OWN_ROOTS: usize = 16;
+const OWN_ROOTS: usize = 64;
 
 /// What the knowledge base's range is read behind on one substrate: the prompt
 /// before it as its members are sealed behind it, the recurrent state that
@@ -232,15 +232,6 @@ impl Scheduler {
                     .find(|(s, _)| s.is(conversation))
                     .map(|(_, r)| r)
             })
-    }
-
-    /// The model layers `[0, end)` that write the head's KV layers, and how
-    /// many KV layers it has: [`HEAD_KV_LAYERS`], or all of a smaller stack's.
-    pub(super) fn head_layers(&self) -> (usize, usize) {
-        let props = self.model.model_core_properties();
-        let kv = HEAD_KV_LAYERS.min(self.session.num_layers());
-        let end = props.capture_first + (kv - 1) * props.capture_step + 1;
-        (kv, end.min(self.model.num_layers()))
     }
 
     /// Give every knowledge-base section `segments` places on `slot` its head,

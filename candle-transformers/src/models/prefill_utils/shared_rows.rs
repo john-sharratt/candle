@@ -172,9 +172,31 @@ impl SharedRows {
         words(rows + 1) + 2 * words(rows) + 2 * words(tokens)
     }
 
-    /// What a layer's headers for `rows` rows carve on its attention's span.
-    pub fn header_bytes(rows: usize) -> usize {
-        (rows * SLOT_HEADER_BYTES).next_multiple_of(BUMP_ALIGNMENT)
+    /// What a layer carves on its attention's span for `rows` beside an ordinary
+    /// prefill of as many tokens: the headers, and the launch that writes, its context
+    /// and its stage as wide as the one that reads.
+    pub fn layer_bytes(
+        rows: &[SharedRow],
+        n_head: usize,
+        n_kv_head: usize,
+        head_dim: usize,
+    ) -> usize {
+        let of = |f: fn(&SharedRow) -> usize| rows.iter().map(f).collect::<Vec<_>>();
+        let (lens, ahead) = (of(|r| r.len), of(|r| r.token));
+        let tokens: usize = lens.iter().sum();
+        let stage = PrefillKvStageLayout::new(
+            &lens,
+            &ahead,
+            n_head,
+            n_kv_head,
+            head_dim,
+            PrefillLaunchBounds::PRODUCTION,
+        );
+        let context = tokens * n_head * head_dim * DType::BF16.size_in_bytes();
+        [rows.len() * SLOT_HEADER_BYTES, context, stage.bytes()]
+            .iter()
+            .map(|b| b.next_multiple_of(BUMP_ALIGNMENT))
+            .sum()
     }
 
     /// Write the rows' `k` and `v` into `cache`'s slot, a layer of the one these

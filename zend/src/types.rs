@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use crate::experience::ExperienceAsk;
 use crate::retrieval_dials::RetrievalDials;
+use crate::session::scaffold_trial::Anchors;
 
 // ── Roles ─────────────────────────────────────────────────────────────────────
 
@@ -238,6 +239,11 @@ pub struct ChatCompletionRequest {
     /// kept: a conversation that has begun takes neither.
     #[serde(default)]
     pub experience: Option<ExperienceAsk>,
+    /// What is read live of the knowledge base's sections in this conversation, in
+    /// place of what every other reads (`docs/knots_and_twigs.md` §9): a measurement's
+    /// own, named with its first turn.
+    #[serde(default)]
+    pub anchors: Option<Anchors>,
 }
 
 /// The request's `response_format`.

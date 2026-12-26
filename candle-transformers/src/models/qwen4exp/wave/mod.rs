@@ -303,7 +303,7 @@ mod experts;
 mod layers;
 mod model_core;
 #[cfg(feature = "cuda")]
-mod placed;
+pub(super) mod placed;
 mod positional;
 #[cfg(test)]
 mod pricing;

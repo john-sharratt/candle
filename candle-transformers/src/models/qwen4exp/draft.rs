@@ -60,6 +60,7 @@ use super::mtp::MtpHead;
 use super::prefill_groups::PrefillGroup;
 use super::spec::SpecCapture;
 use super::sum_scale::ACT_SUM_SCALE;
+use super::wave::placed::PlacedSpan;
 use super::wave::Qwen4ExpBatched;
 use crate::models::batched_inference::BatchedInferenceSession;
 use crate::models::batched_inference::ManagedBatchedModel;
@@ -108,10 +109,11 @@ pub struct HeadWave<'a> {
     pub prefill: &'a [PrefillGroup<'a>],
     /// Where each sequence's rows sit in the packed buffer.
     pub spans: &'a [SeqSpan],
-    /// How many of the spans, and of the rows, write past their sequences' ends. The
-    /// rest stand inside slots whose rows at the head's layer are the stored ones:
-    /// the head writes nothing there.
+    /// How many of the spans, and of the rows, write past their sequences' ends: the
+    /// rest stand inside their slots.
     pub grown: (usize, usize),
+    /// Those that do.
+    pub placed: &'a [PlacedSpan],
     /// Every row's sequence position, decode rows then prefill rows.
     pub offsets_all: &'a [usize],
     /// Each span's slot position runs, for a prefill span; `None` for a decode
@@ -309,6 +311,28 @@ impl Qwen4ExpBatched {
                 &g.params,
                 w.kv_layer,
                 sel.as_ref(),
+                head_wave.as_ref(),
+            )?;
+        }
+        for p in w.placed {
+            let index = idx_map
+                .get(&p.seq)
+                .and_then(|c| c.get(w.kv_layer))
+                .ok_or_else(|| {
+                    candle::Error::Msg(format!(
+                        "qwen4exp head: sequence {} has no index for a placed prefill",
+                        p.seq
+                    ))
+                })?;
+            self.placed_attention(
+                &alayer,
+                (indexer, *compress_ratio),
+                p,
+                &h,
+                &mut *cache_refs[p.at],
+                index,
+                w.token_runs[p.at].as_deref(),
+                w.generation,
                 head_wave.as_ref(),
             )?;
         }

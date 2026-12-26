@@ -129,7 +129,6 @@ impl Scheduler {
     /// are, and give the run's next prefill its places.
     pub(super) fn lay_pass(&mut self, lane: &Lane, riding: Vec<Riding>) -> Result<Boarded, Unmade> {
         let seq = lane.run.seq.0;
-        let (kv_layers, _) = self.head_layers();
         let bodies = lane.read_as.bodies();
         self.close_run(lane.run.seq)?;
         let boarded = Boarded {
@@ -146,7 +145,9 @@ impl Scheduler {
                 .collect(),
             riding,
         };
-        let open: Vec<SealedSequence> = self.session.backings()[..kv_layers]
+        let open: Vec<SealedSequence> = self
+            .session
+            .backings()
             .iter()
             .map(|b| b.open_chunks(boarded.ids.len()))
             .collect::<candle::Result<_>>()?;
@@ -207,7 +208,7 @@ impl Scheduler {
     /// One pass over the sections each lane has `riding`.
     fn read_pass(&mut self, lanes: &mut [Lane], riding: Vec<Vec<Riding>>) -> Result<(), Unmade> {
         let began = Instant::now();
-        let (_, layer_end) = self.head_layers();
+        let layer_end = self.model.num_layers();
         let mut boarded = Vec::with_capacity(lanes.len());
         let (mut seqs, mut inputs, mut rows) = (Vec::new(), Vec::new(), 0);
         for (lane, riding) in lanes.iter().zip(riding) {
@@ -224,7 +225,6 @@ impl Scheduler {
             boarded.push(b);
         }
         if rows > 0 {
-            let mut residual = self.model.claim_residual(&self.session, rows)?;
             self.head_runs.times.since(ReadPart::Lay, began);
             let began = Instant::now();
             let ran = self.model.forward_wave(
@@ -237,7 +237,7 @@ impl Scheduler {
                 &[],
                 0,
                 layer_end,
-                Some(&mut residual),
+                None,
             );
             for &seq in &seqs {
                 self.session.prefill_landed(seq);
@@ -258,7 +258,6 @@ impl Scheduler {
     pub(super) fn keep_read(&mut self, lane: &mut Lane, b: Boarded) -> Result<(), Unmade> {
         let began = Instant::now();
         let seq = lane.run.seq.0;
-        let (kv_layers, _) = self.head_layers();
         let bodies = lane.read_as.bodies();
         self.close_run(lane.run.seq)?;
         // Which of the blocks laid are live, section by section. Read off the run and
@@ -274,8 +273,8 @@ impl Scheduler {
             live.extend(at.iter().map(|p| p.live.is_some()).filter(|&l| bodies || l));
             cut.push((live.len() - from, stored));
         }
-        let mut rows: Vec<SealedSequence> = Vec::with_capacity(kv_layers);
-        for backing in &self.session.backings()[..kv_layers] {
+        let mut rows: Vec<SealedSequence> = Vec::with_capacity(self.session.num_layers());
+        for backing in self.session.backings() {
             let mut laid = backing.record_turn_blocks(seq, b.first, b.first + live.len())?;
             let chunks = whole(
                 std::mem::take(&mut laid.chunks)
@@ -371,26 +370,17 @@ impl Scheduler {
         Ok(())
     }
 
-    /// `rows`, the lowest layers' live rows of a pass, quantized at `level`, every layer
-    /// in one gap waited for once. What the ground cannot cover stays native, read as
-    /// any native chunk is.
+    /// `rows`, a pass's live rows, quantized at `level`, every layer in one gap waited for
+    /// once. What the ground cannot cover stays native, read as any native chunk is.
     fn quantized(
         &mut self,
         level: u8,
         mut rows: Vec<SealedSequence>,
     ) -> Result<Vec<SealedSequence>, ConversationError> {
-        let Some(of) = rows.first().filter(|r| !r.chunks.is_empty()) else {
+        if rows.first().is_none_or(|r| r.chunks.is_empty()) {
             return Ok(rows);
-        };
+        }
         let policy = CompressionPolicy::new(level);
-        let kv_layers = rows.len();
-        // Nothing on the layers above.
-        let none = SealedSequence {
-            chunks: Vec::new(),
-            token_count: 0,
-            ..of.clone()
-        };
-        rows.resize(self.session.num_layers(), none);
         let began = Instant::now();
         while let Some(done) = self
             .session
@@ -405,7 +395,6 @@ impl Scheduler {
             }
         }
         self.kv_gap.spent(began.elapsed());
-        rows.truncate(kv_layers);
         Ok(rows)
     }
 }

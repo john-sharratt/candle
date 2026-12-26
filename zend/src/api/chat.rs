@@ -156,6 +156,7 @@ pub async fn completions(
     let delete_after_idle_min = req.delete_after_idle_min;
     let conv_id = req.conv_id;
     let experience = req.experience;
+    let anchors = req.anchors;
     let force_hires = req.force_high_resolution;
     let assistant_prefill = req.assistant_prefill;
     let lossless_kv = req.lossless_kv;
@@ -279,6 +280,11 @@ pub async fn completions(
         if let Some(ask) = &experience {
             if let Err(why) = session.record_experience(&conv_id, ask) {
                 return invalid_request("experience", &why);
+            }
+        }
+        if let Some(anchors) = anchors {
+            if let Err(e) = session.read_anchors(&conv_id, anchors) {
+                return invalid_request("anchors", &format!("{e:#}"));
             }
         }
         // The turn's operations tools read the cluster as whoever sent it
