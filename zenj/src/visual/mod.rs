@@ -6,14 +6,17 @@
 //!
 //! | Module | |
 //! |---|---|
-//! | [`playing`] | the decks' tracks' sounds, looked up off the render thread |
+//! | [`playing`] | the decks' tracks, looked up off the render thread |
 //! | [`mix`] | what the room hears of them, through the mixer |
+//! | [`moment`] | the section the music is in, how hard it hits, its key's colour and its genre |
 //! | [`tone`] | the bands made into the samples the scenes read |
 //!
-//! The house's lights read the same two things: each section of the map they
-//! are given is as strong as its beats are ([`crate::lights::feed`]), and
-//! their reactions are the same mixer's moves ([`crate::lights::react`]).
+//! The house's lights read the same things: each section of the map they are
+//! given is as strong as it is here ([`crate::music::feel`]), its key's colour
+//! is the same, and their reactions are the same mixer's moves
+//! ([`crate::lights::react`]).
 
 pub mod mix;
+pub mod moment;
 pub mod playing;
 pub mod tone;

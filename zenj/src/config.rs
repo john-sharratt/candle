@@ -103,16 +103,19 @@ pub struct ScreenCfg {
     /// scenes lead the beat by.
     #[serde(default)]
     pub latency_ms: f64,
-    /// The pixels at the monitor's left kept clear of it, for the decks: none,
-    /// and it is the whole monitor's.
+    /// Whether it shares the monitor with the decks: rekordbox has its left
+    /// half and the scenes its right. Not said, and they have the whole of it.
     #[serde(default)]
-    pub clear_left: u32,
+    pub beside_decks: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ScreensCfg {
     /// The MilkDrop presets the scenes are drawn from.
     pub presets: PathBuf,
+    /// The scenes' list, `zenj/kb/nye/scenes.tsv`: the presets fit to be
+    /// shown, and what each looks like.
+    pub list: PathBuf,
     /// The pictures some of them draw with, by name.
     pub textures: PathBuf,
     pub outputs: Vec<ScreenCfg>,

@@ -1,0 +1,188 @@
+//! Which scene suits the music now (§8), chosen as it plays from what is known
+//! of the music and measured of the scenes, with nothing written ahead for any
+//! song:
+//!
+//! - **how lively** ([`Scene::lively`]) against how hard the section hits: a
+//!   drop has the scenes that move and strike the most, a breakdown the calm,
+//!   dark ones. It weighs the most;
+//! - **its colour** against the key's, the same colour the house's lights take
+//!   from it, for a scene that is of one colour;
+//! - **its pulse**, in a build or a chorus, which are felt beat by beat;
+//! - **its family**, the pack's own word for its look, against the section and
+//!   the genre;
+//! - and a chance of its own, so of the many that suit it is not always one.
+
+use std::collections::BTreeSet;
+
+use effector_bridge::show::library::Genre;
+use sha2::{Digest, Sha256};
+
+use super::catalogue::Scene;
+use crate::music::PhraseKind;
+use crate::visual::moment::Moment;
+
+/// What a scene as far from the section's strength as can be loses.
+const LIVELY: f32 = 4.0;
+/// What a scene wholly of the key's colour gains, and one of its opposite
+/// loses.
+const COLOUR: f32 = 0.8;
+/// A scene this much of one colour is wholly of it: few are more.
+const ONE_COLOUR: f32 = 0.3;
+/// What a scene that strikes on the beat gains where that is felt.
+const PULSE: f32 = 0.4;
+/// What a family gains by suiting the section, and by suiting the genre.
+const FAMILY: f32 = 0.25;
+/// The most a scene gains by chance.
+const CHANCE: f32 = 0.5;
+
+/// The families that suit a section.
+fn of_section(kind: PhraseKind) -> &'static [&'static str] {
+    match kind {
+        PhraseKind::Chorus => &["Dancer", "Supernova", "Reaction", "Geometric"],
+        PhraseKind::Up => &["Reaction", "Fractal", "Geometric", "Hypnotic"],
+        PhraseKind::Down => &["Sparkle", "Particles", "Hypnotic", "Drawing"],
+        PhraseKind::Bridge => &["Fractal", "Waveform", "Drawing"],
+        PhraseKind::Intro | PhraseKind::Outro => &["Sparkle", "Particles", "Waveform"],
+    }
+}
+
+/// The families that suit a genre.
+fn of_genre(genre: Genre) -> &'static [&'static str] {
+    match genre {
+        Genre::House | Genre::Disco => &["Dancer", "Geometric", "Reaction"],
+        Genre::Techno => &["Geometric", "Hypnotic", "Reaction"],
+        Genre::Trance => &["Sparkle", "Supernova", "Particles", "Fractal"],
+        Genre::DrumAndBass | Genre::Dubstep => &["Reaction", "Fractal", "Supernova"],
+        Genre::HipHop | Genre::Rnb => &["Waveform", "Drawing", "Dancer"],
+        Genre::Afro | Genre::Latin => &["Dancer", "Particles", "Drawing"],
+        Genre::Pop => &["Sparkle", "Dancer", "Supernova"],
+    }
+}
+
+/// How near two hues are: 1 for the same, −1 for opposite.
+fn near(a: f32, b: f32) -> f32 {
+    let apart = (a - b).rem_euclid(360.0);
+    1.0 - apart.min(360.0 - apart) / 90.0
+}
+
+/// How well `scene` suits `m`, chance apart; more is better.
+pub fn suits(scene: &Scene, m: &Moment) -> f32 {
+    let look = &scene.look;
+    let colour = m.hue.map_or(0.0, |h| {
+        near(h, look.hue) * (look.colour / ONE_COLOUR).min(1.0)
+    });
+    let beaten = matches!(m.kind, PhraseKind::Up | PhraseKind::Chorus);
+    let pulse = if beaten { look.pulse.min(1.0) } else { 0.0 };
+    let has = |families: &[&str]| f32::from(u8::from(families.contains(&scene.family.as_str())));
+    let family = has(of_section(m.kind)) + m.genre.map_or(0.0, |g| has(of_genre(g)));
+    COLOUR * colour + PULSE * pulse + FAMILY * family
+        - LIVELY * (scene.lively - m.strength.clamp(0.0, 1.0)).abs()
+}
+
+/// Scene `i`'s chance, `0..1`, in the draw `seed`.
+fn chance(seed: &str, i: usize) -> f32 {
+    let mut h = Sha256::new();
+    h.update(seed.as_bytes());
+    h.update(i.to_le_bytes());
+    let d: [u8; 32] = h.finalize().into();
+    f32::from(u16::from_le_bytes([d[0], d[1]])) / 65_536.0
+}
+
+/// The scene of `scenes` for `m` in the draw `seed`, none of `not`; none when
+/// that leaves none.
+pub fn choose(scenes: &[Scene], m: &Moment, seed: &str, not: &BTreeSet<usize>) -> Option<usize> {
+    let score = |i: usize| suits(&scenes[i], m) + CHANCE * chance(seed, i);
+    (0..scenes.len())
+        .filter(|i| !not.contains(i))
+        .map(|i| (i, score(i)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screens::look::Look;
+
+    fn scene(family: &str, lively: f32, hue: f32, colour: f32) -> Scene {
+        Scene {
+            path: "a.milk".into(),
+            family: family.into(),
+            look: Look {
+                ms: 2.0,
+                light: 0.3,
+                motion: 0.05,
+                pulse: 0.0,
+                hue,
+                colour,
+            },
+            lively,
+        }
+    }
+
+    fn at(kind: PhraseKind, strength: f32) -> Moment {
+        Moment {
+            track: None,
+            section: 0,
+            kind,
+            strength,
+            into: 0.0,
+            left: 32.0,
+            hue: Some(210.0),
+            genre: Some(Genre::House),
+        }
+    }
+
+    /// **A drop has the liveliest scenes and a breakdown the calm ones**,
+    /// whatever chance says.
+    #[test]
+    fn a_scene_is_as_lively_as_the_section() {
+        let all: Vec<Scene> = (0..=10)
+            .map(|k| scene("Other", k as f32 / 10.0, 0.0, 0.0))
+            .collect();
+        for seed in ["a", "b", "c", "d"] {
+            let of = |m: &Moment| choose(&all, m, seed, &BTreeSet::new()).unwrap();
+            assert!(of(&at(PhraseKind::Chorus, 0.95)) >= 8);
+            assert!(of(&at(PhraseKind::Down, 0.2)) <= 3);
+        }
+    }
+
+    /// **Of scenes as lively, the key's colour is preferred, and the families
+    /// the section and the genre suit**: a scene of no one colour is neither
+    /// helped nor harmed.
+    #[test]
+    fn the_keys_colour_and_the_genres_family_are_preferred() {
+        let m = at(PhraseKind::Chorus, 0.8);
+        let of = |f: &str, hue, colour| suits(&scene(f, 0.8, hue, colour), &m);
+        assert_eq!(of("Other", 210.0, 0.3), 0.8);
+        assert_eq!(of("Other", 30.0, 0.6), -0.8);
+        assert_eq!(of("Other", 120.0, 0.3), 0.0);
+        assert_eq!(of("Other", 30.0, 0.0), 0.0);
+        assert_eq!(of("Supernova", 0.0, 0.0), 0.25, "the section's");
+        assert_eq!(of("Dancer", 0.0, 0.0), 0.5, "the genre's too");
+        assert!((near(350.0, 20.0) - 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    /// **A beat-struck scene is for builds and choruses.**
+    #[test]
+    fn a_pulse_is_for_what_is_felt_beat_by_beat() {
+        let mut s = scene("Other", 0.5, 0.0, 0.0);
+        s.look.pulse = 3.0;
+        assert_eq!(suits(&s, &at(PhraseKind::Up, 0.5)), 0.4);
+        assert_eq!(suits(&s, &at(PhraseKind::Bridge, 0.5)), 0.0);
+    }
+
+    /// **The draw is the same each time, and another by another seed**; one
+    /// left out is not chosen.
+    #[test]
+    fn a_draw_is_its_seeds() {
+        let all: Vec<Scene> = (0..200).map(|_| scene("Other", 0.5, 0.0, 0.0)).collect();
+        let m = at(PhraseKind::Bridge, 0.5);
+        let of = |seed: &str, not: &BTreeSet<usize>| choose(&all, &m, seed, not);
+        let first = of("a", &BTreeSet::new());
+        assert_eq!(first, of("a", &BTreeSet::new()));
+        assert_ne!(first, of("b", &BTreeSet::new()));
+        assert_ne!(first, of("a", &first.into_iter().collect()));
+        assert_eq!(of("a", &(0..200).collect()), None);
+    }
+}

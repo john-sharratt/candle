@@ -47,8 +47,9 @@ pub fn parts(snap: &Snapshot, mixer: &Mixer, playing: &[Arc<Playing>]) -> Vec<Pa
         .filter(|d| d.playing)
         .filter_map(|d| {
             let track = d.track.as_ref()?;
+            let heard = |p: &&Arc<Playing>| p.track == *track && !p.sound.is_empty();
             Some(Part {
-                playing: playing.iter().find(|p| p.track == *track)?.clone(),
+                playing: playing.iter().find(heard)?.clone(),
                 shift: d.beat? - air,
                 through: through(mixer, d.number),
             })
@@ -79,6 +80,7 @@ mod tests {
     use crate::deck::Deck;
     use crate::music::sound::{BeatSound, Sound};
     use crate::music::TrackId;
+    use crate::visual::moment::Feel;
 
     fn deck(number: u8, track: &str, beat: f64) -> Deck {
         Deck {
@@ -107,6 +109,7 @@ mod tests {
         Arc::new(Playing {
             track: TrackId(name.into()),
             sound: Sound::from_beats(beats),
+            feel: Feel::default(),
         })
     }
 

@@ -1,0 +1,160 @@
+//! Where in its track the music is, and how it feels there (§8): the section
+//! the beat is in, how hard that section hits, and the track's key, as the
+//! colour the house's lights give it, and its genre. What a scene is chosen by
+//! ([`crate::screens::choose`]) and when it changes
+//! ([`crate::screens::scene`]).
+
+use effector_bridge::show::library::Genre;
+use effector_bridge::show::palette::of_key;
+
+use super::playing::Playing;
+use crate::music::feel::{genre, strength};
+use crate::music::{PhraseKind, Profile, TrackId};
+
+/// How hard music nobody has analysed is taken to hit.
+const UNKNOWN: f32 = 0.5;
+/// The energy from which a track with no phrases is all chorus.
+const LOUD: f32 = 0.6;
+
+/// A section of a track, in beats from its first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Section {
+    pub kind: PhraseKind,
+    pub start: u32,
+    pub end: u32,
+    /// How hard it hits, `0..=1`, as the lights take it.
+    pub strength: f32,
+}
+
+/// What a track feels like, all through.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Feel {
+    pub sections: Vec<Section>,
+    /// Its key's colour round the wheel, degrees.
+    pub hue: Option<f32>,
+    pub genre: Option<Genre>,
+    /// The whole track's energy, `0..=1`.
+    pub energy: f32,
+}
+
+impl Feel {
+    pub fn of(p: &Profile) -> Feel {
+        let sections = p.phrases.iter().map(|ph| Section {
+            kind: ph.kind,
+            start: ph.start,
+            end: ph.end,
+            strength: strength(p, ph),
+        });
+        Feel {
+            sections: sections.collect(),
+            hue: p.key.map(|k| of_key(Some(&k.to_string())).a as f32),
+            genre: genre(p).and_then(Genre::parse),
+            energy: p.energy.clamp(0.0, 1.0),
+        }
+    }
+}
+
+/// The music at a beat.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Moment {
+    /// The track on air; none when nobody can name it.
+    pub track: Option<TrackId>,
+    /// Which of its sections the beat is in.
+    pub section: usize,
+    pub kind: PhraseKind,
+    pub strength: f32,
+    /// Beats since the section began, and until it ends: without end when
+    /// that is not known.
+    pub into: f64,
+    pub left: f64,
+    pub hue: Option<f32>,
+    pub genre: Option<Genre>,
+}
+
+/// The music at `beat` of `playing`, the track on air. Before its first section
+/// it is at the start of that, and past its last at the end; a track with no
+/// sections, and one nobody can name, is one section without end.
+pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
+    let whole = |kind, strength| Moment {
+        track: None,
+        section: 0,
+        kind,
+        strength,
+        into: beat.max(0.0),
+        left: f64::INFINITY,
+        hue: None,
+        genre: None,
+    };
+    let Some(p) = playing else {
+        return whole(PhraseKind::Bridge, UNKNOWN);
+    };
+    let feel = &p.feel;
+    let begun = |s: &Section| f64::from(s.start) <= beat;
+    let at = feel.sections.iter().rposition(begun).unwrap_or(0);
+    let here = match feel.sections.get(at) {
+        Some(s) => {
+            let beats = f64::from(s.end.saturating_sub(s.start));
+            let into = (beat - f64::from(s.start)).clamp(0.0, beats);
+            Moment {
+                section: at,
+                into,
+                left: beats - into,
+                ..whole(s.kind, s.strength)
+            }
+        }
+        None if feel.energy >= LOUD => whole(PhraseKind::Chorus, feel.energy),
+        None => whole(PhraseKind::Bridge, feel.energy),
+    };
+    Moment {
+        track: Some(p.track.clone()),
+        hue: feel.hue,
+        genre: feel.genre,
+        ..here
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::track::fixture::club;
+
+    fn playing(p: &Profile) -> Playing {
+        Playing {
+            track: p.id.clone(),
+            sound: p.sound.clone(),
+            feel: Feel::of(p),
+        }
+    }
+
+    /// **The moment is the section the beat is in**, as hard as the lights
+    /// take it, in the key's own colour and the track's genre.
+    #[test]
+    fn the_moment_is_the_section_the_beat_is_in() {
+        let mut p = club("a", 128.0, "8A", 0.8);
+        p.tags = vec!["Peak Trance".into()];
+        let m = moment(Some(&playing(&p)), 70.5);
+        assert_eq!(m.track, Some(p.id.clone()));
+        assert_eq!((m.section, m.kind), (2, PhraseKind::Chorus));
+        assert_eq!((m.into, m.left), (6.5, 57.5));
+        assert!((m.strength - 0.9).abs() < 1e-6);
+        assert_eq!((m.hue, m.genre), (Some(225.0), Some(Genre::Trance)));
+        let before = moment(Some(&playing(&p)), -3.0);
+        assert_eq!((before.section, before.into), (0, 0.0));
+        let after = moment(Some(&playing(&p)), 300.0);
+        assert_eq!((after.section, after.into, after.left), (5, 32.0, 0.0));
+    }
+
+    /// **Music nobody has mapped is one section without end**, as hard as its
+    /// energy when that is known.
+    #[test]
+    fn music_with_no_map_is_one_section() {
+        let mut p = club("a", 128.0, "8A", 0.8);
+        p.phrases.clear();
+        let m = moment(Some(&playing(&p)), 40.0);
+        assert_eq!((m.kind, m.strength), (PhraseKind::Chorus, 0.8));
+        assert_eq!((m.section, m.into, m.left), (0, 40.0, f64::INFINITY));
+        let m = moment(None, 40.0);
+        assert_eq!((m.kind, m.strength), (PhraseKind::Bridge, 0.5));
+        assert_eq!((m.track, m.hue), (None, None));
+    }
+}

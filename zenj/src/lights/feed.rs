@@ -16,11 +16,11 @@
 //! Pure: the decks, the tracks they name and the room's mood in, a feed out.
 
 use effector_bridge::show::arrange::{Feed, Mood, SectionMap, SongMap};
-use effector_bridge::show::library::Genre;
 
 use super::decks::section_at;
 use crate::deck::{Deck, Known, Looping, Snapshot};
-use crate::music::{Phrase, PhraseKind, Profile};
+use crate::music::feel::{genre, strength};
+use crate::music::{PhraseKind, Profile};
 
 /// How many beats a held loop's section lasts: longer than any loop is held.
 pub const HELD: f64 = 4096.0;
@@ -39,25 +39,6 @@ fn kind(phrase: PhraseKind, energy: f32) -> &'static str {
     }
 }
 
-/// The genre a track's tags or crate name, the first a genre is read from.
-fn genre(p: &Profile) -> Option<String> {
-    p.tags
-        .iter()
-        .chain(p.crate_name.iter())
-        .find(|t| Genre::parse(t).is_some())
-        .cloned()
-}
-
-/// How hard `phrase` hits: half what its kind says of it and half how loud its
-/// beats are against the track's loudest, or its kind alone where rekordbox's
-/// waveform was not read — the same bands the scenes are moved by
-/// ([`crate::visual`]).
-fn strength(profile: &Profile, phrase: &Phrase, energy: f32) -> f32 {
-    let kind = phrase.kind.weight();
-    let heard = profile.sound.strength(phrase.start, phrase.end);
-    heard.map_or(kind, |h| (kind + h) / 2.0) * (0.5 + 0.5 * energy)
-}
-
 /// The map of `profile` as `deck` plays it, at `now_ms` on the house's
 /// clock (Unix ms).
 pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
@@ -71,7 +52,7 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
             kind: kind(p.kind, energy).to_string(),
             beat: f64::from(p.start),
             beats: Some(f64::from(p.beats().max(1))),
-            energy: Some(strength(profile, p, energy)),
+            energy: Some(strength(profile, p)),
             transition: None,
         })
         .collect();
@@ -94,7 +75,7 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
     SongMap {
         bpm,
         first_beat_ms,
-        genre: genre(profile),
+        genre: genre(profile).map(str::to_string),
         key: profile.key.map(|k| k.to_string()),
         track: Some(profile.id.to_string()),
         transitions: Default::default(),
@@ -112,13 +93,13 @@ pub fn held(deck: &Deck, profile: &Profile, beat: f64, l: Looping, now_ms: f64) 
         .iter()
         .find(|p| (f64::from(p.start)..f64::from(p.end)).contains(&beat));
     let looped = match around {
-        Some(p) => strength(profile, p, energy),
+        Some(p) => strength(profile, p),
         None => phrase.weight() * (0.5 + 0.5 * energy),
     };
     SongMap {
         bpm: f64::from(deck.bpm.max(1.0)),
         first_beat_ms: now_ms - l.for_ms,
-        genre: genre(profile),
+        genre: genre(profile).map(str::to_string),
         key: profile.key.map(|k| k.to_string()),
         track: Some(format!("{}#loop", profile.id)),
         transitions: Default::default(),
