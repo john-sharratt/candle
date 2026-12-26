@@ -1334,6 +1334,37 @@ html, body, .pane-view, .pane-index {
 .paper-tools .pt:hover { border-color: var(--accent); color: var(--ink); text-decoration: none; }
 .paper-tools .pt-doi { font-size: .78rem; color: var(--ink-faint); font-family: var(--mono); }
 .paper-tools .pt-doi a { color: var(--ink-faint); }
+/* The version drop-down: the button names the version being read, and opens
+   on every version of the paper. */
+.paper-tools .pt-versions { position: relative; }
+.paper-tools .pt-versions summary { list-style: none; display: block; color: var(--ink); border-color: var(--post, var(--accent)); }
+.paper-tools .pt-versions summary::-webkit-details-marker { display: none; }
+.paper-tools .pt-versions summary::after { content: " \25BE"; color: var(--ink-faint); }
+.paper-tools .pt-versions ul {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 100%;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgba(0,0,0,.35);
+}
+.paper-tools .pt-versions a {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: var(--ink-dim);
+  font-size: .84rem;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.paper-tools .pt-versions a:hover { background: var(--panel-2); color: var(--ink); }
+.paper-tools .pt-versions a.is-current { color: var(--ink); box-shadow: inset 2px 0 0 var(--post, var(--accent)); }
 
 .cite {
   margin: 2.2rem 0 0;
