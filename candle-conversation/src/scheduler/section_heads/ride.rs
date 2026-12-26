@@ -114,7 +114,12 @@ impl Scheduler {
             read: 0,
         };
         let mut left = *room;
-        let riding = self.board(&mut lane, &mut left, false).unwrap_or_default();
+        let mut riding = self.board(&mut lane, &mut left, false).unwrap_or_default();
+        // A KV compaction may run before they land, and it reaches no holder
+        // here: the stored layers are read again then.
+        for r in &mut riding {
+            r.stored = Arc::default();
+        }
         let first = (lane.read == lane.sections.len())
             .then(|| self.run_ready(lane.run.seq))
             .and_then(|ready| ready.ok());

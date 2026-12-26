@@ -31,7 +31,7 @@ use super::times::ReadPart;
 /// One section riding a pass.
 pub(super) struct Riding {
     pub(super) placed: Placed,
-    stored: Arc<Vec<SealedSequence>>,
+    pub(super) stored: Arc<Vec<SealedSequence>>,
     pub(super) ids: Arc<Vec<u32>>,
     pub(super) chunks: usize,
     pub(super) tokens: usize,
