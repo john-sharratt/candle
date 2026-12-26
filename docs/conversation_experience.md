@@ -99,6 +99,7 @@ window, each tool call:
 | Kept | Why |
 |---|---|
 | The signature, and the exact token span behind it | the key it is found by; the tokens let it be made again |
+| **In the calibration set:** the window's keys and queries, as phases 2b and 3 read them | every arm of §8.5 can be tried without decoding again |
 | What stood in the range, in order, and what the slot was reading hardest | where the reasoning stood |
 | **Everything offered**: section, score at each phase, place, by which route | what a new routine is compared with |
 | **What became of each**: read, opened, relied on in the answer, **or passed over** | the labels, good and bad |
@@ -121,7 +122,8 @@ Two notes:
 
 **Size.** Records at three-phase points are about a dozen a run
 (`calibration_experience.md` §2.1). At 500 conversations of several rounds they are
-a small part of the 460,000 that document allowed for.
+a small part of the 460,000 that document allowed for. The keys and queries are far larger
+a record and are not sized yet. The first batch measures them.
 
 ## 5. Which conversations
 
@@ -314,20 +316,110 @@ hold answers. Every trial therefore counts **what was lost** beside what was gai
 ### 8.4 Read fairly afterwards
 
 **Phases 2 and 3 judge a file against the question, and an indirect file does not resemble
-the question.** That is why phase 1 missed it. Judged so, it would be thrown out as soon as
-it was let in, and phase 1.5 would do nothing.
+the question.** That is why phase 1 missed it. Judged so, it may be thrown out as soon as
+it is let in, and phase 1.5 would do nothing.
 
-So an indirect candidate is read against **the probe that found it**: the stored reasoning
-one step before it was used. Its scores are standardised among the others found so, and it
-carries its path's chance with it into the final order.
+How it should be read instead is not known, and neither is whether the recursion belongs
+after phase 1 at all. Both are experiments (§8.5). §8.1 to §8.3 are the starting shape and
+the first arm, not the answer.
 
-This needs the later phases to read more than one probe in a pass. The stored signature is
-enough for the locks. Phases 2b and 3 read the question's own keys and queries off the live
-slot, and a record holds none, so either they read an indirect candidate by its locks
-alone, or a record keeps its keys as well. **To be settled before the record is fixed
-(§4), since it decides what is kept.**
+**So a calibration record keeps everything any arm could need:** the window's signature, and
+the keys and queries phases 2b and 3 read. They are too large to keep for every
+conversation. For a few hundred they are affordable, and what is not kept can only be had
+again by decoding. Everyday conversations keep what the winning arm uses.
 
 Each candidate keeps the path that brought it, so a wrong one can be traced to its hop.
+
+### 8.5 The experiments
+
+Four questions, each with its arms. The first of each is where it starts.
+
+**A. Where does the recursion go?**
+
+| Arm | Recursion runs | For it | Against it |
+|---|---|---|---|
+| **A1** | after phase 1 | reaches furthest; all later phases can read what it finds | starts from the noisiest list |
+| **A2** | after phase 2 | starts from cleaner files: the first ten hold an answer for 59% of questions after the locks, 39% before | what it finds has missed phase 2 |
+| **A3** | after phase 3 | starts from the best there is | latest, and needs a pass of its own for what it finds |
+| **A4** | in a loop: phases 1 and 2, step on, again | each hop is cleaned before the next | the dearest, a phase 2 a hop |
+| **A5** | beside phase 1, from the words alone | adds least to the wait | loses the way in by files |
+
+**B. How is an indirect candidate judged?**
+
+| Arm | Phase 2 | Phase 3 | |
+|---|---|---|---|
+| **B1** | by the probe that found it | by the probe that found it | each in its own terms, then joined |
+| **B2** | by the question | by the question | today's rule. If this holds up, nothing else is needed |
+| **B3** | skipped | by the question | the locks match wording, which is what an indirect file lacks; attention may still know it |
+| **B4** | skipped | by the probe that found it | |
+| **B5** | skipped | skipped | placed by its path's chance, in seats kept for it |
+| **B6** | **completely fair**: every candidate, direct or not, by the question and by every path's probe | the same | one contest and one set of rules, no candidate marked by how it was found |
+
+B6 is the cleanest in principle. All candidates share one attention, so each is weighed
+against all the others under each probe, and a file's score is what it draws over the
+probes, each probe weighed by its path's chance and the question by one. A direct file can
+gain by it too, when the stored reasoning wants it. It costs a pass a probe, so the probes
+are capped.
+
+**C. Who gives way?**
+
+| Arm | |
+|---|---|
+| **C1** | the weakest are swapped, by chance of being needed (§8.3) |
+| **C2** | nothing is dropped; the pool grows |
+| **C3** | nothing is swapped; being found both ways only moves a candidate up |
+| **C4** | a fixed number of seats, whatever the scores say |
+
+**D. How does it step?**
+
+| Arm | |
+|---|---|
+| **D1** | by words and by files |
+| **D2** | by words alone |
+| **D3** | by files alone, which needs no scan |
+| **D4** | by the conversations' tree alone: from a record to its children, with no new match at each hop |
+| **D5** | D1, and through the map's edges as well (§5.1) |
+
+Each with one, two and three hops.
+
+**And when:** at the first reading, at each reasoning window, or both. At the first reading
+it adds to the wait for the first word, so its time is reported by itself.
+
+**New ideas join as arms.** One is worth adding when it can be stated in a line and says
+what would show it wrong.
+
+### 8.6 Running them
+
+All the arms together would be 5 × 6 × 4 × 5 before hops. They are not run together.
+
+1. **Floor and ceiling first.** Today's selection is the floor. The ceiling is the needed
+   files put straight into the pool, judged under each B. **This comes before any
+   recursion is written**: it says how much a perfect phase 1.5 could give, and which B
+   lets it. An arm of B that throws out files known to be needed is finished there.
+2. **B, with the needed files put in**, then the best two carried on.
+3. **A**, with those two.
+4. **D**, then hops.
+5. **C**, then its dials.
+6. **The best of each question together**, with the next best of each swapped in one at a
+   time. The arms affect one another, and this is where that shows.
+
+**What each run costs.** Nothing here decodes a reply. The scans and the reading phases run
+on the card from what the records hold, as they do at a live reprojection, so an arm is
+scored over hundreds of records in minutes **[E]**, beside the conversations.
+
+**Kept honest:**
+
+- Every arm in a comparison reads the same snapshot, and no record reads its own tree.
+- With this many arms, one will look good by luck. **A winner counts only once it has won
+  again on trees that arrived after it was chosen.** Conversations keep coming, so there
+  are always some.
+- An arm wins by what it gained less what it lost (§9.2), for the same number of sections
+  placed at the end. Between two that cannot be told apart, the simpler is taken.
+- The winner is then tried live, where it leads the reasoning itself, and only then on the
+  battery, once.
+
+**Losers are removed**, not left behind a switch. The arms belong to the harness. Production
+has one path.
 
 ## 9. Building it while the conversations run
 
@@ -384,7 +476,7 @@ routine that wins here is then tried live.
 | 3 | The map, and selection asked for each edge | nothing; built beside 1 |
 | 4 | A first batch of about ten trees, checked for anything the record lacks | 1, 2, 3 |
 | 5 | The conversations go on, in mixed order | 4 |
-| 6 | Phase 1.5, built and tuned on snapshots | about ten trees; beside 5 |
+| 6 | Phase 1.5: the ceiling, then its experiments on snapshots (§8.6) | about ten trees; beside 5 |
 | 7 | The routine live, then the light battery on the marked set | 5 and 6 |
 
 **Step 4 is the one gate not to skip.** A field missing from the record is missing from
@@ -424,6 +516,7 @@ records stay good, and it can follow.
   further for one scan.
 - **Does phase 1.5 run at the first reading?** That is where files are lost, and it is on
   the way to the first token, so its hops add to the wait. Proposed: yes, and measured.
-- **What does a record keep for phases 2b and 3** (§8.4): nothing, or its keys?
+- **What does an everyday record keep for phases 2b and 3?** A calibration record keeps all
+  of it (§8.4). The winning arm decides for the rest.
 - **What happens to the per-section runs** already built: removed, or kept for sections
   no walk reaches?
