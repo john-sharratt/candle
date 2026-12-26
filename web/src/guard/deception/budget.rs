@@ -1,7 +1,10 @@
 //! Each actor's token budget (`docs/gateway_deception.md` §4): how many
 //! tokens each client — an IPv4 address or an IPv6 /64 — has been issued and
 //! when its last was, so that one actor's clients are issued at most
-//! [`PER_ACTOR`] between them in a day.
+//! [`PER_ACTOR`] between them in a day — and each hosting network's
+//! allowance: how many its clients were issued, whatever their actors, at most
+//! [`PER_NETWORK`]. A tool that rotates its fingerprint and agent opens an
+//! actor for each pair; the network it rents them on stays.
 //!
 //! **The counts outlive a restart.** They are kept in a file
 //! (`data/token_counts.json` beside the gateway's config), written whole when
@@ -22,12 +25,16 @@ use crate::guard::bans::Key;
 /// The most tokens one actor's clients are issued between them before its
 /// budget is spent.
 pub const PER_ACTOR: u32 = 64;
-/// How long a client's count is kept without a token issued to it, seconds.
+/// The most tokens one hosting network's clients are issued between them,
+/// however many actors they are: two actors' budgets.
+pub const PER_NETWORK: u32 = 2 * PER_ACTOR;
+/// How long a count is kept without a token issued to it, seconds.
 pub const FORGET_AFTER_SECS: u64 = 24 * 3_600;
 /// The most clients counted at once; past it the quiet are dropped.
 const COUNTED: usize = 100_000;
 
-/// One client's count: tokens issued, and when its last was (unix seconds).
+/// One client's or network's count: tokens issued, and when its last was
+/// (unix seconds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Count {
     pub issued: u32,
@@ -41,16 +48,20 @@ impl Count {
     }
 }
 
-/// The file's shape: each client as [`Key::spelled`] spells it.
+/// The file's shape: each client as [`Key::spelled`] spells it, and each
+/// hosting network by its number.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CountFile {
     #[serde(default)]
     counts: BTreeMap<String, Count>,
+    #[serde(default)]
+    networks: BTreeMap<u32, Count>,
 }
 
 #[derive(Default)]
 struct State {
     per: HashMap<Key, Count>,
+    networks: HashMap<u32, Count>,
     /// Whether a count changed since the file was written.
     dirty: bool,
 }
@@ -67,12 +78,17 @@ impl Budget {
     /// and none — said so — when it cannot be read or does not parse, since a
     /// gateway that would not start over a count would serve no one.
     pub fn kept_in(file: PathBuf) -> Budget {
-        let per = read(&file)
+        let CountFile { counts, networks } = read(&file);
+        let per = counts
             .into_iter()
             .filter_map(|(k, c)| Key::parse(&k).map(|k| (k, c)))
             .collect();
         Budget {
-            state: Mutex::new(State { per, dirty: false }),
+            state: Mutex::new(State {
+                per,
+                networks: networks.into_iter().collect(),
+                dirty: false,
+            }),
             file: Some(file),
         }
     }
@@ -94,26 +110,42 @@ impl Budget {
         issued(&self.lock(), keys, now) >= PER_ACTOR
     }
 
+    /// Whether the clients of hosting network `network` have been issued
+    /// [`PER_NETWORK`] tokens between them, by a count kept at unix `now`.
+    pub fn network_spent(&self, network: u32, now: u64) -> bool {
+        network_issued(&self.lock(), network, now) >= PER_NETWORK
+    }
+
     /// Count one token issued to `key` at unix `now` if `actor` — the clients
     /// of `key`'s actor, `key` among them — has a token of its budget left,
-    /// and say whether it had. The check and the count are one step under the
-    /// lock, so the requests of one burst, each let in while the budget was
-    /// not yet spent, cannot each mint a page's worth past it.
-    pub fn take(&self, actor: &[Key], key: Key, now: u64) -> bool {
+    /// and `network`, the hosting network `key` is on if it is on one, has one
+    /// of its allowance; and say whether they had. The check and the count are
+    /// one step under the lock, so the requests of one burst, each let in
+    /// while the budget was not yet spent, cannot each mint a page's worth
+    /// past it.
+    pub fn take(&self, actor: &[Key], network: Option<u32>, key: Key, now: u64) -> bool {
         let mut s = self.lock();
-        if issued(&s, actor, now) >= PER_ACTOR {
+        if issued(&s, actor, now) >= PER_ACTOR
+            || network.is_some_and(|n| network_issued(&s, n, now) >= PER_NETWORK)
+        {
             return false;
         }
         counted(&mut s, key, now);
+        if let Some(n) = network {
+            let next = one_more(s.networks.get(&n), now);
+            s.networks.insert(n, next);
+        }
         true
     }
 
-    /// Forget the counts of clients issued nothing for a day by unix `now`.
+    /// Forget the counts of clients and networks issued nothing for a day by
+    /// unix `now`.
     pub fn sweep(&self, now: u64) {
         let mut s = self.lock();
-        let before = s.per.len();
+        let before = s.per.len() + s.networks.len();
         s.per.retain(|_, c| c.kept_at(now));
-        if s.per.len() != before {
+        s.networks.retain(|_, c| c.kept_at(now));
+        if s.per.len() + s.networks.len() != before {
             s.dirty = true;
         }
     }
@@ -129,10 +161,10 @@ impl Budget {
                 return;
             }
             s.dirty = false;
-            s.per
-                .iter()
-                .map(|(k, c)| (k.spelled(), *c))
-                .collect::<BTreeMap<_, _>>()
+            CountFile {
+                counts: s.per.iter().map(|(k, c)| (k.spelled(), *c)).collect(),
+                networks: s.networks.iter().map(|(n, c)| (*n, *c)).collect(),
+            }
         };
         if let Some(file) = &self.file {
             write(file, counts);
@@ -161,52 +193,62 @@ fn issued(s: &State, keys: &[Key], now: u64) -> u32 {
         .fold(0, |sum, c| sum.saturating_add(c.issued))
 }
 
+/// The tokens hosting network `network` has been issued, by a count kept at
+/// unix `now`.
+fn network_issued(s: &State, network: u32, now: u64) -> u32 {
+    s.networks
+        .get(&network)
+        .filter(|c| c.kept_at(now))
+        .map_or(0, |c| c.issued)
+}
+
+/// `count` with one token more at unix `now`: from nothing if it is not kept.
+fn one_more(count: Option<&Count>, now: u64) -> Count {
+    Count {
+        issued: count
+            .filter(|c| c.kept_at(now))
+            .map_or(0, |c| c.issued)
+            .saturating_add(1),
+        last: now,
+    }
+}
+
 /// One token more counted to `key` at unix `now`.
 fn counted(s: &mut State, key: Key, now: u64) {
-    let issued = s
-        .per
-        .get(&key)
-        .filter(|c| c.kept_at(now))
-        .map_or(0, |c| c.issued);
-    s.per.insert(
-        key,
-        Count {
-            issued: issued.saturating_add(1),
-            last: now,
-        },
-    );
+    let next = one_more(s.per.get(&key), now);
+    s.per.insert(key, next);
     if s.per.len() > COUNTED {
         s.per.retain(|_, c| c.kept_at(now));
     }
     s.dirty = true;
 }
 
-/// The counts `file` holds, by spelled client.
-fn read(file: &Path) -> BTreeMap<String, Count> {
+/// The counts `file` holds.
+fn read(file: &Path) -> CountFile {
     match std::fs::read_to_string(file) {
         Ok(text) => match serde_json::from_str::<CountFile>(&text) {
-            Ok(f) => f.counts,
+            Ok(f) => f,
             Err(e) => {
                 tracing::warn!(file = %file.display(), "guard: the token counts do not parse, starting empty: {e}");
-                BTreeMap::new()
+                CountFile::default()
             }
         },
-        Err(e) if e.kind() == ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) if e.kind() == ErrorKind::NotFound => CountFile::default(),
         Err(e) => {
             tracing::warn!(file = %file.display(), "guard: the token counts could not be read, starting empty: {e}");
-            BTreeMap::new()
+            CountFile::default()
         }
     }
 }
 
 /// Write `counts` to `file` whole — beside it first, then renamed over it —
 /// so an interrupted write leaves the last one rather than half a new one.
-fn write(file: &Path, counts: BTreeMap<String, Count>) {
+fn write(file: &Path, counts: CountFile) {
     // One writer at a time: two keeps landing together would otherwise share
     // the temporary file.
     static WRITING: Mutex<()> = Mutex::new(());
     let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let text = serde_json::to_string_pretty(&CountFile { counts }).unwrap_or_default();
+    let text = serde_json::to_string_pretty(&counts).unwrap_or_default();
     let tmp = file.with_extension("json.tmp");
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -307,7 +349,7 @@ mod tests {
         b.keep(DEPLOY);
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
-            "{\n  \"counts\": {\n    \"192.0.2.72\": {\n      \"issued\": 63,\n      \"last\": 1797648300\n    },\n    \"2001:db8:1:2::/64\": {\n      \"issued\": 1,\n      \"last\": 1797648360\n    }\n  }\n}"
+            "{\n  \"counts\": {\n    \"192.0.2.72\": {\n      \"issued\": 63,\n      \"last\": 1797648300\n    },\n    \"2001:db8:1:2::/64\": {\n      \"issued\": 1,\n      \"last\": 1797648360\n    }\n  },\n  \"networks\": {}\n}"
         );
         let restarted = Budget::kept_in(file.clone());
         assert!(restarted.spent(&[v4, v6], DEPLOY + 3_240), "the actor's 64");
@@ -319,7 +361,7 @@ mod tests {
         restarted.keep(DEPLOY + FORGET_AFTER_SECS);
         assert_eq!(
             std::fs::read_to_string(&file).unwrap(),
-            "{\n  \"counts\": {}\n}",
+            "{\n  \"counts\": {},\n  \"networks\": {}\n}",
             "a day quiet, forgotten"
         );
     }
@@ -338,7 +380,7 @@ mod tests {
             b.count(y, DEPLOY);
         }
         let taken = (0..20 * 8)
-            .filter(|_| b.take(&actor, x, DEPLOY + 1))
+            .filter(|_| b.take(&actor, None, x, DEPLOY + 1))
             .count();
         assert_eq!(taken, 8, "the eight left of sixty-four");
         assert_eq!(
@@ -348,12 +390,71 @@ mod tests {
                 last: DEPLOY + 1
             })
         );
-        assert!(!b.take(&actor, y, DEPLOY + 2), "the other client too");
-        assert!(b.take(&[key("203.0.113.5")], key("203.0.113.5"), DEPLOY + 2));
+        assert!(!b.take(&actor, None, y, DEPLOY + 2), "the other client too");
+        let other = key("203.0.113.5");
+        assert!(b.take(&[other], None, other, DEPLOY + 2));
         assert!(
-            b.take(&actor, x, DEPLOY + 1 + FORGET_AFTER_SECS),
+            b.take(&actor, None, x, DEPLOY + 1 + FORGET_AFTER_SECS),
             "a day on, both counts forgotten"
         );
+    }
+
+    /// Take `n` tokens for `client`, an actor of its own, on `network`, and
+    /// say how many it was given.
+    fn taken(b: &Budget, client: &str, network: Option<u32>, n: u32, now: u64) -> usize {
+        let k = key(client);
+        (0..n).filter(|_| b.take(&[k], network, k, now)).count()
+    }
+
+    /// **A hosting network's actors share one allowance**: on 2026-12-26 four
+    /// Google Cloud addresses opened an actor each and took sixty-four each,
+    /// each actor's own budget untouched by the others'. Two actors'
+    /// worth is all the network is issued; a third is given none, a client of
+    /// another network or of none is not touched, and a day on it is forgotten.
+    #[test]
+    fn a_hosting_network_shares_one_allowance() {
+        let b = Budget::default();
+        let google = Some(15_169);
+        assert_eq!(taken(&b, "192.0.2.1", google, 100, DEPLOY), 64);
+        assert_eq!(taken(&b, "192.0.2.2", google, 63, DEPLOY), 63);
+        assert!(!b.network_spent(15_169, DEPLOY), "127 issued: one left");
+        assert_eq!(taken(&b, "192.0.2.3", google, 8, DEPLOY), 1, "the 128th");
+        assert!(b.network_spent(15_169, DEPLOY));
+        assert_eq!(taken(&b, "192.0.2.4", google, 8, DEPLOY), 0);
+        assert_eq!(b.of(key("192.0.2.4")), None, "nothing counted to it");
+        assert!(!b.network_spent(8_075, DEPLOY));
+        assert_eq!(taken(&b, "198.51.100.4", Some(8_075), 8, DEPLOY), 8);
+        assert_eq!(taken(&b, "203.0.113.4", None, 8, DEPLOY), 8);
+        let tomorrow = DEPLOY + FORGET_AFTER_SECS;
+        assert!(!b.network_spent(15_169, tomorrow));
+        assert_eq!(taken(&b, "192.0.2.4", google, 8, tomorrow), 8);
+    }
+
+    /// **A network's count outlives a restart**, and a file that holds clients
+    /// alone reads with no network counted.
+    #[test]
+    fn a_networks_count_outlives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("token_counts.json");
+        let b = Budget::kept_in(file.clone());
+        for client in ["192.0.2.1", "192.0.2.2"] {
+            assert_eq!(taken(&b, client, Some(15_169), 64, DEPLOY), 64);
+        }
+        b.keep(DEPLOY);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "{\n  \"counts\": {\n    \"192.0.2.1\": {\n      \"issued\": 64,\n      \"last\": 1797648360\n    },\n    \"192.0.2.2\": {\n      \"issued\": 64,\n      \"last\": 1797648360\n    }\n  },\n  \"networks\": {\n    \"15169\": {\n      \"issued\": 128,\n      \"last\": 1797648360\n    }\n  }\n}"
+        );
+        assert!(Budget::kept_in(file.clone()).network_spent(15_169, DEPLOY + 60));
+
+        std::fs::write(
+            &file,
+            "{\"counts\":{\"192.0.2.1\":{\"issued\":64,\"last\":1797648360}}}",
+        )
+        .unwrap();
+        let clients_alone = Budget::kept_in(file);
+        assert!(clients_alone.spent(&[key("192.0.2.1")], DEPLOY + 60));
+        assert!(!clients_alone.network_spent(15_169, DEPLOY + 60));
     }
 
     /// A file that does not parse starts the counts empty, and one kept

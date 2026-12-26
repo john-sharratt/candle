@@ -5,8 +5,9 @@
 //! long as [`RECOGNISED`] after it was minted — across restarts, and on every
 //! gateway holding the same key. Each client's count is kept ([`budget`],
 //! across restarts too), and an actor — every client found to be one
-//! operator — is issued at most [`PER_ACTOR`] across its clients in a day:
-//! past that its budget is spent, and the deception refuses each of them
+//! operator — is issued at most [`PER_ACTOR`] across its clients in a day,
+//! and a hosting network at most `budget::PER_NETWORK` across its actors:
+//! past either the budget is spent, and the deception refuses each of them
 //! plainly.
 //!
 //! [`budget`]: super::budget
@@ -194,15 +195,29 @@ impl Tokens {
     }
 
     /// A token for `client`, served at `path`, counted against the budget of
-    /// `actor` — the clients of its actor, its own among them — and logged;
-    /// none once that budget is spent, even partway through a page.
-    pub fn mint(&self, client: IpAddr, actor: &[Key], path: &str) -> Option<String> {
-        self.mint_at(client, actor, path, unix_secs())
+    /// `actor` — the clients of its actor, its own among them — and the
+    /// allowance of `network`, the hosting network it is on, if any; and
+    /// logged. None once either is spent, even partway through a page.
+    pub fn mint(
+        &self,
+        client: IpAddr,
+        actor: &[Key],
+        network: Option<u32>,
+        path: &str,
+    ) -> Option<String> {
+        self.mint_at(client, actor, network, path, unix_secs())
     }
 
-    fn mint_at(&self, client: IpAddr, actor: &[Key], path: &str, unix: u64) -> Option<String> {
+    fn mint_at(
+        &self,
+        client: IpAddr,
+        actor: &[Key],
+        network: Option<u32>,
+        path: &str,
+        unix: u64,
+    ) -> Option<String> {
         let key = Key::of(client);
-        if !self.budget.take(actor, key, unix) {
+        if !self.budget.take(actor, network, key, unix) {
             return None;
         }
         let n = self.counter.fetch_add(1, Ordering::Relaxed) as u16;
@@ -212,10 +227,11 @@ impl Tokens {
     }
 
     /// Whether the clients `keys` — one actor's — have been issued
-    /// [`PER_ACTOR`] tokens between them, each count kept within a day of
-    /// unix `now`.
-    pub fn spent(&self, keys: &[Key], now: u64) -> bool {
-        self.budget.spent(keys, now)
+    /// [`PER_ACTOR`] tokens between them, or `network`, the hosting network
+    /// they are met on if any, has been issued its allowance
+    /// (`budget::PER_NETWORK`), each count kept within a day of unix `now`.
+    pub fn spent(&self, keys: &[Key], network: Option<u32>, now: u64) -> bool {
+        self.budget.spent(keys, now) || network.is_some_and(|n| self.budget.network_spent(n, now))
     }
 
     /// Forget the counts of clients issued nothing for a day by unix `now`.
@@ -268,10 +284,10 @@ mod tests {
         let t = Tokens::under([7; 32]);
         let own = [Key::of(ip("203.0.113.9"))];
         let a = t
-            .mint_at(ip("203.0.113.9"), &own, "/.env", NOON + 59)
+            .mint_at(ip("203.0.113.9"), &own, None, "/.env", NOON + 59)
             .unwrap();
         let b = t
-            .mint_at(ip("203.0.113.9"), &own, "/.env", NOON + 59)
+            .mint_at(ip("203.0.113.9"), &own, None, "/.env", NOON + 59)
             .unwrap();
         assert_ne!(a, b);
         assert!(a.starts_with(PREFIX) && a.len() == PREFIX.len() + HEX);
@@ -316,7 +332,7 @@ mod tests {
     fn a_token_is_recognised_for_a_year_wherever_the_key_is() {
         let issuer = ip("2001:db8:1:2::9");
         let minted = Tokens::under([5; 32])
-            .mint_at(issuer, &[Key::of(issuer)], "/backup/", NOON)
+            .mint_at(issuer, &[Key::of(issuer)], None, "/backup/", NOON)
             .unwrap();
         let restarted = Tokens::under([5; 32]);
         let issued = Some(Issued {
@@ -357,22 +373,22 @@ mod tests {
         let a = ip("2001:db8:1:2::9");
         let own = [Key::of(a)];
         for _ in 0..PER_ACTOR - 1 {
-            t.mint_at(a, &own, "/.env", NOON).unwrap();
+            t.mint_at(a, &own, None, "/.env", NOON).unwrap();
         }
-        assert!(!t.spent(&own, NOON), "63 issued: one left");
-        t.mint_at(ip("2001:db8:1:2::77"), &own, "/.env", NOON)
+        assert!(!t.spent(&own, None, NOON), "63 issued: one left");
+        t.mint_at(ip("2001:db8:1:2::77"), &own, None, "/.env", NOON)
             .unwrap();
-        assert!(t.spent(&own, NOON), "the 64th, from the same /64");
+        assert!(t.spent(&own, None, NOON), "the 64th, from the same /64");
         assert_eq!(
-            t.mint_at(a, &own, "/.env", NOON),
+            t.mint_at(a, &own, None, "/.env", NOON),
             None,
             "none past the 64th"
         );
         t.keep(NOON);
         let restarted = Tokens::under([3; 32]).counted_in(file);
-        assert!(restarted.spent(&[Key::of(a)], NOON + 3_600));
+        assert!(restarted.spent(&[Key::of(a)], None, NOON + 3_600));
         restarted.sweep(NOON + 24 * 3_600);
-        assert!(!restarted.spent(&[Key::of(a)], NOON + 24 * 3_600));
+        assert!(!restarted.spent(&[Key::of(a)], None, NOON + 24 * 3_600));
     }
 
     /// Tokens are found wherever they stand, and nothing shorter or not hex is.

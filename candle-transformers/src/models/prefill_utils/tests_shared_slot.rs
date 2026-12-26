@@ -12,7 +12,10 @@ mod tests {
     use std::time::Instant;
 
     use candle::{DType, Device, Result, Tensor};
-    use candle_nn::kv_cache::{ChunkedKvBacking, KvCache, PrefillLaunchBounds};
+    use candle_nn::kv_cache::{
+        ChunkedKvBacking, KvCache, PrefillLaunchBounds, PREFILL_KV_STAGE_CHUNK_POSITIONS,
+        PREFILL_KV_STAGE_MIN_Q_LEN,
+    };
     use candle_nn::rotary_emb::rope;
 
     use super::super::int8_prefill::paged_prefill_attn_varlen_chunks;
@@ -297,10 +300,24 @@ mod tests {
     /// two.
     #[test]
     fn rows_sharing_a_slot_are_the_rows_one_at_a_time() -> Result<()> {
+        rows_are_themselves_alone(224, &[(32, 32), (70, 20), (120, 40)])
+    }
+
+    /// **A row long enough to be staged is a row like any other**, beside short ones and
+    /// beside another: the launch stages the keys and values ahead of it.
+    #[test]
+    fn a_long_row_among_short_ones_is_itself_alone() -> Result<()> {
+        let long = PREFILL_KV_STAGE_MIN_Q_LEN + 44;
+        rows_are_themselves_alone(
+            1408,
+            &[(40, 20), (96, long), (440, 33), (600, long), (1300, 60)],
+        )
+    }
+
+    fn rows_are_themselves_alone(tokens: usize, gaps: &[Gap]) -> Result<()> {
         let _gpu = gpu_serial();
         let device = Device::new_cuda(0)?;
-        let (heads, tokens) = (8, 224);
-        let gaps: [Gap; 3] = [(32, 32), (70, 20), (120, 40)];
+        let heads = 8;
         let rows: usize = gaps.iter().map(|g| g.1).sum();
         let (k0, v0) = (
             noise(N_KV_HEAD, tokens, &device)?,
@@ -313,11 +330,20 @@ mod tests {
         );
 
         let mut shared = Slot::holding(&k0, &v0)?;
-        let sealed: [Gap; 4] = [(0, 32), (64, 6), (90, 30), (160, 64)];
-        let before = sealed.map(|g| shared.bits(g).unwrap());
-        let dense = shared.attend(&gaps, (&q, &k, &v), None)?;
+        // Everything between the gaps.
+        let mut end = 0;
+        let mut sealed: Vec<Gap> = Vec::new();
+        for &(at, len) in gaps.iter().chain([&(tokens, 0)]) {
+            if at > end {
+                sealed.push((end, at - end));
+            }
+            end = at + len;
+        }
+        let stands = |s: &Slot| -> Result<Vec<_>> { sealed.iter().map(|&g| s.bits(g)).collect() };
+        let before = stands(&shared)?;
+        let dense = shared.attend(gaps, (&q, &k, &v), None)?;
         let mut row = 0;
-        for &(at, len) in &gaps {
+        for &(at, len) in gaps {
             let want = |t: &Tensor| {
                 by_head(&t.narrow(0, row, len)?)?
                     .to_dtype(DType::F32)?
@@ -331,16 +357,16 @@ mod tests {
             row += len;
         }
         let selected = shared.attend(
-            &gaps,
+            gaps,
             (&q, &k, &v),
-            Some(&newest(&gaps, tokens / RATIO, &device)?),
+            Some(&newest(gaps, tokens / RATIO, &device)?),
         )?;
-        assert!(before == sealed.map(|g| shared.bits(g).unwrap()));
+        assert!(before == stands(&shared)?);
 
         let mut alone = Slot::holding(&k0, &v0)?;
-        let (k1, v1) = (filled(&k0, &k, &gaps)?, filled(&v0, &v, &gaps)?);
+        let (k1, v1) = (filled(&k0, &k, gaps)?, filled(&v0, &v, gaps)?);
         let mut row = 0;
-        for gap in gaps {
+        for &gap in gaps {
             let part = |t: &Tensor| t.narrow(0, row, gap.1);
             let (q, k, v) = (part(&q)?, part(&k)?, part(&v)?);
             // The same row on a slot whose gaps were never filled.
@@ -363,8 +389,54 @@ mod tests {
             );
             assert!(r < 0.1, "{gap:?}: {r} from the reference");
             // The first row has none ahead of it; the others read theirs.
-            assert_eq!(far > 0.2, gap != gaps[0], "{gap:?}: {far}");
+            assert_eq!(far > 0.05, gap != gaps[0], "{gap:?}: {far}");
             row += gap.1;
+        }
+        Ok(())
+    }
+
+    /// **Long rows are themselves alone past the first window of keys a launch stages**,
+    /// where one is cut into windows and carries its softmax between them, a row for each
+    /// long row and none for the short ones among them.
+    #[test]
+    fn long_rows_past_a_key_window_are_themselves_alone() -> Result<()> {
+        let _gpu = gpu_serial();
+        let device = Device::new_cuda(0)?;
+        let (heads, tokens) = (16, 2 * PREFILL_KV_STAGE_CHUNK_POSITIONS + 4096);
+        let long = PREFILL_KV_STAGE_MIN_Q_LEN + 44;
+        let gaps = [
+            (1000, 200),
+            (20_000, long),
+            (34_000, 40),
+            (40_000, long),
+            (50_001, 77),
+            (66_000, long + 13),
+            (69_000, 60),
+        ];
+        let rows: usize = gaps.iter().map(|g| g.1).sum();
+        let (k0, v0) = (
+            noise(N_KV_HEAD, tokens, &device)?,
+            noise(N_KV_HEAD, tokens, &device)?,
+        );
+        let q = noise(heads, rows, &device)?;
+        let (k, v) = (
+            noise(N_KV_HEAD, rows, &device)?,
+            noise(N_KV_HEAD, rows, &device)?,
+        );
+        let mut slot = Slot::holding(&k0, &v0)?;
+        for most in [None, Some(512)] {
+            let sel = |g: &[Gap]| most.map(|m| newest(g, m, &device)).transpose();
+            let together = slot.attend(&gaps, (&q, &k, &v), sel(&gaps)?.as_ref())?;
+            let mut row = 0;
+            for gap in gaps {
+                let part = |t: &Tensor| t.narrow(0, row, gap.1);
+                let (q, k, v) = (part(&q)?, part(&k)?, part(&v)?);
+                let alone = slot.launch(&[gap], (&q, &k, &v), sel(&[gap])?.as_ref())?;
+                let d = max_abs_error(&part(&together)?, &alone)?;
+                println!("{gap:?} of {tokens}, {most:?} blocks: {d:.4} from alone");
+                assert!(d < 0.05, "{gap:?}: {d}");
+                row += gap.1;
+            }
         }
         Ok(())
     }

@@ -104,6 +104,43 @@ pub(super) mod tests {
         Ok(())
     }
 
+    /// **Rows inside their sequence are scored in the room they were given.** Pages
+    /// stand after the last of them, and the scores have a column for each candidate
+    /// the furthest row sees and no more: a column for every page would be the next
+    /// row's first ones, and past the end on the last row.
+    #[test]
+    fn rows_short_of_the_last_page_score_only_what_they_see() -> Result<()> {
+        let Some(device) = cuda() else { return Ok(()) };
+        let rig = Rig::new(device.clone(), 256)?;
+        let (ratio, d, h) = (rig.ratio, rig.cfg.head_dim, rig.cfg.n_heads);
+        let mut cache = IndexCache::new(d, &device)?;
+        let mut at = 0;
+        for i in 0..40u64 {
+            let rows = lcg(4 * d, 0xC0 + i, 1.0);
+            cache.push_page(placed_page(&rows, ratio, d, &device)?, at, ratio)?;
+            at += 4 * ratio;
+        }
+        let qpos: Vec<usize> = (0..9).map(|i| (5 + 2 * i) * ratio).collect();
+        let t = qpos.len();
+        let q = Tensor::from_vec(lcg(t * h * d, 0x51, 1.0), (t, h, d), &device)?;
+        let scored = |wide: usize| -> Result<(Vec<u32>, Vec<Vec<f32>>)> {
+            let out = Tensor::full(7f32, (t + 1, wide), &device)?;
+            let cand = cache.score_rows(
+                &q, &qpos, &rig.cfg, ratio, &rig.rope, 0, &out, wide, 0, None,
+            )?;
+            Ok((cand, out.to_vec2()?))
+        };
+        let (cand, all) = scored(cache.page_row_span())?;
+        let widest = 21;
+        assert_eq!(cand, (0..9).map(|i| 5 + 2 * i).collect::<Vec<u32>>());
+        let (_, seen) = scored(widest)?;
+        for r in 0..t {
+            assert_eq!(seen[r], all[r][..widest], "row {r}");
+        }
+        assert_eq!(seen[t], [7f32; 21], "written past the last row");
+        Ok(())
+    }
+
     /// **A fork shares its parent's pages and selects what the parent selects.**
     ///
     /// Every view carve forks — a `repo_map` ingest carves one per directory —

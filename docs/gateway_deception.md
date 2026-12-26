@@ -146,6 +146,23 @@ door still reads every request for tokens, so a spent client bringing one back
 is logged as any other. A client met by a campaign's fingerprint spends the
 campaign's budget besides its own actor's (§8b).
 
+**An allowance per hosting network, beside the actor's budget.** The clients
+of one hosting network — its operator's numbers together (§8a), Google's four
+one network — are issued at most **128** tokens between them, however many
+actors they are (`budget::PER_NETWORK`); past that each is refused as a spent
+actor's client is, and a page partway through mints what is left. A tool that
+rotates its request shape and agent opens a new actor for each pair, and each
+brought a budget of its own before a shared path list could join them: on
+2026-12-26 clients of Google took 328 tokens, Microsoft's 261,
+DigitalOcean's 217 and Cloudflare WARP's 157, of the day's 1,742, and four
+earlier days read alike. Capped at 128 a network, that day's count is 1,291.
+Only a network the address table calls hosting has an allowance: an internet
+provider's, or an unknown one, has none, so one household's scanner never
+spends its neighbours'. The allowance bans and links nobody. Its cost is that
+a second, unrelated tool on a spent cloud meets the plain `403`, not the maze.
+Its count is kept in the same file, under `networks` by the operator's lead
+number, and is forgotten a day after the last token issued there.
+
 **Why not at the TCP level.** The cheapest tarpit of all advertises a zero
 receive window or drips a byte at a time below HTTP. It cannot be used here:
 nearly every scanner reaches the gateway through Cloudflare, so the TCP
