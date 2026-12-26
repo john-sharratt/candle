@@ -527,7 +527,7 @@ impl Night {
                 .ranking
                 .as_deref()
                 .zip(self.want(when))
-                .map(|(ranking, want)| Paced { ranking, want }),
+                .map(|(ranking, want)| Paced::new(ranking, want, &candidates)),
             leapt,
             cut: false,
         };
