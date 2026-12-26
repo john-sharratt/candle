@@ -6,7 +6,8 @@ Status: **design, nothing built** (2026-12-26). It changes the live read of
 A placed section is read as it was sealed, under a header computed live. This
 design makes the live part denser and cheaper to place where it counts:
 
-- **one knot a file**, ahead of its first section, which always comes with it;
+- **one knot a file**, every file: the header of whichever of its sections stands
+  first in the range, the start of the document or not;
 - **twigs**, the markdown line each part of a section already opens on, computed
   live inside the section;
 - both **attend to everything ahead of them, sealed bodies included**, and write
@@ -33,7 +34,7 @@ marked **[E]** are estimates, to be replaced by the first sweep's.
 | **Section** | A run of whole parts of a file, up to 200 lines: what is placed, with its own sealed K/V |
 | **Part** | One natural piece of a file: a function, a type, a heading's text |
 | **Branch** | A file's placed sections: their sealed K/V |
-| **Knot** | A file's first section's header: name, lines, path, the paragraph written of it, what it defines (`section_scaffold.md` §3.1) |
+| **Knot** | The header of a file's **leading section**, the one of its placed sections nearest the front of the range: name, lines, path, the paragraph written of it, what it defines (`section_scaffold.md` §3.1) |
 | **Twig** | The fence line a part opens on: `` ```rust file=… part=… lines=… scope="…" `` |
 | **Anchor** | A knot or a twig |
 | **Sealed rows** | An anchor's K/V as the ingest computed it |
@@ -77,16 +78,20 @@ it does not settle the matter, and S3 asks it directly.
 
 ### 3.1 What is placed
 
-- **A file's first section always comes with any other of its sections**, and
-  stays while any of them does. Code files do this today
-  (`files/groups.rs`, `SectionGroups::head`). Documents, YAML, TOML and JSON do
-  not, and would. It is decided as a section enters, so records do not change.
-  A group stays under its cap, an eighth of the readings budget. A section that
-  would pass the cap with its file's first enters without it, and its file then
-  has no knot.
-- **The knot is the first section's header.** The later sections' headers stay in
-  their sealed rows, where the ingest put them, and are not computed live. S3
-  decides whether they should be, as thick twigs.
+- **Every placed file has one knot, whatever its kind.** It is the header of the
+  file's leading section. Every section is sealed under a header of its own, so any
+  of them can lead, and a YAML file placed from its middle has its knot as a code
+  file has.
+- **No section is brought in to be a knot.** What a section brings when it enters is
+  as today (`files/groups.rs`): a code file's first section comes with any other of
+  its sections, and a document's or a configuration file's does not. It costs the
+  design nothing either way.
+- **The lead passes on.** When the leading section leaves, the file's next section
+  in the range leads, and its header is computed live in its place. A section that
+  enters goes last, so it never takes the lead from one already placed.
+- **The other sections' headers** stay in their sealed rows, where the ingest put
+  them, and are not computed live. S3 decides whether they should be, as thick
+  twigs.
 - **Order is unchanged:** what enters goes last, beside the question, and nothing
   placed moves (`placed_section_layout.md` §3.2).
 
@@ -206,6 +211,8 @@ threshold `θ`. `gap` is worked out again after each one taken, so they spread.
 | Event | Knots | Twigs |
 |---|---|---|
 | A file enters | its knot, at once | none |
+| A section of a file already placed enters | none; the file has its knot | none |
+| A file's leading section leaves | the next one's header, at once | |
 | A section begins to be read | | its best, by score |
 | Something leaves | none; the anchors behind it are marked by how much of what they saw has gone | the same |
 | A pass runs with room to spare | | the best-scoring, to fill it |
@@ -294,7 +301,7 @@ question with its files pinned in a fixed order.
 | Where the answer file stands | first, middle, beside the question |
 | Other files placed | 1, 3, 10, 30 |
 | How alike they are | unrelated, same folder, same file name |
-| Where the answer stands in its file | first section, a later one, the file's last part |
+| Where the answer stands in its file | first section, a later one with the first not placed, the file's last part |
 | Kind | code, Markdown, configuration |
 | Parts to a section | few and long, many and short |
 | Files the answer needs | one, two |
@@ -433,9 +440,6 @@ the ingest's own records.
 
 ## 10. Open questions
 
-- Should a document's first section always come? It costs budget that a section
-  nearer the answer would have had, and a document's opening says less of its middle
-  than a code file's does.
 - Can hits be counted a part and not a section? The score would then know which part
   is read. The counters hold a round a section today.
 - Does the drafter need live anchors? Its own K/V layer reads the sealed rows, as it
