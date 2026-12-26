@@ -1,6 +1,6 @@
 # Learning selection from conversations
 
-Status: **design, being iterated; nothing built** (2026-12-26). It changes how
+Status: **design, decided; nothing built** (2026-12-26). It changes how
 `docs/calibration_experience.md` gathers experience: instead of a run for each
 section's questions, a few hundred ordinary conversations chosen to walk the
 connections selection misses, and after them every conversation held. That
@@ -492,6 +492,18 @@ live or sealed, on the cases far from the question first. The whole ladder of
 how files are read, the conversations' tokens can be decoded again as they stand to take
 new signatures. The path stays the one that was taken.
 
+**What the short sweep must show** to put knots and twigs live: over at least 60 cases,
+half of them far from the question,
+
+- named better than today's headers by at least two standard errors of the paired
+  difference;
+- no loss at any position of more than 10 points;
+- the wait for the first token and decode by the clock within a tenth of today's.
+
+At 60 cases two standard errors are about 12 points **[E]**, so only a large gain passes.
+If it does not pass, today's headers stay. The first batch (step 4) still runs on them,
+since it tests the record, and the full set waits for a decision.
+
 **A first night [E].** Steps 1 to 4, step 5 begun and step 6 on its first snapshots. At
 the old runs' 140 an hour, and ten runs to a conversation, that is about 14 conversations
 an hour: some tens by morning, not the full set. Enough to see whether recursion helps,
@@ -500,23 +512,45 @@ not enough to settle its dials.
 **Sealing the sections again** does not come first. It keeps every section's key, so
 records stay good, and it can follow.
 
-## 10. Open
+### 9.4 Measured on the battery
 
-- **When does a conversation in everyday use teach?** At once, or only once it has
-  ended well? One that went wrong teaches a wrong path until then.
-- **How long does a connection last?** Its section changing makes it stale. Whether age
-  alone should is not known.
-- **What counts as relied on in the answer?** Named in it is easy to see and too narrow.
-  Read hard while the answer was written is broader and noisier.
-- **Does a child keep its parent's whole context**, or only the reasoning up to the gap?
-  The first is truer and costs more.
-- **The budget:** trees, children to a tree, and depth.
-- **Does a hop step to the next record alone**, or to every later one in its
-  conversation, weaker as they get further? The first is cleaner. The second reaches
-  further for one scan.
-- **Does phase 1.5 run at the first reading?** That is where files are lost, and it is on
-  the way to the first token, so its hops add to the wait. Proposed: yes, and measured.
-- **What does an everyday record keep for phases 2b and 3?** A calibration record keeps all
-  of it (§8.4). The winning arm decides for the rest.
-- **What happens to the per-section runs** already built: removed, or kept for sections
-  no walk reaches?
+The light battery runs twice, so a gain can be laid to its cause:
+
+1. **with knots and twigs**, reading no conversation;
+2. **with the marked set and phase 1.5**, once the winning arm is live.
+
+Both are compared with the light battery on today's build. It is small and shows a large
+change, not a few points. The full 128 follows if the second holds. Nothing is written to
+an ingested file, committed or deployed on that machine while one runs.
+
+**What there is to win.** In the v3 battery the memory alone recalled 53.0%. Of the items
+its answers needed, 68.4% stood in front of the model and it named 70.5% of those
+(`docs/unbounded_agents_v3.md` §9.12):
+
+| | Share of the items | What is aimed at it |
+|---|---:|---|
+| Never in front of the model | 32% | the conversations and phase 1.5 |
+| In front of it and not named | 20% | knots and twigs |
+| In front of it and named | 48% | |
+
+**Not aimed at here:** looking up an exact name, where a text search read 64% of direct
+questions against the memory's 47%. That is left for v4.
+
+## 10. Decided
+
+| Question | Decision |
+|---|---|
+| When does an everyday conversation teach? | **After it has ended well**: its last turn answered, no turn failed, it was not deleted, and nothing was added for a while (a dial, an hour to start). If it goes on later, what is new teaches when it next ends well. A calibration conversation teaches as its tree finishes (§9.1) |
+| How long does a connection last? | Until its section changes. Age alone does not end it |
+| What counts as relied on? | Both are recorded, named in the answer and read hard while it was written. §8.5 is scored by either having happened, and reported by each |
+| What does a child keep of its parent? | Its whole context up to the gap |
+| Does a hop step to the next record alone? | Yes, and to the first of each child |
+| Does phase 1.5 run at the first reading? | Yes, with its time reported by itself |
+| What does a record keep for phases 2b and 3? | In the calibration set, everything. In others, what the winning arm uses |
+| The per-section runs already built | Removed when phase 1.5 goes live. Until then their phase stays closed |
+| Knots and twigs before the full tuning? | Yes, if the short sweep passes (§9.3) |
+| Text search | Not here. v4 |
+
+**Set by the first batch, not by choice:** the number of trees, children to a tree and
+depth; the size of a record; what a conversation costs. To start: three children to a
+conversation and two levels below the root.
