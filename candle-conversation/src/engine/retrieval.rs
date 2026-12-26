@@ -7,6 +7,8 @@
 //! names the conversations a scoped group may offer a target. The diagnostics
 //! return the last score-density selection for a timeline, for the test harness.
 
+use std::path::PathBuf;
+
 use super::*;
 use crate::files::{Lead, SectionKey};
 
@@ -72,6 +74,17 @@ impl ConversationEngine {
     pub fn files_pin(&self, target: TimelineId, pin: FilesPin) {
         self.conversation
             .update(|s| s.files_pin(target, pin.clone()));
+    }
+
+    /// Keep the whole of every window `target`'s knowledge base is chosen by,
+    /// under `folder` (`files::window_log`).
+    pub fn keep_windows(&self, target: TimelineId, folder: PathBuf) -> std::io::Result<()> {
+        self.conversation.windows.keep(target, folder)
+    }
+
+    /// Keep no more of `target`'s windows.
+    pub fn stop_keeping_windows(&self, target: TimelineId) {
+        self.conversation.windows.stop(target);
     }
 
     /// Lead `target`'s next question with `lead` (`files::lead`): placed first

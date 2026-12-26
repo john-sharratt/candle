@@ -55,3 +55,7 @@ people:
   # touching anyone else's (`docs/unbounded_agents.md` §9.12).
   - sub: "service:battery"
     role: user
+  # The calibration sets' conversations (`docs/conversation_experience.md` §5),
+  # asked and ended by what drives a set, on conversations of its own.
+  - sub: "service:experience"
+    role: user

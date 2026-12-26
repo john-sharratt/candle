@@ -12,8 +12,9 @@
 
 use super::*;
 use crate::calibrate::experience::RUN_MODE_KEY;
+use crate::experience::sets::keep_windows;
 use crate::stops::STOPPED;
-use candle_conversation::projection::mark_tool_call;
+use candle_conversation::projection::{mark_read, mark_tool_call};
 use serde_json::Value;
 
 // The submit parameter list, threaded from the HTTP handler through
@@ -657,6 +658,8 @@ pub(in super::super) fn run_inference_stream(
                 tracing::warn!(conv_id = %conv_id, "clearing the withheld files panicked: {e}");
             }
         }
+        // A calibration set's conversation keeps every window it is chosen by.
+        keep_windows(&state.engine, state.workspace.root(), timeline);
         // A calibration run's question leads with the section it was drafted
         // from (`docs/calibration_experience.md` §2), set once the question's
         // withheld files are cleared, before its first reading.
@@ -1302,22 +1305,20 @@ pub(in super::super) fn run_inference_stream(
             // wherever the error landed, and a call in it was never finished.
             let is_final =
                 round.is_empty() || force_hires.is_some() || closing || turn_error.is_some();
-            // A calibration run answers its reads of knowledge-base files by
-            // placement (`calibrate::experience::placement`), decided from the
-            // calls alone: this turn's experience records count the sections
-            // they place used, and the turn's last record is its call's. The
-            // reads are answered when the round's tools run, at the next
-            // round (`session::calibration_runs`).
-            if start.run.is_some() && !is_final {
+            // What the round reads of the knowledge base, decided from the calls
+            // alone, is what this turn's experience records are marked by: used
+            // where a window ranked it, found where none did; and the turn's
+            // last record is its call's. A calibration run's reads are answered
+            // by placement (`calibrate::experience::placement`) when the round's
+            // tools run, at the next round (`session::calibration_runs`).
+            if !is_final {
                 let calls = round.iter().filter_map(|step| match step {
                     tool_round::Step::Run(call) => Some(call),
                     _ => None,
                 });
                 for (_, read) in run_reads(&state, &cs.files, calls) {
                     for &(section, _, _) in &read.sections {
-                        for record in resp.stats.experience.iter_mut() {
-                            record.mark_used(section);
-                        }
+                        mark_read(&mut resp.stats.experience, section);
                     }
                 }
                 mark_tool_call(&mut resp.stats.experience);

@@ -68,6 +68,7 @@ use crate::cancel::CancelToken;
 use crate::conversation::section_end_state;
 use crate::error::ConversationError;
 use crate::files::experience_table::ExperienceTable;
+use crate::files::WindowLog;
 use crate::index_pages::StoredPages;
 use crate::normalization::{path_kind, pooled_band, robust_band, Pool};
 use crate::persistence::chunk_window_integrity::{first_divergent_chunk, WindowDivergence};
@@ -212,6 +213,8 @@ pub struct Conversation {
     /// Held by a fold, so two folds never fold the same turns into two
     /// tables and lose one.
     pub(crate) experience_fold: Arc<Mutex<()>>,
+    /// The conversations whose windows are kept whole (`files::window_log`).
+    pub(crate) windows: Arc<WindowLog>,
     /// The persistence handle was opened read-only
     /// ([`SharedSubstrate::open_in_read_only`]): every in-RAM change is made as
     /// usual, and every synchronous durable write is skipped and reported as a

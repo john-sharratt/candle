@@ -31,6 +31,8 @@ pub struct RecordCases {
     pub(crate) scans: Vec<FileScan>,
     /// Per case, the sections its reasoning used.
     pub(crate) used: Vec<Vec<SectionKey>>,
+    /// Per case, the conversation it is of.
+    pub(crate) source: Vec<TimelineId>,
     /// The scan's plans for these cases, kept so every window after the
     /// first reaches the arena's index by its key.
     pub(crate) plans: ScanPlans,
@@ -56,18 +58,35 @@ impl RecordCases {
     }
 
     /// These cases and `more`, as a new set: the next fold's snapshot.
-    pub(crate) fn extended(&self, more: Vec<(FileScan, Vec<SectionKey>)>) -> Self {
+    pub(crate) fn extended(&self, more: Vec<(FileScan, Vec<SectionKey>, TimelineId)>) -> Self {
         let mut scans = self.scans.clone();
         let mut used = self.used.clone();
-        for (scan, u) in more {
+        let mut source = self.source.clone();
+        for (scan, u, from) in more {
             scans.push(scan);
             used.push(u);
+            source.push(from);
         }
         Self {
             scans,
             used,
+            source,
             plans: ScanPlans::default(),
         }
+    }
+
+    /// The cases of the conversations `draws_on` admits, as a set of their own:
+    /// one left out is never scanned. `None` when that is every one of them.
+    pub(crate) fn drawn(&self, draws_on: &dyn Fn(TimelineId) -> bool) -> Option<Self> {
+        let kept: Vec<usize> = (0..self.scans.len())
+            .filter(|&i| draws_on(self.source[i]))
+            .collect();
+        (kept.len() < self.scans.len()).then(|| Self {
+            scans: kept.iter().map(|&i| self.scans[i].clone()).collect(),
+            used: kept.iter().map(|&i| self.used[i].clone()).collect(),
+            source: kept.iter().map(|&i| self.source[i]).collect(),
+            plans: ScanPlans::default(),
+        })
     }
 }
 
@@ -99,12 +118,7 @@ pub(crate) fn record_case(
     if record.window.part != SpanPart::Decoded {
         return None;
     }
-    let used: Vec<SectionKey> = record
-        .hits
-        .iter()
-        .filter(|h| h.used)
-        .map(|h| SectionKey(h.section))
-        .collect();
+    let used: Vec<SectionKey> = record.used().collect();
     if used.is_empty() {
         return None;
     }

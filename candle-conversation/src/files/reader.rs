@@ -12,9 +12,15 @@
 
 use std::fmt::Debug;
 
+use crate::projection::TimelineId;
+
 /// Which workspace files a conversation may be shown.
 pub trait FilesReader: Debug + Send + Sync {
     /// Whether the conversation may be shown the file at the workspace path
     /// `path` (`<repo>/<path>`).
     fn reads(&self, path: &str) -> bool;
+
+    /// Whether the conversation draws on what conversation `source` learned
+    /// (`docs/conversation_experience.md` §3).
+    fn draws_on(&self, source: TimelineId) -> bool;
 }

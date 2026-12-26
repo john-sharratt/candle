@@ -354,10 +354,19 @@ impl FilesSet {
 
     /// Every placed section with a hit momentum this question, top first.
     pub fn placed_momenta(&self) -> Vec<(SectionKey, f32)> {
+        self.standing()
+            .into_iter()
+            .filter(|&(k, _)| self.hits.score(k).is_some())
+            .collect()
+    }
+
+    /// Every placed section from the range's front, with its hit momentum, zero
+    /// for one not read yet.
+    pub fn standing(&self) -> Vec<(SectionKey, f32)> {
         self.scope.as_ref().map_or_else(Vec::new, |scope| {
             scope
                 .sections()
-                .filter_map(|e| self.hits.score(e.key).map(|m| (e.key, m)))
+                .map(|e| (e.key, self.hits.score(e.key).unwrap_or(0.0)))
                 .collect()
         })
     }

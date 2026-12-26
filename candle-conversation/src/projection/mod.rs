@@ -272,7 +272,7 @@ pub use chunk_exclusion::{CompetitionCut, ExclusionLearner, FoldCounts, FoldRepo
 pub use cold_to_warm::Warmed;
 pub use error::ConstructionError;
 pub use event::experience::{
-    finished as finished_experience, mark_tool_call, ExperienceHit, ExperienceKind,
+    finished as finished_experience, mark_read, mark_tool_call, ExperienceHit, ExperienceKind,
     ExperienceRecord, SpanPart, WindowSpan,
 };
 pub use event::{

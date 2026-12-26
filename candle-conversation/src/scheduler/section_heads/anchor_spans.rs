@@ -80,6 +80,10 @@ mod tests {
         s.iter().map(|t| t.to_string()).collect()
     }
 
+    fn ends(ranges: &[Range<usize>]) -> Vec<(usize, usize)> {
+        ranges.iter().map(|r| (r.start, r.end)).collect()
+    }
+
     /// **A fence is its whole line, found wherever its tokens part**, and a
     /// file's own backticks, behind their line's number, are none.
     #[test]
@@ -88,9 +92,9 @@ mod tests {
             "##", "Ġa", "Ċ", "``", "`rust", "Ġpart=", "AB", "Ċ", "Ġ+", "1", "Ġ```", "Ġpart=", "Ċ",
             "```", "ĊĊ```", "rust", "Ġpart=", "CD", "Ċ", "Ġ+", "1", "Ċ",
         ]);
-        assert_eq!(fences(&t, 0), [3..8, 14..19]);
+        assert_eq!(ends(&fences(&t, 0)), [(3, 8), (14, 19)]);
         // The first part holds 6 tokens past its fence, the second 3.
-        assert_eq!(fences(&t, 4), [3..8]);
+        assert_eq!(ends(&fences(&t, 4)), [(3, 8)]);
         assert!(fences(&toks(&["a", "Ċ"]), 0).is_empty());
     }
 
@@ -99,9 +103,13 @@ mod tests {
     #[test]
     fn an_anchor_takes_the_chunks_it_touches() {
         let w = [32, 32, 32, 32, 7, 32];
-        assert_eq!(live_chunks(&w, &[30..40], 32), [0..2]);
-        assert_eq!(live_chunks(&w, &[30..40, 70..80], 32), [0..3]);
-        assert_eq!(live_chunks(&w, &[0..10, 100..140], 32), [0..1, 3..5, 5..6]);
-        assert!(live_chunks(&w, &[], 32).is_empty());
+        let live = |spans: &[(usize, usize)]| {
+            let spans: Vec<Range<usize>> = spans.iter().map(|&(a, b)| a..b).collect();
+            ends(&live_chunks(&w, &spans, 32))
+        };
+        assert_eq!(live(&[(30, 40)]), [(0, 2)]);
+        assert_eq!(live(&[(30, 40), (70, 80)]), [(0, 3)]);
+        assert_eq!(live(&[(0, 10), (100, 140)]), [(0, 1), (3, 5), (5, 6)]);
+        assert!(live(&[]).is_empty());
     }
 }

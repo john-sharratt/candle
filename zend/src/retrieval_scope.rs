@@ -55,6 +55,7 @@ use crate::branch_ingest::filter::IngestScope;
 use crate::branch_ingest::manifest::Hints;
 use crate::branch_ingest::units::{dir_of, TreeFile};
 use crate::code_read::is_upload_path;
+use crate::experience::{Drawing, Lessons, Rule, DRAWS_KEY};
 
 /// The least time between two rebuilds a turn asks for.
 const REBUILD_EVERY: Duration = Duration::from_secs(1);
@@ -121,6 +122,8 @@ pub struct RetrievalScope {
     hints: Mutex<Hints>,
     /// How a conversation's reader is found, once the session names it.
     readers: OnceLock<Arc<dyn Readers>>,
+    /// The conversations that teach, as last folded.
+    lessons: ArcSwap<Lessons>,
 }
 
 impl RetrievalScope {
@@ -137,6 +140,7 @@ impl RetrievalScope {
             shared: Mutex::new(Kept::new(KEPT_SCOPES)),
             hints: Mutex::new(Hints::default()),
             readers: OnceLock::new(),
+            lessons: ArcSwap::default(),
         }
     }
 
@@ -144,6 +148,11 @@ impl RetrievalScope {
     /// starts serving; a second call changes nothing.
     pub fn set_readers(&self, readers: Arc<dyn Readers>) {
         let _ = self.readers.set(readers);
+    }
+
+    /// The conversations that teach from now on, and whose each is.
+    pub fn set_lessons(&self, lessons: Lessons) {
+        self.lessons.store(Arc::new(lessons));
     }
 
     /// `conv_id`'s reader: nobody, until the session names the readers.
@@ -208,7 +217,18 @@ impl RetrievalScope {
         let e = engine;
         // The knowledge base the first reading chooses for it holds only the
         // files its reader reads (`candle_conversation::files::reader`).
-        e.set_files_reader(target, Arc::new(reader));
+        let rule = match e.conversation_metadata_value(target, DRAWS_KEY) {
+            Some(set) => Rule::Set(set),
+            None => Rule::Open(reader.name().map(str::to_string)),
+        };
+        e.set_files_reader(
+            target,
+            Arc::new(Drawing {
+                reader,
+                rule,
+                lessons: self.lessons.load_full(),
+            }),
+        );
         if let Some(group) = self.files_group {
             e.set_retrieval_scope(target, group, scope.files);
         }

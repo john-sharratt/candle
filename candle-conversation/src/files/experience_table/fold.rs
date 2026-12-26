@@ -77,13 +77,14 @@ impl Conversation {
                 };
                 for event in decode_events(&blob) {
                     for record in &event.experience {
-                        table.fold(record, |s| targets.get(&s).cloned());
+                        table.fold(timeline, record, |s| targets.get(&s).cloned());
                         folded.records += 1;
                         // Each case is named by its place among them.
                         let id = TimelineId::from_raw(first_case + cases.len() as u64)
                             .expect("case ids start at one");
-                        if let Some(case) = record_case(&read, timeline, index, record, id) {
-                            cases.push(case);
+                        if let Some((scan, used)) = record_case(&read, timeline, index, record, id)
+                        {
+                            cases.push((scan, used, timeline));
                         }
                     }
                 }

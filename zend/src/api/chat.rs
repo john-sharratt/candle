@@ -155,6 +155,7 @@ pub async fn completions(
     }
     let delete_after_idle_min = req.delete_after_idle_min;
     let conv_id = req.conv_id;
+    let experience = req.experience;
     let force_hires = req.force_high_resolution;
     let assistant_prefill = req.assistant_prefill;
     let lossless_kv = req.lossless_kv;
@@ -273,6 +274,11 @@ pub async fn completions(
         if let Some(minutes) = delete_after_idle_min {
             if let Some(Err(e)) = session.delete_after_idle(&conv_id, minutes) {
                 tracing::warn!(conv_id = %conv_id, "when to delete it was not recorded: {e}");
+            }
+        }
+        if let Some(ask) = &experience {
+            if let Err(why) = session.record_experience(&conv_id, ask) {
+                return invalid_request("experience", &why);
             }
         }
         // The turn's operations tools read the cluster as whoever sent it

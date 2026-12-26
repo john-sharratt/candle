@@ -340,6 +340,10 @@ mod tests {
         fn reads(&self, path: &str) -> bool {
             !path.starts_with("journals/")
         }
+
+        fn draws_on(&self, _: TimelineId) -> bool {
+            false
+        }
     }
 
     /// **A conversation is shown only what its reader reads, and nothing

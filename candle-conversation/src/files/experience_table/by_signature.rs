@@ -39,7 +39,11 @@ impl Conversation {
         arena: &dyn BeliefArena,
     ) -> BySignature {
         let table = self.experience_table();
-        let cases = table.cases();
+        let reader = self.read().files_reader(target);
+        // A conversation with no reader draws on nobody's.
+        let draws_on = |source: TimelineId| reader.as_deref().is_some_and(|r| r.draws_on(source));
+        let drawn = table.cases().drawn(&draws_on);
+        let cases = drawn.as_ref().unwrap_or(table.cases());
         let mut out = BySignature {
             cases: cases.len(),
             ..BySignature::default()
@@ -63,7 +67,7 @@ impl Conversation {
             .iter()
             .map(|(f, _)| f.first().copied().unwrap_or(0.0))
             .collect();
-        let voted = vote(&raw, &cases.used, |s| table.pointers(s));
+        let voted = vote(&raw, &cases.used, |s| table.pointers(s, &draws_on));
         let proposed: Vec<ChosenSection> = {
             let read = self.read();
             let Some(set) = read.files_set_of(target) else {
@@ -72,7 +76,6 @@ impl Conversation {
             if set.pin != FilesPin::Free {
                 return out;
             }
-            let reader = read.files_reader(target);
             voted
                 .into_iter()
                 .filter(|(s, _)| !set.members.contains_key(s) && !set.evicted.contains(s))

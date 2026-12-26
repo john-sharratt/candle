@@ -39,6 +39,7 @@ mod compressed;
 pub mod conversations;
 pub mod deploys;
 pub mod diag;
+pub mod experience;
 pub mod files;
 pub mod images;
 pub mod jobs;
@@ -406,6 +407,19 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Dispatch::Best,
             post(scaffold_trial::run),
         )
+        // A calibration set's conversations, ended and read back.
+        .route(
+            "/v1/substrate/zend/experience/end",
+            Role::User,
+            Dispatch::Best,
+            post(experience::end),
+        )
+        .route(
+            "/v1/substrate/zend/experience/sets/:set",
+            Role::User,
+            Dispatch::Best,
+            get(experience::read),
+        )
         // Every member reaches every agent through its gateway, so any one
         // answers for them.
         .route("/v1/agents", Role::Admin, Dispatch::Any, get(agents::list))
@@ -696,6 +710,8 @@ mod tests {
                 ("/v1/substrate/zend/sealed-fresh", "user"),
                 ("/v1/substrate/zend/sealed-fresh/anchors", "user"),
                 ("/v1/substrate/zend/scaffold-trial", "user"),
+                ("/v1/substrate/zend/experience/end", "user"),
+                ("/v1/substrate/zend/experience/sets/:set", "user"),
                 ("/v1/agents", "admin"),
                 ("/v1/agents/:node", "admin"),
                 ("/v1/agents/:node/jobs/:id", "admin"),

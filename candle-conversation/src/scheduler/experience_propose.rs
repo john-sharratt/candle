@@ -38,6 +38,7 @@ impl Scheduler {
             .propose(
                 &reading,
                 |s| set.members.contains_key(&s) || set.evicted.contains(&s),
+                &|source| reader.as_deref().is_some_and(|r| r.draws_on(source)),
                 PROPOSED,
             )
             .into_iter()

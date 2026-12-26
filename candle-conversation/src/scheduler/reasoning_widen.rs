@@ -34,10 +34,12 @@ use std::time::Instant;
 use super::remote_arena::RemoteArena;
 use super::*;
 use crate::files::experience_table::reading_of;
-use crate::projection::{ExperienceRecord, SpanPart, WindowSpan};
-use crate::provenance::sig_v2::active_params;
+use crate::persistence::identity::now_ms;
+use crate::projection::{Conversation, ExperienceRecord, SpanPart, TimelineId, WindowSpan};
+use crate::provenance::sig_v2::{active_params, SigParams};
 use crate::provenance::three_phase::question_window::QUESTION_WINDOW;
 use crate::provenance::three_phase::run::Captured;
+use crate::provenance::ProbeRows;
 
 /// Decoded tokens before the first window is read: the early-reasoning
 /// window, the reasoning's first [`QUESTION_WINDOW`].
@@ -162,7 +164,9 @@ impl Scheduler {
         let from = held.saturating_sub(QUESTION_WINDOW.div_ceil(self.chunk_size) + 1);
         let rows = self.gather_probe_rows(view, (from, held));
         let ids = &self.active_decodes[&view].generated_tokens;
+        let whole = rows.clone();
         let (rows, ids) = window_tail(&rows, ids, QUESTION_WINDOW);
+        let own = self.own_capture(view, policy, (from, held), &whole, &ids, params);
         // The window's rows, kept for experience's signature scan after its
         // phases take them.
         let probe = rows.clone();
@@ -192,10 +196,10 @@ impl Scheduler {
         let conversation = policy.substrate.clone();
         // Where the reasoning stands as the window is taken: its record's
         // reading.
-        let reading = conversation
+        let (reading, standing) = conversation
             .read()
             .files_set_of(target)
-            .map(reading_of)
+            .map(|set| (reading_of(set), set.standing()))
             .unwrap_or_default();
         let projection = Arc::clone(&policy.projection);
         let spawned = std::thread::Builder::new()
@@ -216,9 +220,13 @@ impl Scheduler {
                     Ok(w) => {
                         // What the window ranked, pending on the slot until the
                         // turn's seal (`experience_pending`).
+                        let capture = own
+                            .as_ref()
+                            .and_then(|own| keep_window(&conversation, target, own));
                         experience.push_in(
                             turn,
-                            ExperienceRecord::pending(span, &w.choice.ranked, &reading),
+                            ExperienceRecord::pending(span, &w.choice.ranked, &reading)
+                                .standing_on(&standing, capture),
                         );
                         tracing::info!(
                             target: "candle_conversation::provenance",
@@ -265,6 +273,55 @@ impl Scheduler {
             });
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "reasoning window: its thread could not start");
+        }
+    }
+}
+
+/// Keep `window` of `target`'s, when that conversation keeps its windows; the
+/// name its record gives it. A window that cannot be written is said and lost:
+/// the turn it was taken in goes on.
+pub(super) fn keep_window(
+    conversation: &Conversation,
+    target: TimelineId,
+    window: &Captured,
+) -> Option<u64> {
+    conversation
+        .windows
+        .write(target, window, now_ms())
+        .unwrap_or_else(|e| {
+            tracing::error!(
+                target_timeline = target.raw(),
+                "a window could not be kept: {e}"
+            );
+            None
+        })
+}
+
+impl Scheduler {
+    /// The window's own Q and K, `ids` the tokens it reads and `rows` its blocks'
+    /// rows, for a conversation that keeps its windows: the phases attend with
+    /// the question's, so nothing else reads them.
+    fn own_capture(
+        &self,
+        view: SequenceId,
+        policy: &ReprojectionPolicy,
+        blocks: (usize, usize),
+        rows: &[ProbeRows],
+        ids: &[u32],
+        params: &SigParams,
+    ) -> Option<Captured> {
+        if !policy.substrate.windows.keeps(policy.target.timeline) {
+            return None;
+        }
+        let (q, k) = self.gather_probe_qk(view, blocks)?;
+        let end = rows.len().min(q.tokens()).min(k.tokens());
+        let tokens = end.checked_sub(ids.len())?..end;
+        match Captured::of(&rows[..end], &q, &k, params, tokens, ids) {
+            Ok(own) => Some(own),
+            Err(e) => {
+                tracing::error!(view = view.0, "a window's own Q and K were not read: {e}");
+                None
+            }
         }
     }
 }
