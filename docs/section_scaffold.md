@@ -7,6 +7,9 @@ neighbouring file (`docs/placed_section_layout.md` §6). This document is the fi
 are placed only their headers are read live, one after another in a single run.**
 Everything else of a section is the K/V it was sealed with.
 
+Its proposed next form, one knot a file with twigs at its parts, is
+`docs/knots_and_twigs.md`; nothing of it is built.
+
 ## 1. The fault
 
 One question, its answer file, and *k* other files a failed run had placed beside
