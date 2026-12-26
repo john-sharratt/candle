@@ -689,6 +689,8 @@ main.split {
 .prose .fig .line-them { fill: none; stroke: var(--warn); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
 .prose .fig .dash { stroke-dasharray: 7 5; }
 .prose .fig .area-us { fill: var(--post, var(--accent)); opacity: .14; }
+.prose .fig .area-them { fill: var(--warn); opacity: .16; }
+.prose .fig .frame { fill: none; stroke: var(--ink); stroke-width: 1.6; }
 .prose .fig .dot-us { fill: var(--post, var(--accent)); stroke: var(--bg-deep); stroke-width: 2; }
 .prose .fig .dot-them { fill: var(--warn); stroke: var(--bg-deep); stroke-width: 2; }
 .prose .fig .parity { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 4 4; }
@@ -1241,6 +1243,27 @@ html, body, .pane-view, .pane-index {
   .prose.paper .fig .q2, .prose.paper .fig .s1 { fill: var(--info); }
   .prose.paper .fig .q3, .prose.paper .fig .s2 { fill: var(--warn); }
   .prose.paper .fig .q4, .prose.paper .fig .s3 { fill: var(--violet); stroke: #fff; }
+  /* A second series, and the steps of a ramp, take hues of their own. */
+  .prose.paper .fig .us-soft { fill: var(--info); opacity: .8; }
+  .prose.paper .fig .b1 { fill: var(--warn); opacity: .85; }
+  .prose.paper .fig .b2 { fill: var(--violet); opacity: .85; }
+  .prose.paper .fig .b3 { fill: var(--info); opacity: .85; }
+  /* A diagram's boxes by what they stand for. */
+  .prose.paper .fig .box.c-info { fill: rgba(59,108,147,.13); stroke: var(--info); }
+  .prose.paper .fig .box.c-warn { fill: rgba(176,121,26,.14); stroke: var(--warn); }
+  .prose.paper .fig .box.c-violet { fill: rgba(106,88,155,.13); stroke: var(--violet); }
+  .prose.paper .fig .box.c-crit { fill: rgba(168,70,47,.12); stroke: var(--crit); }
+  /* Rows grouped by what they were measured on. */
+  .prose.paper .fig .line-us.g-a { stroke: var(--info); }
+  .prose.paper .fig .dot-us.g-a, .prose.paper .fig .v-us.g-a { fill: var(--info); }
+  .prose.paper .fig .line-us.g-b { stroke: var(--warn); }
+  .prose.paper .fig .dot-us.g-b, .prose.paper .fig .v-us.g-b { fill: var(--warn); }
+  /* A picture with a colour and a grey form shows the colour one. */
+  .prose.paper .fig .for-print { display: none; }
+  .prose.paper .fig .frame { stroke: #ff3fb4; }
+}
+@media print {
+  .prose.paper .fig .for-screen { display: none; }
 }
 
 /* Margin numbering. These are BLOCK numbers, not typeset line numbers — CSS
