@@ -65,12 +65,20 @@ marked **[E]** are estimates, to be replaced by the first sweep's.
 | An anchor works only when it is both sealed with the body and read live | `section_scaffold.md` §4.2 | A twig is sealed in place already, so it can |
 | A shared starting state reads better than one carried across files: 12 of 16 right against 9 of 16 | `kv_placed_unmask_theory.md` §7.1, §7.3, bottom K/V layers | The static state |
 | What harms in a carried state is another file in it | the same, §7.3 | The static state |
+| **Heads each computed from the prompt's state, as if their section came first, were read 4 of 4 near the question and 0 of 4 far from it** | 1,024-token heads, 2026-12-24; `section_heads/prefill.rs` | Against the static state. S1 |
 | Everything prefilled fresh together reads 16 of 16 | the same, §7.1 | Anchors that see real bodies move toward it |
 | Sealed sections read 6 of 6 beside none or one other file, 1 of 9 beside three or more | `section_scaffold.md` §1 | Crowding, in the score (§4) |
 | A written paragraph names its file 69%, a written line 50%, bare names 45% | the same, §4.3 | Whether the later sections' headers can go (§8, S3) |
 
-The last row is the main evidence against this design: a twig's own words are
-nearer the bare names than the paragraph. It was measured with one anchor a
+**Two rows are evidence against this design.** The first is the heads far from the
+question. The code's account is that they were computed as if their section came
+first, which would leave what stood ahead of them out of their attention as well as
+their state; the record does not say which of the two failed them. Here attention
+sees everything ahead and only the state is static. S1 must settle it, on far cases,
+before anything is built on it.
+
+The second is the last row: a twig's own words are nearer the bare names than the
+paragraph. It was measured with one anchor a
 section that saw no body. Twigs are about ten to a section and see the bodies, so
 it does not settle the matter, and S3 asks it directly.
 
@@ -136,27 +144,46 @@ by attention.
 
 ### 3.4 The pass
 
-1. **Knots**, one batch.
-2. **Twigs**, one batch, over the knots just computed.
+**One batch holds every knot and twig in scope.** Each is a row of it, reading the
+slot up to its own first token and writing its own rows into a gap in the slot.
+Nothing sealed is written.
 
-In one batch no anchor sees another's new rows, only the rows that stood before.
-Two passes let every twig see its knot fresh. S4 asks whether one pass reads as
-well.
+Read against the kernels (2026-12-26), this needs **no kernel change**. It has not
+been run.
 
-**Each anchor is its own row of the batch**, with what is ahead of it as its prefix.
-This needs no kernel change. The kernel that computes rows wedged inside a slot
-(`paged-glue`) is built for head dimension 128, and this model's is 256.
+| What it needs | What the kernels do |
+|---|---|
+| Many rows over one slot | The int8 prefill kernel takes a header a row: a pointer to the slot's chunks, one to its position map, and where its new tokens start (`paged-decode/slot_types.cuh`). Rows may carry the same two pointers |
+| Each row stops at its own place | A row reads up to its `kv_len` and no further |
+| A row writes inside the slot | Its new K/V go where the position map puts their positions (`prefill_kernel.cuh`, the arena write). The kernel does not require that to be the slot's end |
+| Sealed rows are not touched | It writes only at a row's own positions, and the gap there is a writable chunk of the anchor's own, laid in the slot in place of the sealed one |
+| Each row picks its own blocks | The selection and the index scores are a row each, cut at a count a row |
+| One static state for all | The recurrence reads its state through a pointer a row and writes what it leaves elsewhere. Rows may read one state; what they leave is thrown away |
 
-**The risk is the prefix, not the rows.** Laying a view over a whole slot costs
-several milliseconds of bookkeeping, and doing it once an anchor would cost more
-than the prefill. The anchors of one layout must share one laid slot, each reading
-it up to its own position. If the host cannot express that, the design needs the
-wedge kernel at head dimension 256, which is a decision to take before building,
-not during.
+**The anchors can see each other, live.** At each layer every anchor's K/V is known
+before any anchor's attention needs it. In one launch the writes and the reads
+would race, so a layer launches the attention twice: first with nothing selected,
+which only writes the gaps, then in full. A twig then reads its knot and every
+twig ahead of it as they are now, as one long prefill would, and one pass does what
+would have taken two. Two things to prove first: that a launch with an empty
+selection writes and costs next to nothing, and that a gap reads back what was
+written.
+
+**The work is the host's.** It assumes a batch row is a sequence, with a slot, an
+offset at the slot's end and a state of its own. It has to learn a row that is a
+place in another sequence's slot: its offset and position, its index left as
+sealed, its state read and not kept. The slot's chunk table and position map are
+then built once for all the rows, where a view for each would cost several
+milliseconds an anchor.
+
+The kernel written for rows inside a slot (`paged-glue`) is built for head
+dimension 128, and this model's is 256. It is not needed.
 
 A pass carries at most a budget of tokens, rides a decode step
 (`section_heads/ride.rs`) while a turn decodes, and is refused like any other: the
-sealed rows then stand, and the next layout asks again.
+sealed rows then stand, and the next layout asks again. An anchor whose gap is laid
+and not yet written must not be read, so its sealed rows stay in the slot decode
+reads until the pass lands.
 
 ### 3.5 Where the live rows go
 
@@ -270,7 +297,8 @@ keyed by everything ahead of them.
 | A twig's words are too thin | S3: knot and twigs read worse than a header a section | the later sections' headers become thick twigs |
 | The recurrent state mattered in the upper layers | S1: static reads worse than carried | keep the run for knots, static for twigs |
 | Seeing every body blurs a file with its neighbours | S2: own file reads better than everything | anchors see the knots and their own file |
-| A prefix an anchor is dear | S2's cost | §3.4: share one laid slot, or the wedge kernel |
+| Anchors far from the question are not read | S1 and S2, on the far cases | carry the state for knots |
+| The host cannot lay many rows over one slot cheaply | the first pass's bookkeeping time | stop, and decide with that figure |
 | Live twigs draw attention from the answer | S5: more twigs read worse past some share | the budget stops there |
 | The score earns nothing | S5: random twigs do as well | drop the score, keep the spread |
 
@@ -351,7 +379,8 @@ first that does not hold**, so trying many does not make a lucky pass likelier.
 
 **S0. References.** Sealed alone; today's design; everything fresh.
 
-**S1. The state.** Today's headers, carried against static. Nothing else differs.
+**S1. The state.** Today's headers, carried against static, each with attention over
+the headers ahead of it. Nothing else differs. Judged far from the question first.
 
 **S2. What anchors see.** Knots alone; knots and their own file; everything ahead.
 Read with its cost: the least that reads as well is kept.
@@ -369,7 +398,7 @@ Read with its cost: the least that reads as well is kept.
 `c` is the design. `d` wins only if it reads better by more than its cost, and `b`
 says what the twigs add.
 
-**S4. How they are laid.** Whole chunks against exact; one pass against two; `P` at
+**S4. How they are laid.** Whole chunks against exact; anchors reading each other live against sealed; `P` at
 0, 16, 32 and 64 tokens. The winner of S1 to S4 is `R*`.
 
 **S5. Loosening which.** The share of twig tokens live: 100, 75, 50, 35, 25, 10 and
@@ -417,7 +446,7 @@ pinned files once an arm (`zend/src/session/scaffold_trial.rs`). It needs:
 | The anchor's state: carried or static | S1 |
 | What an anchor sees | S2 |
 | Which anchors are live, and how chosen: score, random with a seed, spread, share | S3, S5 |
-| Laid whole or exact; one pass or two; `P` | S4 |
+| Laid whole or exact; anchors reading each other live or sealed; `P` | S4 |
 | The margin measure | screening |
 | Pass times and token counts in each answer | cost |
 | The fresh reference beside the arms | S0 |
@@ -432,8 +461,10 @@ the ingest's own records.
 1. **The control set and the harness**, with S0. Without them nothing can be judged.
 2. **The static state (S1)**, on today's headers. The smallest change, and it stands
    alone: if it reads as well, the runs can go whatever happens to the rest.
-3. **Anchors over sealed bodies (S2)**, which settles §3.4's risk. If a shared slot
-   cannot be expressed, stop here and decide on the kernel.
+3. **Many rows over one slot (§3.4)**: a small test that each row equals the same row
+   computed alone over the same prefix, and that a second row reads what the first
+   wrote. Then S2. If a shared slot cannot be laid, stop here and decide with the
+   figures.
 4. **Twigs (S3, S4)**, giving `R*`.
 5. **The score and the timing (S5, S6)**.
 6. **The check (S7)**, then production, then removing what §6 lists.
