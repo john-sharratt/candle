@@ -87,6 +87,9 @@ pub struct MidiCfg {
     /// How far ahead of the beat a move is sent, for the MIDI path.
     #[serde(default = "default_lead")]
     pub lead_ms: f64,
+    /// How long after a person last touched the decks ZenJ has them back
+    /// (`conductor::lent`), in seconds.
+    pub cooldown_s: u64,
     #[serde(default)]
     pub combos: Combos,
 }

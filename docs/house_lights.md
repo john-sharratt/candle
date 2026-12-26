@@ -598,7 +598,8 @@ the music are kept with the show, so following carries on across a restart too.
 
 **Following the music** (`lights_follow`): while it is on, npcd asks `zenj` on the bus's
 `dj/song` every two seconds what plays (`npcd::authority::light_show::follow`), and `zenj`
-answers at once with the music's feed (`zenj::lights::feed`): the track on air — its live tempo,
+answers at once with the music's feed (`zenj::lights::feed`): the track on air, whoever mixes, which
+is the one the room hears when a person fades the master out and leaves it running — its live tempo,
 its first beat on the house's clock, its key, a genre from its tags, its phrase map, a
 high-energy track's chorus as its drop — or, with no deck on air, the room's mood as heard
 (`zenj::room::listen`: loudness, low end and how strongly it beats over eight seconds, its tempo

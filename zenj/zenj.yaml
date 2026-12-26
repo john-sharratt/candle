@@ -82,6 +82,9 @@ rekordbox:
 
 midi:
   lead_ms: 8
+  # A touch on the FLX4 gives a person the decks; ZenJ has them back once
+  # nobody has touched it for this many seconds (§6.3).
+  cooldown_s: 60
   # More ZenJ is asked for on the pads (§6.3): the last two hot-cue pads of
   # a deck held together.
   combos:

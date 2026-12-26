@@ -26,7 +26,11 @@ impl Tool for Now {
 /// The view, said.
 pub fn say(l: &Live) -> String {
     let mut s = String::new();
-    let _ = writeln!(s, "Hands: {}", l.holder.name());
+    let back = match l.back_in_s {
+        Some(n) => format!(", lent: ZenJ is back in {n} s if nobody touches the decks"),
+        None => String::new(),
+    };
+    let _ = writeln!(s, "Hands: {}{back}", l.holder.name());
     if let Some(why) = &l.late {
         let _ = writeln!(s, "Recovering: the next is late: {why}");
     }
@@ -169,6 +173,19 @@ mod tests {
     use crate::deck::browser::{Browser, Row};
     use crate::hands::Holder;
     use crate::live::{DeckView, NextView};
+
+    /// **Lent decks say when they go back.**
+    #[test]
+    fn lent_decks_say_when_they_go_back() {
+        let l = Live {
+            back_in_s: Some(42),
+            ..Live::default()
+        };
+        assert_eq!(
+            say(&l).lines().next(),
+            Some("Hands: human, lent: ZenJ is back in 42 s if nobody touches the decks")
+        );
+    }
 
     #[test]
     fn the_view_is_said_plainly() {

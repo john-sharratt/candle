@@ -58,6 +58,8 @@ pub const BRAIN_EVERY: Duration = Duration::from_millis(500);
 pub const READ_EVERY: Duration = Duration::from_millis(20);
 /// The step a night is run on.
 pub const STEP: Duration = Duration::from_millis(5);
+/// How long after the last touch lent decks go back.
+pub const COOLDOWN: Duration = Duration::from_secs(60);
 
 /// What a night is run from.
 pub struct Setup {
@@ -87,6 +89,8 @@ pub struct Setup {
     pub playlists: BTreeMap<String, Vec<TrackId>>,
     /// What the tools ask of the brain, and when.
     pub asks: Vec<Asked>,
+    /// What a person does on the FLX4, and when.
+    pub touches: Vec<Touched>,
     /// The ranking the party walks from the doors, when the night has one.
     pub ranking: Option<Arc<Ranking>>,
     /// Zen, asked live for each pick; without it the shortlist's best is
@@ -99,6 +103,15 @@ pub struct Setup {
 pub struct Asked {
     pub at: DateTime<Local>,
     pub ask: Box<dyn FnOnce(oneshot::Sender<String>) -> Ask>,
+}
+
+/// A person's hand on the FLX4 at a time of the night: rekordbox acts on it,
+/// and ZenJ observes it.
+#[derive(Debug, Clone, Copy)]
+pub struct Touched {
+    pub at: DateTime<Local>,
+    pub control: Control,
+    pub reading: Reading,
 }
 
 /// A track heard: from when, on which deck, and the energy the curve asked
@@ -180,6 +193,7 @@ pub fn run(setup: Setup) -> Outcome {
         state: state.clone(),
         events: events.clone(),
         hands: Hands::new(Combos::default()),
+        cooldown: COOLDOWN,
         lead_beats: 0.0,
         mixer: Arc::new(ArcSwap::from_pointee(Mixer::default())),
     };
@@ -189,6 +203,7 @@ pub fn run(setup: Setup) -> Outcome {
     let mut brain = Brain {
         night,
         snapshot: snapshot.clone(),
+        mixer: conductor.mixer.clone(),
         conductor: state.clone(),
         commands: commands.clone(),
         events: events.clone(),
@@ -252,6 +267,9 @@ pub fn run(setup: Setup) -> Outcome {
     let mut mishaps = setup.mishaps.clone();
     mishaps.sort_by_key(|m| m.at);
     let mut mishaps = mishaps.into_iter().peekable();
+    let mut by_hand = setup.touches;
+    by_hand.sort_by_key(|t| t.at);
+    let mut by_hand = by_hand.into_iter().peekable();
     let mut asks = setup.asks;
     asks.sort_by_key(|a| a.at);
     let mut asks = asks.into_iter().peekable();
@@ -273,6 +291,15 @@ pub fn run(setup: Setup) -> Outcome {
             let mut r = locked(&rb);
             while let Some(m) = mishaps.next_if(|m| m.at <= now) {
                 m.what.befall(&mut r);
+            }
+            while let Some(t) = by_hand.next_if(|t| t.at <= now) {
+                let (control, reading) = (t.control, t.reading);
+                r.apply(control, reading);
+                let _ = touch.push(Touch {
+                    control,
+                    reading,
+                    at,
+                });
             }
             r.advance(step_ms);
             since_read += STEP;

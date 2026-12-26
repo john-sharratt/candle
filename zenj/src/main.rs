@@ -1827,7 +1827,7 @@ fn send(control: &str, at: Option<f32>) -> anyhow::Result<()> {
     let msgs = match (c, at) {
         (Control::Knob(k), Some(v)) => map.set(k, v.clamp(0.0, 1.0)),
         (Control::Knob(_), None) => return Err(anyhow!("{c} is a knob: say where, 0 to 1")),
-        (Control::Button(_), _) => map.press(c),
+        (Control::Button(_) | Control::Unnamed, _) => map.press(c),
     }
     .ok_or_else(|| anyhow!("{c} is not in the {} map", map.port))?;
     let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
@@ -1868,7 +1868,7 @@ fn learn(config: &Config) -> anyhow::Result<()> {
                 .iter()
                 .flat_map(|v| map.set(k, *v).unwrap_or_default())
                 .collect(),
-            Control::Button(_) => map.press(c).unwrap_or_default(),
+            Control::Button(_) | Control::Unnamed => map.press(c).unwrap_or_default(),
         };
         out.send(&msgs).map_err(|e| anyhow!(e))?;
         println!("sent");
@@ -2048,6 +2048,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             state: conductor_state.clone(),
             events: events.clone(),
             hands: Hands::new(config.midi.combos.clone()),
+            cooldown: Duration::from_secs(config.midi.cooldown_s),
             // At ~125 BPM a beat is 480 ms: the lead in beats is near enough
             // constant across the night's tempos.
             lead_beats: config.midi.lead_ms / 480.0,
@@ -2231,9 +2232,11 @@ async fn serve(
     // it, or the room's music as it is heard — and the decks' view beside it.
     let music: Music = {
         let (snapshot, live, known) = (snapshot.clone(), live.clone(), known.clone());
+        let mixer = mixer.clone();
         Arc::new(move || {
             let mood = heard.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let snap = snapshot.load();
+            let (read, mixer) = (snapshot.load(), mixer.load());
+            let snap = mixer.led(&read);
             let zenj_next = live
                 .load()
                 .next
@@ -2241,7 +2244,7 @@ async fn serve(
                 .map(|n| format!("{} — {} (ZenJ's next)", n.artist, n.title));
             music_answer(
                 &feed(&snap, &known, mood, now_ms()),
-                &view(&snap, &known, &mixer.load(), zenj_next),
+                &view(&snap, &known, &mixer, zenj_next),
             )
         })
     };
@@ -2348,6 +2351,7 @@ async fn serve(
     let mut brain = Brain {
         night,
         snapshot,
+        mixer,
         conductor,
         commands: commands.clone(),
         events: events.clone(),

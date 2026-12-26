@@ -82,9 +82,20 @@ pub fn output_names() -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Whether `m` is a hand on the controller, whatever it is on: a button
+/// pressed, a knob turned.
+fn by_hand(m: &Message) -> bool {
+    match m {
+        Message::NoteOn { velocity, .. } => *velocity > 0,
+        Message::Control { .. } => true,
+        _ => false,
+    }
+}
+
 /// The FLX4, observed: every message decoded through `map` and each control
-/// it names pushed to `touches`. A full queue drops the touch: the hands'
-/// reader is behind, and the next touch says where the control is.
+/// it names pushed to `touches`, and one it does not name as a hand on an
+/// unnamed one. A full queue drops the touch: the hands' reader is behind, and
+/// the next touch says where the control is.
 pub fn observe(
     mut map: Map,
     mut touches: Producer<Touch>,
@@ -110,7 +121,9 @@ pub fn observe(
                     decoder.push(b, &mut out);
                 }
                 for m in &out {
-                    if let Some((control, reading)) = map.decode(m) {
+                    let named = map.decode(m);
+                    let unnamed = || by_hand(m).then_some((Control::Unnamed, Reading::Pressed));
+                    if let Some((control, reading)) = named.or_else(unnamed) {
                         let _ = touches.push(Touch {
                             control,
                             reading,
@@ -190,6 +203,32 @@ impl Out {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A press or a turn is a hand's**, whatever its control; a release and
+    /// the controller's own chatter are not.
+    #[test]
+    fn a_press_or_a_turn_is_a_hands() {
+        let note = |velocity| Message::NoteOn {
+            channel: 6,
+            note: 0x41,
+            velocity,
+        };
+        assert!(by_hand(&note(127)));
+        assert!(!by_hand(&note(0)));
+        let (channel, control, value) = (6, 0x40, 1);
+        assert!(by_hand(&Message::Control {
+            channel,
+            control,
+            value
+        }));
+        let (program, note, velocity) = (0, 0x41, 0);
+        assert!(!by_hand(&Message::Program { channel, program }));
+        assert!(!by_hand(&Message::NoteOff {
+            channel,
+            note,
+            velocity
+        }));
+    }
 
     #[test]
     fn a_port_is_found_by_a_part_of_its_name() {

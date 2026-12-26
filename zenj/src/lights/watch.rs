@@ -81,7 +81,8 @@ pub async fn watch_hands(
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tick.tick().await;
-        let snap = snapshot.load();
+        let (read, mixer) = (snapshot.load(), mixer.load());
+        let snap = mixer.led(&read);
         for d in &snap.decks {
             if let Some(id) = &d.track {
                 facts.entry(id.clone()).or_insert_with(|| {
@@ -91,7 +92,7 @@ pub async fn watch_hands(
                 });
             }
         }
-        let look = seen(&snap, &mixer.load(), |id| {
+        let look = seen(&snap, &mixer, |id| {
             facts.get(id).cloned().unwrap_or((None, None))
         });
         for r in reactor.step(look, now_ms()) {

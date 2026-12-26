@@ -1,8 +1,7 @@
 //! Running one plan (§5.3) against the beat: each step when the playing
-//! deck's beat reaches it, each ramp moved a little every tick, and every
-//! knob move checked against the hands — a control the person took back is
-//! left alone. Pure: beats and a snapshot in, sends out, so a plan replays in
-//! a test against a recorded trace with no rekordbox.
+//! deck's beat reaches it, each ramp moved a little every tick, and nothing
+//! moved unless ZenJ has the decks. Pure: beats and a snapshot in, sends out,
+//! so a plan replays in a test against a recorded trace with no rekordbox.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -126,6 +125,16 @@ impl Runner {
         out
     }
 
+    /// `knob` left where it is from now on, whatever this plan has for it.
+    pub fn leave(&mut self, knob: Knob) {
+        self.ramps.retain(|r| r.knob != knob);
+        let moves = |m: &Move| match m {
+            Move::Set { knob, .. } | Move::Ramp { knob, .. } => Some(*knob),
+            _ => None,
+        };
+        self.plan.steps.retain(|s| moves(&s.act) != Some(knob));
+    }
+
     /// The beat the plan runs by, as `snap` has it: its playing deck's, which
     /// rekordbox may make another's follower part way through a blend, counted
     /// straight through a loop the plan set on it; the plan's end once that
@@ -178,7 +187,7 @@ impl Runner {
     }
 
     fn set(&mut self, knob: Knob, to: f32, hands: &mut Hands, out: &mut Vec<Send>) {
-        if !hands.may_move(knob) {
+        if !hands.may_move() {
             return;
         }
         self.sent.insert(knob, to);
@@ -355,16 +364,15 @@ impl Runner {
             if f >= 1.0 || last.is_none_or(|l| (l - v).abs() >= STEP) {
                 self.set(r.knob, v, hands, &mut out);
             }
-            if f < 1.0 && hands.may_move(r.knob) {
+            if f < 1.0 && zenj {
                 self.ramps.push(r);
             }
         }
-        // A ride goes on while ZenJ has the decks and the person has not
-        // taken that deck's tempo back.
+        // A ride goes on while ZenJ has the decks.
         let rides = std::mem::take(&mut self.rides);
         for mut r in rides {
             let Some(d) = deck.deck(r.deck) else { continue };
-            if !zenj || !hands.may_move(Knob::Tempo(r.deck)) {
+            if !zenj {
                 continue;
             }
             let (press, over) = r.look(d.bpm, now);
@@ -413,7 +421,6 @@ mod tests {
     use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
     use crate::hands::Combos;
-    use crate::midi::{Reading, Touch};
     use crate::music::track::fixture::club;
     use crate::plan::{Step, Style};
 
@@ -846,10 +853,10 @@ mod tests {
         assert!(!r.done());
     }
 
-    /// **A control the person took back is left alone**, ramps and all;
-    /// and with the mixer handed back, nothing is pressed.
+    /// **A control left to a person is left alone**, ramps and all; and with
+    /// the mixer theirs, nothing is moved or pressed.
     #[test]
-    fn a_taken_control_is_left_alone() {
+    fn a_control_left_is_left_alone() {
         let a = club("a", 128.0, "8A", 0.6);
         let b = club("b", 128.0, "8A", 0.6);
         let p = plan(&Pair {
@@ -868,11 +875,7 @@ mod tests {
         let mut h = mixing();
         let s = snapshot(true, false, 128.0);
         r.tick(224.0, 0.0, &s, &mut h);
-        h.touch(&Touch {
-            control: Knob::Fader(2).into(),
-            reading: Reading::At(0.3),
-            at: Instant::now(),
-        });
+        r.leave(Knob::Fader(2));
         let after = r.tick(232.0, 0.0, &s, &mut h);
         assert!(!after
             .iter()

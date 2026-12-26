@@ -168,6 +168,9 @@ pub struct Night {
     /// The playing track's beat, as last seen.
     beat: f64,
     pub on_air: Option<(u8, TrackId)>,
+    /// The track on air when the library does not hold it: one a person put
+    /// on, as rekordbox knows it, which the next is mixed from like any other.
+    guest: Option<Profile>,
     pub next: Option<Next>,
     pub requests: Vec<Request>,
     pub bookings: Vec<Booking>,
@@ -202,6 +205,7 @@ impl Night {
             bars: Bars::default(),
             beat: 0.0,
             on_air: None,
+            guest: None,
             next: None,
             requests: Vec::new(),
             bookings: Vec::new(),
@@ -329,7 +333,29 @@ impl Night {
 
     /// The playing track, when the reader names one the library holds.
     pub fn playing(&self) -> Option<&Profile> {
-        self.on_air.as_ref().and_then(|(_, t)| self.library.get(t))
+        let (_, t) = self.on_air.as_ref()?;
+        let guest = self.guest.as_ref().filter(|g| g.id == *t);
+        self.library.get(t).or(guest)
+    }
+
+    /// The track on air is `profile`, which the library does not hold.
+    pub fn host(&mut self, profile: Profile) {
+        self.guest = Some(profile);
+    }
+
+    /// `track`, cued by a person on the deck that is not on air, taken as the
+    /// next where they left off: a song the night can mix, not one played or
+    /// given up on, nor the one kept for midnight. Whether it was.
+    pub fn adopt(&mut self, track: &TrackId) -> bool {
+        let theirs = self.library.get(track).is_some()
+            && !self.played_set.contains(track)
+            && !self.refused.contains(track)
+            && self.midnight_track.as_ref() != Some(track)
+            && self.next.as_ref().map(|n| &n.track) != Some(track);
+        if theirs {
+            self.choose(track.clone(), "cued by hand".into());
+        }
+        theirs
     }
 
     /// `plan` is armed at `now`: the key its next comes in at is remembered,

@@ -57,6 +57,9 @@ pub struct NextView {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Live {
     pub holder: Holder,
+    /// While the decks are lent to a person, the seconds until ZenJ has them
+    /// back if nobody touches them.
+    pub back_in_s: Option<u64>,
     pub decks: Vec<DeckView>,
     pub next: Option<NextView>,
     /// The requests waiting: `who: artist — title`.

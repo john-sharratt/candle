@@ -48,6 +48,7 @@ fn a_key_the_brain_presses_goes_out() {
         state: Arc::new(ArcSwap::from_pointee(State::default())),
         events: Arc::new(Events::new()),
         hands: Hands::new(Combos::default()),
+        cooldown: Duration::from_secs(60),
         lead_beats: 0.0,
         mixer: Arc::new(ArcSwap::from_pointee(Mixer::default())),
     };
@@ -84,6 +85,7 @@ fn what_zenj_moves_is_on_the_mixer() {
         state: Arc::new(ArcSwap::from_pointee(State::default())),
         events: Arc::new(Events::new()),
         hands: Hands::new(Combos::default()),
+        cooldown: Duration::from_secs(60),
         lead_beats: 0.0,
         mixer: mixer.clone(),
     };
@@ -92,7 +94,7 @@ fn what_zenj_moves_is_on_the_mixer() {
     assert_eq!(mixer.load().knob(Knob::Crossfader), Some(0.5));
 }
 
-/// A stopped deck 1 holding a track of 137, left at 108.5 by the last one.
+/// A stopped deck 1, holding a track of 137, left at 108.5 by the last one.
 fn left_slow() -> Snapshot {
     Snapshot {
         decks: vec![Deck {
@@ -132,6 +134,7 @@ fn an_opener_is_put_at_its_own_tempo_then_started() {
         state: Arc::new(ArcSwap::from_pointee(State::default())),
         events: Arc::new(Events::new()),
         hands: Hands::new(Combos::default()),
+        cooldown: Duration::from_secs(60),
         lead_beats: 0.0,
         mixer: Arc::new(ArcSwap::from_pointee(Mixer::default())),
     };

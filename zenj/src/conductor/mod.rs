@@ -15,9 +15,14 @@
 //! | [`watchdog`] | when the next is late |
 //! | [`hold`] | the deck on air looped while no next is ready |
 //! | [`channel`] | when the deck on air is not heard |
+//! | [`lent`] | when the decks a person touched go back to ZenJ |
+//! | [`settle`] | the mixer eased from a person's to ZenJ's, and back |
 
 pub mod channel;
 pub mod hold;
+#[cfg(test)]
+mod lend_tests;
+pub mod lent;
 pub mod loader;
 pub mod own;
 #[cfg(test)]
@@ -25,8 +30,10 @@ mod press_tests;
 pub mod ride;
 pub mod runner;
 pub mod seek;
+pub mod settle;
 pub mod watchdog;
 
+use std::borrow::Cow;
 use std::mem::take;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -40,9 +47,11 @@ use serde::{Deserialize, Serialize};
 
 use self::channel::{open, Channel};
 use self::hold::Hold;
+use self::lent::{heard, Lent};
 use self::loader::{Load, Meant, Step};
 use self::own::Own;
 use self::runner::{Runner, Send};
+use self::settle::{giving, kept, taking, EASE};
 use self::watchdog::{fault, Watched};
 use crate::control::{Band, Button, Control, Knob};
 use crate::deck::browser::Browser;
@@ -57,8 +66,6 @@ use crate::rekordbox::spotify_log::Refusals;
 
 /// How often the conductor looks.
 pub const TICK: Duration = Duration::from_millis(2);
-/// How long the hand-back walk takes, in beats.
-pub const WALK_BEATS: f64 = 4.0;
 
 /// When a sample fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +93,9 @@ pub enum Command {
     Tracks(Vec<(u8, Grid, u64)>),
     /// Give the decks to a person, to ZenJ beside them, or to ZenJ.
     Hand(Holder),
+    /// Lend the decks to a person, as a touch on them does: whoever had them
+    /// has them back once they are let alone (`lent`).
+    Lend,
     /// `deck` holds a track to be heard with nothing on air before it: put at
     /// that track's own tempo, `bpm`, whatever the last one left it at.
     Open { deck: u8, bpm: f32 },
@@ -97,6 +107,8 @@ pub enum Command {
     /// `track` is the set's last: it rings out to its end, and the
     /// watchdog lets it.
     Last(TrackId),
+    /// The hour's level: where a fader stands for the track on air.
+    Level(f32),
     /// `button` pressed on the virtual controller: the browse keys of the
     /// scenario's MIDI hands (`rekordbox::scenario::midi_hands`).
     Press(Button),
@@ -107,6 +119,9 @@ pub enum Command {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct State {
     pub holder: Holder,
+    /// While the decks are lent to a person, the seconds until they go back
+    /// if nobody touches them: none while their silence lasts.
+    pub back_in_s: Option<u64>,
     /// The armed plan's pair and style, while one runs.
     pub armed: Option<String>,
     pub loading: Option<String>,
@@ -141,6 +156,8 @@ pub struct Conductor {
     pub state: Arc<ArcSwap<State>>,
     pub events: Arc<Events>,
     pub hands: Hands,
+    /// How long after the last touch lent decks go back.
+    pub cooldown: Duration,
     /// Beats sends lead the beat by, for the MIDI path's latency.
     pub lead_beats: f64,
     /// The mixer as the FLX4's hands and ZenJ leave it, published as they
@@ -155,20 +172,27 @@ struct Pending {
 }
 
 /// What the conductor is doing between looks: the plan it runs, the load it
-/// confirms, the decks' tracks, the samples waiting for their beat, the walk
-/// back, the last bar the watchdog looked at.
+/// confirms, the decks' tracks, the samples waiting for their beat, the mixer
+/// eased one way or the other, the last bar the watchdog looked at.
 #[derive(Default)]
 pub struct Doing {
     runner: Option<Runner>,
     load: Option<Load>,
     tracks: Vec<(u8, Grid, u64)>,
     pending: Vec<Pending>,
+    /// What ZenJ moved, walked back to the hardware for a person.
     walk: Option<Runner>,
+    /// What a person left, eased to where ZenJ needs it.
+    settling: Option<Runner>,
+    /// The decks lent to a person.
+    lent: Option<Lent>,
     last_bar: Option<i64>,
     /// Whether the deck on air is heard.
     channel: Channel,
     /// The set's last track, once the brain has said which.
     last: Option<TrackId>,
+    /// The hour's level, once the brain has said it.
+    level: Option<f32>,
     /// The deck on air looped while no next is ready.
     hold: Hold,
     /// The decks being put at their own tempo to open on, and whether each is
@@ -227,7 +251,7 @@ impl Conductor {
     /// `air` looped near its end while ZenJ mixes and no plan is armed for
     /// it (`hold`).
     fn keep_going(&mut self, d: &mut Doing, air: &Deck) {
-        if self.hands.holder() != Holder::Zenj || d.runner.is_some() || d.walk.is_some() {
+        if !self.mixes(d) || d.runner.is_some() {
             d.hold.planned();
             return;
         }
@@ -244,20 +268,132 @@ impl Conductor {
         }
     }
 
-    /// ZenJ given the decks: the crossfader in the middle, wherever a hand
-    /// left it, unless two decks play across it — a mix under way, whose
-    /// plan moves it.
-    fn take_mixer(&mut self, snap: &Snapshot) {
-        if snap.decks.iter().filter(|d| d.playing).count() < 2 {
-            self.put(&[(Knob::Crossfader, 0.5)]);
+    /// Whether ZenJ mixes: it has the decks, and is not handing them over.
+    fn mixes(&self, d: &Doing) -> bool {
+        self.hands.holder() == Holder::Zenj && d.walk.is_none()
+    }
+
+    /// The decks given to `holder`, ZenJ or it beside a person. ZenJ has the
+    /// mixer from where it stands, whoever left it there, and eases it to
+    /// where it needs it (`settle`); with nothing on air to hear that, the
+    /// crossfader is put in the middle at once.
+    fn give(&mut self, d: &mut Doing, holder: Holder, snap: &Snapshot) {
+        let leaving = d.walk.take().is_some();
+        d.lent = None;
+        let had = self.hands.holder();
+        self.hands.set_holder(holder);
+        if holder == Holder::Zenj && (leaving || had != Holder::Zenj) {
+            let mixer = self.mixer.load_full();
+            for (&k, &at) in &mixer.knobs {
+                self.hands.moved(k, at);
+            }
+            // A fader nobody has moved is up, as the mixer takes it to be.
+            for x in snap.decks.iter().filter(|x| x.playing) {
+                let k = Knob::Fader(x.number);
+                self.hands.moved(k, mixer.knob(k).unwrap_or(1.0));
+            }
+            let on = kept(snap, &mixer).and_then(|n| Some((n, snap.deck(n)?.beat?)));
+            match on {
+                Some((n, at)) => {
+                    let steps = taking(snap, &mixer, n, d.level, at);
+                    d.settling = eased(steps, at, n);
+                }
+                None => self.put(&[(Knob::Crossfader, 0.5)]),
+            }
+        }
+        self.publish(|s| {
+            s.holder = holder;
+            s.back_in_s = None;
+        });
+    }
+
+    /// The decks let go to a person: the plan, the load and the openers under
+    /// way dropped, and what ZenJ moved walked to where the hardware sits, the
+    /// mixer staying ZenJ's until that is done (`tick`). With nothing to walk,
+    /// or no beat to walk on, the person has it at once.
+    fn let_go(&mut self, d: &mut Doing, snap: &Snapshot, beat: Option<f64>) {
+        d.runner = None;
+        d.settling = None;
+        d.load = None;
+        d.opening.clear();
+        if d.walk.is_none() {
+            let air = snap.on_air().map(|x| x.number);
+            d.walk = beat.and_then(|at| {
+                let steps = self.hands.walk_back(at, EASE);
+                eased(giving(steps, &self.mixer.load(), air), at, air?)
+            });
+        }
+        if d.walk.is_none() {
+            self.hands.set_holder(Holder::Human);
+        }
+        self.publish(|s| {
+            s.holder = Holder::Human;
+            s.armed = None;
+            s.loading = None;
+        });
+    }
+
+    /// The decks lent to a person at `now`, unless they are a person's.
+    fn lend(&mut self, d: &mut Doing, snap: &Snapshot, beat: Option<f64>, now: Instant) {
+        let had = self.hands.holder();
+        if had == Holder::Human || d.walk.is_some() {
+            return;
+        }
+        d.lent = Some(Lent::new(had, now));
+        self.let_go(d, snap, beat);
+        self.events.push(
+            Kind::Hands,
+            format!(
+                "the decks are a person's: {} has them back {} s after the last touch",
+                had.name(),
+                self.cooldown.as_secs()
+            ),
+        );
+    }
+
+    /// A hand on `control` at `now`: the decks are lent to it, or stay so
+    /// longer, and a knob it is on is not walked from under it.
+    fn touched(
+        &mut self,
+        d: &mut Doing,
+        control: Control,
+        snap: &Snapshot,
+        beat: Option<f64>,
+        now: Instant,
+    ) {
+        if let (Some(w), Control::Knob(k)) = (d.walk.as_mut(), control) {
+            w.leave(k);
+        }
+        match d.lent.as_mut() {
+            Some(l) => l.touched(now),
+            None => self.lend(d, snap, beat, now),
         }
     }
 
-    /// Each knob put where it says, those a person holds left alone.
+    /// Lent decks looked at: given back once they have been let alone.
+    fn look_after(&mut self, d: &mut Doing, snap: &Snapshot, now: Instant) {
+        let Some(l) = d.lent.as_mut().filter(|_| d.walk.is_none()) else {
+            return;
+        };
+        let heard = heard(snap, &self.mixer.load(), &d.tracks);
+        let (to, left) = (l.to, l.back_in(heard, now, self.cooldown));
+        if left == Some(Duration::ZERO) {
+            self.give(d, to, snap);
+            let line = format!("nobody is at the decks: they are {}'s again", to.name());
+            self.events.push(Kind::Hands, line);
+            return;
+        }
+        let secs = left.map(|x| x.as_secs_f64().ceil() as u64);
+        if self.state.load().back_in_s != secs {
+            self.publish(|s| s.back_in_s = secs);
+        }
+    }
+
+    /// Each knob put where it says, while ZenJ has the decks.
     fn put(&mut self, knobs: &[(Knob, f32)]) {
         let mut sends = Vec::new();
         for &(k, to) in knobs {
-            if self.hands.may_move(k) {
+            if self.hands.may_move() {
                 self.hands.moved(k, to);
                 sends.push(Send::Set(k, to));
             }
@@ -270,7 +406,7 @@ impl Conductor {
     /// opened.
     fn hear(&mut self, d: &mut Doing, snap: &Snapshot, beat: f64) {
         let mixing = d.runner.as_ref().is_some_and(|r| !r.waiting(beat));
-        if mixing || self.hands.holder() != Holder::Zenj {
+        if mixing || !self.mixes(d) {
             return d.channel.clear();
         }
         if let Some(n) = d.channel.bar(snap) {
@@ -321,49 +457,45 @@ impl Conductor {
     /// back, the plan, the load, the samples and the bar's watchdog. False
     /// once the brain is gone.
     pub fn tick(&mut self, d: &mut Doing, now: Instant) -> bool {
-        let snap = self.snapshot.load_full();
+        // On air is what the room hears, but in a plan, which names its decks.
+        let read = self.snapshot.load_full();
+        let snap = match d.runner {
+            Some(_) => Cow::Borrowed(&*read),
+            None => self.mixer.load().led(&read),
+        };
         let on_air = snap.on_air().cloned();
         let beat = on_air.as_ref().and_then(|d| d.beat);
 
         // The hands first: a touch outranks every plan.
         let mut mixed: Option<Mixer> = None;
+        let mut changes: Vec<Change> = Vec::new();
         while let Ok(t) = self.touches.pop() {
             mixed
                 .get_or_insert_with(|| (**self.mixer.load()).clone())
                 .touch(&t);
-            match self.hands.touch(&t) {
-                Some(Change::TookBack(k)) => {
-                    self.events.push(
-                        Kind::Hands,
-                        format!("{} taken back by hand", Control::Knob(k)),
-                    );
-                }
-                Some(Change::HandedBack) => {
-                    d.runner = None;
-                    d.walk = self.walk_back(beat);
-                    self.events
-                        .push(Kind::Hands, "the decks are a person's again");
-                    self.publish(|s| {
-                        s.holder = Holder::Human;
-                        s.armed = None;
-                    });
-                }
-                Some(Change::Asked(m)) => {
-                    self.hands.set_holder(m);
-                    self.take_mixer(&snap);
-                    self.events
-                        .push(Kind::Hands, format!("{} asked for on the pads", m.name()));
-                    self.publish(|s| s.holder = m);
-                }
-                None => {}
-            }
+            changes.extend(self.hands.touch(&t));
         }
+        // The mixer first: handing over begins from where it stands.
         if let Some(m) = mixed {
             self.mixer.store(Arc::new(m));
+        }
+        for c in changes {
+            match c {
+                Change::Touched(control) => self.touched(d, control, &snap, beat, now),
+                Change::Asked(m) => {
+                    self.give(d, m, &snap);
+                    self.events
+                        .push(Kind::Hands, format!("{} asked for on the pads", m.name()));
+                }
+            }
         }
 
         loop {
             match self.commands.try_recv() {
+                // Asked for before the brain saw a person take the decks.
+                Ok(Command::Arm(_) | Command::Start(_)) if !self.mixes(d) => {}
+                Ok(Command::Load { .. })
+                    if d.walk.is_some() || self.hands.holder() == Holder::Human => {}
                 Ok(Command::Arm(plan)) => {
                     let at = on_air.as_ref().and_then(|d| d.beat).unwrap_or(0.0);
                     let line = format!("{} → {} ({})", plan.from, plan.to, plan.style.name());
@@ -387,21 +519,14 @@ impl Conductor {
                     });
                 }
                 Ok(Command::Tracks(t)) => d.tracks = t,
-                Ok(Command::Hand(m)) => {
-                    if m == Holder::Human && self.hands.holder() != Holder::Human {
-                        d.runner = None;
-                        d.walk = self.walk_back(beat);
-                    } else {
-                        self.hands.set_holder(m);
-                        self.take_mixer(&snap);
-                    }
-                    self.publish(|s| {
-                        s.holder = m;
-                        if m == Holder::Human {
-                            s.armed = None;
-                        }
-                    });
+                Ok(Command::Hand(Holder::Human)) => {
+                    // Theirs until somebody gives them back.
+                    d.lent = None;
+                    self.publish(|s| s.back_in_s = None);
+                    self.let_go(d, &snap, beat);
                 }
+                Ok(Command::Hand(m)) => self.give(d, m, &snap),
+                Ok(Command::Lend) => self.lend(d, &snap, beat, now),
                 Ok(Command::Sample { slot, when }) => d.pending.push(Pending {
                     slot,
                     when,
@@ -423,6 +548,7 @@ impl Conductor {
                     d.opening.push((Own::new(deck, bpm, now), false));
                 }
                 Ok(Command::Last(track)) => d.last = Some(track),
+                Ok(Command::Level(to)) => d.level = Some(to),
                 Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
@@ -453,6 +579,19 @@ impl Conductor {
         } else if d.walk.is_some() && beat.is_none() {
             d.walk = None;
             self.hands.set_holder(Holder::Human);
+        }
+        self.look_after(d, &snap, now);
+
+        // Before the plan: what both move is the plan's.
+        let settled = d.settling.as_mut().and_then(|s| s.beat(&snap));
+        if let (Some(s), Some(b)) = (d.settling.as_mut(), settled) {
+            let sends = s.tick_at(b, self.lead_beats, &snap, &mut self.hands, now);
+            if s.done() {
+                d.settling = None;
+            }
+            self.send(&sends);
+        } else {
+            d.settling = None;
         }
 
         let planned = d.runner.as_mut().and_then(|r| r.beat(&snap));
@@ -535,26 +674,12 @@ impl Conductor {
         true
     }
 
-    /// The walk of what ZenJ moved back to the hardware, from `beat`; the
-    /// mixer stays ZenJ's until it is done (`run`). With nothing to walk, or
-    /// no beat to walk on, the person has it at once.
-    fn walk_back(&mut self, beat: Option<f64>) -> Option<Runner> {
-        let walk = beat.and_then(|at| {
-            let steps = self.hands.walk_back(at, WALK_BEATS);
-            (!steps.is_empty()).then(|| Runner::new(walk_plan(steps, at), at - 0.001))
-        });
-        if walk.is_none() {
-            self.hands.set_holder(Holder::Human);
-        }
-        walk
-    }
-
     /// The watchdog, once a bar, while ZenJ mixes; `last` while the set's
     /// last track is on air. Whether the next is late is published as it
     /// changes, and said: the brain recovers from it.
     fn bar(&mut self, snap: &Snapshot, tracks: &[(u8, Grid, u64)], armed: bool, last: bool) {
         let state = self.state.load_full();
-        if self.hands.holder() != Holder::Zenj {
+        if state.holder != Holder::Zenj {
             if state.late.is_some() {
                 self.publish(|s| s.late = None);
             }
@@ -594,20 +719,27 @@ impl Conductor {
     }
 }
 
-/// A plan of only the walk back's moves.
-fn walk_plan(steps: Vec<(f64, Move)>, at: f64) -> Plan {
-    Plan {
-        from: TrackId("walk".into()),
+/// `steps`, the mixer eased from one's hands to the other's, run from beat
+/// `at` of deck `air`; none when there is nothing to ease.
+fn eased(steps: Vec<(f64, Move)>, at: f64, air: u8) -> Option<Runner> {
+    let over = |(at, m): &(f64, Move)| match m {
+        Move::Ramp { beats, .. } => at + beats,
+        _ => *at,
+    };
+    let end = steps.iter().map(over).reduce(f64::max)?;
+    let plan = Plan {
+        from: TrackId("hand".into()),
         to: TrackId("hand".into()),
-        from_deck: 0,
+        from_deck: air,
         to_deck: 0,
         style: Style::Blend,
         start: at,
-        end: at + WALK_BEATS,
+        end,
         steps: steps
             .into_iter()
             .map(|(at, act)| PlanStep { at, act })
             .collect(),
-        why: "the walk back to the hardware".into(),
-    }
+        why: "the mixer changing hands".into(),
+    };
+    Some(Runner::new(plan, at - 0.001))
 }

@@ -12,6 +12,8 @@ use crate::live::Live;
 pub const COUNTDOWN_S: i64 = 60;
 /// How long the new year is said after.
 pub const AFTER_S: i64 = 60;
+/// How long before lent decks go back whoever has them is told, in seconds.
+pub const BACK_S: u64 = 15;
 
 /// What a screen shows over its scene.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,14 +49,14 @@ pub fn overlay(l: &Live, now: DateTime<Local>, midnight: DateTime<Local>) -> Ove
     if let Some(b) = l.banner.as_ref().filter(|b| !b.is_empty()) {
         lines.push(format!("Zen: {b}"));
     }
-    let mixing = match l.holder {
-        Holder::Human => None,
-        Holder::Assist => Some("ZenJ is assisting"),
-        Holder::Zenj => Some("ZenJ is mixing"),
-    };
-    if let Some(m) = mixing {
-        lines.push(m.to_string());
-    }
+    lines.extend(match l.holder {
+        Holder::Human => l
+            .back_in_s
+            .filter(|s| *s <= BACK_S)
+            .map(|s| format!("ZenJ is back in {s} s: touch the decks to keep them")),
+        Holder::Assist => Some("ZenJ is assisting".into()),
+        Holder::Zenj => Some("ZenJ is mixing".into()),
+    });
     Overlay::Corner(lines)
 }
 
@@ -99,6 +101,22 @@ mod tests {
                 "ZenJ is mixing".into(),
             ])
         );
+    }
+
+    /// **Whoever has the decks is told before they go back**, and not all the
+    /// while.
+    #[test]
+    fn lent_decks_are_counted_back() {
+        let at = |s| {
+            let l = Live {
+                back_in_s: Some(s),
+                ..Live::default()
+            };
+            overlay(&l, midnight() - Duration::hours(1), midnight())
+        };
+        assert_eq!(at(16), Overlay::Corner(vec![]));
+        let line = "ZenJ is back in 15 s: touch the decks to keep them";
+        assert_eq!(at(15), Overlay::Corner(vec![line.into()]));
     }
 
     /// **From 23:59:00 the count takes the screen, to the second; then the

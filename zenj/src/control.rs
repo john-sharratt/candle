@@ -117,6 +117,9 @@ pub const JUMPS: [u8; 3] = [16, 4, 1];
 pub enum Control {
     Knob(Knob),
     Button(Button),
+    /// One of the FLX4's no map names — the browse knob, the jog's turning,
+    /// shift — of which only that a hand is on it is known.
+    Unnamed,
 }
 
 impl Knob {
@@ -194,12 +197,6 @@ impl Button {
             | Button::FxBeatDown => None,
         }
     }
-
-    /// Whether a person touching it is playing the deck: transport and jog,
-    /// which hand the whole mixer back (§6.3).
-    pub fn is_transport(self) -> bool {
-        matches!(self, Button::Play(_) | Button::Cue(_) | Button::Jog(_))
-    }
 }
 
 fn band_name(b: Band) -> &'static str {
@@ -213,6 +210,7 @@ fn band_name(b: Band) -> &'static str {
 impl fmt::Display for Control {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
+            Control::Unnamed => f.write_str("a control no map names"),
             Control::Knob(k) => match k {
                 Knob::Fader(d) => write!(f, "deck{d}.fader"),
                 Knob::Trim(d) => write!(f, "deck{d}.trim"),
@@ -399,10 +397,7 @@ impl<'de> Deserialize<'de> for Knob {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Knob, D::Error> {
         match Control::deserialize(d)? {
             Control::Knob(k) => Ok(k),
-            Control::Button(b) => Err(serde::de::Error::custom(format!(
-                "{} is a button, not a knob",
-                Control::Button(b)
-            ))),
+            other => Err(serde::de::Error::custom(format!("{other} is not a knob"))),
         }
     }
 }
@@ -417,10 +412,7 @@ impl<'de> Deserialize<'de> for Button {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Button, D::Error> {
         match Control::deserialize(d)? {
             Control::Button(b) => Ok(b),
-            Control::Knob(k) => Err(serde::de::Error::custom(format!(
-                "{} is a knob, not a button",
-                Control::Knob(k)
-            ))),
+            other => Err(serde::de::Error::custom(format!("{other} is not a button"))),
         }
     }
 }
@@ -537,9 +529,7 @@ mod tests {
     }
 
     #[test]
-    fn transport_and_jog_are_playing_the_deck() {
-        assert!(Button::Play(1).is_transport() && Button::Jog(2).is_transport());
-        assert!(!Button::Sync(1).is_transport() && !Button::Load(1).is_transport());
+    fn where_a_knob_rests() {
         assert_eq!(Knob::Fader(1).rest(), 0.0);
         assert_eq!(Knob::Eq(1, Band::Low).rest(), 0.5);
         assert_eq!(Knob::Crossfader.deck(), None);

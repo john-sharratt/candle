@@ -8,6 +8,7 @@
 //! place of the choosing. It never touches MIDI: everything it does to the
 //! decks is a command to the conductor.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::mem::take;
 use std::path::PathBuf;
@@ -44,6 +45,7 @@ use crate::deck::{Known, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::Holder;
 use crate::live::{DeckView, Live, LoopView, NextView};
+use crate::mixer::Mixer;
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
 use crate::plan::{Move, Plan};
@@ -94,6 +96,11 @@ pub enum Ask {
     Hands {
         holder: Holder,
         reply: oneshot::Sender<String>,
+    },
+    /// Lend the decks to a person, as a touch on them does; a rehearsal goes
+    /// on. Why not, when a person has them.
+    Lend {
+        reply: oneshot::Sender<Result<String, String>>,
     },
     /// The night rehearsed from its `from` o'clock: its clock set there,
     /// nothing played yet.
@@ -201,6 +208,8 @@ pub enum BookWhat {
 pub struct Brain {
     pub night: Night,
     pub snapshot: Arc<ArcSwap<Snapshot>>,
+    /// The mixer as it stands, by which the deck on air is the one heard.
+    pub mixer: Arc<ArcSwap<Mixer>>,
     pub conductor: Arc<ArcSwap<ConductorState>>,
     pub commands: Sender<Command>,
     pub events: Arc<Events>,
@@ -390,6 +399,19 @@ impl Brain {
                     );
                     said.push_str("; the rehearsal is over");
                 }
+                let _ = reply.send(said);
+            }
+            Ask::Lend { reply } => {
+                let said = match self.conductor.load().holder {
+                    Holder::Human => Err("the decks are a person's already".to_string()),
+                    had => {
+                        let _ = self.commands.send(Command::Lend);
+                        Ok(format!(
+                            "the decks are lent to a person: {} has them back once nobody has touched them for a while",
+                            had.name()
+                        ))
+                    }
+                };
                 let _ = reply.send(said);
             }
             Ask::Rehearse { from, reply } => {
@@ -786,7 +808,8 @@ impl Brain {
     /// for the pair as rekordbox knows them, armed, and the decks ZenJ's.
     /// What it is in one line, and the plan.
     fn mix_now(&self) -> Result<(String, Plan), String> {
-        let snap = self.snapshot.load_full();
+        let read = self.snapshot.load_full();
+        let snap = self.mixer.load().led(&read);
         if let Some(why) = &snap.blind {
             return Err(format!("the decks cannot be read: {why}"));
         }
@@ -1079,6 +1102,7 @@ impl Brain {
             .collect();
         self.live.store(Arc::new(Live {
             holder: c.holder,
+            back_in_s: c.back_in_s,
             decks,
             next,
             requests,
@@ -1131,10 +1155,22 @@ impl Brain {
             started,
             outage,
             opened,
+            holder,
+            level,
         } = l;
         {
-            let snap = self.snapshot.load_full();
+            let hour = self.night.ambience.level_at(now);
+            if level.replace(hour) != Some(hour) {
+                let _ = self.commands.send(Command::Level(hour));
+            }
             let cond = self.conductor.load_full();
+            // On air is what the room hears, but in a plan, which names its
+            // decks.
+            let read = self.snapshot.load_full();
+            let snap = match cond.armed {
+                Some(_) => Cow::Borrowed(&*read),
+                None => self.mixer.load().led(&read),
+            };
 
             if let Some(Seen::OnAir { deck, track }) = self.night.see(&snap, now) {
                 self.events.push_at(
@@ -1152,7 +1188,35 @@ impl Brain {
                     .collect();
                 let _ = self.commands.send(Command::Tracks(tracks));
                 *armed_for = None;
+                if self.night.playing().is_none() {
+                    if let Some(p) = self.known.profile(&track) {
+                        self.night.host(p);
+                    }
+                }
             }
+
+            // ZenJ has the decks from a person: whatever it had armed, loaded
+            // or made ready went when they took them, and a song they cued is
+            // the next.
+            if cond.holder == Holder::Zenj && *holder != Holder::Zenj {
+                *armed_for = None;
+                *sent = false;
+                *prepared_at = None;
+                *late_for = None;
+                *locked(&self.prepared) = None;
+                let air = self.night.on_air.as_ref().map(|(d, _)| *d);
+                let cued = air
+                    .and_then(|d| snap.deck(idle_deck(Some(d))))
+                    .filter(|d| !d.playing)
+                    .and_then(|d| d.track.clone().map(|t| (d.number, t)))
+                    .filter(|c| !cond.loaded.contains(c));
+                if let Some((_, track)) = cued.filter(|(_, t)| self.night.adopt(t)) {
+                    *asking = None;
+                    let line = format!("next: {} — cued by hand", self.title(&track));
+                    self.events.push_at(now, Kind::Next, line);
+                }
+            }
+            *holder = cond.holder;
 
             if let Some(m) = self.night.choose_midnight(now) {
                 self.events.push_at(
@@ -1449,7 +1513,11 @@ impl Brain {
                         format!("{} gives songs again", self.service.source.name()),
                     );
                 }
-                if ours && !loaded && cond.loading.is_none() && !*sent && !outage.waits(at) {
+                // A deck still fading out of a blend a person left is loaded
+                // once it has stopped.
+                let free = !snap.deck(idle).is_some_and(|d| d.playing);
+                if ours && free && !loaded && cond.loading.is_none() && !*sent && !outage.waits(at)
+                {
                     match self.steer(&next.track) {
                         Steer::Wait => {}
                         Steer::Load => {
@@ -1598,6 +1666,10 @@ pub struct Loop {
     opened: Vec<(u8, TrackId)>,
     /// The songs in a row Spotify has not given (§7.2).
     outage: Outage,
+    /// Who had the decks at the last look.
+    holder: Holder,
+    /// The hour's level, as the conductor was last told it.
+    level: Option<f32>,
 }
 
 impl Loop {

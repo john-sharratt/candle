@@ -128,7 +128,11 @@ while it recovered.
 
 A night may also carry the streamed playlists rekordbox's browser shows (`Setup::playlists`) and what
 the tools ask of the brain at given times (`Setup::asks`, each an `Asked`): the ask is made as a tool
-makes it, and its answer is written in the night's log.
+makes it, and its answer is written in the night's log. And it may carry a person's hands on the FLX4
+(`Setup::touches`, each a `Touched`): rekordbox acts on each and ZenJ observes it, as on the real one.
+`tests/touch.rs` takes the decks by hand — a knob part way through a blend, a jog worked for minutes, a
+deck faded out and left running, a track let run to its end — and ZenJ has them back when
+`docs/zenj.md` §6.3 says, with nothing wrong heard from half a minute after.
 
 `cargo test -p zenj --test night` runs the afternoon into the doors, an hour of the party, and New
 Year's Eve from 14:00 to 03:20, each clean; `--test mishaps` runs the mishaps; `--test play_through`

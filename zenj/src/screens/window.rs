@@ -386,7 +386,8 @@ impl Screens {
         let live = self.shared.live.load_full();
         let now = clock::now();
         let ov = overlay(&live, now, self.shared.midnight);
-        let snap = self.shared.snapshot.load_full();
+        let (read, mixer) = (self.shared.snapshot.load(), self.shared.mixer.load());
+        let snap = mixer.led(&read);
         let instant = Instant::now();
         let time = self.start.elapsed().as_secs_f64();
         let library = &self.library;
@@ -402,7 +403,7 @@ impl Screens {
         // shows it; with nothing on them, the room's sound as captured does.
         let since = instant.duration_since(s.drawn).min(LONGEST_FRAME);
         s.drawn = instant;
-        let (mixer, playing) = (self.shared.mixer.load(), self.shared.playing.load());
+        let playing = self.shared.playing.load();
         let parts = mix::parts(&snap, &mixer, &playing);
         let beat = s.clock.beat_at(instant).zip(s.clock.bpm());
         if let Some((b, bpm)) = beat.filter(|_| !parts.is_empty()) {

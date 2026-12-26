@@ -143,8 +143,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::control::Knob;
     use crate::deck::lamps::Lamps;
     use crate::library::Library;
+    use crate::mixer::Mixer;
     use crate::music::sound::{BeatSound, Sound};
     use crate::music::{Camelot, TrackId};
     use crate::rekordbox::collection::Collection;
@@ -220,6 +222,29 @@ mod tests {
         assert_eq!(kinds, ["intro", "up", "drop", "down", "outro"]);
         assert_eq!(song.sections[2].beats, Some(128.0));
         assert!(arrange(&song).is_ok(), "the house can light it");
+    }
+
+    /// **A blend by hand moves the lights to the track brought in**, though
+    /// rekordbox still calls the one faded out its master.
+    #[test]
+    fn a_blend_by_hand_moves_the_lights() {
+        let mut brought = profile();
+        brought.id = TrackId("isrc-2".into());
+        let lib = known(vec![profile(), brought]);
+        let mut both = decks(deck(Some(300.0), true));
+        both.decks.push(Deck {
+            number: 2,
+            track: Some(TrackId("isrc-2".into())),
+            ..deck(Some(20.0), true)
+        });
+        let lit = |m: &Mixer| match feed(&m.led(&both), &lib, None, 0.0) {
+            Feed::Song { song } => song.track,
+            _ => None,
+        };
+        let mut mixer = Mixer::default();
+        assert_eq!(lit(&mixer).as_deref(), Some("isrc-1"));
+        mixer.moved(Knob::Fader(1), 0.0);
+        assert_eq!(lit(&mixer).as_deref(), Some("isrc-2"));
     }
 
     /// **A section is as strong as it sounds**: a chorus the waveform finds

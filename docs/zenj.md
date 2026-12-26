@@ -1145,16 +1145,43 @@ mode (`docs/house_modes.md`), of which the decks are one part — each visible o
 |---|---|---|
 | **Human** | any touch on the FLX4 | keeps *NYE Next* stocked with the next and the next track profiled; never touches a deck that is on air |
 | **Assist** | explicitly: a pad combination or "help me" to Zen | also loads the next track on the idle deck and cues its in point |
-| **ZenJ** | explicitly: a pad combination or "take over" to Zen | mixes: the brain chooses, the conductor plays the plan |
+| **ZenJ** | explicitly: a pad combination or "take over" to Zen; again by itself after a loan (below) | mixes: the brain chooses, the conductor plays the plan |
 
-Moving toward more ZenJ is always explicit, never a timeout. Moving back is immediate: any touch on a
-mixer control returns that control to the person, and a touch on a deck's play or jog returns the
-whole mixer.
+**A touch lends the decks, and they go back by themselves** (`conductor::lent`). Any press or turn on
+the FLX4, a control the map does not name too, gives the person the whole mixer at once. A knob counts
+once it has gone 2/127 from where a hand last left it, so a worn fader's jitter is nobody, and the
+first word of where a control stands is only that. ZenJ — or its assisting, whichever it was — has the
+decks back once nobody has touched them for `midi.cooldown_s` (60 s), each touch beginning it again:
 
-**No jump on hand-back.** The FLX4's faders and knobs are not motorised. If ZenJ moved a control in
-software and a person then moves the physical one, rekordbox takes the physical value and the mix
-lurches. ZenJ knows every physical position (it observes them), so before handing back it walks each
-control it moved, over a beat or two, to where the hardware sits. The first touch is then seamless.
+| The room hears | They go back |
+|---|---|
+| a track, or a blend left standing | after the cooldown |
+| one track with under a minute left, or that has played out | after 15 s without a touch: nobody is there to follow it |
+| nothing, a person having stopped it or faded it out | not while the silence lasts; the cooldown begins as the music does |
+
+`zenj_now` says how long is left, and the screens say it for the last 15 s. Decks a person asked for
+by name — `zenj_hands human`, the end of a rehearsal — are theirs until they are handed over. Handing
+them over is otherwise explicit: the pads, at once, or a word to Zen. `zenj_hands human` with `lend`
+lends them as a touch does, and a rehearsal goes on through a loan.
+
+**The lights and the scenes do not ask who mixes.** They read the decks and the mixer, which a hand
+moves as ZenJ does. The deck on air is the one the room hears (`Mixer::led`): rekordbox goes on
+calling a deck its master that a person faded out and left running, and the room follows the one
+brought up instead.
+
+**No jump, and no silence, either way** (`conductor::settle`). The FLX4's faders and knobs are not
+motorised. If ZenJ moved a control in software and a person then moves the physical one, rekordbox
+takes the physical value and the mix lurches. ZenJ knows every physical position (it observes them),
+so as it lets go it walks each control it moved, over four beats, to where the hardware sits. A knob
+the hand is on is dropped from the walk, and a fader or crossfader that sits where the track on air
+would be shut out stays up. Its plan and any load under way are dropped.
+
+As it takes over, ZenJ starts from where the person left the mixer. The track on air — in a blend left
+standing, the one far louder if there is one — is made the master and plays on, its loop left, its EQ,
+filter and the crossfader eased to the middle over four beats and its fader to the hour's level over
+sixteen. The other deck is faded out and stopped. A song left cued on the idle deck, one the night
+can play and has not, is the next. A song on air that the night's library does not hold is mixed out
+of by rekordbox's own reading of it.
 
 ### 6.4 The screen
 
@@ -1603,7 +1630,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, the next track with its reason, and the house's stereo beside its volume plan (§11.1) |
 | `zenj_queue` | *NYE Next* and the set plan; reorder or pin |
 | `zenj_request` | add a request, with an optional note and urgency |
-| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat) |
+| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); Human with `lend` until the decks are let alone (§6.3) |
 | `zenj_rekordbox` | open or close rekordbox; closing with a deck playing needs `force` (`docs/house_modes.md` §3) |
 | `zenj_moment` | schedule a moment: a track at a time, a dedication, an effect |
 | `zenj_sfx` | fire a sampler slot now or on the next beat or bar |

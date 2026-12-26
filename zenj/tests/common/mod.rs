@@ -23,7 +23,7 @@ use zenj::sim::effects::SimZen;
 use zenj::sim::judge::phase::Party;
 use zenj::sim::library::library;
 use zenj::sim::mishap::{Befalls, Mishap};
-use zenj::sim::night::{run, Asked, Outcome, Setup};
+use zenj::sim::night::{run, Asked, Outcome, Setup, Touched};
 use zenj::zen::{Zen, ZenCfg};
 
 /// `h:m:s` of New Year's Eve, or of New Year's Day for an hour before noon.
@@ -130,6 +130,28 @@ pub fn ascent_night(
         &[],
         BTreeMap::new(),
         asks,
+        Vec::new(),
+    )
+}
+
+/// The night from `from` until `until`, on library `seed`, a person's hands
+/// on the FLX4 as `touches` has them.
+pub fn nye_touched(
+    seed: u64,
+    from: DateTime<Local>,
+    until: DateTime<Local>,
+    touches: Vec<Touched>,
+) -> Outcome {
+    setup_night(
+        tracks(seed),
+        None,
+        None,
+        from,
+        until,
+        &[],
+        BTreeMap::new(),
+        Vec::new(),
+        touches,
     )
 }
 
@@ -162,6 +184,7 @@ pub fn nye_with(
         mishaps,
         playlists,
         asks,
+        Vec::new(),
     )
 }
 
@@ -175,6 +198,7 @@ fn setup_night(
     mishaps: &[(DateTime<Local>, Mishap)],
     playlists: BTreeMap<String, Vec<TrackId>>,
     asks: Vec<Asked>,
+    touches: Vec<Touched>,
 ) -> Outcome {
     let c = config();
     let people: BTreeMap<String, f32> =
@@ -206,6 +230,7 @@ fn setup_night(
             .collect(),
         playlists,
         asks,
+        touches,
         ranking,
         zen,
     })
