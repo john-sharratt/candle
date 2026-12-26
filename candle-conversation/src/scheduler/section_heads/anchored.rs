@@ -156,6 +156,8 @@ impl Scheduler {
             &mut views,
         );
         self.release_views(views);
+        // They hold the chunks they name, which nothing else would let go of.
+        self.head_runs.tables.clear();
         self.release_runs(Some(run));
         outcome
     }
@@ -371,9 +373,12 @@ impl Scheduler {
         let mut widths = Vec::with_capacity(anchors.len());
         for a in anchors {
             let laid = &making[a.section].laid;
+            // A view let go of leaves its slot tables: the next one writes only
+            // what its range does not share with the last's.
+            let tables = self.head_runs.tables.pop();
             let view = self
                 .session
-                .create_view_sequence(seq.0, &[(0, a.block)])?
+                .create_view_replacing(seq.0, &[(0, a.block)], tables)?
                 .view_idx;
             views.push(SequenceId(view));
             self.model.pass_through(seq.0, view, seq.0)?;
@@ -432,7 +437,9 @@ impl Scheduler {
     fn release_views(&mut self, views: Vec<SequenceId>) {
         for view in views {
             let _ = self.model.release_sequence(view.0);
-            let _ = self.session.free_sequence(view.0);
+            if let Ok(tables) = self.session.free_sequence_keeping_tables(view.0) {
+                self.head_runs.tables.push(tables);
+            }
         }
     }
 }

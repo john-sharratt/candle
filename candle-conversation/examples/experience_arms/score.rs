@@ -1,9 +1,11 @@
 //! One arm over a set: what its pool gained and lost of what was needed.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
-use candle_conversation::provenance::three_phase::recurse::{swapped, Step, Steps, Swap, Walk};
+use candle_conversation::provenance::three_phase::recurse::{
+    swapped, Found, Step, Steps, Swap, Walk,
+};
 use rayon::prelude::*;
 
 use crate::data::{Asked, Set};
@@ -16,6 +18,9 @@ enum Kind {
     Walk(Walk),
     /// The same swaps, of files at random from the folders of the pool's head.
     Random,
+    /// The same swaps, of the files most other conversations used: what the
+    /// stored conversations say with no matching at all.
+    Popular,
     /// Nothing dropped: the pool as much longer.
     Wider,
 }
@@ -52,6 +57,14 @@ impl Arm {
         Self {
             name: format!("random m{most}"),
             kind: Kind::Random,
+            most,
+        }
+    }
+
+    pub fn popular(most: usize) -> Self {
+        Self {
+            name: format!("popular m{most}"),
+            kind: Kind::Popular,
             most,
         }
     }
@@ -131,6 +144,27 @@ fn pool_of(set: &Set, alike: &Matrix, arm: &Arm, q: &Asked, size: usize) -> Vec<
             out.extend(near.iter().skip(q.step % step).step_by(step).take(arm.most));
             out
         }
+        Kind::Popular => {
+            let own = set.steps[q.step].conversation;
+            let mut by: BTreeMap<u32, BTreeSet<u64>> = BTreeMap::new();
+            for s in set.steps.iter().filter(|s| s.conversation != own) {
+                for &f in &s.used {
+                    by.entry(f).or_default().insert(s.conversation);
+                }
+            }
+            let mut found: Vec<Found> = by
+                .into_iter()
+                .map(|(file, from)| Found {
+                    file,
+                    score: from.len() as f32,
+                    hop: 1,
+                    by: 0,
+                    agree: from.len(),
+                })
+                .collect();
+            found.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.file.cmp(&b.file)));
+            swapped(pool, &found, |_| 0.0, |_| 1.0, &swap(arm.most, size))
+        }
         Kind::Walk(walk) => {
             let own = set.steps[q.step].conversation;
             let kept: Vec<usize> = (0..set.steps.len())
@@ -146,13 +180,17 @@ fn pool_of(set: &Set, alike: &Matrix, arm: &Arm, q: &Asked, size: usize) -> Vec<
                 .collect();
             let found =
                 Steps::new(&steps).walk(&near, &strong, |a, b| alike.at(kept[a], kept[b]), &walk);
-            let swap = Swap {
-                head: size * 2 / 5,
-                most: arm.most,
-                margin: 0.0,
-            };
-            swapped(pool, &found, |_| 0.0, |_| 1.0, &swap)
+            swapped(pool, &found, |_| 0.0, |_| 1.0, &swap(arm.most, size))
         }
+    }
+}
+
+/// The swap every arm makes: the pool's first two in five are safe.
+fn swap(most: usize, size: usize) -> Swap {
+    Swap {
+        head: size * 2 / 5,
+        most,
+        margin: 0.0,
     }
 }
 

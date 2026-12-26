@@ -75,8 +75,36 @@ fn alike(a: &[f32], b: &[f32], dim: usize) -> f32 {
         / rows.max(1) as f32
 }
 
-pub fn matrix(windows: &[Captured]) -> Matrix {
-    let (unit, dim) = vectors(windows);
+/// How two windows are read against each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Reading {
+    /// Each token of one against its best match in the other.
+    Tokens,
+    /// One's mean row against the other's.
+    Pooled,
+}
+
+/// Each window's mean row, a unit vector.
+fn pooled(unit: &[Vec<f32>], dim: usize) -> Vec<Vec<f32>> {
+    unit.iter()
+        .map(|w| {
+            let mut v = vec![0f32; dim];
+            for row in w.chunks_exact(dim) {
+                for (a, x) in v.iter_mut().zip(row) {
+                    *a += x;
+                }
+            }
+            let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-6);
+            v.iter().map(|x| x / norm).collect()
+        })
+        .collect()
+}
+
+pub fn matrix(windows: &[Captured], reading: Reading) -> Matrix {
+    let (mut unit, dim) = vectors(windows);
+    if reading == Reading::Pooled {
+        unit = pooled(&unit, dim);
+    }
     let n = unit.len();
     let values = (0..n)
         .into_par_iter()

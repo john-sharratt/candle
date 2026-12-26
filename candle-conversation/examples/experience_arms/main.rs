@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use clap::Parser;
 
 use candle_conversation::provenance::three_phase::recurse::Walk;
+use likeness::Reading;
 use score::{Arm, Scored};
 
 #[derive(Parser)]
@@ -27,6 +28,9 @@ struct Args {
     /// Files phase 1's pool holds.
     #[arg(long, default_value_t = 50)]
     pool: usize,
+    /// How two windows are read against each other.
+    #[arg(long, value_enum, default_value = "tokens")]
+    likeness: Reading,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -39,7 +43,7 @@ fn main() -> anyhow::Result<()> {
         set.asked.len(),
         set.files.len()
     );
-    let alike = likeness::matrix(&set.windows);
+    let alike = likeness::matrix(&set.windows, args.likeness);
     let mut arms = vec![Arm::floor()];
     for (name, by_words, by_files) in [
         ("words", true, false),
@@ -70,6 +74,7 @@ fn main() -> anyhow::Result<()> {
     }
     for most in [5, 10, 20] {
         arms.push(Arm::random(most));
+        arms.push(Arm::popular(most));
         arms.push(Arm::wider(most));
     }
     let mut scored: Vec<Scored> = arms

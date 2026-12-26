@@ -12,6 +12,8 @@
 
 use std::collections::HashMap;
 
+use candle_transformers::models::batched_inference::DecodeTables;
+
 use super::chain::Chain;
 use super::ride::HeadRide;
 use super::times::ReadTimes;
@@ -44,6 +46,8 @@ pub(in super::super) struct HeadRuns {
     /// Oldest first.
     trunks: Vec<Run>,
     clock: u64,
+    /// The slot tables of the views anchors were computed in, for the next.
+    pub(super) tables: Vec<DecodeTables>,
     /// Where the reads since the last line took their time.
     pub(super) times: ReadTimes,
     /// The heads a decode step carries (`ride`): their runs are here, not in
