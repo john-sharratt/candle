@@ -1,7 +1,7 @@
 ---
 title: "AI: One Card, One Stack"
 date: 2026-08-11
-feature: 6
+feature: 7
 tint: accent
 tags: [inference, architecture]
 summary: >-

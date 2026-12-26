@@ -1,7 +1,7 @@
 ---
 title: "AI: One Card, One Stack — the table I owed you"
 date: 2026-11-25
-feature: 1
+feature: 2
 tint: accent
 tags: [inference, architecture, research]
 summary: >-
@@ -13,7 +13,8 @@ summary: >-
 ---
 
 > **Update, 26 December 2026.** There is a version 3 after all, and it is the
-> follow-up this post ends on: [read it here](/papers/one-card-v3), or cite
+> follow-up this post ends on: [here's the story](/blog/retrieved-is-not-read),
+> [the paper](/papers/one-card-v3), and the DOI to cite,
 > [10.5281/zenodo.25646655](https://doi.org/10.5281/zenodo.25646655). What
 > follows is as it was written for version 2.
 
