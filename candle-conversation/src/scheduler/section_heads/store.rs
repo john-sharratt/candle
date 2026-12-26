@@ -15,7 +15,7 @@ use std::sync::Arc;
 use candle_nn::kv_cache::{rewrite_sealed, SealedSequence, Sweep};
 
 use super::chain::HeadKey;
-use super::overlay::laid;
+use super::overlay::{aligned, laid};
 use crate::projection::SectionId;
 
 /// The head each of a slot's placed sections is read under.
@@ -51,7 +51,11 @@ impl HeadStore {
         sealed: &Arc<Vec<SealedSequence>>,
     ) -> Result<Arc<Vec<SealedSequence>>, String> {
         match self.heads.get(&key) {
-            Some(h) => laid(sealed, &h.layers, &h.spans, true).map(Arc::new),
+            Some(h) => {
+                // As the run laid it: a layer's trailing empty chunk is none of its rows.
+                let sealed = aligned(Arc::clone(sealed))?;
+                laid(&sealed, &h.layers, &h.spans, true).map(Arc::new)
+            }
             None => Ok(Arc::clone(sealed)),
         }
     }
@@ -186,6 +190,36 @@ mod tests {
         assert_eq!(s.census(), (2, 200));
         assert_eq!(s.trim(&HashSet::from([HeadKey(1)]), 0), 100);
         assert_eq!(s.census(), (1, 100));
+    }
+
+    /// **A section some of whose layers end in an empty chunk is laid under its head as
+    /// any is**: on BlackWorld (2026-12-27) such a section, its layers then said to be
+    /// cut apart, failed every turn that placed it.
+    #[test]
+    fn a_layer_that_ends_in_an_empty_chunk_is_laid_as_any() {
+        own_device_frees();
+        let layer = |raw: i64, widths: &[u16]| SealedSequence {
+            chunks: widths
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| SealedChunk::for_test(raw + i as i64, w))
+                .collect(),
+            token_count: widths.iter().map(|&w| usize::from(w)).sum(),
+            chunk_size: 32,
+            location: ArenaLocation::Gpu,
+        };
+        let mut s = HeadStore::default();
+        s.insert(HeadKey(1), vec![layer(900, &[32])], vec![0..32]);
+        let sealed = Arc::new(vec![layer(1, &[32, 5]), layer(9, &[32, 5, 0])]);
+        let out = s.over(HeadKey(1), &sealed).unwrap();
+        let read = |l: &SealedSequence| -> Vec<(i64, u16)> {
+            l.chunks
+                .iter()
+                .map(|c| (c.gids.as_slice()[0].raw(), c.token_count))
+                .collect()
+        };
+        assert_eq!(read(&out[0]), [(900, 32), (2, 5)]);
+        assert_eq!(read(&out[1]), [(9, 32), (10, 5)]);
     }
 
     /// **The store is a holder a compaction reaches.**
