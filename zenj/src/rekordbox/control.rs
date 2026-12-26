@@ -7,15 +7,18 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
+use tokio::time::{interval, MissedTickBehavior};
 
 use super::mapping::Mapping;
 use super::process::{close, finish, open, refuse_close, running};
 use super::settings::{beside, put, WANTED};
 use crate::events::{Events, Kind};
+use crate::hands::Holder;
 use crate::live::Live;
 
 /// What is asked of rekordbox.
@@ -39,6 +42,41 @@ impl Act {
     }
 }
 
+/// How often it is looked whether rekordbox still runs.
+pub const KEEP_EVERY: Duration = Duration::from_secs(2);
+/// How long it has to be gone before it is opened again.
+pub const GONE_FOR: Duration = Duration::from_secs(3);
+/// How long after a try another is made, while it is still gone.
+pub const OPEN_AGAIN: Duration = Duration::from_secs(30);
+
+/// How long rekordbox has been gone, and when it was last opened for it.
+#[derive(Debug, Default)]
+struct Gone {
+    since: Option<Instant>,
+    tried: Option<Instant>,
+}
+
+impl Gone {
+    /// Whether to open it at `now`: gone for [`GONE_FOR`] while it is
+    /// `wanted`, and not tried for [`OPEN_AGAIN`].
+    fn due(&mut self, runs: bool, wanted: bool, now: Instant) -> bool {
+        if runs {
+            *self = Gone::default();
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        let due = wanted
+            && now.duration_since(since) >= GONE_FOR
+            && self
+                .tried
+                .is_none_or(|t| now.duration_since(t) >= OPEN_AGAIN);
+        if due {
+            self.tried = Some(now);
+        }
+        due
+    }
+}
+
 /// rekordbox, as the house asks for it.
 pub struct Rekordbox {
     /// Its executable, started to open it.
@@ -53,6 +91,8 @@ pub struct Rekordbox {
     pub running: Arc<AtomicBool>,
     /// The ZenJ port's mapping, put in before rekordbox is opened.
     pub mapping: Option<Mapping>,
+    /// Whether somebody asked for it closed: it stays so.
+    closed: AtomicBool,
     /// One open or close at a time.
     one: Mutex<()>,
 }
@@ -73,7 +113,34 @@ impl Rekordbox {
             events,
             running,
             mapping,
+            closed: AtomicBool::new(false),
             one: Mutex::new(()),
+        }
+    }
+
+    /// While ZenJ mixes, rekordbox gone without anybody asking is opened
+    /// again (`docs/zenj.md` §7.2), looked at every [`KEEP_EVERY`].
+    pub async fn keep_open(&self) {
+        let mut gone = Gone::default();
+        let mut look = interval(KEEP_EVERY);
+        look.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            look.tick().await;
+            let runs = running(&self.exe);
+            if runs && gone.since.is_some() {
+                self.closed.store(false, Ordering::Relaxed);
+            }
+            let mixes = self.live.load().holder == Holder::Zenj;
+            let wanted = mixes && !self.closed.load(Ordering::Relaxed);
+            if gone.due(runs, wanted, Instant::now()) {
+                self.events.push(
+                    Kind::Fault,
+                    "rekordbox is gone while ZenJ mixes: opening it again",
+                );
+                // What came of it is an event of its own, and one that did
+                // not open is tried again.
+                let _ = self.act(Act::Open).await;
+            }
         }
     }
 
@@ -85,6 +152,7 @@ impl Rekordbox {
                 return Err(why);
             }
         }
+        self.closed.store(act != Act::Open, Ordering::Relaxed);
         let (program, exe, mapping) =
             (self.program.clone(), self.exe.clone(), self.mapping.clone());
         let events = self.events.clone();
@@ -199,6 +267,31 @@ mod tests {
             !r.running.load(Ordering::Relaxed),
             "closed, the lights let go at once"
         );
+    }
+
+    /// **A rekordbox gone while it is wanted is opened again**: after three
+    /// seconds, then every thirty until it runs; one nobody wants is left.
+    #[test]
+    fn a_rekordbox_gone_is_opened_again() {
+        let t0 = Instant::now();
+        let at = |s| t0 + Duration::from_secs(s);
+        let mut g = Gone::default();
+        let due: Vec<u64> = (0..70).filter(|&s| g.due(false, true, at(s))).collect();
+        assert_eq!(due, [3, 33, 63]);
+        assert!(!g.due(true, true, at(70)));
+        assert!(!g.due(false, true, at(71)), "gone afresh");
+        assert!(!g.due(false, false, at(80)), "nobody wants it");
+        assert!(g.due(false, true, at(81)));
+    }
+
+    /// **One somebody asked closed stays closed**, until it is asked open.
+    #[tokio::test]
+    async fn a_rekordbox_asked_closed_stays_closed() {
+        let r = rekordbox(false);
+        r.act(Act::Close { force: false }).await.unwrap();
+        assert!(r.closed.load(Ordering::Relaxed));
+        assert!(r.act(Act::Open).await.is_err());
+        assert!(!r.closed.load(Ordering::Relaxed));
     }
 
     /// **An open that cannot start rekordbox is a fault on the record.**

@@ -2414,6 +2414,10 @@ async fn serve(
         rekordbox_running.clone(),
         Some(mapping),
     ));
+    {
+        let rekordbox = rekordbox.clone();
+        tokio::spawn(async move { rekordbox.keep_open().await });
+    }
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {
             let bus = Bus::at(&config.zen.gateway, &config.zen.host, key.trim());

@@ -421,8 +421,8 @@ impl Night {
 
     /// The rank the track after the playing one should be near, when it
     /// plays at `when` and the night walks its ranking then: from the doors,
-    /// the night at the playing track's rank — or the last ranked one's,
-    /// or before the first.
+    /// the night at the playing track's rank — or the last ranked one's, or,
+    /// with none played, where an even walk from the doors would be by then.
     pub fn want(&self, when: DateTime<Local>) -> Option<u32> {
         let r = self.ranking.as_deref()?;
         if when < self.ambience.until {
@@ -433,10 +433,19 @@ impl Night {
             .playing()
             .and_then(|p| r.rank_of(p))
             .or_else(|| played.last().copied())
-            .unwrap_or(0);
+            .unwrap_or_else(|| self.due_rank(when, r.shape().midnight));
         let done: HashSet<u32> = played.into_iter().chain([here]).collect();
         let now = minutes(when.hour(), when.minute());
         Some(pace(now, here, &done, r.shape()).want)
+    }
+
+    /// The rank an even walk from the doors to `midnight`'s would have come to
+    /// at `when`, before the first at the doors.
+    fn due_rank(&self, when: DateTime<Local>, midnight: u32) -> u32 {
+        let doors = self.ambience.until;
+        let whole = (self.midnight - doors).num_seconds().max(1) as f64;
+        let gone = (when - doors).num_seconds() as f64;
+        ((gone / whole).clamp(0.0, 1.0) * f64::from(midnight)).round() as u32
     }
 
     /// Whether a track's song has played tonight under another id: another
@@ -967,6 +976,18 @@ mod tests {
             master: Some(1),
             blind: None,
         }
+    }
+
+    /// **A night opened late opens where it would be by then**: half way to
+    /// midnight's rank half way there from the doors, and no further.
+    #[test]
+    fn a_night_opened_late_opens_where_it_would_be() {
+        let n = night();
+        let of = |h, m| n.due_rank(at(h, m), 250);
+        assert_eq!(
+            [of(19, 0), of(20, 0), of(22, 0), of(22, 30), of(1, 0)],
+            [0, 0, 125, 156, 250]
+        );
     }
 
     /// **A song heard tonight is not offered again under another id**: c's

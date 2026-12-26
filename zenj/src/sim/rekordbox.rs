@@ -89,9 +89,24 @@ pub struct Rekordbox {
     pub refused: Arc<Mutex<Option<String>>>,
     /// How many loads were refused.
     pub refusals: u32,
+    /// How long it is still not running, in milliseconds: it takes nothing,
+    /// and its memory cannot be read.
+    pub gone_ms: f64,
 }
 
 impl Rekordbox {
+    /// It stops running for `ms`, and is as newly opened after: its decks
+    /// empty, no master, no playlist open.
+    pub fn go(&mut self, ms: f64) {
+        self.gone_ms = ms;
+        self.decks = Default::default();
+        self.master = None;
+        self.crossfader = 0.5;
+        self.open = None;
+        self.selected = None;
+        self.loading.clear();
+    }
+
     pub fn new(library: impl IntoIterator<Item = Profile>) -> Rekordbox {
         Rekordbox {
             decks: Default::default(),
@@ -116,6 +131,7 @@ impl Rekordbox {
             withheld_ms: 0.0,
             refused: Arc::default(),
             refusals: 0,
+            gone_ms: 0.0,
         }
     }
 
@@ -156,6 +172,9 @@ impl Rekordbox {
 
     /// What the control `c` says, as rekordbox acts on it.
     pub fn apply(&mut self, c: Control, r: Reading) {
+        if self.gone_ms > 0.0 {
+            return;
+        }
         match (c, r) {
             (Control::Knob(k), Reading::At(at)) => self.knob(k, at),
             (Control::Button(b), Reading::Pressed) => self.press(b),
@@ -297,6 +316,7 @@ impl Rekordbox {
         }
         self.hand_master();
         self.withheld_ms = (self.withheld_ms - ms).max(0.0);
+        self.gone_ms = (self.gone_ms - ms).max(0.0);
         let mut landed = Vec::new();
         self.loading.retain_mut(|l| {
             l.left_ms -= ms;
@@ -384,6 +404,9 @@ impl Rekordbox {
 
     /// The decks as the deck reader would publish them.
     pub fn snapshot(&self) -> Snapshot {
+        if self.gone_ms > 0.0 {
+            return Snapshot::blind("rekordbox is not running");
+        }
         let decks = self
             .decks
             .iter()

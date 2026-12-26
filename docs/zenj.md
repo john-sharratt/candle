@@ -536,7 +536,7 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
 never felt. If Zen does not answer in time (`zen::patience`: until 45 s before the playing track may be left,
 45 s at least and 4 minutes at most; a turn refused as no member is ready, or that
-finds the gateway restarting, is asked again until then),
+finds the gateway restarting, is asked again for 20 s at most: a model still loading takes minutes),
 when the next is late (§7.3), or when it answers out of form, the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
@@ -1337,7 +1337,7 @@ music.
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
-| rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL, so nothing is lost |
+| rekordbox crashes | Opened again by ZenJ while it mixes, once it has been gone 3 s and then every 30 s until it runs (`Rekordbox::keep_open`); one somebody asked closed stays closed. Its decks come back empty, and ZenJ opens on them (§7.3). With the decks a person's it is opened by Zen (`zenj_rekordbox`) or by hand. The crates live in TIDAL, so nothing is lost |
 | motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 
 ### 7.3 Watchdog
@@ -1356,6 +1356,12 @@ started cold as soon as it is on its deck, its EQ at rest and its way to the mas
 (`Command::Start`), and at its own tempo: with nothing on air a track waiting at its start is put there
 at once, whoever starts it (`Command::Open`). One not yet chosen is chosen at once. A deck stopped before its track's end was stopped by
 somebody, and is left alone.
+
+**Bare decks.** Given the decks with nothing played yet, ZenJ opens the night itself: with the song a
+person left cued at its start, else with one it chooses, in a night that walks its ranking from the
+rank an even walk from the doors would have come to by then. It does the same when the deck its track
+was on is empty, rekordbox having been opened again. Out of sight, rekordbox is asked for nothing, and
+what was loaded, made ready or not found in it is forgotten.
 
 **The track on air held** (`conductor::hold`). With ZenJ mixing, no plan armed and 24 bars left, the
 track on air is looped over four bars, begun on a phrase of four, until a plan is armed; then the

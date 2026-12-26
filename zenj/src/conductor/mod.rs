@@ -466,6 +466,13 @@ impl Conductor {
         let on_air = snap.on_air().cloned();
         let beat = on_air.as_ref().and_then(|d| d.beat);
 
+        // A deck seen empty holds nothing loaded on it before: rekordbox was
+        // opened again.
+        let emptied = |n: u8| snap.deck(n).is_some_and(|x| !x.loaded);
+        if self.state.load().loaded.iter().any(|(n, _)| emptied(*n)) {
+            self.publish(|s| s.loaded.retain(|(n, _)| !emptied(*n)));
+        }
+
         // The hands first: a touch outranks every plan.
         let mut mixed: Option<Mixer> = None;
         let mut changes: Vec<Change> = Vec::new();
@@ -601,8 +608,13 @@ impl Conductor {
             if r.done() {
                 let line = format!("{} → {} done", r.plan.from, r.plan.to);
                 self.events.push(Kind::Transition, line);
+                // What it mixed out of is spent: no next waits on its deck.
+                let spent = r.plan.from_deck;
                 d.runner = None;
-                self.publish(|s| s.armed = None);
+                self.publish(|s| {
+                    s.armed = None;
+                    s.loaded.retain(|(n, _)| *n != spent);
+                });
             }
         }
 

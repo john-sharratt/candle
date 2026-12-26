@@ -41,6 +41,9 @@ pub enum Mishap {
     ByHand(TrackId),
     /// Automix pressed.
     Automix,
+    /// rekordbox goes, as when it crashes, and is open again this many seconds
+    /// later: its decks empty, no playlist open.
+    Gone(u32),
 }
 
 /// A mishap, and when it happens.
@@ -101,6 +104,7 @@ impl Mishap {
                 }
             }
             Mishap::Automix => rb.automix = true,
+            Mishap::Gone(seconds) => rb.go(f64::from(*seconds) * 1_000.0),
         }
     }
 }
@@ -149,5 +153,14 @@ mod tests {
         assert_eq!(rb.playlists[NAME], Vec::<TrackId>::new());
         Mishap::Withheld(2).befall(&mut rb);
         assert_eq!(rb.withheld_ms, 120_000.0);
+        Mishap::Gone(2).befall(&mut rb);
+        assert_eq!(
+            rb.snapshot().blind.as_deref(),
+            Some("rekordbox is not running")
+        );
+        rb.advance(2_000.0);
+        let s = rb.snapshot();
+        assert_eq!(s.blind, None);
+        assert!(s.decks.iter().all(|d| !d.loaded && !d.playing));
     }
 }
