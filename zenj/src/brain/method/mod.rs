@@ -148,6 +148,11 @@ impl Form<'_> {
     }
 }
 
+/// The ordinary method that suits `pair` best.
+pub fn ordinary(pair: &Pair<'_>) -> Style {
+    ordinary::best(pair).0
+}
+
 /// The plan for `pair` by the method that scores best on it, saying what the
 /// others scored.
 pub fn contest(pair: &Pair<'_>, form: &Form<'_>) -> Plan {

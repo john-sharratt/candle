@@ -3,10 +3,8 @@
 //! double or half — and whether that rides; its key's place on the wheel
 //! from the playing one's, a lift, a settle, a bold step or a clash.
 
+use crate::brain::transition::{TEMPO_BLEND, TEMPO_RIDE};
 use crate::music::Camelot;
-
-/// The widest tempo step a blend rides: past it, the track is cut in.
-pub const RIDES: f64 = 0.06;
 
 /// `next`'s tempo against `playing`'s, both in BPM.
 pub fn tempo(playing: Option<f32>, next: Option<f32>) -> String {
@@ -28,9 +26,10 @@ pub fn tempo(playing: Option<f32>, next: Option<f32>) -> String {
         }
     }
     let pct = format!("{:+.1}%", best * 100.0);
-    match best.abs() <= RIDES {
-        true => format!("{pct}{how}, rides"),
-        false => format!("{pct}{how}, must be cut in"),
+    match best.abs() as f32 {
+        g if g <= TEMPO_BLEND => format!("{pct}{how}, rides"),
+        g if g <= TEMPO_RIDE => format!("{pct}{how}, rides if the two meet half way"),
+        _ => format!("{pct}{how}, must be cut in"),
     }
 }
 
@@ -63,7 +62,7 @@ mod tests {
     }
 
     /// **The tempo step is the nearest of the three times**, said to a
-    /// tenth of a percent, and rides within 6%.
+    /// tenth of a percent, rides within 8% and may meet half way within 12%.
     #[test]
     fn the_tempo_step_is_the_nearest_time() {
         assert_eq!(tempo(Some(135.0), Some(136.0)), "+0.7%, rides");
@@ -73,6 +72,14 @@ mod tests {
             "+0.0% at double time, rides"
         );
         assert_eq!(tempo(Some(90.0), Some(175.0)), "-2.8% at half time, rides");
+        assert_eq!(
+            tempo(Some(100.0), Some(110.0)),
+            "+10.0%, rides if the two meet half way"
+        );
+        assert_eq!(
+            tempo(Some(100.0), Some(110.0)),
+            "+10.0%, rides if the two meet half way"
+        );
         assert_eq!(tempo(Some(100.0), Some(120.0)), "+20.0%, must be cut in");
         assert_eq!(tempo(None, Some(120.0)), "unknown");
         assert_eq!(tempo(Some(120.0), None), "unknown");

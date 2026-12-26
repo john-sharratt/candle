@@ -524,16 +524,16 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    to Zen.
    A candidate that a special way of mixing would bring in (§5.3) is worth up to 0.08 more
    (`shortlist::W_TRICK`), enough to choose between two that fit alike, and the question says so beside
-   it — "a double drop would work".
+   it, or the ordinary one that suits the pair best: "ZenJ would mix it by drums in".
 2. **Zen chooses.** It reads the shortlist with what only it has — the conversation, the moment, the
    note on a request, who has not heard one of theirs in a while — and picks one of it. It says why in
    one line for John, and one line for the room. The reason goes into the journal; the room's line
    goes on the screens.
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
-never felt. If Zen does not answer in time (`zen::DEADLINE`, 90 s: a night's first pick pins its knowledge
-base cold and has taken more than 30 s), when the next is late (§7.3), or when it answers out of form,
-the shortlist's top entry is taken and the reason says why.
+never felt. If Zen does not answer in time (`zen::patience`: until 45 s before the playing track may be left,
+45 s at least and 4 minutes at most; a turn refused as no member is ready is asked again until then),
+when the next is late (§7.3), or when it answers out of form, the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
 `kb` in `zenj.yaml`). From the doors the party walks one ranked list of 443 songs, #1 the coolest

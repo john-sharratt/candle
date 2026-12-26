@@ -146,6 +146,9 @@ pub struct Scored {
     pub wanted: f32,
     /// The special method it opens on the playing track (`method`), if one.
     pub trick: Option<Style>,
+    /// The way it would be mixed in: that special method, or the ordinary one
+    /// that suits the pair best.
+    pub mix: Option<Style>,
 }
 
 /// Why a candidate is out.
@@ -323,6 +326,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         like_now,
         wanted,
         trick: None,
+        mix: None,
     })
 }
 

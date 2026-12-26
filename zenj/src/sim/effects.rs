@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::runtime::{Builder, Runtime};
 
@@ -189,13 +189,13 @@ impl Effects for SimEffects {
     /// The real Zen asked, the virtual clock held until it answers; the
     /// answer reaches the brain once the virtual clock has moved on by as
     /// long as it took.
-    fn ask(&self, question: Question, done: Answered) {
+    fn ask(&self, question: Question, within: Duration, done: Answered) {
         let Some(z) = &self.zen else {
             return done(Err("Zen is not asked in this simulated night".into()));
         };
         let at_ms = self.clock.load(Ordering::Relaxed);
         let t = Instant::now();
-        let answer = z.runtime.block_on(z.zen.pick(&question));
+        let answer = z.runtime.block_on(z.zen.pick(&question, within));
         let took_ms = t.elapsed().as_millis() as u64;
         self.calls
             .lock()
@@ -322,6 +322,7 @@ mod tests {
     use super::*;
     use crate::music::track::fixture::club;
     use crate::rekordbox::scenario::target::parse;
+    use crate::zen::DEADLINE;
 
     /// **A target is loaded from its playlist, named as rekordbox keeps
     /// it**, its row picked; a playlist not there is said.
@@ -374,7 +375,7 @@ mod tests {
             knowledge_base: Vec::new(),
             offers: 1,
         };
-        fx.ask(q, Box::new(move |a| *s.lock().unwrap() = Some(a)));
+        fx.ask(q, DEADLINE, Box::new(move |a| *s.lock().unwrap() = Some(a)));
         assert_eq!(
             *said.lock().unwrap(),
             Some(Err("Zen is not asked in this simulated night".into()))

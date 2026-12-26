@@ -55,7 +55,7 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
                 rank: r.rank_of(c)?,
                 tempo: fit::tempo(Some(playing.grid.bpm), Some(c.grid.bpm)),
                 key: fit::key(playing.key, c.key),
-                trick: s.trick.map(|t| t.name()),
+                mix: s.mix.map(|m| m.name()),
             })
         })
         .collect::<Option<Vec<_>>>()
@@ -136,6 +136,7 @@ mod tests {
             like_now: 0.0,
             wanted: 0.0,
             trick: None,
+            mix: None,
         }
     }
 

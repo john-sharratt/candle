@@ -18,7 +18,7 @@ use super::curve::Curve;
 use super::landing::land;
 use super::method::bars::Bars;
 use super::method::used::Used;
-use super::method::{contest, Form};
+use super::method::{contest, ordinary, Form};
 use super::midnight::locked;
 use super::shortlist::{
     shortlist, Moment, Paced, Scored, ARTIST_GAP, SHORTLIST, TEMPO_MAX, W_TRICK,
@@ -536,7 +536,9 @@ impl Night {
                 since: self.heard_from(&from),
                 urban: self.urban(&from) && self.urban(&to),
             };
+            s.mix = Some(ordinary(&pair));
             if let Some((style, score)) = form.best(&pair) {
+                s.mix = Some(style);
                 s.trick = Some(style);
                 s.score += W_TRICK * score;
             }
@@ -971,10 +973,13 @@ mod tests {
             like_now: 0.0,
             wanted: 0.0,
             trick: None,
+            mix: None,
         };
         let list = n.with_tricks(vec![scored("b"), scored("e")], at(23, 0));
         let said: Vec<_> = list.iter().map(|s| (s.id.0.as_str(), s.trick)).collect();
         assert_eq!(said, [("e", Some(Style::DoubleDrop)), ("b", None)]);
+        let ways: Vec<_> = list.iter().map(|s| s.mix).collect();
+        assert_eq!(ways, [Some(Style::DoubleDrop), Some(Style::Blend)]);
         assert!((list[0].score - 1.0 - W_TRICK).abs() < 1e-6);
         n.next = Some(Next {
             track: TrackId("e".into()),

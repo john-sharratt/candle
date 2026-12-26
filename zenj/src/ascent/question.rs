@@ -40,8 +40,8 @@ pub struct Candidate {
     pub rank: u32,
     pub tempo: String,
     pub key: String,
-    /// The special way it could be mixed in, if one.
-    pub trick: Option<&'static str>,
+    /// The way ZenJ would mix it in, when that is worked out.
+    pub mix: Option<&'static str>,
 }
 
 /// A request placed for the night, due now.
@@ -106,6 +106,26 @@ fn sound(r: &Ranking, rank: u32) -> String {
 
 fn sets(r: &Ranking, rank: u32) -> u32 {
     r.get(rank).map_or(0, |t| t.sets)
+}
+
+/// How long it is since a track with no voice, of those the question names:
+/// said outright, so nobody counts it.
+fn voices(r: &Ranking, s: &Scene<'_>) -> Option<String> {
+    let named: Vec<u32> = s.history.iter().copied().chain([s.here]).collect();
+    let voiced = named
+        .iter()
+        .rev()
+        .take_while(|x| r.get(**x).is_some_and(|t| t.voice == Voice::Vocal))
+        .count();
+    if named.len() < 2 {
+        return None;
+    }
+    Some(match voiced {
+        0 => "The playing track is not a known vocal.".into(),
+        1 => "The playing track is a vocal, the one before it not a known one.".into(),
+        n if n == named.len() => format!("The last {n} tracks, all of these, are vocals."),
+        n => format!("The last {n} tracks are vocals, the one before them not a known one."),
+    })
 }
 
 /// What is said of a high-priority song: whose it is.
@@ -216,6 +236,9 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
         s.here,
         sound(r, s.here)
     );
+    if let Some(said) = voices(r, s) {
+        let _ = writeln!(u, "{said}");
+    }
     let run = s
         .history
         .iter()
@@ -316,12 +339,12 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             true => String::new(),
             false => format!(" ({})", flags.join("; ")),
         };
-        let trick = c
-            .trick
-            .map_or(String::new(), |t| format!("; a {t} would work"));
+        let mix = c
+            .mix
+            .map_or(String::new(), |m| format!("; ZenJ would mix it by {m}"));
         let _ = writeln!(
             u,
-            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}{trick}",
+            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}{mix}",
             i + 1,
             song(r, c.rank),
             sound(r, c.rank),
@@ -357,7 +380,7 @@ mod tests {
                     rank: x,
                     tempo: fit::tempo(h.bpm, t.bpm),
                     key: fit::key(h.key, t.key),
-                    trick: None,
+                    mix: None,
                 }
             })
             .collect()
@@ -397,6 +420,7 @@ Played before it, most recent last:
   #338 Gareth Emery, Ashley Wallbridge – Mansion (energy 0.80, instrumental)
   #343 Kid Alien – The Atmosphere (energy 0.80, instrumental)
 Playing: Alex M.O.R.P.H. – An Angel's Love (#346) (energy 0.80, vocal).
+The playing track is a vocal, the one before it not a known one.
 That is 5 high-energy tracks (0.80 or more) in a row.
 Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#440, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#415, 6 published NYE sets).
 Shortlist, each against the playing track:
@@ -430,13 +454,13 @@ Each track's card in the knowledge base says the rest.
         );
     }
 
-    /// **A candidate says the special way it would be mixed in**, after its
+    /// **A candidate says the way ZenJ would mix it in**, after its
     /// key.
     #[test]
-    fn a_double_drop_is_said_beside_its_song() {
+    fn the_mix_is_said_beside_its_song() {
         let r = nye();
         let mut c = cands(&r, 346, &[360]);
-        c[0].trick = Some("double drop");
+        c[0].mix = Some("double drop");
         let scene = Scene {
             clock: (23, 25),
             here: 346,
@@ -449,7 +473,7 @@ Each track's card in the knowledge base says the rest.
         };
         assert!(ask(&r, &scene)
             .user
-            .contains("rides; key same key; a double drop would work\n"));
+            .contains("rides; key same key; ZenJ would mix it by double drop\n"));
     }
 
     /// **The room is heard**: it says the floor is thinning and asks for a
@@ -529,13 +553,14 @@ Played before it, most recent last:
   #408 Delerium – Silence (energy 0.75, vocal)
   #440 Push – Universal Nation (Tiësto Techrave Mix) (instrumental)
 Playing: Sean Tyas – Lift (Darren Porter Remix) (#436).
+The playing track is not a known vocal.
 Shortlist, each against the playing track:
-1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) (vocal) — #442, +6 places, 15 behind the pace (the wrong way); tempo -8.6%, must be cut in; key compatible (brought in a semitone off)
-2. Nicky Romero – Toulouse (instrumental) — #427, -9 places, on the pace; tempo -8.6%, must be cut in; key clash
+1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) (vocal) — #442, +6 places, 15 behind the pace (the wrong way); tempo -8.6%, rides if the two meet half way; key compatible (brought in a semitone off)
+2. Nicky Romero – Toulouse (instrumental) — #427, -9 places, on the pace; tempo -8.6%, rides if the two meet half way; key clash
 3. Missy Elliott – Get Ur Freak On - Edit (vocal) — #443, +7 places, 16 behind the pace (the wrong way); tempo +27.0% at double time, must be cut in; key clash
 4. Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix) — #395, -41 places, 32 ahead of the pace; tempo -2.1%, rides; key compatible (brought in a semitone off)
 5. High Contrast – If We Ever (vocal) — #328, -108 places, 99 ahead of the pace; tempo +23.6% at double time, must be cut in; key same key
-6. La Roux – In For The Kill (energy 0.80, vocal) — #325, -111 places, 102 ahead of the pace; tempo +7.1%, must be cut in; key compatible (brought in a semitone off)
+6. La Roux – In For The Kill (energy 0.80, vocal) — #325, -111 places, 102 ahead of the pace; tempo +7.1%, rides; key compatible (brought in a semitone off)
 Each track's card in the knowledge base says the rest.
 "
         );

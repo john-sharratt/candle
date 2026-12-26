@@ -9,8 +9,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
+use reqwest::header::RETRY_AFTER;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -42,11 +44,25 @@ fn an_hour() -> u32 {
     60
 }
 
-/// How long a choice may take. A pick is asked as the playing track comes on
-/// air, minutes before its answer is needed, and the first of a night opens
-/// its conversation, half a minute's work; when the next is needed sooner the
-/// brain takes the shortlist's best without waiting (`brain::run`).
+/// How long a plain question may take.
 pub const DEADLINE: Duration = Duration::from_secs(90);
+/// The least and the most a pick is waited for, and how long before the
+/// playing track may be left it must be in, for the next to be loaded and its
+/// mix laid out. Between them it is waited for as long as the track gives; when
+/// the next is needed sooner the brain takes the shortlist's best without
+/// waiting (`brain::run`).
+const PICK_LEAST: Duration = Duration::from_secs(45);
+const PICK_MOST: Duration = Duration::from_secs(240);
+const PICK_READY: Duration = Duration::from_secs(45);
+/// How long a refused turn waits to be asked again when it is not told, and at
+/// most.
+const AGAIN: Duration = Duration::from_secs(3);
+const AGAIN_MOST: Duration = Duration::from_secs(20);
+
+/// How long a pick may take when the playing track may be left in `left`.
+pub fn patience(left: Duration) -> Duration {
+    left.saturating_sub(PICK_READY).clamp(PICK_LEAST, PICK_MOST)
+}
 
 pub struct Zen {
     cfg: ZenCfg,
@@ -136,27 +152,34 @@ impl Zen {
 
     /// Zen's answer to `user` under `system`, or why there is none in time.
     pub async fn ask(&self, system: &str, user: &str) -> Result<String, String> {
-        self.turn(|on| body(on, system, user)).await
+        self.turn(DEADLINE, |on| body(on, system, user)).await
     }
 
-    /// Zen's pick for `q`, or why there is none in time.
-    pub async fn pick(&self, q: &Question) -> Result<String, String> {
-        self.turn(|on| pick::body(on, q)).await
+    /// Zen's pick for `q`, or why there is none `within` the time it has.
+    pub async fn pick(&self, q: &Question, within: Duration) -> Result<String, String> {
+        self.turn(within, |on| pick::body(on, q)).await
     }
 
-    /// The answer to the turn `body` makes of a conversation, whole within
-    /// the deadline, on a conversation zend deletes once it is idle. One zend
+    /// The answer to the turn `body` makes of a conversation, whole
+    /// `within` its time, on a conversation zend deletes once it is idle. One zend
     /// no longer has is left for the next, however many are gone. One it fails
     /// a turn on fails every turn after it, so the turn is asked once more on a
     /// fresh one, which the night then goes on with: each question carries
-    /// what has played.
-    async fn turn(&self, body: impl Fn(&str) -> Value) -> Result<String, String> {
+    /// what has played. One refused for now is asked again on the same
+    /// conversation when the refusal says, for as long as there is time.
+    async fn turn(&self, within: Duration, body: impl Fn(&str) -> Value) -> Result<String, String> {
+        let refused = Mutex::new(None);
         let call = async {
             let mut failed = false;
             loop {
                 let mut asked = body(&self.conversation());
                 asked["delete_after_idle_min"] = json!(self.cfg.delete_after_idle_min);
                 let why = match self.post(&asked).await {
+                    Err(Failed::Busy(why, wait)) => {
+                        *refused.lock().unwrap_or_else(|e| e.into_inner()) = Some(why);
+                        tokio::time::sleep(wait).await;
+                        continue;
+                    }
                     Err(Failed::Gone(why)) => why,
                     Err(Failed::Turn(why)) if !failed => {
                         failed = true;
@@ -169,10 +192,16 @@ impl Zen {
                 tracing::warn!("zenj: left Zen's conversation for {on}: {why}");
             }
         };
-        let text = tokio::time::timeout(DEADLINE, call)
+        let text = tokio::time::timeout(within, call)
             .await
-            .map_err(|_| format!("Zen did not answer within {} s", DEADLINE.as_secs()))?
-            .map_err(|(Failed::Gone(e) | Failed::Turn(e) | Failed::Call(e))| e)?;
+            .map_err(|_| {
+                let why = refused.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let why = why.map_or(String::new(), |w| format!(": {w}"));
+                format!("Zen did not answer within {} s{why}", within.as_secs())
+            })?
+            .map_err(
+                |(Failed::Gone(e) | Failed::Turn(e) | Failed::Call(e) | Failed::Busy(e, _))| e,
+            )?;
         answer(&text)
     }
 
@@ -192,11 +221,15 @@ impl Zen {
             .await;
         let res = sent.map_err(|e| Failed::Call(format!("{url}: {e}")))?;
         let status = res.status();
+        let after = res.headers().get(RETRY_AFTER);
+        let after = after.and_then(|v| v.to_str().ok()?.trim().parse().ok());
+        let wait = after.map_or(AGAIN, Duration::from_secs).min(AGAIN_MOST);
         let text = res.text().await.map_err(|e| Failed::Call(e.to_string()))?;
         let why = || format!("{url}: {status}: {text}");
         match status {
             s if s.is_success() => Ok(text),
             StatusCode::GONE => Err(Failed::Gone(why())),
+            StatusCode::SERVICE_UNAVAILABLE => Err(Failed::Busy(why(), wait)),
             StatusCode::INTERNAL_SERVER_ERROR => Err(Failed::Turn(why())),
             _ => Err(Failed::Call(why())),
         }
@@ -209,6 +242,8 @@ enum Failed {
     Gone(String),
     /// zend took it and failed it: the conversation is broken.
     Turn(String),
+    /// None was ready for it: to be asked again after so long.
+    Busy(String, Duration),
     /// It did not reach a model, or was refused.
     Call(String),
 }
@@ -280,10 +315,19 @@ mod tests {
         (at, asked)
     }
 
+    /// **A pick is waited for as long as the playing track gives**, within
+    /// bounds.
+    #[test]
+    fn a_pick_is_waited_for_as_long_as_the_track_gives() {
+        let of = |s| patience(Duration::from_secs(s)).as_secs();
+        assert_eq!([of(0), of(60), of(150), of(600)], [45, 45, 105, 240]);
+    }
+
     /// **A conversation zend has deleted, or fails a turn on, is left for a
     /// fresh one**, every turn asking that it be deleted once idle, the
-    /// turn asked again there and the night kept on it; a gateway with no
-    /// member to ask leaves the conversation as it is.
+    /// turn asked again there and the night kept on it; one refused
+    /// while no member is ready is asked again as it is, and says why if its
+    /// time runs out.
     #[tokio::test]
     async fn a_broken_conversation_is_left_for_a_fresh_one() {
         let good = r#"{"choices": [{"message": {"content": "yes"}}]}"#;
@@ -294,6 +338,7 @@ mod tests {
             ("500 Internal Server Error", "turn_failed"),
             ("200 OK", good),
             ("200 OK", good),
+            ("503 Service Unavailable", "none ready"),
         ]);
         let zen = Zen {
             cfg: ZenCfg {
@@ -307,14 +352,24 @@ mod tests {
             http: reqwest::Client::new(),
             left: AtomicU32::new(0),
         };
-        assert!(zen.ask("S", "U").await.unwrap_err().ends_with("none ready"));
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
+        let short = Duration::from_millis(500);
+        let why = zen.turn(short, |on| body(on, "S", "U")).await.unwrap_err();
+        assert!(why.ends_with("none ready"), "{why}");
         let first = "mcp:1f4a71d405ec76da:zenj/2026-12-31";
         let on = |n: u32| format!("{first}-{n}");
         assert_eq!(
             asked.iter().collect::<Vec<_>>(),
-            [first.into(), first.into(), on(2), on(3), on(4), on(4)]
+            [
+                first.into(),
+                first.into(),
+                on(2),
+                on(3),
+                on(4),
+                on(4),
+                on(4)
+            ]
         );
     }
 }

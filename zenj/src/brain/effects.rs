@@ -77,8 +77,8 @@ pub type Serving = Box<dyn FnOnce(Result<Served, String>) + Send>;
 /// The brain's effects on the world.
 pub trait Effects: Send + Sync {
     /// Zen asked `question`; `done` with its answer, or why there is none
-    /// within its deadline.
-    fn ask(&self, question: Question, done: Answered);
+    /// `within` its time.
+    fn ask(&self, question: Question, within: Duration, done: Answered);
     /// *NYE Next* holding `track` alone; `done` once the services answered —
     /// never, when no service keeps it.
     fn stock(&self, track: Profile, done: Stocked);
@@ -265,12 +265,12 @@ fn keep(inventory: &Mutex<Inventory>, path: &Path) {
 }
 
 impl Effects for World {
-    fn ask(&self, question: Question, done: Answered) {
+    fn ask(&self, question: Question, within: Duration, done: Answered) {
         let Some(zen) = self.zen.clone() else {
             return done(Err("Zen is not reachable".into()));
         };
         tokio::spawn(async move {
-            done(zen.pick(&question).await);
+            done(zen.pick(&question, within).await);
         });
     }
 
