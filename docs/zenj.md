@@ -734,7 +734,7 @@ connects to the decks, and Zen is asked on a conversation of the rehearsal's own
 From both tracks' phrase maps and the energy step between them:
 
 - **out point** in the playing track and **in point** in the next, on phrase boundaries;
-- **style**, the best of every method scored on the pair (below): blend with a bass and treble swap (the
+- **style**, the best of every method scored on the pair (below): a long blend, band by band (the
   common case), drums in for two keys that clash and
   that a semitone does not put right,
   cut on a lift in energy, echo-out, filter sweep, or one of the special ones;
@@ -744,8 +744,8 @@ From both tracks' phrase maps and the energy step between them:
 
 **A song is not played in full when the next can be beat-mixed** (`transition::early_out`). From the
 doors, when the pair is laid together (a blend, or drums in), the
-playing track is left at the end of the first run of choruses once it has played two minutes, and the mix is
-over before its next chorus, 16 bars at most. When it is still sung at the chorus's end, it is left
+playing track gives way at the end of the first run of choruses once it has played two minutes, and is
+gone before its next chorus, 16 bars later at most; the next has come in under it up to 16 bars before. When it is still sung at the chorus's end, it is left
 instead at the next phrase nobody sings from for four bars, or four bars into one, up to 64 beats
 on; with neither, at the chorus's end. When all of that lies past three and a half minutes, it is
 left at the last phrase before then that nobody sings from, one that is no chorus before one that is:
@@ -791,7 +791,7 @@ it, scoring 0.8 at most, so there is always a clean way to mix. The special ones
   outro, where it is mixed out (`transition::heard_out`).
 - **The bar is the music's own** (`method::bars`). Each method's fits over every two ranked songs within twenty
   places of each other are kept, and a pair is in only when it is among the best share of them: 3% of all
-  the pairs for a double drop and a fake-out, 6% a loop roll, 10% a bass tease, 25% a quick cut, and never
+  the pairs for a double drop, a fake-out and a loop roll, 4% a bass tease, 25% a quick cut, and never
   the worst quarter of those it can mix. New songs move the bar and nobody sets it. Of the pairs of the 441
   songs measured a double drop can mix 858, a fake-out 3177, a loop roll 1283, a bass tease 249 and
   a quick cut 433 (`tests/measured.rs`, which also counts a whole night: 28 special mixes in 137).
@@ -812,6 +812,47 @@ it, scoring 0.8 at most, so there is always a clean way to mix. The special ones
   drop on beat 512 [double drop 0.92, blend 0.75, fake-out held back]`; held back is one the pair could be
   mixed by whose bar it does not reach just now.
 
+**Zen plans the mix** (`brain::planning`, `brain::mixing`, 2026-12-28). Whether to loop to make room, which
+line the song ends on, where the next singer comes in: these are matters of taste, and a score is not one.
+So the methods' mix is only the first of three, each armed over the last:
+
+1. **The methods' mix**, at once. It stands whenever Zen is down, slow, or names nothing.
+2. **Zen's quick choice**, without thinking, held to a JSON schema: 4 to 7 s.
+3. **Zen's considered choice**, thought through lightly (`effort` 1): 17 to 24 s. zend holds no answer that
+   thinks to a schema, so it is read for its last line of JSON, and one with none is let go.
+
+An answer is taken until eight beats before the first move of any of the ways; after that what is armed
+plays. The next the mix is into changing, a person taking the decks, or a mix asked for by hand ends the
+asking.
+
+- **The beats are counted, the taste is asked for.** A model does not count beats well, so it is given none
+  to count. `mixing::ways` works out every way of laying the pair together that the decks can play: where the
+  song gives way (from two minutes to four, on a phrase, never a chorus's start), 8, 16 or 24 bars under it
+  before the bass changes hands, 4, 8 or 16 bars to go after, its last lines held up over the new beat for 4 or
+  8 (`Lay::hold`), and where the next enters: straight through from any four bars before its voice, or on a
+  clean loop whose passes bring its voice, its melody or its first chorus to the change, to the end of the
+  fade, or four or eight bars on. One where the next's voice would begin unheard is none.
+- **Eight are shown**, the best by a plain count of trouble (both voices at once, a voice cut off, both songs
+  full, no bass to take over with, drums alone too long, a loop gone round and round), each put back by how
+  like it the ones before are, so that the eight differ.
+- **The sheet** (`mixing::sheet`) has both songs' maps in bars, the playing one from now to the last way out
+  and the next's opening: how hard each part hits, its bass, its band, its voice, and the words begun in it.
+  Then each way as it would be heard: how long together, on what part the bass changes, which words are the
+  old song's last and which the new one's first and when, the bars between the two voices, and where the
+  chorus lands. The words are `lyrics.json` of ZenJ's data folder, never in the repository; without them the
+  maps still say when each is sung.
+- **The guide is `kb/nye/mixing.md`**, read afresh for every mix, so an edit holds from the next one. It puts
+  voices first, then the hand-over between the singers, where the song goes out, patience, the floor's bass,
+  the arrival, and loops.
+- **A conversation a question**, deleted by zend an hour after it (`delete_after_idle_min`): one mix says
+  nothing of another.
+- **What is not asked:** the midnight track, a quick cut, a fake-out, a loop roll, and a pair that cannot be
+  laid together. A double drop or a bass tease the contest chose is put to Zen beside the eight.
+
+`tests/mixing.rs` plays whole nights with the first way taken every time and with the last, and the judge
+passes both, so every way Zen can name is one the decks can play; its ignored test asks the live Zen about
+twelve pairs and prints each sheet and answer, which is what the guide and the sheet are tuned by.
+
 The midnight track is left out of it: its handover is timed to the drop. So is `zenj_mix`, which mixes
 now.
 
@@ -821,11 +862,18 @@ research agree on:
 - **Phrases.** House and techno are built in 8-, 16- and 32-bar blocks, and changes land on their
   boundaries. Real mixes show it: across 20,765 transitions in 1,557 DJ mixes, transition lengths
   peak at every 32 beats (Kim et al., *A Computational Analysis of Real-World DJ Mixes*, ISMIR 2020,
-  arXiv 2008.10267). A blend starts on a phrase of the playing track and runs as long as its outro,
-  from 4 bars up to 32, in whole 16-beat phrases once it is two phrases long; with no phrases to go
-  by, 16 bars. A loop of the incoming track is a bar or two of drums, started on a downbeat; DJs hold
+  arXiv 2008.10267). A blend is laid by the change in its middle (`transition::Lay`), which falls on a
+  phrase of the playing track. A loop of the incoming track is a bar or two of drums, started on a downbeat; DJs hold
   the incoming drums over the outgoing outro for a phrase and bring vocals and melody in once the
   blend has settled (Digital DJ Tips, *The Ultimate Guide To Mixing House Music*).
+- **Long, and a band at a time.** Trance is blended over 32, 64 or more bars, the fader brought up
+  slowly, then the treble changed over four bars, the mids over four and the bass last (Crossfader, *How
+  To DJ Trance Music* and *3 Ways To Mix House Music*). So the next comes in under the playing song up to
+  16 bars before the change, once the two tempos have met, its fader rising all the way; the treble changes
+  hands over four bars, the mids over four, the bass over two and done on the phrase; and the playing song
+  slides away over up to 16 bars more, 8 when the keys clash. R&B and hip hop into each other keep a short
+  blend. Dance songs were together for 4 to 16 bars before this and are for 20 to 32 now, tempos met first
+  (2026-12-28, `tests/measured.rs`).
 - **The entry point.** Where the next comes in is the choice that matters most (`brain::entry`). It
   enters before it arrives — before its voice or its melody — on a loop of one or two bars that is
   clean, drums and little else, so the loop lays under the outro without a clash. Each beat is judged
@@ -874,13 +922,13 @@ research agree on:
   clean (`Move::Loop`) — before the deck is synced and its tempo matched. No loop under four bars comes
   round more than four times: a longer one is taken where there is one, and four bars with the
   mids out are halved to one for the last passes, the way a DJ builds. It plays the loop so many passes
-  more that, once left, the run from the entry point to its arrival ends as the blend does, and is
-  left half way through its last pass (`Move::ExitLoop`, pressed only while the loop lamp is lit,
-  since the same button relooped a deck not looping), its mids back with it. The blend lasts the
-  playing track's outro, however short the next one's lead-in, or 16 bars at most out of a track
-  with no outro there.
-- **One bassline, one set of hats.** The next comes in with its bass out and its treble down, and
-  both swap in one move, A's out and B's in together, on the phrase boundary nearest half way. Two
+  more that, once left, the run from the entry point to its arrival ends as the blend does, or eight bars
+  after the change when the playing song takes longer to go, since half way down its fader it carries
+  the floor no more; and is left half way through its last pass (`Move::ExitLoop`, pressed only while the loop lamp is lit,
+  since the same button relooped a deck not looping), its mids back with it. The blend is as long
+  as it is laid, however short the next one's lead-in.
+- **One bassline, one set of hats.** The next comes in with its bass out and its treble and mids down, and
+  each band goes from one to the other in one move, A's down as B's comes up. Two
   basslines at once is the common way a blend turns to mud, and two sets of hats the way it turns to
   hiss.
 - **Space for the incoming track.** After the swap, A's mids give way as its fader comes down. Once A

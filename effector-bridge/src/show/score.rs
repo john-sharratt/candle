@@ -29,6 +29,7 @@
 //! | `counter <colour>` | two beams each way, the colour clockwise and its complement back; `width` (28), `turn` (4) |
 //! | `tide <colour>` | a crest from the glass to the far end and back; `width` of the room's depth (0.2), `over` beats each way (4) |
 //! | `call <colour> <colour> …` | the tracks lit in turn, each its own colour; `every` beats a turn (1) |
+//! | `meet <colour> <colour>` | two zones of light, one from the first track and one from the last, passing through each other and back, white where they lie over each other and dark where neither is; `over` beats each way (4) |
 //! | `spectrum` | the colour wheel laid round the room, turning; `turn` (4) |
 //! | `strobe <colour>` | the colour and black in turn; `every` beats (1/4) |
 //! | `black` | nothing |
@@ -38,8 +39,10 @@
 //!
 //! **Every layer also takes** `@L` — its brightness, 0 to 1, or `@A>B` rising
 //! or falling across the phrase — `kick K`, full on each beat's first
-//! sixteenth and `K` of it for the rest, and `on <track or light>`, to draw
-//! only there. **A colour** is a name (`red orange amber yellow lime green
+//! sixteenth and `K` of it for the rest, `on <track or light>`, to draw
+//! only there, and `zone N`, to draw only on the room's `N`th track, counted
+//! round again in a room with fewer: how a script written for no one room gives
+//! each part of it something of its own, and leaves the rest dark. **A colour** is a name (`red orange amber yellow lime green
 //! cyan blue violet purple magenta pink white black`), `#rrggbb` or
 //! `hue:<degrees>`, and `A>B` fades from one to the other across the phrase.
 
@@ -106,6 +109,11 @@ pub enum Kind {
         colours: Vec<Glow>,
         every: f64,
     },
+    /// Two zones crossing the tracks, `one` the layer's colour.
+    Meet {
+        other: Glow,
+        over: f64,
+    },
     Spectrum {
         turn: f64,
     },
@@ -136,6 +144,8 @@ pub struct Layer {
     pub kick: Option<f64>,
     /// The track or the light it alone draws on.
     pub on: Option<String>,
+    /// The track it alone draws on, by its place among the room's, from 1.
+    pub zone: Option<usize>,
 }
 
 /// One line of a score.
@@ -226,6 +236,7 @@ fn layer(text: &str) -> Result<Layer, String> {
         level: Across::steady(1.0),
         kick: None,
         on: None,
+        zone: None,
     };
     let mut colours = Vec::new();
     let mut named: Vec<(&str, f64)> = Vec::new();
@@ -235,6 +246,10 @@ fn layer(text: &str) -> Result<Layer, String> {
         match w {
             _ if w.starts_with('@') => l.level = across(&w[1..], level)?,
             "on" => l.on = Some(it.next().ok_or("`on` names no track or light")?.to_string()),
+            "zone" => {
+                let n = it.next().and_then(|n| n.parse().ok()).filter(|n| *n > 0);
+                l.zone = Some(n.ok_or("`zone` is followed by no number from 1")?);
+            }
             "width" | "turn" | "from" | "over" | "every" | "kick" => {
                 let v = it
                     .next()
@@ -263,6 +278,7 @@ fn layer(text: &str) -> Result<Layer, String> {
         "counter" => &["width", "turn", "kick"],
         "tide" => &["width", "over", "kick"],
         "call" => &["every", "kick"],
+        "meet" => &["over", "kick"],
         "spectrum" => &["turn", "kick"],
         "strobe" => &["every"],
         _ => &["kick"],
@@ -329,6 +345,16 @@ fn layer(text: &str) -> Result<Layer, String> {
                 every: positive("every", 1.0)?,
             }
         }
+        "meet" => {
+            let [one, other] = colours.as_slice() else {
+                return Err("`meet` takes two colours".into());
+            };
+            l.colour = *one;
+            Kind::Meet {
+                other: other.from,
+                over: positive("over", 4.0)?,
+            }
+        }
         "spectrum" | "black" | "hit" | "handback" | "white" if !colours.is_empty() => {
             return Err(format!("`{name}` takes no colour"))
         }
@@ -351,7 +377,7 @@ fn layer(text: &str) -> Result<Layer, String> {
         "handback" => Kind::Handback,
         other => {
             return Err(format!(
-                "`{other}` is no layer: wash, beam, counter, tide, call, spectrum, strobe, \
+                "`{other}` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, \
                  black, hit, handback or white"
             ))
         }
@@ -426,6 +452,21 @@ pub fn parse(text: &str) -> Result<Score, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A layer may be a zone's alone, and two zones may meet.**
+    #[test]
+    fn zones_are_read() {
+        let s = parse("1 bar: meet red blue over 2 @.5 + wash lime zone 3").unwrap();
+        let [meet, wash] = s.phrases[0].layers.as_slice() else {
+            panic!()
+        };
+        let other = Glow::hue(228.0);
+        assert_eq!(meet.kind, Kind::Meet { other, over: 2.0 });
+        assert_eq!((meet.colour.from, meet.zone), (Glow::hue(0.0), None));
+        assert_eq!(wash.zone, Some(3));
+        assert!(parse("1 bar: meet red").is_err());
+        assert!(parse("1 bar: wash red zone 0").is_err());
+    }
 
     /// **A score reads phrase by phrase**: lengths in bars and beats, its
     /// tempo, comments and blank lines left out.
@@ -518,7 +559,7 @@ mod tests {
         let fault = |s: &str| parse(s).unwrap_err();
         assert_eq!(
             fault("4 bars: wash red\n2 bars: sparkle red"),
-            "line 2: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, \
+            "line 2: `sparkle` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, \
              black, hit, handback or white"
         );
         assert_eq!(

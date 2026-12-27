@@ -4,7 +4,7 @@
 
 use super::traits::{bass, first_drop, on_phrase};
 use super::{Offer, UNHEARD};
-use crate::brain::transition::{at, out_at, played, ramp, set, Enter, Pair, HEARD_MS, LEAD};
+use crate::brain::transition::{at, out_at, played, ramp, set, Enter, Lay, Pair, HEARD_MS, LEAD};
 use crate::control::{Band, Button, Knob};
 use crate::plan::{Move, Step, Style};
 
@@ -41,8 +41,7 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     Some(Offer {
         style: Style::LoopRoll,
         fit: (0.45 * lands + 0.3 * lift + 0.25 * drums) * (1.0 - gap / TEMPO / 2.0),
-        start,
-        len: ROLL,
+        lay: Lay::even(start, ROLL),
         enter: Enter::Run(into.checked_sub(UNHEARD)?),
         why: "rolled into the next's drop".into(),
     })
@@ -88,8 +87,8 @@ mod tests {
         let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "3B"));
         let p = pair(&a, &b);
         let o = offer(&p).unwrap();
-        assert_eq!((o.start, o.enter), (384, Enter::Run(92)));
-        let plan = build(&p, o.style, o.why, o.start, o.len, &o.enter);
+        assert_eq!((o.lay.start, o.enter), (384, Enter::Run(92)));
+        let plan = build(&p, o.style, o.why, o.lay, &o.enter);
         let when = |act: Move| -> Vec<f64> {
             let on = plan.steps.iter().filter(|x| x.act == act);
             on.map(|x| x.at).collect()

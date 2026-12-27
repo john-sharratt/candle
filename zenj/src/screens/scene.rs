@@ -24,12 +24,13 @@ const LEAST: f64 = 8.0;
 /// thrown in.
 const LEAST_TO_CHORUS: f64 = 2.0;
 
-/// How many beats a scene is held in a section this strong: two scenes to a
-/// phrase of 32 where it hits, one to two phrases where it is calm.
+/// How many beats a scene is held in a section shown this hard
+/// ([`Moment::shown`]): two scenes to a phrase of 32 at a high point, one to
+/// two phrases everywhere else.
 pub fn held(strength: f32) -> f64 {
     match strength {
         s if s >= 0.7 => 16.0,
-        s if s >= 0.45 => 32.0,
+        s if s >= 0.3 => 32.0,
         _ => 64.0,
     }
 }
@@ -45,7 +46,7 @@ struct Slot {
 /// The slot `m` is in. A section's last scene is up until its end when fewer
 /// than [`LEAST`] beats would be left for another.
 fn slot(m: &Moment) -> Slot {
-    let held = held(m.strength);
+    let held = held(m.shown());
     let last = ((m.into + m.left - LEAST) / held).floor().max(0.0);
     Slot {
         track: m.track.clone(),
@@ -86,8 +87,9 @@ pub struct Scenes {
     /// The sections of one kind running on, and how many scenes they have
     /// had: what a scene of the track is remembered by.
     run: Option<(PhraseKind, u32)>,
-    /// The track's scenes, by the run and the place in it they are for.
-    own: BTreeMap<(u8, u32), usize>,
+    /// The track's scenes, by the run, whether they are its high point's, and
+    /// the place in it they are for.
+    own: BTreeMap<(u8, bool, u32), usize>,
     shown: VecDeque<usize>,
     /// Those that would not load.
     bad: BTreeSet<usize>,
@@ -159,7 +161,7 @@ impl Scenes {
     /// kind, else one drawn that has not been up of late.
     fn pick(&mut self, scenes: &[Scene], m: &Moment) -> Option<usize> {
         let (kind, n) = self.run.unwrap_or((m.kind, 0));
-        let place = (kind as u8, n);
+        let place = (kind as u8, m.fierce(), n);
         let i = match self.own.get(&place).filter(|i| Some(**i) != self.at) {
             Some(i) => *i,
             None => {
@@ -195,7 +197,7 @@ impl Scenes {
 /// section's end or its next scene's place, whichever is sooner; none when
 /// neither is known.
 pub fn next_change(m: &Moment, beat: f64) -> Option<f64> {
-    let held = held(m.strength);
+    let held = held(m.shown());
     let nth = ((m.into / held).floor() + 1.0) * held - m.into;
     let left = if m.left - nth >= LEAST { nth } else { m.left };
     (left.is_finite() && left > 0.0).then_some(beat + left)
@@ -223,9 +225,14 @@ mod tests {
             .collect()
     }
 
-    /// Intro 0, up 32, chorus 64, down 128, chorus 160, outro 224 to 256.
+    /// Intro 0, up 32, chorus 64, its high point, down 128, chorus 160, outro
+    /// 224 to 256.
     fn track(id: &str) -> Playing {
-        let p = club(id, 120.0, "8A", 1.0);
+        of_energy(id, 1.0)
+    }
+
+    fn of_energy(id: &str, energy: f32) -> Playing {
+        let p = club(id, 120.0, "8A", energy);
         Playing {
             track: p.id.clone(),
             sound: p.sound.clone(),
@@ -246,8 +253,9 @@ mod tests {
     }
 
     /// **The scenes change where the song does**: on each of its sections, a
-    /// chorus cut to on its first beat and changed every four bars, a
-    /// breakdown faded into and held.
+    /// chorus cut to on its first beat, the song's high point changed every
+    /// four bars and everything else held for eight or more, a breakdown faded
+    /// into.
     #[test]
     fn the_scenes_change_where_the_song_does() {
         let lib = library(1000);
@@ -258,38 +266,38 @@ mod tests {
             [
                 (0.0, How::Fade(8.0)),
                 (32.0, How::Fade(1.0)),
-                (48.0, How::Fade(1.0)),
                 (64.0, How::Cut),
                 (80.0, How::Fade(1.0)),
                 (96.0, How::Fade(1.0)),
                 (112.0, How::Fade(1.0)),
                 (128.0, How::Fade(8.0)),
                 (160.0, How::Cut),
-                (176.0, How::Fade(1.0)),
                 (192.0, How::Fade(1.0)),
-                (208.0, How::Fade(1.0)),
                 (224.0, How::Fade(8.0)),
             ]
         );
     }
 
-    /// **The second chorus comes back to the first's scenes**; nothing else is
-    /// shown twice, and another track shows none of them.
+    /// **The second chorus comes back to the first's scenes**, but not to a
+    /// high point's, which are its own; nothing else is shown twice, and
+    /// another track shows none of them.
     #[test]
     fn a_track_keeps_its_scenes() {
         let lib = library(1000);
         let mut s = Scenes::new(0);
-        let a = played(&mut s, &lib, &track("a"), 0.0);
+        let a = played(&mut s, &lib, &of_energy("a", 0.4), 0.0);
         let of = |v: &[(f64, How, usize)], from: f64, to: f64| -> Vec<usize> {
             let there = v.iter().filter(|c| (from..to).contains(&c.0));
             there.map(|c| c.2).collect()
         };
         assert_eq!(of(&a, 64.0, 128.0), of(&a, 160.0, 224.0));
         let unlike: BTreeSet<usize> = a.iter().map(|c| c.2).collect();
-        assert_eq!(unlike.len(), 9, "thirteen changes, four of them back");
+        assert_eq!(unlike.len(), 6, "eight changes, two of them back");
         let b = played(&mut s, &lib, &track("b"), 200.0);
         assert!(b.iter().all(|c| !unlike.contains(&c.2)));
-        let other = played(&mut Scenes::new(1), &lib, &track("a"), 0.0);
+        let high: BTreeSet<usize> = of(&b, 64.0, 128.0).into_iter().collect();
+        assert!(of(&b, 160.0, 224.0).iter().all(|i| !high.contains(i)));
+        let other = played(&mut Scenes::new(1), &lib, &of_energy("a", 0.4), 0.0);
         assert_ne!(of(&a, 0.0, 256.0), of(&other, 0.0, 256.0), "another screen");
     }
 
@@ -315,7 +323,7 @@ mod tests {
             assert_eq!(ahead, (then < 256.0).then_some(real.current()).flatten());
             b = then;
         }
-        assert_eq!(changes, 13);
+        assert_eq!(changes, 10);
     }
 
     /// **A deck jumping about does not flicker the screen**: a scene is up for

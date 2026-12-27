@@ -19,6 +19,7 @@ use arc_swap::ArcSwap;
 
 use super::job::Job;
 use super::mirroring::MirrorDesk;
+use super::mixing::turn::{Depth, Question as Mixing};
 use super::studying::{Desk, Studied};
 use crate::ascent::Question;
 use crate::conductor::Command;
@@ -80,6 +81,10 @@ pub trait Effects: Send + Sync {
     /// Zen asked `question`; `done` with its answer, or why there is none
     /// `within` its time.
     fn ask(&self, question: Question, within: Duration, done: Answered);
+    /// Zen asked how a pair is mixed, thinking as far as `depth`, on a
+    /// conversation of its own; `done` with
+    /// its answer, or why there is none `within` its time.
+    fn mix(&self, question: Mixing, depth: Depth, within: Duration, done: Answered);
     /// *NYE Next* holding `track` alone; `done` once the services answered —
     /// never, when no service keeps it.
     fn stock(&self, track: Profile, done: Stocked);
@@ -292,6 +297,15 @@ impl Effects for World {
         };
         tokio::spawn(async move {
             done(zen.pick(&question, within).await);
+        });
+    }
+
+    fn mix(&self, question: Mixing, depth: Depth, within: Duration, done: Answered) {
+        let Some(zen) = self.zen.clone() else {
+            return done(Err("Zen is not reachable".into()));
+        };
+        tokio::spawn(async move {
+            done(zen.mix(&question, depth, within).await);
         });
     }
 

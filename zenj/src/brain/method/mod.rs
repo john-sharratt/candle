@@ -30,7 +30,7 @@ use chrono::{DateTime, Local};
 
 use self::bars::Bars;
 use self::used::Used;
-use super::transition::{build, heard_out, plan, rides, Enter, Pair};
+use super::transition::{build, heard_out, plan, rides, Enter, Lay, Pair};
 use crate::plan::{Plan, Style};
 
 /// What a special method scores at the edge of its share; at the best pair
@@ -63,10 +63,9 @@ pub struct Offer {
     /// How well the pair suits it, `0..=1`: compared only with other pairs'
     /// for the same method.
     pub fit: f32,
-    /// The playing track's beat the next starts on.
-    pub start: u32,
-    /// The beats the two are laid together for, when they are.
-    pub len: u32,
+    /// How the two lie together; of a method not laid together, only its start
+    /// is its own.
+    pub lay: Lay,
     pub enter: Enter,
     pub why: String,
 }
@@ -83,7 +82,7 @@ pub fn offer(style: Style, pair: &Pair<'_>) -> Option<Offer> {
         _ => None,
     };
     offer.filter(|o| match o.enter {
-        Enter::Run(from) => heard_out(pair.to, from + o.len),
+        Enter::Run(from) => heard_out(pair.to, from + o.lay.len),
         Enter::Looped(_) => true,
     })
 }
@@ -91,9 +90,8 @@ pub fn offer(style: Style, pair: &Pair<'_>) -> Option<Offer> {
 /// The share of the night's pairs a special method is for, rested.
 fn share(style: Style) -> f32 {
     match style {
-        Style::DoubleDrop | Style::FakeOut => 0.03,
-        Style::LoopRoll => 0.06,
-        Style::BassTease => 0.10,
+        Style::DoubleDrop | Style::FakeOut | Style::LoopRoll => 0.03,
+        Style::BassTease => 0.04,
         Style::QuickCut => 0.25,
         _ => 0.0,
     }
@@ -176,9 +174,15 @@ pub fn contest(pair: &Pair<'_>, form: &Form<'_>) -> Plan {
     p
 }
 
+/// The special method's way of laying `pair` together that `form` allows in
+/// `style`.
+pub fn allowed(style: Style, pair: &Pair<'_>, form: &Form<'_>) -> Option<Offer> {
+    offer(style, pair).filter(|o| form.score(o, pair.night).is_some())
+}
+
 /// `o` as a plan, its tempo rides with it.
-fn planned(pair: &Pair<'_>, o: Offer) -> Plan {
-    let mut p = build(pair, o.style, o.why, o.start, o.len, &o.enter);
+pub fn planned(pair: &Pair<'_>, o: Offer) -> Plan {
+    let mut p = build(pair, o.style, o.why, o.lay, &o.enter);
     p.steps.extend(rides(pair, p.start, p.end - p.start));
     p.steps.sort_by(|x, y| x.at.total_cmp(&y.at));
     p

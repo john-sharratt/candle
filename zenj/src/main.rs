@@ -62,6 +62,7 @@ use zenj::ascent::{agree, place, songs, Ranking};
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
 use zenj::brain::effects::{surveyed, World};
+use zenj::brain::mixing::Sheets;
 use zenj::brain::night::Night;
 use zenj::brain::run::{Ask, Brain};
 use zenj::brain::serving::Service;
@@ -2360,6 +2361,13 @@ async fn serve(
         }
     };
     let has = conductor.clone();
+    let sheets = Sheets::load(Path::new(&config.kb), &config.state).unwrap_or_else(|e| {
+        events.push(
+            Kind::Fault,
+            format!("Zen plans no mix, the methods do: {e}"),
+        );
+        Sheets::default()
+    });
     let mut brain = Brain {
         night,
         snapshot: snapshot.clone(),
@@ -2388,6 +2396,7 @@ async fn serve(
             theirs: Arc::new(move || has.load().holder == Holder::Human),
             icons: Icons::default(),
         }),
+        sheets: Arc::new(sheets),
         studying: Arc::new(Mutex::new(None)),
         browser,
         stocked: Arc::new(Mutex::new(None)),

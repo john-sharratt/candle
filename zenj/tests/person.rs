@@ -18,10 +18,10 @@ use zenj::sim::night::{Outcome, Touched};
 /// The walk back's four beats at the slowest tempo of the party.
 const EASED_S: i64 = 4;
 
-/// Deck 1's song on air alone from 21:10, its next loaded on deck 2, to be
-/// blended in from 21:12:14.
+/// Deck 1's song on air alone from 21:09:38, its next loaded on deck 2 and
+/// blended in from 21:11:11, 41 s on, to 21:11:58.
 fn mid_song(s: i64) -> DateTime<Local> {
-    at(21, 11, 0) + TimeDelta::seconds(s)
+    at(21, 10, 30) + TimeDelta::seconds(s)
 }
 
 type Theirs = (Vec<Touched>, Vec<(DateTime<Local>, Mishap)>);
@@ -263,9 +263,9 @@ fn what_they_cued_is_next() {
 #[test]
 fn a_blend_taken_over_is_finished_by_hand() {
     let o = Person::default()
-        .press(at(21, 12, 22), Button::Jog(2))
-        .blends(at(21, 12, 23), 1, 2)
-        .press(at(21, 12, 32), Button::Play(1))
+        .press(at(21, 11, 31), Button::Jog(2))
+        .blends(at(21, 11, 32), 1, 2)
+        .press(at(21, 11, 41), Button::Play(1))
         .visits();
     went_on(&o);
     assert!(aired(&o, "sim0119").0.num_seconds() >= 110, "{}", set(&o));
@@ -276,10 +276,10 @@ fn a_blend_taken_over_is_finished_by_hand() {
 #[test]
 fn a_blend_turned_back_leaves_the_old_song() {
     let o = Person::default()
-        .press(at(21, 12, 21), Button::Jog(1))
-        .knob(at(21, 12, 22), Knob::Fader(2), 0.5)
-        .blends(at(21, 12, 23), 2, 1)
-        .press(at(21, 12, 32), Button::Play(2))
+        .press(at(21, 11, 30), Button::Jog(1))
+        .knob(at(21, 11, 31), Knob::Fader(2), 0.5)
+        .blends(at(21, 11, 32), 2, 1)
+        .press(at(21, 11, 41), Button::Play(2))
         .visits();
     went_on(&o);
 }
@@ -288,7 +288,7 @@ fn a_blend_turned_back_leaves_the_old_song() {
 /// it, and however long; ZenJ mixes on from it as they do.
 #[test]
 fn music_stopped_waits_for_play() {
-    for s in (-55..70).step_by(5) {
+    for s in (-50..40).step_by(5) {
         for long in [3, 200] {
             let o = Person::default()
                 .press(mid_song(s), Button::Play(1))
@@ -308,7 +308,7 @@ fn music_stopped_waits_for_play() {
 /// night goes on from it.
 #[test]
 fn a_blend_stopped_goes_on_from_the_deck_started() {
-    for s in [76, 79, 82, 85] {
+    for s in [45, 55, 65, 75] {
         for deck in [1, 2] {
             let o = Person::default()
                 .press(mid_song(s), Button::Play(1))
@@ -530,7 +530,7 @@ fn whenever_they_walk_up_the_night_goes_on() {
 #[test]
 fn whenever_they_cue_a_song_it_is_next() {
     // From when deck 2 has stopped until its next is to be blended in.
-    for s in (-55..70).step_by(5) {
+    for s in (-50..40).step_by(5) {
         let o = Person::default()
             .press(mid_song(s), Button::Jog(2))
             .drags(mid_song(s + 3), 2, own("their own"))

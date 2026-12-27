@@ -14,6 +14,12 @@ use serde_json::{Map, Value};
 
 use crate::proto::wiz::{ask, named, read, took, Pilot, SigningKey, GET_PILOT, SIGNING_KEY};
 use crate::scope::{in_house, LocalNet};
+use crate::show::player::again;
+
+/// The action that asks a bulb to take a change nobody sees: what it shows,
+/// set again. A bulb that refuses unsigned changes still answers a read, so
+/// this is what tells whether it can be worked.
+pub const TRY: &str = "try";
 
 /// How long a bulb is waited for.
 const WAIT: Duration = Duration::from_secs(1);
@@ -134,7 +140,12 @@ pub async fn work(
     nets: &[LocalNet],
 ) -> Result<String> {
     let ip = at(address, nets)?;
-    let Some(pilot) = pilot_of(action, args)? else {
+    let trying = action == TRY;
+    let asked = match trying {
+        true => Some(again(&read(&ask(ip, GET_PILOT, WAIT).await?)?)),
+        false => pilot_of(action, args)?,
+    };
+    let Some(pilot) = asked else {
         let answer = ask(ip, GET_PILOT, WAIT).await?;
         return Ok(read(&answer)?.line(name));
     };
@@ -143,7 +154,10 @@ pub async fn work(
     if !took(&answer) {
         bail!(refused(name, &answer, args.contains_key(SIGNING_KEY)));
     }
-    Ok(said(name, &pilot))
+    Ok(match trying {
+        true => format!("The {name} takes a change."),
+        false => said(name, &pilot),
+    })
 }
 
 #[cfg(test)]

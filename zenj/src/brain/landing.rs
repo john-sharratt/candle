@@ -17,7 +17,7 @@ use std::cmp::Reverse;
 use super::method::ordinary::best;
 use super::night::RUN_IN;
 use super::transition::{
-    build, first_bar, ride_beats, seconds, seek_lead, tempo_gap, Enter, Pair, BLEND_DEFAULT,
+    build, first_bar, ride_beats, seconds, seek_lead, tempo_gap, Enter, Lay, Pair, BLEND_DEFAULT,
     BLEND_MAX, BLEND_MIN, LEAD, TEMPO_BLEND,
 };
 use crate::plan::{Move, Plan, Step, Style};
@@ -270,7 +270,7 @@ pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> 
         false => format!("{why}; as near midnight as the nudge allows"),
     };
     let enter = Enter::Run(drop - w.run);
-    let mut plan = build(pair, style, why, w.start, w.together, &enter);
+    let mut plan = build(pair, style, why, Lay::even(w.start, w.together), &enter);
     if (to - bpm).abs() > STILL {
         plan.steps.push(Step {
             at: clock.ride_at,

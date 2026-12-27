@@ -164,6 +164,7 @@ pub async fn wishes(rt: Arc<Runtime>, member: Arc<AppMember>) {
             "wait_ms": HOLD.as_millis() as u64,
             "lights": first.sim(|s| stands(&s.lights, now)),
             "staged": rt.staged(first),
+            "trouble": first.sim(|s| s.lights.trouble.clone()),
         });
         let answer = match ask(&member, LIGHTS_TOPIC, payload, &reply, HOLD + MARGIN).await {
             Ok(a) => a,
@@ -179,7 +180,13 @@ pub async fn wishes(rt: Arc<Runtime>, member: Arc<AppMember>) {
         };
         for hosted in &houses {
             let (ok, line) = rt.switch_lights(hosted, want).await;
-            tracing::info!(ok, ?want, "lights: switched from the DJ's page: {line}");
+            tracing::info!(ok, ?want, "lights: switched for the DJ: {line}");
+            if want == Lights::On {
+                // Beside the next ask, which says how the lights stand while
+                // the missing are looked for.
+                let (rt, hosted) = (rt.clone(), hosted.clone());
+                tokio::spawn(async move { rt.ready_lights(&hosted).await });
+            }
         }
     }
 }

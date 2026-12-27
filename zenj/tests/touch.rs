@@ -19,12 +19,18 @@ fn touch(at: DateTime<Local>, control: impl Into<Control>, reading: Reading) -> 
     }
 }
 
-/// A jog touched from 21:10 every half minute for `seconds`.
+/// `s` seconds past 21:09:10, half way through the blend from deck 2 to deck 1
+/// that lasts from 21:08:51 to 21:09:38.
+fn blend(s: i64) -> DateTime<Local> {
+    at(21, 9, 10) + TimeDelta::seconds(s)
+}
+
+/// A jog touched from then every half minute for `seconds`.
 fn at_work(seconds: i64) -> Vec<Touched> {
     (0..=seconds)
         .step_by(30)
         .flat_map(|s| {
-            let t = at(21, 10, 0) + TimeDelta::seconds(s);
+            let t = blend(s);
             [
                 touch(t, Button::Jog(1), Reading::Pressed),
                 touch(t + TimeDelta::seconds(1), Button::Jog(1), Reading::Released),
@@ -78,10 +84,10 @@ fn a_knob_turned_borrows_the_decks() {
     let bass = Knob::Eq(1, Band::Low);
     let o = party(vec![
         touch(at(21, 5, 0), bass, Reading::At(0.5)),
-        touch(at(21, 10, 0), bass, Reading::At(0.45)),
+        touch(blend(0), bass, Reading::At(0.45)),
     ]);
-    assert_eq!(when(&o, "the decks are a person's"), at(21, 10, 0));
-    let held = (went_on(&o) - at(21, 10, 0)).num_seconds();
+    assert_eq!(when(&o, "the decks are a person's"), blend(0));
+    let held = (went_on(&o) - blend(0)).num_seconds();
     assert!((60..=61).contains(&held), "{held} s");
 }
 
@@ -90,7 +96,7 @@ fn a_knob_turned_borrows_the_decks() {
 #[test]
 fn hands_at_work_keep_the_decks() {
     let back = went_on(&party(at_work(180)));
-    assert!(back > at(21, 13, 0) && back <= at(21, 14, 1), "{back}");
+    assert!(back > blend(180) && back <= blend(241), "{back}");
 }
 
 /// **A track that ends with the decks let alone is followed**, before the
@@ -99,12 +105,12 @@ fn hands_at_work_keep_the_decks() {
 fn a_track_near_its_end_is_followed() {
     // The last touch at 21:11:30, the incoming deck faded back out by hand: the
     // old track plays on alone, to its end at 21:13:12.
-    let mut touches = at_work(90);
-    touches.push(touch(at(21, 10, 5), Knob::Fader(1), Reading::At(0.6)));
-    touches.push(touch(at(21, 10, 6), Knob::Fader(1), Reading::At(0.0)));
+    let mut touches = at_work(120);
+    touches.push(touch(blend(5), Knob::Fader(1), Reading::At(0.6)));
+    touches.push(touch(blend(6), Knob::Fader(1), Reading::At(0.0)));
     let back = went_on(&party(touches));
     assert!(
-        back > at(21, 12, 12) && back < at(21, 12, 14),
+        back > at(21, 11, 48) && back < at(21, 11, 50),
         "a minute from its end: {back}"
     );
 }
@@ -114,8 +120,8 @@ fn a_track_near_its_end_is_followed() {
 #[test]
 fn a_deck_left_running_is_not_mixed_from() {
     let mut touches = at_work(0);
-    let faded = |s, to| touch(at(21, 10, s), Knob::Fader(2), Reading::At(to));
+    let faded = |s, to| touch(blend(s), Knob::Fader(2), Reading::At(to));
     touches.extend([faded(5, 0.6), faded(6, 0.3), faded(7, 0.0)]);
     let back = went_on(&party(touches));
-    assert!(back > at(21, 11, 0) && back <= at(21, 11, 9), "{back}");
+    assert!(back > blend(60) && back <= blend(69), "{back}");
 }

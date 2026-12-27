@@ -5,16 +5,16 @@
 //! The next track enters where [`super::entry`] finds it best, the cued deck
 //! sought there.
 //!
-//! A blend is mixed as DJs mix one (`docs/zenj.md` §5.3): it starts on a
-//! phrase of the playing track and lasts as long as its outro — up to 32
-//! bars, the length real mixes cluster at in multiples of 32 beats — the
-//! next one's intro looped on its opening bars to fill it when shorter; the
-//! next comes in with its bass out, key locked and synced, the two tempos
-//! meeting in the middle; the bass and the treble swap in one move on the
-//! phrase boundary nearest half way, so two basslines never play together nor
-//! two sets of hats; and after the swap the playing track's mids give way as
-//! its fader comes down. A voice of the playing track's is let finish its line
-//! and its mids then turned out, never faded out in the middle of one.
+//! A blend is mixed as DJs mix one (`docs/zenj.md` §5.3), so that nobody can say
+//! when one song became the next. The next comes in under the playing track up to
+//! 16 bars before it gives way, its fader rising all the way, its bass out, key
+//! locked and synced, the two tempos meeting before it is heard; its intro is
+//! looped on its opening bars to fill that when shorter. The treble changes hands,
+//! then the mids, then the bass, done on the phrase the playing track gives way
+//! on, so two basslines never play together nor two sets of hats; and the playing
+//! track then slides away over up to 16 bars more ([`Lay`]). A voice of the
+//! playing track's is let finish its line and its mids then turned out, never
+//! faded out in the middle of one.
 //!
 //! Two keys that clash are mixed on the beat all the same ([`Style::Drums`]):
 //! the next comes in with its mids out, its drums alone, and its melody once
@@ -24,6 +24,7 @@
 //! rekordbox separates no stems of a track it streams from Spotify.
 
 use super::entry::{entry, Entry};
+use super::heart::heart;
 use super::method::ordinary::best;
 use super::method::{bass_tease, double_drop, fake_out, loop_roll, quick_cut};
 use super::opening::counted_from;
@@ -43,6 +44,18 @@ pub const BLEND_MIN: u32 = 16;
 pub const BLEND_MAX: u32 = 128;
 /// A blend's length when neither track's phrases say: 16 bars.
 pub const BLEND_DEFAULT: u32 = 64;
+/// How long the next is under the playing track before the bass changes hands,
+/// the pair dance music, in beats: 16 bars.
+pub const LAY_IN: u32 = 64;
+/// How long a clashing next's drums hold the floor alone after that, in beats.
+const DRUMS_TAIL: u32 = 32;
+/// How long after the bass changes hands the next's song begins at the latest,
+/// in beats: eight bars.
+const ARRIVES: u32 = 32;
+/// The longest a band takes to change hands, in beats: four bars for the treble
+/// and for the mids, two for the bass, the two basslines never both up.
+const TRADE: f64 = 16.0;
+const TRADE_BASS: f64 = 8.0;
 /// A phrase, in beats: what a blend's length and its bass swap land on.
 const PHRASE: u32 = 16;
 /// Where a track's highs stand while the other's are up, and where the
@@ -53,6 +66,9 @@ pub const MID_OUT: f32 = 0.3;
 /// How fast the playing track's mids are turned out, in beats: from under a
 /// next whose key clashes with it, and with a voice that would sing on.
 const MELODY_OUT: f64 = 4.0;
+/// How long before the bass changes hands a voice's last line may end for its
+/// mids to go out from there, in beats: eight bars.
+const LAST_LINE: u32 = 32;
 /// How long nobody may sing from where a song is left early, in beats.
 const QUIET: u32 = 16;
 /// How far past the end of its chorus a song may be left for that, in beats.
@@ -124,6 +140,10 @@ pub const HEARD_MS: f64 = 120_000.0;
 pub const LONGEST_MS: f64 = 210_000.0;
 /// Past which a track is not waited on for a phrase nobody sings from.
 pub const LATEST_MS: f64 = 240_000.0;
+/// How long a track plays at the most for its high point to be over: one let
+/// in at its very start, by a hand or with its middle too far, is not waited
+/// on for longer.
+pub const HEART_MS: f64 = 285_000.0;
 
 /// The beat of `track` by which it has played `ms`, let in on `entered`: a
 /// long opening made for mixing is not counted ([`counted_from`]).
@@ -131,11 +151,31 @@ pub fn played(track: &Profile, entered: u32, ms: f64) -> f64 {
     counted_from(track, entered) + ms / track.grid.ms_per_beat()
 }
 
+/// The beat `track`, let in on its beat `entered`, may be left from: it has
+/// played [`HEARD_MS`], and its high point is over ([`heart`]) unless that is
+/// more than [`HEART_MS`] of it away.
+pub fn leaves_from(track: &Profile, entered: u32) -> f64 {
+    let heard = played(track, entered, HEARD_MS);
+    let most = played(track, entered, HEART_MS);
+    let over = heart(track).map(|h| f64::from(h.to));
+    over.filter(|&to| to <= most)
+        .map_or(heard, |to| to.max(heard))
+}
+
+/// The beat from which a chorus of `track`, let in on `entered`, may be given
+/// over to the next's: as [`leaves_from`], its high point's own among them.
+pub fn drops_from(track: &Profile, entered: u32) -> f64 {
+    let heard = played(track, entered, HEARD_MS);
+    let most = played(track, entered, HEART_MS);
+    let high = heart(track).map(|h| f64::from(h.high));
+    high.filter(|&at| at <= most)
+        .map_or(heard, |at| at.max(heard))
+}
+
 /// Where `track`, let in on its beat `entered`, may be left before its outro:
-/// the end of the first chorus to finish past `earliest` and once it has
-/// played [`HEARD_MS`]. The crowd has had what
-/// it came for, and what follows a chorus is thinner, so the next lies over
-/// it. When it is still sung there, the next phrase nobody sings from for
+/// the end of the first chorus to finish past `earliest` and once its high
+/// point is over ([`leaves_from`]). The crowd has had what it came for, and
+/// what follows a chorus is thinner, so the next lies over it. When it is still sung there, the next phrase nobody sings from for
 /// four bars is taken instead, or four bars into one; with none near, the
 /// chorus's end stands and the voice is turned out ([`hush`]). When that chorus
 /// ends, or the outro starts, past [`LONGEST_MS`], the last phrase before then
@@ -143,7 +183,7 @@ pub fn played(track: &Profile, entered: u32, ms: f64) -> f64 {
 /// with none, and that end past [`LATEST_MS`], the last phrase before then,
 /// its voice turned out. None when no chorus is left to end there.
 pub fn early_out(track: &Profile, earliest: f64, entered: u32) -> Option<u32> {
-    let from = earliest.max(played(track, entered, HEARD_MS));
+    let from = earliest.max(leaves_from(track, entered));
     let late = played(track, entered, LONGEST_MS);
     let chorus = chorus_out(track, from);
     let leaves = chorus.unwrap_or_else(|| out_point(track, earliest, BLEND_DEFAULT));
@@ -202,11 +242,13 @@ fn chorus_out(track: &Profile, from: f64) -> Option<u32> {
 /// that the playing track's voice is turned out from: past the last line it
 /// finishes before the swap, or the swap when it sings all the way there.
 /// None when nobody sings from there to the blend's end.
-fn hush(track: &Profile, start: u32, half: u32, len: u32) -> Option<u32> {
+pub fn hush(track: &Profile, start: u32, half: u32, len: u32) -> Option<u32> {
     let sings = |b: &u32| track.sound.sings(start + b);
     // Swapped in silence, it waits for the swap itself.
     let at = match sings(&half) {
-        true => (0..half).rfind(|b| !sings(b)).unwrap_or(half),
+        true => (half.saturating_sub(LAST_LINE)..half)
+            .rfind(|b| !sings(b))
+            .unwrap_or(half),
         false => half,
     };
     (at..len).any(|b| sings(&b)).then_some(at)
@@ -301,6 +343,57 @@ pub fn swap_at(len: u32) -> u32 {
     }
 }
 
+/// The soonest beat of the playing track the next of `pair` may come in under it:
+/// ready, and the tempos met; none for a pair not laid together.
+pub fn begins_from(pair: &Pair<'_>) -> Option<f64> {
+    let ready = laid_from(pair, tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm))?;
+    Some(ridden(pair).map_or(ready, |r| r.max(ready)))
+}
+
+/// How a pair lies together: from the playing track's beat `start` for `len`
+/// beats, the bass changing hands `swap` beats in, and the playing track kept
+/// up `hold` beats more before it goes, its last lines over the next's beat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lay {
+    pub start: u32,
+    pub swap: u32,
+    pub hold: u32,
+    pub len: u32,
+}
+
+impl Lay {
+    /// `len` beats from `start`, the bass changing hands half way ([`swap_at`]).
+    pub fn even(start: u32, len: u32) -> Lay {
+        Lay {
+            start,
+            swap: swap_at(len),
+            hold: 0,
+            len,
+        }
+    }
+
+    /// Out of a track that gives way at `out` and has `room` beats for it: the
+    /// next is under it up to [`LAY_IN`] before, in whole phrases and not
+    /// before `from`, so the bass changes hands where the track itself
+    /// changes, and up to `tail` beats are left for it to slide away. A track
+    /// with more room than that changes hands that much later. With no phrase
+    /// before `out` to come in under, as [`Lay::even`].
+    fn under(out: u32, room: u32, tail: u32, from: f64) -> Lay {
+        let swap = out + room.saturating_sub(tail);
+        let from = from.ceil().max(0.0) as u32;
+        let before = (swap.saturating_sub(from)).min(LAY_IN) / PHRASE * PHRASE;
+        match before {
+            0 => Lay::even(out, room.min(tail.max(LAY_IN))),
+            _ => Lay {
+                start: swap - before,
+                swap: before,
+                hold: 0,
+                len: before + room.min(tail),
+            },
+        }
+    }
+}
+
 /// The first bar after the playing track's beat `now`.
 pub fn first_bar(now: f64) -> f64 {
     (now / 4.0).floor() * 4.0 + 4.0
@@ -311,13 +404,19 @@ pub fn first_bar(now: f64) -> f64 {
 /// two meet in the middle, once the playing deck has ridden its half unheard
 /// too. None for a pair further apart.
 fn laid_from(pair: &Pair<'_>, gap: f32) -> Option<f64> {
-    let (a, b) = (pair.from.grid.bpm, pair.to.grid.bpm);
     let ready = pair.now + LEAD;
     if gap <= TEMPO_BLEND {
         return Some(ready);
     }
+    ridden(pair).map(|rode| ready.max(rode))
+}
+
+/// The beat by which the playing deck has ridden its half of the way to the
+/// next's tempo at a pace nobody hears; none for a pair too far apart to meet.
+fn ridden(pair: &Pair<'_>) -> Option<f64> {
+    let (a, b) = (pair.from.grid.bpm, pair.to.grid.bpm);
     let rode = first_bar(pair.now) + ride_beats((a - b) / 2.0);
-    ((b / a - 1.0).abs() <= TEMPO_RIDE).then(|| ready.max(rode))
+    ((b / a - 1.0).abs() <= TEMPO_RIDE).then_some(rode)
 }
 
 /// Whether a pair `gap` apart may blend: within 8%, or within 12% when the
@@ -405,14 +504,14 @@ fn entering(enter: &Enter, b: u8, s: f64) -> Vec<Step> {
 /// The beat of a blend its next's mids come back on, when `enter` or the
 /// style has them out: with the loop that needed them out left, and — keys
 /// that clash — once the playing track's melody is out, which goes as the
-/// bass swaps at `half`.
-fn mids_back(style: Style, enter: &Enter, half: f64) -> Option<f64> {
+/// bass has swapped, at `gives`.
+fn mids_back(style: Style, enter: &Enter, gives: f64) -> Option<f64> {
     let left = match enter {
         Enter::Looped(e) if e.mids_out => Some(f64::from(e.exit())),
         _ => None,
     };
     match style {
-        Style::Drums => Some(left.unwrap_or(0.0).max(half + MELODY_OUT)),
+        Style::Drums => Some(left.unwrap_or(0.0).max(gives + MELODY_OUT)),
         _ => left,
     }
 }
@@ -455,35 +554,53 @@ pub fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
     out
 }
 
-/// Where `pair` is mixed in `style`: the beat of the playing track the next
-/// starts on, how many beats the two are laid together for, and whether the
-/// playing one is left before its outro for it.
-fn span(pair: &Pair<'_>, style: Style) -> (u32, u32, bool) {
+/// Where `pair` is mixed in `style`, and whether the playing track is left
+/// before its outro for it. Dance music is laid together the long way
+/// ([`Lay::under`]); R&B and hip hop over the change alone.
+fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
     let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
-    let early = laid_from(pair, gap)
+    let soonest = laid_from(pair, gap);
+    let early = soonest
         .filter(|_| pair.early && style.lays())
         .and_then(|from| early_out(pair.from, from, pair.entered));
-    if let Some(start) = early {
-        return (start, early_len(pair.from, start), true);
-    }
     let room = match style.lays() {
         true => BLEND_DEFAULT,
         false => CLEAR,
     };
-    let start = out_point(pair.from, pair.now + LEAD, room);
-    let len = blend_len(pair.from, start);
-    match style {
+    let out = early.unwrap_or_else(|| out_point(pair.from, pair.now + LEAD, room));
+    let len = match early {
+        Some(out) => early_len(pair.from, out),
+        None => blend_len(pair.from, out),
+    };
+    let lay = match (style, soonest) {
+        (_, Some(from)) if style.lays() && !pair.urban => {
+            let tail = match style {
+                Style::Drums => DRUMS_TAIL,
+                _ => BLEND_DEFAULT,
+            };
+            // The run-in waits for the tempos to have met.
+            Lay::under(out, len, tail, ridden(pair).map_or(from, |r| r.max(from)))
+        }
         // Drums alone hold a floor for sixteen bars, not thirty-two.
-        Style::Drums => (start, len.min(BLEND_DEFAULT), false),
-        _ => (start, len, false),
+        (Style::Drums, _) => Lay::even(out, len.min(BLEND_DEFAULT)),
+        _ => Lay::even(out, len),
+    };
+    (lay, early.is_some())
+}
+
+impl Lay {
+    /// The beat the next's song is to have begun by: the end, or eight bars
+    /// after the change when the playing track takes longer than that to go.
+    /// Half way down its fader it no longer carries the floor.
+    pub fn arrive_by(&self) -> u32 {
+        self.len.min(self.swap + self.hold + ARRIVES)
     }
 }
 
-/// Where a blend of `pair` starts, how long it is, and where the next enters
-/// it.
-pub fn blended(pair: &Pair<'_>) -> (u32, u32, Entry) {
-    let (start, len, _) = span(pair, Style::Blend);
-    (start, len, entry(pair.to, len, pair.night))
+/// How a blend of `pair` lies, and where the next enters it.
+pub fn blended(pair: &Pair<'_>) -> (Lay, Entry) {
+    let (lay, _) = span(pair, Style::Blend);
+    (lay, entry(pair.to, lay.arrive_by(), pair.night))
 }
 
 /// Where the playing track is left for a next not laid over it.
@@ -507,11 +624,11 @@ pub fn keys_together(a: Camelot, b: Camelot) -> Option<f32> {
 /// The plan for `pair` by the best of the ordinary methods.
 pub fn plan(pair: &Pair<'_>) -> Plan {
     let (style, _, mut why) = best(pair);
-    let (start, len, early) = span(pair, style);
+    let (lay, early) = span(pair, style);
     if early {
         why = format!("they beat-mix: out after the chorus, {why}");
     }
-    laid(pair, style, why, start, len)
+    laid(pair, style, why, lay)
 }
 
 /// The plan for `pair` by the best of the ordinary methods for a person who
@@ -521,7 +638,12 @@ pub fn plan_soonest(pair: &Pair<'_>) -> Plan {
     let (style, _, why) = best(pair);
     let start = soonest(pair.from, pair.now + LEAD);
     let len = early_len(pair.from, start).min(blend_len(pair.from, start));
-    laid(pair, style, format!("skipped: {why}"), start, len)
+    laid(
+        pair,
+        style,
+        format!("skipped: {why}"),
+        Lay::even(start, len),
+    )
 }
 
 /// The first sixteen beats of `track`, counted from the start of the phrase
@@ -540,18 +662,18 @@ fn soonest(track: &Profile, earliest: f64) -> u32 {
     }
 }
 
-/// The plan for `pair` mixed in `style` for `why`, `len` beats from the
-/// playing track's beat `start`, with the tempo rides it needs.
-fn laid(pair: &Pair<'_>, style: Style, why: String, start: u32, len: u32) -> Plan {
+/// The plan for `pair` mixed in `style` for `why`, lying as `lay` says, with
+/// the tempo rides it needs.
+fn laid(pair: &Pair<'_>, style: Style, why: String, lay: Lay) -> Plan {
     let enter = match style {
-        Style::Blend | Style::Drums => Enter::Looped(entry(pair.to, len, pair.night)),
+        Style::Blend | Style::Drums => Enter::Looped(entry(pair.to, lay.arrive_by(), pair.night)),
         _ => Enter::Run(0),
     };
-    let mut p = build(pair, style, why, start, len, &enter);
+    let mut p = build(pair, style, why, lay, &enter);
     // A synced next meets the playing one in the middle whatever the style;
     // a sweep's comes in at its own tempo.
     let together = match style {
-        Style::Blend | Style::Drums => len as f64,
+        Style::Blend | Style::Drums => f64::from(lay.len),
         Style::FilterSweep => return p,
         _ => p.end - p.start,
     };
@@ -560,17 +682,16 @@ fn laid(pair: &Pair<'_>, style: Style, why: String, start: u32, len: u32) -> Pla
     p
 }
 
-/// The plan for `pair` mixed in `style` for `why`, the next starting on the
-/// playing track's beat `start` and entering as `enter` says; a blend lasts
-/// `len` beats. No tempo rides: the caller adds the ones it needs.
-pub fn build(
-    pair: &Pair<'_>,
-    style: Style,
-    why: String,
-    start: u32,
-    len: u32,
-    enter: &Enter,
-) -> Plan {
+/// The plan for `pair` mixed in `style` for `why`, the next starting as `lay`
+/// and entering as `enter` says; a style not laid together has a length of its
+/// own. No tempo rides: the caller adds the ones it needs.
+pub fn build(pair: &Pair<'_>, style: Style, why: String, lay: Lay, enter: &Enter) -> Plan {
+    let Lay {
+        start,
+        swap,
+        hold,
+        len,
+    } = lay;
     let (a, b) = (pair.from_deck, pair.to_deck);
     let s = start as f64;
     let low = |deck| Knob::Eq(deck, Band::Low);
@@ -593,9 +714,11 @@ pub fn build(
         true => HIGH_OUT,
         false => 0.5,
     };
-    let body = match drums {
-        true => 0.0,
-        false => 0.5,
+    // So do its mids, dipped: only one track leads in them.
+    let body = match (drums, style) {
+        (true, _) => 0.0,
+        (_, Style::Blend | Style::BassTease) => MID_OUT,
+        _ => 0.5,
     };
     let mut steps = vec![
         at(s - 16.0, Move::KeyLock { deck: b }),
@@ -651,9 +774,10 @@ pub fn build(
         Style::Blend | Style::Drums | Style::BassTease => {
             let len_beats = len;
             let len = len_beats as f64;
-            let swap = swap_at(len_beats);
             let half = swap as f64;
-            if let Some(back) = mids_back(style, enter, half) {
+            // Where the playing track begins to go.
+            let gives = f64::from(swap + hold);
+            if let Some(back) = mids_back(style, enter, gives) {
                 steps.push(at(
                     s + back,
                     Move::Set {
@@ -665,11 +789,11 @@ pub fn build(
             // The playing track's mids: out from under a melody that clashes,
             // once the bass has swapped; out with a voice that would sing on,
             // as its last line ends; else giving way with its fader.
-            let hushed = hush(pair.from, start, swap, len_beats);
+            let hushed = hush(pair.from, start, swap + hold, len_beats);
             let (from, mids, over) = match (style, hushed) {
-                (Style::Drums, _) => (half, 0.0, MELODY_OUT),
+                (Style::Drums, _) => (gives, 0.0, MELODY_OUT),
                 (_, Some(on)) => (on as f64, 0.0, MELODY_OUT),
-                _ => (half, MID_OUT, len - half),
+                _ => (gives, MID_OUT, len - gives),
             };
             // The next is up in whole by the time its bass is first heard.
             let up = match style {
@@ -679,6 +803,30 @@ pub fn build(
                 }
                 _ => half,
             };
+            // One band after another, the treble first and the bass last, whole
+            // on the phrase.
+            let trade = (half / 4.0).floor().min(TRADE);
+            let treble = s + half - 2.0 * trade;
+            steps.extend([
+                ramp(treble, high(a), HIGH_OUT, trade),
+                ramp(treble, high(b), 0.5, trade),
+            ]);
+            if !drums {
+                steps.push(ramp(s + half - trade, mid(b), 0.5, trade));
+            }
+            match style {
+                // Lent and taken back, it goes over for good at once.
+                Style::BassTease => {
+                    steps.extend([set(s + half, low(a), 0.0), set(s + half, low(b), 0.5)]);
+                }
+                _ => {
+                    let over = trade.min(TRADE_BASS);
+                    steps.extend([
+                        ramp(s + half - over, low(a), 0.0, over),
+                        ramp(s + half - over, low(b), 0.5, over),
+                    ]);
+                }
+            }
             steps.extend([
                 at(
                     s - 16.0,
@@ -697,34 +845,6 @@ pub fn build(
                     },
                 ),
                 at(
-                    s + half,
-                    Move::Set {
-                        knob: low(a),
-                        to: 0.0,
-                    },
-                ),
-                at(
-                    s + half,
-                    Move::Set {
-                        knob: low(b),
-                        to: 0.5,
-                    },
-                ),
-                at(
-                    s + half,
-                    Move::Set {
-                        knob: high(a),
-                        to: HIGH_OUT,
-                    },
-                ),
-                at(
-                    s + half,
-                    Move::Set {
-                        knob: high(b),
-                        to: 0.5,
-                    },
-                ),
-                at(
                     s + from,
                     Move::Ramp {
                         knob: mid(a),
@@ -733,11 +853,11 @@ pub fn build(
                     },
                 ),
                 at(
-                    s + half,
+                    s + gives,
                     Move::Ramp {
                         knob: Knob::Fader(a),
                         to: 0.0,
-                        beats: len - half,
+                        beats: len - gives,
                     },
                 ),
                 at(s + len, Move::Stop { deck: a }),
@@ -978,7 +1098,8 @@ mod tests {
     }
 
     /// **A song that beat-mixes is left before its end**: at the first
-    /// chorus's end past two minutes, the blend over before its next chorus;
+    /// chorus's end past two minutes, the next under it 16 bars before and the
+    /// blend over before its next chorus;
     /// a next armed later leaves it at the chorus after, and so does one let
     /// in part way through, which has played two minutes only then.
     #[test]
@@ -996,13 +1117,13 @@ mod tests {
             ..pair(&a, &b, now)
         };
         let p = plan(&early(0.0));
-        assert_eq!((p.style, p.start, p.end), (Style::Blend, 256.0, 320.0));
+        assert_eq!((p.style, p.start, p.end), (Style::Blend, 192.0, 320.0));
         assert_eq!(
             p.why,
             "they beat-mix: out after the chorus, outro over intro (same keys)"
         );
-        assert_eq!(plan(&early(230.0)).start, 384.0);
-        assert_eq!(plan(&pair(&a, &b, 0.0)).start, 384.0, "may not be left");
+        assert_eq!(plan(&early(230.0)).start, 320.0);
+        assert_eq!(plan(&pair(&a, &b, 0.0)).start, 320.0, "may not be left");
     }
 
     /// **A song skipped is left at the next sixteen beats of its phrase**,
@@ -1048,7 +1169,7 @@ mod tests {
         );
         assert_eq!(
             into(&club("clash", 128.0, "2B", 0.6)),
-            (Style::Drums, 256.0, 320.0)
+            (Style::Drums, 224.0, 320.0)
         );
     }
 
@@ -1066,11 +1187,12 @@ mod tests {
             });
             (p.style, p.start, p.end)
         };
-        // Half of the 12 BPM between them takes 192 beats.
-        assert_eq!(from(true, 0.0), (Style::Blend, 256.0, 320.0));
+        // Half of the 12 BPM between them takes 192 beats, from the next bar;
+        // the next comes in once it is ridden.
+        assert_eq!(from(true, 0.0), (Style::Blend, 208.0, 320.0));
         assert_eq!(from(true, 59.0), (Style::Blend, 256.0, 320.0));
-        assert_eq!(from(true, 64.0).1, 384.0);
-        assert_eq!(from(false, 0.0).1, 384.0);
+        assert_eq!(from(true, 64.0).1, 320.0);
+        assert_eq!(from(false, 0.0).1, 320.0);
     }
 
     /// `song` sung from beat 32, as its verse begins, and over `beats`, each
@@ -1187,12 +1309,13 @@ mod tests {
                 _ => false,
             })
             .collect();
-        assert_eq!((p.start, p.end), (256.0, 320.0));
+        assert_eq!(hush(&sung(&[(200, 300)]), 192, 64, 128), Some(64));
+        assert_eq!((p.start, p.end), (192.0, 320.0));
         assert_eq!(
             mids,
             [
                 (
-                    288.0,
+                    256.0,
                     Move::Ramp {
                         knob,
                         to: 0.0,
@@ -1224,7 +1347,7 @@ mod tests {
         let b = club("b", 120.0, "8A", 0.6);
         let p = plan(&pair(&a, &b, 0.0));
         assert_eq!(p.style, Style::Blend);
-        assert!(moves(&p).contains(&(208.0, Move::KeyLock { deck: 2 })));
+        assert!(moves(&p).contains(&(144.0, Move::KeyLock { deck: 2 })));
     }
 
     /// **Two tempos meet in the middle**: 128 into 120 rides the playing
@@ -1247,7 +1370,7 @@ mod tests {
             rides(&p),
             vec![
                 (
-                    96.0,
+                    32.0,
                     Move::Ride {
                         deck: 1,
                         bpm: 124.0,
@@ -1296,13 +1419,14 @@ mod tests {
         assert!(rides(&plan(&pair(&a, &double, 0.0))).is_empty());
     }
 
-    /// **A blend of two club tracks**: the outro over the intro, 32 beats,
-    /// the playing deck ridden a BPM toward the next before it and the next
-    /// ridden back to its own tempo after, the next key locked and synced,
-    /// its bass out and its treble down until both are swapped in one move on
-    /// the phrase half way, the playing track's mids giving way as its fader
-    /// comes down, its EQ back at rest once stopped, every move on a bar —
-    /// the exact plan.
+    /// **A blend of two club tracks**: the next under the playing one for 16
+    /// bars before its outro, its fader rising all the way, and the outro
+    /// sliding away over its eight; the playing deck ridden a BPM toward the
+    /// next before it and the next ridden back to its own tempo after, the
+    /// next key locked and synced; the treble changes hands over four bars,
+    /// then the mids over four, then the bass over two, done as the outro
+    /// starts; the playing track's EQ back at rest once stopped, every move
+    /// on a bar — the exact plan.
     #[test]
     fn two_club_tracks_blend_outro_over_intro() {
         let a = club("a", 128.0, "8A", 0.6);
@@ -1310,121 +1434,85 @@ mod tests {
         let p = plan(&pair(&a, &b, 100.0));
         assert_eq!(p.style, Style::Blend);
         assert_eq!(p.why, "outro over intro (adjacent keys)");
-        assert_eq!((p.start, p.end), (224.0, 256.0));
+        assert_eq!((p.start, p.end), (160.0, 256.0));
         let low = |d| Knob::Eq(d, Band::Low);
         let mid = |d| Knob::Eq(d, Band::Mid);
         let high = |d| Knob::Eq(d, Band::High);
+        let over = |knob, to, beats| Move::Ramp { knob, to, beats };
         assert_eq!(
             moves(&p),
             vec![
                 (
-                    192.0,
+                    128.0,
                     Move::Ride {
                         deck: 1,
                         bpm: 127.0,
                         seconds: seconds(32.0, 128.0, 127.0)
                     }
                 ),
-                (200.0, Move::Seek { deck: 2, beat: 0 }),
-                (208.0, Move::KeyLock { deck: 2 }),
-                (208.0, Move::Loop { deck: 2, beats: 16 }),
-                (208.0, Move::Match { deck: 2 }),
+                (136.0, Move::Seek { deck: 2, beat: 0 }),
+                (144.0, Move::KeyLock { deck: 2 }),
+                (144.0, Move::Loop { deck: 2, beats: 16 }),
+                (144.0, Move::Match { deck: 2 }),
                 (
-                    208.0,
+                    144.0,
                     Move::Set {
                         knob: Knob::Fader(2),
                         to: 0.0
                     }
                 ),
                 (
-                    208.0,
+                    144.0,
                     Move::Set {
                         knob: Knob::Filter(2),
                         to: 0.5
                     }
                 ),
                 (
-                    208.0,
+                    144.0,
                     Move::Set {
                         knob: high(2),
                         to: HIGH_OUT
                     }
                 ),
                 (
-                    208.0,
+                    144.0,
                     Move::Set {
                         knob: mid(2),
-                        to: 0.5
+                        to: MID_OUT
                     }
                 ),
                 (
-                    208.0,
+                    144.0,
                     Move::Set {
                         knob: Knob::Crossfader,
                         to: 0.5
                     }
                 ),
                 (
-                    208.0,
+                    144.0,
                     Move::Set {
                         knob: low(2),
                         to: 0.0
                     }
                 ),
-                (224.0, Move::Start { deck: 2 }),
+                (160.0, Move::Start { deck: 2 }),
                 (
-                    224.0,
+                    160.0,
                     Move::Ramp {
                         knob: Knob::Fader(2),
                         to: 1.0,
-                        beats: 16.0
+                        beats: 64.0
                     }
                 ),
-                (
-                    240.0,
-                    Move::Set {
-                        knob: low(1),
-                        to: 0.0
-                    }
-                ),
-                (
-                    240.0,
-                    Move::Set {
-                        knob: low(2),
-                        to: 0.5
-                    }
-                ),
-                (
-                    240.0,
-                    Move::Set {
-                        knob: high(1),
-                        to: HIGH_OUT
-                    }
-                ),
-                (
-                    240.0,
-                    Move::Set {
-                        knob: high(2),
-                        to: 0.5
-                    }
-                ),
-                (
-                    240.0,
-                    Move::Ramp {
-                        knob: mid(1),
-                        to: MID_OUT,
-                        beats: 16.0
-                    }
-                ),
-                (
-                    240.0,
-                    Move::Ramp {
-                        knob: Knob::Fader(1),
-                        to: 0.0,
-                        beats: 16.0
-                    }
-                ),
-                (248.0, Move::ExitLoop { deck: 2 }),
+                (192.0, over(high(1), HIGH_OUT, 16.0)),
+                (192.0, over(high(2), 0.5, 16.0)),
+                (208.0, over(mid(2), 0.5, 16.0)),
+                (216.0, over(low(1), 0.0, 8.0)),
+                (216.0, over(low(2), 0.5, 8.0)),
+                (224.0, over(mid(1), MID_OUT, 32.0)),
+                (224.0, over(Knob::Fader(1), 0.0, 32.0)),
+                (232.0, Move::ExitLoop { deck: 2 }),
                 (256.0, Move::Stop { deck: 1 }),
                 (
                     256.0,
@@ -1473,7 +1561,7 @@ mod tests {
         let late = plan(&pair(&a, &b, 200.0));
         assert_eq!((late.start, late.end), (200.0 + LEAD, 256.0));
         let early = plan(&pair(&a, &b, 0.0));
-        assert_eq!(early.start, 224.0);
+        assert_eq!(early.start, 160.0);
     }
 
     /// A song with no outro, its last phrase from 224 to 288.
@@ -1557,7 +1645,7 @@ mod tests {
         let a = club("a", 128.0, "8A", 0.5);
         let clash = club("c", 128.0, "2B", 0.5);
         let p = plan(&pair(&a, &clash, 0.0));
-        assert_eq!((p.style, p.start, p.end), (Style::Drums, 224.0, 256.0));
+        assert_eq!((p.style, p.start, p.end), (Style::Drums, 160.0, 256.0));
         assert_eq!(
             p.why,
             "8A → 2B clash: its drums first, its melody once the other is gone"
@@ -1565,6 +1653,11 @@ mod tests {
         let set = |deck, band, to| Move::Set {
             knob: Knob::Eq(deck, band),
             to,
+        };
+        let over = |deck, band, to, beats| Move::Ramp {
+            knob: Knob::Eq(deck, band),
+            to,
+            beats,
         };
         let m: Vec<(f64, Move)> = moves(&p)
             .into_iter()
@@ -1587,22 +1680,15 @@ mod tests {
         assert_eq!(
             m,
             [
-                (208.0, set(2, Band::High, 0.5)),
-                (208.0, set(2, Band::Mid, 0.0)),
-                (208.0, set(2, Band::Low, 0.0)),
-                (240.0, set(1, Band::Low, 0.0)),
-                (240.0, set(2, Band::Low, 0.5)),
-                (240.0, set(1, Band::High, 0.2)),
-                (240.0, set(2, Band::High, 0.5)),
-                (
-                    240.0,
-                    Move::Ramp {
-                        knob: Knob::Eq(1, Band::Mid),
-                        to: 0.0,
-                        beats: 4.0
-                    }
-                ),
-                (244.0, set(2, Band::Mid, 0.5)),
+                (144.0, set(2, Band::High, 0.5)),
+                (144.0, set(2, Band::Mid, 0.0)),
+                (144.0, set(2, Band::Low, 0.0)),
+                (192.0, over(1, Band::High, 0.2, 16.0)),
+                (192.0, over(2, Band::High, 0.5, 16.0)),
+                (216.0, over(1, Band::Low, 0.0, 8.0)),
+                (216.0, over(2, Band::Low, 0.5, 8.0)),
+                (224.0, over(1, Band::Mid, 0.0, 4.0)),
+                (228.0, set(2, Band::Mid, 0.5)),
                 (256.0, Move::Stop { deck: 1 }),
                 (256.0, set(1, Band::Low, 0.5)),
                 (256.0, set(1, Band::Mid, 0.5)),
@@ -1655,6 +1741,46 @@ mod tests {
         )));
     }
 
+    /// **Dance music lies together the long way**: the next comes in under the
+    /// playing track up to 16 bars before it gives way, the bass changes hands
+    /// there, and up to 16 bars are left after; more room than that puts the
+    /// change later; no more run-in than there is time for, in whole phrases;
+    /// with none, the change is half way.
+    #[test]
+    fn a_blend_lies_under_the_end_of_the_song() {
+        let lay = |out, room, from| {
+            let l = Lay::under(out, room, 64, from);
+            (l.start, l.swap, l.len)
+        };
+        assert_eq!(lay(256, 64, 0.0), (192, 64, 128));
+        assert_eq!(lay(256, 16, 0.0), (192, 64, 80));
+        assert_eq!(lay(384, 128, 0.0), (384, 64, 128));
+        assert_eq!(lay(384, 96, 0.0), (352, 64, 128));
+        assert_eq!(lay(256, 64, 214.5), (224, 32, 96));
+        assert_eq!(lay(256, 64, 250.0), (256, 32, 64));
+        assert_eq!(
+            Lay::even(256, 64),
+            Lay {
+                start: 256,
+                swap: 32,
+                hold: 0,
+                len: 64
+            }
+        );
+    }
+
+    /// **R&B and hip hop are not laid under the hook**: over its end alone.
+    #[test]
+    fn urban_blends_stay_short() {
+        let (a, b) = (song(), club("b", 126.0, "8A", 0.6));
+        let p = plan(&Pair {
+            early: true,
+            urban: true,
+            ..pair(&a, &b, 0.0)
+        });
+        assert_eq!((p.style, p.start, p.end), (Style::Blend, 256.0, 320.0));
+    }
+
     /// **A long blend lasts its phrases and swaps the bass on one**: a
     /// 32-bar outro over a 32-bar intro blends 128 beats and swaps at 64;
     /// phrases unknown, 16 bars; the swap of any length on its phrase.
@@ -1675,10 +1801,11 @@ mod tests {
         let p = plan(&pair(&a, &b, 0.0));
         assert_eq!((p.style, p.start, p.end), (Style::Blend, 384.0, 512.0));
         assert!(moves(&p).contains(&(
-            448.0,
-            Move::Set {
+            440.0,
+            Move::Ramp {
                 knob: Knob::Eq(1, Band::Low),
-                to: 0.0
+                to: 0.0,
+                beats: 8.0
             }
         )));
         assert_eq!(swap_at(16), 8);
@@ -1709,28 +1836,28 @@ mod tests {
     }
 
     /// **A short intro is looped to the outro's length**: a 4-bar intro
-    /// under an 8-bar outro loops its 4 bars once more, set on the
+    /// under a 24-bar blend loops its 4 bars five times more, set on the
     /// cued deck before it is synced and left half way through its last
     /// pass, so the intro ends as the blend does.
     #[test]
     fn a_short_intro_is_looped_to_the_outros_length() {
         let a = club("a", 128.0, "8A", 0.6);
         let p = plan(&pair(&a, &short_intro(16), 0.0));
-        assert_eq!((p.style, p.start, p.end), (Style::Blend, 224.0, 256.0));
+        assert_eq!((p.style, p.start, p.end), (Style::Blend, 160.0, 256.0));
         assert_eq!(
             loops(&p),
             vec![
-                (208.0, Move::Loop { deck: 2, beats: 16 }),
+                (144.0, Move::Loop { deck: 2, beats: 16 }),
                 (248.0, Move::ExitLoop { deck: 2 }),
             ]
         );
         assert_eq!(
             moves(&p)[..4],
             [
-                (200.0, Move::Seek { deck: 2, beat: 0 }),
-                (208.0, Move::KeyLock { deck: 2 }),
-                (208.0, Move::Loop { deck: 2, beats: 16 }),
-                (208.0, Move::Match { deck: 2 }),
+                (136.0, Move::Seek { deck: 2, beat: 0 }),
+                (144.0, Move::KeyLock { deck: 2 }),
+                (144.0, Move::Loop { deck: 2, beats: 16 }),
+                (144.0, Move::Match { deck: 2 }),
             ],
             "sought, then looped, before it is synced"
         );
@@ -1793,8 +1920,7 @@ mod tests {
             &pair(&a, &b, 0.0),
             Style::Blend,
             String::new(),
-            224,
-            32,
+            Lay::even(224, 32),
             &Enter::Looped(e),
         );
         assert!(moves(&p).contains(&(238.0, set(Band::Mid, 0.5))));

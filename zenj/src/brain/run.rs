@@ -27,8 +27,10 @@ use super::credits;
 use super::effects::{Done, Effects};
 use super::hour;
 use super::job::Job;
+use super::mixing::Sheets;
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::outage::{Miss, Outage};
+use super::planning::Planning;
 use super::play_through::{Deck, PlayThrough, Step, View};
 use super::serving::{Reply, Service};
 use super::shortlist::Scored;
@@ -264,6 +266,8 @@ pub struct Brain {
     /// Zen asked, *NYE Next* stocked and the browser made ready: the
     /// world's, or a simulated night's (`effects`).
     pub effects: Arc<dyn Effects>,
+    /// What Zen plans a mix by (`brain::planning`).
+    pub sheets: Arc<Sheets>,
     /// The study or the mirroring under way, when one is: set to stop it.
     pub studying: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     /// rekordbox's browser as its memory shows it (`deck::browser`).
@@ -1243,6 +1247,7 @@ impl Brain {
             holder,
             found,
             level,
+            planning,
         } = l;
         {
             let hour = self.night.ambience.level_at(now);
@@ -1377,6 +1382,7 @@ impl Brain {
             // waiting track: no choice is awaited.
             if let Some(track) = self.mixing.take() {
                 *asking = None;
+                *planning = None;
                 *armed_for = Some(track);
             }
 
@@ -1734,13 +1740,10 @@ impl Brain {
                             .is_some_and(|l| l.again(&next.track, beat, at));
                     let plan = match first || again {
                         true => {
-                            let sound = |id: &TrackId| {
-                                let known = self.known.profile(id);
-                                known.map(|p| p.sound).unwrap_or_default()
-                            };
+                            let sound = |id: &TrackId| self.sound(id);
                             self.night.plan_next(idle, beat, bpm, now, sound)
                         }
-                        false => None,
+                        false => self.mix_planned(planning, armed_for.as_ref(), beat, now),
                     };
                     if let Some(p) = plan {
                         let line = match again {
@@ -1766,6 +1769,9 @@ impl Brain {
                             start: p.start,
                             timed: at,
                         });
+                        if first {
+                            *planning = self.plan_mix(&p, idle, beat, bpm, now);
+                        }
                         let _ = self.commands.send(Command::Arm(p));
                         *armed_for = Some(next.track.clone());
                     }
@@ -1866,6 +1872,8 @@ pub struct Loop {
     found: Vec<(u8, TrackId)>,
     /// The hour's level, as the conductor was last told it.
     level: Option<f32>,
+    /// The mix Zen is choosing (`brain::planning`).
+    planning: Option<Planning>,
 }
 
 impl Loop {

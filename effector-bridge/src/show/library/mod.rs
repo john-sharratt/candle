@@ -226,6 +226,7 @@ pub fn named(name: &str) -> Option<&'static Entry> {
 mod tests {
     use super::*;
     use crate::proto::wiz::Pilot;
+    use crate::show::colour::Glow;
     use crate::show::light::Light;
     use crate::show::palette::{of_key, DEFAULT};
     use crate::show::render::{render, Frame};
@@ -302,6 +303,36 @@ mod tests {
             }
             assert!(e.energy.0 <= e.energy.1, "{}", e.name);
             assert!(!e.sections.is_empty(), "{}", e.name);
+        }
+    }
+
+    /// **The zones leave the room dark between them**: on every step of a look
+    /// made of zones some light is out, over it whole at least a quarter are,
+    /// and every light of the room has its turn.
+    #[test]
+    fn the_zones_leave_the_room_dark_between_them() {
+        let lights = room();
+        for name in [
+            "zone-walk",
+            "two-rooms",
+            "zones-meet",
+            "zone-pockets",
+            "crossfire",
+            "four-corners",
+            "drop-out",
+        ] {
+            let score = parse(&named(name).unwrap().score(138.0, of_key(Some("8A")))).unwrap();
+            let frames = render(&score, &lights).unwrap();
+            let lit = |p: &Option<Pilot>| *p != Some(Glow::DARK.pilot());
+            let out: usize = frames
+                .iter()
+                .map(|f| f.lights.iter().filter(|p| !lit(p)).count())
+                .sum();
+            let all = frames.len() * lights.len();
+            assert!(out * 4 >= all, "{name}: {out} of {all} dark");
+            for i in 0..lights.len() {
+                assert!(frames.iter().any(|f| lit(&f.lights[i])), "{name}: {i}");
+            }
         }
     }
 

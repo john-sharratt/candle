@@ -323,7 +323,7 @@ mod tests {
         assert_eq!((p.tempo, p.len_ms), (120.0, 2_000.0));
         assert_eq!(
             Piece::of("x", "1 bar: sparkle", &square()).unwrap_err(),
-            "x: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, black, hit, handback or white"
+            "x: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, black, hit, handback or white"
         );
         assert!(Piece::of("x", "1 bar: wash red on the attic", &square())
             .unwrap_err()

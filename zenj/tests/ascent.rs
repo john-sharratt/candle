@@ -192,7 +192,7 @@ fn last_hip_hop(r: &Ranking) -> u32 {
 /// R&B and hip hop, where most of them are, on the way up, they are half as
 /// many again of what plays as of what the ranking holds there; the night
 /// clean, still at the trance end after midnight and back in the R&B for its
-/// last songs. And its songs that
+/// last song. And its songs that
 /// beat-mix are left early: with those that do not they average under four
 /// minutes, where played whole they would five and a half.
 #[test]
@@ -232,8 +232,8 @@ fn the_night_leans_to_the_high_priority_songs() {
         assert!(minutes < 4.0, "{minutes:.2} minutes each:\n{line}");
         let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
         assert!(at_0010 >= r.shape().peak_lo, "{line}");
-        let at_0255 = on_air_at(&o, &lib, &r, at(2, 55, 0)).unwrap();
-        assert!(at_0255 <= last_r_and_b(&r), "back in the R&B:\n{line}");
+        let at_0259 = on_air_at(&o, &lib, &r, at(2, 59, 0)).unwrap();
+        assert!(at_0259 <= last_r_and_b(&r), "back in the R&B:\n{line}");
     };
     thread::scope(|s| {
         s.spawn(|| night(measured_tracks()));

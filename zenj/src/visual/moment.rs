@@ -8,11 +8,17 @@ use effector_bridge::show::library::Genre;
 use effector_bridge::show::palette::{of_key, Palette};
 
 use super::playing::Playing;
+use crate::brain::heart::heart;
 use crate::music::feel::{genre, strength};
 use crate::music::{PhraseKind, Profile, TrackId};
 
 /// How hard music nobody has analysed is taken to hit.
 const UNKNOWN: f32 = 0.5;
+/// The hardest anything but a track's high point is shown as: the middle of
+/// what the scenes go to.
+const HELD_BACK: f32 = 0.55;
+/// How hard a high point hits for it to be shown as hard as it does.
+const HITS: f32 = 0.75;
 /// The energy from which a track with no phrases is all chorus.
 const LOUD: f32 = 0.6;
 
@@ -24,6 +30,8 @@ pub struct Section {
     pub end: u32,
     /// How hard it hits, `0..=1`, as the lights take it.
     pub strength: f32,
+    /// Whether it is of the track's high point ([`heart`]).
+    pub high: bool,
 }
 
 /// What a track feels like, all through.
@@ -39,7 +47,9 @@ pub struct Feel {
 
 impl Feel {
     pub fn of(p: &Profile) -> Feel {
+        let heart = heart(p);
         let sections = p.phrases.iter().map(|ph| Section {
+            high: heart.is_some_and(|h| (h.high..h.to).contains(&ph.start)),
             kind: ph.kind,
             start: ph.start,
             end: ph.end,
@@ -63,12 +73,32 @@ pub struct Moment {
     pub section: usize,
     pub kind: PhraseKind,
     pub strength: f32,
+    /// Whether it is the track's high point.
+    pub high: bool,
     /// Beats since the section began, and until it ends: without end when
     /// that is not known.
     pub into: f64,
     pub left: f64,
     pub palette: Option<Palette>,
     pub genre: Option<Genre>,
+}
+
+impl Moment {
+    /// Whether this is what the fiercest scenes are kept for: a track's high
+    /// point, and one that hits.
+    pub fn fierce(&self) -> bool {
+        self.high && self.strength >= HITS
+    }
+
+    /// How hard it is shown, `0..=1`: as hard as it hits at a high point, and
+    /// held back everywhere else, however loud, so there is somewhere to go.
+    pub fn shown(&self) -> f32 {
+        let s = self.strength.clamp(0.0, 1.0);
+        match self.fierce() {
+            true => s,
+            false => s * HELD_BACK,
+        }
+    }
 }
 
 /// The music at `beat` of `playing`, the track on air. Before its first section
@@ -80,6 +110,7 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
         section: 0,
         kind,
         strength,
+        high: false,
         into: beat.max(0.0),
         left: f64::INFINITY,
         palette: None,
@@ -97,6 +128,7 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
             let into = (beat - f64::from(s.start)).clamp(0.0, beats);
             Moment {
                 section: at,
+                high: s.high,
                 into,
                 left: beats - into,
                 ..whole(s.kind, s.strength)

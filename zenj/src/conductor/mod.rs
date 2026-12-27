@@ -529,14 +529,15 @@ impl Conductor {
     }
 
     /// A bar's look at whether the deck on air is heard, while ZenJ mixes and
-    /// no plan is moving the mixer: one that is not has its way to the master
-    /// opened.
+    /// no plan is turning that deck down: one that is not has its way to the
+    /// master opened.
     fn hear(&mut self, d: &mut Doing, snap: &Snapshot, beat: f64) {
-        let mixing = d.runner.as_ref().is_some_and(|r| !r.waiting(beat));
-        if mixing || !self.mixes(d) {
+        let turned = |r: &Runner| !r.waiting(beat) && !r.leads(beat);
+        if d.runner.as_ref().is_some_and(turned) || !self.mixes(d) {
             return d.channel.clear();
         }
-        if let Some(n) = d.channel.bar(snap) {
+        let ours = |n: &u8| d.runner.as_ref().is_none_or(|r| r.plan.from_deck == *n);
+        if let Some(n) = d.channel.bar(snap).filter(ours) {
             self.events.push(
                 Kind::Fault,
                 format!("deck {n} plays unheard: its way to the master opened"),
@@ -786,6 +787,15 @@ impl Conductor {
             d.settling = None;
         }
 
+        // A next that stops in its blend is started again: the song it takes
+        // over from is on its way out.
+        let zenj = self.hands.holder() == Holder::Zenj;
+        let fallen = d.runner.as_mut().filter(|_| zenj);
+        if let Some(n) = fallen.and_then(|r| r.fallen(&snap, now)) {
+            let line = format!("deck {n} stopped in its blend: started again");
+            self.events.push(Kind::Fault, line);
+            self.press(vec![Button::Play(n)]);
+        }
         let planned = d.runner.as_mut().and_then(|r| r.beat(&snap));
         if let (Some(r), Some(b)) = (d.runner.as_mut(), planned) {
             let sends = r.tick_at(b, self.lead_beats, &snap, &mut self.hands, now);

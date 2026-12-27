@@ -70,7 +70,7 @@ pub fn written(lines: &[Line]) -> String {
 }
 
 /// Whether `l` is sung: it has a letter, where a break is blank or a `♪`.
-fn is_sung(l: &Line) -> bool {
+pub fn is_sung(l: &Line) -> bool {
     l.words.chars().any(char::is_alphanumeric)
 }
 

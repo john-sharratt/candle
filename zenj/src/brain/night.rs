@@ -18,12 +18,16 @@ use super::curve::Curve;
 use super::landing::land;
 use super::method::bars::Bars;
 use super::method::used::Used;
-use super::method::{contest, ordinary, Form};
+use super::method::{allowed, contest, ordinary, planned, Form, SPECIAL};
 use super::midnight::locked;
+use super::mixing::sheet::sheet;
+use super::mixing::turn::Question as Asked;
+use super::mixing::ways::{told, ways, Way};
+use super::mixing::Sheets;
 use super::shortlist::{
     shortlist, Moment, Paced, Scored, ARTIST_GAP, SHORTLIST, TEMPO_MAX, W_TRICK,
 };
-use super::transition::{early_out, tempo_gap, Pair, LEAD};
+use super::transition::{early_out, tempo_gap, Pair, LAY_IN, LEAD};
 use crate::ascent::pace::minutes;
 use crate::ascent::saved::saved;
 use crate::ascent::{pace, Ranked, Ranking};
@@ -134,6 +138,16 @@ pub enum Seen {
     OnAir { deck: u8, track: TrackId },
 }
 
+/// How long Zen is given to answer before any of the ways it is offered
+/// begins, in beats: half a minute at a walking tempo, less at a club's.
+const ANSWER_BEATS: f64 = 48.0;
+
+/// The ways a pair can be mixed as Zen is asked to choose, and each one's plan.
+pub struct Mixes {
+    pub question: Asked,
+    pub plans: Vec<Plan>,
+}
+
 pub struct Night {
     pub library: Library,
     pub curve: Curve,
@@ -161,6 +175,8 @@ pub struct Night {
     /// The special ways of mixing used tonight, and how good a pair each
     /// takes (`method`).
     used: Used,
+    /// The next the last plan armed is into.
+    arming: Option<TrackId>,
     bars: Bars,
     /// The playing track's beat, as last seen.
     beat: f64,
@@ -199,6 +215,7 @@ impl Night {
             nudged: HashMap::new(),
             entered: HashMap::new(),
             used: Used::default(),
+            arming: None,
             bars: Bars::default(),
             beat: 0.0,
             on_air: None,
@@ -273,6 +290,7 @@ impl Night {
         self.nudged.clear();
         self.entered.clear();
         self.used.clear();
+        self.arming = None;
         self.on_air = None;
         self.next = None;
         self.budget = self.budget.fresh();
@@ -368,11 +386,15 @@ impl Night {
     }
 
     /// `plan` is armed at `now`: the key its next comes in at is remembered,
-    /// the beat it is let in on, and how it is mixed.
+    /// the beat it is let in on, and how it is mixed. One armed in place of
+    /// another into the same next is the only one of the two that counts.
     pub fn armed(&mut self, plan: &Plan, now: DateTime<Local>) {
         self.nudged.insert(plan.to.clone(), plan.nudged());
         self.entered.insert(plan.to.clone(), plan.entered());
-        self.used.push(plan.style, now);
+        match self.arming.replace(plan.to.clone()).as_ref() == Some(&plan.to) {
+            true => self.used.instead(plan.style, now),
+            false => self.used.push(plan.style, now),
+        }
     }
 
     /// `p` in the key it is heard in: its own, or a semitone off where it was
@@ -406,8 +428,8 @@ impl Night {
             && self.on_air.as_ref().map(|(_, t)| t) != self.midnight_track.as_ref()
     }
 
-    /// When the next track would come in over the playing one if they
-    /// beat-mix: where it may be left early, else its end.
+    /// When the next track would come in under the playing one if they
+    /// beat-mix: [`LAY_IN`] before where it may be left early, else its end.
     pub fn leaves_at(&self, s: &Snapshot, now: DateTime<Local>) -> Option<DateTime<Local>> {
         let ends = self.ends_at(s, now)?;
         let (deck, _) = self.on_air.as_ref()?;
@@ -418,7 +440,8 @@ impl Night {
         let out = early_out(&t, beat + LEAD, self.entered_at(&t));
         match out.filter(|_| self.leaves_early(now)) {
             Some(out) => {
-                let ms = (f64::from(out) - beat) * 60_000.0 / f64::from(d.bpm.max(1.0));
+                let comes_in = (f64::from(out) - f64::from(LAY_IN)).max(beat + LEAD);
+                let ms = (comes_in - beat) * 60_000.0 / f64::from(d.bpm.max(1.0));
                 Some(ends.min(now + Duration::milliseconds(ms as i64)))
             }
             None => Some(ends),
@@ -769,13 +792,21 @@ impl Night {
 
     /// Whether `c`, played from `when`, would end in the run-in's dead
     /// zone: too late to leave another a handover's time on air before the
-    /// midnight track starts, too soon to hand over to it itself.
+    /// midnight track starts, too soon to hand over to it itself; or would be
+    /// the one to hand over to it, unasked for, at a tempo too far to blend.
     fn strands_midnight(&self, c: &Profile, when: DateTime<Local>) -> bool {
         let Some((m, starts)) = self.midnight_due() else {
             return false;
         };
         let ends = when + Duration::milliseconds(c.duration_ms as i64);
-        c.id != m && when < starts && ends + HANDOVER > starts && ends < starts + HANDOVER
+        let leaps = || {
+            let own = self.library.get(&m).map_or(c.grid.bpm, |t| t.grid.bpm);
+            !self.requests.iter().any(|r| r.track == c.id) && tempo_gap(c.grid.bpm, own) > TEMPO_MAX
+        };
+        c.id != m
+            && when < starts
+            && ends + HANDOVER > starts
+            && (ends < starts + HANDOVER || leaps())
     }
 
     /// The forced next, ahead of any choice, the playing track left at
@@ -857,6 +888,97 @@ impl Night {
         now: DateTime<Local>,
         sound: impl Fn(&TrackId) -> Sound,
     ) -> Option<Plan> {
+        let next = self.next.as_ref()?;
+        let form = self.form(now);
+        self.paired(next_deck, beat, now, sound, |mut pair| {
+            let p = contest(&pair, &form);
+            // The incoming's level is the one the hour asks for when it comes
+            // in: a blend planned before the doors that starts after them brings
+            // the party in at full.
+            let level = self.level_by(p.start, beat, bpm, now);
+            let p = match level == pair.level {
+                true => p,
+                false => {
+                    pair.level = level;
+                    contest(&pair, &form)
+                }
+            };
+            if !self.lands(&next.track, now) {
+                return Some(p);
+            }
+            let secs = (self.midnight - now).num_microseconds()? as f64 / 1e6;
+            Some(match land(&pair, bpm, secs, drop_beat(pair.to)) {
+                Some(l) => l.plan,
+                None => Plan {
+                    why: format!("{}; no phrase left to land the drop on", p.why),
+                    ..p
+                },
+            })
+        })?
+    }
+
+    /// The channel level the hour asks for when the playing deck, on `beat` at
+    /// `bpm` now, gets to `start`.
+    fn level_by(&self, start: f64, beat: f64, bpm: f32, now: DateTime<Local>) -> f32 {
+        let ms = (start - beat).max(0.0) * 60_000.0 / f64::from(bpm.max(1.0));
+        self.ambience
+            .level_at(now + Duration::milliseconds(ms as i64))
+    }
+
+    /// The other ways the pair `first` is armed for can be mixed, put to Zen as
+    /// a question, with the plan of each: laid together every way that is worth
+    /// hearing, and by a special method when `first` is one. None when `first`
+    /// lands midnight or is a cut or a trick that is not laid together, whose
+    /// moment is worked out whole; and none with nothing to choose between.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mixes(
+        &self,
+        first: &Plan,
+        next_deck: u8,
+        beat: f64,
+        bpm: f32,
+        now: DateTime<Local>,
+        sound: impl Fn(&TrackId) -> Sound,
+        sheets: &Sheets,
+    ) -> Option<Mixes> {
+        if self.lands(&first.to, now) || !first.style.lays() {
+            return None;
+        }
+        let guide = sheets.guide().ok()?;
+        let ranking = self.ranking.as_ref()?;
+        let form = self.form(now);
+        self.paired(next_deck, beat, now, sound, |mut pair| {
+            pair.level = self.level_by(first.start, beat, bpm, now);
+            let mut all = ways(&pair, ANSWER_BEATS);
+            let trick = allowed(first.style, &pair, &form).and_then(|o| {
+                let told = told(&pair, o.style, o.lay, &o.enter)?;
+                Some(Way { offer: o, told })
+            });
+            if SPECIAL.contains(&first.style) {
+                all.push(trick?);
+            }
+            if all.len() < 2 {
+                return None;
+            }
+            let words = |p: &Profile| sheets.words.of(ranking, p);
+            let user = sheet(&pair, &all, words(pair.from), words(pair.to));
+            Some(Mixes {
+                question: Asked::new(&guide, &user, all.len()),
+                plans: all.into_iter().map(|w| planned(&pair, w.offer)).collect(),
+            })
+        })?
+    }
+
+    /// What `f` makes of the playing track and the next, on `next_deck`, at the
+    /// playing deck's `beat` now, each sounding as `sound` says.
+    fn paired<T>(
+        &self,
+        next_deck: u8,
+        beat: f64,
+        now: DateTime<Local>,
+        sound: impl Fn(&TrackId) -> Sound,
+        f: impl FnOnce(Pair<'_>) -> T,
+    ) -> Option<T> {
         let (deck, _) = self.on_air.as_ref()?;
         let from = self.sounding()?;
         let from = self.voiced(Profile {
@@ -868,7 +990,7 @@ impl Night {
             sound: sound(&next.track),
             ..self.track(&next.track)?.clone()
         });
-        let mut pair = Pair {
+        Some(f(Pair {
             from: &from,
             from_deck: *deck,
             to: &to,
@@ -879,28 +1001,7 @@ impl Night {
             early: self.leaves_early(now),
             entered: self.entered_at(&from),
             urban: self.urban(&from) && self.urban(&to),
-        };
-        let form = self.form(now);
-        let mut p = contest(&pair, &form);
-        // The incoming's level is the one the hour asks for when it comes
-        // in: a blend planned before the doors that starts after them brings
-        // the party in at full.
-        let ms = (p.start - beat).max(0.0) * 60_000.0 / f64::from(bpm.max(1.0));
-        let level = self
-            .ambience
-            .level_at(now + Duration::milliseconds(ms as i64));
-        if level != pair.level {
-            pair.level = level;
-            p = contest(&pair, &form);
-        }
-        if self.lands(&next.track, now) {
-            let secs = (self.midnight - now).num_microseconds()? as f64 / 1e6;
-            match land(&pair, bpm, secs, drop_beat(&to)) {
-                Some(l) => p = l.plan,
-                None => p.why = format!("{}; no phrase left to land the drop on", p.why),
-            }
-        }
-        Some(p)
+        }))
     }
 
     /// The bookings due at `now`, marked done.
@@ -1181,7 +1282,7 @@ mod tests {
     }
 
     /// **The next is timed for where the playing song may be left**: a's
-    /// second chorus ends at beat 288, 135 s in at 128 BPM. Before the
+    /// second chorus ends at beat 288, 135 s in at 128 BPM, and the next is under it 30 s before Before the
     /// doors, and as the midnight track, it plays to its end.
     #[test]
     fn a_song_is_left_after_its_chorus_from_the_doors() {
@@ -1203,7 +1304,7 @@ mod tests {
         n.see(&on("a", 0.0), at(19, 0));
         assert_eq!(n.leaves_at(&on("a", 0.0), at(19, 0)), from(at(19, 0), 225));
         let party = at(22, 0);
-        assert_eq!(n.leaves_at(&on("a", 0.0), party), from(party, 135));
+        assert_eq!(n.leaves_at(&on("a", 0.0), party), from(party, 105));
         assert_eq!(
             n.leaves_at(&on("a", 130_000.0), party),
             from(party, 95),
@@ -1379,6 +1480,25 @@ mod tests {
         s.decks[0].beat = Some(68.0);
         assert_eq!(n.drop_late(&s, after), Some(0.0));
         assert_eq!(n.drop_late(&on("a", 0.0), after), None);
+    }
+
+    /// **The song that hands over to midnight blends into it**: one long
+    /// enough to, at a tempo too far, is not offered then, though it is with
+    /// time for another between, and when it was asked for.
+    #[test]
+    fn the_song_before_midnight_blends_into_it() {
+        let mut n = night();
+        n.midnight_track = Some(TrackId("m".into()));
+        let (_, starts) = n.midnight_due().unwrap();
+        let near = starts - Duration::minutes(4);
+        let long = |bpm| {
+            let mut t = track("x", bpm, "8A", 0.7, 1600, &[]);
+            t.duration_ms = 600_000;
+            t
+        };
+        assert!(!n.strands_midnight(&long(128.0), near));
+        assert!(n.strands_midnight(&long(106.0), near));
+        assert!(!n.strands_midnight(&long(106.0), starts - Duration::minutes(20)));
     }
 
     /// **The midnight track is forced when the playing one would run past

@@ -3,7 +3,7 @@
 
 use super::traits::{choruses, first_drop, punch};
 use super::{Offer, UNHEARD};
-use crate::brain::transition::{at, played, set, Enter, Pair, HEARD_MS, LATEST_MS, LEAD};
+use crate::brain::transition::{at, drops_from, played, set, Enter, Lay, Pair, LATEST_MS, LEAD};
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
 
@@ -23,8 +23,9 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
         return None;
     }
     let (into, lands) = first_drop(b)?;
-    let soonest = played(a, pair.entered, HEARD_MS).max(pair.now + LEAD);
-    let latest = played(a, pair.entered, LATEST_MS);
+    let high = drops_from(a, pair.entered);
+    let soonest = high.max(pair.now + LEAD);
+    let latest = played(a, pair.entered, LATEST_MS).max(high);
     let (start, due) = choruses(a)
         .filter(|&d| (soonest..=latest).contains(&f64::from(d)) && d.is_multiple_of(4))
         .filter_map(|d| Some((d, punch(a, d)?)))
@@ -32,8 +33,7 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     Some(Offer {
         style: Style::FakeOut,
         fit: (0.5 * due + 0.5 * lands) * (1.0 - gap / TEMPO / 2.0),
-        start,
-        len: 0,
+        lay: Lay::even(start, 0),
         enter: Enter::Run(into.checked_sub(UNHEARD)?),
         why: format!("a beat of nothing where its chorus was due at {start}, then the next's"),
     })
@@ -66,8 +66,8 @@ mod tests {
         let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "3B"));
         let p = pair(&a, &b);
         let o = offer(&p).unwrap();
-        assert_eq!((o.start, o.enter), (320, Enter::Run(92)));
-        let plan = build(&p, o.style, o.why, o.start, o.len, &o.enter);
+        assert_eq!((o.lay.start, o.enter), (320, Enter::Run(92)));
+        let plan = build(&p, o.style, o.why, o.lay, &o.enter);
         let gone = Move::Set {
             knob: Knob::Fader(1),
             to: 0.0,

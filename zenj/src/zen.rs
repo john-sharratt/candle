@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use chrono::Local;
 use cluster::gateway::PREFER_HOST_HEADER;
 use reqwest::header::RETRY_AFTER;
 use reqwest::StatusCode;
@@ -21,6 +22,7 @@ use sha2::{Digest, Sha256};
 
 use crate::ascent::pick;
 use crate::ascent::Question;
+use crate::brain::mixing::turn::{self, Depth};
 use crate::clock;
 
 /// What ZenJ needs to reach Zen.
@@ -76,8 +78,16 @@ pub struct Zen {
     cfg: ZenCfg,
     key: String,
     http: reqwest::Client,
-    /// How many of the night's conversations zend has failed a turn on, or no
-    /// longer has, each left for a fresh one.
+    /// The night's own conversation.
+    night: Talk,
+}
+
+/// A run of conversations, one after another as zend fails or loses them.
+#[derive(Default)]
+struct Talk {
+    /// What it is about, for one that is not the night's own.
+    about: Option<String>,
+    /// How many of them were left, each for a fresh one.
     left: AtomicU32,
 }
 
@@ -140,7 +150,7 @@ impl Zen {
             cfg,
             key,
             http: reqwest::Client::new(),
-            left: AtomicU32::new(0),
+            night: Talk::default(),
         })
     }
 
@@ -148,11 +158,19 @@ impl Zen {
     /// the night's never remembers what was only rehearsed; and once zend has
     /// failed a turn on it, the next: `2026-12-31-2`.
     pub fn conversation(&self) -> String {
+        self.on(&self.night)
+    }
+
+    /// The conversation `talk` is on now.
+    fn on(&self, talk: &Talk) -> String {
         let mut night = self.cfg.night.clone();
         if let Some(r) = clock::rehearsal() {
             night = format!("{night}-{r}");
         }
-        match self.left.load(Ordering::SeqCst) {
+        if let Some(about) = &talk.about {
+            night = format!("{night}-{about}");
+        }
+        match talk.left.load(Ordering::SeqCst) {
             0 => conv_id(&night),
             n => conv_id(&format!("{night}-{}", n + 1)),
         }
@@ -160,15 +178,37 @@ impl Zen {
 
     /// Zen's answer to `user` under `system`, or why there is none in time.
     pub async fn ask(&self, system: &str, user: &str) -> Result<String, String> {
-        self.turn(DEADLINE, |on| body(on, system, user)).await
+        self.turn(&self.night, DEADLINE, |on| body(on, system, user))
+            .await
     }
 
     /// Zen's pick for `q`, or why there is none `within` the time it has.
     pub async fn pick(&self, q: &Question, within: Duration) -> Result<String, String> {
-        self.turn(within, |on| pick::body(on, q)).await
+        self.turn(&self.night, within, |on| pick::body(on, q)).await
     }
 
-    /// The answer to the turn `body` makes of a conversation, whole
+    /// Zen's choice for the mix `q`, or why there is none `within` the time it
+    /// has, on a conversation of its own: one mix says nothing of another, and
+    /// zend deletes it once idle.
+    pub async fn mix(
+        &self,
+        q: &turn::Question,
+        depth: Depth,
+        within: Duration,
+    ) -> Result<String, String> {
+        let ms = Local::now().timestamp_millis();
+        let talk = Talk {
+            about: Some(match depth {
+                Depth::Quick => format!("mix-{ms}"),
+                Depth::Thought => format!("mix-{ms}-thought"),
+            }),
+            left: AtomicU32::new(0),
+        };
+        self.turn(&talk, within, |on| turn::body(on, q, depth))
+            .await
+    }
+
+    /// The answer to the turn `body` makes of `talk`, whole
     /// `within` its time, on a conversation zend deletes once it is idle. One zend
     /// no longer has is left for the next, however many are gone. One it fails
     /// a turn on fails every turn after it, so the turn is asked once more on a
@@ -176,13 +216,18 @@ impl Zen {
     /// what has played. One refused for now, or that reached no gateway, is
     /// asked again on the same conversation, when the refusal says or shortly,
     /// while there is time and for [`REFUSED_MOST`] at most.
-    async fn turn(&self, within: Duration, body: impl Fn(&str) -> Value) -> Result<String, String> {
+    async fn turn(
+        &self,
+        talk: &Talk,
+        within: Duration,
+        body: impl Fn(&str) -> Value,
+    ) -> Result<String, String> {
         let refused = Mutex::new(None);
         let began = Instant::now();
         let call = async {
             let mut failed = false;
             loop {
-                let mut asked = body(&self.conversation());
+                let mut asked = body(&self.on(talk));
                 asked["delete_after_idle_min"] = json!(self.cfg.delete_after_idle_min);
                 let why = match self.post(&asked).await {
                     Err(Failed::Busy(why, wait)) => {
@@ -200,8 +245,8 @@ impl Zen {
                     }
                     other => return other,
                 };
-                self.left.fetch_add(1, Ordering::SeqCst);
-                let on = self.conversation();
+                talk.left.fetch_add(1, Ordering::SeqCst);
+                let on = self.on(talk);
                 tracing::warn!("zenj: left Zen's conversation for {on}: {why}");
             }
         };
@@ -357,7 +402,7 @@ mod tests {
             },
             key: "k".into(),
             http: reqwest::Client::new(),
-            left: AtomicU32::new(0),
+            night: Talk::default(),
         }
     }
 
@@ -372,7 +417,10 @@ mod tests {
         drop(port);
         let zen = zen(format!("http://{at}"));
         let short = Duration::from_secs(4);
-        let why = zen.turn(short, |on| body(on, "S", "U")).await.unwrap_err();
+        let why = zen
+            .turn(&zen.night, short, |on| body(on, "S", "U"))
+            .await
+            .unwrap_err();
         assert!(why.contains("error sending request"), "{why}");
         let back = move || {
             thread::sleep(Duration::from_secs(3));
@@ -429,7 +477,10 @@ mod tests {
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         assert_eq!(zen.ask("S", "U").await.unwrap(), "yes");
         let short = Duration::from_millis(500);
-        let why = zen.turn(short, |on| body(on, "S", "U")).await.unwrap_err();
+        let why = zen
+            .turn(&zen.night, short, |on| body(on, "S", "U"))
+            .await
+            .unwrap_err();
         assert!(why.ends_with("none ready"), "{why}");
         let first = "mcp:1f4a71d405ec76da:zenj/2026-12-31";
         let on = |n: u32| format!("{first}-{n}");

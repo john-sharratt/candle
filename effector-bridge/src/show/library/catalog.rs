@@ -5,6 +5,11 @@
 //! light away; ballads and slow R&B that fade wide and warm and never strobe;
 //! chases that are beat counts with an offset round the room.
 //!
+//! **Dark is a colour here.** A room lit all over all the time has nowhere to
+//! go, so most looks leave part of it dark: a track of its own for each layer
+//! (`zone N`), zones that cross and are brightest where they meet (`meet`),
+//! and a floor that falls away between its kicks.
+//!
 //! Colours are the palette's — `{a}` the track's key, `{b}` its contrast,
 //! `{c}` its neighbour — so every script plays in every key.
 
@@ -58,10 +63,10 @@ pub const ALL: &[Entry] = &[
     // ── verses: a groove that leaves room to grow ────────────────────────
     script!("pulse", "the room in the key's colour, full on each kick and half between",
         &[Verse], 0.3..0.6, ANY, true,
-        "1 bar: wash {a} @.5 kick .4"),
+        "1 bar: wash {a} @.5 kick .1"),
     script!("call-four", "the tracks answer each other on the beat, each its colour",
         &[Verse, Bridge], 0.4..0.7, ANY, true,
-        "1 bar: call {a} {b} {c} {a} kick .5"),
+        "1 bar: call {a} {b} {c} {a} kick .25"),
     script!("call-two", "two colours answering every two beats",
         &[Verse, Intro], 0.3..0.6, ANY, true,
         "2 bars: call {a} {b} every 2 kick .6"),
@@ -101,6 +106,31 @@ pub const ALL: &[Entry] = &[
     script!("log-drum", "a tide rolling every two beats over a kicking floor, for amapiano",
         &[Verse, Chorus, Drop], 0.45..0.85, &[Afro], true,
         "2 bars: tide {a} @.7 width .3 over 2 + wash {c} @.15 kick .5"),
+    // ── zones: each part of the room its own, the rest of it dark ────────
+    script!("zone-walk", "one part of the room lit at a time, low, the rest dark, moving on every two bars",
+        &[Intro, Breakdown, Ambient], 0.0..0.45, ANY, true,
+        "8 bars: call {a} {c} {b} {c} every 8 @.45"),
+    script!("two-rooms", "a slow tide on one track and a slow beam on another in its own colour, the others dark",
+        &[Verse, Bridge], 0.25..0.6, ANY, true,
+        "2 bars: tide {a} @.7 width .4 over 4 zone 1 + tide {b} @.6 width .4 over 4 zone 3\n2 bars: tide {a} @.7 width .4 over 4 zone 2 + tide {b} @.6 width .4 over 4 zone 4"),
+    script!("zones-meet", "two zones of colour sliding through each other across a dark room, white where they cross",
+        &[Verse, Bridge], 0.35..0.75, ANY, true,
+        "4 bars: meet {a} {b} @.8 over 8"),
+    script!("zone-pockets", "each kick a different corner, two tracks in answer and dark between",
+        &[Verse, Chorus], 0.45..0.8, &[Trance, House, Techno, Pop], true,
+        "1 bar: wash {a} kick 0 zone 1 + strobe {b} every 1/2 @.5 zone 3\n1 bar: wash {b} kick 0 zone 2 + strobe {a} every 1/2 @.5 zone 4"),
+    script!("closing-in", "the room going dark a part at a time until one is left, then none: the breath before the drop",
+        &[Build, Pre], 0.5..1.0, ANY, false,
+        "1 bar: wash {a} @.6 kick .1\n1 bar: wash {a} @.7 kick .1 zone 1 + wash {a} @.7 kick .1 zone 2 + wash {b} @.7 kick .1 zone 3\n1 bar: wash {a} @.8 kick .1 zone 1 + strobe {b} every 1/2 @.8 zone 2\n3 beats: strobe white every 1/2 zone 1\n1 beat: black"),
+    script!("crossfire", "two zones racing through each other every beat, a white burst at every crossing, dark behind them",
+        &[Drop, Chorus], 0.7..1.0, &[Trance, House, Techno, Pop, DrumAndBass], true,
+        "2 bars: meet {a} {b} over 1\n2 bars: meet {b} {c} over 2 + wash white @.7 kick 0 zone 2"),
+    script!("four-corners", "every part of the room its own pattern: a beam, a flicker, a tide and a kick, never all lit at once",
+        &[Drop, Chorus], 0.7..1.0, &[Trance, House, Techno, Pop], true,
+        "2 bars: beam {a} width 60 turn 1 zone 1 + strobe {b} every 1/2 zone 2 + tide {c} width .4 over 1 zone 3 + wash white kick 0 zone 4\n2 bars: strobe {b} every 1/2 zone 1 + tide {c} width .4 over 1 zone 2 + wash white kick 0 zone 3 + beam {a} width 60 turn 1 zone 4"),
+    script!("drop-out", "the room full on the kick and black between, one part at a time left burning through the dark",
+        &[Drop], 0.75..1.0, ANY, true,
+        "2 bars: wash {a} kick 0 + call {b} white every 1 @.7"),
     // ── the lift: pre-choruses and builds, toward a dark bar ─────────────
     script!("pre-lift", "a tide climbing and changing colour into the chorus",
         &[Pre], 0.4..0.75, ANY, false,
@@ -132,7 +162,7 @@ pub const ALL: &[Entry] = &[
         "1 bar: counter {a} turn 4 + wash white @.15 kick 0"),
     script!("spin-pulse", "the colour wheel spinning a turn a beat, full on each kick",
         &[Drop, Chorus], 0.7..1.0, &[House, Pop, Disco], true,
-        "1 bar: spectrum turn 1 @.6 kick .5"),
+        "1 bar: spectrum turn 1 @.8 kick .1"),
     script!("white-ring", "a white beam round the room twice a bar over the key's colour",
         &[Drop], 0.75..1.0, &[Techno, House], true,
         "1 bar: beam white width 25 turn 2 + wash {a} @.25 kick .2"),
@@ -147,13 +177,13 @@ pub const ALL: &[Entry] = &[
         "1 bar: call {a} {b} {c} white every 1/2"),
     script!("chorus-open", "the room open in the key's colour, a white beam sweeping over it",
         &[Chorus], 0.55..0.9, &[Pop, Rnb, HipHop, Disco], true,
-        "2 bars: wash {a} @.7 kick .6 + beam white @.5 width 40 turn 4"),
+        "2 bars: wash {a} @.7 kick .2 + beam white @.5 width 40 turn 4"),
     script!("chorus-glow", "a wide tide over a warm base: a chorus that lifts without hitting",
         &[Chorus], 0.45..0.8, &[Rnb, Pop], true,
         "4 bars: tide {a} @.8 width .4 over 4 + wash {c} @.3"),
     script!("anthem", "the wheel turning a turn every two beats, a white tide every bar",
         &[Chorus, Drop], 0.7..1.0, &[Pop, Trance, House], true,
-        "2 bars: spectrum turn 2 @.7 kick .6 + tide white @.5 width .2 over 2"),
+        "2 bars: spectrum turn 2 @.8 kick .15 + tide white @.6 width .2 over 2"),
     script!("polyrhythm", "two beams, three turns against four, the room crossing itself",
         &[Drop, Bridge, Chorus], 0.6..0.95, &[Techno, Trance, DrumAndBass], true,
         "4 bars: beam {a} turn 16/3 + beam {b} turn 4 back from 180"),

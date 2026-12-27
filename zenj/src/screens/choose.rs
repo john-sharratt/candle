@@ -2,9 +2,11 @@
 //! of the music and measured of the scenes, with nothing written ahead for any
 //! song:
 //!
-//! - **how lively** ([`Scene::lively`]) against how hard the section hits: a
-//!   drop has the scenes that move and strike the most, a breakdown the calm,
-//!   dark ones. It weighs the most;
+//! - **how lively** ([`Scene::lively`]) against how hard the section is shown
+//!   ([`Moment::shown`]): a breakdown has the calm, dark ones, a verse and an
+//!   early chorus what lies between, and only a song's high point the scenes
+//!   that move and strike the most. It weighs the most, and a scene that is
+//!   [`fierce`] is not shown anywhere else;
 //! - **its colour**, for a scene that is of one, against the key's, the same
 //!   colours the house's lights take from it: the key's own, its neighbour
 //!   where the track rests, and its contrast too on a chorus, so a song has
@@ -37,6 +39,22 @@ const PULSE: f32 = 0.4;
 const FAMILY: f32 = 0.25;
 /// The most a scene gains by chance.
 const CHANCE: f32 = 0.5;
+
+/// A scene past any of these — its place among the rest, its swing within a
+/// beat, how much of it moves — is one to look away from in anything but the
+/// biggest moment.
+const FIERCE_LIVELY: f32 = 0.75;
+const FIERCE_PULSE: f32 = 1.5;
+const FIERCE_MOTION: f32 = 0.15;
+/// What a fierce scene loses outside one: more than all else could gain it.
+const OUT_OF_PLACE: f32 = 20.0;
+
+/// Whether `scene` is kept for a high point.
+pub fn fierce(scene: &Scene) -> bool {
+    scene.lively > FIERCE_LIVELY
+        || scene.look.pulse > FIERCE_PULSE
+        || scene.look.motion > FIERCE_MOTION
+}
 
 /// The families that suit a section.
 fn of_section(kind: PhraseKind) -> &'static [&'static str] {
@@ -89,7 +107,12 @@ pub fn suits(scene: &Scene, m: &Moment) -> f32 {
     let has = |families: &[&str]| f32::from(u8::from(families.contains(&scene.family.as_str())));
     let family = has(of_section(m.kind)) + m.genre.map_or(0.0, |g| has(of_genre(g)));
     COLOUR * colour + PULSE * pulse + FAMILY * family
-        - LIVELY * (scene.lively - m.strength.clamp(0.0, 1.0)).abs()
+        - LIVELY * (scene.lively - m.shown()).abs()
+        - if fierce(scene) && !m.fierce() {
+            OUT_OF_PLACE
+        } else {
+            0.0
+        }
 }
 
 /// Scene `i`'s chance, `0..1`, in the draw `seed`.
@@ -133,12 +156,14 @@ mod tests {
         }
     }
 
+    /// A section this strong, a chorus being the song's high point.
     fn at(kind: PhraseKind, strength: f32) -> Moment {
         Moment {
             track: None,
             section: 0,
             kind,
             strength,
+            high: kind == PhraseKind::Chorus,
             into: 0.0,
             left: 32.0,
             palette: Some(Palette {
@@ -164,13 +189,45 @@ mod tests {
         }
     }
 
+    /// **The fiercest scenes are kept for a song's high point**: another
+    /// chorus of it as loud has none of them, nor has a high point that does
+    /// not hit; and neither has one that only flashes or only moves.
+    #[test]
+    fn the_fiercest_scenes_are_kept_for_the_high_point() {
+        let all: Vec<Scene> = (0..=10)
+            .map(|k| scene("Other", k as f32 / 10.0, 0.0, 0.0))
+            .collect();
+        let high = at(PhraseKind::Chorus, 0.95);
+        let another = Moment {
+            high: false,
+            ..high.clone()
+        };
+        let soft = at(PhraseKind::Chorus, 0.6);
+        for seed in ["a", "b", "c", "d"] {
+            let of = |m: &Moment| choose(&all, m, seed, &BTreeSet::new()).unwrap();
+            assert!(fierce(&all[of(&high)]));
+            assert!((4..=7).contains(&of(&another)), "{}", of(&another));
+            assert!(of(&soft) <= 5);
+        }
+        let mut flashes = scene("Other", 0.5, 0.0, 0.0);
+        flashes.look.pulse = 2.0;
+        let mut moves = scene("Other", 0.5, 0.0, 0.0);
+        moves.look.motion = 0.2;
+        for s in [flashes, moves] {
+            assert!(fierce(&s) && suits(&s, &another) < -10.0);
+        }
+    }
+
     /// **Of scenes as lively, the key's colour is preferred, and the families
     /// the section and the genre suit**: a scene of no one colour is neither
     /// helped nor harmed. A chorus is in the key's contrast too, and a
     /// breakdown in its neighbour.
     #[test]
     fn the_keys_colour_and_the_genres_family_are_preferred() {
-        let of = |kind, f: &str, hue, colour| suits(&scene(f, 0.8, hue, colour), &at(kind, 0.8));
+        let of = |kind, f: &str, hue, colour| {
+            let m = at(kind, 0.8);
+            suits(&scene(f, m.shown(), hue, colour), &m)
+        };
         let up = |hue, colour| of(PhraseKind::Up, "Other", hue, colour);
         assert_eq!(up(210.0, 0.3), 0.8);
         assert_eq!(up(30.0, 0.6), -0.8);
@@ -188,8 +245,8 @@ mod tests {
     /// **A beat-struck scene is for builds and choruses.**
     #[test]
     fn a_pulse_is_for_what_is_felt_beat_by_beat() {
-        let mut s = scene("Other", 0.5, 0.0, 0.0);
-        s.look.pulse = 3.0;
+        let mut s = scene("Other", 0.275, 0.0, 0.0);
+        s.look.pulse = 1.5;
         assert_eq!(suits(&s, &at(PhraseKind::Up, 0.5)), 0.4);
         assert_eq!(suits(&s, &at(PhraseKind::Bridge, 0.5)), 0.0);
     }

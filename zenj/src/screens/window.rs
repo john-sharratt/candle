@@ -144,6 +144,7 @@ fn load(
                     hue = library[i].look.hue,
                     section = ?m.kind,
                     strength = m.strength,
+                    high = m.high,
                     key_hue = m.palette.map(|p| p.a),
                     genre = ?m.genre,
                     into = m.into,

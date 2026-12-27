@@ -99,7 +99,7 @@ fn cut(said: &str) -> String {
 /// the house holds for its kind (`house` — a WiZ home's signing key) under the
 /// credentials a pairing earned it, and its hardware address; never a key that
 /// is the world's own bookkeeping. An argument the caller set wins.
-fn with_device(
+pub(super) fn with_device(
     args: &Map<String, Value>,
     device: &Device,
     house: &BTreeMap<String, String>,
@@ -130,7 +130,11 @@ fn house_of(hosted: &Hosted, device: &Device) -> BTreeMap<String, String> {
 
 /// Hand `call` to an in-network agent — to agent `to` when it is one
 /// machine's — and read back whether it was done and the line it gave.
-async fn bridged(agents: Option<&Agents>, call: BridgeCall, to: Option<u64>) -> (bool, String) {
+pub(super) async fn bridged(
+    agents: Option<&Agents>,
+    call: BridgeCall,
+    to: Option<u64>,
+) -> (bool, String) {
     let Some(agents) = agents else {
         return (
             false,
@@ -463,11 +467,14 @@ impl Runtime {
                     s.terminals
                         .keep_house_creds(WIZ, BTreeMap::from([(SIGNING_KEY.to_string(), key)]))
                 });
+                self.rekey_show(hosted).await;
+                let (_, tried) = self.ready_lights(hosted).await;
                 (
                     true,
-                    "The house holds the lights' signing key: every light's changes are signed \
-                     with it from now on, a light found later's too."
-                        .into(),
+                    format!(
+                        "The house holds the lights' signing key: every light's changes are \
+                         signed with it from now on, a light found later's too. {tried}"
+                    ),
                 )
             }
             (Kind::Lights, "lights_day") => self.lights_day(hosted, act).await,

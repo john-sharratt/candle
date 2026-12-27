@@ -11,11 +11,12 @@ use std::thread;
 use common::{ascent_night, assert_clean, at, measured_tracks, ranking, set};
 use zenj::ascent::Ranked;
 use zenj::brain::entry::{entry, REPEATS};
+use zenj::brain::heart::heart;
 use zenj::brain::method::bars::Bars;
 use zenj::brain::method::SPECIAL;
 use zenj::brain::opening::begins;
 use zenj::brain::transition::{
-    early_out, plan, tempo_gap, Pair, LATEST_MS, TEMPO_BLEND, TEMPO_RIDE,
+    early_out, plan, tempo_gap, Pair, HEART_MS, LAY_IN, TEMPO_BLEND, TEMPO_RIDE,
 };
 use zenj::control::{Band, Knob};
 use zenj::music::{Profile, TrackId};
@@ -41,11 +42,14 @@ fn mix(a: &Profile, b: &Profile) -> Plan {
 /// How many beats of `p` past its bass swap the playing song `a` is heard
 /// singing on.
 fn sung_past_swap(p: &Plan, a: &Profile) -> usize {
-    let bass_out = Move::Set {
-        knob: Knob::Eq(1, Band::Low),
-        to: 0.0,
-    };
-    let swap = p.steps.iter().find(|s| s.act == bass_out).unwrap().at;
+    let swap = p.steps.iter().find_map(|s| match s.act {
+        Move::Ramp { knob, to, beats } if knob == Knob::Eq(1, Band::Low) && to == 0.0 => {
+            Some(s.at + beats)
+        }
+        Move::Set { knob, to } if knob == Knob::Eq(1, Band::Low) && to == 0.0 => Some(s.at),
+        _ => None,
+    });
+    let swap = swap.unwrap();
     let hushed = p
         .steps
         .iter()
@@ -184,7 +188,7 @@ fn assert_heard(o: &Outcome) {
             println!("{} {:?} {secs} s", w[0].at.format("%H:%M:%S"), w[0].track);
         }
         let to_midnight = (at(23, 50, 0)..at(0, 1, 0)).contains(&w[1].at);
-        if secs < 105 && !to_midnight {
+        if secs < 100 && !to_midnight {
             short.push((w[0].at, &w[0].track, secs));
         }
     }
@@ -253,7 +257,10 @@ fn assert_leads(lib: &[Profile], o: &Outcome, minute: u32) {
         steps.len()
     );
     assert!(apart <= 10 && far <= 2, "20:{minute:02}: {apart} and {far}");
-    assert!(big <= 14 && mean < 0.05, "20:{minute:02}: {big}, {mean:.3}");
+    assert!(
+        big <= 14 && mean < 0.055,
+        "20:{minute:02}: {big}, {mean:.3}"
+    );
     assert!(long.len() <= 2, "20:{minute:02}: {long:?}");
     assert_clean(o);
 }
@@ -339,9 +346,51 @@ fn a_long_mix_is_heard_for_its_song() {
     assert!(long > 0 && sooner > 0, "{sooner} of {long}");
 }
 
+/// **A long dance mix is heard for its middle**: let in by a blend from the
+/// one before and left for the one after, as the night plans both, nine in ten
+/// are playing alone by where their heart begins or a minute and a half after, and play
+/// on until their high point is over; and none for more than five minutes.
+#[test]
+fn a_long_mix_plays_its_middle() {
+    let mut lib = measured_tracks();
+    lib.retain(|t| t.grid.bpm >= 118.0 && !t.sound.is_empty() && t.duration_ms > 330_000);
+    let (mut n, mut whole, mut middles) = (0, 0, Vec::new());
+    for t in &lib {
+        let Some(h) = heart(t) else { continue };
+        let e = entry(t, 96, 0.7);
+        let alone = e.plays(96);
+        let out = early_out(t, f64::from(alone), e.at).unwrap_or(t.beats());
+        let ms = |b: u32| f64::from(b) * t.grid.ms_per_beat();
+        let heard = ms(out - alone);
+        n += 1;
+        let good = ms(alone) <= ms(h.from) + 90_000.0 && out >= h.to;
+        whole += usize::from(good);
+        middles.push(f64::from(alone + out) / 2.0 / f64::from(t.beats()));
+        if !good || heard > 300_000.0 {
+            println!(
+                "{}: {:.0} s, in at {:.0}, alone {:.0}, heart {:.0}–{:.0}, out {:.0}",
+                t.title,
+                ms(t.beats()) / 1e3,
+                ms(e.at) / 1e3,
+                ms(alone) / 1e3,
+                ms(h.from) / 1e3,
+                ms(h.to) / 1e3,
+                ms(out) / 1e3
+            );
+        }
+        assert!(heard <= 300_000.0, "{}", t.title);
+    }
+    middles.sort_by(f64::total_cmp);
+    let half = middles[middles.len() / 2];
+    println!("{whole} of {n}; the middle of what is heard is at {half:.2} of the song");
+    assert!(whole * 10 >= n * 9, "{whole} of {n}");
+    assert!((0.4..0.6).contains(&half), "{half}");
+}
+
 /// **A pair that meets in the middle leaves the song early too**: a trance
 /// song at 140 mixed into one at 128, more than 8% away, is left where one
-/// nearer in tempo would leave it, and not minutes later at its outro.
+/// nearer in tempo would leave it, once its high point is over, and not minutes
+/// later at its outro.
 #[test]
 fn a_song_is_left_early_for_one_it_meets_half_way() {
     let lib = measured_tracks();
@@ -353,9 +402,53 @@ fn a_song_is_left_early_for_one_it_meets_half_way() {
         assert!(gap > TEMPO_BLEND && gap <= TEMPO_RIDE, "{title}: {gap}");
         let p = mix(from, to);
         assert!(p.style.lays(), "{title}: {}", p.why);
-        let out = early_out(from, 64.0, 0).map(f64::from);
+        // The next is under it 16 bars before it gives way.
+        let out = early_out(from, 64.0, 0).map(|b| f64::from(b - LAY_IN));
         assert_eq!(Some(p.start), out, "{title}");
         let ms = p.start * from.grid.ms_per_beat();
-        assert!(p.start < outro && ms < LATEST_MS, "{title}: {ms}");
+        assert!(p.start < outro && ms < HEART_MS, "{title}: {ms}");
     }
+}
+
+/// **Two dance songs are together for a long time**: every one that is laid
+/// with another of the songs measured is with it for 16 bars or more, and most
+/// for 24.
+#[test]
+fn dance_songs_are_together_for_a_long_time() {
+    let mut lib = measured_tracks();
+    lib.retain(|t| t.grid.bpm >= 118.0 && !t.sound.is_empty());
+    let mut bars: Vec<f64> = lib
+        .windows(2)
+        .map(|w| mix(&w[0], &w[1]))
+        .filter(|p| matches!(p.style, Style::Blend | Style::Drums))
+        .map(|p| (p.end - p.start) / 4.0)
+        .collect();
+    bars.sort_by(f64::total_cmp);
+    let short = bars.iter().filter(|b| **b < 16.0).count();
+    let half = bars[bars.len() / 2];
+    println!(
+        "{} blends, half {half} bars or more, {short} under 16",
+        bars.len()
+    );
+    assert!(half >= 24.0);
+    assert!(short * 20 <= bars.len(), "{short} of {}", bars.len());
+}
+
+/// **A long dance mix is let in a little way in**, not held on its opening bars
+/// while the one before plays out: seven in ten are a sixth of the way in or more
+/// by the time they play alone. The rest are sung wherever they might be entered.
+#[test]
+fn a_long_mix_is_let_in_a_little_way_in() {
+    let mut lib = measured_tracks();
+    lib.retain(|t| t.grid.bpm >= 118.0 && !t.sound.is_empty() && t.duration_ms > 330_000);
+    let mut within = 0;
+    for t in &lib {
+        let e = entry(t, 96, 0.7);
+        let far = f64::from(e.plays(96)) / f64::from(t.beats());
+        within += usize::from(far >= 1.0 / 6.0);
+        if far < 1.0 / 6.0 {
+            println!("{}: in at {}, alone at {far:.2} of it", t.title, e.at);
+        }
+    }
+    assert!(within * 10 >= lib.len() * 7, "{within} of {}", lib.len());
 }

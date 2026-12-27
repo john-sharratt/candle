@@ -373,10 +373,13 @@ impl Stage {
 fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Played, String> {
     let mut last: Vec<Option<Pilot>> = Vec::new();
     let mut last_key = None;
+    // What the bulbs were last sent under: one that refused a change signed
+    // with another key still shows what it did before it.
+    let mut signed = lock(live).as_ref().and_then(|l| l.key);
     let mut frames = 0;
     loop {
         let t = now_ms();
-        let (frame, done, bulbs, before) = {
+        let (frame, done, bulbs, before, key) = {
             let guard = lock(live);
             let Some(l) = guard.as_ref().filter(|l| l.generation == generation) else {
                 return Ok(Played {
@@ -391,8 +394,13 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
                 l.timeline.done(t),
                 l.bulbs.clone(),
                 in_order(&l.before, &l.names),
+                l.key,
             )
         };
+        if key != signed {
+            signed = key;
+            last.iter_mut().for_each(|p| *p = None);
+        }
         if last.len() != bulbs.len() {
             last = vec![None; bulbs.len()];
         }
@@ -738,6 +746,30 @@ mod tests {
             "the bulb that was off showed nothing of it"
         );
         assert_eq!(stage.playing(), None);
+    }
+
+    /// **A show begun without the key takes it while it plays**: the bulbs
+    /// refuse it until the key comes, and are red as soon as it has.
+    #[test]
+    fn a_show_playing_takes_the_key_it_lacked() {
+        let (sims, placed, key) = bulbs(1, 0);
+        let ls = lights(&placed);
+        let stage = Stage::default();
+        let t = red(now_ms(), &ls, true);
+        let first = show(1, placed.clone(), t.clone());
+        stage
+            .take_on(first, Key::Given(None), at(&placed), none)
+            .unwrap();
+        wait_for("a change refused", || !sims[0].refused().is_empty());
+        assert_eq!(sims[0].light().kelvin, Some(2700));
+        let keyed = show(1, placed.clone(), t);
+        stage
+            .take_on(keyed, Key::Given(Some(key)), at(&placed), none)
+            .unwrap();
+        wait_for("red once the key has come", || {
+            sims[0].light().rgb == Some((255, 0, 0))
+        });
+        stage.hand_back();
     }
 
     /// **A show handed over goes on where it was on the next owner**: the

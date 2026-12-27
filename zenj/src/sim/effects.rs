@@ -20,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use serde_json::json;
 use tokio::runtime::{Builder, Runtime};
 
 use super::rekordbox::Rekordbox;
@@ -29,6 +30,7 @@ use crate::brain::effects::{
     surveyed, Answered, Done, Effects, Listed, Prepared, Serving, Stocked,
 };
 use crate::brain::job;
+use crate::brain::mixing::turn::{Depth, Question as Mixing};
 use crate::brain::studying::Studied;
 use crate::deck::browser::Row;
 use crate::deck::tree::same_name;
@@ -57,7 +59,15 @@ impl SimZen {
             .map_err(|e| e.to_string())?;
         Ok(SimZen { zen, runtime })
     }
+
+    /// Zen's choice for the mix `q`, waited for.
+    pub fn mix(&self, q: &Mixing, depth: Depth, within: Duration) -> Result<String, String> {
+        self.runtime.block_on(self.zen.mix(q, depth, within))
+    }
 }
+
+/// Which of so many mixes a night without Zen takes, from one.
+pub type Choose = fn(usize, Depth) -> usize;
 
 /// One pick Zen was asked in a simulated night.
 #[derive(Debug, Clone)]
@@ -73,6 +83,8 @@ pub struct ZenCall {
 /// How long a night without Zen waits to hear that it has none: as long as
 /// Zen, there, takes to choose.
 pub const ANSWER_MS: u64 = 10_000;
+/// How long it takes to think a mix through.
+pub const THOUGHT_MS: u64 = 40_000;
 /// *NYE Next* replaced and shown in rekordbox's browser.
 pub const STOCK_MS: u64 = 2_500;
 /// The browser made ready for a load: a dialog closed, the source, the
@@ -94,6 +106,7 @@ pub struct SimEffects {
     /// Whether a person has the decks: the browser is left to them.
     theirs: Theirs,
     zen: Option<SimZen>,
+    mixes: Option<Choose>,
     calls: Mutex<Vec<ZenCall>>,
     due: Mutex<Vec<(u64, Job)>>,
 }
@@ -104,12 +117,14 @@ impl SimEffects {
         clock: Arc<AtomicU64>,
         theirs: Theirs,
         zen: Option<SimZen>,
+        mixes: Option<Choose>,
     ) -> SimEffects {
         SimEffects {
             rekordbox,
             clock,
             theirs,
             zen,
+            mixes,
             calls: Mutex::new(Vec::new()),
             due: Mutex::new(Vec::new()),
         }
@@ -216,6 +231,30 @@ impl Effects for SimEffects {
                 answer: answer.clone(),
             });
         self.after(took_ms, Box::new(move || done(answer)));
+    }
+
+    /// The real Zen asked, or the way the night was set to choose; the clock as
+    /// for [`Self::ask`].
+    fn mix(&self, question: Mixing, depth: Depth, within: Duration, done: Answered) {
+        let Some(z) = &self.zen else {
+            let answer = match self.mixes {
+                Some(choose) => Ok(json!({"mix": choose(question.offers, depth)}).to_string()),
+                None => Err("Zen is not asked in this simulated night".into()),
+            };
+            return self.after(
+                match depth {
+                    Depth::Quick => ANSWER_MS,
+                    Depth::Thought => THOUGHT_MS,
+                },
+                Box::new(move || done(answer)),
+            );
+        };
+        let t = Instant::now();
+        let answer = z.mix(&question, depth, within);
+        self.after(
+            t.elapsed().as_millis() as u64,
+            Box::new(move || done(answer)),
+        );
     }
 
     fn stock(&self, track: Profile, done: Stocked) {
@@ -389,7 +428,7 @@ mod tests {
     fn a_night_without_zen_is_told_so() {
         let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
         let clock = Arc::new(AtomicU64::new(0));
-        let fx = SimEffects::new(rb, clock.clone(), Arc::new(|| false), None);
+        let fx = SimEffects::new(rb, clock.clone(), Arc::new(|| false), None, None);
         let said = Arc::new(Mutex::new(None));
         let s = said.clone();
         let q = Question {
@@ -415,7 +454,7 @@ mod tests {
     fn an_effect_is_done_when_the_clock_reaches_it() {
         let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
         let clock = Arc::new(AtomicU64::new(1_000));
-        let fx = SimEffects::new(rb.clone(), clock.clone(), Arc::new(|| false), None);
+        let fx = SimEffects::new(rb.clone(), clock.clone(), Arc::new(|| false), None, None);
         let heard = Arc::new(Mutex::new(false));
         let h = heard.clone();
         fx.stock(

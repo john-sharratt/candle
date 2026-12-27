@@ -50,6 +50,12 @@ split between the one place that decides and the one place that draws (decided 2
   their last change in the gap. An agent asked to stop hands the lights back first: it stops
   sending, without putting the room back, and lets its claim go, so the next owner takes over
   within a beat rather than after a lapsed claim.
+- **The lights are tried before a show counts on them** (`npcd::authority::light_ready`): turning
+  following on looks for the lights the room's plan has and the network did not, and asks each to
+  show again what it shows, signed. Those that are silent and those that refuse are kept with the
+  show as its trouble and said, on the terminal and on `dj/lights`; while any is missing it is looked
+  for again every five minutes. A key given while a show plays is handed to the show at once, and
+  every bulb sent its colour again under it.
 - **The signing key is the world's** (`house_creds`, as `lights_key` keeps it), in the clear: the
   key can do no more than switch the house's bulbs from inside its network. It goes to the owner
   when it takes the lights, not with every call; an owner without it answers that it needs it.
@@ -526,9 +532,11 @@ with the plan.
 ### 6.9 Shows: the score, the library and the conductor
 
 A show is written in the show's dialect (`effector_bridge::show::score`): a phrase a line — its
-length, a colon, and layers joined by `+` (`beam`, `counter`, `tide`, `call`, `spectrum`,
+length, a colon, and layers joined by `+` (`beam`, `counter`, `tide`, `call`, `meet`, `spectrum`,
 `strobe`, `wash`, `black`, `hit`, `handback`, and `white <kelvin>`, the bulb's own white the looks
-are drawn with), each with its brightness, kick and track. It is
+are drawn with), each with its brightness, kick, and the track it alone draws on: by name (`on
+lounge`), or by its place among the room's (`zone 2`, counted round again where there are fewer),
+which is how a library script written for no one room gives each part of it its own. It is
 compact enough to write in one go and carries no geometry: the house knows where every light
 stands (the mind's `house/<room>/room.json`, read by `npcd::house::rooms`), so a score says only
 what happens. A show changes without a deploy: the score travels in the request.
@@ -547,6 +555,13 @@ key. The rules it is written to, from how lighting designers light a set:
 - **Breathers**: a calm look after a peak makes the next peak land.
 - **Ballads and slow R&B fade**: wide, warm, slow movement a phrase long; no strobe.
 - **Chases are beat counts with an offset per light**, round the room's loop.
+- **Dark is a colour**: a room lit all over all the time has nowhere to go. The library's zone
+  looks leave a quarter of it or more dark, taken over the look: one part lit at a time, a pattern
+  of its own on each track, the room going out a part at a time before a drop, and a kick that falls
+  to near black between its beats.
+- **The zones cross** (`meet`): two zones of colour slide track to track through each other, add
+  where they lie over each other and turn white there, so the crossing is the bright moment of the
+  look and what neither is on stays dark.
 
 Tempos and phrase lengths the arrangements expect, by genre: house and tech house 120–128 BPM,
 techno 125–140, trance 136–140, drum and bass 170–175, dubstep and halftime 140 (felt at 70),

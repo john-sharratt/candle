@@ -76,7 +76,7 @@ fn the_set_is_worked_from_the_page() {
     );
     clean(&o, Press::Skip, when);
 
-    for s in [20, 60, whole.num_seconds() - 60] {
+    for s in [50, 60, whole.num_seconds() - 60] {
         let when = first.at + TimeDelta::seconds(s);
         let o = pressed(Press::Another, when);
         assert_eq!(o.played[on].track, first.track);

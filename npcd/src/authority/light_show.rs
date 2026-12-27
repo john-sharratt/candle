@@ -36,6 +36,7 @@ use host::cluster::bus::ask;
 use serde_json::{json, Map, Value};
 use tokio::time::{interval, MissedTickBehavior};
 
+use super::light_ready::Looks;
 use crate::bridge::finding::WIZ;
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
@@ -372,7 +373,7 @@ impl Runtime {
         });
         match made {
             Ok(true) => {
-                let (ok, line) = self.send_show(hosted, &lit).await;
+                let (ok, line) = self.send_show(hosted, &lit, false).await;
                 (ok, lit.noted(line))
             }
             Ok(false) => (true, unchanged.to_string()),
@@ -381,9 +382,9 @@ impl Runtime {
     }
 
     /// Send the world's show as it stands to the agent owning its lights,
-    /// with the house's key when the agent asks for it; keep the room's
-    /// reading the agent answers with.
-    async fn send_show(&self, hosted: &Hosted, lit: &Lit) -> (bool, String) {
+    /// with the house's key when `keyed` or when the agent asks for it; keep
+    /// the room's reading the agent answers with.
+    async fn send_show(&self, hosted: &Hosted, lit: &Lit, keyed: bool) -> (bool, String) {
         let Some(agents) = self.agents() else {
             return (
                 false,
@@ -402,7 +403,7 @@ impl Runtime {
                 timeline: playing.timeline,
                 before: playing.before,
             },
-            creds: None,
+            creds: keyed.then(|| lit.creds.clone()),
         };
         let mut taken = agents.lights(&call).await;
         if matches!(&taken, Ok(t) if t.needs_key) {
@@ -422,6 +423,23 @@ impl Runtime {
             }
             Err(e) => (false, format!("The lights could not be reached: {e}")),
         }
+    }
+
+    /// Hand the agent playing the world's show the key the house holds now:
+    /// it signs with the one it was given until it is handed another.
+    pub(super) async fn rekey_show(&self, hosted: &Hosted) {
+        let Ok(lit) = self.placed(hosted) else {
+            return;
+        };
+        let (ok, line) = self.send_show(hosted, &lit, true).await;
+        if !ok {
+            tracing::warn!("lights: the show did not take the house's key: {line}");
+        }
+    }
+
+    /// Whether the rooms place a light the house cannot reach.
+    pub(super) fn lights_missing(&self, hosted: &Hosted) -> bool {
+        self.placed(hosted).map_or(true, |l| !l.unknown.is_empty())
     }
 
     /// One of the show's verbs, on the lights terminal.
@@ -466,11 +484,13 @@ impl Runtime {
                 let on = args.get("music").and_then(Value::as_bool).unwrap_or(true);
                 hosted.with_sim(|s| s.lights.following = on);
                 if on {
+                    let (ok, tried) = self.ready_lights(hosted).await;
                     return (
-                        true,
-                        "The lights follow the music now: a DJ's track as the decks know it, \
-                         or the room's music as it is heard."
-                            .into(),
+                        ok,
+                        format!(
+                            "The lights follow the music now: a DJ's track as the decks know it, \
+                             or the room's music as it is heard. {tried}"
+                        ),
                     );
                 }
                 let (_, line) = self.stop_show(hosted, Transition::Fade(4.0)).await;
@@ -526,7 +546,7 @@ impl Runtime {
                 return;
             }
         };
-        let (ok, line) = self.send_show(hosted, &lit).await;
+        let (ok, line) = self.send_show(hosted, &lit, false).await;
         if !ok {
             tracing::debug!("lights: the show was not taken: {line}");
             return;
@@ -594,6 +614,7 @@ pub fn feed_of(answer: &Value) -> Option<Feed> {
 pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
     let mut tick = interval(KEEP_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut looks = Looks::default();
     loop {
         tick.tick().await;
         if rt.stopping() {
@@ -607,6 +628,7 @@ pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
                 continue;
             };
             if hosted.sim(|s| s.lights.following) {
+                looks.look(&rt, &hosted);
                 rt.follow_music(&hosted, &member).await;
             }
             rt.keep_look(&hosted).await;
@@ -655,7 +677,7 @@ mod tests {
         assert!(!once.repeat);
         assert_eq!(
             play_ask(&args(json!({"score": "4 bars: sparkle"}))).unwrap_err(),
-            "The score is wrong: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, black, hit, handback or white"
+            "The score is wrong: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, black, hit, handback or white"
         );
         assert!(play_ask(&args(json!({"script": "nope"})))
             .unwrap_err()

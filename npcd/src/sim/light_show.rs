@@ -123,6 +123,9 @@ pub struct LightShow {
     /// The scheduled script last begun.
     #[serde(default)]
     pub fired: Option<Fired>,
+    /// Why the lights take no change, as last tried; `None` while they do.
+    #[serde(default)]
+    pub trouble: Option<String>,
 }
 
 // Every instant on a timeline is a finite Unix millisecond, and every energy

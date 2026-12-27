@@ -3,7 +3,7 @@
 
 use super::traits::bass;
 use super::Offer;
-use crate::brain::transition::{blended, keys_together, set, swap_at, Enter, Pair};
+use crate::brain::transition::{blended, keys_together, set, Enter, Pair};
 use crate::control::{Band, Knob};
 use crate::plan::{Step, Style};
 
@@ -24,11 +24,12 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     if !pair.early || gap > TEMPO {
         return None;
     }
-    let (start, len, entry) = blended(pair);
-    if len < LONG {
+    let (lay, entry) = blended(pair);
+    let start = lay.start;
+    if lay.len < LONG {
         return None;
     }
-    let lent = swap_at(len).checked_sub(LENT)?;
+    let lent = lay.swap.checked_sub(LENT)?;
     // Each one's bass over the beats it is lent on, the next's where its loop
     // has it then.
     let old = bass(a, start + lent, LENT_FOR)?;
@@ -47,8 +48,7 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     Some(Offer {
         style: Style::BassTease,
         fit: (0.3 * old + 0.3 * new + 0.2 * keys + 0.2 * clear) * (1.0 - gap / TEMPO / 2.0),
-        start,
-        len,
+        lay,
         enter: Enter::Looped(entry),
         why: "the bass lent to the next, taken back, then given".into(),
     })
@@ -82,12 +82,12 @@ mod tests {
         let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "8A"));
         let p = pair(&a, &b);
         let o = offer(&p).unwrap();
-        assert_eq!((o.start, o.len), (384, 64));
-        let plan = build(&p, o.style, o.why, o.start, o.len, &o.enter);
+        assert_eq!((o.lay.start, o.lay.swap, o.lay.len), (320, 64, 128));
+        let plan = build(&p, o.style, o.why, o.lay, &o.enter);
         let bass = |deck| -> Vec<(f64, f32)> {
             let on = |x: &Step| match x.act {
                 Move::Set { knob, to } if knob == Knob::Eq(deck, Band::Low) => {
-                    Some((x.at - 384.0, to))
+                    Some((x.at - 320.0, to))
                 }
                 _ => None,
             };
@@ -95,11 +95,11 @@ mod tests {
         };
         assert_eq!(
             bass(2),
-            [(-16.0, 0.0), (16.0, 0.5), (24.0, 0.0), (32.0, 0.5)]
+            [(-16.0, 0.0), (48.0, 0.5), (56.0, 0.0), (64.0, 0.5)]
         );
         assert_eq!(
             bass(1),
-            [(16.0, 0.0), (24.0, 0.5), (32.0, 0.0), (64.0, 0.5)]
+            [(48.0, 0.0), (56.0, 0.5), (64.0, 0.0), (128.0, 0.5)]
         );
     }
 

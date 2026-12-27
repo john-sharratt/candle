@@ -37,6 +37,12 @@ impl Used {
         self.0.push((style, at));
     }
 
+    /// The last mix made another way instead, `style`.
+    pub fn instead(&mut self, style: Style, at: DateTime<Local>) {
+        self.0.pop();
+        self.push(style, at);
+    }
+
     pub fn clear(&mut self) {
         self.0.clear();
     }

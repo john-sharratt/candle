@@ -21,7 +21,7 @@ use rtrb::RingBuffer;
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 
-use super::effects::{SimEffects, SimZen, ZenCall};
+use super::effects::{Choose, SimEffects, SimZen, ZenCall};
 use super::judge::failure::Verdict;
 use super::judge::moment::Moment;
 use super::judge::phase::Party;
@@ -34,6 +34,7 @@ use crate::ascent::Ranking;
 use crate::brain::ambience::{tagged, Ambience};
 use crate::brain::budget::Budget;
 use crate::brain::curve::Curve;
+use crate::brain::mixing::Sheets;
 use crate::brain::night::Night;
 use crate::brain::run::{Ask, Brain, Loop};
 use crate::brain::serving::Service;
@@ -96,6 +97,11 @@ pub struct Setup {
     /// Zen, asked live for each pick; without it the shortlist's best is
     /// taken, as when Zen is late.
     pub zen: Option<SimZen>,
+    /// The guide and the words a mix is asked with; with none no mix is.
+    pub sheets: Arc<Sheets>,
+    /// How a mix is chosen when Zen is not there to; without it the mix the
+    /// methods choose stands.
+    pub mixes: Option<Choose>,
 }
 
 /// An ask of the brain at a time of the night, made as a tool makes it: its
@@ -216,6 +222,7 @@ pub fn run(setup: Setup) -> Outcome {
         clock.clone(),
         Arc::new(move || has.load().holder == Holder::Human),
         setup.zen,
+        setup.mixes,
     ));
     let mut brain = Brain {
         night,
@@ -226,6 +233,7 @@ pub fn run(setup: Setup) -> Outcome {
         events: events.clone(),
         live: Arc::new(ArcSwap::from_pointee(Live::default())),
         effects: effects.clone(),
+        sheets: setup.sheets.clone(),
         studying: Arc::new(Mutex::new(None)),
         browser: browser.clone(),
         stocked: Arc::new(Mutex::new(None)),

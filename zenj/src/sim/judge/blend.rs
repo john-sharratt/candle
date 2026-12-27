@@ -7,15 +7,20 @@ use std::mem::take;
 
 use super::episode::Episode;
 use super::failure::{Failure, Rule};
-use super::moment::{octave, Moment, Seen};
+use super::moment::{in_time, octave, Moment, Seen};
 use super::Check;
 
 /// How far off the playing track's bar, in beats, a start may land.
 pub const BAR_SLACK: f64 = 0.25;
+/// How far from an octave of each other two tempos may be and be counted by it,
+/// as a share of the tempo.
+const OCTAVE_SLACK: f32 = 0.08;
 /// How far from a phrase's start of the playing track, in beats.
 pub const PHRASE_SLACK: f64 = 1.0;
 /// The least a phrase is, in beats: four bars.
 pub const PHRASE: f64 = 16.0;
+/// How far ahead of a start the change it counts down to may be, in beats.
+pub const RUN_IN: f64 = 96.0;
 /// Bars two tracks may be heard together.
 pub const BLEND_BARS: f64 = 64.0;
 
@@ -36,7 +41,9 @@ fn bar_apart(a: f64, b: f64, bar: f64) -> f64 {
 }
 
 /// How far `beat` stands from a phrase's start, `bounds` being the starts,
-/// or from a four-bar phrase within one, counted from its start.
+/// or from a four-bar phrase within one, counted from its start — or, let in
+/// under a phrase of another length, from a whole number of four-bar phrases
+/// before a start within [`RUN_IN`]: the two then change on it together.
 fn phrase_apart(bounds: &[u32], beat: f64) -> f64 {
     let near = bounds
         .iter()
@@ -48,7 +55,13 @@ fn phrase_apart(bounds: &[u32], beat: f64) -> f64 {
         .filter(|&since| since >= 0.0)
         .fold(f64::MAX, f64::min)
         .rem_euclid(PHRASE);
-    near.min(within).min(PHRASE - within)
+    let ahead = bounds
+        .iter()
+        .map(|&b| f64::from(b) - beat)
+        .filter(|to| (0.0..=RUN_IN).contains(to))
+        .map(|to| (to % PHRASE).min(PHRASE - to % PHRASE))
+        .fold(f64::MAX, f64::min);
+    near.min(within).min(PHRASE - within).min(ahead)
 }
 
 impl Blend {
@@ -107,7 +120,13 @@ impl Check for Blend {
                 continue;
             };
             let bar = o.round.map_or(4.0, |r| r.min(4.0));
-            let off = bar_apart(d.beat, o.beat * octave(o, d), bar);
+            // Two tempos that are no octave of each other each keep their own bars.
+            let (apart, _) = in_time(o, d);
+            let times = match apart <= d.bpm * OCTAVE_SLACK {
+                true => octave(o, d),
+                false => 1.0,
+            };
+            let off = bar_apart(d.beat, o.beat * times, bar);
             if off > BAR_SLACK {
                 out.push(Failure {
                     at: m.at,
@@ -166,13 +185,14 @@ mod tests {
     use crate::sim::judge::tests::{at, Rig};
 
     /// **A phrase's start, and every four bars from it, is on the phrase**,
-    /// phrases that are not whole fours of bars included.
+    /// phrases that are not whole fours of bars included; and so is every four
+    /// bars back from the next.
     #[test]
     fn four_bars_into_a_phrase_is_on_it() {
         let apart = |beat| phrase_apart(&[0, 52, 116], beat);
         assert_eq!(
-            [0.0, 16.0, 36.0, 52.0, 68.0, 76.0].map(apart),
-            [0.0, 0.0, 4.0, 0.0, 0.0, 8.0]
+            [0.0, 16.0, 36.0, 40.0, 52.0, 68.0, 76.0, 140.0].map(apart),
+            [0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 8.0, 8.0]
         );
     }
 
@@ -231,6 +251,25 @@ mod tests {
                 "22:00:20.750 [the party] long blend: decks 1 and 2 heard together for 70 bars",
             ]
         );
+    }
+
+    /// **Two tempos no octave apart each count their own bars**: 94 under 134 is
+    /// nearer its half than its like and is neither, so a start on beat 36, a
+    /// bar, is a start on a bar.
+    #[test]
+    fn tempos_that_are_no_octave_are_not_counted_by_one() {
+        let mut r = Rig::new(
+            vec![
+                track("a", 134.0, "8A", 0.5, 512, &[]),
+                track("b", 94.0, "8A", 0.5, 512, &[]),
+            ],
+            at(22, 0),
+        );
+        r.play(1, "a");
+        r.run(36.0 * 60_000.0 / 134.0 - 5.0);
+        r.play(2, "b");
+        r.run(1_000.0);
+        assert!(told(r).iter().all(|f| !f.contains("off the bar")));
     }
 
     /// **Started a bar early with its fader down and brought up on the

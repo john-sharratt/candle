@@ -7,8 +7,9 @@ use crate::proto::wiz::{Pilot, DIM_FLOOR};
 
 use super::colour::{Glow, FAINTEST};
 use super::light::Light;
-use super::pattern::call::call;
+use super::pattern::call::{call, runs};
 use super::pattern::counter::counter;
+use super::pattern::meet::meet;
 use super::pattern::rotation::{beams, Beam};
 use super::pattern::spectrum::spectrum;
 use super::pattern::tide::tide;
@@ -201,6 +202,7 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
         }
         Kind::Tide { width, over } => tide(lights, colour, *width, *over, b),
         Kind::Call { colours, every } => call(lights, colours, (b / every).floor() as usize),
+        Kind::Meet { other, over } => meet(lights, colour, *other, *over, b),
         Kind::Spectrum { turn } => spectrum(lights, *turn, b),
         Kind::Strobe { every } => {
             let on = ((b / every).floor() as u64).is_multiple_of(2);
@@ -251,8 +253,21 @@ fn hue_of(g: Glow) -> f64 {
     h * 60.0
 }
 
-/// Whether `layer` draws on `light`.
-fn reaches(layer: &Layer, light: &Light) -> bool {
+/// The track that is zone `n` of `lights`, counted from 1 and round again.
+fn zone(lights: &[Light], n: usize) -> Option<&str> {
+    let runs = runs(lights);
+    let i = n.checked_sub(1)?.checked_rem(runs.len())?;
+    runs.get(i).copied()
+}
+
+/// Whether `layer` draws on `light` of `lights`.
+fn reaches(layer: &Layer, light: &Light, lights: &[Light]) -> bool {
+    if layer
+        .zone
+        .is_some_and(|n| zone(lights, n) != Some(&light.run))
+    {
+        return false;
+    }
     layer
         .on
         .as_deref()
@@ -292,7 +307,7 @@ pub fn steps(score: &Score, lights: &[Light]) -> Result<Vec<Step>, String> {
     for p in &score.phrases {
         for l in &p.layers {
             if let Some(on) = &l.on {
-                if !lights.iter().any(|x| reaches(l, x)) {
+                if !lights.iter().any(|x| reaches(l, x, lights)) {
                     return Err(format!("there is no track or light `{on}` in the room"));
                 }
             }
@@ -310,7 +325,7 @@ pub fn steps(score: &Score, lights: &[Light]) -> Result<Vec<Step>, String> {
         for layer in &phrase.layers {
             key |= layer.kind == Kind::Hit && b < STEP;
             for (i, c) in draw(layer, lights, b, phrase.beats).into_iter().enumerate() {
-                if !reaches(layer, &lights[i]) {
+                if !reaches(layer, &lights[i], lights) {
                     continue;
                 }
                 cells[i] = cells[i].plus(c);

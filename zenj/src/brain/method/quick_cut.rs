@@ -5,7 +5,7 @@
 use super::traits::{bass, chorus_len, choruses, four_bars};
 use super::{Offer, UNHEARD};
 use crate::brain::transition::{
-    at, played, set, tempo_gap, Enter, Pair, HEARD_MS, LEAD, LONGEST_MS, TEMPO_BLEND,
+    at, played, set, tempo_gap, Enter, Lay, Pair, HEARD_MS, LEAD, LONGEST_MS, TEMPO_BLEND,
 };
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
@@ -39,8 +39,7 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     Some(Offer {
         style: Style::QuickCut,
         fit: (0.5 * one + 0.2 * keys + 0.3) * (1.0 - gap / TEMPO_BLEND / 2.0),
-        start,
-        len: 0,
+        lay: Lay::even(start, 0),
         enter: Enter::Run(into - UNHEARD),
         why: "the hook heard: cut on the one".into(),
     })
@@ -78,6 +77,6 @@ mod tests {
         assert_eq!(offer(&p), None);
         p.urban = true;
         let o = offer(&p).unwrap();
-        assert_eq!((o.start, o.enter), (192, Enter::Run(28)));
+        assert_eq!((o.lay.start, o.enter), (192, Enter::Run(28)));
     }
 }

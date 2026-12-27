@@ -14,11 +14,22 @@
 //! phrase before it arrives with its mids turned out for the loop, which
 //! leaves its drums clean wherever it is.
 //!
+//! A song longer than it is played for is entered deeper yet, whatever the
+//! hour: so that the blend is over about where its heart begins
+//! ([`super::heart`]), on the first clean loop from there or, with none near,
+//! on the phrase least sung over, its mids out.
+//!
+//! And no song is held on its opening bars while the other plays out, where it
+//! can be helped: one that would not be a sixth of the way in ([`WAY`]) by the
+//! time it plays alone is entered further on, at the first place from which
+//! nobody sings until then.
+//!
 //! A bar repeated is soon heard as one, so the longest clean loop is taken,
 //! and one that would come round more than [`REPEATS`] times over gives way to
 //! four bars with the mids out, halved to a bar only for what is left to fill
 //! at the end: the way a DJ tightens a loop into a change.
 
+use super::heart::heart;
 use super::opening::{begins, loud_from};
 use crate::music::{Phrase, PhraseKind, Profile};
 
@@ -37,6 +48,12 @@ const BAR: u32 = 4;
 pub const REPEATS: u32 = 4;
 /// Where entry points may fall, in beats: every four bars, and every phrase.
 const GRID: u32 = 16;
+/// How far past where a song would best be entered for its heart another
+/// point is taken for being clean, in beats: sixteen bars.
+const NEAR: u32 = 64;
+/// How far in a song is by the time it plays alone, at the least, as a share
+/// of it.
+const WAY: f32 = 1.0 / 6.0;
 
 /// Where and how the next track enters.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -135,6 +152,21 @@ fn loops(to: &Profile, at: u32, limit: u32, len: u32) -> Option<(u32, u32)> {
     LOOPS.iter().copied().find(fits).map(|l| (at, l))
 }
 
+/// Every clean loop `to` may enter on, before the first of it is sung: from each
+/// point up to its first chorus, or its melody when it has none.
+pub fn loops_of(to: &Profile) -> Vec<(u32, u32)> {
+    let sung = (0..to.beats()).find(|&b| to.sound.sings(b));
+    let chorus = to.phrase_from(PhraseKind::Chorus, 0).map(|p| p.start);
+    let limit = chorus
+        .unwrap_or_else(|| arrival(to, 0, 0))
+        .min(sung.unwrap_or(u32::MAX));
+    let each = |at: u32| {
+        let fits = move |&l: &u32| at + l <= limit && clean(to, at, l);
+        LOOPS.into_iter().filter(fits).map(move |l| (at, l))
+    };
+    points(to, limit).into_iter().flat_map(each).collect()
+}
+
 /// The first clean point of a `to` whose opening is longer than a blend of
 /// `len` covers, for it to begin [`ALONE`] after the blend at the latest;
 /// none for a shorter opening, nor when nothing in it is clean from there.
@@ -145,9 +177,77 @@ fn past_opening(to: &Profile, len: u32) -> Option<(u32, u32)> {
     late.find_map(|at| loops(to, at, begins, len))
 }
 
+/// The beat a sixth of the way into `to` ([`WAY`]).
+fn way_in(to: &Profile) -> u32 {
+    (to.beats() as f32 * WAY) as u32
+}
+
+/// The entry for a blend of `len` to be over with `to` [`WAY`] in or a little
+/// further, nobody singing in it until then; none when somebody does from
+/// every point near, nor when who sings where is not known.
+fn further(to: &Profile, len: u32) -> Option<Entry> {
+    if to.sound.is_empty() {
+        return None;
+    }
+    // Four bars on their mids-out loop once over are not run.
+    let from = (way_in(to) + LONG).saturating_sub(len);
+    let last = from + 2 * NEAR;
+    let unsung = |at: &u32| !(*at..*at + len).any(|b| to.sound.sings(b));
+    let points: Vec<u32> = points(to, last + 1)
+        .into_iter()
+        .filter(|at| *at >= from && unsung(at))
+        .collect();
+    let clean = points.iter().find_map(|&at| loops(to, at, last + len, len));
+    if let Some((at, beats)) = clean {
+        return Some(Entry {
+            at,
+            beats,
+            passes: 0,
+            halved: None,
+            mids_out: false,
+        });
+    }
+    points.first().map(|&at| muted(at, len, len))
+}
+
+/// The entry for a `to` too long to be played from its start, for a blend of
+/// `len` to be over about where its heart begins; none for one that is not.
+fn deep(to: &Profile, len: u32) -> Option<Entry> {
+    let h = heart(to)?;
+    let from = h.from.checked_sub(len).filter(|&f| f >= GRID)?;
+    let last = (from + NEAR).min(h.high.saturating_sub(len));
+    let near = |b: &u32| (from..=last).contains(b);
+    let points: Vec<u32> = points(to, last + 1).into_iter().filter(near).collect();
+    if let Some((at, beats)) = points.iter().find_map(|&at| loops(to, at, h.high, len)) {
+        return Some(Entry {
+            at,
+            beats,
+            passes: 1,
+            halved: None,
+            mids_out: false,
+        });
+    }
+    let phrase = |b: &&u32| to.phrases.iter().any(|p| p.start == **b);
+    let sung = |b: &&u32| (**b..**b + len).filter(|&x| to.sound.sings(x)).count();
+    let at = points.iter().filter(phrase).min_by_key(sung);
+    let at = at.or_else(|| points.iter().min_by_key(sung))?;
+    // The song has beats to spare: it runs on, and is not held to its start.
+    Some(muted(*at, len, len))
+}
+
 /// The entry for `to` into a blend `len` beats long, with the night's target
 /// energy at `night`.
 pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
+    let sooner = opening(to, len, night);
+    let best = deep(to, len).filter(|d| d.at > sooner.at).unwrap_or(sooner);
+    match best.plays(len) >= way_in(to) {
+        true => best,
+        false => further(to, len).unwrap_or(best),
+    }
+}
+
+/// The entry for `to` in what comes before it arrives.
+fn opening(to: &Profile, len: u32, night: f32) -> Entry {
     let first = arrival(to, 0, len);
     let limit = match night >= PEAK {
         true => energy_in(to).map_or(first, |x| x.max(first)),
@@ -282,7 +382,7 @@ mod tests {
             968,
             &[(PhraseKind::Intro, 1, 8), (PhraseKind::Chorus, 8, 968)],
         );
-        assert_eq!(entry(&t, 64, PEAK).at, 0);
+        assert_eq!(opening(&t, 64, PEAK).at, 0);
     }
 
     /// **A clean loop before the track arrives, as the night wants it**:
@@ -294,7 +394,7 @@ mod tests {
         let mut runs = vec![(SILENT, 8), (DRUMS, 40)];
         runs.extend([(FULL, 1), (DRUMS, 15)]);
         let t = sounding(&runs);
-        let warm = entry(&t, 32, 0.5);
+        let warm = opening(&t, 32, 0.5);
         assert_eq!(
             warm,
             Entry {
@@ -306,14 +406,14 @@ mod tests {
             },
             "the silent lead-in is not looped"
         );
-        assert_eq!(entry(&t, 32, PEAK).at, 32, "at the peak, the latest");
+        assert_eq!(opening(&t, 32, PEAK).at, 32, "at the peak, the latest");
         assert_eq!(
-            entry(&t, 128, 0.5).passes,
+            opening(&t, 128, 0.5).passes,
             5,
             "48 beats to the arrival under 128 of blend: five passes more"
         );
         assert_eq!(
-            entry(&t, 16, 0.5).beats,
+            opening(&t, 16, 0.5).beats,
             8,
             "four bars twice over do not fit in four"
         );
@@ -330,7 +430,7 @@ mod tests {
         let sound = t.sound.clone().sung(&[(3_750, 20_000)], &t.grid);
         let t = Profile { sound, ..t };
         assert_eq!(
-            entry(&t, 16, 0.5),
+            opening(&t, 16, 0.5),
             Entry {
                 at: 0,
                 beats: 4,
@@ -339,7 +439,7 @@ mod tests {
                 mids_out: false
             }
         );
-        let e = entry(&t, 64, 0.5);
+        let e = opening(&t, 64, 0.5);
         assert_eq!(
             e,
             Entry {
@@ -368,10 +468,10 @@ mod tests {
             let sound = t.sound.clone().sung(&[(from_ms, to_ms)], &t.grid);
             Profile { sound, ..t }
         };
-        let e = entry(&sung(9_375, 20_000), 64, 0.5);
+        let e = opening(&sung(9_375, 20_000), 64, 0.5);
         assert_eq!((e.at, e.beats, e.passes, e.mids_out), (0, 16, 3, false));
         assert!(e.held() + 20 >= 64);
-        let e = entry(&sung(0, 20_000), 64, 0.5);
+        let e = opening(&sung(0, 20_000), 64, 0.5);
         assert_eq!((e.at, e.beats, e.passes, e.mids_out), (0, 16, 3, true));
         assert_eq!((e.halved, e.exit()), (Some(3), 62));
     }
@@ -417,17 +517,33 @@ mod tests {
         assert!(sung > 380, "{sung}");
     }
 
+    /// **A song is not held on its opening while there is a way in past it**:
+    /// four minutes of beats that arrive at once are entered so that the blend
+    /// is over a sixth of the way in; sung all through, from the start.
+    #[test]
+    fn a_song_is_entered_a_little_way_in() {
+        let mut t = sounding(&[(DRUMS, 8)]);
+        t.sound = Sound::from_beats(std::iter::repeat_n(FULL, 512).collect());
+        t.duration_ms = 240_000;
+        assert_eq!(opening(&t, 64, PEAK).at, 0);
+        let e = entry(&t, 64, PEAK);
+        assert_eq!((e.at, e.plays(64) >= 512 / 6), (48, true), "{e:?}");
+        let sung = t.sound.clone().sung(&[(0, 240_000)], &t.grid);
+        t.sound = sung;
+        assert_eq!(entry(&t, 64, PEAK).at, 0);
+    }
+
     /// **One bar when more are not clean**: a full beat a bar past a point
     /// loops the bar before it.
     #[test]
     fn one_bar_when_more_are_not_clean() {
         let t = sounding(&[(DRUMS, 10), (FULL, 1), (DRUMS, 53)]);
-        let e = entry(&t, 32, PEAK);
+        let e = opening(&t, 32, PEAK);
         assert_eq!((e.at, e.beats, e.mids_out), (48, 16, false));
-        let e = entry(&t, 32, 0.5);
+        let e = opening(&t, 32, 0.5);
         assert_eq!((e.at, e.beats, e.mids_out), (0, 8, false));
         let t = sounding(&[(FULL, 3), (DRUMS, 17), (FULL, 1), (DRUMS, 43)]);
-        let e = entry(&t, 32, 0.5);
+        let e = opening(&t, 32, 0.5);
         assert_eq!((e.at, e.beats, e.mids_out), (16, 4, false), "{e:?}");
     }
 

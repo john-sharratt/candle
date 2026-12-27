@@ -5,7 +5,8 @@
 use super::traits::{both_sing, chorus_len, choruses, first_drop, on_phrase, punch};
 use super::Offer;
 use crate::brain::transition::{
-    at, keys_together, played, ramp, set, Enter, Pair, HEARD_MS, HIGH_OUT, LATEST_MS, LEAD, MID_OUT,
+    at, drops_from, keys_together, played, ramp, set, Enter, Lay, Pair, HIGH_OUT, LATEST_MS, LEAD,
+    MID_OUT,
 };
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
@@ -29,8 +30,8 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
         return None;
     }
     let (into, lands) = first_drop(b).filter(|(d, _)| chorus_len(b, *d) >= HELD)?;
-    let soonest = played(a, pair.entered, HEARD_MS);
-    let latest = played(a, pair.entered, LATEST_MS);
+    let soonest = drops_from(a, pair.entered);
+    let latest = played(a, pair.entered, LATEST_MS).max(soonest);
     let mut best: Option<Offer> = None;
     for drop in choruses(a) {
         let timely = (soonest..=latest).contains(&f64::from(drop));
@@ -58,8 +59,7 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
             best = Some(Offer {
                 style: Style::DoubleDrop,
                 fit,
-                start,
-                len,
+                lay: Lay::even(start, len),
                 enter: Enter::Run(into - build),
                 why: format!("both drop on beat {drop}"),
             });
@@ -107,9 +107,9 @@ mod tests {
         let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "8A"));
         let p = pair(&a, &b);
         let o = offer(&p).unwrap();
-        assert_eq!((o.start, o.len, o.enter), (288, 80, Enter::Run(64)));
+        assert_eq!((o.lay.start, o.lay.len, o.enter), (288, 80, Enter::Run(64)));
         assert!((o.fit - 1.0).abs() < 1e-6, "{}", o.fit);
-        let plan = build(&p, o.style, o.why, o.start, o.len, &o.enter);
+        let plan = build(&p, o.style, o.why, o.lay, &o.enter);
         let when = |act: Move| plan.steps.iter().find(|s| s.act == act).unwrap().at;
         let low = |deck, to| Move::Set {
             knob: Knob::Eq(deck, Band::Low),
@@ -146,7 +146,7 @@ mod tests {
         let mut p = pair(&a, &b);
         // 256 beats at 128 BPM: played by its second chorus, at 320, or not.
         p.entered = 64;
-        assert_eq!(offer(&p).map(|o| o.start), Some(288));
+        assert_eq!(offer(&p).map(|o| o.lay.start), Some(288));
         p.entered = 65;
         assert_eq!(offer(&p), None);
     }

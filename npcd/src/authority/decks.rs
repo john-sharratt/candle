@@ -134,11 +134,12 @@ impl Runtime {
                 let opened = ask_decks(member, "open").await;
                 if let Decks::Done(_) = opened {
                     hosted.with_sim(|s| s.lights.following = true);
+                    let (_, tried) = self.ready_lights(hosted).await;
                     return (
                         true,
                         format!(
                             "{} The lights follow the decks now: every track played is lit \
-                             section by section from its own map.",
+                             section by section from its own map. {tried}",
                             decks_line(&opened)
                         ),
                     );
@@ -172,6 +173,10 @@ impl Runtime {
                 let lights = match following {
                     true => "The lights follow the decks.",
                     false => "The lights do not follow the decks.",
+                };
+                let lights = match hosted.sim(|s| s.lights.trouble.clone()) {
+                    Some(why) => format!("{lights} {why}."),
+                    None => lights.to_string(),
                 };
                 match now_playing(&member).await {
                     Ok((feed, decks)) => {

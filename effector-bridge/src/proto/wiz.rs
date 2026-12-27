@@ -245,6 +245,9 @@ pub fn took(answer: &[u8]) -> bool {
         .unwrap_or(false)
 }
 
+/// What [`ask`] says of a bulb that says nothing.
+pub const SILENT: &str = "did not answer";
+
 /// Send `message` to the bulb at `address` and wait at most `wait` for its
 /// answer.
 pub async fn ask(address: Ipv4Addr, message: &str, wait: Duration) -> Result<Vec<u8>> {
@@ -259,7 +262,7 @@ pub async fn ask(address: Ipv4Addr, message: &str, wait: Duration) -> Result<Vec
         .await
         .ok()
         .and_then(Result::ok)
-        .ok_or_else(|| anyhow!("the bulb at {address} did not answer"))?;
+        .ok_or_else(|| anyhow!("the bulb at {address} {SILENT}"))?;
     buf.truncate(n);
     Ok(buf)
 }

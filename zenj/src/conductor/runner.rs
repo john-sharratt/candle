@@ -4,7 +4,7 @@
 //! so a plan replays in a test against a recorded trace with no rekordbox.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::own::Own;
 use super::ride::Ride;
@@ -54,6 +54,7 @@ pub struct Runner {
     sent: BTreeMap<Knob, f32>,
     /// The playing deck's loop, once the plan has set one.
     round: Option<Round>,
+    under: Under,
 }
 
 /// A loop on the deck a plan runs by, counted straight through: each time
@@ -67,6 +68,20 @@ struct Round {
     /// The beats it has gone back, in all.
     back: f64,
 }
+
+/// The next deck as the plan last saw it.
+#[derive(Debug, Clone, Copy)]
+enum Under {
+    /// Not started, or started again and not seen to play yet.
+    Waiting,
+    Playing,
+    /// Still, since then, having played.
+    Still(Instant),
+}
+
+/// How long the next stands still before it has stopped: longer than a look
+/// that missed it.
+const FALLEN: Duration = Duration::from_millis(250);
 
 /// The least a deck's beat goes back that is its loop come round, in beats:
 /// under it, the reader's own unsteadiness.
@@ -103,6 +118,7 @@ impl Runner {
             start,
             sent: BTreeMap::new(),
             round: None,
+            under: Under::Waiting,
         }
     }
 
@@ -171,6 +187,52 @@ impl Runner {
     /// silent then is silent by no doing of the plan's.
     pub fn waiting(&self, beat: f64) -> bool {
         beat < self.plan.start - 16.0
+    }
+
+    /// Whether the playing deck is still to be heard whole at `beat`: the plan
+    /// has begun to turn neither its fader nor its filter, and has not cut it.
+    pub fn leads(&self, beat: f64) -> bool {
+        let deck = self.plan.from_deck;
+        let its = |k: &Knob| *k == Knob::Fader(deck) || *k == Knob::Filter(deck);
+        let turns = |m: &Move| match m {
+            Move::Ramp { knob, .. } => its(knob),
+            Move::Set { knob, to } => *knob == Knob::Fader(deck) && *to <= 0.0,
+            _ => false,
+        };
+        !self
+            .plan
+            .steps
+            .iter()
+            .any(|s| s.at <= beat && turns(&s.act))
+    }
+
+    /// The next, when it has played under this plan and has now stood still
+    /// for [`FALLEN`] with the playing deck going on: nobody hears a song that
+    /// is stopped, and the other is on its way out. Told once each time.
+    pub fn fallen(&mut self, snap: &Snapshot, now: Instant) -> Option<u8> {
+        let to = self.plan.to_deck;
+        // Playing before the plan starts it, it is still being stopped from
+        // whatever it was put to before.
+        if self.start.is_some() || self.ran_to < self.plan.start {
+            return None;
+        }
+        let plays = |n| snap.deck(n).is_some_and(|d| d.playing);
+        if plays(to) {
+            self.under = Under::Playing;
+            return None;
+        }
+        if !plays(self.plan.from_deck) || self.ran_to >= self.plan.end {
+            return None;
+        }
+        match self.under {
+            Under::Playing => self.under = Under::Still(now),
+            Under::Still(since) if now.duration_since(since) >= FALLEN => {
+                self.under = Under::Waiting;
+                return Some(to);
+            }
+            _ => {}
+        }
+        None
     }
 
     /// Whether every step has run, and every ramp, ride and seek arrived.
@@ -257,7 +319,14 @@ impl Runner {
             self.ran_to = to;
         }
         let zenj = hands.holder() == Holder::Zenj;
-        for (at, act) in due {
+        // A loop left in the moment it is set, as when the playing deck stops
+        // under the plan, is never set: its lamp is not lit yet to leave it by.
+        let left = |n: usize, d: u8| {
+            due[n..]
+                .iter()
+                .any(|(_, m)| matches!(m, Move::ExitLoop { deck } if *deck == d))
+        };
+        for (n, (at, act)) in due.iter().cloned().enumerate() {
             match act {
                 // A knob put somewhere is no longer on its way elsewhere.
                 Move::Set { knob, to } => {
@@ -313,7 +382,7 @@ impl Runner {
                     self.entries.insert(d, f64::from(beat));
                     self.seeks.push(Seek::new(d, beat as f64, now));
                 }
-                Move::Loop { deck: d, beats } if zenj => {
+                Move::Loop { deck: d, beats } if zenj && !left(n, d) => {
                     if d == self.plan.from_deck {
                         self.round = Some(Round {
                             len: f64::from(beats),
@@ -422,6 +491,12 @@ impl Runner {
             if !zenj {
                 continue;
             }
+            // Still playing out a blend a person left, it is heard: it is
+            // moved once it has stopped.
+            if deck.deck(s.deck).is_some_and(|d| d.playing) {
+                self.seeks.push(Seek::new(s.deck, s.to, now));
+                continue;
+            }
             let (press, over) = s.look(at, now);
             out.extend(press.map(Send::Press));
             if !over {
@@ -498,10 +573,10 @@ mod tests {
         let mut h = mixing();
         let s = snapshot(true, false, 126.0);
         assert!(
-            r.tick(200.0, 0.0, &s, &mut h).is_empty(),
+            r.tick(135.0, 0.0, &s, &mut h).is_empty(),
             "before the first step"
         );
-        let prep = r.tick(208.0, 0.0, &s, &mut h);
+        let prep = r.tick(144.0, 0.0, &s, &mut h);
         assert_eq!(
             prep,
             vec![
@@ -513,21 +588,28 @@ mod tests {
                 Send::Set(Knob::Fader(2), 0.0),
                 Send::Set(Knob::Filter(2), 0.5),
                 Send::Set(Knob::Eq(2, Band::High), 0.2),
-                Send::Set(Knob::Eq(2, Band::Mid), 0.5),
+                Send::Set(Knob::Eq(2, Band::Mid), 0.3),
                 Send::Set(Knob::Crossfader, 0.5),
                 Send::Set(Knob::Eq(2, Band::Low), 0.0),
             ]
         );
-        let start = r.tick(224.0, 0.0, &s, &mut h);
+        let start = r.tick(160.0, 0.0, &s, &mut h);
         assert_eq!(
             start,
             vec![Send::Press(Button::Play(2))],
             "the ramp starts where it is; the lights' cue was theirs when armed"
         );
         let s = snapshot(true, true, 128.0);
-        let mid = r.tick(232.0, 0.0, &s, &mut h);
-        assert_eq!(mid, vec![Send::Set(Knob::Fader(2), 0.5)]);
-        let swap = r.tick(240.0, 0.0, &s, &mut h);
+        let mid = r.tick(192.0, 0.0, &s, &mut h);
+        assert_eq!(
+            mid,
+            vec![
+                Send::Set(Knob::Fader(2), 0.5),
+                Send::Set(Knob::Eq(1, Band::High), 0.5),
+            ],
+            "half up, and the treble begins to change hands"
+        );
+        let swap = r.tick(224.0, 0.0, &s, &mut h);
         assert!(swap.contains(&Send::Set(Knob::Fader(2), 1.0)));
         assert!(swap.contains(&Send::Set(Knob::Eq(1, Band::Low), 0.0)));
         assert!(
@@ -564,7 +646,7 @@ mod tests {
         let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "8A"));
         let pair = pair(&a, &b);
         let o = offer(Style::LoopRoll, &pair).unwrap();
-        let p = build(&pair, o.style, o.why, o.start, o.len, &o.enter);
+        let p = build(&pair, o.style, o.why, o.lay, &o.enter);
         assert_eq!(p.start, 384.0);
         let mut r = Runner::new(p, 300.0);
         let mut h = mixing();
@@ -723,7 +805,7 @@ mod tests {
             100.0,
         );
         let mut h = mixing();
-        r.tick(208.0, 0.0, &snapshot(true, false, 128.0), &mut h);
+        r.tick(144.0, 0.0, &snapshot(true, false, 128.0), &mut h);
         assert_eq!(r.rest(1, &mut h), []);
         assert_eq!(
             r.rest(2, &mut h),
@@ -733,7 +815,7 @@ mod tests {
             ]
         );
         assert_eq!(r.rest(2, &mut h), []);
-        assert!(r.waiting(207.0) && !r.waiting(208.0));
+        assert!(r.waiting(143.0) && !r.waiting(144.0));
     }
 
     /// **A deck cued part of a beat off starts so much off its step**: 0.4
@@ -783,6 +865,129 @@ mod tests {
         assert_eq!(starts(-2.0, 128.0), 120.0);
         assert_eq!(starts(32.375, 256.0), 120.2);
         assert_eq!(starts(31.5, 256.0), 119.8);
+    }
+
+    /// **A deck still playing is not sought**: a blend a person left is faded
+    /// out first, and the deck moved once it has stopped.
+    #[test]
+    fn a_deck_that_plays_is_not_sought() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let mut p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &a,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+            level: 1.0,
+            early: false,
+            entered: 0,
+            urban: false,
+        });
+        p.steps = vec![Step {
+            at: 104.0,
+            act: Move::Seek { deck: 2, beat: 32 },
+        }];
+        let mut r = Runner::new(p, 100.0);
+        let mut h = mixing();
+        let at = |playing| {
+            let mut s = snapshot(true, playing, 128.0);
+            s.decks[1].beat = Some(16.0);
+            s
+        };
+        assert_eq!(r.tick(104.0, 0.0, &at(true), &mut h), vec![]);
+        assert_eq!(r.tick(110.0, 0.0, &at(true), &mut h), vec![]);
+        assert_eq!(
+            r.tick(111.0, 0.0, &at(false), &mut h),
+            vec![Send::Press(Button::JumpForward(2, 16))]
+        );
+    }
+
+    /// **A next that stops under the plan is told, once it is sure**, and not
+    /// before it has played, nor twice for one stop; and the playing deck leads
+    /// until its fader begins to go.
+    #[test]
+    fn a_next_that_stops_is_told() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &a,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+            level: 1.0,
+            early: false,
+            entered: 0,
+            urban: false,
+        });
+        let fades = p.steps.iter().find_map(|s| match s.act {
+            Move::Ramp {
+                knob: Knob::Fader(1),
+                ..
+            } => Some(s.at),
+            _ => None,
+        });
+        let starts = p.start;
+        let mut r = Runner::new(p, 100.0);
+        let fades = fades.unwrap();
+        assert!(r.leads(fades - 1.0) && !r.leads(fades));
+        let mut cut = r.plan.clone();
+        cut.steps = vec![Step {
+            at: 200.0,
+            act: Move::Set {
+                knob: Knob::Fader(1),
+                to: 0.0,
+            },
+        }];
+        let cut = Runner::new(cut, 100.0);
+        assert!(cut.leads(199.0) && !cut.leads(200.0), "cut, not faded");
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        let (on, off) = (snapshot(true, true, 128.0), snapshot(true, false, 128.0));
+        assert_eq!(r.fallen(&on, at(0)), None);
+        assert_eq!(r.fallen(&off, at(0)), None);
+        r.tick(starts + 1.0, 0.0, &off, &mut mixing());
+        assert_eq!(r.fallen(&off, at(1_000)), None);
+        assert_eq!(r.fallen(&on, at(1_100)), None);
+        assert_eq!(r.fallen(&off, at(1_200)), None);
+        assert_eq!(r.fallen(&off, at(1_400)), None);
+        assert_eq!(r.fallen(&off, at(1_450)), Some(2));
+        assert_eq!(r.fallen(&off, at(5_000)), None);
+        // Both stopped is nothing the plan can go on with.
+        assert_eq!(r.fallen(&on, at(5_100)), None);
+        assert_eq!(r.fallen(&snapshot(false, false, 128.0), at(6_000)), None);
+    }
+
+    /// **A loop set and left in one moment is not set**: the playing deck
+    /// stopped before it, and the plan done at once with the next playing on,
+    /// its lamp would not be lit yet to leave it by.
+    #[test]
+    fn a_loop_left_as_it_is_set_is_not_set() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let mut p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &a,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+            level: 1.0,
+            early: false,
+            entered: 0,
+            urban: false,
+        });
+        let step = |at, act| Step { at, act };
+        p.steps = vec![
+            step(104.0, Move::Loop { deck: 2, beats: 16 }),
+            step(112.0, Move::ExitLoop { deck: 2 }),
+        ];
+        p.end = 112.0;
+        let mut r = Runner::new(p, 100.0);
+        let s = snapshot(false, true, 128.0);
+        let end = r.beat(&s).unwrap();
+        assert_eq!(end, 112.0);
+        assert_eq!(r.tick(end, 0.0, &s, &mut mixing()), vec![]);
     }
 
     /// **An entry loop is the auto loop doubled to length**, set only when

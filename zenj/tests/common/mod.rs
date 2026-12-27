@@ -15,11 +15,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use zenj::ascent::{studied, Ranking};
 use zenj::brain::curve::Curve;
+use zenj::brain::mixing::Sheets;
 use zenj::config::Config;
 use zenj::midi::Map;
 use zenj::music::{Camelot, Grid, Phrase, Profile, TrackId};
 use zenj::sim::ascent;
-use zenj::sim::effects::SimZen;
+use zenj::sim::effects::{Choose, SimZen};
 use zenj::sim::judge::phase::Party;
 use zenj::sim::library::library;
 use zenj::sim::mishap::{Befalls, Mishap};
@@ -38,7 +39,7 @@ pub fn at(h: u32, m: u32, s: u32) -> DateTime<Local> {
         .unwrap()
 }
 
-fn config() -> Config {
+pub fn config() -> Config {
     Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("zenj.yaml")).unwrap()
 }
 
@@ -70,7 +71,9 @@ pub fn measured_tracks() -> Vec<Profile> {
     let all = studied::load(&root().join(&config().kb)).unwrap();
     let mut lib = ranked_tracks(1);
     for p in &mut lib {
-        let s = &all[r.rank_of(p).unwrap() as usize - 1];
+        // By name: the songs are kept in the order they were studied in.
+        let song = &r.get(r.rank_of(p).unwrap()).unwrap().song;
+        let s = all.iter().find(|s| s.song == *song).unwrap();
         let Some(m) = &s.analysis else { continue };
         p.duration_ms = s.length_ms.unwrap();
         p.grid = Grid {
@@ -125,11 +128,35 @@ pub fn ascent_night(
         library,
         Some(ranking),
         zen,
+        None,
         from,
         until,
         &[],
         BTreeMap::new(),
         asks,
+        Vec::new(),
+    )
+}
+
+/// A night from `from` until `until` on `library`, walking `ranking` from the
+/// doors, every mix put to `choose` as it would be to Zen.
+pub fn chosen_night(
+    library: Vec<Profile>,
+    ranking: Arc<Ranking>,
+    choose: Choose,
+    from: DateTime<Local>,
+    until: DateTime<Local>,
+) -> Outcome {
+    setup_night(
+        library,
+        Some(ranking),
+        None,
+        Some(choose),
+        from,
+        until,
+        &[],
+        BTreeMap::new(),
+        Vec::new(),
         Vec::new(),
     )
 }
@@ -156,6 +183,7 @@ pub fn nye_visited(
 ) -> Outcome {
     setup_night(
         tracks(seed),
+        None,
         None,
         None,
         from,
@@ -191,6 +219,7 @@ pub fn nye_with(
         tracks(seed),
         None,
         None,
+        None,
         from,
         until,
         mishaps,
@@ -205,6 +234,7 @@ fn setup_night(
     library: Vec<Profile>,
     ranking: Option<Arc<Ranking>>,
     zen: Option<SimZen>,
+    mixes: Option<Choose>,
     from: DateTime<Local>,
     until: DateTime<Local>,
     mishaps: &[(DateTime<Local>, Mishap)],
@@ -244,7 +274,12 @@ fn setup_night(
         asks,
         touches,
         ranking,
+        sheets: Arc::new(match zen.is_some() || mixes.is_some() {
+            true => Sheets::load(&root().join(&c.kb), &c.state).unwrap(),
+            false => Sheets::default(),
+        }),
         zen,
+        mixes,
     })
 }
 
