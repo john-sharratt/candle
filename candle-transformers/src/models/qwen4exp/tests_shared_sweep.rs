@@ -7,7 +7,9 @@ mod tests {
     use std::time::Instant;
 
     use candle::{DType, Device, Result, Tensor};
-    use candle_nn::kv_cache::{CompressionPolicy, SealedChunk, SealedSequence, CHUNK_SIZE};
+    use candle_nn::kv_cache::{
+        CompressionPolicy, KvFormat, QuantFormat, SealedChunk, SealedSequence, CHUNK_SIZE,
+    };
 
     use super::super::tests_gate::tests::{tokenizer_json, uncensored_pack};
     use super::super::{Qwen4ExpBatched, Qwen4ExpGpu};
@@ -318,15 +320,18 @@ mod tests {
         Ok(())
     }
 
-    /// **As many rows as a wave takes, in a range as deep as a conversation's**: a
-    /// sealed text laid forty times over, 300,000 tokens, and 128 rows of 64 spread
-    /// through it. A depth no prefill of the test's own reaches: at 105 sections and
-    /// 280,000 tokens such a pass faulted the card (BlackWorld, 2026-12-27).
+    /// **What a pass of knots and fences costs in a range as deep as a conversation's**,
+    /// beside a prefill of as many tokens at its end, over the range as it is stored: a
+    /// text laid forty times over, 308,000 tokens, native, at production's level, and
+    /// with every block in Q8. Each part of a pass is timed under the `profile` feature.
     #[test]
     #[ignore = "loads the Qwen4-35B routed pack; GPU, the card alone. Run with: cargo test \
-                --release --features cuda -p candle-transformers --lib \
+                --release --features cuda,profile -p candle-transformers --lib \
                 qwen4exp::tests_shared_sweep -- --ignored --nocapture --test-threads=1"]
     fn a_wave_of_rows_is_written_through_a_deep_range() -> Result<()> {
+        const TIMES: usize = 40;
+        /// Tokens of a pass, and of the prefill beside it.
+        const PASS: usize = 6144;
         let device = Device::new_cuda(0)?;
         let model = Qwen4ExpBatched::new(Qwen4ExpGpu::load(&uncensored_pack(&device)?, &device)?)?;
         let tok = tokenizers::Tokenizer::from_bytes(tokenizer_json()?.as_bytes())
@@ -338,57 +343,39 @@ mod tests {
             .to_vec();
         let text = ids.len() / CHUNK_SIZE * CHUNK_SIZE;
         ids.truncate(text);
-        let mut session = model.create_batched_session(BatchedConfig::default())?;
+        let writer = KvFormat::Quantized(QuantFormat::R16);
+        let mut session = model.create_batched_session(BatchedConfig {
+            k_format: writer,
+            v_format: writer,
+            compression_level: Some(LEVEL),
+            ..BatchedConfig::default()
+        })?;
         let whole = session.create_sequence()?;
         prefill(&model, &mut session, whole, &ids)?;
         let page = model
             .seal_positional_range(whole, 0)?
             .ok_or_else(|| candle::Error::msg("no index to seal"))?;
         session.trim_empty_tail_chunks(whole)?;
-        let sealed = session
+        let native = session
             .backings()
             .iter()
             .map(|b| b.record_turn(whole))
             .collect::<Result<Vec<_>>>()?;
-        // As a section is held: quantized at the level production seals one at.
-        let quantized = |session: &mut BatchedInferenceSession,
-                         rows: Vec<SealedSequence>|
-         -> Result<Vec<SealedSequence>> {
-            let mut rows = rows;
-            while let Some(done) =
-                session.gap_quantize_sealed(&CompressionPolicy::new(LEVEL), &rows)?
-            {
-                rows = done.seqs;
-                if done.installed == 0 {
-                    break;
-                }
-            }
-            Ok(rows)
-        };
-        let native = sealed.clone();
-        let sealed = quantized(&mut session, sealed)?;
+        let all: Vec<u32> = ids.iter().copied().cycle().take(text * TIMES).collect();
+
+        // Knots of one to nine chunks, fences of one, as far apart as fills the range.
+        let lens = [5, 1, 2, 1, 1, 1, 2, 1, 9, 1, 1, 2, 1, 1, 1, 1];
+        let mut rows: Vec<SharedRow> = Vec::new();
+        while rows.iter().map(|r| r.len).sum::<usize>() < PASS {
+            let i = rows.len();
+            rows.push(row(
+                (i * 96 + 1) * CHUNK_SIZE,
+                lens[i % lens.len()] * CHUNK_SIZE,
+            ));
+        }
         let bytes = |s: &[SealedSequence]| -> u64 {
             s.iter().flat_map(|l| &l.chunks).map(|c| c.byte_size).sum()
         };
-        println!("sealed: {} bytes of {}", bytes(&sealed), bytes(&native));
-        // The rows enter on the state the text leaves.
-        const TIMES: usize = 40;
-        let deep = whole;
-        model.close_positional_page(deep)?;
-        session.seal_writer_boundary(deep)?;
-        for _ in 1..TIMES {
-            session.inject_sealed_at_tail(deep, &sealed)?;
-            model.push_positional_state(deep, &page, &PieceKey::of(&page))?;
-        }
-        let all: Vec<u32> = ids.iter().copied().cycle().take(text * TIMES).collect();
-        const ROWS: usize = 128;
-        let step = all.len() / ROWS / CHUNK_SIZE * CHUNK_SIZE;
-        let rows: Vec<SharedRow> = (0..ROWS)
-            .map(|i| row(i * step + CHUNK_SIZE, CHUNK_SIZE * 2))
-            .collect();
-        println!("{} rows in {} tokens", ROWS, all.len());
-        // Its cost beside a prefill of as many tokens at the slot's end, each part of it
-        // timed under the `profile` feature. The first of a shape warms its buffers.
         let timed = |what: &str, began: Instant| -> Result<()> {
             device.synchronize()?;
             gpu_drain_blocking();
@@ -400,62 +387,59 @@ mod tests {
             }
             Ok(())
         };
-        // As many tokens again as a range has them: knots of a few hundred, fences of a
-        // chunk's worth between.
-        let lens = [5, 1, 2, 1, 1, 1, 2, 1, 9, 1, 1, 2, 1, 1, 1, 1];
-        let mut mixed: Vec<SharedRow> = Vec::new();
-        while mixed.iter().map(|r| r.len).sum::<usize>() < ROWS * 2 * CHUNK_SIZE {
-            let i = mixed.len();
-            mixed.push(row(
-                i * 60 * CHUNK_SIZE + CHUNK_SIZE,
-                lens[i % lens.len()] * CHUNK_SIZE,
-            ));
-        }
-        let cut: Vec<SharedRow> = mixed
-            .iter()
-            .flat_map(|r| {
-                (0..r.len)
-                    .step_by(4 * CHUNK_SIZE)
-                    .map(|at| row(r.token + at, (r.len - at).min(4 * CHUNK_SIZE)))
-            })
-            .collect();
-        for (what, rows) in [
-            ("rows of 64", &rows),
-            ("knots and fences", &mixed),
-            ("the same, cut", &cut),
+        let q8 = CompressionPolicy::new(0)
+            .with_override_k_quant(Some(QuantFormat::Q8_0))
+            .with_override_v_quant(Some(QuantFormat::Q8_0));
+        for (stored, policy) in [
+            ("native", None),
+            ("level 5", Some(CompressionPolicy::new(LEVEL))),
+            ("q8", Some(q8)),
         ] {
-            let tokens: usize = rows.iter().map(|r| r.len).sum();
+            let mut sealed = native.clone();
+            let began = Instant::now();
+            if let Some(policy) = policy {
+                while let Some(done) = session.gap_quantize_sealed(&policy, &sealed)? {
+                    sealed = done.seqs;
+                    if done.installed == 0 {
+                        break;
+                    }
+                }
+            }
+            println!(
+                "{stored}: {} bytes of {} in {:?}",
+                bytes(&sealed),
+                bytes(&native),
+                began.elapsed()
+            );
+            // The rows enter on the state the text leaves.
+            let deep = session.create_sequence()?;
+            prefill(&model, &mut session, deep, &ids)?;
+            model.close_positional_page(deep)?;
+            session.trim_empty_tail_chunks(deep)?;
+            session.seal_writer_boundary(deep)?;
+            for _ in 1..TIMES {
+                session.inject_sealed_at_tail(deep, &sealed)?;
+                model.push_positional_state(deep, &page, &PieceKey::of(&page))?;
+            }
             for round in 0..2 {
                 pipeline_snapshot_and_reset();
                 let began = Instant::now();
-                place(&model, &mut session, deep, rows, &all)?;
-                let what = format!("{what}, {} of {tokens} tokens, {round}", rows.len());
-                timed(&what, began)?;
+                prefill_by(&model, &mut session, deep, &all[..PASS], PASS)?;
+                timed(
+                    &format!("{stored}, {PASS} tokens at the end, {round}"),
+                    began,
+                )?;
             }
-        }
-        let at = rows[ROWS - 1];
-        let got = rows_of(&model, &session, deep, at.token, at.len)?;
-        assert!(got.iter().flatten().all(|x| x.is_finite()));
-        let n = ROWS * 2 * CHUNK_SIZE;
-        for round in 0..2 {
-            pipeline_snapshot_and_reset();
-            let began = Instant::now();
-            prefill_by(&model, &mut session, deep, &all[..n], 4096)?;
-            timed(&format!("at the end {round}"), began)?;
-        }
-        // What holding a pass's rows costs: quantized once, waited for.
-        for _ in 0..3 {
-            let part: Vec<SealedSequence> = native
-                .iter()
-                .map(|l| SealedSequence {
-                    chunks: l.chunks[..168].to_vec(),
-                    token_count: 168 * CHUNK_SIZE,
-                    ..l.clone()
-                })
-                .collect();
-            let began = Instant::now();
-            let held = quantized(&mut session, part)?;
-            println!("{} bytes held: {:?}", bytes(&held), began.elapsed());
+            place(&model, &mut session, deep, &rows, &all)?;
+            let of: usize = rows.iter().map(|r| r.len).sum();
+            timed(
+                &format!("{stored}, {of} tokens in {} places", rows.len()),
+                Instant::now(),
+            )?;
+            let at = rows[rows.len() - 1];
+            let got = rows_of(&model, &session, deep, at.token, at.len)?;
+            assert!(got.iter().flatten().all(|x| x.is_finite()));
+            session.free_sequence(deep)?;
         }
         Ok(())
     }

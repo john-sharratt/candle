@@ -316,7 +316,6 @@ impl Sequence {
                 root: HeadRoot {
                     prefix: behind.prefix,
                     state,
-                    level: behind.level,
                     read,
                     key,
                 },

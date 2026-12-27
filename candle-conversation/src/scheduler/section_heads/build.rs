@@ -38,13 +38,12 @@ use crate::projection::SubstrateRef;
 const OWN_ROOTS: usize = 64;
 
 /// What the knowledge base's range is read behind on one substrate: the prompt
-/// before it as its members are sealed behind it, the recurrent state that
-/// prompt leaves, and the level a member is sealed at.
+/// before it as its members are sealed behind it, and the recurrent state that
+/// prompt leaves.
 #[derive(Clone)]
 pub(crate) struct HeadRoot {
     pub(crate) prefix: Vec<PrefixItem>,
     pub(crate) state: Option<SharedState>,
-    pub(crate) level: u8,
     /// How much of each section is its head.
     pub(crate) read: HeadRead,
     /// The prompt's content, and what is read.
@@ -143,7 +142,6 @@ pub(super) struct Placed {
 
 /// What a layout brings to a slot's run.
 pub(super) struct Entering {
-    pub(super) level: u8,
     pub(super) read: HeadRead,
     /// Everything it places.
     pub(super) placed: Vec<Placed>,
@@ -500,7 +498,6 @@ impl Scheduler {
         let mut lanes = [Lane {
             run,
             conversation: conversation.clone(),
-            level: root.level,
             sections: sections.to_vec(),
             heads: PlacedHeads::default(),
             read: 0,
@@ -556,7 +553,6 @@ impl Scheduler {
                 lanes.push(Lane {
                     run,
                     conversation,
-                    level: e.level,
                     read_as: e.read,
                     sections: e.sections,
                     heads: PlacedHeads::default(),
