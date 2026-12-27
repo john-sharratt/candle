@@ -632,7 +632,10 @@ one recording from any service is one rank.
   knows among those within ten places of the pace, and never pass one over for the way ZenJ would mix
   it. On a simulated night of 2026-12-27 Zen, told neither, took the smallest step each time: past
   *Levels*, *Titanium* and *We Found Love*, and past *Adagio For Strings* four minutes into the year because its
-  mix was a double drop.
+  mix was a double drop. Told both, it played 53 songs of 141 that three or more of those sets did,
+  where it had played 26 of 134. A song with no count is not said to be little known: the sets are mostly
+  dance ones, and that night Zen passed over *Sandstorm* for having none, so the craft guide has it go by what it
+  knows of the song.
 - **The question says each candidate's sound**: its energy and whether it is sung, as its card has
   them; a card that does not say gets `vocal` from the studied timings when the song is sung for 45 s
   or more (`ranking::VOCAL_MS`). Zen alternates vocal and instrumental on what it reads there.

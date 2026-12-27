@@ -37,8 +37,11 @@ not, because the list is its shape.
 What a great DJ is remembered for is the songs. Of the tracks near the pace
 that mix, take the one the room knows and loves: the one played in the most
 published NYE sets, a sing-along, a high-priority song. Each shortlist line
-says how many sets played it. A lesser-known track is for a breath, or for
-when no known one mixes.
+says how many sets played it. The sets counted are mostly dance ones, so a
+line with no count, or a count of one or two, does not mean a song is little
+known: go by what you know of it. Darude's Sandstorm has no count and every
+room knows it, and so with most of the R&B, the hip hop and the pop. A
+lesser-known track is for a breath, or for when no known one mixes.
 
 ## The mix
 
