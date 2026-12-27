@@ -469,28 +469,25 @@ impl Conversation {
     /// (`Substrate::working_set_type_shares`); none are declared before then.
     pub fn kb_pool(&self, max_depth: Option<usize>) -> KbPool {
         let view = self.read();
-        let recorded = view.recorded_section_streams();
+        // The sections as the records name them, in an order of their own: a
+        // question waits for this before its first word, and the store holds
+        // many streams of conversations beside each section.
+        let mut recorded: Vec<StreamId> = view.recorded_section_streams().into_iter().collect();
+        recorded.sort_unstable_by_key(|sid| sid.0);
         let declared = view.working_set_type_shares();
         let types: Vec<u32> = declared
             .map(|t| t.per_mille().into_iter().map(u32::from).collect())
             .unwrap_or_default();
-        let members: Vec<(StreamId, &str)> = view
-            .all_streams()
-            .filter_map(|(sid, e)| match e.decl.as_ref() {
-                Some(StreamDecl::PromptSection(d)) if recorded.contains(&sid) => {
-                    Some((sid, d.debug_name.as_str()))
-                }
-                _ => None,
-            })
-            .collect();
-        // A question waits for this before its first word, and a section's
-        // window is read by walking its chunks: each on a thread of the pool,
-        // in the streams' order.
-        let held: Vec<(HeldLockTurn, (String, String))> = members
+        // A section's window is read by walking its chunks: each on a thread
+        // of the pool.
+        let held: Vec<(HeldLockTurn, (String, String))> = recorded
             .par_iter()
-            .filter_map(|&(sid, debug_name)| {
-                let path = kb_file_path(debug_name)?.to_string();
-                let name = member_name(debug_name)?.to_string();
+            .filter_map(|&sid| {
+                let Some(StreamDecl::PromptSection(d)) = view.stream_of(sid)?.decl.as_ref() else {
+                    return None;
+                };
+                let path = kb_file_path(&d.debug_name)?.to_string();
+                let name = member_name(&d.debug_name)?.to_string();
                 if max_depth.is_some_and(|m| kb_depth(&path) > m) {
                     return None;
                 }
