@@ -2522,6 +2522,7 @@ async fn serve(
     let dj = Arc::new(Dj {
         live,
         stereo: stereo_said,
+        house,
         events,
         asks: ask_tx,
         rekordbox,
@@ -2539,7 +2540,6 @@ async fn serve(
         snapshot,
         mixer,
         playing,
-        house,
         stereo,
     };
     // A page that cannot open its files costs the page and never the night.

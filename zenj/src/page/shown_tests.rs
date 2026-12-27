@@ -33,7 +33,6 @@ use crate::control::{Band, Knob};
 use crate::deck::lamps::Lamps;
 use crate::deck::{Deck, Snapshot};
 use crate::hands::Holder;
-use crate::lights::house::House;
 use crate::live::{DeckView, Live, NextView};
 use crate::mixer::Mixer;
 use crate::music::sound::{BeatSound, Sound};
@@ -216,7 +215,7 @@ async fn the_page_is_shown() {
     mixer.moved(Knob::Eq(2, Band::Low), 0.0);
     mixer.moved(Knob::Crossfader, 0.2);
     let snapshot = Arc::new(ArcSwap::from_pointee(decks(0.0)));
-    let house = Arc::new(House::default());
+    let house = dj.house.clone();
     let folder = tempfile::tempdir().unwrap();
     let cfg = PageCfg {
         admins: vec![NamedPrincipal(Principal::Email("john@example.com".into()))],
@@ -229,7 +228,6 @@ async fn the_page_is_shown() {
             track("one", "8A"),
             track("two", "3B"),
         ])),
-        house: house.clone(),
         stereo: None,
     };
     let page = Arc::new(Page::open(&cfg, folder.path(), parts).unwrap());

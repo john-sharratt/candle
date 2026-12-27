@@ -36,7 +36,6 @@ use serde::Deserialize;
 use web::auth::role::NamedPrincipal;
 
 use crate::deck::Snapshot;
-use crate::lights::house::House;
 use crate::mixer::Mixer;
 use crate::stereo::run::Stereo;
 use crate::tools::Dj;
@@ -64,7 +63,6 @@ pub struct Page {
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
-    pub house: Arc<House>,
     pub stereo: Option<Arc<Stereo>>,
     people: Mutex<People>,
     requests: Mutex<Requests>,
@@ -80,7 +78,6 @@ pub struct Parts {
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
-    pub house: Arc<House>,
     pub stereo: Option<Arc<Stereo>>,
 }
 
@@ -94,7 +91,6 @@ impl Page {
             snapshot: parts.snapshot,
             mixer: parts.mixer,
             playing: parts.playing,
-            house: parts.house,
             stereo: parts.stereo,
             people: Mutex::new(people),
             requests: Mutex::new(requests),

@@ -86,6 +86,23 @@ impl House {
         (now.duration_since(h.at) < FRESH).then_some(h.lights)
     }
 
+    /// How the lights stand and what the show puts on them at `unix_ms`, in a
+    /// line.
+    pub fn said(&self, now: Instant, unix_ms: f64) -> String {
+        let how = match self.stands(now) {
+            None => return "The house's lights are not listening.".into(),
+            Some(Lights::On) => "follow the music",
+            Some(Lights::Off) => "are off",
+            Some(Lights::House) => "are the house's own",
+        };
+        let colours = self.colours(unix_ms);
+        let lit = colours.iter().flatten().filter(|c| **c != [0; 3]).count();
+        format!(
+            "The house's lights {how}: the show lights {lit} of the {} on its floor now.",
+            colours.len()
+        )
+    }
+
     /// Ask the house for `want`: why not, when it is not listening.
     pub fn wish(&self, want: Lights, now: Instant) -> Result<(), String> {
         if self.stands(now).is_none() {
@@ -190,6 +207,15 @@ mod tests {
         let red = Some([255, 0, 0]);
         assert_eq!(h.colours(1_500.0), vec![red, None, red]);
         assert_eq!(h.colours(500.0), vec![None, None, None], "before it began");
+        let now = Instant::now();
+        assert_eq!(
+            h.said(now, 1_500.0),
+            "The house's lights follow the music: the show lights 2 of the 3 on its floor now."
+        );
+        assert_eq!(
+            h.said(now + FRESH, 1_500.0),
+            "The house's lights are not listening."
+        );
         assert_eq!(h.floor().unwrap().lights.len(), 3);
     }
 

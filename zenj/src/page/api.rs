@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -31,6 +31,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::Local;
 use effector_bridge::show::floor::{Floor, Lights};
+use effector_bridge::show::stage::now_ms;
 use futures_util::stream::{unfold, Stream};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -84,12 +85,6 @@ type Said = Result<Json<Value>, No>;
 fn first_name(name: &str) -> String {
     let first = name.split_whitespace().next().unwrap_or("Someone");
     first.chars().take(SHOWN).collect()
-}
-
-fn unix_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
 }
 
 /// `floor` as `role` sees it: a viewer is anyone at all, and is shown where
@@ -153,7 +148,7 @@ impl Page {
             "next": live.next,
             "requests": requests.collect::<Vec<Value>>(),
             "stereo": stereo,
-            "lights": self.house.stands(Instant::now()),
+            "lights": self.dj.house.stands(Instant::now()),
             "music": feed::music(&snap, &mixer, &self.playing.load()),
         })
     }
@@ -219,13 +214,13 @@ async fn live(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Respo
 
 async fn lit(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
     page.caller(&headers, Role::Viewer)?;
-    let colours = move || json!(page.house.colours(unix_ms())).to_string();
+    let colours = move || json!(page.dj.house.colours(now_ms())).to_string();
     Ok(told(LIT, colours).into_response())
 }
 
 async fn floor(State(page): State<Arc<Page>>, headers: HeaderMap) -> Said {
     let (_, role) = page.caller(&headers, Role::Viewer)?;
-    let floor = page.house.floor().map(|f| seen_by(f, role));
+    let floor = page.dj.house.floor().map(|f| seen_by(f, role));
     Ok(Json(json!(floor)))
 }
 
@@ -299,7 +294,7 @@ async fn lights(State(page): State<Arc<Page>>, headers: HeaderMap, Json(s): Json
         true => Lights::On,
         false => Lights::Off,
     };
-    page.house.wish(want, Instant::now()).map_err(refused)?;
+    page.dj.house.wish(want, Instant::now()).map_err(refused)?;
     Ok(Json(json!({})))
 }
 
@@ -386,7 +381,6 @@ mod tests {
             snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind("nothing read"))),
             mixer: Arc::default(),
             playing: Arc::default(),
-            house: Arc::default(),
             stereo: None,
         };
         let page = Page::open(&cfg, folder.path(), parts).unwrap();

@@ -67,6 +67,7 @@ use web::auth::session::Identity as Person;
 
 use crate::brain::run::Ask;
 use crate::events::Events;
+use crate::lights::house::House;
 use crate::live::Live;
 use crate::rekordbox::control::Rekordbox;
 use crate::rekordbox::scenario::inventory::Inventory;
@@ -156,6 +157,8 @@ pub struct Dj {
     pub live: Arc<ArcSwap<Live>>,
     /// The house's stereo and its volume plan, as last read (`stereo::run`).
     pub stereo: Arc<ArcSwap<Option<String>>>,
+    /// The house's lights, as it last said they stand.
+    pub house: Arc<House>,
     pub events: Arc<Events>,
     pub asks: mpsc::Sender<Ask>,
     pub rekordbox: Arc<Rekordbox>,
@@ -332,6 +335,7 @@ pub mod fixture {
                 )),
                 live,
                 stereo: Arc::new(ArcSwap::from_pointee(None)),
+                house: Arc::default(),
                 events,
                 asks: tx,
                 people: vec![("john@example.com".into(), "john".into())],
