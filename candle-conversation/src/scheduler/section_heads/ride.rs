@@ -44,8 +44,17 @@ const REFUSALS: u32 = 6;
 /// The narrowest pass a refused one is halved to.
 const LEAST_TOKENS: usize = 256;
 
-/// The sections brought onto the card ahead of the pass that reads them.
-const BRING_AHEAD: usize = 24;
+/// The live tokens a section is taken to have when a pass's sections are brought onto the
+/// card: a header's two chunks, so that a pass is cut short by what it brought seldom.
+const SECTION_TOKENS: usize = 64;
+
+/// The most sections brought for one pass.
+const BRING_AHEAD: usize = 96;
+
+/// The sections brought onto the card for a pass of `tokens`: it reads no further.
+fn brought(tokens: usize) -> usize {
+    tokens.div_ceil(SECTION_TOKENS).clamp(1, BRING_AHEAD)
+}
 
 /// The sections one slot's range still wants read, and the pass of them aboard a wave.
 pub(super) struct HeadJob {
@@ -252,13 +261,14 @@ impl Scheduler {
             self.fork_trunk(&mut job.lane)?;
             let ahead: Vec<SectionId> = job.lane.sections[job.lane.read..]
                 .iter()
-                .take(BRING_AHEAD)
+                .take(brought(*left))
                 .map(|p| p.id)
                 .collect();
             let began = Instant::now();
             self.bring_hot(&job.lane.conversation, &ahead)?;
             job.lane.times.since(ReadPart::Lift, began);
-            let riding = self.board(&mut job.lane, left, first)?;
+            let upto = job.lane.read + ahead.len();
+            let riding = self.board(&mut job.lane, left, first, upto)?;
             if riding.is_empty() {
                 return Ok(());
             }
@@ -556,6 +566,16 @@ mod tests {
         assert_eq!(s.heads_aboard().0, [seq], "no wave took it: aboard still");
         s.heads_rode();
         assert_eq!(s.heads_aboard(), (vec![], vec![]));
+    }
+
+    /// **A pass reads no section it did not bring**: a full one's 96, a step's 16, and one
+    /// at the least.
+    #[test]
+    fn a_pass_brings_what_it_can_read() {
+        assert_eq!(
+            [0, 64, 65, 1024, 6144, 9000].map(brought),
+            [1, 1, 2, 16, 96, 96]
+        );
     }
 
     /// A slot retired while its heads ride keeps neither job nor run.

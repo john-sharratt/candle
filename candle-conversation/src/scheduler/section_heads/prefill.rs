@@ -70,16 +70,17 @@ pub(super) struct Lane {
 }
 
 impl Scheduler {
-    /// The next of `lane`'s sections the pass takes, `left` the tokens it has room
-    /// for: the first of an empty pass (`first`) whatever its size.
+    /// The next of `lane`'s sections the pass takes, before its `upto`th, `left` the
+    /// tokens it has room for: the first of an empty pass (`first`) whatever its size.
     pub(super) fn board(
         &self,
         lane: &mut Lane,
         left: &mut usize,
         mut first: bool,
+        upto: usize,
     ) -> Result<Vec<Riding>, Unmade> {
         let mut out: Vec<Riding> = Vec::new();
-        let stop = lane.trunk.unwrap_or(lane.sections.len());
+        let stop = lane.trunk.unwrap_or(usize::MAX).min(upto);
         while let Some(placed) = lane.sections[..stop].get(lane.read).cloned() {
             let ids = lane.conversation.read().section_tokens_of(placed.id);
             let stored = sealed_of(&lane.conversation, placed.id)?;
