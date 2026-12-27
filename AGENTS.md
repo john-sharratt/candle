@@ -375,6 +375,9 @@ walks the narrowing itself — add another `on_bad` callback and let them compou
 
 ## Delegating to zend
 
+This section is for an agent outside zend, reaching it over MCP. Zen, and any
+worker zend runs, does the work itself.
+
 When the zend MCP connector is attached (`docs/claude_zend_gateway.md`), the
 default is to delegate, through the skills in `skills/` (`zend-thread` first):
 

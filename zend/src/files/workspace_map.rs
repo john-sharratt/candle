@@ -1,16 +1,17 @@
 //! The workspace map: the section of the system prompt just ahead of the
 //! knowledge base (`workspace_map` in `projection.yaml`) that names each
-//! repository the workspace holds, what it is, and its main files — the seed's
-//! anchor documents (`docs/placed_section_layout.md` §3.5h).
+//! repository the workspace holds, what it is, its main files — the seed's
+//! anchor documents — and its crates (`docs/placed_section_layout.md` §3.5h).
 //!
-//! The knowledge base places several repositories' READMEs and AGENTS files
-//! side by side, each fenced by its path, and nothing said which repository
-//! was which: a tour of `candle` (2026-12-18) took battle-cities' documents
-//! for candle's, asked candle for `docs/architecture.md` and `crates/sim/`, and
-//! described one project made of both. The map says it once, before any file,
-//! and says that a file speaks for its own repository alone: with the map but
-//! not that, a tour (2026-12-22) still read battle-cities' folder map against
-//! candle's tree and called it stale.
+//! The knowledge base places several repositories' documents side by side, and
+//! a document that lists its own project's parts says nothing of whose they
+//! are where it is quoted. The map says once, before any file, that a file
+//! speaks for its own repository alone, and which crates each holds: a crate a
+//! document names belongs to the repository whose line has it. Every query
+//! attends it whole (`pin: true` in `projection.yaml`).
+//!
+//! This module names no repository's paths: it is a file of the knowledge base
+//! itself, and an example of a mistaken one reads there as evidence for it.
 //!
 //! It names no tool, since a turn with none reads it too: saying how "a file
 //! tool" names a file, it had such a turn reach for one. How a file tool takes
@@ -21,6 +22,8 @@
 //! then, and its slot keeps the knowledge base where it stands. The members
 //! are addressed behind their recorded frame (§3.5g), so the map's text never
 //! readdresses a file.
+
+use std::collections::BTreeMap;
 
 use candle_conversation::files::MandatoryFiles;
 use zend_vfs::vfs::Tree;
@@ -42,6 +45,8 @@ pub struct MapEntry {
     pub about: Option<String>,
     /// Its main files, by their path in it.
     pub files: Vec<String>,
+    /// Its crates ([`crates`]).
+    pub crates: Vec<String>,
 }
 
 /// The map of `repos`, each with the seed's anchor documents of it.
@@ -49,11 +54,11 @@ pub fn text(repos: &[RepoBranches], seed: &MandatoryFiles) -> String {
     let entries: Vec<MapEntry> = repos
         .iter()
         .map(|repo| {
-            let about = match readme(repo) {
-                Ok(text) => text.as_deref().and_then(about),
+            let (about, crates) = match root(repo) {
+                Ok((readme, crates)) => (readme.as_deref().and_then(about), crates),
                 Err(e) => {
-                    tracing::warn!(repo = %repo.name, "the workspace map reads no README: {e}");
-                    None
+                    tracing::warn!(repo = %repo.name, "the workspace map reads no tree: {e}");
+                    (None, Vec::new())
                 }
             };
             let inside = format!("{}/", repo.name);
@@ -68,6 +73,7 @@ pub fn text(repos: &[RepoBranches], seed: &MandatoryFiles) -> String {
                 name: repo.name.clone(),
                 about,
                 files,
+                crates,
             }
         })
         .collect();
@@ -97,6 +103,9 @@ pub fn render(entries: &[MapEntry]) -> String {
         if !entry.files.is_empty() {
             let files: Vec<String> = entry.files.iter().map(|f| format!("`{f}`")).collect();
             out.push_str(&format!("\n  Main files: {}.", files.join(", ")));
+        }
+        if !entry.crates.is_empty() {
+            out.push_str(&format!("\n  Its crates: {}.", entry.crates.join("; ")));
         }
         out.push('\n');
     }
@@ -186,28 +195,61 @@ fn cut(text: &str, chars: usize) -> String {
     format!("{}…", at_word.trim_end_matches([',', ';', ':']))
 }
 
+/// The crates of a repository whose files are `paths`: the folders at its root
+/// that hold a `Cargo.toml`, by name, then each folder that holds several, with
+/// theirs — `crates/ holds client, server`. A folder deeper, or alone in its
+/// folder, is not named: the map is what tells one repository from another, not
+/// an index of either.
+pub fn crates<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut at_root = Vec::new();
+    let mut under: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for folder in paths.filter_map(|p| p.strip_suffix("/Cargo.toml")) {
+        match folder.split_once('/') {
+            None => at_root.push(folder),
+            Some((parent, name)) if !name.contains('/') => {
+                under.entry(parent).or_default().push(name)
+            }
+            Some(_) => {}
+        }
+    }
+    let mut out = Vec::new();
+    if !at_root.is_empty() {
+        out.push(at_root.join(", "));
+    }
+    for (parent, names) in under {
+        // A folder that is a crate is named, whatever examples it holds.
+        if names.len() > 1 && !at_root.contains(&parent) {
+            out.push(format!("{parent}/ holds {}", names.join(", ")));
+        }
+    }
+    out
+}
+
 /// The README at `repo`'s root on its default branch, matched as the seed
-/// matches it; `None` when it has none.
-fn readme(repo: &RepoBranches) -> Result<Option<String>, GitError> {
+/// matches it, `None` when it has none; and its crates.
+fn root(repo: &RepoBranches) -> Result<(Option<String>, Vec<String>), GitError> {
+    let none = (None, Vec::new());
     let Some(tip) = repo.tips.first() else {
-        return Ok(None);
+        return Ok(none);
     };
     let rev = Rev::Oid(tip.tip.clone());
     let blobs = repo.repo.blobs();
     let Some((_, tree_id)) = blobs.commit_of(&rev)? else {
-        return Ok(None);
+        return Ok(none);
     };
     let tree = Tree::read(&repo.repo, &tree_id)?;
+    let crates = crates(tree.files().map(|(path, _, _)| path));
     let Some((path, _, _)) = tree
         .children("")
         .into_iter()
         .find(|(path, _, is_dir)| !is_dir && path.eq_ignore_ascii_case("README.md"))
     else {
-        return Ok(None);
+        return Ok((None, crates));
     };
-    Ok(blobs
+    let text = blobs
         .read_at(&rev, &RepoPath::parse(&path)?)?
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()))
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    Ok((text, crates))
 }
 
 #[cfg(test)]
@@ -260,8 +302,33 @@ mod tests {
         assert_eq!(cut("short", 9), "short");
     }
 
-    /// **The map names each repository, what it is and its main files**, and
-    /// no tool.
+    /// **A repository's crates are the folders its manifests stand in**: those
+    /// at its root by name, a folder of several with what it holds, and none of
+    /// a crate's own examples, a lone patch or anything deeper.
+    #[test]
+    fn a_repositorys_crates_are_where_its_manifests_stand() {
+        let paths = [
+            "Cargo.toml",
+            "README.md",
+            "core/Cargo.toml",
+            "core/src/lib.rs",
+            "nn/Cargo.toml",
+            "nn/bert/Cargo.toml",
+            "nn/yolo/Cargo.toml",
+            "crates/client/Cargo.toml",
+            "crates/server/Cargo.toml",
+            "crates/server/fuzz/Cargo.toml",
+            "patches/one/Cargo.toml",
+        ];
+        assert_eq!(
+            crates(paths.into_iter()),
+            ["core, nn", "crates/ holds client, server"]
+        );
+        assert!(crates(["README.md"].into_iter()).is_empty());
+    }
+
+    /// **The map names each repository, what it is, its main files and its
+    /// crates**, and no tool.
     #[test]
     fn the_map_names_each_repository_and_its_main_files() {
         let entries = vec![
@@ -269,11 +336,13 @@ mod tests {
                 name: "candle".into(),
                 about: Some("One Card, One Stack".into()),
                 files: vec!["README.md".into(), "AGENTS.md".into()],
+                crates: vec!["core, nn".into(), "crates/ holds client, server".into()],
             },
             MapEntry {
                 name: "journals".into(),
                 about: None,
                 files: Vec::new(),
+                crates: Vec::new(),
             },
         ];
         assert_eq!(
@@ -282,7 +351,7 @@ mod tests {
              path is relative to its repository. A file speaks only for its own repository: what \
              it says a project is, holds or runs is true there and nowhere else, so files that \
              seem to disagree may simply describe different repositories.\n\n- `candle`: One Card, One Stack\n  Main files: \
-             `README.md`, `AGENTS.md`.\n- `journals`\n"
+             `README.md`, `AGENTS.md`.\n  Its crates: core, nn; crates/ holds client, server.\n- `journals`\n"
         );
         assert!(render(&entries[..1]).contains("holds one repository,"));
         assert_eq!(render(&[]), "");

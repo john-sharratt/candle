@@ -156,7 +156,7 @@ impl ProbeCtx {
         &self,
         windows: &[Captured],
         asked: &[Asked],
-        reads: impl Fn(&str) -> bool,
+        reads: impl Fn(&str) -> bool + Sync,
     ) -> crate::Result<SelectionReport> {
         let params = active_params().ok_or_else(|| {
             ConversationError::Channel("replay: no signature parameters published".into())

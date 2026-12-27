@@ -44,7 +44,7 @@ use super::reverse::ReverseShape;
 use crate::conversation::lock_ranking::{kb_depth, kb_file_path};
 use crate::error::ConversationError;
 use crate::files::member_name;
-use crate::persistence::streams::StreamDecl;
+use crate::persistence::streams::{StreamDecl, StreamId};
 use crate::projection::Conversation;
 use crate::provenance::gallery_arena::{
     ForwardScan, GalleryArena, HeldLockTurn, Keep, LockScores, LockTurn, ReverseScan, ReverseStage,
@@ -389,8 +389,8 @@ pub struct KbPool {
 
 impl KbPool {
     /// Keep only the sections of the files `keep` takes, by their path.
-    pub fn retain_files(&mut self, keep: impl Fn(&str) -> bool) {
-        let kept: Vec<bool> = self.paths.iter().map(|p| keep(p)).collect();
+    pub fn retain_files(&mut self, keep: impl Fn(&str) -> bool + Sync) {
+        let kept: Vec<bool> = self.paths.par_iter().map(|p| keep(p)).collect();
         let mut at = kept.iter();
         self.turns.retain(|_| *at.next().unwrap_or(&false));
         let mut at = kept.iter();
@@ -406,7 +406,7 @@ impl KbPool {
 /// [`UNTYPED`] — every path when none are declared.
 pub fn path_types(paths: &[String], declared: Option<&TypeShares>) -> Vec<u32> {
     paths
-        .iter()
+        .par_iter()
         .map(|p| {
             declared
                 .and_then(|t| t.classify(p))
@@ -474,24 +474,32 @@ impl Conversation {
         let types: Vec<u32> = declared
             .map(|t| t.per_mille().into_iter().map(u32::from).collect())
             .unwrap_or_default();
-        let (turns, (paths, names)): (Vec<HeldLockTurn>, (Vec<String>, Vec<String>)) = view
+        let members: Vec<(StreamId, &str)> = view
             .all_streams()
-            .filter_map(|(sid, e)| {
-                let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {
-                    return None;
-                };
-                if !recorded.contains(&sid) {
-                    return None;
+            .filter_map(|(sid, e)| match e.decl.as_ref() {
+                Some(StreamDecl::PromptSection(d)) if recorded.contains(&sid) => {
+                    Some((sid, d.debug_name.as_str()))
                 }
-                let path = kb_file_path(&d.debug_name)?.to_string();
-                let name = member_name(&d.debug_name)?.to_string();
+                _ => None,
+            })
+            .collect();
+        // A question waits for this before its first word, and a section's
+        // window is read by walking its chunks: each on a thread of the pool,
+        // in the streams' order.
+        let held: Vec<(HeldLockTurn, (String, String))> = members
+            .par_iter()
+            .filter_map(|&(sid, debug_name)| {
+                let path = kb_file_path(debug_name)?.to_string();
+                let name = member_name(debug_name)?.to_string();
                 if max_depth.is_some_and(|m| kb_depth(&path) > m) {
                     return None;
                 }
                 let window = view.readable_sig_window(sid)?;
                 Some((HeldLockTurn { sid, window }, (path, name)))
             })
-            .unzip();
+            .collect();
+        let (turns, (paths, names)): (Vec<HeldLockTurn>, (Vec<String>, Vec<String>)) =
+            held.into_iter().unzip();
         let section_types = path_types(&paths, declared);
         KbPool {
             turns,
@@ -902,7 +910,6 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::persistence::streams::StreamId;
     use crate::provenance::sig_v2::fixtures::{probe, record, window};
 
     /// **Questions go in launches of as many as fit**: rows 40, 50, 30 and
