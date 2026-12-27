@@ -10,6 +10,11 @@
 //! an hour, six hours, a day, then a week — and the count is remembered for
 //! thirty days past the last ban's end.
 //!
+//! **A client is two at the door** ([`Side`]): the visitor, and what other
+//! sites' pages make its browser ask for. Each earns its own bans. The visitor's
+//! ban holds for both; one its cross-site requests earned holds for those alone,
+//! so a page that embeds a trap cannot get its readers banned.
+//!
 //! The list is kept in a file the operator may also edit
 //! (`secrets/bans.json` beside the gateway's config): `blocks` are CIDR blocks
 //! banned until removed, `fingerprints` JA4 or JA4H fingerprints banned until
@@ -74,6 +79,14 @@ impl Key {
     }
 }
 
+/// Which of a client's requests: the ones it made, or the ones its browser says
+/// another site's page did (`Sec-Fetch-Site: cross-site`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    Direct,
+    CrossSite,
+}
+
 /// One automatic ban: until when (Unix seconds), why, and the how-many-th it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ban {
@@ -81,6 +94,9 @@ pub struct Ban {
     pub until: u64,
     pub reason: String,
     pub strikes: u32,
+    /// Whether it holds for the client's cross-site requests alone.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cross_site: bool,
 }
 
 /// A client refused at the door: why, and whether it is deceived rather than
@@ -112,7 +128,7 @@ pub struct BanFile {
 
 #[derive(Default)]
 struct State {
-    bans: HashMap<Key, (u64, String, u32)>,
+    bans: HashMap<(Key, Side), (u64, String, u32)>,
     blocks: Vec<(Cidr, String)>,
     fingerprints: HashMap<String, String>,
     /// Whether a ban was added since the file was last written.
@@ -173,7 +189,12 @@ impl Bans {
         }
         for b in f.bans {
             if let Some(k) = Key::parse(&b.key) {
-                s.bans.insert(k, (b.until, b.reason, b.strikes));
+                let side = if b.cross_site {
+                    Side::CrossSite
+                } else {
+                    Side::Direct
+                };
+                s.bans.insert((k, side), (b.until, b.reason, b.strikes));
             }
         }
     }
@@ -182,18 +203,35 @@ impl Bans {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Why `ip` or one of `fingerprints` is refused at `now`, if it is, and
+    /// Why a request of `ip`'s `side`, or one with any of `fingerprints`, is
+    /// refused at `now`, if it is: a direct ban holds for both sides. And
     /// whether that is a ban the deception answers (`deception::DECEIVED_FOR`;
     /// a block or fingerprint banned by hand always is).
-    pub fn refused(&self, ip: IpAddr, fingerprints: &[&str], now: u64) -> Option<Barred> {
+    pub fn refused(
+        &self,
+        ip: IpAddr,
+        side: Side,
+        fingerprints: &[&str],
+        now: u64,
+    ) -> Option<Barred> {
         let s = self.lock();
-        if let Some((until, reason, _)) = s.bans.get(&Key::of(ip)) {
-            if *until > now {
-                return Some(Barred {
-                    why: format!("banned until {until}: {reason}"),
-                    deceive: DECEIVED_FOR.contains(&reason.as_str()),
-                });
-            }
+        let key = Key::of(ip);
+        let held = |side| {
+            s.bans
+                .get(&(key, side))
+                .filter(|(until, _, _)| *until > now)
+        };
+        let own = match side {
+            Side::Direct => None,
+            Side::CrossSite => held(side).map(|b| (b, "cross-site banned")),
+        };
+        if let Some(((until, reason, _), banned)) =
+            held(Side::Direct).map(|b| (b, "banned")).or(own)
+        {
+            return Some(Barred {
+                why: format!("{banned} until {until}: {reason}"),
+                deceive: DECEIVED_FOR.contains(&reason.as_str()),
+            });
         }
         if let Some((_, reason)) = s.blocks.iter().find(|(c, _)| c.contains(ip)) {
             return Some(Barred {
@@ -210,8 +248,8 @@ impl Bans {
             })
     }
 
-    /// Ban `ip` at `now` for `reason`, for the next rung of its ladder; the
-    /// ban's length in seconds, or `None` when `ip` is banned already.
+    /// Ban `ip`'s `side` at `now` for `reason`, for the next rung of that side's
+    /// ladder; the ban's length in seconds, or `None` when it is banned already.
     ///
     /// **A ban in force is one offense, not a strike more.** A banned client
     /// is stopped at the door, so an offense earned while its ban is in force
@@ -224,8 +262,8 @@ impl Bans {
     /// The file is written by [`Bans::keep`], off the request path: a flood
     /// of bans renders the list once a tick, not once each under the lock
     /// every request takes.
-    pub fn ban(&self, ip: IpAddr, reason: &str, now: u64) -> Option<u64> {
-        let key = Key::of(ip);
+    pub fn ban(&self, ip: IpAddr, side: Side, reason: &str, now: u64) -> Option<u64> {
+        let key = (Key::of(ip), side);
         let mut s = self.lock();
         let held = s.bans.get(&key);
         if held.is_some_and(|(until, _, _)| *until > now) {
@@ -279,14 +317,15 @@ fn render(s: &State) -> String {
     let mut bans: Vec<Ban> = s
         .bans
         .iter()
-        .map(|(k, (until, reason, strikes))| Ban {
+        .map(|((k, side), (until, reason, strikes))| Ban {
             key: k.spelled(),
             until: *until,
             reason: reason.clone(),
             strikes: *strikes,
+            cross_site: *side == Side::CrossSite,
         })
         .collect();
-    bans.sort_by(|a, b| a.key.cmp(&b.key));
+    bans.sort_by(|a, b| (&a.key, a.cross_site).cmp(&(&b.key, b.cross_site)));
     // The hand-written blocks and fingerprints are written back as they were
     // read, so a ban the gateway adds never loses one the operator wrote.
     let blocks = s
@@ -342,20 +381,28 @@ mod tests {
     #[test]
     fn an_ipv6_client_is_banned_by_its_64() {
         let bans = Bans::in_memory();
-        bans.ban(ip("2001:db8:1:2::5"), "scan", 1_000);
+        bans.ban(ip("2001:db8:1:2::5"), Side::Direct, "scan", 1_000);
         assert!(bans
-            .refused(ip("2001:db8:1:2:ffff::9"), &[], 1_001)
+            .refused(ip("2001:db8:1:2:ffff::9"), Side::Direct, &[], 1_001)
             .is_some());
-        assert!(bans.refused(ip("2001:db8:1:3::5"), &[], 1_001).is_none());
+        assert!(bans
+            .refused(ip("2001:db8:1:3::5"), Side::Direct, &[], 1_001)
+            .is_none());
     }
 
     #[test]
     fn an_ipv4_client_is_banned_by_its_address_mapped_or_not() {
         let bans = Bans::in_memory();
-        bans.ban(ip("203.0.113.9"), "scan", 1_000);
-        assert!(bans.refused(ip("203.0.113.9"), &[], 1_001).is_some());
-        assert!(bans.refused(ip("::ffff:203.0.113.9"), &[], 1_001).is_some());
-        assert!(bans.refused(ip("203.0.113.10"), &[], 1_001).is_none());
+        bans.ban(ip("203.0.113.9"), Side::Direct, "scan", 1_000);
+        assert!(bans
+            .refused(ip("203.0.113.9"), Side::Direct, &[], 1_001)
+            .is_some());
+        assert!(bans
+            .refused(ip("::ffff:203.0.113.9"), Side::Direct, &[], 1_001)
+            .is_some());
+        assert!(bans
+            .refused(ip("203.0.113.10"), Side::Direct, &[], 1_001)
+            .is_none());
     }
 
     /// An hour, then six, then a day, then a week; a ban ends when it says.
@@ -363,13 +410,19 @@ mod tests {
     fn bans_escalate_and_end() {
         let bans = Bans::in_memory();
         let who = ip("198.51.100.7");
-        assert_eq!(bans.ban(who, "a", 0), Some(3_600));
-        assert!(bans.refused(who, &[], 3_599).is_some());
-        assert!(bans.refused(who, &[], 3_600).is_none());
-        assert_eq!(bans.ban(who, "b", 4_000), Some(6 * 3_600));
-        assert_eq!(bans.ban(who, "c", 30_000), Some(24 * 3_600));
-        assert_eq!(bans.ban(who, "d", 200_000), Some(7 * 24 * 3_600));
-        assert_eq!(bans.ban(who, "e", 900_000), Some(7 * 24 * 3_600));
+        assert_eq!(bans.ban(who, Side::Direct, "a", 0), Some(3_600));
+        assert!(bans.refused(who, Side::Direct, &[], 3_599).is_some());
+        assert!(bans.refused(who, Side::Direct, &[], 3_600).is_none());
+        assert_eq!(bans.ban(who, Side::Direct, "b", 4_000), Some(6 * 3_600));
+        assert_eq!(bans.ban(who, Side::Direct, "c", 30_000), Some(24 * 3_600));
+        assert_eq!(
+            bans.ban(who, Side::Direct, "d", 200_000),
+            Some(7 * 24 * 3_600)
+        );
+        assert_eq!(
+            bans.ban(who, Side::Direct, "e", 900_000),
+            Some(7 * 24 * 3_600)
+        );
     }
 
     /// **One burst is one ban.** On 2026-12-19 at 10:59:31Z a WordPress
@@ -386,23 +439,70 @@ mod tests {
         let bans = Bans::kept_in(file.clone());
         let who = ip("198.51.100.114");
         let first = 1_797_677_971;
-        assert_eq!(bans.ban(who, "honeypot", first), Some(3_600));
+        assert_eq!(bans.ban(who, Side::Direct, "honeypot", first), Some(3_600));
         bans.keep(first);
         let kept = std::fs::read_to_string(&file).unwrap();
         assert_eq!(
             kept,
             "{\n  \"blocks\": [],\n  \"fingerprints\": [],\n  \"bans\": [\n    {\n      \"key\": \"198.51.100.114\",\n      \"until\": 1797681571,\n      \"reason\": \"honeypot\",\n      \"strikes\": 1\n    }\n  ]\n}"
         );
-        assert_eq!(bans.ban(who, "honeypot", first), None, "same instant");
-        assert_eq!(bans.ban(who, "rule", first + 3_599), None, "last second");
+        assert_eq!(
+            bans.ban(who, Side::Direct, "honeypot", first),
+            None,
+            "same instant"
+        );
+        assert_eq!(
+            bans.ban(who, Side::Direct, "rule", first + 3_599),
+            None,
+            "last second"
+        );
         std::fs::remove_file(&file).unwrap();
         bans.keep(first + 3_599);
         assert!(!file.exists(), "nothing changed, nothing written");
         assert_eq!(
-            bans.refused(who, &[], first + 3_599).map(|b| b.why),
+            bans.refused(who, Side::Direct, &[], first + 3_599)
+                .map(|b| b.why),
             Some("banned until 1797681571: honeypot".to_string())
         );
-        assert_eq!(bans.ban(who, "honeypot", first + 3_600), Some(6 * 3_600));
+        assert_eq!(
+            bans.ban(who, Side::Direct, "honeypot", first + 3_600),
+            Some(6 * 3_600)
+        );
+    }
+
+    /// **A cross-site ban holds for cross-site requests alone, and a direct ban
+    /// for both**; each side climbs its own ladder, and the file keeps them
+    /// apart.
+    #[test]
+    fn a_cross_site_ban_leaves_the_visitor_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bans.json");
+        let bans = Bans::kept_in(file.clone());
+        let who = ip("198.51.100.8");
+        assert_eq!(bans.ban(who, Side::CrossSite, "honeypot", 0), Some(3_600));
+        bans.keep(1);
+        for bans in [&bans, &Bans::kept_in(file)] {
+            assert_eq!(bans.refused(who, Side::Direct, &[], 1), None);
+            assert_eq!(
+                bans.refused(who, Side::CrossSite, &[], 1),
+                Some(Barred {
+                    why: "cross-site banned until 3600: honeypot".to_string(),
+                    deceive: true,
+                })
+            );
+        }
+        assert_eq!(bans.ban(who, Side::Direct, "rule", 10), Some(3_600));
+        for side in [Side::Direct, Side::CrossSite] {
+            assert_eq!(
+                bans.refused(who, side, &[], 11).map(|b| b.why),
+                Some("banned until 3610: rule".to_string())
+            );
+        }
+        assert_eq!(
+            bans.ban(who, Side::CrossSite, "honeypot", 4_000),
+            Some(6 * 3_600)
+        );
+        assert_eq!(bans.refused(who, Side::Direct, &[], 4_001), None);
     }
 
     /// Thirty days past its last ban's end, a client starts again at an hour.
@@ -410,8 +510,11 @@ mod tests {
     fn a_long_quiet_client_starts_again() {
         let bans = Bans::in_memory();
         let who = ip("198.51.100.7");
-        bans.ban(who, "a", 0);
-        assert_eq!(bans.ban(who, "b", 3_600 + REMEMBER_SECS), Some(3_600));
+        bans.ban(who, Side::Direct, "a", 0);
+        assert_eq!(
+            bans.ban(who, Side::Direct, "b", 3_600 + REMEMBER_SECS),
+            Some(3_600)
+        );
     }
 
     /// Hand-written blocks of either family and fingerprints are refused; the
@@ -428,24 +531,42 @@ mod tests {
         )
         .unwrap();
         let bans = Bans::kept_in(file.clone());
-        assert!(bans.refused(ip("192.0.2.200"), &[], 0).is_some());
-        assert!(bans.refused(ip("2001:db8:ff:1::1"), &[], 0).is_some());
-        assert!(bans.refused(ip("203.0.113.77"), &[], 0).is_some());
-        assert!(bans.refused(ip("203.0.113.78"), &[], 0).is_none());
+        assert!(bans
+            .refused(ip("192.0.2.200"), Side::Direct, &[], 0)
+            .is_some());
+        assert!(bans
+            .refused(ip("2001:db8:ff:1::1"), Side::Direct, &[], 0)
+            .is_some());
+        assert!(bans
+            .refused(ip("203.0.113.77"), Side::Direct, &[], 0)
+            .is_some());
+        assert!(bans
+            .refused(ip("203.0.113.78"), Side::Direct, &[], 0)
+            .is_none());
         assert!(bans
             .refused(
                 ip("198.51.100.1"),
+                Side::Direct,
                 &["t13d1516h2_8daaf6152771_e5627efa2ab1"],
                 0
             )
             .is_some());
-        bans.ban(ip("198.51.100.1"), "honeypot", 10);
+        bans.ban(ip("198.51.100.1"), Side::Direct, "honeypot", 10);
         bans.keep(10);
         let again = Bans::kept_in(file.clone());
-        assert!(again.refused(ip("198.51.100.1"), &[], 11).is_some());
-        assert!(again.refused(ip("192.0.2.1"), &[], 11).is_some());
         assert!(again
-            .refused(ip("1.1.1.1"), &["t13d1516h2_8daaf6152771_e5627efa2ab1"], 11)
+            .refused(ip("198.51.100.1"), Side::Direct, &[], 11)
+            .is_some());
+        assert!(again
+            .refused(ip("192.0.2.1"), Side::Direct, &[], 11)
+            .is_some());
+        assert!(again
+            .refused(
+                ip("1.1.1.1"),
+                Side::Direct,
+                &["t13d1516h2_8daaf6152771_e5627efa2ab1"],
+                11
+            )
             .is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -469,9 +590,9 @@ mod tests {
         .enumerate()
         {
             let who = ip(&format!("198.51.100.{n}"));
-            bans.ban(who, reason, 0);
+            bans.ban(who, Side::Direct, reason, 0);
             assert_eq!(
-                bans.refused(who, &[], 1).map(|b| b.deceive),
+                bans.refused(who, Side::Direct, &[], 1).map(|b| b.deceive),
                 Some(deceived),
                 "{reason}"
             );
@@ -482,7 +603,9 @@ mod tests {
         std::fs::write(&file, r#"{"blocks":[{"value":"192.0.2.0/24"}]}"#).unwrap();
         let by_hand = Bans::kept_in(file);
         assert_eq!(
-            by_hand.refused(ip("192.0.2.5"), &[], 0).map(|b| b.deceive),
+            by_hand
+                .refused(ip("192.0.2.5"), Side::Direct, &[], 0)
+                .map(|b| b.deceive),
             Some(true)
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -498,8 +621,13 @@ mod tests {
         let bans = Bans::kept_in(file.clone());
         bans.keep(0);
         assert!(!file.exists(), "nothing changed, nothing written");
-        bans.ban(ip("198.51.100.2"), "honeypot", 0);
-        bans.ban(ip("198.51.100.3"), "honeypot", 3_600 + REMEMBER_SECS);
+        bans.ban(ip("198.51.100.2"), Side::Direct, "honeypot", 0);
+        bans.ban(
+            ip("198.51.100.3"),
+            Side::Direct,
+            "honeypot",
+            3_600 + REMEMBER_SECS,
+        );
         bans.keep(3_600 + REMEMBER_SECS);
         let kept: BanFile = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         let keys: Vec<&str> = kept.bans.iter().map(|b| b.key.as_str()).collect();

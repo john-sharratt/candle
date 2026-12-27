@@ -32,7 +32,7 @@ use candle_conversation::projection::{
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
     AnchorRead, HeadRead, MemberSpec, MembersPrefix, SamplingConfig, SealAs, SealedMember,
-    Sequence, TurnOptions,
+    Sequence, TurnOptions, Twigs,
 };
 use serde::{Deserialize, Serialize};
 
@@ -115,9 +115,9 @@ pub struct Arm {
 /// The anchors an arm reads live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 pub struct Anchors {
-    /// The fences of the parts of at least this many tokens; absent, none.
+    /// What is read of the parts' fences; absent, none.
     #[serde(default)]
-    pub twigs: Option<u16>,
+    pub twigs: Option<Twigs>,
     /// The stored rows between the anchors stand ahead of the next one.
     #[serde(default)]
     pub bodies: bool,

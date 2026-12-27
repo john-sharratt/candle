@@ -187,6 +187,10 @@ fixes) and holds that card's admission while it runs.
   busy one that does not — then the lowest `pictures`, then the lower node.
   With the table above, a picture goes to WhiteWorld while BlackWorld answers
   conversations.
+- **Work nobody follows is stalled, not waited for**: a zend request on any route
+  but a conversation's turn — a measurement, a job (`Unit::Unfollowed`). A draw goes
+  onto such a card at once, though an idle one goes first. Before, a run of
+  measurements of two minutes each kept every draw the whole bound (2026-12-27).
 - **When every card that may draw it has a turn in flight, the draw waits, and
   holds its card.** The card it would take is **reserved** (`draw_target`): it
   takes no new unit but a draw, the turns already there run to their end, and

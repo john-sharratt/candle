@@ -9,6 +9,7 @@
 //! here it is made on behalf of, so the backend keeps what it holds per
 //! session of ours.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -22,7 +23,7 @@ use mcp_server::refs::DIARY_HEADER;
 use mcp_server::Session;
 use reqwest::StatusCode;
 use serde_json::{json, Value};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use crate::caller::Caller;
 use crate::context;
@@ -36,6 +37,16 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 /// [`PROGRESS_EVERY`], so four of those missed is a backend gone, not a slow
 /// one.
 const IDLE: Duration = Duration::from_secs(4 * PROGRESS_EVERY.as_secs());
+
+/// How long a call may wait to reach its backend. A server on `mcp_server`
+/// answers a call's headers the moment it has the call, so a call without
+/// them is held by the gateway, which keeps a draw and a conversation turn
+/// for as long as their caller waits while every card is full
+/// (`docs/static_placement.md` §3.4) and says nothing meanwhile.
+const PLACED_WITHIN: Duration = Duration::from_secs(10 * 60);
+
+/// What is told of a call each [`PROGRESS_EVERY`] it waits to be placed.
+const QUEUED: &str = "waiting for room on the card";
 
 /// One backend: what it is called, and the site it is reached at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,6 +310,30 @@ fn refusal(name: &str, status: StatusCode, said: &str) -> String {
     }
 }
 
+/// What `sending` answers, given up after [`PLACED_WITHIN`]; every
+/// [`PROGRESS_EVERY`] without an answer, [`QUEUED`] is told to `step`.
+async fn placed<T>(
+    name: &str,
+    sending: impl Future<Output = T>,
+    step: &(dyn Fn(String) + Sync),
+) -> Result<T, String> {
+    let telling = async {
+        loop {
+            sleep(PROGRESS_EVERY).await;
+            step(QUEUED.to_string());
+        }
+    };
+    tokio::select! {
+        sent = timeout(PLACED_WITHIN, sending) => sent.map_err(|_| {
+            format!(
+                "{name} had no room for the call in {} minutes — try again later",
+                PLACED_WITHIN.as_secs() / 60
+            )
+        }),
+        never = telling => never,
+    }
+}
+
 /// Send `req` and read its answer — one JSON-RPC response, or an event stream
 /// of progress ending in one — telling each progress message to `step`.
 async fn answer(
@@ -308,9 +343,8 @@ async fn answer(
 ) -> Result<Answered, String> {
     let name = &backend.name;
     let silent = || format!("{name} went silent for {}s", IDLE.as_secs());
-    let res = timeout(IDLE, req.send())
-        .await
-        .map_err(|_| silent())?
+    let res = placed(name, req.send(), step)
+        .await?
         .map_err(|e| format!("{name} could not be reached: {e}"))?;
     let status = res.status();
     let tools_version = res
@@ -367,6 +401,8 @@ async fn answer(
 
 #[cfg(test)]
 mod tests {
+    use std::{future::pending, sync::Mutex};
+
     use mcp_server::Client;
 
     use super::*;
@@ -377,6 +413,24 @@ mod tests {
             sub: "boss".into(),
             token: "t0k".into(),
         }
+    }
+
+    /// **A queued draw is waited for**: the gateway holds it past [`IDLE`]
+    /// without a word, and the person is told it waits.
+    #[tokio::test(start_paused = true)]
+    async fn a_call_the_gateway_holds_is_waited_for_and_told_of() {
+        let told = Mutex::new(Vec::new());
+        let step = |line: String| told.lock().unwrap().push(line);
+        let held = async {
+            sleep(Duration::from_secs(100)).await;
+            7
+        };
+        assert_eq!(placed("bot", held, &step).await, Ok(7));
+        assert_eq!(*told.lock().unwrap(), vec![QUEUED; 6]);
+        assert_eq!(
+            placed("bot", pending::<()>(), &step).await,
+            Err("bot had no room for the call in 10 minutes — try again later".to_string())
+        );
     }
 
     #[test]

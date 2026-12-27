@@ -39,6 +39,7 @@ fn member(app: &str, node: u64, host: &str, card: u64) -> MemberView {
         silent: false,
         in_flight: 0,
         drawing: 0,
+        unfollowed: 0,
         handed: 0,
         closing: false,
     }
@@ -292,6 +293,43 @@ async fn a_draw_waits_its_bound_then_takes_its_card() {
         Pick::Member(2),
         "past its bound, beside the turn"
     );
+}
+
+/// **A draw does not wait for work nobody follows**: with a measurement on the only
+/// card that reaches it, it is placed there at once, beside it.
+#[tokio::test(start_paused = true)]
+async fn a_draw_goes_ahead_of_a_measurement() {
+    const TRIAL: &str = "/v1/substrate/zend/scaffold-trial";
+    let hub = hub(
+        "m1:\n  conversations: {rank: 1, min: 4}\n  pictures: 1\n",
+        vec![member("zend", 1, "m1", 7), member("npcd", 2, "m1", 7)],
+        1024,
+    );
+    let declared = RouteTable::new(vec![Route::new(&["POST"], TRIAL, Dispatch::Best)]).unwrap();
+    hub.state().registry.routes("zend", 1, declared);
+    let trial = || Placing {
+        route: Some(RouteAt {
+            method: "POST".into(),
+            path: TRIAL.into(),
+        }),
+        ..unit("zend")
+    };
+    let _first = hub.place(trial()).await.expect("room");
+    let asked = tokio::time::Instant::now();
+    let drew = hub.place(draw(512 * 512)).await.expect("drawn");
+    assert_eq!(drew.pick, Pick::Member(2));
+    assert_eq!(asked.elapsed(), Duration::ZERO);
+    drop(drew);
+    // With a turn beside it, the draw waits for the turn, and only for it.
+    let turn = hub.place(turn()).await.expect("room");
+    let drawing = tokio::spawn({
+        let hub = Arc::clone(&hub);
+        async move { hub.place(draw(512 * 512)).await }
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!drawing.is_finished(), "a turn is in flight");
+    drop(turn);
+    assert_eq!(drawing.await.unwrap().expect("drawn").pick, Pick::Member(2));
 }
 
 /// **A draw only one card reaches waits for that card's turns to end, and

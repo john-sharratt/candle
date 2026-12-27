@@ -175,6 +175,15 @@ something on a call's stream at least every 15 s. After 60 s with nothing, the
 aggregator gives the call up and answers an error, rather than holding the
 client on keep-alives of its own.
 
+**A call not yet answered at all is queued, not silent.** The server answers a
+call's headers the moment it has the call. Until then the gateway holds it: a
+draw and a conversation turn wait there for as long as their caller does while
+every card is full (`static_placement.md` §3.4), and a draw takes its card only
+after `RESERVE_FOR`, 60 s. So the aggregator waits ten minutes to be answered
+(`PLACED_WITHIN`), and tells the client every 15 s that the call waits for room
+on the card. Given up after the same 60 s, a draw on a busy card would be left
+just as the gateway placed it, every time.
+
 **One backend down costs none of its tools it was ever listed with.**
 `tools/list` keeps them, as above. A call to a tool whose backend is known goes straight there,
 and a relisting keeps the routes of any backend that did not answer.

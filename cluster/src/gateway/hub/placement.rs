@@ -136,6 +136,7 @@ impl Hub {
                 "routing standing"
             );
         }
+        let unit = Unit::of(app, draw.is_some(), route);
         // A sticky request naming a key nobody here holds, on a route some
         // member's table leaves out, is placed afresh among the members
         // declaring it, as an `Any` one is; once a member holds the key, the
@@ -165,11 +166,9 @@ impl Hub {
                     "placed among the members declaring the route"
                 );
                 let load = match pick {
-                    Pick::Member(node) if !is_errand(dispatch, key, draw) => {
-                        registry.begin(app, node, draw.is_some()).map(|session| {
-                            Load::new(Arc::clone(self), app, node, session, draw.is_some())
-                        })
-                    }
+                    Pick::Member(node) if !is_errand(dispatch, key, draw) => registry
+                        .begin(app, node, unit)
+                        .map(|session| Load::new(Arc::clone(self), app, node, session, unit)),
                     _ => None,
                 };
                 return Picked { pick, load };
@@ -213,8 +212,8 @@ impl Hub {
         ) && !is_errand(dispatch, key, draw);
         let load = match pick {
             Pick::Member(node) if work => registry
-                .begin(app, node, draw.is_some())
-                .map(|session| Load::new(Arc::clone(self), app, node, session, draw.is_some())),
+                .begin(app, node, unit)
+                .map(|session| Load::new(Arc::clone(self), app, node, session, unit)),
             _ => None,
         };
         // **The first live conversation on a card plans the cast at once**

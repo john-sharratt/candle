@@ -27,17 +27,24 @@ const PARTS: [(ReadPart, &str); 5] = [
     (ReadPart::Splice, "splice"),
 ];
 
-/// Each part's time since it was last [taken](Self::take).
+/// Each part's time, and the live tokens read, since it was last
+/// [taken](Self::take).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ReadTimes {
     spent: [Duration; PARTS.len()],
     passes: u32,
+    tokens: usize,
 }
 
 impl ReadTimes {
     /// `part` ran from `since` until now.
     pub(super) fn since(&mut self, part: ReadPart, since: Instant) {
         self.add(part, since.elapsed());
+    }
+
+    /// A pass reads `tokens` live tokens.
+    pub(super) fn tokens(&mut self, tokens: usize) {
+        self.tokens += tokens;
     }
 
     fn add(&mut self, part: ReadPart, took: Duration) {
@@ -53,7 +60,7 @@ impl ReadTimes {
 
 impl fmt::Display for ReadTimes {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "passes={}", self.passes)?;
+        write!(f, "passes={} tokens={}", self.passes, self.tokens)?;
         for (part, name) in PARTS {
             write!(f, " {name}={}", self.spent[part as usize].as_millis())?;
         }
@@ -70,13 +77,15 @@ mod tests {
     #[test]
     fn the_parts_are_summed_and_named() {
         let mut t = ReadTimes::default();
+        t.tokens(40);
+        t.tokens(2);
         t.add(ReadPart::Lift, Duration::from_millis(3));
         t.add(ReadPart::Forward, Duration::from_millis(20));
         t.add(ReadPart::Forward, Duration::from_millis(5));
         t.add(ReadPart::Keep, Duration::from_millis(9));
         assert_eq!(
             t.take().to_string(),
-            "passes=2 lift=3 lay=0 forward=25 keep=9 splice=0"
+            "passes=2 tokens=42 lift=3 lay=0 forward=25 keep=9 splice=0"
         );
         assert_eq!(t, ReadTimes::default());
     }

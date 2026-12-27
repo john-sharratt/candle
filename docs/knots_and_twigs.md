@@ -435,6 +435,44 @@ answer, within 900 or 1,024 tokens.
 What would settle it: 60 cases or more of the crowded set, at the cost §3.4 promises and
 not at this one.
 
+### 8.10 Eighty questions of this design
+
+**[Measured]** (BlackWorld, 2026-12-27, build `dccdeebed`). Eighty new questions of
+§8.9's kinds, each over about 90 to 105 sections of 45 to 50 files, its answer's files
+first in the range and far from the question. The three readings answer each question in
+one request, 1,024 tokens each. *Named* is the share of what was asked for that stands
+anywhere in the reply; *said*, in its answer proper.
+
+| Reading | Named | Said | Cut at the length |
+|---|---:|---:|---:|
+| v3's headers | 58.1% | 35.6% | 37 |
+| Knots over the bodies | 66.2% | 37.5% | 34 |
+| **Knots and twigs of 32 tokens and more** | **84.4%** | **55.6%** | 26 |
+
+| Paired | Named | Better / worse | Said | Better / worse |
+|---|---:|---:|---:|---:|
+| Knots − v3 | +8.1 ± 4.5 | 15 / 8 | +1.9 ± 5.1 | 14 / 12 |
+| **Twigs − v3** | **+26.2 ± 4.7** | **28 / 2** | **+20.0 ± 6.4** | **27 / 8** |
+| Twigs − knots | +18.1 ± 4.6 | 23 / 4 | +18.1 ± 6.6 | 26 / 11 |
+
+The errors are one standard error. **The twigs are what gains.** Their cost was timed on
+two questions of about 90 sections: 13 to 14 s against v3's 2.7 to 3.1 s.
+
+### 8.11 The twig sweep
+
+What a twig costs is its tokens, so the sweep asks which of them earn it. Two dials, in
+the request (`Twigs` in `section_heads/spans.rs`):
+
+| Dial | Values |
+|---|---|
+| **Part** of the fence that is live | `line`, the whole of it · `file`, up to `part=` · `place`, from `part=` · `scope`, the name of what the part holds · `end`, its last token |
+| **Cool-off**: the tokens that pass after a live one before the next twig | 0 · 128 · 256 · 512 · 1,024 |
+
+The parts are swept first, with no cool-off, then the cool-offs over the best one or
+two. Beside them stands a ceiling, every section computed live (`live` past the longest
+section), on a part of the questions. What wins is asked again on questions the sweep
+did not use, and only then on the battery.
+
 ## 9. How it is judged
 
 1. **The rows are right**: `qwen4exp/tests_shared_sweep.rs`, on the released model.

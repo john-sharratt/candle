@@ -789,6 +789,7 @@ pub(super) fn sealed_of(
 #[cfg(test)]
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
+    use super::super::spans::{TwigPart, Twigs};
     use super::*;
 
     /// **Heads read otherwise are other heads**: over one prompt, each reading gives the
@@ -797,13 +798,32 @@ mod tests {
     fn each_reading_has_its_own_heads() {
         let mut keys = HashSet::new();
         let anchors = |twigs, bodies| HeadRead::Anchors(AnchorRead { twigs, bodies });
+        let twigs = Twigs {
+            least: 16,
+            part: TwigPart::Line,
+            cool_off: 0,
+        };
         let reads = [
             HeadRead::Header,
             HeadRead::First(1),
             HeadRead::First(1024),
-            anchors(Some(16), true),
+            anchors(Some(twigs), true),
             anchors(None, true),
-            anchors(Some(16), false),
+            anchors(Some(twigs), false),
+            anchors(
+                Some(Twigs {
+                    part: TwigPart::Scope,
+                    ..twigs
+                }),
+                true,
+            ),
+            anchors(
+                Some(Twigs {
+                    cool_off: 64,
+                    ..twigs
+                }),
+                true,
+            ),
         ];
         for read in reads {
             let root = 7u64.wrapping_add(read.key());
