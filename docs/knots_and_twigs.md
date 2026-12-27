@@ -219,25 +219,24 @@ at its end, live places open, and one pass writes them.
 ### 3.7 Settling
 
 **The longer a range holds something relevant, the better it can read it.** A range that
-settles (`AnchorRead::settles`) opens on its knots alone, and its twigs are read a few
-sections at a time while a turn decodes on it (`section_heads/settle.rs`). What enters
-stands last, so what stays is on the left, and settling goes from there.
+settles (`AnchorRead::settles`) opens on its knots alone. Then a second run reads it with
+its twigs while a turn decodes on it (`section_heads/settle.rs`).
 
-- **A section settles whole**, its knot and its twigs read together in order. Up to 2,048
-  live tokens of consecutive sections settle in one job.
-- **It rides decode steps**, behind every range that opens. No question waits for it. The
-  turn is laid out again when a job lands.
-- **A head is tried once.** One whose section has no twig, or that could not be read, stays
-  as it is until the section leaves.
+- **It goes from the left**, where what stays longest stands: what enters stands last.
+- **It carries its own state from the prompt on**, so every row it reads is the row a
+  range read whole before its turn would have.
+- **What it has read takes the knots' place** a group at a time, 2,048 live tokens, and
+  the turn is laid out again with it.
+- **When it has read every section it is the slot's run.** What entered meanwhile it reads
+  last. What enters later is read on from it at once, with its twigs.
+- **It rides decode steps**, behind every range that opens. No question waits for it.
 - Without the bodies nothing settles: a section would take other positions with its twigs
   than without.
 
-**The state at a place is made again from the rows before it.** A row is read on from the
-recurrent state every live row ahead of it leaves, and a run holds the one at its end
-alone. The recurrence forgets, so a state held elsewhere, read on over the live rows just
-before the place, comes near the one that stood there. The job forks the run with its end
-state, cuts the fork back to some live rows before the sections, and reads on. Those rows
-are read for the state and are not kept.
+**A state can be made again near a place, not at it.** A row is read on from the recurrent
+state every live row ahead of it leaves, and a run holds the one at its end alone. The
+recurrence forgets, so a state held elsewhere, read on over the live rows just before the
+place, comes near the one that stood there.
 
 **[Measured]** (BlackWorld, the released model, `qwen4exp/tests_shared_sweep.rs`, 137 rows
 of 96 tokens in 71,168). How far the rows read after the place are from the run's own, as
@@ -248,19 +247,17 @@ a share of them. Rows as they were sealed are 54% away.
 | 0 | 47% | 37% | 25% |
 | 96 | 46% | 33% | 21% |
 | 288 | 40% | 30% | 20% |
-| 768 | 39% | 26% | **18%** |
-| 1,536 | 36% | **22%** | 16% |
+| 768 | 39% | 26% | 18% |
+| 1,536 | 36% | 22% | 16% |
 | 3,072 | 32% | 20% | 16% |
 | 6,144 | 27% | 18% | 15% |
 
-It is not exact at any length. 768 tokens from the run's end are used, and 1,536 from the
-prompt's end where the run is lost: past them a doubling buys two points or less.
-
-**A run lost is laid again, not read again.** Its live rows are held, so they are laid
-as they are and only the last 1,536 tokens of them are read, for the state.
-
-Whether a range that settles answers as well as one read whole is asked in the harness
-(§8.7) before anything opens so.
+**Rows that are right are not replaced by ones that are near.** Settled a few sections at a
+time, each from a state made again over 768 tokens, a range answered 34.5% of 42 questions,
+its knots alone 47.6% (−13.1 ± 9.2 points) and the same twigs read before the turn began
+54.8% (−20.2 ± 8.7). So the run that settles carries its state, and a state is made again
+in one place: a run lost over the bodies. Its live rows are held and laid as they are, and
+the last 1,536 tokens of them are read again for the state what enters next is read on from.
 
 ## 4. When
 
@@ -269,7 +266,7 @@ Whether a range that settles answers as well as one read whole is asked in the h
 | A range opens | every knot and twig in it, one prefill, less what the trunk has read |
 | A section enters | its knot and its twigs, on the run, in the turn's next steps |
 | A section leaves | nothing |
-| A turn decodes on a range that settles | the next sections' knots and twigs, and 768 live tokens before them (§3.7) |
+| A turn decodes on a range that settles | the next sections' knots and twigs, on a run of their own (§3.7) |
 | A run is lost | the last 1,536 live tokens it held, for the state (§3.7) |
 
 **[E]** for a range of 60 sections, a 200-token knot and six fences of 40 tokens each:
@@ -565,6 +562,10 @@ and more, 42 to 44 questions an arm, so an arm is good to about 9 points. Live t
 
 The file's path is what earns it: `file` reads as well as the whole line for three fifths
 of its tokens.
+
+Asked again of the same 42 questions, `file` said 54.8% and knots 47.6%, and named 71.4%
+and 75.0%. So what a run of 42 says of two arms moves by ten points and more, and what a
+twig is worth is for the questions the sweep did not use.
 
 ## 9. How it is judged
 

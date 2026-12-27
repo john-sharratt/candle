@@ -94,8 +94,13 @@ impl HeadRead {
         }
     }
 
-    /// How a section of it is read as it settles.
-    pub(super) fn settling(self) -> HeadRead {
+    /// Whether its sections are read with their twigs.
+    pub(super) fn has_twigs(self) -> bool {
+        matches!(self, HeadRead::Anchors(read) if read.twigs.is_some())
+    }
+
+    /// How it is read once it has opened: with its twigs.
+    pub(super) fn whole(self) -> HeadRead {
         match self {
             HeadRead::Anchors(read) => HeadRead::Anchors(AnchorRead {
                 settles: false,
@@ -365,10 +370,10 @@ impl Scheduler {
         root: &HeadRoot,
         placed: &[Placed],
     ) -> Result<Option<Lane>, Unmade> {
-        let lane = |run, sections, heads, trunk| Lane {
+        let lane = |run, read_as, sections, heads, trunk| Lane {
             run,
             conversation: conversation.clone(),
-            read_as: root.read.opening(),
+            read_as,
             sections,
             heads,
             read: 0,
@@ -385,6 +390,7 @@ impl Scheduler {
                 let entered = placed.iter().filter(|p| p.held.is_none()).cloned();
                 return Ok(Some(lane(
                     run,
+                    root.read.whole(),
                     entered.collect(),
                     PlacedHeads::default(),
                     None,
@@ -430,6 +436,7 @@ impl Scheduler {
             }
             return Ok(Some(lane(
                 run,
+                root.read.whole(),
                 placed[laid..].to_vec(),
                 PlacedHeads::default(),
                 None,
@@ -443,6 +450,7 @@ impl Scheduler {
         let common = placed.iter().take_while(|p| p.mandatory).count();
         Ok(Some(lane(
             run,
+            root.read.opening(),
             placed[start..].to_vec(),
             heads,
             (common > start).then(|| common - start),
@@ -536,7 +544,7 @@ impl Scheduler {
     }
 
     /// Another run that has read what `of` has, on a sequence of its own.
-    pub(super) fn fork_run(&mut self, of: Run) -> Result<Run, Unmade> {
+    fn fork_run(&mut self, of: Run) -> Result<Run, Unmade> {
         let seq = of.seq;
         let blocks = self.session.sequence_block_count(seq.0).unwrap_or(0);
         let view = self.session.create_view_sequence(seq.0, &[(0, blocks)])?;
@@ -755,7 +763,7 @@ mod tests {
             })
         };
         assert_eq!(read(true, true).opening(), read(false, true));
-        assert_eq!(read(true, true).settling(), read(true, false));
+        assert_eq!(read(true, true).whole(), read(true, false));
         for r in [read(true, false), read(false, true), HeadRead::Header] {
             assert_eq!(r.opening(), r);
         }

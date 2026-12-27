@@ -21,7 +21,7 @@
 //! - [`build`]: which run reads what;
 //! - [`prefill`]: the prefill that makes the heads;
 //! - [`ride`]: the waves that read them;
-//! - [`settle`]: twigs read after the range has opened, and a run made again;
+//! - [`settle`]: twigs read after the range has opened, and a run lost made again;
 //! - [`spans`]: which of a section's tokens are read live;
 //! - [`times`]: where a read took its time.
 
