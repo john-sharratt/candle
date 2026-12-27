@@ -256,7 +256,8 @@ impl AdmitPass<'_> {
     pub(super) fn peek_submit(&mut self, prio: DecodePriority) -> Option<Cost> {
         let band = band_index(prio);
         while let Some(p) = self.sched.pending_submits.get(self.submit_cursor[band]) {
-            if self.sched.decode_priority_or_high(p.parent()) == prio {
+            if self.sched.decode_priority_or_high(p.parent()) == prio && !self.sched.submit_waits(p)
+            {
                 break;
             }
             self.submit_cursor[band] += 1;

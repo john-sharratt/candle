@@ -67,13 +67,34 @@ impl Scheduler {
             .map(|(ids, _, _)| ids.clone())
             .unwrap_or_default();
         let section_before = self.wave_section_advanced;
+        // The next sections' live rows ride behind the static runs
+        // (`section_heads::ride`): full-sweep members nothing samples from, their logits
+        // behind the prefix the caller reads. Not beside an adapted turn, whose wave runs
+        // one adapter through every row.
+        let leads = decode_seqs
+            .iter()
+            .chain(verify_seqs)
+            .chain(stencil_seqs)
+            .next();
+        let (head_seqs, head_ids) =
+            match leads.is_some_and(|&s| self.session.sequence_adapter(s).is_some()) {
+                true => (Vec::new(), Vec::new()),
+                false => self.heads_aboard(),
+            };
+        let mut full_seqs = stencil_seqs.to_vec();
+        full_seqs.extend(&head_seqs);
+        let mut full_inputs = stencil_inputs.to_vec();
+        for ids in &head_ids {
+            let n = ids.len();
+            full_inputs.push(Tensor::from_slice(ids, (1, n), &Device::Cpu)?);
+        }
         let out = self.wave_step(
             decode_seqs,
             decode_inputs,
             verify_seqs,
             verify_inputs,
-            stencil_seqs,
-            stencil_inputs,
+            &full_seqs,
+            &full_inputs,
             glue,
         );
         // **A segmented step stands or falls whole for its full-sweep members.**
@@ -119,6 +140,17 @@ impl Scheduler {
                 }
             }
         };
+        if !head_seqs.is_empty() {
+            match &out {
+                Ok(_) => {
+                    self.heads_rode();
+                    // Their rows are a prompt's: the step teaches the decode-only costs
+                    // nothing.
+                    self.wave_cobatched = true;
+                }
+                Err(e) => self.heads_refused(e),
+            }
+        }
         if out.is_err() {
             // The glue was taken off the queue and its fill did not complete.
             // Each slot's assembly recorded those glue pieces as placed;

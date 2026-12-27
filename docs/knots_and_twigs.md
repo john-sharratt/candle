@@ -121,9 +121,20 @@ read the places:
 | Attention | one row of the launch a sequence, writing at its end | one row a run of places, all over one slot's tables, written first and then read (`prefill_utils/shared_rows.rs`) |
 
 The recurrence, the embeddings and the experts are given one span, the sequence's
-whole input, as for any prefill. So it is as wide as a prompt's waves are, it shares
-their arithmetic, and **it rides a decode step** as today's headers do
-(`section_heads/ride.rs`).
+whole input, as for any prefill. So it is as wide as a prompt's waves are and it shares
+their arithmetic.
+
+**It has no waves of its own** (`section_heads/ride.rs`). A slot whose range places
+sections with no live rows has a job, the sections still to be read on its run. Every
+wave takes the next sections of the jobs that wait as full-depth members, as it takes
+glue: 1,024 tokens beside decodes, a prefill's pass where nothing decodes, several
+conversations' together. So nobody's decode waits for a range to open.
+
+- **A question waits for its range, a reply does not.** A submitted turn is admitted once
+  its job is done. What enters while a turn decodes is placed as it was sealed, and laid
+  out again under its live rows when they are made.
+- **A pass refused for ground is one pass.** It comes off its run, the sections read
+  before it stay read, and the job goes on in a pass half as wide.
 
 **No kernel is changed.** The attention kernel takes a header a row, each naming the
 slot's slices and position map and where its new tokens start; rows of one sequence name
@@ -164,9 +175,10 @@ the slot        live(knot) sealed(body) sealed(body) live(fence) sealed(body)
 - **Every layer is cut alike**, and every layer's live tokens are live, the drafter's
   own among them: a slot's layers share one position map, which names where in its chunk
   each token is. A layer that kept its sealed rows would hold them elsewhere in theirs.
-- **The chunks are quantized whole, before they are sliced**, in the gap a pass's
-  headers are today. No chunk is ever written through one slice while another is
-  quantized.
+- **The chunks are quantized whole, before they are sliced**, in the gap behind the pass.
+  No chunk is ever written through one slice while another is quantized. They are held in
+  Q8 on both sides, no format searched for: they are never persisted, and what they cost
+  is their time.
 - A live row held for a section is its slices and where they stand, laid over whatever
   sealed rows the section then has (`section_heads/overlay.rs`). The section's own K/V
   and its index page are untouched.
@@ -191,7 +203,7 @@ at its end, live places open, and one pass writes them.
 | Event | What is computed |
 |---|---|
 | A range opens | every knot and twig in it, one prefill, less what the trunk has read |
-| A section enters | its knot and its twigs, on the run, riding the turn's next step when they fit one |
+| A section enters | its knot and its twigs, on the run, in the turn's next steps |
 | A section leaves | nothing |
 | A run is lost | the range, whole |
 

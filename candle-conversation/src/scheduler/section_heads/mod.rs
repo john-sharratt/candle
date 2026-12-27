@@ -20,7 +20,7 @@
 //! - [`runs`]: the runs kept, for the next section to be read on from;
 //! - [`build`]: which run reads what;
 //! - [`prefill`]: the prefill that makes the heads;
-//! - [`ride`]: the heads a decode step reads on its way;
+//! - [`ride`]: the waves that read them;
 //! - [`spans`]: which of a section's tokens are read live;
 //! - [`times`]: where a read took its time.
 
@@ -39,8 +39,8 @@ use std::time::Duration;
 pub use build::HeadRead;
 pub(crate) use build::HeadRoot;
 pub(super) use chain::headed_stamp;
-pub(super) use ride::Layout;
 pub(super) use runs::HeadRuns;
+use runs::IDLE_RUNS;
 pub use spans::{AnchorRead, TwigPart, Twigs};
 pub(super) use store::{HeadStore, PlacedHeads};
 

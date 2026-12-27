@@ -762,7 +762,13 @@ impl Scheduler {
         // The parent already holds this selection when its last rebuild came
         // from a segment list with the same identity and placed all of it:
         // rebuilding would reproduce it exactly, at ~190 ms a time.
-        self.place_heads(parent_id, &policy.substrate, &projected_segments);
+        // What it brings is placed as it was sealed and laid out again once a wave has
+        // read its heads; a turn that cannot be laid out again waits for them here.
+        let missing = self.place_heads(parent_id, &policy.substrate, &projected_segments, true);
+        if missing && !self.decodes_live(view_id) {
+            self.drive_heads(parent_id);
+            self.place_heads(parent_id, &policy.substrate, &projected_segments, false);
+        }
         let heads = self.heads_of(parent_id);
         let t_identity = Instant::now();
         let identity = {

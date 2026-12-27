@@ -97,9 +97,11 @@ impl Scheduler {
         if self.prefill_width() == 0
             && self.section_ingest_width() == 0
             && self.deferred_glue_fires.is_empty()
+            && !self.heads_wait()
         {
             return;
         }
+        self.board_heads(false);
         self.wave_step_creep_layer_rows = 0;
         self.wave_step_creep_layers = 0;
         self.wave_step_creep_layer_pairs = 0.0;

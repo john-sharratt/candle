@@ -21,9 +21,9 @@ use crate::projection::SectionId;
 /// The head each of a slot's placed sections is read under.
 pub(in super::super) type PlacedHeads = HashMap<SectionId, HeadKey>;
 
-/// What the heads no slot at work places may hold: nearly two whole ranges'
-/// at C5.
-pub(super) const UNPLACED_BYTES: u64 = 512 << 20;
+/// What the heads no slot at work places may hold: four ranges' of a hundred sections,
+/// their live rows in Q8. Relief lets go of them when the card is short.
+pub(super) const UNPLACED_BYTES: u64 = 1536 << 20;
 
 struct Head {
     /// Its live rows, a sequence a KV layer.
@@ -33,6 +33,11 @@ struct Head {
     bytes: u64,
     /// The store's clock when a plan last named it.
     used: u64,
+}
+
+fn bytes_of(layers: &[SealedSequence]) -> u64 {
+    let chunks = layers.iter().flat_map(|l| &l.chunks);
+    chunks.map(|c| c.byte_size).sum()
 }
 
 /// See the module documentation.
@@ -83,11 +88,7 @@ impl HeadStore {
         layers: Vec<SealedSequence>,
         spans: Vec<Range<usize>>,
     ) {
-        let bytes = layers
-            .iter()
-            .flat_map(|l| l.chunks.iter())
-            .map(|c| c.byte_size)
-            .sum();
+        let bytes = bytes_of(&layers);
         self.clock += 1;
         self.heads.insert(
             key,
@@ -98,6 +99,29 @@ impl HeadStore {
                 used: self.clock,
             },
         );
+    }
+
+    /// A head some of whose rows are held as they were written, the ground short when they
+    /// were to be quantized.
+    pub(super) fn native(&self) -> Option<(HeadKey, Vec<SealedSequence>)> {
+        let native = |h: &Head| {
+            h.layers
+                .iter()
+                .flat_map(|l| &l.chunks)
+                .any(|c| c.is_native())
+        };
+        self.heads
+            .iter()
+            .find(|(_, h)| native(h))
+            .map(|(&k, h)| (k, h.layers.clone()))
+    }
+
+    /// Hold `layers` in place of what the head `key` holds, the same rows.
+    pub(super) fn replace(&mut self, key: HeadKey, layers: Vec<SealedSequence>) {
+        if let Some(h) = self.heads.get_mut(&key) {
+            h.bytes = bytes_of(&layers);
+            h.layers = layers;
+        }
     }
 
     /// `keys` were named by a slot's plan now.

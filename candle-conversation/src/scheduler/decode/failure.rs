@@ -110,7 +110,7 @@ impl Scheduler {
 /// Whether a step's forward did not run for want of something that comes back —
 /// a refused tier, a full span, an exhausted arena, an expert still on its way —
 /// so the step runs again with the same rows rather than failing them.
-pub(super) fn is_step_refusal(e: &candle::Error) -> bool {
+pub(in super::super) fn is_step_refusal(e: &candle::Error) -> bool {
     is_tier_refusal(e) || is_span_full(e) || is_expert_stall(e) || is_arena_exhausted(e)
 }
 

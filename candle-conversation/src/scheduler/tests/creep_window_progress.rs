@@ -328,6 +328,7 @@ fn a_submission_waiting_for_admission_hears_the_work_ahead_move() {
         slot_target: None,
         skip_projection: true,
         seal_group: None,
+        asked: false,
     });
 
     scheduler.report_prefill_waits();

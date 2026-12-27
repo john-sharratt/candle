@@ -19,6 +19,7 @@ mod tests {
     use crate::models::batched_inference::{
         BatchedConfig, BatchedInferenceSession, ManagedBatchedModel,
     };
+    use crate::models::delta_net::ExportedLayerState;
     use crate::models::piece_key::PieceKey;
     use crate::models::prefill_utils::SharedRow;
     use crate::models::profile::{gpu_drain_blocking, pipeline_snapshot_and_reset};
@@ -91,6 +92,17 @@ mod tests {
                 (d / n).sqrt()
             })
             .collect()
+    }
+
+    /// How far a layer's recurrent memory `a` lies from `b`, as [`apart`] has it.
+    fn state_apart(a: &ExportedLayerState, b: &ExportedLayerState) -> f32 {
+        let of = |s: &ExportedLayerState| -> Vec<f32> {
+            let words = s.state.chunks_exact(4);
+            words
+                .map(|w| f32::from_le_bytes([w[0], w[1], w[2], w[3]]))
+                .collect()
+        };
+        worst(&apart(&[of(a)], &[of(b)]))
     }
 
     fn worst(v: &[f32]) -> f32 {
@@ -469,6 +481,161 @@ mod tests {
             let got = rows_of(&model, &session, deep, at.token, at.len)?;
             assert!(got.iter().flatten().all(|x| x.is_finite()));
             session.free_sequence(deep)?;
+        }
+        Ok(())
+    }
+
+    /// Files of this crate, one after another: a text that does not repeat.
+    const FILES: [&str; 9] = [
+        include_str!("wave/layers.rs"),
+        include_str!("wave/recurrent.rs"),
+        include_str!("wave/wave_sweep.rs"),
+        include_str!("indexer/select.rs"),
+        include_str!("indexer/cache.rs"),
+        include_str!("wave/model_core.rs"),
+        include_str!("indexer/score.rs"),
+        include_str!("indexer/append.rs"),
+        include_str!("model.rs"),
+    ];
+
+    /// **The state inside a run of live rows, from the last of them.** A run reads rows of
+    /// 96 tokens, one in every 512 of a long text, on from the state its first 1,024
+    /// leave. At a place in it the state is made again from the `n` live tokens before
+    /// that place alone, started from nothing, from the first text's state and from the
+    /// run's own last one, and the rows after are read on from it: how far each stands
+    /// from the run's, and how far the rows' keys and values do.
+    #[test]
+    #[ignore = "loads the Qwen4-35B routed pack; GPU, the card alone. Run with: cargo test \
+                --release --features cuda -p candle-transformers --lib \
+                qwen4exp::tests_shared_sweep -- --ignored --nocapture --test-threads=1"]
+    fn a_state_is_made_again_from_the_rows_before_it() -> Result<()> {
+        const PROMPT: usize = 1024;
+        const EVERY: usize = 512;
+        const ROW: usize = 96;
+        /// Rows a pass.
+        const PASS: usize = 16;
+        /// Rows read on from the state made again.
+        const AFTER: usize = 8;
+        let device = Device::new_cuda(0)?;
+        let model = Qwen4ExpBatched::new(Qwen4ExpGpu::load(&uncensored_pack(&device)?, &device)?)?;
+        let tok = tokenizers::Tokenizer::from_bytes(tokenizer_json()?.as_bytes())
+            .map_err(|e| candle::Error::Msg(e.to_string()))?;
+        let mut ids = tok
+            .encode(FILES.concat(), false)
+            .map_err(|e| candle::Error::Msg(e.to_string()))?
+            .get_ids()
+            .to_vec();
+        ids.truncate(ids.len() / EVERY * EVERY);
+        let rows: Vec<SharedRow> = (PROMPT / EVERY..ids.len() / EVERY)
+            .map(|i| row(i * EVERY, ROW))
+            .collect();
+        println!("{} rows of {ROW} in {} tokens", rows.len(), ids.len());
+        let mut session = model.create_batched_session(BatchedConfig::default())?;
+        let state = |seq: usize| -> Result<(u64, Vec<ExportedLayerState>)> {
+            model
+                .export_recurrent(seq)?
+                .ok_or_else(|| candle::Error::msg("no state to export"))
+        };
+        // The text as it is sealed, its index, and the state its first tokens leave.
+        let whole = session.create_sequence()?;
+        prefill(&model, &mut session, whole, &ids[..PROMPT])?;
+        let prompt = state(whole)?;
+        prefill(&model, &mut session, whole, &ids[PROMPT..])?;
+        let page = model
+            .seal_positional_range(whole, 0)?
+            .ok_or_else(|| candle::Error::msg("no index to seal"))?;
+        session.trim_empty_tail_chunks(whole)?;
+        let record = |session: &BatchedInferenceSession, seq: usize| {
+            let backings = session.backings().iter();
+            backings
+                .map(|b| b.record_turn(seq))
+                .collect::<Result<Vec<_>>>()
+        };
+        let sealed = record(&session, whole)?;
+        let slot = |session: &mut BatchedInferenceSession,
+                    of: &[SealedSequence],
+                    from: Option<&(u64, Vec<ExportedLayerState>)>|
+         -> Result<usize> {
+            let seq = session.create_sequence()?;
+            session.inject_sealed_at_tail(seq, of)?;
+            model.push_positional_state(seq, &page, &PieceKey::of(&page))?;
+            session.seal_writer_boundary(seq)?;
+            if let Some((hash, layers)) = from {
+                model.restore_recurrent(seq, *hash, layers)?;
+            }
+            Ok(seq)
+        };
+        let read = |session: &BatchedInferenceSession, seq: usize, rows: &[SharedRow]| {
+            let mut out: Vec<Vec<f32>> = Vec::new();
+            for r in rows {
+                let got = rows_of(&model, session, seq, r.token, r.len)?;
+                match out.is_empty() {
+                    true => out = got,
+                    false => out.iter_mut().zip(got).for_each(|(o, g)| o.extend(g)),
+                }
+            }
+            Ok::<_, candle::Error>(out)
+        };
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+
+        // The run, its state kept at the place.
+        let run = slot(&mut session, &sealed, Some(&prompt))?;
+        let place_at = rows.len() - AFTER;
+        for pass in rows[..place_at].chunks(PASS) {
+            place(&model, &mut session, run, pass, &ids)?;
+        }
+        let truth = state(run)?;
+        place(&model, &mut session, run, &rows[place_at..], &ids)?;
+        let end = state(run)?;
+        let exact = read(&session, run, &rows[place_at..])?;
+        session.trim_empty_tail_chunks(run)?;
+        let laid = record(&session, run)?;
+        let as_sealed = read(&session, whole, &rows[place_at..])?;
+        println!(
+            "rows as sealed: {:.4} from the run's",
+            mean(&apart(&as_sealed, &exact))
+        );
+
+        for (name, start) in [
+            ("nothing", None),
+            ("prompt", Some(&prompt)),
+            ("end", Some(&end)),
+        ] {
+            for n in [0usize, 96, 288, 768, 1536, 3072, 6144] {
+                let again = n.div_ceil(ROW);
+                let seq = slot(&mut session, &laid, start)?;
+                for pass in rows[place_at - again..place_at].chunks(PASS) {
+                    place(&model, &mut session, seq, pass, &ids)?;
+                }
+                let made = match (again, start) {
+                    (0, None) => None,
+                    _ => Some(state(seq)?),
+                };
+                place(&model, &mut session, seq, &rows[place_at..], &ids)?;
+                let got = read(&session, seq, &rows[place_at..])?;
+                let far = apart(&got, &exact);
+                let first = apart(
+                    &read(&session, seq, &rows[place_at..=place_at])?,
+                    &read(&session, run, &rows[place_at..=place_at])?,
+                );
+                let of_state = made.map(|m| {
+                    let far: Vec<f32> =
+                        m.1.iter()
+                            .zip(&truth.1)
+                            .map(|(a, b)| state_apart(a, b))
+                            .collect();
+                    (mean(&far), worst(&far))
+                });
+                println!(
+                    "from {name}, {n:5} tokens: rows {:.4} (worst layer {:.4}), the first \
+                     {:.4}; state mean and worst layer {of_state:.4?}",
+                    mean(&far),
+                    worst(&far),
+                    mean(&first)
+                );
+                session.free_sequence(seq)?;
+                model.release_sequence(seq)?;
+            }
         }
         Ok(())
     }

@@ -113,6 +113,9 @@ pub(crate) struct PendingSubmit {
     pub(super) slot_target: Option<ProjectionTarget>,
     pub(super) skip_projection: bool,
     pub(super) seal_group: Option<Vec<TurnContent>>,
+    /// Its range's heads were asked for, or it has none to ask for
+    /// ([`Scheduler::ask_submit_heads`]).
+    pub(super) asked: bool,
 }
 
 impl PendingSubmit {
@@ -295,7 +298,8 @@ impl Scheduler {
             // how much context the projection chose.
             let _g = profile::span("drain:apply_projection");
             if let Some(conversation) = self.slot_conversations.get(&parent_id).cloned() {
-                self.place_heads(parent_id, &conversation, &projected_segments);
+                // Read by now, or not to be (`section_heads::ride`).
+                self.place_heads(parent_id, &conversation, &projected_segments, false);
             }
             match self.apply_projection(parent_id, BlockCount(0), &projected_segments) {
                 Ok(complete) => {

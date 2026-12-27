@@ -14,7 +14,6 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::scheduler::section_heads::Layout;
 use crate::scheduler::{ReprojectFront, ReprojectInFlight};
 use crate::tuning::projection::{cooloff_of, layout_rest, COOLOFF_PCT};
 
@@ -166,26 +165,16 @@ impl Scheduler {
             .into_iter()
             .filter(|v| !pending.contains(v))
             .collect();
-        // What a decoding turn's layout brings rides the next step first, and a
-        // re-layout rests a while from the last.
+        // A re-layout rests a while from the last.
         let relayouts = self.rested(relayouts);
-        let through = self.heads_through();
-        let pending = self.board_heads(pending, &through, Layout::Whole);
-        let relayouts = self.board_heads(relayouts, &through, Layout::Range);
 
         // Phase 1 — prepare each view: provenance scan + projection + tier elevate +
         // inject the sealed prefix + build the gap-fill descriptor. Removes the
         // view's `DecodeState` into the in-flight; does NOT fire the forward. A
         // re-layout prepares the same rebuild over the slot's last segments.
         let mut inflights: Vec<ReprojectInFlight> = Vec::new();
-        // The sections the re-layouts bring are read in shared passes first.
         let t_relayouts = Instant::now();
         let laid_out = relayouts.len();
-        let asks: Vec<_> = relayouts
-            .iter()
-            .filter_map(|&v| self.relayout_ask(v))
-            .collect();
-        self.read_together(&asks);
         let work = pending
             .into_iter()
             .map(|v| (v, false))

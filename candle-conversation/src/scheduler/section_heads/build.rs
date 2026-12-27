@@ -24,10 +24,10 @@ use super::super::*;
 use super::chain::{Chain, HeadKey};
 use super::overlay::aligned;
 use super::prefill::Lane;
-use super::runs::{Run, IDLE_RUNS, RUN_SECTIONS};
+use super::runs::{Run, RUN_SECTIONS};
 use super::spans::{live_spans, AnchorRead};
-use super::store::{PlacedHeads, UNPLACED_BYTES};
-use super::times::ReadPart;
+use super::store::PlacedHeads;
+use super::times::ReadTimes;
 use super::HEADS_REST;
 use crate::files::files_owner;
 use crate::files::names::chunk_name;
@@ -140,13 +140,18 @@ pub(super) struct Placed {
     pub(super) held: Option<HeadKey>,
 }
 
-/// What a layout brings to a slot's run.
-pub(super) struct Entering {
-    pub(super) read: HeadRead,
-    /// Everything it places.
-    pub(super) placed: Vec<Placed>,
-    /// The sections of it with no head yet.
-    pub(super) sections: Vec<Placed>,
+#[cfg(test)]
+impl Placed {
+    /// A section that entered, of `stream`.
+    pub(super) fn of(stream: StreamId) -> Self {
+        Self {
+            id: SectionId::new(stream.0 as u32),
+            stream,
+            head: 0,
+            mandatory: false,
+            held: None,
+        }
+    }
 }
 
 /// Why a head was not made.
@@ -158,11 +163,10 @@ pub(super) enum Unmade {
 }
 
 impl Unmade {
-    /// As the error it is, for a read with no later pass to wait for room.
-    pub(super) fn into_error(self) -> ConversationError {
+    pub(super) fn why(&self) -> String {
         match self {
-            Unmade::NoRoom(why) => ConversationError::Channel(why),
-            Unmade::Fault(e) => e,
+            Unmade::NoRoom(why) => why.clone(),
+            Unmade::Fault(e) => e.to_string(),
         }
     }
 }
@@ -197,6 +201,10 @@ impl Scheduler {
             let mut runs = self.head_runs.take_all();
             runs.extend(self.head_runs.ride.take_runs());
             self.release_runs(runs);
+            // What waited for a job behind the old prompt asks again.
+            for p in &mut self.pending_submits {
+                p.asked = false;
+            }
         }
         self.head_roots
             .retain(|(s, _)| !s.same(&substrate) && !s.is_gone());
@@ -232,40 +240,35 @@ impl Scheduler {
             })
     }
 
-    /// Give every knowledge-base section `segments` places on `slot` its head,
-    /// making those not held, and record them as the slot's: what the
-    /// assembly lays over each section and what each one's identity names. A
-    /// section whose head could not be made has none.
+    /// Name the head held of every knowledge-base section `segments` places on `slot`:
+    /// what the assembly lays over each section and what each one's identity names. A
+    /// section with none held is placed as it was sealed; with `ask`, a job reads it
+    /// ([`super::ride`]). Whether any has none.
     pub(in super::super) fn place_heads(
         &mut self,
         slot: SequenceId,
         conversation: &Conversation,
         segments: &[ProjectionSegment],
-    ) {
+        ask: bool,
+    ) -> bool {
         let Some(root) = self.head_root(slot, conversation).cloned() else {
-            return;
+            return false;
         };
-        // They stay the slot's while it is read on, for what relief a pass
-        // meets to see them placed.
-        let was = {
-            let state = self.slot_projection_state.entry(slot).or_default();
-            state.heads_asked = Some(Instant::now());
-            state.heads.clone()
-        };
+        let was = self.heads_of(slot);
         let placed = self.placed_sections(slot, conversation, segments, &was, root.read);
-        let mut heads: PlacedHeads = placed
+        let heads: PlacedHeads = placed
             .iter()
             .filter_map(|p| p.held.map(|k| (p.id, k)))
             .collect();
-        self.head_placed(slot, conversation, &root, &placed, &mut heads);
+        let missing = heads.len() < placed.len();
         self.section_heads.touch(heads.values().copied());
         let state = self.slot_projection_state.entry(slot).or_default();
         state.heads = heads;
         state.heads_asked = Some(Instant::now());
-        let placed = self.placed_heads();
-        self.section_heads.trim(&placed, UNPLACED_BYTES);
-        let runs = self.take_idle_runs(IDLE_RUNS);
-        self.release_runs(runs);
+        if missing && ask {
+            self.want_heads(slot, conversation, &root, &placed);
+        }
+        missing
     }
 
     /// The knowledge-base sections `segments` places on `slot`, from the front
@@ -326,77 +329,89 @@ impl Scheduler {
             .collect()
     }
 
-    /// Name in `heads` the head of each of `placed` that lacks one, reading on
-    /// `slot`'s run, or a new one, for those not held.
-    fn head_placed(
+    /// What reads the heads `placed` lacks: `slot`'s run, read on by what entered, or a
+    /// new one over the whole range, on from the trunk it begins with, or from the
+    /// prompt. `None` when a range placed again on no run has every head held after all,
+    /// which are then the slot's.
+    pub(super) fn lane_for(
         &mut self,
         slot: SequenceId,
         conversation: &Conversation,
         root: &HeadRoot,
         placed: &[Placed],
-        heads: &mut PlacedHeads,
-    ) {
-        if placed.iter().all(|p| p.held.is_some()) {
-            return;
-        }
-        let began = Instant::now();
-        self.recall_heads(slot);
+    ) -> Result<Option<Lane>, Unmade> {
+        let lane = |run, sections, heads, trunk| Lane {
+            run,
+            conversation: conversation.clone(),
+            read_as: root.read,
+            sections,
+            heads,
+            read: 0,
+            trunk,
+            times: ReadTimes::default(),
+        };
         let run = self.head_runs.take(slot);
-        let outcome = match run {
-            Some(mut run) if run.laid.len() < RUN_SECTIONS => {
+        if let Some(mut run) = run {
+            if run.laid.len() < RUN_SECTIONS {
                 if let Err(e) = self.leave(&mut run, root.read, placed) {
                     self.release_runs(Some(run));
-                    self.report_unmade(slot, placed, heads, e);
-                    return;
+                    return Err(e);
                 }
-                let entered: Vec<Placed> = placed
-                    .iter()
-                    .filter(|p| p.held.is_none())
-                    .cloned()
-                    .collect();
-                self.read_on(run, conversation, root, &entered, heads)
+                let entered = placed.iter().filter(|p| p.held.is_none()).cloned();
+                return Ok(Some(lane(
+                    run,
+                    entered.collect(),
+                    PlacedHeads::default(),
+                    None,
+                )));
             }
-            run => {
-                self.release_runs(run);
-                let mut chain = Chain::new(root.key);
-                let keys: Vec<HeadKey> = placed
-                    .iter()
-                    .map(|p| chain.read(p.stream, p.held))
-                    .collect();
-                if keys.iter().all(|&k| self.section_heads.holds(k)) {
-                    heads.extend(placed.iter().map(|p| p.id).zip(keys));
-                    return;
-                }
-                self.read_whole(conversation, root, placed, heads)
-            }
-        };
-        let (held, bytes) = self.section_heads.census();
-        let times = self.head_runs.times.take();
-        match outcome {
-            Ok((run, read)) => {
-                tracing::info!(
-                    target: "candle_conversation::scheduler::section_heads",
-                    slot = slot.0,
-                    sections = placed.len(),
-                    entered = placed.iter().filter(|p| p.held.is_none()).count(),
-                    read,
-                    run = run.laid.len(),
-                    ms = began.elapsed().as_millis() as u64,
-                    split = %times,
-                    held,
-                    held_mib = bytes >> 20,
-                    "section heads read"
-                );
-                let old = self.head_runs.keep(slot, run);
-                self.release_runs(old);
-            }
-            Err(e) => self.report_unmade(slot, placed, heads, e),
+            self.release_runs(Some(run));
         }
+        let mut chain = Chain::new(root.key);
+        let keys: Vec<HeadKey> = placed
+            .iter()
+            .map(|p| chain.read(p.stream, p.held))
+            .collect();
+        if keys.iter().all(|&k| self.section_heads.holds(k)) {
+            let state = self.slot_projection_state.entry(slot).or_default();
+            state.heads = placed.iter().map(|p| p.id).zip(keys).collect();
+            return Ok(None);
+        }
+        let streams: Vec<StreamId> = placed.iter().map(|p| p.stream).collect();
+        let trunk = self.head_runs.trunk_of(root.key, &streams).map(Run::shared);
+        let run = match trunk {
+            Some(trunk) => self.fork_run(trunk)?,
+            None => self.new_run(conversation, root)?,
+        };
+        let start = run.chain.streams().len();
+        let read = placed.iter().zip(&keys).take(start);
+        let heads = read
+            .filter(|(_, &k)| self.section_heads.holds(k))
+            .map(|(p, &k)| (p.id, k))
+            .collect();
+        let common = placed.iter().take_while(|p| p.mandatory).count();
+        Ok(Some(lane(
+            run,
+            placed[start..].to_vec(),
+            heads,
+            (common > start).then(|| common - start),
+        )))
     }
 
-    /// Say why sections of `placed` have no head in `heads`.
-    fn report_unmade(&self, slot: SequenceId, placed: &[Placed], heads: &PlacedHeads, e: Unmade) {
-        let left = placed.iter().filter(|p| !heads.contains_key(&p.id)).count();
+    /// Keep a trunk of what `lane` has read, once that is its range's mandatory sections.
+    pub(super) fn fork_trunk(&mut self, lane: &mut Lane) -> Result<(), Unmade> {
+        if lane.trunk != Some(lane.read) {
+            return Ok(());
+        }
+        let trunk = self.fork_run(lane.run.shared())?;
+        lane.trunk = None;
+        let old = self.head_runs.keep_trunk(trunk);
+        self.release_runs(old);
+        Ok(())
+    }
+
+    /// Say why `left` sections of `slot` have no head.
+    pub(super) fn report_unmade(&self, slot: SequenceId, left: usize, e: Unmade) {
         match e {
             Unmade::NoRoom(why) => tracing::warn!(
                 target: "candle_conversation::scheduler::section_heads",
@@ -437,166 +452,6 @@ impl Scheduler {
             run.laid.drain(of);
         }
         Ok(())
-    }
-
-    /// Read a whole range, `placed`, on a run of its own: on from the trunk it
-    /// begins with, or from the prompt, a trunk kept where its mandatory
-    /// sections end. The run and how many sections it read.
-    fn read_whole(
-        &mut self,
-        conversation: &Conversation,
-        root: &HeadRoot,
-        placed: &[Placed],
-        heads: &mut PlacedHeads,
-    ) -> Result<(Run, usize), Unmade> {
-        let streams: Vec<StreamId> = placed.iter().map(|p| p.stream).collect();
-        let trunk = self.head_runs.trunk_of(root.key, &streams).map(Run::shared);
-        let run = match trunk {
-            Some(trunk) => self.fork_run(trunk)?,
-            None => self.new_run(conversation, root)?,
-        };
-        let start = run.chain.streams().len();
-        // What the trunk read is named here; the rest as it is read.
-        let mut chain = Chain::new(root.key);
-        for p in &placed[..start] {
-            let key = chain.read(p.stream, p.held);
-            if self.section_heads.holds(key) {
-                heads.insert(p.id, key);
-            }
-        }
-        let common = placed.iter().take_while(|p| p.mandatory).count();
-        if common <= start {
-            return self.read_on(run, conversation, root, &placed[start..], heads);
-        }
-        let (run, first) = self.read_on(run, conversation, root, &placed[start..common], heads)?;
-        match self.fork_run(run.shared()) {
-            Ok(trunk) => {
-                let old = self.head_runs.keep_trunk(trunk);
-                self.release_runs(old);
-            }
-            Err(e) => {
-                self.release_runs(Some(run));
-                return Err(e);
-            }
-        }
-        let (run, rest) = self.read_on(run, conversation, root, &placed[common..], heads)?;
-        Ok((run, first + rest))
-    }
-
-    /// Read `sections` on `run`, naming each one's head in `heads`; the run and
-    /// how many it read. A run that fails is let go of: what it holds is no
-    /// longer what its chain says.
-    fn read_on(
-        &mut self,
-        run: Run,
-        conversation: &Conversation,
-        root: &HeadRoot,
-        sections: &[Placed],
-        heads: &mut PlacedHeads,
-    ) -> Result<(Run, usize), Unmade> {
-        let ids: Vec<SectionId> = sections.iter().map(|p| p.id).collect();
-        let mut lanes = [Lane {
-            run,
-            conversation: conversation.clone(),
-            sections: sections.to_vec(),
-            heads: PlacedHeads::default(),
-            read: 0,
-            read_as: root.read,
-        }];
-        let outcome = self
-            .bring_hot(conversation, &ids)
-            .and_then(|()| self.read_lanes(&mut lanes));
-        let [lane] = lanes;
-        heads.extend(lane.heads);
-        match outcome {
-            Ok(()) => Ok((lane.run, lane.read)),
-            Err(e) => {
-                self.release_runs(Some(lane.run));
-                Err(e)
-            }
-        }
-    }
-
-    /// Read side by side what each of `asks` — a slot and the segments it is
-    /// about to be laid out from — brings to its run, so that each one's own
-    /// [`Self::place_heads`] finds its heads held. A slot with no run is left
-    /// to it, and so is every slot when only one brings anything.
-    pub(in super::super) fn read_together(
-        &mut self,
-        asks: &[(SequenceId, Conversation, Vec<ProjectionSegment>)],
-    ) {
-        let mut slots: Vec<SequenceId> = Vec::new();
-        let mut entering: Vec<(Conversation, Entering)> = Vec::new();
-        for (slot, conversation, segments) in asks {
-            let Some(entered) = self.entering(*slot, conversation, segments) else {
-                continue;
-            };
-            if !slots.contains(slot) {
-                slots.push(*slot);
-                entering.push((conversation.clone(), entered));
-            }
-        }
-        if slots.len() < 2 {
-            return;
-        }
-        let began = Instant::now();
-        let mut brought = entering.iter().try_for_each(|(conversation, e)| {
-            let ids: Vec<SectionId> = e.sections.iter().map(|p| p.id).collect();
-            self.bring_hot(conversation, &ids)
-        });
-        let mut lanes: Vec<Lane> = Vec::with_capacity(slots.len());
-        let mut riders: Vec<SequenceId> = Vec::with_capacity(slots.len());
-        for (slot, (conversation, e)) in slots.into_iter().zip(entering) {
-            if let Some(mut run) = self.head_runs.take(slot) {
-                brought = brought.and_then(|()| self.leave(&mut run, e.read, &e.placed));
-                riders.push(slot);
-                lanes.push(Lane {
-                    run,
-                    conversation,
-                    read_as: e.read,
-                    sections: e.sections,
-                    heads: PlacedHeads::default(),
-                    read: 0,
-                });
-            }
-        }
-        let outcome = brought.and_then(|()| self.read_lanes(&mut lanes));
-        let times = self.head_runs.times.take();
-        let (n, read) = (
-            lanes.len(),
-            lanes.iter().map(|l| l.heads.len()).sum::<usize>(),
-        );
-        for (slot, lane) in riders.into_iter().zip(lanes) {
-            // What was read stands, whatever failed after it.
-            let state = self.slot_projection_state.entry(slot).or_default();
-            state.heads.extend(lane.heads);
-            state.heads_asked = Some(Instant::now());
-            let old = match &outcome {
-                Ok(()) => self.head_runs.keep(slot, lane.run),
-                Err(_) => Some(lane.run),
-            };
-            self.release_runs(old);
-        }
-        match outcome {
-            Ok(()) => tracing::info!(
-                target: "candle_conversation::scheduler::section_heads",
-                slots = n,
-                read,
-                ms = began.elapsed().as_millis() as u64,
-                split = %times,
-                "section heads read together"
-            ),
-            Err(Unmade::NoRoom(why)) => tracing::warn!(
-                target: "candle_conversation::scheduler::section_heads",
-                slots = n,
-                "no room to read section heads together, each slot reads its own: {why}"
-            ),
-            Err(Unmade::Fault(e)) => tracing::error!(
-                target: "candle_conversation::scheduler::section_heads",
-                slots = n,
-                "section heads not read together, each slot reads its own: {e}"
-            ),
-        }
     }
 
     /// A run that has read `root`'s prompt and no section.
@@ -684,7 +539,7 @@ impl Scheduler {
     }
 
     /// Take the runs no slot needs, past the `kept` last put back.
-    fn take_idle_runs(&mut self, kept: usize) -> Vec<Run> {
+    pub(super) fn take_idle_runs(&mut self, kept: usize) -> Vec<Run> {
         let mut idle: HashSet<SequenceId> = self.head_runs.slots().collect();
         idle.retain(|&s| self.heads_rest(s));
         self.head_runs.take_idle(|s| idle.contains(&s), kept)
@@ -693,11 +548,12 @@ impl Scheduler {
     /// The heads of every slot that needs its own ([`Self::heads_rest`]): never
     /// let go of. Another's are kept as any head is, by their use, as its
     /// working set is.
-    fn placed_heads(&self) -> HashSet<HeadKey> {
+    pub(super) fn placed_heads(&self) -> HashSet<HeadKey> {
         self.slot_projection_state
             .iter()
             .filter(|&(&s, _)| !self.heads_rest(s))
             .flat_map(|(_, state)| state.heads.values().copied())
+            .chain(self.head_runs.ride.read())
             .collect()
     }
 
@@ -751,7 +607,6 @@ impl Scheduler {
         conversation: &Conversation,
         sections: &[SectionId],
     ) -> Result<(), Unmade> {
-        let began = Instant::now();
         let backings = self.session.backings().to_vec();
         let device = self.session.device().clone();
         let ring = warm_lift_ring(&mut self.warm_lift_ring)?;
@@ -765,7 +620,6 @@ impl Scheduler {
             &[],
         )
         .map_err(ConversationError::Model)?;
-        self.head_runs.times.since(ReadPart::Lift, began);
         Ok(())
     }
 }

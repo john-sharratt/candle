@@ -265,6 +265,7 @@ impl Scheduler {
                 && self.section_queue.is_empty()
                 && self.active_section_ingests.is_empty()
                 && self.deferred_glue_fires.is_empty()
+                && !self.heads_wait()
             {
                 // **Settle once on falling idle after work.** The wave loop packs
                 // and grows the weight side a little per iteration, paced against
@@ -810,6 +811,7 @@ impl Scheduler {
                 && self.prefill_width() == 0
                 && self.section_ingest_width() == 0
                 && self.deferred_glue_fires.is_empty()
+                && !self.heads_wait()
             {
                 let t_wait = Instant::now();
                 match self.rx.recv_timeout(UNADMITTED_RECHECK) {

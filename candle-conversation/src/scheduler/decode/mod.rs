@@ -55,4 +55,5 @@ mod tests_decode_step;
 mod tests_failure;
 
 pub(super) use commit::*;
+pub(super) use failure::is_step_refusal;
 use failure::*;

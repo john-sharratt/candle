@@ -1,357 +1,477 @@
-//! Heads read as passengers of a decode step.
+//! The live rows of sections, made in the waves everything else rides.
 //!
-//! A section that enters while its turn decodes has its head read on the
-//! slot's run, and read on its own that is a forward no turn decodes in: on
-//! BlackWorld (2026-12-26) about 137 ms a layout, once a second, a sixth of a
-//! conversation's decode. The rows are a prompt's like any other, so they ride
-//! the next step's wave behind the verify blocks, as a static run does
-//! (`stencil_wave`), and the layout that brings the section waits for them one
-//! step.
+//! A slot whose range places sections with no live rows yet has a [`HeadJob`]: the
+//! sections still to be read on its run. Every wave ([`Scheduler::wave_step`]) takes the
+//! next sections of the jobs that wait as full-sweep members, behind its verify blocks and
+//! static runs: the model runs them as a prefill like any other, beside whatever decodes
+//! and prefills it carries, and nothing samples from them.
 //!
-//! - [`Scheduler::board_heads`] takes what a drain's layouts bring aboard, and
-//!   queues those layouts again;
-//! - the step carries the rows (`decode_step`) and says whether it ran them
+//! - [`Scheduler::place_heads`] names the heads a layout has, and asks for the others;
+//! - [`Scheduler::board_heads`] lays the next sections of the jobs on their runs as a step
+//!   begins, its wave carries them ([`Scheduler::heads_aboard`]) and says how it went
 //!   ([`Scheduler::heads_rode`], [`Scheduler::heads_refused`]);
-//! - [`Scheduler::land_heads`] keeps them at the next drain, and the layouts
-//!   find every head held.
+//! - [`Scheduler::land_heads`] keeps what the last wave wrote, before the next is formed.
 //!
-//! **A layout waits for one ride, never two.** What enters while its heads ride
-//! is read when it is laid out, so a turn whose range keeps moving is still laid
-//! out every other step. A ride the step refuses is not offered again: its
-//! layouts read their own.
+//! **A question waits for its heads, a reply does not.** A submitted turn is admitted
+//! once its job is done ([`Scheduler::submit_waits`]): what it reads first is the range.
+//! What enters while a turn decodes is placed as it was sealed, and laid out again under
+//! its live rows when they land.
 //!
-//! The sections are laid on the run as they board, their live places open, and the
-//! step's rows are written there. One that gets off before its step is taken off the
-//! run again.
+//! **A pass refused is one pass.** It comes off its run again, the sections read before it
+//! stay read, and the job goes on in a narrower one.
 
 use std::time::Instant;
 
+use super::super::decode::is_step_refusal;
 use super::super::*;
-use super::build::{Entering, Placed, Unmade};
+use super::build::{Placed, Unmade};
 use super::prefill::{Boarded, Lane};
-use super::store::PlacedHeads;
-use crate::projection::ProjectionSegment;
+use super::runs::Run;
+use super::store::UNPLACED_BYTES;
+use super::times::ReadPart;
+use super::IDLE_RUNS;
 
-/// The most tokens of heads one step carries: about four sections' knots and twigs. A
-/// range that brings more is an opening's, or a selection's made anew, and is
-/// read on its own.
-const RIDE_TOKENS: usize = 2048;
+/// The most live tokens a wave carries beside decodes: on the 35B about 170 ms of one,
+/// 300,000 tokens deep.
+const BESIDE_DECODES: usize = 1024;
 
-/// One slot's rows aboard.
-struct Passenger {
-    slot: SequenceId,
-    /// The view whose layout waits for them.
-    view: SequenceId,
-    lane: Lane,
-    /// Its sections, laid on its run.
-    laid: Boarded,
+/// The jobs at work at once: each holds a run, and a recurrent store with it.
+const JOBS: usize = 8;
+
+/// A job whose pass was refused this many times in a row ends with what it has.
+const REFUSALS: u32 = 6;
+
+/// The narrowest pass a refused one is halved to.
+const LEAST_TOKENS: usize = 256;
+
+/// The live tokens a section is taken to have when a pass's sections are brought onto the
+/// card: a header's two chunks, so that a pass is cut short by what it brought seldom.
+const SECTION_TOKENS: usize = 64;
+
+/// The most sections brought for one pass.
+const BRING_AHEAD: usize = 96;
+
+/// The sections brought onto the card for a pass of `tokens`: it reads no further.
+fn brought(tokens: usize) -> usize {
+    tokens.div_ceil(SECTION_TOKENS).clamp(1, BRING_AHEAD)
 }
 
-/// The heads aboard, and the layouts that wait for no more.
+/// The sections one slot's range still wants read, and the pass of them aboard a wave.
+pub(super) struct HeadJob {
+    slot: SequenceId,
+    lane: Lane,
+    /// Laid on its run for the wave being formed or just run.
+    laid: Option<Boarded>,
+    asked: Instant,
+    /// Passes refused since one ran.
+    refused: u32,
+}
+
+impl HeadJob {
+    pub(super) fn new(slot: SequenceId, lane: Lane) -> Self {
+        Self {
+            slot,
+            lane,
+            laid: None,
+            asked: Instant::now(),
+            refused: 0,
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.laid.is_none() && self.lane.read >= self.lane.sections.len()
+    }
+
+    /// The range places `placed` now: what has left is read no more, and what has
+    /// entered is read last.
+    fn want(&mut self, placed: &[Placed]) {
+        let wanted: HashSet<StreamId> = placed.iter().map(|p| p.stream).collect();
+        let read = self.lane.read;
+        let mut at = 0;
+        self.lane.sections.retain(|p| {
+            at += 1;
+            at <= read || wanted.contains(&p.stream)
+        });
+        let has: HashSet<StreamId> = self.lane.sections.iter().map(|p| p.stream).collect();
+        self.lane.sections.extend(
+            placed
+                .iter()
+                .filter(|p| p.held.is_none() && !has.contains(&p.stream))
+                .cloned(),
+        );
+        if self
+            .lane
+            .trunk
+            .is_some_and(|t| t > self.lane.sections.len())
+        {
+            self.lane.trunk = None;
+        }
+    }
+}
+
+/// The jobs, first asked first, and how the last wave that carried any went.
 #[derive(Default)]
 pub(in super::super) struct HeadRide {
-    aboard: Vec<Passenger>,
-    /// A step's wave wrote them.
+    jobs: Vec<HeadJob>,
+    /// A wave wrote what is laid.
     rode: bool,
-    /// Views whose heads have ridden, or were refused: laid out at once.
-    through: Vec<SequenceId>,
-}
-
-/// Which layout waits for heads to ride.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in super::super) enum Layout {
-    /// A step's change to the range (`section_relayout`).
-    Range,
-    /// A reprojection whole.
-    Whole,
+    /// The next wave carries none: the last was refused with them.
+    sits_out: bool,
+    /// The widest pass since one was refused.
+    width: Option<usize>,
 }
 
 impl HeadRide {
-    /// The tokens aboard.
-    fn tokens(&self) -> usize {
-        self.aboard.iter().map(|p| p.laid.ids.len()).sum()
+    /// The runs of every job, to be let go of.
+    pub(super) fn take_runs(&mut self) -> Vec<Run> {
+        self.rode = false;
+        std::mem::take(&mut self.jobs)
+            .into_iter()
+            .map(|j| j.lane.run)
+            .collect()
     }
 
-    /// The runs aboard, to be let go of.
-    pub(super) fn take_runs(&mut self) -> Vec<super::runs::Run> {
-        self.rode = false;
-        std::mem::take(&mut self.aboard)
-            .into_iter()
-            .map(|p| p.lane.run)
-            .collect()
+    /// The heads the jobs have read and no slot names yet.
+    pub(super) fn read(&self) -> impl Iterator<Item = super::chain::HeadKey> + '_ {
+        self.jobs
+            .iter()
+            .flat_map(|j| j.lane.heads.values().copied())
+    }
+
+    fn of(&self, slot: SequenceId) -> Option<usize> {
+        self.jobs.iter().position(|j| j.slot == slot)
     }
 }
 
 impl Scheduler {
-    /// The views whose heads have ridden, or were refused, since this was last
-    /// asked: laid out at this drain, whatever else their ranges bring.
-    pub(in super::super) fn heads_through(&mut self) -> Vec<SequenceId> {
-        std::mem::take(&mut self.head_runs.ride.through)
+    /// Whether sections wait for a wave to read them.
+    pub(in super::super) fn heads_wait(&self) -> bool {
+        !self.head_runs.ride.jobs.is_empty()
     }
 
-    /// Take aboard the heads `views`' layouts bring, each of a turn that decodes
-    /// live and has a run to read on; the views left are to be laid out now.
-    /// Those that wait are queued again, for the `layout` they were queued for.
-    ///
-    /// **A turn's first reprojection waits for nothing**: it is what the reply's
-    /// second token is decoded on, the prompt having just been read
-    /// (`run/decode_loop.rs`).
-    pub(in super::super) fn board_heads(
-        &mut self,
-        views: Vec<SequenceId>,
-        through: &[SequenceId],
-        layout: Layout,
-    ) -> Vec<SequenceId> {
-        let mut now = Vec::with_capacity(views.len());
-        let mut room = RIDE_TOKENS.saturating_sub(self.head_runs.ride.tokens());
-        for view in views {
-            let waits = !through.contains(&view)
-                && !self.head_runs.ride.rode
-                && self.active_decodes.get(&view).is_some_and(|d| {
-                    !d.finished && d.recorded_reply.is_none() && d.generated_tokens.len() > 1
-                });
-            match waits.then(|| self.passenger(view, &mut room)).flatten() {
-                Some(p) => {
-                    self.head_runs.ride.aboard.push(p);
-                    let queue = match layout {
-                        Layout::Range => &mut self.pending_relayouts,
-                        Layout::Whole => &mut self.pending_reprojections,
-                    };
-                    Self::queue_reprojection(queue, view);
+    /// Whether `pending` is not to be admitted yet: its range's heads were not asked for,
+    /// or are being read.
+    pub(in super::super) fn submit_waits(&self, pending: &submit_admit::PendingSubmit) -> bool {
+        !pending.asked || self.head_runs.ride.of(pending.parent()).is_some()
+    }
+
+    /// Ask for the heads of the submitted turns that have not, as far as there is room
+    /// for jobs.
+    pub(in super::super) fn ask_submit_heads(&mut self) {
+        for i in 0..self.pending_submits.len() {
+            let p = &self.pending_submits[i];
+            if p.asked {
+                continue;
+            }
+            let slot = p.parent();
+            let reads = (!p.skip_projection)
+                .then(|| self.slot_conversations.get(&slot).cloned())
+                .flatten();
+            if let Some(conversation) = reads {
+                if self.head_runs.ride.jobs.len() >= JOBS {
+                    continue;
                 }
-                None => now.push(view),
+                let segments = p.projected_segments.clone();
+                self.place_heads(slot, &conversation, &segments, true);
             }
+            self.pending_submits[i].asked = true;
         }
-        now
     }
 
-    /// What `view`'s layout brings, ready to ride, taking its tokens from
-    /// `room`. `None` when it brings nothing, has no run, or does not fit whole.
-    fn passenger(&mut self, view: SequenceId, room: &mut usize) -> Option<Passenger> {
-        let (slot, conversation, segments) = self.relayout_ask(view)?;
-        let entering = self.entering(slot, &conversation, &segments)?;
-        let ids: Vec<_> = entering.sections.iter().map(|p: &Placed| p.id).collect();
-        self.bring_hot(&conversation, &ids).ok()?;
-        let mut run = self.head_runs.take(slot)?;
-        if self
-            .leave(&mut run, entering.read, &entering.placed)
-            .is_err()
-        {
-            self.release_runs(Some(run));
-            return None;
+    /// Have `slot`'s range, which places `placed`, read: on its job, or a new one.
+    pub(super) fn want_heads(
+        &mut self,
+        slot: SequenceId,
+        conversation: &Conversation,
+        root: &super::HeadRoot,
+        placed: &[Placed],
+    ) {
+        if let Some(i) = self.head_runs.ride.of(slot) {
+            self.head_runs.ride.jobs[i].want(placed);
+            return;
         }
-        let mut lane = Lane {
-            run,
-            conversation,
-            read_as: entering.read,
-            sections: entering.sections,
-            heads: PlacedHeads::default(),
-            read: 0,
+        match self.lane_for(slot, conversation, root, placed) {
+            Ok(Some(lane)) => self.head_runs.ride.jobs.push(HeadJob::new(slot, lane)),
+            Ok(None) => {}
+            Err(e) => self.report_unmade(slot, placed.len(), e),
+        }
+    }
+
+    /// Lay the next sections of the jobs that wait on their runs, for the next wave to
+    /// carry: before a step arms anything, since what is laid claims ground. `beside`
+    /// decodes a wave carries [`BESIDE_DECODES`] tokens of them, and alone a prefill's
+    /// pass.
+    pub(in super::super) fn board_heads(&mut self, beside: bool) {
+        self.land_heads();
+        if std::mem::take(&mut self.head_runs.ride.sits_out) || !self.heads_wait() {
+            return;
+        }
+        let pass = self.prefill_pass_budget();
+        let left = match beside {
+            true => pass.min(BESIDE_DECODES),
+            false => pass,
         };
-        let mut left = *room;
-        let riding = self.board(&mut lane, &mut left, false).unwrap_or_default();
-        // One with nothing live has nothing for a step to carry.
-        if lane.read < lane.sections.len() || left == *room {
-            let old = self.head_runs.keep(slot, lane.run);
-            self.release_runs(old);
-            return None;
-        }
-        match self.lay_pass(&lane, riding) {
-            Ok(laid) => {
-                *room = left;
-                Some(Passenger {
-                    slot,
-                    view,
-                    lane,
-                    laid,
-                })
+        let left = left.min(self.head_runs.ride.width.unwrap_or(usize::MAX));
+        // What no wave took the last time is aboard still.
+        let aboard = |jobs: &[HeadJob]| -> usize {
+            let laid = jobs.iter().filter_map(|j| j.laid.as_ref());
+            laid.map(|l| l.ids.len()).sum()
+        };
+        let standing = aboard(&self.head_runs.ride.jobs);
+        let mut left = left.saturating_sub(standing);
+        let mut first = standing == 0;
+        for mut job in std::mem::take(&mut self.head_runs.ride.jobs) {
+            if left == 0 || job.laid.is_some() {
+                self.head_runs.ride.jobs.push(job);
+                continue;
             }
-            // Laid in part, it is no longer what its chain says.
-            Err(_) => {
-                self.release_runs(Some(lane.run));
-                None
+            match self.board_job(&mut job, &mut left, first) {
+                Ok(()) if job.done() => self.finish_job(job, Ok(())),
+                Ok(()) => {
+                    first &= job.laid.is_none();
+                    self.head_runs.ride.jobs.push(job);
+                }
+                Err(Unmade::NoRoom(why)) => self.job_refused(job, why),
+                Err(e) => self.finish_job(job, Err(e)),
             }
         }
     }
 
-    /// The sequences aboard and each one's tokens, for a step to carry behind
-    /// its own rows; none for a step of an adapted turn, whose wave runs one
-    /// adapter through every row.
-    pub(in super::super) fn heads_aboard(&self, adapted: bool) -> (Vec<usize>, Vec<Vec<u32>>) {
+    /// What is laid for the wave being formed: each run's sequence and its tokens.
+    pub(in super::super) fn heads_aboard(&self) -> (Vec<usize>, Vec<Vec<u32>>) {
         let ride = &self.head_runs.ride;
-        if ride.rode || adapted {
+        if ride.rode {
             return (Vec::new(), Vec::new());
         }
-        ride.aboard
+        ride.jobs
             .iter()
-            .map(|p| (p.lane.run.seq.0, p.laid.ids.clone()))
+            .filter_map(|j| Some((j.lane.run.seq.0, j.laid.as_ref()?.ids.clone())))
             .unzip()
     }
 
-    /// The step's wave wrote the rows aboard.
+    /// Lay `job`'s next pass, taking its tokens from `left`. Sections with nothing live
+    /// are read by being laid.
+    fn board_job(
+        &mut self,
+        job: &mut HeadJob,
+        left: &mut usize,
+        mut first: bool,
+    ) -> Result<(), Unmade> {
+        loop {
+            self.fork_trunk(&mut job.lane)?;
+            let ahead: Vec<SectionId> = job.lane.sections[job.lane.read..]
+                .iter()
+                .take(brought(*left))
+                .map(|p| p.id)
+                .collect();
+            let began = Instant::now();
+            self.bring_hot(&job.lane.conversation, &ahead)?;
+            job.lane.times.since(ReadPart::Lift, began);
+            let upto = job.lane.read + ahead.len();
+            let riding = self.board(&mut job.lane, left, first, upto)?;
+            if riding.is_empty() {
+                return Ok(());
+            }
+            let laid = self.lay(&mut job.lane, riding)?;
+            if !laid.ids.is_empty() {
+                job.laid = Some(laid);
+                return Ok(());
+            }
+            first &= laid.riding.is_empty();
+            self.keep_read(&mut job.lane, laid)?;
+        }
+    }
+
+    /// The wave wrote what was laid.
     pub(in super::super) fn heads_rode(&mut self) {
-        for p in &self.head_runs.ride.aboard {
-            self.session.prefill_landed(p.lane.run.seq.0);
-        }
-        self.head_runs.ride.rode = true;
-    }
-
-    /// The step that carried the heads did not run: they leave it, and their
-    /// layouts read their own. `intact` when the step was taken back whole; a
-    /// run whose rows may be half written is let go of.
-    pub(in super::super) fn heads_refused(&mut self, intact: bool) {
-        self.head_runs.ride.rode = false;
-        for p in std::mem::take(&mut self.head_runs.ride.aboard) {
-            self.head_runs.ride.through.push(p.view);
-            match intact {
-                true => self.get_off(p),
-                false => self.release_runs(Some(p.lane.run)),
-            }
-        }
-    }
-
-    /// `p`'s run its slot's again, without what was laid on it for the ride.
-    fn get_off(&mut self, p: Passenger) {
-        let old = match self.take_back(&p.lane.run, &p.laid) {
-            Ok(()) => self.head_runs.keep(p.slot, p.lane.run),
-            Err(_) => Some(p.lane.run),
-        };
-        self.release_runs(old);
-    }
-
-    /// Take `slot`'s heads off the ride before the step, its run its slot's
-    /// again: a layout that comes meanwhile reads on it.
-    ///
-    /// **A run aboard is not a run lost.** A reprojection whole can fall between
-    /// the drain that boarded a slot's heads and the step that would carry them,
-    /// and with no run to read on it read every head of the range again, 80
-    /// sections in 1.7 s (BlackWorld, 2026-12-26).
-    pub(super) fn recall_heads(&mut self, slot: SequenceId) {
         let ride = &mut self.head_runs.ride;
-        if ride.rode {
-            return;
-        }
-        let Some(i) = ride.aboard.iter().position(|p| p.slot == slot) else {
-            return;
-        };
-        let p = ride.aboard.remove(i);
-        self.get_off(p);
-    }
-
-    /// Keep the heads the last step carried, so the layouts that wait for them
-    /// find them held. Heads no step will carry — every turn they are for has
-    /// ended — leave.
-    pub(in super::super) fn land_heads(&mut self) {
-        let ride = &self.head_runs.ride;
-        if ride.aboard.is_empty() {
-            return;
-        }
-        if !ride.rode {
-            let decodes = |p: &Passenger| {
-                self.active_decodes
-                    .get(&p.view)
-                    .is_some_and(|d| !d.finished)
-            };
-            if !ride.aboard.iter().any(decodes) {
-                self.heads_refused(true);
+        ride.width = None;
+        ride.rode = true;
+        for j in &mut ride.jobs {
+            if j.laid.is_some() {
+                j.refused = 0;
+                self.session.prefill_landed(j.lane.run.seq.0);
             }
-            return;
-        }
-        self.head_runs.ride.rode = false;
-        for p in std::mem::take(&mut self.head_runs.ride.aboard) {
-            self.head_runs.ride.through.push(p.view);
-            self.land(p);
         }
     }
 
-    fn land(&mut self, p: Passenger) {
-        let Passenger {
-            slot,
-            mut lane,
-            laid,
-            ..
-        } = p;
-        let began = Instant::now();
-        let (read, tokens) = (lane.sections.len(), laid.ids.len());
-        let kept = self.keep_read(&mut lane, laid).map_err(Unmade::into_error);
-        let times = self.head_runs.times.take();
-        if let Err(e) = kept {
-            tracing::error!(
-                target: "candle_conversation::scheduler::section_heads",
-                slot = slot.0,
-                "heads a step read were not kept, their layout reads its own: {e}"
-            );
-            self.release_runs(Some(lane.run));
+    /// The wave that carried what was laid did not run: it comes off its runs, and the
+    /// next wave goes without. A wave not taken back whole may have left rows half
+    /// written, and those runs are let go of.
+    pub(in super::super) fn heads_refused(&mut self, e: &candle::Error) {
+        let intact = is_step_refusal(e);
+        self.head_runs.ride.sits_out = true;
+        let mut tokens = 0;
+        for mut job in std::mem::take(&mut self.head_runs.ride.jobs) {
+            let Some(laid) = job.laid.take() else {
+                self.head_runs.ride.jobs.push(job);
+                continue;
+            };
+            tokens += laid.ids.len();
+            let back = match intact {
+                true => self.take_back(&job.lane.run, &laid),
+                false => Err(Unmade::Fault(ConversationError::Channel(format!(
+                    "the wave that carried them failed: {e}"
+                )))),
+            };
+            match back {
+                Ok(()) => {
+                    job.lane.read -= laid.riding.len();
+                    self.job_refused(job, e.to_string());
+                }
+                Err(e) => self.finish_job(job, Err(e)),
+            }
+        }
+        self.head_runs.ride.width = Some((tokens / 2).max(LEAST_TOKENS));
+    }
+
+    /// `job`'s next pass had no room: it waits for another wave, or ends with what it
+    /// has.
+    fn job_refused(&mut self, mut job: HeadJob, why: String) {
+        job.refused += 1;
+        match job.refused < REFUSALS {
+            true => self.head_runs.ride.jobs.push(job),
+            false => self.finish_job(job, Err(Unmade::NoRoom(why))),
+        }
+    }
+
+    /// Keep what the last wave wrote.
+    pub(in super::super) fn land_heads(&mut self) {
+        if !std::mem::take(&mut self.head_runs.ride.rode) {
             return;
         }
-        // A slot retired while its heads rode has no layout to read them.
+        self.settle_native_head();
+        for mut job in std::mem::take(&mut self.head_runs.ride.jobs) {
+            let kept = match job.laid.take() {
+                Some(laid) => self.keep_read(&mut job.lane, laid),
+                None => Ok(()),
+            };
+            match kept {
+                Ok(()) if job.done() => self.finish_job(job, Ok(())),
+                Ok(()) => self.head_runs.ride.jobs.push(job),
+                Err(e) => self.finish_job(job, Err(e)),
+            }
+        }
+    }
+
+    /// `job` is over: its slot has the heads it read, and its run unless a fault left it
+    /// other than its chain says. A turn that decodes on the slot is laid out again
+    /// under them.
+    fn finish_job(&mut self, job: HeadJob, outcome: Result<(), Unmade>) {
+        let HeadJob {
+            slot, lane, asked, ..
+        } = job;
+        let (wanted, read) = (lane.sections.len(), lane.heads.len());
+        // A slot retired meanwhile has nothing to read them.
         let Some(state) = self.slot_projection_state.get_mut(&slot) else {
             self.release_runs(Some(lane.run));
             return;
         };
         state.heads.extend(lane.heads);
         state.heads_asked = Some(Instant::now());
+        // The question that waited for them can be admitted.
+        self.settled_since_admit = true;
+        let (held, bytes) = self.section_heads.census();
         tracing::info!(
             target: "candle_conversation::scheduler::section_heads",
             slot = slot.0,
+            sections = wanted,
             read,
-            tokens,
             run = lane.run.laid.len(),
-            ms = began.elapsed().as_millis() as u64,
-            split = %times,
-            "section heads rode a step"
+            ms = asked.elapsed().as_millis() as u64,
+            split = %lane.times,
+            held,
+            held_mib = bytes >> 20,
+            "section heads read"
         );
-        let old = self.head_runs.keep(slot, lane.run);
+        let sound = !matches!(outcome, Err(Unmade::Fault(_)));
+        if let Err(e) = outcome {
+            self.report_unmade(slot, wanted.saturating_sub(lane.read), e);
+        }
+        let old = match sound {
+            true => self.head_runs.keep(slot, lane.run),
+            false => Some(lane.run),
+        };
         self.release_runs(old);
+        if read > 0 {
+            let views: Vec<SequenceId> = self
+                .turn_views
+                .iter()
+                .filter(|(v, view)| view.parent_id == slot && self.decodes_live(**v))
+                .map(|(&v, _)| v)
+                .collect();
+            for view in views {
+                Self::queue_reprojection(&mut self.pending_relayouts, view);
+            }
+        }
+        let placed = self.placed_heads();
+        self.section_heads.trim(&placed, UNPLACED_BYTES);
+        let runs = self.take_idle_runs(IDLE_RUNS);
+        self.release_runs(runs);
     }
 
-    /// What `segments` brings to `slot`'s run; `None` for a slot with no run, or
-    /// segments whose every head is held.
-    pub(super) fn entering(
-        &self,
-        slot: SequenceId,
-        conversation: &Conversation,
-        segments: &[ProjectionSegment],
-    ) -> Option<Entering> {
-        let read = self.head_root(slot, conversation).map(|r| r.read)?;
-        if !self.head_runs.reads_on(slot) {
-            return None;
+    /// Whether `view`'s turn decodes a reply of its own, which can be laid out again at
+    /// any step: a played-back one's layouts fall where its recording's did.
+    pub(in super::super) fn decodes_live(&self, view: SequenceId) -> bool {
+        self.active_decodes
+            .get(&view)
+            .is_some_and(|d| !d.finished && d.recorded_reply.is_none())
+    }
+
+    /// Run waves of nothing but heads until `slot`'s are read, for a layout that can
+    /// neither wait nor be laid out again.
+    pub(in super::super) fn drive_heads(&mut self, slot: SequenceId) {
+        let held = (self.wave_cohort_advanced, self.wave_section_advanced);
+        (self.wave_cohort_advanced, self.wave_section_advanced) = (true, true);
+        while let Some(i) = self.head_runs.ride.of(slot) {
+            self.head_runs.ride.jobs[..=i].rotate_right(1);
+            self.board_heads(false);
+            if let Err(e) = self.decode_forward_cobatched(&[], &[], &[], &[], &[], &[]) {
+                tracing::debug!(
+                    target: "candle_conversation::scheduler::section_heads",
+                    slot = slot.0,
+                    "a wave of section heads did not run: {e}"
+                );
+            }
+            self.land_heads();
         }
-        let was = self.heads_of(slot);
-        let placed = self.placed_sections(slot, conversation, segments, &was, read);
-        let sections: Vec<Placed> = placed
-            .iter()
-            .filter(|p| p.held.is_none())
-            .cloned()
-            .collect();
-        (!sections.is_empty()).then_some(Entering {
-            read,
-            placed,
-            sections,
-        })
+        (self.wave_cohort_advanced, self.wave_section_advanced) = held;
+    }
+
+    /// Let go of `slot`'s job and its run: the slot is retired.
+    pub(in super::super) fn drop_heads(&mut self, slot: SequenceId) {
+        if let Some(i) = self.head_runs.ride.of(slot) {
+            let job = self.head_runs.ride.jobs.remove(i);
+            self.session.prefill_landed(job.lane.run.seq.0);
+            self.release_runs(Some(job.lane.run));
+        }
+        let run = self.head_runs.take(slot);
+        self.release_runs(run);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use candle_nn::kv_cache::TIER_REFUSED_MARKER;
+
     use super::super::super::tests_fixtures::tests::make_test_scheduler;
     use super::super::chain::Chain;
-    use super::super::runs::Run;
+    use super::super::store::PlacedHeads;
+    use super::super::times::ReadTimes;
     use super::super::HeadRead;
     use super::*;
 
-    const VIEW: SequenceId = SequenceId(40);
     const SLOT: SequenceId = SequenceId(41);
 
-    /// A scheduler with one passenger of `ids` aboard for [`VIEW`], and the
-    /// sequence of its run.
-    fn aboard(ids: &[u32]) -> (Scheduler, usize) {
-        let (mut s, _tx) = make_test_scheduler();
-        let seq = s.session.create_sequence().expect("a sequence");
-        s.head_runs.ride.aboard.push(Passenger {
-            slot: SLOT,
-            view: VIEW,
-            lane: Lane {
+    fn section(stream: u64) -> Placed {
+        Placed::of(StreamId(stream))
+    }
+
+    /// A job of [`SLOT`] over sections `streams`, `read` of them read, on run `seq`.
+    fn job(seq: usize, streams: &[u64], read: usize) -> HeadJob {
+        HeadJob::new(
+            SLOT,
+            Lane {
                 run: Run {
                     seq: SequenceId(seq),
                     chain: Chain::new(7),
@@ -360,80 +480,111 @@ mod tests {
                 },
                 conversation: Conversation::new(),
                 read_as: HeadRead::Header,
-                sections: Vec::new(),
+                sections: streams.iter().map(|&s| section(s)).collect(),
                 heads: PlacedHeads::default(),
-                read: 0,
+                read,
+                trunk: None,
+                times: ReadTimes::default(),
             },
-            laid: Boarded::of(ids),
-        });
+        )
+    }
+
+    /// A scheduler whose [`SLOT`] has a pass of `ids` aboard, the last of its job.
+    fn aboard(ids: &[u32]) -> (Scheduler, usize) {
+        let (mut s, _tx) = make_test_scheduler();
+        let seq = s.session.create_sequence().expect("a sequence");
+        s.slot_projection_state.entry(SLOT).or_default();
+        let mut j = job(seq, &[], 0);
+        j.laid = Some(Boarded::of(ids));
+        s.head_runs.ride.jobs.push(j);
         (s, seq)
     }
 
-    /// **A step carries what is aboard, once**: its run and its tokens, not
-    /// beside an adapted turn, and not again once a wave wrote them, which have
-    /// their places on the run already.
-    #[test]
-    fn a_step_carries_what_is_aboard_once() {
-        let (mut s, seq) = aboard(&[3, 1, 4]);
-        assert_eq!(s.heads_aboard(false), (vec![seq], vec![vec![3, 1, 4]]));
-        assert_eq!(s.heads_aboard(true), (vec![], vec![]));
-        s.heads_rode();
-        assert_eq!(s.heads_aboard(false), (vec![], vec![]));
-        assert_eq!(s.session.sequence_offset(seq).unwrap(), 0);
+    fn streams(j: &HeadJob) -> Vec<u64> {
+        j.lane.sections.iter().map(|p| p.stream.0).collect()
     }
 
-    /// **A layout waits for one ride**: refused, its run goes back to its slot
-    /// and the layout is due at once, and only the first time it is asked.
+    /// **A range that changes while it is read changes what is left of it**: of 1 to 4
+    /// with two read, 3 has left and 5 entered.
     #[test]
-    fn a_refused_ride_leaves_its_layout_due() {
-        let (mut s, _) = aboard(&[3, 1, 4]);
-        s.heads_refused(true);
-        assert!(s.head_runs.reads_on(SLOT), "the run is the slot's again");
-        let through = s.heads_through();
-        assert_eq!(through, [VIEW]);
-        assert_eq!(s.board_heads(vec![VIEW], &through, Layout::Range), [VIEW]);
-        assert!(s.head_runs.ride.through.is_empty());
-        assert!(s.pending_relayouts.is_empty());
+    fn a_job_follows_its_range() {
+        let mut j = job(1, &[1, 2, 3, 4], 2);
+        j.want(&[section(2), section(4), section(5)]);
+        assert_eq!(streams(&j), [1, 2, 4, 5]);
+        assert_eq!(j.lane.read, 2);
+        assert!(!j.done());
+    }
+
+    /// **A pass a wave wrote is kept before the next is formed**, and the job that has no
+    /// more is over, its run its slot's.
+    #[test]
+    fn a_pass_that_rode_lands() {
+        let (mut s, _) = aboard(&[]);
+        s.land_heads();
+        assert!(s.heads_wait(), "nothing rode");
+        s.heads_rode();
+        s.land_heads();
+        assert!(!s.heads_wait());
+        assert!(s.head_runs.reads_on(SLOT));
+    }
+
+    /// **A refused pass is one pass**: its job waits for the wave after next in a
+    /// narrower one, and gives up only when refused again and again.
+    #[test]
+    fn a_refused_pass_waits_in_a_narrower_one() {
+        let (mut s, _) = aboard(&[3; 1000]);
+        let refusal = candle::Error::Msg(TIER_REFUSED_MARKER.into());
+        s.heads_refused(&refusal);
+        let ride = &s.head_runs.ride;
+        assert_eq!((ride.width, ride.sits_out), (Some(500), true));
+        assert_eq!((ride.jobs.len(), ride.jobs[0].refused), (1, 1));
+        for _ in 1..REFUSALS {
+            let mut j = s.head_runs.ride.jobs.remove(0);
+            j.laid = Some(Boarded::of(&[3, 1, 4]));
+            s.head_runs.ride.jobs.push(j);
+            s.heads_refused(&refusal);
+        }
+        assert!(!s.heads_wait());
+        assert!(s.head_runs.reads_on(SLOT), "what was read stands");
+        assert_eq!(s.head_runs.ride.width, Some(LEAST_TOKENS));
     }
 
     /// A run whose rows may be half written is no slot's to read on.
     #[test]
     fn a_run_half_written_is_let_go_of() {
         let (mut s, _) = aboard(&[3, 1, 4]);
-        s.heads_refused(false);
-        assert!(!s.head_runs.reads_on(SLOT));
-        assert_eq!(s.head_runs.ride.through, [VIEW]);
+        s.heads_refused(&candle::Error::Msg("a fault".into()));
+        assert!(!s.heads_wait() && !s.head_runs.reads_on(SLOT));
     }
 
-    /// **Heads no step will carry leave**: the turn they are for has ended, and
-    /// its run waits with its slot for the next question.
+    /// **A wave carries what is laid, once.**
     #[test]
-    fn heads_of_an_ended_turn_leave() {
-        let (mut s, _) = aboard(&[3, 1, 4]);
-        s.land_heads();
-        assert!(s.head_runs.ride.aboard.is_empty());
-        assert!(s.head_runs.reads_on(SLOT));
-    }
-
-    /// **A layout that comes before the step has the run back**, and nothing of
-    /// that slot rides.
-    #[test]
-    fn a_layout_before_the_step_has_its_run_back() {
-        let (mut s, _) = aboard(&[3, 1, 4]);
-        s.recall_heads(SequenceId(7));
-        assert_eq!(s.head_runs.ride.aboard.len(), 1, "another slot's stay");
-        s.recall_heads(SLOT);
-        assert!(s.head_runs.reads_on(SLOT));
-        assert_eq!(s.heads_aboard(false), (vec![], vec![]));
-    }
-
-    /// Heads that rode for a slot retired meanwhile keep no run for it.
-    #[test]
-    fn heads_that_rode_for_a_retired_slot_keep_no_run() {
-        let (mut s, _) = aboard(&[3, 1, 4]);
+    fn a_wave_carries_what_is_laid_once() {
+        let (mut s, seq) = aboard(&[3, 1, 4]);
+        assert_eq!(s.heads_aboard(), (vec![seq], vec![vec![3, 1, 4]]));
+        s.board_heads(true);
+        assert_eq!(s.heads_aboard().0, [seq], "no wave took it: aboard still");
         s.heads_rode();
-        s.land_heads();
-        assert!(s.head_runs.ride.aboard.is_empty() && !s.head_runs.ride.rode);
-        assert!(!s.head_runs.reads_on(SLOT));
+        assert_eq!(s.heads_aboard(), (vec![], vec![]));
+    }
+
+    /// **A pass reads no section it did not bring**: a full one's 96, a step's 16, and one
+    /// at the least.
+    #[test]
+    fn a_pass_brings_what_it_can_read() {
+        assert_eq!(
+            [0, 64, 65, 1024, 6144, 9000].map(brought),
+            [1, 1, 2, 16, 96, 96]
+        );
+    }
+
+    /// A slot retired while its heads ride keeps neither job nor run.
+    #[test]
+    fn a_retired_slot_keeps_no_job() {
+        let (mut s, _) = aboard(&[3, 1, 4]);
+        s.drop_heads(SequenceId(7));
+        assert!(s.heads_wait(), "another slot's stay");
+        s.drop_heads(SLOT);
+        assert!(!s.heads_wait() && !s.head_runs.reads_on(SLOT));
     }
 }
