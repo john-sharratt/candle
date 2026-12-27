@@ -44,6 +44,7 @@ fn member(node: u64, session: u64) -> MemberView {
         silent: false,
         in_flight: 0,
         drawing: 0,
+        unfollowed: 0,
         handed: 0,
         closing: false,
     }
@@ -482,7 +483,7 @@ fn best(r: &mut Registry) -> Pick {
 fn placed(r: &mut Registry) -> Result<u64, Pick> {
     match best(r) {
         Pick::Member(n) => {
-            r.begin("zend", n, false).expect("admitted");
+            r.begin("zend", n, Unit::Followed).expect("admitted");
             Ok(n)
         }
         other => Err(other),
@@ -512,7 +513,7 @@ fn units_fill_to_each_min_in_rank_order_then_go_round_to_each_max() {
         vec![Ok(1), Ok(1), Ok(2), Ok(1), Ok(2), Ok(1), Err(Pick::Wait)]
     );
     let session = r.member("zend", 2).unwrap().session;
-    r.end("zend", 2, session, false);
+    r.end("zend", 2, session, Unit::Followed);
     assert_eq!(placed(&mut r), Ok(2), "room on WhiteWorld again");
     assert_eq!(placed(&mut r), Err(Pick::Wait));
 }
@@ -691,7 +692,7 @@ fn a_lagging_or_drawing_member_is_passed_over_while_another_can_take_it() {
     let mut r = three();
     r.set_lagging("zend", 2, true);
     assert_eq!(placed(&mut r), Ok(3), "m2 ranks first but lags");
-    r.begin("zend", 1, true);
+    r.begin("zend", 1, Unit::Draw);
     assert_eq!(placed(&mut r), Ok(3), "m1's card draws");
     r.set_lagging("zend", 3, true);
     r.set_lagging("zend", 1, true);
@@ -712,9 +713,9 @@ fn an_app_that_runs_no_model_goes_to_the_least_busy() {
     }
     let pick = |r: &mut Registry| r.pick("agent", &Dispatch::Best, None, None, None);
     assert_eq!(pick(&mut r), Pick::Member(1));
-    r.begin("agent", 1, false);
+    r.begin("agent", 1, Unit::Followed);
     assert_eq!(pick(&mut r), Pick::Member(2));
-    r.begin("agent", 2, false);
+    r.begin("agent", 2, Unit::Followed);
     assert_eq!(pick(&mut r), Pick::Member(1), "even: the lower node");
 }
 
@@ -1190,7 +1191,7 @@ fn a_draw_goes_only_to_a_member_whose_card_reaches_it() {
 fn draw(r: &mut Registry, area: u64) -> u64 {
     match r.pick("zend", &Dispatch::Best, Some(area), None, None) {
         Pick::Member(node) => {
-            r.begin("zend", node, true).expect("admitted");
+            r.begin("zend", node, Unit::Draw).expect("admitted");
             node
         }
         other => panic!("a draw was placed {other:?}"),
@@ -1211,7 +1212,7 @@ fn a_card_draws_one_at_a_time_the_preferred_first() {
         Pick::Wait,
         "every card draws"
     );
-    r.end("zend", 1, 1, true);
+    r.end("zend", 1, 1, Unit::Draw);
     assert_eq!(draw(&mut r, 512 * 512), 1, "the card that finished");
 
     let mut r = reaching();
@@ -1231,10 +1232,10 @@ fn a_card_draws_one_at_a_time_the_preferred_first() {
 #[test]
 fn a_draw_prefers_a_card_with_nothing_in_flight() {
     let mut r = reaching();
-    r.begin("zend", 3, false);
+    r.begin("zend", 3, Unit::Followed);
     assert_eq!(draw(&mut r, 512 * 512), 2, "the preferred card has a turn");
     let mut r = reaching();
-    r.begin("zend", 3, false);
+    r.begin("zend", 3, Unit::Followed);
     assert_eq!(
         r.pick("zend", &Dispatch::Best, Some(2048 * 2048), None, None),
         Pick::Wait,
@@ -1251,7 +1252,7 @@ fn a_draw_prefers_a_card_with_nothing_in_flight() {
         Pick::Member(2),
         "the held card takes no new unit"
     );
-    r.begin("zend", 2, false);
+    r.begin("zend", 2, Unit::Followed);
     assert_eq!(
         draw(&mut r, 512 * 512),
         1,
@@ -1339,7 +1340,7 @@ fn a_replaced_sessions_draws_do_not_count_against_the_new_one() {
     );
     assert_eq!(r.member("zend", 3).unwrap().drawing, 0);
     assert_eq!(draw(&mut r, 512 * 512), 3);
-    r.end("zend", 3, 3, true);
+    r.end("zend", 3, 3, Unit::Draw);
     assert_eq!(
         r.member("zend", 3).unwrap().drawing,
         1,

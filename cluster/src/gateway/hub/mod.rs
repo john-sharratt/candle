@@ -48,7 +48,7 @@ use super::paxos_log::paxos_step;
 use super::planner::{Planned, Planner};
 use super::queue::{Placing, Queue, RouteAt, Urgency, HOLD, RESERVE_FOR};
 use super::registry::{
-    is_errand, CardKey, MemberView, PeerAsk, Pick, Registry, HOSTING_APP, LATENCY_APP,
+    is_errand, CardKey, MemberView, PeerAsk, Pick, Registry, Unit, HOSTING_APP, LATENCY_APP,
 };
 use super::routing::{standing_of, Routing, Standing};
 use super::status::{

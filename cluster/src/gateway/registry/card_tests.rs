@@ -40,6 +40,7 @@ fn on_card(app: &str, node: u64, host: &str, card: u64) -> MemberView {
         silent: false,
         in_flight: 0,
         drawing: 0,
+        unfollowed: 0,
         handed: 0,
         closing: false,
     }
@@ -67,15 +68,16 @@ fn every_app_counts_against_the_card_it_lands_on() {
     r.join(on_card("npcd", 2, "box", 7));
     r.join(on_card("npcd", 3, "lone", 0));
     for _ in 0..20 {
-        r.begin("npcd", 2, false);
+        r.begin("npcd", 2, Unit::Followed);
     }
-    r.begin("npcd", 3, false);
+    r.begin("npcd", 3, Unit::Followed);
     let cards = r.cards();
     assert_eq!(
         cards[&CardKey::Card(7)],
         CardLoad {
             in_flight: 20,
             drawing: 0,
+            unfollowed: 0,
             latency: 0,
         }
     );
@@ -89,14 +91,14 @@ fn every_app_counts_against_the_card_it_lands_on() {
     );
     // One unit left on card 7: zend's next fits, the one after does not.
     assert_eq!(best(&mut r, "zend"), Pick::Member(1));
-    let session = r.begin("zend", 1, false).unwrap();
+    let session = r.begin("zend", 1, Unit::Followed).unwrap();
     assert_eq!(r.cards()[&CardKey::Card(7)].latency, 1);
     assert_eq!(
         best(&mut r, "zend"),
         Pick::Wait,
         "npcd's units filled the machine"
     );
-    r.end("zend", 1, session, false);
+    r.end("zend", 1, session, Unit::Followed);
     assert_eq!(best(&mut r, "zend"), Pick::Member(1), "an answer made room");
 }
 
@@ -112,7 +114,7 @@ fn a_drawing_card_takes_only_draws() {
         Pick::Member(1),
         "a draw goes to the card that reaches it"
     );
-    r.begin("npcd", 1, true);
+    r.begin("npcd", 1, Unit::Draw);
     assert_eq!(best(&mut r, "zend"), Pick::Wait);
     assert_eq!(
         r.pick("npcd", &Dispatch::Best, Some(512 * 512), None, None),
@@ -144,7 +146,7 @@ fn an_idle_lagging_card_draws_before_a_busy_current_one() {
     );
     r.join(on_card("npcd", 1, "bw", 7));
     r.join(on_card("npcd", 2, "ww", 8));
-    r.begin("npcd", 1, false);
+    r.begin("npcd", 1, Unit::Followed);
     r.set_lagging("npcd", 2, true);
     assert_eq!(
         r.pick("npcd", &Dispatch::Best, Some(512 * 512), None, None),
@@ -153,7 +155,7 @@ fn an_idle_lagging_card_draws_before_a_busy_current_one() {
     );
     r.set_lagging("npcd", 2, false);
     let session = r.member("npcd", 1).unwrap().session;
-    r.end("npcd", 1, session, false);
+    r.end("npcd", 1, session, Unit::Followed);
     r.set_lagging("npcd", 1, true);
     assert_eq!(
         r.pick("npcd", &Dispatch::Best, Some(512 * 512), None, None),
@@ -170,7 +172,7 @@ fn an_idle_lagging_card_draws_before_a_busy_current_one() {
 fn an_errand_waits_for_no_card() {
     let mut r = registry("box:\n  conversations: {rank: 1, min: 4}\n  pictures: 1\n");
     r.join(on_card("npcd", 1, "box", 9));
-    r.begin("npcd", 1, true);
+    r.begin("npcd", 1, Unit::Draw);
     let subject = Dispatch::Owner(KeySource::Header("x-subject".into()));
     assert_eq!(best(&mut r, "npcd"), Pick::Wait, "work waits");
     assert_eq!(
@@ -330,13 +332,13 @@ fn a_lone_drawing_canary_of_a_model_less_app_waits() {
     let mut r = registry("box:\n  conversations: {rank: 1, min: 4}\n  pictures: 1\n");
     r.join(on_card("npcd", 2, "box", 7));
     r.join(on_card("agent", 3, "box", 7));
-    r.begin("npcd", 2, true);
+    r.begin("npcd", 2, Unit::Draw);
     assert_eq!(
         r.pick_canary("agent", &Dispatch::Best, None, None, None, 3, &mut || true),
         Pick::Wait
     );
     let session = r.member("npcd", 2).unwrap().session;
-    r.end("npcd", 2, session, true);
+    r.end("npcd", 2, session, Unit::Draw);
     assert_eq!(
         r.pick_canary("agent", &Dispatch::Best, None, None, None, 3, &mut || true),
         Pick::Member(3)
@@ -350,7 +352,7 @@ fn a_holder_takes_its_key_however_full() {
     let mut r = registry("box:\n  conversations: {rank: 1, min: 1}\n");
     r.join(on_card("zend", 1, "box", 7));
     for _ in 0..40 {
-        r.begin("zend", 1, false);
+        r.begin("zend", 1, Unit::Followed);
     }
     assert_eq!(best(&mut r, "zend"), Pick::Wait);
     r.claims("zend").claim(b"conv", Epoch { ms: 1, node: 1 });

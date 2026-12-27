@@ -135,6 +135,7 @@ mod tests {
             silent: false,
             in_flight: 0,
             drawing: 0,
+            unfollowed: 0,
             handed: 0,
             closing: false,
         };

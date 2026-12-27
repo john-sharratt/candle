@@ -55,6 +55,9 @@ pub struct MemberView {
     /// Of those, the draws (§5.3): what a draw's placement spreads by, since a
     /// card draws one picture at a time whatever else it answers meanwhile.
     pub drawing: u32,
+    /// And those nobody follows as they run ([`super::Unit::Unfollowed`]), which a
+    /// draw does not wait for.
+    pub unfollowed: u32,
     /// Jobs handed to it, an agent, since its last `CAPACITY` (§11.3): a job
     /// is started and then read back, so it holds no request open to count,
     /// and the next `CAPACITY` reports it running. Until then the choice

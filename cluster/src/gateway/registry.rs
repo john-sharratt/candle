@@ -10,6 +10,7 @@ mod handover;
 mod member;
 mod pick;
 mod standing;
+mod unit;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,6 +28,7 @@ use handover::Handover;
 pub use cards::{CardKey, CardLoad, Cards, HOSTING_APP, LATENCY_APP, MODEL_APPS};
 pub use member::{Held, MemberView, PeerAsk, SYNC_SLACK};
 pub use pick::is_errand;
+pub use unit::Unit;
 
 #[cfg(test)]
 use super::agents::{Choice, Need};
@@ -380,14 +382,16 @@ impl Registry {
         changed
     }
 
-    /// A request handed to `node`, a draw when `draw`: one more in flight
+    /// A request handed to `node`, a `unit` of its kind: one more in flight
     /// there. Returns the member's session, which [`Self::end`] names, or
     /// `None` for a node not admitted.
-    pub fn begin(&mut self, app: &str, node: u64, draw: bool) -> Option<u64> {
+    pub fn begin(&mut self, app: &str, node: u64, unit: Unit) -> Option<u64> {
         let m = self.app(app).members.get_mut(&node)?;
         m.in_flight += 1;
-        if draw {
-            m.drawing += 1;
+        match unit {
+            Unit::Draw => m.drawing += 1,
+            Unit::Unfollowed => m.unfollowed += 1,
+            Unit::Followed => {}
         }
         Some(m.session)
     }
@@ -395,12 +399,14 @@ impl Registry {
     /// A request [`Self::begin`] counted against `node`'s `session` is
     /// answered. A session since replaced counted its own requests, so the
     /// newer one's count is left alone.
-    pub fn end(&mut self, app: &str, node: u64, session: u64, draw: bool) {
+    pub fn end(&mut self, app: &str, node: u64, session: u64, unit: Unit) {
         if let Some(m) = self.app(app).members.get_mut(&node) {
             if m.session == session {
                 m.in_flight = m.in_flight.saturating_sub(1);
-                if draw {
-                    m.drawing = m.drawing.saturating_sub(1);
+                match unit {
+                    Unit::Draw => m.drawing = m.drawing.saturating_sub(1),
+                    Unit::Unfollowed => m.unfollowed = m.unfollowed.saturating_sub(1),
+                    Unit::Followed => {}
                 }
             }
         }

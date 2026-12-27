@@ -46,6 +46,8 @@ pub struct CardLoad {
     pub in_flight: u32,
     /// Draws among `in_flight`.
     pub drawing: u32,
+    /// Units among `in_flight` nobody follows as they run.
+    pub unfollowed: u32,
     /// Of `in_flight`, those of [`LATENCY_APP`].
     pub latency: u32,
 }
@@ -56,6 +58,12 @@ impl CardLoad {
     /// in flight there, but its draws, which hold the card in their own way.
     pub fn work(&self) -> u32 {
         self.in_flight.saturating_sub(self.drawing)
+    }
+
+    /// The units of work on the card a draw waits for: those somebody follows as
+    /// they run (`docs/static_placement.md` §4).
+    pub fn followed(&self) -> u32 {
+        self.work().saturating_sub(self.unfollowed)
     }
 }
 
@@ -114,6 +122,7 @@ impl Registry {
             let load = cards.entry(CardKey::of(m)).or_default();
             load.in_flight += m.in_flight;
             load.drawing += m.drawing;
+            load.unfollowed += m.unfollowed;
             if m.app == LATENCY_APP {
                 load.latency += m.in_flight;
             }

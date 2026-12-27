@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::hub::Hub;
-use super::registry::Pick;
+use super::registry::{Pick, Unit};
 
 /// One request in flight to a member; dropping it ends the request.
 pub struct Load {
@@ -14,18 +14,18 @@ pub struct Load {
     app: String,
     node: u64,
     session: u64,
-    /// A draw, which the member's draw count holds too.
-    draw: bool,
+    /// What kind it is, which the member counts apart.
+    unit: Unit,
 }
 
 impl Load {
-    pub(super) fn new(hub: Arc<Hub>, app: &str, node: u64, session: u64, draw: bool) -> Self {
+    pub(super) fn new(hub: Arc<Hub>, app: &str, node: u64, session: u64, unit: Unit) -> Self {
         Self {
             hub,
             app: app.to_string(),
             node,
             session,
-            draw,
+            unit,
         }
     }
 }
@@ -35,7 +35,7 @@ impl Drop for Load {
         self.hub
             .state()
             .registry
-            .end(&self.app, self.node, self.session, self.draw);
+            .end(&self.app, self.node, self.session, self.unit);
         // The card's count fell: a unit waiting for room may fit now
         // (`docs/cooperative_admission.md` §4.3).
         self.hub.release_waiting();
