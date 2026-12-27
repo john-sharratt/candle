@@ -180,7 +180,7 @@ at every selecting layer, whatever its score.
 - **Bounded by `pin_tokens`.** The journal section grows by a line per
   stretch of the conversation, so the pinned total is not known at load.
   `pin_tokens` (zend: 2,560) bounds it: every whole pin that fits, in order
-  (~1,600 in a dialogue; a coder's ~2,400 of role rules do not fit, and are
+  (~2,200 in a dialogue, the workspace map ~600 of them; a coder's ~2,400 of role rules do not fit, and are
   selected by score), then the journal's entries newest
   first until one does not fit (`within_budget`); older entries stay in the
   slot, selected by score. The engine sizes every selection row and its union

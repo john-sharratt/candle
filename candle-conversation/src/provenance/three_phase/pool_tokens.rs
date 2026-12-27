@@ -7,9 +7,11 @@
 //! each section's tokens by its stream and window fingerprint, so a re-sealed
 //! section is read again and an unchanged one never, and keeps the pool's
 //! token counts with them: an unchanged pool costs a lookup, a changed one
-//! the sections that changed and one count over the rest.
+//! the sections that changed, taken out of the counts and put into them. Two
+//! people whose conversations read different files ask of different pools in
+//! turn, and a question waits for this before its first word.
 
-use std::collections::hash_map::DefaultHasher;
+use std::collections::hash_map::{DefaultHasher, Entry};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -48,6 +50,33 @@ impl PoolTokens {
         PoolTokens { tokens, df }
     }
 
+    /// The pool of `tokens`, counted from this one's: the sections `left` have
+    /// gone from it and `came` have joined it.
+    fn recounted(
+        &self,
+        tokens: Vec<Arc<Vec<u32>>>,
+        left: &[Arc<Vec<u32>>],
+        came: &[Arc<Vec<u32>>],
+    ) -> Self {
+        let mut df = self.df.clone();
+        for section in left {
+            for t in section.iter().copied().collect::<BTreeSet<u32>>() {
+                if let Entry::Occupied(mut n) = df.entry(t) {
+                    *n.get_mut() -= 1;
+                    if *n.get() == 0 {
+                        n.remove();
+                    }
+                }
+            }
+        }
+        for section in came {
+            for t in section.iter().copied().collect::<BTreeSet<u32>>() {
+                *df.entry(t).or_default() += 1;
+            }
+        }
+        PoolTokens { tokens, df }
+    }
+
     /// The sections holding `token`.
     pub fn df(&self, token: u32) -> u32 {
         self.df.get(&token).copied().unwrap_or(0)
@@ -56,6 +85,10 @@ impl PoolTokens {
 
 /// A section's identity in the cache: its stream and window fingerprint.
 pub type SectionKey = (StreamId, u64);
+
+/// A change of at most one section in this many is counted by itself; a wider
+/// one, the pool afresh.
+const RECOUNT_SHARE: usize = 16;
 
 #[derive(Default)]
 struct Held {
@@ -97,8 +130,23 @@ impl TokenCache {
             .enumerate()
             .map(|(i, k)| seen.get(k).cloned().unwrap_or_else(|| Arc::new(read(i))))
             .collect();
-        let by_key = keys.iter().copied().zip(tokens.iter().cloned()).collect();
-        let pool = Arc::new(PoolTokens::of(tokens));
+        let by_key: HashMap<SectionKey, Arc<Vec<u32>>> =
+            keys.iter().copied().zip(tokens.iter().cloned()).collect();
+        let unique = by_key.len() == keys.len() && seen.len() == held.pool.tokens.len();
+        let missing = |of: &HashMap<SectionKey, Arc<Vec<u32>>>, from: &HashMap<_, _>| {
+            of.iter()
+                .filter(|(k, _)| !from.contains_key(*k))
+                .map(|(_, t)| t.clone())
+                .collect::<Vec<_>>()
+        };
+        let (left, came) = (missing(seen, &by_key), missing(&by_key, seen));
+        // Counting the change is one thread's work, counting the pool every
+        // thread's.
+        let small = (left.len() + came.len()) * RECOUNT_SHARE <= keys.len();
+        let pool = Arc::new(match unique && small {
+            true => held.pool.recounted(tokens, &left, &came),
+            false => PoolTokens::of(tokens),
+        });
         *held = Held {
             digest: d,
             pool: pool.clone(),
@@ -132,6 +180,26 @@ mod tests {
     fn a_token_is_counted_once_a_section() {
         let p = PoolTokens::of(vec![Arc::new(vec![1, 1, 2]), Arc::new(vec![2, 3])]);
         assert_eq!((p.df(1), p.df(2), p.df(3), p.df(9)), (1, 2, 1, 0));
+    }
+
+    /// **A changed pool's counts are those of counting it afresh**: 40 sections,
+    /// then one gone, one re-sealed and one new, in another order; and back.
+    #[test]
+    fn a_changed_pool_counts_as_one_counted_afresh() {
+        let tokens = |k: SectionKey| {
+            let (a, b) = (k.0 .0 as u32, k.1 as u32);
+            vec![a % 7, a % 5 + 100, b + 1000, b + 1000, a + 10_000]
+        };
+        let first: Vec<SectionKey> = (0..40).map(|i| (StreamId(i), 1)).collect();
+        let mut next: Vec<SectionKey> = first[1..].to_vec();
+        next[4].1 = 2;
+        next.insert(0, (StreamId(77), 3));
+        let cache = TokenCache::default();
+        for keys in [&first, &next, &first] {
+            let afresh = PoolTokens::of(keys.iter().map(|&k| Arc::new(tokens(k))).collect());
+            let held = cache.pool(keys, |i| tokens(keys[i]));
+            assert_eq!(*held, afresh);
+        }
     }
 
     /// **Only sections the cache has not seen are read**: the first pool reads

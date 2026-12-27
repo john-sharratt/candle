@@ -348,26 +348,17 @@ pub(in super::super) fn run_inference_stream(
             );
         }
 
-        // Hand the titler off to its worker, now that the timeline is
-        // registered and the conv_id is in-RAM (so the titler's
-        // `set_conversation_label` write composes correctly with the conv_id
-        // field of the same Label record). The decode runs in the background,
-        // batched alongside the main decode. Enqueue is non-blocking: a full
-        // queue or in-progress shutdown drops the job (labels are best-effort).
-        let already_labelled = state.engine.conversation_label_of(timeline).is_some();
-        if !already_labelled
+        // The conversation's first title, handed to its worker at the reply's
+        // first token: its prefill and the question's would share the waves
+        // the person waits for. From there it decodes in the background,
+        // batched alongside the reply.
+        let mut untitled = (state.engine.conversation_label_of(timeline).is_none()
             && start.run.is_none()
-            && !user_message.is_empty()
-            && !state.shutting_down.load(Ordering::Relaxed)
-        {
-            let job = TitleJob::Title {
-                timeline,
-                message: user_message.clone(),
-            };
-            if let Err(e) = state.titler_tx.try_send(job) {
-                tracing::debug!("titler queue full or closed — skipping label: {e}");
-            }
-        }
+            && !user_message.is_empty())
+        .then(|| TitleJob::Title {
+            timeline,
+            message: user_message.clone(),
+        });
 
         // Per-conversation projection swap. Both the prefill projection and the
         // reprojection read the swapped builder, so neither re-introduces a
@@ -975,6 +966,9 @@ pub(in super::super) fn run_inference_stream(
                                     first_token_ms = t_head.elapsed().as_millis() as u64,
                                     "round head"
                                 );
+                                if let Some(job) = untitled.take() {
+                                    queue_title(&state, job);
+                                }
                             }
                             if turn_error.is_none() {
                                 let from = text_stream.push(id);

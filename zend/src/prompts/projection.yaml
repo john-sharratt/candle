@@ -824,9 +824,12 @@ system_prompt:
     # addressed behind their recorded frame (§3.5g), never behind the map. It
     # stands on every turn, tools or none, so it names no tool: how a file tool
     # takes a repository is the `assistant` persona's to say.
+    # Pinned: it says whose each part is, which a query over documents of
+    # several repositories needs whichever of them it reads.
     - kind: section
       id: workspace_map
-      # Its slot: ~350 today for four repositories.
+      pin: true
+      # Its slot: ~650 today for four repositories.
       min_tokens: 768
       content: ""
 

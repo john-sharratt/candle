@@ -69,6 +69,29 @@ pub static LAYOUT_REST_MS: Tunable = Tunable::new(
     10_000.0,
 );
 
+/// How much longer a decoding turn's reprojection and re-layout wait for each
+/// other turn that decodes beside it, ms. Every turn's stop the wave they all
+/// decode on, and what comes due together is read in one: eight chats at once
+/// wrote 17 tok/s each with no wait, 23 with 1,500 ms, 23 with 3,000
+/// (BlackWorld, 2026-12-28). A turn beside seven others writes a quarter as
+/// fast as one alone, so the wait is no more of its tokens than one alone goes
+/// between two reprojections.
+pub static CROWD_MS: Tunable = Tunable::new(
+    "projection.crowd_ms",
+    "ms a turn's reprojection and re-layout wait for each other turn decoding beside it",
+    200.0,
+    0.0,
+    10_000.0,
+);
+
+/// The most [`crowd_wait`] comes to.
+const CROWD_MOST: Duration = Duration::from_secs(3);
+
+/// What a turn waits for the `others` that decode beside it ([`CROWD_MS`]).
+pub fn crowd_wait(others: usize) -> Duration {
+    Duration::from_secs_f64(CROWD_MS.get().max(0.0) / 1000.0 * others as f64).min(CROWD_MOST)
+}
+
 /// [`LAYOUT_REST_MS`], as a duration.
 pub fn layout_rest() -> Duration {
     Duration::from_secs_f64(LAYOUT_REST_MS.get().max(0.0) / 1000.0)
@@ -86,18 +109,28 @@ pub fn cooloff_of(band: DecodePriority) -> Duration {
 }
 
 /// Every projection tunable, for the tuning API's listing.
-pub static PROJECTION: [&Tunable; 6] = [
+pub static PROJECTION: [&Tunable; 7] = [
     &COOLOFF_PCT,
     &COOLOFF_LOW_MS,
     &COOLOFF_NORMAL_MS,
     &COOLOFF_HIGH_MS,
     &COOLOFF_URGENT_MS,
     &LAYOUT_REST_MS,
+    &CROWD_MS,
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A turn waits for each other beside it, up to a bound**: none alone,
+    /// 1.4 s beside seven, 3 s beside any number.
+    #[test]
+    fn a_turn_waits_for_each_other_beside_it() {
+        assert_eq!(crowd_wait(0), Duration::ZERO);
+        assert_eq!(crowd_wait(7), Duration::from_millis(1400));
+        assert_eq!(crowd_wait(64), Duration::from_secs(3));
+    }
 
     /// **Each band reads its own cool-off**: 1000, 500, 250 and 0 ms.
     #[test]

@@ -14,8 +14,9 @@
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::scheduler::prefill::is_background;
 use crate::scheduler::{ReprojectFront, ReprojectInFlight};
-use crate::tuning::projection::{cooloff_of, layout_rest, COOLOFF_PCT};
+use crate::tuning::projection::{cooloff_of, crowd_wait, layout_rest, COOLOFF_PCT};
 
 impl Scheduler {
     /// Log the expert-pipeline cost of one gap-fill wave as a before/after
@@ -89,7 +90,8 @@ impl Scheduler {
     /// band's cool-off (`cooloff_of`), stretched to `share` of the last
     /// batch's time where that is longer — or none for a played-back turn,
     /// whose reprojections fall where its recording's did, or a view that is
-    /// neither decoding nor held at its opening.
+    /// neither decoding nor held at its opening. A decoding one waits for the
+    /// turns beside it as well (`Self::crowd`).
     fn patience(&self, view: SequenceId, share: f64) -> Duration {
         let waits = self.awaiting_opening(view).is_some()
             || self
@@ -99,8 +101,26 @@ impl Scheduler {
         if !waits {
             return Duration::ZERO;
         }
+        let crowd = match self.active_decodes.contains_key(&view) {
+            true => self.crowd(),
+            false => Duration::ZERO,
+        };
         self.reprojection_cooloff
             .wait(share, cooloff_of(self.decode_priority_or_high(view)))
+            .max(crowd)
+    }
+
+    /// What a decoding turn waits for the others that decode beside it, so
+    /// what they bring is laid out and read together ([`crowd_wait`]). A
+    /// background turn is no crowd: it rides few of a person's steps
+    /// (`urgent_hold`).
+    fn crowd(&self) -> Duration {
+        let live = self
+            .active_decodes
+            .iter()
+            .filter(|(&id, d)| !d.finished && !is_background(self.decode_priority_or_high(id)))
+            .count();
+        crowd_wait(live.saturating_sub(1))
     }
 
     /// Of `relayouts`, those whose slot has stood its rest since it was last
@@ -108,7 +128,7 @@ impl Scheduler {
     /// decode rests: a played-back turn's layouts fall where its recording's
     /// did.
     fn rested(&mut self, relayouts: Vec<SequenceId>) -> Vec<SequenceId> {
-        let rest = layout_rest();
+        let rest = layout_rest().max(self.crowd());
         let (due, waiting): (Vec<SequenceId>, Vec<SequenceId>) =
             relayouts.into_iter().partition(|v| {
                 let live = self

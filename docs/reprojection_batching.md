@@ -159,6 +159,7 @@ while a forward runs, so the drain needs no cool-off of its own.
 | `projection.cooloff_normal_ms` | 500 | 0 – 10000 | The same for a `Normal` turn. |
 | `projection.cooloff_high_ms` | 250 | 0 – 10000 | The same for a `High` turn. |
 | `projection.cooloff_urgent_ms` | 0 | 0 – 10000 | The same for an `Urgent` turn; at 0 it never waits. |
+| `projection.crowd_ms` | 200 | 0 – 10000 | Added for each other foreground turn decoding beside it, 3 s at most, to a turn's reprojection and to its re-layout's rest: one turn alone waits for nothing, one of eight 1.4 s. |
 | `ingest.read_workers` | 16 | 1 – 256 | Files, layer units or folders a reading pass reads at once, read when the pass starts — the width of the queue behind the batches. |
 
 ## 7. Tests

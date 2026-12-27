@@ -34,6 +34,17 @@ pub(super) enum TitleJob {
 // /no_think (no longer prefilled for free) — the block is stripped afterwards.
 pub(super) const TITLER_MAX_TOKENS: usize = 24;
 
+/// Queue `job` without waiting: a full queue or a shutdown drops it, and the
+/// conversation stays untitled until a re-title.
+pub(super) fn queue_title(state: &InferenceState, job: TitleJob) {
+    if state.shutting_down.load(Ordering::Relaxed) {
+        return;
+    }
+    if let Err(e) = state.titler_tx.try_send(job) {
+        tracing::debug!("titler queue full or closed — skipping label: {e}");
+    }
+}
+
 /// Queue a re-title of `timeline` from the request turn that just finished:
 /// `request` asked, `answer` is the reply that ended it. Coalesced — a
 /// conversation already waiting for one has it read this exchange instead —

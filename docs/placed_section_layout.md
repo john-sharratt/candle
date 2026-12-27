@@ -774,18 +774,26 @@ restore alike.
 The seed (§3.5b) places every repository's README, AGENTS and ARCHITECTURE
 side by side, each fenced by its path, and nothing said which repository was
 which: a tour of `candle` (2026-12-18) took battle-cities' documents for
-candle's, asked candle for `docs/architecture.md` and `crates/sim/`, and
-described one project made of both.
+candle's, asked candle for files only the other holds, and described one
+project made of both.
 
 **So a section just ahead of `# Knowledge Base` maps the workspace**
 (`workspace_map` in `projection.yaml`, written by
 `zend::files::workspace_map`): that a path is relative to its repository, and
 that a file speaks only for its own repository, so files that seem to disagree may describe different ones;
 then each repository by name, what its README's title and opening paragraph
-say it is, and its main files, the seed's anchor documents. Naming the
+say it is, its main files, the seed's anchor documents, and its crates: the
+folders at its root that hold a `Cargo.toml`, and a folder of several with
+what it holds. Naming the
 repositories was not enough on its own: a tour on 2026-12-22, every part
 fenced `file=battle-cities/…`, still read battle-cities' folder map against
 candle's tree and reported it stale.
+
+**Every query reads it whole** (`pin: true`, `docs/hit_driven_projection.md`
+§5). Selected by score, the map stood among 140,000–300,000 tokens of the
+documents it tells apart: of nineteen tours asked on 2026-12-28 as a person asks
+them, eleven gave candle a crate or a path of battle-cities', or called one
+repository's document wrong for not matching the other's tree.
 
 **The documents say it too.** An anchor document stands in every prompt beside
 the others', so each names its own repository in its title, says where that
