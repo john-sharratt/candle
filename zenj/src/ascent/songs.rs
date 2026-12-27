@@ -37,8 +37,8 @@ pub struct Song {
     /// Its Spotify track id.
     #[serde(default)]
     pub id: Option<String>,
-    /// The stage it is placed in; none for a song the ranking holds of
-    /// itself.
+    /// The stage it is placed in; none for a song that keeps the place the
+    /// ranking has it at.
     #[serde(default)]
     pub stage: Option<String>,
     #[serde(default)]

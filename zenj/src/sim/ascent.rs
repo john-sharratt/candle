@@ -100,17 +100,17 @@ mod tests {
         assert_eq!((shivers.grid.bpm, shivers.energy), (135.0, 0.8));
         assert_eq!(shivers.tags, ["trance"]);
         assert_eq!(r.rank_of(shivers), Some(381));
-        let kelly = lib.iter().find(|p| p.id.0 == "nye049").unwrap();
+        let kelly = lib.iter().find(|p| p.id.0 == "nye046").unwrap();
         assert_eq!(
             (kelly.grid.bpm, kelly.energy, kelly.key),
             (99.51, 0.45, Camelot::parse("11A"))
         );
         // Fallen Angel, whose card has no published tempo or key: the measured.
-        let fallen = lib.iter().find(|p| p.id.0 == "nye360").unwrap();
+        let fallen = lib.iter().find(|p| p.id.0 == "nye359").unwrap();
         assert_eq!((fallen.grid.bpm, fallen.key), (132.0, Camelot::parse("5A")));
         assert!(
             !lib.iter().any(|p| p.id.0 == "nye183"),
-            "Regard – Ride It is #165's"
+            "Regard – Ride It is #164's"
         );
     }
 }

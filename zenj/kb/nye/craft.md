@@ -10,11 +10,11 @@ The night's music is one ranked list, *NYE Ascent*, of 443 songs: #1 is the
 coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #443 the hardest
 trance. Where the night is in the ranking is its mood.
 
-- Until midnight the night climbs toward trance, reaching about #382 at
+- Until midnight the night climbs toward trance, reaching about #381 at
   midnight.
-- From midnight to 1:00 AM it holds near the trance end, #371 to #443.
-- From 1:00 AM it walks back toward R&B, reaching about #113 at the end, 3:00
-  AM.
+- From midnight to 1:00 AM it holds near the trance end, #370 to #443.
+- From 1:00 AM it walks back through dance, house, pop and hip hop into the
+  R&B it began with, reaching about #28 at the end, 3:00 AM.
 
 The question gives the pace: where the next track should be, worked out from
 the clock and from the tracks not yet played — what is left is spread over
@@ -24,10 +24,21 @@ recompute them.
 
 ## Pace
 
-Prefer a track near the pace. A little behind is fine. A big leap, or a step
+The pace says which part of the night the next track comes from, not which
+track. Every track within about ten places of it is near enough, and among
+those a place or two nearer counts for nothing: never pick a track for being
+the smallest step, or for being exactly on the pace. A big leap, or a step
 the wrong way, needs a strong reason: the room asks for it, the floor is
 dying, or a big moment. Real club DJs leap and double back; this night does
 not, because the list is its shape.
+
+## The song
+
+What a great DJ is remembered for is the songs. Of the tracks near the pace
+that mix, take the one the room knows and loves: the one played in the most
+published NYE sets, a sing-along, a high-priority song. Each shortlist line
+says how many sets played it. A lesser-known track is for a breath, or for
+when no known one mixes.
 
 ## The mix
 
@@ -37,6 +48,11 @@ and blends as smoothly. A key clash is mixed on the drums alone, the new song's 
 old one is gone: it works, but it is plainer. A tempo too far to blend must
 be swept in on a phrase. Both are fine now and then for a good reason, never
 by default. An unknown key is a risk, not a clash.
+
+A line that says how ZenJ would mix a track names a mix chosen for that pair,
+which ZenJ does well. A double drop, a loop roll, a fake-out and a bass tease
+are highlights of a night, not faults: never pass over a song because its mix
+is one of them, nor call a plain blend the cleaner choice.
 
 Songs are not played in full when they beat-mix: the next comes in over the
 end of a chorus, once the song has had two minutes, and at a break in the
@@ -63,6 +79,11 @@ anthem at the trance end, which keeps the peak rather than stepping back for
 a pop sing-along (John chose Adagio For Strings over We Found Love). The more
 published NYE sets played a song, the bigger an anthem it is. The question
 lists the anthems saved for midnight: do not spend one before 23:45.
+
+The hour after midnight is for the anthems that were kept. Everything at the
+trance end is on the pace then, so a step up or down the ranking means
+nothing: play the biggest anthem on the shortlist that mixes, one after
+another, before any track the room will not know.
 
 ## Promises
 

@@ -135,6 +135,7 @@ mod tests {
             owed: 0.0,
             like_now: 0.0,
             wanted: 0.0,
+            known: 0.0,
             trick: None,
             mix: None,
         }

@@ -7,7 +7,8 @@
 //! the ambience before the doors, a track the night's ranking does not hold
 //! while the night walks it — then the rest scored on tempo and key fit, distance from the curve's target or, while
 //! the night walks its ranking, from the rank its pace wants, taste and
-//! balance, requests, the priority `songs.yaml` gives it, and likeness to
+//! balance, requests, the priority `songs.yaml` gives it, how many published
+//! NYE sets played it, and likeness to
 //! what is landing now. The top entries go to Zen.
 
 use std::collections::{HashMap, HashSet};
@@ -78,6 +79,14 @@ const W_LIKE_NOW: f32 = 0.10;
 /// be taken over its neighbours that mix as well, never over a request, nor
 /// over one that mixes when it does not.
 const W_WANTED: f32 = 0.24;
+/// What being an anthem is worth, at [`ANTHEM_SETS`] while the night walks
+/// its ranking: six ranks of the pace, so of the songs about the pace that
+/// mix alike the one DJs play is taken. It and [`W_WANTED`] do not add up:
+/// the greater counts, so a great mix still comes before a favourite anthem.
+const W_KNOWN: f32 = 0.18;
+/// The published NYE sets a song is an anthem from; one in fewer is worth
+/// its share.
+const ANTHEM_SETS: u32 = 6;
 /// What opening a special method on the playing track is worth at its best
 /// (`Night::shortlist`): it settles between songs that fit alike.
 pub const W_TRICK: f32 = 0.08;
@@ -187,6 +196,8 @@ pub struct Scored {
     pub like_now: f32,
     /// Its priority: 1 when it is high.
     pub wanted: f32,
+    /// How well known it is, `0..=1`, while the night walks its ranking.
+    pub known: f32,
     /// The special method it opens on the playing track (`method`), if one.
     pub trick: Option<Style>,
     /// The way it would be mixed in: that special method, or the ordinary one
@@ -360,6 +371,10 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         Priority::High => 1.0,
         Priority::Normal => 0.0,
     };
+    let known = m
+        .pace
+        .and_then(|p| p.ranking.get(p.ranking.rank_of(c)?))
+        .map_or(0.0, |t| t.sets.min(ANTHEM_SETS) as f32 / ANTHEM_SETS as f32);
     let score = W_TEMPO * tempo
         + W_KEY * key
         + w_mood
@@ -367,7 +382,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         + W_REQUEST * request
         + W_OWED * owed
         + W_LIKE_NOW * like_now
-        + W_WANTED * wanted;
+        + (W_WANTED * wanted).max(W_KNOWN * known);
     Some(Scored {
         id: c.id.clone(),
         score,
@@ -380,6 +395,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         owed,
         like_now,
         wanted,
+        known,
         trick: None,
         mix: None,
     })
@@ -570,7 +586,7 @@ mod tests {
         let (n, f) = (score(&near, &paced).unwrap(), score(&far, &paced).unwrap());
         assert!((n.pace - 1.0).abs() < 1e-6 && (f.pace + 0.35).abs() < 1e-6);
         assert!(
-            (n.score - f.score - 1.35 * W_PACE).abs() < 1e-6,
+            (n.score - f.score - 1.35 * W_PACE - W_KNOWN * (n.known - f.known)).abs() < 1e-6,
             "{} {}",
             n.score,
             f.score
@@ -590,8 +606,8 @@ mod tests {
     fn a_high_priority_song_leads_its_neighbours() {
         let r = crate::ascent::ranking::fixture::nye();
         let now = ranked(&r, 412, 136.0, "8A", 0.8);
-        let adagio = ranked(&r, 415, 136.0, "8A", 0.8);
-        let plain = ranked(&r, 416, 136.0, "8A", 0.8);
+        let adagio = ranked(&r, 416, 136.0, "8A", 0.8);
+        let plain = ranked(&r, 417, 136.0, "8A", 0.8);
         let w = World::new();
         let at = |want| Moment {
             wishes: Some(&r),
@@ -600,23 +616,58 @@ mod tests {
         };
         let both = [plain.clone(), adagio.clone()];
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
-        assert_eq!(ids(shortlist(&both, &at(416), 8)), ["r415", "r416"]);
+        assert_eq!(ids(shortlist(&both, &at(417), 8)), ["r416", "r417"]);
         let far = ranked(&r, 395, 136.0, "8A", 0.8);
         assert_eq!(
             ids(shortlist(&[far, adagio.clone()], &at(395), 8)),
-            ["r395", "r415"]
+            ["r395", "r416"]
         );
         let (s, p) = (
-            score(&adagio, &at(415)).unwrap(),
-            score(&plain, &at(416)).unwrap(),
+            score(&adagio, &at(416)).unwrap(),
+            score(&plain, &at(417)).unwrap(),
         );
         assert_eq!((s.wanted, p.wanted), (1.0, 0.0));
-        assert!((s.score - p.score - W_WANTED).abs() < 1e-6);
+        assert!((s.score - p.score - W_WANTED + W_KNOWN * p.known).abs() < 1e-6);
         let before = Moment {
             wishes: Some(&r),
             ..w.moment(&now, 0.8)
         };
-        assert_eq!(ids(shortlist(&both, &before, 8)), ["r415", "r416"]);
+        assert_eq!(ids(shortlist(&both, &before, 8)), ["r416", "r417"]);
+    }
+
+    /// **An anthem leads its neighbours**: played in ten published NYE sets,
+    /// a song is taken over one DJs do not play that is five ranks nearer the
+    /// pace, and not over one seven ranks nearer, nor over one that mixes when
+    /// it does not.
+    #[test]
+    fn an_anthem_leads_its_neighbours() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let friends = r
+            .tracks()
+            .iter()
+            .find(|t| t.song.starts_with("Justice, Simian – We Are"))
+            .unwrap();
+        assert_eq!(friends.sets, 10);
+        let x = friends.rank;
+        let w = World::new();
+        let now = ranked(&r, x - 12, 128.0, "8A", 0.8);
+        let ids = |off: u32, key: &str| {
+            let plain = r.get(x + off).unwrap();
+            let mut plain = ranked(&r, plain.rank, 128.0, "8A", 0.8);
+            plain.id = TrackId("plain".into());
+            let m = Moment {
+                pace: Some(Paced::new(&r, x + off, &[])),
+                ..w.moment(&now, 0.8)
+            };
+            let sets = r.get(x + off).unwrap().sets.min(ANTHEM_SETS) as f32;
+            let anthem = ranked(&r, x, 128.0, key, 0.8);
+            let (a, p) = (score(&anthem, &m).unwrap(), score(&plain, &m).unwrap());
+            assert_eq!((a.known, p.known), (1.0, sets / ANTHEM_SETS as f32));
+            a.score - p.score + W_KNOWN * p.known
+        };
+        assert!((ids(5, "8A") - 0.03).abs() < 1e-5);
+        assert!((ids(7, "8A") + 0.03).abs() < 1e-5);
+        assert!(ids(1, "2B") < 0.0, "a clash");
     }
 
     /// **A great mix comes before a high priority**: beside a song in key
@@ -626,18 +677,18 @@ mod tests {
     fn a_great_mix_comes_before_a_high_priority() {
         let r = crate::ascent::ranking::fixture::nye();
         let now = ranked(&r, 412, 136.0, "8A", 0.8);
-        let mixes = ranked(&r, 416, 136.0, "8A", 0.8);
+        let mixes = ranked(&r, 417, 136.0, "8A", 0.8);
         let w = World::new();
         let m = Moment {
             wishes: Some(&r),
-            pace: Some(Paced::new(&r, 416, &[])),
+            pace: Some(Paced::new(&r, 417, &[])),
             ..w.moment(&now, 0.8)
         };
         for (bpm, key) in [(136.0, "2B"), (120.0, "8A")] {
-            let adagio = ranked(&r, 415, bpm, key, 0.8);
+            let adagio = ranked(&r, 416, bpm, key, 0.8);
             let l = shortlist(&[adagio, mixes.clone()], &m, 8);
             let ids: Vec<&str> = l.iter().map(|s| s.id.as_str()).collect();
-            assert_eq!(ids, ["r416", "r415"], "{bpm} BPM in {key}");
+            assert_eq!(ids, ["r417", "r416"], "{bpm} BPM in {key}");
         }
     }
 
@@ -673,18 +724,19 @@ mod tests {
     #[test]
     fn walking_a_ranking_the_energy_moves_by_small_steps() {
         let r = crate::ascent::ranking::fixture::nye();
-        let now = ranked(&r, 412, 136.0, "8A", 0.8);
+        // Songs as well known as one another, so the step alone tells.
+        let now = ranked(&r, 390, 136.0, "8A", 0.8);
         let w = World::new();
         let m = Moment {
-            pace: Some(Paced::new(&r, 416, &[])),
+            pace: Some(Paced::new(&r, 392, &[])),
             ..w.moment(&now, 0.8)
         };
-        let drops = ranked(&r, 416, 136.0, "8A", 0.64);
+        let drops = ranked(&r, 392, 136.0, "8A", 0.64);
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
-        let near = [drops.clone(), ranked(&r, 420, 136.0, "8A", 0.8)];
-        assert_eq!(ids(shortlist(&near, &m, 8)), ["r420", "r416"]);
-        let far = [drops, ranked(&r, 426, 136.0, "8A", 0.8)];
-        assert_eq!(ids(shortlist(&far, &m, 8)), ["r416", "r426"]);
+        let near = [drops.clone(), ranked(&r, 396, 136.0, "8A", 0.8)];
+        assert_eq!(ids(shortlist(&near, &m, 8)), ["r396", "r392"]);
+        let far = [drops, ranked(&r, 402, 136.0, "8A", 0.8)];
+        assert_eq!(ids(shortlist(&far, &m, 8)), ["r392", "r402"]);
     }
 
     /// **Walking a ranking, a tempo leap is never taken twice running**:
@@ -784,7 +836,7 @@ mod tests {
         assert_eq!(out(&all[0], &m), Some(Out::Sink));
         assert_eq!(out(&all[5], &m), None);
         let ids: Vec<String> = shortlist(&all, &m, 8).into_iter().map(|s| s.id.0).collect();
-        assert_eq!(ids, ["r434", "r436", "r433", "r431", "r430"]);
+        assert_eq!(ids, ["r434", "r433", "r436", "r431", "r430"]);
     }
 
     /// **Songs far off the tempo that only follow one another are no way
@@ -806,7 +858,7 @@ mod tests {
             ..w.moment(&now, 0.95)
         };
         let ids: Vec<String> = shortlist(&all, &m, 5).into_iter().map(|s| s.id.0).collect();
-        assert_eq!(ids, ["r434", "r436", "r433", "r431", "r430"]);
+        assert_eq!(ids, ["r434", "r433", "r436", "r431", "r430"]);
     }
 
     /// **Walking a ranking, the energy may step back up a tenth while the

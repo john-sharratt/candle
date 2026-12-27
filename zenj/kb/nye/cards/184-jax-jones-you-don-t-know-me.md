@@ -7,4 +7,4 @@ Energy 0.70; lifts the room; a vocal (female, verses+hook); a sing-along.
 Set position: build, peak.
 Fit for an NYE party: 0.8 of 1.
 Played in 1 published NYE set, the anthem measure: 2023-12-31 - DJ Pioneer - KISSTORY NYE.
-DJs have followed it with: Stardust – Music Sounds Better With You (Giraffage Remix) (#322, 2023-12-31 - DJ Pioneer - KISSTORY NYE).
+DJs have followed it with: Stardust – Music Sounds Better With You (Giraffage Remix) (#220, 2023-12-31 - DJ Pioneer - KISSTORY NYE).

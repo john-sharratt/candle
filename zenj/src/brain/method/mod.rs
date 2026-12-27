@@ -30,8 +30,7 @@ use chrono::{DateTime, Local};
 
 use self::bars::Bars;
 use self::used::Used;
-use super::transition::{build, plan, played, rides, Enter, Pair, HEARD_MS};
-use crate::music::Profile;
+use super::transition::{build, heard_out, plan, rides, Enter, Pair};
 use crate::plan::{Plan, Style};
 
 /// What a special method scores at the edge of its share; at the best pair
@@ -72,14 +71,8 @@ pub struct Offer {
     pub why: String,
 }
 
-/// Whether `t`, let in on its beat `from` and alone `len` beats on, still has
-/// [`HEARD_MS`] to play: with less it is hardly heard, and the one after it has
-/// to be chosen and made ready in a hurry.
-fn lasts(t: &Profile, from: u32, len: u32) -> bool {
-    played(t, from + len, HEARD_MS) <= f64::from(t.beats())
-}
-
-/// `style`'s way of mixing `pair`, when it can.
+/// `style`'s way of mixing `pair`, when it can and the next, let in as deep as
+/// it says, is still heard ([`heard_out`]).
 pub fn offer(style: Style, pair: &Pair<'_>) -> Option<Offer> {
     let offer = match style {
         Style::DoubleDrop => double_drop::offer(pair),
@@ -90,7 +83,7 @@ pub fn offer(style: Style, pair: &Pair<'_>) -> Option<Offer> {
         _ => None,
     };
     offer.filter(|o| match o.enter {
-        Enter::Run(from) => lasts(pair.to, from, o.len),
+        Enter::Run(from) => heard_out(pair.to, from + o.len),
         Enter::Looped(_) => true,
     })
 }
@@ -257,6 +250,15 @@ mod tests {
 
     fn at(minutes: i64) -> DateTime<Local> {
         Local.with_ymd_and_hms(2026, 12, 31, 23, 0, 0).unwrap() + Duration::minutes(minutes)
+    }
+
+    /// **A song let in deep is heard two minutes before its outro**, where it
+    /// is mixed out, not before its last beat: 256 beats at 128 BPM.
+    #[test]
+    fn a_song_let_in_deep_is_heard_to_its_outro() {
+        let t = dropper("a", 128.0, "8A");
+        assert!(heard_out(&t, 192));
+        assert!(!heard_out(&t, 193));
     }
 
     /// **The best pair there is opens a double drop; it rests once used, and

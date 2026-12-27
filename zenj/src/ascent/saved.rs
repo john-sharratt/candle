@@ -43,9 +43,9 @@ mod tests {
     fn the_biggest_anthems_are_saved() {
         let r = nye();
         let none = HashSet::new();
-        assert_eq!(saved(&r, &none, minutes(23, 44)), [408, 440, 383, 415]);
+        assert_eq!(saved(&r, &none, minutes(23, 44)), [408, 441, 383, 416]);
         let gone = HashSet::from([408]);
-        assert_eq!(saved(&r, &gone, minutes(21, 0)), [440, 383, 415, 355]);
+        assert_eq!(saved(&r, &gone, minutes(21, 0)), [441, 383, 416, 354]);
         assert_eq!(saved(&r, &none, minutes(23, 45)), [] as [u32; 0]);
         assert_eq!(saved(&r, &none, minutes(0, 30)), [] as [u32; 0]);
     }

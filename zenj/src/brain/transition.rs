@@ -256,6 +256,14 @@ fn out_point(track: &Profile, earliest: f64, room: u32) -> u32 {
         .unwrap_or_else(|| earliest_beat.div_ceil(4) * 4)
 }
 
+/// Whether `track`, alone from its beat `from`, has [`HEARD_MS`] to play before
+/// the beat it is mixed out on at the latest: with less it is hardly heard, and
+/// the one after it has to be chosen and made ready in a hurry.
+pub fn heard_out(track: &Profile, from: u32) -> bool {
+    let out = out_point(track, f64::from(from), BLEND_DEFAULT);
+    played(track, from, HEARD_MS) <= f64::from(out)
+}
+
 /// How many beats the playing track has from `start` to its end.
 fn left_after(track: &Profile, start: u32) -> u32 {
     track.beats().saturating_sub(start)

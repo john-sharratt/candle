@@ -7,4 +7,4 @@ Energy 0.85; lifts the room; a vocal (female, hook only); a sing-along.
 Set position: peak, singalong-moment.
 Fit for an NYE party: 0.9 of 1.
 Played in 2 published NYE sets, the anthem measure: 2011-12-31 - Avicii @ New Years Eve, Pier 94, NYC; 2012-12-31 - Benny Benassi @ New Years Eve, Marquee, Las Vegas.
-DJs have played it straight after: David Guetta, Avicii, Florence + The Machine – Sunshine Spectrum (Avicii Bootleg) (#254, 2011-12-31 - Avicii @ New Years Eve, Pier 94, NYC); Swedish House Mafia – Don't You Worry Child (#261, 2012-12-31 - Benny Benassi @ New Years Eve, Marquee, Las Vegas).
+DJs have played it straight after: David Guetta, Avicii, Florence + The Machine – Sunshine Spectrum (Avicii Bootleg) (#253, 2011-12-31 - Avicii @ New Years Eve, Pier 94, NYC); Swedish House Mafia – Don't You Worry Child (#260, 2012-12-31 - Benny Benassi @ New Years Eve, Marquee, Las Vegas).

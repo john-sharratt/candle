@@ -553,9 +553,12 @@ one recording from any service is one rank.
   hand: whose it is (`for`), its `priority`, its tempo, key, energy and voice, and notes for Zen.
   `zenj ascent` (`ascent::place`) works it into the ranking and the cards: a song with a `stage` is
   placed there, the stage's added songs spread evenly through it by energy so that one is always
-  near the pace; every rank after it moves; and each song's card says what the file does. Running
-  it twice changes nothing, a song deleted from the file leaves the ranking, and a test fails while
-  the checked-in ranking is not what the file makes.
+  near the pace; every rank after it moves; and each song's card says what the file does. A `stage`
+  on a song the ranking holds of itself moves it there with its researched card, which is how one
+  ranked in the wrong part of the night is put right: *Insomnia*, played in 18 published NYE sets,
+  stood in the R&B, and *Get Ur Freak On* was the last of the trance. Running
+  it twice changes nothing, a song deleted from the file leaves the ranking if the file placed it,
+  and a test fails while the checked-in ranking is not what the file makes.
 - **What is measured of every ranked song is in `studied.json`** (`ascent::studied`), which ZenJ
   writes and no one edits: its Spotify id and length, its `analysis` and its `vocals`. A song given
   another recording in `songs.yaml` (an `id` whose track is of another length) lets go of what was
@@ -622,15 +625,23 @@ one recording from any service is one rank.
   counts in the afternoon too. The question marks it "Yen's song, high priority", and the craft guide
   says the same. In a simulated party the shared songs are twice the share of what plays through
   the R&B and hip hop, where most of them are, as of the ranking there (`tests/ascent.rs`).
+- **An anthem leads its neighbours** (`shortlist::W_KNOWN`, 0.18). How many published NYE sets played
+  a song is how well a room knows it: six or more are worth six ranks of the pace, fewer their share.
+  It and the high priority do not add up — the greater counts — so a great mix still comes before
+  both. Each line of the shortlist says the count, and the craft guide has Zen take the song the room
+  knows among those within ten places of the pace, and never pass one over for the way ZenJ would mix
+  it. On a simulated night of 2026-12-27 Zen, told neither, took the smallest step each time: past
+  *Levels*, *Titanium* and *We Found Love*, and past *Adagio For Strings* four minutes into the year because its
+  mix was a double drop.
 - **The question says each candidate's sound**: its energy and whether it is sung, as its card has
   them; a card that does not say gets `vocal` from the studied timings when the song is sung for 45 s
   or more (`ranking::VOCAL_MS`). Zen alternates vocal and instrumental on what it reads there.
 - **The pace** (`ascent::pace`): a track is taken to last three minutes, since one that beat-mixes
   with the next is left early (§5.3), and only unplayed ranks count.
   Its goals are places in the ranking's own stages (`ascent::shape`), so added songs move the ranks
-  and not the night: until midnight it walks 46% of the way into the trance (#382); from midnight to
-  1:00 it holds from 36.5% into the trance to the top (#371–#443); from 1:00 it walks back to the
-  last of the hip hop (#113) by 3:00. What is left is spread over the time left, giving the rank the
+  and not the night: until midnight it walks 46% of the way into the trance (#381); from midnight to
+  1:00 it holds from 36.5% into the trance to the top (#370–#443); from 1:00 it walks back to the
+  middle of the R&B (#28) by 3:00, so the night closes on the music it opened with. What is left is spread over the time left, giving the rank the
   next should be near (*want*).
 - **The shortlist walks it.** While the night walks its ranking, a track the ranking does not hold is
   out (`Out::Unranked`), and the pace's fit — 1 at the want, 0 twenty ranks off, −1 from forty, so that
@@ -760,7 +771,8 @@ it, scoring 0.8 at most, so there is always a clean way to mix. The special ones
 | **Quick cut** (`quick_cut`) | a verse and a hook, then the next on the one | both R&B or hip hop, tempos within 8%, a phrase or four bars into one, past its hook and between 2 and 3½ minutes played, with no line running on |
 
 - **Each says how well the pair suits it**, 0 to 1 (`Offer::fit`), from the two songs' beats, bass, choruses,
-  voices, keys and tempos. A next let in part way through must have two minutes left to play alone.
+  voices, keys and tempos. A next let in part way through must have two minutes to play alone before its
+  outro, where it is mixed out (`transition::heard_out`).
 - **The bar is the music's own** (`method::bars`). Each method's fits over every two ranked songs within twenty
   places of each other are kept, and a pair is in only when it is among the best share of them: 3% of all
   the pairs for a double drop and a fake-out, 6% a loop roll, 10% a bass tease, 25% a quick cut, and never

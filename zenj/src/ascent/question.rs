@@ -324,12 +324,17 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             true => String::new(),
             false => format!(" ({})", flags.join("; ")),
         };
+        let known = match sets(r, c.rank) {
+            0 => String::new(),
+            1 => "; played in 1 published NYE set".into(),
+            n => format!("; played in {n} published NYE sets"),
+        };
         let mix = c
             .mix
             .map_or(String::new(), |m| format!("; ZenJ would mix it by {m}"));
         let _ = writeln!(
             u,
-            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}{mix}",
+            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}{mix}{known}",
             i + 1,
             song(r, c.rank),
             sound(r, c.rank),
@@ -391,14 +396,14 @@ mod tests {
     #[test]
     fn the_question_on_the_climb() {
         let r = nye();
-        let c = cands(&r, 346, &[348, 349, 355, 360, 352, 368, 350, 365]);
+        let c = cands(&r, 345, &[348, 349, 354, 359, 352, 368, 350, 365]);
         let q = ask(
             &r,
             &Scene {
                 clock: (23, 25),
-                here: 346,
-                history: &[311, 325, 338, 343],
-                played: &played(1..=345),
+                here: 345,
+                history: &[311, 324, 337, 342],
+                played: &played(1..=344),
                 notes: &[],
                 promises: &[],
                 room: &[],
@@ -407,25 +412,25 @@ mod tests {
         );
         assert_eq!(
             q.user,
-            "It is 23:25. The night is at #346; it should reach about #382 by midnight, 35 minutes and 12 tracks away, with 36 unplayed tracks between, so the next track should be about #349 (+3 places).
+            "It is 23:25. The night is at #345; it should reach about #381 by midnight, 35 minutes and 12 tracks away, with 36 unplayed tracks between, so the next track should be about #348 (+3 places).
 Played before it, most recent last:
   #311 David Guetta – Memories (energy 0.80, vocal)
-  #325 La Roux – In For The Kill (energy 0.80, vocal)
-  #338 Gareth Emery, Ashley Wallbridge – Mansion (energy 0.80, instrumental)
-  #343 Kid Alien – The Atmosphere (energy 0.80, instrumental)
-Playing: Alex M.O.R.P.H. – An Angel's Love (#346) (energy 0.80, vocal).
+  #324 La Roux – In For The Kill (energy 0.80, vocal)
+  #337 Gareth Emery, Ashley Wallbridge – Mansion (energy 0.80, instrumental)
+  #342 Kid Alien – The Atmosphere (energy 0.80, instrumental)
+Playing: Alex M.O.R.P.H. – An Angel's Love (#345) (energy 0.80, vocal).
 The playing track is a vocal, the one before it not a known one.
 That is 5 high-energy tracks (0.80 or more) in a row.
-Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#440, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#415, 6 published NYE sets).
+Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#441, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#416, 6 published NYE sets).
 Shortlist, each against the playing track:
-1. Armin van Buuren – This Is What It Feels Like (energy 0.80, vocal) — #348, +2 places, 1 behind the pace; tempo -5.1%, rides; key clash
-2. BT, Adam K – Tomahawk (energy 0.75, instrumental) — #349, +3 places, on the pace; tempo -5.1%, rides; key bold (-2, a drop in energy)
-3. Andain – Beautiful Things (energy 0.60, vocal) — #355, +9 places, 6 ahead of the pace; tempo -1.8%, rides; key compatible (brought in a semitone off)
-4. Dennis Sheperd, Cold Blue – Fallen Angel (energy 0.80, vocal) — #360, +14 places, 11 ahead of the pace; tempo -3.6%, rides; key same key
-5. W&W – Impact (MaRLo Remix) (vocal) — #352, +6 places, 3 ahead of the pace; tempo -3.6%, rides; key clash
-6. Ferry Corsten, Armin van Buuren – Brute (energy 0.85, instrumental) — #368, +22 places, 19 ahead of the pace; tempo -0.7%, rides; key compatible (brought in a semitone off)
-7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) (vocal) — #350, +4 places, 1 ahead of the pace; tempo +0.8%, rides; key clash
-8. OceanLab – Satellite (Original Above & Beyond Mix) (vocal) — #365, +19 places, 16 ahead of the pace; tempo +2.2%, rides; key clash
+1. Armin van Buuren – This Is What It Feels Like (energy 0.80, vocal) — #348, +3 places, on the pace; tempo -5.1%, rides; key clash; played in 1 published NYE set
+2. BT, Adam K – Tomahawk (energy 0.75, instrumental) — #349, +4 places, 1 ahead of the pace; tempo -5.1%, rides; key bold (-2, a drop in energy); played in 1 published NYE set
+3. Andain – Beautiful Things (energy 0.60, vocal) — #354, +9 places, 6 ahead of the pace; tempo -1.8%, rides; key compatible (brought in a semitone off); played in 5 published NYE sets
+4. Dennis Sheperd, Cold Blue – Fallen Angel (energy 0.80, vocal) — #359, +14 places, 11 ahead of the pace; tempo -3.6%, rides; key same key; played in 1 published NYE set
+5. W&W – Impact (MaRLo Remix) (vocal) — #352, +7 places, 4 ahead of the pace; tempo -3.6%, rides; key clash; played in 1 published NYE set
+6. Ferry Corsten, Armin van Buuren – Brute (energy 0.85, instrumental) — #368, +23 places, 20 ahead of the pace; tempo -0.7%, rides; key compatible (brought in a semitone off); played in 1 published NYE set
+7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) (vocal) — #350, +5 places, 2 ahead of the pace; tempo +0.8%, rides; key clash; played in 4 published NYE sets
+8. OceanLab – Satellite (Original Above & Beyond Mix) (vocal) — #365, +20 places, 17 ahead of the pace; tempo +2.2%, rides; key clash; played in 3 published NYE sets
 Each track's card in the knowledge base says the rest.
 Midnight is 35 min away: any other time said earlier is past.
 "
@@ -435,8 +440,8 @@ Midnight is 35 min away: any other time said earlier is past.
         assert_eq!(
             q.knowledge_base[..2],
             [
-                "zenj/kb/nye/cards/340-above-beyond-sun-moon.md",
-                "zenj/kb/nye/cards/337-robert-miles-children.md"
+                "zenj/kb/nye/cards/351-sander-van-doorn-fatboy-slim-slap-my-star-on-69-mark-sixma-m.md",
+                "zenj/kb/nye/cards/339-above-beyond-sun-moon.md"
             ]
         );
         assert_eq!(
@@ -444,7 +449,7 @@ Midnight is 35 min away: any other time said earlier is past.
             [
                 "zenj/kb/nye/ranking.md",
                 "zenj/kb/nye/craft.md",
-                "zenj/kb/nye/cards/346-alex-m-o-r-p-h-an-angel-s-love.md"
+                "zenj/kb/nye/cards/345-alex-m-o-r-p-h-an-angel-s-love.md"
             ]
         );
     }
@@ -454,13 +459,13 @@ Midnight is 35 min away: any other time said earlier is past.
     #[test]
     fn the_mix_is_said_beside_its_song() {
         let r = nye();
-        let mut c = cands(&r, 346, &[360]);
+        let mut c = cands(&r, 345, &[359]);
         c[0].mix = Some("double drop");
         let scene = Scene {
             clock: (23, 25),
-            here: 346,
+            here: 345,
             history: &[],
-            played: &played(1..=345),
+            played: &played(1..=344),
             notes: &[],
             promises: &[],
             room: &[],
@@ -468,7 +473,7 @@ Midnight is 35 min away: any other time said earlier is past.
         };
         assert!(ask(&r, &scene)
             .user
-            .contains("rides; key same key; ZenJ would mix it by double drop\n"));
+            .contains("rides; key same key; ZenJ would mix it by double drop; played in 1 published NYE set\n"));
     }
 
     /// **The room is heard**: it says the floor is thinning and asks for a
@@ -476,7 +481,7 @@ Midnight is 35 min away: any other time said earlier is past.
     #[test]
     fn the_question_when_the_room_speaks() {
         let r = nye();
-        let c = cands(&r, 258, &[282, 208, 261, 283, 272, 271, 287, 255]);
+        let c = cands(&r, 257, &[281, 209, 260, 282, 272, 270, 286, 254]);
         let room = [
             "John: floor's getting a bit empty".to_string(),
             "Yen: my feet hurt, play something we can sing to".to_string(),
@@ -485,7 +490,7 @@ Midnight is 35 min away: any other time said earlier is past.
             &r,
             &Scene {
                 clock: (23, 0),
-                here: 258,
+                here: 257,
                 history: &[],
                 played: &[],
                 notes: &[],
@@ -496,21 +501,21 @@ Midnight is 35 min away: any other time said earlier is past.
         );
         assert_eq!(
             q.user,
-            "It is 23:00. The night is at #258; it should reach about #382 by midnight, 60 minutes and 20 tracks away, with 124 unplayed tracks between, so the next track should be about #264 (+6 places).
-Playing: Avicii – Hey Brother (#258) (energy 0.85, vocal).
-Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#440, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#415, 6 published NYE sets).
+            "It is 23:00. The night is at #257; it should reach about #381 by midnight, 60 minutes and 20 tracks away, with 124 unplayed tracks between, so the next track should be about #263 (+6 places).
+Playing: Avicii – Hey Brother (#257) (energy 0.85, vocal).
+Saved for midnight and the hour after it (do not play before 23:45): Delerium – Silence (#408, 12 published NYE sets); Push – Universal Nation (Tiësto Techrave Mix) (#441, 7 published NYE sets); Motorcycle – As The Rush Comes (#383, 6 published NYE sets); Tiësto – Adagio For Strings (#416, 6 published NYE sets).
 The room said:
   John: floor's getting a bit empty
   Yen: my feet hurt, play something we can sing to
 Shortlist, each against the playing track:
-1. VIZE, Alan Walker, Edward Artemyev – Space Melody (Edward Artemyev) (energy 0.75, vocal) — #282, +24 places, 18 ahead of the pace; tempo +2.4%, rides; key same key
-2. Shouse, David Guetta – Love Tonight (David Guetta Extended Remix) (vocal) — #208, -50 places, 56 behind the pace (the wrong way); tempo +0.8%, rides; key compatible (-1, a settle)
-3. Swedish House Mafia – Don't You Worry Child (energy 0.80, vocal) — #261, +3 places, 3 behind the pace; tempo +3.2%, rides; key compatible (brought in a semitone off)
-4. Calvin Harris – Feel So Close (energy 0.85, vocal) — #283, +25 places, 19 ahead of the pace; tempo +2.4%, rides; key clash
-5. David Guetta, Sia – Titanium (Alesso Remix) (vocal) — #272, +14 places, 8 ahead of the pace; tempo +0.8%, rides; key compatible (-1, a settle)
-6. The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix) (vocal) — #271, +13 places, 7 ahead of the pace; tempo +0.8%, rides; key same key
-7. Rihanna – We Found Love (energy 0.85, vocal) — #287, +29 places, 23 ahead of the pace; tempo +2.4%, rides; key clash
-8. Kideko – The Jam (energy 0.75, vocal) — #255, -3 places, 9 behind the pace (the wrong way); tempo -0.8%, rides; key same key
+1. VIZE, Alan Walker, Edward Artemyev – Space Melody (Edward Artemyev) (energy 0.75, vocal) — #281, +24 places, 18 ahead of the pace; tempo +2.4%, rides; key same key; played in 1 published NYE set
+2. Shouse, David Guetta – Love Tonight (David Guetta Extended Remix) (vocal) — #209, -48 places, 54 behind the pace (the wrong way); tempo +0.8%, rides; key compatible (-1, a settle); played in 2 published NYE sets
+3. Swedish House Mafia – Don't You Worry Child (energy 0.80, vocal) — #260, +3 places, 3 behind the pace; tempo +3.2%, rides; key compatible (brought in a semitone off); played in 3 published NYE sets
+4. Calvin Harris – Feel So Close (energy 0.85, vocal) — #282, +25 places, 19 ahead of the pace; tempo +2.4%, rides; key clash; played in 2 published NYE sets
+5. David Guetta, Sia – Titanium (Alesso Remix) (vocal) — #272, +15 places, 9 ahead of the pace; tempo +0.8%, rides; key compatible (-1, a settle); played in 5 published NYE sets
+6. The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix) (vocal) — #270, +13 places, 7 ahead of the pace; tempo +0.8%, rides; key same key; played in 1 published NYE set
+7. Rihanna – We Found Love (energy 0.85, vocal) — #286, +29 places, 23 ahead of the pace; tempo +2.4%, rides; key clash; played in 4 published NYE sets
+8. Kideko – The Jam (energy 0.75, vocal) — #254, -3 places, 9 behind the pace (the wrong way); tempo -0.8%, rides; key same key; played in 1 published NYE set
 Each track's card in the knowledge base says the rest.
 Midnight is 60 min away: any other time said earlier is past.
 "
@@ -522,17 +527,17 @@ Midnight is 60 min away: any other time said earlier is past.
     #[test]
     fn the_question_with_the_trance_end_used_up() {
         let r = nye();
-        let c = cands(&r, 436, &[442, 427, 443, 395, 328, 325]);
+        let c = cands(&r, 436, &[443, 428, 442, 395, 327, 324]);
         let q = ask(
             &r,
             &Scene {
                 clock: (0, 38),
                 here: 436,
-                history: &[415, 408, 440],
+                history: &[416, 408, 441],
                 played: &played(
-                    (329..=394)
-                        .chain(396..=426)
-                        .chain(428..=435)
+                    (328..=394)
+                        .chain(396..=427)
+                        .chain(429..=435)
                         .chain(437..=441),
                 ),
                 notes: &[],
@@ -543,20 +548,20 @@ Midnight is 60 min away: any other time said earlier is past.
         );
         assert_eq!(
             q.user,
-            "It is 00:38, and the new year is already here. The night is at #436; it is the hour after midnight, but only 4 tracks at the trance end (#371 to #443) are unplayed for 8 tracks until 1:00, so the hold reaches down to #325. Walk there evenly: the next track should be about #427 (-9 places).
+            "It is 00:38, and the new year is already here. The night is at #436; it is the hour after midnight, but only 4 tracks at the trance end (#370 to #443) are unplayed for 8 tracks until 1:00, so the hold reaches down to #324. Walk there evenly: the next track should be about #428 (-8 places).
 Played before it, most recent last:
-  #415 Tiësto – Adagio For Strings (energy 0.85, instrumental)
+  #416 Tiësto – Adagio For Strings (energy 0.85, instrumental)
   #408 Delerium – Silence (energy 0.75, vocal)
-  #440 Push – Universal Nation (Tiësto Techrave Mix) (instrumental)
+  #441 Push – Universal Nation (Tiësto Techrave Mix) (instrumental)
 Playing: Sean Tyas – Lift (Darren Porter Remix) (#436).
 The playing track is not a known vocal.
 Shortlist, each against the playing track:
-1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) (vocal) — #442, +6 places, 15 behind the pace (the wrong way); tempo -8.6%, rides if the two meet half way; key compatible (brought in a semitone off)
-2. Nicky Romero – Toulouse (instrumental) — #427, -9 places, on the pace; tempo -8.6%, rides if the two meet half way; key clash
-3. Missy Elliott – Get Ur Freak On - Edit (vocal) — #443, +7 places, 16 behind the pace (the wrong way); tempo +27.0% at double time, must be cut in; key clash
-4. Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix) — #395, -41 places, 32 ahead of the pace; tempo -2.1%, rides; key compatible (brought in a semitone off)
-5. High Contrast – If We Ever (vocal) — #328, -108 places, 99 ahead of the pace; tempo +23.6% at double time, must be cut in; key same key
-6. La Roux – In For The Kill (energy 0.80, vocal) — #325, -111 places, 102 ahead of the pace; tempo +7.1%, rides; key compatible (brought in a semitone off)
+1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) (vocal) — #443, +7 places, 15 behind the pace (the wrong way); tempo -8.6%, rides if the two meet half way; key compatible (brought in a semitone off); played in 2 published NYE sets
+2. Nicky Romero – Toulouse (instrumental) — #428, -8 places, on the pace; tempo -8.6%, rides if the two meet half way; key clash; played in 2 published NYE sets
+3. Age Of Love – Age Of Love (Cosmic Gate Remix) (vocal) — #442, +6 places, 14 behind the pace (the wrong way); tempo -1.4%, rides; key compatible (-1, a settle); played in 3 published NYE sets
+4. Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix) — #395, -41 places, 33 ahead of the pace; tempo -2.1%, rides; key compatible (brought in a semitone off); played in 1 published NYE set
+5. High Contrast – If We Ever (vocal) — #327, -109 places, 101 ahead of the pace; tempo +23.6% at double time, must be cut in; key same key; played in 1 published NYE set
+6. La Roux – In For The Kill (energy 0.80, vocal) — #324, -112 places, 104 ahead of the pace; tempo +7.1%, rides; key compatible (brought in a semitone off); played in 3 published NYE sets
 Each track's card in the knowledge base says the rest.
 "
         );
@@ -568,9 +573,9 @@ Each track's card in the knowledge base says the rest.
         assert_eq!(
             q.knowledge_base[12..15],
             [
-                "zenj/kb/nye/cards/415-ti-sto-adagio-for-strings.md",
+                "zenj/kb/nye/cards/416-ti-sto-adagio-for-strings.md",
                 "zenj/kb/nye/cards/408-delerium-silence.md",
-                "zenj/kb/nye/cards/440-push-universal-nation-ti-sto-techrave-mix.md"
+                "zenj/kb/nye/cards/441-push-universal-nation-ti-sto-techrave-mix.md"
             ]
         );
     }
@@ -580,12 +585,12 @@ Each track's card in the knowledge base says the rest.
     #[test]
     fn a_high_priority_song_says_whose_it_is() {
         let r = nye();
-        let c = cands(&r, 412, &[415]);
+        let c = cands(&r, 413, &[416]);
         let q = ask(
             &r,
             &Scene {
                 clock: (0, 20),
-                here: 412,
+                here: 413,
                 history: &[],
                 played: &[],
                 notes: &[],
@@ -596,7 +601,7 @@ Each track's card in the knowledge base says the rest.
         );
         assert!(
             q.user.contains(
-                "1. Tiësto – Adagio For Strings (energy 0.85, instrumental) — #415, +3 places, on the pace (Yen's song, high priority); tempo"
+                "1. Tiësto – Adagio For Strings (energy 0.85, instrumental) — #416, +3 places, on the pace (Yen's song, high priority); tempo"
             ),
             "{}",
             q.user
@@ -608,9 +613,9 @@ Each track's card in the knowledge base says the rest.
     #[test]
     fn a_request_is_a_promise_due_now() {
         let r = nye();
-        let c = cands(&r, 381, &[382, 287]);
+        let c = cands(&r, 380, &[382, 286]);
         let promises = [Promise {
-            rank: 287,
+            rank: 286,
             who: "Yen".into(),
             note: "for her sister".into(),
         }];
@@ -618,7 +623,7 @@ Each track's card in the knowledge base says the rest.
             &r,
             &Scene {
                 clock: (23, 50),
-                here: 381,
+                here: 380,
                 history: &[],
                 played: &[],
                 notes: &[],
@@ -629,14 +634,14 @@ Each track's card in the knowledge base says the rest.
         );
         assert!(
             q.user.contains(
-                "Promised:\n  Rihanna – We Found Love (#287) to Yen (for her sister): due now\n"
+                "Promised:\n  Rihanna – We Found Love (#286) to Yen (for her sister): due now\n"
             ),
             "{}",
             q.user
         );
         assert!(
             q.user.contains(
-                "#287, -94 places, 95 behind the pace (the wrong way; promised to Yen, due now)"
+                "#286, -94 places, 95 behind the pace (the wrong way; promised to Yen, due now)"
             ),
             "{}",
             q.user

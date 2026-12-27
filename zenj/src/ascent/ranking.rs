@@ -358,13 +358,13 @@ mod tests {
             *r.shape(),
             Shape {
                 top: 443,
-                midnight: 382,
-                peak_lo: 371,
-                end: 113,
-                saved_from: 329,
+                midnight: 381,
+                peak_lo: 370,
+                end: 28,
+                saved_from: 328,
             }
         );
-        let adagio = r.get(415).unwrap();
+        let adagio = r.get(416).unwrap();
         assert_eq!(adagio.song, "Tiësto – Adagio For Strings");
         assert_eq!(
             (&adagio.people[..], adagio.priority),
@@ -379,10 +379,10 @@ mod tests {
         let r = nye();
         let voice = |rank: u32| r.get(rank).map(|t| (t.song.as_str(), t.voice));
         assert_eq!(
-            voice(291),
+            voice(290),
             Some(("Nicky Romero, NERVO – Like Home (Radio Edit)", Voice::Vocal))
         );
-        let (song, said) = voice(356).unwrap();
+        let (song, said) = voice(355).unwrap();
         assert_eq!(
             (song, said),
             (
@@ -414,16 +414,16 @@ mod tests {
         assert_eq!(r.rank_of(&t), Some(368));
         t.artists = vec!["Above & Beyond".into(), "Zoë Johnston".into()];
         t.title = "Quicksand (Don't Go)".into();
-        assert_eq!(r.rank_of(&t), Some(372));
+        assert_eq!(r.rank_of(&t), Some(371));
         t.artists = vec!["Avicii".into()];
         t.title = "Levels - Original Version".into();
-        assert_eq!(r.rank_of(&t), Some(207));
+        assert_eq!(r.rank_of(&t), Some(208));
         t.title = "Levels".into();
-        assert_eq!(r.rank_of(&t), Some(253), "each mix at its own rank");
+        assert_eq!(r.rank_of(&t), Some(252), "each mix at its own rank");
         t.title = "Levels (Radio Edit)".into();
         assert_eq!(
             r.rank_of(&t),
-            Some(207),
+            Some(208),
             "another mix: the song's first rank"
         );
         t.artists = vec!["Delerium".into()];

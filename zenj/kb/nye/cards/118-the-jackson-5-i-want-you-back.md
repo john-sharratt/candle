@@ -7,4 +7,4 @@ Energy 0.75; lifts the room; a vocal (male, group, throughout); a sing-along.
 Set position: singalong-moment, warm-up.
 Fit for an NYE party: 0.7 of 1.
 Played in 2 published NYE sets, the anthem measure: 2010-12-31 - Jaguar Skills @ Toolroom Knights NYE, Ministry Of Sound, London; 2014-12-31 - Craig Charles, VA - The Craig Charles Funk & Soul Show, BBC Radio 6 Music (New Year's Eve Special).
-DJs have played it straight after: Naughty By Nature – Hip Hop Hooray (#95, 2010-12-31 - Jaguar Skills @ Toolroom Knights NYE, Ministry Of Sound, London).
+DJs have played it straight after: Naughty By Nature – Hip Hop Hooray (#93, 2010-12-31 - Jaguar Skills @ Toolroom Knights NYE, Ministry Of Sound, London).

@@ -5,4 +5,4 @@ Tempo 133 BPM. Key 6A; mixes cleanly with 6A, 5A, 7A, 6B.
 instrumental.
 Played in 3 published NYE sets, the anthem measure: 2011-12-31 - Markus Schulz @ Metro Theatre, Sydney (Global DJ Broadcast, 2012-01-05); 2012-12-31 - Armin van Buuren @ New Year's Eve, Pier 36, NYC; 2012-12-31 - Ali Wilson @ Luminosity New Years Bang!, Club Exposure, Zandvoort.
 DJs have played it straight after: Markus Schulz, Dakota – Terrace 5 a.m. (Markus Schulz presents Dakota) (Mix Cut) - Album Mix (#317, 2011-12-31 - Markus Schulz @ Metro Theatre, Sydney (Global DJ Broadcast, 2012-01-05)).
-DJs have followed it with: Markus Schulz – Digital Madness (Transmission 2011 Theme) (#347, 2011-12-31 - Markus Schulz @ Metro Theatre, Sydney (Global DJ Broadcast, 2012-01-05)); Push – Universal Nation (Tiësto Techrave Mix) (#440, 2012-12-31 - Armin van Buuren @ New Year's Eve, Pier 36, NYC).
+DJs have followed it with: Markus Schulz – Digital Madness (Transmission 2011 Theme) (#346, 2011-12-31 - Markus Schulz @ Metro Theatre, Sydney (Global DJ Broadcast, 2012-01-05)); Push – Universal Nation (Tiësto Techrave Mix) (#441, 2012-12-31 - Armin van Buuren @ New Year's Eve, Pier 36, NYC).

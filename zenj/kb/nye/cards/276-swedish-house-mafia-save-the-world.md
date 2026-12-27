@@ -7,4 +7,4 @@ Energy 0.80; lifts the room; a vocal (male, verses+hook); a sing-along.
 Set position: peak, singalong-moment.
 Fit for an NYE party: 0.9 of 1.
 Played in 2 published NYE sets, the anthem measure: 2011-12-31 - Avicii @ New Years Eve, Pier 94, NYC; 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France.
-DJs have followed it with: Sebastian Ingrosso, Tommy Trash – Reload (#242, 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France).
+DJs have followed it with: Sebastian Ingrosso, Tommy Trash – Reload (#241, 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France).

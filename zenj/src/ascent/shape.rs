@@ -5,10 +5,13 @@
 
 use super::ranking::Ranked;
 
-/// The stage the walk back down ends at the top of.
-const END: &str = "hip hop";
+/// The stage the walk back down ends in, where the night began.
+const END: &str = "r&b / soul";
 /// The stage midnight is in.
 const PEAK: &str = "trance / techno";
+/// How far into the R&B the night ends, in thousandths: past its liveliest
+/// songs, so the last of the night is R&B and not the step into it.
+const CLOSE: u32 = 500;
 /// How far into the trance the trance end starts, in thousandths.
 const HOLD: u32 = 365;
 /// How far into the trance midnight is, in thousandths.
@@ -24,7 +27,7 @@ pub struct Shape {
     /// The lowest rank of the trance end, which the hour after midnight
     /// holds to.
     pub peak_lo: u32,
-    /// Where the night should be at the end, 3:00: the last of the hip hop.
+    /// Where the night should be at the end, 3:00: the middle of the R&B.
     pub end: u32,
     /// The lowest rank an anthem saved for midnight may have: the last
     /// before the trance.
@@ -41,15 +44,15 @@ impl Shape {
                 .ok_or_else(|| format!("ranking.md ranks no {stage}"))?;
             Ok::<_, String>((first, ranks.next_back().unwrap_or(first)))
         };
-        let (_, end) = of(END)?;
-        let (first, last) = of(PEAK)?;
-        let into = |share: u32| first + (last + 1 - first) * share / 1000;
+        let (close, peak) = (of(END)?, of(PEAK)?);
+        let into =
+            |(first, last): (u32, u32), share: u32| first + (last + 1 - first) * share / 1000;
         Ok(Shape {
             top: tracks.len() as u32,
-            midnight: into(MIDNIGHT),
-            peak_lo: into(HOLD),
-            end,
-            saved_from: first.saturating_sub(1).max(1),
+            midnight: into(peak, MIDNIGHT),
+            peak_lo: into(peak, HOLD),
+            end: into(close, CLOSE),
+            saved_from: peak.0.saturating_sub(1).max(1),
         })
     }
 }
@@ -58,12 +61,12 @@ impl Shape {
 pub mod fixture {
     use super::Shape;
 
-    /// A ranking of 307: hip hop to #40, trance from #201.
+    /// A ranking of 307: R&B to #15, hip hop to #40, trance from #201.
     pub const OF_307: Shape = Shape {
         top: 307,
         midnight: 250,
         peak_lo: 240,
-        end: 40,
+        end: 8,
         saved_from: 200,
     };
 }
@@ -119,12 +122,12 @@ mod tests {
                 top: 347,
                 midnight: 290,
                 peak_lo: 280,
-                end: 80,
+                end: 28,
                 saved_from: 240,
             })
         );
         assert_eq!(
-            Shape::of(&tracks(&[("hip hop", 3)])),
+            Shape::of(&tracks(&[("r&b / soul", 3)])),
             Err("ranking.md ranks no trance / techno".into())
         );
     }

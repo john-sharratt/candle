@@ -174,10 +174,25 @@ fn the_afternoon_then_the_ranking_to_the_end() {
     );
 }
 
+/// The last rank of `stage`.
+fn last_of(r: &Ranking, stage: &str) -> u32 {
+    let mut of = r.tracks().iter().filter(|t| t.stage == stage);
+    of.next_back().unwrap().rank
+}
+
+fn last_r_and_b(r: &Ranking) -> u32 {
+    last_of(r, "r&b / soul")
+}
+
+fn last_hip_hop(r: &Ranking) -> u32 {
+    last_of(r, "hip hop")
+}
+
 /// **The night leans to the high-priority songs**, with no Zen: through the
 /// R&B and hip hop, where most of them are, on the way up, they are half as
 /// many again of what plays as of what the ranking holds there; the night
-/// clean and still at the trance end after midnight. And its songs that
+/// clean, still at the trance end after midnight and back in the R&B for its
+/// last songs. And its songs that
 /// beat-mix are left early: with those that do not they average under four
 /// minutes, where played whole they would five and a half.
 #[test]
@@ -185,7 +200,8 @@ fn the_night_leans_to_the_high_priority_songs() {
     let r = ranking();
     let is_high = |x: u32| r.get(x).is_some_and(|t| t.priority == Priority::High);
     let share = |of: &[u32]| of.iter().filter(|x| is_high(**x)).count() as f64 / of.len() as f64;
-    let first: Vec<u32> = (1..=r.shape().end).collect();
+    let cool = last_hip_hop(&r);
+    let first: Vec<u32> = (1..=cool).collect();
     let ranked = share(&first);
     // On the songs as they measure, and on songs made up at their tempos.
     let night = |lib: Vec<Profile>| {
@@ -203,11 +219,7 @@ fn the_night_leans_to_the_high_priority_songs() {
             .into_iter()
             .filter_map(|(_, x)| x)
             .collect();
-        let climb: Vec<u32> = played
-            .iter()
-            .copied()
-            .take_while(|x| *x <= r.shape().end)
-            .collect();
+        let climb: Vec<u32> = played.iter().copied().take_while(|x| *x <= cool).collect();
         let high = share(&climb);
         let minutes = 420.0 / played.len() as f64;
         println!(
@@ -220,6 +232,8 @@ fn the_night_leans_to_the_high_priority_songs() {
         assert!(minutes < 4.0, "{minutes:.2} minutes each:\n{line}");
         let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
         assert!(at_0010 >= r.shape().peak_lo, "{line}");
+        let at_0255 = on_air_at(&o, &lib, &r, at(2, 55, 0)).unwrap();
+        assert!(at_0255 <= last_r_and_b(&r), "back in the R&B:\n{line}");
     };
     thread::scope(|s| {
         s.spawn(|| night(measured_tracks()));
@@ -320,12 +334,13 @@ fn zen_hears_the_room_and_keeps_a_request() {
 
 /// **Zen picks the whole party**, live: from the doors, up the ranking to
 /// midnight, the hour held at the trance end, and the walk back down to the
-/// set's end — every pick Zen's, the night clean.
+/// set's end — every pick Zen's, on the songs as rekordbox measured them, the
+/// night clean.
 #[test]
 #[ignore = "asks the real Zen through the gateway"]
 fn zen_picks_the_whole_party() {
     let r: Arc<Ranking> = ranking();
-    let lib = ranked_tracks(5);
+    let lib = measured_tracks();
     let o = ascent_night(
         lib.clone(),
         r.clone(),
@@ -339,7 +354,7 @@ fn zen_picks_the_whole_party() {
     assert_zen_answered(&o);
     assert_clean(&o);
     let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
-    let at_0250 = on_air_at(&o, &lib, &r, at(2, 50, 0)).unwrap();
+    let at_0255 = on_air_at(&o, &lib, &r, at(2, 55, 0)).unwrap();
     assert!(at_0010 >= r.shape().peak_lo, "{line}");
-    assert!(at_0250 < at_0010, "the walk back down:\n{line}");
+    assert!(at_0255 <= last_hip_hop(&r), "the walk back down:\n{line}");
 }

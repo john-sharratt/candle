@@ -5,11 +5,11 @@
 #
 #   song       "Artist, Artist – Title", as ranking.md names it (required)
 #   id         its Spotify track id
-#   stage      where a song the ranking does not hold yet goes: r&b / soul,
-#              hip hop, pop / disco, house, dance / edm, trance / techno.
-#              Inside its stage it is placed by energy, lowest first, spread
-#              evenly among the songs there. A song the ranking already holds
-#              names no stage: it keeps its place.
+#   stage      where a song goes: r&b / soul, hip hop, pop / disco, house,
+#              dance / edm, trance / techno. Inside its stage it is placed by
+#              energy, lowest first, spread evenly among the songs there. A
+#              song the ranking already holds is moved to the stage named, and
+#              with none it keeps its place.
 #   bpm, key   from published audio features; left out when none was found
 #   energy     how hard it drives a floor, 0 to 1, in our judgement
 #   voice      vocal or instrumental
@@ -36,7 +36,7 @@
 # The version ranked, chosen by hand: Spotify's search gives another first. The
 # extended one where there is one, for its longer way in and out.
 - {song: "Ginuwine – Pony (Ride It Mix)", id: 6UZqg3wA3PxEVs2RC6zSJn}
-- {song: "Binary Finary – 1998", id: 0ZcJZSx8cZndVwZrudIFy9}
+- {song: "Binary Finary – 1998", id: 0ZcJZSx8cZndVwZrudIFy9, stage: trance / techno, energy: 0.85}
 - {song: "CHVRCHES – Leave A Trace", id: 2oGiiiJtmSYQIaRbUcVqNJ}
 - {song: "Taylor Swift – Cruel Summer", id: 1BxfuPKGuaTgP7aM0Bbdwr}
 - {song: "London Grammar – Sights (Dennis Ferrer Remix)", id: 0bTNizzSKGEVvAEZoF7Rr8}
@@ -114,7 +114,7 @@
 
 # The extended mix of a song ranked by its radio edit or its plain name: the
 # same mix with its longer way in and out, a sung song's still sung.
-- {song: "Faithless – Insomnia (Radio Edit)", id: 4WAQc8xXKNinvCyV7SFt8D}
+- {song: "Faithless – Insomnia (Radio Edit)", id: 4WAQc8xXKNinvCyV7SFt8D, stage: dance / edm, energy: 0.85}
 - {song: "Montell Jordan – This Is How We Do It", id: 1poBO3pO6fkqPYG6n8J5cX}
 - {song: "Boney M. – Rasputin", id: 5jkFvD4UJrmdoezzT1FRoP}
 - {song: "Lionel Richie – All Night Long (All Night)", id: 3iEhpm51ZQ6HETqQ06Doky}
@@ -134,7 +134,7 @@
 - {song: "Mark Knight, Armand Van Helden – The Music Began To Play", id: 0eepN66rJdbYZ4IpGHJzNn}
 - {song: "Eric Prydz – Pjanoo (Radio Edit)", id: 0noVd1VU93X8TEZMmpR3yN}
 - {song: "Armin van Buuren – Therapy", id: 3SvboXI8aEsluY6hXrXu6y}
-- {song: "Whitney Houston – I Wanna Dance with Somebody (Who Loves Me)", id: 0t2GXtDTY7Vw9YtF5g89ON}
+- {song: "Whitney Houston – I Wanna Dance with Somebody (Who Loves Me)", id: 0t2GXtDTY7Vw9YtF5g89ON, stage: pop / disco, energy: 0.85}
 - {song: "Sebastian Ingrosso, Tommy Trash – Reload", id: 2nBjdS6PwPpKPtg5IKHf3q}
 - {song: "Avicii – Hey Brother", id: 4f1PgGgzxo6fHH98jt1cK0}
 - {song: "Swedish House Mafia – Don't You Worry Child", id: 6o3HCF2T2iy8QkNxauobSn}
@@ -187,6 +187,12 @@
 - {song: "David Guetta, Avicii, Florence + The Machine – Sunshine Spectrum (Avicii Bootleg)", id: 4EXgXu4iV7yB7NBNef6heo, notes: "Played as Florence + The Machine's Spectrum (Calvin Harris Remix)."}
 - {song: "Sander van Doorn, Fatboy Slim – Slap My Star On 69 (Mark Sixma Mashup)", id: 42BBBnUhe01JGQjsE7nJ3g, notes: "Played as Fatboy Slim's Star 69."}
 
+# Songs moved to the part of the night they belong in.
+- {song: "Missy Elliott – Get Ur Freak On - Edit", stage: hip hop, energy: 0.75}
+- {song: "Nelly Furtado – Promiscuous", stage: pop / disco, energy: 0.8}
+- {song: "Snap! – Rhythm Is A Dancer", stage: house, energy: 0.8}
+- {song: "Stardust – Music Sounds Better With You (Giraffage Remix)", stage: house, energy: 0.8}
+
 # Yen's songs that the ranking already held.
 - {song: "Donell Jones – U Know What's Up", id: 5PMKzsUsTpZZGsCcJBuhP2, priority: high, bpm: 103, key: 1A, for: [yen]}
 - {song: "Ruff Endz – No More", id: 2WfhlEjoUII31H6imnQdvF, priority: high, bpm: 97, key: 3A, for: [yen]}
@@ -195,7 +201,7 @@
 - {song: "2Pac – Changes", id: 1ofhfV90EnYhEr7Un2fWiv, priority: high, for: [yen]}
 - {song: "TLC – No Scrubs", id: 1KGi9sZVMeszgZOWivFpxs, priority: high, for: [yen]}
 - {song: "Crystal Waters – Gypsy Woman (La Da Dee)", id: 4UJ1AKSbXAbPlPVFe66wK7, priority: high, bpm: 120, key: 7A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
-- {song: "The Prodigy – Firestarter", id: 79CUrU5o2KAVDTNm4x3eGU, priority: high, bpm: 141.5, key: 1B, energy: 0.9, voice: vocal, for: [yen]}
+- {song: "The Prodigy – Firestarter", id: 79CUrU5o2KAVDTNm4x3eGU, priority: high, stage: trance / techno, bpm: 141.5, key: 1B, energy: 0.9, voice: vocal, for: [yen]}
 - {song: "Regard – Ride It", id: 2tnVG71enUj33Ic2nFN6kZ, priority: high, for: [yen]}
 - {song: "Zombie Nation – Kernkraft 400 (DJ Gius Remix)", id: 7hcVw6ZIwMYzupN5LFbAkV, priority: high, bpm: 140, key: 2B, energy: 0.85, voice: instrumental, singalong: true, for: [yen]}
 - {song: "Underworld – Born Slippy (Nuxx) (Radio Edit)", id: 7xQYVjs4wZNdCwO0EeAWMC, priority: high, bpm: 140, key: 6B, energy: 0.85, voice: vocal, for: [yen]}

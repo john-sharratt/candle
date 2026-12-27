@@ -1,0 +1,9 @@
+# Jaheim – Just in Case
+
+NYE Ascent rank #42 of 443, r&b / soul.
+Tempo 101 BPM. Key 7B; mixes cleanly with 7B, 6B, 8B, 7A.
+Voice: comes in at 0:19, ends at 4:22.
+Energy 0.50; holds it; a vocal (male, throughout); a sing-along.
+Set position: warm-up, singalong-moment.
+Fit for an NYE party: 0.3 of 1.
+Played in 1 published NYE set, the anthem measure: 2014-12-31 - DJ Q & MC Kie @ Realgold Presents DJ Q All Night - New Years Eve, The Alibi, London.

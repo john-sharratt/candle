@@ -2,8 +2,9 @@
 //! are what Zen reads. A song with a stage is placed there: its stage's
 //! songs from the file, lowest energy first, are spread evenly among the
 //! ones the ranking holds of itself, so wherever the night stands in a stage
-//! one of them is near. A song the ranking holds of itself keeps its place,
-//! and its card takes the facts the file adds.
+//! one of them is near. A song the ranking holds of itself keeps its place
+//! while the file names no stage for it, and is placed in the one it names;
+//! either way its card stays, taking the facts the file adds.
 //!
 //! Every rank after a placed song moves, so the ranking is written again
 //! whole, and each card under its rank's name with every rank it says. A
@@ -255,19 +256,13 @@ pub fn place(kb: &Kb, songs: &[Song], studied: &[Studied]) -> Result<Kb, String>
     let named: HashSet<String> = own.iter().map(|r| r.song.clone()).collect();
     for s in songs {
         match (&s.stage, named.contains(&s.song)) {
-            (Some(_), true) => {
-                return Err(format!(
-                    "{}: the ranking holds it already, so it names no stage",
-                    s.song
-                ))
-            }
             (None, false) => {
                 return Err(format!(
                     "{}: the ranking does not hold it, so it needs a stage",
                     s.song
                 ))
             }
-            (Some(st), false) if !own.iter().any(|r| r.stage == *st) => {
+            (Some(st), _) if !own.iter().any(|r| r.stage == *st) => {
                 return Err(format!("{}: the ranking has no stage {st}", s.song))
             }
             _ => {}
@@ -283,6 +278,8 @@ pub fn place(kb: &Kb, songs: &[Song], studied: &[Studied]) -> Result<Kb, String>
     let mut stages: Vec<String> = own.iter().map(|r| r.stage.clone()).collect();
     stages.dedup();
     let mut all: Vec<Row> = Vec::with_capacity(own.len() + songs.len());
+    let staged = |r: &Row| songs.iter().any(|s| s.stage.is_some() && s.song == r.song);
+    let (moved, own): (Vec<Row>, Vec<Row>) = own.into_iter().partition(staged);
     let mut own = own.into_iter().peekable();
     for stage in stages {
         let mut held = Vec::new();
@@ -307,11 +304,12 @@ pub fn place(kb: &Kb, songs: &[Song], studied: &[Studied]) -> Result<Kb, String>
             let before = (2 * k + 1) * n / (2 * m);
             all.extend(held.by_ref().take(before - taken));
             taken = before;
+            let held_as = moved.iter().find(|r| r.song == s.song);
             all.push(Row {
                 song: s.song.clone(),
                 stage: stage.clone(),
-                was: None,
-                card: new_card(s),
+                was: held_as.and_then(|r| r.was),
+                card: held_as.map_or_else(|| new_card(s), |r| r.card.clone()),
             });
         }
         all.extend(held);
@@ -535,15 +533,40 @@ mod tests {
         assert_eq!(place(&once, &[], &studied).unwrap(), bare);
     }
 
-    /// **A song's stage is where it goes, so one not ranked needs one and
-    /// one ranked has none.**
+    /// **A ranked song given a stage moves to it with its card**, every rank
+    /// naming it follows, and placing twice changes nothing.
     #[test]
-    fn a_stage_is_for_a_song_not_yet_ranked() {
-        let err = |y: &str| place(&kb(), &songs(y), &[]).unwrap_err();
+    fn a_ranked_song_moves_to_the_stage_the_file_names() {
+        let yaml = songs("- {song: \"B – Two\", stage: house, energy: 0.8}\n");
+        let out = place(&kb(), &yaml, &[]).unwrap();
         assert_eq!(
-            err("- {song: \"A – One\", stage: house}"),
-            "A – One: the ranking holds it already, so it names no stage"
+            out.ranking,
+            "# The ranking\n\n1. A – One (hip hop)\n2. B – Two (house)\n3. C – Three (house)\n"
         );
+        assert_eq!(
+            out.cards[1],
+            (
+                "002-b-two.md".into(),
+                "# B – Two\n\nNYE Ascent rank #2 of 3, house.\nTempo 97 BPM. Key 3B (C# major); mixes cleanly with 3B, 2B, 4B, 3A.\nEnergy 0.80; a vocal.\n".into()
+            )
+        );
+        assert_eq!(place(&out, &yaml, &[]).unwrap(), out);
+
+        let yaml = songs("- {song: \"A – One\", stage: house}\n");
+        let out = place(&kb(), &yaml, &[]).unwrap();
+        assert_eq!(
+            out.ranking,
+            "# The ranking\n\n1. B – Two (hip hop)\n2. A – One (house)\n3. C – Three (house)\n"
+        );
+        assert!(out.cards[1]
+            .1
+            .contains("DJs have followed it with: C – Three (#3, s); B – Two (#1, t).\n"));
+    }
+
+    /// **A song not ranked needs a stage, and one the ranking has.**
+    #[test]
+    fn a_song_not_ranked_needs_a_stage_there_is() {
+        let err = |y: &str| place(&kb(), &songs(y), &[]).unwrap_err();
         assert_eq!(
             err("- {song: \"Z – Z\"}"),
             "Z – Z: the ranking does not hold it, so it needs a stage"

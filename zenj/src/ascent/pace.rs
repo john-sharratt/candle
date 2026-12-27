@@ -1,6 +1,6 @@
 //! Where the next track should be in the ranking. The night has a [`Shape`]
 //! — well into the trance at midnight, the trance end held until 1:00, the
-//! last of the hip hop at the end, 3:00 — and the pace counts only tracks
+//! middle of the R&B at the end, 3:00 — and the pace counts only tracks
 //! not yet played: what is left between here and the goal is spread evenly
 //! over the tracks left until it, a track every [`TRACK_MIN`] minutes. So a
 //! night that has used up the trance end walks down from it sooner, and says
@@ -199,13 +199,13 @@ mod tests {
         );
     }
 
-    /// **After 1:00 the night walks down to #40 by 3:00.**
+    /// **After 1:00 the night walks down into the R&B by 3:00.**
     #[test]
-    fn after_one_the_night_walks_down_to_40() {
+    fn after_one_the_night_walks_down_into_the_r_and_b() {
         let p = pace(minutes(1, 20), 165, &done([165]), &OF_307);
         assert_eq!(
             p.say,
-            "it should reach about #40 by the end at 3:00, 100 minutes and 34 tracks away, with 125 unplayed tracks between, so the next track should be about #161 (-4 places)."
+            "it should reach about #8 by the end at 3:00, 100 minutes and 34 tracks away, with 157 unplayed tracks between, so the next track should be about #160 (-5 places)."
         );
     }
 }
