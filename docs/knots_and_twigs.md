@@ -159,6 +159,24 @@ twig ahead of it, as they are now, as one long prefill would.
 - 128 rows of 40 tokens over 65,536 positions, 512 blocks a query: 6 ms to write and
   29 ms to read a layer.
 
+**What a deep read costs is decoding what it reads.** A pass of short rows over a deep
+range decodes the range for every 128 tokens it adds. A file is stored with a format for
+each of a head's four sub-bands, and at level 5 none of 5,302 heads measured had one
+format on each side, so the prefill's attention had to choose a format per element, one
+format's lanes after another's. Each lane now decodes by its own sub-band's layout, four
+tokens at a time, with no choice of format in the way
+(`candle-kernels/src/paged-prefill/linear_block.cuh`).
+
+**[Measured]** (BlackWorld, the card alone, `decode_ab bench-prefill`, one attention
+launch, median ms; the output's bits are the same before and after):
+
+| Rows | Depth | All Q8_0 | Mixed, before | Mixed, now |
+|---|---|---|---|---|
+| 48 of 64 tokens | 32,768 | 18.6 | 63.7 | 21.1 |
+| 48 of 64 tokens | 65,536 | 20.7 | 66.3 | 23.9 |
+| 2 of 512 tokens | 32,768 | 3.1 | 3.8 | 3.2 |
+| 2 of 512 tokens | 65,536 | 3.6 | 5.2 | 3.7 |
+
 ### 3.5 Slices
 
 The live tokens of a pass are written into **chunks filled one after another**, whatever

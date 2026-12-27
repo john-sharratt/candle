@@ -471,11 +471,12 @@ mod tests {
                     began,
                 )?;
             }
-            place(&model, &mut session, deep, &rows, &all)?;
             let of: usize = rows.iter().map(|r| r.len).sum();
+            let began = Instant::now();
+            place(&model, &mut session, deep, &rows, &all)?;
             timed(
                 &format!("{stored}, {of} tokens in {} places", rows.len()),
-                Instant::now(),
+                began,
             )?;
             let at = rows[rows.len() - 1];
             let got = rows_of(&model, &session, deep, at.token, at.len)?;
