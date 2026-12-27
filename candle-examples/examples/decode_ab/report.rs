@@ -1,6 +1,7 @@
 //! Report rendering for the int8 paged-decode harness (terminal + markdown).
 
 use crate::metrics::Metrics;
+use crate::prefill_rows::PrefillRowsRow;
 
 /// Outcome of one (scenario, format) golden cell: the int8 kernel against FP32
 /// attention over the stored context (`stored`, the gate) and over the
@@ -145,6 +146,27 @@ pub fn render_profile(rows: &[ProfileRow]) -> String {
             r.decode_q8_us,
             r.prefill_tokens,
             r.prefill_us,
+        ));
+    }
+    s
+}
+
+/// Render the prefill-over-sealed-context table as markdown.
+pub fn render_bench_prefill(rows: &[PrefillRowsRow]) -> String {
+    let mut s = String::new();
+    s.push_str("# prefill bench — rows over one sealed context (CUDA events)\n\n");
+    s.push_str("| depth | rows | format | median µs | least µs | output bits |\n");
+    s.push_str("|---|---|---|---|---|---|\n");
+    for r in rows {
+        s.push_str(&format!(
+            "| {} | {}x{} | {} | {:.0} | {:.0} | {:016x} |\n",
+            r.shape.depth,
+            r.shape.rows,
+            r.shape.tokens,
+            r.format,
+            r.median_us,
+            r.least_us,
+            r.output_bits,
         ));
     }
     s

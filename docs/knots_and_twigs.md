@@ -159,6 +159,24 @@ twig ahead of it, as they are now, as one long prefill would.
 - 128 rows of 40 tokens over 65,536 positions, 512 blocks a query: 6 ms to write and
   29 ms to read a layer.
 
+**What a deep read costs is decoding what it reads.** A pass of short rows over a deep
+range decodes the range for every 128 tokens it adds. A file is stored with a format for
+each of a head's four sub-bands, and at level 5 none of 5,302 heads measured had one
+format on each side, so the prefill's attention had to choose a format per element, one
+format's lanes after another's. Each lane now decodes by its own sub-band's layout, four
+tokens at a time, with no choice of format in the way
+(`candle-kernels/src/paged-prefill/linear_block.cuh`).
+
+**[Measured]** (BlackWorld, the card alone, `decode_ab bench-prefill`, one attention
+launch, median ms; the output's bits are the same before and after):
+
+| Rows | Depth | All Q8_0 | Mixed, before | Mixed, now |
+|---|---|---|---|---|
+| 48 of 64 tokens | 32,768 | 18.6 | 63.7 | 21.1 |
+| 48 of 64 tokens | 65,536 | 20.7 | 66.3 | 23.9 |
+| 2 of 512 tokens | 32,768 | 3.1 | 3.8 | 3.2 |
+| 2 of 512 tokens | 65,536 | 3.6 | 5.2 | 3.7 |
+
 ### 3.5 Slices
 
 The live tokens of a pass are written into **chunks filled one after another**, whatever
@@ -198,6 +216,52 @@ at its end, live places open, and one pass writes them.
 - Live rows are held by what they were computed behind (`section_heads/chain.rs`), so two
   conversations that open on the same files share them.
 
+### 3.7 Settling
+
+**The longer a range holds something relevant, the better it can read it.** A range that
+settles (`AnchorRead::settles`) opens on its knots alone, and its twigs are read a few
+sections at a time while a turn decodes on it (`section_heads/settle.rs`). What enters
+stands last, so what stays is on the left, and settling goes from there.
+
+- **A section settles whole**, its knot and its twigs read together in order. Up to 2,048
+  live tokens of consecutive sections settle in one job.
+- **It rides decode steps**, behind every range that opens. No question waits for it. The
+  turn is laid out again when a job lands.
+- **A head is tried once.** One whose section has no twig, or that could not be read, stays
+  as it is until the section leaves.
+- Without the bodies nothing settles: a section would take other positions with its twigs
+  than without.
+
+**The state at a place is made again from the rows before it.** A row is read on from the
+recurrent state every live row ahead of it leaves, and a run holds the one at its end
+alone. The recurrence forgets, so a state held elsewhere, read on over the live rows just
+before the place, comes near the one that stood there. The job forks the run with its end
+state, cuts the fork back to some live rows before the sections, and reads on. Those rows
+are read for the state and are not kept.
+
+**[Measured]** (BlackWorld, the released model, `qwen4exp/tests_shared_sweep.rs`, 137 rows
+of 96 tokens in 71,168). How far the rows read after the place are from the run's own, as
+a share of them. Rows as they were sealed are 54% away.
+
+| Live tokens read again | From nothing | From the prompt's end | From the run's end |
+|---|---|---|---|
+| 0 | 47% | 37% | 25% |
+| 96 | 46% | 33% | 21% |
+| 288 | 40% | 30% | 20% |
+| 768 | 39% | 26% | **18%** |
+| 1,536 | 36% | **22%** | 16% |
+| 3,072 | 32% | 20% | 16% |
+| 6,144 | 27% | 18% | 15% |
+
+It is not exact at any length. 768 tokens from the run's end are used, and 1,536 from the
+prompt's end where the run is lost: past them a doubling buys two points or less.
+
+**A run lost is laid again, not read again.** Its live rows are held, so they are laid
+as they are and only the last 1,536 tokens of them are read, for the state.
+
+Whether a range that settles answers as well as one read whole is asked in the harness
+(§8.7) before anything opens so.
+
 ## 4. When
 
 | Event | What is computed |
@@ -205,7 +269,8 @@ at its end, live places open, and one pass writes them.
 | A range opens | every knot and twig in it, one prefill, less what the trunk has read |
 | A section enters | its knot and its twigs, on the run, in the turn's next steps |
 | A section leaves | nothing |
-| A run is lost | the range, whole |
+| A turn decodes on a range that settles | the next sections' knots and twigs, and 768 live tokens before them (§3.7) |
+| A run is lost | the last 1,536 live tokens it held, for the state (§3.7) |
 
 **[E]** for a range of 60 sections, a 200-token knot and six fences of 40 tokens each:
 12K tokens of knots and 14K of twigs, 26K in all against 12K today.
@@ -484,6 +549,22 @@ The parts are swept first, with no cool-off, then the cool-offs over the best on
 two. Beside them stands a ceiling, every section computed live (`live` past the longest
 section), on a part of the questions. What wins is asked again on questions the sweep
 did not use, and only then on the battery.
+
+**[Measured]** The kinds of part, no cool-off, over the fences of the parts of 32 tokens
+and more, 42 to 44 questions an arm, so an arm is good to about 9 points. Live tokens are those of a range of
+110 sections.
+
+| Live | File named | Answer said | Live tokens |
+|---|---|---|---|
+| Knots alone | 71.4% | 35.7% | 17.7K |
+| `line` | 83.3% | 64.3% | 51.7K |
+| **`file`** | 81.0% | 64.3% | 31.8K |
+| `place` | 75.0% | 46.4% | 37.5K |
+| `scope` | 69.3% | 45.5% | |
+| `end` | 69.3% | 36.4% | |
+
+The file's path is what earns it: `file` reads as well as the whole line for three fifths
+of its tokens.
 
 ## 9. How it is judged
 

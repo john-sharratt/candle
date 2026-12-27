@@ -80,6 +80,31 @@ impl HeadRead {
 }
 
 impl HeadRead {
+    /// How a range is read as it opens: without the twigs of one that settles.
+    pub(super) fn opening(self) -> HeadRead {
+        match self {
+            // Without the bodies a section takes other positions with its twigs than without.
+            HeadRead::Anchors(read) if read.settles && read.bodies && read.twigs.is_some() => {
+                HeadRead::Anchors(AnchorRead {
+                    twigs: None,
+                    ..read
+                })
+            }
+            read => read,
+        }
+    }
+
+    /// How a section of it is read as it settles.
+    pub(super) fn settling(self) -> HeadRead {
+        match self {
+            HeadRead::Anchors(read) => HeadRead::Anchors(AnchorRead {
+                settles: false,
+                ..read
+            }),
+            read => read,
+        }
+    }
+
     /// Whether the sealed bodies stand on the run between what is read live.
     pub(super) fn bodies(self) -> bool {
         matches!(self, HeadRead::Anchors(read) if read.bodies)
@@ -135,7 +160,7 @@ pub(super) struct Placed {
     /// The tokens its head holds.
     pub(super) head: usize,
     /// Never leaves the range: what a trunk reads.
-    mandatory: bool,
+    pub(super) mandatory: bool,
     /// The head it was given when it entered, still held.
     pub(super) held: Option<HeadKey>,
 }
@@ -343,7 +368,7 @@ impl Scheduler {
         let lane = |run, sections, heads, trunk| Lane {
             run,
             conversation: conversation.clone(),
-            read_as: root.read,
+            read_as: root.read.opening(),
             sections,
             heads,
             read: 0,
@@ -379,11 +404,37 @@ impl Scheduler {
         }
         let streams: Vec<StreamId> = placed.iter().map(|p| p.stream).collect();
         let trunk = self.head_runs.trunk_of(root.key, &streams).map(Run::shared);
-        let run = match trunk {
+        let mut run = match trunk {
             Some(trunk) => self.fork_run(trunk)?,
             None => self.new_run(conversation, root)?,
         };
         let start = run.chain.streams().len();
+        // **A run lost is laid again, not read again**: what the range begins with whose
+        // heads are held stands in the store, and the last of it alone is read for the
+        // state (`settle`). It is so over the bodies, where the state made again was
+        // measured.
+        let held: Vec<HeadKey> = match root.read.bodies() {
+            true => placed.iter().map_while(|p| p.held).collect(),
+            false => Vec::new(),
+        };
+        let laid = self.lay_until(&held);
+        if laid > start {
+            let sections: Vec<(Placed, HeadKey)> = placed[start..laid]
+                .iter()
+                .cloned()
+                .zip(held[start..laid].iter().copied())
+                .collect();
+            if let Err(e) = self.lay_held(&mut run, conversation, root.read, &sections) {
+                self.release_runs(Some(run));
+                return Err(e);
+            }
+            return Ok(Some(lane(
+                run,
+                placed[laid..].to_vec(),
+                PlacedHeads::default(),
+                None,
+            )));
+        }
         let read = placed.iter().zip(&keys).take(start);
         let heads = read
             .filter(|(_, &k)| self.section_heads.holds(k))
@@ -485,7 +536,7 @@ impl Scheduler {
     }
 
     /// Another run that has read what `of` has, on a sequence of its own.
-    fn fork_run(&mut self, of: Run) -> Result<Run, Unmade> {
+    pub(super) fn fork_run(&mut self, of: Run) -> Result<Run, Unmade> {
         let seq = of.seq;
         let blocks = self.session.sequence_block_count(seq.0).unwrap_or(0);
         let view = self.session.create_view_sequence(seq.0, &[(0, blocks)])?;
@@ -647,7 +698,13 @@ mod tests {
     #[test]
     fn each_reading_has_its_own_heads() {
         let mut keys = HashSet::new();
-        let anchors = |twigs, bodies| HeadRead::Anchors(AnchorRead { twigs, bodies });
+        let anchors = |twigs, bodies| {
+            HeadRead::Anchors(AnchorRead {
+                twigs,
+                bodies,
+                settles: false,
+            })
+        };
         let twigs = Twigs {
             least: 16,
             part: TwigPart::Line,
@@ -682,6 +739,28 @@ mod tests {
         assert_eq!(keys.len(), reads.len());
     }
 
+    /// **A range that settles opens on its headers**, and a section of it settles with its
+    /// twigs; any other opens as it is read.
+    #[test]
+    fn a_range_that_settles_opens_on_its_headers() {
+        let read = |twigs: bool, settles| {
+            HeadRead::Anchors(AnchorRead {
+                twigs: twigs.then_some(Twigs {
+                    least: 32,
+                    part: TwigPart::File,
+                    cool_off: 0,
+                }),
+                bodies: true,
+                settles,
+            })
+        };
+        assert_eq!(read(true, true).opening(), read(false, true));
+        assert_eq!(read(true, true).settling(), read(true, false));
+        for r in [read(true, false), read(false, true), HeadRead::Header] {
+            assert_eq!(r.opening(), r);
+        }
+    }
+
     /// **Over the bodies a header is its own tokens; alone on the run, whole chunks**:
     /// 40 of a section of 32, 32 and 9.
     #[test]
@@ -691,6 +770,7 @@ mod tests {
             HeadRead::Anchors(AnchorRead {
                 twigs: None,
                 bodies,
+                settles: false,
             })
         };
         assert_eq!(spans(anchors(true)), [0..40]);

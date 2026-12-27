@@ -17,12 +17,17 @@
 //!   cargo run --release --features cuda --example decode_ab -- bench --iters 200
 //!   cargo run --release --features cuda --example decode_ab -- profile \
 //!       --scenarios gqa4_ctx2048_b16 --formats rq-uni-q0_v-L0,rq-uni-q0_x-L0
+//!   cargo run --release --features cuda --example decode_ab -- bench-prefill \
+//!       --depths 32768,131072 --shapes 48x64,2x512 --formats rq-uni-q4_0-L5,mixes
 
 mod fixture;
 mod formats;
 mod metrics;
+mod mix;
+mod prefill_rows;
 mod report;
 mod scenarios;
+mod span;
 mod timing;
 
 use anyhow::{bail, Context, Result};
@@ -32,17 +37,21 @@ use clap::{Parser, Subcommand};
 
 use fixture::{Fixture, Rope};
 use formats::{
-    all_formats, deep_formats, default_formats, quant_formats, select_formats, ArenaFmt,
+    all_formats, deep_formats, default_formats, prefill_formats, quant_formats, select_formats,
+    ArenaFmt,
 };
 use metrics::Metrics;
+use prefill_rows::{PrefillRows, Shape};
 use report::{
-    render_bench, render_golden, render_profile, BenchRow, GoldenOutcome, GoldenRow, ProfileRow,
+    render_bench, render_bench_prefill, render_golden, render_profile, BenchRow, GoldenOutcome,
+    GoldenRow, ProfileRow,
 };
 use scenarios::{
     default_scenarios, flash_next_deep_scenarios, flash_next_holed_scenarios, flash_next_scenarios,
     perf_scenarios, select_scenarios, single_decode_scenarios, suite_deep_scenarios,
     suite_scenarios, Scenario,
 };
+use span::state_span;
 use timing::median;
 
 #[derive(Parser)]
@@ -65,6 +74,12 @@ struct Cli {
     /// Sweep every kernel-supported arena format (overrides the default set).
     #[arg(long, global = true)]
     all_formats: bool,
+
+    /// MiB of device memory the KV span claims. State it on a card another
+    /// process is using: unstated, the span is the test span, or nearly all
+    /// the card has free when that is less.
+    #[arg(long, global = true)]
+    span_mib: Option<u64>,
 
     /// Write the markdown report to this file in addition to stdout.
     #[arg(long, global = true)]
@@ -128,6 +143,29 @@ enum Cmd {
         #[arg(long, default_value_t = 5)]
         warmup: usize,
     },
+    /// Benchmark the prefill of many rows over one deep sealed context, by the
+    /// storage format of the keys and values they read. Every row reads the
+    /// same chunks, so the footprint is one context's. The table carries a
+    /// checksum of each cell's output, so two builds can be compared bit for
+    /// bit as well as for time. A row of 256 tokens or more goes through the
+    /// pre-staging pass; a shorter one is staged by the attention kernel.
+    BenchPrefill {
+        /// Sealed tokens before the rows, comma-separated.
+        #[arg(long, default_value = "32768,131072")]
+        depths: String,
+        /// Rows × fresh tokens a row, comma-separated.
+        #[arg(long, default_value = "48x64,2x512")]
+        shapes: String,
+        /// Index blocks of four positions each query reads.
+        #[arg(long, default_value_t = 512)]
+        read_blocks: usize,
+        /// Timed launches per (shape, format).
+        #[arg(long, default_value_t = 20)]
+        iters: usize,
+        /// Untimed launches before measuring.
+        #[arg(long, default_value_t = 3)]
+        warmup: usize,
+    },
     /// Comprehensive ground-truth regression suite: run the golden gate across
     /// the full quant × shape matrix in one pass. Defaults to a codec sweep
     /// (every codec at shallow/mid shapes) plus a depth/scale sweep (production
@@ -167,6 +205,9 @@ fn main() -> Result<()> {
     let device = Device::cuda_if_available(0).context("opening CUDA device")?;
     if !device.is_cuda() {
         bail!("decode_ab requires a CUDA device (build with --features cuda and a GPU present)");
+    }
+    if let Some(mib) = cli.span_mib {
+        state_span(&device, mib)?;
     }
     let stager = PinnedStager::new_from_device(&device);
 
@@ -227,6 +268,28 @@ fn main() -> Result<()> {
             &device,
             &stager,
         )?,
+        Cmd::BenchPrefill {
+            depths,
+            shapes,
+            read_blocks,
+            iters,
+            warmup,
+        } => {
+            let shapes = Shape::parse(depths, shapes).map_err(|e| anyhow::anyhow!(e))?;
+            let fmts = if cli.formats.is_none() {
+                prefill_formats()
+            } else {
+                fmts
+            };
+            run_bench_prefill(
+                &shapes,
+                &fmts,
+                *read_blocks,
+                (*warmup, *iters),
+                &device,
+                &stager,
+            )
+        }
         Cmd::Suite { stored_cosine_tol } => {
             // Default suite = two sweeps:
             //   • CODEC: every quant format at the cheap shallow/mid shapes
@@ -390,7 +453,7 @@ fn golden_cell(
         .map(|s| fix.stored_context(s))
         .collect::<candle::Result<_>>()?;
     let stored_ctx = |s: usize| Ok(stored[s].clone());
-    let truth_ctx = |s: usize| fixture::synthetic_context(sc, s, device);
+    let truth_ctx = |s: usize| fixture::synthetic_context(sc, fmt, s, device);
     let (out, gold_stored, gold_truth) = match stage {
         Stage::Decode => (
             fix.decode(device, stager)?.0,
@@ -465,6 +528,51 @@ fn run_bench(
         }
     }
     Ok(render_bench(&rows))
+}
+
+/// Time every (shape, format) cell's prefill, `warmup` launches untimed and
+/// then `iters` timed.
+fn run_bench_prefill(
+    shapes: &[Shape],
+    fmts: &[ArenaFmt],
+    read_blocks: usize,
+    (warmup, iters): (usize, usize),
+    device: &Device,
+    stager: &PinnedStager,
+) -> String {
+    let mut rows = Vec::new();
+    'outer: for &shape in shapes {
+        for &fmt in fmts {
+            let label = fmt.label();
+            eprint!(
+                "prefill {}x{} at {} {label:<14} ... ",
+                shape.rows, shape.tokens, shape.depth
+            );
+            let run = || {
+                let mut fix = PrefillRows::build(shape, fmt, read_blocks, device)?;
+                let row = fix.measure(label.clone(), warmup, iters, device, stager)?;
+                candle::Result::Ok((row, fix.census))
+            };
+            match run() {
+                Ok((row, census)) => {
+                    eprintln!(
+                        "median={:.0}µs least={:.0}µs bits={:016x} [{census}]",
+                        row.median_us, row.least_us, row.output_bits
+                    );
+                    rows.push(row);
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    eprintln!("skip ({msg})");
+                    if is_context_fatal(&msg) {
+                        eprintln!("FATAL: CUDA context poisoned — stopping bench early.");
+                        break 'outer;
+                    }
+                }
+            }
+        }
+    }
+    render_bench_prefill(&rows)
 }
 
 /// How much of each stage `run_profile` times.
