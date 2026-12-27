@@ -14,7 +14,9 @@ pub(super) mod tests {
 
     use crate::models::gpu_test_lock::gpu_serial;
 
-    use crate::models::qwen4exp::select_bytes::{select_layer_bytes, CARVE_ALIGN};
+    use crate::models::qwen4exp::select_bytes::{
+        select_layer_bytes, select_shared_bytes, CARVE_ALIGN,
+    };
 
     use candle_nn::kv_cache::{begin_wave, LayerPhase};
 
@@ -116,6 +118,67 @@ pub(super) mod tests {
             carved <= bound,
             "select_layer carved {carved} B against a stated bound of {bound} B"
         );
+        Ok(())
+    }
+
+    /// **Rows that stand inside a sequence are priced by what their selection carves**:
+    /// few enough to split its launch, they take the 3 MiB split scratch the wave's other
+    /// rows take too. Priced as more rows of the one selection, a header of 64 tokens
+    /// beside a decode ran the layer's span out and lost the reply (BlackWorld,
+    /// 2026-12-27).
+    #[test]
+    fn the_shared_bound_covers_what_rows_inside_a_sequence_carve() -> Result<()> {
+        let _gpu = gpu_serial();
+        let Some(device) = cuda() else { return Ok(()) };
+        let Device::Cuda(cd) = &device else {
+            return Ok(());
+        };
+        let rig = Rig::new(device.clone(), 1024)?;
+        let cache = rig.build(1024)?;
+        let hidden = rig.w.q_proj.dim(1)?;
+        for placed in [vec![(600usize, 16usize)], vec![(200, 40), (900, 24)]] {
+            let rows: usize = placed.iter().map(|p| p.1).sum();
+            let bound = select_shared_bytes(&cache, rig.ratio, &placed, 1, &rig.cfg)?;
+            let h = Tensor::from_vec(lcg(rows * hidden, 0x77, 1.0), (rows, hidden), &device)?;
+            let wave = begin_wave(&cd.cuda_stream(), LayerPhase::Attention)?;
+            let ticket = Some(wave.ticket());
+            let h_wave = wave_empty_ticketed((rows, hidden), DType::F32, &device, ticket)?;
+            h_wave.slice_set(&h, 0, 0)?;
+            let before = wave.alloc(1, CARVE_ALIGN)?.ptr;
+            let sel = select_shared(
+                &cache, rig.ratio, &rig.w, &rig.rope, &h_wave, &placed, None, &rig.cfg, rig.eps,
+                &device, ticket,
+            )?;
+            assert!(sel.is_some(), "the selection engaged");
+            drop(sel);
+            let after = wave.alloc(1, CARVE_ALIGN)?.ptr;
+            let carved = (after - before) as usize - CARVE_ALIGN;
+            assert!(carved > SPLIT_KEYS * 8, "{carved} B: the launch split");
+            assert!(
+                carved <= bound,
+                "carved {carved} B against a bound of {bound} B"
+            );
+            // Its rows as part of one selection with a decode's.
+            let spans =
+                [(1, 0, 1), (2, 1, rows)].map(|(seq, start, len)| SeqSpan { seq, start, len });
+            let one = select_layer_bytes(
+                0,
+                rig.ratio,
+                &spans,
+                &[1000, 1024 - rows],
+                &HashMap::new(),
+                &rig.cfg,
+            )?;
+            let alone = select_layer_bytes(
+                0,
+                rig.ratio,
+                &spans[..1],
+                &[1000],
+                &HashMap::new(),
+                &rig.cfg,
+            )?;
+            assert!(alone + carved > one, "{alone} + {carved} B against {one} B");
+        }
         Ok(())
     }
 

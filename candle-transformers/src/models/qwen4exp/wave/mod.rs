@@ -50,7 +50,8 @@ use super::hits::{
 use super::hyper::{hc_combine, hc_combine_gated, hc_mix, hc_mix_with_operand};
 use super::index_keys::key_page_growth_bytes;
 use super::indexer::{
-    compact_index_caches, select_layer, selection_stride, IndexCache, IndexSnapshot, SplicePiece,
+    compact_index_caches, rung_runs, select_layer, selection_stride, IndexCache, IndexSnapshot,
+    SplicePiece,
 };
 use super::key_q8::KeyPlanes;
 use super::paged_index;
@@ -62,7 +63,7 @@ use super::qsa::IndexerWeights;
 use super::qsa_select::{budget_fits_kernel, coalesce_ranges, Strata, MAX_PINS};
 use super::resident_page::{PageRegistry, ResidentPage};
 use super::seal_memo::SealMemo;
-use super::select_bytes::select_layer_bytes;
+use super::select_bytes::{select_layer_bytes, select_shared_bytes};
 use super::sequence_pools::SequencePools;
 use super::shadow::{ShadowGeometry, ShadowRows, ShadowSegment};
 use super::spec::SpecCapture;

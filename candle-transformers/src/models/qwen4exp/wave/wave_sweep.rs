@@ -326,13 +326,11 @@ impl WaveSweep for Qwen4ExpBatched {
                 } else {
                     0
                 };
-                // A placed prefill's launch has a row for each of its places, and
-                // selects as far as the deepest of them sees.
+                // A placed prefill's launch has a row for each of its places.
                 let mut rows_q = pre_q[..n_ordinary].to_vec();
                 let mut rows_at = pre_off[..n_ordinary].to_vec();
-                let mut seen = positions.clone();
                 let (mut placed_bytes, mut placed_layer) = (0, 0);
-                for (i, places) in places.iter().enumerate() {
+                for places in &places {
                     rows_q.extend(places.iter().map(|p| p.len));
                     rows_at.extend(places.iter().map(|p| p.token));
                     let tokens = places.iter().map(|p| p.len).sum();
@@ -343,9 +341,6 @@ impl WaveSweep for Qwen4ExpBatched {
                         geometry.n_kv_head,
                         geometry.head_dim,
                     );
-                    let deepest = places.iter().map(|p| p.position + p.len).max();
-                    let of = n_decode + n_ordinary + i;
-                    seen[of] = deepest.unwrap_or(0).saturating_sub(q_lens[of]);
                 }
                 let width = WaveWidth {
                     prefill_rows: pre_rows,
@@ -359,7 +354,14 @@ impl WaveSweep for Qwen4ExpBatched {
                     accept_rows: if accept_in_place { scored_rows } else { 0 },
                     stencil_rows,
                     qsa_bytes: placed_layer
-                        + self.wave_qsa_bytes(seq_ids, &q_lens, &seen, layer_start, layer_end)?,
+                        + self.wave_qsa_bytes(
+                            seq_ids,
+                            &q_lens,
+                            &positions,
+                            &places,
+                            layer_start,
+                            layer_end,
+                        )?,
                     // The prefill launch's carve: up to one key chunk of each
                     // bulk chunk's sequence, and the carry beside it.
                     kv_stage: PrefillKvStageLayout::new(

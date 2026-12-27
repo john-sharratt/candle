@@ -27,6 +27,25 @@ use crate::models::delta_net::SeqSpan;
 /// The bump alignment every carve starts on.
 pub const CARVE_ALIGN: usize = 256;
 
+fn carve(bytes: usize) -> usize {
+    bytes.next_multiple_of(CARVE_ALIGN)
+}
+
+/// What one selection table over `rows` rows of `stride` entries and those rows'
+/// queries carve. The table's split scratch is a fixed size, and every table takes its
+/// own.
+fn table_and_queries(rows: usize, stride: usize, cfg: &IndexerConfig) -> usize {
+    let (h, d) = (cfg.n_heads, cfg.head_dim);
+    // Its entries, its counts and its rows' cut records.
+    let table = carve(rows * stride * 4) + carve(rows * 4) + carve(rows * CUT_WORDS * 4);
+    // The queries: the projection, the norm's chain (the square, the mean, the
+    // epsilon, the root, the divide, the gain), the rotation's position and
+    // rung tables, and the rotated rows.
+    let q = carve(rows * h * d * 4);
+    let per_head = carve(rows * h * 4);
+    table + carve(SPLIT_KEYS * 8) + 4 * q + 3 * per_head + 2 * carve(rows * 4) + q
+}
+
 /// The most bytes [`super::indexer::select_layer`] carves on its ticket's arena
 /// for one KV layer `kv` selecting at `ratio` over `spans` — the wave's rows,
 /// `offsets[i]` the first position of `spans[i]`.
@@ -41,7 +60,7 @@ pub fn select_layer_bytes(
     if ratio == 0 {
         return Ok(0);
     }
-    let a = |b: usize| b.div_ceil(CARVE_ALIGN) * CARVE_ALIGN;
+    let a = carve;
     let (h, d) = (cfg.n_heads, cfg.head_dim);
     let rows: usize = spans.iter().map(|s| s.len).sum();
 
@@ -65,16 +84,7 @@ pub fn select_layer_bytes(
         widest_candidates(spans, offsets, idx_map, kv, ratio),
         &cfg.strata,
     )?;
-    // Its entries, its counts and its rows' cut records.
-    bytes += a(rows * stride * 4) + a(rows * 4) + a(rows * CUT_WORDS * 4);
-    // The selection kernel's split scratch, a fixed size.
-    bytes += a(SPLIT_KEYS * 8);
-    // The queries: the projection, the norm's chain (the square, the mean, the
-    // epsilon, the root, the divide, the gain), the rotation's position and
-    // rung tables, and the rotated rows.
-    let q = a(rows * h * d * 4);
-    let per_head = a(rows * h * 4);
-    bytes += 4 * q + 3 * per_head + 2 * a(rows * 4) + q;
+    bytes += table_and_queries(rows, stride, cfg);
 
     // Every span's scoring, and each run's score buffer (`score_runs`), as wide
     // as the deepest row of its own run.
@@ -123,6 +133,47 @@ pub fn select_layer_bytes(
     if needs_pages {
         // A sequence without a cache contributes the degenerate two-word layout.
         bytes += a((prefixes + 2 * spans.len()) * 4) + a(rows * 2 * 4);
+    }
+    Ok(bytes)
+}
+
+/// The most bytes [`super::indexer::select_shared`] carves for one KV layer selecting at
+/// `ratio`: rows standing at `placed`, their positions and lengths, inside the sequence
+/// whose index is `cache`, scored in `runs` launches, one a rung.
+///
+/// A selection of its own, beside the one of the wave's other rows: its table, its
+/// queries and its split scratch are carved again.
+pub fn select_shared_bytes(
+    cache: &IndexCache,
+    ratio: usize,
+    placed: &[(usize, usize)],
+    runs: usize,
+    cfg: &IndexerConfig,
+) -> Result<usize> {
+    let engages = placed
+        .iter()
+        .any(|&(at, len)| selection_engages(at + len, cfg, ratio));
+    if ratio == 0 || !engages {
+        return Ok(0);
+    }
+    let rows: usize = placed.iter().map(|p| p.1).sum();
+    let widest = placed
+        .iter()
+        .map(|&(at, len)| cache.candidates_at((at + len).saturating_sub(1), ratio))
+        .max()
+        .unwrap_or(0)
+        .max(1);
+    let stride = selection_stride(ratio, cfg.top_k, widest, &cfg.strata)?;
+    let mut bytes = table_and_queries(rows, stride, cfg);
+    // Each run's scores and its rows' packed metadata: together no more than all the
+    // rows' at once, and what each run past the first is rounded up by.
+    bytes += carve(rows * widest * 4) + carve((4 + 2 * MAX_PINS) * rows * 4);
+    bytes += 2 * CARVE_ALIGN * runs.saturating_sub(1);
+    // Nothing is appended to the index.
+    let (h, d) = (cfg.n_heads, cfg.head_dim);
+    bytes += runs * cache.score_bound(rows, widest, 0, h, d, CARVE_ALIGN)?;
+    if cache.needs_page_table() {
+        bytes += carve(cache.page_prefix_words() * 4) + carve(rows * 2 * 4);
     }
     Ok(bytes)
 }
