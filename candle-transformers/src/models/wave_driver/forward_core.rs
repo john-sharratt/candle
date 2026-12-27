@@ -371,11 +371,13 @@ pub(super) fn forward_core<S: WaveSweep + ?Sized>(
             // rollback cannot reach it.
             let mut contexts = assemble_wave_contexts(session, &all_seqs, &all_inputs)?;
             model.advance_decode_rows(&mut contexts, n_decode)?;
-            let out = if single.is_empty() {
+            let out = if in_caller_order(&single, &multi) {
                 lg
             } else {
                 // **Back to the caller's order, each member with all of its
-                // scored rows.** A folded single-token prefill scored its one
+                // scored rows**: one folded among the decodes, or packed behind the
+                // others because its rows have places, stands elsewhere here than in
+                // the caller's list. A folded single-token prefill scored its one
                 // row among the decode rows; a multi-token member scored its
                 // last row — or, verifying, every row of its block — after them;
                 // the glue rows trail. Taking one row per member handed a verify
