@@ -48,6 +48,7 @@ pub mod house;
 pub mod light_react;
 pub mod light_schedule;
 pub mod light_show;
+pub mod light_wish;
 pub mod looks;
 pub mod npc_lease;
 pub mod ops;

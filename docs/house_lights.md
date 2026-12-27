@@ -605,7 +605,10 @@ high-energy track's chorus as its drop — or, with no deck on air, the room's m
 (`zenj::room::listen`: loudness, low end and how strongly it beats over eight seconds, its tempo
 from the low end's onsets), or silence. Any track rekordbox holds is lit, ZenJ's library or not
 (`docs/zenj.md` §4.2). A track is arranged when it is new or has moved on its grid — a jump, the
-tempo pushed — and only then; a mood plays when it moves; silence after music hands the room back.
+tempo pushed — and only then (`show::follow`). While a blend eases its tempo the look playing goes on
+from where its section began, with no second transition, and what the hands put over it stands; another
+track or a jump begins its section on the beat playing. Within a track every look that suits its
+sections comes round before one comes back (`library::pick`). A mood plays when it moves; silence after music hands the room back.
 **A loop is one section, held** (`zenj::lights::feed::held`): while the deck on air loops, the map
 is the phrase it loops in alone, from the instant the loop began and open-ended, under the track's
 name marked as a loop, so it is arranged once however many times round it goes; let go, the
@@ -626,6 +629,8 @@ zenj/src/lights/          the music's feed and the hands: zenj drives no bulb (�
   react.rs                the decks and the mixer read for the lights, each change a
                           reaction on the next sixteenth (§6.6, built)
   reactions.rs            the reactions waiting, taken by the ask held open on `dj/react` (built)
+  house.rs                the house's lights as ZenJ's page draws and switches them, heard on
+                          `dj/lights` (`docs/zenj.md` §14.1, built)
   watch.rs                the decks and the mixer looked at every 10 ms (built)
 zenj/src/mixer.rs         the mixer state: each knob where the hands left it, each deck's air (built)
 zenj/src/room/listen.rs   live music's mood as heard (built)
@@ -658,13 +663,18 @@ effector-bridge           the wire's signing (built), pulse
                           pattern/, render, transition, timeline (the show as data),
                           overlay (what rides on it), react (the hands as changes of it),
                           conductor (a timeline rendered), arrange (DJ map, mood, feed),
-                          stage (the live show on the owning agent), player, plan, light, colour
+                          stage (the live show on the owning agent), player, plan, light, colour,
+                          follow (a track kept on the timeline as it plays),
+                          floor (a room with its show, as a page draws it)
 agent/src/lights.rs       `POST /v1/lights`, sticky on `lights/<world>`: the owner's claim,
                           held while the show lives, handed back on a stop (built)
 npcd/src/sim/terminals.rs the show: timeline, version, before-reading, mood, following (built)
 npcd/src/authority/       light_show.rs: the show's verbs, the world's timeline kept and sent
                           to the owner, following the music (built); light_react.rs: the ask
-                          held open on `dj/react` and each reaction lit (§6.6, built)
+                          held open on `dj/react` and each reaction lit (§6.6, built);
+                          light_wish.rs: the ask held open on `dj/lights`, which shows ZenJ's
+                          page the floor and its show and takes its switch
+                          (`docs/zenj.md` §14.1, built)
 npcd/src/house/rooms.rs   the mind's room plans read for their lights (built)
 battle-mind house/        front-room/room.json (built), looks.yaml
 ```

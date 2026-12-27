@@ -110,7 +110,7 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
     let mut sections: Vec<&SectionMap> = map.sections.iter().collect();
     sections.sort_by(|a, b| a.beat.total_cmp(&b.beat));
     let mut out = Vec::new();
-    let mut last: Option<&'static str> = None;
+    let mut played: Vec<&'static str> = Vec::new();
     for (i, s) in sections.iter().enumerate() {
         let kind = Section::parse(&s.kind)
             .ok_or_else(|| format!("`{}` is no section: intro, verse, pre, chorus, build (up), drop, breakdown (down), bridge, outro", s.kind))?;
@@ -130,7 +130,7 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
             })
             .unwrap_or(transition_into(kind));
         let seed = seed_of(map.track.as_deref(), i);
-        let entry = pick(kind, energy, genre, seed, last)
+        let entry = pick(kind, energy, genre, seed, &played)
             .ok_or_else(|| format!("the library has nothing for a {} section", s.kind))?;
         let start = map.first_beat_ms + s.beat * ms_a_beat;
         let planned = |e: &Entry, at: f64, transition: Transition| Planned {
@@ -148,10 +148,11 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
             if lead > 0.0 {
                 // A build shorter than its section: a loop of the section's
                 // kind until the build has just room to land on the drop.
-                let bed = pick(kind, energy * 0.8, genre, seed ^ 1, Some(entry.name))
+                let bed = pick(kind, energy * 0.8, genre, seed ^ 1, &played)
                     .filter(|e| e.repeat)
-                    .or_else(|| pick(Section::Verse, energy * 0.8, genre, seed, None));
+                    .or_else(|| pick(Section::Verse, energy * 0.8, genre, seed, &played));
                 if let Some(bed) = bed {
+                    played.push(bed.name);
                     out.push(planned(bed, start, transition));
                     out.push(planned(
                         entry,
@@ -165,7 +166,7 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
                 out.push(planned(entry, start, transition));
             }
         }
-        last = Some(entry.name);
+        played.push(entry.name);
     }
     Ok(out)
 }
@@ -248,7 +249,7 @@ pub fn for_mood(m: &Mood, seed: u64) -> Result<Planned, String> {
         .filter(|b| b.is_finite() && *b > 0.0)
         .unwrap_or_else(|| genre.map_or(110.0, Genre::tempo))
         .clamp(40.0, 200.0);
-    let entry = pick(kind, energy, genre, seed, None)
+    let entry = pick(kind, energy, genre, seed, &[])
         .filter(|e| e.repeat)
         .or_else(|| ALL.iter().find(|e| e.repeat && e.sections.contains(&kind)))
         .ok_or("the library has nothing to play to it")?;
@@ -413,6 +414,31 @@ mod tests {
             "{plan:#?}"
         );
         assert!(plan.iter().all(|p| p.score.starts_with("tempo 72\n")));
+    }
+
+    /// **The looks under an R&B track's builds take turns**: rekordbox calls
+    /// its verses builds, and four in a row are four looks.
+    #[test]
+    fn the_looks_under_the_builds_take_turns() {
+        let mut map = house();
+        map.genre = Some("R&B".into());
+        map.sections = (0..4)
+            .map(|i| SectionMap {
+                kind: "Up".into(),
+                beat: f64::from(i) * 128.0,
+                beats: Some(128.0),
+                energy: Some(0.6),
+                transition: None,
+            })
+            .collect();
+        let plan = arrange(&map).unwrap();
+        let mut beds: Vec<&str> = plan
+            .iter()
+            .filter(|p| p.repeat)
+            .map(|p| p.name.as_str())
+            .collect();
+        beds.sort_unstable();
+        assert_eq!(beds, ["head-nod", "rnb-sway", "slow-jam", "velvet"]);
     }
 
     /// **A track is new when it is another, or the same one moved on its

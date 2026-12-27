@@ -15,7 +15,7 @@ use super::role::Role;
 use super::terminals;
 use super::told::{self, TOLD};
 use super::zen_task;
-use super::{light_react, light_show};
+use super::{light_react, light_show, light_wish};
 use crate::engine::runtime::Runtime;
 
 impl Runtime {
@@ -63,6 +63,9 @@ impl Runtime {
         // The DJ's hands at the controller, answered by the lights within a
         // sixteenth while the world follows the music (§6.6).
         handle.spawn(light_react::hands(Arc::clone(self), Arc::clone(&member)));
+        // The lights switched on and off from the DJ's page (`docs/zenj.md`
+        // §14.1).
+        handle.spawn(light_wish::wishes(Arc::clone(self), Arc::clone(&member)));
         handle.spawn(driver::run(Arc::clone(self), member));
     }
 

@@ -222,7 +222,7 @@ fn act(
     match a {
         Act::BassOut { .. } => {
             let genre = song.and_then(|s| s.genre.as_deref()).and_then(Genre::parse);
-            let entry = pick(Section::Breakdown, 0.2, genre, seed(song), None)
+            let entry = pick(Section::Breakdown, 0.2, genre, seed(song), &[])
                 .filter(|e| e.repeat)
                 .or_else(|| {
                     ALL.iter()

@@ -19,12 +19,16 @@
 //! | [`palette`] | a track's key as its colours |
 //! | [`library`] | the scripts for every section, energy and genre |
 //! | [`arrange`] | a DJ track's map, or live music's mood, as asks |
+//! | [`floor`] | a room with its show, as a page draws it |
+//! | [`follow`] | a track's arrangement put on the timeline as it plays |
 //! | [`player`] | a fixed show played on the bulbs, the room put back after |
 //! | [`stage`] | the live show on the agent that owns the lights |
 
 pub mod arrange;
 pub mod colour;
 pub mod conductor;
+pub mod floor;
+pub mod follow;
 #[cfg(test)]
 mod harness_tests;
 pub mod library;

@@ -181,16 +181,17 @@ impl Entry {
     }
 }
 
-/// The script for a section of `kind` at `energy` in `genre`, chosen among
-/// the best fits by `seed` so a set does not repeat itself, and not `avoid`
-/// — the one just played — when another fits as well. `None` when nothing in
-/// the library is for that section.
+/// The script for a section of `kind` at `energy` in `genre`: of the best
+/// fits, one of those `played` least, by `seed`, and not the one played last
+/// when another fits as well — so every look that suits a track comes round
+/// before one comes back. `None` when nothing in the library is for that
+/// section.
 pub fn pick(
     kind: Section,
     energy: f32,
     genre: Option<Genre>,
     seed: u64,
-    avoid: Option<&str>,
+    played: &[&str],
 ) -> Option<&'static Entry> {
     let fits: Vec<(&'static Entry, f32)> = catalog::ALL
         .iter()
@@ -203,8 +204,11 @@ pub fn pick(
         .map(|(e, _)| *e)
         .collect();
     if top.len() > 1 {
-        top.retain(|e| Some(e.name) != avoid);
+        top.retain(|e| Some(&e.name) != played.last());
     }
+    let times = |e: &Entry| played.iter().filter(|n| **n == e.name).count();
+    let least = top.iter().map(|e| times(e)).min();
+    top.retain(|e| Some(times(e)) == least);
     if top.is_empty() {
         return None;
     }
@@ -342,43 +346,46 @@ mod tests {
     /// a breakdown nothing that strobes.**
     #[test]
     fn the_pick_follows_section_energy_and_genre() {
-        let verse = pick(Section::Verse, 0.4, Some(Genre::Rnb), 0, None).unwrap();
+        let verse = pick(Section::Verse, 0.4, Some(Genre::Rnb), 0, &[]).unwrap();
         assert!(verse.genres.contains(&Genre::Rnb), "{}", verse.name);
-        let drop = pick(Section::Drop, 0.9, Some(Genre::Techno), 3, None).unwrap();
+        let drop = pick(Section::Drop, 0.9, Some(Genre::Techno), 3, &[]).unwrap();
         assert!(
             drop.genres.contains(&Genre::Techno) || drop.genres.is_empty(),
             "{}",
             drop.name
         );
         for seed in 0..20 {
-            let b = pick(Section::Breakdown, 0.2, None, seed, None).unwrap();
+            let b = pick(Section::Breakdown, 0.2, None, seed, &[]).unwrap();
             assert!(!b.text.contains("strobe"), "{}", b.name);
         }
     }
 
-    /// **The seed varies the pick and the one just played is not picked
-    /// again when another fits.**
+    /// **The seed varies the pick, and every look that suits a section comes
+    /// round before one comes back**: an R&B verse has four of its own.
     #[test]
-    fn the_pick_varies_and_avoids_a_repeat() {
+    fn every_look_comes_round_before_one_comes_back() {
         let picks: std::collections::BTreeSet<&str> = (0..30)
             .map(|s| {
-                pick(Section::Drop, 0.9, Some(Genre::House), s, None)
+                pick(Section::Drop, 0.9, Some(Genre::House), s, &[])
                     .unwrap()
                     .name
             })
             .collect();
         assert!(picks.len() > 1, "{picks:?}");
         for seed in 0..10 {
-            let first = pick(Section::Drop, 0.9, Some(Genre::House), seed, None).unwrap();
-            let next = pick(
-                Section::Drop,
-                0.9,
-                Some(Genre::House),
-                seed,
-                Some(first.name),
-            )
-            .unwrap();
-            assert_ne!(first.name, next.name);
+            let mut played: Vec<&str> = Vec::new();
+            for i in 0..8 {
+                let rnb = Some(Genre::Rnb);
+                played.push(
+                    pick(Section::Verse, 0.5, rnb, seed + i, &played)
+                        .unwrap()
+                        .name,
+                );
+            }
+            let mut first = played[..4].to_vec();
+            first.sort_unstable();
+            assert_eq!(first, ["head-nod", "rnb-sway", "slow-jam", "velvet"]);
+            assert_ne!(played[3], played[4]);
         }
     }
 

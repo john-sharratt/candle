@@ -149,23 +149,38 @@ impl Timeline {
     /// Take `ask`, made at `now`, drawn on `lights`: when it begins, or why it
     /// was refused — a refused ask changes nothing.
     pub fn ask(&mut self, now: f64, ask: &Planned, lights: &[Light]) -> Result<f64, String> {
-        let piece = Piece::of(&ask.name, &ask.score, lights)?;
         let start = match ask.when {
-            When::Now => now,
-            When::Interrupt => {
-                self.clear_from(now);
-                now
-            }
+            When::Now | When::Interrupt => now,
             When::Queue => self.queue_at(now),
             When::At { ms } => ms.max(now),
         };
+        let mut next = self.clone();
+        if ask.when == When::Interrupt {
+            next.clear_from(now);
+        }
+        next.put(start, ask, lights)?;
+        *self = next;
+        Ok(start)
+    }
+
+    /// Put `ask`'s script on from `start`, gone or to come, whenever it asks
+    /// for: one begun already is where it would be by now.
+    pub fn put(&mut self, start: f64, ask: &Planned, lights: &[Light]) -> Result<(), String> {
+        let piece = Piece::of(&ask.name, &ask.score, lights)?;
         self.insert(Cue {
             piece: Some(piece),
             start,
             repeat: ask.repeat,
             transition: ask.transition,
         });
-        Ok(start)
+        Ok(())
+    }
+
+    /// Take the cue playing at `t` off.
+    pub fn let_go(&mut self, t: f64) {
+        if let Some(i) = self.current(t) {
+            self.cues.remove(i);
+        }
     }
 
     /// Hand the room back at `now`, by `transition`; everything after is let

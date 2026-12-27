@@ -22,10 +22,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agent::lights::LightsCall;
 use cluster::member::AppMember;
-use effector_bridge::show::arrange::{
-    arrange, for_mood, moved, new_song, Feed, Mood, Planned, SongMap,
-};
+use effector_bridge::show::arrange::{for_mood, moved, new_song, Feed, Mood, Planned, SongMap};
 use effector_bridge::show::conductor::When;
+use effector_bridge::show::follow;
 use effector_bridge::show::library::catalog::ALL;
 use effector_bridge::show::library::named;
 use effector_bridge::show::light::Light;
@@ -191,27 +190,17 @@ pub(super) fn unix_ms() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
 }
 
-/// Light a DJ's track from `map` at `now`: an ask for every section,
-/// replacing what was scheduled from its first.
+/// Light a DJ's track from `map` at `now`: the section playing and every one
+/// to come, over what was scheduled ([`follow::light`]).
 pub fn light_song(
     show: &mut LightShow,
     map: &SongMap,
     now: f64,
     lights: &[Light],
 ) -> Result<(), String> {
-    let plan = arrange(map).map_err(|why| format!("The track cannot be lit: {why}"))?;
-    let from = plan
-        .iter()
-        .find_map(|p| match p.when {
-            When::At { ms } => Some(ms),
-            _ => None,
-        })
-        .unwrap_or(now);
     let p = show.playing_mut();
-    p.timeline.clear_from(from.max(now));
-    for ask in &plan {
-        p.timeline.ask(now, ask, lights)?;
-    }
+    follow::light(&mut p.timeline, map, p.song.as_ref(), now, lights)
+        .map_err(|why| format!("The track cannot be lit: {why}"))?;
     p.song = Some(map.clone());
     p.mood = None;
     Ok(())
