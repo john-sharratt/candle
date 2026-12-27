@@ -26,6 +26,7 @@
 use super::entry::{entry, Entry};
 use super::method::ordinary::best;
 use super::method::{bass_tease, double_drop, fake_out, loop_roll, quick_cut};
+use super::opening::counted_from;
 use crate::control::{Band, Button, Knob};
 use crate::music::{Camelot, Phrase, PhraseKind, Profile};
 use crate::plan::{Move, Plan, Step, Style};
@@ -124,9 +125,10 @@ pub const LONGEST_MS: f64 = 210_000.0;
 /// Past which a track is not waited on for a phrase nobody sings from.
 pub const LATEST_MS: f64 = 240_000.0;
 
-/// The beat of `track` by which it has played `ms`, let in on `entered`.
+/// The beat of `track` by which it has played `ms`, let in on `entered`: a
+/// long opening made for mixing is not counted ([`counted_from`]).
 pub fn played(track: &Profile, entered: u32, ms: f64) -> f64 {
-    f64::from(entered) + ms / track.grid.ms_per_beat()
+    counted_from(track, entered) + ms / track.grid.ms_per_beat()
 }
 
 /// Where `track`, let in on its beat `entered`, may be left before its outro:
@@ -1044,11 +1046,13 @@ mod tests {
         );
     }
 
-    /// `song` sung over `beats`, each from and to.
+    /// `song` sung from beat 32, as its verse begins, and over `beats`, each
+    /// from and to.
     fn sung(beats: &[(u32, u32)]) -> Profile {
         let s = song();
         let ms = |b: u32| s.grid.ms_at(f64::from(b)).round() as u32;
-        let stretches: Vec<(u32, u32)> = beats.iter().map(|&(a, b)| (ms(a), ms(b))).collect();
+        let lines = [(32, 48)].iter().chain(beats);
+        let stretches: Vec<(u32, u32)> = lines.map(|&(a, b)| (ms(a), ms(b))).collect();
         let sound = s.sound.clone().sung(&stretches, &s.grid);
         Profile { sound, ..s }
     }
@@ -1084,7 +1088,10 @@ mod tests {
         assert_eq!(early_out(&long, 0.0, 0), Some(320));
         assert_eq!(early_out(&long, 330.0, 0), Some(384), "a chorus unsung");
         assert_eq!(early_out(&long, 390.0, 0), Some(520), "no phrase left");
-        let sound = long.sound.clone().sung(&[(150_000, 200_000)], &long.grid);
+        let sound = long
+            .sound
+            .clone()
+            .sung(&[(16_000, 30_000), (150_000, 200_000)], &long.grid);
         let sung = Profile { sound, ..long };
         assert_eq!(early_out(&sung, 0.0, 0), Some(384));
     }

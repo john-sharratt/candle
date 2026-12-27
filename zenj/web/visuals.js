@@ -3,12 +3,14 @@
 // same one change on the same beat; anyone can pick their own.
 
 import { el, text } from '/dj/files/dom.js';
+import { HARD } from '/dj/files/clock.js';
 import { onAir } from '/dj/files/home.js';
 import { HEAD, SCENES, VERTEX } from '/dj/files/scenes.js';
 
-// The section is hard from here.
-const HARD = 0.5;
-const UNIFORMS = ['size', 'beat', 'pulse', 'low', 'mid', 'high', 'strength', 'into', 'seed', 'ca', 'cb', 'cc'];
+const UNIFORMS = ['size', 'beat', 'pulse', 'low', 'mid', 'high', 'strength', 'into', 'seed', 'kick', 'build', 'burst', 'ca', 'cb', 'cc'];
+
+// For whoever asks for less motion, the hits are a third as hard.
+const HIT = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.33 : 1;
 
 let at = null;
 
@@ -125,7 +127,10 @@ export const visuals = {
     gl.uniform1f(u.mid, b.mid);
     gl.uniform1f(u.high, b.high);
     gl.uniform1f(u.strength, b.strength);
-    gl.uniform1f(u.into, music ? music.into : 0);
+    gl.uniform1f(u.into, b.into || 0);
+    gl.uniform1f(u.kick, b.kick * HIT);
+    gl.uniform1f(u.build, b.build * HIT);
+    gl.uniform1f(u.burst, b.drop * HIT);
     gl.uniform1f(u.seed, music ? music.seed % 97 : 0);
     const [ca, cb, cc] = beat.hues().map(rgb);
     gl.uniform3fv(u.ca, ca);

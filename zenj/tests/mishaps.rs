@@ -105,6 +105,18 @@ fn a_next_never_listed_is_given_up_when_late() {
     );
 }
 
+/// **A next the service does not have**: given up as its search says so, long
+/// before the watchdog would find it late.
+#[test]
+fn a_next_the_service_lacks_is_given_up_at_once() {
+    recovered(Mishap::Absent, "is not on the service: another instead");
+    let log = with(Mishap::Absent).log;
+    let late = log
+        .iter()
+        .find(|(_, line)| line.contains("the next is late"));
+    assert_eq!(late, None);
+}
+
 /// **Spotify gives no songs for twelve minutes**: a handful of loads asked for,
 /// not one after another; the track on air held in a loop when none has come
 /// by its end; never silent; and mixed on from once songs are given again.

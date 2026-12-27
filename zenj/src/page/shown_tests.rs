@@ -33,7 +33,7 @@ use crate::control::{Band, Knob};
 use crate::deck::lamps::Lamps;
 use crate::deck::{Deck, Snapshot};
 use crate::hands::Holder;
-use crate::live::{DeckView, Live, NextView};
+use crate::live::{DeckView, Live, MixView, NextView};
 use crate::mixer::Mixer;
 use crate::music::sound::{BeatSound, Sound};
 use crate::music::track::fixture::club;
@@ -86,10 +86,29 @@ fn decks(t: f64) -> Snapshot {
     };
     let beat = (70.0 + t * f64::from(BPM) / 60.0) % 250.0;
     Snapshot {
-        decks: vec![deck(1, "one", beat, true), deck(2, "two", 32.0, false)],
+        decks: vec![
+            deck(1, "one", beat, true),
+            deck(2, "two", beat % 128.0, beat >= 96.0),
+        ],
         master: Some(1),
         blind: None,
     }
+}
+
+/// The mixer as a blend of 64 beats from beat 96 has it: the next faded up
+/// with its bass out, the basses swapped half way, the first faded out.
+fn mixed(s: &Snapshot) -> Mixer {
+    let beat = s.decks[0].beat.unwrap_or(0.0) as f32;
+    let share = |from: f32, to: f32| ((beat - from) / (to - from)).clamp(0.0, 1.0);
+    let swapped = beat >= 128.0;
+    let bass = |up| if up { 0.5 } else { 0.0 };
+    let mut m = Mixer::default();
+    m.moved(Knob::Fader(1), 1.0 - share(136.0, 160.0));
+    m.moved(Knob::Fader(2), share(96.0, 112.0));
+    m.moved(Knob::Eq(1, Band::Low), bass(!swapped));
+    m.moved(Knob::Eq(2, Band::Low), bass(swapped));
+    m.moved(Knob::Eq(2, Band::High), 0.2 + 0.3 * share(120.0, 136.0));
+    m
 }
 
 fn night() -> Live {
@@ -112,7 +131,10 @@ fn night() -> Live {
         rekordbox: true,
         decks: vec![
             deck(1, "A Song of the Night", "Somebody", true),
-            deck(2, "The One After It", "Somebody Else", false),
+            DeckView {
+                playing: true,
+                ..deck(2, "The One After It", "Somebody Else", false)
+            },
         ],
         next: Some(NextView {
             title: "The One After It".into(),
@@ -120,6 +142,13 @@ fn night() -> Live {
             why: "The same key, and its chorus lands where this one breaks down.".into(),
             requested_by: Some("Yen".into()),
             style: None,
+        }),
+        mix: Some(MixView {
+            from: 1,
+            to: 2,
+            start: 96.0,
+            end: 160.0,
+            style: "blend",
         }),
         to_midnight_s: 5_025,
         ..Live::default()
@@ -211,10 +240,8 @@ async fn as_the_admin(mut req: Request, next: Next) -> Response {
 async fn the_page_is_shown() {
     let (dj, mut asks) = dj();
     dj.live.store(Arc::new(night()));
-    let mut mixer = Mixer::default();
-    mixer.moved(Knob::Eq(2, Band::Low), 0.0);
-    mixer.moved(Knob::Crossfader, 0.2);
     let snapshot = Arc::new(ArcSwap::from_pointee(decks(0.0)));
+    let mixer = Arc::new(ArcSwap::from_pointee(mixed(&decks(0.0))));
     let house = dj.house.clone();
     let folder = tempfile::tempdir().unwrap();
     let cfg = PageCfg {
@@ -223,7 +250,7 @@ async fn the_page_is_shown() {
     let parts = Parts {
         dj: Arc::new(dj),
         snapshot: snapshot.clone(),
-        mixer: Arc::new(ArcSwap::from_pointee(mixer)),
+        mixer: mixer.clone(),
         playing: Arc::new(ArcSwap::from_pointee(vec![
             track("one", "8A"),
             track("two", "3B"),
@@ -278,7 +305,9 @@ async fn the_page_is_shown() {
     let began = Instant::now();
     tokio::spawn(async move {
         loop {
-            snapshot.store(Arc::new(decks(began.elapsed().as_secs_f64())));
+            let now = decks(began.elapsed().as_secs_f64());
+            mixer.store(Arc::new(mixed(&now)));
+            snapshot.store(Arc::new(now));
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     });

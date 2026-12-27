@@ -108,6 +108,7 @@ impl Brain {
         self.service.source = s.source;
         locked(&self.unlisted).clear();
         locked(&self.unready).clear();
+        locked(&self.absent).clear();
         *locked(&self.prepared) = None;
     }
 }

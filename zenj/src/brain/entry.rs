@@ -5,7 +5,9 @@
 //! the track arrives as the blend ends.
 //!
 //! The night decides between clean points. Warming up, the earliest: the
-//! track's whole lead-in under the outro. At the peak, the latest, up to
+//! track's whole lead-in under the outro — unless that is the long opening of
+//! an extended mix, entered late enough that eight bars of it play alone at
+//! the most before the song begins ([`super::opening`]). At the peak, the latest, up to
 //! where the track is loud or its voice comes in: a club mix may hold a pad a
 //! minute before its energy, and that minute is passed over. A silent
 //! lead-in is never looped. A track with no clean point enters at the last
@@ -17,8 +19,12 @@
 //! four bars with the mids out, halved to a bar only for what is left to fill
 //! at the end: the way a DJ tightens a loop into a change.
 
+use super::opening::{begins, loud_from};
 use crate::music::{Phrase, PhraseKind, Profile};
 
+/// How long a song's opening plays alone at the most, the blend over, where
+/// there is a clean point to enter so late, in beats: eight bars.
+const ALONE: u32 = 32;
 /// The night's target energy from which it is at its peak.
 pub const PEAK: f32 = 0.7;
 /// The entry loop's lengths, longest first, in beats: four bars, two or one.
@@ -88,18 +94,10 @@ fn arrival(to: &Profile, from: u32, len: u32) -> u32 {
         .unwrap_or(from + len)
 }
 
-/// How strong eight bars are, of the track's loudest, when its energy is in.
-const STRONG: f32 = 0.75;
-
-/// Where the energy of `to` comes in: its first eight bars at [`STRONG`] or
-/// more, from a phrase it starts, or its voice when that is sooner — nobody
-/// skips a singer; none when its sound is not known.
+/// Where the energy of `to` comes in, or its voice when that is sooner —
+/// nobody skips a singer; none when its sound is not known.
 fn energy_in(to: &Profile) -> Option<u32> {
-    let strong = |p: &&Phrase| {
-        let s = to.sound.strength(p.start, p.start + 2 * GRID);
-        s.is_some_and(|s| s >= STRONG)
-    };
-    let at = to.phrases.iter().find(strong)?.start;
+    let at = loud_from(to)?;
     Some((0..at).find(|&b| to.sound.sings(b)).unwrap_or(at))
 }
 
@@ -118,6 +116,35 @@ fn clean(to: &Profile, at: u32, beats: u32) -> bool {
     }
 }
 
+/// Where `to` may enter before beat `limit`: every four bars and every phrase
+/// that starts on a bar, as a song that opens on a pickup has its intro mapped
+/// from a beat within one.
+fn points(to: &Profile, limit: u32) -> Vec<u32> {
+    let mut points: Vec<u32> = (0..limit).step_by(GRID as usize).collect();
+    let bar = |s: &u32| *s < limit && s.is_multiple_of(BAR);
+    points.extend(to.phrases.iter().map(|p| p.start).filter(bar));
+    points.sort_unstable();
+    points.dedup();
+    points
+}
+
+/// The longest clean loop of `to` at `at` that a blend of `len` holds, over
+/// by `limit`.
+fn loops(to: &Profile, at: u32, limit: u32, len: u32) -> Option<(u32, u32)> {
+    let fits = |&l: &u32| in_blend(l, len) && at + l <= limit && clean(to, at, l);
+    LOOPS.iter().copied().find(fits).map(|l| (at, l))
+}
+
+/// The first clean point of a `to` whose opening is longer than a blend of
+/// `len` covers, for it to begin [`ALONE`] after the blend at the latest;
+/// none for a shorter opening, nor when nothing in it is clean from there.
+fn past_opening(to: &Profile, len: u32) -> Option<(u32, u32)> {
+    let begins = begins(to, 0);
+    let from = begins.checked_sub(len + ALONE).filter(|&f| f > 0)?;
+    let mut late = points(to, begins).into_iter().filter(|&at| at >= from);
+    late.find_map(|at| loops(to, at, begins, len))
+}
+
 /// The entry for `to` into a blend `len` beats long, with the night's target
 /// energy at `night`.
 pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
@@ -126,23 +153,11 @@ pub fn entry(to: &Profile, len: u32, night: f32) -> Entry {
         true => energy_in(to).map_or(first, |x| x.max(first)),
         false => first,
     };
-    let mut points: Vec<u32> = (0..limit).step_by(GRID as usize).collect();
-    // On a bar: a song that opens on a pickup has its intro mapped from a
-    // beat within one.
-    let bar = |s: &u32| *s < limit && s.is_multiple_of(BAR);
-    points.extend(to.phrases.iter().map(|p| p.start).filter(bar));
-    points.sort_unstable();
-    points.dedup();
-    let fits = |at: u32| {
-        LOOPS
-            .iter()
-            .copied()
-            .find(|&l| in_blend(l, len) && at + l <= limit && clean(to, at, l))
-    };
-    let mut clean_points = points.iter().filter_map(|&at| Some((at, fits(at)?)));
+    let points = points(to, limit);
+    let mut clean_points = points.iter().filter_map(|&at| loops(to, at, limit, len));
     let chosen = match night >= PEAK {
         true => clean_points.next_back(),
-        false => clean_points.next(),
+        false => past_opening(to, len).or_else(|| clean_points.next()),
     };
     if let Some((at, beats)) = chosen {
         let passes = passes(arrival(to, at, len) - at, len, beats);
@@ -447,7 +462,9 @@ mod tests {
         beats.resize(192, BARE);
         beats.resize(512, FULL);
         t.sound = Sound::from_beats(beats);
-        assert_eq!(entry(&t, 32, 0.5).at, 0);
+        // Warming up, eight bars of it alone after the blend: from 192 - 64.
+        assert_eq!(entry(&t, 32, 0.5).at, 128);
+        assert_eq!(entry(&t, 128, 0.5).at, 64, "the pad is not clean");
         assert_eq!(entry(&t, 32, PEAK).at, 176);
         let ms = |b: u32| (f64::from(b) * t.grid.ms_per_beat() + t.grid.first_beat_ms) as u32;
         t.sound = t.sound.clone().sung(&[(ms(100), ms(120))], &t.grid);

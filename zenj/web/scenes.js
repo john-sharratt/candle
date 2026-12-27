@@ -7,9 +7,10 @@ export const VERTEX = `attribute vec2 p; void main() { gl_Position = vec4(p, 0.0
 
 export const HEAD = `precision highp float;
 uniform vec2 size;
-uniform float beat, pulse, low, mid, high, strength, into, seed;
+uniform float beat, pulse, low, mid, high, strength, into, seed, kick, build, burst;
 uniform vec3 ca, cb, cc;
 #define TAU 6.2831853
+float turn;
 mat2 rot(float a) { float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
@@ -22,13 +23,36 @@ float fbm(vec2 p) {
   return v;
 }
 vec3 key(float t) {
-  t = fract(t) * 3.0;
+  t = fract(t + turn) * 3.0;
   return t < 1.0 ? mix(ca, cb, t) : t < 2.0 ? mix(cb, cc, t - 1.0) : mix(cc, ca, t - 2.0);
 }
 vec3 scene(vec2 uv);
 void main() {
-  vec2 uv = (gl_FragCoord.xy * 2.0 - size) / min(size.x, size.y);
+  vec2 full = (gl_FragCoord.xy * 2.0 - size) / min(size.x, size.y), uv = full;
+  float phase = fract(beat), r = length(uv);
+  // The key's colours change places on every bar.
+  turn = 0.13 * mod(floor(beat / 4.0) + smoothstep(0.0, 0.12, fract(beat / 4.0)), 100.0);
+  // A shock runs out from the middle on every beat, bending what it crosses.
+  float shock = exp(-pow((r - phase * 2.8) * 6.0, 2.0)) * (1.0 - phase) * (0.25 + 0.75 * low);
+  uv -= uv / (r + 0.001) * shock * 0.2;
+  // The beat throws the picture forward; a build draws it in and turns it.
+  uv *= (1.0 - 0.2 * kick) * (1.0 + 0.45 * build * build) * (1.0 - 0.3 * burst);
+  uv = rot(0.5 * build * build * sin(beat * TAU / 8.0)) * uv;
   vec3 c = scene(uv);
+  c *= (0.62 + 1.25 * kick) * (1.0 + 0.4 * burst);
+  c += key(0.5 + phase * 0.3) * shock * (0.3 + 0.5 * strength);
+  // The hats: sparks on the half beats.
+  float off = fract(beat * 2.0);
+  vec2 cell = floor(full * 26.0);
+  float spark = step(0.985, hash(cell + floor(beat * 2.0) * 0.71)) * smoothstep(0.5, 0.0, length(fract(full * 26.0) - 0.5));
+  c += spark * high * high * exp(-5.0 * off) * 1.6;
+  // A drop: rays thrown out from the middle.
+  vec2 way = full / (r + 0.001);
+  float ray = pow(noise(way * 7.0 + seed + floor(beat) * 0.3), 3.0);
+  c += (key(0.2 + r * 0.3) + 0.35) * burst * (ray * 2.2 + 0.25) * exp(-r * (0.4 + 0.6 * phase));
+  // A build loses its colour, for the drop to give it back.
+  c = mix(c, vec3(dot(c, vec3(0.3, 0.59, 0.11))), 0.6 * build * build);
+  uv = full;
   c *= 1.0 - 0.22 * dot(uv, uv) * 0.5;
   c = c / (1.0 + c * 0.55);
   c += (hash(gl_FragCoord.xy + beat) - 0.5) / 128.0;

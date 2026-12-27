@@ -12,7 +12,8 @@ use zenj::ascent::Ranked;
 use zenj::brain::entry::{entry, REPEATS};
 use zenj::brain::method::bars::Bars;
 use zenj::brain::method::SPECIAL;
-use zenj::brain::transition::{plan, tempo_gap, Pair};
+use zenj::brain::opening::begins;
+use zenj::brain::transition::{early_out, plan, tempo_gap, Pair};
 use zenj::control::{Band, Knob};
 use zenj::music::{Profile, TrackId};
 use zenj::plan::{Move, Plan, Style};
@@ -289,4 +290,28 @@ fn the_energy_is_in_soon_after_a_blend() {
         println!("{w:.0} {t}");
     }
     assert!(waits[n / 2].0 < 15.0 && waits[n * 9 / 10].0 < 60.0);
+}
+
+/// **A long mix is heard for its song, not for its opening**: of the songs as
+/// measured, let in at their start, whichever opens for longer than a quarter
+/// of a minute has the rest of that, up to a minute and a half, on top of its
+/// two minutes; and some of those that open for half a minute or more are let
+/// in past their start by a warm-up blend.
+#[test]
+fn a_long_mix_is_heard_for_its_song() {
+    let (mut long, mut sooner) = (0, 0);
+    for t in &measured_tracks() {
+        let beat = t.grid.ms_per_beat();
+        let opening = f64::from(begins(t, 0)) * beat;
+        if opening > 30_000.0 {
+            long += 1;
+            sooner += usize::from(entry(t, 64, 0.5).at > 0);
+        }
+        if let Some(left) = early_out(t, 0.0, 0) {
+            let counted = (opening - 15_000.0).clamp(0.0, 90_000.0);
+            let left = f64::from(left) * beat;
+            assert!(left >= counted + 120_000.0 - beat, "{}", t.title);
+        }
+    }
+    assert!(long > 0 && sooner > 0, "{sooner} of {long}");
 }

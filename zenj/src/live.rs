@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::deck::browser::Browser;
 use crate::hands::Holder;
+use crate::plan::Plan;
 
 /// One deck as shown.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -43,6 +44,28 @@ pub struct LoopView {
     pub for_ms: f64,
 }
 
+/// The mix armed or under way, on the beats of the deck it leaves.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct MixView {
+    pub from: u8,
+    pub to: u8,
+    pub start: f64,
+    pub end: f64,
+    pub style: &'static str,
+}
+
+impl MixView {
+    pub fn of(p: &Plan) -> MixView {
+        MixView {
+            from: p.from_deck,
+            to: p.to_deck,
+            start: p.start,
+            end: p.end,
+            style: p.style.name(),
+        }
+    }
+}
+
 /// The next track as shown.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct NextView {
@@ -64,6 +87,8 @@ pub struct Live {
     pub lent: bool,
     pub decks: Vec<DeckView>,
     pub next: Option<NextView>,
+    /// The mix armed or under way.
+    pub mix: Option<MixView>,
     /// The requests waiting: `who: artist — title`.
     pub requests: Vec<String>,
     /// Why the next is late, while ZenJ recovers from it (§7.3).

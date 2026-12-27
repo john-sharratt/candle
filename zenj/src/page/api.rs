@@ -151,6 +151,7 @@ impl Page {
             "decks": feed::decks(&live, &snap, &mixer),
             "crossfader": mixer.knob(Knob::Crossfader).unwrap_or(0.5),
             "next": live.next,
+            "mix": live.mix,
             "requests": requests.collect::<Vec<Value>>(),
             "stereo": stereo,
             "lights": self.dj.house.stands(Instant::now()),

@@ -52,6 +52,7 @@ use crate::next::{Source, NAME as NEXT};
 use crate::plan::{Move, Plan};
 use crate::rekordbox::mirror::Again;
 use crate::rekordbox::scenario::goal::Song;
+use crate::rekordbox::scenario::midi_hands::ABSENT;
 use crate::rekordbox::scenario::target::Wanted;
 use crate::rekordbox::screen::drive::yielding::TAKEN;
 use crate::zen::patience;
@@ -275,6 +276,9 @@ pub struct Brain {
     /// The tracks it could not be made ready for from *NYE Next* either: once
     /// late, one is given up without waiting.
     pub unready: Arc<Mutex<HashSet<TrackId>>>,
+    /// The tracks the service does not have: its search came back without them
+    /// from *NYE Next* too. One is given up at once, late or not.
+    pub absent: Arc<Mutex<HashSet<TrackId>>>,
     /// The track the screen last made the browser ready for, until a load
     /// is sent for it.
     pub prepared: Arc<Mutex<Option<TrackId>>>,
@@ -1036,6 +1040,7 @@ impl Brain {
             self.preparing.clone(),
             self.events.clone(),
         );
+        let absent = (!self.listed(track)).then(|| self.absent.clone());
         let (playlist, missed) = match self.listed(track) {
             true => (RANKED, self.unlisted.clone()),
             false => (NEXT, self.unready.clone()),
@@ -1062,6 +1067,9 @@ impl Brain {
                     // song's.
                     Err(f) if f.contains(TAKEN) => {}
                     Err(f) => {
+                        if let Some(a) = absent.filter(|_| f.contains(ABSENT)) {
+                            locked(&a).insert(track.clone());
+                        }
                         locked(&missed).insert(track);
                         events.push(
                             Kind::Fault,
@@ -1174,6 +1182,7 @@ impl Brain {
             lent: c.lent,
             decks,
             next,
+            mix: c.mix.clone(),
             requests,
             late: c.late.clone(),
             fault: c.fault.clone(),
@@ -1468,6 +1477,7 @@ impl Brain {
                 *prepared_at = None;
                 locked(&self.unlisted).clear();
                 locked(&self.unready).clear();
+                locked(&self.absent).clear();
             }
             // Nothing to leave alone: no track has been on air, or the deck
             // it was on holds none, rekordbox having been opened again.
@@ -1509,6 +1519,24 @@ impl Brain {
                     *asking = None;
                     self.settle(&list, Err("no time to ask: the next is late".into()), now);
                 }
+            }
+            // One the service does not have is given up as that is known, with
+            // the time left to choose another well.
+            let absent = |t: &TrackId| locked(&self.absent).contains(t);
+            let next = self.night.next.as_ref().map(|n| n.track.clone());
+            if let Some(track) =
+                next.filter(|t| !self.preparing.load(Ordering::SeqCst) && absent(t))
+            {
+                self.night.refuse(&track);
+                let title = self.title(&track);
+                self.events.push_at(
+                    now,
+                    Kind::Fault,
+                    format!("{title} is not on the service: another instead"),
+                );
+                *late_for = None;
+                *sent = false;
+                *prepared_at = None;
             }
             if late && cond.loading.is_none() {
                 if let Some(next) = self.night.next.clone() {

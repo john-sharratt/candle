@@ -10,7 +10,7 @@ use super::own::Own;
 use super::ride::Ride;
 use super::seek::Seek;
 use crate::control::{Button, Knob};
-use crate::deck::Snapshot;
+use crate::deck::{Deck, Snapshot};
 use crate::hands::{Hands, Holder};
 use crate::plan::{Move, Plan};
 
@@ -208,16 +208,26 @@ impl Runner {
         out.push(Send::Set(knob, to));
     }
 
-    /// The part of a beat `d` stands past the beat it enters on, short of it
-    /// when negative: a seek goes by whole beats, and a track's file starts
-    /// part way through one. Started that much later than its step, it is in
-    /// phase already, and beat sync has no nearest beat to choose.
+    /// How long after its step `d` starts, in beats of the playing track, and
+    /// how long before when negative: the part of a beat it stands past, or
+    /// short of, the beat it enters on. A seek goes by whole beats, and a
+    /// track's file starts part way through one; started so, it is in phase
+    /// already, and beat sync has no nearest beat to choose. A beat of `d` is
+    /// half one of a playing track in half its tempo.
     fn off(&self, d: u8, deck: &Snapshot) -> f64 {
         let entry = self.entries.get(&d);
-        let beat = deck.deck(d).and_then(|x| x.beat);
-        match (entry, beat) {
-            (Some(entry), Some(beat)) if (beat - entry).abs() < 1.0 => beat - entry,
-            _ => 0.0,
+        let own = deck.deck(d);
+        let (Some(entry), Some(beat)) = (entry, own.and_then(|x| x.beat)) else {
+            return 0.0;
+        };
+        let off = beat - entry;
+        if off.abs() >= 1.0 {
+            return 0.0;
+        }
+        let bpm = |x: Option<&Deck>| x.map(|x| f64::from(x.bpm)).filter(|b| *b > 0.0);
+        match (bpm(deck.deck(self.plan.from_deck)), bpm(own)) {
+            (Some(playing), Some(own)) => off * playing / own,
+            _ => off,
         }
     }
 
@@ -728,11 +738,11 @@ mod tests {
 
     /// **A deck cued part of a beat off starts so much off its step**: 0.4
     /// of a beat past its entry, 0.4 late; 0.4 short of it, early; a deck far
-    /// from its entry, on the step.
+    /// from its entry, on the step; at twice the playing tempo, half as much.
     #[test]
     fn a_deck_cued_off_the_beat_starts_as_much_off() {
         let a = club("a", 128.0, "8A", 0.6);
-        let starts = |cued: f64| -> f64 {
+        let starts = |cued: f64, bpm: f32| -> f64 {
             let mut p = plan(&Pair {
                 from: &a,
                 from_deck: 1,
@@ -757,6 +767,7 @@ mod tests {
             ];
             let mut s = snapshot(true, false, 128.0);
             s.decks[1].beat = Some(cued);
+            s.decks[1].bpm = bpm;
             let (mut r, mut h) = (Runner::new(p, 100.0), mixing());
             (1000..1300)
                 .map(|n| f64::from(n) / 10.0)
@@ -766,10 +777,12 @@ mod tests {
                 })
                 .expect("started")
         };
-        assert_eq!(starts(32.0), 120.0);
-        assert_eq!(starts(32.375), 120.4);
-        assert_eq!(starts(31.625), 119.7);
-        assert_eq!(starts(-2.0), 120.0);
+        assert_eq!(starts(32.0, 128.0), 120.0);
+        assert_eq!(starts(32.375, 128.0), 120.4);
+        assert_eq!(starts(31.625, 128.0), 119.7);
+        assert_eq!(starts(-2.0, 128.0), 120.0);
+        assert_eq!(starts(32.375, 256.0), 120.2);
+        assert_eq!(starts(31.5, 256.0), 119.8);
     }
 
     /// **An entry loop is the auto loop doubled to length**, set only when

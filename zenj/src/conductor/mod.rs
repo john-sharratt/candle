@@ -58,6 +58,7 @@ use crate::deck::browser::Browser;
 use crate::deck::{Deck, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::{Change, Hands, Holder};
+use crate::live::MixView;
 use crate::midi::{Map, Message, Sink, Touch};
 use crate::mixer::Mixer;
 use crate::music::{Grid, TrackId};
@@ -132,6 +133,8 @@ pub struct State {
     pub lent: bool,
     /// The armed plan's pair and style, while one runs.
     pub armed: Option<String>,
+    /// The same, as the page draws it.
+    pub mix: Option<MixView>,
     pub loading: Option<String>,
     /// The deck each confirmed load put its track on.
     pub loaded: Vec<(u8, TrackId)>,
@@ -355,6 +358,7 @@ impl Conductor {
         self.publish(|s| {
             s.holder = Holder::Human;
             s.armed = None;
+            s.mix = None;
             s.loading = None;
         });
     }
@@ -666,8 +670,12 @@ impl Conductor {
                     }
                     let freed = d.hold.release(|n| snap.deck(n).cloned());
                     self.press(freed);
+                    let mix = MixView::of(&plan);
                     d.runner = Some(Runner::new(plan, at));
-                    self.publish(|s| s.armed = Some(line));
+                    self.publish(|s| {
+                        s.armed = Some(line);
+                        s.mix = Some(mix);
+                    });
                 }
                 Ok(Command::Load { deck, track, meant }) => {
                     let line = format!("{track} to deck {deck}");
@@ -679,7 +687,10 @@ impl Conductor {
                         self.send(&rested);
                         let freed = d.hold.release(|n| snap.deck(n).cloned());
                         self.press(freed);
-                        self.publish(|s| s.armed = None);
+                        self.publish(|s| {
+                            s.armed = None;
+                            s.mix = None;
+                        });
                     }
                     d.load = Some(Load::new(deck, track, meant));
                     self.publish(|s| {
@@ -718,7 +729,10 @@ impl Conductor {
                         Some((_, play)) => *play = true,
                         None => self.play(&snap, deck),
                     }
-                    self.publish(|s| s.armed = None);
+                    self.publish(|s| {
+                        s.armed = None;
+                        s.mix = None;
+                    });
                 }
                 Ok(Command::Open { deck, bpm }) => {
                     d.opening.retain(|(o, _)| o.deck != deck);
@@ -784,6 +798,7 @@ impl Conductor {
                 d.runner = None;
                 self.publish(|s| {
                     s.armed = None;
+                    s.mix = None;
                     s.loaded.retain(|(n, _)| *n != spent);
                 });
             }

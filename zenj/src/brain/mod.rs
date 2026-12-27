@@ -4,7 +4,7 @@
 //! ([`shortlist`]), Zen's choice among it ([`choose`]), how the pair is mixed, the
 //! best of every method scored on it ([`method`]), and the transition plan for
 //! it ([`transition`]) with the point the next enters from
-//! ([`entry`]), and how the next is loaded ([`steer`]) and waited for while
+//! ([`entry`]), past an opening made for mixing ([`opening`]), and how the next is loaded ([`steer`]) and waited for while
 //! Spotify gives nothing ([`outage`]), or the service played from changed
 //! ([`serving`]); the afternoon's ambience before the doors ([`ambience`]); and a playlist played through
 //! in its own order in place of the choosing ([`play_through`]). A person away
@@ -27,6 +27,7 @@ pub mod method;
 pub mod midnight;
 pub mod mirroring;
 pub mod night;
+pub mod opening;
 pub mod outage;
 pub mod play_through;
 pub mod run;

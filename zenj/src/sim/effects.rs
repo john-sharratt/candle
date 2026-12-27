@@ -37,7 +37,7 @@ use crate::next::{Source, NAME};
 use crate::rekordbox::mirror::Again;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::load::ready_to_load;
-use crate::rekordbox::scenario::midi_hands::Surveyed;
+use crate::rekordbox::scenario::midi_hands::{Surveyed, ABSENT};
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::target::{pick, Target, Wanted};
 use crate::rekordbox::screen::drive::yielding::{free, Theirs};
@@ -245,6 +245,15 @@ impl Effects for SimEffects {
             Box::new(move || {
                 if let Err(taken) = free(&theirs) {
                     return done(Err(taken));
+                }
+                {
+                    let mut rb = rb.lock().unwrap_or_else(|e| e.into_inner());
+                    if take(&mut rb.lack_next) {
+                        rb.lacked = Some(song.title.clone());
+                    }
+                    if rb.lacked.as_ref() == Some(&song.title) {
+                        return done(Err(format!("refused: {ABSENT}")));
+                    }
                 }
                 let eyes = SimEyes(rb.clone());
                 let mut hands = SimHands(rb);

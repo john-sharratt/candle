@@ -1,7 +1,8 @@
 // The decks, simplified: each song's waveform running under its needle, the
-// whole song below it, its EQ, and the crossfader between them.
+// whole song below it, its EQ, and the mix between them.
 
 import { ask, artwork, clock, el, fit, safeArt, text } from '/dj/files/dom.js';
+import { mix } from '/dj/files/mix.js';
 
 // Beats shown either side of the needle.
 const SPAN = 16;
@@ -10,7 +11,6 @@ const KIND = {
 };
 
 let shown = [];
-let fader;
 
 function deck(n) {
   const d = {
@@ -57,9 +57,8 @@ function near(d, b) {
   const { width: w, height: h } = d.near;
   g.clearRect(0, 0, w, h);
   const v = d.view;
-  if (d.wave && v && v.beat !== null) {
-    const run = v.playing ? (Math.min(performance.now() - d.at, 2000) / 60000) * v.bpm : 0;
-    const at = v.beat + run;
+  const at = beatOf(d);
+  if (d.wave && at !== null) {
     const wide = w / (SPAN * 2);
     for (let i = Math.floor(at - SPAN); i <= at + SPAN; i++) {
       const beat = d.wave.beats[i];
@@ -113,18 +112,31 @@ function whole(d) {
   }
 }
 
+// Where deck `d` is this instant, in beats of its song; none when not read.
+function beatOf(d) {
+  const v = d.view;
+  if (!v || v.beat === null) return null;
+  return v.beat + (v.playing ? (Math.min(performance.now() - d.at, 2000) / 60000) * v.bpm : 0);
+}
+
+// The bands deck `n` plays on this beat; none when they are not known.
+function playing(n) {
+  const d = shown[n - 1];
+  const at = d && d.wave ? beatOf(d) : null;
+  return at === null ? null : d.wave.beats[Math.floor(at)] || null;
+}
+
 export const decks = {
   show(root) {
     shown = [deck(1), deck(2)];
-    fader = el('i');
     root.append(
       el('div', { class: 'pair' }, shown.map((d) => d.box)),
-      el('div', { class: 'fader', 'aria-hidden': 'true' }, el('span', {}, '1'), el('div', {}, fader), el('span', {}, '2')),
+      mix.parts(),
     );
   },
 
   hear(n) {
-    fader.style.left = `${n.crossfader * 100}%`;
+    mix.hear(n);
     for (const d of shown) {
       const v = n.decks.find((x) => x.number === d.n) || null;
       d.view = v;
@@ -153,6 +165,7 @@ export const decks = {
   },
 
   draw(b) {
+    mix.draw(b, playing);
     for (const d of shown) {
       near(d, b);
       whole(d);

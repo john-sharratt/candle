@@ -20,6 +20,9 @@ pub enum Mishap {
     /// The next track stocked in *NYE Next* is never listed there by the
     /// service: it cannot be found to load.
     Unlisted,
+    /// The next track to be loaded is one the service does not have: its
+    /// search comes back without it, however often.
+    Absent,
     /// Spotify gives no song for this many minutes.
     Withheld(u32),
     /// A dialog opens over the browser: nothing loads until one is closed.
@@ -78,6 +81,7 @@ impl Mishap {
             Mishap::LostLoad => rb.lose_loads += 1,
             Mishap::Unloadable => rb.break_next = true,
             Mishap::Unlisted => rb.unlist_next = true,
+            Mishap::Absent => rb.lack_next = true,
             Mishap::Withheld(minutes) => rb.withheld_ms = f64::from(*minutes) * 60_000.0,
             Mishap::Dialog => rb.dialog = true,
             Mishap::KnockTempo(at) => {
@@ -163,15 +167,17 @@ mod tests {
         Mishap::Automix.befall(&mut rb);
         Mishap::Unloadable.befall(&mut rb);
         Mishap::Unlisted.befall(&mut rb);
+        Mishap::Absent.befall(&mut rb);
         assert_eq!(
             (
                 rb.lose_loads,
                 rb.dialog,
                 rb.automix,
                 rb.break_next,
-                rb.unlist_next
+                rb.unlist_next,
+                rb.lack_next
             ),
-            (1, true, true, true, true)
+            (1, true, true, true, true, true)
         );
         assert_eq!(rb.playlists[NAME], Vec::<TrackId>::new());
         Mishap::Withheld(2).befall(&mut rb);

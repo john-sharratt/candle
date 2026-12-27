@@ -82,6 +82,11 @@ pub struct Rekordbox {
     pub unlist_next: bool,
     /// The track the service never lists, once one is.
     pub unlisted: Option<TrackId>,
+    /// Whether the next track the browser is made ready for is one the service
+    /// does not have.
+    pub lack_next: bool,
+    /// The title it does not have, once one is.
+    pub lacked: Option<String>,
     /// How long Spotify still gives no song, in milliseconds: a load is
     /// refused.
     pub withheld_ms: f64,
@@ -133,6 +138,8 @@ impl Rekordbox {
             broken: None,
             unlist_next: false,
             unlisted: None,
+            lack_next: false,
+            lacked: None,
             withheld_ms: 0.0,
             refused: Arc::default(),
             refusals: 0,

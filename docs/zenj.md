@@ -757,6 +757,12 @@ half and the four minutes above are counted the same way. A song that ends soone
 midnight, and a mix a person asks for now are the exceptions. Over a night on the songs as measured the
 shortest was on air 106 s to the next (`tests/measured.rs`).
 
+What is counted is the song and not its opening (`brain::opening`, 2026-12-27). A club mix may play a
+minute of drums before its song begins, and counting them had such a mix left with little of the song
+heard. The song begins at its first sung line or its first chorus, whichever is sooner, or, unsung, where
+its energy comes in. Of the opening heard before that, 15 s count as the song's own and up to 90 s
+beyond them do not.
+
 The plan is data — a list of `(bar, beat, action)` — written before it runs. So it can be shown,
 logged, overridden, and replayed in tests with no party and no rekordbox.
 
@@ -839,7 +845,9 @@ research agree on:
   voice comes in, whichever is sooner: a club mix may hold a pad a minute before its energy. Of the
   286 loud songs (energy 0.7 or more, 118 BPM or more), half are strong within 13 s of playing alone
   and nine in ten within 55 s; to the first arrival it was 26 s and 87 s (measured 2026-12-26). A
-  silent lead-in is never looped. With no
+  silent lead-in is never looped. Warming up too, a long opening is not played out: the entry is the first
+  clean point that leaves no more than eight bars of it alone after the blend (`entry::past_opening`), and
+  a sung part is never skipped for it. With no
   sound read, a point inside the intro counts as clean. A track with no clean point enters at the
   last phrase before it arrives with its mids turned out for the loop, which takes its voice and its
   melody down and leaves its drums. The mid EQ, and not rekordbox's stems: STEMS is not available for
@@ -1384,6 +1392,7 @@ music.
 | Deck reader is blind (§4.2) | ZenJ mixes nothing while it is; the deck on air plays on, and ZenJ mixes again once the reader sees |
 | A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
 | Spotify gives no songs (§6.2, `brain::outage`) | The first song not given is given up for another; from the second in a row the next is kept, and asked for again after 20 s, 1, 3 and then every 10 minutes until one loads; the track on air is held in a loop meanwhile (§7.3). From the second on ZenJ turns to TIDAL as well (§4.1, step 8), and plays from there until a person turns it back; with too few songs ready there it goes on asking Spotify |
+| The service does not have the next (TIDAL's search comes back without it from both playlists) | Given up at once, late or not, and another chosen with the time left (`Brain::absent`) |
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
@@ -1733,11 +1742,14 @@ the tools believe it. Anyone may load the page; nothing is told to somebody who 
 | Page | Shows |
 |---|---|
 | Home | Zen's globe on the beat, the song on air, the next and why, the count to midnight, and for an admin the set's controls |
-| Decks | each deck's waveform under its needle, the whole song with its sections, its EQ, filter and artwork, the crossfader |
+| Decks | each deck's waveform under its needle, the whole song with its sections, its EQ, filter and artwork; and the mix between them (`web/mix.js`): who has the treble, the mids and the bass, the two channel faders ZenJ mixes with, the crossfader it leaves in the middle, and how many bars until the next mix |
 | Lights | the house's floor with every light in the colour its bulb is told, and the stereo's level |
-| Visuals | patterns drawn in the browser on the beat, chosen by the song and its section |
+| Visuals | patterns drawn in the browser on the beat, chosen by the song and its section; each kick throws the picture forward and sends a ring out from the middle, the colours change places every bar, the hats spark, a build draws in and loses its colour, and a drop bursts |
 | Requests | the songs asked for, and the search that asks for one |
 | People | who has signed in, for the admins |
+
+Each page fits the window it is shown in without scrolling, down to a phone on its side; only one with a
+list longer than the window runs past it.
 
 **Who may do what** is checked on every request (`page/api.rs`):
 
