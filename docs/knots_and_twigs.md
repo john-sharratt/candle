@@ -1,8 +1,8 @@
 # Knots and twigs: one prefill through the live parts of a sealed range
 
-Status: **decided 2026-12-27, being built.** Production reads headers as
-`docs/section_scaffold.md` §3.4 says until this is measured on the battery. An
-earlier build computed each anchor apart, from the prompt's state; §8.9 measured that
+Status: **built, and not in production.** The battery scores it level with today's
+headers (§8.12), so by §9 production goes on reading headers as
+`docs/section_scaffold.md` §3.4 says. An earlier build computed each anchor apart, from the prompt's state; §8.9 measured that
 one, and it says nothing of this.
 
 A placed section is read as it was sealed, under a header computed live. This design
@@ -566,6 +566,38 @@ of its tokens.
 Asked again of the same 42 questions, `file` said 54.8% and knots 47.6%, and named 71.4%
 and 75.0%. So what a run of 42 says of two arms moves by ten points and more, and what a
 twig is worth is for the questions the sweep did not use.
+
+### 8.12 The questions the sweep did not use, and the battery
+
+**[Measured]** 70 questions the sweep did not use, over the same placed files an arm, the
+answer's files farthest from the question:
+
+| Live | File named | Answer said | First token, median |
+|---|---|---|---|
+| Today's headers | 66.4% | 52.1% | 6.5 s |
+| Knots alone | 75.0% | 44.3% | 7.0 s |
+| `file` twigs | 78.6% | 57.1% | 10.8 s |
+
+`file` twigs beside today's headers: the file named +12.1 ± 4.5 points, the answer said
++5.0 ± 5.7.
+
+**[Measured]** The battery's 128 questions, one run an arm, 16 at a time, BlackWorld,
+2026-12-27. C1 is today's headers, K1 is `file` twigs over fences of 32 tokens and more:
+
+| | C1 | K1 | K1 − C1 |
+|---|---|---|---|
+| Recall | 53.8% | 53.5% | −0.3 ± 2.3 |
+| Grounding | 96.4% | 93.9% | −2.5 ± 2.2 |
+| Answer's files placed at the answer | 75.8% | 74.2% | −1.6 ± 2.9 |
+| Of the items in view, named | 73.7% | 74.1% | |
+| Seconds an answer, mean | 222 | 248 | +25 ± 11 |
+
+K1 scored higher on 16 questions, lower on 18 and the same on 94. **It does not read
+better on the battery.** The gain in naming a file does not carry to its recall.
+
+Of the 46.2 points C1 loses, 28.1 are items that were nowhere in view and 18.2 are items
+in view that the answer did not name. How a placed section is read bears on the second
+alone.
 
 ## 9. How it is judged
 
