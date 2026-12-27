@@ -10,7 +10,7 @@
 //! of the baseline's requests on a mirrored route are mirrored to it
 //! ([`super::mirror`]).
 //!
-//! Four things beside the dispatch:
+//! Beside the dispatch:
 //!
 //! - **A draw's reach.** A route declared `Reach::Draw` has its body read for
 //!   the draw's `width × height`, and is placed only among the members whose
@@ -20,6 +20,8 @@
 //!   request carrying it goes to that member while it is ready.
 //! - **`x-tokera-node`**, an admin's: the request goes to that member whatever
 //!   the route declares.
+//! - **`x-tokera-prefer-host`**, anyone's: the machine a unit of the model's
+//!   work would rather run on, taken while it has room.
 //! - **A key held through another cluster.** A member that knows the key's
 //!   holder answers `409` naming it (§5.4); the gateway answers `503` with
 //!   `Retry-After`, because the next attempt may land on a gateway the holder
@@ -42,7 +44,9 @@ use axum::response::Response;
 use cluster::dispatch::{
     draw_area, extract, Dispatch, Extracted, KeySource, Merge, Mirror, Reach, BODY_LIMIT,
 };
-use cluster::gateway::{Class, Pick, Placing, RouteAt, Routing, Standing, HOLD, NODE_HEADER};
+use cluster::gateway::{
+    Class, Pick, Placing, RouteAt, Routing, Standing, HOLD, NODE_HEADER, PREFER_HOST_HEADER,
+};
 use cluster::member::PREFER_PEER;
 use serde_json::Value;
 use tracing::Instrument;
@@ -302,6 +306,8 @@ pub async fn route(gateway: &Arc<Gateway>, app: &str, ctx: Context<'_>, req: Req
         .filter(|_| req.headers().contains_key(PREFER_PEER));
     let id = REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
     let started = Instant::now();
+    let prefer_host = req.headers().get(PREFER_HOST_HEADER);
+    let prefer_host = prefer_host.and_then(|h| Some(h.to_str().ok()?.trim().to_string()));
     let placing = Placing {
         req: id,
         app: app.to_string(),
@@ -311,6 +317,7 @@ pub async fn route(gateway: &Arc<Gateway>, app: &str, ctx: Context<'_>, req: Req
         pinned: pin,
         sender: peer_of,
         route: Some(RouteAt { method, path }),
+        prefer_host,
     };
     let span = tracing::info_span!("place", req = id, app, dispatch = dispatch.name());
     let Some(picked) = hub.place(placing).instrument(span).await else {

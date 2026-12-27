@@ -130,15 +130,25 @@ the draw to end.
 
 Among the eligible machines below their `max`:
 
-1. **The fill.** In `(rank, node)` order, the first whose count is below its
+1. **The preference.** A request may name the machine it would rather run on, by
+   host name in any case, in `x-tokera-prefer-host` (`PREFER_HOST_HEADER`): that
+   machine takes it up to its `max`, past the `min` where others go round. It is
+   a preference and not an address: a machine that is full, drawing, held for a
+   draw, lagging or gone is passed over, and the unit goes by the steps below at
+   once, never waiting for it. A conversation's holder still comes first
+   (§3.3), and a canary on another machine never takes the unit as its share.
+   Anyone may send it, since it reaches nothing `max` does not allow; the
+   hard address, `x-tokera-node`, stays an admin's. Draws do not read it. ZenJ
+   prefers BlackWorld (`docs/zenj.md` §5.2).
+2. **The fill.** In `(rank, node)` order, the first whose count is below its
    `min`. With the table above, the first four go to BlackWorld and the fifth to
    WhiteWorld.
-2. **The round robin.** Once every one is at its `min`: the next after the
+3. **The round robin.** Once every one is at its `min`: the next after the
    app's cursor, in `(rank, node)` order, wrapping; the cursor moves to it. Each
    app has its own cursor.
    With the table above, the sixth goes to BlackWorld, the seventh to WhiteWorld
    — full at 2 — and the eighth to tenth to BlackWorld, full at 8.
-3. **None below `max`:** the unit queues (§3.4).
+4. **None below `max`:** the unit queues (§3.4).
 
 ### 3.3 Stickiness and return
 

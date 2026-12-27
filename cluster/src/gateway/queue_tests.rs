@@ -87,6 +87,7 @@ fn unit(app: &str) -> Placing {
         pinned: None,
         sender: None,
         route: None,
+        prefer_host: None,
     }
 }
 
@@ -173,6 +174,69 @@ async fn a_waiting_unit_is_placed_when_an_answer_ends() {
         third.load.is_some(),
         "counted against the card like any unit"
     );
+}
+
+/// **A unit goes to the machine it would rather run on up to that machine's
+/// `max`**, past the `min` where others go round; full, it goes where any unit
+/// would; and once there is room again, back. A machine nobody knows is no
+/// preference.
+#[tokio::test(start_paused = true)]
+async fn a_unit_goes_to_the_machine_it_prefers_while_that_has_room() {
+    let hub = hub(
+        "m1:\n  conversations: {rank: 1, min: 1, max: 3}\nm2:\n  conversations: {rank: 2, min: 1, max: 2}\n",
+        vec![member("zend", 1, "M1", 7), member("zend", 2, "M2", 8)],
+        0,
+    );
+    let on = |host: &str| Placing {
+        prefer_host: Some(host.into()),
+        ..turn()
+    };
+    let mut held = Vec::new();
+    for expected in [1, 1, 1, 2] {
+        let placed = hub.place(on("m1")).await.expect("room");
+        assert_eq!(placed.pick, Pick::Member(expected));
+        held.push(placed);
+    }
+    held.remove(0);
+    let back = hub.place(on("m1")).await.expect("room");
+    assert_eq!(back.pick, Pick::Member(1));
+    drop((back, held));
+
+    let second = hub.place(on("m2")).await.expect("room");
+    assert_eq!(second.pick, Pick::Member(2), "whatever its rank");
+    let unknown = hub.place(on("m9")).await.expect("room");
+    assert_eq!(unknown.pick, Pick::Member(1));
+    let plain = hub.place(turn()).await.expect("room");
+    assert_eq!(plain.pick, Pick::Member(1), "the preference was the unit's");
+}
+
+/// **A unit that waited is placed by its preference still.**
+#[tokio::test(start_paused = true)]
+async fn a_waiting_unit_keeps_its_preference() {
+    let hub = hub(
+        "m1:\n  conversations: {rank: 1, min: 1}\nm2:\n  conversations: {rank: 2, min: 1}\n",
+        vec![member("zend", 1, "m1", 7), member("zend", 2, "m2", 8)],
+        0,
+    );
+    let first = hub.place(turn()).await.expect("room");
+    let second = hub.place(turn()).await.expect("room");
+    let waiting = tokio::spawn({
+        let hub = Arc::clone(&hub);
+        let ask = Placing {
+            prefer_host: Some("m2".into()),
+            ..turn()
+        };
+        async move { hub.place(ask).await }
+    });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!waiting.is_finished(), "both are full");
+    let wider =
+        "m1:\n  conversations: {rank: 1, min: 2}\nm2:\n  conversations: {rank: 2, min: 2}\n";
+    hub.set_machines(MachineTable::from_yaml(wider).unwrap());
+    hub.release_waiting();
+    let placed = waiting.await.unwrap().expect("placed");
+    assert_eq!(placed.pick, Pick::Member(2), "not the fill's first");
+    drop((first, second));
 }
 
 /// **A sticky request whose key nobody holds goes only to a member declaring

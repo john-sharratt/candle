@@ -1,5 +1,6 @@
 //! Where a unit of work that draws nothing goes (`docs/static_placement.md`
-//! §3.2): the deterministic fill to each machine's `min` in rank order, then a
+//! §3.2): the machine it would rather run on while that has room, else the
+//! deterministic fill to each machine's `min` in rank order, then a
 //! round robin up to each one's `max`, then nobody — the unit waits.
 
 use super::{has_room, prefer_current, Placed, Weigh};
@@ -7,13 +8,16 @@ use crate::gateway::registry::MemberView;
 
 /// The member of `pool` a unit goes to.
 ///
-/// 1. **The fill.** Among the members whose card has room ([`has_room`]) —
-///    those not lagging on replication, while any of them has room — in
-///    `(rank, node)` order, the first whose card holds fewer units than its
-///    machine's `min`.
-/// 2. **The round robin.** Every one at its `min`: the next after the
+/// Among the members whose card has room ([`has_room`]) — those not lagging on
+/// replication, while any of them has room — in `(rank, node)` order:
+///
+/// 1. **The preference.** The first on the machine the unit would rather run on
+///    ([`Weigh::prefers`]), up to that machine's `max`; the cursor stays.
+/// 2. **The fill.** The first whose card holds fewer units than its machine's
+///    `min`.
+/// 3. **The round robin.** Every one at its `min`: the next after the
 ///    cursor, in `(rank, node)` order, wrapping — and the cursor moves to it.
-/// 3. **None with room**: [`Placed::Full`], the unit waits. **No machine of the
+/// 4. **None with room**: [`Placed::Full`], the unit waits. **No machine of the
 ///    pool takes conversations at all** — named nowhere in the table, or with no
 ///    `conversations` — is [`Placed::Unplaced`]: waiting would never end.
 pub(super) fn conversation_of(pool: Vec<&MemberView>, weigh: &Weigh<'_>) -> Placed {
@@ -37,9 +41,12 @@ pub(super) fn conversation_of(pool: Vec<&MemberView>, weigh: &Weigh<'_>) -> Plac
         })
         .collect();
     open.sort_by_key(|(rank, _, _, m)| (*rank, m.node));
-    let (by, pick) = match open.iter().find(|(_, min, units, _)| units < min) {
-        Some((_, _, _, m)) => ("fill", Some(m.node)),
-        None => {
+    let preferred = open.iter().find(|(_, _, _, m)| weigh.prefers(m));
+    let filling = open.iter().find(|(_, min, units, _)| units < min);
+    let (by, pick) = match (preferred, filling) {
+        (Some((_, _, _, m)), _) => ("preferred", Some(m.node)),
+        (None, Some((_, _, _, m))) => ("fill", Some(m.node)),
+        (None, None) => {
             let after = weigh.cursor.get();
             let next = open
                 .iter()

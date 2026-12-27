@@ -55,6 +55,11 @@ impl Urgency {
     }
 }
 
+/// The header a request names the machine it would rather run on in, by its host
+/// name in any case (`docs/static_placement.md` §3.2). A preference and not an
+/// address: a machine without room, or gone, is passed over.
+pub const PREFER_HOST_HEADER: &str = "x-tokera-prefer-host";
+
 /// What a unit asks to be placed by: the same as [`super::Hub::pick_from`]'s
 /// arguments, kept so the unit can be placed again as it waits.
 #[derive(Debug, Clone)]
@@ -72,6 +77,8 @@ pub struct Placing {
     /// The route it matched, which an `Any` request goes only to a member
     /// declaring ([`super::registry::Registry::declaring`]).
     pub route: Option<RouteAt>,
+    /// The machine it would rather run on ([`PREFER_HOST_HEADER`]).
+    pub prefer_host: Option<String>,
 }
 
 /// A request's method and path, as a member's table is matched with them.
@@ -192,6 +199,7 @@ mod tests {
             pinned: None,
             sender,
             route: None,
+            prefer_host: None,
         }
     }
 

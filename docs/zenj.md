@@ -677,7 +677,8 @@ one recording from any service is one rank.
 
 Zen is asked through the gateway's `/v1/chat/completions`, as the service `zenj` — a service key,
 as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools and
-no thinking, on one conversation for the night (`mcp:<zenj's key>:zenj/2026-12-31`, the night
+no thinking, on the machine `prefer_host` names while it has room (BlackWorld,
+the faster card; `docs/static_placement.md` §3.2), on one conversation for the night (`mcp:<zenj's key>:zenj/2026-12-31`, the night
 named in `zenj.yaml`). Every choice and its reason therefore stays before Zen while the night runs.
 A conversation zend fails a turn on (a 500: one archived, its state gone) fails every turn after, so
 ZenJ asks again at once on a fresh one, `…-2`, and goes on with it; each question carries what has

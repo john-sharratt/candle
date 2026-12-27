@@ -159,6 +159,21 @@ fn a_closing_member_is_routed_nothing() {
     assert!(r.clustered("zend"));
 }
 
+/// **A canary takes no unit that would rather run on another machine**, though
+/// its share is due; one that prefers the canary's own machine, or none, it
+/// takes.
+#[test]
+fn a_canary_leaves_a_unit_to_the_machine_it_prefers() {
+    let mut r = three();
+    let mut on = |host: Option<&str>| {
+        r.set_prefer_host(host.map(str::to_string));
+        r.pick_canary("zend", &Dispatch::Best, None, None, None, 2, &mut || true)
+    };
+    assert_eq!(on(Some("M1")), Pick::Member(1));
+    assert_eq!(on(Some("M2")), Pick::Member(2));
+    assert_eq!(on(None), Pick::Member(2));
+}
+
 /// **A route goes only to the members that declare it**: tables differ, and a
 /// request is matched in one that has its route, then dealt in turn among the
 /// members declaring it. Where every member declares it, nothing narrows.

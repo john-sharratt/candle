@@ -229,6 +229,24 @@ impl Hub {
         Picked { pick, load }
     }
 
+    /// [`Self::pick_in`] for the unit `ask`, on the machine it would rather run
+    /// on while that has room.
+    fn pick_for(self: &Arc<Self>, s: &mut State, ask: &Placing) -> Picked {
+        s.registry.set_prefer_host(ask.prefer_host.clone());
+        let picked = self.pick_in(
+            s,
+            &ask.app,
+            &ask.dispatch,
+            ask.draw,
+            ask.key.as_deref(),
+            ask.pinned,
+            ask.sender,
+            ask.route.as_ref(),
+        );
+        s.registry.set_prefer_host(None);
+        picked
+    }
+
     /// [`Self::pick_from`], waiting at the gateway while every card the unit
     /// may go to is full (`docs/static_placement.md` §3.4): answered with the
     /// pick once a card has room, most urgent and then oldest first. A client's
@@ -241,16 +259,7 @@ impl Hub {
         let (seq, mut rx) = {
             let mut s = self.state();
             reserve(&mut s);
-            let picked = self.pick_in(
-                &mut s,
-                &placing.app,
-                &placing.dispatch,
-                placing.draw,
-                placing.key.as_deref(),
-                placing.pinned,
-                placing.sender,
-                placing.route.as_ref(),
-            );
+            let picked = self.pick_for(&mut s, &placing);
             if picked.pick != Pick::Wait {
                 return Some(picked);
             }
@@ -326,16 +335,7 @@ impl Hub {
                 // A draw that has waited its bound takes its card as it stands.
                 let overdue = w.ask.draw.is_some() && w.since.elapsed() >= RESERVE_FOR;
                 s.registry.set_draw_overdue(overdue);
-                let picked = self.pick_in(
-                    &mut s,
-                    &w.ask.app,
-                    &w.ask.dispatch,
-                    w.ask.draw,
-                    w.ask.key.as_deref(),
-                    w.ask.pinned,
-                    w.ask.sender,
-                    w.ask.route.as_ref(),
-                );
+                let picked = self.pick_for(&mut s, &w.ask);
                 s.registry.set_draw_overdue(false);
                 if picked.pick == Pick::Wait {
                     s.queue.keep(w);

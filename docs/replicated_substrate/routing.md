@@ -104,7 +104,9 @@ So:
 
 A request may also carry `x-tokera-node: <node>` (admin only): it goes to that member
 whatever the route declares. This is how the status page and the per-machine
-instruments address one machine.
+instruments address one machine. A request that would only rather run on one machine
+says so with `x-tokera-prefer-host: <host>`, which anyone may send
+(`docs/static_placement.md` §3.2).
 
 Routes by group (the full table is in each crate's `declared`):
 

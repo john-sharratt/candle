@@ -39,6 +39,8 @@ pub(crate) struct Weigh<'a> {
     /// The draw being placed has waited its bound for a card's turns to end
     /// (`RESERVE_FOR`): it takes its card as it stands.
     pub draw_overdue: bool,
+    /// The machine the unit being placed would rather run on (§3.2).
+    pub prefer_host: Option<&'a str>,
 }
 
 /// Of `members`, those not lagging on replication — or all of them when every
@@ -59,6 +61,12 @@ impl Weigh<'_> {
     /// What is placed on `m`'s card.
     pub fn card(&self, m: &MemberView) -> CardLoad {
         self.cards.get(&CardKey::of(m)).copied().unwrap_or_default()
+    }
+
+    /// Whether `m` is on the machine the unit would rather run on.
+    pub fn prefers(&self, m: &MemberView) -> bool {
+        self.prefer_host
+            .is_some_and(|host| host.eq_ignore_ascii_case(&m.host))
     }
 
     /// Whether `m`'s card is held for a waiting draw.

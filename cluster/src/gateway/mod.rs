@@ -55,7 +55,7 @@ pub use hub::{
 pub use load::{Load, Picked};
 pub use log::{CoordLog, Entry};
 pub use paxos_log::paxos_step;
-pub use queue::{Placing, RouteAt, Urgency, HOLD};
+pub use queue::{Placing, RouteAt, Urgency, HOLD, PREFER_HOST_HEADER};
 pub use registry::{MemberView, Pick, Registry};
 pub use routing::{Routing, Standing};
 pub use status::{

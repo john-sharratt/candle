@@ -67,6 +67,7 @@ impl Registry {
             reserved: &self.reserved,
             cursor: self.apps.get(app).map_or(&self.no_cursor, |a| &a.cursor),
             draw_overdue: self.draw_overdue,
+            prefer_host: self.prefer_host.as_deref(),
         }
     }
 
@@ -425,7 +426,8 @@ impl Registry {
     /// candidate's when `take` says this one is its share, and otherwise goes
     /// to the baseline — the candidate left out, unless it is the only member
     /// ready. Every other request is picked as ever. A draw the candidate's
-    /// card does not reach is never its share.
+    /// card does not reach is never its share, nor is a unit that would rather
+    /// run on another machine.
     #[allow(clippy::too_many_arguments)]
     pub fn pick_canary(
         &mut self,
@@ -473,7 +475,11 @@ impl Registry {
             || self
                 .member(app, canary)
                 .is_some_and(|m| has_room(m, &self.weigh(app, &cards), draw.is_some()));
-        if canary_room && take() {
+        let preferred = self
+            .member(app, canary)
+            .is_some_and(|m| self.weigh(app, &cards).prefers(m));
+        let elsewhere = self.prefer_host.is_some() && !preferred;
+        if canary_room && !elsewhere && take() {
             routed(app, dispatch, canary, "canary");
             return Pick::Member(canary);
         }

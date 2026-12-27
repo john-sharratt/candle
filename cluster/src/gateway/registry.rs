@@ -93,6 +93,9 @@ pub struct Registry {
     /// The draw the hub is placing has waited its bound for a card's turns to
     /// end, and takes its card as it stands (`docs/static_placement.md` §4).
     draw_overdue: bool,
+    /// The machine the unit the hub is placing would rather run on
+    /// (`docs/static_placement.md` §3.2).
+    prefer_host: Option<String>,
     /// The hosts whose agents stand by (§11.3): given a job only when no
     /// other agent can run it.
     standby: BTreeSet<String>,
@@ -127,6 +130,11 @@ impl Registry {
     /// it stands.
     pub fn set_draw_overdue(&mut self, overdue: bool) {
         self.draw_overdue = overdue;
+    }
+
+    /// The machine the unit placed next would rather run on, if it names one.
+    pub fn set_prefer_host(&mut self, host: Option<String>) {
+        self.prefer_host = host;
     }
 
     /// Whether the agents on `host` stand by.

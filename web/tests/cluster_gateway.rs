@@ -490,7 +490,8 @@ async fn while_every_member_loads_the_first_to_join_answers() {
 /// machine table ranks first; a sticky key stays with the member that claimed it;
 /// a body key is read from the buffered body; a page's UI requests stay on one
 /// member through its cookie, which API requests ignore; the cookie and the
-/// session token never reach a member; `x-tokera-node` is an admin's.
+/// session token never reach a member; `x-tokera-node` is an admin's, and
+/// `x-tokera-prefer-host` anyone's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn requests_go_where_their_dispatch_says() {
     let dumb = spawn(dumb_daemon()).await;
@@ -500,6 +501,9 @@ async fn requests_go_where_their_dispatch_says() {
     until("both ready", || both_ready(&hub)).await;
 
     assert_eq!(fetch(gw, "/v1/where").await.json()["by"], "member-2");
+    let prefer = [("x-tokera-prefer-host", "M1")];
+    let preferred = ask(gw, "GET", "/v1/where", &prefer, "").await;
+    assert_eq!(preferred.json()["by"], "member-1");
 
     // The first request for a conversation lands Best and is claimed there;
     // every later one follows the claim.

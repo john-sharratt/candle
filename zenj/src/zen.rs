@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use cluster::gateway::PREFER_HOST_HEADER;
 use reqwest::header::RETRY_AFTER;
 use reqwest::StatusCode;
 use serde::Deserialize;
@@ -29,6 +30,10 @@ pub struct ZenCfg {
     pub gateway: String,
     /// The site zend is served at, named in `Host`.
     pub host: String,
+    /// The machine a turn would rather run on, by host name: it takes the turn
+    /// while it has room, and another does when it has none
+    /// (`docs/static_placement.md` §3.2).
+    pub prefer_host: String,
     /// The service key's file (`web/secrets/zenj.key`).
     pub key_file: PathBuf,
     /// The night the conversation is kept for, `2026-12-31`: the conversation
@@ -223,6 +228,7 @@ impl Zen {
             .http
             .post(&url)
             .header("host", &self.cfg.host)
+            .header(PREFER_HOST_HEADER, &self.cfg.prefer_host)
             .bearer_auth(&self.key)
             .json(body)
             .send()
@@ -313,12 +319,15 @@ mod tests {
                 let (mut s, _) = listener.accept().unwrap();
                 let mut read = BufReader::new(s.try_clone().unwrap());
                 let (mut line, mut len) = (String::new(), 0);
+                let mut preferred = false;
                 while read.read_line(&mut line).unwrap() > 2 {
                     if let Some(n) = line.to_lowercase().strip_prefix("content-length:") {
                         len = n.trim().parse().unwrap();
                     }
+                    preferred |= line.trim() == "x-tokera-prefer-host: blackworld";
                     line.clear();
                 }
+                assert!(preferred, "every turn says where it would rather run");
                 let mut body = vec![0; len];
                 read.read_exact(&mut body).unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
@@ -341,6 +350,7 @@ mod tests {
             cfg: ZenCfg {
                 gateway,
                 host: "zen".into(),
+                prefer_host: "blackworld".into(),
                 key_file: PathBuf::new(),
                 night: "2026-12-31".into(),
                 delete_after_idle_min: 60,
