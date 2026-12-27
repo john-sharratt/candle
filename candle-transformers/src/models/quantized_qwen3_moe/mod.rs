@@ -32,7 +32,7 @@ use super::expert_lre::{ExpertCache, LookAhead, PipelineStats, ProfileSnapshot};
 use super::kv_cache_utils::{new_kv_caches, KvCaches};
 use super::model_pack::ModelPack;
 #[cfg(feature = "cuda")]
-use super::profile::{pipeline_record, profile_now};
+use super::profile::{gpu_span, pipeline_record, profile_now};
 use super::quantized_matmul::QMatMul;
 use super::quantized_mlp::QuantizedMlp;
 use super::rope_schedule::DeclaredScaling;

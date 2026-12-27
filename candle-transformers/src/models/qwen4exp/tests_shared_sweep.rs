@@ -4,11 +4,14 @@
 
 #[cfg(all(test, feature = "cuda"))]
 mod tests {
+    use std::cmp::Reverse;
+    use std::collections::BTreeMap;
     use std::time::Instant;
 
     use candle::{DType, Device, Result, Tensor};
     use candle_nn::kv_cache::{
-        CompressionPolicy, KvFormat, QuantFormat, SealedChunk, SealedSequence, CHUNK_SIZE,
+        ArenaFormatTag, CompressionPolicy, KvFormat, QuantFormat, SealedChunk, SealedSequence,
+        CHUNK_SIZE,
     };
 
     use super::super::tests_gate::tests::{tokenizer_json, uncensored_pack};
@@ -387,13 +390,38 @@ mod tests {
             }
             Ok(())
         };
-        let q8 = CompressionPolicy::new(0)
-            .with_override_k_quant(Some(QuantFormat::Q8_0))
-            .with_override_v_quant(Some(QuantFormat::Q8_0));
+        let uniform = |format| {
+            CompressionPolicy::new(LEVEL)
+                .with_override_k_quant(Some(format))
+                .with_override_v_quant(Some(format))
+        };
+        // How many heads of the blocks hold one format a side, which the kernel's
+        // four-token decode asks for, and the formats those and the others hold.
+        let shape = |layers: &[SealedSequence]| {
+            let (mut one, mut heads) = (0usize, 0usize);
+            let mut sides: BTreeMap<(char, Vec<u8>), usize> = BTreeMap::new();
+            for c in layers.iter().flat_map(|l| &l.chunks) {
+                for (k, v) in c.k_fmt.chunks(4).zip(c.v_fmt.chunks(4)) {
+                    heads += 1;
+                    let same = |f: &[u8]| f.iter().all(|t| *t == f[0]);
+                    one += usize::from(same(k) && same(v));
+                    *sides.entry(('k', k.to_vec())).or_default() += 1;
+                    *sides.entry(('v', v.to_vec())).or_default() += 1;
+                }
+            }
+            let mut sides: Vec<_> = sides.into_iter().collect();
+            sides.sort_by_key(|(_, n)| Reverse(*n));
+            println!("  {one} of {heads} heads in one format a side");
+            for ((side, f), n) in sides.iter().take(12) {
+                let names: Vec<_> = f.iter().map(|&t| ArenaFormatTag::from_u8(t)).collect();
+                println!("  {n:7} {side} {names:?}");
+            }
+        };
         for (stored, policy) in [
             ("native", None),
             ("level 5", Some(CompressionPolicy::new(LEVEL))),
-            ("q8", Some(q8)),
+            ("q4", Some(uniform(QuantFormat::Q4_0))),
+            ("q8", Some(uniform(QuantFormat::Q8_0))),
         ] {
             let mut sealed = native.clone();
             let began = Instant::now();
@@ -411,6 +439,7 @@ mod tests {
                 bytes(&native),
                 began.elapsed()
             );
+            shape(&sealed);
             // The rows enter on the state the text leaves.
             let deep = session.create_sequence()?;
             prefill(&model, &mut session, deep, &ids)?;

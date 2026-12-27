@@ -24,6 +24,7 @@ use candle_nn::kv_cache::WaveGeneration;
 use candle_nn::ops::sigmoid;
 
 use crate::models::expert_lre::LookAhead;
+use crate::models::profile::gpu_span;
 use crate::models::quantized_matmul::QMatMul;
 use crate::models::quantized_mlp::QuantizedMlp;
 use crate::models::quantized_qwen3_moe::SparseMoeBlock;
@@ -170,9 +171,11 @@ impl Qwen35MoeBlock {
             let lead: Vec<usize> = op.lead.clone();
             let gate_half = flat.narrow(1, n_experts, half)?;
             let up_half = flat.narrow(1, n_experts + half, half)?;
+            let g = gpu_span("moe:shared_down", flat.device());
             let y = self
                 .shared
                 .forward_from_gate_up(&gate_half, &up_half, out_dtype)?;
+            g.end();
             let mut y_dims = lead;
             y_dims.push(y.dim(y.rank() - 1)?);
             let shared = SharedExpertParts {
