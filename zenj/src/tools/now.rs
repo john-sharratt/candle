@@ -2,7 +2,9 @@
 //! decks, the next track and why, and anything wrong.
 
 use std::fmt::Write;
+use std::time::Instant;
 
+use effector_bridge::show::stage::now_ms;
 use serde_json::{json, Value};
 
 use super::{Answer, Dj, Tool};
@@ -16,7 +18,7 @@ impl Tool for Now {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "What is playing at the party now: each deck's track, how far in it is, its loop and which is on air; who has the decks (human, assist or zenj); the next track and why it was chosen; requests waiting; any fault; and the house's stereo with its volume plan.",
+            "description": "What is playing at the party now: each deck's track, how far in it is, its loop and which is on air; who has the decks (human, assist or zenj); the next track and why it was chosen; requests waiting; any fault; the house's stereo with its volume plan; and the house's lights, whether they follow the music and how many are lit.",
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true},
         })
@@ -165,6 +167,8 @@ pub fn call(dj: &Dj) -> Answer {
         s.push('\n');
         s.push_str(stereo);
     }
+    s.push('\n');
+    s.push_str(&dj.house.said(Instant::now(), now_ms()));
     Answer::ok(s)
 }
 
