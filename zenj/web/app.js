@@ -125,6 +125,17 @@ function frame(t) {
   if (on && on.draw) on.draw(b, beat);
 }
 
+// Signing in and out go by another host, which is told the whole address to
+// come back to: a path alone would be read as that host's own.
+function there(way) {
+  return `/auth/${way}?next=${encodeURIComponent(location.origin + location.pathname + location.hash)}`;
+}
+for (const way of ['login', 'logout']) {
+  const link = document.getElementById(way);
+  link.href = there(way);
+  link.addEventListener('click', () => { link.href = there(way); });
+}
+
 window.addEventListener('hashchange', route);
 listen();
 requestAnimationFrame(frame);
