@@ -33,6 +33,8 @@ struct Head {
     bytes: u64,
     /// The store's clock when a plan last named it.
     used: u64,
+    /// It has every live token its section is to have (`settle`).
+    settled: bool,
 }
 
 fn bytes_of(layers: &[SealedSequence]) -> u64 {
@@ -97,8 +99,31 @@ impl HeadStore {
                 spans,
                 bytes,
                 used: self.clock,
+                settled: false,
             },
         );
+    }
+
+    /// The live tokens the head `key` holds.
+    pub(super) fn live_tokens(&self, key: HeadKey) -> usize {
+        let spans = self.heads.get(&key).map(|h| h.spans.as_slice());
+        spans.unwrap_or_default().iter().map(|s| s.len()).sum()
+    }
+
+    /// The section's tokens the head `key` holds, in order.
+    pub(super) fn spans(&self, key: HeadKey) -> Vec<Range<usize>> {
+        self.heads.get(&key).map_or(Vec::new(), |h| h.spans.clone())
+    }
+
+    /// Whether nothing more is to be read of the section `key` is the head of.
+    pub(super) fn settled(&self, key: HeadKey) -> bool {
+        self.heads.get(&key).is_none_or(|h| h.settled)
+    }
+
+    pub(super) fn settle(&mut self, key: HeadKey) {
+        if let Some(h) = self.heads.get_mut(&key) {
+            h.settled = true;
+        }
     }
 
     /// A head some of whose rows are held as they were written, the ground short when they

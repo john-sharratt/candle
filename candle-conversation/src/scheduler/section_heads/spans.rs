@@ -17,6 +17,9 @@ pub struct AnchorRead {
     pub twigs: Option<Twigs>,
     /// The sealed bodies stand between the live rows, which attend to them.
     pub bodies: bool,
+    /// The range opens on its headers alone, and its twigs are read while a turn decodes
+    /// on it ([`super::settle`]).
+    pub settles: bool,
 }
 
 /// Which fences are twigs, and how much of each is live.

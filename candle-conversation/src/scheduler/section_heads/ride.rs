@@ -65,6 +65,9 @@ pub(super) struct HeadJob {
     asked: Instant,
     /// Passes refused since one ran.
     refused: u32,
+    /// It settles sections of a range already read (`settle`), on a fork of its run: how
+    /// many of its first are read for their state alone.
+    settles: Option<usize>,
 }
 
 impl HeadJob {
@@ -75,6 +78,7 @@ impl HeadJob {
             laid: None,
             asked: Instant::now(),
             refused: 0,
+            settles: None,
         }
     }
 
@@ -119,6 +123,8 @@ pub(in super::super) struct HeadRide {
     sits_out: bool,
     /// The widest pass since one was refused.
     width: Option<usize>,
+    /// The slots whose range has nothing to settle until it takes other sections.
+    rests: HashSet<SequenceId>,
 }
 
 impl HeadRide {
@@ -138,8 +144,37 @@ impl HeadRide {
             .flat_map(|j| j.lane.heads.values().copied())
     }
 
+    /// The job that reads what `slot`'s range lacks.
     fn of(&self, slot: SequenceId) -> Option<usize> {
-        self.jobs.iter().position(|j| j.slot == slot)
+        self.jobs
+            .iter()
+            .position(|j| j.slot == slot && j.settles.is_none())
+    }
+
+    /// Whether `slot`'s range may have sections to settle: none of it is being read, and
+    /// it was not found settled.
+    pub(super) fn settles_on(&self, slot: SequenceId) -> bool {
+        !self.rests.contains(&slot) && self.jobs.iter().all(|j| j.slot != slot)
+    }
+
+    /// `slot`'s range is settled until it takes other sections.
+    pub(super) fn rest(&mut self, slot: SequenceId) {
+        self.rests.insert(slot);
+    }
+
+    /// `job` reads what a range lacks: ahead of the ones that settle, which nothing
+    /// waits for.
+    fn open(&mut self, job: HeadJob) {
+        let at = self.jobs.iter().position(|j| j.settles.is_some());
+        self.jobs.insert(at.unwrap_or(self.jobs.len()), job);
+    }
+
+    /// `lane` settles sections of `slot`'s range, its first `from` read for their state.
+    pub(super) fn settle(&mut self, slot: SequenceId, lane: Lane, from: usize) {
+        self.jobs.push(HeadJob {
+            settles: Some(from),
+            ..HeadJob::new(slot, lane)
+        });
     }
 }
 
@@ -186,12 +221,13 @@ impl Scheduler {
         root: &super::HeadRoot,
         placed: &[Placed],
     ) {
+        self.head_runs.ride.rests.remove(&slot);
         if let Some(i) = self.head_runs.ride.of(slot) {
             self.head_runs.ride.jobs[i].want(placed);
             return;
         }
         match self.lane_for(slot, conversation, root, placed) {
-            Ok(Some(lane)) => self.head_runs.ride.jobs.push(HeadJob::new(slot, lane)),
+            Ok(Some(lane)) => self.head_runs.ride.open(HeadJob::new(slot, lane)),
             Ok(None) => {}
             Err(e) => self.report_unmade(slot, placed.len(), e),
         }
@@ -203,6 +239,10 @@ impl Scheduler {
     /// pass.
     pub(in super::super) fn board_heads(&mut self, beside: bool) {
         self.land_heads();
+        // A range settles in what the ranges that open leave.
+        if beside && !self.heads_wait() {
+            self.settle_next();
+        }
         if std::mem::take(&mut self.head_runs.ride.sits_out) || !self.heads_wait() {
             return;
         }
@@ -358,6 +398,9 @@ impl Scheduler {
     /// other than its chain says. A turn that decodes on the slot is laid out again
     /// under them.
     fn finish_job(&mut self, job: HeadJob, outcome: Result<(), Unmade>) {
+        if let Some(from) = job.settles {
+            return self.finish_settling(job, from, outcome);
+        }
         let HeadJob {
             slot, lane, asked, ..
         } = job;
@@ -394,20 +437,77 @@ impl Scheduler {
         };
         self.release_runs(old);
         if read > 0 {
-            let views: Vec<SequenceId> = self
-                .turn_views
-                .iter()
-                .filter(|(v, view)| view.parent_id == slot && self.decodes_live(**v))
-                .map(|(&v, _)| v)
-                .collect();
-            for view in views {
-                Self::queue_reprojection(&mut self.pending_relayouts, view);
-            }
+            self.lay_out_again(slot);
         }
-        let placed = self.placed_heads();
-        self.section_heads.trim(&placed, UNPLACED_BYTES);
+        self.trim_heads();
         let runs = self.take_idle_runs(IDLE_RUNS);
         self.release_runs(runs);
+    }
+
+    /// `job` settled what it read of its slot's range, its first `from` sections aside:
+    /// the slot has those heads for the ones it had, and its run is laid under them. What
+    /// could not be settled stays as it was read, and is not tried again.
+    fn finish_settling(&mut self, job: HeadJob, from: usize, outcome: Result<(), Unmade>) {
+        let HeadJob {
+            slot, lane, asked, ..
+        } = job;
+        let read = lane.read.saturating_sub(from);
+        let settled = &lane.sections[from.min(lane.read)..lane.read];
+        let mut heads = self.heads_of(slot);
+        for p in &lane.sections[from.min(lane.sections.len())..] {
+            let new = lane.heads.get(&p.id).copied();
+            if let Some(key) = new.or(heads.get(&p.id).copied()) {
+                self.section_heads.settle(key);
+            }
+        }
+        for p in settled {
+            if let (Some(had), Some(new)) = (heads.get_mut(&p.id), lane.heads.get(&p.id)) {
+                *had = *new;
+            }
+        }
+        if let Some(state) = self.slot_projection_state.get_mut(&slot) {
+            state.heads = heads;
+            state.heads_asked = Some(Instant::now());
+        }
+        let on_run = self.settle_run(slot, &lane, from);
+        tracing::info!(
+            target: "candle_conversation::scheduler::section_heads",
+            slot = slot.0,
+            sections = lane.sections.len() - from.min(lane.sections.len()),
+            read,
+            again = from,
+            run = lane.run.laid.len(),
+            ms = asked.elapsed().as_millis() as u64,
+            split = %lane.times,
+            "sections settled"
+        );
+        self.release_runs(Some(lane.run));
+        if let Err(e) = outcome.and(on_run) {
+            self.report_unmade(slot, lane.sections.len() - lane.read, e);
+        }
+        if read > 0 {
+            self.lay_out_again(slot);
+        }
+        self.trim_heads();
+    }
+
+    /// Let go of the heads no range has that are past what is kept of them.
+    fn trim_heads(&mut self) {
+        let placed = self.placed_heads();
+        self.section_heads.trim(&placed, UNPLACED_BYTES);
+    }
+
+    /// Have the turns that decode on `slot` laid out again: it has other heads.
+    fn lay_out_again(&mut self, slot: SequenceId) {
+        let views: Vec<SequenceId> = self
+            .turn_views
+            .iter()
+            .filter(|(v, view)| view.parent_id == slot && self.decodes_live(**v))
+            .map(|(&v, _)| v)
+            .collect();
+        for view in views {
+            Self::queue_reprojection(&mut self.pending_relayouts, view);
+        }
     }
 
     /// Whether `view`'s turn decodes a reply of its own, which can be laid out again at
@@ -440,8 +540,13 @@ impl Scheduler {
 
     /// Let go of `slot`'s job and its run: the slot is retired.
     pub(in super::super) fn drop_heads(&mut self, slot: SequenceId) {
-        if let Some(i) = self.head_runs.ride.of(slot) {
-            let job = self.head_runs.ride.jobs.remove(i);
+        let (gone, stay): (Vec<HeadJob>, Vec<HeadJob>) =
+            std::mem::take(&mut self.head_runs.ride.jobs)
+                .into_iter()
+                .partition(|j| j.slot == slot);
+        self.head_runs.ride.jobs = stay;
+        self.head_runs.ride.rests.remove(&slot);
+        for job in gone {
             self.session.prefill_landed(job.lane.run.seq.0);
             self.release_runs(Some(job.lane.run));
         }
@@ -455,7 +560,7 @@ mod tests {
     use candle_nn::kv_cache::TIER_REFUSED_MARKER;
 
     use super::super::super::tests_fixtures::tests::make_test_scheduler;
-    use super::super::chain::Chain;
+    use super::super::chain::{Chain, HeadKey};
     use super::super::store::PlacedHeads;
     use super::super::times::ReadTimes;
     use super::super::HeadRead;
@@ -576,6 +681,45 @@ mod tests {
             [0, 64, 65, 1024, 6144, 9000].map(brought),
             [1, 1, 2, 16, 96, 96]
         );
+    }
+
+    /// **A range that opens is read ahead of one that settles**, which holds back no
+    /// question of its slot.
+    #[test]
+    fn a_range_that_opens_goes_first() {
+        let mut ride = HeadRide::default();
+        ride.settle(SLOT, job(1, &[1, 2], 0).lane, 1);
+        assert_eq!((ride.of(SLOT), ride.settles_on(SLOT)), (None, false));
+        ride.open(job(2, &[3], 0));
+        ride.open(job(3, &[4], 0));
+        let runs: Vec<usize> = ride.jobs.iter().map(|j| j.lane.run.seq.0).collect();
+        assert_eq!(runs, [2, 3, 1]);
+        assert_eq!(ride.of(SLOT), Some(0));
+    }
+
+    /// **A slot has the heads settled for the ones it had**, those read again for their
+    /// state aside, and its run is its own still. A section that left meanwhile gets none.
+    #[test]
+    fn a_slot_has_what_settled_in_place_of_what_it_had() {
+        let (mut s, _tx) = make_test_scheduler();
+        let [run, fork] = [(); 2].map(|()| s.session.create_sequence().expect("a sequence"));
+        s.head_runs.keep(SLOT, job(run, &[], 0).lane.run);
+        let id = |stream| section(stream).id;
+        let keys = |root: u64| -> Vec<HeadKey> {
+            let mut chain = Chain::new(root);
+            (1..=3).map(|n| chain.read(StreamId(n), None)).collect()
+        };
+        let (old, new) = (keys(7), keys(8));
+        let state = s.slot_projection_state.entry(SLOT).or_default();
+        state.heads = [(id(1), old[0]), (id(2), old[1])].into_iter().collect();
+        let mut j = job(fork, &[1, 2, 3], 3);
+        j.lane.heads = (1..=3).map(|n| (id(n), new[n as usize - 1])).collect();
+        s.head_runs.ride.settle(SLOT, j.lane, 1);
+        s.board_heads(true);
+        let had: PlacedHeads = [(id(1), old[0]), (id(2), new[1])].into_iter().collect();
+        assert_eq!(s.heads_of(SLOT), had);
+        assert_eq!(s.head_runs.of(SLOT).map(|r| r.seq.0), Some(run));
+        assert!(!s.heads_wait());
     }
 
     /// A slot retired while its heads ride keeps neither job nor run.

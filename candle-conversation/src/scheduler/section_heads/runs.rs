@@ -116,6 +116,11 @@ impl HeadRuns {
         self.slots.keys().copied()
     }
 
+    /// `slot`'s run, when none reads on it.
+    pub(super) fn of(&self, slot: SequenceId) -> Option<&Run> {
+        self.slots.get(&slot).map(|(run, _)| run)
+    }
+
     /// Take `slot`'s run, to be read on or let go of.
     pub(in super::super) fn take(&mut self, slot: SequenceId) -> Option<Run> {
         self.slots.remove(&slot).map(|(run, _)| run)

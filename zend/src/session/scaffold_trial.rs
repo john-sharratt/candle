@@ -121,6 +121,9 @@ pub struct Anchors {
     /// The stored rows between the anchors stand ahead of the next one.
     #[serde(default)]
     pub bodies: bool,
+    /// The parts' fences are read while the answer decodes, not before it begins.
+    #[serde(default)]
+    pub settles: bool,
 }
 
 impl Anchors {
@@ -128,6 +131,7 @@ impl Anchors {
         HeadRead::Anchors(AnchorRead {
             twigs: self.twigs,
             bodies: self.bodies,
+            settles: self.settles,
         })
     }
 }

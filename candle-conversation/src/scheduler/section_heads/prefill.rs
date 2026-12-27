@@ -14,6 +14,7 @@ use candle_transformers::models::prefill_utils::SharedRow;
 
 use super::super::*;
 use super::build::{sealed_of, Placed, Unmade};
+use super::chain::HeadKey;
 use super::overlay::{laid, part, pieces, whole, widths};
 use super::runs::{Laid, Run};
 use super::store::PlacedHeads;
@@ -176,7 +177,7 @@ impl Scheduler {
                     len: s.len(),
                 });
             }
-            pages.extend(self.index_pages(r, bodies)?);
+            pages.extend(self.index_pages(&r.placed, &r.spans, bodies)?);
             if tokens > 0 {
                 self.session.inject_sealed_at_tail(seq, &layers)?;
             }
@@ -197,17 +198,36 @@ impl Scheduler {
         Ok(boarded)
     }
 
-    /// The parts of section `r`'s index page that go with what is laid of it.
-    fn index_pages(&self, r: &Riding, bodies: bool) -> Result<Vec<Vec<u8>>, Unmade> {
+    /// The parts of section `p`'s index page that go with what is laid of it, `spans` of
+    /// it live.
+    pub(super) fn index_pages(
+        &self,
+        p: &Placed,
+        spans: &[Range<usize>],
+        bodies: bool,
+    ) -> Result<Vec<Vec<u8>>, Unmade> {
         let page = self
             .section_positional
-            .get(r.placed.stream)
-            .ok_or_else(|| refused(format!("section {} has no index page", r.placed.id.raw())))?
+            .get(p.stream)
+            .ok_or_else(|| refused(format!("section {} has no index page", p.id.raw())))?
             .bytes();
         Ok(match bodies {
             true => vec![page.to_vec()],
-            false => self.model.positional_page_parts(page, &r.spans)?,
+            false => self.model.positional_page_parts(page, spans)?,
         })
+    }
+
+    /// The layers of a section sealed as `stored` under the head held as `key`, as a run
+    /// read as `read_as` lays them.
+    pub(super) fn head_layers(
+        &self,
+        key: HeadKey,
+        stored: &[SealedSequence],
+        read_as: HeadRead,
+    ) -> Result<Vec<SealedSequence>, Unmade> {
+        self.section_heads
+            .laid(key, stored, read_as.bodies())
+            .map_err(refused)
     }
 
     /// Hold the live rows a pass wrote on `lane`'s run, and give the run the store's in
@@ -267,10 +287,7 @@ impl Scheduler {
                 self.section_heads
                     .insert(key, part(&rows, &r.live), r.spans.clone());
             }
-            let layers = self
-                .section_heads
-                .laid(key, &stored, bodies)
-                .map_err(refused)?;
+            let layers = self.head_layers(key, &stored, lane.read_as)?;
             let tokens = layers.first().map_or(0, |l| l.token_count);
             let put = self
                 .session
