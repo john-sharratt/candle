@@ -1,0 +1,578 @@
+//! The page's routes (§14.1), each with the least [`Role`] it is for:
+//!
+//! | Route | For | |
+//! |---|---|---|
+//! | `GET /dj` | anyone | the page itself |
+//! | `GET /dj/files/:name` | anyone | its files |
+//! | `GET /dj/api/live` | a viewer | the night, twice a second, as server-sent events |
+//! | `GET /dj/api/lights` | a viewer | each light's colour as it changes, as server-sent events |
+//! | `GET /dj/api/floor` | a viewer | where the lights hang; the walls and furniture for a contributor |
+//! | `GET /dj/api/decks/:n/wave` | a viewer | the waveform of the song on a deck |
+//! | `GET /dj/api/songs?q=` | a contributor | the songs that may be asked for |
+//! | `POST /dj/api/requests` | a contributor | ask for one, by its id |
+//! | `DELETE /dj/api/requests/:id` | whoever asked, or an admin | let one go |
+//! | `POST /dj/api/lights` | an admin | the lights on, following the music, or off |
+//! | `POST /dj/api/stereo` | an admin | the stereo's volume |
+//! | `GET`, `POST /dj/api/people` | an admin | who has signed in, and who contributes |
+//!
+//! Every write is JSON or a `DELETE`, which no other site's page can send
+//! here for a person without this one's leave.
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, post};
+use axum::{Json, Router};
+use chrono::Local;
+use effector_bridge::show::floor::{Floor, Lights};
+use futures_util::stream::{unfold, Stream};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::oneshot;
+use tokio::time::{interval, MissedTickBehavior};
+use web::auth::forwarded::identify;
+use web::auth::session::Identity;
+
+use super::asked::Came;
+use super::people::{key, Role};
+use super::{feed, files, held, Page};
+use crate::brain::run::{Ask, Hit};
+use crate::clock;
+use crate::control::Knob;
+use crate::music::TrackId;
+
+/// How often the night is told.
+const TOLD: Duration = Duration::from_millis(500);
+
+/// How often the lights are looked at: over twice a sixteenth at 128 BPM.
+const LIT: Duration = Duration::from_millis(50);
+
+/// The longest search read.
+const QUERY: usize = 100;
+
+/// The longest name shown.
+const SHOWN: usize = 24;
+
+/// Why a request is not carried out.
+struct No(StatusCode, String);
+
+impl IntoResponse for No {
+    fn into_response(self) -> Response {
+        (self.0, Json(json!({"error": self.1}))).into_response()
+    }
+}
+
+fn not_kept(e: String) -> No {
+    tracing::warn!("page: not kept: {e}");
+    let said = "ZenJ could not write that down.";
+    No(StatusCode::INTERNAL_SERVER_ERROR, said.into())
+}
+
+fn refused(why: impl Into<String>) -> No {
+    No(StatusCode::CONFLICT, why.into())
+}
+
+type Said = Result<Json<Value>, No>;
+
+/// The name a person is shown by: their first.
+fn first_name(name: &str) -> String {
+    let first = name.split_whitespace().next().unwrap_or("Someone");
+    first.chars().take(SHOWN).collect()
+}
+
+fn unix_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
+}
+
+/// `floor` as `role` sees it: a viewer is anyone at all, and is shown where
+/// the lights hang and not the home they hang in.
+fn seen_by(floor: Floor, role: Role) -> Floor {
+    match role {
+        Role::Viewer => Floor {
+            lights: floor.lights,
+            ..Floor::default()
+        },
+        _ => floor,
+    }
+}
+
+impl Page {
+    /// Whoever sent a request with `headers`, when they may do what `least`
+    /// may.
+    fn caller(&self, headers: &HeaderMap, least: Role) -> Result<(Identity, Role), No> {
+        let Ok(p) = identify(headers) else {
+            return Err(No(StatusCode::UNAUTHORIZED, "Sign in first.".into()));
+        };
+        let role = held(&self.people).role(&p);
+        match role >= least {
+            true => Ok((p, role)),
+            false => Err(No(
+                StatusCode::FORBIDDEN,
+                "Ask John or Yen to let you do that.".into(),
+            )),
+        }
+    }
+
+    /// The night as `p` sees it.
+    fn night(&self, p: &Identity) -> Value {
+        let role = held(&self.people).role(p);
+        let (live, snap, mixer) = (self.dj.live.load(), self.snapshot.load(), self.mixer.load());
+        let account = key(p);
+        let waiting = held(&self.requests).waiting(Local::now());
+        let requests = waiting.iter().map(|r| {
+            json!({
+                "id": r.id,
+                "title": r.title,
+                "artist": r.artist,
+                "by": r.by,
+                "mine": r.account == account,
+            })
+        });
+        let stereo = self.stereo.as_ref().and_then(|s| {
+            let sound = s.sound()?;
+            Some(json!({"on": sound.on, "db": sound.db, "input": sound.input, "loudest": s.loudest()}))
+        });
+        json!({
+            "you": {"name": first_name(&p.name), "role": role},
+            "live": live.live,
+            "rekordbox": live.rekordbox,
+            "hands": live.holder.name(),
+            "rehearsal": clock::rehearsal().is_some(),
+            "to_midnight_s": live.to_midnight_s,
+            "banner": live.banner,
+            "decks": feed::decks(&live, &snap, &mixer),
+            "crossfader": mixer.knob(Knob::Crossfader).unwrap_or(0.5),
+            "next": live.next,
+            "requests": requests.collect::<Vec<Value>>(),
+            "stereo": stereo,
+            "lights": self.house.stands(Instant::now()),
+            "music": feed::music(&snap, &mixer, &self.playing.load()),
+        })
+    }
+
+    /// What the brain answers `make`'s ask; none when it is not running.
+    async fn brain<T>(&self, make: impl FnOnce(oneshot::Sender<T>) -> Ask) -> Result<T, No> {
+        let (tx, rx) = oneshot::channel();
+        let gone = || No(StatusCode::SERVICE_UNAVAILABLE, "ZenJ is starting.".into());
+        self.dj.asks.send(make(tx)).await.map_err(|_| gone())?;
+        rx.await.map_err(|_| gone())
+    }
+
+    async fn suggest(&self, query: String) -> Result<Vec<Hit>, No> {
+        self.brain(|reply| Ask::Suggest { query, reply }).await
+    }
+
+    /// `track` asked of the brain for `by`.
+    pub(super) async fn place(&self, track: &str, by: &str, note: &str) {
+        let ask = |reply| Ask::Request {
+            query: track.into(),
+            by: by.into(),
+            note: note.into(),
+            urgency: 0.5,
+            now: false,
+            reply,
+        };
+        if let Err(No(_, why)) = self.brain(ask).await {
+            tracing::warn!("page: a request was not placed: {why}");
+        }
+    }
+}
+
+/// `next` sent every `every`, when it is not what was sent last.
+fn told(
+    every: Duration,
+    next: impl FnMut() -> String + Send + 'static,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let mut tick = interval(every);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let stream = unfold(
+        (tick, String::new(), next),
+        |(mut tick, last, mut next)| async move {
+            loop {
+                tick.tick().await;
+                let now = next();
+                if now != last {
+                    return Some((Ok(Event::default().data(&now)), (tick, now, next)));
+                }
+            }
+        },
+    );
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+async fn live(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
+    let (p, _) = page.caller(&headers, Role::Viewer)?;
+    // Not kept, they view all the same.
+    if let Err(e) = held(&page.people).arrive(&p, Local::now()) {
+        tracing::warn!("page: the people are not kept: {e}");
+    }
+    Ok(told(TOLD, move || page.night(&p).to_string()).into_response())
+}
+
+async fn lit(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
+    page.caller(&headers, Role::Viewer)?;
+    let colours = move || json!(page.house.colours(unix_ms())).to_string();
+    Ok(told(LIT, colours).into_response())
+}
+
+async fn floor(State(page): State<Arc<Page>>, headers: HeaderMap) -> Said {
+    let (_, role) = page.caller(&headers, Role::Viewer)?;
+    let floor = page.house.floor().map(|f| seen_by(f, role));
+    Ok(Json(json!(floor)))
+}
+
+async fn wave(State(page): State<Arc<Page>>, Path(n): Path<u8>, headers: HeaderMap) -> Said {
+    page.caller(&headers, Role::Viewer)?;
+    let track = page.snapshot.load().deck(n).and_then(|d| d.track.clone());
+    let playing = page.playing.load();
+    let on = playing.iter().find(|p| Some(&p.track) == track.as_ref());
+    Ok(Json(json!(on.map(|p| feed::wave(p)))))
+}
+
+async fn songs(
+    State(page): State<Arc<Page>>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Said {
+    page.caller(&headers, Role::Contributor)?;
+    let query = q.get("q").map(String::as_str).unwrap_or("");
+    let hits = page.suggest(query.chars().take(QUERY).collect()).await?;
+    Ok(Json(json!(hits)))
+}
+
+#[derive(Deserialize)]
+struct Wanted {
+    id: String,
+}
+
+async fn request(State(page): State<Arc<Page>>, headers: HeaderMap, Json(w): Json<Wanted>) -> Said {
+    let (p, _) = page.caller(&headers, Role::Contributor)?;
+    let hits = page.suggest(w.id.clone()).await?;
+    let song = hits
+        .into_iter()
+        .find(|h| h.id == w.id)
+        .ok_or_else(|| refused("That song is not in tonight's library."))?;
+    if song.played {
+        return Err(refused(format!("{} has played tonight.", song.title)));
+    }
+    let (account, by) = (key(&p), first_name(&p.name));
+    {
+        let mut requests = held(&page.requests);
+        let now = Local::now();
+        requests.may(&account, &song, now).map_err(refused)?;
+        requests.add(&account, &by, &song, now).map_err(not_kept)?;
+    }
+    page.place(&song.id, &by, "").await;
+    Ok(Json(json!({"title": song.title})))
+}
+
+async fn withdraw(State(page): State<Arc<Page>>, Path(id): Path<u64>, headers: HeaderMap) -> Said {
+    let (p, role) = page.caller(&headers, Role::Contributor)?;
+    let found = held(&page.requests).find(id, Local::now());
+    let r = found
+        .filter(|r| role == Role::Admin || r.account == key(&p))
+        .ok_or_else(|| refused("That request is not waiting."))?;
+    let track = TrackId(r.track);
+    page.brain(|reply| Ask::Withdraw { track, reply }).await?;
+    held(&page.requests)
+        .settle(id, Came::Withdrawn)
+        .map_err(not_kept)?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    on: bool,
+}
+
+async fn lights(State(page): State<Arc<Page>>, headers: HeaderMap, Json(s): Json<Switch>) -> Said {
+    page.caller(&headers, Role::Admin)?;
+    let want = match s.on {
+        true => Lights::On,
+        false => Lights::Off,
+    };
+    page.house.wish(want, Instant::now()).map_err(refused)?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct Volume {
+    db: f32,
+}
+
+async fn stereo(State(page): State<Arc<Page>>, headers: HeaderMap, Json(v): Json<Volume>) -> Said {
+    page.caller(&headers, Role::Admin)?;
+    let Some(stereo) = &page.stereo else {
+        return Err(refused("ZenJ knows no stereo."));
+    };
+    let sound = stereo.set_volume(v.db).await.map_err(refused)?;
+    Ok(Json(json!(sound)))
+}
+
+async fn people(State(page): State<Arc<Page>>, headers: HeaderMap) -> Said {
+    page.caller(&headers, Role::Admin)?;
+    Ok(Json(json!(held(&page.people).list())))
+}
+
+#[derive(Deserialize)]
+struct Promoted {
+    id: String,
+    contributor: bool,
+}
+
+async fn promote(
+    State(page): State<Arc<Page>>,
+    headers: HeaderMap,
+    Json(m): Json<Promoted>,
+) -> Said {
+    page.caller(&headers, Role::Admin)?;
+    let mut people = held(&page.people);
+    people.promote(&m.id, m.contributor).map_err(refused)?;
+    Ok(Json(json!(people.list())))
+}
+
+/// The page's routes.
+pub fn router(page: Arc<Page>) -> Router {
+    Router::new()
+        .route("/dj", get(files::page))
+        .route("/dj/", get(files::page))
+        .route("/dj/files/:name", get(files::file))
+        .route("/dj/api/live", get(live))
+        .route("/dj/api/lights", get(lit).post(lights))
+        .route("/dj/api/floor", get(floor))
+        .route("/dj/api/decks/:n/wave", get(wave))
+        .route("/dj/api/songs", get(songs))
+        .route("/dj/api/requests", post(request))
+        .route("/dj/api/requests/:id", delete(withdraw))
+        .route("/dj/api/stereo", post(stereo))
+        .route("/dj/api/people", get(people).post(promote))
+        .with_state(page)
+}
+
+#[cfg(test)]
+mod tests {
+    use arc_swap::ArcSwap;
+    use axum::body::{to_bytes, Body};
+    use axum::http::Request;
+    use effector_bridge::show::floor::{Hung, Outline};
+    use tempfile::TempDir;
+    use tokio::sync::mpsc::Receiver;
+    use tower::ServiceExt;
+    use web::auth::role::{NamedPrincipal, Principal};
+
+    use super::*;
+    use crate::deck::Snapshot;
+    use crate::page::{PageCfg, Parts};
+    use crate::tools::fixture::{dj, person};
+
+    /// The page over an empty night, whose admin is john; the folder it keeps
+    /// its files in, and the brain's end of what it asks.
+    fn page() -> (Arc<Page>, TempDir, Receiver<Ask>) {
+        let (dj, asks) = dj();
+        let folder = tempfile::tempdir().unwrap();
+        let cfg = PageCfg {
+            admins: vec![NamedPrincipal(Principal::Email("john@example.com".into()))],
+        };
+        let parts = Parts {
+            dj: Arc::new(dj),
+            snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind("nothing read"))),
+            mixer: Arc::default(),
+            playing: Arc::default(),
+            house: Arc::default(),
+            stereo: None,
+        };
+        let page = Page::open(&cfg, folder.path(), parts).unwrap();
+        (Arc::new(page), folder, asks)
+    }
+
+    /// What `who` — none signed out — is answered: the status, and the JSON.
+    async fn asked(
+        page: &Arc<Page>,
+        who: Option<&str>,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> (u16, Value) {
+        let mut r = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json");
+        if let Some(who) = who {
+            r = r
+                .header("x-tokera-user", who)
+                .header("x-tokera-provider", "google")
+                .header("x-tokera-email", format!("{who}@example.com"))
+                .header("x-tokera-name", format!("{who} Smith"));
+        }
+        let req = r.body(Body::from(body.to_string())).unwrap();
+        let res = router(page.clone()).oneshot(req).await.unwrap();
+        let status = res.status().as_u16();
+        let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    /// **Every route is for whom the table says**: signed out nobody is told
+    /// anything, a viewer changes nothing, a contributor works no house.
+    #[tokio::test]
+    async fn every_route_is_for_whom_it_says() {
+        let (page, _folder, mut asks) = page();
+        tokio::spawn(async move {
+            while let Some(ask) = asks.recv().await {
+                if let Ask::Suggest { reply, .. } = ask {
+                    let _ = reply.send(Vec::new());
+                }
+            }
+        });
+        for who in ["guest", "yen"] {
+            let p = person(&format!("{who}@example.com"), who);
+            let p = Identity {
+                sub: who.into(),
+                ..p
+            };
+            held(&page.people).arrive(&p, Local::now()).unwrap();
+        }
+        held(&page.people).promote("google:yen", true).unwrap();
+        let on = json!({"on": true});
+        let promote = json!({"id": "google:guest", "contributor": true});
+        // Signed out, a viewer, a contributor, an admin.
+        let table = [
+            ("GET", "/dj/api/floor", json!({}), [401, 200, 200, 200]),
+            (
+                "GET",
+                "/dj/api/decks/1/wave",
+                json!({}),
+                [401, 200, 200, 200],
+            ),
+            ("GET", "/dj/api/songs?q=x", json!({}), [401, 403, 200, 200]),
+            (
+                "POST",
+                "/dj/api/requests",
+                json!({"id": "x"}),
+                [401, 403, 409, 409],
+            ),
+            (
+                "DELETE",
+                "/dj/api/requests/9",
+                json!({}),
+                [401, 403, 409, 409],
+            ),
+            ("POST", "/dj/api/lights", on, [401, 403, 403, 409]),
+            (
+                "POST",
+                "/dj/api/stereo",
+                json!({"db": -30.0}),
+                [401, 403, 403, 409],
+            ),
+            ("GET", "/dj/api/people", json!({}), [401, 403, 403, 200]),
+            ("POST", "/dj/api/people", promote, [401, 403, 403, 200]),
+        ];
+        for (method, path, body, want) in table {
+            let who = [None, Some("guest"), Some("yen"), Some("john")];
+            for (who, want) in who.into_iter().zip(want) {
+                let (got, said) = asked(&page, who, method, path, body.clone()).await;
+                assert_eq!(got, want, "{method} {path} for {who:?}: {said}");
+            }
+        }
+        for path in ["/dj/api/live", "/dj/api/lights"] {
+            assert_eq!(asked(&page, None, "GET", path, json!({})).await.0, 401);
+        }
+        assert_eq!(asked(&page, None, "GET", "/dj", json!({})).await.0, 200);
+        let globe = asked(&page, None, "GET", "/dj/files/zen.png", json!({}));
+        assert_eq!(globe.await.0, 200);
+        let other = asked(&page, None, "GET", "/dj/files/zenj.yaml", json!({}));
+        assert_eq!(other.await.0, 404);
+    }
+
+    /// **A song asked for reaches the brain, by the asker's first name; it is
+    /// theirs, or an admin's, to let go**, and the brain is told of that too.
+    #[tokio::test]
+    async fn a_song_is_asked_for_and_let_go() {
+        let (page, _folder, mut asks) = page();
+        let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(ask) = asks.recv().await {
+                match ask {
+                    Ask::Suggest { query, reply } => {
+                        let hit = Hit {
+                            id: "t1".into(),
+                            title: "Sandstorm".into(),
+                            artist: "Darude".into(),
+                            played: query == "old",
+                        };
+                        let _ = reply.send(vec![hit]);
+                    }
+                    Ask::Request {
+                        query, by, reply, ..
+                    } => {
+                        told.send(format!("{by} wants {query}")).unwrap();
+                        let _ = reply.send(String::new());
+                    }
+                    Ask::Withdraw { track, reply } => {
+                        told.send(format!("not {track}")).unwrap();
+                        let _ = reply.send(true);
+                    }
+                    _ => panic!("not the page's"),
+                }
+            }
+        });
+        let want = json!({"id": "t1"});
+        let (ok, said) = asked(
+            &page,
+            Some("john"),
+            "POST",
+            "/dj/api/requests",
+            want.clone(),
+        )
+        .await;
+        assert_eq!((ok, said), (200, json!({"title": "Sandstorm"})));
+        assert_eq!(heard.recv().await.unwrap(), "john wants t1");
+        let again = asked(&page, Some("john"), "POST", "/dj/api/requests", want).await;
+        assert_eq!(
+            again.1["error"],
+            "Sandstorm is on its way: john asked for it."
+        );
+        let p = person("john@example.com", "John S");
+        let night = page.night(&p);
+        assert_eq!(night["you"], json!({"name": "John", "role": "admin"}));
+        assert_eq!(night["requests"][0]["title"], "Sandstorm");
+        assert_eq!(night["requests"][0]["mine"], false, "another account");
+        let gone = asked(
+            &page,
+            Some("john"),
+            "DELETE",
+            "/dj/api/requests/1",
+            json!({}),
+        );
+        assert_eq!(gone.await.0, 200);
+        assert_eq!(heard.recv().await.unwrap(), "not t1");
+        assert_eq!(page.night(&p)["requests"], json!([]));
+    }
+
+    /// **A viewer sees where the lights hang and not the home.**
+    #[test]
+    fn the_home_is_not_shown_to_anyone_who_signs_in() {
+        let whole = Floor {
+            walls: Vec::new(),
+            items: vec![Outline::Circle([1.0, 2.0, 3.0])],
+            lights: vec![Hung {
+                name: "a".into(),
+                at: [0.0, 1.0],
+                bearing: None,
+            }],
+        };
+        let seen = seen_by(whole.clone(), Role::Viewer);
+        assert_eq!((seen.items.len(), seen.lights.len()), (0, 1));
+        assert_eq!(seen_by(whole.clone(), Role::Contributor), whole);
+    }
+}

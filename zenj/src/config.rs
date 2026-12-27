@@ -15,6 +15,7 @@ use crate::brain::curve::PointCfg;
 use crate::hands::Combos;
 use crate::next::Source;
 use crate::oauth::Provider;
+use crate::page::PageCfg;
 use crate::stereo::run::StereoCfg;
 use crate::zen::ZenCfg;
 
@@ -178,6 +179,8 @@ pub struct Config {
     pub screens: ScreensCfg,
     /// The house's stereo the FLX4 plays through, and its volume plan.
     pub stereo: StereoCfg,
+    /// The page (§14.1).
+    pub page: PageCfg,
 }
 
 impl Config {

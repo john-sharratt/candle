@@ -137,6 +137,35 @@ impl Library {
         hits.into_iter().map(|(t, _)| t).collect()
     }
 
+    /// Up to `most` songs ready to mix that `query` may mean as it is typed:
+    /// every word of it begins a word of the artist or the title, those with
+    /// the least else first, a song listed twice once. A track's own id is
+    /// that track.
+    pub fn suggest(&self, query: &str, most: usize) -> Vec<&Profile> {
+        if let Some(t) = self.get(&TrackId(query.trim().to_string())) {
+            return Vec::from_iter(t.anlz.is_some().then_some(t));
+        }
+        let query = normal(query);
+        let words: Vec<&str> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let mut hits: Vec<(usize, String, &Profile)> = self
+            .tracks
+            .iter()
+            .filter(|t| t.anlz.is_some())
+            .filter_map(|t| {
+                let song = format!("{} {}", normal(&t.artist_line()), normal(&t.title));
+                let begun = |w: &&str| song.split_whitespace().any(|s| s.starts_with(*w));
+                let fits = words.iter().all(begun);
+                fits.then_some((song.len(), song, t))
+            })
+            .collect();
+        hits.sort_by(|a, b| (a.0, &a.1, &a.2.id).cmp(&(b.0, &b.1, &b.2.id)));
+        hits.dedup_by(|b, a| a.1 == b.1);
+        hits.into_iter().take(most).map(|(_, _, t)| t).collect()
+    }
+
     /// The track `query` names: an id, an ISRC, a TIDAL or Spotify id, or
     /// words of its artist and title — of those that fit, one ready to mix
     /// before one that is not.
@@ -212,6 +241,27 @@ mod tests {
         c.artists = vec!["ABBA".into()];
         c.spotify_id = Some("43r2SAjisIVS2gcTwwWD8N".into());
         Library::new(vec![a, b, c])
+    }
+
+    /// **A song is suggested from the first letters typed**, once however
+    /// often it is listed, and only when it is ready to mix.
+    #[test]
+    fn a_song_is_suggested_as_it_is_typed() {
+        let mut l = lib();
+        let ids = |l: &Library, q: &str| -> Vec<String> {
+            let hits = l.suggest(q, 5);
+            hits.iter().map(|t| t.id.0.clone()).collect()
+        };
+        assert_eq!(ids(&l, "dan que"), ["a"]);
+        assert_eq!(ids(&l, "queen ab"), ["a"]);
+        assert!(ids(&l, "waterloo").is_empty(), "not analysed");
+        assert!(ids(&l, " ").is_empty());
+        for t in &mut l.tracks {
+            t.anlz = Some("/x".into());
+        }
+        assert_eq!(ids(&l, "abba"), ["c", "a"], "the live one is the song");
+        assert_eq!(ids(&l, "b"), ["b"], "its own id");
+        assert_eq!(l.suggest("abba", 1).len(), 1);
     }
 
     #[test]

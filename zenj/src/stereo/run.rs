@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 use chrono::Local;
-use effector_bridge::profile::receiver::{input_code, input_name, Receiver, Status};
+use effector_bridge::profile::receiver::{input_code, input_name, Level, Receiver, Status};
 use effector_bridge::proto::ssdp::{devices, Description};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio::time::{interval, MissedTickBehavior};
 
@@ -81,6 +81,38 @@ impl Ask {
     }
 }
 
+/// The stereo as last read, for the page.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Sound {
+    pub on: bool,
+    /// The display's decibels.
+    pub db: Option<f32>,
+    pub input: Option<String>,
+}
+
+impl Sound {
+    fn of(s: &Status) -> Sound {
+        Sound {
+            on: s.on == Some(true),
+            db: s.volume.map(Level::db),
+            input: s.input.clone(),
+        }
+    }
+}
+
+/// The step a person's `db` sets a stereo that stands at `s`, no louder than
+/// `loudest`. A stereo in standby is left there: a volume asked for from
+/// anywhere never wakes it.
+pub fn asked_level(db: f32, loudest: f32, s: &Status) -> Result<Level, String> {
+    if s.on != Some(true) {
+        return Err("The stereo is in standby: its volume is left as it is.".into());
+    }
+    if !db.is_finite() {
+        return Err("That is no volume.".into());
+    }
+    Ok(Level::of_db(db.min(loudest)))
+}
+
 /// Where the device whose model is `model` is, among `found`.
 pub fn named(found: &[(Ipv4Addr, Description)], model: &str) -> Option<Ipv4Addr> {
     found
@@ -119,6 +151,8 @@ pub struct Stereo {
     live: Arc<ArcSwap<Live>>,
     commands: Sender<Command>,
     said: Arc<ArcSwap<Option<String>>>,
+    /// As last read; none while it does not answer.
+    sound: ArcSwap<Option<Sound>>,
     held: Mutex<Held>,
 }
 
@@ -138,6 +172,7 @@ impl Stereo {
             live,
             commands,
             said,
+            sound: ArcSwap::from_pointee(None),
             held: Mutex::new(Held {
                 at: None,
                 hold: None,
@@ -156,6 +191,30 @@ impl Stereo {
             Ask::Take => self.take().await,
             Ask::Release => self.release().await,
         }
+    }
+
+    /// The stereo as last read.
+    pub fn sound(&self) -> Option<Sound> {
+        (**self.sound.load()).clone()
+    }
+
+    /// The loudest the night's plan goes, in the display's decibels: the most
+    /// anyone on the page may ask for.
+    pub fn loudest(&self) -> f32 {
+        let points = self.cfg.volume.iter().map(|p| p.db);
+        points.fold(self.cfg.start_db, f32::max)
+    }
+
+    /// Set the volume to `db`, or to [`Self::loudest`] when it asks for more
+    /// ([`asked_level`]); the stereo as it stands after. While the decks hold
+    /// it their plan goes on from this level, as it does from a hand's.
+    pub async fn set_volume(&self, db: f32) -> Result<Sound, String> {
+        let mut held = self.held.lock().await;
+        let r = self.receiver(&mut held).await?;
+        let s = self.read(&r, &mut held).await?;
+        let level = asked_level(db, self.loudest(), &s)?;
+        self.make(&r, &Move::Volume(level)).await?;
+        Ok(Sound::of(&self.read(&r, &mut held).await?))
     }
 
     /// Check a held stereo every [`EVERY`], and say a free one, until the
@@ -195,6 +254,8 @@ impl Stereo {
         if read.is_err() {
             held.at = None;
         }
+        self.sound
+            .store(Arc::new(read.as_ref().ok().map(Sound::of)));
         read.map_err(|e| format!("The {} did not answer: {e}", self.cfg.model))
     }
 
@@ -386,6 +447,26 @@ mod tests {
             ..Live::default()
         };
         assert_eq!(playing_decks(&live), vec![1, 3]);
+    }
+
+    /// **A volume asked for never wakes the stereo and never passes the
+    /// plan's loudest.**
+    #[test]
+    fn a_volume_asked_for_is_held_to_the_plan() {
+        let on = Status {
+            on: Some(true),
+            ..Status::default()
+        };
+        assert_eq!(asked_level(-30.0, -20.0, &on), Ok(Level(104)));
+        assert_eq!(asked_level(5.0, -20.0, &on), Ok(Level(124)));
+        assert_eq!(asked_level(-200.0, -20.0, &on), Ok(Level(0)));
+        assert!(asked_level(f32::NAN, -20.0, &on).is_err());
+        let standby = Status {
+            on: Some(false),
+            ..Status::default()
+        };
+        assert!(asked_level(-60.0, -20.0, &standby).is_err());
+        assert!(asked_level(-60.0, -20.0, &Status::default()).is_err());
     }
 
     #[test]

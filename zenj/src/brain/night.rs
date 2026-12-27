@@ -641,6 +641,20 @@ impl Night {
         self.requests.push(r);
     }
 
+    /// The request for `track` let go: it is a song like any other again.
+    /// Whether one was waiting.
+    pub fn withdraw(&mut self, track: &TrackId) -> bool {
+        let waiting = self.requests.len();
+        self.requests.retain(|r| r.track != *track);
+        self.requested_ids.remove(track);
+        self.requests.len() < waiting
+    }
+
+    /// Whether `track` has played tonight.
+    pub fn has_played(&self, track: &TrackId) -> bool {
+        self.played_set.contains(track)
+    }
+
     /// How big an anthem `c` is for midnight: with a ranking, the number of
     /// published NYE sets that played it when it is at the trance end, and
     /// nothing elsewhere; without one, all tracks are alike.

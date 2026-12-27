@@ -7,6 +7,7 @@
 //! | `GET /v1/zenj/status` | the live view, for a page or a watcher |
 //! | `GET /v1/zenj/events?since=N` | the event log after a cursor |
 //! | `GET /v1/status` | what keep's guard reads: the decks' state, refusing nothing |
+//! | `/dj` | the page, its files and what it is told ([`crate::page`], §14.1) |
 //!
 //! Identity headers are believed only from the socket and from a listed
 //! gateway, as the aggregator believes them; from anyone else they are
@@ -90,7 +91,7 @@ async fn believe(State(gateways): State<Arc<[IpAddr]>>, mut req: Request, next: 
     next.run(req).await
 }
 
-pub fn router(dj: Arc<Dj>, gateways: Arc<[IpAddr]>) -> Router {
+pub fn router(dj: Arc<Dj>, page: Router, gateways: Arc<[IpAddr]>) -> Router {
     Router::new()
         .route(
             MCP_PATH,
@@ -102,6 +103,7 @@ pub fn router(dj: Arc<Dj>, gateways: Arc<[IpAddr]>) -> Router {
         .route(EVENTS_PATH, get(events))
         .route(KEEP_STATUS_PATH, get(keep))
         .with_state(dj)
+        .merge(page)
         .layer(from_fn_with_state(gateways, believe))
 }
 
@@ -149,6 +151,36 @@ mod tests {
         assert!(!believed(false, None, &marked, &[gw]));
     }
 
+    /// **The page is told who sent a request by a gateway alone**: the same
+    /// headers from anyone else are gone before it reads them.
+    #[tokio::test]
+    async fn the_page_believes_only_a_gateway() {
+        async fn who(headers: HeaderMap) -> String {
+            let named = headers.contains_key("x-tokera-user");
+            named.to_string()
+        }
+        let (dj, _rx) = dj();
+        let gw: IpAddr = "127.0.0.1".parse().unwrap();
+        let page = Router::new().route("/dj", get(who));
+        let r = router(Arc::new(dj), page, Arc::from(vec![gw]));
+        let ask = |from: [u8; 4]| {
+            let mut req = HttpRequest::get("/dj")
+                .header("x-tokera-user", "1")
+                .header(GATEWAY_HOP, GATEWAY_HOP_VALUE)
+                .body(Body::empty())
+                .unwrap();
+            req.extensions_mut()
+                .insert(ConnectInfo(SocketAddr::from((from, 9))));
+            let r = r.clone();
+            async move {
+                let res = r.oneshot(req).await.unwrap();
+                to_bytes(res.into_body(), 1 << 10).await.unwrap()
+            }
+        };
+        assert_eq!(ask([127, 0, 0, 1]).await, "true");
+        assert_eq!(ask([192, 168, 0, 9]).await, "false");
+    }
+
     /// **keep's status answers on the path keep reads**, from the live view.
     #[tokio::test]
     async fn the_status_keep_reads_is_served() {
@@ -157,7 +189,7 @@ mod tests {
             live: true,
             ..Live::default()
         }));
-        let r = router(Arc::new(dj), Arc::from(vec![]));
+        let r = router(Arc::new(dj), Router::new(), Arc::from(vec![]));
         let res = r
             .oneshot(
                 HttpRequest::get(KEEP_STATUS_PATH)

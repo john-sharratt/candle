@@ -17,7 +17,7 @@
 //! never held waiting on a DJ that is not there.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -28,9 +28,11 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use effector_bridge::show::arrange::Feed;
+use effector_bridge::show::floor::{Lights, Staged};
 use effector_bridge::show::react::Reaction;
 
 use crate::lights::decks::DecksView;
+use crate::lights::house::House;
 use crate::lights::reactions::Reactions;
 use crate::rekordbox::control::{Act, Rekordbox};
 use crate::stereo::run::{Ask, Stereo};
@@ -47,6 +49,10 @@ pub const SONG_TOPIC: &str = "dj/song";
 /// What the lights ask the DJ's hands on: an ask held open until a reaction
 /// comes (`docs/house_lights.md` §6.6).
 pub const REACT_TOPIC: &str = "dj/react";
+
+/// What the house's lights ask the page's wish on, saying how they stand: an
+/// ask held open until an admin on the page wants them otherwise (§14.1).
+pub const LIGHTS_TOPIC: &str = "dj/lights";
 
 /// The longest a reaction ask is held open, whatever it asks for.
 pub const REACT_WAIT_MOST: Duration = Duration::from_secs(20);
@@ -83,7 +89,33 @@ pub fn reply_topic(topic: &str, id: &str) -> String {
 
 /// The frame that subscribes to the asks.
 pub fn subscribe_frame() -> String {
-    json!({"op": "subscribe", "topics": [TOPIC, SONG_TOPIC, STEREO_TOPIC, REACT_TOPIC]}).to_string()
+    let topics = [TOPIC, SONG_TOPIC, STEREO_TOPIC, REACT_TOPIC, LIGHTS_TOPIC];
+    json!({"op": "subscribe", "topics": topics}).to_string()
+}
+
+/// What the house said of its lights, asking after the page's wish.
+pub struct LightsAsk {
+    pub id: String,
+    /// How long it may be held open.
+    pub wait: Duration,
+    pub lights: Lights,
+    pub staged: Option<Staged>,
+}
+
+/// An ask on [`LIGHTS_TOPIC`] as a frame carried it; `None` for any other
+/// frame. A show that does not read leaves the lights standing with none.
+pub fn lights_asked(frame: &str) -> Option<LightsAsk> {
+    let mut f: Value = serde_json::from_str(frame).ok()?;
+    if f["op"] != "message" || f["topic"] != LIGHTS_TOPIC {
+        return None;
+    }
+    let p = &mut f["payload"];
+    Some(LightsAsk {
+        id: p["id"].as_str().filter(|id| !id.is_empty())?.to_string(),
+        wait: Duration::from_millis(p["wait_ms"].as_u64().unwrap_or(0)).min(REACT_WAIT_MOST),
+        lights: serde_json::from_value(p["lights"].take()).ok()?,
+        staged: serde_json::from_value(p["staged"].take()).unwrap_or(None),
+    })
 }
 
 /// An ask on [`REACT_TOPIC`] as a frame carried it: its id, and how long it
@@ -206,9 +238,11 @@ impl Bus {
         stereo: Option<Arc<Stereo>>,
         music: Music,
         reactions: Arc<Reactions>,
+        house: Arc<House>,
     ) {
         loop {
-            if let Err(e) = self.once(&rekordbox, &stereo, &music, &reactions).await {
+            let once = self.once(&rekordbox, &stereo, &music, &reactions, &house);
+            if let Err(e) = once.await {
                 tracing::warn!("bus: {e}; connecting again in {} s", AGAIN.as_secs());
             }
             tokio::time::sleep(AGAIN).await;
@@ -221,6 +255,7 @@ impl Bus {
         stereo: &Option<Arc<Stereo>>,
         music: &Music,
         reactions: &Arc<Reactions>,
+        house: &Arc<House>,
     ) -> Result<(), String> {
         let mut req = self
             .url
@@ -270,6 +305,23 @@ impl Bus {
                                 })
                                 .to_string();
                                 let _ = answers.send(frame).await;
+                            });
+                            continue;
+                        }
+                        if let Some(ask) = lights_asked(&text) {
+                            house.hear(ask.lights, ask.staged, Instant::now());
+                            let (house, answers) = (house.clone(), answers.clone());
+                            tokio::spawn(async move {
+                                let payload = match house.wait(ask.wait).await {
+                                    Some(want) => json!({"set": want}),
+                                    None => json!({}),
+                                };
+                                let frame = json!({
+                                    "op": "publish",
+                                    "topic": reply_topic(LIGHTS_TOPIC, &ask.id),
+                                    "payload": payload,
+                                });
+                                let _ = answers.send(frame.to_string()).await;
                             });
                             continue;
                         }
@@ -366,8 +418,27 @@ mod tests {
         );
         assert_eq!(
             subscribe_frame(),
-            r#"{"op":"subscribe","topics":["dj/rekordbox","dj/song","dj/stereo","dj/react"]}"#
+            r#"{"op":"subscribe","topics":["dj/rekordbox","dj/song","dj/stereo","dj/react","dj/lights"]}"#
         );
+    }
+
+    /// **The house's ask says how its lights stand**; one whose show does not
+    /// read stands with none, and one that says nothing of them is no ask.
+    #[test]
+    fn a_lights_ask_says_how_they_stand() {
+        let frame = |payload: Value| {
+            json!({"op": "message", "topic": LIGHTS_TOPIC, "payload": payload}).to_string()
+        };
+        let said = |p: Value| {
+            lights_asked(&frame(p)).map(|a| (a.id, a.wait, a.lights, a.staged.is_some()))
+        };
+        let two = Duration::from_secs(2);
+        let whole =
+            json!({"id": "a", "wait_ms": 2000, "lights": "off", "staged": Staged::default()});
+        assert_eq!(said(whole), Some(("a".into(), two, Lights::Off, true)));
+        let odd = json!({"id": "b", "wait_ms": 2000, "lights": "on", "staged": {"floor": 3}});
+        assert_eq!(said(odd), Some(("b".into(), two, Lights::On, false)));
+        assert_eq!(said(json!({"id": "c"})), None);
     }
 
     /// **A reaction ask is read with its id and how long it may be held**,

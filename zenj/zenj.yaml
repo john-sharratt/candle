@@ -109,6 +109,15 @@ stereo:
     - {at: "01:00", db: -20}
     - {at: "02:00", db: -40}
 
+# The page at code.tokera.com/dj (docs/zenj.md §14.1): its admins, who work
+# the lights and the stereo and say who may ask for songs. Everyone else who
+# signs in looks, until an admin makes them a contributor; that is kept in
+# people.yaml, and the songs asked for in requests.json, in state's page/.
+page:
+  admins:
+    - email_sha256: 26efd88e30e8f96830af64b41c1037c9beb4ca0a2cdc3573a7874244c206a025 # John
+    - email_sha256: 583eaf0ef44aa1ad59a8db43e029df5cfc6b9b77bb473d51ea0beed2b86f7225 # Yen
+
 zen:
   gateway: "http://127.0.0.1"
   host: code.tokera.com

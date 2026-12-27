@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use chrono::{DateTime, Local, TimeDelta};
+use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
 use super::choose::{choice, question};
@@ -85,6 +86,19 @@ pub(super) fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// How many songs a search on the page is answered with.
+const HITS: usize = 12;
+
+/// A song the page may ask for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Hit {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    /// Whether it has played tonight.
+    pub played: bool,
+}
+
 /// What the tools, the phones and the conversation ask of the brain. Each
 /// that answers says what came of it in one line.
 pub enum Ask {
@@ -95,6 +109,16 @@ pub enum Ask {
         urgency: f32,
         now: bool,
         reply: oneshot::Sender<String>,
+    },
+    /// The songs `query` may mean as it is typed on the page, best first.
+    Suggest {
+        query: String,
+        reply: oneshot::Sender<Vec<Hit>>,
+    },
+    /// The request for `track` let go. Whether one was waiting.
+    Withdraw {
+        track: TrackId,
+        reply: oneshot::Sender<bool>,
     },
     /// Give the decks to `holder`.
     Hands {
@@ -375,6 +399,19 @@ impl Brain {
                     }
                 };
                 let _ = reply.send(said);
+            }
+            Ask::Suggest { query, reply } => {
+                let hits = self.night.library.suggest(&query, HITS);
+                let hits = hits.into_iter().map(|t| Hit {
+                    id: t.id.to_string(),
+                    title: t.title.clone(),
+                    artist: t.artist_line(),
+                    played: self.night.has_played(&t.id),
+                });
+                let _ = reply.send(hits.collect());
+            }
+            Ask::Withdraw { track, reply } => {
+                let _ = reply.send(self.night.withdraw(&track));
             }
             Ask::Hands { holder, reply } => {
                 let _ = self.commands.send(Command::Hand(holder));

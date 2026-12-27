@@ -40,6 +40,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Context};
 use arc_swap::ArcSwap;
+use axum::Router;
 use clap::{Parser, Subcommand};
 use cluster::upgrade::switch::PROOF;
 use cluster::version::info::{answer_if_asked, Opens, ZENJ};
@@ -93,6 +94,7 @@ use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{spotify_crates, tags, Library};
 use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
+use zenj::lights::house::House;
 use zenj::lights::reactions::Reactions;
 use zenj::lights::watch::watch_hands;
 use zenj::link::{self, LinkView};
@@ -108,6 +110,8 @@ use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::next::{self, Next, Source};
 use zenj::oauth::{login, Account};
+use zenj::page::api::router as page_routes;
+use zenj::page::{Page, Parts};
 use zenj::presence;
 use zenj::rekordbox::analyse as read_analysis;
 use zenj::rekordbox::anlz::sections;
@@ -140,7 +144,7 @@ use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
 use zenj::tidal::Tidal;
 use zenj::tools::{screen, Dj};
-use zenj::visual::playing::follow;
+use zenj::visual::playing::{follow, Playing};
 use zenj::zen::Zen;
 
 /// The offsets for each rekordbox release, shipped in the binary: the
@@ -2116,15 +2120,24 @@ fn night(config: Config) -> anyhow::Result<()> {
 
     // The tracks as the visual feed looks them up, and the mixer it reads.
     let (seen, mixing) = (known.clone(), mixer.clone());
+    // The decks' tracks, looked up for the screens and the page.
+    let playing = Arc::new(ArcSwap::from_pointee(Vec::new()));
+    {
+        let (snapshot, playing, stop) = (snapshot.clone(), playing.clone(), stop.clone());
+        thread::Builder::new()
+            .name("zenj-visual".into())
+            .spawn(move || follow(|| snapshot.load_full(), &seen, &playing, &stop))?;
+    }
     // The brain, the tools and the cluster, on their runtime.
     let live = Arc::new(ArcSwap::from_pointee(Live::default()));
     let midnight = config.midnight().map_err(|e| anyhow!(e))?;
     {
-        let (config, live, events, snapshot) = (
+        let (config, live, events, snapshot, playing) = (
             config.clone(),
             live.clone(),
             events.clone(),
             snapshot.clone(),
+            playing.clone(),
         );
         thread::Builder::new()
             .name("zenj-runtime".into())
@@ -2144,6 +2157,7 @@ fn night(config: Config) -> anyhow::Result<()> {
                     live,
                     events,
                     snapshot,
+                    playing,
                     conductor_state,
                     cmd_tx,
                     landing,
@@ -2163,13 +2177,6 @@ fn night(config: Config) -> anyhow::Result<()> {
         loop {
             thread::park();
         }
-    }
-    let playing = Arc::new(ArcSwap::from_pointee(Vec::new()));
-    {
-        let (snapshot, playing, stop) = (snapshot.clone(), playing.clone(), stop.clone());
-        thread::Builder::new()
-            .name("zenj-visual".into())
-            .spawn(move || follow(|| snapshot.load_full(), &seen, &playing, &stop))?;
     }
     let event_loop = EventLoop::new()?;
     let mut screens = Screens::new(
@@ -2211,6 +2218,7 @@ async fn serve(
     live: Arc<ArcSwap<Live>>,
     events: Arc<Events>,
     snapshot: Arc<ArcSwap<Snapshot>>,
+    playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
     conductor: Arc<ArcSwap<ConductorState>>,
     commands: mpsc::Sender<Command>,
     landing: Arc<AtomicU32>,
@@ -2354,8 +2362,8 @@ async fn serve(
     let has = conductor.clone();
     let mut brain = Brain {
         night,
-        snapshot,
-        mixer,
+        snapshot: snapshot.clone(),
+        mixer: mixer.clone(),
         conductor,
         commands: commands.clone(),
         events: events.clone(),
@@ -2424,10 +2432,18 @@ async fn serve(
         let rekordbox = rekordbox.clone();
         tokio::spawn(async move { rekordbox.keep_open().await });
     }
+    // The house's lights, as the page sees and switches them.
+    let house = Arc::new(House::default());
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {
             let bus = Bus::at(&config.zen.gateway, &config.zen.host, key.trim());
-            tokio::spawn(bus.serve(rekordbox.clone(), stereo, music, reactions));
+            tokio::spawn(bus.serve(
+                rekordbox.clone(),
+                stereo.clone(),
+                music,
+                reactions,
+                house.clone(),
+            ));
         }
         Err(e) => {
             events.push(
@@ -2518,7 +2534,28 @@ async fn serve(
         inventory,
         hands: config.state.clone(),
     });
-    let app = router(dj, config.trusted_gateways.clone().into());
+    let parts = Parts {
+        dj: dj.clone(),
+        snapshot,
+        mixer,
+        playing,
+        house,
+        stereo,
+    };
+    // A page that cannot open its files costs the page and never the night.
+    let page = match Page::open(&config.page, &config.state.join("page"), parts) {
+        Ok(page) => {
+            let page = Arc::new(page);
+            tokio::spawn(page.clone().tend());
+            page_routes(page)
+        }
+        Err(e) => {
+            dj.events
+                .push(Kind::Fault, format!("the page is not served: {e}"));
+            Router::new()
+        }
+    };
+    let app = router(dj, page, config.trusted_gateways.clone().into());
     let listener = TcpListener::bind(&config.bind)
         .await
         .with_context(|| config.bind.clone())?;

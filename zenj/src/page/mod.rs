@@ -1,0 +1,126 @@
+//! ZenJ's page (§14.1): the night in a browser, served by `zenj` itself at
+//! `/dj` and reached through the gateway, whose sign-in it is. What plays,
+//! the decks, the house's lights over its floor, the visuals drawn in the
+//! browser, and the songs people ask for.
+//!
+//! | Module | |
+//! |---|---|
+//! | [`people`] | who may do what, and `people.yaml` |
+//! | [`asked`] | the songs asked for, and `requests.json` |
+//! | [`kept`] | a file written whole |
+//! | [`feed`] | the decks and the music, as the pages are drawn from them |
+//! | [`api`] | the routes and who each is for |
+//! | [`files`] | the pages, scripts and pictures themselves |
+//!
+//! **Anyone may load the page; nothing is told to somebody who has not
+//! signed in.** Everyone who has may look. A contributor asks for songs. An
+//! admin works the lights and the stereo's volume and says who contributes,
+//! and each of those is checked here, on every request.
+
+pub mod api;
+pub mod asked;
+pub mod feed;
+pub mod files;
+pub mod kept;
+pub mod people;
+#[cfg(test)]
+mod shown_tests;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use arc_swap::ArcSwap;
+use chrono::Local;
+use serde::Deserialize;
+use web::auth::role::NamedPrincipal;
+
+use crate::deck::Snapshot;
+use crate::lights::house::House;
+use crate::mixer::Mixer;
+use crate::stereo::run::Stereo;
+use crate::tools::Dj;
+use crate::visual::playing::Playing;
+use asked::Requests;
+use people::People;
+
+/// Where the page is, and all it asks for below that, as the gateway is told.
+pub const PAGE_PATH: &str = "/dj";
+pub const PAGE_REST: &str = "/dj/*rest";
+
+/// How often the deck on air is looked at for a request it plays.
+const LOOK: Duration = Duration::from_secs(2);
+
+/// The page, as the config writes it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PageCfg {
+    /// Its admins, each by `email`, `email_sha256` or `sub`.
+    pub admins: Vec<NamedPrincipal>,
+}
+
+/// What the page shows and works.
+pub struct Page {
+    pub dj: Arc<Dj>,
+    pub snapshot: Arc<ArcSwap<Snapshot>>,
+    pub mixer: Arc<ArcSwap<Mixer>>,
+    pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
+    pub house: Arc<House>,
+    pub stereo: Option<Arc<Stereo>>,
+    people: Mutex<People>,
+    requests: Mutex<Requests>,
+}
+
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The night's parts the page reads.
+pub struct Parts {
+    pub dj: Arc<Dj>,
+    pub snapshot: Arc<ArcSwap<Snapshot>>,
+    pub mixer: Arc<ArcSwap<Mixer>>,
+    pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
+    pub house: Arc<House>,
+    pub stereo: Option<Arc<Stereo>>,
+}
+
+impl Page {
+    /// The page over `parts`, its people and requests kept in `folder`.
+    pub fn open(cfg: &PageCfg, folder: &Path, parts: Parts) -> Result<Page, String> {
+        let people = People::open(folder.join("people.yaml"), cfg.admins.clone())?;
+        let requests = Requests::open(folder.join("requests.json"))?;
+        Ok(Page {
+            dj: parts.dj,
+            snapshot: parts.snapshot,
+            mixer: parts.mixer,
+            playing: parts.playing,
+            house: parts.house,
+            stereo: parts.stereo,
+            people: Mutex::new(people),
+            requests: Mutex::new(requests),
+        })
+    }
+
+    /// Ask the brain again for the songs still waiting from before `zenj`
+    /// started, then mark each request as it plays, until the process ends.
+    pub async fn tend(self: Arc<Self>) {
+        let waiting = held(&self.requests).waiting(Local::now());
+        for r in waiting {
+            self.place(&r.track, &r.by, "").await;
+        }
+        loop {
+            tokio::time::sleep(LOOK).await;
+            let snap = self.snapshot.load();
+            let air = self
+                .mixer
+                .load()
+                .led(&snap)
+                .on_air()
+                .and_then(|d| d.track.clone());
+            let Some(track) = air else { continue };
+            if let Err(e) = held(&self.requests).on_air(track.as_str(), Local::now()) {
+                tracing::warn!("page: the requests are not kept: {e}");
+            }
+        }
+    }
+}

@@ -1723,6 +1723,64 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 The lights are not among them: they are the house's lights terminal's (`lights_play`,
 `lights_follow`, … — `docs/house_lights.md` §6.9), worked through Zen's home terminals.
 
+### 14.1 The page
+
+`code.tokera.com/dj` is the night in a browser, a phone's or a laptop's (`zenj/src/page/`, its
+files in `zenj/web/`, compiled in). `zenj` serves it itself: `web/web.yaml` routes `/dj` to
+`cluster: zenj` beside `/v1/zenj`, and the gateway's Google sign-in is the page's, believed as
+the tools believe it. Anyone may load the page; nothing is told to somebody who has not signed in.
+
+| Page | Shows |
+|---|---|
+| Home | Zen's globe on the beat, the song on air, the next and why, the count to midnight |
+| Decks | each deck's waveform under its needle, the whole song with its sections, its EQ, filter and artwork, the crossfader |
+| Lights | the house's floor with every light in the colour its bulb is told, and the stereo's level |
+| Visuals | patterns drawn in the browser on the beat, chosen by the song and its section |
+| Requests | the songs asked for, and the search that asks for one |
+| People | who has signed in, for the admins |
+
+**Who may do what** is checked on every request (`page/api.rs`):
+
+| Role | Who | May |
+|---|---|---|
+| viewer | whoever signs in | look: where the lights hang, not the walls and furniture of the home they hang in |
+| contributor | whom an admin lets | ask for songs, three waiting at most, and let their own go |
+| admin | `zenj.yaml` `page.admins` | turn the lights on or off, set the stereo's volume, let any request go, say who contributes |
+
+The people are kept in `people.yaml` and the requests in `requests.json`, in `page/` under
+ZenJ's state folder, each written beside itself and renamed. A file that does not read is a fault
+in the events and no page; the night goes on.
+
+**A request** is a song of tonight's library that rekordbox has analysed, chosen from a search as
+it is typed (`Library::suggest`), and goes to the brain by its id as any other request does. One
+let go before it plays is a song like any other again. ZenJ started again asks its brain for
+those still waiting, up to twelve hours old, and one is played when its song is on air.
+
+**What the page is told** is one stream of server-sent events, twice a second (`page/feed.rs`):
+the decks and the mixer, and the music as the screens read it (§8) — the beat, the section and
+its strength, the key's hues, and the three bands of the next sixteen beats. The browser runs its
+own beat between messages and draws from those, so no picture or sound crosses the network. A
+page out of sight closes its streams. The gateway's limit is by address, and everyone at home has
+one address, so a page never polls.
+
+**The lights** are the house's (§9): `zenj` drives none. The world's leaseholder keeps an ask open
+on the bus's `dj/lights` (`npcd::authority::light_wish`), saying whether the lights follow the
+music, are dark, or are the house's own, with the floor, the lights and the timeline they play
+(`effector_bridge::show::floor`). `zenj` holds it up to two seconds, or until an admin wants the
+lights otherwise, and answers `{"set": "on"}` or `{"set": "off"}` (`zenj::lights::house`). On
+follows the music; off is a dark set kept until on is asked for. `zenj` draws the same timeline on
+the same lights as the bulbs' agent does, and tells the lights page each colour as it changes, so
+the page shows what the bulbs are told even with their wall switch off. A wish nobody took in ten
+seconds is let go.
+
+**The stereo's volume** is set only while the stereo is on: the page never wakes it from standby.
+It goes no louder than the loudest level of the night's plan, and the plan goes on from where it
+was set, as it does from a hand's (§11.1).
+
+To look at the page with no decks, house or gateway, over a night that is made up, from `zenj`:
+`cargo test --release --lib the_page_is_shown -- --ignored --nocapture`, then
+`http://127.0.0.1:8098/dj`.
+
 ## 15. The journal
 
 Every pick and its reason, every transition and its plan, every request and where it went, every
@@ -1742,8 +1800,8 @@ write route on zend, and the night's record makes neither necessary.
 1. Which pad combinations mean "help me" and "take over" (§6.3).
 2. The midnight track (§5.1).
 3. Whether stems (HTDemucs) are in scope for New Year's Eve, or after.
-4. Whether guests beyond John and Yen can add to *ZenJ Requests* (a QR code to the collaborative
-   playlist), or only the two of them.
+4. Which guests may ask for songs on the page: John and Yen let each in once they have signed in
+   (§14.1).
 5. Whether the bulbs' internet access is cut at the freeze, so firmware cannot change under ZenJ
    (§9). **Recommend yes**, mirroring the rekordbox freeze in §11: the bulbs are addressed by IP
    and never reach the cloud during the set, so the only thing the connection can do on the night

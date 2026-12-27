@@ -58,6 +58,7 @@ pub mod mixer;
 pub mod music;
 pub mod next;
 pub mod oauth;
+pub mod page;
 pub mod plan;
 pub mod presence;
 pub mod rekordbox;

@@ -258,7 +258,7 @@ impl Principal {
     /// value will not fit, so an identity can legitimately arrive with no email
     /// — and an `email: ""` entry in the config matching every such caller
     /// would hand out admin for a truncated header.
-    pub(super) fn matches(&self, id: &Identity) -> bool {
+    pub fn matches(&self, id: &Identity) -> bool {
         match self {
             Principal::Sub(want) => !want.is_empty() && want == &id.sub,
             Principal::Email(want) => {
