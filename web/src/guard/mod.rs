@@ -20,8 +20,10 @@
 //! each one. **The estate's own traffic passes straight through**: loopback,
 //! the LAN, and anything a member forwarded or opened on its socket. A
 //! signed-in caller and the household's public address ([`home`]) are never
-//! banned, and they and a browser's cross-site request are refused without
-//! points or a fake.
+//! banned, and are refused without points or a fake. A request a browser made
+//! for another site's page is judged as any other, but apart from its visitor's
+//! own ([`bans::Side`]): what it earns bans the client's cross-site requests and
+//! no more.
 //!
 //! **A scanner is deceived, not refused** ([`deception`],
 //! `docs/gateway_deception.md`): a client banned for an offense only a scanner
@@ -71,7 +73,7 @@ use crate::auth::Auth;
 use crate::cluster::{ClusterPeer, MemberOrigin};
 use crate::tls::origin_pull::OriginPull;
 use asn::{Asns, Origin};
-use bans::{Bans, Key};
+use bans::{Bans, Key, Side};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
 use deception::campaigns::Campaigns;
@@ -260,10 +262,9 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     let signed_in = !own && guard.signed_in(&req, &path);
     // Never banned: a signed-in caller, and the household's own address.
     let exempt = signed_in || client.is_some_and(|c| guard.home.is(c));
-    // Never scored nor deceived, though still refused: those, and a request a
-    // browser made for another site's page — an `<img>` or a link pointing
-    // here, which a visitor never chose to send.
-    let spared = exempt || cross_site(&req);
+    // A request a browser made for another site's page — an `<img>` or a link
+    // pointing here — is not its visitor's doing: it is scored and banned apart.
+    let side = side_of(&req);
 
     // Where an outside client comes from: Cloudflare's country for a request it
     // carried, the table's system for any.
@@ -312,6 +313,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             peer,
             &path,
             class,
+            side,
             signed_in,
             exempt,
             unnamed_edge,
@@ -322,7 +324,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             &watched,
         )
         .map(|r| if known.is_some() { r.met() } else { r })
-        .map(|r| if spared { r.spared() } else { r }),
+        .map(|r| if exempt { r.spared() } else { r }),
         _ => None,
     };
     // A request on its way to a real endpoint is read for a decoy credential
@@ -330,7 +332,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     let mut body_watched = false;
     let refusal = match (&refusal, &who) {
         (None, Some(who))
-            if !own && !spared && !is_cloudflare(who.client) && !bodiless(req.body()) =>
+            if !own && !exempt && !is_cloudflare(who.client) && !bodiless(req.body()) =>
         {
             let (parts, body) = req.into_parts();
             let (body, head) = peek(body).await;
@@ -426,7 +428,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
 
     // What the answer says about an anonymous client.
     let earned = refusal.as_ref().and_then(|r| r.offense).or_else(|| {
-        if spared || refusal.is_some() {
+        if exempt || refusal.is_some() {
             return None;
         }
         match status {
@@ -443,14 +445,15 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     {
         let banned = guard
             .offenses
-            .add(Key::of(client), offense, started)
-            .then(|| guard.bans.ban(client, offense.name(), now))
+            .add((Key::of(client), side), offense, started)
+            .then(|| guard.bans.ban(client, side, offense.name(), now))
             .flatten();
         if let Some(secs) = banned {
             tracing::warn!(
                 target: "web::guard",
                 client = %client,
                 offense = offense.name(),
+                cross_site = side == Side::CrossSite,
                 secs,
                 country = %dash(&country),
                 asn = origin.as_ref().map_or(0, |o| o.asn),
@@ -499,6 +502,7 @@ fn check(
     peer: IpAddr,
     path: &str,
     class: Class,
+    side: Side,
     signed_in: bool,
     exempt: bool,
     unnamed_edge: bool,
@@ -511,7 +515,7 @@ fn check(
     let mut prints: Vec<&str> = vec![ja4h];
     prints.extend(ja4);
     if !exempt {
-        if let Some(barred) = guard.bans.refused(client, &prints, now) {
+        if let Some(barred) = guard.bans.refused(client, side, &prints, now) {
             let mut r = refusal(StatusCode::FORBIDDEN, "forbidden\n", None, barred.why);
             r.deceive = barred.deceive;
             return Some(r);
@@ -672,13 +676,19 @@ fn api_key_of(req: &Request) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Whether a browser sent `req` for another site's page (`Sec-Fetch-Site:
-/// cross-site`): an embedded image or a followed link the visitor did not
-/// write.
-fn cross_site(req: &Request) -> bool {
-    req.headers()
+/// Which side of its client `req` is: cross-site when a browser says it sent it
+/// for another site's page (`Sec-Fetch-Site: cross-site`), an embedded image or a
+/// followed link the visitor did not write.
+fn side_of(req: &Request) -> Side {
+    let cross = req
+        .headers()
         .get(header::HeaderName::from_static("sec-fetch-site"))
-        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site"))
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site"));
+    if cross {
+        Side::CrossSite
+    } else {
+        Side::Direct
+    }
 }
 
 /// The answer a refusal gives.

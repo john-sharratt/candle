@@ -52,9 +52,14 @@ is an address in Cloudflare's own ranges that a visitor's header names — a
 Worker's fetch, shared by every Cloudflare customer — ever banned.
 
 A request a browser made for another site's page (`Sec-Fetch-Site:
-cross-site` — an `<img>` or a link elsewhere pointing here) is refused as any
-other would be, but earns no points and is never deceived: a page that embeds
-`https://tokera.com/.env` must not get its readers banned.
+cross-site` — an `<img>` or a link elsewhere pointing here) is judged as any other,
+**but apart from its visitor's own** (`bans::Side`). A client is two at the door.
+What its cross-site requests earn bans, and deceives, its cross-site requests alone;
+its direct ones are served until one of them earns a ban, which holds for both. So a
+page that embeds `https://tokera.com/.env` cannot get its readers banned, and a
+scanner that sends the header gains nothing by it: on 2026-12-25 one asked for 63
+traps under it unbanned. A reader so tricked is turned away from links other sites
+hold to this one, for as long as the ban lasts, and is served by typing the address.
 
 A token counts as brought back only if this gateway issued it (§6). The shape
 is public, so a token-shaped string it never issued is logged and otherwise

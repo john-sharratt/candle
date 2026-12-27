@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use super::bans::Key;
+use super::bans::{Key, Side};
 
 /// Points that earn a ban.
 pub const THRESHOLD: f64 = 20.0;
@@ -82,24 +82,24 @@ impl Offense {
     }
 }
 
-/// Every client's points.
+/// Every client's points, its own and its cross-site requests' apart.
 #[derive(Default)]
 pub struct Offenses {
-    points: Mutex<HashMap<Key, (f64, Instant)>>,
+    points: Mutex<HashMap<(Key, Side), (f64, Instant)>>,
 }
 
 impl Offenses {
-    /// Add `offense` for `key` at `now`; `true` when that takes it to a ban,
+    /// Add `offense` for `who` at `now`; `true` when that takes it to a ban,
     /// which also clears its points — the ban is the answer to them.
-    pub fn add(&self, key: Key, offense: Offense, now: Instant) -> bool {
+    pub fn add(&self, who: (Key, Side), offense: Offense, now: Instant) -> bool {
         let mut points = self.points.lock().unwrap_or_else(|e| e.into_inner());
         if points.len() >= PRUNE_AT {
             points.retain(|_, (p, at)| decayed(*p, *at, now) >= 0.5);
         }
-        let (p, at) = points.entry(key).or_insert((0.0, now));
+        let (p, at) = points.entry(who).or_insert((0.0, now));
         let total = decayed(*p, *at, now) + offense.points();
         if total >= THRESHOLD {
-            points.remove(&key);
+            points.remove(&who);
             return true;
         }
         *p = total;
@@ -120,7 +120,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    const WHO: Key = Key::V4(0xcb00_7109);
+    const WHO: (Key, Side) = (Key::V4(0xcb00_7109), Side::Direct);
 
     #[test]
     fn one_honeypot_bans() {
@@ -183,7 +183,7 @@ mod tests {
         for s in 0..720 {
             assert!(!o.add(WHO, Offense::Missing, t + Duration::from_secs(s * 5)));
         }
-        let scanner = Key::V4(1);
+        let scanner = (Key::V4(1), Side::Direct);
         let banned = (0..300).any(|i| {
             o.add(
                 scanner,

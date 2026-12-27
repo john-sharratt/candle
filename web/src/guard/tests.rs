@@ -203,35 +203,27 @@ fn cross_site_from(visitor: &str, uri: &str) -> HttpRequest<Body> {
     req
 }
 
-/// **A page elsewhere cannot get its readers banned**: an image it embeds
-/// that points at a honeypot, or at a rule's pattern, is refused plainly —
-/// never deceived — and the reader's next visit is served.
+/// **A page elsewhere cannot get its readers banned, and the header is no pass**:
+/// one trap asked for cross-site bans the client's cross-site requests, deceived as
+/// any scanner's are, while its own visits are served — until one of those springs a
+/// trap, which bans both.
 #[tokio::test(start_paused = true)]
-async fn a_cross_site_request_is_refused_but_never_banned() {
+async fn a_cross_site_trap_bans_cross_site_requests_alone() {
     let app = door();
     let reader = "203.0.113.90";
-    for _ in 0..5 {
-        assert_eq!(
-            status(&app, cross_site_from(reader, "/.env")).await,
-            StatusCode::NOT_FOUND
-        );
-        assert!(!deceived(&app, cross_site_from(reader, "/.git/config")).await);
-        assert_eq!(
-            status(
-                &app,
-                cross_site_from(reader, "/?id=1+UNION+SELECT+password")
-            )
-            .await,
-            StatusCode::FORBIDDEN
-        );
-    }
+    assert_eq!(
+        status(&app, cross_site_from(reader, "/")).await,
+        StatusCode::OK
+    );
+    assert!(deceived(&app, cross_site_from(reader, "/.env")).await);
+    assert!(deceived(&app, cross_site_from(reader, "/")).await);
     assert_eq!(
         status(&app, from(EDGE, Some(reader), "/")).await,
         StatusCode::OK
     );
-    // Without the header the same ask is a scanner's, and bans.
-    assert!(deceived(&app, from(EDGE, Some("203.0.113.91"), "/.env")).await);
-    assert!(deceived(&app, from(EDGE, Some("203.0.113.91"), "/")).await);
+    assert!(deceived(&app, from(EDGE, Some(reader), "/.env")).await);
+    assert!(deceived(&app, from(EDGE, Some(reader), "/")).await);
+    assert!(deceived(&app, cross_site_from(reader, "/")).await);
 }
 
 /// **The household is never banned**, whatever it is tricked into asking for,
