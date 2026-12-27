@@ -33,6 +33,23 @@ pub(super) mod step_tests {
         assert!(super::caller_order_rows(1, &single, &multi, &scored, 7).is_err());
     }
 
+    /// **A prompt beside a member packed behind it keeps its own row.** A member whose
+    /// rows have places inside its slot stands first in the caller's list and last in
+    /// the forward, with no single-token prefill in the wave: the prompt's reply would
+    /// otherwise begin with the token after the other's last row.
+    #[test]
+    fn a_prompt_beside_a_placed_member_keeps_its_row() {
+        // Caller order: a placed member, a prompt; the forward packs the prompt first.
+        let (single, multi) = (Vec::new(), vec![1usize, 0]);
+        assert!(!super::in_caller_order(&single, &multi));
+        let order = super::caller_order_rows(2, &single, &multi, &[1, 1], 4).unwrap();
+        assert_eq!(order, vec![0..2, 3..4, 2..3, 4..4]);
+        // As the caller gave them, the rows are left alone.
+        assert!(super::in_caller_order(&[], &[0, 1, 2]));
+        assert!(super::in_caller_order(&[], &[]));
+        assert!(!super::in_caller_order(&[1], &[0, 2]));
+    }
+
     pub(in super::super) fn seg(start: usize, end: usize, creep: bool) -> Segment {
         Segment { start, end, creep }
     }

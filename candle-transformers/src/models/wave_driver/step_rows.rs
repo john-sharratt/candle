@@ -90,9 +90,13 @@ pub(crate) struct Segment {
     pub creep: bool,
 }
 
-/// A step's forwards, in layer order: the full-sweep rows alone up to the
-/// creep's window, with the creep across it, alone again after it. Without
-/// full-sweep rows, the creep's window alone.
+/// Whether a forward's prefill members stand in it as the caller gave them: none folded
+/// among the decodes (`single`), and the others (`multi`) in the caller's order, none
+/// packed behind a later one.
+pub(crate) fn in_caller_order(single: &[usize], multi: &[usize]) -> bool {
+    single.is_empty() && multi.is_sorted()
+}
+
 /// The head's rows in the caller's order, as ranges of the head's output: the
 /// caller's `n_decode_in` decode rows, then each prefill member's — a folded
 /// single-token member (`single`, scored among the decode rows after the
@@ -129,6 +133,9 @@ pub(crate) fn caller_order_rows(
     Ok(out)
 }
 
+/// A step's forwards, in layer order: the full-sweep rows alone up to the
+/// creep's window, with the creep across it, alone again after it. Without
+/// full-sweep rows, the creep's window alone.
 pub(crate) fn segments(n: usize, cursor: usize, win_end: usize, full: bool) -> Vec<Segment> {
     let seg = |start, end, creep| Segment { start, end, creep };
     if !full {
