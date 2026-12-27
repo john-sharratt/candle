@@ -9,6 +9,8 @@
 use candle::DType;
 use candle_nn::kv_cache::{KvFormat, QuantFormat};
 
+use crate::mix::{Mix, MIX_Q4, REAL_MIXES};
+
 /// One arena storage format the decode kernels are asked to read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArenaFmt {
@@ -27,6 +29,9 @@ pub enum ArenaFmt {
         level: u8,
         override_fmt: Option<QuantFormat>,
     },
+    /// Real palette4 quantization with a stated format in each palette of
+    /// every head, behind a scattered routing ([`Mix`]).
+    Mixed(Mix),
 }
 
 impl ArenaFmt {
@@ -48,21 +53,33 @@ impl ArenaFmt {
                 level,
                 override_fmt: None,
             } => format!("rq-adaptive-L{level}"),
+            ArenaFmt::Mixed(mix) => mix.label(),
         }
     }
 
-    /// The `KvFormat` to construct the backing arena with. RealQuant builds a
-    /// float source arena and quantizes after sealing.
+    /// The `KvFormat` to construct the backing arena with. RealQuant and Mixed
+    /// build a float source arena and quantize after sealing.
     pub fn kv_format(&self) -> KvFormat {
         match self {
             ArenaFmt::Float(dt) => KvFormat::Float(*dt),
             ArenaFmt::Quant(q) => KvFormat::Quantized(*q),
-            ArenaFmt::RealQuant { .. } => KvFormat::Float(DType::F16),
+            ArenaFmt::RealQuant { .. } | ArenaFmt::Mixed(_) => KvFormat::Float(DType::F16),
         }
     }
 }
 
-fn quant_label(q: QuantFormat) -> &'static str {
+/// The format [`quant_label`] names so.
+pub fn quant_format(label: &str) -> Option<QuantFormat> {
+    use QuantFormat::*;
+    [
+        Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q8_1, Q4_KS, Q8_KS, Q2_0, Q3_0, R16, Q0, Q1_S, Q2_S, Q2_A,
+        Q2_1, Q3_1, Q0_V, Q1_A, Q0_X, Q0_M2, Q0_M4,
+    ]
+    .into_iter()
+    .find(|&q| quant_label(q) == label)
+}
+
+pub fn quant_label(q: QuantFormat) -> &'static str {
     use QuantFormat::*;
     match q {
         Q4_0 => "q4_0",
@@ -244,6 +261,32 @@ pub fn all_formats() -> Vec<ArenaFmt> {
             override_fmt: Some(qf),
         });
     }
+    v.extend(mixed_formats());
+    v
+}
+
+/// Heads whose palettes differ in format.
+pub fn mixed_formats() -> Vec<ArenaFmt> {
+    let mut v = vec![ArenaFmt::Mixed(MIX_Q4)];
+    v.extend(REAL_MIXES.map(ArenaFmt::Mixed));
+    v
+}
+
+/// What `bench-prefill` runs when no `--formats` is given: the float arena,
+/// one format throughout at two sizes, the stated mixes, and the mix the seal
+/// chooses at level 5.
+pub fn prefill_formats() -> Vec<ArenaFmt> {
+    let sealed = |override_fmt| ArenaFmt::RealQuant {
+        level: 5,
+        override_fmt,
+    };
+    let mut v = vec![
+        ArenaFmt::Float(DType::BF16),
+        sealed(Some(QuantFormat::Q8_0)),
+        sealed(Some(QuantFormat::Q4_0)),
+    ];
+    v.extend(mixed_formats());
+    v.push(sealed(None));
     v
 }
 
@@ -289,6 +332,15 @@ pub fn select_formats(filter: &str) -> Result<Vec<ArenaFmt>, String> {
         // as eleven labels that drift from the policy's own list.
         if want == "c10" {
             out.extend(c10_formats());
+            continue;
+        }
+        if want == "mixes" {
+            out.extend(mixed_formats());
+            continue;
+        }
+        // Any mix at all can be named by its label (`Mix::label`).
+        if let Some(mix) = Mix::parse(want) {
+            out.push(ArenaFmt::Mixed(mix));
             continue;
         }
         match universe.iter().find(|f| f.label() == want) {

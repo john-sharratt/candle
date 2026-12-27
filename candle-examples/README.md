@@ -32,7 +32,9 @@ A handful of examples are specific to this fork's engine work rather than
 upstream: `llama-parallel-batching`, `qwen2-parallel-batching`,
 `qwen3-parallel-batching`, and `llama_multiprocess` exercise the batched
 multi-session inference path; `decode_ab` is a correctness/throughput harness
-for the paged-decode INT8 kernel; `ruler-eval` and `perplexity-eval` run
+for the paged-decode and paged-prefill INT8 kernels (`bench-prefill` times many
+rows over one sealed context, by the storage formats its palettes hold; pass
+`--span-mib` on a card another process is using); `ruler-eval` and `perplexity-eval` run
 long-context (RULER) and WikiText-2 perplexity evaluation across the C0–C9 KV
 compression levels for the O(1)-error paper; `test_qwen3_rope_real.rs` checks
 Qwen3 RoPE behaviour at long context.

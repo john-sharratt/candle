@@ -16,11 +16,9 @@ use std::time::Duration;
 
 use rayon::prelude::*;
 
-use candle::quantized::pinned_staging::{PinnedBuf, PinnedStager};
+use candle::quantized::pinned_staging::PinnedStager;
 use candle::{DType, Device, Result, Tensor};
-use candle_nn::kv_cache::{
-    quantize_sealed_in_place, ChunkedKvBacking, CompressionPolicy, KvCache, KvFormat, CHUNK_SIZE,
-};
+use candle_nn::kv_cache::{ChunkedKvBacking, CompressionPolicy, KvCache, KvFormat, CHUNK_SIZE};
 use candle_transformers::models::prefill_utils::{
     paged_decode_attn, paged_decode_attn_q8, paged_prefill_batched,
 };
@@ -28,6 +26,7 @@ use candle_transformers::models::rope_schedule::{RopeRungs, RopeSchedule};
 use candle_transformers::models::slot_header::{SlotHeaderHost, SLOT_HEADER_BYTES};
 
 use crate::formats::ArenaFmt;
+use crate::mix::{quantize, source_dims};
 use crate::scenarios::Scenario;
 use crate::timing::gpu_timed;
 
@@ -44,8 +43,8 @@ fn resolve_dtypes(sc: &Scenario, fmt: ArenaFmt) -> (DType, DType, DType) {
         ArenaFmt::Float(DType::F8E4M3) => (DType::BF16, DType::F8E4M3, DType::F8E4M3),
         ArenaFmt::Float(other) => (sc.compute, other, other),
         ArenaFmt::Quant(_) => (sc.compute, sc.compute, sc.compute),
-        // RealQuant: source/active arena is F16, decode computes in F16.
-        ArenaFmt::RealQuant { .. } => (DType::F16, DType::F16, DType::F16),
+        // Sealed formats: source/active arena is F16, decode computes in F16.
+        ArenaFmt::RealQuant { .. } | ArenaFmt::Mixed(_) => (DType::F16, DType::F16, DType::F16),
     }
 }
 
@@ -219,12 +218,13 @@ impl Fixture {
                 assert_eq!(start, sc.ctx_len, "segments sum to ctx_len");
             }
 
-            // RealQuant: convert the freshly-sealed R16 sequence into genuine
-            // palette4-quantized chunks via the production quantize-on-evict
-            // path, then re-inject so the decode reads quantized K/V. The
-            // adaptive policy yields non-unity palette maps; an override policy
-            // yields a uniform format with a unity palette.
-            if let Some(pol) = &policy {
+            // RealQuant and Mixed: convert the freshly-sealed R16 sequence into
+            // genuine palette4-quantized chunks via the production
+            // quantize-on-evict path, then re-inject so the decode reads
+            // quantized K/V. The adaptive policy yields non-unity palette
+            // maps; an override policy yields a uniform format with a unity
+            // palette; a mix is assembled from one override seal per format.
+            if policy.is_some() || matches!(fmt, ArenaFmt::Mixed(_)) {
                 // The chunks actually holding tokens — a holed layout has more
                 // of them than `ctx_len / 32` — less the empty writer chunk the
                 // prefill's decode priming may have appended past them.
@@ -235,24 +235,14 @@ impl Fixture {
                 };
                 backing.truncate_sequence_to_blocks(slot, real_chunks)?;
                 let r16 = backing.record_turn(slot)?;
-                let copy_stream = match device {
-                    Device::Cuda(d) => d.cuda_stream(),
-                    _ => candle::bail!("real-quant requires a CUDA device"),
-                };
-                let mut scratch: Option<PinnedBuf> = None;
-                let (warm, dt) = gpu_timed(device, || {
-                    quantize_sealed_in_place(
-                        &backing,
-                        &[&r16],
-                        pol,
-                        device,
-                        &copy_stream,
-                        &mut scratch,
-                    )
+                let (sealed, dt) = gpu_timed(device, || match (fmt, &policy) {
+                    (ArenaFmt::Mixed(m), _) => m.seal(&backing, &r16, sc.head_dim, device),
+                    (_, Some(pol)) => quantize(&backing, &r16, pol, device),
+                    (_, None) => candle::bail!("{} seals nothing", fmt.label()),
                 })?;
                 seal += dt;
                 backing.truncate_sequence_to_blocks(slot, 0)?;
-                backing.inject_sealed_at_tail(slot, &warm[0])?;
+                backing.inject_sealed_at_tail(slot, &sealed)?;
                 cache.set_current_seq_len(sc.ctx_len)?;
             }
 
@@ -521,7 +511,7 @@ impl Fixture {
 /// them. [`Rope::Identity`] is all-zeros, so the rotation is the identity and
 /// the FP32 golden can be plain attention with no RoPE to replicate; the
 /// kernels still run their rotary path (cos=1, sin=0).
-fn make_inv_freq(head_dim: usize, rope: Rope) -> Vec<f32> {
+pub fn make_inv_freq(head_dim: usize, rope: Rope) -> Vec<f32> {
     let half = head_dim / 2;
     if rope == Rope::Identity {
         return vec![0.0; half];
@@ -533,9 +523,11 @@ fn make_inv_freq(head_dim: usize, rope: Rope) -> Vec<f32> {
 
 /// The synthetic context slot `slot` was prefilled with, F16-rounded as the
 /// arena stores it: token-major `(ctx_len, n_kv_head, head_dim)`, flattened.
-/// The unquantized truth a quantized arena approximates.
+/// The unquantized truth a quantized arena approximates. A mix routes the
+/// context's dims to its palettes, so its truth is the context so routed.
 pub fn synthetic_context(
     sc: &Scenario,
+    fmt: ArenaFmt,
     slot: usize,
     device: &Device,
 ) -> Result<(Vec<f32>, Vec<f32>)> {
@@ -547,7 +539,17 @@ pub fn synthetic_context(
             .flatten_all()?
             .to_vec1::<f32>()
     };
-    Ok((f16_rounded(&kp)?, f16_rounded(&vp)?))
+    let (k, v) = (f16_rounded(&kp)?, f16_rounded(&vp)?);
+    if !matches!(fmt, ArenaFmt::Mixed(_)) {
+        return Ok((k, v));
+    }
+    let from = source_dims(sc.head_dim);
+    let routed = |x: Vec<f32>| -> Vec<f32> {
+        x.chunks(sc.head_dim)
+            .flat_map(|row| from.iter().map(|&d| row[d]))
+            .collect()
+    };
+    Ok((routed(k), routed(v)))
 }
 
 /// FP32 decode attention over a context, assuming identity RoPE (so only valid
@@ -709,7 +711,7 @@ pub fn golden_prefill(
 }
 
 /// Deterministic pseudo-random value in roughly [-0.5, 0.5].
-fn pseudo(i: usize, j: usize, k: usize, seed: u64) -> f32 {
+pub fn pseudo(i: usize, j: usize, k: usize, seed: u64) -> f32 {
     let mut x = (i as u64)
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add((j as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F))

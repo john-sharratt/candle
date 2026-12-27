@@ -36,14 +36,17 @@
 
 #![cfg(feature = "cuda")]
 
+use candle::quantized::cuda::shuffled_pal_map;
 use candle::quantized::pinned_staging::{Generation, GpuBuf, PinnedBuf, PinnedStager};
 use candle::{DType, Device, Result, Tensor};
 use candle_nn::kv_cache::{
-    quantize_sealed_in_place, ArenaFormatTag, ChunkedKvBacking, CompressionPolicy, KvCache,
-    PrefillKvStageLayout, PrefillLaunchBounds, QuantFormat, CHUNK_SIZE, N_PALETTE,
+    quantize_sealed_in_place, ArenaFormatTag, ChunkedKvBacking, CompressionPolicy, HeadGids,
+    KvCache, PrefillKvStageLayout, PrefillLaunchBounds, QuantFormat, SealedSequence, CHUNK_SIZE,
+    N_PALETTE,
 };
 use candle_transformers::models::prefill_utils::{
-    paged_decode_attn, paged_prefill_batched, paged_prefill_batched_bounded, paged_prefill_kv_stage,
+    paged_decode_attn, paged_prefill_batched, paged_prefill_batched_bounded,
+    paged_prefill_kv_stage, KvStageHost,
 };
 use candle_transformers::models::qsa_selection::QsaSelection;
 use candle_transformers::models::qwen4exp::qsa_select::{entry_block, pack_entry, DENSE_ROW};
@@ -52,7 +55,7 @@ use candle_transformers::models::slot_header::{SlotHeaderHost, SLOT_HEADER_BYTES
 use candle_transformers::models::slot_state::{
     tensor_u8_device_ptr, SlotStateHost, TokenSliceHost,
 };
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 // One GPU, one process-global quantized arena table — same serialization rule
 // as the other kernel test binaries.
@@ -3539,6 +3542,207 @@ fn kv_stage_matches_host_port_over_float_history() -> Result<()> {
 #[test]
 fn kv_stage_matches_host_port_over_quantized_history() -> Result<()> {
     kv_stage_case(true)
+}
+
+/// The formats a slice may mix and have its quads decoded without a dispatch
+/// (`candle-kernels/src/paged-prefill/linear_block.cuh`).
+const LINEAR_FORMATS: [QuantFormat; 13] = [
+    QuantFormat::Q8_0,
+    QuantFormat::Q5_1,
+    QuantFormat::Q3_0,
+    QuantFormat::Q4_1,
+    QuantFormat::Q2_S,
+    QuantFormat::Q5_0,
+    QuantFormat::Q2_A,
+    QuantFormat::Q4_0,
+    QuantFormat::Q1_S,
+    QuantFormat::Q3_1,
+    QuantFormat::Q8_1,
+    QuantFormat::Q2_0,
+    QuantFormat::Q2_1,
+];
+
+/// The rest, whose slices are decoded a column and a format at a time.
+const OTHER_FORMATS: [QuantFormat; 8] = [
+    QuantFormat::Q8_KS,
+    QuantFormat::Q4_KS,
+    QuantFormat::Q0_V,
+    QuantFormat::Q1_A,
+    QuantFormat::Q0_X,
+    QuantFormat::Q0_M2,
+    QuantFormat::Q0_M4,
+    QuantFormat::Q0,
+];
+
+/// `source`'s chunks with a different format in each palette of every head:
+/// the first [`LINEAR_FORMATS`]`.len()` chunks mix linear formats alone, the
+/// rest hold one of [`OTHER_FORMATS`] among them. The dims are routed by a
+/// shuffled map and every palette is read through an outer scale of its own,
+/// `scales` for the four of K and of V.
+fn mixed_palettes(
+    backing: &ChunkedKvBacking,
+    source: &SealedSequence,
+    head_dim: usize,
+    scales: [f32; N_PALETTE],
+    device: &Device,
+) -> Result<SealedSequence> {
+    let Device::Cuda(cuda) = device else {
+        unreachable!("gated on a CUDA device")
+    };
+    let seal = |f: QuantFormat| -> Result<SealedSequence> {
+        let policy = CompressionPolicy::new(5)
+            .with_override_k_quant(Some(f))
+            .with_override_v_quant(Some(f));
+        let mut pinned: Option<PinnedBuf> = None;
+        let stream = cuda.cuda_stream();
+        let mut out =
+            quantize_sealed_in_place(backing, &[source], &policy, device, &stream, &mut pinned)?;
+        Ok(out.remove(0))
+    };
+    let linear = LINEAR_FORMATS
+        .iter()
+        .map(|&f| seal(f))
+        .collect::<Result<Vec<_>>>()?;
+    let other = OTHER_FORMATS
+        .iter()
+        .map(|&f| seal(f))
+        .collect::<Result<Vec<_>>>()?;
+    let mut mixed = source.clone();
+    for (c, chunk) in mixed.chunks.iter_mut().enumerate() {
+        // Side 0 is K, side 1 is V.
+        let sealed = |side: usize, p: usize| {
+            let from = if c >= linear.len() && p == c % N_PALETTE {
+                &other[(c + side) % other.len()]
+            } else {
+                &linear[(c + 3 * p + 5 * side) % linear.len()]
+            };
+            &from.chunks[c]
+        };
+        let heads = chunk.gids.n_kv_head();
+        let (mut gids, mut k_fmt, mut v_fmt) = (Vec::new(), Vec::new(), Vec::new());
+        for h in 0..heads {
+            for p in 0..N_PALETTE {
+                let (k, v) = (sealed(0, p), sealed(1, p));
+                gids.push(k.gids.k_gid_pal(h, p).clone());
+                gids.push(v.gids.v_gid_pal(h, p).clone());
+                k_fmt.push(k.k_fmt[h * N_PALETTE + p]);
+                v_fmt.push(v.v_fmt[h * N_PALETTE + p]);
+            }
+        }
+        let map =
+            |seed: u64| Arc::new(shuffled_pal_map(head_dim, seed)[..head_dim / 4].repeat(heads));
+        chunk.gids = HeadGids::from_vec(gids);
+        chunk.k_fmt = Arc::new(k_fmt);
+        chunk.v_fmt = Arc::new(v_fmt);
+        chunk.k_pal = map(c as u64);
+        chunk.v_pal = map(0x100 + c as u64);
+        chunk.k_scale = Arc::new(scales.repeat(heads));
+        chunk.v_scale = Arc::new(scales.repeat(heads));
+        chunk.meta = None;
+    }
+    Ok(mixed)
+}
+
+/// **Palettes of different formats are staged as an element at a time reads
+/// them**, whatever path their columns take: every quant format beside others
+/// in one head, behind a scattered routing and outer scales that are no power
+/// of two. Pinned to the checksums of a decode that dispatched on the format
+/// of every element.
+///
+/// `cut` drops that many tokens off the first chunk, so every later quad lies
+/// off its chunk's four-token grid and some straddle two chunks.
+fn kv_stage_mixed_case(cut: u16, golden: u64) -> Result<()> {
+    let _guard = gpu_serial();
+    let Some(device) = cuda_device() else {
+        return Ok(());
+    };
+    let g = FLASH_NEXT_HPG12;
+    const CHUNKS: usize = 2 * LINEAR_FORMATS.len();
+    const Q_LEN: usize = 256;
+    const SEED: u64 = 0x5A7;
+    let stager = PinnedStager::new_from_device(&device);
+    let rope = rope_of(g, &device)?;
+    let backing =
+        ChunkedKvBacking::new(4, g.n_kv_head, g.head_dim, DType::BF16, &device, MAX_BLOCKS)?;
+    let written = CHUNKS * CHUNK_SIZE;
+    history_on_slot(g, &backing, 0, written, SEED, &rope, &stager, &device)?;
+    backing.truncate_sequence_to_tokens(0, written)?;
+    let source = backing.record_turn(0)?;
+
+    let stage = |scales: [f32; N_PALETTE]| -> Result<(KvStageHost, Tensor)> {
+        let mut mixed = mixed_palettes(&backing, &source, g.head_dim, scales, &device)?;
+        mixed.chunks[0].token_count -= cut;
+        mixed.token_count -= cut as usize;
+        let history = mixed.token_count;
+        let mut cache = KvCache::new(2, 64);
+        cache.force_dtype(DType::BF16);
+        cache.set_chunked_backing(&backing, 1, None)?;
+        backing.truncate_sequence_to_blocks(1, 0)?;
+        backing.inject_sealed_at_tail(1, &mixed)?;
+        backing.push_empty_writer_chunk(1)?;
+        cache.set_current_seq_len(history)?;
+        backing.ensure_for_batch_entries(&[(1, history)], Q_LEN)?;
+        let (k, v) = make_kv_at(g, history, Q_LEN, SEED, &[], &device)?;
+        let generation = stager.begin_generation();
+        let stage = paged_prefill_kv_stage(
+            &[&mut cache],
+            &[history],
+            &k,
+            &v,
+            &[Q_LEN],
+            g.n_kv_head,
+            g.head_dim,
+            &rope,
+            false,
+            &generation,
+        )?;
+        Ok((stage, backing.read_contiguous(1, 0, history)?.1))
+    };
+
+    // Through unit scales every value is exact, so V is what the host reads.
+    let (exact, v) = stage([1.0; N_PALETTE])?;
+    let history = v.dim(2)?;
+    let v = v.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()?;
+    for (i, want) in v.chunks(g.head_dim).enumerate() {
+        let (h, p) = (i / history, i % history);
+        let got = exact.v(h, p);
+        for (d, (&got, &want)) in got.iter().zip(want).enumerate() {
+            let got = half::f16::from_bits(got).to_f32();
+            assert!(
+                (got - want).abs() <= want.abs() * 1e-3 + 1e-6,
+                "head {h} position {p} dim {d}: staged {got}, stored {want}"
+            );
+        }
+    }
+
+    let (scaled, _) = stage([3.0, 0.7, 11.0, 1.9])?;
+    let mut sum = 0xcbf2_9ce4_8422_2325u64;
+    for s in [&exact, &scaled] {
+        for h in 0..g.n_kv_head {
+            for p in 0..s.positions {
+                let codes = s.k_codes(h, p).iter().map(|&c| c as u8);
+                let halves = s.k_scales(h, p).iter().chain(s.v(h, p));
+                for b in codes.chain(halves.flat_map(|x| x.to_le_bytes())) {
+                    sum = (sum ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        sum, golden,
+        "cut {cut}: staged bytes {sum:#018x}, golden {golden:#018x} — a staged column moved"
+    );
+    Ok(())
+}
+
+#[test]
+fn kv_stage_golden_over_mixed_palettes() -> Result<()> {
+    kv_stage_mixed_case(0, 0xe10a_75b9_6a7d_0b1b)
+}
+
+#[test]
+fn kv_stage_golden_over_mixed_palettes_off_the_token_grid() -> Result<()> {
+    kv_stage_mixed_case(3, 0x4c5b_fe10_4a27_171f)
 }
 
 // ──────────────────────────────────────────────────────────────────────
