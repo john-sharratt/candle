@@ -13,7 +13,7 @@
 //! A pass's rows are quantized together, whole chunks at a time, in one gap, and the
 //! store holds each section's part. The run is given the store's.
 
-use candle_nn::kv_cache::{CompressionPolicy, SealedSequence};
+use candle_nn::kv_cache::{CompressionPolicy, QuantFormat, SealedSequence};
 use candle_transformers::models::prefill_utils::SharedRow;
 
 use super::super::*;
@@ -63,8 +63,6 @@ impl Boarded {
 pub(super) struct Lane {
     pub(super) run: Run,
     pub(super) conversation: Conversation,
-    /// The level its heads are quantized at.
-    pub(super) level: u8,
     pub(super) read_as: HeadRead,
     pub(super) sections: Vec<Placed>,
     pub(super) heads: PlacedHeads,
@@ -245,6 +243,9 @@ impl Scheduler {
             }
             ran?;
             self.head_runs.times.since(ReadPart::Forward, began);
+            let began = Instant::now();
+            self.session.device().synchronize()?;
+            self.head_runs.times.since(ReadPart::Settle, began);
         }
         for (lane, b) in lanes.iter_mut().zip(boarded) {
             if let Some(b) = b {
@@ -298,8 +299,10 @@ impl Scheduler {
             laid.chunks = chunks;
             rows.push(laid);
         }
-        let rows = self.quantized(lane.level, rows)?;
         self.head_runs.times.since(ReadPart::Keep, began);
+        let began = Instant::now();
+        let rows = self.quantized(rows)?;
+        self.head_runs.times.since(ReadPart::Quantize, began);
         let began = Instant::now();
         let mut at = b.first;
         for (r, (blocks, stored)) in b.riding.into_iter().zip(cut) {
@@ -371,17 +374,23 @@ impl Scheduler {
         Ok(())
     }
 
-    /// `rows`, a pass's live rows, quantized at `level`, every layer in one gap waited for
-    /// once. What the ground cannot cover stays native, read as any native chunk is.
+    /// `rows`, a pass's live rows, quantized, every layer in one gap waited for once. What
+    /// the ground cannot cover stays native, read as any native chunk is.
+    ///
+    /// **Q8 on both sides, no format searched for**: a live row is held for as long as
+    /// its section stays and a turn waits while it is made, so what it costs is its time
+    /// and not its bytes. A prefill's own rows, and a section's sealed ones, are quantized
+    /// by the policies they always are.
     fn quantized(
         &mut self,
-        level: u8,
         mut rows: Vec<SealedSequence>,
     ) -> Result<Vec<SealedSequence>, ConversationError> {
         if rows.first().is_none_or(|r| r.chunks.is_empty()) {
             return Ok(rows);
         }
-        let policy = CompressionPolicy::new(level);
+        let policy = CompressionPolicy::new(0)
+            .with_override_k_quant(Some(QuantFormat::Q8_0))
+            .with_override_v_quant(Some(QuantFormat::Q8_0));
         let began = Instant::now();
         while let Some(done) = self
             .session

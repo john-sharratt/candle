@@ -95,7 +95,9 @@ impl SparseMoeBlock {
             "moe.router_logits.L",
             self.moe_layer_idx,
         ));
+        let g = gpu_span("moe:top_k", router_logits.device());
         let (top_k_weights, top_k_indices) = moe_route(&router_logits, k, self.norm_topk_prob)?;
+        g.end();
         #[cfg(feature = "tensor-assert")]
         top_k_weights.assert(candle::tensor_assert::site(
             "moe.route_weights.L",

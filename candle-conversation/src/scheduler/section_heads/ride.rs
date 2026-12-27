@@ -143,7 +143,6 @@ impl Scheduler {
         let mut lane = Lane {
             run,
             conversation,
-            level: entering.level,
             read_as: entering.read,
             sections: entering.sections,
             heads: PlacedHeads::default(),
@@ -314,9 +313,7 @@ impl Scheduler {
         conversation: &Conversation,
         segments: &[ProjectionSegment],
     ) -> Option<Entering> {
-        let (level, read) = self
-            .head_root(slot, conversation)
-            .map(|r| (r.level, r.read))?;
+        let read = self.head_root(slot, conversation).map(|r| r.read)?;
         if !self.head_runs.reads_on(slot) {
             return None;
         }
@@ -328,7 +325,6 @@ impl Scheduler {
             .cloned()
             .collect();
         (!sections.is_empty()).then_some(Entering {
-            level,
             read,
             placed,
             sections,
@@ -363,7 +359,6 @@ mod tests {
                     laid: Vec::new(),
                 },
                 conversation: Conversation::new(),
-                level: 5,
                 read_as: HeadRead::Header,
                 sections: Vec::new(),
                 heads: PlacedHeads::default(),

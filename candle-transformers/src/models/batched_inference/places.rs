@@ -8,7 +8,8 @@ use super::*;
 
 impl BatchedInferenceSession {
     /// `seq`'s next prefill writes its rows, in order, at `places`: ascending, apart,
-    /// inside what the slot holds, each over chunks that take writes. They stand until
+    /// inside what the slot holds, each over chunks that take writes, and cut as a
+    /// launch takes them ([`SharedRow::cut`]). They stand until
     /// [`Self::prefill_landed`].
     pub fn place_prefill(&mut self, seq: usize, places: Vec<SharedRow>) -> Result<()> {
         if places.is_empty() {
@@ -23,7 +24,7 @@ impl BatchedInferenceSession {
             .get_mut(seq)
             .and_then(Option::as_mut)
             .ok_or_else(|| candle::Error::Msg(format!("place_prefill: no sequence {seq}")))?;
-        state.places = Some(places.into());
+        state.places = Some(SharedRow::cut(&places).into());
         Ok(())
     }
 

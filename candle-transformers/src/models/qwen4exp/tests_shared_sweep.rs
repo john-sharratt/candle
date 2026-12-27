@@ -4,10 +4,15 @@
 
 #[cfg(all(test, feature = "cuda"))]
 mod tests {
+    use std::cmp::Reverse;
+    use std::collections::BTreeMap;
     use std::time::Instant;
 
     use candle::{DType, Device, Result, Tensor};
-    use candle_nn::kv_cache::{SealedChunk, SealedSequence, CHUNK_SIZE};
+    use candle_nn::kv_cache::{
+        ArenaFormatTag, CompressionPolicy, KvFormat, QuantFormat, SealedChunk, SealedSequence,
+        CHUNK_SIZE,
+    };
 
     use super::super::tests_gate::tests::{tokenizer_json, uncensored_pack};
     use super::super::{Qwen4ExpBatched, Qwen4ExpGpu};
@@ -16,12 +21,15 @@ mod tests {
     };
     use crate::models::piece_key::PieceKey;
     use crate::models::prefill_utils::SharedRow;
+    use crate::models::profile::{gpu_drain_blocking, pipeline_snapshot_and_reset};
     use crate::models::wave_driver::WaveSweep;
 
     /// The layers a sweep runs: all, the draft head behind them.
     const LAYERS: usize = 40;
     /// The last position the rope's first rung serves.
     const RUNG: usize = 262_144;
+    /// The level production seals a section at.
+    const LEVEL: u8 = 5;
     /// Tokens left empty ahead of a pass's first row in its first chunk.
     const LEAD: usize = 20;
     const TEXT: &str = include_str!("wave/wave_sweep.rs");
@@ -32,8 +40,19 @@ mod tests {
         seq: usize,
         ids: &[u32],
     ) -> Result<()> {
+        prefill_by(model, session, seq, ids, 1024)
+    }
+
+    /// Prefill `ids`, `width` tokens a wave.
+    fn prefill_by(
+        model: &Qwen4ExpBatched,
+        session: &mut BatchedInferenceSession,
+        seq: usize,
+        ids: &[u32],
+        width: usize,
+    ) -> Result<()> {
         let n = ManagedBatchedModel::num_layers(model);
-        for part in ids.chunks(1024) {
+        for part in ids.chunks(width) {
             let t = Tensor::from_vec(part.to_vec(), (1, part.len()), &Device::Cpu)?;
             let step = model.forward_wave(session, &[], &[], &[seq], &[t], &[], &[], 0, n, None)?;
             drop(step);
@@ -304,15 +323,18 @@ mod tests {
         Ok(())
     }
 
-    /// **As many rows as a wave takes, in a range as deep as a conversation's**: a
-    /// sealed text laid forty times over, 300,000 tokens, and 128 rows of 64 spread
-    /// through it. A depth no prefill of the test's own reaches: at 105 sections and
-    /// 280,000 tokens such a pass faulted the card (BlackWorld, 2026-12-27).
+    /// **What a pass of knots and fences costs in a range as deep as a conversation's**,
+    /// beside a prefill of as many tokens at its end, over the range as it is stored: a
+    /// text laid forty times over, 308,000 tokens, native, at production's level, and
+    /// with every block in Q8. Each part of a pass is timed under the `profile` feature.
     #[test]
     #[ignore = "loads the Qwen4-35B routed pack; GPU, the card alone. Run with: cargo test \
-                --release --features cuda -p candle-transformers --lib \
+                --release --features cuda,profile -p candle-transformers --lib \
                 qwen4exp::tests_shared_sweep -- --ignored --nocapture --test-threads=1"]
     fn a_wave_of_rows_is_written_through_a_deep_range() -> Result<()> {
+        const TIMES: usize = 40;
+        /// Tokens of a pass, and of the prefill beside it.
+        const PASS: usize = 6144;
         let device = Device::new_cuda(0)?;
         let model = Qwen4ExpBatched::new(Qwen4ExpGpu::load(&uncensored_pack(&device)?, &device)?)?;
         let tok = tokenizers::Tokenizer::from_bytes(tokenizer_json()?.as_bytes())
@@ -324,41 +346,130 @@ mod tests {
             .to_vec();
         let text = ids.len() / CHUNK_SIZE * CHUNK_SIZE;
         ids.truncate(text);
-        let mut session = model.create_batched_session(BatchedConfig::default())?;
+        let writer = KvFormat::Quantized(QuantFormat::R16);
+        let mut session = model.create_batched_session(BatchedConfig {
+            k_format: writer,
+            v_format: writer,
+            compression_level: Some(LEVEL),
+            ..BatchedConfig::default()
+        })?;
         let whole = session.create_sequence()?;
         prefill(&model, &mut session, whole, &ids)?;
         let page = model
             .seal_positional_range(whole, 0)?
             .ok_or_else(|| candle::Error::msg("no index to seal"))?;
         session.trim_empty_tail_chunks(whole)?;
-        let sealed = session
+        let native = session
             .backings()
             .iter()
             .map(|b| b.record_turn(whole))
             .collect::<Result<Vec<_>>>()?;
-        // The rows enter on the state the text leaves.
-        const TIMES: usize = 40;
-        let deep = whole;
-        model.close_positional_page(deep)?;
-        session.seal_writer_boundary(deep)?;
-        for _ in 1..TIMES {
-            session.inject_sealed_at_tail(deep, &sealed)?;
-            model.push_positional_state(deep, &page, &PieceKey::of(&page))?;
-        }
         let all: Vec<u32> = ids.iter().copied().cycle().take(text * TIMES).collect();
-        const ROWS: usize = 128;
-        let step = all.len() / ROWS / CHUNK_SIZE * CHUNK_SIZE;
-        let rows: Vec<SharedRow> = (0..ROWS)
-            .map(|i| row(i * step + CHUNK_SIZE, CHUNK_SIZE * 2))
-            .collect();
-        println!("{} rows in {} tokens", ROWS, all.len());
-        let began = Instant::now();
-        place(&model, &mut session, deep, &rows, &all)?;
-        device.synchronize()?;
-        println!("written: {:?}", began.elapsed());
-        let at = rows[ROWS - 1];
-        let got = rows_of(&model, &session, deep, at.token, at.len)?;
-        assert!(got.iter().flatten().all(|x| x.is_finite()));
+
+        // Knots of one to nine chunks, fences of one, as far apart as fills the range.
+        let lens = [5, 1, 2, 1, 1, 1, 2, 1, 9, 1, 1, 2, 1, 1, 1, 1];
+        let mut rows: Vec<SharedRow> = Vec::new();
+        while rows.iter().map(|r| r.len).sum::<usize>() < PASS {
+            let i = rows.len();
+            rows.push(row(
+                (i * 96 + 1) * CHUNK_SIZE,
+                lens[i % lens.len()] * CHUNK_SIZE,
+            ));
+        }
+        let bytes = |s: &[SealedSequence]| -> u64 {
+            s.iter().flat_map(|l| &l.chunks).map(|c| c.byte_size).sum()
+        };
+        let timed = |what: &str, began: Instant| -> Result<()> {
+            device.synchronize()?;
+            gpu_drain_blocking();
+            println!("{what}: {:?}", began.elapsed());
+            let mut parts = pipeline_snapshot_and_reset().entries;
+            parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (name, ms, count) in parts.iter().take(40) {
+                println!("  {ms:9.1} ms {count:6} {name}");
+            }
+            Ok(())
+        };
+        let uniform = |format| {
+            CompressionPolicy::new(LEVEL)
+                .with_override_k_quant(Some(format))
+                .with_override_v_quant(Some(format))
+        };
+        // How many heads of the blocks hold one format a side, which the kernel's
+        // four-token decode asks for, and the formats those and the others hold.
+        let shape = |layers: &[SealedSequence]| {
+            let (mut one, mut heads) = (0usize, 0usize);
+            let mut sides: BTreeMap<(char, Vec<u8>), usize> = BTreeMap::new();
+            for c in layers.iter().flat_map(|l| &l.chunks) {
+                for (k, v) in c.k_fmt.chunks(4).zip(c.v_fmt.chunks(4)) {
+                    heads += 1;
+                    let same = |f: &[u8]| f.iter().all(|t| *t == f[0]);
+                    one += usize::from(same(k) && same(v));
+                    *sides.entry(('k', k.to_vec())).or_default() += 1;
+                    *sides.entry(('v', v.to_vec())).or_default() += 1;
+                }
+            }
+            let mut sides: Vec<_> = sides.into_iter().collect();
+            sides.sort_by_key(|(_, n)| Reverse(*n));
+            println!("  {one} of {heads} heads in one format a side");
+            for ((side, f), n) in sides.iter().take(12) {
+                let names: Vec<_> = f.iter().map(|&t| ArenaFormatTag::from_u8(t)).collect();
+                println!("  {n:7} {side} {names:?}");
+            }
+        };
+        for (stored, policy) in [
+            ("native", None),
+            ("level 5", Some(CompressionPolicy::new(LEVEL))),
+            ("q4", Some(uniform(QuantFormat::Q4_0))),
+            ("q8", Some(uniform(QuantFormat::Q8_0))),
+        ] {
+            let mut sealed = native.clone();
+            let began = Instant::now();
+            if let Some(policy) = policy {
+                while let Some(done) = session.gap_quantize_sealed(&policy, &sealed)? {
+                    sealed = done.seqs;
+                    if done.installed == 0 {
+                        break;
+                    }
+                }
+            }
+            println!(
+                "{stored}: {} bytes of {} in {:?}",
+                bytes(&sealed),
+                bytes(&native),
+                began.elapsed()
+            );
+            shape(&sealed);
+            // The rows enter on the state the text leaves.
+            let deep = session.create_sequence()?;
+            prefill(&model, &mut session, deep, &ids)?;
+            model.close_positional_page(deep)?;
+            session.trim_empty_tail_chunks(deep)?;
+            session.seal_writer_boundary(deep)?;
+            for _ in 1..TIMES {
+                session.inject_sealed_at_tail(deep, &sealed)?;
+                model.push_positional_state(deep, &page, &PieceKey::of(&page))?;
+            }
+            for round in 0..2 {
+                pipeline_snapshot_and_reset();
+                let began = Instant::now();
+                prefill_by(&model, &mut session, deep, &all[..PASS], PASS)?;
+                timed(
+                    &format!("{stored}, {PASS} tokens at the end, {round}"),
+                    began,
+                )?;
+            }
+            place(&model, &mut session, deep, &rows, &all)?;
+            let of: usize = rows.iter().map(|r| r.len).sum();
+            timed(
+                &format!("{stored}, {of} tokens in {} places", rows.len()),
+                Instant::now(),
+            )?;
+            let at = rows[rows.len() - 1];
+            let got = rows_of(&model, &session, deep, at.token, at.len)?;
+            assert!(got.iter().flatten().all(|x| x.is_finite()));
+            session.free_sequence(deep)?;
+        }
         Ok(())
     }
 }
