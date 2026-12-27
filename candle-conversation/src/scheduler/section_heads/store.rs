@@ -33,8 +33,8 @@ struct Head {
     bytes: u64,
     /// The store's clock when a plan last named it.
     used: u64,
-    /// It has every live token its section is to have (`settle`).
-    settled: bool,
+    /// It was read with its section's twigs, not as a range opens without them.
+    whole: bool,
 }
 
 fn bytes_of(layers: &[SealedSequence]) -> u64 {
@@ -89,6 +89,7 @@ impl HeadStore {
         key: HeadKey,
         layers: Vec<SealedSequence>,
         spans: Vec<Range<usize>>,
+        whole: bool,
     ) {
         let bytes = bytes_of(&layers);
         self.clock += 1;
@@ -99,7 +100,7 @@ impl HeadStore {
                 spans,
                 bytes,
                 used: self.clock,
-                settled: false,
+                whole,
             },
         );
     }
@@ -115,15 +116,9 @@ impl HeadStore {
         self.heads.get(&key).map_or(Vec::new(), |h| h.spans.clone())
     }
 
-    /// Whether nothing more is to be read of the section `key` is the head of.
-    pub(super) fn settled(&self, key: HeadKey) -> bool {
-        self.heads.get(&key).is_none_or(|h| h.settled)
-    }
-
-    pub(super) fn settle(&mut self, key: HeadKey) {
-        if let Some(h) = self.heads.get_mut(&key) {
-            h.settled = true;
-        }
+    /// Whether the head `key` was read with its section's twigs.
+    pub(super) fn whole(&self, key: HeadKey) -> bool {
+        self.heads.get(&key).is_some_and(|h| h.whole)
     }
 
     /// A head some of whose rows are held as they were written, the ground short when they
@@ -231,7 +226,7 @@ mod tests {
         own_device_frees();
         let mut s = HeadStore::default();
         for k in 1..=3u64 {
-            s.insert(HeadKey(k), head(k as i64, 100), vec![0..32]);
+            s.insert(HeadKey(k), head(k as i64, 100), vec![0..32], true);
         }
         s.touch([HeadKey(2)]);
         assert_eq!(s.trim(&HashSet::from([HeadKey(1)]), 100), 100);
@@ -259,7 +254,7 @@ mod tests {
         };
         let mut s = HeadStore::default();
         let live = vec![layer(900, &[32]), layer(800, &[32])];
-        s.insert(HeadKey(1), live, vec![0..32]);
+        s.insert(HeadKey(1), live, vec![0..32], true);
         let sealed = Arc::new(vec![layer(1, &[32, 5]), layer(9, &[32, 5, 0])]);
         let out = s.over(HeadKey(1), &sealed).unwrap();
         let read = |l: &SealedSequence| -> Vec<(i64, u16)> {
@@ -278,7 +273,7 @@ mod tests {
         own_device_frees();
         let (src, dst) = ((5 * GID_STRIDE + 2) as i64, (GID_STRIDE + 1) as i64);
         let mut s = HeadStore::default();
-        s.insert(HeadKey(1), head(src, 100), vec![0..32]);
+        s.insert(HeadKey(1), head(src, 100), vec![0..32], true);
         let mut map = CompactionMap::new();
         map.insert(src, ChunkGid::detached(dst), 0x4000);
         let mut sweep = Sweep::new(&map);

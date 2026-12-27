@@ -284,8 +284,12 @@ impl Scheduler {
         for (r, (blocks, stored)) in b.riding.into_iter().zip(cut) {
             let key = lane.run.chain.read(r.placed.stream, r.placed.held);
             if !self.section_heads.holds(key) {
-                self.section_heads
-                    .insert(key, part(&rows, &r.live), r.spans.clone());
+                self.section_heads.insert(
+                    key,
+                    part(&rows, &r.live),
+                    r.spans.clone(),
+                    lane.read_as.has_twigs(),
+                );
             }
             let layers = self.head_layers(key, &stored, lane.read_as)?;
             let tokens = layers.first().map_or(0, |l| l.token_count);

@@ -161,15 +161,15 @@ impl Qwen35MoeBlock {
                 &[&self.routed.gate, gate_up, &self.shared_gate],
                 out_dtype,
             )?;
-            let g = gpu_span("moe:look_ahead", &stacked.device());
+            let width = stacked.dim(stacked.rank() - 1)?;
+            let rows = stacked.elem_count() / width;
+            let flat = stacked.reshape((rows, width))?;
+            let g = gpu_span("moe:look_ahead", flat.device());
             let ahead_rows = look_ahead
                 .chunks(LOOK_AHEAD_PER_LAUNCH)
                 .map(|routers| QMatMul::forward_stacked(op, routers, DType::F32))
                 .collect::<Result<Vec<_>>>()?;
             g.end();
-            let width = stacked.dim(stacked.rank() - 1)?;
-            let rows = stacked.elem_count() / width;
-            let flat = stacked.reshape((rows, width))?;
             let lead: Vec<usize> = op.lead.clone();
             let gate_half = flat.narrow(1, n_experts, half)?;
             let up_half = flat.narrow(1, n_experts + half, half)?;

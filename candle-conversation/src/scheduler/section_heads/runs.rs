@@ -116,7 +116,7 @@ impl HeadRuns {
         self.slots.keys().copied()
     }
 
-    /// `slot`'s run, when none reads on it.
+    #[cfg(test)]
     pub(super) fn of(&self, slot: SequenceId) -> Option<&Run> {
         self.slots.get(&slot).map(|(run, _)| run)
     }
