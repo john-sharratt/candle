@@ -2,6 +2,7 @@
 // midnight.
 
 import { artwork, clock, el, fit, safeArt, text } from '/dj/files/dom.js';
+import { controls } from '/dj/files/set.js';
 
 const HANDS = { zenj: 'ZenJ is mixing', assist: 'ZenJ is helping', human: 'A human is mixing' };
 
@@ -20,7 +21,7 @@ function toMidnight(s) {
 }
 
 export const home = {
-  show(root) {
+  show(root, n) {
     at = {
       rings: el('canvas', { class: 'rings', 'aria-hidden': 'true' }),
       globe: el('img', { class: 'globe', src: '/dj/files/zen.png', alt: 'Zen' }),
@@ -39,16 +40,18 @@ export const home = {
     };
     at.next = el('section', { class: 'card next' },
       el('p', { class: 'eyebrow' }, 'Up next'), at.nextTitle, at.nextArtist, at.nextWhy);
-    root.append(
+    at.controls = n.you.role === 'admin' ? controls.show() : null;
+    root.append(...[
       el('div', { class: 'stage' }, at.rings, at.globe),
       el('section', { class: 'on-air' },
         at.hands,
         el('div', { class: 'song' }, at.art, el('div', {}, at.title, at.artist)),
         el('div', { class: 'progress' }, at.done),
         el('div', { class: 'times' }, at.time, at.left)),
+      at.controls,
       el('div', { class: 'pair' }, at.next,
         el('section', { class: 'card' }, el('p', { class: 'eyebrow' }, 'The night'), at.midnight, at.banner)),
-    );
+    ].filter(Boolean));
   },
 
   hear(n) {
@@ -70,6 +73,7 @@ export const home = {
       const asked = n.next.requested_by ? `Asked for by ${n.next.requested_by}. ` : '';
       text(at.nextWhy, asked + (n.next.why || ''));
     }
+    if (at.controls) controls.hear(n);
     text(at.midnight, toMidnight(n.to_midnight_s));
     text(at.banner, n.banner || '');
   },

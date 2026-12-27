@@ -239,6 +239,7 @@ pub fn run(setup: Setup) -> Outcome {
         service: Service::of(Source::Spotify),
         through: Arc::new(Mutex::new(None)),
         mixing: None,
+        afresh: false,
     };
 
     // The night opened as a person opens it: the track nearest the curve's

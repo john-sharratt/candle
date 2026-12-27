@@ -67,6 +67,9 @@ use crate::rekordbox::spotify_log::Refusals;
 /// How often the conductor looks.
 pub const TICK: Duration = Duration::from_millis(2);
 
+/// How long a deck told to stop is given to show it.
+const STOPPING: Duration = Duration::from_secs(3);
+
 /// When a sample fires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,6 +115,9 @@ pub enum Command {
     /// `button` pressed on the virtual controller: the browse keys of the
     /// scenario's MIDI hands (`rekordbox::scenario::midi_hands`).
     Press(Button),
+    /// The music stopped at once, whoever has the decks, and they are a
+    /// person's until somebody gives them back.
+    Stop,
 }
 
 /// What the conductor says of itself, for the brain, the tools and the
@@ -216,6 +222,8 @@ pub struct Doing {
     /// The decks being put at their own tempo to open on, and whether each is
     /// to be started once it is there.
     opening: Vec<(Own, bool)>,
+    /// When the music was last stopped by asking.
+    stopped: Option<Instant>,
 }
 
 impl Conductor {
@@ -367,6 +375,27 @@ impl Conductor {
         if d.walk.is_none() {
             self.hands.set_holder(Holder::Human);
         }
+    }
+
+    /// Every deck that plays stopped at `now`, and the decks a person's. The
+    /// button that stops a deck starts one that has stopped, so asked for
+    /// again within [`STOPPING`], before the decks are sure to show it, it
+    /// presses nothing.
+    fn stop(&mut self, d: &mut Doing, snap: &Snapshot, now: Instant) {
+        self.stand_by(d, snap);
+        d.walk = None;
+        d.lent = None;
+        self.hands.set_holder(Holder::Human);
+        if d.stopped.is_none_or(|t| now.duration_since(t) >= STOPPING) {
+            d.stopped = Some(now);
+            let on = snap.decks.iter().filter(|x| x.playing);
+            self.press(on.map(|x| Button::Play(x.number)).collect());
+        }
+        self.publish(|s| {
+            s.holder = Holder::Human;
+            s.back_in_s = None;
+            s.lent = false;
+        });
     }
 
     /// Play pressed at `now` on `control`'s deck, to stop the music or to
@@ -698,6 +727,7 @@ impl Conductor {
                 Ok(Command::Last(track)) => d.last = Some(track),
                 Ok(Command::Level(to)) => d.level = Some(to),
                 Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
+                Ok(Command::Stop) => self.stop(d, &snap, now),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }

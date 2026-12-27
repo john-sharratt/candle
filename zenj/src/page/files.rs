@@ -34,6 +34,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("visuals.js", JS, include_bytes!("../../web/visuals.js")),
     ("scenes.js", JS, include_bytes!("../../web/scenes.js")),
     ("requests.js", JS, include_bytes!("../../web/requests.js")),
+    ("set.js", JS, include_bytes!("../../web/set.js")),
     ("people.js", JS, include_bytes!("../../web/people.js")),
     (
         "zen.png",

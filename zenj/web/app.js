@@ -40,7 +40,7 @@ function route() {
   }
   on.show(root, night, beat);
   if (on.hear) on.hear(night);
-  window.scrollTo(0, 0);
+  root.scrollTop = 0;
 }
 
 function hear(n) {

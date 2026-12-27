@@ -10,11 +10,12 @@
 //! | [`kept`] | a file written whole |
 //! | [`feed`] | the decks and the music, as the pages are drawn from them |
 //! | [`api`] | the routes and who each is for |
+//! | [`set`] | the set started, skipped on, begun again and stopped |
 //! | [`files`] | the pages, scripts and pictures themselves |
 //!
 //! **Anyone may load the page; nothing is told to somebody who has not
 //! signed in.** Everyone who has may look. A contributor asks for songs. An
-//! admin works the lights and the stereo's volume and says who contributes,
+//! admin works the set, the lights and the stereo's volume and says who contributes,
 //! and each of those is checked here, on every request.
 
 pub mod api;
@@ -23,6 +24,7 @@ pub mod feed;
 pub mod files;
 pub mod kept;
 pub mod people;
+mod set;
 #[cfg(test)]
 mod shown_tests;
 
