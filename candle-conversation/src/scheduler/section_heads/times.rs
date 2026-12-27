@@ -13,17 +13,23 @@ pub(super) enum ReadPart {
     Lay,
     /// The forward's launches.
     Forward,
-    /// The run's rows taken as heads and quantized, the forward waited out.
+    /// The device's work on the forward waited out.
+    Settle,
+    /// The run's rows taken as heads.
     Keep,
+    /// Those rows quantized.
+    Quantize,
     /// The kept copies given to the run in place of its rows.
     Splice,
 }
 
-const PARTS: [(ReadPart, &str); 5] = [
+const PARTS: [(ReadPart, &str); 7] = [
     (ReadPart::Lift, "lift"),
     (ReadPart::Lay, "lay"),
     (ReadPart::Forward, "forward"),
+    (ReadPart::Settle, "settle"),
     (ReadPart::Keep, "keep"),
+    (ReadPart::Quantize, "quantize"),
     (ReadPart::Splice, "splice"),
 ];
 
@@ -85,7 +91,7 @@ mod tests {
         t.add(ReadPart::Keep, Duration::from_millis(9));
         assert_eq!(
             t.take().to_string(),
-            "passes=2 tokens=42 lift=3 lay=0 forward=25 keep=9 splice=0"
+            "passes=2 tokens=42 lift=3 lay=0 forward=25 settle=0 keep=9 quantize=0 splice=0"
         );
         assert_eq!(t, ReadTimes::default());
     }

@@ -245,6 +245,9 @@ impl Scheduler {
             }
             ran?;
             self.head_runs.times.since(ReadPart::Forward, began);
+            let began = Instant::now();
+            self.session.device().synchronize()?;
+            self.head_runs.times.since(ReadPart::Settle, began);
         }
         for (lane, b) in lanes.iter_mut().zip(boarded) {
             if let Some(b) = b {
@@ -298,8 +301,10 @@ impl Scheduler {
             laid.chunks = chunks;
             rows.push(laid);
         }
-        let rows = self.quantized(lane.level, rows)?;
         self.head_runs.times.since(ReadPart::Keep, began);
+        let began = Instant::now();
+        let rows = self.quantized(lane.level, rows)?;
+        self.head_runs.times.since(ReadPart::Quantize, began);
         let began = Instant::now();
         let mut at = b.first;
         for (r, (blocks, stored)) in b.riding.into_iter().zip(cut) {

@@ -7,7 +7,7 @@ mod tests {
     use std::time::Instant;
 
     use candle::{DType, Device, Result, Tensor};
-    use candle_nn::kv_cache::{SealedChunk, SealedSequence, CHUNK_SIZE};
+    use candle_nn::kv_cache::{CompressionPolicy, SealedChunk, SealedSequence, CHUNK_SIZE};
 
     use super::super::tests_gate::tests::{tokenizer_json, uncensored_pack};
     use super::super::{Qwen4ExpBatched, Qwen4ExpGpu};
@@ -16,12 +16,15 @@ mod tests {
     };
     use crate::models::piece_key::PieceKey;
     use crate::models::prefill_utils::SharedRow;
+    use crate::models::profile::{gpu_drain_blocking, pipeline_snapshot_and_reset};
     use crate::models::wave_driver::WaveSweep;
 
     /// The layers a sweep runs: all, the draft head behind them.
     const LAYERS: usize = 40;
     /// The last position the rope's first rung serves.
     const RUNG: usize = 262_144;
+    /// The level production seals a section at.
+    const LEVEL: u8 = 5;
     /// Tokens left empty ahead of a pass's first row in its first chunk.
     const LEAD: usize = 20;
     const TEXT: &str = include_str!("wave/wave_sweep.rs");
@@ -32,8 +35,19 @@ mod tests {
         seq: usize,
         ids: &[u32],
     ) -> Result<()> {
+        prefill_by(model, session, seq, ids, 1024)
+    }
+
+    /// Prefill `ids`, `width` tokens a wave.
+    fn prefill_by(
+        model: &Qwen4ExpBatched,
+        session: &mut BatchedInferenceSession,
+        seq: usize,
+        ids: &[u32],
+        width: usize,
+    ) -> Result<()> {
         let n = ManagedBatchedModel::num_layers(model);
-        for part in ids.chunks(1024) {
+        for part in ids.chunks(width) {
             let t = Tensor::from_vec(part.to_vec(), (1, part.len()), &Device::Cpu)?;
             let step = model.forward_wave(session, &[], &[], &[seq], &[t], &[], &[], 0, n, None)?;
             drop(step);
@@ -336,6 +350,27 @@ mod tests {
             .iter()
             .map(|b| b.record_turn(whole))
             .collect::<Result<Vec<_>>>()?;
+        // As a section is held: quantized at the level production seals one at.
+        let quantized = |session: &mut BatchedInferenceSession,
+                         rows: Vec<SealedSequence>|
+         -> Result<Vec<SealedSequence>> {
+            let mut rows = rows;
+            while let Some(done) =
+                session.gap_quantize_sealed(&CompressionPolicy::new(LEVEL), &rows)?
+            {
+                rows = done.seqs;
+                if done.installed == 0 {
+                    break;
+                }
+            }
+            Ok(rows)
+        };
+        let native = sealed.clone();
+        let sealed = quantized(&mut session, sealed)?;
+        let bytes = |s: &[SealedSequence]| -> u64 {
+            s.iter().flat_map(|l| &l.chunks).map(|c| c.byte_size).sum()
+        };
+        println!("sealed: {} bytes of {}", bytes(&sealed), bytes(&native));
         // The rows enter on the state the text leaves.
         const TIMES: usize = 40;
         let deep = whole;
@@ -352,13 +387,76 @@ mod tests {
             .map(|i| row(i * step + CHUNK_SIZE, CHUNK_SIZE * 2))
             .collect();
         println!("{} rows in {} tokens", ROWS, all.len());
-        let began = Instant::now();
-        place(&model, &mut session, deep, &rows, &all)?;
-        device.synchronize()?;
-        println!("written: {:?}", began.elapsed());
+        // Its cost beside a prefill of as many tokens at the slot's end, each part of it
+        // timed under the `profile` feature. The first of a shape warms its buffers.
+        let timed = |what: &str, began: Instant| -> Result<()> {
+            device.synchronize()?;
+            gpu_drain_blocking();
+            println!("{what}: {:?}", began.elapsed());
+            let mut parts = pipeline_snapshot_and_reset().entries;
+            parts.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (name, ms, count) in parts.iter().take(40) {
+                println!("  {ms:9.1} ms {count:6} {name}");
+            }
+            Ok(())
+        };
+        // As many tokens again as a range has them: knots of a few hundred, fences of a
+        // chunk's worth between.
+        let lens = [5, 1, 2, 1, 1, 1, 2, 1, 9, 1, 1, 2, 1, 1, 1, 1];
+        let mut mixed: Vec<SharedRow> = Vec::new();
+        while mixed.iter().map(|r| r.len).sum::<usize>() < ROWS * 2 * CHUNK_SIZE {
+            let i = mixed.len();
+            mixed.push(row(
+                i * 60 * CHUNK_SIZE + CHUNK_SIZE,
+                lens[i % lens.len()] * CHUNK_SIZE,
+            ));
+        }
+        let cut: Vec<SharedRow> = mixed
+            .iter()
+            .flat_map(|r| {
+                (0..r.len)
+                    .step_by(4 * CHUNK_SIZE)
+                    .map(|at| row(r.token + at, (r.len - at).min(4 * CHUNK_SIZE)))
+            })
+            .collect();
+        for (what, rows) in [
+            ("rows of 64", &rows),
+            ("knots and fences", &mixed),
+            ("the same, cut", &cut),
+        ] {
+            let tokens: usize = rows.iter().map(|r| r.len).sum();
+            for round in 0..2 {
+                pipeline_snapshot_and_reset();
+                let began = Instant::now();
+                place(&model, &mut session, deep, rows, &all)?;
+                let what = format!("{what}, {} of {tokens} tokens, {round}", rows.len());
+                timed(&what, began)?;
+            }
+        }
         let at = rows[ROWS - 1];
         let got = rows_of(&model, &session, deep, at.token, at.len)?;
         assert!(got.iter().flatten().all(|x| x.is_finite()));
+        let n = ROWS * 2 * CHUNK_SIZE;
+        for round in 0..2 {
+            pipeline_snapshot_and_reset();
+            let began = Instant::now();
+            prefill_by(&model, &mut session, deep, &all[..n], 4096)?;
+            timed(&format!("at the end {round}"), began)?;
+        }
+        // What holding a pass's rows costs: quantized once, waited for.
+        for _ in 0..3 {
+            let part: Vec<SealedSequence> = native
+                .iter()
+                .map(|l| SealedSequence {
+                    chunks: l.chunks[..168].to_vec(),
+                    token_count: 168 * CHUNK_SIZE,
+                    ..l.clone()
+                })
+                .collect();
+            let began = Instant::now();
+            let held = quantized(&mut session, part)?;
+            println!("{} bytes held: {:?}", bytes(&held), began.elapsed());
+        }
         Ok(())
     }
 }
