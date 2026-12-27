@@ -39,6 +39,9 @@ pub struct Candidate {
     pub key: String,
     /// The way ZenJ would mix it in, when that is worked out.
     pub mix: Option<&'static str>,
+    /// The song's own name for the version loaded, when it is another than
+    /// the ranking names.
+    pub plays: Option<String>,
 }
 
 /// A request placed for the night, due now.
@@ -332,9 +335,13 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
         let mix = c
             .mix
             .map_or(String::new(), |m| format!("; ZenJ would mix it by {m}"));
+        let plays = match &c.plays {
+            Some(p) => format!("; the version that plays is {p}"),
+            None => String::new(),
+        };
         let _ = writeln!(
             u,
-            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}{mix}{known}",
+            "{}. {}{} — #{}, {:+} places, {on}{flags}; tempo {}; key {}{mix}{known}{plays}",
             i + 1,
             song(r, c.rank),
             sound(r, c.rank),
@@ -380,6 +387,7 @@ mod tests {
                     tempo: fit::tempo(h.bpm, t.bpm),
                     key: fit::key(h.key, t.key),
                     mix: None,
+                    plays: None,
                 }
             })
             .collect()
@@ -474,6 +482,28 @@ Midnight is 35 min away: any other time said earlier is past.
         assert!(ask(&r, &scene)
             .user
             .contains("rides; key same key; ZenJ would mix it by double drop; played in 1 published NYE set\n"));
+    }
+
+    /// **A candidate says which version plays**, when it is not the one the
+    /// ranking names, last on its line.
+    #[test]
+    fn the_version_that_plays_is_said() {
+        let r = nye();
+        let mut c = cands(&r, 345, &[359]);
+        c[0].plays = Some("Dennis Sheperd – Fallen Angel (Club Mix)".into());
+        let scene = Scene {
+            clock: (23, 25),
+            here: 345,
+            history: &[],
+            played: &played(1..=344),
+            notes: &[],
+            promises: &[],
+            room: &[],
+            candidates: &c,
+        };
+        assert!(ask(&r, &scene).user.contains(
+            "; played in 1 published NYE set; the version that plays is Dennis Sheperd – Fallen Angel (Club Mix)\n"
+        ));
     }
 
     /// **The room is heard**: it says the floor is thinning and asks for a

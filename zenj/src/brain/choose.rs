@@ -8,6 +8,7 @@
 
 use chrono::{DateTime, Local, Timelike};
 
+use super::credits::strays;
 use super::night::Night;
 use super::shortlist::Scored;
 use crate::ascent::{ask, fit, read, Candidate, Promise, Question, Ranking, Scene};
@@ -51,11 +52,17 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
         .iter()
         .map(|s| {
             let c = night.library.get(&s.id)?;
+            let rank = r.rank_of(c)?;
+            let name = format!("{} – {}", c.artist_line(), c.title);
             Some(Candidate {
-                rank: r.rank_of(c)?,
+                rank,
                 tempo: fit::tempo(Some(playing.grid.bpm), Some(c.grid.bpm)),
                 key: fit::key(playing.key, c.key),
                 mix: s.mix.map(|m| m.name()),
+                plays: r
+                    .get(rank)
+                    .filter(|t| !strays(&t.song, &name).is_empty())
+                    .map(|_| name),
             })
         })
         .collect::<Option<Vec<_>>>()

@@ -6,6 +6,7 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::thread;
 
 use common::{ascent_night, assert_clean, at, measured_tracks, ranking, set};
 use zenj::ascent::Ranked;
@@ -13,7 +14,9 @@ use zenj::brain::entry::{entry, REPEATS};
 use zenj::brain::method::bars::Bars;
 use zenj::brain::method::SPECIAL;
 use zenj::brain::opening::begins;
-use zenj::brain::transition::{early_out, plan, tempo_gap, Pair};
+use zenj::brain::transition::{
+    early_out, plan, tempo_gap, Pair, LATEST_MS, TEMPO_BLEND, TEMPO_RIDE,
+};
 use zenj::control::{Band, Knob};
 use zenj::music::{Profile, TrackId};
 use zenj::plan::{Move, Plan, Style};
@@ -188,20 +191,35 @@ fn assert_heard(o: &Outcome) {
     assert!(short.is_empty(), "{short:?}");
 }
 
-/// **Each song leads into the next**: over the night few steps are too far in
-/// tempo to blend, and the energy moves little from one song to the next.
+/// How long a song is on air at the most, in seconds, but for one held or
+/// played out around midnight.
+const LONG: i64 = 300;
+
+/// **Each song leads into the next, whenever the night begins**: over nights
+/// that start minutes apart, and so take their own ways through the ranking,
+/// few steps are too far in tempo to blend, all but two of them small enough
+/// to pass; the energy moves little from one song to the next; and hardly a
+/// song stays on past five minutes.
 #[test]
 fn each_song_leads_into_the_next() {
-    let lib = measured_tracks();
-    let o = ascent_night(
-        lib.clone(),
-        ranking(),
-        None,
-        at(20, 0, 0),
-        at(3, 0, 0),
-        Vec::new(),
-    );
+    let (lib, r) = (measured_tracks(), ranking());
+    thread::scope(|s| {
+        for minute in [0, 2, 5, 7] {
+            let (lib, r) = (&lib, r.clone());
+            s.spawn(move || {
+                let from = at(20, minute, 0);
+                let o = ascent_night(lib.clone(), r, None, from, at(3, 0, 0), Vec::new());
+                assert_leads(lib, &o, minute);
+            });
+        }
+    });
+}
+
+/// The steps of the night `o`, begun `minute` minutes past eight, as
+/// [`each_song_leads_into_the_next`] has them.
+fn assert_leads(lib: &[Profile], o: &Outcome, minute: u32) {
     let track = |id: &TrackId| lib.iter().find(|t| t.id == *id).unwrap();
+    let mut long = Vec::new();
     let steps: Vec<(f32, f32)> = o
         .played
         .windows(2)
@@ -210,7 +228,7 @@ fn each_song_leads_into_the_next() {
             let gap = tempo_gap(a.grid.bpm, b.grid.bpm);
             let step = (b.energy - a.energy).abs();
             println!(
-                "{} {:.0} → {:.0} BPM, energy {:.2} → {:.2}: {} → {}",
+                "20:{minute:02}: {} {:.0} → {:.0} BPM, energy {:.2} → {:.2}: {} → {}",
                 w[1].at.format("%H:%M"),
                 a.grid.bpm,
                 b.grid.bpm,
@@ -219,6 +237,10 @@ fn each_song_leads_into_the_next() {
                 a.title,
                 b.title
             );
+            let midnight = (at(23, 50, 0)..at(0, 10, 0)).contains(&w[1].at);
+            if (w[1].at - w[0].at).num_seconds() > LONG && !midnight {
+                long.push(a.title.clone());
+            }
             (gap, step)
         })
         .collect();
@@ -227,12 +249,13 @@ fn each_song_leads_into_the_next() {
     let big = steps.iter().filter(|s| s.1 > 0.12).count();
     let mean = steps.iter().map(|s| s.1).sum::<f32>() / steps.len() as f32;
     println!(
-        "{} steps: {apart} over 8% in tempo, {far} over 16%; {big} over 0.12 in energy, {mean:.3} on average",
+        "20:{minute:02}: {} steps: {apart} over 8% in tempo, {far} over 16%; {big} over 0.12 in energy, {mean:.3} on average; long: {long:?}",
         steps.len()
     );
-    assert!(apart <= 8 && far <= 1, "{apart} and {far}");
-    assert!(big <= 14 && mean < 0.05, "{big}, {mean:.3}");
-    assert_clean(&o);
+    assert!(apart <= 10 && far <= 2, "20:{minute:02}: {apart} and {far}");
+    assert!(big <= 14 && mean < 0.05, "20:{minute:02}: {big}, {mean:.3}");
+    assert!(long.len() <= 2, "20:{minute:02}: {long:?}");
+    assert_clean(o);
 }
 
 /// **Every special way of mixing has pairs on the night's songs**, and none
@@ -314,4 +337,25 @@ fn a_long_mix_is_heard_for_its_song() {
         }
     }
     assert!(long > 0 && sooner > 0, "{sooner} of {long}");
+}
+
+/// **A pair that meets in the middle leaves the song early too**: a trance
+/// song at 140 mixed into one at 128, more than 8% away, is left where one
+/// nearer in tempo would leave it, and not minutes later at its outro.
+#[test]
+fn a_song_is_left_early_for_one_it_meets_half_way() {
+    let lib = measured_tracks();
+    let named = |s: &str| lib.iter().find(|t| t.title.contains(s)).unwrap();
+    let to = named("Need To Feel Loved");
+    for (title, outro) in [("Born Slippy", 1012.0), ("Carte Blanche", 900.0)] {
+        let from = named(title);
+        let gap = tempo_gap(from.grid.bpm, to.grid.bpm);
+        assert!(gap > TEMPO_BLEND && gap <= TEMPO_RIDE, "{title}: {gap}");
+        let p = mix(from, to);
+        assert!(p.style.lays(), "{title}: {}", p.why);
+        let out = early_out(from, 64.0, 0).map(f64::from);
+        assert_eq!(Some(p.start), out, "{title}");
+        let ms = p.start * from.grid.ms_per_beat();
+        assert!(p.start < outro && ms < LATEST_MS, "{title}: {ms}");
+    }
 }

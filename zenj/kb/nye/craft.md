@@ -104,7 +104,8 @@ taken over a high-priority one that clashes or is too far in tempo. Between
 tracks that mix about as well and are near the pace, take the high-priority
 one. It never justifies a big leap or a step the wrong way on its own, and
 one saved for midnight still waits. Notes on its card say when it suits. A
-promise due now comes before it.
+promise due now comes before it. High priority is no request: only of a
+promised song may the screen line say that somebody asked for it.
 
 ## What has played
 
@@ -139,7 +140,9 @@ most 8 words, about this song or this moment, in the room's own language —
 never about pace, tempo, keys, rankings or mixing. Name the song, the
 artist or something its card says, so the line could not be said of any
 other track. The only artists to name are those in the song's own title
-line, spelled as there, never a singer from memory. Fit the hour: building
+line, spelled as there, never a singer from memory. Where the shortlist says
+"the version that plays is", that name is the title line: name its artists and
+its mix, never those of the ranking's or the card's version. Fit the hour: building
 before midnight, celebrating through the hour after it, easing off on the way
 down — never "climbing" once the night is coming down. The night goes from
 2026 into 2027: name no other year. Speak of a countdown, or of the last of

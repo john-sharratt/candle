@@ -650,6 +650,11 @@ impl Night {
         self.requests.len() < waiting
     }
 
+    /// Whether somebody's request for `track` is waiting.
+    pub fn requested(&self, track: &TrackId) -> bool {
+        self.requests.iter().any(|r| r.track == *track)
+    }
+
     /// Whether `track` has played tonight.
     pub fn has_played(&self, track: &TrackId) -> bool {
         self.played_set.contains(track)

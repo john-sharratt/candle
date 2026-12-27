@@ -530,8 +530,10 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    one line for John, and one line for the room. The reason goes into the journal; the room's line
    goes on the screens. A line that counts down more than ten minutes before midnight, or greets the
    year before it, is not shown (`brain::hour`): the screens then name the song. So it is for
-   a line that names the song kept for midnight before that plays, and for one that names
-   an artist who is not on the song (`brain::credits`).
+   a line that names the song kept for midnight before that plays, for one that names
+   an artist who is not on the song or another version than the one loaded, and for one that says
+   somebody asked for a song nobody did (`brain::credits`). The version loaded may not be the one the
+   ranking names, as on TIDAL; the question then says on its line which one plays.
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
 never felt. If Zen does not answer in time (`zen::patience`: until 90 s before the playing track may be left,
@@ -657,7 +659,8 @@ one recording from any service is one rank.
   costs, up to 0.20 at 0.2 (`shortlist::W_STEP`), unless it goes back to the energy of this part of
   the night — the middle one of the songs within twenty ranks of the want — or one loud song would
   carry the night off with it. On the measured songs a simulated night has some 11 steps over 0.12
-  in 140 and 2 over 8% in tempo, where the pace alone took 18 and 8 (`tests/measured.rs`).
+  in 140, where the pace alone took 18, and 5 to 9 over 8% in tempo, one or two of them, late in the
+  R&B where few songs are left, over 16% (`tests/measured.rs`, over nights begun minutes apart).
   A leap is taken once: after a track that came in on one, the shortlist
   keeps only what can be blended and lies within the pace's twenty ranks, while anything does — a
   step that blends is no reason to leave the walk.
@@ -739,7 +742,7 @@ From both tracks' phrase maps and the energy step between them:
 - any **sample** fired, and on which beat.
 
 **A song is not played in full when the next can be beat-mixed** (`transition::early_out`). From the
-doors, when the pair is laid together (a blend, or drums in) and their tempos are within 8%, the
+doors, when the pair is laid together (a blend, or drums in), the
 playing track is left at the end of the first run of choruses once it has played two minutes, and the mix is
 over before its next chorus, 16 bars at most. When it is still sung at the chorus's end, it is left
 instead at the next phrase nobody sings from for four bars, or four bars into one, up to 64 beats
@@ -747,7 +750,10 @@ on; with neither, at the chorus's end. When all of that lies past three and a ha
 left at the last phrase before then that nobody sings from, one that is no chorus before one that is:
 a song whose choruses end late would else be played nearly whole. One sung over every phrase is
 waited on to four minutes, and past them left at the last phrase before three and a half with its
-voice turned out: 42 of the 441 songs measured had no other way out before 3:35. A pair that
+voice turned out: 42 of the 441 songs measured had no other way out before 3:35. A pair more than
+8% apart that meets in the middle is laid together too, and leaves the song as early, once the playing
+deck has the beats to ride its half first (`transition::laid_from`): the trance at 140 going into 128
+would else play each song for some seven minutes. A pair that
 does not beat-mix plays the song out to its outro. So do the afternoon's songs, the midnight track, and the night's last: a song that lasts to the set's end is not followed.
 The next is chosen for when the playing track may be left (`Night::leaves_at`).
 

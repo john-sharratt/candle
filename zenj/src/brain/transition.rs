@@ -306,19 +306,26 @@ pub fn first_bar(now: f64) -> f64 {
     (now / 4.0).floor() * 4.0 + 4.0
 }
 
-/// Whether a pair `gap` apart may blend: within 8%, or within 12% when the
-/// two meet in the middle and the playing deck has the beats before a blend's
-/// start to ride its half unheard.
-pub fn blendable(pair: &Pair<'_>, gap: f32) -> bool {
+/// The soonest beat of the playing track `pair`, `gap` apart in tempo, may be
+/// laid together from: within 8%, once the next is ready; within 12%, when the
+/// two meet in the middle, once the playing deck has ridden its half unheard
+/// too. None for a pair further apart.
+fn laid_from(pair: &Pair<'_>, gap: f32) -> Option<f64> {
     let (a, b) = (pair.from.grid.bpm, pair.to.grid.bpm);
+    let ready = pair.now + LEAD;
     if gap <= TEMPO_BLEND {
-        return true;
+        return Some(ready);
     }
-    if (b / a - 1.0).abs() > TEMPO_RIDE {
-        return false;
-    }
-    let start = out_point(pair.from, pair.now + LEAD, BLEND_DEFAULT) as f64;
-    start - ride_beats((a - b) / 2.0) >= first_bar(pair.now)
+    let rode = first_bar(pair.now) + ride_beats((a - b) / 2.0);
+    ((b / a - 1.0).abs() <= TEMPO_RIDE).then(|| ready.max(rode))
+}
+
+/// Whether a pair `gap` apart may blend: within 8%, or within 12% when the
+/// playing deck has the beats before its last blend's start to ride its half
+/// ([`laid_from`]).
+pub fn blendable(pair: &Pair<'_>, gap: f32) -> bool {
+    let last = || f64::from(out_point(pair.from, pair.now + LEAD, BLEND_DEFAULT));
+    gap <= TEMPO_BLEND || laid_from(pair, gap).is_some_and(|from| last() >= from)
 }
 
 pub fn at(at: f64, act: Move) -> Step {
@@ -453,10 +460,9 @@ pub fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
 /// playing one is left before its outro for it.
 fn span(pair: &Pair<'_>, style: Style) -> (u32, u32, bool) {
     let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
-    let early = match pair.early && style.lays() && gap <= TEMPO_BLEND {
-        true => early_out(pair.from, pair.now + LEAD, pair.entered),
-        false => None,
-    };
+    let early = laid_from(pair, gap)
+        .filter(|_| pair.early && style.lays())
+        .and_then(|from| early_out(pair.from, from, pair.entered));
     if let Some(start) = early {
         return (start, early_len(pair.from, start), true);
     }
@@ -1044,6 +1050,27 @@ mod tests {
             into(&club("clash", 128.0, "2B", 0.6)),
             (Style::Drums, 256.0, 320.0)
         );
+    }
+
+    /// **A pair that meets in the middle leaves the song early too**: one
+    /// more than 8% apart in tempo, once the playing deck has the beats before
+    /// a chorus's end to ride its half; without them, at the chorus after; and
+    /// one that may not be left early, at its outro.
+    #[test]
+    fn a_pair_that_meets_in_the_middle_leaves_the_song_early() {
+        let (a, b) = (song(), club("b", 116.0, "8A", 0.6));
+        let from = |early, now| {
+            let p = plan(&Pair {
+                early,
+                ..pair(&a, &b, now)
+            });
+            (p.style, p.start, p.end)
+        };
+        // Half of the 12 BPM between them takes 192 beats.
+        assert_eq!(from(true, 0.0), (Style::Blend, 256.0, 320.0));
+        assert_eq!(from(true, 59.0), (Style::Blend, 256.0, 320.0));
+        assert_eq!(from(true, 64.0).1, 384.0);
+        assert_eq!(from(false, 0.0).1, 384.0);
     }
 
     /// `song` sung from beat 32, as its verse begins, and over `beats`, each
