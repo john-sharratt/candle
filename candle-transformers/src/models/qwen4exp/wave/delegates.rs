@@ -170,7 +170,7 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
                 .map(|&(_, at)| at)
                 .chain(offsets.iter().copied())
                 .collect();
-            self.wave_qsa_bytes(&all_seqs, &lens, &depths, 0, self.model.cfg.num_layers)
+            self.wave_qsa_bytes(&all_seqs, &lens, &depths, &[], 0, self.model.cfg.num_layers)
         };
         #[cfg(not(feature = "cuda"))]
         let carve = {

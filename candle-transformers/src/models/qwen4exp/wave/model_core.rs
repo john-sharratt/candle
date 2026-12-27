@@ -414,13 +414,16 @@ impl Qwen4ExpBatched {
     /// [`super::select_bytes`] for why the model states it.
     ///
     /// The rows are the wave's, decode then prefill, `offsets[i]` the first
-    /// position of `seq_ids[i]`'s `q_lens[i]` rows.
+    /// position of `seq_ids[i]`'s `q_lens[i]` rows. The last sequences are the ones
+    /// whose rows stand inside their slots, at `places`: each selects apart, on carves of
+    /// its own, beside the one selection the others share.
     #[cfg(feature = "cuda")]
     pub(in super::super) fn wave_qsa_bytes(
         &self,
         seq_ids: &[usize],
         q_lens: &[usize],
         offsets: &[usize],
+        places: &[Arc<[SharedRow]>],
         layer_start: usize,
         layer_end: usize,
     ) -> Result<usize> {
@@ -428,24 +431,34 @@ impl Qwen4ExpBatched {
             .index
             .read()
             .map_err(|_| candle::Error::Msg("index lock poisoned".into()))?;
-        self.wave_qsa_bytes_in(&idx, seq_ids, q_lens, offsets, layer_start, layer_end)
+        self.wave_qsa_bytes_in(
+            &idx,
+            seq_ids,
+            q_lens,
+            offsets,
+            places,
+            layer_start,
+            layer_end,
+        )
     }
 
     /// [`Self::wave_qsa_bytes`] against index caches the caller already holds
     /// locked — a draft walk prices its tier under the write lock it grew the
     /// head's cache with.
     #[cfg(feature = "cuda")]
+    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn wave_qsa_bytes_in(
         &self,
         idx: &HashMap<usize, Vec<IndexCache>>,
         seq_ids: &[usize],
         q_lens: &[usize],
         offsets: &[usize],
+        places: &[Arc<[SharedRow]>],
         layer_start: usize,
         layer_end: usize,
     ) -> Result<usize> {
         let spans = seq_spans(seq_ids, q_lens)?;
-        self.qsa_bytes_over(&spans, offsets, idx, layer_start, layer_end)
+        self.qsa_bytes_over(&spans, offsets, places, idx, layer_start, layer_end)
     }
 
     /// [`Self::wave_qsa_bytes`] for sequences that have not run yet — prefills of
@@ -461,6 +474,7 @@ impl Qwen4ExpBatched {
         self.qsa_bytes_over(
             &spans,
             offsets,
+            &[],
             &HashMap::new(),
             0,
             self.model.cfg.num_layers,
@@ -468,30 +482,44 @@ impl Qwen4ExpBatched {
     }
 
     /// The widest selection carve any KV layer of `[layer_start, layer_end)` makes
-    /// over `spans`, given the sequences' caches in `idx` — the draft head's layer
-    /// included when the range reaches the head.
+    /// over `spans`, the last of them standing at `places`, given the sequences' caches in
+    /// `idx` — the draft head's layer included when the range reaches the head.
     pub(super) fn qsa_bytes_over(
         &self,
         spans: &[SeqSpan],
         offsets: &[usize],
+        places: &[Arc<[SharedRow]>],
         idx: &HashMap<usize, Vec<IndexCache>>,
         layer_start: usize,
         layer_end: usize,
     ) -> Result<usize> {
         let cfg = &self.model.cfg;
+        let (spans, inside) = spans.split_at(spans.len() - places.len());
+        let mut placed = Vec::with_capacity(places.len());
+        for (span, rows) in inside.iter().zip(places) {
+            let at: Vec<(usize, usize)> = rows.iter().map(|r| (r.position, r.len)).collect();
+            let runs = rung_runs(&at, |reach| self.index_rope().rung_for(reach))?.len();
+            placed.push((span.seq, at, runs));
+        }
+        let of_layer = |kv: usize, ratio: usize| -> Result<usize> {
+            let offsets = &offsets[..spans.len()];
+            let mut bytes = select_layer_bytes(kv, ratio, spans, offsets, idx, &cfg.indexer)?;
+            for (seq, at, runs) in &placed {
+                let cache = idx.get(seq).and_then(|c| c.get(kv)).ok_or_else(|| {
+                    candle::Error::Msg(format!(
+                        "sequence {seq} has no index at KV layer {kv} for a placed prefill"
+                    ))
+                })?;
+                bytes += select_shared_bytes(cache, ratio, at, *runs, &cfg.indexer)?;
+            }
+            Ok(bytes)
+        };
         let mut worst = 0usize;
         let mut kv = 0usize;
         for (li, layer) in self.model.layers.iter().enumerate() {
             if let GpuLayerMix::Attention { compress_ratio, .. } = &layer.mix {
                 if (layer_start..layer_end).contains(&li) {
-                    worst = worst.max(select_layer_bytes(
-                        kv,
-                        *compress_ratio,
-                        spans,
-                        offsets,
-                        idx,
-                        &cfg.indexer,
-                    )?);
+                    worst = worst.max(of_layer(kv, *compress_ratio)?);
                 }
                 kv += 1;
             }
@@ -499,14 +527,7 @@ impl Qwen4ExpBatched {
         if layer_end == cfg.num_layers {
             if let Some(head) = &self.model.mtp {
                 if let GpuLayerMix::Attention { compress_ratio, .. } = &head.block.mix {
-                    worst = worst.max(select_layer_bytes(
-                        kv,
-                        *compress_ratio,
-                        spans,
-                        offsets,
-                        idx,
-                        &cfg.indexer,
-                    )?);
+                    worst = worst.max(of_layer(kv, *compress_ratio)?);
                 }
             }
         }

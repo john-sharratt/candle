@@ -776,8 +776,15 @@ impl Qwen4ExpBatched {
                 .collect();
             let num_layers = m.cfg.num_layers;
             let width = WaveWidth {
-                qsa_bytes: self
-                    .wave_qsa_bytes_in(&idx_map, seqs, &q_lens, &deepest, num_layers, num_layers)?,
+                qsa_bytes: self.wave_qsa_bytes_in(
+                    &idx_map,
+                    seqs,
+                    &q_lens,
+                    &deepest,
+                    &[],
+                    num_layers,
+                    num_layers,
+                )?,
                 ..WaveWidth::decode(n)
             };
             let per_phase = [

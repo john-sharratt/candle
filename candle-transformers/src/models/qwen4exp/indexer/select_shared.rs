@@ -11,8 +11,9 @@ use super::*;
 /// A row's place: the position its first token is read at, and how many it has.
 pub type Placed = (usize, usize);
 
-/// The packed queries of consecutive rows of `placed` under one rung, and the rung.
-fn rung_runs(
+/// The packed queries of consecutive rows of `placed` under one rung, and the rung: each
+/// run is scored by a launch of its own.
+pub fn rung_runs(
     placed: &[Placed],
     rung_for: impl Fn(usize) -> Result<u32>,
 ) -> Result<Vec<(Range<usize>, u32)>> {
