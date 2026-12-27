@@ -54,7 +54,7 @@ does not name is admitted and given no work.
 
 ```yaml
 BlackWorld:
-  conversations: {rank: 1, min: 4, max: 8}
+  conversations: {rank: 1, min: 8, max: 16}
   pictures: 2
   characters: 3
   builds: 1
@@ -141,13 +141,14 @@ Among the eligible machines below their `max`:
    hard address, `x-tokera-node`, stays an admin's. Draws do not read it. ZenJ
    prefers BlackWorld (`docs/zenj.md` §5.2).
 2. **The fill.** In `(rank, node)` order, the first whose count is below its
-   `min`. With the table above, the first four go to BlackWorld and the fifth to
+   `min`. With the table above, the first eight go to BlackWorld and the ninth to
    WhiteWorld.
 3. **The round robin.** Once every one is at its `min`: the next after the
    app's cursor, in `(rank, node)` order, wrapping; the cursor moves to it. Each
    app has its own cursor.
-   With the table above, the sixth goes to BlackWorld, the seventh to WhiteWorld
-   — full at 2 — and the eighth to tenth to BlackWorld, full at 8.
+   With the table above, the tenth goes to BlackWorld, the eleventh to
+   WhiteWorld — full at 2 — and the twelfth to eighteenth to BlackWorld, full at
+   16.
 4. **None below `max`:** the unit queues (§3.4).
 
 ### 3.3 Stickiness and return
@@ -392,12 +393,12 @@ With the table of §2.
 | Nothing live | — | 3:1 BW:WW | stay where held | WW |
 | One live conversation | BW | leave BW within a turn, all to WW | stay | WW |
 | Its person stops typing | stays on BW | stay on WW for 120 s, then 3:1 | stay | WW |
-| Five live | 4 BW, 1 WW | both busy: beneath them on both, 3:1 | stay | both mid-turn: waits for WW's turn to end, holding WW |
-| Ten live | 8 BW, 2 WW | beneath them on both | stay | waits for a card's turns to end, holding it |
-| Eleven live | the eleventh queues at the gateway | unchanged | stay | — |
+| Nine live | 8 BW, 1 WW | both busy: beneath them on both, 3:1 | stay | both mid-turn: waits for WW's turn to end, holding WW |
+| Eighteen live | 16 BW, 2 WW | beneath them on both | stay | waits for a card's turns to end, holding it |
+| Nineteen live | the nineteenth queues at the gateway | unchanged | stay | — |
 | BW draws a 2048² picture with turns in flight | BW reserved: new conversations to WW, then queued | BW's pause for the draw | stay | BW once its turns end |
 | WW lagging | no new units on WW while BW can take them | none newly lent to WW once it has held 60 s | stay | BW |
-| WW down | all on BW, up to 8 | WW's characters wait for it, as before; the rest on BW | WW's worlds go to BW when their leases run out | BW |
+| WW down | all on BW, up to 16 | WW's characters wait for it, as before; the rest on BW | WW's worlds go to BW when their leases run out | BW |
 | BW down | WW, up to 2, the rest queue | all on WW | BW's worlds go to WW | WW, up to 1024² |
 | A member just restarted | eligible once ready — nothing to learn | lent to once caught up | stay | its preference |
 
