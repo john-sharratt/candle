@@ -495,8 +495,7 @@ impl Scheduler {
         slot: SequenceId,
         conversation: Option<Conversation>,
     ) {
-        let run = self.head_runs.take(slot);
-        self.release_runs(run);
+        self.drop_heads(slot);
         // The pool goes with the slot's state; the model's hold on its pages
         // goes when the sequence is released.
         if self.slot_projection_state.remove(&slot).is_none() {

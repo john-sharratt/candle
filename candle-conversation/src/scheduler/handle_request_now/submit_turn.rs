@@ -503,6 +503,7 @@ impl Scheduler {
                     slot_target,
                     skip_projection,
                     seal_group,
+                    asked: false,
                 });
                 true
             }

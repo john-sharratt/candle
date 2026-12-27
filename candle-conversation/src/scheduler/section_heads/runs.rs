@@ -17,7 +17,6 @@ use std::ops::Range;
 
 use super::chain::Chain;
 use super::ride::HeadRide;
-use super::times::ReadTimes;
 use crate::persistence::streams::StreamId;
 use crate::sequence_handle::SequenceId;
 
@@ -27,8 +26,9 @@ use crate::sequence_handle::SequenceId;
 pub(super) const RUN_SECTIONS: usize = 512;
 
 /// The runs kept for slots with nothing at work, each for its conversation's
-/// next question.
-pub(super) const IDLE_RUNS: usize = 2;
+/// next question: without one, the section it brings has the whole range read again for
+/// the state it is read on from. Relief lets go of them when the card is short.
+pub(super) const IDLE_RUNS: usize = 6;
 
 /// The trunks kept: a range's mandatory sections with tools and without.
 const TRUNKS: usize = 2;
@@ -96,16 +96,15 @@ pub(in super::super) struct HeadRuns {
     /// Oldest first.
     trunks: Vec<Run>,
     clock: u64,
-    /// Where the reads since the last line took their time.
-    pub(super) times: ReadTimes,
-    /// The heads a decode step carries (`ride`): their runs are here, not in
-    /// `slots`, until they land.
+    /// The sections waves are reading (`ride`): their runs are here, not in `slots`,
+    /// until they are read.
     pub(super) ride: HeadRide,
 }
 
 impl HeadRuns {
     /// Whether `slot` has a run the next section is read on by, not one that
     /// has read [`RUN_SECTIONS`].
+    #[cfg(test)]
     pub(super) fn reads_on(&self, slot: SequenceId) -> bool {
         self.slots
             .get(&slot)

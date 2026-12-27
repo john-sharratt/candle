@@ -6,10 +6,6 @@
 //! standing where it is read (`BatchedInferenceSession::place_prefill`). Where the
 //! sealed bodies stand between, the rows attend to them.
 //!
-//! **Several runs are read side by side.** The conversations that owe a layout at one
-//! drain each bring a section or two, and a forward costs nearly the same for two
-//! sections as for sixteen, so their runs ride one pass, each a row of it.
-//!
 //! A pass's rows are quantized together, whole chunks at a time, in one gap, and the
 //! store holds each section's part. The run is given the store's.
 
@@ -21,7 +17,7 @@ use super::build::{sealed_of, Placed, Unmade};
 use super::overlay::{laid, part, pieces, whole, widths};
 use super::runs::{Laid, Run};
 use super::store::PlacedHeads;
-use super::times::ReadPart;
+use super::times::{ReadPart, ReadTimes};
 use super::HeadRead;
 
 /// One section riding a pass.
@@ -68,25 +64,12 @@ pub(super) struct Lane {
     pub(super) heads: PlacedHeads,
     /// How many of the sections it has read.
     pub(super) read: usize,
+    /// A trunk is kept once this many are read, and no pass reads across it.
+    pub(super) trunk: Option<usize>,
+    pub(super) times: ReadTimes,
 }
 
 impl Scheduler {
-    /// Read every lane's sections, in each lane's order, naming each in the
-    /// lane's heads once it is held.
-    pub(super) fn read_lanes(&mut self, lanes: &mut [Lane]) -> Result<(), Unmade> {
-        loop {
-            let mut left = self.prefill_pass_budget();
-            let mut riding: Vec<Vec<Riding>> = Vec::with_capacity(lanes.len());
-            for lane in lanes.iter_mut() {
-                riding.push(self.board(lane, &mut left, riding.iter().all(Vec::is_empty))?);
-            }
-            if riding.iter().all(Vec::is_empty) {
-                return Ok(());
-            }
-            self.read_pass(lanes, riding)?;
-        }
-    }
-
     /// The next of `lane`'s sections the pass takes, `left` the tokens it has room
     /// for: the first of an empty pass (`first`) whatever its size.
     pub(super) fn board(
@@ -96,7 +79,8 @@ impl Scheduler {
         mut first: bool,
     ) -> Result<Vec<Riding>, Unmade> {
         let mut out: Vec<Riding> = Vec::new();
-        while let Some(placed) = lane.sections.get(lane.read).cloned() {
+        let stop = lane.trunk.unwrap_or(lane.sections.len());
+        while let Some(placed) = lane.sections[..stop].get(lane.read).cloned() {
             let ids = lane.conversation.read().section_tokens_of(placed.id);
             let stored = sealed_of(&lane.conversation, placed.id)?;
             let shape = stored.first().map(widths).unwrap_or_default();
@@ -123,12 +107,34 @@ impl Scheduler {
         Ok(out)
     }
 
+    /// Lay `riding` at the end of `lane`'s run ([`Self::lay_pass`]). What cannot be laid
+    /// comes off again, unread: only a run that cannot be put back is a fault.
+    pub(super) fn lay(&mut self, lane: &mut Lane, riding: Vec<Riding>) -> Result<Boarded, Unmade> {
+        let began = Instant::now();
+        let seq = lane.run.seq;
+        self.close_run(seq)?;
+        let first = self.session.sequence_block_count(seq.0).unwrap_or(0);
+        let position = self.session.sequence_position(seq.0).unwrap_or(0);
+        let sections = riding.len();
+        let laid = self.lay_pass(lane, riding);
+        if laid.is_err() {
+            lane.read -= sections;
+            if let Err(e) = self.take_off(seq, first, position) {
+                return Err(Unmade::Fault(ConversationError::Channel(format!(
+                    "a pass half laid did not come off its run: {}",
+                    e.why()
+                ))));
+            }
+        }
+        lane.times.since(ReadPart::Lay, began);
+        laid
+    }
+
     /// Lay `riding` at the end of `lane`'s run, open chunks where their live tokens
     /// are, and give the run's next prefill its places.
-    pub(super) fn lay_pass(&mut self, lane: &Lane, riding: Vec<Riding>) -> Result<Boarded, Unmade> {
+    fn lay_pass(&mut self, lane: &Lane, riding: Vec<Riding>) -> Result<Boarded, Unmade> {
         let seq = lane.run.seq.0;
         let bodies = lane.read_as.bodies();
-        self.close_run(lane.run.seq)?;
         let boarded = Boarded {
             first: self.session.sequence_block_count(seq).unwrap_or(0),
             token: self.session.sequence_offset(seq).unwrap_or(0),
@@ -203,62 +209,11 @@ impl Scheduler {
         })
     }
 
-    /// One pass over the sections each lane has `riding`.
-    fn read_pass(&mut self, lanes: &mut [Lane], riding: Vec<Vec<Riding>>) -> Result<(), Unmade> {
-        let began = Instant::now();
-        let layer_end = self.model.num_layers();
-        let mut boarded = Vec::with_capacity(lanes.len());
-        let (mut seqs, mut inputs, mut rows) = (Vec::new(), Vec::new(), 0);
-        for (lane, riding) in lanes.iter().zip(riding) {
-            let b = match riding.is_empty() {
-                true => None,
-                false => Some(self.lay_pass(lane, riding)?),
-            };
-            if let Some(b) = b.as_ref().filter(|b| !b.ids.is_empty()) {
-                let ids = Tensor::new(b.ids.as_slice(), &Device::Cpu)?;
-                inputs.push(ids.unsqueeze(0)?);
-                seqs.push(lane.run.seq.0);
-                rows += b.ids.len();
-            }
-            boarded.push(b);
-        }
-        if rows > 0 {
-            self.head_runs.times.since(ReadPart::Lay, began);
-            self.head_runs.times.tokens(rows);
-            let began = Instant::now();
-            let ran = self.model.forward_wave(
-                &mut self.session,
-                &[],
-                &[],
-                &seqs,
-                &inputs,
-                &[],
-                &[],
-                0,
-                layer_end,
-                None,
-            );
-            for &seq in &seqs {
-                self.session.prefill_landed(seq);
-            }
-            ran?;
-            self.head_runs.times.since(ReadPart::Forward, began);
-            let began = Instant::now();
-            self.session.device().synchronize()?;
-            self.head_runs.times.since(ReadPart::Settle, began);
-        }
-        for (lane, b) in lanes.iter_mut().zip(boarded) {
-            if let Some(b) = b {
-                self.keep_read(lane, b)?;
-            }
-        }
-        Ok(())
-    }
-
     /// Hold the live rows a pass wrote on `lane`'s run, and give the run the store's in
     /// place of its own.
     pub(super) fn keep_read(&mut self, lane: &mut Lane, b: Boarded) -> Result<(), Unmade> {
         let began = Instant::now();
+        lane.times.pass(b.ids.len());
         let seq = lane.run.seq.0;
         let bodies = lane.read_as.bodies();
         self.close_run(lane.run.seq)?;
@@ -299,10 +254,10 @@ impl Scheduler {
             laid.chunks = chunks;
             rows.push(laid);
         }
-        self.head_runs.times.since(ReadPart::Keep, began);
+        lane.times.since(ReadPart::Keep, began);
         let began = Instant::now();
         let rows = self.quantized(rows)?;
-        self.head_runs.times.since(ReadPart::Quantize, began);
+        lane.times.since(ReadPart::Quantize, began);
         let began = Instant::now();
         let mut at = b.first;
         for (r, (blocks, stored)) in b.riding.into_iter().zip(cut) {
@@ -328,18 +283,22 @@ impl Scheduler {
             });
             lane.heads.insert(r.placed.id, key);
         }
-        self.head_runs.times.since(ReadPart::Splice, began);
+        lane.times.since(ReadPart::Splice, began);
         Ok(())
     }
 
     /// Take `b` off `run`, its places never written.
     pub(super) fn take_back(&mut self, run: &Run, b: &Boarded) -> Result<(), Unmade> {
-        let seq = run.seq.0;
-        self.session.prefill_landed(seq);
-        self.close_run(run.seq)?;
-        let end = self.session.sequence_block_count(seq).unwrap_or(0);
-        let position = self.session.sequence_position(seq).unwrap_or(0);
-        self.cut_run(seq, b.first..end, b.position..position)
+        self.take_off(run.seq, b.first, b.position)
+    }
+
+    /// Take off `seq` what was laid from block `first`, at `from`, on.
+    fn take_off(&mut self, seq: SequenceId, first: usize, from: usize) -> Result<(), Unmade> {
+        self.session.prefill_landed(seq.0);
+        self.close_run(seq)?;
+        let end = self.session.sequence_block_count(seq.0).unwrap_or(0);
+        let position = self.session.sequence_position(seq.0).unwrap_or(0);
+        self.cut_run(seq.0, first..end, from..position)
     }
 
     /// Close `seq`'s last chunk, so that what comes next starts one of its own.
@@ -372,6 +331,21 @@ impl Scheduler {
         self.model
             .splice_positional_state(seq, positions.start, positions.end, &[])?;
         Ok(())
+    }
+
+    /// Quantize one head whose rows the ground could not cover when they were made. A
+    /// slot reads the rows it was laid out with until it is laid out again.
+    pub(super) fn settle_native_head(&mut self) {
+        let Some((key, rows)) = self.section_heads.native() else {
+            return;
+        };
+        match self.quantized(rows) {
+            Ok(rows) => self.section_heads.replace(key, rows),
+            Err(e) => tracing::warn!(
+                target: "candle_conversation::scheduler::section_heads",
+                "a head's rows stay as they were written: {e}"
+            ),
+        }
     }
 
     /// `rows`, a pass's live rows, quantized, every layer in one gap waited for once. What

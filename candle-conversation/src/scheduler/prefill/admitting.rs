@@ -85,6 +85,8 @@ impl Scheduler {
         {
             return;
         }
+        // A question's range is read before it is admitted, beside whatever runs.
+        self.ask_submit_heads();
         // `in_flight` counts only work that can advance — prefills and section
         // ingests alike, see `running_members`.
         let in_flight = self.running_members();
@@ -424,6 +426,7 @@ impl Scheduler {
             let pending = self
                 .pending_submits
                 .iter()
+                .filter(|p| !self.submit_waits(p))
                 .map(|p| rank(self.decode_priority_or_high(p.parent())))
                 .max();
             match (queued, pending) {
@@ -435,7 +438,9 @@ impl Scheduler {
                 }
                 (_, Some(p)) => {
                     let at = (0..self.pending_submits.len()).find(|&i| {
-                        rank(self.decode_priority_or_high(self.pending_submits[i].parent())) == p
+                        let of = &self.pending_submits[i];
+                        !self.submit_waits(of)
+                            && rank(self.decode_priority_or_high(of.parent())) == p
                     })?;
                     let pending = self.pending_submits.remove(at)?;
                     // A submission that could not be carved has told its caller;
