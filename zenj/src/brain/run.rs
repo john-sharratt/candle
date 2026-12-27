@@ -169,6 +169,24 @@ pub enum Ask {
     Mix {
         reply: oneshot::Sender<String>,
     },
+    /// The next mixed in from the soonest phrase it can be, while ZenJ has
+    /// the decks: in how long, or why not.
+    Skip {
+        reply: Reply,
+    },
+    /// The next let go of for tonight and another chosen: the one let go, or
+    /// why it stands.
+    Another {
+        reply: oneshot::Sender<Result<Hit, String>>,
+    },
+    /// The set begun again, a rehearsal from the time it began at.
+    Again {
+        reply: oneshot::Sender<String>,
+    },
+    /// The music stopped and the decks a person's.
+    Stop {
+        reply: Reply,
+    },
     /// The song `wanted` loaded to `deck` through the browser, whoever has
     /// the decks: answered once it is on the deck, or why not.
     Load {
@@ -275,6 +293,9 @@ pub struct Brain {
     /// The next of a mix a person asked for, its plan armed, until the next
     /// look.
     pub mixing: Option<TrackId>,
+    /// Whether a person had the next, or the whole set, chosen afresh, until
+    /// the next look.
+    pub afresh: bool,
 }
 
 /// The browser taken, `busy` set, for work asked of it — loading `deck` of
@@ -341,7 +362,7 @@ impl Brain {
         there.then(|| t.id.clone())
     }
 
-    fn title(&self, id: &TrackId) -> String {
+    pub(super) fn title(&self, id: &TrackId) -> String {
         self.known
             .profile(id)
             .map_or_else(|| id.to_string(), |p| line(&p))
@@ -422,12 +443,7 @@ impl Brain {
                 );
                 let mut said = format!("the decks are now {}'s", holder.name());
                 // A person at the decks is no rehearsal.
-                if holder == Holder::Human && clock::real() {
-                    self.night.start_over();
-                    self.events.push(
-                        Kind::Moment,
-                        "the rehearsal is over: the night's clock is right",
-                    );
+                if holder == Holder::Human && self.rehearsed() {
                     said.push_str("; the rehearsal is over");
                 }
                 let _ = reply.send(said);
@@ -449,7 +465,7 @@ impl Brain {
                 let (starts, ends) = (self.night.curve.points()[0].0, self.night.end);
                 let said = clock::moment(&from, starts, ends).map(|at| {
                     clock::rehearse(at);
-                    self.night.start_over();
+                    self.start_over();
                     let line = format!(
                         "rehearsing the night from {}: nothing has played yet, and the stereo is not taken",
                         at.format("%H:%M")
@@ -524,18 +540,26 @@ impl Brain {
                 ));
             }
             Ask::Mix { reply } => {
-                let said = match self.mix_now() {
+                let said = match self.mix_now(plan) {
                     Ok((line, plan)) => {
-                        self.events.push_at(now, Kind::Transition, line.clone());
-                        self.night.armed(&plan, now);
-                        self.night
-                            .choose(plan.to.clone(), "asked to be mixed now".into());
-                        self.mixing = Some(plan.to);
+                        self.mixed(line.clone(), plan, now);
                         line
                     }
                     Err(why) => why,
                 };
                 let _ = reply.send(said);
+            }
+            Ask::Skip { reply } => {
+                let _ = reply.send(self.skip(now));
+            }
+            Ask::Another { reply } => {
+                let _ = reply.send(self.another(now));
+            }
+            Ask::Again { reply } => {
+                let _ = reply.send(self.begin_set());
+            }
+            Ask::Stop { reply } => {
+                let _ = reply.send(self.stop_set());
             }
             Ask::Load {
                 wanted,
@@ -725,7 +749,7 @@ impl Brain {
                 );
             }
             Step::Mix { .. } => {
-                let (kind, line) = match self.mix_now() {
+                let (kind, line) = match self.mix_now(plan) {
                     Ok((line, _)) => (Kind::Transition, line),
                     Err(why) => (
                         Kind::Fault,
@@ -836,9 +860,9 @@ impl Brain {
     }
 
     /// Mix the track waiting on the other deck into the one on air: the plan
-    /// for the pair as rekordbox knows them, armed, and the decks ZenJ's.
-    /// What it is in one line, and the plan.
-    fn mix_now(&self) -> Result<(String, Plan), String> {
+    /// `how` makes for the pair as rekordbox knows them, armed, and the decks
+    /// ZenJ's. What it is in one line, and the plan.
+    pub(super) fn mix_now(&self, how: fn(&Pair<'_>) -> Plan) -> Result<(String, Plan), String> {
         let read = self.snapshot.load_full();
         let snap = self.mixer.load().led(&read);
         if let Some(why) = &snap.blind {
@@ -859,7 +883,7 @@ impl Brain {
         let from = profile(&air.track).ok_or("the track on air is not known")?;
         let from = self.night.keyed(from);
         let to = profile(&next.track).ok_or("the waiting track is not known")?;
-        let p = plan(&Pair {
+        let p = how(&Pair {
             from: &from,
             from_deck: air.number,
             to: &to,
@@ -888,6 +912,16 @@ impl Brain {
         ]));
         let _ = self.commands.send(Command::Arm(p.clone()));
         Ok((line, p))
+    }
+
+    /// `plan`, a mix a person asked for, armed: its track is the next, and no
+    /// choice is awaited.
+    pub(super) fn mixed(&mut self, line: String, plan: Plan, now: DateTime<Local>) {
+        self.events.push_at(now, Kind::Transition, line);
+        self.night.armed(&plan, now);
+        self.night
+            .choose(plan.to.clone(), "asked to be mixed now".into());
+        self.mixing = Some(plan.to);
     }
 
     /// Start asking Zen to choose from `list`, for the playing track to be
@@ -1176,6 +1210,11 @@ impl Brain {
     /// loaded and armed, and the view published.
     pub fn tick(&mut self, l: &mut Loop, now: DateTime<Local>, at: Instant) {
         self.take_up(l);
+        if take(&mut self.afresh) {
+            l.begin_again();
+            l.armed_for = None;
+            l.last = None;
+        }
         let Loop {
             asking,
             stocked,
@@ -1732,7 +1771,7 @@ fn deck_for(on_air: Option<u8>, s: &Snapshot, track: &TrackId) -> u8 {
 /// Whether `deck` holds `track` ready to play: loaded there by the
 /// conductor, or by a person, its tempo shown — a deck names a song Spotify
 /// did not give it too, without one.
-fn holds(c: &ConductorState, s: &Snapshot, deck: u8, track: &TrackId) -> bool {
+pub(super) fn holds(c: &ConductorState, s: &Snapshot, deck: u8, track: &TrackId) -> bool {
     c.loaded.iter().any(|(d, t)| *d == deck && t == track)
         || s.deck(deck)
             .is_some_and(|d| d.track.as_ref() == Some(track) && d.bpm > 0.0)

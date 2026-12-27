@@ -339,6 +339,37 @@ fn a_deck_started_leaves_its_loop() {
     }
 }
 
+/// **Asked to stop, the deck that plays is stopped at once and the decks are
+/// a person's for good**, lent before or not. Asked twice before the deck
+/// shows it, play is pressed once: a second press would start it again.
+#[test]
+fn a_stop_asked_for_stops_the_music_once() {
+    for lent in [false, true] {
+        let mut d = Desk::new();
+        d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+        d.pass(1.0);
+        if lent {
+            d.commands.send(Command::Lend).unwrap();
+            d.pass(1.0);
+        }
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        d.conductor.out = Some(Box::new(Kept(sent.clone())));
+        d.commands.send(Command::Stop).unwrap();
+        d.pass(0.0);
+        d.commands.send(Command::Stop).unwrap();
+        d.pass(0.0);
+        let play = Map::hands().press(Control::Button(Button::Play(1)));
+        assert_eq!(*sent.lock().unwrap(), play.unwrap(), "{lent}");
+        let mut stopped = (**d.snapshot.load()).clone();
+        stopped.decks[0].playing = false;
+        d.see(stopped, 90.0);
+        assert_eq!((d.holder(), d.back_in_s()), (Holder::Human, None));
+        d.commands.send(Command::Stop).unwrap();
+        d.pass(90.0);
+        assert_eq!(d.holder(), Holder::Human, "nobody gave them back");
+    }
+}
+
 /// **Music stopped by hand pauses ZenJ until play is pressed**, its hold on
 /// the mixer kept and nothing on it moved; a jog touched with it makes the
 /// decks a person's for the minute.

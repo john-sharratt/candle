@@ -11,6 +11,7 @@
 //! | `GET /dj/api/songs?q=` | a contributor | the songs that may be asked for |
 //! | `POST /dj/api/requests` | a contributor | ask for one, by its id |
 //! | `DELETE /dj/api/requests/:id` | whoever asked, or an admin | let one go |
+//! | `POST /dj/api/set` | an admin | the set worked (`page::set`) |
 //! | `POST /dj/api/lights` | an admin | the lights on, following the music, or off |
 //! | `POST /dj/api/stereo` | an admin | the stereo's volume |
 //! | `GET`, `POST /dj/api/people` | an admin | who has signed in, and who contributes |
@@ -42,6 +43,7 @@ use web::auth::session::Identity;
 
 use super::asked::Came;
 use super::people::{key, Role};
+use super::set::Set;
 use super::{feed, files, held, Page};
 use crate::brain::run::{Ask, Hit};
 use crate::clock;
@@ -61,7 +63,8 @@ const QUERY: usize = 100;
 const SHOWN: usize = 24;
 
 /// Why a request is not carried out.
-struct No(StatusCode, String);
+#[derive(Debug)]
+pub(super) struct No(pub(super) StatusCode, pub(super) String);
 
 impl IntoResponse for No {
     fn into_response(self) -> Response {
@@ -75,7 +78,8 @@ fn not_kept(e: String) -> No {
     No(StatusCode::INTERNAL_SERVER_ERROR, said.into())
 }
 
-fn refused(why: impl Into<String>) -> No {
+/// Refused for `why`, by the night as it stands.
+pub(super) fn refused(why: impl Into<String>) -> No {
     No(StatusCode::CONFLICT, why.into())
 }
 
@@ -140,6 +144,7 @@ impl Page {
             "live": live.live,
             "rekordbox": live.rekordbox,
             "hands": live.holder.name(),
+            "lent": live.lent,
             "rehearsal": clock::rehearsal().is_some(),
             "to_midnight_s": live.to_midnight_s,
             "banner": live.banner,
@@ -154,7 +159,10 @@ impl Page {
     }
 
     /// What the brain answers `make`'s ask; none when it is not running.
-    async fn brain<T>(&self, make: impl FnOnce(oneshot::Sender<T>) -> Ask) -> Result<T, No> {
+    pub(super) async fn brain<T>(
+        &self,
+        make: impl FnOnce(oneshot::Sender<T>) -> Ask,
+    ) -> Result<T, No> {
         let (tx, rx) = oneshot::channel();
         let gone = || No(StatusCode::SERVICE_UNAVAILABLE, "ZenJ is starting.".into());
         self.dj.asks.send(make(tx)).await.map_err(|_| gone())?;
@@ -283,6 +291,13 @@ async fn withdraw(State(page): State<Arc<Page>>, Path(id): Path<u64>, headers: H
     Ok(Json(json!({})))
 }
 
+async fn set(State(page): State<Arc<Page>>, headers: HeaderMap, Json(s): Json<Set>) -> Said {
+    let (p, _) = page.caller(&headers, Role::Admin)?;
+    tracing::info!("page: {} asks: {s:?}", first_name(&p.name));
+    let said = page.work(s).await?;
+    Ok(Json(json!({"said": said})))
+}
+
 #[derive(Deserialize)]
 struct Switch {
     on: bool,
@@ -347,13 +362,14 @@ pub fn router(page: Arc<Page>) -> Router {
         .route("/dj/api/songs", get(songs))
         .route("/dj/api/requests", post(request))
         .route("/dj/api/requests/:id", delete(withdraw))
+        .route("/dj/api/set", post(set))
         .route("/dj/api/stereo", post(stereo))
         .route("/dj/api/people", get(people).post(promote))
         .with_state(page)
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use arc_swap::ArcSwap;
     use axum::body::{to_bytes, Body};
     use axum::http::Request;
@@ -370,7 +386,7 @@ mod tests {
 
     /// The page over an empty night, whose admin is john; the folder it keeps
     /// its files in, and the brain's end of what it asks.
-    fn page() -> (Arc<Page>, TempDir, Receiver<Ask>) {
+    pub(in crate::page) fn page() -> (Arc<Page>, TempDir, Receiver<Ask>) {
         let (dj, asks) = dj();
         let folder = tempfile::tempdir().unwrap();
         let cfg = PageCfg {
@@ -462,6 +478,12 @@ mod tests {
                 [401, 403, 409, 409],
             ),
             ("POST", "/dj/api/lights", on, [401, 403, 403, 409]),
+            (
+                "POST",
+                "/dj/api/set",
+                json!({"do": "back"}),
+                [401, 403, 403, 409],
+            ),
             (
                 "POST",
                 "/dj/api/stereo",

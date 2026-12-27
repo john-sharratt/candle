@@ -2401,6 +2401,7 @@ async fn serve(
         service: Service::of(config.rekordbox.source),
         through: Arc::new(Mutex::new(None)),
         mixing: None,
+        afresh: false,
     };
     // Another service than the library's own: its songs taken up at the start.
     if config.rekordbox.source != Source::Spotify {

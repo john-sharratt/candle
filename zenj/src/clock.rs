@@ -38,6 +38,30 @@ pub fn rehearse(from: DateTime<Local>) {
     });
 }
 
+impl Rehearsal {
+    /// The night's time it began at.
+    fn from(&self) -> DateTime<Local> {
+        self.began + self.ahead
+    }
+
+    /// It begun again at `wall`: the night's clock back where it began.
+    fn again(&self, wall: DateTime<Local>) -> Rehearsal {
+        Rehearsal {
+            ahead: self.from() - wall,
+            began: wall,
+        }
+    }
+}
+
+/// The rehearsal under way begun again from the night's time it began at:
+/// that time, or none when there is no rehearsal.
+pub fn again() -> Option<DateTime<Local>> {
+    let mut held = held();
+    let r = held.as_mut()?;
+    *r = r.again(Local::now());
+    Some(r.from())
+}
+
 /// The rehearsal over, the night's clock the wall's again; whether there was
 /// one.
 pub fn real() -> bool {
@@ -80,6 +104,21 @@ mod tests {
     fn at(s: &str) -> DateTime<Local> {
         let t = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
         Local.from_local_datetime(&t).earliest().unwrap()
+    }
+
+    /// **A rehearsal begun again is back where it began**: set to 20:00 at
+    /// 19:00 and begun again at 19:40, it is at 20:00 again, 20 minutes ahead
+    /// of the wall.
+    #[test]
+    fn a_rehearsal_begins_again_from_its_own_start() {
+        let r = Rehearsal {
+            ahead: TimeDelta::hours(1),
+            began: at("2026-12-31 19:00"),
+        };
+        let again = r.again(at("2026-12-31 19:40"));
+        assert_eq!(again.ahead, TimeDelta::minutes(20));
+        assert_eq!(again.began, at("2026-12-31 19:40"));
+        assert_eq!(again.from(), at("2026-12-31 20:00"));
     }
 
     /// **A time of day is the night's**: 21:30 on the eve, 00:10 on the new

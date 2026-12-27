@@ -7,8 +7,9 @@
 //! ([`entry`]), and how the next is loaded ([`steer`]) and waited for while
 //! Spotify gives nothing ([`outage`]), or the service played from changed
 //! ([`serving`]); the afternoon's ambience before the doors ([`ambience`]); and a playlist played through
-//! in its own order in place of the choosing ([`play_through`]). Ahead of the
-//! night, a playlist studied: its songs loaded for rekordbox to analyse
+//! in its own order in place of the choosing ([`play_through`]). A person away
+//! from the decks skips a song, changes the next, begins the set again or
+//! stops it ([`set`]). Ahead of the night, a playlist studied: its songs loaded for rekordbox to analyse
 //! ([`studying`]), and mirrored on another service ([`mirroring`]), each a [`job`]
 //! a person may stop.
 
@@ -30,6 +31,7 @@ pub mod outage;
 pub mod play_through;
 pub mod run;
 pub mod serving;
+pub mod set;
 pub mod shortlist;
 pub mod steer;
 pub mod studying;

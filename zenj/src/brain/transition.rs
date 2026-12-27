@@ -503,6 +503,38 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
     if early {
         why = format!("they beat-mix: out after the chorus, {why}");
     }
+    laid(pair, style, why, start, len)
+}
+
+/// The plan for `pair` by the best of the ordinary methods for a person who
+/// has heard enough of the playing track: it is left at the soonest phrase,
+/// however little of it has played.
+pub fn plan_soonest(pair: &Pair<'_>) -> Plan {
+    let (style, _, why) = best(pair);
+    let start = soonest(pair.from, pair.now + LEAD);
+    let len = early_len(pair.from, start).min(blend_len(pair.from, start));
+    laid(pair, style, format!("skipped: {why}"), start, len)
+}
+
+/// The first sixteen beats of `track`, counted from the start of the phrase
+/// they are in, to begin at `earliest` or after; near its end, where its last
+/// blend would start.
+fn soonest(track: &Profile, earliest: f64) -> u32 {
+    let e = earliest.ceil().max(0.0) as u32;
+    let starts = || track.phrases.iter().map(|p| p.start);
+    let phrase = starts().rev().find(|&s| s <= e).unwrap_or(0);
+    let mark = phrase + (e - phrase).div_ceil(PHRASE) * PHRASE;
+    let next = starts().find(|&s| s >= e).unwrap_or(mark);
+    let start = mark.min(next);
+    match left_after(track, start) >= BLEND_MIN {
+        true => start,
+        false => out_point(track, earliest, BLEND_MIN),
+    }
+}
+
+/// The plan for `pair` mixed in `style` for `why`, `len` beats from the
+/// playing track's beat `start`, with the tempo rides it needs.
+fn laid(pair: &Pair<'_>, style: Style, why: String, start: u32, len: u32) -> Plan {
     let enter = match style {
         Style::Blend | Style::Drums => Enter::Looped(entry(pair.to, len, pair.night)),
         _ => Enter::Run(0),
@@ -963,6 +995,28 @@ mod tests {
         );
         assert_eq!(plan(&early(230.0)).start, 384.0);
         assert_eq!(plan(&pair(&a, &b, 0.0)).start, 384.0, "may not be left");
+    }
+
+    /// **A song skipped is left at the next sixteen beats of its phrase**,
+    /// however little of it has played, the blend over before its next
+    /// chorus; with too little of it left for one, at its last.
+    #[test]
+    fn a_song_skipped_is_left_at_the_soonest_phrase() {
+        let (a, b) = (song(), club("b", 126.0, "8A", 0.6));
+        let from = |now| {
+            let p = plan_soonest(&pair(&a, &b, now));
+            (p.style, p.start, p.end)
+        };
+        assert_eq!(from(0.0), (Style::Blend, 32.0, 96.0));
+        assert_eq!(from(1.0), (Style::Blend, 48.0, 96.0));
+        // On a chorus: four bars, and no longer over it.
+        assert_eq!(from(150.0), (Style::Blend, 192.0, 208.0));
+        assert_eq!(from(240.0), (Style::Blend, 272.0, 320.0));
+        assert_eq!(from(400.0), (Style::Blend, 432.0, 448.0));
+        assert_eq!(
+            plan_soonest(&pair(&a, &b, 0.0)).why,
+            "skipped: outro over intro (same keys)"
+        );
     }
 
     /// **A song the next cannot be beat-mixed with plays to its outro**: a

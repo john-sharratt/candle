@@ -1732,7 +1732,7 @@ the tools believe it. Anyone may load the page; nothing is told to somebody who 
 
 | Page | Shows |
 |---|---|
-| Home | Zen's globe on the beat, the song on air, the next and why, the count to midnight |
+| Home | Zen's globe on the beat, the song on air, the next and why, the count to midnight, and for an admin the set's controls |
 | Decks | each deck's waveform under its needle, the whole song with its sections, its EQ, filter and artwork, the crossfader |
 | Lights | the house's floor with every light in the colour its bulb is told, and the stereo's level |
 | Visuals | patterns drawn in the browser on the beat, chosen by the song and its section |
@@ -1745,7 +1745,7 @@ the tools believe it. Anyone may load the page; nothing is told to somebody who 
 |---|---|---|
 | viewer | whoever signs in | look: where the lights hang, not the walls and furniture of the home they hang in |
 | contributor | whom an admin lets | ask for songs, three waiting at most, and let their own go |
-| admin | `zenj.yaml` `page.admins` | turn the lights on or off, set the stereo's volume, let any request go, say who contributes |
+| admin | `zenj.yaml` `page.admins` | work the set, turn the lights on or off, set the stereo's volume, let any request go, say who contributes |
 
 The people are kept in `people.yaml` and the requests in `requests.json`, in `page/` under
 ZenJ's state folder, each written beside itself and renamed. A file that does not read is a fault
@@ -1755,6 +1755,24 @@ in the events and no page; the night goes on.
 it is typed (`Library::suggest`), and goes to the brain by its id as any other request does. One
 let go before it plays is a song like any other again. ZenJ started again asks its brain for
 those still waiting, up to twelve hours old, and one is played when its song is on air.
+
+**The set** is worked from Home (`page/set.rs`, `brain/set.rs`), each control shown only when the
+night has a use for it:
+
+| Control | What it does |
+|---|---|
+| Open rekordbox | opens it, when it is closed |
+| Start | the service set, then ZenJ given the decks |
+| Rehearse | the service set, the night's clock set to a time of the night, then ZenJ given the decks (§5.6) |
+| Skip to next | the next mixed in from the next sixteen beats of the song's phrase, a quarter of a minute on at the soonest, however little of the song has played |
+| Pick another next | the next let go of for tonight, a request for it with it, and another chosen |
+| Take over, Give back | the decks lent (§6.3), and ZenJ's again at once |
+| Restart set | nothing has played yet, and a rehearsal is back at the time it began from; the song on air plays on into the set's first |
+| Stop | both decks stopped at once, the decks a person's, and a rehearsal over |
+
+A next is neither skipped to nor passed over while it is coming in, nor when it is the midnight
+track, nor in a playlist played through. None of these touches the stereo, which only the decks'
+terminal takes (§11.1).
 
 **What the page is told** is one stream of server-sent events, twice a second (`page/feed.rs`):
 the decks and the mixer, and the music as the screens read it (§8) — the beat, the section and
