@@ -41,7 +41,7 @@ pub(crate) use build::HeadRoot;
 pub(super) use chain::headed_stamp;
 pub(super) use ride::Layout;
 pub(super) use runs::HeadRuns;
-pub use spans::AnchorRead;
+pub use spans::{AnchorRead, TwigPart, Twigs};
 pub(super) use store::{HeadStore, PlacedHeads};
 
 /// How long after a layout last asked after a slot's heads they are still

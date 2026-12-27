@@ -92,7 +92,10 @@ pub fn request(conv_id: &str, prompt: &str, arm: Arm, set: Option<&str>) -> Valu
             b.insert("experience".into(), json!({ "draws": set }));
         }
         if ANCHORED.contains(&arm) {
-            b.insert("anchors".into(), json!({ "twigs": TWIGS, "bodies": true }));
+            b.insert(
+                "anchors".into(),
+                json!({ "twigs": { "least": TWIGS }, "bodies": true }),
+            );
         }
     }
     body
@@ -549,7 +552,7 @@ mod tests {
         assert_eq!(request("c", "Where?", Arm::E1, Some("w")), held);
         // The anchored arm is C1 and what it reads live.
         let mut anchored = body("none", true, "full", "full");
-        anchored["anchors"] = json!({"twigs": 32, "bodies": true});
+        anchored["anchors"] = json!({"twigs": {"least": 32}, "bodies": true});
         assert_eq!(request("c", "Where?", Arm::K1, None), anchored);
         // The body as it goes on the wire, key by key.
         assert_eq!(

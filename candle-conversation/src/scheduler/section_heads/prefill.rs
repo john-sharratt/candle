@@ -226,6 +226,7 @@ impl Scheduler {
         }
         if rows > 0 {
             self.head_runs.times.since(ReadPart::Lay, began);
+            self.head_runs.times.tokens(rows);
             let began = Instant::now();
             let ran = self.model.forward_wave(
                 &mut self.session,
