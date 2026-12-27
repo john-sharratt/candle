@@ -83,9 +83,9 @@ pub trait Effects: Send + Sync {
     /// *NYE Next* holding `track` alone; `done` once the services answered —
     /// never, when no service keeps it.
     fn stock(&self, track: Profile, done: Stocked);
-    /// rekordbox's browser made ready to load `song` from `playlist`, or, where
-    /// it is played as a stand-in, that one's stream `tidal` by search; `done`
-    /// with how it went.
+    /// rekordbox's browser made ready to load `song` from `playlist`, or, on
+    /// TIDAL, its stand-in there, the stream `tidal`, by search: one with none
+    /// is refused at once. `done` with how it went.
     fn prepare(&self, playlist: &'static str, song: Song, tidal: Option<String>, done: Prepared);
     /// The song `wanted` loaded to `deck` through the browser; `done` with
     /// the row loaded.
@@ -309,16 +309,19 @@ impl Effects for World {
         let (exe, source) = (self.exe.clone(), **self.source.load());
         let mut screen = self.screen();
         if source == Source::Tidal {
-            if let Some(p) = self.stand_in(tidal.as_deref()) {
-                return self.with_keys("the night's browser", done, move |h| {
-                    screen
-                        .started()
-                        .and_then(|()| {
-                            screen.past_dialogs(|s| show_found(h, s, source, &p.words, &p.cut.path))
-                        })
-                        .map_err(|f| f.to_string())
-                });
-            }
+            // Its playlists are not looked through for one: that takes minutes
+            // of the browser's, and the next that could be loaded waits.
+            let Some(p) = self.stand_in(tidal.as_deref()) else {
+                return done(Err(format!("{} has no stand-in on TIDAL", song.title)));
+            };
+            return self.with_keys("the night's browser", done, move |h| {
+                screen
+                    .started()
+                    .and_then(|()| {
+                        screen.past_dialogs(|s| show_found(h, s, source, &p.words, &p.cut.path))
+                    })
+                    .map_err(|f| f.to_string())
+            });
         }
         let eyes = Memory {
             browser: self.browser.clone(),

@@ -112,7 +112,10 @@ fn loans(o: &Outcome) -> Vec<(DateTime<Local>, DateTime<Local>)> {
     for (t, line) in &o.log {
         if line.contains("the decks are a person's") {
             since = Some(*t);
-        } else if line.contains("nobody is at the decks") || line.contains("not a hand") {
+        } else if ["nobody is at the decks", "nobody mixes it", "not a hand"]
+            .iter()
+            .any(|x| line.contains(x))
+        {
             loans.extend(since.take().map(|s| (s, *t)));
         }
     }
@@ -273,6 +276,7 @@ fn a_blend_taken_over_is_finished_by_hand() {
 #[test]
 fn a_blend_turned_back_leaves_the_old_song() {
     let o = Person::default()
+        .press(at(21, 12, 21), Button::Jog(1))
         .knob(at(21, 12, 22), Knob::Fader(2), 0.5)
         .blends(at(21, 12, 23), 2, 1)
         .press(at(21, 12, 32), Button::Play(2))
@@ -280,30 +284,69 @@ fn a_blend_turned_back_leaves_the_old_song() {
     went_on(&o);
 }
 
-/// **Music stopped and left is put on again**, whenever they stop it: the
-/// decks are ZenJ's 15 s after, and the next is on within another ten.
+/// **Music they stop is stopped until they press play**, whenever they stop
+/// it, and however long; ZenJ mixes on from it as they do.
 #[test]
-fn music_stopped_is_put_on_again() {
-    for s in (-90..150).step_by(15) {
-        // Both decks, in a blend.
-        let stop = |ms| mid_song(s) + TimeDelta::milliseconds(ms);
-        let o = Person::default()
-            .press(mid_song(s), Button::Jog(1))
-            .befalls(stop(200), Mishap::Stop)
-            .befalls(stop(400), Mishap::Stop)
-            .visits();
-        let back = went_on(&o);
-        let held = (back - mid_song(s)).num_seconds();
-        assert!((15..=16).contains(&held), "{held} s of {s}");
-        let started = |(t, l): &&(DateTime<Local>, String)| *t >= back && l.contains(" started on");
-        let on = o.log.iter().find(started).expect("nothing was started").0;
-        let took = (on - back).num_seconds();
-        assert!(took <= 10, "{took} s of {s}\n{}", log(&o, back, on));
+fn music_stopped_waits_for_play() {
+    for s in (-55..70).step_by(5) {
+        for long in [3, 200] {
+            let o = Person::default()
+                .press(mid_song(s), Button::Play(1))
+                .press(mid_song(s + long), Button::Play(1))
+                .visits();
+            let back = went_on(&o);
+            assert_eq!(loans(&o).len(), 1, "{s} s");
+            let held = (back - mid_song(s + long)).num_seconds();
+            assert!((0..=2).contains(&held), "{held} s of {s}");
+            let (long_on, _) = aired(&o, "sim0443");
+            assert!(long_on.num_seconds() >= 110 + long, "{}", set(&o));
+        }
     }
 }
 
-/// **Music stopped by nobody at the decks**, on the screen or by rekordbox
-/// itself, is on again as soon.
+/// **Both decks stopped in a blend, and one started again**: either, and the
+/// night goes on from it.
+#[test]
+fn a_blend_stopped_goes_on_from_the_deck_started() {
+    for s in [76, 79, 82, 85] {
+        for deck in [1, 2] {
+            let o = Person::default()
+                .press(mid_song(s), Button::Play(1))
+                .press(mid_song(s + 1), Button::Play(2))
+                .press(mid_song(s + 60), Button::Play(deck))
+                .visits();
+            let back = went_on(&o);
+            let held = (back - mid_song(s + 60)).num_seconds();
+            assert!((0..=2).contains(&held), "{held} s of {s}, deck {deck}");
+        }
+    }
+}
+
+/// **Music stopped and never started again stays stopped.**
+#[test]
+fn a_pause_is_never_ended() {
+    let (touches, mishaps) = Person::default().press(mid_song(0), Button::Play(1)).0;
+    let o = nye_visited(3, at(21, 0, 0), at(21, 45, 0), touches, &mishaps);
+    let since = mid_song(1);
+    let moved: Vec<_> = o.moved.iter().filter(|(t, _)| *t > since).collect();
+    assert!(moved.is_empty(), "{moved:?}");
+    assert!(!o.played.iter().any(|p| p.at > since), "{}", set(&o));
+}
+
+/// **A deck of theirs started over the one on air is a blend begun**: ZenJ
+/// lets them make it.
+#[test]
+fn a_second_deck_started_is_theirs_to_mix() {
+    let o = Person::default()
+        .press(mid_song(20), Button::Play(2))
+        .visits();
+    let back = went_on(&o);
+    let held = (back - mid_song(20)).num_seconds();
+    assert!((60..=61).contains(&held), "{held} s");
+}
+
+/// **Music stopped by nobody at the decks**, by rekordbox itself or on its
+/// screen, is on again as soon as it is seen to have.
 #[test]
 fn music_stopped_under_zenj_is_put_on_again() {
     for s in (-90..150).step_by(15) {

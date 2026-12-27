@@ -70,6 +70,9 @@ pub struct ZenCall {
     pub answer: Result<String, String>,
 }
 
+/// How long a night without Zen waits to hear that it has none: as long as
+/// Zen, there, takes to choose.
+pub const ANSWER_MS: u64 = 10_000;
 /// *NYE Next* replaced and shown in rekordbox's browser.
 pub const STOCK_MS: u64 = 2_500;
 /// The browser made ready for a load: a dialog closed, the source, the
@@ -196,7 +199,8 @@ impl Effects for SimEffects {
     /// long as it took.
     fn ask(&self, question: Question, within: Duration, done: Answered) {
         let Some(z) = &self.zen else {
-            return done(Err("Zen is not asked in this simulated night".into()));
+            let none = || Err("Zen is not asked in this simulated night".into());
+            return self.after(ANSWER_MS, Box::new(move || done(none())));
         };
         let at_ms = self.clock.load(Ordering::Relaxed);
         let t = Instant::now();
@@ -370,12 +374,13 @@ mod tests {
         assert_eq!(titles, [b.title.as_str(), a.title.as_str()]);
     }
 
-    /// **A night without Zen is told at once that Zen is not asked**, and
-    /// keeps no call.
+    /// **A night without Zen is told that Zen is not asked** in the time Zen
+    /// would have taken, and keeps no call.
     #[test]
-    fn a_night_without_zen_is_told_at_once() {
+    fn a_night_without_zen_is_told_so() {
         let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
-        let fx = SimEffects::new(rb, Arc::new(AtomicU64::new(0)), Arc::new(|| false), None);
+        let clock = Arc::new(AtomicU64::new(0));
+        let fx = SimEffects::new(rb, clock.clone(), Arc::new(|| false), None);
         let said = Arc::new(Mutex::new(None));
         let s = said.clone();
         let q = Question {
@@ -384,6 +389,10 @@ mod tests {
             offers: 1,
         };
         fx.ask(q, DEADLINE, Box::new(move |a| *s.lock().unwrap() = Some(a)));
+        fx.run_due();
+        assert_eq!(*said.lock().unwrap(), None);
+        clock.store(ANSWER_MS, Ordering::Relaxed);
+        fx.run_due();
         assert_eq!(
             *said.lock().unwrap(),
             Some(Err("Zen is not asked in this simulated night".into()))

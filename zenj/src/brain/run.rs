@@ -308,23 +308,13 @@ fn line(p: &Profile) -> String {
 }
 
 impl Brain {
-    /// The library track `query` names: an id, an ISRC, a TIDAL or Spotify
-    /// id, or words of its artist and title.
+    /// The library track `query` names (`Library::find`). While the decks play
+    /// from TIDAL, one with no analysed stand-in there cannot be loaded, and
+    /// is none.
     fn find(&self, query: &str) -> Option<TrackId> {
-        let q = query.trim();
-        let lib = &self.night.library;
-        if let Some(t) = lib.get(&TrackId(q.to_string())) {
-            return Some(t.id.clone());
-        }
-        lib.tracks
-            .iter()
-            .find(|t| {
-                t.isrc.as_deref() == Some(q)
-                    || t.tidal_id.as_deref() == Some(q)
-                    || t.spotify_id.as_deref() == Some(q)
-            })
-            .or_else(|| lib.search(q).into_iter().next())
-            .map(|t| t.id.clone())
+        let t = self.night.library.find(query)?;
+        let there = self.service.source != Source::Tidal || t.anlz.is_some();
+        there.then(|| t.id.clone())
     }
 
     fn title(&self, id: &TrackId) -> String {
@@ -1322,7 +1312,11 @@ impl Brain {
                 if let Ok(answer) = a.answer.try_recv() {
                     let list = take(&mut a.list);
                     *asking = None;
-                    self.settle(&list, answer, now);
+                    // A person who named the next while Zen was choosing has
+                    // it their way.
+                    if self.night.next.is_none() {
+                        self.settle(&list, answer, now);
+                    }
                 }
             }
             // A next whose load failed, after the loader's tries, is given up

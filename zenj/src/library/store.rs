@@ -137,6 +137,24 @@ impl Library {
         hits.into_iter().map(|(t, _)| t).collect()
     }
 
+    /// The track `query` names: an id, an ISRC, a TIDAL or Spotify id, or
+    /// words of its artist and title — of those that fit, one ready to mix
+    /// before one that is not.
+    pub fn find(&self, query: &str) -> Option<&Profile> {
+        let q = query.trim();
+        let known = |t: &&Profile| {
+            let ids = [&t.isrc, &t.tidal_id, &t.spotify_id];
+            ids.into_iter().any(|id| id.as_deref() == Some(q))
+        };
+        self.get(&TrackId(q.to_string()))
+            .or_else(|| self.tracks.iter().find(known))
+            .or_else(|| {
+                let hits = self.search(q);
+                let ready = hits.iter().find(|t| t.anlz.is_some());
+                ready.or(hits.first()).copied()
+            })
+    }
+
     /// The tracks ready to mix: analysed, so their grid and phrases are
     /// rekordbox's.
     pub fn playable(&self) -> Vec<Profile> {
@@ -226,6 +244,24 @@ mod tests {
             "two versions: not one"
         );
         assert_eq!(l.named("Waterloo", "Someone"), None);
+    }
+
+    /// **A song asked for by its words is the one ready to mix**, though
+    /// another entry of it fits as well; by an id it is that very one.
+    #[test]
+    fn a_song_asked_for_is_one_ready_to_mix() {
+        let mut l = lib();
+        let mut twin = l.get(&TrackId("a".into())).unwrap().clone();
+        twin.id = TrackId("0".into());
+        twin.anlz = None;
+        l.put(twin);
+        let found = |q: &str| l.find(q).map(|t| t.id.as_str());
+        assert_eq!(l.search("abba dancing queen")[0].id.as_str(), "0");
+        assert_eq!(found("ABBA Dancing Queen"), Some("a"));
+        assert_eq!(found("0"), Some("0"));
+        assert_eq!(found(" 43r2SAjisIVS2gcTwwWD8N "), Some("c"));
+        assert_eq!(found("abba waterloo"), Some("c"), "none is ready");
+        assert_eq!(found("nobody"), None);
     }
 
     #[test]

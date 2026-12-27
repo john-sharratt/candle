@@ -339,21 +339,37 @@ fn a_deck_started_leaves_its_loop() {
     }
 }
 
-/// **Music stopped by hand is not left stopped**: ZenJ has the decks 15 s
-/// after the last touch.
+/// **Music stopped by hand pauses ZenJ until play is pressed**, its hold on
+/// the mixer kept and nothing on it moved; a jog touched with it makes the
+/// decks a person's for the minute.
 #[test]
-fn a_silence_is_not_kept() {
-    let mut d = Desk::new();
-    d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
-    d.pass(1.0);
-    d.hand(Button::Play(1), Reading::Pressed);
-    d.pass(0.0);
-    let mut stopped = (**d.snapshot.load()).clone();
-    stopped.decks[0].playing = false;
-    d.see(stopped.clone(), 14.0);
-    assert_eq!(d.holder(), Holder::Human);
-    d.see(stopped, 1.0);
-    assert_eq!(d.holder(), Holder::Zenj);
+fn a_stop_pauses_until_play() {
+    for jog in [false, true] {
+        let mut d = Desk::new();
+        d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+        d.pass(1.0);
+        d.conductor.put(&[(BASS, 0.2)]);
+        d.hand(Button::Play(1), Reading::Pressed);
+        d.pass(0.1);
+        let mut stopped = (**d.snapshot.load()).clone();
+        stopped.decks[0].playing = false;
+        d.see(stopped, 600.0);
+        assert_eq!((d.holder(), d.back_in_s()), (Holder::Human, None));
+        assert_eq!(d.at(BASS), Some(0.2), "not walked");
+        d.hand(Button::Play(1), Reading::Pressed);
+        d.pass(0.1);
+        assert_eq!(d.holder(), Holder::Human, "until the deck answers");
+        if jog {
+            d.hand(Button::Jog(1), Reading::Pressed);
+            d.pass(58.0);
+            assert_eq!(d.holder(), Holder::Human);
+            d.pass(2.0);
+        }
+        d.pass(1.0);
+        assert_eq!(d.holder(), Holder::Zenj, "{jog}");
+        d.pass(3.0);
+        assert_eq!(d.at(BASS), Some(0.5), "and settles the mixer");
+    }
 }
 
 /// **The pads give the decks straight back**, though the first of them was a

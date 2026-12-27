@@ -28,6 +28,7 @@ pub fn say(l: &Live) -> String {
     let mut s = String::new();
     let back = match l.back_in_s {
         Some(n) => format!(", lent: ZenJ is back in {n} s if nobody touches the decks"),
+        None if l.lent => ", paused: ZenJ goes on as soon as somebody presses play".into(),
         None => String::new(),
     };
     let _ = writeln!(s, "Hands: {}{back}", l.holder.name());

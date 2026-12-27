@@ -50,6 +50,9 @@ pub fn overlay(l: &Live, now: DateTime<Local>, midnight: DateTime<Local>) -> Ove
         lines.push(format!("Zen: {b}"));
     }
     lines.extend(match l.holder {
+        Holder::Human if l.lent && l.back_in_s.is_none() => {
+            Some("Paused: press play and ZenJ mixes on".into())
+        }
         Holder::Human => l
             .back_in_s
             .filter(|s| *s <= BACK_S)
@@ -117,6 +120,21 @@ mod tests {
         assert_eq!(at(16), Overlay::Corner(vec![]));
         let line = "ZenJ is back in 15 s: touch the decks to keep them";
         assert_eq!(at(15), Overlay::Corner(vec![line.into()]));
+    }
+
+    /// **A pause says how it ends**; decks a person asked for say nothing.
+    #[test]
+    fn a_pause_says_how_it_ends() {
+        let at = |lent| {
+            let l = Live {
+                lent,
+                ..Live::default()
+            };
+            overlay(&l, midnight() - Duration::hours(1), midnight())
+        };
+        let line = "Paused: press play and ZenJ mixes on";
+        assert_eq!(at(true), Overlay::Corner(vec![line.into()]));
+        assert_eq!(at(false), Overlay::Corner(vec![]));
     }
 
     /// **From 23:59:00 the count takes the screen, to the second; then the
