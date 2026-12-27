@@ -1687,7 +1687,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | Tool | Does |
 |---|---|
 | `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, the next track with its reason, and the house's stereo beside its volume plan (§11.1) |
-| `zenj_queue` | *NYE Next* and the set plan; reorder or pin |
+| `zenj_queue` | *NYE Next* and the set plan; reorder or pin. A song pinned is the next whenever it is named: Zen's answer to a choice under way is dropped, and a mix armed into another song gives way as the pinned one is loaded over it; named once that mix has begun, it follows the song coming in. Of a song listed twice the one ready to mix is meant, and from TIDAL one with no analysed stand-in is refused |
 | `zenj_request` | add a request, with an optional note and urgency |
 | `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); `lend`: a person's until the decks are let alone (§6.3) |
 | `zenj_rekordbox` | open or close rekordbox; closing with a deck playing needs `force` (`docs/house_modes.md` §3) |

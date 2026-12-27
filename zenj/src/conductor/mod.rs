@@ -642,6 +642,16 @@ impl Conductor {
                 }
                 Ok(Command::Load { deck, track, meant }) => {
                     let line = format!("{track} to deck {deck}");
+                    // A mix armed into what this replaces has nothing left to
+                    // mix in.
+                    let replaced = |r: &mut Runner| r.plan.to_deck == deck && r.plan.to != track;
+                    if let Some(mut r) = d.runner.take_if(replaced) {
+                        let rested = r.rest(r.plan.from_deck, &mut self.hands);
+                        self.send(&rested);
+                        let freed = d.hold.release(|n| snap.deck(n).cloned());
+                        self.press(freed);
+                        self.publish(|s| s.armed = None);
+                    }
                     d.load = Some(Load::new(deck, track, meant));
                     self.publish(|s| {
                         s.loading = Some(line);
