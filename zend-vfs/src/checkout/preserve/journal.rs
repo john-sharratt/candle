@@ -219,6 +219,37 @@ impl Place {
             .map_err(|e| CheckoutError::journal(format!("{} cannot be read: {e}", path.display())))
     }
 
+    /// Whether it has no journal: one whose run died before the first was in
+    /// place, when nothing in the checkout had been touched, or while the
+    /// folder was being removed, when everything was back.
+    pub(super) fn is_unjournalled(&self) -> Result<bool, CheckoutError> {
+        let path = self.dir.join(JOURNAL);
+        path.try_exists()
+            .map(|there| !there)
+            .map_err(|e| CheckoutError::io(&path.to_string_lossy(), e))
+    }
+
+    /// Whether a file moved aside is still kept here.
+    pub(super) fn keeps_files(&self) -> Result<bool, CheckoutError> {
+        let fail = |e| CheckoutError::io(&self.dir.to_string_lossy(), e);
+        let mut folders = vec![self.dir.join(FILES)];
+        while let Some(folder) = folders.pop() {
+            let entries = match std::fs::read_dir(&folder) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(fail(e)),
+            };
+            for entry in entries {
+                let entry = entry.map_err(fail)?;
+                if !entry.file_type().map_err(fail)?.is_dir() {
+                    return Ok(true);
+                }
+                folders.push(entry.path());
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn save_ignored(&self, ignored: &Ignored) -> Result<(), CheckoutError> {
         self.write_durably(IGNORED, &ignored.to_bytes())
     }

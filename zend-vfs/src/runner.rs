@@ -182,6 +182,17 @@ impl Invocation {
         inv
     }
 
+    /// An operation that writes a commit's files into the working tree. It
+    /// takes as long as the files that differ are large, and git's filters
+    /// may fetch them as it goes — a file kept in Git LFS is downloaded when
+    /// it is checked out — so it is timed as a transfer is, over the same ssh.
+    pub(crate) fn writes_files(mut self) -> Self {
+        self.timeout = TRANSFER_TIMEOUT;
+        self.config
+            .push(("core.sshCommand".into(), SSH_COMMAND.into()));
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
@@ -497,6 +508,21 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(got, b"real\n");
+    }
+
+    /// **A checkout is timed as a transfer**: git downloads what it checks
+    /// out when a filter such as Git LFS keeps it elsewhere.
+    #[test]
+    fn writing_files_gets_the_long_timeout() {
+        let t = TestRepo::init();
+        let inv = Invocation::new(&t.path, "checkout").writes_files();
+        assert_eq!(inv.timeout, TRANSFER_TIMEOUT);
+        assert!(inv.config.iter().any(|(key, _)| key == "core.sshCommand"));
+        assert_eq!(
+            Invocation::new(&t.path, "status").timeout,
+            LOCAL_TIMEOUT,
+            "anything else stays short"
+        );
     }
 
     /// **A transfer is timed for a large repository**, with git told to

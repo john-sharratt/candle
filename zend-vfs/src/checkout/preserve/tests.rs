@@ -173,6 +173,33 @@ fn a_crashed_runs_state_is_put_back_by_the_next() {
     assert_released(&t);
 }
 
+/// **A folder that lost its journal blocks no later run**: its run died
+/// before the journal was in place or while the folder was being removed, so
+/// there is nothing to undo. One still keeping a file is refused, and kept.
+#[test]
+fn a_folder_without_a_journal_is_let_go() {
+    let t = repo();
+    t.write("a.txt", b"my edit\n");
+    let before = status(&t);
+    let left = t.path.join(".git").join(PRESERVED_DIR).join("1-1-000000");
+    std::fs::create_dir_all(left.join("files/target")).unwrap();
+    std::fs::write(left.join("ignored"), b"target/\0").unwrap();
+    std::fs::write(left.join("journal.yaml.new"), b"why: a j").unwrap();
+    keep(&t, &[]).restore().unwrap();
+    assert_eq!(status(&t), before);
+    assert_released(&t);
+
+    std::fs::create_dir_all(left.join("files/target")).unwrap();
+    std::fs::write(left.join("files/target/out.bin"), b"theirs\n").unwrap();
+    let refused = recover(&Arc::new(t.repo())).unwrap_err().to_string();
+    assert!(refused.contains("its journal is gone"), "{refused}");
+    assert_eq!(
+        std::fs::read(left.join("files/target/out.bin")).unwrap(),
+        b"theirs\n"
+    );
+    assert_eq!(status(&t), before);
+}
+
 /// **A clean checkout is put back on its `HEAD`; a detached one goes back
 /// detached at its commit.**
 #[test]
