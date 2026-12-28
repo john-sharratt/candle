@@ -805,6 +805,7 @@ async fn a_members_jobs_reach_an_agent_through_the_gateway() {
     let need = Need {
         repo: "r".into(),
         toolchain: None,
+        workspace: None,
         push: false,
     };
     until("the lineage claimed by the agent", || {

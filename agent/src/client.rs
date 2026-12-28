@@ -27,7 +27,7 @@ use axum::body::{Body, Bytes};
 use axum::http::{header, Method, Request, StatusCode};
 use cluster::gateway::{
     state_name, AgentRepo, AgentRow, AGENTS_PATH, LINEAGE_HEADER, NODE_HEADER, PUSH_HEADER,
-    REPO_HEADER, TOOLCHAIN_HEADER,
+    REPO_HEADER, TOOLCHAIN_HEADER, WORKSPACE_HEADER,
 };
 use cluster::log_read::{LogAsk, LogRead};
 use cluster::member::AppMember;
@@ -116,9 +116,21 @@ struct Call<'a> {
     lineage: Option<&'a str>,
     repo: Option<&'a str>,
     toolchain: Option<&'a str>,
+    workspace: Option<&'a str>,
     push: bool,
     /// The world's lights a show is about ([`LIGHTS_HEADER`]).
     lights: Option<&'a str>,
+}
+
+/// The workspace of its own a build's `args` name, by the folder its manifest
+/// is in: `zenj` of `--manifest-path zenj/Cargo.toml`.
+fn workspace_of(args: &[String]) -> Option<&str> {
+    let at = args.iter().position(|a| a == "--manifest-path");
+    let after = at.and_then(|i| args.get(i + 1)).map(String::as_str);
+    let joined = || args.iter().find_map(|a| a.strip_prefix("--manifest-path="));
+    let folder = after.or_else(joined)?.strip_suffix("Cargo.toml")?;
+    let folder = folder.trim_start_matches("./").trim_end_matches(['/', '\\']);
+    (!folder.is_empty()).then_some(folder)
 }
 
 impl Agents {
@@ -180,6 +192,7 @@ impl Agents {
             (LINEAGE_HEADER, call.lineage.map(str::to_string)),
             (REPO_HEADER, call.repo.map(str::to_string)),
             (TOOLCHAIN_HEADER, call.toolchain.map(str::to_string)),
+            (WORKSPACE_HEADER, call.workspace.map(str::to_string)),
             (PUSH_HEADER, call.push.then(|| "1".to_string())),
             (LIGHTS_HEADER, call.lights.map(str::to_string)),
         ];
@@ -226,6 +239,7 @@ impl Agents {
             lineage: Some(lineage),
             repo: Some(&job.repo),
             toolchain: Some(&job.program),
+            workspace: workspace_of(&job.args),
             push: false,
             lights: None,
         })
@@ -331,6 +345,7 @@ impl Agents {
                 lineage: None,
                 repo: None,
                 toolchain: None,
+                workspace: None,
                 push: false,
                 lights: None,
             })
@@ -368,6 +383,7 @@ impl Agents {
                 lineage: Some(&key),
                 repo: None,
                 toolchain: None,
+                workspace: None,
                 push: false,
                 lights: Some(&key),
             })
@@ -455,6 +471,7 @@ impl Agents {
                     lineage: None,
                     repo: None,
                     toolchain: None,
+                    workspace: None,
                     push: false,
                     lights: None,
                 })
@@ -495,6 +512,7 @@ impl Agents {
                     lineage: None,
                     repo: None,
                     toolchain: None,
+                    workspace: None,
                     push: false,
                     lights: None,
                 })
@@ -522,6 +540,7 @@ impl Agents {
                         lineage: None,
                         repo: None,
                         toolchain: None,
+                        workspace: None,
                         push: false,
                         lights: None,
                     })
@@ -574,6 +593,7 @@ impl Agents {
                 lineage: None,
                 repo: None,
                 toolchain: None,
+                workspace: None,
                 push: false,
                 lights: None,
             })
@@ -605,6 +625,7 @@ impl Agents {
                 lineage: None,
                 repo: None,
                 toolchain: None,
+                workspace: None,
                 push: false,
                 lights: None,
             })
@@ -754,6 +775,7 @@ impl Agents {
                     lineage: None,
                     repo: Some(&job.repo),
                     toolchain: None,
+                    workspace: None,
                     push: true,
                     lights: None,
                 })
@@ -788,6 +810,7 @@ impl Agents {
                     lineage: None,
                     repo: Some(&job.repo),
                     toolchain: None,
+                    workspace: None,
                     push: false,
                     lights: None,
                 })
@@ -822,6 +845,7 @@ impl Agents {
                     lineage: None,
                     repo: Some(&job.repo),
                     toolchain: None,
+                    workspace: None,
                     push: false,
                     lights: None,
                 })
@@ -939,4 +963,24 @@ async fn run_in_process_after(
         view,
         log,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::workspace_of;
+
+    /// **A build of a workspace of its own says which**, however its manifest
+    /// is given; the repository's own is none.
+    #[test]
+    fn a_build_says_its_workspace() {
+        let of = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_string).collect();
+            workspace_of(&args).map(str::to_string)
+        };
+        let zenj = Some("zenj".to_string());
+        assert_eq!(of("build --manifest-path zenj/Cargo.toml -p zenj"), zenj);
+        assert_eq!(of("test --manifest-path=./zenj/Cargo.toml"), zenj);
+        assert_eq!(of("build --manifest-path Cargo.toml"), None);
+        assert_eq!(of("build -p web"), None);
+    }
 }

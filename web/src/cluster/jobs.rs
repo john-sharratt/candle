@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use cluster::gateway::{
     Choice, Need, AGENTS_PATH, LINEAGE_HEADER, NODE_HEADER, PUSH_HEADER, REPO_HEADER,
-    TOOLCHAIN_HEADER,
+    TOOLCHAIN_HEADER, WORKSPACE_HEADER,
 };
 use serde_json::json;
 
@@ -42,6 +42,7 @@ pub fn need_of(headers: &HeaderMap) -> Need {
     Need {
         repo: header(headers, REPO_HEADER).unwrap_or_default().to_string(),
         toolchain: header(headers, TOOLCHAIN_HEADER).map(str::to_string),
+        workspace: header(headers, WORKSPACE_HEADER).map(str::to_string),
         push: header(headers, PUSH_HEADER) == Some("1"),
     }
 }
@@ -129,6 +130,7 @@ mod tests {
         Need {
             repo: repo.into(),
             toolchain: toolchain.map(str::to_string),
+            workspace: None,
             push: false,
         }
     }
