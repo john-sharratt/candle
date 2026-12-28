@@ -294,8 +294,15 @@ impl Scheduler {
                         super::super::step_census::Activity::Device,
                         t_settle.elapsed(),
                     );
-                    for waiter in self.settle_waiters.drain(..) {
-                        let _ = waiter.send(report);
+                    match report {
+                        Some(report) => {
+                            for waiter in self.settle_waiters.drain(..) {
+                                let _ = waiter.send(report);
+                            }
+                        }
+                        // A request came first. What is left is still owed, and
+                        // so are the callers waiting on it.
+                        None => self.settle_owed = true,
                     }
                 }
                 // Nothing is in flight, so everything resident is permanent:

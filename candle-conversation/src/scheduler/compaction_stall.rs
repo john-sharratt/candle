@@ -26,6 +26,8 @@
 //! both kept a KV pass that could lower the frontier shut until unrelated churn freed
 //! a region.
 
+use std::time::Duration;
+
 /// Regions a pass must be able to recover before it is worth its copies: holes
 /// below the frontier plus, for the KV pools, arenas a pack would empty.
 ///
@@ -62,6 +64,12 @@ pub(super) enum FrontierPass {
 /// frontier is ample for the wave tier and the next claims.
 const CLEAR_SHARE: usize = 4;
 
+/// Free regions below the frontier that are a wide gap: 2 GiB.
+const WIDE_GAP: usize = 128;
+
+/// The least time between passes run only because the gap is wide.
+const EASY_INTERVAL: Duration = Duration::from_secs(4);
+
 impl PoolShape {
     /// Free regions stranded below the frontier.
     pub fn holes(&self) -> usize {
@@ -80,6 +88,19 @@ impl PoolShape {
     /// codebase tour ran 71 passes over 9.4 s of its 205 for ground nobody took.
     pub fn frontier_is_wanted(&self, total: usize, zone_full: bool) -> bool {
         !zone_full || total.saturating_sub(self.frontier) * CLEAR_SHARE < total
+    }
+
+    /// Whether the gap below the frontier is wide enough to be worth a pass that
+    /// nothing asks for ([`Self::frontier_is_wanted`]), the last pass having ended
+    /// `since_last` ago (`None` before the first).
+    ///
+    /// **Ground nobody takes now is what the next rush meets.** A tenant that
+    /// cannot move, landing above a wide gap, holds the weight side off all of it.
+    /// So the gap is closed a pass at a time while work runs — one every
+    /// [`EASY_INTERVAL`], which the forwards beside it do not feel — and whole once
+    /// it stops (`settle`).
+    pub fn gap_is_worth_an_easy_pass(&self, since_last: Option<Duration>) -> bool {
+        self.holes() >= WIDE_GAP && since_last.is_none_or(|t| t >= EASY_INTERVAL)
     }
 
     /// The pass that could lower this frontier, given `kv_top`, the highest region
@@ -275,6 +296,24 @@ mod tests {
         assert!(at(1_501).frontier_is_wanted(2_000, true));
         assert!(at(2_000).frontier_is_wanted(2_000, true));
         assert!(at(1_200).frontier_is_wanted(2_000, false));
+    }
+
+    /// **A wide gap is closed at an easy pace, a narrow one is left.** 128 regions
+    /// is wide; 127 is not, however long since the last pass.
+    #[test]
+    fn a_wide_gap_earns_a_pass_every_four_seconds() {
+        let holes = |n: usize| PoolShape {
+            live: 1_000,
+            frontier: 1_000 + n,
+            sparse: 0,
+            tenant_sparse: 0,
+        };
+        let after = |ms| Some(Duration::from_millis(ms));
+        assert!(holes(128).gap_is_worth_an_easy_pass(None));
+        assert!(holes(128).gap_is_worth_an_easy_pass(after(4_000)));
+        assert!(!holes(128).gap_is_worth_an_easy_pass(after(3_999)));
+        assert!(!holes(127).gap_is_worth_an_easy_pass(None));
+        assert!(!holes(127).gap_is_worth_an_easy_pass(after(60_000)));
     }
 
     /// A KV arena at the frontier with enough air is the KV pass's; one with too

@@ -453,6 +453,15 @@ it, and still gates it, is `candle-conversation/examples/kv_fragmentation.rs`.
   (`PoolShape::frontier_is_wanted`). On BlackWorld (2026-12-23) a codebase tour ran 71
   passes, 9.4 s of its 205, for ground nobody took. Relief and a refused tier, which
   are short of ground, pack as before.
+- **A wide gap is closed all the same, at a pace nothing feels.** Ground nobody takes
+  now is what the next rush meets: a tenant that cannot move, landing above it, holds
+  the weight side off all of it. After a rush of 32 conversations (BlackWorld,
+  2026-12-28) every expert was resident again with 14 GB live under a frontier of
+  22.6 GB, and there it stood. So with 2 GiB or more free below the frontier the wave
+  loop runs one pass every four seconds (`PoolShape::gap_is_worth_an_easy_pass`), and an
+  idle settle packs until no pass can lower it, whether or not the zone can grow. The
+  settle's passes move four times the gallery pages of the wave loop's, and it stops
+  after the pass in which a request arrives, to go on when the scheduler is next idle.
 - **And not again over ground the last pass could not improve.** A pass — either
   kind — that ends with the frontier where it began holds the gate shut until
   something is freed beneath the frontier: a new hole, or an arena gone sparser

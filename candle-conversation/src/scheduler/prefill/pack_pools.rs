@@ -18,6 +18,16 @@ pub(in super::super) const KV_POOLS: &str = "the KV pools";
 /// [`Scheduler::frontier_holder`]'s answer when held ground stands on it.
 pub(in super::super) const HELD_GROUND: &str = "held ground";
 
+/// Gallery pages a pass between two forwards may move: a region or two, for some
+/// 30 ms of copies.
+pub(in super::super) const GALLERY_MOVES_BESIDE_WORK: usize = 4096;
+
+/// Gallery pages a pass of an idle settle may move. The gallery is thousands of
+/// these passes' worth of pages on a card that holds a whole knowledge base, and
+/// with no forward beside it the only wait a pass makes is a request's that
+/// arrives during it.
+pub(in super::super) const GALLERY_MOVES_IDLE: usize = 4 * GALLERY_MOVES_BESIDE_WORK;
+
 /// What a KV pack is for, which decides when one is worth running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in super::super) enum PackGoal {
@@ -160,7 +170,9 @@ impl Scheduler {
                 Some((_, FrontierPass::Kv)) => {
                     self.pack_until_settled(PackGoal::Frontier);
                 }
-                Some((shape, FrontierPass::SpanTenants)) => self.pack_span_tenants_judged(shape),
+                Some((shape, FrontierPass::SpanTenants)) => {
+                    self.pack_span_tenants_judged(shape, GALLERY_MOVES_BESIDE_WORK)
+                }
                 None => break,
             }
             if gap(self) <= now {
@@ -281,7 +293,7 @@ impl Scheduler {
             None => 0,
             Some((shape, FrontierPass::SpanTenants)) => {
                 let t = Instant::now();
-                self.pack_span_tenants_judged(shape);
+                self.pack_span_tenants_judged(shape, GALLERY_MOVES_BESIDE_WORK);
                 self.wave_stats.compaction_split.tenants(t.elapsed());
                 0
             }
@@ -294,10 +306,12 @@ impl Scheduler {
         }
     }
 
-    /// Whether anything would take the ground a lower frontier opens
-    /// ([`PoolShape::frontier_is_wanted`]): what the wave loop's routine pass
-    /// runs for, and an idle settle's. Relief and a refused tier, which are
-    /// short of ground, do not ask.
+    /// Whether the wave loop's routine pass is worth running: something would take
+    /// the ground a lower frontier opens ([`PoolShape::frontier_is_wanted`]), or the
+    /// gap below it is wide and no pass has run for a while
+    /// ([`PoolShape::gap_is_worth_an_easy_pass`]). Relief and a refused tier, which
+    /// are short of ground, do not ask; nor does an idle settle, which holds up no
+    /// forward.
     ///
     /// **The zone's extent is read as the pipeline thread last published it.**
     /// This is asked on every iteration of the wave loop, and the settled read
@@ -317,6 +331,7 @@ impl Scheduler {
             tenant_sparse: 0,
         };
         shape.frontier_is_wanted(stats.total, zone_full)
+            || shape.gap_is_worth_an_easy_pass(self.last_kv_compaction.map(|t| t.elapsed()))
     }
 
     /// The pass that could lower the frontier now, and the pools' shape it would
@@ -393,8 +408,14 @@ impl Scheduler {
     /// [`Self::compact_span_tenants`], judged like a KV pass: one that left the
     /// frontier where it found it stalls the gate on `shape` until something is freed
     /// beneath it, so a tenant that cannot move is not asked again every wave.
-    pub(in super::super) fn pack_span_tenants_judged(&mut self, shape: PoolShape) {
-        self.compact_span_tenants();
+    ///
+    /// `gallery_moves` is the most gallery pages the pass may move.
+    pub(in super::super) fn pack_span_tenants_judged(
+        &mut self,
+        shape: PoolShape,
+        gallery_moves: usize,
+    ) {
+        self.compact_span_tenants(gallery_moves);
         let t_judge = Instant::now();
         let after = self
             .session
@@ -433,21 +454,12 @@ impl Scheduler {
     /// Qwen3.8-Flash-Next, moving hundreds of states a time for a region or none, beside
     /// forwards already slowed by streamed experts — and the probe's efficiency gate
     /// fell from 98–99% to 76–87%.
-    pub(in super::super) fn compact_span_tenants(&mut self) {
+    pub(in super::super) fn compact_span_tenants(&mut self, gallery_moves: usize) {
         /// Layer states one recurrent pass may move. Each is one device copy of a few
         /// MiB, so this bounds the pass at a few hundred MiB of copy — well under the
         /// KV pass's budget — while letting a badly scattered arena set converge in a
         /// handful of passes.
         const MAX_STATE_MOVES: usize = 256;
-
-        /// Gallery pages a single pass may move.
-        ///
-        /// A page is 6 KiB against a recurrent state block's 3 MiB, so this is a
-        /// budget in the same class of copy — ~24 MiB — while being enough moves
-        /// that a badly scattered gallery converges in a handful of passes rather
-        /// than hundreds. The gallery's own ceiling is 512 MiB, or ~87k pages, so
-        /// this is deliberately a fraction of the worst case.
-        const MAX_GALLERY_MOVES: usize = 4096;
 
         /// Creep residual blocks a single pass may move. A block is up to a
         /// region of whole rows, so this is up to 256 MiB of copy — the same
@@ -546,7 +558,7 @@ impl Scheduler {
             let t_gallery = Instant::now();
             let gallery = {
                 let _g = super::super::profile::span("compact:gallery");
-                arena.compact(MAX_GALLERY_MOVES)
+                arena.compact(gallery_moves)
             };
             self.wave_stats
                 .compaction_split
