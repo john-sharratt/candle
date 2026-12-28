@@ -45,7 +45,7 @@ pub(super) mod setpoint_tests {
 
 #[cfg(test)]
 pub(super) mod settle_passes_tests {
-    use super::{settle_passes, PackPass};
+    use super::{settle_passes, settle_until, PackPass};
 
     fn run(passes: &[Option<PackPass>]) -> (usize, usize) {
         let mut it = passes.iter().copied();
@@ -97,6 +97,24 @@ pub(super) mod settle_passes_tests {
             gained: false,
         });
         assert_eq!(run(&[capped(9), churn, capped(30)]), (9 + 22, 2));
+    }
+
+    /// **Packing for a shortfall stops once it is met**: 48 wanted, passes of 8,
+    /// 40 and 60 to run, and the third is left.
+    #[test]
+    fn a_shortfall_met_ends_it() {
+        let mut free = 0;
+        let mut passes = [8, 40, 60].into_iter();
+        let released = settle_until(
+            &mut free,
+            |free| {
+                let p = passes.next().and_then(capped);
+                *free += p.map_or(0, |p| p.released);
+                p
+            },
+            |free| *free >= 48,
+        );
+        assert_eq!((released, passes.len()), (48, 1));
     }
 
     /// Turned away by a forward or a migrate: nothing more to do now.

@@ -23,7 +23,8 @@
 //! The phases run on a thread of their own, a turn's one at a time: only
 //! their launches go to the wave thread ([`RemotePhases`]), so a widening
 //! holds the decodes for its three launches and not for its pool, its exact
-//! matches or its placement.
+//! matches or its placement. The windows that come due while a search runs
+//! share the next one's launches (`widen_batch`).
 //!
 //! [`Conversation::widen_files`]: crate::projection::Conversation::widen_files
 
@@ -31,6 +32,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use super::widen_batch::{widen_together, Finish, Window, TOGETHER};
 use super::*;
 use crate::files::experience_table::reading_of;
 use crate::persistence::identity::now_ms;
@@ -197,21 +199,12 @@ impl Scheduler {
             .files_set_of(target)
             .map(|set| (reading_of(set), set.standing()))
             .unwrap_or_default();
-        let projection = Arc::clone(&policy.projection);
-        let spawned = std::thread::Builder::new()
-            .name("reasoning-widen".into())
-            .spawn(move || {
+        let t = Instant::now();
+        let substrate = conversation.clone();
+        let finish: Finish = Box::new(move |widened, together| {
                 // Held to the end of the window's work, and dropped with the
-                // closure where the thread does not start.
+                // closure where nothing runs it.
                 let _running = running;
-                let t = Instant::now();
-                let widened = conversation.widen_files(
-                    projection.schema(),
-                    target,
-                    window,
-                    params,
-                    &RemotePhases(&tx),
-                );
                 match widened {
                     Ok(w) => {
                         // What the window ranked, pending on the slot until the
@@ -227,10 +220,13 @@ impl Scheduler {
                         tracing::info!(
                             target: "candle_conversation::provenance",
                             decoded,
+                            together,
                             files = w.choice.files.len(),
                             joined = w.joined.len(),
                             ms = t.elapsed().as_millis() as u64,
                             lock_ms = w.choice.timings.lock_ms as u64,
+                            reverse_ms = w.choice.timings.reverse_ms as u64,
+                            index_ms = w.choice.timings.index_ms as u64,
                             placed = %w.choice.files.join(" "),
                             "a reasoning window widened the knowledge base by the three phases"
                         )
@@ -242,6 +238,22 @@ impl Scheduler {
                         "a reasoning window could not widen the knowledge base"
                     ),
                 }
+            });
+        let Some(runner) = self.widenings.push(Window {
+            conversation: substrate,
+            projection: Arc::clone(&policy.projection),
+            target,
+            captured: window,
+            finish,
+        }) else {
+            return;
+        };
+        let spawned = std::thread::Builder::new()
+            .name("reasoning-widen".into())
+            .spawn(move || {
+                runner.run(TOGETHER, |batch| {
+                    widen_together(batch, params, &RemotePhases(&tx))
+                })
             });
         if let Err(e) = spawned {
             tracing::warn!(error = %e, "reasoning window: its thread could not start");

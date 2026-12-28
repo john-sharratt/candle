@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 
+use super::by_substrate::by_substrate;
 use super::*;
 use crate::projection::{Builder, Conversation, TimelineId};
 use crate::provenance::sig_v2::{active_params, SigParams};
@@ -89,31 +90,21 @@ fn choose(
     params: &SigParams,
     launches: &RemotePhases<'_>,
 ) -> Vec<Result<FilesChoice, ConversationError>> {
-    let mut out: Vec<Option<Result<FilesChoice, ConversationError>>> =
-        asked.iter().map(|_| None).collect();
-    let mut left: Vec<(usize, Asked)> = asked.into_iter().enumerate().collect();
-    while let Some((_, first)) = left.first() {
-        let conversation = first.conversation.clone();
-        let (own, others): (Vec<_>, Vec<_>) = left
-            .into_iter()
-            .partition(|(_, a)| a.conversation.same_substrate(&conversation));
-        left = others;
-        let questions: Vec<Question<'_>> = own
-            .iter()
-            .map(|(_, a)| Question {
-                schema: a.projection.schema(),
-                target: a.target,
-                captured: a.captured.clone(),
-            })
-            .collect();
-        let chosen = conversation.choose_files(&questions, params, launches);
-        for ((i, _), c) in own.iter().zip(chosen) {
-            out[*i] = Some(c);
-        }
-    }
-    out.into_iter()
-        .map(|c| c.expect("every question is of one substrate"))
-        .collect()
+    by_substrate(
+        &asked,
+        |a| &a.conversation,
+        |conversation, own| {
+            let questions: Vec<Question<'_>> = own
+                .iter()
+                .map(|a| Question {
+                    schema: a.projection.schema(),
+                    target: a.target,
+                    captured: a.captured.clone(),
+                })
+                .collect();
+            conversation.choose_files(&questions, params, launches)
+        },
+    )
 }
 
 impl Scheduler {
