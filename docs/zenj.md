@@ -1604,7 +1604,7 @@ choice made at the time.
 A television too far from BlackWorld to cable is cabled to another machine, which runs
 `zenj follow zenj/follow.yaml`: ZenJ's screens and nothing else of it. No picture crosses the network.
 ZenJ serves what its own scenes are drawn from on `GET /v1/zenj/follow` (`follow/feed.rs`), a line of
-JSON about 30 times a second: the decks as read, the mixer, what the overlay says, the night's time,
+JSON 125 times a second: the decks as read, the mixer, what the overlay says, the night's time,
 and each track's sound and sections once as a deck loads it (`follow/frame.rs`). The follower draws the
 scenes with its own card, so they are as sharp as ZenJ's own and lead by that television's `latency_ms`.
 

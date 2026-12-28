@@ -25,9 +25,9 @@ use crate::mixer::Mixer;
 use crate::music::TrackId;
 use crate::visual::playing::Playing;
 
-/// How often a frame is sent: a hand on the mixer is seen within two of a
-/// screen's own.
-const EVERY: Duration = Duration::from_millis(33);
+/// How often a frame is sent: twice for each a screen draws at 60 a second, so
+/// a hand on the mixer is seen in the next one drawn.
+const EVERY: Duration = Duration::from_millis(8);
 
 /// What frames are made of.
 #[derive(Clone)]
