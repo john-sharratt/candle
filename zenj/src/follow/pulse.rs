@@ -6,14 +6,13 @@
 //! from them.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
-use tokio::net::UdpSocket;
-use tokio::time::{interval, MissedTickBehavior};
 
 use super::feed::Feed;
 use crate::clock;
@@ -108,15 +107,17 @@ pub fn of_the_house(to: SocketAddr) -> bool {
 pub type Followers = Arc<Mutex<HashMap<SocketAddr, u64>>>;
 
 /// Send `feed`'s pulses to `to` as connection `run`, for as long as `held` is
-/// held and [`AFTER`] it; where they come from.
-pub async fn send(
+/// held and [`AFTER`] it; where they come from. On a thread of its own, whose
+/// sleep is to the millisecond: the runtime's is to Windows' tick of sixteen.
+pub fn send(
     feed: Arc<Feed>,
     to: SocketAddr,
     run: u64,
     held: Weak<()>,
 ) -> std::io::Result<SocketAddr> {
-    let socket = UdpSocket::bind("0.0.0.0:0").await?;
-    socket.connect(to).await?;
+    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    socket.connect(to)?;
+    socket.set_nonblocking(true)?;
     let from = socket.local_addr()?;
     let followers = feed.followers.clone();
     let of = move || {
@@ -130,22 +131,19 @@ pub async fn send(
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .insert(to, run);
-    tokio::spawn(async move {
-        let mut tick = interval(EVERY);
-        tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let pulses = thread::Builder::new().name("zenj-pulses".into());
+    pulses.spawn(move || {
         let mut last_held = Instant::now();
         while of() == Some(run) && last_held.elapsed() < AFTER {
-            tick.tick().await;
+            thread::sleep(EVERY);
             if held.strong_count() > 0 {
                 last_held = Instant::now();
             }
             let p = Pulse::of(run, feed.n(), &feed.snapshot.load(), &feed.mixer.load());
             // One the network will not take now is as one lost.
-            let _ = socket
-                .send(&serde_json::to_vec(&p).unwrap_or_default())
-                .await;
+            let _ = socket.send(&serde_json::to_vec(&p).unwrap_or_default());
         }
-    });
+    })?;
     Ok(from)
 }
 
