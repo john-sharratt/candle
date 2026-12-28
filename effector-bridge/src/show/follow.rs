@@ -6,8 +6,11 @@
 //!   another moves it every few seconds: the look playing goes on from where
 //!   its section began, at the new tempo, with no second transition. What the
 //!   hands put over it (`react`) stands.
-//! - **Another track, or a jump**: the section landed in begins on the beat
-//!   playing, handed to by its own transition. A build landed in part way
+//! - **Another track**: its colours cross the floor from the west over the one
+//!   before, two bars of it, from the beat playing — unless it lands in a drop,
+//!   which has its own transition.
+//! - **A jump**: the section landed in begins on the beat playing, handed to
+//!   by its own transition. A build landed in part way
 //!   keeps its own first beat, so its dark bar is still the one before the
 //!   drop.
 
@@ -15,7 +18,11 @@ use super::arrange::{arrange, Planned, SongMap};
 use super::conductor::When;
 use super::light::Light;
 use super::timeline::Timeline;
+use super::transition::Transition;
 
+/// How many beats one track's colours take to cross the floor over
+/// another's.
+const CROSSES: f64 = 8.0;
 /// How many beats a track may stand from where it was and still be playing
 /// on, not jumped.
 const SAME_PLACE: f64 = 1.0;
@@ -63,7 +70,16 @@ pub fn light(
                 false => first,
             };
             t.clear_from(on);
-            t.put(on, p, lights)?;
+            let another = was.is_some_and(|w| w.track != map.track);
+            let eases = matches!(p.transition, Transition::Fade(_));
+            let ask = Planned {
+                transition: match another && eases {
+                    true => Transition::Sweep(CROSSES),
+                    false => p.transition,
+                },
+                ..p.clone()
+            };
+            t.put(on, &ask, lights)?;
         } else if t.playing(now) == Some(p.name.as_str()) {
             t.let_go(now);
             t.clear_from(first);
@@ -133,18 +149,18 @@ mod tests {
         assert_eq!(first, 98_000.0, "4 beats of 500 ms before");
         light(&mut t, &now, Some(&was), 100_000.0, &square()).unwrap();
         let (after, first, how) = playing(&t);
-        assert_eq!((after, how), (name, Transition::Hit));
+        assert_eq!((after, how), (name, Transition::Cut));
         assert!((first - 98_080.0).abs() < 1e-6, "4 beats of 480 ms before");
-        let hits: Vec<f64> = t
+        let looks: Vec<f64> = t
             .cues()
             .iter()
-            .filter(|c| c.transition == Transition::Hit && c.start > 90_000.0)
+            .filter(|c| c.repeat && (90_000.0..140_000.0).contains(&c.start))
             .map(|c| c.start.round())
             .collect();
         assert_eq!(
-            hits,
+            looks,
             [98_080.0, 113_440.0, 128_800.0],
-            "a hit a phrase, once"
+            "a look a phrase, once"
         );
         assert!(begins(&t, 144_160.0), "the outro moves with it");
     }
@@ -168,8 +184,8 @@ mod tests {
         assert!(begins(&t, 144_160.0), "the outro moves with it");
     }
 
-    /// **Another track begins on the beat playing, by its own transition**,
-    /// over the one before.
+    /// **Another track begins on the beat playing**: into a drop by its own
+    /// transition, anywhere quieter across the floor over the one before.
     #[test]
     fn another_track_begins_on_the_beat() {
         let mut t = Timeline::default();
@@ -177,8 +193,13 @@ mod tests {
         light(&mut t, &was, None, 60_000.0, &square()).unwrap();
         light(&mut t, &map(120.0, "b"), Some(&was), 100_200.0, &square()).unwrap();
         let c = &t.cues()[t.current(100_200.0).unwrap()];
-        assert_eq!((c.start, c.transition), (100_000.0, Transition::Hit));
+        assert_eq!((c.start, c.transition), (100_000.0, Transition::Cut));
         assert_eq!(t.cues()[t.current(99_999.0).unwrap()].start, 98_000.0);
+        let mut quiet = map(120.0, "c");
+        quiet.sections.remove(1);
+        light(&mut t, &quiet, Some(&was), 100_200.0, &square()).unwrap();
+        let c = &t.cues()[t.current(100_200.0).unwrap()];
+        assert_eq!((c.start, c.transition), (100_000.0, Transition::Sweep(8.0)));
     }
 
     /// **A track not yet begun waits for its first beat.**

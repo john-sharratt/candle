@@ -820,6 +820,7 @@ mod tests {
                 "lights_mood",
                 "lights_follow",
                 "lights_library",
+                "lights_scenario",
                 "lights_day",
                 "lights_schedule",
                 "lights_schedule_set",

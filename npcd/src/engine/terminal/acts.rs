@@ -306,12 +306,16 @@ pub const LIGHTS_PLAY: Tool = Tool {
                   queued after it — once or repeating, handed to by its transition; every light \
                   goes back to how it was when the show ends. A score is a phrase a line: its \
                   length (`4 bars`, `2 beats`, `1/4 beat`), a colon, and layers joined by `+`, \
-                  which add. `tempo N` sets the beats a minute (128); `--` begins a comment. \
+                  which add. `tempo N` sets the beats a minute (128); `turned` turns every direction round; `--` begins a comment. \
                   Layers: `wash C`; `beam C` round the room (`width` degrees 30, `turn` beats a \
                   turn 4, `from` degrees, `back` anticlockwise, `accel` doubling each bar); \
                   `counter C`, two beams each way, C and its complement (`width`, `turn`); \
                   `tide C` from the glass to the far end and back (`width` 0.2, `over` beats \
                   4); `call C C …`, the tracks lit in turn (`every` beats 1); `meet C C`, two zones crossing the tracks through each other (`over` beats 4); \
+                  `chase C`, a light running down each row (`every` beats a light 1/2, `width` its tail 1; \
+                  `back`, `bounce`, `outward`, `inward`; `build` stays lit, `gap` a dark one down a \
+                  lit row, `cross` neighbouring rows opposed, `canon` row after row); `alternate C [C]`, \
+                  neighbours taking turns (`every` 1, `cross`); \
                   `orbit C`, comets running light to light round the house (`turn` beats a lap 4, \
                   `count` 1, `width` the tail's share of the lap 0.3, `back`, `accel`); `half C [C]`, \
                   half the house lit and the other dark (`from` degrees the lit side is toward, 90; \
@@ -324,7 +328,7 @@ pub const LIGHTS_PLAY: Tool = Tool {
                   (`turn`); `strobe C` (`every` 1/4); `black`; `hit`, every light full white at \
                   once; `handback`, the lights given back in turn. Any layer takes `@L` \
                   brightness 0–1 or `@A>B` across the phrase, `kick K` (full on each beat's \
-                  first sixteenth, K after) `on <track or light>` and `zone N`, the Nth track alone. A colour is red orange \
+                  first sixteenth, K after), `snare K` (beats two and four) or `hat K` (the half beats), `on <track or light>` and `zone N`, the Nth track alone. A colour is red orange \
                   amber yellow lime green cyan blue violet purple magenta pink white black, \
                   `#rrggbb` or `hue:N`, and `A>B` fades across the phrase. Use for: a show, a \
                   disco, the room dancing. Triggered by: \"put on a light show\", \"disco\", \
@@ -372,7 +376,7 @@ pub const LIGHTS_PLAY: Tool = Tool {
             name: "transition",
             ty: "string",
             required: false,
-            description: "How it takes over: cut, fade N (beats), black N, or hit. A fade of 2 \
+            description: "How it takes over: cut, fade N (beats), black N, hit, or sweep N (across the floor). A fade of 2 \
                           when not said.",
         },
     ],
@@ -511,6 +515,39 @@ pub const LIGHTS_LIBRARY: Tool = bare!(
     "You want a look for a chorus and do not know which scripts there are.",
     "The library is written to how the room is lit; reading it is how to choose from it."
 );
+
+pub const LIGHTS_SCENARIO: Tool = Tool {
+    name: "lights_scenario",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "Try the light show with no music playing: one short scenario at a time — a \
+                  drop, a slow song, one song handing over to the next — over what plays, the \
+                  room going back when it ends. Without a name, list them. Triggered by: \
+                  \"let's test the light effects\", \"show me the big drop\".",
+    params: &[
+        Param {
+            name: "name",
+            ty: "string",
+            required: false,
+            description: "The scenario to play; every one is listed when not said.",
+        },
+        Param {
+            name: "repeat",
+            ty: "boolean",
+            required: false,
+            description: "Whether it goes round again until `lights_stop`, for half an hour at \
+                          most (once when not said).",
+        },
+    ],
+    examples: &[Example {
+        situation: "John is in the room and wants to judge what a drop looks like.",
+        call: r#"{"name":"big-drop"}"#,
+        because: "It plays the whole moment, and says what to watch for, so he can say what \
+                  worked.",
+    }],
+};
 
 pub const LIGHTS_DAY: Tool = Tool {
     name: "lights_day",
@@ -1013,6 +1050,7 @@ pub const LIGHTS_ACTS: &[&str] = &[
     "lights_mood",
     "lights_follow",
     "lights_library",
+    "lights_scenario",
     "lights_day",
     "lights_schedule",
     "lights_schedule_set",
@@ -1071,6 +1109,7 @@ pub const TERMINAL_ACTS: &[Tool] = &[
     LIGHTS_MOOD,
     LIGHTS_FOLLOW,
     LIGHTS_LIBRARY,
+    LIGHTS_SCENARIO,
     LIGHTS_DAY,
     LIGHTS_SCHEDULE,
     LIGHTS_SCHEDULE_SET,

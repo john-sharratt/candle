@@ -34,11 +34,13 @@
 //! | `half <colour> [<colour>]` | the half of the house toward `from` degrees (90, the east) lit, the other dark; `every` beats it changes sides, in the second colour if there is one, and with `turn` the line between them turns, once in so many beats |
 //! | `wave <colour>` | a front of light crossing the floor toward `from` degrees (90), dark before and behind it; `width` of the way (0.3), `over` beats a crossing (4) |
 //! | `ripple <colour>` | a ring of light from the middle of the house out, or `back`, from its edges in; `width` (0.35), `over` (4) |
+//! | `chase <colour>` | a light running down each track, all of them in step; `every` beats a light (1/2), `width` the steps its tail dies in (1); `back`, `bounce`, `outward` from the middle, `inward` to it; `build` keeps what it has reached lit, `gap` runs a dark light down a lit track, `cross` turns every other track against its neighbour, `canon` begins each track a step after the last |
+//! | `alternate <colour> [<colour>]` | neighbours down each track taking turns, the others in the second colour or dark; `every` beats (1), `cross` |
 //! | `twinkle <colour>` | lights glinting by themselves and dying away; `share` of them at once (0.25), `every` beats (1) |
 //! | `fill <colour>` | the house filling a light at a time round the loop across the phrase, or `back`, emptying |
 //! | `breathe <colour>` | every light swelling and falling; `over` beats a breath (8) |
 //! | `spectrum` | the colour wheel laid round the room, turning; `turn` (4) |
-//! | `strobe <colour>` | the colour and black in turn; `every` beats (1/4) |
+//! | `strobe <colour>` | the colour lit for `every` beats (1/4) and black for as long, held to four flashes a second whatever the tempo |
 //! | `black` | nothing |
 //! | `hit` | every light full white, sent at once and again |
 //! | `handback` | every light back to what it showed before the show, in turn round the room |
@@ -46,14 +48,21 @@
 //!
 //! **Every layer also takes** `@L` — its brightness, 0 to 1, or `@A>B` rising
 //! or falling across the phrase — `kick K`, full on each beat's first
-//! sixteenth and `K` of it for the rest, `on <track or light>`, to draw
+//! sixteenth and `K` of it for the rest, `snare K`, the same on the second and
+//! fourth beats alone, `hat K`, on the half beats, `on <track or light>`, to draw
 //! only there, and `zone N`, to draw only on the room's `N`th track, counted
 //! round again in a room with fewer: how a script written for no one room gives
 //! each part of it something of its own, and leaves the rest dark. **A colour** is a name (`red orange amber yellow lime green
 //! cyan blue violet purple magenta pink white black`), `#rrggbb` or
 //! `hue:<degrees>`, and `A>B` fades from one to the other across the phrase.
 
+//!
+//! A line reading `turned` turns the whole score round: what goes clockwise,
+//! down a track or toward a bearing goes the other way. What opens still
+//! opens, and what closes still closes.
+
 use super::colour::Glow;
+use super::pattern::line::Way;
 
 /// The tempo a score that names none plays at.
 pub const TEMPO: f64 = 128.0;
@@ -151,6 +160,22 @@ pub enum Kind {
         share: f64,
         every: f64,
     },
+    /// What runs down every track.
+    Chase {
+        every: f64,
+        way: Way,
+        tail: f64,
+        build: bool,
+        gap: bool,
+        cross: bool,
+        canon: bool,
+    },
+    /// Neighbours down every track taking turns.
+    Alternate {
+        other: Option<Glow>,
+        every: f64,
+        cross: bool,
+    },
     /// The lap filling light by light across the phrase.
     Fill {
         back: bool,
@@ -178,14 +203,47 @@ pub const WARMEST: f64 = 2200.0;
 /// The coolest white a bulb's own white makes.
 pub const COOLEST: f64 = 6500.0;
 
+/// What of the beat a layer is full on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    /// Every beat.
+    Kick,
+    /// The second and fourth beats of the bar.
+    Snare,
+    /// Half way between the beats.
+    Hat,
+}
+
+impl Hit {
+    /// Whether it falls on the sixteenth `b` beats in.
+    pub fn falls(self, b: f64) -> bool {
+        let (every, at) = match self {
+            Hit::Kick => (1.0, 0.0),
+            Hit::Snare => (2.0, 1.0),
+            Hit::Hat => (1.0, 0.5),
+        };
+        (at..at + 0.25).contains(&b.rem_euclid(every))
+    }
+
+    fn parse(s: &str) -> Option<Hit> {
+        Some(match s {
+            "kick" => Hit::Kick,
+            "snare" => Hit::Snare,
+            "hat" => Hit::Hat,
+            _ => return None,
+        })
+    }
+}
+
 /// One layer of a phrase.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layer {
     pub kind: Kind,
     pub colour: Across<Glow>,
     pub level: Across<f64>,
-    /// What of it shows off each beat's first sixteenth, `None` for all of it.
-    pub kick: Option<f64>,
+    /// What it is full on, and what of it shows the rest of the time; `None`
+    /// for all of it always.
+    pub hit: Option<(Hit, f64)>,
     /// The track or the light it alone draws on.
     pub on: Option<String>,
     /// The track it alone draws on, by its place among the room's, from 1.
@@ -203,6 +261,8 @@ pub struct Phrase {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Score {
     pub tempo: f64,
+    /// Whether everything with a direction goes the other way.
+    pub turned: bool,
     pub phrases: Vec<Phrase>,
 }
 
@@ -278,7 +338,7 @@ fn layer(text: &str) -> Result<Layer, String> {
         kind: Kind::Black,
         colour: Across::steady(Glow::WHITE),
         level: Across::steady(1.0),
-        kick: None,
+        hit: None,
         on: None,
         zone: None,
     };
@@ -294,14 +354,16 @@ fn layer(text: &str) -> Result<Layer, String> {
                 let n = it.next().and_then(|n| n.parse().ok()).filter(|n| *n > 0);
                 l.zone = Some(n.ok_or("`zone` is followed by no number from 1")?);
             }
-            "width" | "turn" | "from" | "over" | "every" | "kick" | "count" | "share" => {
+            "width" | "turn" | "from" | "over" | "every" | "kick" | "snare" | "hat" | "count"
+            | "share" => {
                 let v = it
                     .next()
                     .and_then(number)
                     .ok_or_else(|| format!("`{w}` is followed by no number"))?;
                 named.push((w, v));
             }
-            "back" | "accel" => flags.push(w),
+            "back" | "accel" | "bounce" | "outward" | "inward" | "build" | "gap" | "cross"
+            | "canon" => flags.push(w),
             _ if is_colour(w) => colours.push(across(w, colour)?),
             _ => return Err(format!("`{w}` means nothing to `{name}`")),
         }
@@ -313,32 +375,38 @@ fn layer(text: &str) -> Result<Layer, String> {
             .find(|(k, _)| *k == key)
             .map_or(default, |(_, v)| *v)
     };
-    l.kick = named
-        .iter()
-        .any(|(k, _)| *k == "kick")
-        .then(|| get("kick", 1.0));
+    let mut hits = named.iter().filter_map(|(k, v)| Some((Hit::parse(k)?, *v)));
+    l.hit = hits.next();
+    if hits.next().is_some() {
+        return Err("a layer takes one of `kick`, `snare` and `hat`".into());
+    }
     let allowed: &[&str] = match name {
-        "beam" => &["width", "turn", "from", "kick", "back", "accel"],
-        "counter" => &["width", "turn", "kick"],
-        "tide" => &["width", "over", "kick"],
-        "call" => &["every", "kick"],
-        "meet" => &["over", "kick"],
-        "orbit" => &["turn", "count", "width", "kick", "back", "accel"],
-        "half" => &["from", "every", "turn", "kick"],
-        "wave" => &["from", "width", "over", "kick"],
-        "ripple" => &["width", "over", "kick", "back"],
-        "twinkle" => &["share", "every", "kick"],
-        "fill" => &["kick", "back"],
-        "breathe" => &["over", "kick"],
-        "spectrum" => &["turn", "kick"],
+        "beam" => &["width", "turn", "from", "back", "accel"],
+        "counter" => &["width", "turn"],
+        "tide" => &["width", "over"],
+        "call" => &["every"],
+        "meet" => &["over"],
+        "orbit" => &["turn", "count", "width", "back", "accel"],
+        "half" => &["from", "every", "turn"],
+        "wave" => &["from", "width", "over"],
+        "ripple" => &["width", "over", "back"],
+        "chase" => &[
+            "every", "width", "back", "bounce", "outward", "inward", "build", "gap", "cross",
+            "canon",
+        ],
+        "alternate" => &["every", "cross"],
+        "twinkle" => &["share", "every"],
+        "fill" => &["back"],
+        "breathe" => &["over"],
+        "spectrum" => &["turn"],
         "strobe" => &["every"],
-        _ => &["kick"],
+        _ => &[],
     };
     if let Some(w) = named
         .iter()
         .map(|(k, _)| *k)
         .chain(flags.iter().copied())
-        .find(|k| !allowed.contains(k))
+        .find(|k| !allowed.contains(k) && (Hit::parse(k).is_none() || name == "strobe"))
     {
         return Err(format!("`{w}` means nothing to `{name}`"));
     }
@@ -402,6 +470,52 @@ fn layer(text: &str) -> Result<Layer, String> {
                 width: positive("width", 0.35)?,
                 over: positive("over", 4.0)?,
                 back: flags.contains(&"back"),
+            }
+        }
+        "chase" => {
+            one_colour(&mut l)?;
+            let ways: Vec<Way> = flags
+                .iter()
+                .filter_map(|f| {
+                    Some(match *f {
+                        "back" => Way::Back,
+                        "bounce" => Way::Bounce,
+                        "outward" => Way::Outward,
+                        "inward" => Way::Inward,
+                        _ => return None,
+                    })
+                })
+                .collect();
+            let way = match ways.as_slice() {
+                [] => Way::Along,
+                [way] => *way,
+                _ => {
+                    return Err(
+                        "a chase goes one way: `back`, `bounce`, `outward` or `inward`".into(),
+                    )
+                }
+            };
+            Kind::Chase {
+                every: positive("every", 0.5)?,
+                way,
+                tail: get("width", 1.0).max(0.0),
+                build: flags.contains(&"build"),
+                gap: flags.contains(&"gap"),
+                cross: flags.contains(&"cross"),
+                canon: flags.contains(&"canon"),
+            }
+        }
+        "alternate" => {
+            let (one, other) = match colours.as_slice() {
+                [one] => (*one, None),
+                [one, other] => (*one, Some(other.from)),
+                _ => return Err("`alternate` takes one colour or two".into()),
+            };
+            l.colour = one;
+            Kind::Alternate {
+                other,
+                every: positive("every", 1.0)?,
+                cross: flags.contains(&"cross"),
             }
         }
         "twinkle" => {
@@ -493,7 +607,8 @@ fn layer(text: &str) -> Result<Layer, String> {
         other => {
             return Err(format!(
                 "`{other}` is no layer: wash, beam, counter, tide, call, meet, orbit, half, wave, \
-                 ripple, twinkle, fill, breathe, spectrum, strobe, black, hit, handback or white"
+                 ripple, chase, alternate, twinkle, fill, breathe, spectrum, strobe, black, hit, \
+                 handback or white"
             ))
         }
     };
@@ -521,12 +636,17 @@ fn length(s: &str) -> Result<f64, String> {
 pub fn parse(text: &str) -> Result<Score, String> {
     let mut score = Score {
         tempo: TEMPO,
+        turned: false,
         phrases: Vec::new(),
     };
     for (i, raw) in text.lines().enumerate() {
         let at = |e: String| format!("line {}: {e}", i + 1);
         let line = raw.split("--").next().unwrap_or_default().trim();
         if line.is_empty() {
+            continue;
+        }
+        if line == "turned" {
+            score.turned = true;
             continue;
         }
         if let Some(t) = line.strip_prefix("tempo ") {
@@ -581,6 +701,69 @@ mod tests {
         assert_eq!(wash.zone, Some(3));
         assert!(parse("1 bar: meet red").is_err());
         assert!(parse("1 bar: wash red zone 0").is_err());
+    }
+
+    /// **A chase says how it runs, an alternation what the others show, and
+    /// either what it hits on.**
+    #[test]
+    fn the_lines_are_read() {
+        let s = parse(
+            "turned\n1 bar: chase red every 1 width 2 bounce gap canon + alternate red blue cross snare .2",
+        )
+        .unwrap();
+        assert!(s.turned && !parse("1 bar: black").unwrap().turned);
+        let [chase, alternate] = s.phrases[0].layers.as_slice() else {
+            panic!()
+        };
+        assert_eq!(
+            chase.kind,
+            Kind::Chase {
+                every: 1.0,
+                way: Way::Bounce,
+                tail: 2.0,
+                build: false,
+                gap: true,
+                cross: false,
+                canon: true,
+            }
+        );
+        assert_eq!(
+            alternate.kind,
+            Kind::Alternate {
+                other: Some(Glow::hue(228.0)),
+                every: 1.0,
+                cross: true,
+            }
+        );
+        assert_eq!(alternate.hit, Some((Hit::Snare, 0.2)));
+        let fault = |t: &str| parse(t).unwrap_err();
+        assert_eq!(
+            fault("1 bar: chase red inward outward"),
+            "line 1: a chase goes one way: `back`, `bounce`, `outward` or `inward`"
+        );
+        assert_eq!(
+            fault("1 bar: wash red kick 0 hat 0"),
+            "line 1: a layer takes one of `kick`, `snare` and `hat`"
+        );
+        assert_eq!(
+            fault("1 bar: beam red gap"),
+            "line 1: `gap` means nothing to `beam`"
+        );
+    }
+
+    /// **The kick is every beat, the snare the second and fourth, the hat
+    /// half way between.**
+    #[test]
+    fn a_hit_falls_on_its_beats() {
+        let on = |h: Hit| -> Vec<f64> {
+            (0..16)
+                .map(|k| f64::from(k) * 0.25)
+                .filter(|b| h.falls(*b))
+                .collect()
+        };
+        assert_eq!(on(Hit::Kick), [0.0, 1.0, 2.0, 3.0]);
+        assert_eq!(on(Hit::Snare), [1.0, 3.0]);
+        assert_eq!(on(Hit::Hat), [0.5, 1.5, 2.5, 3.5]);
     }
 
     /// **A score reads phrase by phrase**: lengths in bars and beats, its
@@ -648,7 +831,7 @@ mod tests {
             }
         );
         assert_eq!(wash.colour.from, Glow::rgb(255, 0, 200));
-        assert_eq!(wash.kick, Some(0.0));
+        assert_eq!(wash.hit, Some((Hit::Kick, 0.0)));
         let call = &parse("4 bars: call amber cyan every 2").unwrap().phrases[0].layers[0];
         assert_eq!(
             call.kind,
@@ -674,7 +857,7 @@ mod tests {
         let fault = |s: &str| parse(s).unwrap_err();
         assert_eq!(
             fault("4 bars: wash red\n2 bars: sparkle red"),
-            "line 2: `sparkle` is no layer: wash, beam, counter, tide, call, meet, orbit, half, wave, ripple, twinkle, fill, breathe, spectrum, strobe, \
+            "line 2: `sparkle` is no layer: wash, beam, counter, tide, call, meet, orbit, half, wave, ripple, chase, alternate, twinkle, fill, breathe, spectrum, strobe, \
              black, hit, handback or white"
         );
         assert_eq!(

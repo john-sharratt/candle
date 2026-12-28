@@ -6,6 +6,7 @@
 //!   first beat with the transition the boundary calls for — or the one the
 //!   feed gives for that section or kind. A once-only script (a build) is
 //!   placed to end with its section, a loop of the section's kind before it.
+//!   How one look hands on to the next is `super::chain`'s.
 //! - **Live music** is known only by its mood now. A mood plays one
 //!   repeating script, faded in over what played; a mood that moves to
 //!   another band interrupts it for the next.
@@ -15,10 +16,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
+use super::chain::{drops, struck, Link, Place, BAR, PEAK};
 use super::conductor::When;
 use super::library::catalog::ALL;
 use super::library::{pick, Entry, Genre, Section};
-use super::palette::{of_key, DEFAULT};
+use super::palette::{of_track, DEFAULT};
 use super::score::parse;
 use super::transition::Transition;
 
@@ -73,13 +75,17 @@ pub struct Planned {
     pub transition: Transition,
 }
 
-/// The transition into a section of `kind`, when the feed names none: a
-/// hit into a drop (the build before it has gone dark), a cut onto a chorus,
-/// fades everywhere the music eases.
+/// The transition into a section of `kind`, when the feed names none: a cut
+/// onto a drop (the build before it has gone dark) or a chorus, fades
+/// everywhere the music eases.
 pub fn transition_into(kind: Section) -> Transition {
     match kind {
-        Section::Drop | Section::Dark => Transition::Hit,
-        Section::Chorus => Transition::Cut,
+        Section::Drop
+        | Section::Dark
+        | Section::Chorus
+        | Section::Peak
+        | Section::Impact
+        | Section::Fill => Transition::Cut,
         Section::Build | Section::Pre | Section::Vocal => Transition::Fade(1.0),
         Section::Verse | Section::Bridge | Section::Acapella => Transition::Fade(2.0),
         Section::Intro
@@ -127,43 +133,96 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
         return Err("the track has no sections".into());
     }
     let genre = map.genre.as_deref().and_then(Genre::parse);
-    let palette = of_key(map.key.as_deref());
+    let palette = of_track(map.key.as_deref(), genre);
     let ms_a_beat = 60_000.0 / map.bpm;
     let mut sections: Vec<&SectionMap> = map.sections.iter().collect();
     sections.sort_by(|a, b| a.beat.total_cmp(&b.beat));
-    let mut out = Vec::new();
-    let mut played: Vec<&'static str> = Vec::new();
+    let mut links = Vec::new();
     for (i, s) in sections.iter().enumerate() {
         let kind = Section::parse(&s.kind)
             .ok_or_else(|| format!("`{}` is no section: intro, verse, pre, chorus, build (up), drop, breakdown (down), bridge, outro", s.kind))?;
-        let energy = s.energy.unwrap_or(kind.energy()).clamp(0.0, 1.0);
-        let beats = s
-            .beats
-            .or_else(|| sections.get(i + 1).map(|n| n.beat - s.beat))
-            .unwrap_or(64.0)
-            .max(1.0);
-        let transition = s
-            .transition
-            .or_else(|| {
-                map.transitions
-                    .iter()
-                    .find(|(k, _)| Section::parse(k) == Some(kind))
-                    .map(|(_, t)| *t)
-            })
-            .unwrap_or(transition_into(kind));
+        links.push(Link {
+            kind,
+            beat: s.beat,
+            beats: s
+                .beats
+                .or_else(|| sections.get(i + 1).map(|n| n.beat - s.beat))
+                .unwrap_or(64.0)
+                .max(1.0),
+            energy: s.energy.unwrap_or(kind.energy()).clamp(0.0, 1.0),
+        });
+    }
+    let struck = struck(genre);
+    let places = match struck {
+        true => drops(&links),
+        false => vec![None; links.len()],
+    };
+    let mut out: Vec<Planned> = Vec::new();
+    let mut played: Vec<&'static str> = Vec::new();
+    // Every other look goes the other way.
+    let mut looks = 0;
+    for (i, s) in sections.iter().enumerate() {
+        let Link {
+            kind,
+            beats,
+            energy,
+            ..
+        } = links[i];
+        let place = places[i];
+        // What a look `at` beats into the section is a look of.
+        let part = |at: f64| match place {
+            Some(Place { into, peak: true }) if kind == Section::Drop && into + at < PEAK => {
+                (Section::Peak, 1.0)
+            }
+            _ => (kind, energy),
+        };
+        let given = s.transition.or_else(|| {
+            map.transitions
+                .iter()
+                .find(|(k, _)| Section::parse(k) == Some(kind))
+                .map(|(_, t)| *t)
+        });
+        let transition = given.unwrap_or(transition_into(kind));
         let seed = seed_of(map.track.as_deref(), i);
-        let entry = pick(kind, energy, genre, seed, &played)
+        let (of, hard) = part(0.0);
+        let entry = pick(of, hard, genre, seed, &played)
             .ok_or_else(|| format!("the library has nothing for a {} section", s.kind))?;
         let start = map.first_beat_ms + s.beat * ms_a_beat;
-        let planned = |e: &Entry, at: f64, transition: Transition| Planned {
-            name: e.name.to_string(),
-            score: e.score(map.bpm, palette),
-            when: When::At { ms: at },
-            repeat: e.repeat,
-            transition,
+        let mut planned = |e: &Entry, at: f64, transition: Transition| {
+            if e.repeat {
+                looks += 1;
+            }
+            Planned {
+                name: e.name.to_string(),
+                score: match e.repeat && looks % 2 == 0 {
+                    true => e.score_turned(map.bpm, palette),
+                    false => e.score(map.bpm, palette),
+                },
+                when: When::At { ms: at },
+                repeat: e.repeat,
+                transition,
+            }
+        };
+        // A bar that ends a look, its last beat dark, `at` beats in.
+        let fill = |at: f64, played: &mut Vec<&'static str>| {
+            let e = pick(Section::Fill, 1.0, genre, seed ^ at as u64, played)?;
+            played.push(e.name);
+            Some((e, start + (at - BAR) * ms_a_beat))
         };
         if entry.repeat {
-            out.push(planned(entry, start, transition));
+            let strikes = place.is_some_and(|p| p.peak && p.into == 0.0) && beats >= 2.0 * BAR;
+            let impact = strikes
+                .then(|| pick(Section::Impact, 1.0, genre, seed, &played))
+                .flatten();
+            match impact {
+                Some(impact) => {
+                    let struck = given.unwrap_or(Transition::Hit);
+                    played.push(impact.name);
+                    out.push(planned(impact, start, struck));
+                    out.push(planned(entry, start + BAR * ms_a_beat, Transition::Cut));
+                }
+                None => out.push(planned(entry, start, transition)),
+            }
             // A long section does not hold one look: another that suits it
             // takes over on each phrase, while there is half a phrase to run.
             let holds = kind.holds();
@@ -172,14 +231,31 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
             while at + holds / 2.0 <= beats && at < holds * LOOKS as f64 {
                 played.push(last.name);
                 let seed = seed ^ (at as u64).wrapping_mul(0x9E37_79B9);
-                match pick_loop(kind, energy, genre, seed, &played) {
+                let (of, hard) = part(at);
+                match pick_loop(of, hard, genre, seed, &played) {
                     Some(next) => {
+                        if place.is_some() {
+                            if let Some((e, from)) = fill(at, &mut played) {
+                                out.push(planned(e, from, Transition::Cut));
+                            }
+                        }
                         out.push(planned(next, start + at * ms_a_beat, transition));
                         last = next;
                     }
                     None => break,
                 }
                 at += holds;
+            }
+            // A drop with no build before it still lands on the dark.
+            let drops_next = places
+                .get(i + 1)
+                .copied()
+                .flatten()
+                .is_some_and(|p| p.into == 0.0);
+            if drops_next && place.is_none() && beats >= 2.0 * BAR {
+                if let Some((e, from)) = fill(beats, &mut played) {
+                    out.push(planned(e, from, Transition::Cut));
+                }
             }
         } else {
             let len = script_beats(entry);
@@ -294,7 +370,7 @@ pub fn for_mood(m: &Mood, seed: u64) -> Result<Planned, String> {
         .ok_or("the library has nothing to play to it")?;
     Ok(Planned {
         name: entry.name.to_string(),
-        score: entry.score(tempo, of_key(m.key.as_deref())),
+        score: entry.score(tempo, of_track(m.key.as_deref(), genre)),
         when: When::Interrupt,
         repeat: true,
         transition: Transition::Fade(4.0),
@@ -306,9 +382,9 @@ mod tests {
     use super::*;
     use crate::show::library::named;
 
-    /// **A long section changes its look on the phrase**, each by the
-    /// section's own transition, and no look follows itself; a loop held for
-    /// ever is given only so many.
+    /// **A long section changes its look on the phrase**, a fill before each,
+    /// and no look follows itself; a loop held for ever is given only so
+    /// many.
     #[test]
     fn a_long_section_changes_its_look() {
         let drop = |beats| SongMap {
@@ -326,11 +402,76 @@ mod tests {
         let at: Vec<When> = plan.iter().map(|p| p.when).collect();
         assert_eq!(
             at,
-            [0.0, 15_000.0, 30_000.0, 45_000.0].map(|ms| When::At { ms })
+            [0.0, 1_875.0, 13_125.0, 15_000.0, 28_125.0, 30_000.0, 43_125.0, 45_000.0]
+                .map(|ms| When::At { ms })
         );
-        assert!(plan.iter().all(|p| p.transition == Transition::Hit));
         assert!(plan.windows(2).all(|w| w[0].name != w[1].name));
-        assert_eq!(arrange(&drop(4096.0)).unwrap().len(), LOOKS);
+        assert!(arrange(&drop(4096.0)).unwrap().len() <= 2 * LOOKS);
+    }
+
+    fn section_of(p: &Planned) -> Vec<Section> {
+        named(&p.name).unwrap().sections.to_vec()
+    }
+
+    /// **The first drop is held back and the second is struck**: a cut in
+    /// colour, then white, a bar's impact and the looks kept for it, each
+    /// look's last bar a fill and each look the other way from the last.
+    #[test]
+    fn the_big_drop_is_struck() {
+        let plan = arrange(&house()).unwrap();
+        let at = |bar: f64| {
+            plan.iter()
+                .find(|p| (start(p) - 1_000_000.0 - bar * 1_875.0).abs() < 1e-6)
+                .unwrap_or_else(|| panic!("nothing at bar {bar}: {plan:#?}"))
+        };
+        assert_eq!(at(48.0).transition, Transition::Cut);
+        assert!(section_of(at(48.0)).contains(&Section::Drop));
+        assert_eq!(section_of(at(55.0)), [Section::Fill]);
+        assert!(section_of(at(56.0)).contains(&Section::Drop));
+        assert_eq!(at(104.0).transition, Transition::Hit);
+        assert_eq!(section_of(at(104.0)), [Section::Impact]);
+        assert_eq!(section_of(at(105.0)), [Section::Peak]);
+        assert_eq!(section_of(at(111.0)), [Section::Fill]);
+        assert_eq!(section_of(at(112.0)), [Section::Peak]);
+        assert!(section_of(at(120.0)).contains(&Section::Drop));
+        let hits = plan.iter().filter(|p| p.transition == Transition::Hit);
+        assert_eq!(hits.count(), 1, "white is kept for one moment");
+        let turned: Vec<bool> = plan
+            .iter()
+            .filter(|p| p.repeat)
+            .map(|p| p.score.contains("\nturned\n"))
+            .collect();
+        assert!(turned.windows(2).all(|w| w[0] != w[1]), "{turned:?}");
+    }
+
+    /// **A drop with no build before it lands on the dark.**
+    #[test]
+    fn a_drop_with_no_build_lands_on_the_dark() {
+        let mut map = house();
+        map.sections[4].kind = "Down".into();
+        let plan = arrange(&map).unwrap();
+        let fill = plan
+            .iter()
+            .find(|p| (start(p) - 1_000_000.0 - 103.0 * 1_875.0).abs() < 1e-6)
+            .unwrap();
+        assert_eq!(section_of(fill), [Section::Fill]);
+    }
+
+    /// **An R&B song is never struck**: no white hit, no fill, whatever its
+    /// sections are called.
+    #[test]
+    fn an_rnb_song_is_never_struck() {
+        let mut map = house();
+        map.genre = Some("R&B".into());
+        for p in arrange(&map).unwrap() {
+            assert_ne!(p.transition, Transition::Hit);
+            let of = section_of(&p);
+            assert!(
+                ![Section::Fill, Section::Impact, Section::Peak].contains(&of[0]),
+                "{}",
+                p.name
+            );
+        }
     }
 
     /// A 128 BPM house track: a beat is 468.75 ms. Intro 32 bars, build 16,
@@ -370,20 +511,18 @@ mod tests {
     }
 
     /// **Every section is scheduled on its first beat, in the key's colours
-    /// at the track's tempo, each with its boundary's transition** — a hit
-    /// into each drop, fades where the music eases.
+    /// at the track's tempo, each with its boundary's transition** — a cut
+    /// into each drop, white into the biggest, fades where the music eases.
     #[test]
     fn a_track_is_scheduled_on_its_sections() {
         let plan = arrange(&house()).unwrap();
-        let hits: Vec<f64> = plan
+        let bars: Vec<f64> = plan
             .iter()
-            .filter(|p| p.transition == Transition::Hit)
             .map(|p| (start(p) - 1_000_000.0) / (4.0 * 468.75))
             .collect();
-        for drop in [48.0, 104.0] {
-            assert!(hits.contains(&drop), "{hits:?}");
+        for section in [0.0, 32.0, 48.0, 80.0, 96.0, 104.0, 136.0] {
+            assert!(bars.contains(&section), "{bars:?}");
         }
-        assert!(hits.iter().all(|bar| bar % 8.0 == 0.0), "on the phrase");
         assert_eq!(start(&plan[0]), 1_000_000.0);
         assert_eq!(plan[0].transition, Transition::Fade(4.0));
         for p in &plan {
@@ -407,6 +546,7 @@ mod tests {
             .rfind(|p| !p.repeat && start(p) < drop_at)
             .unwrap();
         let entry = named(&build.name).unwrap();
+        assert!(entry.sections.contains(&Section::Build), "{}", build.name);
         let ends = start(build) + script_beats(entry) * 468.75;
         assert!(
             (ends - drop_at).abs() < 1e-6,

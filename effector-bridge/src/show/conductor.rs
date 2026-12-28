@@ -153,10 +153,23 @@ pub struct Shown {
     pub key: Option<(u64, usize)>,
 }
 
+/// How far east each of `lights` hangs, from 0 for the westmost to 1; all 0
+/// in a room with no width.
+fn across(lights: &[Light]) -> Vec<f64> {
+    let x = lights.iter().map(|l| l.at[0]);
+    let (lo, hi) = (
+        x.clone().fold(f64::MAX, f64::min),
+        x.clone().fold(f64::MIN, f64::max),
+    );
+    let span = (hi - lo).max(f64::EPSILON);
+    x.map(|x| (x - lo) / span).collect()
+}
+
 /// A timeline drawn on a room.
 #[derive(Debug, Clone, Default)]
 pub struct Conductor {
-    lights: usize,
+    /// How far east across the floor each light hangs, 0 to 1.
+    east: Vec<f64>,
     cues: Vec<Drawn>,
     overlays: Vec<DrawnOverlay>,
     trims: Vec<Trim>,
@@ -201,7 +214,7 @@ impl Conductor {
             .collect::<Result<Vec<_>, String>>()?;
         drawings.keep_only(timeline);
         Ok(Conductor {
-            lights: lights.len(),
+            east: across(lights),
             cues,
             overlays,
             trims: timeline.trims().to_vec(),
@@ -217,16 +230,18 @@ impl Conductor {
             .checked_sub(1)?;
         let drawn = &self.cues[i];
         let before = i.checked_sub(1).map(|b| &self.cues[b]);
-        let (new, step) = drawn.cells(t, self.lights);
+        let lights = self.east.len();
+        let (new, step) = drawn.cells(t, lights);
         let old = match before {
-            Some(b) => b.cells(t, self.lights).0,
-            None => vec![Cell::Back; self.lights],
+            Some(b) => b.cells(t, lights).0,
+            None => vec![Cell::Back; lights],
         };
         let into = (t - drawn.cue.start) / drawn.cue.ms_a_beat(before.map(|b| &b.cue));
         let mut cells: Vec<Cell> = old
             .into_iter()
             .zip(new)
-            .map(|(o, n)| drawn.cue.transition.blend(o, n, into))
+            .zip(&self.east)
+            .map(|((o, n), east)| drawn.cue.transition.blend(o, n, into, *east))
             .collect();
         let mark = drawn.cue.start.to_bits();
         let mut key = if drawn.cue.transition.key(into) {

@@ -20,7 +20,13 @@ pub enum Transition {
     Black(f64),
     /// Every light full white for a sixteenth, sent at once, then the new look.
     Hit,
+    /// The new look coming in across the floor from the west over these
+    /// beats, light by light, the old one leaving ahead of it.
+    Sweep(f64),
 }
+
+/// How much of a sweep each light's own change takes.
+const EDGE: f64 = 0.35;
 
 /// A sixteenth, in beats: how long a hit's flash lasts.
 pub const FLASH: f64 = 0.25;
@@ -58,7 +64,8 @@ fn fade(old: Cell, new: Cell, p: f64) -> Cell {
 }
 
 impl Transition {
-    /// A transition as an ask writes it: `cut`, `fade 2`, `black 1`, `hit`.
+    /// A transition as an ask writes it: `cut`, `fade 2`, `black 1`, `hit`,
+    /// `sweep 8`.
     pub fn parse(s: &str) -> Result<Transition, String> {
         let mut words = s.split_whitespace();
         let (kind, beats) = (words.next().unwrap_or_default(), words.next());
@@ -77,15 +84,16 @@ impl Transition {
             "fade" => Transition::Fade(beats(2.0)?),
             "black" => Transition::Black(beats(1.0)?),
             "hit" => Transition::Hit,
+            "sweep" => Transition::Sweep(beats(8.0)?),
             other => {
                 return Err(format!(
-                    "`{other}` is no transition: cut, fade N, black N or hit"
+                    "`{other}` is no transition: cut, fade N, black N, hit or sweep N"
                 ))
             }
         };
         if words.next().is_some() {
             return Err(format!(
-                "`{s}` is no transition: cut, fade N, black N or hit"
+                "`{s}` is no transition: cut, fade N, black N, hit or sweep N"
             ));
         }
         Ok(t)
@@ -95,14 +103,14 @@ impl Transition {
     pub fn beats(self) -> f64 {
         match self {
             Transition::Cut => 0.0,
-            Transition::Fade(b) | Transition::Black(b) => b,
+            Transition::Fade(b) | Transition::Black(b) | Transition::Sweep(b) => b,
             Transition::Hit => FLASH,
         }
     }
 
-    /// What a light shows `into` beats into the transition, from `old` to
-    /// `new`; past its window, `new`.
-    pub fn blend(self, old: Cell, new: Cell, into: f64) -> Cell {
+    /// What a light `east` of the way across the floor, 0 to 1, shows `into`
+    /// beats into the transition, from `old` to `new`; past its window, `new`.
+    pub fn blend(self, old: Cell, new: Cell, into: f64, east: f64) -> Cell {
         let len = self.beats();
         if len <= 0.0 || into >= len {
             return new;
@@ -112,6 +120,14 @@ impl Transition {
             Transition::Cut => new,
             Transition::Hit => Cell::Glow(Glow::WHITE),
             Transition::Fade(_) => fade(old, new, p),
+            Transition::Sweep(_) => {
+                let own = (p - east * (1.0 - EDGE)) / EDGE;
+                match own {
+                    own if own <= 0.0 => old,
+                    own if own >= 1.0 => new,
+                    own => fade(old, new, own),
+                }
+            }
             Transition::Black(_) if p < 0.5 => match old {
                 Cell::Back => Cell::Glow(Glow::DARK),
                 o => o.times(1.0 - 2.0 * p),
@@ -157,7 +173,7 @@ mod tests {
         assert_eq!(Transition::parse("hit"), Ok(Transition::Hit));
         assert_eq!(
             Transition::parse("wipe"),
-            Err("`wipe` is no transition: cut, fade N, black N or hit".into())
+            Err("`wipe` is no transition: cut, fade N, black N, hit or sweep N".into())
         );
         assert!(Transition::parse("fade 2 3").is_err());
         assert!(Transition::parse("fade -1").is_err());
@@ -167,23 +183,23 @@ mod tests {
     #[test]
     fn a_fade_runs_from_old_to_new() {
         let t = Transition::Fade(2.0);
-        assert_eq!(t.blend(red(), blue(), 0.0), red());
+        assert_eq!(t.blend(red(), blue(), 0.0, 0.0), red());
         assert_eq!(
-            t.blend(red(), blue(), 1.0),
+            t.blend(red(), blue(), 1.0, 0.0),
             Cell::Glow(Glow([0.5, 0.0, 0.5]))
         );
         assert_eq!(
-            t.blend(red(), blue(), 2.0),
+            t.blend(red(), blue(), 2.0, 0.0),
             blue(),
             "past the window, the new"
         );
         assert_eq!(
-            t.blend(red(), Cell::Back, 3.0),
+            t.blend(red(), Cell::Back, 3.0, 0.0),
             Cell::Back,
             "a fade home ends home"
         );
         assert_eq!(
-            t.blend(red(), Cell::Back, 1.0),
+            t.blend(red(), Cell::Back, 1.0, 0.0),
             Cell::Glow(Glow([0.5, 0.0, 0.0])),
             "and fades down on its way"
         );
@@ -194,15 +210,15 @@ mod tests {
     fn a_black_dips_to_dark() {
         let t = Transition::Black(2.0);
         assert_eq!(
-            t.blend(red(), blue(), 0.5),
+            t.blend(red(), blue(), 0.5, 0.0),
             Cell::Glow(Glow([0.5, 0.0, 0.0]))
         );
-        assert_eq!(t.blend(red(), blue(), 1.0), Cell::Glow(Glow::DARK));
+        assert_eq!(t.blend(red(), blue(), 1.0, 0.0), Cell::Glow(Glow::DARK));
         assert_eq!(
-            t.blend(red(), blue(), 1.5),
+            t.blend(red(), blue(), 1.5, 0.0),
             Cell::Glow(Glow([0.0, 0.0, 0.5]))
         );
-        assert_eq!(t.blend(red(), Cell::Back, 1.5), Cell::Glow(Glow::DARK));
+        assert_eq!(t.blend(red(), Cell::Back, 1.5, 0.0), Cell::Glow(Glow::DARK));
     }
 
     /// **Two whites fade in the bulbs' own white**, temperature and
@@ -220,36 +236,52 @@ mod tests {
         };
         let t = Transition::Fade(4.0);
         assert_eq!(
-            t.blend(warm, cool, 1.0),
+            t.blend(warm, cool, 1.0, 0.0),
             Cell::White {
                 kelvin: 3200.0,
                 level: 0.3
             }
         );
         assert_eq!(
-            t.blend(Cell::Back, cool, 2.0),
+            t.blend(Cell::Back, cool, 2.0, 0.0),
             Cell::White {
                 kelvin: 4700.0,
                 level: 0.3
             }
         );
         assert_eq!(
-            t.blend(warm, Cell::Glow(Glow::DARK), 2.0),
+            t.blend(warm, Cell::Glow(Glow::DARK), 2.0, 0.0),
             Cell::White {
                 kelvin: 2700.0,
                 level: 0.1
             }
         );
         assert_eq!(
-            t.blend(warm, red(), 2.0),
+            t.blend(warm, red(), 2.0, 0.0),
             Cell::Glow(Glow::kelvin(2700.0).times(0.2).toward(Glow::hue(0.0), 0.5))
         );
         assert_eq!(
-            Transition::Black(2.0).blend(warm, cool, 0.5),
+            Transition::Black(2.0).blend(warm, cool, 0.5, 0.0),
             Cell::White {
                 kelvin: 2700.0,
                 level: 0.1
             }
+        );
+    }
+
+    /// **A sweep crosses the floor**: the west has changed before the east
+    /// begins to, and both have by its end.
+    #[test]
+    fn a_sweep_crosses_the_floor() {
+        let t = Transition::Sweep(8.0);
+        assert_eq!(Transition::parse("sweep"), Ok(t));
+        let at = |into, east| t.blend(red(), blue(), into, east);
+        assert_eq!((at(0.0, 0.0), at(0.0, 1.0)), (red(), red()));
+        assert_eq!((at(4.0, 0.0), at(4.0, 1.0)), (blue(), red()));
+        assert_eq!((at(8.0, 0.0), at(8.0, 1.0)), (blue(), blue()));
+        assert_eq!(
+            serde_json::to_string(&t).unwrap(),
+            r#"{"kind":"sweep","beats":8.0}"#
         );
     }
 
@@ -258,10 +290,10 @@ mod tests {
     #[test]
     fn a_hit_flashes_and_a_cut_cuts() {
         let h = Transition::Hit;
-        assert_eq!(h.blend(red(), blue(), 0.0), Cell::Glow(Glow::WHITE));
+        assert_eq!(h.blend(red(), blue(), 0.0, 0.0), Cell::Glow(Glow::WHITE));
         assert!(h.key(0.0) && !h.key(0.25));
-        assert_eq!(h.blend(red(), blue(), 0.25), blue());
-        assert_eq!(Transition::Cut.blend(red(), blue(), 0.0), blue());
+        assert_eq!(h.blend(red(), blue(), 0.25, 0.0), blue());
+        assert_eq!(Transition::Cut.blend(red(), blue(), 0.0, 0.0), blue());
         assert!(!Transition::Fade(1.0).key(0.0));
     }
 

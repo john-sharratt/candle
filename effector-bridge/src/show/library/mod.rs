@@ -39,6 +39,12 @@ pub enum Section {
     Still,
     /// A drop that is all bass and nothing bright over it.
     Dark,
+    /// The song's biggest drop, of those it has.
+    Peak,
+    /// The first bar of the biggest drop.
+    Impact,
+    /// The last bar of a phrase that another look follows.
+    Fill,
 }
 
 impl Section {
@@ -60,6 +66,7 @@ impl Section {
             "acapella" => Section::Acapella,
             "still" => Section::Still,
             "dark" => Section::Dark,
+            "peak" => Section::Peak,
             _ => return None,
         })
     }
@@ -81,6 +88,7 @@ impl Section {
             Section::Acapella => 0.25,
             Section::Still => 0.25,
             Section::Dark => 0.85,
+            Section::Peak | Section::Impact | Section::Fill => 1.0,
         }
     }
 
@@ -88,7 +96,7 @@ impl Section {
     /// the harder it hits, the sooner.
     pub fn holds(self) -> f64 {
         match self {
-            Section::Drop | Section::Dark | Section::Chorus => 32.0,
+            Section::Peak | Section::Drop | Section::Dark | Section::Chorus => 32.0,
             _ => 64.0,
         }
     }
@@ -107,6 +115,8 @@ pub enum Genre {
     Afro,
     Latin,
     Pop,
+    /// Dance pop and big-room EDM: a build, a dark beat and a drop.
+    Dance,
     Disco,
 }
 
@@ -136,8 +146,10 @@ impl Genre {
             Genre::Latin
         } else if has("disco") || has("funk") || has("nu-disco") {
             Genre::Disco
-        } else if has("pop") || has("dance") || has("edm") {
+        } else if has("pop") {
             Genre::Pop
+        } else if has("dance") || has("edm") || has("big room") || has("electro") {
+            Genre::Dance
         } else {
             return None;
         })
@@ -156,6 +168,7 @@ impl Genre {
             Genre::Afro => 110.0,
             Genre::Latin => 95.0,
             Genre::Pop => 118.0,
+            Genre::Dance => 128.0,
             Genre::Disco => 120.0,
         }
     }
@@ -183,6 +196,11 @@ impl Entry {
     /// Its score at `tempo` in `palette`'s colours.
     pub fn score(&self, tempo: f64, palette: Palette) -> String {
         format!("tempo {tempo}\n{}", palette.fill(self.text))
+    }
+
+    /// [`Self::score`] with everything in it going the other way round.
+    pub fn score_turned(&self, tempo: f64, palette: Palette) -> String {
+        format!("tempo {tempo}\nturned\n{}", palette.fill(self.text))
     }
 
     /// How well it suits a section of `kind` at `energy` in `genre`: `None`
@@ -260,8 +278,8 @@ mod tests {
     use crate::show::colour::Glow;
     use crate::show::light::Light;
     use crate::show::palette::{of_key, DEFAULT};
-    use crate::show::render::{render, Frame};
-    use crate::show::score::parse;
+    use crate::show::render::{render, steps, Frame};
+    use crate::show::score::{parse, Kind};
 
     /// The thirteen lights of a room like the house's: four on a lounge
     /// track, four on a desk track, three in a kitchen, two by an entrance,
@@ -371,6 +389,66 @@ mod tests {
         }
     }
 
+    /// **Nothing goes round the room in under two beats or across it in under
+    /// one**: drawn on the sixteenths, it would skip the lights it passes.
+    #[test]
+    fn nothing_outruns_the_room() {
+        for e in catalog::ALL {
+            for p in parse(&e.score(128.0, DEFAULT)).unwrap().phrases {
+                for l in &p.layers {
+                    let (least, takes) = match &l.kind {
+                        Kind::Beam { turn, accel, .. } | Kind::Orbit { turn, accel, .. } => {
+                            let bars = ((p.beats / 4.0).ceil() - 1.0).max(0.0);
+                            (2.0, turn / if *accel { bars.exp2() } else { 1.0 })
+                        }
+                        Kind::Counter { turn, .. } | Kind::Spectrum { turn } => (2.0, *turn),
+                        Kind::Wave { over, .. }
+                        | Kind::Ripple { over, .. }
+                        | Kind::Tide { over, .. }
+                        | Kind::Meet { over, .. } => (1.0, *over),
+                        Kind::Chase { every, .. } => (0.25, *every),
+                        _ => continue,
+                    };
+                    assert!(takes >= least, "{}: {takes} beats", e.name);
+                }
+            }
+        }
+    }
+
+    /// **The room never flashes more than four times a second**, whatever
+    /// plays at whatever tempo: a flash is most of the house going from dark
+    /// to bright.
+    #[test]
+    fn the_room_flashes_four_times_a_second_at_most() {
+        let lights = room();
+        for e in catalog::ALL {
+            for tempo in [70.0, 92.0, 128.0, 138.0, 174.0] {
+                let score = parse(&e.score(tempo, DEFAULT)).unwrap();
+                let drawn = steps(&score, &lights).unwrap();
+                let bright: Vec<f64> = drawn
+                    .iter()
+                    .map(|s| {
+                        s.cells.iter().map(|c| c.glow().level()).sum::<f64>() / lights.len() as f64
+                    })
+                    .collect();
+                let ms = 15_000.0 / tempo;
+                let mut flashes: Vec<f64> = Vec::new();
+                let mut low = true;
+                for (k, b) in bright.iter().enumerate() {
+                    if low && *b >= 0.75 {
+                        flashes.push(k as f64 * ms);
+                        low = false;
+                    } else if *b <= 0.35 {
+                        low = true;
+                    }
+                }
+                for w in flashes.windows(5) {
+                    assert!(w[4] - w[0] >= 1_000.0 - 1e-6, "{} at {tempo}", e.name);
+                }
+            }
+        }
+    }
+
     /// **The library covers every section, and every genre has scripts of
     /// its own**, and no two scripts share a name.
     #[test]
@@ -378,7 +456,7 @@ mod tests {
         use Section::*;
         for s in [
             Intro, Verse, Pre, Chorus, Build, Drop, Breakdown, Bridge, Outro, Ambient, Vocal,
-            Acapella, Still, Dark,
+            Acapella, Still, Dark, Peak, Impact, Fill,
         ] {
             assert!(
                 catalog::ALL.iter().any(|e| e.sections.contains(&s)),
@@ -397,6 +475,7 @@ mod tests {
             Afro,
             Latin,
             Pop,
+            Dance,
             Disco,
         ] {
             assert!(catalog::ALL.iter().any(|e| e.genres.contains(&g)), "{g:?}");
@@ -467,6 +546,9 @@ mod tests {
         assert_eq!(Genre::parse("Contemporary R&B"), Some(Genre::Rnb));
         assert_eq!(Genre::parse("Amapiano"), Some(Genre::Afro));
         assert_eq!(Genre::parse("Liquid Drum & Bass"), Some(Genre::DrumAndBass));
+        assert_eq!(Genre::parse("dance pop"), Some(Genre::Pop));
+        assert_eq!(Genre::parse("dance"), Some(Genre::Dance));
+        assert_eq!(Genre::parse("dancehall"), Some(Genre::Afro));
         assert_eq!(Genre::parse("Classical"), None);
         assert_eq!(named("HANDBACK").map(|e| e.name), Some("handback"));
         assert!(named("nothing").is_none());

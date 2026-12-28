@@ -11,6 +11,7 @@ use super::pattern::call::{call, runs};
 use super::pattern::counter::counter;
 use super::pattern::half::half;
 use super::pattern::lap::{fill, orbit, Comets};
+use super::pattern::line::{alternate, chase, Runner, Way};
 use super::pattern::meet::meet;
 use super::pattern::rotation::{beams, Beam};
 use super::pattern::spectrum::spectrum;
@@ -21,6 +22,10 @@ use super::score::{Kind, Layer, Phrase, Score};
 
 /// How often the room is drawn, in beats: on the sixteenths.
 pub const STEP: f64 = 0.25;
+
+/// The most a strobe flashes in a second: what strobes in public are held to
+/// for the sake of whoever is sensitive to them.
+pub const FLASHES: f64 = 4.0;
 
 /// The room at one sixteenth.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,14 +160,27 @@ fn ranks(lights: &[Light]) -> Vec<usize> {
     rank
 }
 
-/// What `layer` draws on every light, `b` beats into a phrase of `len`.
-fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
+/// Whether a strobe of `every` beats is lit `b` beats in at `tempo`: lit for
+/// `every`, then dark for as long, or for as many sixteenths more as keep it
+/// to [`FLASHES`].
+fn strobing(every: f64, tempo: f64, b: f64) -> bool {
+    let least = tempo / 60.0 / FLASHES;
+    let period = (2.0 * every).max((least / STEP - 1e-9).ceil() * STEP);
+    b.rem_euclid(period) < every
+}
+
+/// What `layer` of `score` draws on every light, `b` beats into a phrase of
+/// `len`.
+fn draw(layer: &Layer, score: &Score, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
     let t = (b / len).clamp(0.0, 1.0);
     let level = at((layer.level.from, layer.level.to), t);
-    let kick = match layer.kick {
-        Some(rest) if b.rem_euclid(1.0) >= STEP => rest,
+    let kick = match layer.hit {
+        Some((hit, rest)) if !hit.falls(b) => rest,
         _ => 1.0,
     };
+    let turned = score.turned;
+    let dir = |back: bool| if back != turned { -1.0 } else { 1.0 };
+    let toward = |bearing: f64| bearing + if turned { 180.0 } else { 0.0 };
     let colour = layer.colour.from.toward(layer.colour.to, t);
     let n = lights.len();
     if let Kind::White { kelvin } = layer.kind {
@@ -183,7 +201,7 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
             back,
             accel,
         } => {
-            let dir = if *back { -1.0 } else { 1.0 };
+            let dir = dir(*back);
             let turned = if *accel {
                 accel_turns(*turn, b)
             } else {
@@ -223,7 +241,7 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
                 colour,
                 count: *count,
                 tail: *tail,
-                dir: if *back { -1.0 } else { 1.0 },
+                dir: dir(*back),
             };
             orbit(lights, comets, laps)
         }
@@ -234,18 +252,48 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
             turn,
         } => {
             let swapped = every.is_some_and(|e| ((b / e).floor() as u64) % 2 == 1);
-            let turned = turn.map_or(0.0, |t| 360.0 * b / t);
-            let bearing = from + turned + if swapped { 180.0 } else { 0.0 };
+            let round = turn.map_or(0.0, |t| dir(false) * 360.0 * b / t);
+            let bearing = toward(*from) + round + if swapped { 180.0 } else { 0.0 };
             half(lights, if swapped { *other } else { colour }, bearing)
         }
-        Kind::Wave { from, width, over } => wave(lights, colour, *from, *width, *over, b),
+        Kind::Wave { from, width, over } => wave(lights, colour, toward(*from), *width, *over, b),
         Kind::Ripple { width, over, back } => ripple(lights, colour, *back, *width, *over, b),
+        Kind::Chase {
+            every,
+            way,
+            tail,
+            build,
+            gap,
+            cross,
+            canon,
+        } => {
+            let way = match (turned, way) {
+                (true, Way::Along) => Way::Back,
+                (true, Way::Back) => Way::Along,
+                (_, way) => *way,
+            };
+            let runner = Runner {
+                colour,
+                way,
+                tail: *tail,
+                build: *build,
+                gap: *gap,
+                cross: *cross,
+                canon: *canon,
+            };
+            chase(lights, runner, b / every)
+        }
+        Kind::Alternate {
+            other,
+            every,
+            cross,
+        } => alternate(lights, colour, *other, *cross, (b / every).floor() as usize),
         Kind::Twinkle { share, every } => twinkle(lights, colour, *share, *every, b),
         Kind::Fill { back } => fill(lights, colour, *back, t),
         Kind::Breathe { over } => vec![colour.times(breath(*over, b)); n],
-        Kind::Spectrum { turn } => spectrum(lights, *turn, b),
+        Kind::Spectrum { turn } => spectrum(lights, dir(false) * *turn, b),
         Kind::Strobe { every } => {
-            let on = ((b / every).floor() as u64).is_multiple_of(2);
+            let on = strobing(*every, score.tempo, b);
             vec![if on { colour } else { Glow::DARK }; n]
         }
         Kind::Black | Kind::White { .. } => vec![Glow::DARK; n],
@@ -364,7 +412,10 @@ pub fn steps(score: &Score, lights: &[Light]) -> Result<Vec<Step>, String> {
         let mut key = false;
         for layer in &phrase.layers {
             key |= layer.kind == Kind::Hit && b < STEP;
-            for (i, c) in draw(layer, lights, b, phrase.beats).into_iter().enumerate() {
+            for (i, c) in draw(layer, score, lights, b, phrase.beats)
+                .into_iter()
+                .enumerate()
+            {
                 if !reaches(layer, &lights[i], lights) {
                     continue;
                 }
@@ -410,11 +461,50 @@ mod tests {
             .all(|fr| fr.lights == vec![Some(Glow::hue(0.0).pilot()); 4]));
     }
 
+    /// **A strobe flashes at most four times a second**: at 120 BPM a
+    /// sixteenth on and one off, faster a sixteenth on and two off.
+    #[test]
+    fn a_strobe_is_held_to_four_a_second() {
+        let lit = |tempo: f64, every: f64| -> Vec<usize> {
+            (0..16)
+                .filter(|k| strobing(every, tempo, *k as f64 * STEP))
+                .collect()
+        };
+        assert_eq!(lit(120.0, 0.25), [0, 2, 4, 6, 8, 10, 12, 14]);
+        assert_eq!(lit(128.0, 0.25), [0, 3, 6, 9, 12, 15]);
+        assert_eq!(lit(174.0, 0.25), [0, 3, 6, 9, 12, 15]);
+        assert_eq!(lit(200.0, 0.25), [0, 4, 8, 12]);
+        assert_eq!(lit(174.0, 0.5), [0, 1, 4, 5, 8, 9, 12, 13]);
+    }
+
+    /// **A score turned round goes the other way**, and what opens still
+    /// opens.
+    #[test]
+    fn a_score_turned_goes_the_other_way() {
+        let first = |t: &str| frames(t)[0].lights.clone();
+        assert_eq!(
+            first("turned\n1 bar: chase red width 0"),
+            first("1 bar: chase red width 0 back")
+        );
+        assert_ne!(
+            first("1 bar: chase red width 0"),
+            first("1 bar: chase red width 0 back")
+        );
+        assert_eq!(
+            frames("turned\n1 bar: half red + wave blue"),
+            frames("1 bar: half red from 270 + wave blue from 270")
+        );
+        assert_eq!(
+            frames("turned\n1 bar: chase red outward + ripple blue"),
+            frames("1 bar: chase red outward + ripple blue")
+        );
+    }
+
     /// **The hit is every light full white, keyed on its first sixteenth**;
     /// a strobe flips white and black on the sixteenths.
     #[test]
     fn the_hit_and_the_strobe() {
-        let f = frames("1/4 beat: hit\n1 beat: strobe white");
+        let f = frames("tempo 120\n1/4 beat: hit\n1 beat: strobe white");
         assert!(f[0].key && f[0].lights == vec![white(); 4]);
         assert_eq!(
             f[1..].iter().map(|fr| fr.lights[0]).collect::<Vec<_>>(),

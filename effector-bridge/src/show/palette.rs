@@ -1,10 +1,14 @@
 //! A track's colours (`docs/house_lights.md` §6.4): its key round the colour
 //! wheel, so a harmonic mix — a key one step away on the Camelot wheel —
-//! moves the room's colour one step. A library script names its colours
+//! moves the room's colour one step; and the part of the wheel its genre
+//! keeps to, so slow R&B is warm whatever its key and techno red against
+//! steel. A library script names its colours
 //! `{a}` (the key's own), `{b}` (its contrast) and `{c}` (its neighbour), and
 //! the palette fills them.
 
 use serde::{Deserialize, Serialize};
+
+use super::library::Genre;
 
 /// Three colours, as hues in degrees.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -97,6 +101,58 @@ pub fn of_key(key: Option<&str>) -> Palette {
     }
 }
 
+/// The part of the wheel a genre keeps to.
+struct Range {
+    /// The hue in the middle of it.
+    middle: f64,
+    /// How much of the wheel it is, in degrees.
+    wide: f64,
+    /// Its contrast and its neighbour, from the key's own hue.
+    contrast: f64,
+    neighbour: f64,
+}
+
+/// The part of the wheel `genre` keeps to; `None` for one that takes it all.
+fn range(genre: Genre) -> Option<Range> {
+    let (middle, wide, contrast, neighbour) = match genre {
+        // Ember to rose, and never far from it.
+        Genre::Rnb => (5.0, 90.0, -45.0, 25.0),
+        // Two colours, the other side of the wheel from each other.
+        Genre::HipHop => (0.0, 360.0, 180.0, 180.0),
+        Genre::Disco => (330.0, 160.0, 100.0, 50.0),
+        Genre::House => (20.0, 200.0, 180.0, 30.0),
+        Genre::Techno => (0.0, 40.0, 210.0, 15.0),
+        Genre::Trance => (230.0, 180.0, 90.0, 35.0),
+        Genre::DrumAndBass => (60.0, 280.0, 180.0, 30.0),
+        Genre::Dubstep => (275.0, 120.0, 180.0, 40.0),
+        Genre::Afro | Genre::Latin => (35.0, 110.0, 150.0, 30.0),
+        Genre::Dance | Genre::Pop => return None,
+    };
+    Some(Range {
+        middle,
+        wide,
+        contrast,
+        neighbour,
+    })
+}
+
+/// The palette of a track in `key` of `genre`: its key's own colour drawn
+/// into the part of the wheel its genre keeps to, so a step on the Camelot
+/// wheel is a step of colour still, a smaller one.
+pub fn of_track(key: Option<&str>, genre: Option<Genre>) -> Palette {
+    let own = of_key(key);
+    let Some(r) = genre.and_then(range) else {
+        return own;
+    };
+    let away = (own.a - r.middle + 540.0).rem_euclid(360.0) - 180.0;
+    let a = (r.middle + away * r.wide / 360.0).rem_euclid(360.0);
+    Palette {
+        a,
+        b: (a + r.contrast).rem_euclid(360.0),
+        c: (a + r.neighbour).rem_euclid(360.0),
+    }
+}
+
 impl Palette {
     /// `script` with its `{a}`, `{b}` and `{c}` filled with this palette's
     /// colours.
@@ -144,6 +200,26 @@ mod tests {
         assert_eq!(of_key(Some("8A")).a, 225.0, "minor a little cooler");
         assert_eq!(of_key(None), DEFAULT);
         assert_eq!(of_key(Some("unknown")), DEFAULT);
+    }
+
+    /// **A genre keeps to its part of the wheel in every key**: R&B between
+    /// rose and amber, techno within a step of red; pop takes the whole of it.
+    #[test]
+    fn a_genre_keeps_to_its_colours() {
+        let from = |h: f64, middle: f64| ((h - middle + 540.0).rem_euclid(360.0) - 180.0).abs();
+        for n in 1..=12 {
+            for letter in ["A", "B"] {
+                let key = format!("{n}{letter}");
+                let rnb = of_track(Some(&key), Some(Genre::Rnb));
+                assert!(from(rnb.a, 5.0) <= 45.0, "{key}: {rnb:?}");
+                let techno = of_track(Some(&key), Some(Genre::Techno));
+                assert!(from(techno.a, 0.0) <= 20.0, "{key}: {techno:?}");
+                assert_eq!(of_track(Some(&key), Some(Genre::Pop)), of_key(Some(&key)));
+                assert_eq!(of_track(Some(&key), None), of_key(Some(&key)));
+            }
+        }
+        let trance = |k| of_track(Some(k), Some(Genre::Trance)).a;
+        assert_eq!(trance("9B") - trance("8B"), 15.0, "a step of the key");
     }
 
     /// **A script's colours are filled from the palette.**
