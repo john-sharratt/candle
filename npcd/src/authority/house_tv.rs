@@ -92,28 +92,38 @@ impl Tv {
 impl Runtime {
     /// `action` on `hosted`'s paired television: whether it was done and what
     /// was said; `None` when there is none, or no agent to work it.
-    async fn on_tv(
+    pub(super) async fn on_tv(
         &self,
         hosted: &Hosted,
         action: String,
         args: Map<String, Value>,
     ) -> Option<(bool, String)> {
-        let (tv, house) = hosted.sim(|s| {
-            let tv: Option<Device> = s
-                .terminals
-                .devices()
-                .into_iter()
-                .find(|d| d.finding.profile == WEBOS && !d.creds.is_empty())
-                .cloned();
-            (tv, s.terminals.house_creds(WEBOS))
+        let paired = |d: &Device| d.finding.profile == WEBOS && !d.creds.is_empty();
+        self.on_device(hosted, WEBOS, paired, action, args).await
+    }
+
+    /// `action` on the first of `hosted`'s devices of `profile` that `is` the
+    /// one: whether it was done and what was said; `None` when there is none,
+    /// or no agent to work it.
+    pub(super) async fn on_device(
+        &self,
+        hosted: &Hosted,
+        profile: &str,
+        is: impl Fn(&Device) -> bool,
+        action: String,
+        args: Map<String, Value>,
+    ) -> Option<(bool, String)> {
+        let (device, house) = hosted.sim(|s| {
+            let device: Option<Device> = s.terminals.devices().into_iter().find(|d| is(d)).cloned();
+            (device, s.terminals.house_creds(profile))
         });
-        let tv = tv?;
+        let device = device?;
         let call = BridgeCall::Work {
-            profile: WEBOS.to_string(),
-            name: tv.name.clone(),
-            address: tv.finding.address.clone(),
+            profile: profile.to_string(),
+            name: device.name.clone(),
+            address: device.finding.address.clone(),
             action,
-            args: with_device(&args, &tv, &house),
+            args: with_device(&args, &device, &house),
         };
         let (b, _) = self.agents()?.bridge_on(&call, None).await.ok()?;
         Some((b.ok, b.line))

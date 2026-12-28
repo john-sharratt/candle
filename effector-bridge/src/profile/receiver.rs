@@ -357,6 +357,17 @@ impl Status {
     }
 }
 
+/// The source a status `line` ([`Status::line`]) says the receiver is on:
+/// `Some(None)` in standby, `None` for a line that does not say.
+pub fn source_said(line: &str) -> Option<Option<String>> {
+    if line.contains(" is in standby") {
+        return Some(None);
+    }
+    let (_, said) = line.split_once(" is on, its source ")?;
+    let source = said.split(", ").next()?.trim_end_matches('.');
+    Some(Some(source.to_string()))
+}
+
 /// What a network source is playing.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct NowPlaying {
@@ -641,6 +652,23 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// **A status line says the source it is on**, or that it is in standby.
+    #[test]
+    fn a_status_line_says_its_source() {
+        let said = |msgs: &[&str]| {
+            let msgs: Vec<String> = msgs.iter().map(|m| m.to_string()).collect();
+            source_said(&Status::of(&msgs).line("Living Room speaker"))
+        };
+        assert_eq!(
+            said(&["PWR01", "MVL4E", "SLI11", "LMD00"]),
+            Some(Some("Stream Box".into()))
+        );
+        assert_eq!(said(&["PWR01", "SLI23"]), Some(Some("CD".into())));
+        assert_eq!(said(&["PWR00", "MVL4E", "AMT00"]), Some(None));
+        assert_eq!(said(&["PWR01"]), None, "it did not say");
+        assert_eq!(source_said("the receiver did not answer"), None);
+    }
 
     /// **A volume is read as a number or as a string of one**; anything
     /// else is no volume.

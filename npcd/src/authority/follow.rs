@@ -15,7 +15,7 @@ use super::role::Role;
 use super::terminals;
 use super::told::{self, TOLD};
 use super::zen_task;
-use super::{light_react, light_show, light_wish};
+use super::{house_screens, light_react, light_show, light_wish};
 use crate::engine::runtime::Runtime;
 
 impl Runtime {
@@ -66,6 +66,9 @@ impl Runtime {
         // The lights switched on and off from the DJ's page (`docs/zenj.md`
         // §14.1).
         handle.spawn(light_wish::wishes(Arc::clone(self), Arc::clone(&member)));
+        // The television kept on the stereo's source, and the lights round it
+        // dimmed while it is watched (`docs/house_modes.md` §3.3).
+        handle.spawn(house_screens::keep(Arc::clone(self)));
         handle.spawn(driver::run(Arc::clone(self), member));
     }
 

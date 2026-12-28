@@ -79,6 +79,9 @@ pub(super) fn listing(ctx: &Ctx, clock: &Clock, now: f64) -> String {
             "The house is in {mode}: the lights follow the schedule, a step warmer and lower."
         ),
         (true, _) => format!("The house is in {mode}: the lights follow the schedule."),
+        (false, Some(Mode::Watching)) => "The television is being watched: the lights follow the \
+                                          schedule, dimmed round the screen."
+            .to_string(),
         (false, _) => {
             format!("The house is in {mode}: its own look overrides the schedule until it changes.")
         }
@@ -259,7 +262,12 @@ mod tests {
         );
         let watching = ctx(Some(Mode::Watching), seed());
         assert!(listing(&watching, &watching.clock(), at).ends_with(
-            "The house is in watching: its own look overrides the schedule until it changes."
+            "The television is being watched: the lights follow the schedule, dimmed round the \
+             screen."
+        ));
+        let asleep = ctx(Some(Mode::Asleep), seed());
+        assert!(listing(&asleep, &asleep.clock(), at).ends_with(
+            "The house is in asleep: its own look overrides the schedule until it changes."
         ));
         let empty = ctx(None, Vec::new());
         let list = listing(&empty, &empty.clock(), at);

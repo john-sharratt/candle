@@ -204,13 +204,17 @@ bulbs, and until then a look's step for them is skipped and said, never an error
 
 ### 4.4 Watching
 
-The television is the room's light. Nothing may land on the screen or reflect in it, and nothing
-may sit in a watcher's eye:
+The lights round the screen are dimmed and the rest of the house is left as it was (decided
+2026-12-28). It is lit so in the watching mode, and by itself while the television is on and the
+stereo is on a source that is something watched (`docs/house_modes.md` §3.3), in a house otherwise
+on its schedule: one asleep, away or at a party stays as it is.
 
+- The look is the schedule's, at the settings' brightness. The `watching` look is written over it:
+  a light it names is **no brighter than it writes**, whatever the brightness setting, and one it
+  does not name is as the schedule has it. Nothing the schedule leaves off is lit.
 - a light whose bearing crosses the TV wall (spot 2 at 70°) is **off**;
-- the lights behind the watchers (the desk track behind sofa 1) are a low warm backlight, which
-  cuts eye strain without touching the screen;
-- the dining end keeps a low pool, so a walk to the kitchen is not in the dark.
+- the lights behind the watchers (the desk track behind sofa 1), which shine back off the screen,
+  are a low backlight; the dining table, the kitchen and the entrance stay bright.
 
 These rules are computed from the plan's bearings, so a spot re-aimed or added is handled without
 a new look being written.
@@ -226,7 +230,7 @@ time of day:
 | asleep | night |
 | home | the schedule's (§4.7): first day → evening (at sunset) → night (at bedtime) |
 | listening | the schedule's, a step warmer and lower |
-| watching | watching |
+| watching | the schedule's, dimmed round the screen (§4.4) |
 | party | the show (§5–§6); its look when the decks are idle is the evening |
 
 A mode's look replaces the table's light steps: the house's table refuses an `every: wiz` step
@@ -289,8 +293,9 @@ nothing — never over a show — and only while the mode follows the schedule; 
 followed by it again when the show ends. A mode that stops following ends it.
 
 **The modes**, decided 2026-12-18: home, listening and a mode never set follow the schedule —
-listening a step warmer and lower; away, asleep, watching and a party override it with their own
-look (§4.5) until the mode changes, and a scheduled script neither begins nor plays on in them.
+listening a step warmer and lower; away, asleep and a party override it with their own look (§4.5)
+until the mode changes. Watching takes the schedule's look dimmed round the screen (§4.4). A
+scheduled script neither begins nor plays on in any of the four.
 
 **The first schedule is today's lights.** A world with no schedule is given one from the file when
 its look is first kept — `day` at `sunrise`, `evening` at `sunset`, `night` at `night` — and it

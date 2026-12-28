@@ -45,6 +45,7 @@ pub mod follow;
 pub mod forward;
 pub mod home_terminals;
 pub mod house;
+pub mod house_screens;
 pub mod house_tv;
 pub mod light_react;
 pub mod light_ready;
