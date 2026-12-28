@@ -159,6 +159,18 @@ impl SimBulb {
         lock(&self.log).refused.clone()
     }
 
+    /// Have it show white at `kelvin`, `dimming` bright, from the start: what
+    /// a harness finds the bulb at, put there and not sent.
+    pub fn begin_white(&self, kelvin: u16, dimming: u8) {
+        lock(&self.log).now = Light {
+            on: true,
+            kelvin: Some(kelvin),
+            dimming,
+            rgb: None,
+            scene: None,
+        };
+    }
+
     /// Wait until it shows white at `kelvin`, for a harness that must know a
     /// change has landed before going on; panics after five seconds.
     pub fn await_kelvin(&self, kelvin: u16) {

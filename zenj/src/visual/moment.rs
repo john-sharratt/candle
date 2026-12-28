@@ -5,7 +5,7 @@
 //! ([`crate::screens::scene`]).
 
 use effector_bridge::show::library::Genre;
-use effector_bridge::show::palette::{of_key, Palette};
+use effector_bridge::show::palette::{of_track, Palette};
 use serde::{Deserialize, Serialize};
 
 use super::playing::Playing;
@@ -49,6 +49,7 @@ pub struct Feel {
 impl Feel {
     pub fn of(p: &Profile) -> Feel {
         let heart = heart(p);
+        let of = genre(p).and_then(Genre::parse);
         let sections = p.phrases.iter().map(|ph| Section {
             high: heart.is_some_and(|h| (h.high..h.to).contains(&ph.start)),
             kind: ph.kind,
@@ -58,8 +59,8 @@ impl Feel {
         });
         Feel {
             sections: sections.collect(),
-            palette: p.key.map(|k| of_key(Some(&k.to_string()))),
-            genre: genre(p).and_then(Genre::parse),
+            palette: p.key.map(|k| of_track(Some(&k.to_string()), of)),
+            genre: of,
             energy: p.energy.clamp(0.0, 1.0),
         }
     }
@@ -172,7 +173,7 @@ mod tests {
         assert!((m.strength - 0.9).abs() < 1e-6);
         assert_eq!(
             m.palette.map(|p| (p.a, p.b, p.c)),
-            Some((225.0, 15.0, 265.0))
+            Some((227.5, 317.5, 262.5))
         );
         assert_eq!(m.genre, Some(Genre::Trance));
         let before = moment(Some(&playing(&p)), -3.0);

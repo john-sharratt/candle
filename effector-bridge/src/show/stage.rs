@@ -865,18 +865,8 @@ mod tests {
                 .unwrap()
             })
             .collect();
-        let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         for b in &sims {
-            let ts = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_secs();
-            socket
-                .send_to(WARM.signed(&key, ts).as_bytes(), b.addr())
-                .unwrap();
-        }
-        for b in &sims {
-            b.await_kelvin(2700);
+            b.begin_white(2700, 80);
         }
         for b in sims.iter().take(off) {
             b.set_silent(true);

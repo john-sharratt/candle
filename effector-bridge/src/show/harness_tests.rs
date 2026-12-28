@@ -6,12 +6,12 @@
 //! off at the wall.
 
 use std::collections::BTreeMap;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::SocketAddrV4;
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
-use crate::proto::wiz::{Pilot, SigningKey};
+use crate::proto::wiz::SigningKey;
 use crate::proto::wiz_sim::{Behaviour, SimBulb};
 
 use super::arrange::{arrange, for_mood, Mood, SectionMap, SongMap};
@@ -38,22 +38,8 @@ fn room() -> (Vec<SimBulb>, Vec<Placed>, SigningKey) {
             .unwrap()
         })
         .collect();
-    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let warm = Pilot::White {
-        kelvin: 2700,
-        dimming: 80,
-    };
     for b in &sims {
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        socket
-            .send_to(warm.signed(&key, ts).as_bytes(), b.addr())
-            .unwrap();
-    }
-    for b in &sims {
-        b.await_kelvin(2700);
+        b.begin_white(2700, 80);
     }
     sims[0].set_silent(true);
     let placed = sims

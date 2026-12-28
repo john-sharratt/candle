@@ -82,7 +82,7 @@ fn of_genre(genre: Genre) -> &'static [&'static str] {
         Genre::DrumAndBass | Genre::Dubstep => &["Reaction", "Fractal", "Supernova"],
         Genre::HipHop | Genre::Rnb => &["Waveform", "Drawing", "Dancer"],
         Genre::Afro | Genre::Latin => &["Dancer", "Particles", "Drawing"],
-        Genre::Pop => &["Sparkle", "Dancer", "Supernova"],
+        Genre::Pop | Genre::Dance => &["Sparkle", "Dancer", "Supernova"],
     }
 }
 

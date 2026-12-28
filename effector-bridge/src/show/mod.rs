@@ -20,12 +20,15 @@
 //! | [`palette`] | a track's key as its colours |
 //! | [`library`] | the scripts for every section, energy and genre |
 //! | [`arrange`] | a DJ track's map, or live music's mood, as asks |
+//! | [`chain`] | how its looks are chained: the big drop, the fills, which way each goes |
+//! | [`scenario`] | short shows that try one idea each, for a person to judge |
 //! | [`floor`] | a room with its show, as a page draws it |
 //! | [`follow`] | a track's arrangement put on the timeline as it plays |
 //! | [`player`] | a fixed show played on the bulbs, the room put back after |
 //! | [`stage`] | the live show on the agent that owns the lights |
 
 pub mod arrange;
+pub mod chain;
 pub mod colour;
 pub mod conductor;
 pub mod floor;
@@ -42,6 +45,7 @@ pub mod player;
 pub mod react;
 pub mod render;
 pub mod rise;
+pub mod scenario;
 pub mod score;
 pub mod stage;
 pub mod timeline;

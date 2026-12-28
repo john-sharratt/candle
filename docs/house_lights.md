@@ -376,8 +376,8 @@ The show is drawn in three layers, top wins:
 |---|---|
 | Intro | one slow beam circling the loop, a bar a turn; cool and dim |
 | Verse / Bridge | the two tracks answer each other on the bar; a polyrhythm in the bridge (three against four round the loop) |
-| Up (the build) | the beam speeds up bar by bar, the palette narrows to one colour, brightness climbs; **the last bar is black** |
-| Chorus (the drop) | everything: the hit on the downbeat, counter-rotating beams in the key's colour and its complement, a white strobe on the first bar's sixteenths, then a kick-locked chase |
+| Up (the build) | everything runs inward and twice as fast each time, the colour going to white, brightness climbing; **its end is black** |
+| Chorus (the drop) | everything runs outward: the first drop comes in on a cut, in colour; the track's biggest is struck white, bursts across the house for a bar and plays the looks kept for it (§6.9) |
 | Down (the breakdown) | light taken away: one wide, slow, dim drift; most of the room dark |
 | Outro | the room handed back, step by step, to the evening look |
 
@@ -407,18 +407,33 @@ Every pattern is drawn on the room's own geometry (§3):
   turns round the house.
 - **Waves** (`wave`, `ripple`): a front crossing the floor along any bearing, and a ring opening
   from the middle or closing on it, dark before and behind.
+- **Down the lines** (`chase`, `alternate`, `show::pattern::line`): every track is a line of its own,
+  counted from the west and each from the north, and all of them take the same time end to end
+  whatever their number of lights. A light runs down each, with a tail or without; bounces off the
+  ends; opens from the middle or closes on it; fills the line; or is a dark one down a lit line.
+  Neighbouring lines run together, against each other or a step behind one another; neighbours on a
+  line take turns in two colours.
 - **Lights by themselves** (`twinkle`, `breathe`), for music with no beat to hit.
 - **The whole room**, once the kitchen and entrance are WiZ bulbs: thirteen lights, the loop
   widened through the kitchen and past the bench, so a beam crosses the room instead of circling
   half of it; the kitchen trio and the bench pair are a third and fourth run for call and response,
   and the kitchen is where a breakdown's last light lingers.
 
+**The speed limit.** The room is drawn on the sixteenths and a bulb takes 17 changes a second, so
+what goes round the house takes two beats at least and what crosses it one; faster, it skips the
+lights it should be seen passing. What must go faster runs down the lines, a light to a sixteenth.
+`library::tests::nothing_outruns_the_room` holds every script to it.
+
 ### 6.4 Colour
 
 The key gives the hue: rekordbox's Camelot key, round the colour wheel, so a harmonic mix — a key
 one step away — moves the room's colour one step, and a key change is seen as well as heard. The
 energy gives saturation and temperature: deep and cool when the set is low, hot and white at the
-peak (`show::palette`). During a blend the outgoing track's colour holds one track and the
+peak (`show::palette`). **The genre keeps to a part of the wheel** (`palette::of_track`): R&B between
+rose and amber with its colours close together, disco pink to gold, house warm against its
+complement, techno within a step of red against steel, trance blue to violet, hip hop two colours
+opposite; pop and dance take all of it. The key still moves the hue, by a smaller step where the
+genre's part is narrower. During a blend the outgoing track's colour holds one track and the
 incoming's the other, and they swap across the blend.
 
 ### 6.5 Strobe and hits
@@ -432,8 +447,10 @@ Measured in the room on 2026-11-30, with the bulbs' fades set to zero in the WiZ
   one message, which is a kick's accent for one datagram a beat (to be measured before it is used).
 
 So the room is drawn and sent every 60 ms (`show::stage`, `TICK`), under the measured 17 a second; a
-strobe is allowed for a bar at a time, on sixteenths at up to 140 BPM; and `hit` stops being the only
-flash the hardware is trusted with.
+strobe is allowed for a bar at a time; and `hit` stops being the only flash the hardware is trusted
+with. **No strobe flashes more than four times a second** (`render::FLASHES`), the most that strobes
+are run at in public for the sake of those sensitive to them: a strobe on the sixteenths stays dark a
+sixteenth longer above 120 BPM. No library script flashes the room faster by any other means either.
 
 ### 6.6 Live mixing: the lights follow the hands
 
@@ -558,17 +575,20 @@ with the plan.
 
 A show is written in the show's dialect (`effector_bridge::show::score`): a phrase a line — its
 length, a colon, and layers joined by `+` (`beam`, `counter`, `tide`, `call`, `meet`, `orbit`,
-`half`, `wave`, `ripple`, `twinkle`, `fill`, `breathe`, `spectrum`, `strobe`, `wash`, `black`, `hit`, `handback`, and `white <kelvin>`, the bulb's own white the looks
-are drawn with), each with its brightness, kick, and the track it alone draws on: by name (`on
+`half`, `wave`, `ripple`, `chase`, `alternate`, `twinkle`, `fill`, `breathe`, `spectrum`, `strobe`, `wash`, `black`, `hit`, `handback`, and `white <kelvin>`, the bulb's own white the looks
+are drawn with), each with its brightness, what of the beat it is full on (`kick` every beat, `snare`
+the second and fourth, `hat` the half beats), and the track it alone draws on: by name (`on
 lounge`), or by its place among the room's (`zone 2`, counted round again where there are fewer),
-which is how a library script written for no one room gives each part of it its own. It is
+which is how a library script written for no one room gives each part of it its own. A score marked
+`turned` goes the other way round, its openings and closings as they were. It is
 compact enough to write in one go and carries no geometry: the house knows where every light
 stands (the mind's `house/<room>/room.json`, read by `npcd::house::rooms`), so a score says only
 what happens. A show changes without a deploy: the score travels in the request.
 
 **The library** (`show::library`) is the set of scores the house plays without being written
 one: each a named script for a section of a song — `intro`, `verse`, `pre`, `chorus`, `build`,
-`drop`, `breakdown`, `bridge`, `outro`, `ambient`, `vocal`, `acapella`, `still`, `dark` — with the energies and genres it suits, its
+`drop`, `breakdown`, `bridge`, `outro`, `ambient`, `vocal`, `acapella`, `still`, `dark` — or for a
+moment of one, `peak`, `impact` and `fill` (below), with the energies and genres it suits, its
 length in bars and whether it loops. A script's colours are the palette's (`{a}`, `{b}`, `{c}`),
 filled from the track's key round the colour wheel and its energy, so one script serves every
 key. The rules it is written to, from how lighting designers light a set:
@@ -592,6 +612,22 @@ key. The rules it is written to, from how lighting designers light a set:
   slow fronts, never a flash; a drop that is all bass deep red or blue slamming in a black house.
 - **No look holds a long section**: another takes over every 8 bars of a drop or a chorus and every
   16 of anything else, by the section's own transition.
+- **Each genre its own scenes**: hip hop's second and fourth beats and its stops, disco's mirror
+  ball and lit floor, techno's red and white in a mostly dark house, trance's long slow breakdown and
+  its opening, dance's build, dark and burst, R&B's warm wide rooms.
+
+**A track's looks are chained** (`show::chain`), so its big moments are bigger than the rest:
+
+- **One drop is the biggest.** With more than one, the first is held back unless it is hardest by a
+  margin; of the rest as hard as each other the earliest is the big one, so a track mixed out early
+  has still had it. A voice over a few bars of a drop does not end it.
+- **It is struck**: a white hit, one bar of `impact` bursting across the house, then `peak` looks
+  for sixteen bars, then the ordinary drop looks. Nothing else in the track is hit white.
+- **A look says it is ending**: within a drop, and before one with no build of its own, the last bar
+  of a look is a `fill`, and its last beat dark.
+- **Every look goes the other way from the one before it**, so a direction holds for a phrase and
+  changes with it.
+- **R&B is never struck**: no hit, no fill, no peak.
 
 Tempos and phrase lengths the arrangements expect, by genre: house and tech house 120–128 BPM,
 techno 125–140, trance 136–140, drum and bass 170–175, dubstep and halftime 140 (felt at 70),
@@ -609,8 +645,9 @@ phrases run 8 bars to a section of 16 or 32, R&B verses 16 bars and choruses 8.
 | `stop` | the room goes back to how it was, with the transition given |
 
 A script plays **once** or **repeats** until something follows it. **The transition is a
-parameter** of every ask: `cut`, `fade N` (beats), `black N` (a dip to dark) or `hit` (a white
-flash, then the new look). Frames are drawn on the sixteenth of the playing script's tempo; a
+parameter** of every ask: `cut`, `fade N` (beats), `black N` (a dip to dark), `hit` (a white
+flash, then the new look) or `sweep N` (the new look crossing the floor from the west over the old).
+Frames are drawn on the sixteenth of the playing script's tempo; a
 transition blends the outgoing glow into the incoming one light by light. When the timeline runs
 out the room is put back as it was before the first script, bulb by bulb.
 
@@ -620,7 +657,8 @@ out the room is put back as it was before the first script, bulb by bulb.
   phrase map from rekordbox (each section's kind, first beat and energy, the energy half its kind's
   and half how loud the waveform finds its beats) — and the arrangement
   schedules a script `at` every section boundary, each with the transition the boundary calls for
-  (a black bar and a hit into a drop, a fade into a breakdown, a cut on a chorus). A new track,
+  (a cut out of the dark into a drop, a hit into the biggest, a fade into a breakdown, a cut on a
+  chorus). A new track,
   a loop or a jump replaces what is scheduled from that point.
 - **Live music**, heard rather than known (the room's microphone), gives only its mood now —
   tempo, energy and genre when it can tell. The mood plays one repeating script `now`, faded in;
@@ -628,7 +666,13 @@ out the room is put back as it was before the first script, bulb by bulb.
 
 On the lights terminal: `lights_play` (a score or a library script by name, with its ask,
 transition and repeat), `lights_stop`, `lights_song` (a DJ track's map), `lights_mood` (live
-music's mood), `lights_follow` and `lights_library`.
+music's mood), `lights_follow`, `lights_library` and `lights_scenario`.
+
+**Scenarios** (`show::scenario`, `lights_scenario`) are how the show is judged by eye with no music
+playing: a dozen named stretches of half a minute to a minute and a half, each one idea — the lines,
+the spins, the builds, a big drop, two drops, each genre, one song handing over to the next — with
+what it stands for and what to watch for. One plays in place of any show, on a beat of its own, and
+gives the room back when it ends; none plays while the lights follow the music.
 
 **The timeline is the world's** (§2). An ask is resolved where it is made: npcd works out when it
 begins — `queue` from the length of the script before it, which its score alone gives — and writes
@@ -645,7 +689,8 @@ the music are kept with the show, so following carries on across a restart too.
 `dj/song` every two seconds what plays (`npcd::authority::light_show::follow`), and `zenj`
 answers at once with the music's feed (`zenj::lights::feed`): the track on air, whoever mixes, which
 is the one the room hears when a person fades the master out and leaves it running — its live tempo,
-its first beat on the house's clock, its key, a genre from its tags, its phrase map, a
+its first beat on the house's clock, its key, its genre — filed by name for the songs whose stage of
+the night holds two kinds of music (`zenj/kb/nye/genres.yaml`), else from its tags — its phrase map, a
 high-energy track's chorus as its drop, and each phrase cut into its moments (`zenj::lights::moments`), four bars at a time, where a voice
 comes in or the bass goes from under it — or, with no deck on air, the room's mood as heard
 (`zenj::room::listen`: loudness, low end and how strongly it beats over eight seconds, its tempo
@@ -653,12 +698,13 @@ from the low end's onsets), or silence. Any track rekordbox holds is lit, ZenJ's
 (`docs/zenj.md` §4.2). A track is arranged when it is new or has moved on its grid — a jump, the
 tempo pushed — and only then (`show::follow`). While a blend eases its tempo the look playing goes on
 from where its section began, with no second transition, and what the hands put over it stands; another
-track or a jump begins its section on the beat playing. Within a track every look that suits its
+track or a jump begins its section on the beat playing, another track's crossing the floor over the
+one before unless it lands in a drop. Within a track every look that suits its
 sections comes round before one comes back (`library::pick`). A mood plays when it moves; silence after music hands the room back.
 **A loop is one section, held** (`zenj::lights::feed::held`): while the deck on air loops, the map
 is the phrase it loops in alone, from the instant the loop began and open-ended, under the track's
 name marked as a loop, so it is arranged once however many times round it goes; let go, the
-track's own map comes back and is lit from where it is — into a drop with the drop's hit. The room
+track's own map comes back and is lit from where it is, with a hit. The room
 is heard through `zenj`'s capture of the room's sound: the FLX4's output today, the microphone once
 it is in.
 
@@ -709,6 +755,7 @@ effector-bridge           the wire's signing (built), pulse
                           pattern/, render, transition, timeline (the show as data),
                           overlay (what rides on it), react (the hands as changes of it),
                           conductor (a timeline rendered), arrange (DJ map, mood, feed),
+                          chain (the big drop, the fills), scenario (short shows to judge),
                           stage (the live show on the owning agent), player, plan, light, colour,
                           follow (a track kept on the timeline as it plays),
                           floor (a room with its show, as a page draws it)

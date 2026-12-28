@@ -32,7 +32,7 @@ use super::conductor::When;
 use super::library::catalog::ALL;
 use super::library::{pick, Genre, Section};
 use super::light::Light;
-use super::palette::{of_key, Palette};
+use super::palette::{of_key, of_track, Palette};
 use super::score::MAX_TEMPO;
 use super::timeline::{Piece, Timeline};
 use super::transition::Transition;
@@ -138,7 +138,10 @@ fn tempo(song: Option<&SongMap>) -> f64 {
 }
 
 fn palette(song: Option<&SongMap>) -> Palette {
-    of_key(song.and_then(|s| s.key.as_deref()))
+    of_track(
+        song.and_then(|s| s.key.as_deref()),
+        song.and_then(|s| s.genre.as_deref()).and_then(Genre::parse),
+    )
 }
 
 fn seed(song: Option<&SongMap>) -> u64 {
@@ -460,7 +463,7 @@ mod tests {
         let four = t.cues()[t.current(2_000.0).unwrap()].piece.clone().unwrap();
         assert_eq!(
             four.score,
-            "tempo 120\n4 beats: beam hue:225 width 40 turn 4 @0.65 kick .5 + wash hue:15 @0.10"
+            "tempo 120\n4 beats: beam hue:294 width 40 turn 4 @0.65 kick .5 + wash hue:114 @0.10"
         );
         go(&mut t, Some(&s), 4_000.0, looped(2.0), 4_000.0).unwrap();
         let two = t.cues()[t.current(4_000.0).unwrap()].piece.clone().unwrap();
@@ -472,7 +475,11 @@ mod tests {
             out.piece.as_ref().unwrap().name,
             t.playing(5_000.0).unwrap()
         );
-        assert_eq!(t.queued(5_000.0).len(), 2, "the drop and the outro");
+        assert_eq!(
+            t.queued(5_000.0).len(),
+            4,
+            "the drop, its look, the fill and the outro"
+        );
     }
 
     /// **The filter trims the room**: a low-pass dims it, a high-pass

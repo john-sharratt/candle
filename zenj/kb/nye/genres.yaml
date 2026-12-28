@@ -1,0 +1,116 @@
+# What a ranked song is, where its stage of the night does not say: a stage
+# such as `trance / techno` or `pop / disco` holds two kinds of music, and the
+# lights and the screens dress each differently. A song not here is of the
+# first music its stage names. Songs are written as ranking.md writes them;
+# the genres are the ones the lights know. Compiled into zenj (src/music/named.rs).
+
+techno:
+  - "James Hype – DRUMS (LUSSO Remix)"
+  - "Anyma, Cassian – Save Me"
+  - "Anyma, LISA – Bad Angel (with LISA)"
+  - "Anyma, Rebūke – Syren"
+  - "Anyma, Argy, Son of Son – Voices In My Head"
+  - "Lana Del Rey, Anyma – Say Yes To Heaven (Anyma Remix)"
+  - "Sharam – PATT (Party All The Time) (Adam Beyer, Layton Giordani & Green Velvet Remix)"
+  - "Jimi Jules – My City's On Fire"
+  - "Cassian, YOTTO, Da Hool – Love Parade"
+  - "Interactive – Forever Young"
+  - "Felix Da Housecat, Miss Kittin – Silver Screen Shower Scene (Alexander Delanois Private Mix)"
+  - "The Prodigy – Firestarter"
+  - "The Prodigy – Breathe"
+  - "Underworld – Born Slippy (Nuxx) (Radio Edit)"
+  - "Zombie Nation – Kernkraft 400 (DJ Gius Remix)"
+  - "The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix)"
+  - "NTO – Gamma"
+  - "Ten Walls – Walking with Elephants"
+  - "Röyksopp – What Else Is There? (ARTBAT Remix)"
+  - "Rebūke, Konstantin Sibold, ZAC, CARMEE – Along Came Polly (Konstantin Sibold, ZAC, CARMEE Remix)"
+
+trance:
+  - "Armin van Buuren – Therapy"
+  - "Armin van Buuren, AVIAN GRAYS, Jordan Shaw – Something Real"
+  - "Gareth Emery – Firebird"
+  - "Gareth Emery, Christina Novelli – Concrete Angel"
+  - "Shogun – Space Odyssey (Mix Cut) - Original Mix"
+  - "Markus Schulz, Dakota – Terrace 5 a.m. (Markus Schulz presents Dakota) (Mix Cut) - Album Mix"
+  - "Andain, Myon, Shane 54 – Promises [Mix Cut] - Myon & Shane 54 Summer Of Love Mix Edit"
+  - "Faithless – Insomnia (Radio Edit)"
+
+house:
+  - "Gregory Porter – Liquid Spirit (Claptone Remix)"
+  - "Cassius, Steve Edwards – The Sound Of Violence (Final Request Remix)"
+  - "cassö, RAYE, D-Block Europe – Prada"
+  - "Crystal Waters – Gypsy Woman (La Da Dee)"
+  - "David Guetta, Kelly Rowland – When Love Takes Over (feat. Kelly Rowland) - Original Extended"
+  - "Eric Prydz – Pjanoo (Radio Edit)"
+  - "Kideko – The Jam"
+  - "Bicep – Glue"
+  - "Basement Jaxx – Where's Your Head At"
+  - "Valentino Khan – Deep Down Low"
+  - "Florence And The Machine – You've Got The Love (Mark Knight Remix)"
+  - "Calvin Harris, Florence Welch – Sweet Nothing (SIDEPIECE Treat)"
+  - "The Chemical Brothers, Chris Lake – Galvanize (Chris Lake Extended Mix)"
+
+dance:
+  - "Afrojack, Shermanology – Can't Stop Me"
+  - "Nicky Romero – Toulouse"
+  - "Scooter – The Logical Song (Radio Edit)"
+  - "New Order – Blue Monday (Bus Tribute Edit)"
+  - "Rihanna – Don't Stop The Music"
+  - "Pitbull, AFROJACK, Ne-Yo, Nayer – Give Me Everything (feat. Nayer)"
+  - "Avicii – Levels - Original Version"
+  - "Dimitri Vegas & Like Mike, MOGUAI – Mammoth"
+  - "The Chainsmokers – Don't Let Me Down (feat. Daya)"
+  - "Coldplay, Robin Schulz – A Sky Full of Stars - Robin Schulz Edit"
+
+disco:
+  - "Bruno Mars – Treasure"
+  - "The Jackson 5 – I Want You Back"
+  - "Boney M. – Rasputin"
+  - "Cheryl Lynn – Got To Be Real"
+  - "Diana Ross – Upside Down"
+  - "ABBA – Gimme! Gimme! Gimme! (A Man After Midnight)"
+  - "ABBA – Voulez-Vous"
+  - "Lionel Richie – All Night Long (All Night)"
+  - "Aeroplane – We Can't Fly"
+  - "Change – A Lover's Holiday (Loshmi Edit)"
+  - "Daft Punk – One More Time - Radio Edit"
+  - "Stardust – Music Sounds Better With You (Giraffage Remix)"
+  - "Madonna – Hung Up"
+
+pop:
+  - "Janet Jackson – Escapade"
+  - "Drake – Take Care"
+  - "Far East Movement, The Cataracs, DEV – Like A G6"
+
+r&b:
+  - "TLC – No Scrubs"
+  - "Tweet – Boogie 2nite"
+  - "Janet Jackson, Luther Vandross, Bell Biv DeVoe, Ralph Tresvant – The Best Things In Life Are Free - Classic 7\" With Rap"
+
+hip hop:
+  - "Fatman Scoop, Crooklyn Clan – Where U @?"
+  - "Big Pun – Still Not a Player"
+  - "Nelly Furtado – Promiscuous"
+  - "Tinie Tempah – Pass Out"
+  - "DJ Snake, Lil Jon – Turn Down For What"
+  - "The Chemical Brothers, Q-Tip – Galvanize"
+  - "Bomfunk MC's – Freestyler"
+  - "Macklemore & Ryan Lewis, Ray Dalton – Can't Hold Us"
+
+afro:
+  - "Drake, Wizkid, Kyla – One Dance"
+  - "Rema, Selena Gomez – Calm Down (with Selena Gomez)"
+  - "Tyla – Water"
+  - "Major Lazer, AFROJACK, Vybz Kartel – Pon De Floor"
+
+latin:
+  - "Prince Royce – Corazón Sin Cara"
+
+drum and bass:
+  - "Sigma – Nobody To Love - Radio Edit"
+  - "High Contrast – If We Ever"
+  - "dBridge – Inner Disbelief"
+
+dubstep:
+  - "Magnetic Man, Katy B – Perfect Stranger"

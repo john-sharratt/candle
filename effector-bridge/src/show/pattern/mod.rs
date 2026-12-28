@@ -11,6 +11,7 @@
 //! | [`spectrum`] | the colour wheel laid round the room, turning |
 //! | [`lap`] | comets running light to light round the house, and the lap filling |
 //! | [`half`] | one half of the house lit and the other dark |
+//! | [`line`] | what runs down each track light by light, and neighbours taking turns |
 //! | [`wave`] | a front crossing the floor, a ripple from its middle |
 //! | [`twinkle`] | lights glinting by themselves, the room breathing |
 
@@ -18,6 +19,7 @@ pub mod call;
 pub mod counter;
 pub mod half;
 pub mod lap;
+pub mod line;
 pub mod meet;
 pub mod rotation;
 pub mod spectrum;
