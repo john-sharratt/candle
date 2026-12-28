@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use candle::{CudaDevice, Result};
+use candle::{step_pool, CudaDevice, Result};
 use rayon::prelude::*;
 
 use crate::persistence::streams::StreamId;
@@ -224,13 +224,15 @@ impl Dedup {
             return Ok(());
         }
         let t0 = Instant::now();
-        let mut codes: Vec<Option<Vec<u32>>> = missing
-            .par_iter()
-            .map(|(_, sigs, _, _)| {
-                sigs.codes_under(book.id())
-                    .map(|c| c.into_iter().map(u32::from).collect())
-            })
-            .collect();
+        let mut codes: Vec<Option<Vec<u32>>> = step_pool::run(|| {
+            missing
+                .par_iter()
+                .map(|(_, sigs, _, _)| {
+                    sigs.codes_under(book.id())
+                        .map(|c| c.into_iter().map(u32::from).collect())
+                })
+                .collect()
+        });
         let stored_ms = t0.elapsed().as_millis() as u64;
         let stored = codes.iter().filter(|c| c.is_some()).count();
         let unnamed: Vec<usize> = (0..missing.len()).filter(|&i| codes[i].is_none()).collect();
@@ -240,23 +242,25 @@ impl Dedup {
             codes[i] = Some(c);
         }
         let t_masks = Instant::now();
-        let masks: Vec<CachedMask> = missing
-            .par_iter()
-            .zip(&codes)
-            .map(|((_, _, fp, keep), codes)| {
-                let codes = codes
-                    .as_ref()
-                    .expect("every turn's codes are kept or named");
-                let Keep::FirstPerCode(per_code) = keep else {
-                    unreachable!("a keep of every token needs no mask")
-                };
-                CachedMask {
-                    fingerprint: *fp,
-                    book: book.id(),
-                    mask: Arc::new(KeepMask::first_per_code(codes, *per_code as usize)),
-                }
-            })
-            .collect();
+        let masks: Vec<CachedMask> = step_pool::run(|| {
+            missing
+                .par_iter()
+                .zip(&codes)
+                .map(|((_, _, fp, keep), codes)| {
+                    let codes = codes
+                        .as_ref()
+                        .expect("every turn's codes are kept or named");
+                    let Keep::FirstPerCode(per_code) = keep else {
+                        unreachable!("a keep of every token needs no mask")
+                    };
+                    CachedMask {
+                        fingerprint: *fp,
+                        book: book.id(),
+                        mask: Arc::new(KeepMask::first_per_code(codes, *per_code as usize)),
+                    }
+                })
+                .collect()
+        });
         let masks_ms = t_masks.elapsed().as_millis() as u64;
         {
             let mut held = self.masks.lock().unwrap_or_else(|e| e.into_inner());

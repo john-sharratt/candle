@@ -18,7 +18,7 @@
 use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
-use candle::{CudaDevice, Result};
+use candle::{step_pool, CudaDevice, Result};
 use candle_kernels::provenance::{prov_dedup_codes_scratch, run_prov_dedup_codes};
 use rayon::prelude::*;
 
@@ -180,7 +180,8 @@ pub(super) fn name_on_card(
         at = end;
 
         let t_read = Instant::now();
-        let parts: Vec<Vec<u64>> = batch.par_iter().map(TurnSigs::sign_words).collect();
+        let parts: Vec<Vec<u64>> =
+            step_pool::run(|| batch.par_iter().map(TurnSigs::sign_words).collect());
         let lens: Vec<usize> = parts
             .iter()
             .map(|p| p.len() / SIGN_WORDS_PER_TOKEN)

@@ -5,6 +5,7 @@
 //! The scan kernel writes each probe token's best `k` cases and votes per
 //! (signed layer, segment); this turns them into one score a case.
 
+use candle::step_pool;
 use rayon::prelude::*;
 
 use super::sig_v2::SIG_LAYERS;
@@ -112,61 +113,63 @@ pub(crate) fn needle_tally_segments(
     let mut tok_base = 0usize;
     for &cnt in per_req_tokens {
         let base = tok_base;
-        let locals: Vec<(usize, Vec<f32>)> = (0..n_segments)
-            .into_par_iter()
-            .map(|s| {
-                let case0 = seg_case[s] as usize;
-                let seg_nc = seg_case[s + 1] as usize - case0;
-                let mut local = vec![0f32; seg_nc];
-                if cnt == 0 {
-                    return (case0, local);
-                }
-                let group_weights = segment_weights[s];
-                let law = laws[s];
-                let wof = |g: usize| group_weights.get(g).copied().unwrap_or(1.0);
-                // Pass 1: per-token magnitude (sum of weighted votes over layers).
-                let mut mags = vec![0f32; cnt];
-                for (qt, m) in mags.iter_mut().enumerate() {
-                    let gqt = base + qt;
-                    let mut acc = 0f32;
-                    for g in 0..n_groups {
-                        let row = ((gqt * n_groups + g) * n_segments + s) * k;
-                        for idx in row..row + k {
-                            if out_case[idx] < 0 {
-                                break;
+        let locals: Vec<(usize, Vec<f32>)> = step_pool::run(|| {
+            (0..n_segments)
+                .into_par_iter()
+                .map(|s| {
+                    let case0 = seg_case[s] as usize;
+                    let seg_nc = seg_case[s + 1] as usize - case0;
+                    let mut local = vec![0f32; seg_nc];
+                    if cnt == 0 {
+                        return (case0, local);
+                    }
+                    let group_weights = segment_weights[s];
+                    let law = laws[s];
+                    let wof = |g: usize| group_weights.get(g).copied().unwrap_or(1.0);
+                    // Pass 1: per-token magnitude (sum of weighted votes over layers).
+                    let mut mags = vec![0f32; cnt];
+                    for (qt, m) in mags.iter_mut().enumerate() {
+                        let gqt = base + qt;
+                        let mut acc = 0f32;
+                        for g in 0..n_groups {
+                            let row = ((gqt * n_groups + g) * n_segments + s) * k;
+                            for idx in row..row + k {
+                                if out_case[idx] < 0 {
+                                    break;
+                                }
+                                acc += out_vote[idx] * wof(g);
                             }
-                            acc += out_vote[idx] * wof(g);
+                        }
+                        *m = acc;
+                    }
+                    // Needle gate: keep the top NEEDLE_KEEP_FRAC tokens by magnitude.
+                    let keep_n = ((NEEDLE_KEEP_FRAC * cnt as f32).ceil() as usize).clamp(1, cnt);
+                    // The `keep_n`-th largest magnitude: a selection, not a sort —
+                    // the same value under `total_cmp`'s total order, in O(cnt).
+                    let mut ranked = mags.clone();
+                    let (_, &mut thresh, _) =
+                        ranked.select_nth_unstable_by(keep_n - 1, |a, b| b.total_cmp(a));
+                    // Pass 2: tally the kept tokens' votes into this segment's cases.
+                    for (qt, &mag) in mags.iter().enumerate() {
+                        if mag < thresh {
+                            continue;
+                        }
+                        let gqt = base + qt;
+                        for g in 0..n_groups {
+                            let row = ((gqt * n_groups + g) * n_segments + s) * k;
+                            for idx in row..row + k {
+                                let c = out_case[idx];
+                                if c < 0 {
+                                    break;
+                                }
+                                local[c as usize - case0] += law.raise(out_vote[idx] * wof(g));
+                            }
                         }
                     }
-                    *m = acc;
-                }
-                // Needle gate: keep the top NEEDLE_KEEP_FRAC tokens by magnitude.
-                let keep_n = ((NEEDLE_KEEP_FRAC * cnt as f32).ceil() as usize).clamp(1, cnt);
-                // The `keep_n`-th largest magnitude: a selection, not a sort —
-                // the same value under `total_cmp`'s total order, in O(cnt).
-                let mut ranked = mags.clone();
-                let (_, &mut thresh, _) =
-                    ranked.select_nth_unstable_by(keep_n - 1, |a, b| b.total_cmp(a));
-                // Pass 2: tally the kept tokens' votes into this segment's cases.
-                for (qt, &mag) in mags.iter().enumerate() {
-                    if mag < thresh {
-                        continue;
-                    }
-                    let gqt = base + qt;
-                    for g in 0..n_groups {
-                        let row = ((gqt * n_groups + g) * n_segments + s) * k;
-                        for idx in row..row + k {
-                            let c = out_case[idx];
-                            if c < 0 {
-                                break;
-                            }
-                            local[c as usize - case0] += law.raise(out_vote[idx] * wof(g));
-                        }
-                    }
-                }
-                (case0, local)
-            })
-            .collect();
+                    (case0, local)
+                })
+                .collect()
+        });
         let mut votes = vec![0f32; n_cases];
         for (case0, local) in locals {
             votes[case0..case0 + local.len()].copy_from_slice(&local);
