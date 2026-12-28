@@ -5,7 +5,7 @@
 //! palette maps, real partial-chunk layouts, and real R16 Q-capture blocks —
 //! and injects one layer's chunks into a test backing as the prefill prefix.
 //! No model, no scheduler, no projection: `SubstratePersistence` +
-//! `load_turn_into_hot` only.
+//! `load_streams_into_hot` only.
 //!
 //! There is no CPU golden for these cases (the pre-quantization source
 //! values no longer exist); their role is determinism + sanity over
@@ -28,8 +28,10 @@ use crate::harness::{
 };
 use candle::{DType, Device, Result, Tensor};
 use candle_conversation::persistence::cold_load::ColdLoadStager;
+use candle_conversation::persistence::load_streams::{
+    cold_buffer_size, load_streams_into_hot, StreamLoad,
+};
 use candle_conversation::persistence::resume::recovered_turn_decls;
-use candle_conversation::persistence::transfer::{cold_buffer_size, load_turn_into_hot};
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::substrate::Substrate;
 use candle_nn::kv_cache::ChunkedKvBacking;
@@ -96,11 +98,18 @@ pub fn load_largest_turn(dir: &std::path::Path, device: &Device) -> Result<Recov
     }
 
     let mut stager = ColdLoadStager::new();
-    let (plan, source) = persistence
-        .cold_read(&substrate, stream_id, cold_buffer_size(&stager))
+    let (mut plans, source) = persistence
+        .cold_read(&substrate, &[stream_id], cold_buffer_size(&stager))
         .map_err(|e| candle::Error::Msg(format!("cold_read: {e}")))?;
-    let sealed = load_turn_into_hot(&backings, device, &plan, &source, &decl, &mut stager)
-        .map_err(|e| candle::Error::Msg(format!("load_turn_into_hot: {e}")))?;
+    let plan = plans
+        .remove(0)
+        .map_err(|e| candle::Error::Msg(format!("cold_read: {e}")))?;
+    let load = StreamLoad {
+        plan: &plan,
+        chunks_per_layer,
+    };
+    let sealed =
+        load_streams_into_hot(&backings, device, &source, &[load], &mut stager)?.remove(0)?;
 
     let mut prefix_len = 0usize;
     for (li, seq) in sealed.iter().enumerate() {
@@ -111,7 +120,7 @@ pub fn load_largest_turn(dir: &std::path::Path, device: &Device) -> Result<Recov
             candle::bail!("layer {li} token count {tokens} != layer 0 {prefix_len}");
         }
         // Allocating slot 0 (what a cache bind does in production) must
-        // precede the inject — `load_stream_into_hot` freed its scratch slot.
+        // precede the inject — `load_streams_into_hot` freed its scratch slot.
         let slot = backings[li].alloc_sequence()?;
         if slot != 0 {
             candle::bail!("expected fresh backing to allocate slot 0, got {slot}");

@@ -3447,7 +3447,13 @@ fn drive_section_round_trip<F>(
     // GIDs stay live until we explicitly drop them.
     let mut stager = ColdLoadStager::new();
     let restored = conv
-        .cold_load_section_into_hot(stream_id, chunks_per_layer, &backings, &device, &mut stager)
+        .cold_load_sections_into_hot(
+            &[(stream_id, chunks_per_layer)],
+            &backings,
+            &device,
+            &mut stager,
+        )
+        .remove(0)
         .unwrap();
     assert_eq!(
         restored.len(),
@@ -3599,6 +3605,167 @@ fn a_section_the_store_lost_the_chunks_of_is_not_loaded_empty() {
     let tier = |s| conv.read().section_tier_state(s).unwrap();
     assert!(tier(held).hot);
     assert!(tier(lost).cold && !tier(lost).hot, "left cold");
+}
+
+/// A section in the log: its stream, its chunks a layer, and its bytes a layer.
+struct InLog {
+    stream: StreamId,
+    chunks: usize,
+    bytes: Vec<Vec<u8>>,
+}
+
+/// Seal section `n` of `tokens` tokens, unlike any other `n`'s, and write it to the log.
+fn section_in_log(
+    conv: &Conversation,
+    backings: &[ChunkedKvBacking],
+    device: &Device,
+    n: u32,
+    tokens: usize,
+) -> InLog {
+    use candle_conversation::persistence::content_hash::ContentHash;
+
+    let hash = |hi| ContentHash { lo: n as u64, hi };
+    let address = ContentAddress {
+        prefix_hash: hash(1),
+        section_hash: hash(2),
+    };
+    let stream = conv.declare_section_stream(address, "together").unwrap();
+    let section = SectionId::new(9_000 + n);
+    seed_section_with_format(
+        conv,
+        backings,
+        device,
+        section,
+        stream,
+        QUANT_HEAD_DIM,
+        tokens,
+        1 + n * 7_919,
+        None,
+    );
+    let sealed = conv.read().section_sealed_of(section).unwrap();
+    let layers = backings
+        .iter()
+        .zip(sealed.iter())
+        .map(|(b, s)| seal_to_chunk_images(b, device, s).unwrap())
+        .collect();
+    let stored = conv
+        .persist_turn_chunks_capture(stream, &TurnChunkGrid::new(layers))
+        .unwrap();
+    let written: usize = stored.iter().map(|s| s.chunks.len()).sum();
+    conv.commit_stream_through(stream, written as u64 - 1)
+        .unwrap();
+    InLog {
+        stream,
+        chunks: sealed[0].chunks.len(),
+        bytes: gather_sealed_bytes(&sealed, backings, device),
+    }
+}
+
+/// **Sections loaded together are each what was stored.** Five of 1 to 40 chunks a
+/// layer, a stream the log holds nothing of among them, through a buffer that takes
+/// neither all of them in a run nor the longest whole: every one comes back in its
+/// place with its own bytes on both layers, and the one that is not there comes back
+/// with no chunk written.
+#[test]
+fn sections_loaded_together_are_each_what_was_stored() {
+    let _persist = persistence_serial();
+    let Some(device) = cuda_device_or_skip() else {
+        return;
+    };
+    let tmpdir = tempfile::tempdir().unwrap();
+    let conv = open_conversation(tmpdir.path());
+    let backings = make_backings_f16(&device, QUANT_HEAD_DIM);
+    let stored: Vec<InLog> = [32usize, 1_280, 96, 640, 64]
+        .iter()
+        .enumerate()
+        .map(|(n, &tokens)| section_in_log(&conv, &backings, &device, n as u32, tokens))
+        .collect();
+    conv.commit_persistence().unwrap();
+
+    let mut wanted: Vec<(StreamId, usize)> = stored.iter().map(|s| (s.stream, s.chunks)).collect();
+    wanted.insert(2, (StreamId::default(), 3));
+    let mut loaded = conv.cold_load_sections_into_hot(
+        &wanted,
+        &backings,
+        &device,
+        &mut ColdLoadStager::with_preallocation(1 << 20),
+    );
+    assert_eq!(loaded.len(), 6);
+    let absent = loaded.remove(2).expect("an empty stream is no failure");
+    assert!(absent.iter().all(|s| s.chunks.is_empty()));
+    for (n, (sealed, stored)) in loaded.into_iter().zip(&stored).enumerate() {
+        let sealed = sealed.unwrap();
+        assert_eq!(sealed[0].chunks.len(), stored.chunks);
+        assert_section_bytes_eq(
+            &stored.bytes,
+            &gather_sealed_bytes(&sealed, &backings, &device),
+            &format!("section {n} of a load of many"),
+        );
+    }
+}
+
+/// What a conversation's opening loads, one section at a time and all together: 24
+/// sections of 88 chunks on each of 11 layers. Prints the milliseconds of each.
+#[test]
+#[ignore = "a measurement: needs the card alone"]
+fn bench_sections_loaded_together() {
+    const SECTIONS: u32 = 24;
+    let _persist = persistence_serial();
+    let Some(device) = cuda_device_or_skip() else {
+        return;
+    };
+    let tmpdir = tempfile::tempdir().unwrap();
+    let conv = open_conversation(tmpdir.path());
+    let f16 = KvFormat::Float(DType::F16);
+    let backings: Vec<ChunkedKvBacking> = (0..11)
+        .map(|_| {
+            ChunkedKvBacking::new_with_format(
+                64,
+                N_KV_HEAD,
+                QUANT_HEAD_DIM,
+                f16,
+                f16,
+                &device,
+                ARENA_CAPACITY,
+            )
+            .unwrap()
+        })
+        .collect();
+    let stored: Vec<InLog> = (0..SECTIONS)
+        .map(|n| section_in_log(&conv, &backings, &device, n, 88 * CHUNK_SIZE))
+        .collect();
+    conv.commit_persistence().unwrap();
+    let wanted: Vec<(StreamId, usize)> = stored.iter().map(|s| (s.stream, s.chunks)).collect();
+    let mib: usize = stored
+        .iter()
+        .flat_map(|s| &s.bytes)
+        .map(Vec::len)
+        .sum::<usize>()
+        >> 20;
+    let mut stager = ColdLoadStager::with_preallocation(64 << 20);
+    for round in 0..4 {
+        let t = std::time::Instant::now();
+        for one in &wanted {
+            conv.cold_load_sections_into_hot(
+                std::slice::from_ref(one),
+                &backings,
+                &device,
+                &mut stager,
+            )
+            .remove(0)
+            .unwrap();
+        }
+        let alone = t.elapsed();
+        let t = std::time::Instant::now();
+        let loaded = conv.cold_load_sections_into_hot(&wanted, &backings, &device, &mut stager);
+        let together = t.elapsed();
+        assert!(loaded.iter().all(Result::is_ok));
+        println!(
+            "round {round}: {SECTIONS} sections, {mib} MiB: one at a time {:.1} ms, together {:.1} ms",
+            alone.as_secs_f64() * 1e3,
+            together.as_secs_f64() * 1e3,
+        );
+    }
 }
 
 #[test]

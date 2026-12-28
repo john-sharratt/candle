@@ -7,6 +7,9 @@
 //! Regenerable ingest timelines are tombstoned for re-ingest, while dialogue keeps
 //! every turn it can still show.
 
+use crate::persistence::cold_load::ColdLoadStager;
+use crate::persistence::load_streams::{cold_buffer_size, load_streams_into_hot, StreamLoad};
+
 use super::*;
 
 impl Conversation {
@@ -488,12 +491,8 @@ impl Conversation {
         keys: &[TurnKey],
         backings: &[candle_nn::kv_cache::ChunkedKvBacking],
         device: &candle::Device,
-        stager: &mut crate::persistence::cold_load::ColdLoadStager,
+        stager: &mut ColdLoadStager,
     ) -> Vec<(TurnKey, candle::Result<Option<(Vec<SealedSequence>, u64)>>)> {
-        use crate::persistence::content_hash::turn_stream_id;
-        use crate::persistence::streams::StreamDecl;
-        use crate::persistence::transfer::{cold_buffer_size, load_turn_into_hot};
-
         // Nothing cold, nothing to read: an elevate calls this whether or not
         // its plan holds a cold turn.
         if keys.is_empty() {
@@ -504,88 +503,102 @@ impl Conversation {
         // `streams` map hit. The stream that carries the decl is the same one
         // whose chunks the load reads, so one `stream_of` serves both. This
         // keeps the cold-load O(keys), not O(turns-ingested-so-far).
-        let turns: Vec<Option<(TurnDecl, u64)>> = keys
+        //
+        // `(stream, chunks a layer, K/V bytes)`. The stream is the one the key
+        // addresses: its decl carries the index its writer gave it, which another
+        // writer's turn may have moved it above (§6.6).
+        let turns: Vec<Option<(StreamId, usize, u64)>> = keys
             .iter()
             .map(|&key| {
-                let stream =
-                    substrate.stream_of(turn_stream_id(key.timeline.raw(), key.index.0))?;
+                let id = turn_stream_id(key.timeline.raw(), key.index.0);
+                let stream = substrate.stream_of(id)?;
                 let Some(StreamDecl::Turn(decl)) = &stream.decl else {
                     return None;
                 };
-                // The load addresses the turn by its index, and the decl
-                // carries the index its writer gave it, which another
-                // writer's turn may have moved it above (§6.6).
-                let decl = TurnDecl {
-                    turn_index: key.index.0,
-                    ..decl.clone()
-                };
                 let kv_bytes_total: u64 = stream.chunks.values().map(|loc| loc.payload_len).sum();
-                Some((decl, kv_bytes_total))
+                let chunks_per_layer = (decl.block_end - decl.block_start) as usize;
+                Some((id, chunks_per_layer, kv_bytes_total))
             })
             .collect();
-        let buffer_size = cold_buffer_size(stager);
-        let owner_wait = profile::span("cold:persistence_owner");
-        let reads: Vec<Option<PersistenceResult<_>>> = self.persistence.call(|p| {
-            turns
-                .iter()
-                .map(|turn| {
-                    turn.as_ref().map(|(decl, _)| {
-                        p.cold_read(
-                            &substrate,
-                            turn_stream_id(decl.timeline_id, decl.turn_index),
-                            buffer_size,
-                        )
-                    })
-                })
-                .collect()
-        });
-        owner_wait.end();
+        let streams: Vec<(StreamId, usize)> = turns
+            .iter()
+            .flatten()
+            .map(|&(id, chunks_per_layer, _)| (id, chunks_per_layer))
+            .collect();
+        let mut loaded = self
+            .cold_load_streams(&substrate, &streams, backings, device, stager)
+            .into_iter();
         keys.iter()
-            .zip(turns.iter().zip(reads))
-            .map(|(&key, (turn, read))| {
-                let (Some((decl, kv_bytes_total)), Some(read)) = (turn, read) else {
-                    return (key, Ok(None));
-                };
-                let result = read
-                    .map_err(|e| candle::Error::Msg(format!("cold-load plan: {e}")))
-                    .and_then(|(plan, source)| {
-                        load_turn_into_hot(backings, device, &plan, &source, decl, stager)
-                    })
-                    .map(|sealed| Some((sealed, *kv_bytes_total)));
-                (key, result)
+            .zip(turns)
+            .map(|(&key, turn)| {
+                let result = turn.and_then(|(_, _, bytes)| {
+                    let sealed = loaded.next()?;
+                    Some(sealed.map(|sealed| (sealed, bytes)))
+                });
+                (key, result.transpose())
             })
             .collect()
     }
 
-    /// Cold-load a persisted section's chunks back into hot VRAM via
-    /// the shared `load_stream_into_hot` pipeline.  Returns the
-    /// per-layer `SealedSequence` the substrate's residence slab
-    /// installs as the section's hot tier.
-    pub fn cold_load_section_into_hot(
+    /// Persisted sections' chunks brought back onto the card, all in one load: for each
+    /// of `sections` — its stream and its chunks a layer — the per-layer
+    /// `SealedSequence` its residence takes as its hot copy, or why it was not loaded.
+    pub fn cold_load_sections_into_hot(
         &self,
-        stream_id: StreamId,
-        chunks_per_layer: usize,
+        sections: &[(StreamId, usize)],
         backings: &[candle_nn::kv_cache::ChunkedKvBacking],
         device: &candle::Device,
-        stager: &mut crate::persistence::cold_load::ColdLoadStager,
-    ) -> candle::Result<Vec<SealedSequence>> {
-        use crate::persistence::transfer::{cold_buffer_size, load_stream_into_hot};
-        let substrate = self.read();
+        stager: &mut ColdLoadStager,
+    ) -> Vec<candle::Result<Vec<SealedSequence>>> {
+        if sections.is_empty() {
+            return Vec::new();
+        }
+        self.cold_load_streams(&self.read(), sections, backings, device, stager)
+    }
+
+    /// Load each of `streams` — an id and its chunks a layer — with one call to the
+    /// log's owner, which plans every read, and one load ([`load_streams_into_hot`]).
+    fn cold_load_streams(
+        &self,
+        substrate: &Substrate,
+        streams: &[(StreamId, usize)],
+        backings: &[candle_nn::kv_cache::ChunkedKvBacking],
+        device: &candle::Device,
+        stager: &mut ColdLoadStager,
+    ) -> Vec<candle::Result<Vec<SealedSequence>>> {
+        let failed = |why: String| candle::Error::Msg(format!("cold load: {why}"));
+        let ids: Vec<StreamId> = streams.iter().map(|&(id, _)| id).collect();
         let buffer_size = cold_buffer_size(stager);
-        let (plan, source) = self
+        let owner_wait = profile::span("cold:persistence_owner");
+        let read = self
             .persistence
-            .call(|p| p.cold_read(&substrate, stream_id, buffer_size))
-            .map_err(|e| candle::Error::Msg(format!("cold_load_section_into_hot: {e}")))?;
-        load_stream_into_hot(
-            backings,
-            device,
-            &plan,
-            &source,
-            stream_id,
-            chunks_per_layer,
-            stager,
-        )
-        .map_err(|e| candle::Error::Msg(format!("cold_load_section_into_hot: {e}")))
+            .call(|p| p.cold_read(substrate, &ids, buffer_size));
+        owner_wait.end();
+        let (plans, source) = match read {
+            Ok(read) => read,
+            Err(e) => return ids.iter().map(|_| Err(failed(e.to_string()))).collect(),
+        };
+        let loads: Vec<StreamLoad<'_>> = plans
+            .iter()
+            .zip(streams)
+            .filter_map(|(plan, &(_, chunks_per_layer))| {
+                Some(StreamLoad {
+                    plan: plan.as_ref().ok()?,
+                    chunks_per_layer,
+                })
+            })
+            .collect();
+        let mut loaded = match load_streams_into_hot(backings, device, &source, &loads, stager) {
+            Ok(loaded) => loaded.into_iter(),
+            Err(e) => return ids.iter().map(|_| Err(failed(e.to_string()))).collect(),
+        };
+        plans
+            .iter()
+            .map(|plan| match plan {
+                Ok(_) => loaded.next().expect("one answer a planned stream"),
+                Err(e) => Err(failed(format!("its read was not planned: {e}"))),
+            })
+            .collect()
     }
 
     /// Resolve a section stream's per-chunk redo-log locations into

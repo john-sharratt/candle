@@ -31,11 +31,12 @@ use candle_nn::kv_cache::{
 };
 
 use super::cold_load::ColdLoadStager;
+use super::streams::StreamId;
 use crate::projection::{Conversation, SectionId, TurnKey};
 use crate::scheduler::relief_trace;
 use crate::substrate::{
-    ColdRecall, EvictionReport, Promoted, PromotionItemKind, PromotionPlan, ResidenceIndex,
-    WarmLift, WarmToHotEntry,
+    ColdRecall, ColdToHotEntry, EvictionReport, Promoted, PromotionItemKind, PromotionPlan,
+    ResidenceIndex, WarmLift, WarmToHotEntry,
 };
 use candle_nn::kv_cache::SealedSequence;
 
@@ -137,18 +138,12 @@ pub fn elevate_to_hot(
     let mut lifts: Vec<WarmLift> = Vec::new();
     let n_layers = backings.len();
 
-    // ── Phase 2: per-turn recover + load_to_hot (NVMe + GPU scatter)
+    // ── Phase 2: cold → hot (NVMe + GPU scatter) ────────────────────────
     //
-    // Walk every cold turn once: pull its chunk grid off disk via
-    // `recover_turn_chunks`, then scatter into fresh GPU arena slots
-    // via `load_to_hot`. Failures here are isolated to the failing
-    // turn (it's accounted in the report and skipped from the rest
-    // of the phase); the per-turn work can't be batched across turns
-    // because each turn allocates its own scratch slot inside
-    // load_stream.
-    //
-    // Section cold-load isn't wired up (see hot_section_or_skip in
-    // scheduler/mod.rs); cold sections are warned and dropped.
+    // Every cold turn goes in one load and every cold section in another
+    // (`load_streams`): one call to the log's owner, the reads, the claims and
+    // the scatter of all of them together. An item that fails fails alone: it is
+    // accounted in the report and the rest are installed.
     struct PendingRecall {
         kind: PromotionItemKind,
         residence: ResidenceIndex,
@@ -160,12 +155,6 @@ pub fn elevate_to_hot(
     let mut pending: Vec<PendingRecall> = Vec::with_capacity(plan.cold_to_hot.len());
     let t_cold = Instant::now();
 
-    // Batch the turn cold-loads: scan the recovered turn-decl table and take
-    // the persistence + substrate locks ONCE for the whole set, rather than
-    // once per turn. `recovered_turn_decls` is O(total streams), so the old
-    // per-turn call made this loop O(cold_turns × total_streams) — quadratic
-    // in a deep conversation. Sections use a different content-addressed load
-    // path and stay per-entry below.
     let turn_keys: Vec<TurnKey> = plan
         .cold_to_hot
         .iter()
@@ -181,17 +170,20 @@ pub fn elevate_to_hot(
         .cold_load_turns_into_hot(&turn_keys, backings, device, cold_stager)
         .into_iter()
         .collect();
+    // The sections with chunks to load, and what each loaded, in the plan's order.
+    let chunks_of = |c: &ColdToHotEntry| c.cold.first().map_or(0, |s| s.chunks.len());
+    let sections: Vec<(StreamId, usize)> = plan
+        .cold_to_hot
+        .iter()
+        .filter(|c| matches!(c.kind, PromotionItemKind::Section(_)) && chunks_of(c) > 0)
+        .map(|c| (c.stream_id, chunks_of(c)))
+        .collect();
+    let mut sections_loaded = conversation
+        .cold_load_sections_into_hot(&sections, backings, device, cold_stager)
+        .into_iter();
     for cold_entry in plan.cold_to_hot {
         match cold_entry.kind {
             PromotionItemKind::Turn(key) => {
-                // Fused cold-load fast path: one stripe-coalesced disk
-                // read straight into pinned host scratch, one HtoD, one
-                // batched `kv_migrate` covering every layer's
-                // destinations. Replaces the old
-                // `recover_turn_chunks` + `load_to_hot` pair which paid
-                // a per-chunk `Vec<u8>` allocation for `kv_bytes` and a
-                // host-to-host memcpy from heap into the pinned scratch
-                // before HtoD.
                 let (hot_sealed, bytes_for_item) = match loaded.remove(&key) {
                     Some(Ok(Some(pair))) => pair,
                     Some(Ok(None)) | None => {
@@ -217,14 +209,7 @@ pub fn elevate_to_hot(
                 });
             }
             PromotionItemKind::Section(sid) => {
-                // Cold-load the section's chunks via the shared
-                // `load_stream_into_hot` pipeline (same machinery
-                // turns use).  Sections are read-mostly fixtures
-                // installed at conversation construction; once a
-                // reload installs cold-markers, the next projection
-                // that depends on this section triggers the cold→hot
-                // lift here.
-                let chunks_per_layer = cold_entry.cold.first().map(|s| s.chunks.len()).unwrap_or(0);
+                let chunks_per_layer = chunks_of(&cold_entry);
                 if chunks_per_layer == 0 {
                     tracing::warn!(
                         "elevate_to_hot: section {sid:?} has empty cold refs — skipping"
@@ -232,14 +217,10 @@ pub fn elevate_to_hot(
                     report.failed += 1;
                     continue;
                 }
-                let backings_slice = backings;
-                let hot_sealed = match conversation.cold_load_section_into_hot(
-                    cold_entry.stream_id,
-                    chunks_per_layer,
-                    backings_slice,
-                    device,
-                    cold_stager,
-                ) {
+                let loaded = sections_loaded
+                    .next()
+                    .expect("one answer a section with chunks to load");
+                let hot_sealed = match loaded {
                     Ok(s) => s,
                     Err(e) => {
                         tracing::warn!("elevate_to_hot: cold-load section {sid:?}: {e}");
@@ -250,7 +231,7 @@ pub fn elevate_to_hot(
                 // **A load shorter than its cold copy says is not the section.**
                 // The store reads what the section's stream holds now, and a
                 // stream with no chunk records reads as an empty sequence
-                // (`load_stream_into_hot`). Installed, an empty copy places no K/V
+                // (`load_streams_into_hot`). Installed, an empty copy places no K/V
                 // while its index page claims the whole section, and the select
                 // reads positions nothing wrote. Left cold, the projection passes
                 // over the section, page and all.
