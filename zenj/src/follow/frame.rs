@@ -3,6 +3,7 @@
 //! made good by the next. What a track sounds like is long and does not
 //! change, so it is told once, in the first frame that has it on a deck.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use chrono::{DateTime, Local};
@@ -53,6 +54,11 @@ impl Said {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
+    /// The connection it is of, and its place among its frames and pulses.
+    pub run: u64,
+    pub n: u64,
+    /// Where this connection's pulses come from; none when none are sent.
+    pub pulses: Option<SocketAddr>,
     /// The night's time as it was sent, a rehearsal's too.
     pub at: DateTime<Local>,
     pub snapshot: Snapshot,
@@ -130,6 +136,9 @@ pub mod fixture {
         mixer.moved(Knob::Fader(1), 0.75);
         let (playing, new) = told(&[], &[track("a")]);
         Frame {
+            run: 7,
+            n: 1,
+            pulses: None,
             at: Local::now(),
             snapshot: snapshot("a", 64.0, true),
             mixer,

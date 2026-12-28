@@ -1604,7 +1604,7 @@ choice made at the time.
 A television too far from BlackWorld to cable is cabled to another machine, which runs
 `zenj follow zenj/follow.yaml`: ZenJ's screens and nothing else of it. No picture crosses the network.
 ZenJ serves what its own scenes are drawn from on `GET /v1/zenj/follow` (`follow/feed.rs`), a line of
-JSON 125 times a second: the decks as read, the mixer, what the overlay says, the night's time,
+JSON 30 times a second: the decks as read, the mixer, what the overlay says, the night's time,
 and each track's sound and sections once as a deck loads it (`follow/frame.rs`). The follower draws the
 scenes with its own card, so they are as sharp as ZenJ's own and lead by that television's `latency_ms`.
 
@@ -1612,6 +1612,11 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
   shows the same ones; one begun mid-night has another history and may differ until scenes repeat.
 - **It keeps ZenJ's time** (`clock::follow`), a rehearsal's too, so the countdown is in step whatever
   its machine's clock says. Midnight is in its own file, so it counts down with no word from ZenJ.
+- **What must be fresh goes by datagram** (`follow/pulse.rs`): the beat of each deck and the mixer, 125 times
+  a second over UDP, straight from one machine to the other. Each says the whole of it, so one lost is
+  skipped and never sent again, and one overtaken is dropped; the beat runs on between them. The follower
+  says where it listens as it connects, and pulses go only to an address of the house. Where none get
+  through, the frames carry the same.
 - **A gap is not seen** (`follow/run.rs`): the beat runs on by itself for up to 90 seconds, and the
   connection is made again every two. After that the scenes go on with no music until ZenJ is back.
 - **It is reached through the gateway**, and answers only one who shows a digest of the cluster's key.
