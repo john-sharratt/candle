@@ -191,10 +191,14 @@ impl Qwen4ExpBatched {
         CaptureRows::new(rows, widths, &self.model.device)
     }
 
-    /// Give back the buffers the draft walk and the capture keep between steps, grown
-    /// to the widest cohort seen: neither holds anything a step reads before writing.
-    /// With no step running.
+    /// Give back the buffers the draft walk, the capture and the hit count keep between
+    /// steps, grown to the widest cohort seen: none holds anything a step reads before
+    /// writing. With no step running.
     pub fn let_go_of_step_buffers(&self) {
+        *self
+            .hit_table
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
         *self
             .parked_rows
             .lock()

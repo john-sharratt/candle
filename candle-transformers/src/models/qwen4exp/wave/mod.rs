@@ -43,9 +43,10 @@ use super::capture_rows::CaptureRows;
 use super::coverage::window_disagreements;
 use super::draft::{HeadWave, SeedStore};
 use super::engine::{GpuLayerMix, Qwen4ExpGpu};
+use super::hit_block::{block_bytes, HitLayout};
 use super::hits::{
-    block_map, block_range, count_hits, fork_holder, move_holder, HitHolder, HitTable, KeepShape,
-    PooledRounds, SeqHits, ShadowScan,
+    block_map, block_range, compact_blocks, count_hits, fork_holder, keep_words, move_holder,
+    HitHolder, HitTable, PooledRounds, SeqHits, ShadowScan,
 };
 use super::hyper::{hc_combine, hc_combine_gated, hc_mix, hc_mix_with_operand};
 use super::index_keys::key_page_growth_bytes;
@@ -278,7 +279,7 @@ pub struct Qwen4ExpBatched {
     hits: RwLock<HashMap<usize, HitHolder>>,
     /// The hit kernel's span table as last uploaded, reused by every sampled
     /// layer of a wave ([`HitTable`]).
-    hit_table: Mutex<HitTable>,
+    pub(super) hit_table: Mutex<HitTable>,
 }
 
 /// What a step's sequences carried when it opened: everything outside the K/V

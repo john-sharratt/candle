@@ -141,6 +141,7 @@ impl Scheduler {
             // is past the last launch that read it.
             self.sampler.let_go();
             self.model.let_go_of_step_buffers();
+            self.rest_idle_hits();
             if let Err(e) = device.synchronize() {
                 tracing::warn!("settling: the device could not be waited for: {e}");
             }

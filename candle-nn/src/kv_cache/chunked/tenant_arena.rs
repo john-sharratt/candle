@@ -1,5 +1,6 @@
 //! Fixed-stride slot arenas for the span's per-sequence tenants: recurrent state,
-//! provenance gallery pages, QSA index pages and creep residuals.
+//! provenance gallery pages, QSA index pages, creep residuals and conversations' small
+//! tables.
 //!
 //! # Why an arena
 //!
@@ -126,6 +127,9 @@ pub enum SlotTenant {
     /// One block of whole rows of a creep's residual, held between the steps of
     /// its sweep (`docs/wave_step.md` §3).
     CreepResidual,
+    /// One conversation's small tables, in one block of a fixed size: what counts
+    /// its hits (`docs/hit_driven_projection.md` §6.4).
+    ChatTables,
 }
 
 impl SlotTenant {
@@ -133,11 +137,12 @@ impl SlotTenant {
     /// ground. Exhaustive by construction — a new variant that is not added here
     /// goes missing from the accounting, and ground nothing can total is ground
     /// that goes missing.
-    pub const ALL: [SlotTenant; 4] = [
+    pub const ALL: [SlotTenant; 5] = [
         Self::RecurrentState,
         Self::Gallery,
         Self::QsaIndex,
         Self::CreepResidual,
+        Self::ChatTables,
     ];
 
     /// The tenant's name, for the arena window and for errors.
@@ -147,6 +152,7 @@ impl SlotTenant {
             Self::Gallery => "the provenance gallery",
             Self::QsaIndex => "a QSA index cache",
             Self::CreepResidual => "a creep's residual",
+            Self::ChatTables => "the chat tables",
         }
     }
 }

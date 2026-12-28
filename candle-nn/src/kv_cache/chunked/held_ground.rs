@@ -38,6 +38,8 @@ use std::collections::HashMap;
 use std::panic::Location;
 #[cfg(feature = "cuda")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "cuda")]
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "cuda")]
 use candle::cuda_backend::cudarc::driver::{sys, CudaEvent, CudaStream};
@@ -145,7 +147,15 @@ struct Inner {
     /// The highest live arena [`SpanHeldGround::vacate`] last could not mark,
     /// and why: said once each time either changes.
     unmarked: Option<(u64, Unmarked)>,
+    /// The vacating arenas and when each was marked, until it goes or
+    /// [`SpanHeldGround::note_overstayed`] has said who holds it.
+    marked_at: Vec<(u64, Instant)>,
 }
+
+/// How long a marked arena may stand before its holders are named: every holder moves
+/// at its next step, and an idle engine's at its settle.
+#[cfg(feature = "cuda")]
+const OVERSTAY: Duration = Duration::from_secs(10);
 
 /// Why [`SpanHeldGround::vacate`] left the highest live held arena unmarked —
 /// the arena that stands as the frontier while it is not moved.
@@ -176,6 +186,27 @@ impl Unmarked {
 
 #[cfg(feature = "cuda")]
 impl Inner {
+    /// Who holds the arena at `base`, by the line that took each range, the most first.
+    fn holders_of(&self, base: u64) -> String {
+        let mut sites: Vec<(String, usize)> = Vec::new();
+        for (g, t, site) in self.live.values() {
+            if *g != Ground::Arena(base) {
+                continue;
+            }
+            let name = format!("{}:{}", site.file(), site.line());
+            match sites.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, bytes)) => *bytes += t.len,
+                None => sites.push((name, t.len)),
+            }
+        }
+        sites.sort_by_key(|s| Reverse(s.1));
+        sites
+            .iter()
+            .map(|(n, b)| format!("{n}={}KiB", b >> 10))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     fn used(&self) -> usize {
         self.bootstrap.used() + self.arenas.iter().map(|a| a.extents.used()).sum::<usize>()
     }
@@ -379,6 +410,7 @@ impl SpanHeldGround {
                 peak: 0,
                 last_shortfall: None,
                 unmarked: None,
+                marked_at: Vec::new(),
             }),
         })
     }
@@ -667,13 +699,47 @@ impl SpanHeldGround {
                         inner.insert_arena(lower);
                     }
                     inner.vacating.push(base);
+                    inner.marked_at.push((base, Instant::now()));
                     marked = true;
                 }
             }
         }
         self.note_unmarked(top.zip(top_unmarked));
+        self.note_overstayed();
         if marked {
             ask_holders_to_move();
+        }
+    }
+
+    /// Name the holders of every arena that was asked to be vacated [`OVERSTAY`] ago
+    /// and still stands, once each. **A holder that never asks is one buffer over all
+    /// the ground below it**, and an arena marked says nothing of who stays: a few
+    /// megabytes of row maps held 29 GB on BlackWorld (2026-12-28) for minutes, and
+    /// only the arena's mark was in the log.
+    fn note_overstayed(&self) {
+        let mut inner = self.lock();
+        let vacating = std::mem::take(&mut inner.vacating);
+        let mut late = Vec::new();
+        inner.marked_at.retain(|&(base, at)| {
+            let stands = vacating.contains(&base);
+            if stands && at.elapsed() >= OVERSTAY {
+                late.push(base);
+                return false;
+            }
+            stands
+        });
+        inner.vacating = vacating;
+        for base in late {
+            let Some(arena) = inner.arenas.iter().find(|a| a.base == base) else {
+                continue;
+            };
+            tracing::warn!(
+                region = arena.regions[0].index(),
+                regions = arena.regions.len(),
+                held_bytes = arena.extents.used(),
+                sites = %inner.holders_of(base),
+                "held ground: an arena asked to be vacated still stands"
+            );
         }
     }
 
@@ -695,27 +761,11 @@ impl SpanHeldGround {
         let Some(arena) = inner.arenas.iter().find(|a| a.base == base) else {
             return;
         };
-        let mut sites: Vec<(String, usize)> = Vec::new();
-        for (g, t, site) in inner.live.values() {
-            if *g != Ground::Arena(base) {
-                continue;
-            }
-            let name = format!("{}:{}", site.file(), site.line());
-            match sites.iter_mut().find(|(n, _)| *n == name) {
-                Some((_, bytes)) => *bytes += t.len,
-                None => sites.push((name, t.len)),
-            }
-        }
-        sites.sort_by_key(|s| Reverse(s.1));
         tracing::info!(
             region = arena.regions[0].index(),
             regions = arena.regions.len(),
             held_bytes = arena.extents.used(),
-            sites = %sites
-                .iter()
-                .map(|(n, b)| format!("{n}={}KiB", b >> 10))
-                .collect::<Vec<_>>()
-                .join(" "),
+            sites = %inner.holders_of(base),
             "held ground: the highest live arena was not marked to vacate: {}",
             why.says()
         );

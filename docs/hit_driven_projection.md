@@ -329,8 +329,24 @@ projection declares its rounds (`ManagedBatchedModel::set_hit_rounds`); after
 the selection at a sampled layer one batched launch adds each chosen block
 into its round's counter (`qsa_hits.cu`, a span table naming each sequence's
 rows, map and counters), and each row that selected adds one query. The
-counters live on the reservation's held ground and are cumulative over a
-declaration. After the wave's last sampled layer a second launch publishes
+counters are cumulative over a declaration.
+
+**A conversation's tables stand in one fixed block** (`qwen4exp/hit_block.rs`): the
+stride's kept queries, the map, the counters and each sampled layer's row map of
+the unloaded rounds, one slot of an arena of their own
+(`SlotTenant::ChatTables`, `docs/vram_span_partition.md` §9). It is 8 MiB on a
+card of 48 GiB or more, two to a region, which holds a map over the trained window
+and rows for a pool of 2.2M tokens; 4 MiB on a smaller one. What a table has no
+room for is left out from its end, said in the log, and not counted. The block is claimed
+when a projection declares the rounds, between forwards, and every later
+declaration is written in place, so a wave never needs ground for one. It is let
+go of as soon as nothing runs or waits on the conversation
+(`Scheduler::rest_idle_hits`): what was counted is still read, from the summary,
+and the next turn's projection takes a block again. As buffers of held ground, made
+wherever there was room, 1.4 MB of row maps held the span's frontier over 29 GB
+for as long as their conversations were loaded (BlackWorld, 2026-12-28).
+
+After the wave's last sampled layer a second launch publishes
 each sequence's counters into a mapped pinned block (`qwen4exp/hit_summary.rs`)
 — a sequence word, the counts, the word again — as MoE routing publishes its
 summary. The reprojection reads the newest finished block at the boundary
@@ -938,8 +954,8 @@ show it.
    Percentiles to layers (`hit_layers.rs`), the per-sequence map and
    counters, the batched count after each sampled layer's selection
    (`qsa_hits.cu`).
-5. **The counters off the blocking path (§6.4).** Counters stand on held
-   ground in the span. After its last sampled layer the device publishes
+5. **The counters off the blocking path (§6.4).** Counters stand in
+   the conversation's block in the span. After its last sampled layer the device publishes
    them into a mapped pinned summary behind a seqlock (`hit_summary.rs`:
    begin, token, generation, end, then `queries`, `shadow_queries`, then the
    hits), and a reprojection reads the summary without waiting on the

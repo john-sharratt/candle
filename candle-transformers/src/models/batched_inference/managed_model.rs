@@ -753,6 +753,14 @@ pub trait ManagedBatchedModel {
         Ok(None)
     }
 
+    /// Let go of the device memory `seq`'s hit counters stand in: the sequence is out
+    /// of every forward. What was counted is still read ([`Self::take_hits`]), and the
+    /// next declaration ([`Self::set_hit_rounds`]) counts again. Answers whether there
+    /// was any to let go of.
+    fn rest_hits(&self, _seq: usize) -> Result<bool> {
+        Ok(false)
+    }
+
     /// How the model's selection divides a query's candidates before ranking
     /// them, stated in positions ([`StrataTokens`]).
     ///

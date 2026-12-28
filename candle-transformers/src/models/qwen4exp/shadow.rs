@@ -9,8 +9,9 @@
 //! (`qsa_shadow.cu`).
 //!
 //! A declaration names the unloaded rows once ([`ShadowRows`]): each pooled
-//! round's resident page at the layer and the rows of it the round holds, and
-//! a device map from row to counter. The page descriptors are read at the scan,
+//! round's resident page at the layer and the rows of it the round holds. The
+//! device map from row to counter stands in the conversation's block
+//! ([`super::hit_block`]). The page descriptors are read at the scan,
 //! not at the declaration — a compaction between forwards moves a page, so an
 //! address captured once is invalidated (AGENTS hot-path invariant 7) — and go
 //! up with the span table in one staged upload.
@@ -19,19 +20,16 @@ use std::ffi::c_void;
 use std::ops::Range;
 use std::sync::Arc;
 
-use candle::{DType, Device, Result, Tensor};
+use candle::{Device, Result};
 use candle_kernels::simple::qsa_shadow::{
     run_qsa_shadow, ShadowSpan, SHADOW_MAX_HEADS, SHADOW_MAX_Q_WORDS, SHADOW_PAGE_WORDS,
     SHADOW_SPAN_WORDS,
 };
 
 use super::index_keys::PAGE_BLOCKS;
-use super::indexer::u32_ptr;
 use super::key_q8::blocks;
 use super::resident_page::ResidentPage;
-use crate::models::held_tensor::held_empty;
 use crate::models::profile::gpu_span;
-use crate::models::wave_buffers::upload_into;
 
 /// One run of a pooled round's unloaded rows at one layer: the page, the rows
 /// of it the round holds, and the round's counter.
@@ -46,8 +44,6 @@ pub struct ShadowSegment {
 #[derive(Debug)]
 pub struct ShadowRows {
     segments: Vec<ShadowSegment>,
-    /// `[n_rows]` U32 on held ground: each row's counter.
-    row_map: Tensor,
     n_rows: usize,
 }
 
@@ -70,6 +66,8 @@ pub struct ShadowJob<'a> {
     /// The kept slots the stride wrote.
     pub mask: u64,
     pub rows: &'a ShadowRows,
+    /// Device address of the counter of each of `rows`' rows ([`ShadowRows::row_map`]).
+    pub row_map: u64,
     /// Device address of the sequence's counters.
     pub counters: u64,
     pub n_pieces: u32,
@@ -78,9 +76,8 @@ pub struct ShadowJob<'a> {
 }
 
 impl ShadowRows {
-    /// The rows `segments` name, in their order, with each row's counter
-    /// uploaded to held ground once.
-    pub fn new(segments: Vec<ShadowSegment>, device: &Device) -> Result<Self> {
+    /// The rows `segments` name, in their order.
+    pub fn new(segments: Vec<ShadowSegment>) -> Result<Self> {
         for s in &segments {
             if s.rows.end > s.page.rows() {
                 candle::bail!(
@@ -90,20 +87,30 @@ impl ShadowRows {
                 );
             }
         }
-        let map: Vec<u32> = segments
+        let n_rows = segments.iter().map(|s| s.rows.len()).sum();
+        Ok(Self { segments, n_rows })
+    }
+
+    /// Keep the first `cap` rows and answer how many were left out.
+    pub fn clip(&mut self, cap: usize) -> usize {
+        let over = self.n_rows.saturating_sub(cap);
+        let mut left = cap;
+        self.segments.retain_mut(|s| {
+            let n = s.rows.len().min(left);
+            s.rows.end = s.rows.start + n;
+            left -= n;
+            n > 0
+        });
+        self.n_rows -= over;
+        over
+    }
+
+    /// Each row's counter, in the rows' order: what the device map holds.
+    pub fn row_map(&self) -> Vec<u32> {
+        self.segments
             .iter()
             .flat_map(|s| std::iter::repeat_n(s.counter, s.rows.len()))
-            .collect();
-        let n_rows = map.len();
-        // Never zero-sized; `n_rows` says none of it is read.
-        let map = if map.is_empty() { vec![0] } else { map };
-        let row_map = held_empty(map.len(), DType::U32, device)?;
-        upload_into(&row_map, &map)?;
-        Ok(Self {
-            segments,
-            row_map,
-            n_rows,
-        })
+            .collect()
     }
 
     pub fn n_rows(&self) -> usize {
@@ -182,7 +189,7 @@ pub fn launch(jobs: &[ShadowJob<'_>], geom: &ShadowGeometry, device: &Device) ->
     for (i, (job, (desc, first))) in jobs.iter().zip(&tables).enumerate() {
         let span = ShadowSpan {
             keep: job.keep as *const u32,
-            row_map: u32_ptr(&job.rows.row_map)? as *const u32,
+            row_map: job.row_map as *const u32,
             counters: job.counters as *mut u32,
             tab: job.tab as *const f32,
             pages_off: pages_at as u32,
@@ -210,9 +217,9 @@ pub fn launch(jobs: &[ShadowJob<'_>], geom: &ShadowGeometry, device: &Device) ->
         candle::set_kernel_breadcrumb("run_qsa_shadow", file!(), line!());
         // SAFETY: the table holds every span and the descriptors and prefixes
         // they name until the launch has read it; every pointer in it names a
-        // live buffer — the kept queries, the row map and the counters are
-        // held by their declaration, the pages by its segments — on this
-        // stream.
+        // live buffer — the kept queries, the row map and the counters stand in
+        // the block the caller pins, the pages are held by the declaration's
+        // segments — on this stream.
         unsafe {
             run_qsa_shadow(
                 table as *const c_void,
@@ -286,10 +293,12 @@ pub fn reference(
 
 #[cfg(test)]
 mod tests {
+    use super::super::indexer::u32_ptr;
     use super::*;
     use crate::models::gpu_test_lock::gpu_serial;
     use crate::models::qwen4exp::key_q8::Q8Keys;
     use crate::models::rope_schedule::{plain_inv_freq, FactoredRope};
+    use candle::Tensor;
     use candle_kernels::simple::qsa_hits::KEEP_SLOTS;
     use candle_kernels::simple::qsa_topk::{CUT_WORDS, NO_CUT};
 
@@ -344,8 +353,14 @@ mod tests {
         };
         // Rounds 2, 3, 4 of a declaration whose first two rounds are loaded.
         let segments = vec![seg(0, 0..23, 2), seg(1, 5..20, 3), seg(1, 20..30, 4)];
-        let rows = ShadowRows::new(segments.clone(), &device)?;
-        assert_eq!(rows.n_rows(), 48);
+        let mut rows = ShadowRows::new(segments.clone())?;
+        assert_eq!((rows.n_rows(), rows.clip(48)), (48, 0));
+        let row_map = Tensor::from_vec(rows.row_map(), 48, &device)?;
+        // Held to fewer, the last rows go: round 3 keeps two of its fifteen.
+        let mut few = ShadowRows::new(segments.clone())?;
+        assert_eq!((few.clip(25), few.n_rows()), (23, 25));
+        assert_eq!(few.row_map(), [vec![2; 23], vec![3; 2]].concat());
+        assert_eq!((few.clip(0), few.row_map().len()), (25, 0));
         let host_rows: Vec<Vec<f32>> = segments
             .iter()
             .flat_map(|s| {
@@ -403,6 +418,7 @@ mod tests {
             keep: u32_ptr(&keep_t)?,
             mask,
             rows: &rows,
+            row_map: u32_ptr(&row_map)?,
             counters: u32_ptr(&counters)?,
             n_pieces: n_pieces as u32,
             tab: super::super::indexer::tensor_ptr(&tab)?,
