@@ -12,7 +12,9 @@
 //! the room's. A reading is kept by light, so a show whose lights change keeps
 //! each light's own. Every [`TICK`] the thread draws the instant and sends each
 //! light only a change, so no bulb is asked more often than the room's bulbs
-//! keep up with; a keyed moment is sent at once and again. When the timeline
+//! keep up with; a keyed moment is sent at once and again, and a light that
+//! has come to rest is told again a little after ([`SETTLED`]), so a change
+//! lost on the way is not a bulb left as the show had it. When the timeline
 //! runs out every bulb that said what it showed is put back from the world's
 //! reading. A stage handed back ([`Stage::hand_back`]) stops sending at once
 //! and puts nothing back: the show goes on from the next owner.
@@ -28,7 +30,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -43,6 +45,38 @@ use super::timeline::Timeline;
 /// How often the room is drawn and sent: a light is changed at most this
 /// often — under the 17 a second the room's bulbs were measured at.
 pub const TICK: Duration = Duration::from_millis(60);
+
+/// How long after its last change a light at rest is told it again. Then it
+/// is left be: a light set by hand under a steady look stays as it was set.
+pub const SETTLED: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
+
+/// What a light was last told.
+#[derive(Debug, Clone, Copy)]
+struct Told {
+    pilot: Pilot,
+    at: Instant,
+    /// How many times it was told again since.
+    again: usize,
+}
+
+impl Told {
+    fn new(pilot: Pilot, at: Instant) -> Told {
+        Told {
+            pilot,
+            at,
+            again: 0,
+        }
+    }
+
+    /// Whether it is to be told again at `now`, counting it told.
+    fn due(&mut self, now: Instant) -> bool {
+        let due = SETTLED
+            .get(self.again)
+            .is_some_and(|after| now.duration_since(self.at) >= *after);
+        self.again += usize::from(due);
+        due
+    }
+}
 
 /// A light of the show and where its bulb is on the network: an address, or
 /// an address and port.
@@ -371,7 +405,7 @@ impl Stage {
 /// then put the room back; or until it is handed back or replaced by a show
 /// of another generation, putting nothing back.
 fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Played, String> {
-    let mut last: Vec<Option<Pilot>> = Vec::new();
+    let mut last: Vec<Option<Told>> = Vec::new();
     let mut last_key = None;
     // What the bulbs were last sent under: one that refused a change signed
     // with another key still shows what it did before it.
@@ -413,10 +447,18 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
                 let (Some(to), Some(p)) = (bulbs.get(i), cell.pilot().or(before[i])) else {
                     continue;
                 };
-                if last[i] != Some(p) || keyed {
-                    wire.send(*to, p);
-                    last[i] = Some(p);
-                    sent.push((*to, p));
+                let now = Instant::now();
+                match &mut last[i] {
+                    Some(told) if told.pilot == p && !keyed => {
+                        if told.due(now) {
+                            wire.send(*to, p);
+                        }
+                    }
+                    told => {
+                        wire.send(*to, p);
+                        *told = Some(Told::new(p, now));
+                        sent.push((*to, p));
+                    }
                 }
             }
             if keyed {
@@ -460,7 +502,6 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::time::Instant;
 
     use super::*;
     use crate::proto::wiz_sim::{Behaviour, SimBulb};
@@ -504,6 +545,55 @@ mod tests {
     }
 
     fn none(_: Result<Played, String>) {}
+
+    /// **A light at rest is told again twice, then left be**; one that
+    /// changes is told twice again after that.
+    #[test]
+    fn a_light_at_rest_is_told_again() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut told = Told::new(WARM, start);
+        let when: Vec<u64> = (0..100)
+            .map(|k| k * 100)
+            .filter(|t| told.due(ms(*t)))
+            .collect();
+        assert_eq!(when, [500, 2_000]);
+    }
+
+    /// **A bulb deaf when the show comes to rest still ends as the look has
+    /// it**, being told again; and one set by hand later stays as set.
+    #[test]
+    fn a_change_lost_on_the_way_is_sent_again() {
+        let (sims, placed, key) = bulbs(1, 0);
+        let mut t = Timeline::default();
+        let look = ask(
+            "look",
+            "tempo 60\n4 beats: white 5000 @0.5",
+            When::Now,
+            true,
+            Transition::Cut,
+        );
+        t.ask(now_ms(), &look, &lights(&placed)).unwrap();
+        let s = Stage::default();
+        let reading = Reading::from([(placed[0].light.name.clone(), WARM)]);
+        let mut first = show(1, placed.clone(), t);
+        first.before = Some(reading);
+        sims[0].set_silent(true);
+        s.take_on(first, Key::Given(Some(key)), at(&placed), none)
+            .unwrap();
+        thread::sleep(Duration::from_millis(200));
+        sims[0].set_silent(false);
+        wait_for("the look told again", || {
+            sims[0].light().kelvin == Some(5000)
+        });
+        thread::sleep(SETTLED[1]);
+        let mut hand = Wire::open(Some(key)).unwrap();
+        hand.send(at(&placed)[0], WARM);
+        sims[0].await_kelvin(2700);
+        thread::sleep(SETTLED[1]);
+        assert_eq!(sims[0].light().kelvin, Some(2700), "left as set by hand");
+        s.hand_back();
+    }
 
     /// **A reading is kept by light**, and given back in whatever order the
     /// lights stand.

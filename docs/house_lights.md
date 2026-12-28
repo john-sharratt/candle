@@ -42,7 +42,9 @@ split between the one place that decides and the one place that draws (decided 2
   gateway gives it to the holder while the holder is free. Two agents can never both play: a call
   reaching an agent that does not hold the key is answered `409` naming the holder, and the member
   sends it again to that agent by node; the claim's epoch fences an owner that comes back after
-  another took over. The owner draws the timeline every 60 ms and sends each bulb only its changes.
+  another took over. The owner draws the timeline every 60 ms and sends each bulb only its changes; a light come to rest
+  is told its last one again after half a second and two, so a datagram lost as a show ends is not a
+  bulb left in its colours, and then left be, so one set by hand under a steady look stays so.
 - **The owner is replaceable.** npcd sends the whole timeline, its version and the before-reading
   with every change and every two seconds while the show lives. An owner that dies — an agent
   restarts with every motherd deploy — loses its claim; the next call is claimed by another able
