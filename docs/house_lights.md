@@ -707,7 +707,8 @@ tempo pushed — and only then (`show::follow`). While a blend eases its tempo t
 from where its section began, with no second transition, and what the hands put over it stands; another
 track or a jump begins its section on the beat playing, another track's crossing the floor over the
 one before unless it lands in a drop. Within a track every look that suits its
-sections comes round before one comes back (`library::pick`). A mood plays when it moves; silence after music hands the room back.
+sections comes round before one comes back (`library::pick`). A mood plays when it moves; silence after music hands the room back,
+and so does a ZenJ that has not answered for twenty seconds (`npcd::authority::light_unheard`): one that ended said nothing.
 **A loop is one section, held** (`zenj::lights::feed::held`): while the deck on air loops, the map
 is the phrase it loops in alone, from the instant the loop began and open-ended, under the track's
 name marked as a loop, so it is arranged once however many times round it goes; let go, the

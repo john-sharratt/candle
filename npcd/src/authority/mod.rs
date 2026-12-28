@@ -23,6 +23,7 @@
 //! | [`house`] | the house's mode, set where the world runs |
 //! | [`home_terminals`] | the house's terminals, worked by a person through the MCP |
 //! | [`light_show`] | the lights terminal's show, kept in the world and sent to the agent owning the lights |
+//! | `light_unheard` | how long the DJ's side has not answered, and when it is taken to be gone |
 //! | [`decks`] | the decks' terminal: rekordbox opened and closed through `zenj`, the lights linked to it |
 //! | [`decks_seen`] | the decks as `zenj` reads them, said for the decks' terminal |
 //! | [`forward`] | an act as the call line it travels as |
@@ -51,6 +52,7 @@ pub mod light_react;
 pub mod light_ready;
 pub mod light_schedule;
 pub mod light_show;
+mod light_unheard;
 pub mod light_wish;
 pub mod looks;
 pub mod npc_lease;

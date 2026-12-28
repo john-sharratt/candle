@@ -18,7 +18,7 @@
 //! mood that moved is played, and silence after music hands the room back.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent::lights::LightsCall;
 use cluster::member::AppMember;
@@ -38,6 +38,7 @@ use serde_json::{json, Map, Value};
 use tokio::time::{interval, MissedTickBehavior};
 
 use super::light_ready::Looks;
+use super::light_unheard::Unheard;
 use crate::bridge::finding::WIZ;
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
@@ -669,15 +670,15 @@ impl Runtime {
     }
 
     /// Ask the DJ's side what plays and light it, for world `hosted`, whose
-    /// lights follow the music.
-    async fn follow_music(&self, hosted: &Hosted, member: &AppMember) {
+    /// lights follow the music. Whether it answered.
+    async fn follow_music(&self, hosted: &Hosted, member: &AppMember) -> bool {
         let id = format!("{:x}", unix_ms() as u64);
         let reply = format!("{SONG_TOPIC}/result/{id}");
         let answer = match ask(member, SONG_TOPIC, json!({"id": id}), &reply, FOLLOW_WAIT).await {
             Ok(a) => a,
             Err(e) => {
                 tracing::debug!("lights: the music could not be asked after: {e:?}");
-                return;
+                return false;
             }
         };
         let (song, mood) = hosted.sim(|s| {
@@ -712,6 +713,20 @@ impl Runtime {
             Some(Feed::Silent | Feed::Mood { .. }) => {}
             None => tracing::debug!("lights: the DJ's side answered no feed: {answer}"),
         }
+        true
+    }
+
+    /// The DJ's side has not been heard for [`Unheard::GONE`]: what it had
+    /// playing is ended, and the room put back.
+    async fn music_gone(&self, hosted: &Hosted) {
+        let plays = hosted.sim(|s| {
+            let p = s.lights.playing.as_ref();
+            p.is_some_and(|p| p.song.is_some() || p.mood.is_some())
+        });
+        if plays {
+            let (_, line) = self.stop_show(hosted, Transition::Fade(4.0)).await;
+            tracing::info!("lights: the DJ's side is gone: {line}");
+        }
     }
 }
 
@@ -728,6 +743,7 @@ pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
     let mut tick = interval(KEEP_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut looks = Looks::default();
+    let mut unheard = Unheard::default();
     loop {
         tick.tick().await;
         if rt.stopping() {
@@ -742,7 +758,10 @@ pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
             };
             let following = hosted.sim(|s| s.lights.following);
             if following {
-                rt.follow_music(&hosted, &member).await;
+                let heard = rt.follow_music(&hosted, &member).await;
+                if unheard.look(&world, heard, Instant::now()) {
+                    rt.music_gone(&hosted).await;
+                }
             }
             rt.keep_look(&hosted).await;
             let gone = rt.keep_show(&hosted).await;
