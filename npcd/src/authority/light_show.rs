@@ -76,6 +76,10 @@ const FOLLOW_WAIT: Duration = Duration::from_secs(3);
 /// it by then.
 const LEAD_MS: f64 = 1_000.0;
 
+/// How long a looped scenario goes round before the room is given back,
+/// nobody having stopped it.
+const LOOPED_MS: f64 = 30.0 * 60_000.0;
+
 /// The line a mood that has not moved answers.
 const UNMOVED: &str = "The music has not moved: the look stays.";
 
@@ -104,21 +108,31 @@ pub fn scenarios() -> String {
 }
 
 /// Play scenario `s` from a moment after `now`, in place of whatever show
-/// plays, and hand the room back when it is over.
+/// plays — once, or `looped` round again for [`LOOPED_MS`] — and hand the
+/// room back when it is over.
 pub fn play_scenario(
     show: &mut LightShow,
     s: &Scenario,
+    looped: bool,
     now: f64,
     lights: &[Light],
 ) -> Result<(), String> {
-    let (asks, end) = s.plan(now + LEAD_MS)?;
+    let first = now + LEAD_MS;
     let p = show.playing_mut();
     p.timeline.clear_from(now);
     p.timeline.clear_hands(now);
-    for a in &asks {
-        p.timeline.ask(now, a, lights)?;
+    let mut at = first;
+    loop {
+        let (asks, end) = s.plan(at)?;
+        for a in &asks {
+            p.timeline.ask(now, a, lights)?;
+        }
+        at = end;
+        if !looped || at - first >= LOOPED_MS {
+            break;
+        }
     }
-    hand_back(show, end, Transition::Fade(4.0), lights)
+    hand_back(show, at, Transition::Fade(4.0), lights)
 }
 
 /// The number `args` carry under `key`: a JSON number, or a string holding
@@ -569,16 +583,21 @@ impl Runtime {
                             .into(),
                     );
                 }
+                let looped = args.get("repeat").and_then(Value::as_bool) == Some(true);
+                let ends = match looped {
+                    true => "round and round until `lights_stop`, or half an hour",
+                    false => "then the room goes back",
+                };
                 let (ok, line) = self
                     .change_show(hosted, "", |show, now, lights| {
-                        play_scenario(show, s, now, lights).map(|()| true)
+                        play_scenario(show, s, looped, now, lights).map(|()| true)
                     })
                     .await;
                 match ok {
                     true => (
                         true,
                         format!(
-                            "{}: {}. {:.0} seconds, then the room goes back. Watch for: {}. {line}",
+                            "{}: {}. {:.0} seconds, {ends}. Watch for: {}. {line}",
                             s.name,
                             s.about,
                             s.seconds(),
@@ -926,7 +945,7 @@ mod tests {
             ..LightShow::default()
         };
         for sc in scenario::ALL {
-            play_scenario(&mut s, sc, 1_000.0, &room()).unwrap();
+            play_scenario(&mut s, sc, false, 1_000.0, &room()).unwrap();
             let t = &s.playing.as_ref().unwrap().timeline;
             let ends = 2_000.0 + sc.seconds() * 1_000.0;
             let playing = t.playing(2_100.0).unwrap();
@@ -936,6 +955,34 @@ mod tests {
             assert!(last.repeat && t.playing(ends + 1.0).unwrap().contains("evening"));
         }
         assert!(scenarios().contains("\n5. big-drop (75 s): "));
+    }
+
+    /// **A looped scenario comes round again on its own first beat**, and a
+    /// stop ends it there and then.
+    #[test]
+    fn a_looped_scenario_comes_round_until_it_is_stopped() {
+        let mut s = LightShow::default();
+        let lines = scenario::scenario("lines").unwrap();
+        play_scenario(&mut s, lines, true, 0.0, &room()).unwrap();
+        let round = lines.seconds() * 1_000.0;
+        let at = |s: &LightShow, t: f64| {
+            let t = s.playing.as_ref().unwrap().timeline.playing(t);
+            t.map(str::to_string)
+        };
+        for n in 0..20 {
+            let begins = LEAD_MS + f64::from(n) * round;
+            assert_eq!(at(&s, begins + 1.0).as_deref(), Some("line-runner"), "{n}");
+        }
+        assert_eq!(at(&s, LEAD_MS + LOOPED_MS + round), None, "over by itself");
+        hand_back(&mut s, 60_000.0, Transition::Fade(4.0), &room()).unwrap();
+        assert_eq!(at(&s, 70_000.0), None);
+        assert!(s
+            .playing
+            .as_ref()
+            .unwrap()
+            .timeline
+            .queued(60_000.0)
+            .is_empty());
     }
 
     /// **A stop needs a show, and hands the room back from its instant.**

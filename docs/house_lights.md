@@ -671,8 +671,9 @@ music's mood), `lights_follow`, `lights_library` and `lights_scenario`.
 **Scenarios** (`show::scenario`, `lights_scenario`) are how the show is judged by eye with no music
 playing: a dozen named stretches of half a minute to a minute and a half, each one idea — the lines,
 the spins, the builds, a big drop, two drops, each genre, one song handing over to the next — with
-what it stands for and what to watch for. One plays in place of any show, on a beat of its own, and
-gives the room back when it ends; none plays while the lights follow the music.
+what it stands for and what to watch for. One plays in place of any show, on a beat of its own, once
+or round and round until it is stopped (half an hour at most), and gives the room back when it ends;
+none plays while the lights follow the music.
 
 **The timeline is the world's** (§2). An ask is resolved where it is made: npcd works out when it
 begins — `queue` from the length of the script before it, which its score alone gives — and writes

@@ -526,12 +526,21 @@ pub const LIGHTS_SCENARIO: Tool = Tool {
                   drop, a slow song, one song handing over to the next — over what plays, the \
                   room going back when it ends. Without a name, list them. Triggered by: \
                   \"let's test the light effects\", \"show me the big drop\".",
-    params: &[Param {
-        name: "name",
-        ty: "string",
-        required: false,
-        description: "The scenario to play; every one is listed when not said.",
-    }],
+    params: &[
+        Param {
+            name: "name",
+            ty: "string",
+            required: false,
+            description: "The scenario to play; every one is listed when not said.",
+        },
+        Param {
+            name: "repeat",
+            ty: "boolean",
+            required: false,
+            description: "Whether it goes round again until `lights_stop`, for half an hour at \
+                          most (once when not said).",
+        },
+    ],
     examples: &[Example {
         situation: "John is in the room and wants to judge what a drop looks like.",
         call: r#"{"name":"big-drop"}"#,
