@@ -713,8 +713,10 @@ pub struct ShadowScan<'a> {
 /// over every such sequence. When `publish` (the wave's last sampled layer)
 /// every counted set is published into its summary block, in a third.
 ///
-/// A sequence with no declared rounds is not counted, nor a view carved under
-/// an older declaration. A dense row counts no hit and no query. The span
+/// A sequence whose declaration names no rounds has its queries kept all the
+/// same: a new conversation's first question is read before anything is placed,
+/// and what is placed is chosen by them ([`SeqHits::kept`]). A view carved under
+/// an older declaration is not counted. A dense row counts no hit and no query. The span
 /// table is `table`'s when its words match and is uploaded otherwise.
 #[cfg(feature = "cuda")]
 #[allow(clippy::too_many_arguments)]
@@ -753,9 +755,6 @@ pub fn count_hits(
             continue;
         };
         let mut h = holder.hits.lock()?;
-        if h.counts.n_pieces == 0 {
-            continue;
-        }
         if !holder.owned && holder.generation != h.counts.generation {
             continue;
         }
@@ -787,7 +786,8 @@ pub fn count_hits(
             }
             let mask = h.stride.kept[layer];
             if h.stride.due {
-                if let Some(rows) = h.counts.shadow.get(layer).filter(|_| mask != 0) {
+                let scans = mask != 0 && h.counts.n_pieces > 0;
+                if let Some(rows) = h.counts.shadow.get(layer).filter(|_| scans) {
                     let rung = scan.rope.rung_for(offsets[i] + span.len)?;
                     let tab = scan.rope.table(rung)?;
                     jobs.push(PendingShadow {
@@ -1286,6 +1286,29 @@ mod tests {
         let after = hits[&1].hits.take()?;
         assert_eq!(after.hits, vec![1, 4], "the parent's rows alone");
         assert_eq!(after.queries, 2);
+
+        // **With no rounds declared, the queries are still kept**: a new conversation
+        // reads its first question before anything is placed. Seq 2's two rows come
+        // back, each at its position, and nothing is counted against a round.
+        {
+            let bare = SeqHits::new(Vec::new(), 0, none(), layout(), &device)?;
+            let hits = HashMap::from([(2, own(bare.clone()))]);
+            let mut table: HitTable = None;
+            for layer in 0..2 {
+                let last = layer == 1;
+                count_hits(
+                    &sel, &selected, &spans, &offsets, &hits, &mut table, layer, last, &scan,
+                    &device,
+                )?;
+            }
+            device.synchronize()?;
+            for layer in 0..2 {
+                let (at, values) = bare.kept(layer, 4)?.expect("queries kept");
+                assert!(at.ends_with(&[positions[2] as usize, positions[3] as usize]));
+                assert!(values.ends_with(&[2.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0, 3.0]));
+            }
+            assert!(bare.take()?.hits.is_empty());
+        }
 
         // **It rests.** What was counted and not read is still read; its ground goes
         // whatever still shares the counters; nothing is counted; and its next

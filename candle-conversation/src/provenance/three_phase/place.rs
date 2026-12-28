@@ -276,7 +276,12 @@ pub fn place_from(dump: &Dump, q: &QuestionDump, pool: &Pool, dials: &Dials) -> 
         dials.order_prior,
         dials.order_size,
     );
-    let stays = cut(&scores, dials.order_tau);
+    // A question phase 3 read nothing for has only the score phase 2 cut by, and
+    // is not cut by it twice.
+    let stays = match q.index.is_empty() {
+        true => (0..scores.len()).collect(),
+        false => cut(&scores, dials.order_tau),
+    };
     let index_at: Vec<usize> = best_first(&scores)
         .into_iter()
         .filter(|i| stays.contains(i))
@@ -504,8 +509,8 @@ mod tests {
     /// read by the index alone file 2 stands a spread above their mean and file
     /// 1 a spread below, so a cut at the mean leaves file 2; joined with the cut
     /// score and the size they stand level, and both stay. A file phase 3 did
-    /// not read is cut. A question it read nothing for keeps the file its cut
-    /// score and size favour.
+    /// not read is cut. A question it read nothing for keeps every file, the one
+    /// its cut score and size favour first.
     #[test]
     fn phase_3_cuts_on_its_own_score() {
         let (dump, q, base) = six_files();
@@ -526,7 +531,7 @@ mod tests {
             ..q.clone()
         };
         assert_eq!(place(&dump, &read(|s| s.section != 1), &cuts).order, [2]);
-        assert_eq!(place(&dump, &read(|_| false), &cuts).order, [1]);
+        assert_eq!(place(&dump, &read(|_| false), &cuts).order, [1, 2]);
     }
 
     /// **The three phases composed**: six files of one section each, the
