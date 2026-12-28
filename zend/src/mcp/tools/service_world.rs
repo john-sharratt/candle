@@ -90,7 +90,7 @@ fn command_of(args: &Value) -> Result<Vec<String>, String> {
 
 /// The job that does it, as `repo_job_start` takes one.
 fn job_of(args: &Value) -> Result<Value, String> {
-    let mut words: Vec<String> = ["run", "--release", "-p", PACKAGE, "--"]
+    let mut words: Vec<String> = ["run", "-p", PACKAGE, "--"]
         .map(str::to_string)
         .into();
     words.extend(command_of(args)?);
@@ -126,7 +126,7 @@ mod tests {
                 "repo": "battle-cities",
                 "branch": "main",
                 "program": "cargo",
-                "args": ["run", "--release", "-p", "battle-cities-world", "--", "look"],
+                "args": ["run", "-p", "battle-cities-world", "--", "look"],
                 "timeout_s": 3600,
                 "node": "BlackWorld",
             })

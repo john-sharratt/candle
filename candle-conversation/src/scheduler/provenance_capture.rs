@@ -412,7 +412,23 @@ impl Scheduler {
         after: usize,
     ) -> Vec<LayerQueries> {
         match self.model.index_queries(seq.0) {
-            Ok(kept) => question_queries(&kept, n, after),
+            Ok(kept) => {
+                let queries = question_queries(&kept, n, after);
+                if queries.is_empty() {
+                    let held = kept
+                        .first()
+                        .and_then(|k| Some((k.positions.first()?, k.positions.last()?)));
+                    tracing::warn!(
+                        seq = seq.0,
+                        layers = kept.len(),
+                        ?held,
+                        n,
+                        after,
+                        "no index queries of the question were kept: phase 3 does not read for it"
+                    );
+                }
+                queries
+            }
             Err(e) => {
                 tracing::error!(seq = seq.0, error = %e, "a question's index queries were not read");
                 Vec::new()
