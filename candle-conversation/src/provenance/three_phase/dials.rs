@@ -8,10 +8,9 @@
 
 use super::exact::EXACT_WEIGHT;
 use super::formulas::{
-    BUDGET, CUT_PRIOR, CUT_SPARES, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, FORWARD_TOP,
-    LOCK_RESERVE, ORDER_PRIOR, ORDER_SIZE, REVERSE_LAYERS, REVERSE_TEMP, SHORTLIST,
+    BUDGET, CUT_PRIOR, CUT_SPARES, CUT_TAU, LOCK_RESERVE, ORDER_PRIOR, ORDER_SIZE, ORDER_TAU,
+    REVERSE_LAYERS, REVERSE_TEMP, SHORTLIST,
 };
-use super::readings::Agg;
 
 /// One setting of the three phases' host-side choices.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,18 +27,12 @@ pub struct Dials {
     pub cut_prior: f32,
     /// Phase 1's best this many files are kept whatever phase 2 reads of them.
     pub cut_spares: usize,
-    /// Phase 3's temperature, an index into the summaries' temperatures.
-    pub forward_temp: usize,
-    /// The signed layers phase 3 reads; only those the card holds K pages of
-    /// carry data.
-    pub forward_layers: Vec<usize>,
-    /// How phase 3 makes a file's per-query-token values one.
-    pub forward_agg: Agg,
-    /// Phase 2's cut score's weight beside the forward score in phase 3's
-    /// order.
+    /// Phase 2's cut score's weight beside the index score in phase 3.
     pub order_prior: f32,
-    /// The weight of a file's size taken from phase 3's order.
+    /// The weight of a file's size taken from phase 3's score.
     pub order_size: f32,
+    /// Phase 3's cut, in standard deviations across the files phase 2 kept.
+    pub order_tau: f32,
     /// Tokens the files range places.
     pub budget: usize,
     /// Phase 1's best this many files, placed before phase 3's order.
@@ -58,14 +51,9 @@ impl Dials {
             cut_tau: CUT_TAU,
             cut_prior: CUT_PRIOR,
             cut_spares: CUT_SPARES,
-            forward_temp: FORWARD_TEMP,
-            forward_layers: FORWARD_LAYERS.to_vec(),
-            forward_agg: match FORWARD_TOP {
-                0 => Agg::Mean,
-                k => Agg::Top(k),
-            },
             order_prior: ORDER_PRIOR,
             order_size: ORDER_SIZE,
+            order_tau: ORDER_TAU,
             budget: BUDGET,
             lock_reserve: LOCK_RESERVE,
             exact_weight: EXACT_WEIGHT,

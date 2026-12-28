@@ -20,7 +20,7 @@ use anyhow::Context;
 use candle_conversation::persistence::streams::{StreamDecl, StreamId};
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::history_len;
-use candle_conversation::provenance::three_phase::forward::chunks_per_layer;
+use candle_conversation::provenance::three_phase::stored_chunks::chunks_per_layer;
 use candle_conversation::substrate::Substrate;
 
 use crate::key_reads::section_path;

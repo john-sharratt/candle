@@ -44,7 +44,7 @@ use crate::models::delta_net::ExportedLayerState;
 use crate::models::delta_net::RecurrentCompaction;
 use crate::models::delta_net::TIMELINE_ROWS;
 use crate::models::delta_net::{ArmKind, ReplyRows};
-use crate::models::hit_layers::{HitPercentiles, PieceHits, PooledRound};
+use crate::models::hit_layers::{HitPercentiles, KeptQueries, PieceHits, PooledRound};
 use crate::models::kv_cache_utils::{new_kv_caches, KvCaches};
 use crate::models::layer_parallel;
 use crate::models::piece_key::PieceKey;

@@ -155,10 +155,6 @@ pub use chunked::{
     try_hold_chunk_locations, try_migrate_flight, HeldChunks, LocationFreeze, LocationHold,
     MigrateFlight,
 };
-pub use chunked::{
-    cold_key_direct_bands, cold_key_logits, cold_key_logits_into, decode_cold_keys, ArenaKey,
-    ColdChunk, ColdLogitScratch, FormatCensus, StoragePolicy,
-};
 /// Arena sparsity — the arenas a perfect KV pack would empty, per pool. The
 /// figure compaction is judged by; see `chunked::compact_plan`. `compaction_tally`
 /// is the other half: every pass's outcome since boot, refusals included, counted
@@ -173,6 +169,7 @@ pub use chunked::{
     convert_deferred_descs, dequantize_sealed_in_place, quantize_sealed_in_place,
     quantize_sealed_in_place_deferred,
 };
+pub use chunked::{decode_cold_keys, ArenaKey, ColdChunk, FormatCensus, StoragePolicy};
 pub use chunked::{
     fragmentation, gap_take, plan_pool, ArenaSlots, ChunkMove, CompactPlan, Fragmentation,
     GroundLost,

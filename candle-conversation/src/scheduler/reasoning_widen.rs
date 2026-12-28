@@ -270,7 +270,7 @@ pub(super) fn keep_window(
 }
 
 impl Scheduler {
-    /// The window's own Q and K, `ids` the tokens it reads and `rows` its blocks'
+    /// The window's own keys and index queries, `ids` the tokens it reads and `rows` its blocks'
     /// rows, for a conversation that keeps its windows: the phases attend with
     /// the question's, so nothing else reads them.
     fn own_capture(
@@ -285,13 +285,14 @@ impl Scheduler {
         if !policy.substrate.windows.keeps(policy.target.timeline) {
             return None;
         }
-        let (q, k) = self.gather_probe_qk(view, blocks)?;
-        let end = rows.len().min(q.tokens()).min(k.tokens());
+        let (_, k) = self.gather_probe_qk(view, blocks)?;
+        let end = rows.len().min(k.tokens());
         let tokens = end.checked_sub(ids.len())?..end;
-        match Captured::of(&rows[..end], &q, &k, params, tokens, ids) {
+        let queries = self.gather_index_queries(view, ids.len(), 0);
+        match Captured::of(&rows[..end], &k, queries, params, tokens, ids) {
             Ok(own) => Some(own),
             Err(e) => {
-                tracing::error!(view = view.0, "a window's own Q and K were not read: {e}");
+                tracing::error!(view = view.0, "a window's own keys were not read: {e}");
                 None
             }
         }

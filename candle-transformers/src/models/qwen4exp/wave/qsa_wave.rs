@@ -357,6 +357,50 @@ impl Qwen4ExpBatched {
             .transpose()
     }
 
+    /// The indexer queries `seq`'s sampled layers kept of the last rows it read, a view's
+    /// from the counters it was carved to count into, each turned back from its own
+    /// position by the rung its sequence stands on. A layer that kept none is left out.
+    #[cfg(feature = "cuda")]
+    pub fn index_queries(&self, seq: usize) -> Result<Vec<KeptQueries>> {
+        let holder = {
+            let hits = self
+                .hits
+                .read()
+                .map_err(|_| candle::Error::Msg("hits lock poisoned".into()))?;
+            match hits.get(&seq) {
+                Some(h) => h.hits.clone(),
+                None => return Ok(Vec::new()),
+            }
+        };
+        let ix = &self.model.cfg.indexer;
+        let width = ix.n_heads * ix.head_dim;
+        let rungs = self.index_rope.rungs();
+        let mut out = Vec::with_capacity(self.hit_kv.len());
+        for (sampled, &kv) in self.hit_kv.iter().enumerate() {
+            let Some((positions, mut values)) = holder.kept(sampled, width)? else {
+                continue;
+            };
+            let Some(&last) = positions.last() else {
+                continue;
+            };
+            let rung = rungs.rung_for(last + 1)?;
+            for (row, &p) in values.chunks_exact_mut(width).zip(&positions) {
+                for head in row.chunks_exact_mut(ix.head_dim) {
+                    unrotate(head, self.index_rope.pairs(), rungs.q_scale(rung), |f| {
+                        rungs.cos_sin(rung, p, f)
+                    });
+                }
+            }
+            out.push(KeptQueries {
+                layer: kv,
+                width,
+                positions,
+                values,
+            });
+        }
+        Ok(out)
+    }
+
     /// Declare `seq`'s pinned position ranges — spans of its system prompt
     /// every selecting query attends whole (`docs/hit_driven_projection.md`
     /// §5) — replacing any declared before.

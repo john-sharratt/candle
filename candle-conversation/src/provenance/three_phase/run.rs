@@ -12,10 +12,10 @@
 //!    in one scan, the sections staged whole for it. A group is as many
 //!    questions as keep the scan's accumulators within [`REVERSE_WIDTH`].
 //! 3. **Phase 3**, on the card (§9.11), over the sections of each question's
-//!    files the cut keeps ([`phase3_files`]): each section's L43 K pages — the
-//!    host's copy ([`kstrips`]), or its stored keys read off the log's owner
-//!    and quantized to Q2_K — staged for the launch, and every (question,
-//!    section) pair of the group attended in one launch.
+//!    files the cut keeps ([`phase3_files`]): each section's index page, held or
+//!    read off the log ([`Conversation::read_index_page`]), its keys staged for
+//!    the launch, and the blocks each question's own index queries choose of its
+//!    candidates counted, a launch a layer.
 //!
 //! What production places is then computed from that data ([`place`]).
 //! The launches go through [`PhaseLaunches`]: on the scheduler thread the
@@ -23,21 +23,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 use std::time::Instant;
 
+use candle_transformers::models::hit_layers::KeptQueries;
 use rayon::prelude::*;
 
 use super::attn::TEMPS;
-use super::card::pair_attn;
 use super::dials::Dials;
-use super::dump::{Dump, PoolSection, QuestionDump, SectionAttn, UNTYPED};
+use super::dump::{Dump, PoolSection, QuestionDump, SectionAttn, SectionRead, UNTYPED};
 use super::exact::{question_exact, seed_sections, FileExact};
-use super::formulas::{file_locks, FORWARD_LAYERS, LOCK_KEEP};
-use super::forward::{chunks_per_layer, layer_chunks, layer_queries};
-use super::kstrip::{kstrip_from_records, K_DIM};
-use super::kstrip_cache::kstrips;
+use super::formulas::{file_locks, LOCK_KEEP};
+use super::index_reading::{layer_keys, IndexReading};
 use super::place::{phase3_files, place_from, Placement, Pool};
 use super::pool_tokens::pool_tokens;
 use super::reverse::ReverseShape;
@@ -47,8 +43,8 @@ use crate::files::member_name;
 use crate::persistence::streams::{StreamDecl, StreamId};
 use crate::projection::Conversation;
 use crate::provenance::gallery_arena::{
-    ForwardScan, GalleryArena, HeldLockTurn, Keep, LockScores, LockTurn, ReverseScan, ReverseStage,
-    LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
+    GalleryArena, HeldLockTurn, IndexScan, IndexStage, Keep, LayerQueries, LockScores, LockTurn,
+    ReverseScan, ReverseStage, SectionIndex, INDEX_ROW, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
 };
 use crate::provenance::probe_q::ProbeBand;
 use crate::provenance::sig_v2::{live_rows, SigParams, SIG_LAYERS};
@@ -77,15 +73,13 @@ pub trait PhaseLaunches {
         temps: Vec<f32>,
     ) -> Result<ReverseScan, String>;
 
-    /// [`GalleryArena::forward_scan`] over `pool`.
-    fn forward(
+    /// [`GalleryArena::index_scan`] over the sections `stage` was laid for.
+    fn index(
         &self,
-        pool: Vec<HeldLockTurn>,
-        strips: Vec<Arc<Vec<u8>>>,
-        queries: Vec<f32>,
-        q_rows: Vec<usize>,
-        pairs: Vec<(usize, usize)>,
-    ) -> Result<ForwardScan, String>;
+        stage: IndexStage,
+        queries: Vec<Vec<LayerQueries>>,
+        reads: Vec<Vec<usize>>,
+    ) -> Result<IndexScan, String>;
 }
 
 impl PhaseLaunches for GalleryArena {
@@ -115,17 +109,13 @@ impl PhaseLaunches for GalleryArena {
             .map_err(|e| format!("{e:#}"))
     }
 
-    fn forward(
+    fn index(
         &self,
-        pool: Vec<HeldLockTurn>,
-        strips: Vec<Arc<Vec<u8>>>,
-        queries: Vec<f32>,
-        q_rows: Vec<usize>,
-        pairs: Vec<(usize, usize)>,
-    ) -> Result<ForwardScan, String> {
-        let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
-        let strips: Vec<&[u8]> = strips.iter().map(|s| s.as_slice()).collect();
-        self.forward_scan(&turns, &strips, &queries, &q_rows, &pairs)
+        stage: IndexStage,
+        queries: Vec<Vec<LayerQueries>>,
+        reads: Vec<Vec<usize>>,
+    ) -> Result<IndexScan, String> {
+        self.index_scan(&stage, &queries, &reads)
             .map_err(|e| format!("{e:#}"))
     }
 }
@@ -151,39 +141,38 @@ pub struct SelectionTimings {
     /// question's candidates valued.
     pub exact_ms: f64,
     pub reverse_ms: f64,
-    pub forward_ms: f64,
-    /// Of phase 3: its K pages found or built on the host, and the card's
-    /// launch, its K pages written included.
-    pub forward_keys_ms: f64,
-    pub forward_card_ms: f64,
-    /// Sections whose K pages phase 3 built on the host, and whose it staged
-    /// on the card.
-    pub strips_built: usize,
-    pub k_written: usize,
+    pub index_ms: f64,
+    /// Of phase 3: its sections' index pages found or read, their keys laid,
+    /// and the card's launches with their upload. What `index_ms` holds beyond
+    /// these is waiting for the thread the launches run on.
+    pub index_read_ms: f64,
+    pub index_lay_ms: f64,
+    pub index_card_ms: f64,
     /// Sections phase 2 read: every section of every shortlisted file.
     pub sections: usize,
     pub tokens: usize,
     /// Sections phase 3 read: those of the files each question's cut keeps.
-    pub forward_sections: usize,
+    pub index_sections: usize,
     /// Calibration questions phase 1 locked beside the content.
     pub calibrations: usize,
     /// The gallery's resident bytes after phase 1.
     pub gallery_bytes: u64,
 }
 
-/// One captured question: its lock rows, its queries at the signed layers
-/// (`[head][query][dim]`), its keys as int8 rows, its token ids, and how many
+/// One captured question: its lock rows, its index queries at the layers the
+/// model kept them of, its keys as int8 rows, its token ids, and how many
 /// tokens it is.
 ///
-/// Phase 1 reads `rows` and `tokens`; phases 2 and 3 read `keys` and
-/// `queries`, `n` of each. A question's own window fills all four. A
+/// Phase 1 reads `rows` and `tokens`, phase 2 `keys`, `n` of them, and phase 3
+/// `queries`: at most a row a token, in token order, and no layer at all for a
+/// question the model kept none of. A question's own window fills all four. A
 /// reasoning window ([`Self::reasoning`]) brings its own `rows` and `tokens`
 /// to phase 1 and keeps the question's keys and queries, since phase 2 reads
 /// the question window only (`docs/provenance_selection_v2.md` §3.1).
 #[derive(Clone)]
 pub struct Captured {
     pub rows: Vec<ProbeRows>,
-    pub queries: Vec<Vec<f32>>,
+    pub queries: Vec<LayerQueries>,
     pub keys: Vec<ProbeRows>,
     pub tokens: Vec<u32>,
     pub n: usize,
@@ -200,24 +189,47 @@ fn key_rows(band: &ProbeBand, params: &SigParams, t: usize) -> ProbeRows {
     live_rows(params, [at(0), at(1), at(2)])
 }
 
+/// The queries `kept` holds of a question of `n` tokens that `after` tokens
+/// follow in what its slot has read: the kept rows run to the newest of those.
+pub fn question_queries(kept: &[KeptQueries], n: usize, after: usize) -> Vec<LayerQueries> {
+    kept.iter()
+        .filter(|k| k.width == INDEX_ROW)
+        .filter_map(|k| {
+            let end = (k.positions.last()? + 1).checked_sub(after)?;
+            let start = end.saturating_sub(n);
+            let values: Vec<f32> = k
+                .positions
+                .iter()
+                .zip(k.values.chunks_exact(k.width))
+                .filter(|(p, _)| (start..end).contains(p))
+                .flat_map(|(_, row)| row.iter().copied())
+                .collect();
+            (!values.is_empty()).then_some(LayerQueries {
+                layer: k.layer as u32,
+                values,
+            })
+        })
+        .collect()
+}
+
 impl Captured {
-    /// The question at `tokens` of a capture: its lock `rows` and its raw `q`
-    /// and `k` bands, one entry a token of the capture, each reaching past
-    /// `tokens.end`, and `ids`, its token ids, one a token of the question.
+    /// The question at `tokens` of a capture: its lock `rows` and its raw `k`
+    /// band, one entry a token of the capture, each reaching past
+    /// `tokens.end`, its index `queries` ([`question_queries`]), and `ids`, its
+    /// token ids, one a token of the question.
     pub fn of(
         rows: &[ProbeRows],
-        q: &ProbeBand,
         k: &ProbeBand,
+        queries: Vec<LayerQueries>,
         params: &SigParams,
         tokens: Range<usize>,
         ids: &[u32],
     ) -> candle::Result<Self> {
         let end = tokens.end;
-        if tokens.is_empty() || rows.len() < end || q.tokens() < end || k.tokens() < end {
+        if tokens.is_empty() || rows.len() < end || k.tokens() < end {
             candle::bail!(
-                "a question at tokens {tokens:?} holds {} lock rows, {} Q and {} K tokens",
+                "a question at tokens {tokens:?} holds {} lock rows and {} K tokens",
                 rows.len(),
-                q.tokens(),
                 k.tokens()
             );
         }
@@ -228,7 +240,7 @@ impl Captured {
             );
         }
         Ok(Captured {
-            queries: layer_queries(q, params, tokens.clone())?,
+            queries,
             keys: tokens.clone().map(|t| key_rows(k, params, t)).collect(),
             rows: rows[tokens.clone()].to_vec(),
             tokens: ids.to_vec(),
@@ -237,10 +249,11 @@ impl Captured {
     }
 
     /// This question read behind the last `take` tokens of the one `earlier`
-    /// read before it, of `heads` query heads a layer: what a short question
-    /// is ranked by (`question_window::borrowed`). Tokens keep the order they
-    /// were asked in.
-    pub fn behind(self, earlier: &Captured, take: usize, heads: usize) -> candle::Result<Self> {
+    /// read before it: what a short question is ranked by
+    /// (`question_window::borrowed`). Tokens keep the order they were asked in.
+    /// Its index queries are joined at the layers both hold; a question that
+    /// holds none reads by the earlier one's.
+    pub fn behind(self, earlier: &Captured, take: usize) -> candle::Result<Self> {
         if take == 0 {
             return Ok(self);
         }
@@ -254,27 +267,23 @@ impl Captured {
         let queries = earlier
             .queries
             .iter()
-            .zip(&self.queries)
-            .map(|(e, own)| {
-                if heads == 0 || e.len() % (heads * earlier.n) != 0 {
-                    candle::bail!("{} query values over {heads} heads", e.len());
+            .filter_map(|e| {
+                let own = self.queries.iter().find(|q| q.layer == e.layer);
+                if own.is_none() && !self.queries.is_empty() {
+                    return None;
                 }
-                let dim = e.len() / (heads * earlier.n);
-                if own.len() != heads * self.n * dim {
-                    candle::bail!(
-                        "a question of {} query values behind one of {dim} a token",
-                        own.len()
-                    );
-                }
-                let mut out = Vec::with_capacity(heads * (take + self.n) * dim);
-                for h in 0..heads {
-                    let head = &e[h * earlier.n * dim..(h + 1) * earlier.n * dim];
-                    out.extend_from_slice(&head[from * dim..]);
-                    out.extend_from_slice(&own[h * self.n * dim..(h + 1) * self.n * dim]);
-                }
-                Ok(out)
+                let mut values = e.values[e.rows().saturating_sub(take) * INDEX_ROW..].to_vec();
+                values.extend(own.into_iter().flat_map(|q| &q.values));
+                Some(LayerQueries {
+                    layer: e.layer,
+                    values,
+                })
             })
-            .collect::<candle::Result<Vec<_>>>()?;
+            .collect::<Vec<_>>();
+        let queries = match queries.is_empty() {
+            true => self.queries,
+            false => queries,
+        };
         let joined = |e: &[ProbeRows], own: Vec<ProbeRows>| {
             let mut out = e[from..].to_vec();
             out.extend(own);
@@ -693,19 +702,17 @@ impl Conversation {
             .map(|&s| dump.sections[s].tokens as usize)
             .sum::<usize>();
 
-        let layer = FORWARD_LAYERS[0];
-        let kv_layer = params.capture[layer] as usize;
         let nh = params.n_kv_head;
-        if params.head_dim != K_DIM {
-            return Err(fail(format!(
-                "three phases: phase 3's K pages hold heads of {K_DIM} dims, not {}",
-                params.head_dim
-            )));
-        }
         let all_temps: Vec<usize> = (0..TEMPS.len()).collect();
-        let built = AtomicUsize::new(0);
+        // The layers phase 3 reads: those any question holds queries of.
+        let layers: Vec<u32> = caps
+            .iter()
+            .flat_map(|c| c.queries.iter().map(|q| q.layer))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let mut reverse: Vec<Vec<SectionAttn>> = Vec::with_capacity(caps.len());
-        let mut forward: Vec<Vec<SectionAttn>> = Vec::with_capacity(caps.len());
+        let mut index: Vec<Vec<SectionRead>> = Vec::with_capacity(caps.len());
         // Phases 2 and 3 a group of questions at a time, each group's reverse
         // accumulators within `REVERSE_WIDTH`.
         for group in groups(&read_by, &counts, SIG_LAYERS * nh, REVERSE_WIDTH) {
@@ -722,7 +729,7 @@ impl Conversation {
             // — has no section for phases 2 and 3 to read.
             if union.is_empty() {
                 reverse.extend(read.iter().map(|_| Vec::new()));
-                forward.extend(read.iter().map(|_| Vec::new()));
+                index.extend(read.iter().map(|_| Vec::new()));
                 continue;
             }
             let turn_of: BTreeMap<usize, usize> =
@@ -769,8 +776,8 @@ impl Conversation {
             timings.reverse_ms += t.elapsed().as_secs_f64() * 1e3;
 
             // Each question's phase-3 sections: those of the files its cut
-            // keeps, the only files placement reads a forward score of.
-            let forward_read: Vec<Vec<usize>> = group
+            // keeps, the only files placement reads an index score of.
+            let index_read: Vec<Vec<usize>> = group
                 .clone()
                 .zip(&group_reverse)
                 .map(|(qi, rev)| {
@@ -778,118 +785,72 @@ impl Conversation {
                 })
                 .collect();
             reverse.extend(group_reverse);
-            let union: Vec<usize> = forward_read
+            let union: Vec<usize> = index_read
                 .iter()
                 .flatten()
                 .copied()
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            timings.forward_sections += union.len();
-            if union.is_empty() {
-                forward.extend(forward_read.iter().map(|_| Vec::new()));
+            // No section to read, or nothing to read them by.
+            if union.is_empty() || layers.is_empty() {
+                index.extend(index_read.iter().map(|_| Vec::new()));
                 continue;
             }
-            let turn_of: BTreeMap<usize, usize> =
+            timings.index_sections += union.len();
+            let place_of: BTreeMap<usize, usize> =
                 union.iter().enumerate().map(|(i, &s)| (s, i)).collect();
-            let group_pool: Vec<HeldLockTurn> =
-                union.iter().map(|&s| pool.turns[s].clone()).collect();
 
-            // Phase 3 on the card: each of those sections' L43 K pages — the
-            // host's copy, or read off the log and quantized — then every
-            // (question, section) pair of the group in one launch.
+            // Phase 3: each of those sections' index pages, through the page
+            // cache the placed ones are then injected from, and what each
+            // question's queries choose of its own sections' blocks.
             let t = Instant::now();
-            let strips: Vec<Arc<Vec<u8>>> = union
+            let sections: Vec<SectionIndex> = union
                 .par_iter()
-                .map(|&s| -> crate::Result<Arc<Vec<u8>>> {
-                    let turn = &pool.turns[s];
-                    let fingerprint = turn.window.fingerprint();
-                    if let Some(strip) = kstrips().get(turn.sid, fingerprint) {
-                        return Ok(strip);
-                    }
-                    let tokens = dump.sections[s].tokens as usize;
-                    if tokens == 0 {
-                        return Ok(Arc::new(Vec::new()));
-                    }
-                    let cpl = self
-                        .read()
-                        .stream_of(turn.sid)
-                        .and_then(|e| {
-                            chunks_per_layer(e.chunks.values().map(|c| c.token_count), tokens)
-                        })
-                        .ok_or_else(|| {
-                            fail(format!(
-                                "three phases: stream {}'s chunks never cover its {tokens} tokens",
-                                turn.sid.0
-                            ))
-                        })?;
-                    let records = self.read_stored_chunks(turn.sid, layer_chunks(kv_layer, cpl))?;
-                    let strip = kstrip_from_records(&records, nh, tokens)
-                        .map_err(ConversationError::Model)?;
-                    built.fetch_add(1, Ordering::Relaxed);
-                    Ok(kstrips().put(turn.sid, fingerprint, strip))
+                .map(|&s| -> crate::Result<SectionIndex> {
+                    let sid = pool.turns[s].sid;
+                    let page = self.read_index_page(sid)?.ok_or_else(|| {
+                        fail(format!("three phases: section {} has no index page", sid.0))
+                    })?;
+                    let layers = layer_keys(&page, &layers).map_err(ConversationError::Model)?;
+                    Ok(SectionIndex { page, layers })
                 })
                 .collect::<crate::Result<_>>()?;
-            timings.forward_keys_ms += t.elapsed().as_secs_f64() * 1e3;
-            // The group's queries at the layer, `[row][head][dim]`.
-            let rows: usize = group_caps.iter().map(|c| c.n).sum();
-            let mut queries: Vec<f32> = Vec::with_capacity(rows * nh * K_DIM);
-            for c in group_caps {
-                let at_layer = &c.queries[layer];
-                for i in 0..c.n {
-                    for h in 0..nh {
-                        queries.extend_from_slice(&at_layer[(h * c.n + i) * K_DIM..][..K_DIM]);
-                    }
-                }
-            }
-            let pairs: Vec<(usize, usize)> = forward_read
+            timings.index_read_ms += t.elapsed().as_secs_f64() * 1e3;
+            let stage = IndexStage::lay(&sections, &layers);
+            timings.index_lay_ms += stage.lay_ms;
+            let queries: Vec<Vec<LayerQueries>> =
+                group_caps.iter().map(|c| c.queries.clone()).collect();
+            let reads: Vec<Vec<usize>> = index_read
                 .iter()
-                .enumerate()
-                .flat_map(|(qi, sections)| {
-                    let turn_of = &turn_of;
-                    sections.iter().map(move |&s| (qi, turn_of[&s]))
-                })
+                .map(|sections| sections.iter().map(|s| place_of[s]).collect())
                 .collect();
-            let t_card = Instant::now();
-            let scan: ForwardScan = launches_to
-                .forward(
-                    group_pool,
-                    strips,
-                    queries,
-                    counts[group.clone()].to_vec(),
-                    pairs,
-                )
-                .map_err(fail)?;
-            timings.forward_card_ms += t_card.elapsed().as_secs_f64() * 1e3;
-            timings.k_written += scan.k_written;
-            let mut answers = scan.pairs.iter();
-            forward.extend(forward_read.iter().zip(group_caps).map(|(sections, c)| {
-                sections
+            let scan = launches_to.index(stage, queries, reads).map_err(fail)?;
+            timings.index_card_ms += scan.upload_ms + scan.kernel_ms;
+            index.extend(
+                index_read
                     .iter()
-                    .zip(answers.by_ref())
-                    .map(|(&s, pair)| SectionAttn {
-                        section: s as u32,
-                        attn: pair_attn(
-                            pair,
-                            c.n,
-                            nh,
-                            dump.sections[s].tokens as usize,
-                            layer,
-                            SIG_LAYERS,
-                        ),
-                    })
-                    .collect::<Vec<_>>()
-            }));
-            timings.forward_ms += t.elapsed().as_secs_f64() * 1e3;
+                    .zip(scan.hits.iter().zip(&scan.offered))
+                    .map(|(sections, (hits, offered))| {
+                        sections
+                            .iter()
+                            .zip(hits.iter().zip(offered))
+                            .map(|(&s, (&hits, &offered))| SectionRead {
+                                section: s as u32,
+                                reading: IndexReading { hits, offered },
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+            );
+            timings.index_ms += t.elapsed().as_secs_f64() * 1e3;
         }
-        timings.strips_built += built.into_inner();
 
-        for ((((q, c), l), e), (rev, fwd)) in asked
+        for ((((q, c), l), e), (rev, read)) in asked
             .iter()
             .zip(caps)
             .zip(locks)
             .zip(exact)
-            .zip(reverse.into_iter().zip(forward))
+            .zip(reverse.into_iter().zip(index))
         {
             dump.questions.push(QuestionDump {
                 id: q.id.clone(),
@@ -898,7 +859,7 @@ impl Conversation {
                 locks: l,
                 exact: e,
                 reverse: rev,
-                forward: fwd,
+                index: read,
                 placed: Vec::new(),
             });
         }
@@ -1009,34 +970,82 @@ mod tests {
     }
 
     /// **A short question is read behind the tail of the one before it**: one
-    /// token behind the last two of three, two heads of one dim, keeps each
-    /// head's queries together and the tokens in the order they were asked;
-    /// borrowing none leaves it as it was, and more than there is is refused.
+    /// token behind the last two of three keeps its index queries and tokens in
+    /// the order they were asked; with none of its own it reads by the earlier
+    /// one's, and behind one that has none by its own; borrowing none leaves it
+    /// as it was, and more than there is is refused.
     #[test]
     fn a_short_question_is_read_behind_the_one_before() {
         let earlier = Captured {
             rows: vec![probe(1), probe(2), probe(3)],
-            queries: vec![vec![1.0, 2.0, 3.0, 10.0, 20.0, 30.0]],
+            queries: vec![index_rows(6, &[1.0, 2.0, 3.0])],
             keys: vec![probe(4), probe(5), probe(6)],
             tokens: vec![11, 12, 13],
             n: 3,
         };
         let short = Captured {
             rows: vec![probe(7)],
-            queries: vec![vec![9.0, 90.0]],
+            queries: vec![index_rows(6, &[9.0])],
             keys: vec![probe(8)],
             tokens: vec![14],
             n: 1,
         };
-        let read = short.clone().behind(&earlier, 2, 2).unwrap();
+        let read = short.clone().behind(&earlier, 2).unwrap();
         assert_eq!(read.rows, vec![probe(2), probe(3), probe(7)]);
         assert_eq!(read.keys, vec![probe(5), probe(6), probe(8)]);
         assert_eq!(read.tokens, vec![12, 13, 14]);
-        assert_eq!(read.queries, vec![vec![2.0, 3.0, 9.0, 20.0, 30.0, 90.0]]);
+        assert_eq!(read.queries, vec![index_rows(6, &[2.0, 3.0, 9.0])]);
         assert_eq!(read.n, 3);
-        let alone = short.clone().behind(&earlier, 0, 2).unwrap();
+        let bare = |c: &Captured| Captured {
+            queries: Vec::new(),
+            ..c.clone()
+        };
+        let read = bare(&short).behind(&earlier, 2).unwrap();
+        assert_eq!(read.queries, vec![index_rows(6, &[2.0, 3.0])]);
+        let read = short.clone().behind(&bare(&earlier), 2).unwrap();
+        assert_eq!(read.queries, short.queries);
+        let alone = short.clone().behind(&earlier, 0).unwrap();
         assert_eq!((alone.tokens, alone.n), (vec![14], 1));
-        assert!(short.behind(&earlier, 4, 2).is_err());
+        assert!(short.behind(&earlier, 4).is_err());
+    }
+
+    /// Index queries at `layer`, a row a value of `rows`.
+    fn index_rows(layer: u32, rows: &[f32]) -> LayerQueries {
+        LayerQueries {
+            layer,
+            values: rows.iter().flat_map(|&v| vec![v; INDEX_ROW]).collect(),
+        }
+    }
+
+    /// **A question's queries are the kept rows at its own positions**: rows
+    /// kept at 100 to 105, the question three tokens with two after it, takes
+    /// 101 to 103; one longer than was kept takes what there is; a layer that
+    /// kept none of it, or holds rows of another width, gives nothing.
+    #[test]
+    fn a_questions_queries_are_its_own_positions() {
+        let kept = |layer: usize, positions: Range<usize>, width: usize| KeptQueries {
+            layer,
+            width,
+            values: positions
+                .clone()
+                .flat_map(|p| vec![p as f32; width])
+                .collect(),
+            positions: positions.collect(),
+        };
+        let all = [
+            kept(4, 100..106, INDEX_ROW),
+            kept(6, 100..106, 8),
+            kept(9, 104..106, INDEX_ROW),
+        ];
+        assert_eq!(
+            question_queries(&all, 3, 2),
+            vec![index_rows(4, &[101.0, 102.0, 103.0])]
+        );
+        assert_eq!(
+            question_queries(&all[..1], 9, 4),
+            vec![index_rows(4, &[100.0, 101.0])]
+        );
+        assert!(question_queries(&[], 3, 0).is_empty());
     }
 
     /// **A reasoning window brings phase 1 its own rows and tokens, and
@@ -1048,7 +1057,7 @@ mod tests {
     fn a_reasoning_window_locks_its_own_rows_and_attends_with_the_question() {
         let question = Captured {
             rows: vec![probe(1), probe(2)],
-            queries: vec![vec![0.5; 4]],
+            queries: vec![index_rows(2, &[0.5, 0.25])],
             keys: vec![probe(3), probe(4)],
             tokens: vec![10, 11],
             n: 2,

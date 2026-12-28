@@ -3,7 +3,7 @@
 //! production places and with every phase's raw data.
 //!
 //! Each question is captured as [`ProbeCtx::probe_q`] captures it — its
-//! signatures, raw Q and raw K — and read over the window a first reading
+//! signatures, raw K and index queries — and read over the window a first reading
 //! reads, and the pool is every file section with a
 //! signature window, those of files no deeper than the option's limit. The
 //! phases are the live first reading's ([`three_phase::run`]), their launches
@@ -24,7 +24,9 @@ use crate::provenance::three_phase::dump::Dump;
 use crate::provenance::three_phase::place::Placement;
 use crate::provenance::three_phase::question_window::question_window;
 pub use crate::provenance::three_phase::run::SelectionTimings;
-use crate::provenance::three_phase::run::{Asked, CalibrationEntries, Captured, KbPool};
+use crate::provenance::three_phase::run::{
+    question_queries, Asked, CalibrationEntries, Captured, KbPool,
+};
 use crate::scheduler::RemotePhases;
 
 /// One question, and the files that answer it, as the knowledge base names
@@ -100,13 +102,18 @@ impl ProbeCtx {
                     capture.sigs.len(),
                 )));
             }
-            let (qb, kb) = capture
+            let (_, kb) = capture
                 .qk
-                .ok_or_else(|| fail(format!("selection probe: {} captured no Q or K", q.id)))?;
+                .ok_or_else(|| fail(format!("selection probe: {} captured no K", q.id)))?;
+            let queries = question_queries(
+                &capture.index,
+                window.len(),
+                capture.sigs.len() - window.end,
+            );
             let rows = stored_probe(&capture.sigs[..window.end]);
             let ids = probe_turn_tokens(&self.tokenizer, &self.dialect, &q.text)?;
             caps.push(
-                Captured::of(&rows, &qb, &kb, params, window.clone(), &ids[window])
+                Captured::of(&rows, &kb, queries, params, window.clone(), &ids[window])
                     .map_err(ConversationError::Model)?,
             );
         }

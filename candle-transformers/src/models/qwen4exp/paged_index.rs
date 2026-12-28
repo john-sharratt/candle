@@ -682,6 +682,41 @@ pub fn aux_parts(blob: &[u8]) -> Result<(&[u8], Vec<&[u8]>)> {
     Ok((ple, sections))
 }
 
+/// Where a layer's completed keys lie in a container's bytes: `rows` codes of `dim`,
+/// then their scales — what a reader that copies them to the card takes, with nothing
+/// decoded between.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPlaces {
+    pub rows: usize,
+    pub dim: usize,
+    pub codes: Range<usize>,
+    pub scales: Range<usize>,
+}
+
+/// Each attention layer's [`KeyPlaces`] in `blob`, in layer order.
+pub fn key_places(blob: &[u8]) -> Result<Vec<KeyPlaces>> {
+    let (_, sections) = aux_parts(blob)?;
+    sections
+        .into_iter()
+        .enumerate()
+        .map(|(layer, section)| {
+            let (rows, dim, _, _) = page_header(section)?;
+            let at = section.as_ptr() as usize - blob.as_ptr() as usize + 16;
+            let codes = at..at + rows * dim;
+            let scales = codes.end..codes.end + rows * blocks(dim) * 2;
+            if scales.end > at - 16 + section.len() {
+                candle::bail!("index page: layer {layer} holds fewer than its {rows} rows");
+            }
+            Ok(KeyPlaces {
+                rows,
+                dim,
+                codes,
+                scales,
+            })
+        })
+        .collect()
+}
+
 /// The completed rows a layer's section holds, from its header alone.
 pub fn section_rows(section: &[u8]) -> Result<usize> {
     Ok(page_header(section)?.0)

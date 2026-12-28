@@ -226,7 +226,11 @@ fn report(choice: &FilesChoice, together: usize, asked: Instant) {
         lock_kernel_ms = t.lock_kernel_ms as u64,
         exact_ms = t.exact_ms as u64,
         reverse_ms = t.reverse_ms as u64,
-        forward_ms = t.forward_ms as u64,
+        index_ms = t.index_ms as u64,
+        index_read_ms = t.index_read_ms as u64,
+        index_lay_ms = t.index_lay_ms as u64,
+        index_card_ms = t.index_card_ms as u64,
+        index_sections = t.index_sections,
         placed = %choice.files.join(" "),
         "first reading chose the knowledge base by the three phases"
     );

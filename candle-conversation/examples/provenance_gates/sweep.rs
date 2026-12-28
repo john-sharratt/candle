@@ -3,11 +3,14 @@
 //! every combination, chosen on a tuning set and reported on a held-out one.
 //!
 //! A question's reverse scores are computed once per temperature and layer set
-//! over its whole read shortlist, and its forward scores once per temperature
-//! and reading over every file of it: phase 3's per-key reading of a file does
-//! not depend on which other files the cut kept, and a shorter shortlist is a
-//! prefix of a longer one. A setting is then a cut, a sort and a fill, each
-//! type of file under its cap of the budget.
+//! over its whole read shortlist, and its index scores once over every file of
+//! it. A shorter shortlist is a prefix of a longer one. A setting is then two
+//! cuts, a sort and a fill, each type of file under its cap of the budget.
+//!
+//! Phase 3 ranks a question's candidates among themselves, so what it read of a
+//! file holds for the candidates the probe ran with: a probe whose own cut kept
+//! every file (`cut_tau` far below) reads each among them all, and a setting
+//! that keeps fewer is an estimate until it is probed itself.
 //!
 //! Given one dump, the tuning set is every other question of each class (the
 //! id's letter) and the held-out set the rest; given two, the first tunes and
@@ -22,13 +25,13 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, cut, cut_scores, forward_scores, layer_heads, lock_first, order_scores,
+    best_first, cut, cut_scores, index_scores, layer_heads, lock_first, order_scores,
     reverse_scores, TypeCaps,
 };
+use candle_conversation::provenance::three_phase::index_reading::IndexReading;
 use candle_conversation::provenance::three_phase::place::{
     by_file, file_sections, file_tokens, shortlist_scores,
 };
-use candle_conversation::provenance::three_phase::readings::Agg;
 
 use crate::fills::{place, Fill};
 
@@ -49,17 +52,17 @@ const TAUS: [f32; 10] = [
     1.25,
     1.5,
 ];
-/// Readings tried for phase 3: the mean of every query token, or of the best 3.
-const FORWARD_AGGS: [Agg; 3] = [Agg::Mean, Agg::Top(3), Agg::Top(8)];
+/// Phase 3's cuts tried; `NEG_INFINITY` keeps every file phase 2 kept.
+const ORDER_TAUS: [f32; 6] = [f32::NEG_INFINITY, -1.0, -0.5, 0.0, 0.5, 1.0];
 /// Budgets tried, in tokens.
-const BUDGETS: [usize; 3] = [16_384, 32_768, 57_344];
+const BUDGETS: [usize; 4] = [16_384, 32_768, 57_344, 180_224];
 /// Phase 1's best files placed before phase 3's order, tried.
 const LOCK_RESERVES: [usize; 6] = [0, 1, 2, 3, 5, 8];
 /// Weights of phase 1's joined score beside the reverse score in phase 2's
 /// cut, both standardised over the shortlist.
 const PRIOR_WEIGHTS: [f32; 5] = [0.0, 0.25, 0.5, 1.0, 2.0];
-/// Weights of phase 2's cut score beside the forward score in phase 3's
-/// order, both standardised over the kept files.
+/// Weights of phase 2's cut score beside the index score in phase 3, both
+/// standardised over the kept files.
 const ORDER_PRIORS: [f32; 5] = [0.0, 0.25, 0.5, 1.0, 2.0];
 /// Weights of a kept file's size (its tokens' log, standardised over the
 /// kept files) taken from phase 3's order.
@@ -96,8 +99,8 @@ struct Prepared {
     per_mille: Vec<u32>,
     /// `[temp][layer set]`: each shortlisted file's reverse score.
     reverse: Vec<Vec<Vec<f32>>>,
-    /// `[temp][reading]`: each shortlisted file's forward score.
-    forward: Vec<Vec<Vec<f32>>>,
+    /// Each shortlisted file's index score.
+    index: Vec<f32>,
     /// Each shortlisted file's phase-1 joined score.
     prior: Vec<f32>,
     /// Each shortlisted file's tokens.
@@ -106,9 +109,8 @@ struct Prepared {
     sections: Vec<usize>,
     /// Each shortlisted file's sections' tokens, in pool order.
     section_tokens: Vec<Vec<usize>>,
-    /// `[temp][reading]`: each shortlisted file's sections' own forward
-    /// scores, in pool order.
-    section_forward: Vec<Vec<Vec<Vec<f32>>>>,
+    /// Each shortlisted file's sections' own index scores, in pool order.
+    section_index: Vec<Vec<f32>>,
     /// Whether each shortlisted file is an answer.
     answer: Vec<bool>,
 }
@@ -121,8 +123,7 @@ pub struct Setting {
     pub reverse_layers: usize,
     pub tau: f32,
     pub prior_weight: usize,
-    pub forward_temp: usize,
-    pub forward_agg: usize,
+    pub order_tau: f32,
     pub order_prior: usize,
     pub size_weight: usize,
     pub budget: usize,
@@ -138,8 +139,8 @@ pub struct Outcome {
     pub placed: usize,
     /// Questions with an answer file placed whole.
     pub whole: usize,
-    /// Questions with an answer file's best section by its own forward
-    /// score placed.
+    /// Questions with an answer file's best section by its own index score
+    /// placed.
     pub best: usize,
     /// Answer files' tokens placed, a question.
     pub answer_tokens: f64,
@@ -163,7 +164,6 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
             .map(|(f, s)| (f, s as f32))
             .unzip();
     let answers: HashSet<&str> = q.answers.iter().map(String::as_str).collect();
-    let forward_map = by_file(dump, &q.forward);
     let rev_files: Vec<Vec<&Attn>> = files
         .iter()
         .map(|f| reverse_map.get(f).cloned().unwrap_or_default())
@@ -176,36 +176,22 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
                 .collect()
         })
         .collect();
-    let fwd_lhs = layer_heads(&Dials::production().forward_layers, nh);
-    let merged: Vec<Attn> = files
-        .iter()
-        .map(|f| {
-            let sections = forward_map.get(f).cloned().unwrap_or_default();
-            let mut m = Attn::empty(
-                q.tokens as usize,
-                sections.first().map_or(fwd_lhs.len(), |s| s.lh),
-            );
-            for s in sections {
-                m.merge(s);
-            }
-            m
-        })
-        .collect();
-    let refs: Vec<&Attn> = merged.iter().collect();
-    let forward = (0..TEMPS.len())
-        .map(|t| {
-            FORWARD_AGGS
-                .iter()
-                .map(|&agg| forward_scores(&refs, t, &fwd_lhs, agg))
-                .collect()
-        })
-        .collect();
     let mut sections = vec![0usize; dump.files.len()];
     for s in &dump.sections {
         sections[s.file as usize] += 1;
     }
     let pool = file_sections(dump);
-    let fwd_of: HashMap<u32, &Attn> = q.forward.iter().map(|s| (s.section, &s.attn)).collect();
+    let read_of: HashMap<u32, IndexReading> =
+        q.index.iter().map(|s| (s.section, s.reading)).collect();
+    let readings: Vec<Vec<IndexReading>> = files
+        .iter()
+        .map(|&f| {
+            pool[f as usize]
+                .iter()
+                .filter_map(|s| read_of.get(s).copied())
+                .collect()
+        })
+        .collect();
     let section_tokens: Vec<Vec<usize>> = files
         .iter()
         .map(|&f| {
@@ -215,24 +201,12 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
                 .collect()
         })
         .collect();
-    let section_forward = (0..TEMPS.len())
-        .map(|t| {
-            FORWARD_AGGS
+    let section_index = files
+        .iter()
+        .map(|&f| {
+            pool[f as usize]
                 .iter()
-                .map(|&agg| {
-                    files
-                        .iter()
-                        .map(|&f| {
-                            pool[f as usize]
-                                .iter()
-                                .map(|s| match fwd_of.get(s) {
-                                    Some(&a) => forward_scores(&[a], t, &fwd_lhs, agg)[0],
-                                    None => f32::MIN,
-                                })
-                                .collect()
-                        })
-                        .collect()
-                })
+                .map(|s| read_of.get(s).map_or(f32::MIN, |r| r.rate().max(f32::MIN)))
                 .collect()
         })
         .collect();
@@ -240,7 +214,8 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
         class: q.id.chars().next().unwrap_or('?'),
         prior,
         section_tokens,
-        section_forward,
+        section_index,
+        index: index_scores(&readings),
         tokens: files.iter().map(|&f| all_tokens[f as usize]).collect(),
         sections: files.iter().map(|&f| sections[f as usize]).collect(),
         types: files.iter().map(|&f| dump.type_of(f)).collect(),
@@ -251,7 +226,6 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
             .collect(),
         files,
         reverse,
-        forward,
     }
 }
 
@@ -262,7 +236,7 @@ struct One {
     placed: bool,
     /// An answer file placed whole.
     whole: bool,
-    /// An answer file's best section by its own forward score placed.
+    /// An answer file's best section by its own index score placed.
     best: bool,
     answer_tokens: usize,
     kept: bool,
@@ -283,22 +257,23 @@ fn run_one(p: &Prepared, s: &Setting) -> One {
     );
     let kept_local = cut(&z, s.tau);
     let kept: Vec<usize> = kept_local.iter().map(|&k| pick[k]).collect();
-    let fwd = &p.forward[s.forward_temp][s.forward_agg];
     let at = |v: &[f32]| kept.iter().map(|&i| v[i]).collect::<Vec<f32>>();
     let ln_tokens: Vec<f32> = p.tokens.iter().map(|&t| (t.max(1) as f32).ln()).collect();
     let kept_z: Vec<f32> = kept_local.iter().map(|&k| z[k]).collect();
     let score = order_scores(
-        &at(fwd),
+        &at(&p.index),
         &kept_z,
         &at(&ln_tokens),
         ORDER_PRIORS[s.order_prior],
         SIZE_WEIGHTS[s.size_weight],
     );
-    let forward_local: Vec<usize> = best_first(&score)
+    let stays = cut(&score, s.order_tau);
+    let index_local: Vec<usize> = best_first(&score)
         .into_iter()
+        .filter(|i| stays.contains(i))
         .map(|i| kept_local[i])
         .collect();
-    let order_local = lock_first(&forward_local, s.lock_reserve, pick.len());
+    let order_local = lock_first(&index_local, s.lock_reserve, pick.len());
     let order: Vec<usize> = order_local.iter().map(|&k| pick[k]).collect();
     // A file placed ahead of phase 3's order ranks above every kept file.
     let top = score.iter().copied().fold(f32::MIN, f32::max);
@@ -311,14 +286,13 @@ fn run_one(p: &Prepared, s: &Setting) -> One {
                 .map_or(top, |j| score[j])
         })
         .collect();
-    let section_fwd = &p.section_forward[s.forward_temp][s.forward_agg];
     let per_file: Vec<Vec<(usize, f32)>> = order
         .iter()
         .map(|&i| {
             p.section_tokens[i]
                 .iter()
                 .copied()
-                .zip(section_fwd[i].iter().copied())
+                .zip(p.section_index[i].iter().copied())
                 .collect()
         })
         .collect();
@@ -334,7 +308,7 @@ fn run_one(p: &Prepared, s: &Setting) -> One {
         tokens: &type_tokens,
     };
     // Each placed file, its placed sections' tokens, whether it went whole,
-    // and whether its best section by its own forward score is placed.
+    // and whether its best section by its own index score is placed.
     let placed: Vec<(usize, usize, bool, bool)> =
         place(s.fill, &per_file, &file_score, s.budget, caps)
             .into_iter()
@@ -342,7 +316,7 @@ fn run_one(p: &Prepared, s: &Setting) -> One {
                 let i = order[r];
                 let whole = part.len() == p.section_tokens[i].len();
                 let t = part.iter().map(|&j| p.section_tokens[i][j]).sum();
-                let best = best_first(&section_fwd[i]).first().copied();
+                let best = best_first(&p.section_index[i]).first().copied();
                 (i, t, whole, best.is_some_and(|b| part.contains(&b)))
             })
             .collect();
@@ -402,11 +376,7 @@ fn production() -> Setting {
             .iter()
             .position(|&w| w == d.cut_prior)
             .unwrap_or(0),
-        forward_temp: d.forward_temp,
-        forward_agg: FORWARD_AGGS
-            .iter()
-            .position(|&a| a == d.forward_agg)
-            .unwrap_or(0),
+        order_tau: d.order_tau,
         order_prior: ORDER_PRIORS
             .iter()
             .position(|&w| w == d.order_prior)
@@ -422,23 +392,19 @@ fn production() -> Setting {
 }
 
 fn describe(s: &Setting) -> String {
+    let cut_at = |tau: f32| match tau.is_finite() {
+        true => format!("{tau:.2}"),
+        false => "none".into(),
+    };
     format!(
-        "short {:>3} rev x{:<2} {:<7} τ {:>5} prior {:<4} fwd x{:<2} {:<6} oprior {:<4} size \
-         {:<4} budget {:>5} lock {}",
+        "short {:>3} rev x{:<2} {:<7} τ {:>5} prior {:<4} oτ {:>5} oprior {:<4} size {:<4} \
+         budget {:>6} lock {}",
         s.shortlist,
         TEMPS[s.reverse_temp],
         format!("{:?}", REVERSE_LAYER_SETS[s.reverse_layers]),
-        if s.tau.is_finite() {
-            format!("{:.2}", s.tau)
-        } else {
-            "none".into()
-        },
+        cut_at(s.tau),
         PRIOR_WEIGHTS[s.prior_weight],
-        TEMPS[s.forward_temp],
-        match FORWARD_AGGS[s.forward_agg] {
-            Agg::Mean => "mean".to_string(),
-            Agg::Top(k) => format!("top{k}"),
-        },
+        cut_at(s.order_tau),
         ORDER_PRIORS[s.order_prior],
         SIZE_WEIGHTS[s.size_weight],
         s.budget,
@@ -636,22 +602,10 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
             .collect();
         println!("  prior {w:<4} {}", cells.join(" | "));
     }
-    for (t, temp) in TEMPS.iter().enumerate() {
+    for &order_tau in &ORDER_TAUS {
         alone.push((
-            format!("forward x{temp}"),
-            Setting {
-                forward_temp: t,
-                ..prod
-            },
-        ));
-    }
-    for (i, a) in FORWARD_AGGS.iter().enumerate() {
-        alone.push((
-            format!("forward {a:?}"),
-            Setting {
-                forward_agg: i,
-                ..prod
-            },
+            format!("order τ {order_tau}"),
+            Setting { order_tau, ..prod },
         ));
     }
     for &b in &BUDGETS {
@@ -723,21 +677,18 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
         }
     }
     let mut phase3: Vec<(Setting, Outcome)> = Vec::new();
-    for forward_temp in 0..TEMPS.len() {
-        for forward_agg in 0..FORWARD_AGGS.len() {
-            for order_prior in 0..ORDER_PRIORS.len() {
-                for size_weight in 0..SIZE_WEIGHTS.len() {
-                    for &lock_reserve in &LOCK_RESERVES {
-                        let s = Setting {
-                            forward_temp,
-                            forward_agg,
-                            order_prior,
-                            size_weight,
-                            lock_reserve,
-                            ..prod
-                        };
-                        phase3.push((s, outcome(&tune, &s)));
-                    }
+    for &order_tau in &ORDER_TAUS {
+        for order_prior in 0..ORDER_PRIORS.len() {
+            for size_weight in 0..SIZE_WEIGHTS.len() {
+                for &lock_reserve in &LOCK_RESERVES {
+                    let s = Setting {
+                        order_tau,
+                        order_prior,
+                        size_weight,
+                        lock_reserve,
+                        ..prod
+                    };
+                    phase3.push((s, outcome(&tune, &s)));
                 }
             }
         }
@@ -766,26 +717,23 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
             for reverse_layers in 0..REVERSE_LAYER_SETS.len() {
                 for &tau in &TAUS {
                     for prior_weight in 0..PRIOR_WEIGHTS.len() {
-                        for forward_temp in 0..TEMPS.len() {
-                            for forward_agg in 0..FORWARD_AGGS.len() {
-                                for &budget in &BUDGETS {
-                                    for &lock_reserve in &LOCK_RESERVES {
-                                        let s = Setting {
-                                            shortlist,
-                                            reverse_temp,
-                                            reverse_layers,
-                                            tau,
-                                            prior_weight,
-                                            forward_temp,
-                                            forward_agg,
-                                            order_prior: prod.order_prior,
-                                            size_weight: prod.size_weight,
-                                            budget,
-                                            lock_reserve,
-                                            fill: prod.fill,
-                                        };
-                                        all.push((s, outcome(&tune, &s)));
-                                    }
+                        for &order_tau in &ORDER_TAUS {
+                            for &budget in &BUDGETS {
+                                for &lock_reserve in &LOCK_RESERVES {
+                                    let s = Setting {
+                                        shortlist,
+                                        reverse_temp,
+                                        reverse_layers,
+                                        tau,
+                                        prior_weight,
+                                        order_tau,
+                                        order_prior: prod.order_prior,
+                                        size_weight: prod.size_weight,
+                                        budget,
+                                        lock_reserve,
+                                        fill: prod.fill,
+                                    };
+                                    all.push((s, outcome(&tune, &s)));
                                 }
                             }
                         }
@@ -838,8 +786,8 @@ mod tests {
     use super::*;
 
     /// Files of two 5-token sections each, the first section reading 1 and
-    /// the second 0 forward.
-    fn prepared(answer_at: usize, rev: Vec<f32>, fwd: Vec<f32>) -> Prepared {
+    /// the second 0 by the index.
+    fn prepared(answer_at: usize, rev: Vec<f32>, index: Vec<f32>) -> Prepared {
         let n = rev.len();
         Prepared {
             class: 'd',
@@ -848,10 +796,10 @@ mod tests {
             per_mille: Vec::new(),
             prior: vec![0.0; n],
             reverse: vec![vec![rev; 1]; 1],
-            forward: vec![vec![fwd; 1]; 1],
+            index,
             sections: vec![2; n],
             section_tokens: vec![vec![5, 5]; n],
-            section_forward: vec![vec![vec![vec![1.0, 0.0]; n]; 1]; 1],
+            section_index: vec![vec![1.0, 0.0]; n],
             answer: (0..n).map(|i| i == answer_at).collect(),
             tokens: vec![10; n],
         }
@@ -864,8 +812,7 @@ mod tests {
             reverse_layers: 0,
             tau,
             prior_weight: 0,
-            forward_temp: 0,
-            forward_agg: 0,
+            order_tau: f32::NEG_INFINITY,
             order_prior: 0,
             size_weight: 0,
             budget,
@@ -902,7 +849,7 @@ mod tests {
     }
 
     /// **A setting cuts, orders and fills**: reverse 0, 0, 0, 3 stand file 3
-    /// alone at √3 spreads; with no cut every file is kept, forward puts file
+    /// alone at √3 spreads; with no cut every file is kept, the index puts file
     /// 2 first, and a budget of 15 takes it (10 tokens) and passes the rest
     /// (10 each) after the first — or, placing in part, takes the next
     /// file's (3's) best section, 5 tokens.

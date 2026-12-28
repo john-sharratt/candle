@@ -52,13 +52,6 @@
 //! - **Rescore** (`rescore <tune.json> <held.json>`): phase 1 scored again
 //!   offline from two lock dumps under row weights, run shapes, joins and
 //!   exact matches, each alone and in a grid, chosen on the tuning dump.
-//! - **Requantized keys** (`requant`): phase 3 over a dump's kept files with
-//!   the stored keys at L43 and L47 requantized, Q8_0 down to one bit a value.
-//! - **Logits from stored keys** (`qk-bench`): forward attention's logits on
-//!   the host decoded to floats and read directly from the stored codes,
-//!   timed on the same keys and compared.
-//! - **K pages** (`kstrip-bench`): what reading, decoding and quantizing the
-//!   sections' keys for phase 3 costs, each step timed alone.
 //! - **Hit maps** (`hit-map`): a captured question against its answer file's
 //!   best section, token by token at each signed layer, raw and phase-lock
 //!   filtered, drawn as PNGs.
@@ -96,7 +89,7 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-score-gpu <dir> <questions.yaml> <workspace> [reps] [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     lock-reverse <dir> <questions.yaml> <workspace> [shortlist] [max depth] [forward reading]
+//!     lock-reverse <dir> <questions.yaml> <workspace> [shortlist] [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     selection-probe <out.tpd> <questions.yaml> [max depth|-] [settings json|-] \
 //!     --daemon <url> --node <hex> --admin-sub <google:email> --admin-email <email>
@@ -105,12 +98,6 @@
 //!     --admin-sub <google:email> --admin-email <email>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     evaluate <dump.tpd>
-//!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     requant <dump.tpd> <capture dir> <workspace>
-//!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     qk-bench <dir> <questions.yaml> <workspace> [max depth]
-//!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     kstrip-bench <workspace> [sections]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -133,13 +120,11 @@ mod captured;
 mod daemon;
 mod evaluate;
 mod fills;
-mod forward_cut;
 mod gallery_pages;
 mod hit_grid;
 mod hit_map;
 mod inspect;
 mod key_reads;
-mod kstrip_bench;
 mod lock_dump;
 mod lock_gpu;
 mod lock_reverse;
@@ -147,10 +132,8 @@ mod lock_score;
 mod lock_score_gpu;
 mod lock_sweep;
 mod q_stats;
-mod qk_bench;
 mod queries;
 mod readings;
-mod requant;
 mod rescore;
 mod rescore_data;
 mod rescore_formulas;
@@ -295,11 +278,6 @@ fn main() -> anyhow::Result<()> {
             }
             sweep::run(&dumps)
         }
-        "requant" => {
-            let captured = Path::new(arg(&args, 2, "the capture directory")?);
-            let workspace = Path::new(arg(&args, 3, "the workspace")?);
-            requant::run(&dir, captured, workspace)
-        }
         "capture-diff" => {
             let new = Path::new(arg(&args, 2, "the second capture directory")?);
             let questions = Path::new(arg(&args, 3, "the questions file")?);
@@ -368,18 +346,7 @@ fn main() -> anyhow::Result<()> {
             let workspace = Path::new(arg(&args, 3, "the workspace")?);
             let shortlist = args.get(4).map(|a| a.parse()).transpose()?.unwrap_or(100);
             let max_depth = args.get(5).map(|a| a.parse()).transpose()?;
-            let forward = args.get(6).map(String::as_str);
-            lock_reverse::run(workspace, &dir, questions, shortlist, max_depth, forward)
-        }
-        "qk-bench" => {
-            let questions = Path::new(arg(&args, 2, "the questions file")?);
-            let workspace = Path::new(arg(&args, 3, "the workspace")?);
-            let max_depth = args.get(4).map(|a| a.parse()).transpose()?;
-            qk_bench::run(workspace, &dir, questions, max_depth)
-        }
-        "kstrip-bench" => {
-            let sections = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(400);
-            kstrip_bench::run(&dir, sections)
+            lock_reverse::run(workspace, &dir, questions, shortlist, max_depth)
         }
         "lock-score-gpu" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);

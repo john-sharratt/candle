@@ -333,6 +333,38 @@ pub fn kept_slots(end: usize, len: usize) -> u64 {
     (end - n..end).fold(0u64, |m, p| m | (1u64 << (p % 64)))
 }
 
+/// One layer's kept queries: each row's position, ascending, and the rows' values.
+#[cfg(feature = "cuda")]
+pub type KeptRows = (Vec<usize>, Vec<f32>);
+
+/// The rows `words` — one layer's kept slots, each `q_words` of query and its cut
+/// record — hold of the last [`KEEP_SLOTS`] positions up to the newest `mask` names.
+/// A scan forgets the slots it read but not what stands in them, so a slot counts when
+/// the position its record names is the one that slot holds in that run.
+#[cfg(feature = "cuda")]
+fn kept_rows(words: &[u32], mask: u64, q_words: usize) -> KeptRows {
+    let rec = q_words + CUT_WORDS;
+    let position = |slot: usize| words[slot * rec + q_words + 1] as usize;
+    let last = (0..KEEP_SLOTS)
+        .filter(|&s| mask >> s & 1 == 1)
+        .map(position)
+        .max()
+        .unwrap_or(0);
+    let (mut positions, mut values) = (Vec::new(), Vec::new());
+    for p in (last + 1).saturating_sub(KEEP_SLOTS)..=last {
+        let slot = p % KEEP_SLOTS;
+        if position(slot) == p {
+            positions.push(p);
+            values.extend(
+                words[slot * rec..][..q_words]
+                    .iter()
+                    .map(|&w| f32::from_bits(w)),
+            );
+        }
+    }
+    (positions, values)
+}
+
 /// The counts in `now` past `then`, both cumulative over one declaration. The
 /// counters are u32 and wrap, so the difference wraps too.
 fn since(now: &[u32], then: &[u32]) -> Vec<u32> {
@@ -420,6 +452,25 @@ impl SeqHits {
             h.adopt(carried, device)?;
         }
         Ok(generation)
+    }
+
+    /// Sampled layer `layer`'s kept queries of the last rows read, as they were kept —
+    /// rotated at their positions, `q_words` a row — ascending by position, read back
+    /// from the block. `None` for a sequence at rest, or one that has kept none since
+    /// its last scan.
+    #[cfg(feature = "cuda")]
+    pub fn kept(&self, layer: usize, q_words: usize) -> Result<Option<KeptRows>> {
+        let h = self.lock()?;
+        let mask = h.stride.kept.get(layer).copied().unwrap_or(0);
+        let Some(block) = h.block.as_ref().filter(|_| mask != 0) else {
+            return Ok(None);
+        };
+        let layout = h.layout;
+        if layout.keep_words != keep_words(q_words) {
+            candle::bail!("qsa hits: a block of {layout:?} against {q_words}-word queries");
+        }
+        let words = block.read(layout.keep_at(layer), layout.keep_words)?;
+        Ok(Some(kept_rows(&words, mask, q_words)))
     }
 
     /// The current declaration's generation.
@@ -961,6 +1012,32 @@ mod tests {
         assert_eq!(kept_slots(66, 3), (1 << 63) | 0b11);
         assert_eq!(kept_slots(1000, 900), u64::MAX);
         assert_eq!(kept_slots(1000, 64), u64::MAX);
+    }
+
+    /// **The rows kept are the last positions read, whatever a scan forgot.** Slots
+    /// written at positions 100 to 163, the last three since a scan: every one of the 64
+    /// comes back in order. Slot 5, whose record names a position of an older run, does
+    /// not.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn the_rows_kept_are_the_last_positions_read() {
+        let rec = 2 + CUT_WORDS;
+        let mut words = vec![0u32; KEEP_SLOTS * rec];
+        for p in 100..164usize {
+            let at = p % KEEP_SLOTS * rec;
+            words[at] = (p as f32).to_bits();
+            words[at + 1] = (-(p as f32)).to_bits();
+            words[at + 3] = p as u32;
+        }
+        let mask = kept_slots(164, 3);
+        let (positions, values) = kept_rows(&words, mask, 2);
+        assert_eq!(positions, (100..164).collect::<Vec<_>>());
+        assert_eq!(values[..4], [100.0, -100.0, 101.0, -101.0]);
+        words[5 * rec + 3] = 69;
+        let (positions, values) = kept_rows(&words, mask, 2);
+        assert_eq!(positions.len(), 63);
+        assert!(!positions.contains(&133));
+        assert_eq!(values.len(), 126);
     }
 
     /// **A scan waits for half a stride of kept queries, and for a read.** Eleven

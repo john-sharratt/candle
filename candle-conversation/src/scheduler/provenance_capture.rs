@@ -11,6 +11,7 @@
 //! span that lies before it.
 
 use super::*;
+use crate::provenance::three_phase::run::question_queries;
 
 /// The token id a record carries when the turn's tokens and its captured
 /// records do not line up: no token, rather than a wrong one.
@@ -398,6 +399,36 @@ impl Scheduler {
             }
         }
         out
+    }
+
+    /// The index queries `seq` kept of the question of `n` tokens that ends
+    /// `after` tokens before the newest it has read ([`question_queries`]): none
+    /// for a slot nothing is counted for, or one read too shallow for the model
+    /// to select in, whose question phase 3 then orders by phase 2's score.
+    pub(super) fn gather_index_queries(
+        &self,
+        seq: SequenceId,
+        n: usize,
+        after: usize,
+    ) -> Vec<LayerQueries> {
+        match self.model.index_queries(seq.0) {
+            Ok(kept) => question_queries(&kept, n, after),
+            Err(e) => {
+                tracing::error!(seq = seq.0, error = %e, "a question's index queries were not read");
+                Vec::new()
+            }
+        }
+    }
+
+    /// The real tokens `seq_id` holds from block `from` on.
+    pub(super) fn tokens_from_block(&self, seq_id: SequenceId, from: usize) -> usize {
+        let offset = self.session.sequence_offset(seq_id.0).unwrap_or(0);
+        self.session
+            .provenance_chunk_layout(seq_id.0, offset)
+            .iter()
+            .skip(from)
+            .map(|&(_, len, _)| len as usize)
+            .sum()
     }
 
     /// An ephemeral probe turn's raw Q and K over blocks `range`: every real

@@ -1,9 +1,9 @@
 //! What selection places for one question under a set of [`Dials`], from its
 //! data ([`super::formulas`] over a [`QuestionDump`]): the shortlist, the files
-//! the cut keeps, their forward order, and the sections placed in the budget,
-//! each file in turn giving its best section not yet placed. The files phase 3
-//! reads ([`phase3_files`]) are the ones that placement reads forward scores
-//! of, computed by the same cut.
+//! phase 2's cut keeps, those of them phase 3's cut keeps in its order, and the
+//! sections placed in the budget, each file in turn giving its best section not
+//! yet placed. The files phase 3 reads ([`phase3_files`]) are the ones that
+//! placement reads index scores of, computed by the same cut.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,10 +12,10 @@ use super::dials::Dials;
 use super::dump::{Dump, QuestionDump, SectionAttn};
 use super::exact::{joined_scores, FileExact};
 use super::formulas::{
-    best_first, cut, cut_scores, file_locks, fill_sections, forward_scores, layer_heads,
-    lock_first, order_scores, reverse_scores, TypeCaps,
+    best_first, cut, cut_scores, file_locks, fill_sections, index_scores, layer_heads, lock_first,
+    order_scores, reverse_scores, TypeCaps,
 };
-use crate::provenance::sig_v2::SIG_LAYERS;
+use super::index_reading::IndexReading;
 
 /// One question's placement, every list of files as indices into
 /// [`Dump::files`].
@@ -25,8 +25,8 @@ pub struct Placement {
     pub shortlist: Vec<u32>,
     /// Those phase 2's cut keeps, in shortlist order.
     pub kept: Vec<u32>,
-    /// The placing order: phase 1's reserved best, then the kept files in
-    /// phase 3's order.
+    /// The placing order: phase 1's reserved best, then the kept files phase
+    /// 3's cut keeps, in its order.
     pub order: Vec<u32>,
     /// The files a section of which is placed in the budget, in placing
     /// order ([`fill_sections`]).
@@ -34,7 +34,7 @@ pub struct Placement {
     /// Each placed file's placed sections, indices into [`Dump::sections`]
     /// in pool order: all of them for a file placed whole.
     pub sections: Vec<Vec<u32>>,
-    /// Every section phase 3 scored, with its forward score: the files in
+    /// Every section phase 3 read, with its index score: the files in
     /// placing order, each file's sections best first — what a calibration
     /// run's record keeps as its hits (`docs/calibration_experience.md` §2.1).
     pub ranked: Vec<(u32, f32)>,
@@ -212,7 +212,7 @@ fn phase2_cut(dump: &Dump, pool: &Pool, reverse: &[SectionAttn], dials: &Dials) 
 
 /// The files phase 3 reads for a question's `pool` under `dials`, ascending:
 /// those phase 2's cut keeps and phase 1's best [`Dials::lock_reserve`] — every file
-/// [`place`] reads a forward score of, and no other.
+/// [`place`] reads an index score of, and no other.
 pub fn phase3_files(dump: &Dump, pool: &Pool, reverse: &[SectionAttn], dials: &Dials) -> Vec<u32> {
     let c = phase2_cut(dump, pool, reverse, dials);
     let mut files: Vec<u32> = c
@@ -230,7 +230,7 @@ pub fn phase3_files(dump: &Dump, pool: &Pool, reverse: &[SectionAttn], dials: &D
 /// ([`place_from`]). A shortlist longer than the
 /// one the dump was read for reads no phase-2 or phase-3 data for the files
 /// past it, and a file phase 3 did not read ([`phase3_files`] under the
-/// dials it was read for) reads no forward score.
+/// dials it was read for) reads no index score.
 pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
     place_from(
         dump,
@@ -242,7 +242,6 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
 
 /// What selection places for `q` under `dials` from `pool`.
 pub fn place_from(dump: &Dump, q: &QuestionDump, pool: &Pool, dials: &Dials) -> Placement {
-    let nh = dump.n_kv_head as usize;
     let Cut {
         shortlist,
         z,
@@ -250,26 +249,20 @@ pub fn place_from(dump: &Dump, q: &QuestionDump, pool: &Pool, dials: &Dials) -> 
     } = phase2_cut(dump, pool, &q.reverse, dials);
     let kept: Vec<u32> = kept_at.iter().map(|&i| shortlist[i]).collect();
 
-    let forward = by_file(dump, &q.forward);
-    let lhs = layer_heads(&dials.forward_layers, nh);
-    let merged: Vec<Attn> = kept
+    // Each kept file's sections' readings: none for a file phase 3 did not
+    // read, which is ordered last.
+    let of_section: BTreeMap<u32, IndexReading> =
+        q.index.iter().map(|s| (s.section, s.reading)).collect();
+    let of_file = file_sections(dump);
+    let readings: Vec<Vec<IndexReading>> = kept
         .iter()
-        .map(|f| {
-            // A file phase 3 did not read stands as nothing attended at
-            // every layer-head a summary holds, so it reads no forward score
-            // at any temperature and is ordered last.
-            let sections = forward.get(f).cloned().unwrap_or_default();
-            let mut m = Attn::empty(
-                q.tokens as usize,
-                sections.first().map_or(SIG_LAYERS * nh, |s| s.lh),
-            );
-            for s in sections {
-                m.merge(s);
-            }
-            m
+        .map(|&f| {
+            of_file[f as usize]
+                .iter()
+                .filter_map(|s| of_section.get(s).copied())
+                .collect()
         })
         .collect();
-    let refs: Vec<&Attn> = merged.iter().collect();
     let all_tokens = file_tokens(dump);
     let ln_tokens: Vec<f32> = kept
         .iter()
@@ -277,40 +270,34 @@ pub fn place_from(dump: &Dump, q: &QuestionDump, pool: &Pool, dials: &Dials) -> 
         .collect();
     let kept_cut: Vec<f32> = kept_at.iter().map(|&i| z[i]).collect();
     let scores = order_scores(
-        &forward_scores(&refs, dials.forward_temp, &lhs, dials.forward_agg),
+        &index_scores(&readings),
         &kept_cut,
         &ln_tokens,
         dials.order_prior,
         dials.order_size,
     );
-    let forward_at: Vec<usize> = best_first(&scores)
+    let stays = cut(&scores, dials.order_tau);
+    let index_at: Vec<usize> = best_first(&scores)
         .into_iter()
+        .filter(|i| stays.contains(i))
         .map(|i| kept_at[i])
         .collect();
-    let order: Vec<u32> = lock_first(&forward_at, dials.lock_reserve, shortlist.len())
+    let order: Vec<u32> = lock_first(&index_at, dials.lock_reserve, shortlist.len())
         .into_iter()
         .map(|i| shortlist[i])
         .collect();
-    // Each placing-order file's pool sections with their own forward
-    // scores, by which each file gives its best section a round.
-    let of_file = file_sections(dump);
-    let fwd_of: BTreeMap<u32, &Attn> = q.forward.iter().map(|s| (s.section, &s.attn)).collect();
+    // Each placing-order file's pool sections with their own index scores, by
+    // which each file gives its best section a round.
     let per_file: Vec<Vec<(usize, f32)>> = order
         .iter()
         .map(|&f| {
-            let ids = &of_file[f as usize];
-            let attn: Vec<Option<&Attn>> = ids.iter().map(|s| fwd_of.get(s).copied()).collect();
-            let read: Vec<&Attn> = attn.iter().flatten().copied().collect();
-            let mut scores =
-                forward_scores(&read, dials.forward_temp, &lhs, dials.forward_agg).into_iter();
-            ids.iter()
-                .zip(&attn)
-                .map(|(&s, a)| {
-                    let score = match a {
-                        Some(_) => scores.next().unwrap_or(f32::MIN),
-                        None => f32::MIN,
-                    };
-                    (dump.sections[s as usize].tokens as usize, score)
+            of_file[f as usize]
+                .iter()
+                .map(|s| {
+                    let score = of_section
+                        .get(s)
+                        .map_or(f32::MIN, |r| r.rate().max(f32::MIN));
+                    (dump.sections[*s as usize].tokens as usize, score)
                 })
                 .collect()
         })
@@ -362,7 +349,7 @@ pub fn file_sections(dump: &Dump) -> Vec<Vec<u32>> {
 mod tests {
     use super::*;
     use crate::provenance::three_phase::attn::TEMPS;
-    use crate::provenance::three_phase::dump::{PoolSection, SectionAttn, UNTYPED};
+    use crate::provenance::three_phase::dump::{PoolSection, SectionAttn, SectionRead, UNTYPED};
 
     /// **The ranked sections follow the placing order, each file's best
     /// first**: file 1 before file 0, as placed; within each, by score; an
@@ -410,10 +397,11 @@ mod tests {
     /// Six files of one section each (10, 20,000, 40,000, 10, 10 and 10
     /// tokens) and a question of 2 tokens over 6 layer-heads: locks 5, 7, 6,
     /// 0, 0, 0, no exact match, phase-2 densities of 3 for files 1 and 2 and
-    /// 0 for the rest, phase-3 per-key values of 0, 1, 2, 0, 1, 2. The dials
+    /// 0 for the rest, phase-3 rates of 0, 0.1, 0.2, 0, 0.1, 0.2. The dials
     /// are production's under a budget of 57,344, which the 20,000- and
     /// 40,000-token files do not both fit: what is placed is the order's, not
-    /// the production budget's; and phase 1 spares none the cut.
+    /// the production budget's; phase 1 spares none the cut, and phase 3 cuts
+    /// none.
     fn six_files() -> (Dump, QuestionDump, Dials) {
         let tokens = [10u32, 20_000, 40_000, 10, 10, 10];
         let dump = Dump {
@@ -442,15 +430,6 @@ mod tests {
                 dump.sections[s as usize].tokens as usize,
             ),
         };
-        let fwd = |s: u32, per_key: f32| SectionAttn {
-            section: s,
-            attn: summary(
-                2,
-                6,
-                per_key + (dump.sections[s as usize].tokens as f32).ln(),
-                dump.sections[s as usize].tokens as usize,
-            ),
-        };
         let q = QuestionDump {
             id: "q".into(),
             answers: Vec::new(),
@@ -460,30 +439,38 @@ mod tests {
             reverse: (0..6)
                 .map(|s| rev(s, if s == 1 || s == 2 { 3.0 } else { 0.0 }))
                 .collect(),
-            forward: (0..6).map(|s| fwd(s, s as f32 % 3.0)).collect(),
+            index: (0..6)
+                .map(|section| SectionRead {
+                    section,
+                    reading: IndexReading {
+                        hits: section % 3,
+                        offered: 10,
+                    },
+                })
+                .collect(),
             placed: Vec::new(),
         };
         let base = Dials {
             budget: 57_344,
             cut_spares: 0,
+            order_tau: f32::NEG_INFINITY,
             ..Dials::production()
         };
         (dump, q, base)
     }
 
     /// **A kept file phase 3 did not read stands last, whatever the
-    /// temperature**: [`six_files`] with file 1's forward summary left out.
-    /// Read in full, as before, the cut keeps files 1 and 2 and production's
-    /// order is 1 then 2, file 1 (20,000 tokens) placed and file 2 (40,000)
-    /// passed over; on the forward score alone at ×16 the order is 2 then 1
-    /// and file 2 is placed. With file 1 unread the cut is the same and file 2
-    /// goes first under both settings, so file 2 is placed and file 1, whose
-    /// 20,000 tokens no longer fit, is not.
+    /// weights**: [`six_files`] with file 1's reading left out. Read in full,
+    /// phase 2 keeps files 1 and 2 and production's order is 1 then 2, file 1
+    /// (20,000 tokens) placed and file 2 (40,000) passed over; on the index
+    /// score alone the order is 2 then 1 and file 2 is placed. With file 1
+    /// unread phase 2's cut is the same and file 2 goes first under both
+    /// settings, so file 2 is placed and file 1, whose 20,000 tokens no longer
+    /// fit, is not.
     #[test]
     fn a_kept_file_phase_3_did_not_read_stands_last() {
         let (dump, q, base) = six_files();
-        let hardest = Dials {
-            forward_temp: 4,
+        let index_only = Dials {
             order_prior: 0.0,
             order_size: 0.0,
             ..base.clone()
@@ -493,22 +480,17 @@ mod tests {
             (p.kept, p.order, p.placed),
             (vec![1, 2], vec![1, 2], vec![1])
         );
-        let p = place(&dump, &q, &hardest);
+        let p = place(&dump, &q, &index_only);
         assert_eq!(
             (p.kept, p.order, p.placed),
             (vec![1, 2], vec![2, 1], vec![2])
         );
 
         let unread = QuestionDump {
-            forward: q
-                .forward
-                .iter()
-                .filter(|s| s.section != 1)
-                .cloned()
-                .collect(),
+            index: q.index.iter().filter(|s| s.section != 1).copied().collect(),
             ..q.clone()
         };
-        for dials in [&base, &hardest] {
+        for dials in [&base, &index_only] {
             let p = place(&dump, &unread, dials);
             assert_eq!(p.kept, vec![1, 2]);
             assert_eq!(p.order, vec![2, 1]);
@@ -516,6 +498,35 @@ mod tests {
             assert_eq!(p.sections, vec![vec![2]]);
             assert_eq!(p.ranked.iter().map(|r| r.0).collect::<Vec<u32>>(), vec![2]);
         }
+    }
+
+    /// **Phase 3 cuts on its own score**: of [`six_files`]' two kept files,
+    /// read by the index alone file 2 stands a spread above their mean and file
+    /// 1 a spread below, so a cut at the mean leaves file 2; joined with the cut
+    /// score and the size they stand level, and both stay. A file phase 3 did
+    /// not read is cut. A question it read nothing for keeps the file its cut
+    /// score and size favour.
+    #[test]
+    fn phase_3_cuts_on_its_own_score() {
+        let (dump, q, base) = six_files();
+        let cuts = Dials {
+            order_tau: 0.0,
+            ..base
+        };
+        let index_only = Dials {
+            order_prior: 0.0,
+            order_size: 0.0,
+            ..cuts.clone()
+        };
+        let p = place(&dump, &q, &index_only);
+        assert_eq!((p.kept, p.order), (vec![1, 2], vec![2]));
+        assert_eq!(place(&dump, &q, &cuts).order, vec![1, 2]);
+        let read = |keep: fn(&SectionRead) -> bool| QuestionDump {
+            index: q.index.iter().filter(|s| keep(s)).copied().collect(),
+            ..q.clone()
+        };
+        assert_eq!(place(&dump, &read(|s| s.section != 1), &cuts).order, [2]);
+        assert_eq!(place(&dump, &read(|_| false), &cuts).order, [1]);
     }
 
     /// **The three phases composed**: six files of one section each, the
@@ -591,7 +602,7 @@ mod tests {
         assert!(p.spared.is_empty());
 
         // Phase 3 reads the files the cut keeps and the reserve, and no
-        // other: placement from their forward data alone is placement from
+        // other: placement from their readings alone is placement from
         // every file's, under each setting above.
         for (dials, files) in [
             (&forward_only, vec![1, 2]),
@@ -608,11 +619,11 @@ mod tests {
             );
             assert_eq!(read, files);
             let only = QuestionDump {
-                forward: q
-                    .forward
+                index: q
+                    .index
                     .iter()
                     .filter(|s| read.contains(&dump.sections[s.section as usize].file))
-                    .cloned()
+                    .copied()
                     .collect(),
                 ..q.clone()
             };

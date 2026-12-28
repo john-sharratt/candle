@@ -48,6 +48,18 @@ impl PieceHits {
     }
 }
 
+/// The indexer queries one sampled layer kept of the last rows a sequence read,
+/// un-rotated: row `i` stood at `positions[i]`, ascending, and is `values[i · width ..]`
+/// — every index head's query, end to end.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KeptQueries {
+    /// The layer, counted over the attention layers, as an index page holds them.
+    pub layer: usize,
+    pub width: usize,
+    pub positions: Vec<usize>,
+    pub values: Vec<f32>,
+}
+
 /// A pooled round the projection did not place, named for the shadow scan
 /// (`docs/hit_driven_projection.md` §6.3): the piece whose index pages hold
 /// it, and its positions within the piece.

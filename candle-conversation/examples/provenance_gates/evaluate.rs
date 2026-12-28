@@ -1,11 +1,11 @@
 //! A selection-probe dump evaluated (`docs/provenance_selection_v2.md` §9.10):
 //! production's placement computed again from the data and checked against
 //! what the daemon placed, each question's answer followed through the three
-//! phases, then every reading of phases 2 and 3 over the same data — the
-//! tables of `docs/results/provenance_hit_maps_2026-12-01.md` §7.7–§7.8, from
-//! the real path.
+//! phases, then every reading of phase 2 over the same data — the tables of
+//! `docs/results/provenance_hit_maps_2026-12-01.md` §7.7, from the real path —
+//! and phase 3's cut at each τ, with and without what it read.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -14,13 +14,13 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, file_locks, file_locks_corrected, fill, standardised, BUDGET, CUT_TAU,
-    FORWARD_TEMP, REVERSE_LAYERS, REVERSE_TEMP,
+    file_locks, file_locks_corrected, standardised, CUT_TAU, ORDER_TAU, REVERSE_LAYERS,
+    REVERSE_TEMP,
 };
 use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, place, Placement};
-use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens, Kind};
+use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens};
 
-use crate::readings::{answer_rank, lock_rank, Reading as ForwardReading, LAYER_SETS};
+use crate::readings::{answer_rank, lock_rank, LAYER_SETS};
 use crate::reverse::{Reading as ReverseReading, KEY_AGGS};
 use crate::summary::Record;
 
@@ -30,11 +30,10 @@ const TAUS: [f32; 7] = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0];
 const SECTION_ALPHAS: [f64; 6] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.25];
 /// Readings shown, the best by mean reciprocal rank.
 const TOP_SHOWN: usize = 8;
-/// Readings whose cuts or budgets are tabled.
+/// Readings whose cuts are tabled.
 const TABLED: usize = 3;
-/// File budgets and token budgets tabled.
-const FILE_BUDGETS: [usize; 4] = [1, 2, 3, 5];
-const TOKEN_BUDGETS: [usize; 3] = [16_384, 32_768, BUDGET];
+/// Phase 3's cuts tabled; the first cuts nothing.
+const PHASE3_TAUS: [f32; 6] = [f32::NEG_INFINITY, -1.0, -0.5, 0.0, 0.5, 1.0];
 
 /// A section's phase-2 value at key `j`, layer-head `lh` under `r`: its
 /// density at `r`'s temperature, or its hardest token.
@@ -91,22 +90,6 @@ fn answers_of(dump: &Dump, q: &QuestionDump) -> HashSet<u32> {
     q.answers
         .iter()
         .filter_map(|a| dump.files.iter().position(|f| f == a).map(|i| i as u32))
-        .collect()
-}
-
-/// The files `files` merged: each one's sections' phase-3 summaries.
-fn merged(dump: &Dump, q: &QuestionDump, files: &[u32]) -> Vec<Attn> {
-    let fwd = by_file(dump, &q.forward);
-    let lh = dump.n_kv_head as usize * 3;
-    files
-        .iter()
-        .map(|f| {
-            let mut m = Attn::empty(q.tokens as usize, lh);
-            for s in fwd.get(f).into_iter().flatten() {
-                m.merge(s);
-            }
-            m
-        })
         .collect()
 }
 
@@ -325,166 +308,50 @@ pub fn run(path: &Path, exact_weight: f64) -> anyhow::Result<()> {
         TEMPS[REVERSE_TEMP], REVERSE_LAYERS
     );
 
-    // Phase 3: every forward reading over the files production's cut keeps.
-    struct Order {
-        reading: ForwardReading,
-        ranks: Vec<usize>,
-        by_tokens: Vec<(usize, usize, usize)>,
-        by_files: Vec<(usize, usize, usize)>,
-    }
-    let pools: Vec<Vec<Attn>> = dump
-        .questions
-        .iter()
-        .zip(&placements)
-        .map(|(q, p)| merged(&dump, q, &p.kept))
-        .collect();
-    // The layer-heads phase 3 filled: the card's dump holds L43's alone, and a
-    // reading over a layer-head left empty ranks by ties, not attention.
-    let lh_count = dump
-        .questions
-        .iter()
-        .flat_map(|q| &q.forward)
-        .map(|s| s.attn.lh)
-        .max()
-        .unwrap_or(0);
-    let held: Vec<bool> = (0..lh_count)
-        .map(|lh| {
-            dump.questions
-                .iter()
-                .flat_map(|q| &q.forward)
-                .any(|s| (0..s.attn.n).any(|i| s.attn.max_at(lh, i).is_finite()))
-        })
-        .collect();
-    let set_held = |set: usize| {
-        LAYER_SETS[set]
-            .1
-            .iter()
-            .all(|&lh| held.get(lh) == Some(&true))
-    };
-    let mut orders: Vec<Order> = ForwardReading::all()
-        .into_iter()
-        .filter(|r| set_held(r.layers))
-        .map(|r| {
-            let mut ranks = Vec::new();
-            let mut by_tokens = vec![(0, 0, 0); TOKEN_BUDGETS.len()];
-            let mut by_files = vec![(0, 0, 0); FILE_BUDGETS.len()];
-            for ((q, p), pool) in dump.questions.iter().zip(&placements).zip(&pools) {
-                let answers = answers_of(&dump, q);
-                let is_answer: Vec<bool> = p.kept.iter().map(|f| answers.contains(f)).collect();
-                if p.kept.is_empty() {
-                    ranks.push(usize::MAX);
-                    continue;
-                }
-                let refs: Vec<&Attn> = pool.iter().collect();
-                let scores = r.scores(&refs);
-                ranks.push(answer_rank(&scores, &is_answer).unwrap_or(usize::MAX));
-                let order = best_first(&scores);
-                let toks: Vec<usize> = p.kept.iter().map(|&f| all_tokens[f as usize]).collect();
-                let tally = |out: &mut (usize, usize, usize), taken: Vec<usize>| {
-                    out.0 += taken.iter().any(|&i| is_answer[i]) as usize;
-                    out.1 += taken.len();
-                    out.2 += taken.iter().map(|&i| toks[i]).sum::<usize>();
+    // Phase 3: its cut at each τ, by production's score and by the cut score
+    // alone, as if no question's index had been read.
+    println!("\nphase 3 over the kept files (answers placed, files and tokens placed a question):");
+    println!("     τ   the index and the cut score        the cut score alone");
+    for tau in PHASE3_TAUS {
+        let dials = Dials {
+            order_tau: tau,
+            ..production.clone()
+        };
+        let placed = |read: bool| {
+            let (mut answers_in, mut files, mut tokens) = (0usize, 0usize, 0usize);
+            for q in &dump.questions {
+                let unread;
+                let asked = if read {
+                    q
+                } else {
+                    unread = QuestionDump {
+                        index: Vec::new(),
+                        ..q.clone()
+                    };
+                    &unread
                 };
-                for (bi, &limit) in TOKEN_BUDGETS.iter().enumerate() {
-                    tally(&mut by_tokens[bi], fill(&order, &toks, usize::MAX, limit));
-                }
-                for (bi, &n) in FILE_BUDGETS.iter().enumerate() {
-                    tally(&mut by_files[bi], fill(&order, &toks, n, usize::MAX));
-                }
-            }
-            Order {
-                reading: r,
-                ranks,
-                by_tokens,
-                by_files,
-            }
-        })
-        .collect();
-    orders.sort_by(|a, b| {
-        Record::of(&b.ranks)
-            .mrr
-            .total_cmp(&Record::of(&a.ranks).mrr)
-    });
-    println!("\nphase 3, forward attention over the kept files, the best readings by MRR:");
-    println!("  top1 top2 top3   MRR   reading   (ranks e01.., 0 = not kept)");
-    for o in orders.iter().take(TOP_SHOWN) {
-        let within = |n: usize| o.ranks.iter().filter(|&&r| r <= n).count();
-        println!(
-            "  {:>4} {:>4} {:>4}  {:.3}  {}   {:?}",
-            within(1),
-            within(2),
-            within(3),
-            Record::of(&o.ranks).mrr,
-            o.reading.name(),
-            o.ranks
-                .iter()
-                .map(|&r| if r == usize::MAX { 0 } else { r })
-                .collect::<Vec<_>>()
-        );
-    }
-    for o in orders.iter().take(TABLED) {
-        println!("\nbudgets under {}:", o.reading.name());
-        println!("  budget          answers placed   files placed a question   tokens a question");
-        for (bi, &n) in FILE_BUDGETS.iter().enumerate() {
-            let (a, f, t) = o.by_files[bi];
-            println!(
-                "  {n:>2} files         {a:>2} of {}            {:>5.1}                {:>8.0}",
-                dump.questions.len(),
-                f as f64 / n_q,
-                t as f64 / n_q
-            );
-        }
-        for (bi, &limit) in TOKEN_BUDGETS.iter().enumerate() {
-            let (a, f, t) = o.by_tokens[bi];
-            println!(
-                "  {limit:>6} tokens    {a:>2} of {}            {:>5.1}                {:>8.0}",
-                dump.questions.len(),
-                f as f64 / n_q,
-                t as f64 / n_q
-            );
-        }
-    }
-    // Each layer set alone: production's formula on it, and its best reading.
-    println!(
-        "\nphase 3 by layer set: production's formula (per-key x{} mean) on it, and its best",
-        TEMPS[FORWARD_TEMP]
-    );
-    println!("  layers   reading                       top1  MRR    placed in {BUDGET}   ranks");
-    let budget = TOKEN_BUDGETS.len() - 1;
-    for (li, (set, _)) in LAYER_SETS.iter().enumerate() {
-        if !set_held(li) {
-            println!("  {set:<7}  (not in this dump)");
-            continue;
-        }
-        let formula = orders.iter().find(|o| {
-            let r = &o.reading;
-            r.layers == li && r.kind == Kind::PerKey && r.temp == FORWARD_TEMP && r.agg == 0 && !r.z
-        });
-        // `orders` is best first, so the set's first is its best.
-        let best = orders.iter().find(|o| o.reading.layers == li);
-        for o in formula.into_iter().chain(best) {
-            println!(
-                "  {set:<7}  {:<28}  {:>4}  {:.3}  {:>2} of {}         {:?}",
-                o.reading.name(),
-                o.ranks.iter().filter(|&&r| r == 1).count(),
-                Record::of(&o.ranks).mrr,
-                o.by_tokens[budget].0,
-                dump.questions.len(),
-                o.ranks
+                let p = place(&dump, asked, &dials);
+                let answers = answers_of(&dump, q);
+                answers_in += usize::from(p.placed.iter().any(|f| answers.contains(f)));
+                files += p.placed.len();
+                tokens += p
+                    .sections
                     .iter()
-                    .map(|&r| if r == usize::MAX { 0 } else { r })
-                    .collect::<Vec<_>>()
-            );
-        }
+                    .flatten()
+                    .map(|&s| dump.sections[s as usize].tokens as usize)
+                    .sum::<usize>();
+            }
+            format!(
+                "{answers_in:>3}  {:>5.1}  {:>8.0}",
+                files as f64 / n_q,
+                tokens as f64 / n_q
+            )
+        };
+        println!("  {tau:>4.1}   {}          {}", placed(true), placed(false));
     }
-    let by_q: BTreeMap<&str, usize> = dump
-        .questions
-        .iter()
-        .map(|q| (q.id.as_str(), q.forward.len()))
-        .collect();
     println!(
-        "\nphase 3 summaries a question: {:.0} sections",
-        by_q.values().sum::<usize>() as f64 / n_q
+        "(production cuts at τ {ORDER_TAU}); phase 3 read {:.0} sections a question",
+        dump.questions.iter().map(|q| q.index.len()).sum::<usize>() as f64 / n_q
     );
     anyhow::ensure!(
         differ == 0,

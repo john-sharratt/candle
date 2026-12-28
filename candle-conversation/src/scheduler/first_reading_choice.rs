@@ -7,8 +7,9 @@
 //! instruction ahead of it — is read only as far as the window reaches back.
 //! One too short to rank by is read behind the tail of the question the slot
 //! read before it ([`borrowed`]).
-//! Its lock rows, raw Q and raw K come off the view's R16 blocks — its
-//! admission leaves it native for exactly this (`seal_first_reading_natively`).
+//! Its lock rows and raw K come off the view's R16 blocks — its admission
+//! leaves it native for exactly this (`seal_first_reading_natively`) — and its
+//! index queries are those the model kept of the last rows it read.
 //! With no arena nothing can be scored, and there is no question to read.
 //!
 //! [`QUESTION_WINDOW`]: crate::provenance::three_phase::question_window::QUESTION_WINDOW
@@ -73,15 +74,10 @@ impl Scheduler {
         let start = view.turn_start_parent_blocks;
         let range = (start + blocks.start, (start + blocks.end).min(held));
         let rows = self.gather_probe_rows(view_id, range);
-        let (q, k) = self.gather_probe_qk(view_id, range).ok_or_else(|| {
-            fail(format!(
-                "view {view_id}'s question holds no R16 Q and K to read"
-            ))
-        })?;
-        let end = (skip + window.len())
-            .min(rows.len())
-            .min(q.tokens())
-            .min(k.tokens());
+        let (_, k) = self
+            .gather_probe_qk(view_id, range)
+            .ok_or_else(|| fail(format!("view {view_id}'s question holds no R16 K to read")))?;
+        let end = (skip + window.len()).min(rows.len()).min(k.tokens());
         if end <= skip {
             return Ok(None);
         }
@@ -94,7 +90,10 @@ impl Scheduler {
                 turn_tokens.len()
             ))
         })?;
-        let captured = Captured::of(&rows, &q, &k, params, skip..end, ids)
+        // Its index queries are the slot's newest rows less those after it.
+        let after = self.tokens_from_block(view_id, range.0).saturating_sub(end);
+        let queries = self.gather_index_queries(view_id, end - skip, after);
+        let captured = Captured::of(&rows, &k, queries, params, skip..end, ids)
             .map_err(ConversationError::Model)?;
         // One too short to rank by is read behind the question the slot read
         // before it.
@@ -107,7 +106,7 @@ impl Scheduler {
         };
         let take = borrowed(captured.n, earlier.n);
         captured
-            .behind(&earlier, take, params.n_kv_head)
+            .behind(&earlier, take)
             .map(Some)
             .map_err(ConversationError::Model)
     }

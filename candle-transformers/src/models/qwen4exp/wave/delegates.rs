@@ -973,6 +973,11 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::take_hits(self, seq)
     }
 
+    #[cfg(feature = "cuda")]
+    fn index_queries(&self, seq: usize) -> Result<Vec<KeptQueries>> {
+        Qwen4ExpBatched::index_queries(self, seq)
+    }
+
     fn rest_hits(&self, seq: usize) -> Result<bool> {
         Qwen4ExpBatched::rest_hits(self, seq)
     }

@@ -1,20 +1,19 @@
 //! The three phases' launches, reached from another thread
 //! (`docs/provenance_selection_v2.md` §9.10).
 //!
-//! A [`RemotePhases`] is a [`PhaseLaunches`] whose lock, reverse and forward
+//! A [`RemotePhases`] is a [`PhaseLaunches`] whose lock, reverse and index
 //! launches run on the scheduler's wave thread — the gallery arena's one
 //! thread — while the pool, the exact matches and the placement run on the
 //! caller's. The selection probe runs its questions through it, and so does a
 //! reasoning window's widening (`reasoning_widen`), so neither holds the wave
 //! loop for more than its launches.
 
-use std::sync::Arc;
-
 use flume::Sender;
 
 use super::SchedulerRequest;
 use crate::provenance::gallery_arena::{
-    ForwardScan, HeldLockTurn, Keep, LockScores, LockTurn, ReverseScan, ReverseStage,
+    HeldLockTurn, IndexScan, IndexStage, Keep, LayerQueries, LockScores, LockTurn, ReverseScan,
+    ReverseStage,
 };
 use crate::provenance::three_phase::run::PhaseLaunches;
 use crate::provenance::ProbeRows;
@@ -77,20 +76,16 @@ impl PhaseLaunches for RemotePhases<'_> {
         })
     }
 
-    fn forward(
+    fn index(
         &self,
-        pool: Vec<HeldLockTurn>,
-        strips: Vec<Arc<Vec<u8>>>,
-        queries: Vec<f32>,
-        q_rows: Vec<usize>,
-        pairs: Vec<(usize, usize)>,
-    ) -> Result<ForwardScan, String> {
-        self.ask(|response_tx| SchedulerRequest::ArenaForward {
-            pool,
-            strips,
+        stage: IndexStage,
+        queries: Vec<Vec<LayerQueries>>,
+        reads: Vec<Vec<usize>>,
+    ) -> Result<IndexScan, String> {
+        self.ask(|response_tx| SchedulerRequest::ArenaIndex {
+            stage,
             queries,
-            q_rows,
-            pairs,
+            reads,
             response_tx,
         })
     }

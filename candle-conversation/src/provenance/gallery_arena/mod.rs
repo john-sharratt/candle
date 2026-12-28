@@ -19,8 +19,8 @@
 //! - `index_cache`: reusing a scan's index while its turns are unchanged.
 //! - `lock_score`: the phase-lock score over a pool made resident whole, the
 //!   tokens its keep keeps.
-//! - `reverse`, `forward`: reverse attention over the pool's signatures, and
-//!   phase 3 over its turns' Q2_K K pages, both on pages staged for the launch.
+//! - `reverse`, `index_scan`: reverse attention over the pool's signatures, and
+//!   phase 3 over its sections' index keys, both on pages staged for the launch.
 //! - `staged`: pages a launch reads without the gallery holding them.
 //! - `reports`: the footprint, miss and address views.
 //! - `residency`: making turns resident, uploading them when needed.
@@ -32,13 +32,13 @@ mod batch_ensure;
 mod belief_arena;
 mod dedup;
 pub(crate) mod eviction;
-mod forward;
 mod groups;
 mod held_merge;
 mod held_scan;
 mod holder;
 mod host_copy;
 mod index_entries;
+mod index_scan;
 mod installed_codebook;
 pub(crate) mod keep_price;
 mod lease;
@@ -59,14 +59,13 @@ mod turn_sigs;
 
 pub use belief_arena::BeliefArena;
 pub use dedup::{Codebook, Keep, KeepMask};
-pub use forward::{
-    merge_partials, segments, ForwardScan, PairForward, Segment, FORWARD_QUESTION_ROWS,
-    FORWARD_TEMPS, FORWARD_TEMP_VALUES, SEG_PAGES,
-};
 pub use groups::GroupSet;
 pub use held_merge::split_rows;
 pub use held_scan::{HeldScan, ScanAnswer, ScanReply};
 pub use holder::{Holder, HolderKind};
+pub use index_scan::{
+    IndexScan, IndexStage, LayerKeys, LayerQueries, SectionIndex, INDEX_DIM, INDEX_HEADS, INDEX_ROW,
+};
 pub use installed_codebook::NAMING_TOKENS;
 pub use lock_score::{HeldLockTurn, LockScores, LockTurn, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS};
 pub use pages::{page_words, pages_for, transpose_to_pages, GROUP_WORDS, PAGE_TOKENS};
@@ -189,7 +188,7 @@ mod setup;
 #[cfg(test)]
 mod tests_arena;
 #[cfg(test)]
-mod tests_forward;
+mod tests_index_scan;
 #[cfg(test)]
 mod tests_lock_score;
 #[cfg(test)]

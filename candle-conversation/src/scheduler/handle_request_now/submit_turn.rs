@@ -762,30 +762,25 @@ impl Scheduler {
                 true
             }
 
-            SchedulerRequest::ArenaForward {
-                pool,
-                strips,
+            SchedulerRequest::ArenaIndex {
+                stage,
                 queries,
-                q_rows,
-                pairs,
+                reads,
                 response_tx,
             } => {
                 let reply = match self.gallery_arena.as_deref() {
                     Some(arena) => {
-                        let turns: Vec<LockTurn<'_>> =
-                            pool.iter().map(HeldLockTurn::view).collect();
-                        let strips: Vec<&[u8]> = strips.iter().map(|s| s.as_slice()).collect();
                         let scanned = arena
-                            .forward_scan(&turns, &strips, &queries, &q_rows, &pairs)
+                            .index_scan(&stage, &queries, &reads)
                             .map_err(|e| format!("{e:#}"));
                         if let Ok(s) = &scanned {
                             tracing::debug!(
                                 target: "candle_conversation::scheduler::requests",
-                                turns = turns.len(),
-                                pairs = pairs.len(),
-                                ensure_ms = s.ensure_ms,
+                                questions = reads.len(),
+                                pairs = reads.iter().map(Vec::len).sum::<usize>(),
+                                upload_ms = s.upload_ms,
                                 kernel_ms = s.kernel_ms,
-                                "forward scan on the scheduler thread"
+                                "index scan on the scheduler thread"
                             );
                         }
                         scanned

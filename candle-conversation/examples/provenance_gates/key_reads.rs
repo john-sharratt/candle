@@ -17,11 +17,26 @@ use candle_conversation::persistence::record::ChunkPayload;
 use candle_conversation::persistence::streams::{StreamDecl, StreamId};
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::{history_len, SigParams, SIG_LAYERS};
-use candle_conversation::provenance::three_phase::forward::{chunks_per_layer, cold_view};
+use candle_conversation::provenance::three_phase::stored_chunks::chunks_per_layer;
 use candle_conversation::substrate::Substrate;
-use candle_nn::kv_cache::decode_cold_keys;
+use candle_nn::kv_cache::{decode_cold_keys, ColdChunk};
 
 use crate::attention::{HEAD_DIM, LH, N_KV_HEAD};
+
+/// A stored chunk's record as the cold-key reader takes it.
+fn cold_view(p: &ChunkPayload, token_count: u64) -> ColdChunk<'_> {
+    ColdChunk {
+        offset: p.offset,
+        token_count: token_count as u16,
+        k_fmt: &p.k_formats,
+        v_fmt: &p.v_formats,
+        k_pal: &p.k_pal,
+        v_pal: &p.v_pal,
+        k_scale: &p.k_scale,
+        v_scale: &p.v_scale,
+        kv_bytes: &p.kv_bytes,
+    }
+}
 
 /// One section of a file, as the log holds it.
 #[derive(Debug, Clone)]
@@ -107,45 +122,6 @@ pub fn read_signed_keys(
         out[l * per_layer..(l + 1) * per_layer].copy_from_slice(&k);
     }
     Ok(out)
-}
-
-/// One section's chunk records at signed layer `l`, each with the tokens it
-/// holds, in token order — the stored bands as the log holds them, undecoded.
-pub fn read_signed_records(
-    sp: &mut SubstratePersistence,
-    sub: &Substrate,
-    s: &SectionStream,
-    params: &SigParams,
-    l: usize,
-    buf: &mut Vec<u8>,
-) -> anyhow::Result<Vec<(ChunkPayload, u64)>> {
-    let stream = sub
-        .stream_of(s.stream)
-        .with_context(|| format!("{}: no stream", s.path))?;
-    let counts: Vec<u64> = stream.chunks.values().map(|l| l.token_count).collect();
-    let cpl = chunks_per_layer(counts.iter().copied(), s.tokens)
-        .with_context(|| format!("{}: chunks never cover its {} tokens", s.path, s.tokens))?;
-    let kv = params.capture[l] as usize;
-    anyhow::ensure!(
-        (kv + 1) * cpl <= counts.len(),
-        "{}: no KV layer {kv} of {}",
-        s.path,
-        counts.len() / cpl
-    );
-    let first = kv * cpl;
-    let read =
-        sp.read_stream_chunks_batched(sub, s.stream, first as u64..(first + cpl) as u64, buf)?;
-    anyhow::ensure!(
-        read.len() == cpl,
-        "{}: read {} of {cpl} records",
-        s.path,
-        read.len()
-    );
-    Ok(read
-        .into_iter()
-        .zip(&counts[first..first + cpl])
-        .map(|((_, p), &n)| (p, n))
-        .collect())
 }
 
 /// One section's keys at KV `layers`, `[layer][head][token][dim]`.

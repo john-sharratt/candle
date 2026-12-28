@@ -753,6 +753,15 @@ pub trait ManagedBatchedModel {
         Ok(None)
     }
 
+    /// The indexer queries `seq`'s sampled layers kept of the last rows it read
+    /// ([`KeptQueries`]), un-rotated: what reads stored index keys outside a slot
+    /// (`docs/provenance_selection_v2.md` §9.11). Waits on the device, so a caller
+    /// asks between forwards. Empty for a model with no selection, and for a sequence
+    /// nothing is counted for.
+    fn index_queries(&self, _seq: usize) -> Result<Vec<KeptQueries>> {
+        Ok(Vec::new())
+    }
+
     /// Let go of the device memory `seq`'s hit counters stand in: the sequence is out
     /// of every forward. What was counted is still read ([`Self::take_hits`]), and the
     /// next declaration ([`Self::set_hit_rounds`]) counts again. Answers whether there

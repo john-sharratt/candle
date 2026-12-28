@@ -9,7 +9,7 @@
 use super::*;
 
 /// One sealed chunk as the log holds it, borrowed from a read buffer: what the host
-/// reads a cold chunk's keys and logits from (`cold_keys`, `cold_logits`).
+/// reads a cold chunk's keys from (`cold_keys`).
 #[derive(Debug, Clone, Copy)]
 pub struct ColdChunk<'a> {
     /// The window's skip-count from the start of the chunk.

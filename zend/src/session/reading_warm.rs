@@ -138,7 +138,7 @@ async fn warm(state: &Weak<InferenceState>, cause: Cause, idle_for: Option<Durat
                 lock_ensure_ms = t.lock_ensure_ms as u64,
                 exact_ms = t.exact_ms as u64,
                 reverse_ms = t.reverse_ms as u64,
-                forward_ms = t.forward_ms as u64,
+                index_ms = t.index_ms as u64,
                 "first reading warmed"
             );
         }

@@ -56,12 +56,10 @@ pub struct SelectionProbeReq {
     /// score alone.
     #[serde(default)]
     pub cut_prior: Option<f32>,
+    /// Phase 3's cut, in standard deviations across the files phase 2 kept.
     #[serde(default)]
-    pub forward_temp: Option<usize>,
-    /// Phase 3's mean of the best this many query tokens; 0 the mean of all.
-    #[serde(default)]
-    pub forward_top: Option<usize>,
-    /// Phase 2's cut score's weight in phase 3's order; 0 the forward score
+    pub order_tau: Option<f32>,
+    /// Phase 2's cut score's weight in phase 3's score; 0 the index score
     /// alone.
     #[serde(default)]
     pub order_prior: Option<f32>,
@@ -99,16 +97,15 @@ pub struct SelectionTimingsView {
     pub lock_ms: f64,
     pub exact_ms: f64,
     pub reverse_ms: f64,
-    pub forward_ms: f64,
-    pub forward_keys_ms: f64,
-    pub forward_card_ms: f64,
-    pub strips_built: usize,
-    pub k_written: usize,
+    pub index_ms: f64,
+    pub index_read_ms: f64,
+    pub index_lay_ms: f64,
+    pub index_card_ms: f64,
     /// Sections phase 2 read, and their tokens: every shortlisted file's.
     pub sections: usize,
     pub tokens: usize,
     /// Sections phase 3 read: those of the files each question's cut keeps.
-    pub forward_sections: usize,
+    pub index_sections: usize,
     pub calibrations: usize,
     pub gallery_bytes: u64,
 }

@@ -373,18 +373,15 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<ReverseScan, String>>,
     },
 
-    /// Phase 3 on the card ([`GalleryArena::forward_scan`]): every pair
-    /// `(question, turn)` of `pairs`, the question's rows of `queries`
-    /// (`[row][head][256]`, `q_rows` a question) against the turn's L43 K
-    /// pages, staged from `strips` for the launch. The error crosses the
-    /// thread as its text.
-    ArenaForward {
-        pool: Vec<HeldLockTurn>,
-        strips: Vec<Arc<Vec<u8>>>,
-        queries: Vec<f32>,
-        q_rows: Vec<usize>,
-        pairs: Vec<(usize, usize)>,
-        response_tx: Sender<Result<ForwardScan, String>>,
+    /// Phase 3 on the card ([`GalleryArena::index_scan`]): what each
+    /// question's index `queries` choose of the sections it `reads`, whose keys
+    /// the asking thread laid in `stage`. The error crosses the thread as its
+    /// text.
+    ArenaIndex {
+        stage: IndexStage,
+        queries: Vec<Vec<LayerQueries>>,
+        reads: Vec<Vec<usize>>,
+        response_tx: Sender<Result<IndexScan, String>>,
     },
 
     /// A batch of first readings has its knowledge bases: what each view's
@@ -917,7 +914,7 @@ impl SchedulerRequest {
             Self::ArenaGroups { .. } => "req:arena_groups",
             Self::ArenaLockScore { .. } => "req:arena_lock_score",
             Self::ArenaReverse { .. } => "req:arena_reverse",
-            Self::ArenaForward { .. } => "req:arena_forward",
+            Self::ArenaIndex { .. } => "req:arena_index",
             Self::FirstFilesChosen { .. } => "req:first_files_chosen",
             Self::IngestSection { .. } => "req:ingest_section",
             Self::InstallRecurrentState { .. } => "req:install_recurrent_state",

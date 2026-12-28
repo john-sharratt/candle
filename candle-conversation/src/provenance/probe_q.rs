@@ -13,6 +13,7 @@
 //! On the wire each band is F16, little-endian: the values were F16 in the
 //! block, so the encoding loses nothing.
 
+use candle_transformers::models::hit_layers::KeptQueries;
 use half::f16;
 
 use super::sig_v2::{ProbeRows, SigRecord};
@@ -26,6 +27,9 @@ pub struct ProbeCapture {
     pub rows: Vec<ProbeRows>,
     /// The Q band, then the K band.
     pub qk: Option<(ProbeBand, ProbeBand)>,
+    /// The index queries the model kept of the turn's last rows, captured with
+    /// them.
+    pub index: Vec<KeptQueries>,
 }
 
 /// One tensor of one probe turn — its Q or its K — every real token at every

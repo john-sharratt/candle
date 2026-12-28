@@ -210,11 +210,10 @@ const FLASH_KERNELS: [&str; 25] = [
 /// (fast-math): the scan result is a relevance ranking, the lock score spells
 /// every rounding it must share with its CPU reference, and the naming is
 /// integer popcounts.
-const PROVENANCE_KERNELS: [&str; 5] = [
+const PROVENANCE_KERNELS: [&str; 4] = [
     "src/provenance/bdp_v2.cu",
     "src/provenance/bdp_v2_heads.cu",
     "src/provenance/prov_dedup_codes.cu",
-    "src/provenance/prov_forward_q2k.cu",
     "src/provenance/prov_lock_score.cu",
 ];
 

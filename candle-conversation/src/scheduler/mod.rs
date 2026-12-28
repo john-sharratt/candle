@@ -225,8 +225,8 @@ use crate::projection::{
 };
 use crate::provenance::gallery_arena::keep_price::KeepPrice;
 use crate::provenance::gallery_arena::{
-    BeliefArena, ForwardScan, GroupSet, HeldLockTurn, HeldScan, Keep, LockScores, LockTurn,
-    ReverseScan, ReverseStage, ScanReply,
+    BeliefArena, GroupSet, HeldLockTurn, HeldScan, IndexScan, IndexStage, Keep, LayerQueries,
+    LockScores, LockTurn, ReverseScan, ReverseStage, ScanReply,
 };
 use crate::provenance::sig_v2::capture::{assemble, LayerPart};
 use crate::provenance::sig_v2::gpu_capture::{place_tables, CaptureJob};

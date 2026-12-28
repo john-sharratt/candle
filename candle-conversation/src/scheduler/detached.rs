@@ -134,7 +134,7 @@ impl SchedulerRequest {
             | Self::ArenaGroups { .. }
             | Self::ArenaLockScore { .. }
             | Self::ArenaReverse { .. }
-            | Self::ArenaForward { .. }
+            | Self::ArenaIndex { .. }
             | Self::FirstFilesChosen { .. }
             | Self::BranchCheckpointPass { .. }
             | Self::SetHeadRoot { .. }
@@ -182,7 +182,7 @@ impl SchedulerRequest {
             | Self::ArenaGroups { .. }
             | Self::ArenaLockScore { .. }
             | Self::ArenaReverse { .. }
-            | Self::ArenaForward { .. }
+            | Self::ArenaIndex { .. }
             | Self::FirstFilesChosen { .. }
             | Self::SubmitTurn { .. }
             | Self::FreeSequence { .. }

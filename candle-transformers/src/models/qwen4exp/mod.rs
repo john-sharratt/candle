@@ -109,6 +109,8 @@ pub mod spec;
 pub mod state_slots;
 /// How the model's int8 activations store their block sums.
 pub mod sum_scale;
+/// An indexer query turned back from its position.
+pub mod unrotate;
 #[cfg(feature = "cuda")]
 pub mod wave;
 

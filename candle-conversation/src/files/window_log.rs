@@ -10,8 +10,8 @@
 //!
 //! One file a window, `<name>.win` under the conversation's folder, `name` the
 //! record's [`capture`](crate::projection::ExperienceRecord::capture).
-//! Little-endian: `WIN1`, the token count, then each part as its length and its
-//! items.
+//! Little-endian: `WIN2`, the token count, then each part as its length and its
+//! items; a layer of index queries is its layer, then its values.
 
 use std::collections::HashMap;
 use std::fs;
@@ -21,10 +21,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::projection::TimelineId;
+use crate::provenance::gallery_arena::LayerQueries;
 use crate::provenance::three_phase::run::Captured;
 use crate::provenance::ProbeRows;
 
-const MAGIC: &[u8; 4] = b"WIN1";
+const MAGIC: &[u8; 4] = b"WIN2";
 
 /// The conversations that keep their windows, and where.
 #[derive(Debug, Default)]
@@ -111,7 +112,8 @@ pub fn encode(window: &Captured) -> Vec<u8> {
     put_rows(&mut out, &window.keys);
     out.extend_from_slice(&(window.queries.len() as u32).to_le_bytes());
     for q in &window.queries {
-        put_f32s(&mut out, q);
+        out.extend_from_slice(&q.layer.to_le_bytes());
+        put_f32s(&mut out, &q.values);
     }
     out
 }
@@ -176,7 +178,14 @@ pub fn decode(bytes: &[u8]) -> Result<Captured> {
     let rows = b.rows()?;
     let keys = b.rows()?;
     let layers = b.u32()?;
-    let queries = (0..layers).map(|_| b.f32s()).collect::<Result<Vec<_>>>()?;
+    let queries = (0..layers)
+        .map(|_| {
+            Ok(LayerQueries {
+                layer: b.u32()?,
+                values: b.f32s()?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
     Ok(Captured {
         rows,
         queries,
@@ -200,7 +209,13 @@ mod tests {
     fn window() -> Captured {
         Captured {
             rows: vec![row(3), row(-7)],
-            queries: vec![vec![1.0, -2.5], vec![]],
+            queries: vec![
+                LayerQueries {
+                    layer: 4,
+                    values: vec![1.0, -2.5],
+                },
+                LayerQueries::default(),
+            ],
             keys: vec![row(9)],
             tokens: vec![5, 70_000],
             n: 2,
@@ -212,7 +227,7 @@ mod tests {
     #[test]
     fn a_window_reads_back_as_it_was_kept() {
         let bytes = encode(&window());
-        assert_eq!(&bytes[..12], b"WIN1\x02\0\0\0\x02\0\0\0");
+        assert_eq!(&bytes[..12], b"WIN2\x02\0\0\0\x02\0\0\0");
         let back = decode(&bytes).unwrap();
         assert_eq!(encode(&back), bytes);
         assert_eq!(back.rows, window().rows);

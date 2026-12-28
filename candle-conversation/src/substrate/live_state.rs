@@ -11,7 +11,7 @@
 //! its persisted nodes rather than stored as a flag.
 
 use super::*;
-use crate::provenance::three_phase::forward::chunks_per_layer;
+use crate::provenance::three_phase::stored_chunks::chunks_per_layer;
 
 impl Substrate {
     // ── tool-round-trip couplings ───────────────────────────────────────────

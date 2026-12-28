@@ -410,13 +410,26 @@ impl Scheduler {
                     let rows = self.gather_probe_rows(seal_slot, range);
                     // The raw Q and K too, when the slot was made to capture
                     // them: the same blocks, left native for exactly this.
-                    let qk = self
-                        .ephemeral_q_slots
-                        .contains(&seal_slot)
+                    let captures = self.ephemeral_q_slots.contains(&seal_slot);
+                    let qk = captures
                         .then(|| self.gather_probe_qk(seal_slot, range))
                         .flatten();
-                    self.ephemeral_sigs
-                        .insert(seal_slot, ProbeCapture { sigs, rows, qk });
+                    let index = match captures {
+                        true => self.model.index_queries(seal_slot.0).unwrap_or_else(|e| {
+                            tracing::error!(error = %e, "a probe's index queries were not read");
+                            Vec::new()
+                        }),
+                        false => Vec::new(),
+                    };
+                    self.ephemeral_sigs.insert(
+                        seal_slot,
+                        ProbeCapture {
+                            sigs,
+                            rows,
+                            qk,
+                            index,
+                        },
+                    );
                 }
 
                 // Harvest the turn's final belief onto the conversation's parent

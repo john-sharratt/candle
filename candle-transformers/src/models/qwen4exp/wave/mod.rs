@@ -69,6 +69,7 @@ use super::sequence_pools::SequencePools;
 use super::shadow::{ShadowGeometry, ShadowRows, ShadowSegment};
 use super::spec::SpecCapture;
 use super::state_slots::state_buffer;
+use super::unrotate::unrotate;
 use crate::models::batched_inference::{
     BatchedConfig, BatchedInferenceSession, ManagedBatchedModel, ModelCoreProperties, WaveResult,
     MAX_PREFILL_TOKENS,
@@ -90,7 +91,7 @@ use crate::models::expert_lre::{
     PipelineStats, WeightPlan, WeightPlanning, LOOK_AHEAD_HOPS, LOOK_AHEAD_MAX_TOKENS, STAGED_HOPS,
 };
 use crate::models::head_rows::select_head_rows;
-use crate::models::hit_layers::{HitPercentiles, PieceHits, PooledRound};
+use crate::models::hit_layers::{HitPercentiles, KeptQueries, PieceHits, PooledRound};
 use crate::models::lazy_rope::LazyRope;
 use crate::models::operand_guard::expect_dense_view;
 use crate::models::piece_key::PieceKey;

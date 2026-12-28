@@ -17,19 +17,21 @@
 //!    across the shortlist, the joined score weighted [`CUT_PRIOR`], and the
 //!    files whose sum, standardised again, stands at [`CUT_TAU`] or above are
 //!    kept ([`cut_scores`]), and phase 1's best [`CUT_SPARES`] beside them.
-//! 3. **Order and budget**: phase 1's best [`LOCK_RESERVE`] files go first;
-//!    after them the kept files are ordered by their forward score — its
-//!    sections' summaries merged, per key at [`FORWARD_TEMP`] on
-//!    [`FORWARD_LAYERS`], the mean of the question's [`FORWARD_TOP`] largest
-//!    tokens — joined with their cut score weighted [`ORDER_PRIOR`] and less
-//!    their size weighted [`ORDER_SIZE`], each standardised over the kept
-//!    files ([`order_scores`]), and placed in that order into [`BUDGET`]
-//!    tokens in rounds: each file in order gives its best section not yet
-//!    placed, by the sections' own forward scores, that fits in what is left,
-//!    until a round places nothing ([`fill_sections`]).
+//! 3. **Second cut, order and budget**: a kept file's index score is what the
+//!    model's own selection makes of it — the share of its best section's
+//!    blocks the question's index queries choose, ranked among all the kept
+//!    files' ([`index_scores`]). Joined with its cut score weighted
+//!    [`ORDER_PRIOR`] and less its size weighted [`ORDER_SIZE`], each
+//!    standardised over the kept files ([`order_scores`]), and standardised
+//!    again, the files at [`ORDER_TAU`] or above stay. Phase 1's best
+//!    [`LOCK_RESERVE`] files go first, then those by that score, placed into
+//!    [`BUDGET`] tokens in rounds: each file in order gives its best section
+//!    not yet placed, by the sections' own index scores, that fits in what is
+//!    left, until a round places nothing ([`fill_sections`]).
 
 use super::attn::{Attn, TEMPS};
-use super::readings::{aggregate, token_values, Agg, Kind};
+use super::index_reading::IndexReading;
+use super::readings::{aggregate, Agg};
 use crate::provenance::gallery_arena::Keep;
 
 /// The tokens of each section phase 1's lock reads: the first two of each
@@ -56,24 +58,17 @@ pub const CUT_SPARES: usize = 0;
 /// and places 65, and on the held-out 128 keeps 88 against 77 and places 74
 /// against 64.
 pub const CUT_PRIOR: f32 = 0.5;
-/// Phase 3's temperature, ×4 (an index into [`TEMPS`]).
-pub const FORWARD_TEMP: usize = 2;
-/// Phase 3's signed layer, L43 (an index into the signed layers): the one the
-/// card's K pages hold.
-pub const FORWARD_LAYERS: [usize; 1] = [1];
-/// Phase 3's per-query-token values made one by the mean of the largest this
-/// many; 0 is the mean of every one.
-pub const FORWARD_TOP: usize = 3;
-/// Phase 2's cut score's weight beside the forward score in phase 3's order:
-/// it carries phase 1's evidence into the order, which the forward score
-/// alone discards.
+/// Phase 2's cut score's weight beside the index score in phase 3: it carries
+/// phase 1's evidence into the order, which the index score alone discards.
 pub const ORDER_PRIOR: f32 = 0.5;
 /// The weight of a kept file's size (its tokens' log) taken from phase 3's
-/// order: of two files read alike, the smaller leaves more of the budget.
-/// With [`ORDER_PRIOR`], [`FORWARD_TEMP`] and [`FORWARD_TOP`] and no
-/// reserve, it places an answer for 69 of the 102 tuning questions against
-/// 65, and for 80 of the battery's 128 against 74.
+/// score: of two files read alike, the smaller leaves more of the budget.
 pub const ORDER_SIZE: f32 = 0.5;
+/// Phase 3's cut, in standard deviations across the files phase 2 kept.
+pub const ORDER_TAU: f32 = 0.0;
+/// Phase 3's joined scores closer than this, in the terms' own standard
+/// deviations, are level.
+const LEVEL: f32 = 1e-4;
 /// Tokens the files range places: what is left of the range's 360,448 past
 /// the seed's half. zend's schema test holds the two together.
 pub const BUDGET: usize = 180_224;
@@ -233,36 +228,50 @@ pub fn cut_scores(reverse: &[f32], prior: &[f32], w: f32) -> Vec<f32> {
     standardised(&sum)
 }
 
-/// Phase 3's order scores over the kept files: the forward score, plus the
-/// cut score weighted `prior`, less the tokens' log weighted `size`, each
-/// standardised over the kept files. At both weights 0 they are the forward
-/// scores themselves. A file with no finite forward score — one phase 3 did
+/// Phase 3's scores over the kept files: the index score, plus the cut score
+/// weighted `prior`, less the tokens' log weighted `size`, each standardised
+/// over the kept files, and the sum standardised again so a cut means the same
+/// spread at every weight. A file with no finite index score — one phase 3 did
 /// not read — scores negative infinity and takes part in no term's mean or
-/// deviation, so it is ordered last and the others as without it.
+/// deviation, so it is ordered last and the others as without it. Where no
+/// file has one — a question the model kept no index queries of — the cut
+/// score stands in the index score's place, weighted whole.
 pub fn order_scores(
-    forward: &[f32],
+    index: &[f32],
     cut: &[f32],
     ln_tokens: &[f32],
     prior: f32,
     size: f32,
 ) -> Vec<f32> {
-    if prior == 0.0 && size == 0.0 {
-        return forward.to_vec();
-    }
-    let (zf, zc, zt) = (
-        standardised(forward),
-        standardised(&of_the_read(cut, forward)),
-        standardised(&of_the_read(ln_tokens, forward)),
+    let unread = index.iter().all(|s| !s.is_finite());
+    let (read, prior) = if unread { (cut, 0.0) } else { (index, prior) };
+    let (zi, zc, zt) = (
+        standardised(read),
+        standardised(&of_the_read(cut, read)),
+        standardised(&of_the_read(ln_tokens, read)),
     );
-    (0..forward.len())
+    let sum: Vec<f32> = (0..read.len())
         .map(|i| {
-            if zf[i].is_finite() && zc[i].is_finite() && zt[i].is_finite() {
-                zf[i] + prior * zc[i] - size * zt[i]
+            if zi[i].is_finite() && zc[i].is_finite() && zt[i].is_finite() {
+                zi[i] + prior * zc[i] - size * zt[i]
             } else {
                 f32::NEG_INFINITY
             }
         })
-        .collect()
+        .collect();
+    // Files that stand level differ by their terms' rounding alone, which
+    // standardising again would make a whole spread: they stay level.
+    let read = || sum.iter().copied().filter(|s| s.is_finite());
+    let (low, high) = read().fold((f32::INFINITY, f32::NEG_INFINITY), |(l, h), s| {
+        (l.min(s), h.max(s))
+    });
+    if high - low < LEVEL {
+        return sum
+            .iter()
+            .map(|s| if s.is_finite() { 0.0 } else { *s })
+            .collect();
+    }
+    standardised(&sum)
 }
 
 /// The indices whose standardised score is at `tau` or above.
@@ -278,12 +287,18 @@ pub fn layer_heads(layers: &[usize], n_kv_head: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Each file's forward score: per key at `temp` over `lhs`, made one over the
-/// question's tokens by `agg`. `files` are the files' merged summaries.
-pub fn forward_scores(files: &[&Attn], temp: usize, lhs: &[usize], agg: Agg) -> Vec<f32> {
-    token_values(files, Kind::PerKey, temp, lhs)
+/// Each file's index score: its best section's rate, as its lock and its reverse
+/// score are its best section's. `files[f]` is file `f`'s sections' readings; one
+/// phase 3 read nothing of scores negative infinity.
+pub fn index_scores(files: &[Vec<IndexReading>]) -> Vec<f32> {
+    files
         .iter()
-        .map(|v| aggregate(v, agg))
+        .map(|sections| {
+            sections
+                .iter()
+                .map(IndexReading::rate)
+                .fold(f32::NEG_INFINITY, f32::max)
+        })
         .collect()
 }
 
@@ -477,27 +492,70 @@ mod tests {
         }
     }
 
-    /// **Phase 3's order joins the cut score and the size**: at both weights
-    /// 0 it is the forward scores. Forward 0, 0, 3 standardise to
-    /// (−1, −1, 2)/√2 and the cut scores 3, 0, 0 to (2, −1, −1)/√2: at prior
-    /// 1 the sum is (1, −2, 1)/√2. Sizes 0, 1, 2 standardise to
-    /// (−1, 0, 1)·√1.5, so size 1 takes them from forward alone to
-    /// (−1/√2 + √1.5, −1/√2, √2 − √1.5).
+    /// **Phase 3's score joins the cut score and the size**: at both weights
+    /// 0 it is the index scores standardised, 0, 0, 3 to (−1, −1, 2)/√2. The
+    /// cut scores 3, 0, 0 standardise to (2, −1, −1)/√2: at prior 1 the sum is
+    /// (1, −2, 1)/√2, of spread 1. Sizes 0, 1, 2 standardise to
+    /// (−1, 0, 1)·√1.5, so size 1 takes the index scores alone to
+    /// (−1/√2 + √1.5, −1/√2, √2 − √1.5), standardised again.
     #[test]
-    fn phase_3_order_joins_the_cut_and_the_size() {
-        let (fwd, cut, size) = ([0.0, 0.0, 3.0], [3.0, 0.0, 0.0], [0.0, 1.0, 2.0]);
-        assert_eq!(order_scores(&fwd, &cut, &size, 0.0, 0.0), fwd.to_vec());
+    fn phase_3_joins_the_cut_and_the_size() {
+        let (read, cut, size) = ([0.0, 0.0, 3.0], [3.0, 0.0, 0.0], [0.0, 1.0, 2.0]);
         let r = 1.0 / 2f32.sqrt();
         let s = 1.5f32.sqrt();
-        let close = |got: Vec<f32>, want: [f32; 3]| {
-            for (g, w) in got.iter().zip(want) {
+        let close = |got: Vec<f32>, want: Vec<f32>| {
+            for (g, w) in got.iter().zip(&want) {
                 assert!((g - w).abs() < 1e-5, "{got:?} against {want:?}");
             }
         };
-        close(order_scores(&fwd, &cut, &size, 1.0, 0.0), [r, -2.0 * r, r]);
-        close(
-            order_scores(&fwd, &cut, &size, 0.0, 1.0),
-            [-r + s, -r, 2.0 * r - s],
+        let score = |prior, by_size| order_scores(&read, &cut, &size, prior, by_size);
+        close(score(0.0, 0.0), vec![-r, -r, 2.0 * r]);
+        close(score(1.0, 0.0), vec![r, -2.0 * r, r]);
+        close(score(0.0, 1.0), standardised(&[-r + s, -r, 2.0 * r - s]));
+    }
+
+    /// **Files that stand level stay level**: read at 0.1 and 0.2, with the cut
+    /// score and the size half each the other way, two files sum to 0 but for
+    /// rounding, and both score 0 rather than one a spread above the other. A
+    /// file phase 3 did not read is still below them.
+    #[test]
+    fn files_that_stand_level_stay_level() {
+        let (cut, size) = ([1.44, 1.33], [20_000f32.ln(), 40_000f32.ln()]);
+        let level = order_scores(&[0.1, 0.2], &cut, &size, 0.5, 0.5);
+        assert_eq!(level, vec![0.0, 0.0]);
+        let none = f32::NEG_INFINITY;
+        let with = order_scores(
+            &[0.1, none, 0.2],
+            &[cut[0], 9.0, cut[1]],
+            &[size[0], 1.0, size[1]],
+            0.5,
+            0.5,
+        );
+        assert_eq!(with, vec![0.0, none, 0.0]);
+    }
+
+    /// **A question the model kept no index queries of is ordered by the cut
+    /// score**, less the size: with no file read, 3, 0, 0 stands as
+    /// (2, −1, −1)/√2 at any prior, and every file is still scored.
+    #[test]
+    fn an_unread_question_is_ordered_by_the_cut_score() {
+        let none = [f32::NEG_INFINITY; 3];
+        let r = 1.0 / 2f32.sqrt();
+        let got = order_scores(&none, &[3.0, 0.0, 0.0], &[1.0; 3], 0.5, 0.5);
+        for (g, w) in got.iter().zip([2.0 * r, -r, -r]) {
+            assert!((g - w).abs() < 1e-5, "{got:?}");
+        }
+        assert!(order_scores(&[], &[], &[], 0.5, 0.5).is_empty());
+    }
+
+    /// **A file's index score is its best section's rate**: sections read 1 of
+    /// 10 and 4 of 20 score 0.2; a file nothing was read of is below all.
+    #[test]
+    fn a_files_index_score_is_its_best_sections() {
+        let read = |hits, offered| IndexReading { hits, offered };
+        assert_eq!(
+            index_scores(&[vec![read(1, 10), read(4, 20)], Vec::new()]),
+            vec![0.2, f32::NEG_INFINITY]
         );
     }
 
@@ -659,10 +717,9 @@ mod tests {
         assert_eq!(cut(&z, 0.0), vec![2, 3]);
     }
 
-    /// **The forward layer is L43's heads**, and layer sets read in order.
+    /// **A layer set's heads read in order.**
     #[test]
-    fn the_forward_layer_heads() {
-        assert_eq!(layer_heads(&FORWARD_LAYERS, 2), vec![2, 3]);
+    fn a_layer_sets_heads_read_in_order() {
         assert_eq!(layer_heads(&[1, 2], 2), vec![2, 3, 4, 5]);
     }
 

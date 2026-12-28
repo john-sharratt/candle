@@ -1,13 +1,15 @@
 //! The selection probe's data (`docs/provenance_selection_v2.md` §9.10): for a
 //! batch of questions, every pool section's lock, and for every section of each
-//! question's shortlist its phase-2 and phase-3 attention summaries, with what
-//! production placed — so any formula of any phase can be evaluated offline.
+//! question's shortlist its phase-2 attention summaries, and for those of the
+//! files the cut keeps what phase 3 read of them, with what production placed —
+//! so any formula of any phase can be evaluated offline.
 //!
 //! Little-endian. A dump starts `TPD1` and a version; a string is its byte
 //! length (u32) then its UTF-8; a list is its length (u32) then its items; an
 //! [`Attn`] is `n`, `lh`, `tokens` (u32 each), then its log-sum-exps
 //! (`TEMPS.len() · lh · n` f32) and its maxima (`lh · n` f32); a
-//! [`FileExact`] is its file (u32) and value (f32). After the pool's sections
+//! [`FileExact`] is its file (u32) and value (f32); a [`SectionRead`] is its
+//! section, the blocks chosen and the blocks offered (u32 each). After the pool's sections
 //! come the declared types' caps (a list of u32, `max_share × 1000` each) and
 //! each file's type (a list of u32, an index into the caps or [`UNTYPED`]).
 
@@ -15,9 +17,10 @@ use std::io::{Error, ErrorKind, Result};
 
 use super::attn::{Attn, TEMPS};
 use super::exact::FileExact;
+use super::index_reading::IndexReading;
 
 const MAGIC: &[u8; 4] = b"TPD1";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// A file of no declared type: unbounded.
 pub const UNTYPED: u32 = u32::MAX;
@@ -37,13 +40,20 @@ pub struct SectionAttn {
     pub attn: Attn,
 }
 
+/// What phase 3 read of a section (an index into [`Dump::sections`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionRead {
+    pub section: u32,
+    pub reading: IndexReading,
+}
+
 /// One question's data.
 #[derive(Debug, Clone, PartialEq)]
 pub struct QuestionDump {
     pub id: String,
     /// Its answer files, as the knowledge base names them.
     pub answers: Vec<String>,
-    /// Its question tokens: its keys in phase 2, its queries in phase 3.
+    /// Its question tokens: its keys in phase 2.
     pub tokens: u32,
     /// Every pool section's lock, in pool order.
     pub locks: Vec<u32>,
@@ -52,9 +62,9 @@ pub struct QuestionDump {
     /// Phase 2: every section of its shortlisted files, its summaries over
     /// the question's keys.
     pub reverse: Vec<SectionAttn>,
-    /// Phase 3: the same sections, their summaries over the question's
-    /// queries.
-    pub forward: Vec<SectionAttn>,
+    /// Phase 3: every section of the files the cut keeps, what the question's
+    /// index queries chose of it. Empty for a question the model kept none of.
+    pub index: Vec<SectionRead>,
     /// The files production placed, in placing order.
     pub placed: Vec<u32>,
 }
@@ -156,7 +166,12 @@ impl Dump {
                 put_f32s(&mut out, &[e.value]);
             }
             put_sections(&mut out, &q.reverse);
-            put_sections(&mut out, &q.forward);
+            put_u32(&mut out, q.index.len() as u32);
+            for s in &q.index {
+                put_u32(&mut out, s.section);
+                put_u32(&mut out, s.reading.hits);
+                put_u32(&mut out, s.reading.offered);
+            }
             put_u32s(&mut out, &q.placed);
         }
         out
@@ -216,7 +231,17 @@ impl Dump {
                         })
                         .collect::<Result<_>>()?,
                     reverse: r.sections()?,
-                    forward: r.sections()?,
+                    index: (0..r.u32()?)
+                        .map(|_| {
+                            Ok(SectionRead {
+                                section: r.u32()?,
+                                reading: IndexReading {
+                                    hits: r.u32()?,
+                                    offered: r.u32()?,
+                                },
+                            })
+                        })
+                        .collect::<Result<_>>()?,
                     placed: r.u32s()?,
                 })
             })
@@ -345,7 +370,13 @@ mod tests {
                     section: 0,
                     attn: attn(),
                 }],
-                forward: Vec::new(),
+                index: vec![SectionRead {
+                    section: 0,
+                    reading: IndexReading {
+                        hits: 12,
+                        offered: 34,
+                    },
+                }],
                 placed: vec![0],
             }],
         }
@@ -360,7 +391,7 @@ mod tests {
         let u = |v: u32| v.to_le_bytes().to_vec();
         let f = |v: f32| v.to_le_bytes().to_vec();
         for part in [
-            u(3),
+            u(4),
             u(2),
             u(256),
             u(1),
@@ -396,7 +427,10 @@ mod tests {
             f(4.0),
             f(5.0),
             f(0.5),
+            u(1),
             u(0),
+            u(12),
+            u(34),
             u(1),
             u(0),
         ] {
