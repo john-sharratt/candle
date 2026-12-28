@@ -144,7 +144,9 @@ fn a_pass_over_an_unsynced_edit_leaves_nothing_unwitnessed() {
         map.insert(band.raw(), to, 0x4000);
     }
     let mut sweep = Sweep::new(&map);
-    assert!(s.rewrite_for_compaction(&mut sweep).unwrap().moved);
+    let places = s.compaction_places(&map);
+    assert_eq!(places, [0, 1, 2, 3]);
+    assert!(s.rewrite_for_compaction(&places, &mut sweep).unwrap().moved);
     assert_eq!(sweep.unwitnessed(&map), Vec::<i64>::new());
     assert_eq!(map.len(), 4, "only what the list holds was live to move");
     let now: Vec<i64> = s

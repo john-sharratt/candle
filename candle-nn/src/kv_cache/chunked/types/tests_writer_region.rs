@@ -95,7 +95,8 @@ pub(super) mod writer_region_tests {
         map.insert(raw(6, 3), ChunkGid::detached(raw(0, 2)), 0x2000);
 
         let mut sweep = Sweep::new(&map);
-        let rewrite = s.rewrite_for_compaction(&mut sweep).unwrap();
+        let places = s.compaction_places(&map);
+        let rewrite = s.rewrite_for_compaction(&places, &mut sweep).unwrap();
         assert!(rewrite.moved);
         assert_eq!(
             rewrite.stranded,
@@ -119,6 +120,44 @@ pub(super) mod writer_region_tests {
             "the writer-owned chunk with a record keeps its source, so its gids and its \
              record still agree",
         );
+    }
+
+    /// **A pass is told the places it has something to say to, and no others**: of
+    /// sealed history, a block whose bands moved and one whose record did; of the
+    /// writer's own, one that carries a record whether or not anything of it moved,
+    /// and one without a record only when its bands moved.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn a_pass_is_told_only_the_places_that_moved_or_strand() {
+        use crate::kv_cache::chunked::compact_map::CompactionMap;
+        use crate::kv_cache::chunked::gid_pool::ChunkGid;
+        use crate::kv_cache::chunked::meta_pool::MetaGid;
+        use ArenaFormatTag::*;
+
+        let raw = |arena: usize, chunk: usize| (arena * GID_STRIDE + chunk) as i64;
+        let block = |band: i64, record: Option<i64>| {
+            let mut w = window(32, Q8_KS);
+            w.gids = HeadGids::uniform(ChunkGid::detached(band), 1);
+            w.meta =
+                record.map(|r| MetaGid::from_slot(ChunkGid::detached(r), w.gids.clone(), 0xFEED));
+            w
+        };
+        let s = layer(
+            vec![
+                block(raw(5, 0), Some(raw(9, 0))),
+                block(raw(5, 1), Some(raw(9, 1))),
+                block(raw(5, 2), Some(raw(9, 2))),
+                block(raw(5, 3), Some(raw(9, 3))),
+                block(raw(5, 4), None),
+                block(raw(5, 5), None),
+            ],
+            3,
+        );
+        let mut map = CompactionMap::new();
+        map.insert(raw(5, 1), ChunkGid::detached(raw(0, 1)), 0x1000);
+        map.insert(raw(5, 5), ChunkGid::detached(raw(0, 2)), 0x2000);
+        map.insert_record(raw(9, 2), ChunkGid::detached(raw(1, 4)), 0xBEEF);
+        assert_eq!(s.compaction_places(&map), [1, 2, 3, 5]);
     }
 
     /// **A record followed to its copy counts as a move, with its bands untouched.**
@@ -149,8 +188,9 @@ pub(super) mod writer_region_tests {
         let mut map = CompactionMap::new();
         map.insert_record(raw(9, 9), ChunkGid::detached(raw(1, 4)), 0xBEEF);
         let mut sweep = Sweep::new(&map);
+        let places = s.compaction_places(&map);
         assert!(
-            s.rewrite_for_compaction(&mut sweep).unwrap().moved,
+            s.rewrite_for_compaction(&places, &mut sweep).unwrap().moved,
             "a followed record is a move, or the slot's decode buffer keeps the old address",
         );
 

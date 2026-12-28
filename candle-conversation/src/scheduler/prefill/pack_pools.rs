@@ -765,7 +765,7 @@ impl Scheduler {
                     target: "candle_conversation::scheduler::compaction",
                     "compaction sweep split sweep_ms={} substrates_ms={} projections_ms={} \
                      detached_ms={} reclaimed_ms={} backings_ms={} mint_ms={} minted={} \
-                     moves={} allocations={} clean_reused={} residences={swept}",
+                     moves={} allocations={} residences={swept}",
                     t.sweep.as_millis(),
                     ms(substrates_us),
                     ms(projections_us),
@@ -778,7 +778,6 @@ impl Scheduler {
                     report.records_minted,
                     report.moves,
                     report.allocations_rewritten,
-                    report.clean_reused,
                 );
             }
             self.wave_stats

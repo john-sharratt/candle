@@ -43,20 +43,6 @@ pub struct Sweep<'m> {
     ///
     /// One `Arc` clone per rewritten allocation, dropped with the sweep.
     pub(super) originals: Vec<HeadGids>,
-    /// Allocations this sweep found naming no moved gid, by `alloc_id` — a
-    /// later visit to one is answered without scanning it again.
-    ///
-    /// **The same allocation is visited many times.** A residence's hot chunks
-    /// are Arc-injected into every slot that places them, a view shares its
-    /// parent's prefix, and the scheduler sweeps a shared substrate once per
-    /// slot; each visit scanned every gid of every chunk again. An allocation
-    /// never changes, so the first scan's answer stands for the sweep.
-    pub(super) clean: AHashSet<usize>,
-    /// The allocations in [`Self::clean`], held alive until the sweep ends so
-    /// no key is recycled for another allocation — see [`Self::originals`].
-    pub(super) clean_pins: Vec<HeadGids>,
-    /// Visits [`Self::clean`] answered.
-    pub(super) clean_reused: usize,
     /// Allocations rewritten — the sweep's own progress figure.
     pub(super) allocations_rewritten: usize,
     /// Destination gids some visited holder actually named.
@@ -129,9 +115,6 @@ impl<'m> Sweep<'m> {
             map,
             memo: AHashMap::new(),
             originals: Vec::new(),
-            clean: AHashSet::new(),
-            clean_pins: Vec::new(),
-            clean_reused: 0,
             allocations_rewritten: 0,
             witnessed: AHashSet::new(),
             witnessed_allocs: AHashSet::new(),
@@ -165,9 +148,6 @@ impl<'m> Sweep<'m> {
             map,
             memo: AHashMap::new(),
             originals: Vec::new(),
-            clean: AHashSet::new(),
-            clean_pins: Vec::new(),
-            clean_reused: 0,
             allocations_rewritten: 0,
             witnessed: AHashSet::new(),
             witnessed_allocs: AHashSet::new(),
@@ -393,10 +373,11 @@ impl<'m> Sweep<'m> {
         self.mint_us
     }
 
-    /// Visits answered by an earlier scan of the same unmoved allocation
-    /// ([`Self::clean`]).
-    pub fn clean_reused(&self) -> usize {
-        self.clean_reused
+    /// Where the pass moved things: what a holder's blocks are searched by before
+    /// any is rewritten.
+    #[cfg(feature = "cuda")]
+    pub(in super::super) fn map(&self) -> &'m CompactionMap {
+        self.map
     }
 
     /// Whether this sweep can have anything to rewrite in a payload whose
@@ -418,22 +399,14 @@ impl<'m> Sweep<'m> {
     ) -> candle::Result<Option<HeadGids>> {
         // **The presence scan before the memo.** The memo holds only allocations
         // that name a moved gid, and an allocation never changes, so one whose
-        // gids moved nowhere cannot be in it. The sweep visits every resident
-        // chunk and nearly all of them name no moved gid: scanned first, they
-        // are rejected on presence bytes alone, without a hash probe of the memo.
-        // An allocation already scanned clean is not scanned again
-        // ([`Self::clean`]).
-        let id = gids.alloc_id();
-        if self.clean.contains(&id) {
-            self.clean_reused += 1;
-            return Ok(None);
-        }
+        // gids moved nowhere cannot be in it: it is rejected on presence bytes
+        // alone, without a hash probe of the memo. The holders with many chunks
+        // are searched for the moved ones first ([`moved_chunks`],
+        // `SequenceState::compaction_places`), so few that did not move come here.
         if !self.map.names_moved(gids.as_slice()) {
-            // Pinned before the key is kept, as the memo's originals are.
-            self.clean_pins.push(gids.clone());
-            self.clean.insert(id);
             return Ok(None);
         }
+        let id = gids.alloc_id();
         if let Some(done) = self.memo.get(&id) {
             return Ok(Some(done.clone()));
         }

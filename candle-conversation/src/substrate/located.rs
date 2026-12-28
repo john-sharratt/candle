@@ -25,6 +25,7 @@ use crate::persistence::owner::{on_owner_thread, PersistenceOwner};
 use crate::persistence::record::RecordHeader;
 use crate::persistence::record_reader::RecordReader;
 use crate::persistence::{PersistenceError, Result};
+use crate::scheduler::profile;
 
 /// A stream's record bytes, or where the log keeps them.
 #[derive(Debug, Clone)]
@@ -124,6 +125,7 @@ impl PayloadSource {
         loc: &RecordLoc,
         head: Option<usize>,
     ) -> Option<Vec<u8>> {
+        let _g = profile::span("located:read_direct");
         let (header, payload) = self.reader.get()?.read(loc, head)?.ok()?;
         names(&header, id).then_some(payload)
     }
@@ -144,6 +146,7 @@ impl PayloadSource {
                 id.origin, id.oseq, loc.segment, loc.offset
             )));
         };
+        let _g = profile::span("located:read_by_owner");
         owner.call(move |p| {
             if id.is_none() {
                 return p.read_record_payload(&loc);

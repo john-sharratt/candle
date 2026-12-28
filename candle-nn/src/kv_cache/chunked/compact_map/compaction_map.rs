@@ -84,7 +84,18 @@ impl CompactionMap {
         if raw < 0 {
             return None;
         }
+        let arena = raw as usize / super::super::types::GID_STRIDE;
+        if self.records_touched.get(arena).copied().unwrap_or(0) == 0 {
+            return None;
+        }
         self.records.get(&raw)
+    }
+
+    /// Whether a chunk's record was copied lower.
+    #[cfg(feature = "cuda")]
+    pub(in super::super) fn moved_record(&self, meta: &Option<MetaGid>) -> bool {
+        meta.as_ref()
+            .is_some_and(|m| self.record(m.raw()).is_some())
     }
 
     /// Records relocated in this pass.
