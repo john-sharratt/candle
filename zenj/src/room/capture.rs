@@ -2,14 +2,34 @@
 //! device, which is what rekordbox plays the master through. Each callback's
 //! frames are mixed to mono and handed on, without waiting, to every reader
 //! — the room's analysis and each screen's scenes — through its own queue.
+//!
+//! The device can be another program's alone for a while, as it is to a ZenJ
+//! begun again beside an open rekordbox, or be pulled out and put back, so
+//! the capture is kept ([`keep`]): opened again until it opens, and again
+//! whenever it breaks off.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, Stream, StreamError};
+use cpal::{Device, SampleFormat, Stream, StreamError};
 use rtrb::Producer;
+
+/// How long between tries at a device that did not open.
+const AGAIN: Duration = Duration::from_secs(5);
+/// How often an open capture is looked at.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// The readers' queues, which outlive any one stream.
+pub type Sinks = Arc<Mutex<Vec<Producer<f32>>>>;
 
 /// The open capture: dropping it stops it.
 pub struct Capture {
     _stream: Stream,
+    /// The stream has said it failed: nothing more comes of it.
+    broken: Arc<AtomicBool>,
     pub rate: u32,
     pub device: String,
 }
@@ -39,13 +59,11 @@ fn hand_on(sinks: &mut [Producer<f32>], frames: impl Iterator<Item = f32> + Clon
     }
 }
 
-/// Loopback of the output device whose name contains `part`, handing mono
-/// samples to `sinks`.
-pub fn open(part: &str, mut sinks: Vec<Producer<f32>>) -> Result<Capture, String> {
+/// The output device whose name contains `part`.
+fn find(part: &str) -> Result<Device, String> {
     let host = cpal::default_host();
     let want = part.to_ascii_lowercase();
-    let device = host
-        .output_devices()
+    host.output_devices()
         .map_err(|e| e.to_string())?
         .find(|d| {
             d.name()
@@ -56,17 +74,87 @@ pub fn open(part: &str, mut sinks: Vec<Producer<f32>>) -> Result<Capture, String
                 "no output device named like `{part}` among {:?}",
                 outputs().unwrap_or_default()
             )
-        })?;
+        })
+}
+
+/// The rate the output device named like `part` plays at, which it says
+/// whoever has it.
+pub fn rate(part: &str) -> Result<u32, String> {
+    let config = find(part)?.default_output_config();
+    config.map(|c| c.sample_rate().0).map_err(|e| e.to_string())
+}
+
+/// Try `open` until it opens, then again whenever what it opened is over, as
+/// `over` says it looks; `say` hears of each opening, and of why none opens
+/// when that changes. Until `stop`.
+fn retried<T>(
+    mut open: impl FnMut() -> Result<T, String>,
+    mut over: impl FnMut(&T) -> bool,
+    mut say: impl FnMut(Result<&T, &str>),
+    stop: &AtomicBool,
+    (again, look): (Duration, Duration),
+) {
+    let mut why = String::new();
+    while !stop.load(Ordering::Relaxed) {
+        match open() {
+            Ok(t) => {
+                why.clear();
+                say(Ok(&t));
+                while !stop.load(Ordering::Relaxed) && !over(&t) {
+                    thread::sleep(look);
+                }
+            }
+            Err(e) => {
+                if e != why {
+                    say(Err(&e));
+                    why = e;
+                }
+                thread::sleep(again);
+            }
+        }
+    }
+}
+
+/// The device named like `part` captured into `sinks` until `stop`, on the
+/// thread that calls this; `say` hears of it opening and not.
+pub fn keep(
+    part: &str,
+    sinks: Vec<Producer<f32>>,
+    say: impl FnMut(Result<&Capture, &str>),
+    stop: &AtomicBool,
+) {
+    let sinks: Sinks = Arc::new(Mutex::new(sinks));
+    retried(
+        || open(part, sinks.clone()),
+        |c| c.broken.load(Ordering::Relaxed),
+        say,
+        stop,
+        (AGAIN, LOOK),
+    );
+}
+
+/// Loopback of the output device whose name contains `part`, handing mono
+/// samples to `sinks`.
+pub fn open(part: &str, sinks: Sinks) -> Result<Capture, String> {
+    let device = find(part)?;
     let name = device.name().unwrap_or_default();
     let config = device.default_output_config().map_err(|e| e.to_string())?;
     let channels = config.channels() as usize;
     let rate = config.sample_rate().0;
-    let err = |e: StreamError| tracing::warn!("capture: {e}");
+    let broken = Arc::new(AtomicBool::new(false));
+    let broke = broken.clone();
+    let err = move |e: StreamError| {
+        tracing::warn!("capture: {e}");
+        broke.store(true, Ordering::Relaxed);
+    };
     // An input stream on an output device is WASAPI loopback.
     let stream = match config.sample_format() {
         SampleFormat::F32 => device.build_input_stream(
             &config.into(),
-            move |data: &[f32], _| hand_on(&mut sinks, mono(data, channels)),
+            move |data: &[f32], _| {
+                let mut sinks = sinks.lock().unwrap_or_else(PoisonError::into_inner);
+                hand_on(&mut sinks, mono(data, channels));
+            },
             err,
             None,
         ),
@@ -75,6 +163,7 @@ pub fn open(part: &str, mut sinks: Vec<Producer<f32>>) -> Result<Capture, String
             move |data: &[i16], _| {
                 let f: Vec<f32> = data.iter().map(|x| *x as f32 / 32768.0).collect();
                 let m: Vec<f32> = mono(&f, channels).collect();
+                let mut sinks = sinks.lock().unwrap_or_else(PoisonError::into_inner);
                 hand_on(&mut sinks, m.into_iter());
             },
             err,
@@ -86,6 +175,7 @@ pub fn open(part: &str, mut sinks: Vec<Producer<f32>>) -> Result<Capture, String
     stream.play().map_err(|e| format!("{name}: {e}"))?;
     Ok(Capture {
         _stream: stream,
+        broken,
         rate,
         device: name,
     })
@@ -96,6 +186,31 @@ mod tests {
     use rtrb::RingBuffer;
 
     use super::*;
+
+    /// **A device another program has is tried until it opens**, the reason
+    /// said once and not at every try, and one that breaks off is opened
+    /// again.
+    #[test]
+    fn a_device_that_does_not_open_is_tried_again() {
+        let stop = AtomicBool::new(false);
+        let mut tries = ["in use", "in use", "gone", "", "in use", ""].into_iter();
+        let mut said = Vec::new();
+        retried(
+            || match tries.next() {
+                Some("") => Ok(()),
+                Some(why) => Err(why.to_string()),
+                None => {
+                    stop.store(true, Ordering::Relaxed);
+                    Err("gone".into())
+                }
+            },
+            |()| true,
+            |x| said.push(x.map_or_else(str::to_string, |()| "open".into())),
+            &stop,
+            (Duration::ZERO, Duration::ZERO),
+        );
+        assert_eq!(said, ["in use", "gone", "open", "in use", "open", "gone"]);
+    }
 
     #[test]
     fn frames_mix_to_mono_and_reach_every_reader() {
