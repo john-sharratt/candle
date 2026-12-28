@@ -30,9 +30,6 @@ pub struct CompactionReport {
     pub first_source_rank: Option<usize>,
     /// `HeadGids` allocations rewritten. Lower than `moves` whenever holders share.
     pub allocations_rewritten: usize,
-    /// Holder visits the sweep answered from an earlier scan of the same unmoved
-    /// allocation (`Sweep::clean_reused`).
-    pub clean_reused: usize,
     /// Moves this pass declined because the slot claimed for them was one it had
     /// already planned to read.
     ///

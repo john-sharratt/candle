@@ -488,6 +488,8 @@ mod tests_durability;
 #[cfg(test)]
 mod tests_identity;
 #[cfg(test)]
+mod tests_read_rate;
+#[cfg(test)]
 mod tests_records;
 #[cfg(test)]
 mod tests_sharing;

@@ -20,12 +20,10 @@ pub(super) mod tests {
         (arena * GID_STRIDE + chunk) as i64
     }
 
-    /// **An unmoved allocation is scanned once a sweep.** Its later visits —
-    /// through any holder sharing it — are answered from the first, and say the
-    /// same: nothing moved. A moved allocation visited between them is rewritten
-    /// as ever, and an equal but distinct allocation is scanned for itself.
+    /// **An unmoved allocation is left as it is at every visit**, through any holder
+    /// sharing it and any equal to it, whatever is rewritten between them.
     #[test]
-    fn an_unmoved_allocation_is_scanned_once_a_sweep() {
+    fn an_unmoved_allocation_is_left_at_every_visit() {
         let mut map = CompactionMap::new();
         map.insert(raw(3, 1), ChunkGid::detached(raw(0, 4)), 0x2000);
         let still = HeadGids::uniform(ChunkGid::detached(raw(3, 2)), 4);
@@ -34,14 +32,11 @@ pub(super) mod tests {
         let equal = HeadGids::uniform(ChunkGid::detached(raw(3, 2)), 4);
         let mut sweep = Sweep::new(&map);
         assert!(sweep.rewrite_gids(&still).unwrap().is_none());
-        assert_eq!(sweep.clean_reused(), 0);
         let next = sweep.rewrite_gids(&moved).unwrap().expect("moved");
         assert_eq!(next.as_slice()[0].raw(), raw(0, 4));
         assert!(sweep.rewrite_gids(&shared).unwrap().is_none());
         assert!(sweep.rewrite_gids(&still).unwrap().is_none());
-        assert_eq!(sweep.clean_reused(), 2);
         assert!(sweep.rewrite_gids(&equal).unwrap().is_none());
-        assert_eq!(sweep.clean_reused(), 2, "another allocation is its own");
         assert_eq!(sweep.allocations_rewritten(), 1);
     }
 
@@ -260,6 +255,56 @@ pub(super) mod tests {
         assert_eq!(out[0].chunks[0].gids.as_slice()[0].raw(), raw(5, 2));
         assert_eq!(out[0].location, ArenaLocation::Cpu);
         assert_eq!(out[1].chunks[0].gids.as_slice()[0].raw(), raw(0, 1));
+    }
+
+    /// **A payload searched on many threads is rewritten as one searched on this one**:
+    /// of four layers of 600 chunks, exactly the three that moved name their
+    /// destinations, wherever in a layer they stand; a layer nothing of moved keeps
+    /// every allocation; and a second visit finds nothing.
+    #[test]
+    fn a_long_payload_is_rewritten_at_exactly_the_chunks_that_moved() {
+        let seqs: Vec<SealedSequence> = (0..4)
+            .map(|layer| SealedSequence {
+                chunks: (0..600)
+                    .map(|i| {
+                        chunk_with(HeadGids::uniform(ChunkGid::detached(raw(5 + layer, i)), 1))
+                    })
+                    .collect(),
+                token_count: 600 * 32,
+                chunk_size: 32,
+                location: ArenaLocation::Gpu,
+            })
+            .collect();
+        let mut map = CompactionMap::new();
+        map.insert(raw(5, 0), ChunkGid::detached(raw(0, 1)), 0x1000);
+        map.insert(raw(5, 599), ChunkGid::detached(raw(0, 2)), 0x2000);
+        map.insert(raw(7, 300), ChunkGid::detached(raw(0, 3)), 0x3000);
+        assert_eq!(
+            moved_chunks(&seqs, &map),
+            vec![vec![0, 599], vec![], vec![300], vec![]]
+        );
+
+        let mut sweep = Sweep::new(&map);
+        let out = rewrite_sealed(&seqs, &mut sweep).unwrap().expect("moved");
+        for (layer, seq) in out.iter().enumerate() {
+            let names: Vec<i64> = seq
+                .chunks
+                .iter()
+                .map(|c| c.gids.as_slice()[0].raw())
+                .collect();
+            let mut want: Vec<i64> = (0..600).map(|i| raw(5 + layer, i)).collect();
+            match layer {
+                0 => (want[0], want[599]) = (raw(0, 1), raw(0, 2)),
+                2 => want[300] = raw(0, 3),
+                _ => {}
+            }
+            assert_eq!(names, want, "layer {layer}");
+        }
+        for (o, i) in out[1].chunks.iter().zip(&seqs[1].chunks) {
+            assert!(o.gids.is_same_alloc(&i.gids));
+        }
+        assert_eq!(sweep.allocations_rewritten(), 3);
+        assert!(rewrite_sealed(&out, &mut sweep).unwrap().is_none());
     }
 
     /// **Copy on write keeps every untouched chunk and sequence, in order.** The sweep

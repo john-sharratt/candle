@@ -76,13 +76,17 @@ pub fn rewrite_sealed(
     // substrate holds, so it was most of every sweep. Skipping it is sound for the
     // same reason an unreached holder is: a holder the sweep does not rewrite keeps
     // its own ground alive and reads it correctly.
+    //
+    // **What moved is found on many threads, and rewritten on this one.** Finding it
+    // reads every chunk's gids and almost all of them answer no; rewriting shares the
+    // sweep's state between holders and visits only the chunks that answered yes.
+    let named = moved_chunks(seqs, sweep.map);
+    if named.iter().all(Vec::is_empty) {
+        return Ok(None);
+    }
     let mut out: Option<Vec<SealedSequence>> = None;
-    for (i, seq) in seqs.iter().enumerate() {
-        let chunks = if seq.location == ArenaLocation::Gpu {
-            rewrite_chunks(&seq.chunks, sweep)?
-        } else {
-            None
-        };
+    for (i, (seq, named)) in seqs.iter().zip(&named).enumerate() {
+        let chunks = rewrite_chunks(&seq.chunks, named, sweep)?;
         match (chunks, out.as_mut()) {
             (Some(chunks), Some(out)) => out.push(with_chunks(seq, chunks)),
             (Some(chunks), None) => {
@@ -108,24 +112,48 @@ pub(super) fn with_chunks(seq: &SealedSequence, chunks: Vec<SealedChunk>) -> Sea
     }
 }
 
-/// One sequence's chunks rewritten through the sweep, or `None` when none of them
-/// changed. Clones only from the first chunk that changed — see [`rewrite_sealed`].
+/// Chunks below which a payload is searched on the calling thread: a search this
+/// short is over sooner than other threads could take a share of it.
+const PARALLEL_CHUNKS: usize = 1024;
+
+/// For each of `seqs`, the places of its chunks that name a band or a record `map`
+/// moved, ascending. A host sequence names none — see [`rewrite_sealed`].
+pub(super) fn moved_chunks(seqs: &[SealedSequence], map: &CompactionMap) -> Vec<Vec<usize>> {
+    let of = |seq: &SealedSequence| -> Vec<usize> {
+        if seq.location != ArenaLocation::Gpu {
+            return Vec::new();
+        }
+        (0..seq.chunks.len())
+            .filter(|&i| names_moved(&seq.chunks[i], map))
+            .collect()
+    };
+    if seqs.iter().map(|s| s.chunks.len()).sum::<usize>() < PARALLEL_CHUNKS {
+        seqs.iter().map(of).collect()
+    } else {
+        seqs.par_iter().map(of).collect()
+    }
+}
+
+/// Whether `chunk` names a band `map` moved, or a record it copied lower.
+fn names_moved(chunk: &SealedChunk, map: &CompactionMap) -> bool {
+    #[cfg(feature = "cuda")]
+    if map.moved_record(&chunk.meta) {
+        return true;
+    }
+    map.names_moved(chunk.gids.as_slice())
+}
+
+/// One sequence's chunks with those at `named` rewritten through the sweep, or `None`
+/// when none of them changed. Clones nothing until one does — see [`rewrite_sealed`].
 pub(super) fn rewrite_chunks(
     chunks: &[SealedChunk],
+    named: &[usize],
     sweep: &mut Sweep<'_>,
 ) -> candle::Result<Option<Vec<SealedChunk>>> {
     let mut out: Option<Vec<SealedChunk>> = None;
-    for (i, chunk) in chunks.iter().enumerate() {
-        match (rewrite_chunk(chunk, sweep)?, out.as_mut()) {
-            (Some(c), Some(out)) => out.push(c),
-            (Some(c), None) => {
-                let mut fresh = Vec::with_capacity(chunks.len());
-                fresh.extend_from_slice(&chunks[..i]);
-                fresh.push(c);
-                out = Some(fresh);
-            }
-            (None, Some(out)) => out.push(chunk.clone()),
-            (None, None) => {}
+    for &i in named {
+        if let Some(c) = rewrite_chunk(&chunks[i], sweep)? {
+            out.get_or_insert_with(|| chunks.to_vec())[i] = c;
         }
     }
     Ok(out)

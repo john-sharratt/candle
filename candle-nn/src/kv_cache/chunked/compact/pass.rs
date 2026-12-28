@@ -704,7 +704,6 @@ impl super::super::backing::ChunkedKvBacking {
             );
         }
         report.allocations_rewritten = sweep_state.allocations_rewritten();
-        report.clean_reused = sweep_state.clean_reused();
         report.records_moved = map.records_len();
         report.records_unfollowed = sweep_state.records_unfollowed();
         report.mint_us = sweep_state.mint_us();

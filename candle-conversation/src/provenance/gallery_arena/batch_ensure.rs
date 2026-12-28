@@ -23,6 +23,7 @@ use candle_nn::kv_cache::{claim_arena_slots, slot_stride, ArenaSlot, SlotTenant}
 use rayon::prelude::*;
 
 use crate::persistence::streams::StreamId;
+use crate::scheduler::profile;
 
 use super::dedup::{Keep, KeepMask};
 use super::groups::GroupSet;
@@ -124,6 +125,7 @@ impl GalleryArena {
         // Every miss's mask, in parallel: a keep by code reads the turn's
         // words through the codebook, and most were computed already
         // (`prepare_keeps`).
+        let masking = profile::span("gallery:masks");
         let masks: Vec<Arc<KeepMask>> = misses
             .par_iter()
             .map(|m| {
@@ -132,6 +134,7 @@ impl GalleryArena {
                     .mask(w.sid, w.fingerprint, w.sigs, m.held.keep, book.as_deref())
             })
             .collect();
+        masking.end();
         let mut batch: Vec<Staged> = Vec::new();
         let mut words = 0usize;
         for (m, mask) in misses.iter().zip(masks) {
@@ -199,6 +202,7 @@ impl GalleryArena {
         let slots = if total == 0 {
             Vec::new()
         } else {
+            let _g = profile::span("gallery:claim");
             claim_arena_slots(
                 &self.device,
                 SlotTenant::Gallery,
@@ -211,6 +215,7 @@ impl GalleryArena {
         let t_host = Instant::now();
         let mut host = vec![0u64; total * stride_words];
         {
+            let _g = profile::span("gallery:prepare");
             let mut parts: Vec<(&Staged, &mut [u64])> = Vec::with_capacity(turns.len());
             let mut rest: &mut [u64] = &mut host;
             for t in &turns {
@@ -226,7 +231,9 @@ impl GalleryArena {
         let mut res = self.residency.lock().unwrap_or_else(|e| e.into_inner());
         if !slots.is_empty() {
             let t_copy = Instant::now();
+            let copy = profile::span("gallery:copy");
             page_io::write_pages(&self.device, &slots, &host)?;
+            copy.end();
             self.note_upload(
                 total as u64 * self.page_bytes_for(groups),
                 prepared + t_copy.elapsed(),
@@ -318,7 +325,11 @@ fn transpose_turn(
     stride_words: usize,
     out: &mut [u64],
 ) {
-    transpose_into(&sigs.record_bytes(), mask, groups, stride_words, out);
+    let read = profile::span("gallery:read_records");
+    let records = sigs.record_bytes();
+    read.end();
+    let _g = profile::span("gallery:transpose");
+    transpose_into(&records, mask, groups, stride_words, out);
 }
 
 #[cfg(test)]

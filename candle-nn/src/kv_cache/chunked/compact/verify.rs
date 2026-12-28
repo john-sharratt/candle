@@ -8,6 +8,8 @@
 //! from a source written after it did. `rewrite_own_holders` updates this
 //! backing's block tables and reports which slots it touched.
 
+use rayon::prelude::*;
+
 use super::*;
 
 impl super::super::backing::ChunkedKvBacking {
@@ -158,12 +160,24 @@ impl super::super::backing::ChunkedKvBacking {
                 .state
                 .write()
                 .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-            for (slot, entry) in state.sequences.iter_mut().enumerate() {
+            // Found on many threads, rewritten on this one: rewriting shares the
+            // sweep's state between slots, and has little to visit.
+            let map = sweep.map();
+            let places: Vec<Vec<usize>> = state
+                .sequences
+                .par_iter()
+                .map(|entry| {
+                    entry
+                        .as_ref()
+                        .map_or_else(Vec::new, |seq| seq.compaction_places(map))
+                })
+                .collect();
+            for (slot, (entry, places)) in state.sequences.iter_mut().zip(&places).enumerate() {
                 let Some(seq) = entry.as_mut() else { continue };
                 // `rewrite_for_compaction` invalidates the slot's cached decode
                 // buffer itself when it moves anything, so there is no separate
                 // invalidation step for this pass to forget.
-                let rewrite = seq.rewrite_for_compaction(sweep)?;
+                let rewrite = seq.rewrite_for_compaction(places, sweep)?;
                 if rewrite.moved {
                     touched += 1;
                 }

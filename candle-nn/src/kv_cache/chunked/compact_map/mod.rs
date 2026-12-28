@@ -18,6 +18,7 @@
 use std::time::Instant;
 
 use ahash::{AHashMap, AHashSet};
+use rayon::prelude::*;
 
 use super::arena_set::ArenaSet;
 #[cfg(feature = "cuda")]

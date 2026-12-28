@@ -11,6 +11,8 @@
 //! write moves the boundary past it.
 
 use super::*;
+#[cfg(feature = "cuda")]
+use crate::kv_cache::chunked::compact_map::{CompactionMap, Sweep};
 
 impl SequenceState {
     #[inline]
@@ -65,8 +67,32 @@ impl SequenceState {
         }
     }
 
-    /// Rewrite every block's gids through a compaction sweep, marking the entry
-    /// of each block that moved in the cached decode buffer.
+    /// The places of this slot's blocks a pass that moved `map` has anything to say
+    /// to, ascending: those naming a band or a record that moved, and the writer's
+    /// own that carry a record ([`Self::rewrite_for_compaction`] reports them).
+    ///
+    /// **Reads only, so every slot is searched at once.** A slot's table names every
+    /// block it attends, the shared knowledge base's among them, so 32 conversations
+    /// name the same blocks 32 times over: 2.2 million of them on BlackWorld
+    /// (2026-12-28), 150 ms of every pass on one thread, to find a few hundred moved.
+    #[cfg(feature = "cuda")]
+    pub(in super::super) fn compaction_places(&self, map: &CompactionMap) -> Vec<usize> {
+        let writer_start = self.writer_start_idx;
+        self.chunks
+            .iter()
+            .enumerate()
+            .filter(|(idx, cw)| {
+                (*idx >= writer_start && cw.meta.is_some())
+                    || map.moved_record(&cw.meta)
+                    || map.names_moved(cw.gids.as_slice())
+            })
+            .map(|(idx, _)| idx)
+            .collect()
+    }
+
+    /// Rewrite the gids of the blocks at `places` ([`Self::compaction_places`]) through a
+    /// compaction sweep, marking the entry of each block that moved in the cached decode
+    /// buffer.
     ///
     /// Returns whether this slot held anything the pass relocated.
     ///
@@ -109,12 +135,14 @@ impl SequenceState {
     #[cfg(feature = "cuda")]
     pub(in super::super) fn rewrite_for_compaction(
         &mut self,
-        sweep: &mut super::super::compact_map::Sweep<'_>,
+        places: &[usize],
+        sweep: &mut Sweep<'_>,
     ) -> candle::Result<CompactionRewrite> {
         let mut moved = false;
         let mut stranded: Option<StrandedRecords> = None;
         let writer_start = self.writer_start_idx;
-        for (idx, cw) in self.chunks.iter_mut().enumerate() {
+        for &idx in places {
+            let cw = &mut self.chunks[idx];
             if idx >= writer_start && cw.meta.is_some() {
                 let s = stranded.get_or_insert(StrandedRecords {
                     first: idx,
