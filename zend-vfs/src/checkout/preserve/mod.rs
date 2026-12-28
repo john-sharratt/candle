@@ -487,6 +487,7 @@ impl Preserved {
             .args(["--quiet", "--force", "--no-recurse-submodules"])
             .args(target)
             .arg("--")
+            .writes_files()
             .run_ok()?;
         Ok(at)
     }

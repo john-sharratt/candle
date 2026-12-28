@@ -67,6 +67,7 @@ impl Repo {
             // Nothing after the branch is a path.
             .arg("--")
             .about_rev(branch.to_string())
+            .writes_files()
             .run_ok()?;
         Ok(commit)
     }
@@ -138,6 +139,7 @@ impl Repo {
                 .arg("--")
                 .args(batch.iter().map(|p| p.as_str()))
                 .about_rev(commit.to_string())
+                .writes_files()
                 .run_ok()?;
         }
         Ok(())
