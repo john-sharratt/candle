@@ -453,6 +453,15 @@ it, and still gates it, is `candle-conversation/examples/kv_fragmentation.rs`.
   (`PoolShape::frontier_is_wanted`). On BlackWorld (2026-12-23) a codebase tour ran 71
   passes, 9.4 s of its 205, for ground nobody took. Relief and a refused tier, which
   are short of ground, pack as before.
+- **A wide gap is closed all the same, at a pace nothing feels.** Ground nobody takes
+  now is what the next rush meets: a tenant that cannot move, landing above it, holds
+  the weight side off all of it. After a rush of 32 conversations (BlackWorld,
+  2026-12-28) every expert was resident again with 14 GB live under a frontier of
+  22.6 GB, and there it stood. So with 2 GiB or more free below the frontier the wave
+  loop runs one pass every four seconds (`PoolShape::gap_is_worth_an_easy_pass`), and an
+  idle settle packs until no pass can lower it, whether or not the zone can grow. The
+  settle's passes move four times the gallery pages of the wave loop's, and it stops
+  after the pass in which a request arrives, to go on when the scheduler is next idle.
 - **And not again over ground the last pass could not improve.** A pass — either
   kind — that ends with the frontier where it began holds the gate shut until
   something is freed beneath the frontier: a new hole, or an arena gone sparser
@@ -810,6 +819,7 @@ set is a bitmap, so an arena of thousands of slots is as cheap as one of five.
 | `Gallery` | one provenance gallery page: 32 tokens' regions of the signed layers its turn keeps resident (10 words a token a layer) and their header strip (2 words a token), 8,192 B with all three layers (`gallery_arena/pages.rs`) | `GalleryArena`'s page runs |
 | `QsaIndex` | one key page (256 block keys) of a live tail or an injected piece, an open block, or a rewind copy of one | `IndexCache` (`qwen4exp::index_keys`); an injected piece's page also by any sequence's pool (`sequence_pools`) and the page registry's readers |
 | `CreepResidual` | one block of whole rows of a creep's residual, held between the steps of its sweep (`docs/wave_step.md` §3) | `CreepResidual` (`models/residual_rows`) |
+| `ChatTables` | one conversation's small tables in one fixed block, 8 MiB on a card of 48 GiB or more and 4 MiB on a smaller one: what counts its hits (`docs/hit_driven_projection.md` §6.4). Let go of while the conversation is idle | `HitBlock` (`qwen4exp/hit_block.rs`), packed with the recurrent state (`compact_recurrent`) |
 
 Common to all of them:
 

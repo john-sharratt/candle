@@ -100,6 +100,32 @@ impl Scheduler {
         for slot in idle {
             self.idle_since.entry(slot).or_insert(now);
         }
+        self.rest_idle_hits();
+    }
+
+    /// Let go of the block every idle conversation's hit tables stand in
+    /// ([`ManagedBatchedModel::rest_hits`]): nothing is counted for a conversation
+    /// nobody is writing to, and it keeps its slot for minutes. Its next turn is
+    /// projected before it runs, and the projection declares its rounds in a block
+    /// taken then.
+    pub(super) fn rest_idle_hits(&self) {
+        let mut rested = 0usize;
+        for &slot in self.slot_conversations.keys() {
+            if !self.slot_idle(slot) {
+                continue;
+            }
+            match self.model.rest_hits(slot.0) {
+                Ok(held) => rested += usize::from(held),
+                Err(e) => tracing::warn!("slot {slot}'s hit tables were not let go of: {e}"),
+            }
+        }
+        if rested > 0 {
+            tracing::debug!(
+                target: "candle_conversation::scheduler::recurrent_park",
+                rested,
+                "idle conversations let go of their hit tables"
+            );
+        }
     }
 
     /// The idle slots as last observed: how many, the tokens of K/V they

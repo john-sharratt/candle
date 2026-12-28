@@ -44,6 +44,7 @@ pub mod device_operand;
 pub mod draft;
 #[cfg(feature = "cuda")]
 pub mod engine;
+pub mod hit_block;
 #[cfg(feature = "cuda")]
 pub mod hit_summary;
 pub mod hits;

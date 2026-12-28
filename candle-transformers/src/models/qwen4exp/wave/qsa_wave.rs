@@ -208,13 +208,37 @@ impl Qwen4ExpBatched {
         }
     }
 
-    /// The kept-query buffer every sequence's counters carry: a set of slots
-    /// per sampled layer, each one indexer query.
-    pub(super) fn keep_shape(&self) -> KeepShape {
+    /// The block every sequence's hit tables stand in: the kept queries of each
+    /// sampled layer, a map over the trained window, and the card's share of rows for
+    /// the pool.
+    pub(super) fn hit_layout(&self) -> Result<HitLayout> {
         let ix = &self.model.cfg.indexer;
-        KeepShape {
-            layers: self.hit_kv.len(),
-            q_words: ix.n_heads * ix.head_dim,
+        let card = match &self.model.device {
+            Device::Cuda(cuda) => cuda.mem_get_info()?.1 as u64,
+            _ => 0,
+        };
+        HitLayout::new(
+            self.hit_kv.len(),
+            keep_words(ix.n_heads * ix.head_dim),
+            self.model
+                .cfg
+                .max_position_embeddings
+                .div_ceil(self.selecting_ratio()?),
+            block_bytes(card),
+        )
+    }
+
+    /// Let go of the block `seq`'s hit tables stand in: the sequence is out of every
+    /// forward. Its counts stay to be read; its next declaration takes a block again.
+    /// Answers whether it held one. A view's is its conversation's to let go of.
+    pub fn rest_hits(&self, seq: usize) -> Result<bool> {
+        let hits = self
+            .hits
+            .read()
+            .map_err(|_| candle::Error::Msg("hits lock poisoned".into()))?;
+        match hits.get(&seq).filter(|h| h.owned) {
+            Some(h) => h.hits.rest(),
+            None => Ok(false),
         }
     }
 
@@ -249,7 +273,7 @@ impl Qwen4ExpBatched {
             blocks,
             layers: layers
                 .into_iter()
-                .map(|segments| ShadowRows::new(segments, &self.model.device).map(Arc::new))
+                .map(ShadowRows::new)
                 .collect::<Result<_>>()?,
         })
     }
@@ -300,7 +324,7 @@ impl Qwen4ExpBatched {
                     map,
                     pieces.len(),
                     pooled,
-                    self.keep_shape(),
+                    self.hit_layout()?,
                     &self.model.device,
                 )?;
                 hits.insert(

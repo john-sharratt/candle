@@ -973,6 +973,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::take_hits(self, seq)
     }
 
+    fn rest_hits(&self, seq: usize) -> Result<bool> {
+        Qwen4ExpBatched::rest_hits(self, seq)
+    }
+
     fn set_selection_strata(&mut self, strata: StrataTokens) -> Result<()> {
         Qwen4ExpBatched::set_selection_strata(self, strata)
     }
@@ -1105,9 +1109,12 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
             m.remove(&seq);
         }
         self.pooled.release(seq);
-        // A recycled id must not inherit the previous conversation's pieces.
+        // A recycled id must not inherit the previous conversation's pieces, and what
+        // still shares the counters of a conversation that is gone keeps no block.
         if let Ok(mut m) = self.hits.write() {
-            m.remove(&seq);
+            if let Some(gone) = m.remove(&seq).filter(|h| h.owned) {
+                gone.hits.rest()?;
+            }
         }
         if let Ok(mut m) = self.retired.write() {
             m.remove(&seq);

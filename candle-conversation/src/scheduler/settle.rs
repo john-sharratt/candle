@@ -29,7 +29,7 @@ use candle_nn::kv_cache::{end_wave_transient, forget_recent_tiers, settle_held_g
 
 use super::compaction_stall::FrontierPass;
 use super::interleave::reseed_achievable_weight;
-use super::prefill::PackGoal;
+use super::prefill::{PackGoal, GALLERY_MOVES_IDLE};
 use super::Scheduler;
 
 /// The partition as [`Scheduler::settle_device`] left it.
@@ -49,10 +49,34 @@ pub struct SettleReport {
 }
 
 /// The most compaction passes one settle runs. Each lowers the frontier by the
-/// regions one tenant can give up, and a pass that cannot closes the gate behind
-/// it, so this bounds only a frontier held alternately by tenants that each give
-/// up a little.
-const MAX_FRONTIER_PASSES: usize = 16;
+/// regions one tenant can give up — some eight, of the provenance gallery's
+/// hundreds — and a pass that cannot closes the gate behind it, so this bounds
+/// only a frontier held alternately by tenants that each give up a little.
+const MAX_FRONTIER_PASSES: usize = 256;
+
+/// How one pass of a settle's packing left it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PackStep {
+    /// No pass could lower the frontier further.
+    Settled,
+    /// A pass ran, and another may follow it.
+    More,
+    /// A pass ran, and a request is waiting behind it.
+    CalledAway,
+}
+
+/// Run `pass` until the pools are settled or a request waits. Answers whether they
+/// are settled.
+fn pack_down(mut pass: impl FnMut() -> PackStep) -> bool {
+    for _ in 0..MAX_FRONTIER_PASSES {
+        match pass() {
+            PackStep::Settled => return true,
+            PackStep::More => {}
+            PackStep::CalledAway => return false,
+        }
+    }
+    true
+}
 
 /// The most negotiations one settle offers. Each grant is half of what is spare
 /// (`growth_policy::kv_grow_step`), so the zone converges in about
@@ -129,7 +153,14 @@ impl Scheduler {
     /// that much ground free for the next forward of a prefill; with the work over
     /// there is none, and a turn that ended on a deep prefill chunk would otherwise
     /// hold the weight side back by its whole tier while the engine sat idle.
-    pub(super) fn settle_device(&mut self) -> SettleReport {
+    ///
+    /// **A request that arrives meanwhile waits for one pass, not for all of them.**
+    /// Falling idle is also what the gap between two rounds of a reply looks like,
+    /// so the packing stops at the first pass that ends with a request waiting and
+    /// answers `None`: the settle is still owed, and goes on from the ground this one
+    /// left the next time nothing is in flight. Every settle makes at least one
+    /// pass, so requests that keep coming slow it and never stop it.
+    pub(super) fn settle_device(&mut self) -> Option<SettleReport> {
         let _g = super::profile::span("loop:settle");
         let device = self.session.device().clone();
         if let Device::Cuda(d) = &device {
@@ -141,6 +172,7 @@ impl Scheduler {
             // is past the last launch that read it.
             self.sampler.let_go();
             self.model.let_go_of_step_buffers();
+            self.rest_idle_hits();
             if let Err(e) = device.synchronize() {
                 tracing::warn!("settling: the device could not be waited for: {e}");
             }
@@ -167,21 +199,24 @@ impl Scheduler {
         let mut arenas_released = self.session.release_empty_arenas().unwrap_or(0);
         // Lower the frontier as far as the tenants standing at it allow: each pass is
         // whichever tenant holds the frontier now, until none could move it — the
-        // gate's own answer, which a pass that made no progress closes behind it —
-        // and only while something would take the ground: a reply's next round
-        // waits behind these passes.
-        for _ in 0..MAX_FRONTIER_PASSES {
-            if !self.lower_frontier_is_wanted() {
-                break;
-            }
+        // gate's own answer, which a pass that made no progress closes behind it.
+        // Whether or not the weight side has room to take the ground: the gap is
+        // closed while closing it costs nobody anything (`compaction_stall`).
+        let packed = pack_down(|| {
             match self.ground_pass() {
-                None => break,
-                Some((shape, FrontierPass::SpanTenants)) => self.pack_span_tenants_judged(shape),
+                None => return PackStep::Settled,
+                Some((shape, FrontierPass::SpanTenants)) => {
+                    self.pack_span_tenants_judged(shape, GALLERY_MOVES_IDLE)
+                }
                 Some((_, FrontierPass::Kv)) => {
                     arenas_released += self.pack_until_settled(PackGoal::Ground)
                 }
             }
-        }
+            match self.rx.is_empty() {
+                true => PackStep::More,
+                false => PackStep::CalledAway,
+            }
+        });
         let weight_now = |s: &Self| s.session.kv_region_stats().map_or(0, |r| r.weight_bytes);
         let start = weight_now(self);
         let negotiations = grow_until_flat(
@@ -200,6 +235,15 @@ impl Scheduler {
             arenas_released,
             negotiations,
         };
+        if !packed {
+            tracing::debug!(
+                target: "candle_conversation::scheduler::vram_relief",
+                live_regions = report.live_regions,
+                frontier = report.frontier,
+                "settling the device: a request arrived, the rest of the packing waits",
+            );
+            return None;
+        }
         self.settled_ground = Some(SettledGround {
             live: report.live_regions,
             frontier: report.frontier,
@@ -215,13 +259,36 @@ impl Scheduler {
             negotiations = report.negotiations,
             "settled the device: empties swept, pools packed, weight side grown back",
         );
-        report
+        Some(report)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **Packing runs until nothing can move, and yields to a request after the
+    /// pass it arrived in.** A pass always runs before a request is looked for, so a
+    /// settle called away every time still gets there.
+    #[test]
+    fn packing_ends_settled_or_at_the_pass_a_request_arrived_in() {
+        let run = |steps: &[PackStep]| {
+            let mut left = steps.iter().copied();
+            let settled = pack_down(|| left.next().expect("no pass after the last"));
+            (settled, left.count())
+        };
+        use PackStep::{CalledAway, More, Settled};
+        assert_eq!(run(&[More, More, Settled, More]), (true, 1));
+        assert_eq!(run(&[More, CalledAway, More, Settled]), (false, 2));
+        assert_eq!(run(&[Settled]), (true, 0));
+        // Tenants that trade the frontier for ever are bounded.
+        let mut passes = 0;
+        assert!(pack_down(|| {
+            passes += 1;
+            More
+        }));
+        assert_eq!(passes, 256);
+    }
 
     /// The offer ends on the second flat reading in a row, never the first: the
     /// first refusal after a purchase is the policy's guard, and the halving

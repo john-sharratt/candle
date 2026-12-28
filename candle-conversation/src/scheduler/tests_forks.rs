@@ -54,6 +54,8 @@ pub(super) mod tests {
         pub(in super::super) inner: DummyModel,
         pub(in super::super) forks: Arc<Mutex<Vec<(usize, usize)>>>,
         pub(in super::super) staged: Arc<Mutex<Vec<usize>>>,
+        /// Every sequence whose hit tables it was told to let go of.
+        pub(in super::super) rested: Arc<Mutex<Vec<usize>>>,
         pub(in super::super) refuse: bool,
     }
 
@@ -144,6 +146,10 @@ pub(super) mod tests {
             self.staged.lock().unwrap().push(seq);
             Ok(true)
         }
+        fn rest_hits(&self, seq: usize) -> candle::Result<bool> {
+            self.rested.lock().unwrap().push(seq);
+            Ok(true)
+        }
     }
 
     /// A scheduler over [`ForkLog`], and a handle on the logs it writes.
@@ -152,6 +158,7 @@ pub(super) mod tests {
             inner: DummyModel::new(),
             forks: Arc::new(Mutex::new(Vec::new())),
             staged: Arc::new(Mutex::new(Vec::new())),
+            rested: Arc::new(Mutex::new(Vec::new())),
             refuse,
         };
         let log = model.clone();
@@ -218,6 +225,31 @@ pub(super) mod tests {
         assert!(sched.turn_views[&view].state_forked);
         assert_eq!(sched.active_prefills.len(), 1);
         assert!(sched.active_prefills[0].error.is_none());
+    }
+
+    /// **An idle conversation's hit tables are let go of, and a running one's are not**:
+    /// of a conversation with a turn's view on it and one with nothing, the idle one's
+    /// go as the slots are observed; the other's once its turn is over.
+    #[test]
+    fn an_idle_conversation_lets_go_of_its_hit_tables() {
+        let (mut sched, log) = fork_log_scheduler(false);
+        let (busy, view) = submit_unforked_turn(&mut sched);
+        let idle = SequenceId(sched.session.create_sequence().unwrap());
+        for slot in [busy, idle] {
+            sched.slot_conversations.insert(slot, Conversation::new());
+        }
+        sched.observe_idle_slots(Instant::now());
+        assert_eq!(*log.rested.lock().unwrap(), vec![idle.0]);
+
+        log.rested.lock().unwrap().clear();
+        sched.turn_views.remove(&view);
+        sched.prefill_queue.clear();
+        sched.observe_idle_slots(Instant::now());
+        let mut rested = log.rested.lock().unwrap().clone();
+        rested.sort_unstable();
+        let mut both = vec![busy.0, idle.0];
+        both.sort_unstable();
+        assert_eq!(rested, both);
     }
 
     /// **A refused fork waits while something is in flight**, its view kept and

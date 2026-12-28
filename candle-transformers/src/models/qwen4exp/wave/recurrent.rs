@@ -783,13 +783,15 @@ impl Qwen4ExpBatched {
         // Every tenant arena's regions, not a sum over the holders: holders share
         // arenas, so their sum leaves out the free slots and unused tails.
         let gdn = RecurrentStateStore::arena_reserved_bytes(&self.model.device);
-        let idx = arena_regions(&self.model.device, SlotTenant::QsaIndex) * SpanRegion::bytes();
-        gdn + idx
+        let held = arena_regions(&self.model.device, SlotTenant::QsaIndex)
+            + arena_regions(&self.model.device, SlotTenant::ChatTables);
+        gdn + held * SpanRegion::bytes()
     }
 
     /// Compact every arena the carried state lives in: each sequence's GDN state
-    /// ([`compact_stores`]) and each QSA index cache ([`compact_index_caches`]).
-    /// The report sums both. Between forwards; the locks are held for the pass,
+    /// ([`compact_stores`]), each QSA index cache ([`compact_index_caches`]) and each
+    /// conversation's hit block ([`compact_blocks`]).
+    /// The report sums them. Between forwards; the locks are held for the pass,
     /// which is what keeps a wave from opening on a store or a cache mid-move.
     pub fn compact_recurrent(&self, max_moves: usize) -> Result<RecurrentCompaction> {
         let mut map = self
@@ -825,15 +827,23 @@ impl Qwen4ExpBatched {
             &self.model.device,
             max_moves * INDEX_MOVES_A_STATE,
         )?;
+        let tables = {
+            let hits = self
+                .hits
+                .read()
+                .map_err(|_| candle::Error::Msg("hits lock poisoned".into()))?;
+            compact_blocks(&hits, &self.model.device, max_moves)?
+        };
         let (planned, moved) = self.compact_carried(max_moves)?;
         // The carried buffers share the GDN state's tenant, so its region count
         // (read after both passes) already covers them.
-        let regions_after =
-            arena_regions(&self.model.device, SlotTenant::RecurrentState) + qsa.regions_after;
+        let regions_after = arena_regions(&self.model.device, SlotTenant::RecurrentState)
+            + qsa.regions_after
+            + tables.regions_after;
         Ok(RecurrentCompaction {
-            planned: gdn.planned + qsa.planned + planned,
-            moved: gdn.moved + qsa.moved + moved,
-            regions_before: gdn.regions_before + qsa.regions_before,
+            planned: gdn.planned + qsa.planned + tables.planned + planned,
+            moved: gdn.moved + qsa.moved + tables.moved + moved,
+            regions_before: gdn.regions_before + qsa.regions_before + tables.regions_before,
             regions_after,
         })
     }

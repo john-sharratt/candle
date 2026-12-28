@@ -14,8 +14,9 @@
 //! mapped block ([`super::hit_summary`]), which the projection reads at its
 //! next boundary without waiting on the device (AGENTS hot-path invariant 3).
 //!
-//! The counters, the map, the kept queries and the launch table live on the
-//! reservation's held ground, never in loose allocations.
+//! The counters, the map, the kept queries and the unloaded rows' map stand in one
+//! fixed block a sequence ([`super::hit_block`]), taken when its projection first
+//! declares its rounds and let go of when the sequence rests ([`SeqHits::rest`]).
 
 #[cfg(feature = "cuda")]
 use std::collections::HashMap;
@@ -23,17 +24,23 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(feature = "cuda")]
-use candle::Storage;
-use candle::{DType, Device, Result, Tensor};
+use candle::cuda_backend::vacate_epoch;
+#[cfg(feature = "cuda")]
+use candle::{DType, Storage, Tensor};
+use candle::{Device, Result};
 #[cfg(feature = "cuda")]
 use candle_kernels::simple::qsa_hits::{HitSpan, HIT_SPAN_WORDS, KEEP_SLOTS};
 #[cfg(feature = "cuda")]
 use candle_kernels::simple::qsa_topk::CUT_WORDS;
+#[cfg(feature = "cuda")]
+use candle_nn::kv_cache::{arena_regions, plan_slot_moves, ArenaSlot, SlotTenant};
 
 #[cfg(feature = "cuda")]
 use crate::models::delta_net::mix::SeqSpan;
 #[cfg(feature = "cuda")]
-use crate::models::held_tensor::{held_empty, held_zeros};
+use crate::models::delta_net::RecurrentCompaction;
+#[cfg(feature = "cuda")]
+use crate::models::held_tensor::held_empty;
 use crate::models::hit_layers::PieceHits;
 #[cfg(feature = "cuda")]
 use crate::models::qsa_selection::QsaSelection;
@@ -42,6 +49,7 @@ use crate::models::rope_schedule::FactoredRope;
 #[cfg(feature = "cuda")]
 use crate::models::wave_buffers::upload_into;
 
+use super::hit_block::{HitBlock, HitLayout};
 #[cfg(feature = "cuda")]
 use super::hit_summary::{self, MappedBlock, HEADER_WORDS};
 #[cfg(feature = "cuda")]
@@ -64,35 +72,34 @@ const COUNTER_TAIL: usize = 3;
 pub struct PooledRounds {
     pub blocks: Vec<u32>,
     #[cfg(feature = "cuda")]
-    pub layers: Vec<Arc<ShadowRows>>,
+    pub layers: Vec<ShadowRows>,
 }
 
 /// One publish's cumulative counts: its sequence word, the queries, the
 /// shadow queries and the hits per round.
 type Published = (u32, u32, u32, Vec<u32>);
 
-/// The kept-query buffer's shape: one set of [`KEEP_SLOTS`] slots per sampled
-/// layer, each a rotated query of `q_words` and its cut record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct KeepShape {
-    pub layers: usize,
-    pub q_words: usize,
+/// Words one sampled layer's kept queries take: [`KEEP_SLOTS`] slots, each a rotated
+/// query of `q_words` and its cut record.
+#[cfg(feature = "cuda")]
+pub fn keep_words(q_words: usize) -> usize {
+    KEEP_SLOTS * (q_words + CUT_WORDS)
 }
 
-/// One projection's declared rounds and their counters.
+/// One projection's declared rounds, as its sequence's [`HitBlock`] holds them: the
+/// block → round map ([`NO_PIECE`] for none); the counters — hits per round, the
+/// queries counted, the shadow queries counted and the publish sequence word,
+/// cumulative over the declaration, atomic accumulators that start at zero and are
+/// never reset while it stands, a read taking the difference from the last — and the
+/// row maps of the unloaded rounds.
 #[derive(Debug)]
 struct Counts {
-    /// `[map_len]` U32: block → round, [`NO_PIECE`] for none.
-    map: Tensor,
+    /// Blocks the map covers.
     map_len: usize,
-    /// `[n_pieces + COUNTER_TAIL]` U32: hits per round, the queries counted,
-    /// the shadow queries counted and the publish sequence word, cumulative
-    /// over the declaration. Atomic accumulators, so they start at zero; never
-    /// reset while the declaration stands — a read takes the difference from
-    /// the last.
-    counters: Tensor,
     /// Every declared round, loaded and pooled.
     n_pieces: usize,
+    /// The first of them, which have a counter: all, unless the block has no room.
+    counted: usize,
     /// The loaded rounds, which come first.
     n_loaded: usize,
     /// Blocks each round owns, host-side.
@@ -110,18 +117,14 @@ struct Counts {
     read_shadow: u32,
 }
 
-/// The stride's kept queries: written by every wave's count, scanned by the
-/// first wave after a read that finds enough of them ([`scan_due`]). Outlives a
-/// redeclaration — the boundary that asks for the scan is the one that declares
-/// the pool it scans.
+/// The stride's kept queries, which stand first in the block: written by every wave's
+/// count, scanned by the first wave after a read that finds enough of them
+/// ([`scan_due`]). Outlives a redeclaration — the boundary that asks for the scan is
+/// the one that declares the pool it scans.
 #[cfg(feature = "cuda")]
 #[derive(Debug)]
 struct Stride {
-    /// `[layers · KEEP_SLOTS · (q_words + CUT_WORDS)]` U32 on held ground.
-    /// Uninitialised: a slot is read only once the stride has written it.
-    keep: Tensor,
-    shape: KeepShape,
-    /// Per sampled layer, the slots this stride wrote.
+    /// Per sampled layer, the slots this stride wrote: the only ones read.
     kept: Vec<u64>,
     /// The counters were read: the next wave that finds [`SCAN_QUERIES`] kept
     /// scans.
@@ -156,31 +159,22 @@ fn scan_due(asked: bool, kept: u64) -> bool {
 
 #[cfg(feature = "cuda")]
 impl Stride {
-    fn new(shape: KeepShape, device: &Device) -> Result<Self> {
-        let words = (shape.layers * KEEP_SLOTS * (shape.q_words + CUT_WORDS)).max(1);
-        let keep = match device {
-            Device::Cuda(_) => held_empty(words, DType::U32, device)?,
-            _ => Tensor::zeros(words, DType::U32, device)?,
-        };
-        Ok(Self {
-            keep,
-            shape,
-            kept: vec![0; shape.layers],
+    fn new(layers: usize) -> Self {
+        Self {
+            kept: vec![0; layers],
             asked: false,
             due: false,
-        })
-    }
-
-    /// The device address of `layer`'s slots.
-    fn layer_ptr(&self, layer: usize) -> Result<u64> {
-        let rec = (self.shape.q_words + CUT_WORDS) as u64;
-        Ok(u32_device_ptr(&self.keep)? + (layer * KEEP_SLOTS) as u64 * rec * 4)
+        }
     }
 }
 
 /// A sequence's counters and what goes with them across declarations.
 #[derive(Debug)]
 struct Held {
+    /// The tables on the device; `None` while the sequence rests, when nothing is
+    /// counted.
+    block: Option<HitBlock>,
+    layout: HitLayout,
     counts: Counts,
     /// Which holder the summary block belongs to.
     #[cfg(feature = "cuda")]
@@ -283,7 +277,19 @@ pub fn move_holder(hits: &mut HashMap<usize, HitHolder>, from: usize, to: usize)
 /// A wave's spans and counter pointers are the same at every sampled layer,
 /// and across waves until a declaration changes, so the table goes up only
 /// when its words do.
-pub type HitTable = Option<(Vec<u32>, Tensor)>;
+#[cfg(feature = "cuda")]
+pub type HitTable = Option<SpanTable>;
+
+/// See [`HitTable`].
+#[cfg(feature = "cuda")]
+#[derive(Debug)]
+pub struct SpanTable {
+    words: Vec<u32>,
+    /// On held ground.
+    on_device: Tensor,
+    /// The vacate epoch it was taken at ([`vacate_epoch`]).
+    epoch: u64,
+}
 
 /// The blocks position range `r` covers under a layout whose
 /// `candidates_at(pos)` is the blocks wholly at or below `pos`: from the block
@@ -338,35 +344,56 @@ fn since(now: &[u32], then: &[u32]) -> Vec<u32> {
 
 impl SeqHits {
     /// Counters for the loaded rounds `map` names and the `pooled` rounds
-    /// after them, with a kept-query buffer of `keep`'s shape.
+    /// after them, in a block of `layout`. Between forwards: the block is claimed.
     pub fn new(
         map: Vec<u32>,
         n_loaded: usize,
         pooled: PooledRounds,
-        keep: KeepShape,
+        layout: HitLayout,
         device: &Device,
     ) -> Result<Self> {
-        let counts = Counts::new(map, n_loaded, pooled, device, 0)?;
+        let block = HitBlock::new(layout, device)?;
+        let counts = Counts::new(&map, n_loaded, pooled, &block, 0)?;
         #[cfg(feature = "cuda")]
         let held = {
             let mut h = Held {
+                block: Some(block),
+                layout,
                 counts,
                 token: hit_summary::next_token(),
                 summary: None,
-                stride: Stride::new(keep, device)?,
+                stride: Stride::new(layout.layers),
             };
             h.adopt(None, device)?;
             h
         };
         #[cfg(not(feature = "cuda"))]
-        let held = {
-            let _ = keep;
-            Held { counts }
+        let held = Held {
+            block: Some(block),
+            layout,
+            counts,
         };
         Ok(Self(Arc::new(Mutex::new(held))))
     }
 
-    /// Replace the declared rounds and their counters, for every holder. The
+    /// Let go of the block: the sequence is out of every forward, and the ground its
+    /// tables stand on goes back whatever still holds these counters. What was counted
+    /// and not read is still read from the summary; the stride's kept queries go, and
+    /// nothing is counted until the next declaration takes a block. Answers whether
+    /// there was one to let go of.
+    pub fn rest(&self) -> Result<bool> {
+        let mut h = self.lock()?;
+        #[cfg(feature = "cuda")]
+        {
+            h.stride = Stride::new(h.layout.layers);
+            // They hold the pooled rounds' index pages.
+            h.counts.shadow.clear();
+        }
+        Ok(h.block.take().is_some())
+    }
+
+    /// Replace the declared rounds and their counters, for every holder, in the block
+    /// that stands — or, after a rest, one claimed now, between forwards. The
     /// counts since the last read are dropped: a caller reads them first. The
     /// summary block and the stride's kept queries carry over. Returns the new
     /// declaration's generation.
@@ -379,7 +406,14 @@ impl SeqHits {
     ) -> Result<u64> {
         let mut h = self.lock()?;
         let generation = h.counts.generation + 1;
-        h.counts = Counts::new(map, n_loaded, pooled, device, generation)?;
+        let block = match h.block.take() {
+            Some(b) => b,
+            None => HitBlock::new(h.layout, device)?,
+        };
+        // Its views stop counting with the declaration they were carved under, and a
+        // declaration that fails partway leaves no block to count into.
+        h.counts = Counts::new(&map, n_loaded, pooled, &block, generation)?;
+        h.block = Some(block);
         #[cfg(feature = "cuda")]
         {
             let carried = h.summary.take();
@@ -416,38 +450,62 @@ impl SeqHits {
 }
 
 impl Counts {
+    /// The declaration, written into `block`. What a table has no room for is left out
+    /// from its end, and said.
     fn new(
-        map: Vec<u32>,
+        map: &[u32],
         n_loaded: usize,
         pooled: PooledRounds,
-        device: &Device,
+        block: &HitBlock,
         generation: u64,
     ) -> Result<Self> {
         let mut blocks = vec![0u32; n_loaded];
-        for &p in &map {
+        for &p in map {
             if let Some(b) = blocks.get_mut(p as usize) {
                 *b += 1;
             }
         }
         blocks.extend_from_slice(&pooled.blocks);
         let n_pieces = blocks.len();
-        let map_len = map.len();
-        // An empty map still holds one slot, so the tensor is never zero-sized;
-        // `map_len` says none of it is read.
-        let map = match map_len {
-            0 => vec![NO_PIECE],
-            _ => map,
+        let layout = block.layout();
+        let (map_at, map_cap) = layout.map();
+        let map_len = map.len().min(map_cap);
+        block.write(map_at, &map[..map_len])?;
+        let (counters_at, counters_cap) = layout.counters();
+        let counted = n_pieces.min(counters_cap - COUNTER_TAIL);
+        block.write(counters_at, &vec![0; counted + COUNTER_TAIL])?;
+        #[cfg(feature = "cuda")]
+        let (shadow, rows_out) = {
+            let mut out = 0usize;
+            let mut shadow = Vec::with_capacity(pooled.layers.len());
+            for (layer, mut rows) in pooled.layers.into_iter().enumerate().take(layout.layers) {
+                let (at, cap) = layout.rows(layer);
+                out += rows.clip(cap);
+                block.write(at, &rows.row_map())?;
+                shadow.push(Arc::new(rows));
+            }
+            (shadow, out)
         };
-        let (map, counters) = Self::buffers(map, n_pieces + COUNTER_TAIL, device)?;
+        #[cfg(not(feature = "cuda"))]
+        let rows_out = 0usize;
+        let (blocks_out, rounds_out) = (map.len() - map_len, n_pieces - counted);
+        if blocks_out + rounds_out + rows_out > 0 {
+            tracing::warn!(
+                blocks_out,
+                rounds_out,
+                rows_out,
+                bytes = layout.words * 4,
+                "a declaration is larger than its hit block: what is left out is not counted"
+            );
+        }
         Ok(Self {
-            map,
             map_len,
-            counters,
             n_pieces,
+            counted,
             n_loaded,
             blocks,
             #[cfg(feature = "cuda")]
-            shadow: pooled.layers,
+            shadow,
             generation,
             read_seq: 0,
             read_hits: vec![0; n_pieces],
@@ -456,19 +514,10 @@ impl Counts {
         })
     }
 
-    /// The map, uploaded, and the counters, zeroed: on held ground on CUDA.
-    fn buffers(map: Vec<u32>, counters: usize, device: &Device) -> Result<(Tensor, Tensor)> {
-        #[cfg(feature = "cuda")]
-        if device.is_cuda() {
-            let m = held_empty(map.len(), DType::U32, device)?;
-            upload_into(&m, &map)?;
-            return Ok((m, held_zeros(counters, DType::U32, device)?));
-        }
-        let n = map.len();
-        Ok((
-            Tensor::from_vec(map, n, device)?,
-            Tensor::zeros(counters, DType::U32, device)?,
-        ))
+    /// `hits` of the counted rounds, and none for the ones without a counter.
+    fn for_every_round(&self, mut hits: Vec<u32>) -> Vec<u32> {
+        hits.resize(self.n_pieces, 0);
+        hits
     }
 }
 
@@ -484,7 +533,7 @@ impl Held {
             }
             return Ok(());
         };
-        let words = HEADER_WORDS + self.counts.n_pieces;
+        let words = HEADER_WORDS + self.counts.counted;
         let block = match carried {
             Some(b) if b.words() >= words => b,
             other => {
@@ -507,17 +556,23 @@ impl Held {
         #[cfg(feature = "cuda")]
         if let Some(block) = &self.summary {
             return Ok(block
-                .read(self.token, c.generation as u32, c.n_pieces)
+                .read(self.token, c.generation as u32, c.counted)
                 .filter(|s| s.seq != c.read_seq)
-                .map(|s| (s.seq, s.queries, s.shadow_queries, s.hits)));
+                .map(|s| {
+                    (
+                        s.seq,
+                        s.queries,
+                        s.shadow_queries,
+                        c.for_every_round(s.hits),
+                    )
+                }));
         }
-        let all = c.counters.to_vec1::<u32>()?;
-        Ok(Some((
-            0,
-            all[c.n_pieces],
-            all[c.n_pieces + 1],
-            all[..c.n_pieces].to_vec(),
-        )))
+        let Some(block) = &self.block else {
+            return Ok(None);
+        };
+        let mut all = block.read(self.layout.counters().0, c.counted + COUNTER_TAIL)?;
+        let tail = all.split_off(c.counted);
+        Ok(Some((0, tail[0], tail[1], c.for_every_round(all))))
     }
 
     fn take(&mut self) -> Result<PieceHits> {
@@ -583,6 +638,7 @@ struct PendingShadow {
     keep: u64,
     mask: u64,
     rows: Arc<ShadowRows>,
+    row_map: u64,
     counters: u64,
     n_pieces: u32,
     /// The sequence's rung, which its kept queries and its windows' keys
@@ -652,20 +708,23 @@ pub fn count_hits(
         if !holder.owned && holder.generation != h.counts.generation {
             continue;
         }
-        if h.stride.shape.q_words != q_words || layer >= h.stride.shape.layers {
+        let layout = h.layout;
+        if layout.keep_words != keep_words(q_words) || layer >= layout.layers {
             candle::bail!(
-                "qsa hits: a kept-query buffer of {:?} against layer {layer} of {q_words}-word \
-                 queries",
-                h.stride.shape
+                "qsa hits: a block of {layout:?} against layer {layer} of {q_words}-word queries"
             );
         }
-        let Some(summary) = h.summary.as_ref() else {
+        // A sequence that rests has no block, and is not counted.
+        let (Some(summary), Some(block)) = (h.summary.as_ref(), h.block.as_ref()) else {
             continue;
         };
         let summary_ptr = summary.dev_ptr();
-        let map_ptr = u32_device_ptr(&h.counts.map)?;
-        let cnt_ptr = u32_device_ptr(&h.counts.counters)?;
-        let keep_ptr = u32_device_ptr(&h.stride.keep)?;
+        let map_ptr = block.ptr(layout.map().0)?;
+        let cnt_ptr = block.ptr(layout.counters().0)?;
+        let keep_ptr = block.ptr(0)?;
+        let keep_layer = block.ptr(layout.keep_at(layer))?;
+        let row_map = block.ptr(layout.rows(layer).0)?;
+        guards.push(block.pin());
         // A view counts into its parent's counters: the set is scanned and
         // published once.
         let first = !sets.contains(&cnt_ptr);
@@ -681,11 +740,12 @@ pub fn count_hits(
                     let rung = scan.rope.rung_for(offsets[i] + span.len)?;
                     let tab = scan.rope.table(rung)?;
                     jobs.push(PendingShadow {
-                        keep: h.stride.layer_ptr(layer)?,
+                        keep: keep_layer,
                         mask,
                         rows: Arc::clone(rows),
+                        row_map,
                         counters: cnt_ptr,
-                        n_pieces: h.counts.n_pieces as u32,
+                        n_pieces: h.counts.counted as u32,
                         tab,
                     });
                 }
@@ -697,7 +757,7 @@ pub fn count_hits(
             row_lo: span.start as u32,
             row_hi: (span.start + span.len) as u32,
             map_len: h.counts.map_len as u32,
-            n_pieces: h.counts.n_pieces as u32,
+            n_pieces: h.counts.counted as u32,
             map: map_ptr as *const u32,
             counters: cnt_ptr as *mut u32,
             summary: summary_ptr as *mut u32,
@@ -708,11 +768,6 @@ pub fn count_hits(
             pad: 0,
         };
         words.extend_from_slice(&entry.words());
-        guards.push((
-            h.counts.map.clone(),
-            h.counts.counters.clone(),
-            h.stride.keep.clone(),
-        ));
         max_rows = max_rows.max(span.len);
     }
     let n_spans = words.len() / HIT_SPAN_WORDS;
@@ -730,6 +785,7 @@ pub fn count_hits(
                     keep: j.keep,
                     mask: j.mask,
                     rows: j.rows.as_ref(),
+                    row_map: j.row_map,
                     counters: j.counters,
                     n_pieces: j.n_pieces,
                     tab: tensor_ptr(&j.tab)?,
@@ -739,27 +795,33 @@ pub fn count_hits(
         shadow::launch(&shadow_jobs, &scan.geom, device)?;
     }
 
-    // Words name the counters' addresses, so a table built for other
-    // counters — a redeclaration — never matches.
+    // Words name the blocks' addresses and generations, so a table built for a block
+    // since moved, or for another declaration, never matches.
     // A table of the same width is refilled in place: the copy is ordered
     // behind every launch that read the old words, so a wave that changes its
-    // spans takes no fresh ground and gives none back.
+    // spans takes no fresh ground and gives none back. Unless the held ground
+    // has asked its holders to move since: then it is taken afresh.
+    let epoch = vacate_epoch();
     match table {
-        Some((cached, _)) if *cached == words => {}
-        Some((cached, t)) if cached.len() == words.len() => {
-            upload_into(t, &words)?;
-            *cached = words;
+        Some(t) if t.epoch == epoch && t.words == words => {}
+        Some(t) if t.epoch == epoch && t.words.len() == words.len() => {
+            upload_into(&t.on_device, &words)?;
+            t.words = words;
         }
         _ => {
-            let t = held_empty((n_spans, HIT_SPAN_WORDS), DType::U32, device)?;
-            upload_into(&t, &words)?;
-            *table = Some((words, t));
+            let on_device = held_empty((n_spans, HIT_SPAN_WORDS), DType::U32, device)?;
+            upload_into(&on_device, &words)?;
+            *table = Some(SpanTable {
+                words,
+                on_device,
+                epoch,
+            });
         }
     }
-    let Some((_, table)) = table.as_ref() else {
+    let Some(table) = table.as_ref() else {
         candle::bail!("qsa hits: span table missing after upload");
     };
-    let t_ptr = u32_device_ptr(table)?;
+    let t_ptr = u32_device_ptr(&table.on_device)?;
     let (e_s, e_l) = sel.entries().storage_and_layout();
     let e_slice = match &*e_s {
         Storage::Cuda(c) => c.as_cuda_slice::<u32>()?,
@@ -805,7 +867,11 @@ pub fn count_hits(
             continue;
         };
         let mut h = holder.hits.lock()?;
-        if u32_device_ptr(&h.counts.counters)? != cnt_ptr {
+        let stands = match &h.block {
+            Some(b) => b.ptr(h.layout.counters().0)? == cnt_ptr,
+            None => false,
+        };
+        if !stands {
             continue;
         }
         h.stride.kept[layer] |= kept_slots(offsets[i] + span.len, span.len);
@@ -813,11 +879,54 @@ pub fn count_hits(
             h.stride.due = false;
         }
     }
-    // The buffers stay owned by their `SeqHits` across the launches; the
+    // The blocks stay owned by their `SeqHits` across the launches; the
     // clones above only pin them for their duration.
     drop(guards);
     drop(jobs);
     Ok(())
+}
+
+/// Pack every sequence's block toward the low end of the span: the moves planned over
+/// the chat tables' arenas, each holder's block copied onto its destination. Between
+/// forwards — a wave reads the addresses afresh.
+#[cfg(feature = "cuda")]
+pub fn compact_blocks(
+    hits: &HashMap<usize, HitHolder>,
+    device: &Device,
+    max_moves: usize,
+) -> Result<RecurrentCompaction> {
+    let regions_before = arena_regions(device, SlotTenant::ChatTables);
+    let mut sizes: Vec<usize> = Vec::new();
+    for holder in hits.values() {
+        let h = holder.hits.lock()?;
+        if h.block.is_some() && !sizes.contains(&(h.layout.words * 4)) {
+            sizes.push(h.layout.words * 4);
+        }
+    }
+    let (mut planned, mut moved) = (0usize, 0usize);
+    for bytes in sizes {
+        let moves = plan_slot_moves(device, SlotTenant::ChatTables, bytes, max_moves)?;
+        planned += moves.len();
+        let mut by_source: HashMap<u64, ArenaSlot> =
+            moves.into_iter().map(|m| (m.src, m.dst)).collect();
+        // A view shares its parent's block: moved through the first of them, it is at
+        // no source for the next.
+        for holder in hits.values() {
+            if by_source.is_empty() {
+                break;
+            }
+            let mut h = holder.hits.lock()?;
+            if let Some(block) = h.block.as_mut() {
+                moved += usize::from(block.relocate(&mut by_source)?);
+            }
+        }
+    }
+    Ok(RecurrentCompaction {
+        planned,
+        moved,
+        regions_before,
+        regions_after: arena_regions(device, SlotTenant::ChatTables),
+    })
 }
 
 // Round ranges are lists of ranges, and a list of one is the common case.
@@ -889,11 +998,13 @@ mod tests {
         assert_eq!(since(&[4, 4], &[]), vec![4, 4]);
     }
 
-    fn keep_shape() -> KeepShape {
-        KeepShape {
-            layers: 2,
-            q_words: 4,
-        }
+    /// Two layers of 64 queries of 4 words and their cuts, in a block of `bytes`.
+    fn layout_of(bytes: usize) -> HitLayout {
+        HitLayout::new(2, 64 * 8, 64, bytes).unwrap()
+    }
+
+    fn layout() -> HitLayout {
+        layout_of(1 << 16)
     }
 
     /// **The device counts what the entries name, per sequence, per round,
@@ -991,7 +1102,7 @@ mod tests {
         let none = || PooledRounds::default();
         let mut hits = HashMap::new();
         // Seq 1: round 0 owns blocks 0..3, round 1 owns 3..6.
-        let parent = SeqHits::new(vec![0, 0, 0, 1, 1, 1], 2, none(), keep_shape(), &device)?;
+        let parent = SeqHits::new(vec![0, 0, 0, 1, 1, 1], 2, none(), layout(), &device)?;
         let own = |hits: SeqHits| HitHolder {
             hits,
             owned: true,
@@ -999,13 +1110,7 @@ mod tests {
         };
         hits.insert(1, own(parent.clone()));
         // Seq 2: round 0 owns block 1 only.
-        let two_hits = SeqHits::new(
-            vec![NO_PIECE, 0, NO_PIECE],
-            1,
-            none(),
-            keep_shape(),
-            &device,
-        )?;
+        let two_hits = SeqHits::new(vec![NO_PIECE, 0, NO_PIECE], 1, none(), layout(), &device)?;
         hits.insert(2, own(two_hits.clone()));
         // Seq 3 is a view carved from seq 1: it holds the same counters.
         hits.insert(
@@ -1024,11 +1129,11 @@ mod tests {
         count_hits(
             &sel, &selected, &spans, &offsets, &hits, &mut table, 0, false, &scan, &device,
         )?;
-        let words = table.as_ref().map(|(w, _)| w.clone());
+        let words = table.as_ref().map(|t| t.words.clone());
         count_hits(
             &sel, &selected, &spans, &offsets, &hits, &mut table, 1, true, &scan, &device,
         )?;
-        assert_eq!(table.as_ref().map(|(w, _)| w.clone()), words);
+        assert_eq!(table.as_ref().map(|t| t.words.clone()), words);
         device.synchronize()?;
         let one = hits[&1].hits.take()?;
         // Per layer — counted twice here — row 0: 0 → r0, 3 → r1, 5 → r1, 40 →
@@ -1054,7 +1159,7 @@ mod tests {
         // no cut.
         {
             let h = parent.lock()?;
-            let keep = h.stride.keep.to_vec1::<u32>()?;
+            let keep = kept_of(&h)?;
             let rec = 4 + CUT_WORDS;
             for (layer, &kept) in h.stride.kept.iter().enumerate().take(2) {
                 for (row, slot) in [(0usize, 70 % 64), (1, 71 % 64), (4, 72 % 64)] {
@@ -1070,7 +1175,7 @@ mod tests {
         }
         {
             let h = two_hits.lock()?;
-            let keep = h.stride.keep.to_vec1::<u32>()?;
+            let keep = kept_of(&h)?;
             let at = 10 * (4 + CUT_WORDS);
             assert_eq!(keep[at + 4], NO_CUT, "a dense row is kept with no cut");
         }
@@ -1104,6 +1209,136 @@ mod tests {
         let after = hits[&1].hits.take()?;
         assert_eq!(after.hits, vec![1, 4], "the parent's rows alone");
         assert_eq!(after.queries, 2);
+
+        // **It rests.** What was counted and not read is still read; its ground goes
+        // whatever still shares the counters; nothing is counted; and its next
+        // declaration counts again from nothing.
+        count_hits(
+            &sel, &selected, &spans, &offsets, &hits, &mut table, 1, true, &scan, &device,
+        )?;
+        device.synchronize()?;
+        assert!(parent.rest()?);
+        assert!(!parent.rest()?, "once");
+        assert!(hits[&3].hits.lock()?.block.is_none(), "its view's too");
+        assert_eq!(hits[&1].hits.take()?.hits, vec![1, 4]);
+        count_hits(
+            &sel, &selected, &spans, &offsets, &hits, &mut table, 1, true, &scan, &device,
+        )?;
+        device.synchronize()?;
+        assert_eq!(hits[&1].hits.take()?.queries, 0);
+        parent.redeclare(vec![0, 0, 0, 1, 1, 1], 2, none(), &device)?;
+        count_hits(
+            &sel, &selected, &spans, &offsets, &hits, &mut table, 1, true, &scan, &device,
+        )?;
+        device.synchronize()?;
+        assert_eq!(hits[&1].hits.take()?.hits, vec![1, 4]);
+        Ok(())
+    }
+
+    /// The kept queries as `h`'s block holds them, every layer's.
+    #[cfg(feature = "cuda")]
+    fn kept_of(h: &Held) -> Result<Vec<u32>> {
+        let l = h.layout;
+        h.block
+            .as_ref()
+            .expect("a block")
+            .read(l.keep_at(0), l.layers * l.keep_words)
+    }
+
+    /// **A block is packed down with everything in it, and none is left behind.** Three
+    /// conversations' 8 MiB blocks stand in two regions; one rests, and the pass moves
+    /// the highest into its place and gives the top region back. Every table of the
+    /// moved block reads word for word as it did, through the view that shares it as
+    /// through its owner; a pass over packed blocks moves nothing; and once the rest
+    /// have rested, the shares standing, no region is held.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn blocks_are_packed_down_whole_and_let_go_of() -> Result<()> {
+        use crate::models::gpu_test_lock::gpu_serial;
+        let _gpu = gpu_serial();
+        let Ok(device) = Device::cuda_if_available(0) else {
+            return Ok(());
+        };
+        if !device.is_cuda() {
+            return Ok(());
+        }
+        let regions = || arena_regions(&device, SlotTenant::ChatTables);
+        let before = regions();
+        let big = layout_of(8 << 20);
+        let mut hits = HashMap::new();
+        for seq in 1..=3usize {
+            let h = SeqHits::new(vec![0, 1], 2, PooledRounds::default(), big, &device)?;
+            hits.insert(
+                seq,
+                HitHolder {
+                    hits: h,
+                    owned: true,
+                    generation: 0,
+                },
+            );
+        }
+        assert_eq!(regions() - before, 2, "two to a region");
+        let addr = |hits: &HashMap<usize, HitHolder>, seq: usize| -> Result<u64> {
+            hits[&seq].hits.lock()?.block.as_ref().expect("held").ptr(0)
+        };
+        let mut by_addr: Vec<(u64, usize)> = (1..=3)
+            .map(|s| Ok((addr(&hits, s)?, s)))
+            .collect::<Result<_>>()?;
+        by_addr.sort_unstable();
+        let (low, high) = (by_addr[0].1, by_addr[2].1);
+        fork_holder(&mut hits, high, 9)?;
+        // Every word of the highest block, its own index past a mark.
+        let marks: Vec<u32> = (0..big.words as u32).map(|w| w ^ 0x5A5A_0000).collect();
+        hits[&high]
+            .hits
+            .lock()?
+            .block
+            .as_ref()
+            .expect("held")
+            .write(0, &marks)?;
+
+        assert!(hits[&low].hits.rest()?);
+        let report = compact_blocks(&hits, &device, 0)?;
+        assert_eq!((report.planned, report.moved), (1, 1));
+        assert_eq!(regions() - before, 1, "the top region went back");
+        assert_eq!(addr(&hits, high)?, by_addr[0].0, "into the freed slot");
+        assert_eq!(addr(&hits, 9)?, by_addr[0].0, "its view sees it there");
+        let read = hits[&9]
+            .hits
+            .lock()?
+            .block
+            .as_ref()
+            .expect("held")
+            .read(0, big.words)?;
+        assert!(read == marks, "every word came with it");
+        let again = compact_blocks(&hits, &device, 0)?;
+        assert_eq!((again.planned, again.moved), (0, 0));
+
+        for seq in 1..=3usize {
+            hits[&seq].hits.rest()?;
+        }
+        assert_eq!(regions(), before, "nothing is left behind a share");
+        Ok(())
+    }
+
+    /// **What a block has no room for is left out from the end**, and the rounds without
+    /// a counter read as none: a block whose counters hold 509 rounds, given 600.
+    #[test]
+    fn a_declaration_past_the_block_is_counted_as_far_as_it_fits() -> Result<()> {
+        let map: Vec<u32> = (0..5000).map(|b| b % 600).collect();
+        let l = layout();
+        let h = SeqHits::new(map, 600, PooledRounds::default(), l, &Device::Cpu)?;
+        {
+            let c = h.lock()?;
+            assert_eq!((c.counts.map_len, c.counts.counted), (l.map().1, 509));
+            c.block
+                .as_ref()
+                .expect("held")
+                .write(l.counters().0 + 508, &[4, 11, 0])?;
+        }
+        let got = h.take()?;
+        assert_eq!((got.hits.len(), got.queries), (600, 11));
+        assert_eq!(got.hits[507..511], [0, 4, 0, 0]);
         Ok(())
     }
 
@@ -1114,7 +1349,7 @@ mod tests {
                 vec![0, 1],
                 2,
                 PooledRounds::default(),
-                keep_shape(),
+                layout(),
                 &Device::Cpu,
             )?,
             owned: true,
@@ -1189,13 +1424,7 @@ mod tests {
             blocks: vec![6],
             ..Default::default()
         };
-        let h = SeqHits::new(
-            vec![0, 0, 1, NO_PIECE],
-            2,
-            pooled,
-            keep_shape(),
-            &Device::Cpu,
-        )?;
+        let h = SeqHits::new(vec![0, 0, 1, NO_PIECE], 2, pooled, layout(), &Device::Cpu)?;
         assert_eq!(
             h.take()?,
             PieceHits {
@@ -1207,8 +1436,11 @@ mod tests {
             }
         );
         {
-            let mut c = h.lock()?;
-            c.counts.counters = Tensor::from_vec(vec![3u32, 9, 2, 7, 4, 0], 6, &Device::Cpu)?;
+            let c = h.lock()?;
+            c.block
+                .as_ref()
+                .expect("held")
+                .write(c.layout.counters().0, &[3, 9, 2, 7, 4, 0])?;
         }
         let got = h.take()?;
         assert_eq!(
