@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::house::looks::follows_schedule;
 use crate::house::{Mode, Table};
 
 /// A mode, as it was set.
@@ -20,6 +21,10 @@ pub struct Set {
 pub struct House {
     /// The mode it is in; `None` until it is first set.
     now: Option<Set>,
+    /// Whether the television is being watched, as the stereo's source and
+    /// the television itself say (`house/screens.rs`).
+    #[serde(default)]
+    pub watched: bool,
     /// The mind's `house/<world>.yaml` — `None` for a world with no house.
     #[serde(skip)]
     table: Option<Table>,
@@ -43,6 +48,16 @@ impl House {
     /// The mode it is in.
     pub fn mode(&self) -> Option<Mode> {
         self.now.as_ref().map(|s| s.mode)
+    }
+
+    /// The mode the lights are lit for: watching while the television is
+    /// watched in a house otherwise on its schedule, else the mode it is in —
+    /// a house asleep, away or at a party is lit as that.
+    pub fn lit_mode(&self) -> Option<Mode> {
+        match self.watched && follows_schedule(self.mode()) {
+            true => Some(Mode::Watching),
+            false => self.mode(),
+        }
     }
 
     /// The house is now in `mode`, set by `by` at `at_ms`.
@@ -132,6 +147,27 @@ mod tests {
             )
         );
         assert_eq!(h.line("home/back-hall"), None);
+    }
+
+    /// **A watched television lights the house for watching**, and leaves it
+    /// asleep, away or at a party when it is.
+    #[test]
+    fn a_watched_television_lights_the_house_for_watching() {
+        let mut h = House::default();
+        assert_eq!(h.lit_mode(), None);
+        h.watched = true;
+        assert_eq!(h.lit_mode(), Some(Mode::Watching));
+        for (mode, lit) in [
+            (Mode::Home, Mode::Watching),
+            (Mode::Listening, Mode::Watching),
+            (Mode::Asleep, Mode::Asleep),
+            (Mode::Away, Mode::Away),
+            (Mode::Party, Mode::Party),
+        ] {
+            h.set(mode, "Zen", 1);
+            assert_eq!(h.lit_mode(), Some(lit));
+            assert_eq!(h.mode(), Some(mode), "the mode itself is not moved");
+        }
     }
 
     /// **A mode set is kept with who set it; the table is not saved**, being

@@ -10,6 +10,9 @@
 //!     - {device: stereo, act: input, source: tv}
 //!   away:
 //!     - {device: stereo, act: off}
+//! screens:
+//!   stream-box: {input: hdmi1, watching: true}
+//!   cd: {input: hdmi2}
 //! ```
 //!
 //! Each step is one act of the device's bridge, as a part linked to it offers
@@ -18,16 +21,20 @@
 //! `every` part of the room linked to one kind. The lights are not the
 //! table's: each mode names a look (`house/looks.yaml`, `super::looks`), so a
 //! step for every WiZ bulb is refused. A mode the file does not list has no
-//! device steps: it still opens or closes the decks. The file is refused
+//! device steps: it still opens or closes the decks. `screens` says which
+//! input of the television goes with each source of the stereo, and whether
+//! that is something watched ([`super::screens`]). The file is refused
 //! whole when one thing in it is wrong.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use effector_bridge::profile::receiver::input_name;
 use npc_map::schema::Where;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::mode::Mode;
+use super::screens::Screen;
 use crate::mind::files::MindFiles;
 
 /// The kind of device the house's lights are: never the table's to work.
@@ -73,6 +80,9 @@ pub struct Table {
     /// The room the devices stand in, `area/node`: where the mode is set from.
     pub room: String,
     pub modes: BTreeMap<Mode, Vec<Step>>,
+    /// What goes with each source of the stereo, by the name its status
+    /// shows: `Stream Box`.
+    pub screens: BTreeMap<String, Screen>,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +91,20 @@ struct File {
     room: String,
     #[serde(default)]
     modes: BTreeMap<String, Vec<StepFile>>,
+    #[serde(default)]
+    screens: BTreeMap<String, ScreenFile>,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScreenFile {
+    input: String,
+    #[serde(default)]
+    watching: bool,
+}
+
+/// The inputs of a television a screen may name.
+const INPUTS: [&str; 4] = ["hdmi1", "hdmi2", "hdmi3", "hdmi4"];
 
 #[derive(Deserialize)]
 struct StepFile {
@@ -151,9 +174,29 @@ pub fn parse(file: &str, yaml: &str) -> Result<Table, String> {
         }
         modes.insert(mode, out);
     }
+    let mut screens = BTreeMap::new();
+    for (source, s) in f.screens {
+        let shown = input_name(&source)
+            .ok_or_else(|| format!("{file}: the stereo has no source `{source}`"))?;
+        if !INPUTS.contains(&s.input.as_str()) {
+            return Err(format!(
+                "{file}: `{}` is no input of the television: one of {}",
+                s.input,
+                INPUTS.join(", ")
+            ));
+        }
+        screens.insert(
+            shown,
+            Screen {
+                input: s.input,
+                watching: s.watching,
+            },
+        );
+    }
     Ok(Table {
         room: f.room.trim().to_string(),
         modes,
+        screens,
     })
 }
 
@@ -203,6 +246,34 @@ modes:
     - {device: Chromecast, act: stop}
     - {every: cast, act: stop}
 ";
+
+    /// **The screens read by the source the stereo shows**; a source or an
+    /// input there is not refuses the file.
+    #[test]
+    fn the_screens_read_by_the_stereos_source() {
+        let of = |s: &str| parse("f", &format!("room: home/front-room\nscreens:\n  {s}\n"));
+        let t = of("stream-box: {input: hdmi1, watching: true}\n  cd: {input: hdmi2}").unwrap();
+        let screen = |input: &str, watching| Screen {
+            input: input.into(),
+            watching,
+        };
+        assert_eq!(
+            t.screens,
+            BTreeMap::from([
+                ("CD".to_string(), screen("hdmi2", false)),
+                ("Stream Box".to_string(), screen("hdmi1", true)),
+            ])
+        );
+        assert!(parse("f", TABLE).unwrap().screens.is_empty());
+        assert_eq!(
+            of("gramophone: {input: hdmi1}").unwrap_err(),
+            "f: the stereo has no source `gramophone`"
+        );
+        assert_eq!(
+            of("cd: {input: scart}").unwrap_err(),
+            "f: `scart` is no input of the television: one of hdmi1, hdmi2, hdmi3, hdmi4"
+        );
+    }
 
     /// **A table reads as its room and each mode's steps in order**, an
     /// act's arguments beside it; a mode it does not list has none.

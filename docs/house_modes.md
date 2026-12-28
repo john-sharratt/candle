@@ -111,6 +111,32 @@ modes:
     so a close waited out says it is closing, and an open waits for the old one to go.
   - Each wait ends inside the bus's 30 s.
 
+### 3.3 The television follows the stereo
+
+The stereo's source says what the family are at, so the television takes the picture that goes with
+it (decided 2026-12-28). The table's `screens` names the input for each source, and whether the
+source is something watched:
+
+```yaml
+screens:
+  stream-box: {input: hdmi1, watching: true}   # the Google TV
+  cd: {input: hdmi2}                           # the decks, and their visuals
+```
+
+The world's leaseholder reads the stereo every four seconds, and the television while the source is
+one the table names (`npcd/src/authority/house_screens.rs`, decided in `npcd/src/house/screens.rs`):
+
+- **The input is changed once**, when the source changes or the television comes on. A picture then
+  picked with the remote is kept until the source changes. A change the television did not take is
+  asked again.
+- **Neither device is turned on or off.** A daemon starting leaves the house as it finds it.
+- **The television is watched** while it is on and the source is a `watching` one. It is kept with the
+  world beside the mode, which it does not move, and the lights round the screen are dimmed for it
+  (`docs/house_lights.md` §4.4). One reading missed changes nothing: the television is off after
+  three.
+- A source not there, or an input that is not `hdmi1` to `hdmi4`, refuses the file. A table with no
+  `screens` leaves both devices alone.
+
 ## 4. BlackWorld is not reserved for the decks
 
 The decks hold nothing back on BlackWorld (decided 2026-12-02). Builds, deploys, trials, ingest and
@@ -160,7 +186,7 @@ rolled out or floored, so a missing `zenj` member blocks no rollout.
   `party` that only the house can say. Until they are written into `house/moon.yaml`, a party opens
   the decks and switches the stereo on, and the inputs are set by hand.
 - **A mode is what Zen last set.** A device changed by hand — the television turned on with its
-  remote — does not move the mode: nothing on the network reports it.
+  remote — does not move the mode, though a television watched is lit for (§3.3).
 - **Zen reads the mode where it sets it.** The front room's reading (`engine/survey.rs`) carries the
   house's line — the mode, what it is for, who set it — for the body that takes no orders, and for
   no other.

@@ -204,7 +204,7 @@ impl Runtime {
         let entries = hosted.with_sim(|s| s.lights.schedule.get_or_insert_with(seed).clone());
         let (mode, brighter_until, settings, fired) = hosted.sim(|s| {
             (
-                s.house.mode(),
+                s.house.lit_mode(),
                 s.lights.brighter_until,
                 s.lights.settings.clone(),
                 s.lights.fired.clone(),
