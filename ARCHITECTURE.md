@@ -198,7 +198,7 @@ RETRIEVAL / RESELECTION, per reprojection
    BDP scan of the probe vs. the resident gallery arena
      (provenance/gallery_arena/, candle-kernels/src/provenance/)
    → the knowledge base's three phases: phase locks, reverse
-     attention, forward attention (provenance/three_phase/)
+     attention, the model's own index (provenance/three_phase/)
    → each competition's scores as robust-z bands on the probe at hand
      (candle-conversation/src/normalization/)
    → belief update (provenance/gather.rs, belief.rs)
@@ -395,9 +395,9 @@ probes × 3 layers on the RTX PRO 5000. `bdp_v2_heads.cu` runs the per-head
 passes (phase 1's scaled reading, reverse attention), and `prov_lock_score.cu`
 the fused phase-lock score. Each is held to its CPU reference exactly
 (`sig_v2::gpu_scan_tests`); the ranking of a segment's cases is
-`bdp_vote.cuh`'s. `prov_forward_q2k.cu` is phase 3 on the card — questions'
-raw Q against sections' keys held as Q2_K pages beside the signature pages —
-and `prov_dedup_codes.cu` names each token's gallery dedup code
+`bdp_vote.cuh`'s. Phase 3 has no kernel of its own: it ranks the candidates'
+stored index keys with the shadow scan's (`qsa_shadow.cu`).
+`prov_dedup_codes.cu` names each token's gallery dedup code
 ([`docs/gallery_dedup.md`](docs/gallery_dedup.md)).
 
 ### 5.4 Scoring, normalization, and feeding selection
@@ -419,8 +419,8 @@ that `projection::Builder`/`resolver/mod.rs` reads on the *next* reprojection to
 decide which turns, sections, and tools are in-window. The knowledge base's
 files are chosen in three phases (`provenance/three_phase/`,
 [`docs/provenance_selection_v2.md`](docs/provenance_selection_v2.md) §5–§6): the
-phase lock shortlists, reverse attention cuts, and forward attention orders what
-the cut keeps into the budget.
+phase lock shortlists, reverse attention cuts, and what the model's own index
+chooses of the rest cuts again and orders them into the budget.
 
 ### 5.5 The immutable summary forest
 
@@ -515,7 +515,7 @@ knob.
 | `paged-latent/` | Latent (K≡V) attention for the sparse-latent MoE family (`latent_moe/`) |
 | `delta-net/` | DeltaNet decode-step, conv-step and fused prefill-scan kernels for the hybrid recurrent models |
 | `quantized/` | Native quantized matmul (GEMV/GEMM ladder, greedy decomposition), `impl/` and `loader/` subtrees |
-| `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `prov_lock_score.cu` (the fused phase-lock score), `prov_forward_q2k.cu` (phase 3's forward attention over Q2_K key pages), `prov_dedup_codes.cu` (the gallery dedup codes), shared `bdp_chunk.cuh`, `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
+| `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `prov_lock_score.cu` (the fused phase-lock score), `prov_dedup_codes.cu` (the gallery dedup codes), shared `bdp_chunk.cuh`, `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
 | `dit-attn/` | Dense INT8 tensor-core attention for the diffusion-transformer image model (`dit_attn_int8.cu`) |
 | `rope/` | The RoPE rung tables every paged attention kernel takes (`rope_table.cuh`) |
 | `sampling/` | The fused all-modifier sampling kernel |

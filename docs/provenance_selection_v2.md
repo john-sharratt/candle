@@ -32,8 +32,8 @@ decode tokens. Each run has four steps:
    These are joined into one ranking, on the host (§7).
 
    **As measured (hit maps §7.7–§7.8):** the lock shortlists, reverse attention cuts the
-   shortlist to a handful of files, and **phase 3**, forward attention over those on the card from
-   their stored keys requantized to Q2_K (§6.6, §9.11), orders them into the budget.
+   shortlist to a handful of files, and **phase 3**, what the model's own index chooses of those
+   (§6.6, §9.11), cuts them again and orders them into the budget.
 4. **Placement** (§8). The existing selector decides what enters the working set: a leaky belief
    (momentum at λ ≈ 0.5), a gate with hysteresis, and the group's budgets.
 
@@ -598,64 +598,24 @@ unmeasured. Measuring them is the first job once the version-2 signatures exist 
   (centroid or `sign(K)` popcount, 0.06–0.24% of keys read, no loss). It is a fallback because
   it reads the pool's K from disk.
 
-### 6.6 Phase 3: forward attention over what the cut keeps
+### 6.6 Phase 3: what the model's own index chooses of what the cut keeps
 
-Phase 2's cut leaves a handful of files a question (hit maps §7.7: 7–13). Phase 3 orders them for
-the projection's budget by **forward attention**: the question's raw Q attending to their stored
-keys. It is the best ranker measured — over every key of the depth-2 knowledge base it put the
-answer first on 14 of 16 (hit maps §7.1) — and here it reads only the survivors.
+Phase 2's cut leaves some files a question. Phase 3 cuts them again and orders them for the
+projection's budget by asking what the model itself would read of them. Its sparse attention
+keeps an index, one short key every 4 tokens, and a token's query chooses the blocks it reads by
+those keys. Every sealed section's index is on disk beside its K/V, because placing the section
+needs it, and the model's index queries for the question's last tokens are at hand when it has
+read the question. So phase 3 runs that choice over the candidates alone: how much of each
+section would be chosen, were the candidates all there was to read (§9.11).
 
-**Measured** (hit maps §7.8, 16 depth-2 questions, lock top 100 → reverse cut at lse ×4 τ 1.0 →
-forward): per-key ×16 on L43 + L47, the question's tokens averaged, puts the answer first on 12
-and within a 57,344-token budget on 15 of 16; the miss is the one the cut dropped. That was
-before the sweep: production reads per-key **×4** on L43 alone, the mean of the question's 3
-largest tokens (§9.10).
+**What it replaces.** Phase 3 was forward attention, the question's raw Q against the sections'
+stored keys at L43. On the depth-2 questions it was the best ranker measured (hit maps §7.1,
+§7.8), and it needed keys nothing else reads: they came off the log, were decoded and were
+quantized again for the card. With 32 conversations opening at once on BlackWorld that was 4 to
+9 s of the wait before the first word, against 12 to 73 ms for the kernel.
 
-**Where it runs: the card, over keys made resident for it (§9.11).** Production reads one layer,
-L43, its keys requantized to Q2_K and held beside the signatures. The host path below reads the
-stored keys at every signed layer where they lie; it is the offline harnesses' reference
-(`provenance_gates lock-reverse`, `qk-bench`, `requant`), the measurements below are its own, and
-it is what established that one Q2_K layer suffices.
-
-**From the stored codes, a chunk at a time in cache.** A quantized K band is channel-oriented: a
-32-element block per rank holds that rank's 32 tokens under one scale `d_r` (and a minimum `m_r`
-where the format has one), and the band carries an outer scale `s`, so a key is
-`k[t, r] = (d_r · c[r, t] + m_r) / s`. A chunk holds `head_dim × 32` codes a head; the queries
-against it number `n_q × head_dim`, and phase 3 brings every question that keeps a section to it
-at once (~170 query tokens a chunk on the 16 questions). So the scales go into the codes, not
-the queries. Each block's 32 codes are widened with `d_r`, `m_r` and `1/s` straight into a
-`[dim][token]` tile of the head's keys, each row laid at the dim the chunk's palette map gives
-it. The queries, in the dims K was stored in, are multiplied against the tile as they lie: no copy,
-no reorder, no per-chunk weights. The tile is 32 KB at 256 dims and stays in L1 while every query
-passes over it. No section's keys are ever laid out. `candle_nn::kv_cache::cold_key_logits_into`
-does this for Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0 and reads any other band through its codec. It
-runs eight queries a block with fused multiply-adds on AVX-512 and two on AVX2 + FMA, the whole
-call compiled for each and chosen once a call. Both sum over the dims in the same order with the
-same rounding, so the three dev machines give the same bits. It equals `decode_cold_keys` dotted
-with the queries to float rounding (`cold_logits.rs`'s tests: the five formats under palette maps
-and outer scales, an exact Q8_0 case to the last bit, and every block size against one query at a
-time bit for bit).
-
-Folding the scale into the query instead, `q · k_t = Σ_r (q_r · d_r / s) · c[r, t] + Σ_r q_r ·
-m_r / s`, was measured first. It costs the queries' reorder into each chunk's palette order and a
-per-band weight pass, both `n_q × head_dim` a chunk. With many queries a chunk those passes were
-half the logits' time; the tile is `head_dim × 32` whatever `n_q` is.
-
-Measured on BlackWorld (`provenance_gates qk-bench`, Ryzen 9 9950X3D), the depth-2 pool (2.99 M
-tokens) at L43 and L47, both heads:
-- every K band there is widened from its bytes (1,499,376 of 1,499,376);
-- reading the keys from the log: 3.3 s for the whole pool;
-- **one question (39 tokens) against every key: 0.31 s direct, 2.74 s decoded**;
-- **617 query tokens at once: 4.05 s direct, 10.47 s decoded.** The direct path now passes the
-  decoded float GEMM batched as well;
-- the two paths' logits agree on the 40 sections compared, and phase 3 run on the direct path
-  ranks the 16 questions exactly as it does decoded (hit maps §7.8).
-
-**Sections, not files.** A file costs its whole length today, so a large survivor — `zenj.md`
-264 K tokens, `unbounded_agents.md` 105 K — is read whole and placed whole or not at all, and a
-large wrong file ranked just above the answer can take the budget's room (hit maps §7.8, e06 at
-32 K). Phase 3 reads the sections phase 2 ranked high and places sections in its order until the
-budget is full.
+**Its answers are not yet measured.** The weights and the cut (§9.10) are settings to sweep, not
+swept ones, and forward attention's figures do not carry over.
 
 **What the cut cost once the range was filled by section** (BlackWorld, 2026-12-27;
 `candle-conversation/examples/experience_arms`, `--cut`). The cut was tuned at openings, under a
@@ -697,8 +657,9 @@ and no device-side ranking. The host reads back each phase's raw readings and co
 - **the cut**: the reverse score and phase 1's joined score, each standardised over the
   shortlist, the joined weighted 0.5, the sum standardised again and cut at 0
   (`formulas::cut_scores`);
-- **the order**: the forward score, plus the cut score weighted 0.5, less the file's size (its
-  tokens' log) weighted 0.5, each standardised over the kept files (`formulas::order_scores`);
+- **the order**: the index score, plus the cut score weighted 0.5, less the file's size (its
+  tokens' log) weighted 0.5, each standardised over the kept files, the sum standardised again
+  and cut at 0 (`formulas::order_scores`);
 - **the fill**: sections placed in that order, in rounds, into the budget
   (`formulas::fill_sections`).
 
@@ -1026,11 +987,12 @@ about three placements, so a difference of one or two between neighbouring setti
 |---|---|
 | 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
 | 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist; **joined with phase 1's score** (its z across the shortlist, weighted **0.5**), the sum's z **cut at τ 0** |
-| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; sections placed in that order into **180,224 tokens** (`formulas::BUDGET`: what is left of the range's 360,448 past the seed's half) **in rounds: each file its best section not yet placed that fits**, a typed file's within its type's **`max_share`** of the budget |
+| 3 | the model's index over the survivors (§6.6, §9.11): the share of a section's blocks chosen, a file its best section; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors, the sum's z **cut at τ 0** (`formulas::ORDER_TAU`); a question the model kept no index queries of is ordered by the cut score less the size; sections placed in that order into **180,224 tokens** (`formulas::BUDGET`: what is left of the range's 360,448 past the seed's half) **in rounds: each file its best section not yet placed that fits**, a typed file's within its type's **`max_share`** of the budget |
 
 **The sweep's budget was 57,344 tokens.** Every table and count in this section was measured
 placing into 57,344, the budget production had when the formulas were swept; production now
-places into 180,224, and no figure here was re-measured at it.
+places into 180,224, and no figure here was re-measured at it. They were measured with forward
+attention as phase 3 as well; the index's order, its two weights and its cut have not been swept.
 
 **Phase 1's best goes first.** Under the settings above phase 3 ordered a file phase 1 ranked
 first past the budget's reach for 4 of the battery's 128 (d11, d19, t30, a18), and phase 2 cut
@@ -1064,8 +1026,9 @@ one dump; phase 3 now reads only what the cut keeps (below), so a sweep of the c
 under each setting.
 Live on the battery it shortlisted an answer for 93, kept one for 87 and placed one for 73.
 
-**Phase 3 orders on the same evidence, and on size.** With the cut keeping 72 and 88, phase 3
-placed 65 and 74. Its order was swept with the cut score joined to the forward score (weights 0,
+**Phase 3 orders on the same evidence, and on size.** This was swept with forward attention as
+phase 3; the index joins the same two terms at the same weights. With the cut keeping 72 and 88,
+phase 3 placed 65 and 74. Its order was swept with the cut score joined to the forward score (weights 0,
 0.25, 0.5, 1, 2) and the file's size, its tokens' log, taken from it (0, 0.25, 0.5, 1), each
 standardised over the kept files (`formulas::order_scores`), against every forward temperature,
 reading and lock reserve, phases 1 and 2 and the budget at production's:
@@ -1087,13 +1050,13 @@ one for 88 and placed one for 80.
 heading and with the cut marker where more of the file follows (`files::render`), so the files
 set takes any of a file's sections without the rest. The budget is filled in rounds over phase
 3's order (`formulas::fill_sections`): each file in order gives the best of its sections not yet
-placed, by their own forward scores, that fits in what is left, until a round places nothing.
+placed, by their own index scores, that fits in what is left, until a round places nothing.
 Every kept file is read by its best section before any is read by its second, so a large file
 early in the order cannot drown the files after it. The placed sections go to the files set
 files in placing order, each file's in line order (`three_phase::chosen`), a pool section named
 to the files set by its member name (`files::names::chunk_name`).
 
-Six fills were swept over phase 3's order (`provenance_gates sweep`, `fills.rs`): whole files
+Six fills were swept over forward attention's order (`provenance_gates sweep`, `fills.rs`): whole files
 only; every file that fits whole and then the best sections of those passed over; a per-file
 cap of 2,048 to 16,384 tokens and then the rest; a geometric share of the budget per rank; every
 section ranked together by its forward score plus its file's order score weighted 0 to 8; and
@@ -1169,17 +1132,15 @@ is made resident in the gallery for it.
   questions run in groups whose accumulators stay within 16 M elements (about 16 questions),
   phases 2 and 3 a group at a time.
 - Phase 3: on the card (§9.11), over **the sections of each question's files the cut keeps**, and
-  of phase 1's best `lock_reserve` and `cut_spares` (`place::phase3_files`) — every file placement reads a forward
-  score of, and no other, so placement is what it would be were every shortlisted section read.
-  Each section's L43 K pages come from the host's cache, or from its stored K chunk records of
-  L43, read as `vfs_events` and `blob` read (the owner makes one short call to say where they
-  are, the reads run on the caller's thread through the sealed reader, and the owner reads only
-  what maintenance moved in between), decoded and quantized to Q2_K, and staged for the launch.
-  One launch takes every (question, section) pair of a group.
+  of phase 1's best `lock_reserve` and `cut_spares` (`place::phase3_files`). A question's budget
+  of blocks is shared by the sections it is offered, so a section's reading depends on which
+  others were read with it. Each section's index page comes from the index page cache, or from
+  the log into it, where placing the section finds it again. A launch takes one layer, every
+  question of a group in it.
 
 **Why selection holds so little on the card.** The three phases first read the gallery as the
 scan route had not: phase 1 made the whole knowledge base resident at every token, phases 2 and 3
-widened every shortlisted section to every token, and phase 3's K pages lived with their turns.
+widened every shortlisted section to every token, and the pages phase 3 read lived with their turns.
 Keeps only widen, and a calibration run's first reading scans the whole knowledge base, so no
 turn was ever idle long enough to be given up: on WhiteWorld (2026-12-16) 19,645 knowledge-base
 turns held 11.65 GB, 593 KB a turn, against 208 KB a turn when the same turns were read at two
@@ -1194,11 +1155,9 @@ card only their launch's pages, only while they run.
 - phase 2: for every section of its shortlist, at each of its keys and each layer-head, the
   largest logit and the log-sum-exp at the 5 temperatures, and the section's token count;
 - phase 3: for every section of the files its cut keeps and its reserve (`place::phase3_files`
-  under the probe's dials), at each of its query tokens and each layer-head, the largest logit
-  and the log-sum-exp at the 5 temperatures, and the section's token count — L43's two heads
-  filled from the card, the other layer-heads empty (the host reference over every signed layer
-  is `provenance_gates lock-reverse`). A dial that changes the cut or the reserve reads no forward
-  score for a file the probe's dials did not keep, so it is swept by probing under it;
+  under the probe's dials), the blocks chosen of it and the blocks offered. A dial that changes
+  the cut or the reserve changes what each section was read among, so it is swept by probing
+  under it; the weights, the size and phase 3's own cut are computations over one dump;
 - what production placed, file by file, with its tokens.
 
 A file's figures are its sections' merged (a log-sum-exp of log-sum-exps, a max of maxes), so a
@@ -1216,98 +1175,42 @@ selection-probe` asks for one and writes it to a file.
 (§5.6), the reverse passes over resident turns to the CPU's `reverse_logit` (the largest logit
 to the bit, the exp-sums to 10⁻⁴, `gallery_arena::tests_reverse`). Phase 2's int8 keys against
 the float keys of the host path are compared end to end: `provenance_gates lock-reverse` runs
-the three phases on the host from the same questions' captures, and its cut and placement are
-set beside `evaluate`'s.
+the first two on the host from the same questions' captures, and its cut is set beside
+`evaluate`'s. Phase 3's launch is held to a host ranking of the same keys
+(`gallery_arena::tests_index_scan`).
 
-### 9.11 Phase 3 on the card: Q2_K keys beside the signatures
+### 9.11 Phase 3 on the card: the candidates' index keys under the shadow scan
 
-Phase 3 reads one layer, **L43**, its K requantized to **Q2_K** (hit maps §7.9: one late layer
-places every answer phase 3 can reach, and Q2_K places them as the stored keys do, at a
-temperature of ×8 rather than ×16). That was the setting before the sweep of §10.1; production
-reads at **×4** (`formulas::FORWARD_TEMP`, §9.10).
+**The queries.** While the model reads a question, its wave keeps the index queries of the last
+rows it read at three sampled attention layers (`SeqHits::kept`), at most 64 a layer. A query is
+rotated at its own position and stored keys have none, so the host turns the queries back first
+(`qwen4exp::unrotate`), and both sides meet un-rotated. Every section is then ranked from the
+same place, whatever its order.
 
-**The K pages.** A section phase 3 reads has, for the launch, a run of K pages, one a 32 tokens:
-K page `i` holds the L43 K of tokens `32 i ..`, `[head][token]` of one Q2_K block (256 values,
-84 B: 16 scale bytes, 64 code bytes, `d`, `dmin`) — **5,376 B a page, fixed**, a partial last
-page zero past its tokens. They are **staged for the launch** (`gallery_arena::staged`): copied
-into the launch's own carve of the wave thread's transient tier with its partials, read, and
-given back when it returns. The gallery holds none, so phase 3 costs the card the pages of the
-sections it reads only while it reads them; past 256 MB of pages a launch runs a chunk of whole
-sections at a time, each pair's answer its own (`gallery_arena::tests_forward`: a pair reads the
-same staged among few turns as among all).
+**The keys.** A section's index page holds, for every attention layer, a key every 4 tokens: 4
+heads of 128 channels, 8-bit codes with their scales. `ManagedModel` names where a layer's codes
+and scales lie in a page (`three_phase::index_reading::layer_keys`), and the asking thread lays
+the candidates' keys for the three layers end to end (`IndexStage::lay`). Nothing is decoded or
+quantized. The pages come through the index page cache (`Conversation::read_index_page`), so a
+page read to choose a section is in memory when the section is placed.
 
-**Where the K comes from.** The stored chunks hold K in their own formats, so a section's L43 K is
-read from the log (`Conversation::read_stored_chunks`, off the log's owner), decoded, quantized
-to Q2_K per (token, head) row and laid as K pages on the host (`three_phase::kstrip`). The bytes
-are kept in a host cache (`three_phase::kstrip_cache`, 2 GiB, least recently used out) keyed by
-the section's stream and its signature window's fingerprint, and staged from there for each
-launch that reads the section.
+**The launch.** The kernel is the shadow scan's, `run_qsa_shadow` (`qsa_shadow.cu`), unchanged. A
+question is a span, its candidates' keys one window as wide as all of them, and each section a
+piece. The launch names no rotated channel and no cut, and reads for a budget of 2,048 tokens,
+the model's own: each query's best 512 blocks are *hits*, counted to the section they fall in.
+One launch takes a layer. The keys lie in the launch's own carve of the wave thread's transient
+tier and go when it returns.
 
-Building them, over 400 sections spread through the knowledge base (854,531 tokens, 26,896
-records, 512 MiB; `provenance_gates kstrip-bench` on BlackWorld, 32 threads):
+**The reading.** A section's rate is its hits over the blocks it offered, summed over the
+queries and layers (`IndexReading::rate`), and a file's is its best section's. §9.10 joins it to
+the cut score and the size, cuts and orders. Files whose joined scores differ by rounding alone
+stay level.
 
-- **The reads.** A section's records lie end to end, so they are read together, one open a
-  segment and one read a run (`SealedReader::read_records`): 0.29 s, against 1.41 s with an
-  open and a read a record.
-- **The quantizing.** The encoder's scale search runs eight groups of 16 values at once, each
-  group's sums in its own order, so its bytes are the portable loop's
-  (`k_quants::q2_k_encode`): 0.80 µs a row on one thread, against 5.19. Decoding the records is
-  0.52 µs a row and gathering them 0.14.
-- **The build after the read**, a section a thread: 0.69 s, against 0.76 s. It does not scale
-  with the threads, so the faster encoder shows in the processor time it takes rather than in
-  the wait.
-
-**The kernel** (`prov_forward_q2k.cu`): one launch for every (question, section) pair, the pairs
-cut into segments of at most 32 pages. A CTA takes one segment and one head; each of its warps
-takes 16 of the question's query rows and works alone.
-
-- **The logits on the codes.** A Q2_K value of scale group `g` (16 values) is
-  `d (s_g & 15) c − dmin (s_g >> 4)`, so `q · k = Σ_g d (s_g & 15) Σ_{l∈g} q_l c_l −
-  Σ_g dmin (s_g >> 4) S_g`, `S_g` the query's group sum. The tensor cores take each group's
-  `Σ q c` as one `mma.m16n8k16` k-step (f16 operands, f32 accumulation), and each product is
-  scaled by its token's `d (s & 15)` less its dmin term in f32 as it is added. The codes go in
-  exactly: the half bit pattern `c` is the subnormal `c · 2⁻²⁴`, so two bytes are spread to a
-  half2 and masked, no conversion, and the 2²⁴ is folded into the scale. Nothing of K is
-  rounded but its own quantisation; **the query is rounded to half**, which moves a logit by at
-  most `2⁻¹¹ Σ |q| |k|` scaled — about 10⁻³ logits at the magnitudes measured.
-- **Registers carry the work.** A warp's 16 query rows are its MMA A fragments, loaded once; a
-  lane's code bytes for a token are the same for every group of one byte column, only the
-  shift differing; a row's 32 logits of a page lie across a quad's four lanes, so the softmax
-  reads the accumulators where they are. Shared memory holds a warp's page scales and row group
-  sums, and its next page slice, copied in by `cp.async` while the current one is read.
-- **The temperatures are fixed, ×1, ×2, ×4, ×8, ×16**: one exponential a logit, squared for
-  each next temperature.
-- Each CTA writes its segment's partial — the largest scaled logit and a sum a temperature for
-  each (row, head) — and the host merges a pair's segments by log-sum-exp. The page table is a
-  flat list of K page addresses with each segment's first entry and page count, so the work
-  scales with the pages read and nothing else.
-
-**Measured** (`microbench/prov_forward_bench.cu`, BlackWorld sm_120, 16 questions × 40 query rows
-× 50 sections × 8,192 tokens, 6,400 segments): **3.87 ms**, 1.70 G pair-tokens/s, 35 T MAC/s,
-every sampled log-sum-exp within 1.2·10⁻³ logits of the host's. The steps that got it there:
-
-| Version | ms |
-|---|---|
-| scalar, K widened per value | 222 |
-| WMMA on K widened to half (3.4·10⁻³ off: K rounded) | 6.9 |
-| `mma` on the codes, query in two halves, 64 rows a CTA in shared memory | 30 |
-| registers: A fragments and accumulators, query in one half | 15.8 |
-| codes as half subnormals, no conversion | 7.4 |
-| `cp.async` double-buffered page slices | 6.2 |
-| dynamic shared memory, exponentials by squaring, groups outermost | 5.2 |
-| 168 registers a thread: three CTAs an SM | 3.73 |
-| the group sums from the half query, so the bound holds exactly | **3.87** |
-
-At four CTAs an SM (128 registers) the spills cost more than the occupancy gains (4.7 ms). 12
-rows a question take 1.4 ms, 128 rows 10.5 ms.
-
-**On the battery** (hit maps §7.9): the 16 depth-2 questions, 710 sections and 3.07 M tokens read
-by phase 3. With every K page already built and on the card, phase 3 took 0.29 s against the
-host path's 0.5 s; staging a launch's pages adds their copy over the bus (5.4 MB for 16 sections
-of 2,000 tokens, under a millisecond at the 3090's 12 GB/s). A cold first call takes 6.4 s,
-almost all of it reading the keys off the log and quantizing them. At the ×8 it was measured
-under, before the sweep moved production to ×4, it placed 14 of 16, as on the host, and the
-figures equal the host requant harness's for Q2_K at ×8.
+**The checks.** The launch's counts equal a host ranking of the same keys
+(`gallery_arena::tests_index_scan`), the formulas and the placement are held to worked figures
+(`three_phase::{formulas,place}`), and the first reading's log line gives the pass's times
+(`index_ms`, `index_read_ms`, `index_lay_ms`, `index_card_ms`) and the sections it read
+(`index_sections`).
 
 ## 10. Measuring and sweeping
 
