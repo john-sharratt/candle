@@ -9,7 +9,9 @@
 //! the night walks its ranking, from the rank its pace wants, taste and
 //! balance, requests, the priority `songs.yaml` gives it, how many published
 //! NYE sets played it, and likeness to
-//! what is landing now. The top entries go to Zen.
+//! what is landing now; and a song of another colour is let in off the pace
+//! once the night has played one colour for long ([`Spice`]). The top entries
+//! go to Zen.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,7 +20,7 @@ use serde::Serialize;
 use super::ambience::tagged;
 use super::budget::Budget;
 use super::transition::{tempo_gap, NUDGED};
-use crate::ascent::{Priority, Ranking};
+use crate::ascent::{Priority, Ranking, Spice};
 use crate::music::{Profile, TrackId};
 use crate::plan::Style;
 
@@ -90,6 +92,10 @@ const ANTHEM_SETS: u32 = 6;
 /// What opening a special method on the playing track is worth at its best
 /// (`Night::shortlist`): it settles between songs that fit alike.
 pub const W_TRICK: f32 = 0.08;
+/// What a change of colour is worth beyond standing on the pace, once it is
+/// wholly due: with it one that mixes leads the list by the fifth song of a
+/// colour.
+const W_SPICE: f32 = 0.15;
 /// The bonus for a track every person likes.
 const BOTH: f32 = 0.08;
 
@@ -119,6 +125,8 @@ pub struct Moment<'a> {
     /// The ranking the night walks now, and the rank its pace wants; none
     /// while the night follows the curve.
     pub pace: Option<Paced<'a>>,
+    /// How the night's colours have run, while a change is allowed.
+    pub spice: Option<Spice>,
     /// Whether the playing track came in on a tempo leap from the one
     /// before it.
     pub leapt: bool,
@@ -170,6 +178,14 @@ impl<'a> Paced<'a> {
         W_STEP * (step - STEP_FREE).max(0.0) / (MOOD_STEP - STEP_FREE)
     }
 
+    /// Whether the night goes on from `c` as from a song of its own part:
+    /// its energy is within a step of the [`level`](Self::level) there. From
+    /// a softer one no song of that part could follow.
+    fn holds(&self, c: &Profile) -> bool {
+        self.level
+            .is_none_or(|l| (c.energy - l).abs() <= RANKED_RISE)
+    }
+
     /// How near `c` is to the pace's want: 1 on it, 0 [`PACE_SPAN`] ranks
     /// off, −1 from twice that, so no song however well it mixes is taken
     /// from far along the night; `None` when the ranking does not hold it.
@@ -198,6 +214,8 @@ pub struct Scored {
     pub wanted: f32,
     /// How well known it is, `0..=1`, while the night walks its ranking.
     pub known: f32,
+    /// How welcome it is as a change of colour, `0..=1`; 0 when it is none.
+    pub spice: f32,
     /// The special method it opens on the playing track (`method`), if one.
     pub trick: Option<Style>,
     /// The way it would be mixed in: that special method, or the ordinary one
@@ -338,10 +356,21 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         None => (1.0, 1.0, 0.0),
     };
     let energy = 1.0 - (c.energy - m.target).abs();
+    // A change of colour must still ride, a great mix coming first, and
+    // leave the night where it was.
+    let spice = m
+        .spice
+        .zip(m.pace)
+        .filter(|(_, p)| tempo > 0.0 && p.holds(c))
+        .and_then(|(s, p)| Some(s.welcome(p.ranking.get(p.ranking.rank_of(c)?)?)))
+        .unwrap_or(0.0);
     // A song asked for is not held against the pace: the room outweighs it.
     let asked = m.requests.contains_key(&c.id);
     let fit = m.pace.and_then(|p| p.fit(c));
     let (pace, w_mood) = match fit.map(|f| if asked { f.max(0.0) } else { f }) {
+        // A change is as good as on the pace, and its step in energy is part
+        // of the change.
+        Some(fit) if spice > fit.max(0.0) => (spice, W_PACE * spice),
         Some(fit) => {
             let step = m.pace.map_or(0.0, |p| p.step(c, m.after));
             (fit, W_PACE * fit - step)
@@ -382,6 +411,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         + W_REQUEST * request
         + W_OWED * owed
         + W_LIKE_NOW * like_now
+        + W_SPICE * spice
         + (W_WANTED * wanted).max(W_KNOWN * known);
     Some(Scored {
         id: c.id.clone(),
@@ -396,6 +426,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         like_now,
         wanted,
         known,
+        spice,
         trick: None,
         mix: None,
     })
@@ -532,6 +563,7 @@ mod tests {
                 landing: 0.5,
                 wishes: None,
                 pace: None,
+                spice: None,
                 leapt: false,
                 cut: false,
             }
@@ -596,6 +628,30 @@ mod tests {
             ids(shortlist(&[far, unranked, near], &paced, 8)),
             ["r350", "r377"]
         );
+    }
+
+    /// **After a run of trance a song of another colour that rides leads the
+    /// list**, far from the pace as it is; one too far in tempo does not, nor
+    /// does any before the run is long.
+    #[test]
+    fn a_change_of_colour_leads_after_a_run() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let now = ranked(&r, 412, 130.0, "9A", 0.8);
+        let next = ranked(&r, 414, 130.0, "9A", 0.8);
+        let rnb = ranked(&r, 52, 130.0, "9A", 0.65);
+        let slow = ranked(&r, 53, 96.0, "9A", 0.65);
+        let w = World::new();
+        let after = |played: &[u32]| {
+            let m = Moment {
+                pace: Some(Paced::new(&r, 414, &[])),
+                spice: Spice::after(&r, played),
+                ..w.moment(&now, 0.8)
+            };
+            let list = shortlist(&[next.clone(), rnb.clone(), slow.clone()], &m, 8);
+            list.into_iter().map(|s| s.id.0).collect::<Vec<_>>()
+        };
+        assert_eq!(after(&[411, 412])[0], "r414");
+        assert_eq!(after(&[408, 409, 410, 411, 412]), ["r52", "r414", "r53"]);
     }
 
     /// **A high-priority song leads its neighbours, but not the walk**: it

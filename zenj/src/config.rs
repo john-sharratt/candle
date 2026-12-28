@@ -120,6 +120,9 @@ pub struct ScreensCfg {
     /// The scenes' list, `zenj/kb/nye/scenes.tsv`: the presets fit to be
     /// shown, and what each looks like.
     pub list: PathBuf,
+    /// The names of those that draw a thing one could name,
+    /// `zenj/kb/nye/figures.txt`: the screens lean to them.
+    pub figures: PathBuf,
     /// The pictures some of them draw with, by name.
     pub textures: PathBuf,
     pub outputs: Vec<ScreenCfg>,

@@ -3,7 +3,7 @@
 //! countdown, which takes the whole screen from 23:59:00 and says the new
 //! year for a minute after.
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike, Local};
 
 use crate::hands::Holder;
 use crate::live::Live;
@@ -20,20 +20,25 @@ pub const BACK_S: u64 = 15;
 pub enum Overlay {
     /// Lines at the foot of the screen.
     Corner(Vec<String>),
-    /// One large line in the middle: the countdown.
-    Big(String),
+    /// The whole screen: the countdown's number or the new year, and the
+    /// seconds to midnight, less than nothing after it.
+    Midnight { words: String, to_s: f32 },
 }
 
 /// The overlay for `l` at `now`, given midnight.
 pub fn overlay(l: &Live, now: DateTime<Local>, midnight: DateTime<Local>) -> Overlay {
     let to = (midnight - now).num_milliseconds();
+    let big = |words: String| Overlay::Midnight {
+        words,
+        to_s: to as f32 / 1000.0,
+    };
     if to > 0 && to <= COUNTDOWN_S * 1000 {
         // Whole seconds, rounded up: "1" until the instant it is midnight.
         let s = (to + 999) / 1000;
-        return Overlay::Big(s.to_string());
+        return big(s.to_string());
     }
     if to <= 0 && -to < AFTER_S * 1000 {
-        return Overlay::Big("Happy New Year!".into());
+        return big(format!("HAPPY\nNEW YEAR\n{}", midnight.year()));
     }
     let mut lines = Vec::new();
     if let Some(d) = l.decks.iter().find(|d| d.on_air && !d.title.is_empty()) {
@@ -144,11 +149,15 @@ mod tests {
         let l = Live::default();
         let at = |ms: i64| overlay(&l, midnight() - Duration::milliseconds(ms), midnight());
         assert_eq!(at(61_000), Overlay::Corner(vec![]));
-        assert_eq!(at(60_000), Overlay::Big("60".into()));
-        assert_eq!(at(9_500), Overlay::Big("10".into()));
-        assert_eq!(at(1), Overlay::Big("1".into()));
-        assert_eq!(at(0), Overlay::Big("Happy New Year!".into()));
-        assert_eq!(at(-59_999), Overlay::Big("Happy New Year!".into()));
+        let up = |words: &str, to_s| Overlay::Midnight {
+            words: words.into(),
+            to_s,
+        };
+        assert_eq!(at(60_000), up("60", 60.0));
+        assert_eq!(at(9_500), up("10", 9.5));
+        assert_eq!(at(1), up("1", 0.001));
+        assert_eq!(at(0), up("HAPPY\nNEW YEAR\n2027", 0.0));
+        assert_eq!(at(-59_999), up("HAPPY\nNEW YEAR\n2027", -59.999));
         assert_eq!(at(-60_000), Overlay::Corner(vec![]));
     }
 }

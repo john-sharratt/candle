@@ -4,7 +4,7 @@
 //! packs' folder and its look. One not in the list is not shown: it is black,
 //! or stands still, or is too slow, or nobody has looked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -62,6 +62,8 @@ pub struct Scene {
     /// `Dancer` or `Hypnotic`.
     pub family: String,
     pub look: Look,
+    /// Whether it draws a thing one could name ([`super::figure`]).
+    pub figure: bool,
     /// How lively it is among the others, `0..=1`: its place by its motion,
     /// its pulse and its light, the half that is motion.
     pub lively: f32,
@@ -79,8 +81,10 @@ fn places(v: &[f32]) -> Vec<f32> {
     out
 }
 
-/// The scenes in `list`, the text of the scenes' list, that are under `dir`.
-pub fn scenes(dir: &Path, list: &str) -> Vec<Scene> {
+/// The scenes in `list`, the text of the scenes' list, that are under `dir`;
+/// `figures` the names of those that draw a thing, a line each.
+pub fn scenes(dir: &Path, list: &str, figures: &str) -> Vec<Scene> {
+    let figures: BTreeSet<&str> = figures.lines().collect();
     let looks: BTreeMap<&str, Look> = list
         .lines()
         .filter_map(|l| l.split_once('\t'))
@@ -96,6 +100,7 @@ pub fn scenes(dir: &Path, list: &str) -> Vec<Scene> {
                 path,
                 family,
                 look,
+                figure: figures.contains(name.as_str()),
                 lively: 0.0,
             })
         })
@@ -143,14 +148,16 @@ mod tests {
         assert_eq!(all, ["pack/Dancer/a.milk", "pack/Dancer/b.MILK"]);
         let of = |names: &[&str]| {
             let l = names.iter().map(|n| (n.to_string(), look(0.3, 0.05, 0.4)));
-            scenes(dir.path(), &written(&l.collect()))
+            scenes(dir.path(), &written(&l.collect()), "pack/Dancer/b.MILK\n")
         };
         let got = of(&["pack/Dancer/b.MILK", "pack/Dancer/gone.milk"]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].family, "Dancer");
+        assert!(got[0].figure);
+        assert!(!of(&["pack/Dancer/a.milk"])[0].figure);
         assert_eq!(got[0].look, look(0.3, 0.05, 0.4));
         assert!(of(&[]).is_empty());
-        assert!(scenes(&dir.path().join("none"), "").is_empty());
+        assert!(scenes(&dir.path().join("none"), "", "").is_empty());
     }
 
     /// **The liveliest moves most, strikes hardest and shines brightest**, and
@@ -168,7 +175,7 @@ mod tests {
             fs::write(dir.path().join(format!("p/F/{n}.milk")), "").unwrap();
             list.insert(format!("p/F/{n}.milk"), l);
         }
-        let got = scenes(dir.path(), &written(&list));
+        let got = scenes(dir.path(), &written(&list), "");
         let lively: Vec<f32> = got.iter().map(|s| s.lively).collect();
         assert_eq!(lively, [1.0, 0.0, 0.5]);
     }

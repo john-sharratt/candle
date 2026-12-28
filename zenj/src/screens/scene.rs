@@ -220,6 +220,7 @@ mod tests {
                 path: format!("{i}.milk").into(),
                 family: "Dancer".into(),
                 look: Look::default(),
+                figure: false,
                 lively: i as f32 / n as f32,
             })
             .collect()

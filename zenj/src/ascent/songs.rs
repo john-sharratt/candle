@@ -28,6 +28,14 @@ pub enum Priority {
     High,
 }
 
+/// What a song is besides its stage of the night.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum Flavour {
+    /// Vietnamese pop, whatever stage its remix belongs in.
+    #[serde(rename = "v-pop")]
+    VPop,
+}
+
 /// One song's line.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +65,8 @@ pub struct Song {
     pub people: Vec<String>,
     #[serde(default)]
     pub priority: Priority,
+    #[serde(default)]
+    pub flavour: Option<Flavour>,
     /// What Zen should know when it chooses.
     #[serde(default)]
     pub notes: Option<String>,
@@ -131,7 +141,7 @@ mod tests {
     #[test]
     fn a_line_is_read_whole() {
         let songs = parse(
-            "- {song: \"A, B – C\", id: x1, stage: hip hop, bpm: 104.5, key: 11A, energy: 0.75, voice: vocal, singalong: true, for: [yen, john], priority: high, notes: \"Loud.\"}\n\
+            "- {song: \"A, B – C\", id: x1, stage: hip hop, bpm: 104.5, key: 11A, energy: 0.75, voice: vocal, singalong: true, for: [yen, john], priority: high, flavour: v-pop, notes: \"Loud.\"}\n\
              - {song: \"D – E\"}\n",
         )
         .unwrap();
@@ -147,6 +157,7 @@ mod tests {
                 voice: Some(Voice::Vocal),
                 singalong: true,
                 people: vec!["yen".into(), "john".into()],
+                flavour: Some(Flavour::VPop),
                 priority: Priority::High,
                 notes: Some("Loud.".into()),
             }

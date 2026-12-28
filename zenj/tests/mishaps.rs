@@ -144,7 +144,7 @@ fn spotify_giving_nothing_is_ridden_out() {
 #[test]
 fn a_track_played_out_is_followed_cold() {
     // Before the next has reached its deck.
-    let befalls = || at(21, 9, 42);
+    let befalls = || at(21, 9, 2);
     let o = nye(
         3,
         at(21, 0, 0),

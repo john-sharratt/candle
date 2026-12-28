@@ -30,7 +30,7 @@ use super::shortlist::{
 use super::transition::{early_out, tempo_gap, Pair, LAY_IN, LEAD};
 use crate::ascent::pace::minutes;
 use crate::ascent::saved::saved;
-use crate::ascent::{pace, Ranked, Ranking};
+use crate::ascent::{pace, stands, Ranked, Ranking, Spice};
 use crate::deck::players::Song;
 use crate::deck::Snapshot;
 use crate::library::matching::{normal, same_song};
@@ -88,6 +88,12 @@ fn starts_for(t: &Profile, midnight: DateTime<Local>) -> DateTime<Local> {
     let run = f64::from(drop_beat(t).min(RUN_IN));
     midnight - Duration::milliseconds((run * t.grid.ms_per_beat()) as i64)
 }
+
+/// How long either side of midnight the night takes no change of colour.
+const SPICE_STOPS: Duration = Duration::minutes(15);
+/// How long before its end it takes none: a change holds the walk where it
+/// is, and the last of it is the way back to the music it opened with.
+const LAST_WALK: Duration = Duration::minutes(45);
 
 /// How many of the conversation's lines Zen is shown.
 pub const SAID_KEPT: usize = 8;
@@ -461,22 +467,41 @@ impl Night {
 
     /// The rank the track after the playing one should be near, when it
     /// plays at `when` and the night walks its ranking then: from the doors,
-    /// the night at the playing track's rank — or the last ranked one's, or,
-    /// with none played, where an even walk from the doors would be by then.
+    /// the night where what has played leaves it ([`stands`]), a change of
+    /// colour aside, or, with none played, where an even walk from the doors
+    /// would be by then.
     pub fn want(&self, when: DateTime<Local>) -> Option<u32> {
         let r = self.ranking.as_deref()?;
         if when < self.ambience.until {
             return None;
         }
-        let played = played_ranks(self, r);
-        let here = self
-            .playing()
-            .and_then(|p| r.rank_of(p))
-            .or_else(|| played.last().copied())
-            .unwrap_or_else(|| self.due_rank(when, r.shape().midnight));
+        let played = self.walked(r);
+        let here = stands(r, &played).unwrap_or_else(|| self.due_rank(when, r.shape().midnight));
         let done: HashSet<u32> = played.into_iter().chain([here]).collect();
         let now = minutes(when.hour(), when.minute());
         Some(pace(now, here, &done, r.shape()).want)
+    }
+
+    /// The ranks played so far in order, the playing one last.
+    fn walked(&self, r: &Ranking) -> Vec<u32> {
+        let mut out = played_ranks(self, r);
+        if let Some(here) = self.playing().and_then(|p| r.rank_of(p)) {
+            out.retain(|x| *x != here);
+            out.push(here);
+        }
+        out
+    }
+
+    /// How the night's colours have run, for a change of colour at `when`:
+    /// none around midnight, which belongs to the climb, the countdown and
+    /// its anthem, nor on the last walk home.
+    fn spice(&self, when: DateTime<Local>) -> Option<Spice> {
+        let r = self.ranking.as_deref()?;
+        let midnight = self.midnight - SPICE_STOPS..self.midnight + SPICE_STOPS;
+        if midnight.contains(&when) || when >= self.end - LAST_WALK {
+            return None;
+        }
+        Spice::after(r, &self.walked(r))
     }
 
     /// The rank an even walk from the doors to `midnight`'s would have come to
@@ -577,6 +602,7 @@ impl Night {
                 .as_deref()
                 .zip(self.want(when))
                 .map(|(ranking, want)| Paced::new(ranking, want, &candidates)),
+            spice: self.spice(when),
             leapt,
             cut: false,
         };
@@ -1175,6 +1201,7 @@ mod tests {
             like_now: 0.0,
             wanted: 0.0,
             known: 0.0,
+            spice: 0.0,
             trick: None,
             mix: None,
         };

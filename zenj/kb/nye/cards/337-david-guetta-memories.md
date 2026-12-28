@@ -1,0 +1,11 @@
+# David Guetta – Memories
+
+NYE Ascent rank #337 of 470, dance / edm.
+Tempo 130 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
+Voice: comes in at 0:15, ends at 3:26; silent 1:14–1:36.
+Energy 0.80; lifts the room; a vocal (male, rap, throughout); a sing-along.
+Set position: build, peak.
+Fit for an NYE party: 0.8 of 1.
+Played in 2 published NYE sets, the anthem measure: 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France; 2023-01-01 - Jan Christian Zeller - 1LIVE In 2023 (1LIVE Silvester 2022).
+DJs have played it straight after: Swedish House Mafia – Don't You Worry Child (#283, 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France).
+DJs have followed it with: Calvin Harris, Florence Welch – Sweet Nothing (SIDEPIECE Treat) (#320, 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France).

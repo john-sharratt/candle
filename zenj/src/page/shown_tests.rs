@@ -173,6 +173,7 @@ fn staged(unix_ms: f64) -> Staged {
             angle: 60.0 * i as f64,
             depth: 0.5,
             run: "room".into(),
+            at: [0.0, 0.0],
         })
         .collect();
     let wall = |kind: &str, from, to| Wall {

@@ -265,13 +265,13 @@ fn the_controllers_answer_to_rekordbox_is_no_touch() {
     let mut d = Desk::new();
     d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
     d.see(Snapshot::blind("not running"), 5.0);
-    d.hand(Control::Unnamed, Reading::Pressed);
+    d.hand(Control::Unnamed(6, 0x41), Reading::Pressed);
     d.see(Snapshot::blind("not running"), 1.0);
     d.see(opened(), 9.0);
-    d.hand(Control::Unnamed, Reading::Pressed);
+    d.hand(Control::Unnamed(6, 0x41), Reading::Pressed);
     d.see(opened(), 15.0);
     assert_eq!(d.holder(), Holder::Zenj);
-    d.hand(Control::Unnamed, Reading::Pressed);
+    d.hand(Control::Unnamed(6, 0x41), Reading::Pressed);
     d.see(opened(), 50.0);
     assert_eq!(d.holder(), Holder::Human);
     d.see(opened(), 11.0);
@@ -287,7 +287,7 @@ fn the_controllers_parting_word_is_no_touch() {
     let mut d = Desk::new();
     d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
     d.pass(1.0);
-    d.hand(Control::Unnamed, Reading::Pressed);
+    d.hand(Control::Unnamed(6, 0x41), Reading::Pressed);
     d.pass(3.0);
     assert_eq!(d.holder(), Holder::Human);
     d.see(Snapshot::blind("a tempo of 0"), 0.5);

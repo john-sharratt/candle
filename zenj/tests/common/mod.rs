@@ -65,7 +65,8 @@ pub fn ranked_tracks(seed: u64) -> Vec<Profile> {
 }
 
 /// The ranking as a library of the songs as rekordbox measured them: each its
-/// own length, grid, key, energy, phrases, levels bar by bar and voice.
+/// own length, grid, key, energy, phrases, levels bar by bar and voice; one
+/// not studied yet stays made up.
 pub fn measured_tracks() -> Vec<Profile> {
     let r = ranking();
     let all = studied::load(&root().join(&config().kb)).unwrap();
@@ -73,7 +74,9 @@ pub fn measured_tracks() -> Vec<Profile> {
     for p in &mut lib {
         // By name: the songs are kept in the order they were studied in.
         let song = &r.get(r.rank_of(p).unwrap()).unwrap().song;
-        let s = all.iter().find(|s| s.song == *song).unwrap();
+        let Some(s) = all.iter().find(|s| s.song == *song) else {
+            continue;
+        };
         let Some(m) = &s.analysis else { continue };
         p.duration_ms = s.length_ms.unwrap();
         p.grid = Grid {

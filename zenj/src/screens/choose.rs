@@ -14,6 +14,9 @@
 //! - **its pulse**, in a build or a chorus, which are felt beat by beat;
 //! - **its family**, the pack's own word for its look, against the section and
 //!   the genre;
+//! - **whether it draws a thing** — a dancer, a skull, a shoal of fish
+//!   ([`super::figure`]) — which a room looks up at where it does not at one
+//!   more pattern;
 //! - and a chance of its own, so of the many that suit it is not always one.
 
 use std::collections::BTreeSet;
@@ -37,6 +40,9 @@ const ONE_COLOUR: f32 = 0.3;
 const PULSE: f32 = 0.4;
 /// What a family gains by suiting the section, and by suiting the genre.
 const FAMILY: f32 = 0.25;
+/// What a scene that draws a thing gains: more than chance gives any, so of
+/// scenes that suit alike it is taken.
+const FIGURE: f32 = 0.6;
 /// The most a scene gains by chance.
 const CHANCE: f32 = 0.5;
 
@@ -106,7 +112,8 @@ pub fn suits(scene: &Scene, m: &Moment) -> f32 {
     let pulse = if beaten { look.pulse.min(1.0) } else { 0.0 };
     let has = |families: &[&str]| f32::from(u8::from(families.contains(&scene.family.as_str())));
     let family = has(of_section(m.kind)) + m.genre.map_or(0.0, |g| has(of_genre(g)));
-    COLOUR * colour + PULSE * pulse + FAMILY * family
+    let figure = f32::from(u8::from(scene.figure));
+    COLOUR * colour + PULSE * pulse + FAMILY * family + FIGURE * figure
         - LIVELY * (scene.lively - m.shown()).abs()
         - if fierce(scene) && !m.fierce() {
             OUT_OF_PLACE
@@ -152,6 +159,7 @@ mod tests {
                 hue,
                 colour,
             },
+            figure: false,
             lively,
         }
     }
@@ -240,6 +248,21 @@ mod tests {
         assert_eq!(chorus("Supernova", 0.0, 0.0), 0.25, "the section's");
         assert_eq!(chorus("Dancer", 0.0, 0.0), 0.5, "the genre's too");
         assert!((near(350.0, 20.0) - 2.0 / 3.0).abs() < 1e-6);
+    }
+
+    /// **Of scenes that suit alike the one that draws a thing is taken**, by
+    /// any draw; but not one that suits the section far less.
+    #[test]
+    fn a_scene_with_a_figure_is_preferred() {
+        let mut all: Vec<Scene> = (0..100).map(|_| scene("Other", 0.5, 0.0, 0.0)).collect();
+        all[40].figure = true;
+        let m = at(PhraseKind::Bridge, 0.5);
+        let of = |all: &[Scene], seed| choose(all, &m, seed, &BTreeSet::new());
+        for seed in ["a", "b", "c", "d"] {
+            assert_eq!(of(&all, seed), Some(40));
+        }
+        all[40].lively = 0.9;
+        assert_ne!(of(&all, "a"), Some(40));
     }
 
     /// **A beat-struck scene is for builds and choruses.**

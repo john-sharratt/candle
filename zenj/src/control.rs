@@ -118,8 +118,9 @@ pub enum Control {
     Knob(Knob),
     Button(Button),
     /// One of the FLX4's no map names — the browse knob, the jog's turning,
-    /// shift — of which only that a hand is on it is known.
-    Unnamed,
+    /// shift — of which only that a hand is on it is known, and what the
+    /// controller calls it: its MIDI channel, and its note's or CC's number.
+    Unnamed(u8, u8),
     /// One of the FLX4's own volumes — the master's, the headphones' — which
     /// no map names.
     Volume,
@@ -224,7 +225,9 @@ fn band_name(b: Band) -> &'static str {
 impl fmt::Display for Control {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Control::Unnamed => f.write_str("a control no map names"),
+            Control::Unnamed(channel, n) => {
+                write!(f, "a control no map names (channel {channel}, {n:#04x})")
+            }
             Control::Volume => f.write_str("a volume no map names"),
             Control::Knob(k) => match k {
                 Knob::Fader(d) => write!(f, "deck{d}.fader"),

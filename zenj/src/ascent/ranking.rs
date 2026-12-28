@@ -15,7 +15,7 @@ use std::path::Path;
 use super::agree::stretches;
 use super::card::{facts, Voice};
 use super::shape::Shape;
-use super::songs::{self, Priority, Song};
+use super::songs::{self, Flavour, Priority, Song};
 use super::studied::{self, Studied};
 use crate::library::matching::{normal, LENGTH_SLACK_MS};
 use crate::music::{Camelot, Profile, Sound};
@@ -46,6 +46,7 @@ pub struct Ranked {
     /// Whose song it is, as the config names people.
     pub people: Vec<String>,
     pub priority: Priority,
+    pub flavour: Option<Flavour>,
 }
 
 impl Ranked {
@@ -165,6 +166,7 @@ impl Ranking {
             r.tracks.push(Ranked {
                 people: want.map(|s| s.people.clone()).unwrap_or_default(),
                 priority: want.map(|s| s.priority).unwrap_or_default(),
+                flavour: want.and_then(|s| s.flavour),
                 rank,
                 song: song.to_string(),
                 stage: stage.to_string(),
@@ -314,18 +316,50 @@ impl Ranking {
 
 #[cfg(test)]
 pub mod fixture {
+    use std::sync::OnceLock;
+
+    use tempfile::TempDir;
+
     use super::*;
+    use crate::ascent::place;
+
+    /// The heading in `songs.yaml` the songs added last stand under.
+    const ADDED: &str = "# A change of colour:";
 
     /// The knowledge base checked in beside ZenJ.
-    pub fn nye() -> Ranking {
+    pub fn live() -> Ranking {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("kb").join("nye");
         Ranking::load(&dir, "zenj/kb/nye").unwrap()
+    }
+
+    /// The same without the songs added last, so that adding one there moves
+    /// no rank a test names: 443 songs, worked out once from a copy.
+    pub fn nye() -> Ranking {
+        static COPY: OnceLock<TempDir> = OnceLock::new();
+        let copy = COPY.get_or_init(|| {
+            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("kb").join("nye");
+            let to = tempfile::tempdir().unwrap();
+            fs::create_dir(to.path().join("cards")).unwrap();
+            for e in fs::read_dir(from.join("cards")).unwrap() {
+                let e = e.unwrap();
+                fs::copy(e.path(), to.path().join("cards").join(e.file_name())).unwrap();
+            }
+            for f in ["ranking.md", "studied.json"] {
+                fs::copy(from.join(f), to.path().join(f)).unwrap();
+            }
+            let songs = fs::read_to_string(from.join("songs.yaml")).unwrap();
+            let (before, _) = songs.split_once(ADDED).unwrap();
+            fs::write(to.path().join("songs.yaml"), before).unwrap();
+            place::run(to.path()).unwrap();
+            to
+        });
+        Ranking::load(copy.path(), "zenj/kb/nye").unwrap()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::nye;
+    use super::fixture::{live, nye};
     use super::*;
     use crate::music::track::fixture::club;
 
@@ -347,6 +381,7 @@ mod tests {
                 voice: Voice::Vocal,
                 sets: 1,
                 card: "zenj/kb/nye/cards/381-armin-van-buuren-shivers.md".into(),
+                flavour: None,
                 people: Vec::new(),
                 priority: Priority::Normal,
             })
@@ -397,7 +432,8 @@ mod tests {
     #[test]
     fn the_craft_guide_names_the_shape() {
         let craft = include_str!("../../kb/nye/craft.md");
-        let s = *nye().shape();
+        let s = *live().shape();
+        println!("{s:?}");
         for rank in [s.top, s.midnight, s.peak_lo, s.end] {
             assert!(craft.contains(&format!("#{rank}")), "#{rank}");
         }

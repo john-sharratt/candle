@@ -18,10 +18,10 @@ use zenj::sim::night::{Outcome, Touched};
 /// The walk back's four beats at the slowest tempo of the party.
 const EASED_S: i64 = 4;
 
-/// Deck 1's song on air alone from 21:09:38, its next loaded on deck 2 and
-/// blended in from 21:11:11, 41 s on, to 21:11:58.
+/// Deck 1's song on air alone from 21:08:59, its next loaded on deck 2 and
+/// blended in from 21:11:19, 41 s on, to 21:12:06.
 fn mid_song(s: i64) -> DateTime<Local> {
-    at(21, 10, 30) + TimeDelta::seconds(s)
+    at(21, 10, 38) + TimeDelta::seconds(s)
 }
 
 type Theirs = (Vec<Touched>, Vec<(DateTime<Local>, Mishap)>);
@@ -254,7 +254,7 @@ fn what_they_cued_is_next() {
             .drags(mid_song(4), 2, song)
             .visits();
         went_on(&o);
-        assert_eq!(aired(&o, "sim0443").1, id, "{}", set(&o));
+        assert_eq!(aired(&o, "sim0596").1, id, "{}", set(&o));
     }
 }
 
@@ -263,12 +263,12 @@ fn what_they_cued_is_next() {
 #[test]
 fn a_blend_taken_over_is_finished_by_hand() {
     let o = Person::default()
-        .press(at(21, 11, 31), Button::Jog(2))
-        .blends(at(21, 11, 32), 1, 2)
-        .press(at(21, 11, 41), Button::Play(1))
+        .press(at(21, 11, 39), Button::Jog(2))
+        .blends(at(21, 11, 40), 1, 2)
+        .press(at(21, 11, 49), Button::Play(1))
         .visits();
     went_on(&o);
-    assert!(aired(&o, "sim0119").0.num_seconds() >= 110, "{}", set(&o));
+    assert!(aired(&o, "sim0114").0.num_seconds() >= 110, "{}", set(&o));
 }
 
 /// **And a blend turned back is, too**: the old song plays on, and the one
@@ -276,10 +276,10 @@ fn a_blend_taken_over_is_finished_by_hand() {
 #[test]
 fn a_blend_turned_back_leaves_the_old_song() {
     let o = Person::default()
-        .press(at(21, 11, 30), Button::Jog(1))
-        .knob(at(21, 11, 31), Knob::Fader(2), 0.5)
-        .blends(at(21, 11, 32), 2, 1)
-        .press(at(21, 11, 41), Button::Play(2))
+        .press(at(21, 11, 38), Button::Jog(1))
+        .knob(at(21, 11, 39), Knob::Fader(2), 0.5)
+        .blends(at(21, 11, 40), 2, 1)
+        .press(at(21, 11, 49), Button::Play(2))
         .visits();
     went_on(&o);
 }
@@ -298,7 +298,7 @@ fn music_stopped_waits_for_play() {
             assert_eq!(loans(&o).len(), 1, "{s} s");
             let held = (back - mid_song(s + long)).num_seconds();
             assert!((0..=2).contains(&held), "{held} s of {s}");
-            let (long_on, _) = aired(&o, "sim0443");
+            let (long_on, _) = aired(&o, "sim0596");
             assert!(long_on.num_seconds() >= 110 + long, "{}", set(&o));
         }
     }
@@ -436,7 +436,7 @@ fn a_loop_left_on_is_left() {
         .press(mid_song(0), Button::AutoLoop(1))
         .visits();
     went_on(&o);
-    let (long, _) = aired(&o, "sim0443");
+    let (long, _) = aired(&o, "sim0596");
     assert!(long.num_seconds() < 300, "{long}\n{}", set(&o));
 }
 
@@ -536,7 +536,7 @@ fn whenever_they_cue_a_song_it_is_next() {
             .drags(mid_song(s + 3), 2, own("their own"))
             .visits();
         went_on(&o);
-        let next = aired(&o, "sim0443").1;
+        let next = aired(&o, "sim0596").1;
         assert_eq!(next.0, "their own", "{s} s\n{}", set(&o));
     }
 }

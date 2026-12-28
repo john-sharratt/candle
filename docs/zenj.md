@@ -542,7 +542,7 @@ finds the gateway restarting, is asked again for 20 s at most: a model still loa
 when the next is late (§7.3), or when it answers out of form, the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
-`kb` in `zenj.yaml`). From the doors the party walks one ranked list of 443 songs, #1 the coolest
+`kb` in `zenj.yaml`). From the doors the party walks one ranked list of 470 songs, #1 the coolest
 R&B to #443 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
 tempo, key, energy, voice, the published NYE sets that played it and what they played beside it)
 and the craft of choosing among them (`craft.md`). A library track is found in it by its Spotify
@@ -644,9 +644,9 @@ one recording from any service is one rank.
 - **The pace** (`ascent::pace`): a track is taken to last three minutes, since one that beat-mixes
   with the next is left early (§5.3), and only unplayed ranks count.
   Its goals are places in the ranking's own stages (`ascent::shape`), so added songs move the ranks
-  and not the night: until midnight it walks 46% of the way into the trance (#381); from midnight to
-  1:00 it holds from 36.5% into the trance to the top (#370–#443); from 1:00 it walks back to the
-  middle of the R&B (#28) by 3:00, so the night closes on the music it opened with. What is left is spread over the time left, giving the rank the
+  and not the night: until midnight it walks 46% of the way into the trance (#408); from midnight to
+  1:00 it holds from 36.5% into the trance to the top (#397–#470); from 1:00 it walks back to the
+  middle of the R&B (#31) by 3:00, so the night closes on the music it opened with. What is left is spread over the time left, giving the rank the
   next should be near (*want*).
 - **The shortlist walks it.** While the night walks its ranking, a track the ranking does not hold is
   out (`Out::Unranked`), and the pace's fit — 1 at the want, 0 twenty ranks off, −1 from forty, so that
@@ -658,12 +658,26 @@ one recording from any service is one rank.
   first stage it crossed. **The energy moves by small steps**: one over 0.05 from the playing track
   costs, up to 0.20 at 0.2 (`shortlist::W_STEP`), unless it goes back to the energy of this part of
   the night — the middle one of the songs within twenty ranks of the want — or one loud song would
-  carry the night off with it. On the measured songs a simulated night has some 11 steps over 0.12
-  in 140, where the pace alone took 18, and 5 to 9 over 8% in tempo, one or two of them, late in the
+  carry the night off with it. On the measured songs a simulated night has at most 20 steps over 0.12
+  in 140, the ones into and out of a change of colour among them (11 without one, where the pace alone took 18), and 5 to 9 over 8% in tempo, one or two of them, late in the
   R&B where few songs are left, over 16% (`tests/measured.rs`, over nights begun minutes apart).
   A leap is taken once: after a track that came in on one, the shortlist
   keeps only what can be blended and lies within the pace's twenty ranks, while anything does — a
   step that blends is no reason to leave the walk.
+- **A change of colour** (`ascent::spice`). A night that is all house, then all trance, tires a room
+  however well each song follows the last, so the walk is broken now and then by another kind of music.
+  Every song is of a colour: V-pop (`flavour: v-pop` in `songs.yaml`), R&B and hip hop, pop, or club.
+  Once three of one colour have played, a song of another is welcome, 0.6 of all it can be, then 0.8,
+  then 1.0 as the run goes on (0.3 less for the colour the last change was), and on the shortlist
+  that stands in for the pace's fit and adds `shortlist::W_SPICE`. It must ride at the tempo, drive a
+  floor (energy 0.6 or more, and within 0.15 of the songs about the pace, or none of them could follow it) and lie more than twenty ranks off, else it is only the next step; club music is
+  never a change. The night does not move with it: it **stands** where it was (`spice::stands`), and
+  the next song goes on from there, while two such songs in a row are the night gone elsewhere. None is
+  welcome within 15 minutes of midnight, nor in the last 45 of the night, which walks home. The question marks each change on the shortlist and says when one
+  is due and what the last three or more were; the last eight songs are said, so Zen sees the run. The songs for it are
+  R&B, pop and Vietnamese ones at a house tempo, so that they ride. Over a simulated night on the
+  measured songs no more than seven club songs follow one another outside the forty minutes about midnight
+  (`tests/ascent.rs`).
 - **Zen is asked over the knowledge base** (`ascent::question`, `ascent::pick`). The question is
   the scene — the clock, the pace's sentence, the tracks played, the room's last lines, every
   promise due, the playing track — and the shortlist, each candidate with its rank, its tempo and
@@ -1530,6 +1544,12 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   key's own, its neighbour in a breakdown or a bridge, and its contrast as well on a chorus; the
   pulse, in a build or a chorus; the pack's own families (*Dancer*, *Hypnotic*, *Sparkle*, …) against the section and
   the genre; and chance.
+- **A scene that draws a thing is preferred** — a dancer, a skull, a shoal of fish — to one more pattern
+  (`screens/figure.rs`, `choose::FIGURE`, 0.6 where chance gives 0.5 at most): a room looks up at it.
+  A preset is one when its shader puts one of the texture pack's pictures of things on the screen, or
+  when it draws a shape of 50 parts or more with eight or more placed by their number, which is how
+  a jointed figure is drawn. The 283 of them in the scenes' list are named in `kb/nye/figures.txt`
+  (`figures`), written by `tests/figures.rs`. How lively it is still weighs more.
 - **It changes when the music does** (`screens/scene.rs`): on every section boundary, and within a
   section every 4 bars where it hits hard, every 8 where it hits less, every 16 where it is calm. A
   chorus that hits is cut to on its first beat; a breakdown is faded into over two bars; the rest
@@ -1548,6 +1568,14 @@ has it where they put it (`rekordbox/screen/stand.rs`).
 - **The layer we own**: now playing and next, a request arriving ("Yen's request is up next"), Zen's
   one-line reasons, who has the decks (§6.3), and the midnight countdown, which takes over every
   screen from 23:59:00.
+- **Midnight is drawn, not written** (`screens/midnight.rs`, `midnight.wgsl`): over the scene, one
+  shader draws the last minute as numerals engraved with fine lines, struck large each second, inside a
+  clock whose sixty marks go out one by one, a comet sweeping the second and rings of lace turning
+  against each other. The last ten seconds turn gold and send a ring and rays outward on each. At
+  midnight it flashes to HAPPY NEW YEAR and the year in gold, with fireworks going up behind it and
+  gold falling, for a minute. The words are set by glyphon and handed to the shader as distances from the letters'
+  edge (`screens/glyphs.rs`), so they are lit and engraved at any size. A frame of it takes under a
+  millisecond on an RTX 3090 at 2560×1380 (`tests/midnight.rs`, which also writes it as pictures).
 - **Ahead of the beat.** Each screen keeps its own beat clock (`zenj/src/beat.rs`) on the deck
   reader's snapshot, read every frame — never the live view's beat, which is half a second old by
   the time it is published — predicted between readings and coasting through a gap in them for two
@@ -1611,7 +1639,9 @@ latency is ~20–50 ms, which spike 8 measures here rather than trusting.
 ### 9.1 Midnight
 
 The midnight track's drop lands on 00:00:00 (§5.1), and its map says so: the drop is a section
-like any other, scheduled on its beat with a hit, so the room's flash and the drop are one. Both
+like any other, scheduled on its beat with a hit. ZenJ sends one more moment on that second
+(`lights/midnight.rs`): every light in the house goes out, and they come back to full over fifteen
+minutes (`docs/house_lights.md` §6.6). Both
 full rehearsals rehearse it with the lights following.
 
 ### 9.2 Lights never touch the audio
@@ -1680,6 +1710,13 @@ as rekordbox's asks are:
   moved.
 - **Let go**, the stereo is put back as it was: its input, its volume, and standby if it was in
   standby.
+
+**Through a set the stereo is kept on** (`stereo::wake`). A receiver puts itself in standby after its
+hours, which on 28 December 2026 came in the middle of a set. While ZenJ has the decks and music
+plays, held or not, it is read every second, and one that has gone off is switched back on, no louder
+than it was. One that was off from the start is left off, so a silent rehearsal stays silent. One that
+goes off again after three wakings in ten minutes is left off too, since it may be protecting itself
+from the heat; to have it off during a set, stop the set.
 
 The hold is one, whoever connects: a second connection keeps what the first remembered, and any
 connection's letting go puts the stereo back.

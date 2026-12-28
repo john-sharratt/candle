@@ -6,15 +6,15 @@ does.
 
 ## The night
 
-The night's music is one ranked list, *NYE Ascent*, of 443 songs: #1 is the
-coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #443 the hardest
+The night's music is one ranked list, *NYE Ascent*, of 470 songs: #1 is the
+coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #470 the hardest
 trance. Where the night is in the ranking is its mood.
 
-- Until midnight the night climbs toward trance, reaching about #381 at
+- Until midnight the night climbs toward trance, reaching about #408 at
   midnight.
-- From midnight to 1:00 AM it holds near the trance end, #370 to #443.
+- From midnight to 1:00 AM it holds near the trance end, #397 to #470.
 - From 1:00 AM it walks back through dance, house, pop and hip hop into the
-  R&B it began with, reaching about #28 at the end, 3:00 AM.
+  R&B it began with, reaching about #31 at the end, 3:00 AM.
 
 The question gives the pace: where the next track should be, worked out from
 the clock and from the tracks not yet played — what is left is spread over
@@ -42,6 +42,19 @@ line with no count, or a count of one or two, does not mean a song is little
 known: go by what you know of it. Darude's Sandstorm has no count and every
 room knows it, and so with most of the R&B, the hip hop and the pop. A
 lesser-known track is for a breath, or for when no known one mixes.
+
+## A change of colour
+
+A night that is all one kind of music tires a room, however good each song
+is. After three or more of a kind the question may say that a change of
+colour is due, and the shortlist marks the tracks that are one: a V-pop
+remix, an R&B or hip hop floor filler, a pop song everyone sings, dropped
+among the trance. Each marked one already rides at the tempo. When a change
+is due, take one: the more songs the run has had, the surer. Prefer the one
+the room will shout for, and another kind than the last change was. It is no
+wrong step and no leap: the night goes on from where it was with the next
+track, so the one after it goes back up. The reason says it is a change, and
+the screen line may be cheeky about it.
 
 ## The mix
 

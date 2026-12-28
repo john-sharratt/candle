@@ -9,10 +9,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
+use chrono::{DateTime, Local};
 use tokio::time::{interval, MissedTickBehavior};
 
+use super::midnight::Stroke;
 use super::react::{loop_beats, DeckSeen, Reactor, Seen};
 use super::reactions::Reactions;
+use crate::clock;
 use crate::control::{Band, Button, Knob};
 use crate::deck::{Known, Snapshot};
 use crate::mixer::Mixer;
@@ -67,14 +70,16 @@ fn now_ms() -> f64 {
 }
 
 /// Watch the decks for as long as `zenj` runs, putting every reaction in
-/// `out`.
+/// `out`, and `midnight` when the night comes to it.
 pub async fn watch_hands(
     snapshot: Arc<ArcSwap<Snapshot>>,
     mixer: Arc<ArcSwap<Mixer>>,
     known: Arc<Known>,
     out: Arc<Reactions>,
+    midnight: DateTime<Local>,
 ) {
     let mut reactor = Reactor::default();
+    let mut stroke = Stroke::default();
     // A track's facts read once, not on every look.
     let mut facts: HashMap<TrackId, TrackFacts> = HashMap::new();
     let mut tick = interval(EVERY);
@@ -95,7 +100,9 @@ pub async fn watch_hands(
         let look = seen(&snap, &mixer, |id| {
             facts.get(id).cloned().unwrap_or((None, None))
         });
-        for r in reactor.step(look, now_ms()) {
+        let to_ms = (midnight - clock::now()).as_seconds_f64() * 1_000.0;
+        let said = stroke.step(to_ms, now_ms());
+        for r in reactor.step(look, now_ms()).into_iter().chain(said) {
             tracing::debug!(?r, "lights: a reaction");
             out.push(r);
         }

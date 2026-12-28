@@ -4,13 +4,14 @@
 //! all of them; every window redraws each frame the display gives it.
 
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use chrono::{DateTime, Local};
-use glyphon::cosmic_text::Align;
+
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
@@ -32,6 +33,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use super::ahead::{LoadTime, Prefetch};
 use super::catalogue::{scenes, Scene};
+use super::midnight::Midnight;
 use super::overlay::{overlay, Overlay};
 use super::pictures::Pictures;
 use super::place::{halves, work, Place};
@@ -97,7 +99,7 @@ struct Screen {
     text: TextRenderer,
     viewport: Viewport,
     corner: Buffer,
-    big: Buffer,
+    midnight: Midnight,
     frame: u32,
     // Dropped last: the surface borrows it.
     window: Arc<Window>,
@@ -179,11 +181,13 @@ pub struct Screens {
 impl Screens {
     /// The screens `cfg` names, each fed by its own of `pcm`.
     pub fn new(cfg: ScreensCfg, shared: Shared, pcm: Vec<Consumer<f32>>) -> Screens {
-        let list = fs::read_to_string(&cfg.list).unwrap_or_else(|e| {
-            tracing::warn!("screens: {}: {e}", cfg.list.display());
-            String::new()
-        });
-        let library = scenes(&cfg.presets, &list);
+        let text = |of: &Path| {
+            fs::read_to_string(of).unwrap_or_else(|e| {
+                tracing::warn!("screens: {}: {e}", of.display());
+                String::new()
+            })
+        };
+        let library = scenes(&cfg.presets, &text(&cfg.list), &text(&cfg.figures));
         let pictures = Pictures::read(&cfg.textures);
         tracing::info!(
             presets = library.len(),
@@ -344,8 +348,7 @@ impl Screens {
                 TextRenderer::new(&mut atlas, &gpu.device, MultisampleState::default(), None);
             let mut corner = Buffer::new(&mut self.fonts, Metrics::new(34.0, 44.0));
             corner.set_size(Some(config.width as f32 - 80.0), Some(config.height as f32));
-            let mut big = Buffer::new(&mut self.fonts, Metrics::new(320.0, 340.0));
-            big.set_size(Some(config.width as f32), Some(config.height as f32));
+            let midnight = Midnight::new(&gpu.device, format);
             let pcm = self.pcm.get_mut(n).and_then(Option::take);
             let Some(pcm) = pcm else {
                 tracing::warn!(screen = n, "screens: no audio for this screen");
@@ -370,7 +373,7 @@ impl Screens {
                     text,
                     viewport,
                     corner,
-                    big,
+                    midnight,
                     frame: 0,
                     window,
                 },
@@ -463,21 +466,22 @@ impl Screens {
         // ZenJ's layer.
         let (w, h) = (s.config.width as f32, s.config.height as f32);
         let attrs = Attrs::new().family(Family::SansSerif);
-        let area = match &ov {
-            Overlay::Corner(lines) => {
-                s.corner
-                    .set_text(&lines.join("\n"), &attrs, Shaping::Advanced, None);
-                s.corner.shape_until_scroll(&mut self.fonts, false);
-                let top = h - 44.0 * lines.len() as f32 - 48.0;
-                (true, 40.0, top)
-            }
-            Overlay::Big(text) => {
-                s.big
-                    .set_text(text, &attrs, Shaping::Advanced, Some(Align::Center));
-                s.big.shape_until_scroll(&mut self.fonts, false);
-                (false, 0.0, h / 2.0 - 170.0)
+        let lines: &[String] = match &ov {
+            Overlay::Corner(lines) => lines,
+            Overlay::Midnight { words, to_s } => {
+                s.midnight.prepare(
+                    (&gpu.device, &gpu.queue),
+                    (&mut self.fonts, &mut self.swash),
+                    words,
+                    *to_s,
+                    (s.config.width, s.config.height),
+                );
+                &[]
             }
         };
+        s.corner
+            .set_text(&lines.join("\n"), &attrs, Shaping::Advanced, None);
+        s.corner.shape_until_scroll(&mut self.fonts, false);
         s.viewport.update(
             &gpu.queue,
             Resolution {
@@ -485,7 +489,7 @@ impl Screens {
                 height: s.config.height,
             },
         );
-        let buffer = if area.0 { &s.corner } else { &s.big };
+
         if let Err(e) = s.text.prepare(
             &gpu.device,
             &gpu.queue,
@@ -493,9 +497,9 @@ impl Screens {
             &mut s.atlas,
             &s.viewport,
             [TextArea {
-                buffer,
-                left: area.1,
-                top: area.2,
+                buffer: &s.corner,
+                left: 40.0,
+                top: h - 44.0 * lines.len() as f32 - 48.0,
                 scale: 1.0,
                 bounds: TextBounds {
                     left: 0,
@@ -568,6 +572,9 @@ impl Screens {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            if matches!(ov, Overlay::Midnight { .. }) {
+                s.midnight.render(&mut pass);
+            }
             if let Err(e) = s.text.render(&s.atlas, &s.viewport, &mut pass) {
                 tracing::debug!("screens: text: {e}");
             }
@@ -602,8 +609,6 @@ impl ApplicationHandler for Screens {
                         Some(s.config.width as f32 - 80.0),
                         Some(s.config.height as f32),
                     );
-                    s.big
-                        .set_size(Some(s.config.width as f32), Some(s.config.height as f32));
                 }
             }
             // The screens close only with the process: a stray close on the

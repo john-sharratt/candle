@@ -1,14 +1,16 @@
 //! The stereo found on the network by its model — the UPnP description it
 //! serves, found by SSDP, so a new address from the router is followed — and
 //! held for the decks ([`super::hold`]): taken when someone connects to the
-//! decks' terminal, checked every [`EVERY`], let go when they disconnect.
+//! decks' terminal, checked every [`EVERY`], let go when they disconnect;
+//! and, held or not, looked at every [`GLANCE`] while a set plays, so that one
+//! that goes off is switched back on ([`super::wake`]).
 //! Each move is made and the stereo read again after it. What it last said
 //! is published for `zenj_now`.
 
 use std::net::Ipv4Addr;
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use chrono::Local;
@@ -20,13 +22,17 @@ use tokio::time::{interval, MissedTickBehavior};
 
 use super::hold::{Check, Hold, Move};
 use super::plan::{LevelCfg, Plan};
+use super::wake::{Look, Watch};
 use crate::clock;
 use crate::conductor::Command;
 use crate::control::Button;
+use crate::hands::Holder;
 use crate::live::Live;
 
 /// How often a held stereo is checked.
 pub const EVERY: Duration = Duration::from_secs(60);
+/// How often the stereo is looked at while a set plays.
+pub const GLANCE: Duration = Duration::from_secs(1);
 /// How long the search listens for answers.
 const SEARCH: Duration = Duration::from_millis(2500);
 /// How long a device is given to serve its description.
@@ -126,6 +132,11 @@ async fn search() -> Result<Vec<(Ipv4Addr, Description)>, String> {
     devices(SEARCH, DESCRIBE).await.map_err(|e| e.to_string())
 }
 
+/// Whether a set is under way: ZenJ has the decks, and music plays.
+pub fn in_a_set(live: &Live) -> bool {
+    live.live && live.holder == Holder::Zenj
+}
+
 /// The decks whose button to press to stop every deck that plays.
 pub fn playing_decks(live: &Live) -> Vec<u8> {
     live.decks
@@ -217,15 +228,58 @@ impl Stereo {
         Ok(Sound::of(&self.read(&r, &mut held).await?))
     }
 
-    /// Check a held stereo every [`EVERY`], and say a free one, until the
-    /// process ends.
+    /// Until the process ends: a look every [`GLANCE`] while a set plays, and
+    /// every [`EVERY`] a held stereo checked and a free one said.
     pub async fn run(self: Arc<Self>) {
-        let mut tick = interval(EVERY);
+        let mut tick = interval(GLANCE);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut watch = Watch::default();
+        let mut checked: Option<Instant> = None;
         loop {
             tick.tick().await;
-            let line = self.check().await.unwrap_or_else(|why| why);
+            let set = in_a_set(&self.live.load());
+            let glanced = self.glance(&mut watch, set).await;
+            let due = checked.is_none_or(|t| t.elapsed() >= EVERY);
+            let line = match glanced {
+                Ok(Some(line)) => line,
+                _ if due => {
+                    checked = Some(Instant::now());
+                    self.check().await.unwrap_or_else(|why| why)
+                }
+                _ => continue,
+            };
             self.said.store(Arc::new(Some(line)));
+        }
+    }
+
+    /// One look at the stereo, a set under way or not: switched back on if it
+    /// has gone off in the middle of one, and the line that says so.
+    async fn glance(&self, watch: &mut Watch, set: bool) -> Result<Option<String>, String> {
+        if !set {
+            watch.look(false, &Status::default(), Instant::now());
+            return Ok(None);
+        }
+        let mut held = self.held.lock().await;
+        let r = self.receiver(&mut held).await?;
+        let s = self.read(&r, &mut held).await?;
+        match watch.look(true, &s, Instant::now()) {
+            Look::Leave => Ok(None),
+            Look::GivenUp => Ok(Some(
+                "The stereo has gone off three times in ten minutes and is left off: it may be \
+                 too hot."
+                    .into(),
+            )),
+            Look::Wake(volume) => {
+                tracing::warn!("the stereo went off in the middle of a set");
+                let mut s = self.moves(&r, &mut held, s, &[Move::PowerOn]).await?;
+                if let Some(was) = volume.filter(|was| s.volume.is_none_or(|v| v.0 > was.0)) {
+                    s = self.moves(&r, &mut held, s, &[Move::Volume(was)]).await?;
+                }
+                let line = self.line(&s, held.hold.as_ref());
+                Ok(Some(format!(
+                    "{line} It had gone off in the middle of the set and was switched back on."
+                )))
+            }
         }
     }
 
@@ -447,6 +501,19 @@ mod tests {
             ..Live::default()
         };
         assert_eq!(playing_decks(&live), vec![1, 3]);
+    }
+
+    /// **A set is ZenJ playing**: not a person at the decks, nor silence.
+    #[test]
+    fn a_set_is_zenj_playing() {
+        let live = |holder, live| Live {
+            holder,
+            live,
+            ..Live::default()
+        };
+        assert!(in_a_set(&live(Holder::Zenj, true)));
+        assert!(!in_a_set(&live(Holder::Human, true)));
+        assert!(!in_a_set(&live(Holder::Zenj, false)));
     }
 
     /// **A volume asked for never wakes the stereo and never passes the

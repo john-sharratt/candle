@@ -183,7 +183,8 @@ fn way_in(to: &Profile) -> u32 {
 }
 
 /// The entry for a blend of `len` to be over with `to` [`WAY`] in or a little
-/// further, nobody singing in it until then; none when somebody does from
+/// further, nobody singing in it until then, and over before `to` is half
+/// played; none when somebody does from
 /// every point near, nor when who sings where is not known.
 fn further(to: &Profile, len: u32) -> Option<Entry> {
     if to.sound.is_empty() {
@@ -192,7 +193,9 @@ fn further(to: &Profile, len: u32) -> Option<Entry> {
     // Four bars on their mids-out loop once over are not run.
     let from = (way_in(to) + LONG).saturating_sub(len);
     let last = from + 2 * NEAR;
-    let unsung = |at: &u32| !(*at..*at + len).any(|b| to.sound.sings(b));
+    // Not so far that little of it is left to play.
+    let half = to.beats() / 2;
+    let unsung = |at: &u32| *at + len <= half && !(*at..*at + len).any(|b| to.sound.sings(b));
     let points: Vec<u32> = points(to, last + 1)
         .into_iter()
         .filter(|at| *at >= from && unsung(at))

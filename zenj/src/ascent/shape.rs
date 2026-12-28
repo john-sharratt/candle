@@ -93,6 +93,7 @@ mod tests {
                 voice: Voice::Unknown,
                 sets: 0,
                 card: String::new(),
+                flavour: None,
                 people: Vec::new(),
                 priority: Priority::Normal,
             })

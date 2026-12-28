@@ -79,7 +79,10 @@ mod tests {
     /// both.
     #[test]
     fn the_bass_is_lent_and_taken_back() {
-        let (a, b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "8A"));
+        let (a, mut b) = (dropper("a", 128.0, "8A"), dropper("b", 128.0, "8A"));
+        for x in &mut b.sound.beats {
+            x.low = 100;
+        }
         let p = pair(&a, &b);
         let o = offer(&p).unwrap();
         assert_eq!((o.lay.start, o.lay.swap, o.lay.len), (320, 64, 128));
@@ -108,7 +111,7 @@ mod tests {
     fn a_next_with_no_bass_is_not_offered() {
         let a = dropper("a", 128.0, "8A");
         let mut b = dropper("b", 128.0, "8A");
-        for x in &mut b.sound.beats[..64] {
+        for x in &mut b.sound.beats {
             x.low = 0;
         }
         assert_eq!(offer(&pair(&a, &b)), None);

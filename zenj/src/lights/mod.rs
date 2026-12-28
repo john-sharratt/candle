@@ -6,6 +6,8 @@
 //! | Module | |
 //! |---|---|
 //! | [`feed`] | the music's feed the house's show follows: the track on air, or the room's mood |
+//! | [`midnight`] | every light out as the new year drops, and slowly back |
+//! | [`moments`] | a phrase cut where a voice comes in or the beat goes, each its own section for the lights |
 //! | [`decks`] | the decks as the house reads them: each deck's track and where it is, and what is next |
 //! | [`house`] | the house's lights as the page sees and switches them |
 //! | [`react`] | the decks and the mixer read for the lights, and each change said as a reaction on the next sixteenth |
@@ -19,6 +21,8 @@
 pub mod decks;
 pub mod feed;
 pub mod house;
+pub mod midnight;
+pub mod moments;
 pub mod react;
 pub mod reactions;
 pub mod watch;

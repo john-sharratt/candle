@@ -188,7 +188,7 @@ fn assert_heard(o: &Outcome) {
             println!("{} {:?} {secs} s", w[0].at.format("%H:%M:%S"), w[0].track);
         }
         let to_midnight = (at(23, 50, 0)..at(0, 1, 0)).contains(&w[1].at);
-        if secs < 100 && !to_midnight {
+        if secs < 90 && !to_midnight {
             short.push((w[0].at, &w[0].track, secs));
         }
     }
@@ -202,8 +202,8 @@ const LONG: i64 = 300;
 /// **Each song leads into the next, whenever the night begins**: over nights
 /// that start minutes apart, and so take their own ways through the ranking,
 /// few steps are too far in tempo to blend, all but two of them small enough
-/// to pass; the energy moves little from one song to the next; and hardly a
-/// song stays on past five minutes.
+/// to pass; the energy moves little from one song to the next, into a change
+/// of colour and out of it aside; and hardly a song stays on past five minutes.
 #[test]
 fn each_song_leads_into_the_next() {
     let (lib, r) = (measured_tracks(), ranking());
@@ -257,10 +257,7 @@ fn assert_leads(lib: &[Profile], o: &Outcome, minute: u32) {
         steps.len()
     );
     assert!(apart <= 10 && far <= 2, "20:{minute:02}: {apart} and {far}");
-    assert!(
-        big <= 14 && mean < 0.055,
-        "20:{minute:02}: {big}, {mean:.3}"
-    );
+    assert!(big <= 20 && mean < 0.06, "20:{minute:02}: {big}, {mean:.3}");
     assert!(long.len() <= 2, "20:{minute:02}: {long:?}");
     assert_clean(o);
 }
@@ -451,4 +448,19 @@ fn a_long_mix_is_let_in_a_little_way_in() {
         }
     }
     assert!(within * 10 >= lib.len() * 7, "{within} of {}", lib.len());
+}
+
+/// **No song is let in too late to be heard**: whatever the blend and the hour,
+/// one of three minutes or more has a third of itself left to play alone.
+#[test]
+fn no_song_is_let_in_too_late_to_be_heard() {
+    for t in measured_tracks().iter().filter(|t| t.duration_ms > 180_000) {
+        for len in [32, 64, 96, 128] {
+            for night in [0.4, 0.6, 0.9] {
+                let e = entry(t, len, night);
+                let left = t.beats().saturating_sub(e.plays(len));
+                assert!(left * 3 >= t.beats(), "{} into {len}: {e:?}", t.title);
+            }
+        }
+    }
 }

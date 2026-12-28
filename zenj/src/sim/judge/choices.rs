@@ -19,7 +19,7 @@ use super::failure::{Failure, Rule};
 use super::moment::Moment;
 use super::phase::Phase;
 use super::Check;
-use crate::ascent::Ranking;
+use crate::ascent::{stands, Ranking};
 use crate::brain::transition::tempo_gap;
 use crate::library::matching::same_song;
 use crate::music::Profile;
@@ -73,6 +73,21 @@ impl Choices {
     /// `p`'s rank, when the night walks a ranking that holds it.
     fn rank(&self, p: &Profile) -> Option<u32> {
         self.walked.as_ref()?.ranking.rank_of(p)
+    }
+
+    /// The step the night takes along its ranking into a song at `rank`, from
+    /// where what has played leaves it; none when it is a change of colour.
+    fn step(&self, rank: Option<u32>) -> Option<(u32, u32)> {
+        let r = &self.walked.as_ref()?.ranking;
+        let mut played: Vec<u32> = self
+            .played
+            .iter()
+            .filter_map(|(p, _)| r.rank_of(p))
+            .collect();
+        let from = stands(r, &played)?;
+        let to = rank?;
+        played.push(to);
+        (stands(r, &played)? == to).then_some((from, to))
     }
 
     /// How far the step from rank `from` to `to` at `at` goes against the
@@ -157,7 +172,7 @@ impl Check for Choices {
                         format!("energy {:.2} to {:.2} into {t}", q.energy, p.energy),
                     );
                 }
-                let before = self.rank(q);
+
                 let leap = tempo_gap(q.grid.bpm, p.grid.bpm) > TEMPO_STEP;
                 let walking = rank.is_some();
                 if leap && (!walking || self.leapt) {
@@ -171,7 +186,9 @@ impl Check for Choices {
                     );
                 }
                 leapt = leap;
-                if let (Some(from), Some(to)) = (before, rank) {
+                // A change of colour is no step along the ranking: the walk
+                // goes on from where it stood.
+                if let Some((from, to)) = self.step(rank) {
                     let back = self.wrong_way(from, to, m.at);
                     if back > WRONG_WAY {
                         fail(

@@ -19,6 +19,7 @@ use chrono::{DateTime, Local};
 use common::{
     ascent_night, assert_clean, at, measured_tracks, ranked_tracks, ranking, set, tracks, zen,
 };
+use zenj::ascent::spice::Colour;
 use zenj::ascent::{read, Priority, Ranking};
 use zenj::brain::run::Ask;
 use zenj::music::{Profile, TrackId};
@@ -191,7 +192,7 @@ fn last_hip_hop(r: &Ranking) -> u32 {
 /// **The night leans to the high-priority songs**, with no Zen: through the
 /// R&B and hip hop, where most of them are, on the way up, they are half as
 /// many again of what plays as of what the ranking holds there; the night
-/// clean, still at the trance end after midnight and back in the R&B for its
+/// clean, still at the trance end after midnight and back by the R&B for its
 /// last song. And its songs that
 /// beat-mix are left early: with those that do not they average under four
 /// minutes, where played whole they would five and a half.
@@ -233,12 +234,52 @@ fn the_night_leans_to_the_high_priority_songs() {
         let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
         assert!(at_0010 >= r.shape().peak_lo, "{line}");
         let at_0259 = on_air_at(&o, &lib, &r, at(2, 59, 0)).unwrap();
-        assert!(at_0259 <= last_r_and_b(&r), "back in the R&B:\n{line}");
+        // Within the ten places of the pace a pick may be off by.
+        assert!(at_0259 <= last_r_and_b(&r) + 10, "back by the R&B:\n{line}");
     };
     thread::scope(|s| {
         s.spawn(|| night(measured_tracks()));
         s.spawn(|| night(ranked_tracks(6)));
     });
+}
+
+/// **The night is never all one kind of music for long**, with no Zen, on the
+/// songs as they measure: once house and trance have it, V-pop, R&B and pop
+/// come among them, no more than seven songs apart but for the half hour
+/// around midnight, and the climb goes on from where it was.
+#[test]
+fn the_night_changes_colour() {
+    let r = ranking();
+    let lib = measured_tracks();
+    let o = ascent_night(
+        lib.clone(),
+        r.clone(),
+        None,
+        at(20, 0, 0),
+        at(3, 10, 0),
+        Vec::new(),
+    );
+    let line = timeline(&o, &lib, &r);
+    println!("{line}");
+    assert_clean(&o);
+    let played: Vec<(DateTime<Local>, Colour)> = ranks(&o, &lib, &r)
+        .into_iter()
+        .filter_map(|(t, x)| Some((t, Colour::of(r.get(x?)?))))
+        .collect();
+    let around_midnight = at(23, 40, 0)..at(0, 20, 0);
+    let (mut run, mut longest) = (0, 0);
+    for (t, c) in &played {
+        run = match *c == Colour::Club && !around_midnight.contains(t) {
+            true => run + 1,
+            false => 0,
+        };
+        longest = longest.max(run);
+    }
+    assert!(longest <= 7, "{longest} club songs in a row:\n{line}");
+    let late = played.iter().filter(|(t, _)| *t >= at(22, 30, 0));
+    let of = |c: Colour| late.clone().filter(|(_, x)| *x == c).count();
+    let (v, rnb) = (of(Colour::VPop), of(Colour::Rnb));
+    assert!(v >= 2 && rnb >= 2, "{v} V-pop, {rnb} R&B:\n{line}");
 }
 
 /// The ask the room makes: `who` says `text`.

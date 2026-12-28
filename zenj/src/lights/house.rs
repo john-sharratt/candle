@@ -171,6 +171,7 @@ mod tests {
             angle,
             depth: 0.0,
             run: "lounge".into(),
+            at: [0.0, 0.0],
         };
         let hung = |name: &str| Hung {
             name: name.into(),

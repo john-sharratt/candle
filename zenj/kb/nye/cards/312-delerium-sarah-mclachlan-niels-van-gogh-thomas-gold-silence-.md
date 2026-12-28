@@ -1,0 +1,9 @@
+# Delerium, Sarah McLachlan, Niels Van Gogh, Thomas Gold – Silence - Niels van Gogh vs Thomas Gold Remix [Radio Edit]
+
+NYE Ascent rank #312 of 470, dance / edm.
+Tempo 128 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
+Voice: comes in at 1:29, ends at 7:04; silent 2:52–4:19, 5:36–6:15.
+a vocal.
+Played in 12 published NYE sets, the anthem measure: 2003-12-31 - Tiësto @ Mobile Home, Sydney; 2003-12-31 - Tiësto @ New Years Eve Party, Together, Melbourne; 2004-12-31 - Tiësto @ Godskitchen NYE Party, Hollywood Palladium, Los Angeles; ….
+DJs have played it straight after: Tiësto – Traffic (Sied van Riel Remix) (#442, 2004-12-31 - Tiësto @ Godskitchen NYE Party, Hollywood Palladium, Los Angeles); Anyma, Argy, Son of Son – Voices In My Head (#441, 2026-01-01 - Azotti - End Of Year Countdown 2025).
+DJs have followed it with: Gareth Emery, Christina Novelli – Concrete Angel (#339, 2012-12-31 - Armin van Buuren @ New Year's Eve, Pier 36, NYC); Conjure One, Sinéad O'Connor – Tears From The Moon (Tiësto In Search of Sunrise Remix) (#383, 2025-12-31 - Keith Bowden - End Of Year Countdown 2025); Lana Del Rey, Anyma – Say Yes To Heaven (Anyma Remix) (#447, 2026-01-01 - Alex Sensei - End Of Year Countdown 2025).

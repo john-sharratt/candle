@@ -152,7 +152,7 @@ impl Hands {
                 self.down.remove(&b);
                 return None;
             }
-            (Control::Unnamed | Control::Volume, _) => {}
+            (Control::Unnamed(..) | Control::Volume, _) => {}
             _ => return None,
         }
         Some(Change::Touched(t.control))
@@ -247,8 +247,8 @@ mod tests {
         assert_eq!(h.touch(&press(jog, true)), Some(Change::Touched(jog)));
         assert_eq!(h.touch(&press(jog, false)), None);
         assert_eq!(
-            h.touch(&press(Control::Unnamed, true)),
-            Some(Change::Touched(Control::Unnamed))
+            h.touch(&press(Control::Unnamed(6, 0x41), true)),
+            Some(Change::Touched(Control::Unnamed(6, 0x41)))
         );
         assert!(h.may_move());
         h.set_holder(Holder::Human);

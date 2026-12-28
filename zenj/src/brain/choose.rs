@@ -11,11 +11,12 @@ use chrono::{DateTime, Local, Timelike};
 use super::credits::strays;
 use super::night::Night;
 use super::shortlist::Scored;
-use crate::ascent::{ask, fit, read, Candidate, Promise, Question, Ranking, Scene};
+use crate::ascent::{ask, fit, read, stands, Candidate, Promise, Question, Ranking, Scene};
 use crate::music::TrackId;
 
-/// How many of the tracks before the playing one the question names.
-pub const HISTORY: usize = 4;
+/// How many of the tracks before the playing one the question names: enough
+/// to hear what the night has been, not only what it is.
+pub const HISTORY: usize = 8;
 
 /// What Zen chose.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +64,7 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
                     .get(rank)
                     .filter(|t| !strays(&t.song, &name).is_empty())
                     .map(|_| name),
+                change: s.spice > 0.0,
             })
         })
         .collect::<Option<Vec<_>>>()
@@ -72,6 +74,7 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
     }
     let played = played_ranks(night, r);
     let before: Vec<u32> = played.iter().copied().filter(|x| *x != here).collect();
+    let walked: Vec<u32> = before.iter().copied().chain([here]).collect();
     let history = &before[before.len().saturating_sub(HISTORY)..];
     let promises: Vec<Promise> = night
         .requests
@@ -104,6 +107,7 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
         &Scene {
             clock: (now.hour(), now.minute()),
             here,
+            stands: stands(r, &walked).unwrap_or(here),
             history,
             played: &played,
             notes: &notes,
@@ -143,6 +147,7 @@ mod tests {
             like_now: 0.0,
             wanted: 0.0,
             known: 0.0,
+            spice: 0.0,
             trick: None,
             mix: None,
         }

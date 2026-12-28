@@ -18,6 +18,9 @@
 #   priority   high: leans ZenJ's picks toward it, after a clean mix. normal,
 #              or left out: no lean. Yen's songs that are on one of John's own
 #              playlists too, or were in the ranking already, are high.
+#   flavour    v-pop for a Vietnamese song, whatever its stage: ZenJ mixes one
+#              in now and then, off the pace, when the night has been all of
+#              one kind. R&B, hip hop and pop are known by their stage.
 #   notes      anything Zen should know when it chooses; it goes on the card
 #
 # What rekordbox measured of each song, and when it is sung, is in studied.json,
@@ -282,7 +285,7 @@
 - {song: "Salt-N-Pepa – Shoop", id: 0Pu71wxadDlB8fJXfjIjeJ, stage: hip hop, bpm: 97, key: 8B, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
 - {song: "Salt-N-Pepa – Push It", id: 6sT9MWlJManry3EQwf4V80, stage: hip hop, bpm: 127, key: 10A, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
 - {song: "Salt-N-Pepa – Let's Talk About Sex", id: 6hTBP6QLwJdxbKyLlLXrGo, stage: hip hop, bpm: 107, key: 2B, energy: 0.65, voice: vocal, singalong: true, for: [yen]}
-- {song: "Nguyễn Thạc Bảo Ngọc, H2O Drill – Anh Vội Quên - Jerk Drill - Tachi Mix", id: 6ZPXyTkpcIqE3MRxbqzNzN, stage: hip hop, energy: 0.65, voice: vocal, for: [yen], notes: "Vietnamese drill."}
+- {song: "Nguyễn Thạc Bảo Ngọc, H2O Drill – Anh Vội Quên - Jerk Drill - Tachi Mix", id: 6ZPXyTkpcIqE3MRxbqzNzN, stage: hip hop, energy: 0.65, voice: vocal, flavour: v-pop, for: [yen], notes: "Vietnamese drill."}
 - {song: "Teriyaki Boyz – Tokyo Drift (Fast & Furious) - From \"The Fast And The Furious: Tokyo Drift\" Soundtrack", id: 0upFohXrGxIIAjyaJmCkMU, stage: hip hop, energy: 0.75, voice: vocal, for: [yen]}
 
 # Yen's songs, pop and disco.
@@ -290,7 +293,7 @@
 - {song: "Rema, Selena Gomez – Calm Down (with Selena Gomez)", id: 0WtM2NBVQNNJLh6scP13H8, stage: pop / disco, energy: 0.65, voice: vocal, singalong: true, for: [yen]}
 - {song: "Prince Royce – Corazón Sin Cara", id: 0u4N6w5lBw5xMrzJitRWUo, stage: pop / disco, bpm: 127, key: 1B, energy: 0.55, voice: vocal, for: [yen], notes: "Bachata, in Spanish."}
 - {song: "DJ Goja, Jason Derulo, Melody – Mi Chico - Official - Jason Derulo x Melody", id: 6c2ZcdXHkEFdsNArdJXrHX, stage: pop / disco, energy: 0.7, voice: vocal, for: [yen]}
-- {song: "MIN – Trên Tình Bạn Dưới Tình Yêu", id: 46DiCDUqxQMUU6fSpBvSRG, stage: pop / disco, bpm: 109, key: 7A, energy: 0.7, voice: vocal, singalong: true, for: [yen], notes: "Vietnamese pop."}
+- {song: "MIN – Trên Tình Bạn Dưới Tình Yêu", id: 46DiCDUqxQMUU6fSpBvSRG, stage: pop / disco, bpm: 109, key: 7A, energy: 0.7, voice: vocal, singalong: true, flavour: v-pop, for: [yen], notes: "Vietnamese pop."}
 - {song: "Janet Jackson, Luther Vandross, Bell Biv DeVoe, Ralph Tresvant – The Best Things In Life Are Free - Classic 7\" With Rap", id: 5EAL72gNL9Sgcxmmzm3HHm, stage: pop / disco, bpm: 121, key: 11B, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
 - {song: "The Kid LAROI, Justin Bieber – STAY (with Justin Bieber)", id: 567e29TDzLwZwfDuEpGTwo, stage: pop / disco, bpm: 170, key: 3B, energy: 0.75, voice: vocal, singalong: true, for: [yen]}
 - {song: "Tate McRae – greedy", id: 3rUGC1vUpkDG9CZFHMur1t, stage: pop / disco, bpm: 111, key: 11A, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
@@ -325,9 +328,9 @@
 - {song: "Alan Walker – Faded", id: 7gHs73wELdeycvS48JfIos, priority: high, stage: dance / edm, bpm: 90, key: 2B, energy: 0.65, voice: vocal, singalong: true, for: [yen]}
 - {song: "Martin Garrix, Bebe Rexha – In the Name of Love", id: 23L5CiUhw2jV1OIMwthR3S, stage: dance / edm, bpm: 134, key: 9A, energy: 0.7, voice: vocal, singalong: true, for: [yen]}
 - {song: "Tim Berg, Avicii – Seek Bromance - Avicii Vocal Edit", id: 3qWgapwjvSqFI3w5gftxj8, stage: dance / edm, bpm: 126, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
-- {song: "Mochiii, Domino – Cánh Hoa Héo Tàn - Domino Remix", id: 5cY01Gpd3FrBbgGmOtSsyW, stage: dance / edm, bpm: 136, key: 3A, energy: 0.75, voice: vocal, for: [yen], notes: "Vietnamese, remixed for the floor."}
-- {song: "Mochiii, Zenky – Hạt Mưa Vương Vấn - Zenky Remix", id: 6jjor8PTgh4zQQY6hcW2fL, stage: dance / edm, energy: 0.75, voice: vocal, for: [yen], notes: "Vietnamese, remixed for the floor."}
-- {song: "Hoàng Thùy Linh, Cukak – See Tình - Cukak Remix", id: 2QqUfCa7GbxQm6gB3K4hhi, stage: dance / edm, bpm: 128, key: 5A, energy: 0.8, voice: vocal, singalong: true, for: [yen], notes: "Vietnamese, and known far outside Vietnam."}
+- {song: "Mochiii, Domino – Cánh Hoa Héo Tàn - Domino Remix", id: 5cY01Gpd3FrBbgGmOtSsyW, stage: dance / edm, bpm: 136, key: 3A, energy: 0.75, voice: vocal, flavour: v-pop, for: [yen], notes: "Vietnamese, remixed for the floor."}
+- {song: "Mochiii, Zenky – Hạt Mưa Vương Vấn - Zenky Remix", id: 6jjor8PTgh4zQQY6hcW2fL, stage: dance / edm, energy: 0.75, voice: vocal, flavour: v-pop, for: [yen], notes: "Vietnamese, remixed for the floor."}
+- {song: "Hoàng Thùy Linh, Cukak – See Tình - Cukak Remix", id: 2QqUfCa7GbxQm6gB3K4hhi, stage: dance / edm, bpm: 128, key: 5A, energy: 0.8, voice: vocal, singalong: true, flavour: v-pop, for: [yen], notes: "Vietnamese, and known far outside Vietnam."}
 - {song: "Basement Jaxx – Where's Your Head At", id: 3cJh89D0za2SW705fNBo3b, stage: dance / edm, bpm: 128, key: 8B, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
 - {song: "Sigma – Nobody To Love - Radio Edit", id: 3yLFCujj85rpSqWMmWg2WK, priority: high, stage: dance / edm, energy: 0.8, voice: vocal, singalong: true, for: [yen]}
 - {song: "The Prodigy – Breathe", id: 0Ja4hLKiUSw01E01pJ1yGr, stage: dance / edm, bpm: 130, key: 11B, energy: 0.85, voice: vocal, singalong: true, for: [yen]}
@@ -355,3 +358,36 @@
 - {song: "Interactive – Forever Young", id: 4o1Vxxh1L1Bbpmu94UOcvI, stage: trance / techno, bpm: 160, key: 8B, energy: 0.9, voice: vocal, singalong: true, for: [yen]}
 - {song: "Scooter – The Logical Song (Radio Edit)", id: 1kYsjscGQNV581Q1Jyk1Us, stage: trance / techno, energy: 0.9, voice: vocal, singalong: true, for: [yen]}
 - {song: "Darude – Sandstorm", id: 3gyYkQZkgJ3skbCmseIK7P, stage: trance / techno, bpm: 136, key: 10A, energy: 0.9, voice: instrumental, singalong: true, for: [yen]}
+
+# A change of colour: R&B and pop that fill a floor at a house tempo, for when
+# the night has been house or trance for a while.
+- {song: "USHER, Lil Jon, Ludacris – Yeah! (feat. Lil Jon & Ludacris)", id: 5rb9QrpfcKFHM1EUbSIurX, stage: hip hop, bpm: 105, energy: 0.8, voice: vocal, singalong: true}
+- {song: "Beyoncé, JAŸ-Z – Crazy In Love (feat. JAŸ-Z)", id: 5IVuqXILoxVWvWEPm82Jxr, stage: r&b / soul, bpm: 99, energy: 0.75, voice: vocal, singalong: true}
+- {song: "Beyoncé – CUFF IT", id: 1xzi1Jcr7mEi9K2RfzLOqS, stage: r&b / soul, bpm: 115, energy: 0.75, voice: vocal, singalong: true}
+- {song: "USHER, Pitbull – DJ Got Us Fallin' In Love (feat. Pitbull)", id: 4356Typ82hUiFAynbLYbPn, stage: r&b / soul, bpm: 120, energy: 0.8, voice: vocal, singalong: true}
+- {song: "USHER, will.i.am – OMG (feat. will.i.am)", id: 1bM50INir8voAkVoKuvEUI, stage: r&b / soul, bpm: 130, energy: 0.75, voice: vocal, singalong: true}
+- {song: "Ne-Yo – Closer", id: 0GX5oOKtU0nnx5OkhenW2i, stage: r&b / soul, bpm: 126, energy: 0.75, voice: vocal, singalong: true}
+- {song: "Chris Brown – Forever", id: 3NZJlJemX3mzjf56MqC5ML, stage: r&b / soul, bpm: 120, energy: 0.75, voice: vocal, singalong: true}
+- {song: "Chris Brown – Yeah 3x", id: 2QtxlzvSBONjs1bDC34ixs, stage: r&b / soul, bpm: 130, energy: 0.8, voice: vocal, singalong: true}
+- {song: "Rihanna – Don't Stop The Music", id: 0ByMNEPAPpOR5H69DVrTNy, stage: pop / disco, bpm: 123, energy: 0.8, voice: vocal, singalong: true}
+- {song: "Rihanna – Only Girl (In The World)", id: 0AH6WMe3OlAlUb5miXt2FQ, stage: pop / disco, bpm: 126, energy: 0.8, voice: vocal, singalong: true}
+- {song: "Pitbull, AFROJACK, Ne-Yo, Nayer – Give Me Everything (feat. Nayer)", id: 4QNpBfC0zvjKqPJcyqBy9W, stage: pop / disco, bpm: 129, energy: 0.85, voice: vocal, singalong: true}
+- {song: "David Guetta, Kelly Rowland – When Love Takes Over (feat. Kelly Rowland) - Original Extended", id: 4L6zBUIPLIqvPacWAjjaDN, stage: pop / disco, bpm: 124, energy: 0.8, voice: vocal, singalong: true}
+- {song: "Black Eyed Peas – I Gotta Feeling", id: 4kLLWz7srcuLKA7Et40PQR, stage: pop / disco, bpm: 128, energy: 0.85, voice: vocal, singalong: true}
+- {song: "Bruno Mars – Treasure", id: 55h7vJchibLdUkxdlX3fK7, stage: pop / disco, bpm: 116, energy: 0.7, voice: vocal, singalong: true}
+- {song: "Taio Cruz – Dynamite", id: 2CEgGE6aESpnmtfiZwYlbV, stage: pop / disco, bpm: 120, energy: 0.8, voice: vocal, singalong: true}
+- {song: "Jason Derulo – Want to Want Me", id: 7oGZAicScQt96OAW4AruYy, stage: pop / disco, bpm: 114, energy: 0.7, voice: vocal, singalong: true}
+
+# The same in Vietnamese: the songs a Vietnamese floor knows, and remixes made
+# for one.
+- {song: "Pháo, KAIZ – 2 Phút Hơn - KAIZ Extended Remix", id: 2qfjxiN8izFWu6yDdexyqg, stage: dance / edm, bpm: 128, energy: 0.85, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese, and danced to round the world."}
+- {song: "Bích Phương – Đi Đu Đưa Đi", id: 0P7xsTZPvQkc57AJvbdr9A, stage: pop / disco, energy: 0.8, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese pop, about going out dancing."}
+- {song: "Bích Phương – Bùa Yêu", id: 1ZrADntHAYV84R2y1Op3Eg, stage: pop / disco, energy: 0.7, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese pop."}
+- {song: "Sơn Tùng M-TP, Snoop Dogg – Hãy Trao Cho Anh", id: 5x5Vx0Musv3LSUKzjY73mA, stage: pop / disco, energy: 0.7, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese pop, by its biggest star, with Snoop Dogg."}
+- {song: "Sơn Tùng M-TP, Onionn. – Chạy Ngay Đi - Onionn Remix", id: 3IIvAUPtTqcvB4YnEbYGVX, stage: dance / edm, energy: 0.8, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese, remixed for the floor."}
+- {song: "Sơn Tùng M-TP, BOMATELA – Nơi Này Có Anh - Remix", id: 1c9EJiuOPxRkhglwgZAfay, stage: dance / edm, energy: 0.75, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese, remixed for the floor."}
+- {song: "Hoàng Thùy Linh – Để Mị Nói Cho Mà Nghe", id: 5mBWIm9EGnhZRYBYgAS72m, stage: pop / disco, energy: 0.75, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese pop with folk in it."}
+- {song: "Hoàng Thùy Linh, Binz – Kẻ Cắp Gặp Bà Già (feat. Binz)", id: 3HJ0EW4kd9S1NRCm039Fsk, stage: pop / disco, energy: 0.75, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese pop."}
+- {song: "Tóc Tiên – Vũ Điệu Cồng Chiêng", id: 7bTp6qfMrX4ijPvXXlUc0V, stage: dance / edm, energy: 0.8, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese dance pop."}
+- {song: "Xesi, CM1X, Masew, Nhật Nguyễn – Túy Âm - CM1X Remix", id: 7psCg1s3wD3cNoh01WAQDM, stage: dance / edm, energy: 0.8, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese, remixed for the floor."}
+- {song: "Nguyễn Thạc Bảo Ngọc, Natas Remix, H2O Vinahouse – Như Một Người Dưng - Remix", id: 14hUJBcXbHBHnuWoNJSmfX, stage: dance / edm, energy: 0.8, voice: vocal, flavour: v-pop, notes: "Vinahouse: Vietnam's own club music."}

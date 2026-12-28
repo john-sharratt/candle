@@ -1833,7 +1833,7 @@ fn send(control: &str, at: Option<f32>) -> anyhow::Result<()> {
     let msgs = match (c, at) {
         (Control::Knob(k), Some(v)) => map.set(k, v.clamp(0.0, 1.0)),
         (Control::Knob(_), None) => return Err(anyhow!("{c} is a knob: say where, 0 to 1")),
-        (Control::Button(_) | Control::Unnamed | Control::Volume, _) => map.press(c),
+        (Control::Button(_) | Control::Unnamed(..) | Control::Volume, _) => map.press(c),
     }
     .ok_or_else(|| anyhow!("{c} is not in the {} map", map.port))?;
     let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
@@ -1874,7 +1874,7 @@ fn learn(config: &Config) -> anyhow::Result<()> {
                 .iter()
                 .flat_map(|v| map.set(k, *v).unwrap_or_default())
                 .collect(),
-            Control::Button(_) | Control::Unnamed | Control::Volume => {
+            Control::Button(_) | Control::Unnamed(..) | Control::Volume => {
                 map.press(c).unwrap_or_default()
             }
         };
@@ -2238,6 +2238,7 @@ async fn serve(
         mixer.clone(),
         known.clone(),
         reactions.clone(),
+        config.midnight().map_err(|e| anyhow!(e))?,
     ));
     // What plays, as the house's lights and the decks' terminal ask for it
     // over the bus: the music's feed — the track on air as the decks know

@@ -19,6 +19,7 @@ use super::pace::{minutes, pace};
 use super::ranking::{artists_of, Ranking};
 use super::saved::{saved, sets, SAVED_UNTIL};
 use super::songs::{names, Priority};
+use super::spice::{Colour, Spice};
 use super::Voice;
 
 /// Cards of tracks ranked around the playing one placed beside the rest.
@@ -42,6 +43,8 @@ pub struct Candidate {
     /// The song's own name for the version loaded, when it is another than
     /// the ranking names.
     pub plays: Option<String>,
+    /// Whether it is offered as a change of colour ([`Spice`]).
+    pub change: bool,
 }
 
 /// A request placed for the night, due now.
@@ -59,9 +62,12 @@ pub struct Scene<'a> {
     pub clock: (u32, u32),
     /// The playing track's rank.
     pub here: u32,
+    /// Where the night stands in the ranking: the playing track's rank, or
+    /// the one before a change of colour ([`super::spice::stands`]).
+    pub stands: u32,
     /// The ranked tracks before it, most recent last.
     pub history: &'a [u32],
-    /// Every rank played tonight.
+    /// Every rank played tonight, in order.
     pub played: &'a [u32],
     /// Lines said of the moment before the history.
     pub notes: &'a [String],
@@ -145,7 +151,7 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
         .copied()
         .chain([s.here])
         .collect();
-    let pc = pace(now, s.here, &done, shape);
+    let pc = pace(now, s.stands, &done, shape);
     let promised: HashSet<u32> = s.promises.iter().map(|p| p.rank).collect();
 
     let gone: HashSet<u32> = done.union(&promised).copied().collect();
@@ -188,7 +194,7 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
     kb.push(card(s.here));
     kb.extend(s.candidates.iter().map(|c| card(c.rank)));
 
-    let here = i64::from(s.here);
+    let here = i64::from(s.stands);
     let want = i64::from(pc.want);
     let dir = match pc.goal {
         None => 0,
@@ -206,7 +212,7 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
     let _ = writeln!(
         u,
         "It is {:02}:{:02}{}. The night is at #{}; {}",
-        s.clock.0, s.clock.1, year, s.here, pc.say
+        s.clock.0, s.clock.1, year, s.stands, pc.say
     );
     for n in s.notes {
         let _ = writeln!(u, "{n}");
@@ -239,6 +245,20 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             u,
             "That is {run} high-energy tracks ({RUN_HIGH:.2} or more) in a row."
         );
+    }
+    if s.candidates.iter().any(|c| c.change) {
+        if let Some(sp) = Spice::after(r, s.played) {
+            let before = match sp.before {
+                Some(c) => format!("; before them came {}", c.name()),
+                None => String::new(),
+            };
+            let _ = writeln!(
+                u,
+                "The last {} tracks were all {}{before}. A change of colour is due: the shortlist says which tracks are one.",
+                sp.run,
+                sp.of.name()
+            );
+        }
     }
     if !s.promises.is_empty() {
         let _ = writeln!(u, "Promised:");
@@ -289,7 +309,7 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             None => 0,
         };
         let mut flags: Vec<String> = Vec::new();
-        if dir != 0 && step != 0 && step.signum() != dir {
+        if !c.change && dir != 0 && step != 0 && step.signum() != dir {
             flags.push("the wrong way".into());
         }
         let mine = artists_of(song(r, c.rank));
@@ -315,9 +335,13 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             0 => off > 0,
             d => off.signum() == d,
         };
-        let on = match off {
-            0 => "on the pace".to_string(),
-            o => format!(
+        let on = match (off, r.get(c.rank).filter(|_| c.change)) {
+            (_, Some(t)) => format!(
+                "a change of colour to {}, after which the night goes on from #{here}",
+                Colour::of(t).name()
+            ),
+            (0, None) => "on the pace".to_string(),
+            (o, None) => format!(
                 "{} {} the pace",
                 o.abs(),
                 if ahead { "ahead of" } else { "behind" }
@@ -388,6 +412,7 @@ mod tests {
                     key: fit::key(h.key, t.key),
                     mix: None,
                     plays: None,
+                    change: false,
                 }
             })
             .collect()
@@ -410,6 +435,7 @@ mod tests {
             &Scene {
                 clock: (23, 25),
                 here: 345,
+                stands: 345,
                 history: &[311, 324, 337, 342],
                 played: &played(1..=344),
                 notes: &[],
@@ -472,6 +498,7 @@ Midnight is 35 min away: any other time said earlier is past.
         let scene = Scene {
             clock: (23, 25),
             here: 345,
+            stands: 345,
             history: &[],
             played: &played(1..=344),
             notes: &[],
@@ -484,6 +511,41 @@ Midnight is 35 min away: any other time said earlier is past.
             .contains("rides; key same key; ZenJ would mix it by double drop; played in 1 published NYE set\n"));
     }
 
+    /// **A change of colour is said to be due, and which tracks are one**,
+    /// the night's place and pace being the walk's and not the last change's.
+    #[test]
+    fn a_change_of_colour_is_said() {
+        let r = nye();
+        let mut c = cands(&r, 412, &[52, 414]);
+        c[0].change = true;
+        let scene = Scene {
+            clock: (0, 30),
+            here: 412,
+            stands: 412,
+            history: &[409, 410, 411],
+            played: &[126, 409, 410, 411, 412],
+            notes: &[],
+            promises: &[],
+            room: &[],
+            candidates: &c,
+        };
+        let said = ask(&r, &scene).user;
+        assert!(said.contains(
+            "The last 4 tracks were all club music; before them came V-pop. A change of colour is due: the shortlist says which tracks are one.\n"
+        ), "{said}");
+        assert!(said.contains(
+            "#52, -360 places, a change of colour to R&B and hip hop, after which the night goes on from #412 (Yen's song, high priority); tempo"
+        ), "{said}");
+        let after = Scene {
+            here: 52,
+            played: &[409, 410, 411, 412, 52],
+            ..scene
+        };
+        let said = ask(&r, &after).user;
+        assert!(said.contains("The night is at #412;"), "{said}");
+        assert!(said.contains("Playing: Justin Timberlake"), "{said}");
+    }
+
     /// **A candidate says which version plays**, when it is not the one the
     /// ranking names, last on its line.
     #[test]
@@ -494,6 +556,7 @@ Midnight is 35 min away: any other time said earlier is past.
         let scene = Scene {
             clock: (23, 25),
             here: 345,
+            stands: 345,
             history: &[],
             played: &played(1..=344),
             notes: &[],
@@ -521,6 +584,7 @@ Midnight is 35 min away: any other time said earlier is past.
             &Scene {
                 clock: (23, 0),
                 here: 257,
+                stands: 257,
                 history: &[],
                 played: &[],
                 notes: &[],
@@ -563,6 +627,7 @@ Midnight is 60 min away: any other time said earlier is past.
             &Scene {
                 clock: (0, 38),
                 here: 436,
+                stands: 436,
                 history: &[416, 408, 441],
                 played: &played(
                     (328..=394)
@@ -621,6 +686,7 @@ Each track's card in the knowledge base says the rest.
             &Scene {
                 clock: (0, 20),
                 here: 413,
+                stands: 413,
                 history: &[],
                 played: &[],
                 notes: &[],
@@ -654,6 +720,7 @@ Each track's card in the knowledge base says the rest.
             &Scene {
                 clock: (23, 50),
                 here: 380,
+                stands: 380,
                 history: &[],
                 played: &[],
                 notes: &[],

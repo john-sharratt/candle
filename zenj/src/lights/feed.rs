@@ -18,9 +18,10 @@
 use effector_bridge::show::arrange::{Feed, Mood, SectionMap, SongMap};
 
 use super::decks::section_at;
+use super::moments::{moments, Moment};
 use crate::deck::{Deck, Known, Looping, Snapshot};
 use crate::music::feel::{genre, strength};
-use crate::music::{PhraseKind, Profile};
+use crate::music::{Phrase, PhraseKind, Profile};
 
 /// How many beats a held loop's section lasts: longer than any loop is held.
 pub const HELD: f64 = 4096.0;
@@ -48,13 +49,30 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
     let mut sections: Vec<SectionMap> = profile
         .phrases
         .iter()
-        .map(|p| SectionMap {
-            kind: kind(p.kind, energy).to_string(),
-            beat: f64::from(p.start),
-            beats: Some(f64::from(p.beats().max(1))),
-            energy: Some(strength(profile, p)),
-            transition: None,
-        })
+        .flat_map(|p| moments(profile, p).into_iter().map(move |m| (p.kind, m)))
+        .map(
+            |(
+                phrase,
+                Moment {
+                    kind: heard,
+                    start,
+                    end,
+                },
+            )| {
+                let part = Phrase {
+                    kind: phrase,
+                    start,
+                    end,
+                };
+                SectionMap {
+                    kind: heard.unwrap_or(kind(phrase, energy)).to_string(),
+                    beat: f64::from(start),
+                    beats: Some(f64::from(part.beats().max(1))),
+                    energy: Some(strength(profile, &part)),
+                    transition: None,
+                }
+            },
+        )
         .collect();
     if sections.is_empty() {
         // A track rekordbox has not phrased: one section, lit by its energy.
