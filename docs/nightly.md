@@ -6,6 +6,12 @@ The day is for fast turns: a change is built in the dev profile, tested narrowly
 
 ## 1. The rule
 
+**The night delays no functional work.** Whatever is being built goes live by day, on a dev build, as soon as it works: a feature, a new world, a move to another machine. Nothing waits for 02:00 except a release build, the long tests and the fixes they lead to. A dev build takes the release build's place in the day, and the night puts a release build back.
+
+**Bugs by day are expected.** The day tests narrowly, so some will get through, and the night finds and fixes them. A bug that stops the work or loses data is fixed at once.
+
+**A dev build runs fast by its profile.** Speed by day comes from what the dev profile optimises (§3.3), never from a release build.
+
 | | Day | Night, from 02:00 Sydney time |
 |---|---|---|
 | Builds | dev profile only (`cargo build`, `cargo test`) | release (`--release`) |
@@ -39,10 +45,14 @@ The profile becomes part of the identity: `profile`, `dev` or `release`, stamped
 ### 3.2 Deploying
 
 - `service_deploy {service, host, profile}`: `profile` is `dev` when left out. `release` outside the night needs `confirm: "approved by the user"`.
-- A dev build is tried on the machine it was built on and offered to no other member. Only a release build is certified and rolled out, so one machine carries the day's risk.
+- A dev build goes to whichever machines the work needs, each by its own `service_deploy`, with keep's trial as its only gate. Certification and rollout across the members are for release builds, so no dev build waits for them.
 - A deploy on a push (`docs/battlecities_app.md` §4) builds dev by day. The night releases the same commit, whether or not anything was pushed since.
 - keep tries a dev build as it does a release one. `service_status` shows the profile beside the build.
 - A build with local changes is still refused from the cluster, in either profile.
+
+### 3.3 The dev profile
+
+Each workspace's dev profile is tuned so that a daemon built with it serves at a speed people can work with, while a change still rebuilds quickly: dependencies are optimised, since they are built once and kept; the crates on a hot path are optimised by name; everything else stays quick to compile. A daemon too slow in dev is a reason to name another crate in the profile, not to build release. Battle Cities' is set so already (`Cargo.toml`, `[profile.dev]`); candle's names the tensor, model, conversation and cluster crates, and is measured against a daemon that serves.
 
 ## 4. The night
 
@@ -90,5 +100,5 @@ On the run's thread, most important first: what was released and where, with eac
 | Part | Where |
 |---|---|
 | The rule for whoever works here | `AGENTS.md`, here and in `battle-cities` |
-| Profile in the identity, `service_deploy`, deploy on push, keep | `cluster/src/version/`, `zend/src/mcp/tools/service/`, `keep/` |
+| Profile in the identity, the dev profile's speed, `service_deploy`, deploy on push, keep | `cluster/src/version/`, `zend/src/mcp/tools/service/`, `keep/` |
 | The nightly run, and the guides `test`, `deploy`, `release` and `overnight` | `mcp/src/guides/`, and the run's own module |
