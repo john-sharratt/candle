@@ -96,18 +96,22 @@ audio_device: DDJ-FLX4
 # The house's stereo, the FLX4's master cabled to its CD input (§11.1): found
 # on the network by its model, taken when someone connects to the decks'
 # terminal — remembered as it stood, put on CD at start_db — and its volume
-# planned from then in the display's decibels: −30 the house's normal until
-# the doors, creeping louder to −20 by midnight, held an hour, eased to −40
-# by two. Let go, it is put back as it was.
+# planned from then in the display's decibels: −25 until the doors, creeping
+# louder to −15 by midnight, held an hour, eased to −35 by two. Let go, it is
+# put back as it was.
 stereo:
   model: VSX-935
   input: cd
-  start_db: -30
+  start_db: -25
   volume:
-    - {at: "20:00", db: -30}
-    - {at: "00:00", db: -20}
-    - {at: "01:00", db: -20}
-    - {at: "02:00", db: -40}
+    - {at: "20:00", db: -25}
+    - {at: "00:00", db: -15}
+    - {at: "01:00", db: -15}
+    - {at: "02:00", db: -35}
+
+# The house's television, put on this input for a set and back after it
+# (§14.2): the one the second machine, which draws ZenJ's screens, is on.
+tv_input: hdmi2
 
 # The page at code.tokera.com/dj (docs/zenj.md §14.1): its admins, who work
 # the lights and the stereo and say who may ask for songs. Everyone else who

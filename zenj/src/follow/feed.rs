@@ -3,6 +3,7 @@
 
 use std::convert::Infallible;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -37,6 +38,8 @@ pub struct Feed {
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
+    /// Whether the followers' screens are to be up.
+    pub screens: Arc<AtomicBool>,
     /// What a follower must show ([`super::pass`]).
     pub pass: String,
     /// Since when frames and pulses are counted.
@@ -67,6 +70,7 @@ impl Feed {
             n: self.n(),
             pulses: told_as.pulses,
             at: clock::now(),
+            screens: self.screens.load(Ordering::SeqCst),
             snapshot: Snapshot::clone(&self.snapshot.load()),
             mixer: Mixer::clone(&self.mixer.load()),
             said: Said::of(&self.live.load()),
@@ -135,6 +139,7 @@ pub mod fixture {
             snapshot: Arc::new(ArcSwap::from_pointee(f.snapshot)),
             mixer: Arc::new(ArcSwap::from_pointee(f.mixer)),
             playing: Arc::new(ArcSwap::from_pointee(vec![fixture::track("a")])),
+            screens: Arc::new(AtomicBool::new(true)),
             pass: crate::follow::pass(key),
             began: Instant::now(),
             followers: Followers::default(),

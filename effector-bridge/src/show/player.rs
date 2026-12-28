@@ -96,6 +96,36 @@ impl Wire {
         }
     }
 
+    /// Take what bulbs say without waiting for it ([`Self::heard`]).
+    pub(crate) fn listen(&self) -> io::Result<()> {
+        self.socket.set_nonblocking(true)
+    }
+
+    /// Ask the bulb at `to` what it shows. One lost is asked again later.
+    pub(crate) fn ask(&self, to: SocketAddrV4) {
+        let _ = self.socket.send_to(GET_PILOT.as_bytes(), to);
+    }
+
+    /// What bulbs have said they show since last asked for, a bulb's answers
+    /// to its changes passed over: those name no bulb.
+    pub(crate) fn heard(&self) -> Vec<(SocketAddrV4, Reading)> {
+        let mut heard = Vec::new();
+        let mut buf = [0u8; 2048];
+        loop {
+            match self.socket.recv_from(&mut buf) {
+                Ok((n, SocketAddr::V4(from))) => {
+                    if let Some(r) = read(&buf[..n]).ok().filter(|r| !r.mac.is_empty()) {
+                        heard.push((from, r));
+                    }
+                }
+                Ok(_) => {}
+                // Windows' word that nothing listens at a bulb's address.
+                Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
+                Err(_) => return heard,
+            }
+        }
+    }
+
     /// What each of `bulbs` shows, by asking — again every [`ASK_AGAIN`] of
     /// the ones that have not said, since one lost datagram is one bulb the
     /// room could never be put back for; `None` for one that did not say in

@@ -44,7 +44,11 @@ split between the one place that decides and the one place that draws (decided 2
   sends it again to that agent by node; the claim's epoch fences an owner that comes back after
   another took over. The owner draws the timeline every 60 ms and sends each bulb only its changes; a light come to rest
   is told its last one again after half a second and two, so a datagram lost as a show ends is not a
-  bulb left in its colours, and then left be, so one set by hand under a steady look stays so.
+  bulb left in its colours. From then on it is asked every five seconds what it shows
+  (`effector_bridge::show::stage`), and one astray is told again: a bulb that missed its change, or
+  comes back from the wall switch at its own power-on colour. One that was showing its value and is
+  then changed while it answers was set by hand, and is left so. One that stops answering is looked
+  for on the network again, under the house's own look as under a show.
 - **The owner is replaceable.** npcd sends the whole timeline, its version and the before-reading
   with every change and every two seconds while the show lives. An owner that dies — an agent
   restarts with every motherd deploy — loses its claim; the next call is claimed by another able
@@ -244,7 +248,8 @@ Decided 2026-12-18: **the look never fights the show, and a show hands the room 
 - A show that ends, is stopped, or whose music falls silent hands the room to the look in force
   (`authority::light_show::hand_back`), faded by the stop's own transition and held — never to
   the bulbs' reading from before the show, which would be a stale look. The before-reading is
-  only the room's when the mind writes no looks.
+  only the room's when the mind writes no looks. What the DJ's hands had put over the show, its
+  overlays and its trim, ends with it: neither rides on the look.
 - A show asked over a look fades out of it by its own transition, as it would out of any script.
 - A mind that stops writing looks lets the look go: the room is handed back to the bulbs' own.
 

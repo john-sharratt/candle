@@ -69,9 +69,9 @@ use crate::brain::run::Ask;
 use crate::events::Events;
 use crate::lights::house::House;
 use crate::live::Live;
+use crate::party::run::Party;
 use crate::rekordbox::control::Rekordbox;
 use crate::rekordbox::scenario::inventory::Inventory;
-use crate::stereo::run::Stereo;
 
 const DESCRIPTION: &str = "ZenJ: Zen as DJ for the party at John's — what is playing and next, \
 requests, who has the decks, moments and samples, rekordbox itself, and what the room says.";
@@ -83,7 +83,8 @@ moving toward ZenJ needs a person's yes in this chat first. zenj_rekordbox opens
 rekordbox. zenj_load puts a song on a deck by where it is (Spotify/NYE 2027/Rihanna) or by its \
 words; zenj_inventory says what the browser holds and zenj_survey reads it afresh. zenj_playlist \
 plays a playlist through in its listed order, mixing each row into the next, once a person has \
-said yes. zenj_events \
+said yes. A set for the whole house — the stereo, the TV, the lights, rekordbox and ZenJ together — is \
+zenj_hands start, pause, resume and stop. zenj_events \
 follows what happens. The lights follow the music through the house's lights terminal, not here.";
 
 static IDENTITY: LazyLock<Identity> = LazyLock::new(|| Identity {
@@ -158,9 +159,8 @@ pub struct Dj {
     pub live: Arc<ArcSwap<Live>>,
     /// The house's stereo and its volume plan, as last read (`stereo::run`).
     pub stereo: Arc<ArcSwap<Option<String>>>,
-    /// The house's stereo itself, to begin a set aloud on; none when the
-    /// config names none it could use.
-    pub sound: Option<Arc<Stereo>>,
+    /// The set as put on for the whole house (§14.2).
+    pub party: Arc<Party>,
     /// The house's lights, as it last said they stand.
     pub house: Arc<House>,
     pub events: Arc<Events>,
@@ -317,31 +317,26 @@ impl Server for Dj {
 
 #[cfg(test)]
 pub mod fixture {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    use std::sync::mpsc::{channel, Receiver};
 
     use super::*;
+    use crate::conductor::Command;
+    use crate::deck::Snapshot;
 
     /// A server over a live view, an event log, and the receiving end of
     /// its asks.
     pub fn dj() -> (Dj, mpsc::Receiver<Ask>) {
         let (tx, rx) = mpsc::channel(8);
-        let live = Arc::new(ArcSwap::from_pointee(Live::default()));
-        let events = Arc::new(Events::new());
+        let (party, _) = party_of(tx.clone());
         (
             Dj {
-                rekordbox: Arc::new(Rekordbox::new(
-                    "Z:/no/such/rekordbox.exe".into(),
-                    "zenj-no-such-process.exe",
-                    live.clone(),
-                    events.clone(),
-                    Arc::new(AtomicBool::new(false)),
-                    None,
-                )),
-                live,
+                rekordbox: party.rekordbox.clone(),
+                live: party.live.clone(),
                 stereo: Arc::new(ArcSwap::from_pointee(None)),
-                sound: None,
-                house: Arc::default(),
-                events,
+                house: party.house.clone(),
+                events: party.events.clone(),
+                party,
                 asks: tx,
                 people: vec![("john@example.com".into(), "john".into())],
                 store: Arc::new(SealedStore),
@@ -350,6 +345,46 @@ pub mod fixture {
             },
             rx,
         )
+    }
+
+    /// A set for the house over no stereo and an empty night, asking `asks`,
+    /// with what it tells the conductor.
+    fn party_of(asks: mpsc::Sender<Ask>) -> (Arc<Party>, Receiver<Command>) {
+        let live = Arc::new(ArcSwap::from_pointee(Live::default()));
+        let events = Arc::new(Events::new());
+        let (commands, told) = channel();
+        let rekordbox = Rekordbox::new(
+            "Z:/no/such/rekordbox.exe".into(),
+            "zenj-no-such-process.exe",
+            live.clone(),
+            events.clone(),
+            Arc::new(AtomicBool::new(false)),
+            None,
+        );
+        let party = Party {
+            live,
+            snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind("nothing read"))),
+            stereo: None,
+            house: Arc::default(),
+            tv: Arc::default(),
+            rekordbox: Arc::new(rekordbox),
+            asks,
+            commands,
+            events,
+            input: Some("hdmi2".into()),
+            file: tempfile::tempdir().unwrap().keep().join("set.json"),
+            on: Arc::default(),
+            screens: Arc::default(),
+            kept: Mutex::default(),
+            turn: AtomicU64::new(0),
+        };
+        (Arc::new(party), told)
+    }
+
+    pub fn party() -> (Arc<Party>, mpsc::Receiver<Ask>, Receiver<Command>) {
+        let (tx, rx) = mpsc::channel(8);
+        let (party, told) = party_of(tx);
+        (party, rx, told)
     }
 
     pub fn person(email: &str, name: &str) -> Person {

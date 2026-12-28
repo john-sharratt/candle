@@ -100,8 +100,7 @@ impl Brain {
     pub(super) fn stop_set(&mut self) -> Result<String, String> {
         let _ = self.commands.send(Command::Stop);
         self.rehearsed();
-        self.events
-            .push(Kind::Hands, "the set stopped from the page");
+        self.events.push(Kind::Hands, "the set stopped");
         match &self.snapshot.load().blind {
             Some(why) => Err(format!(
                 "ZenJ has let go of the decks, but cannot see them to stop them: {why}"

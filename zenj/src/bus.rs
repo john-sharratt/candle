@@ -27,6 +27,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
+use effector_bridge::profile::webos::Standing;
 use effector_bridge::show::arrange::Feed;
 use effector_bridge::show::floor::{Lights, Staged};
 use effector_bridge::show::react::Reaction;
@@ -34,6 +35,7 @@ use effector_bridge::show::react::Reaction;
 use crate::lights::decks::DecksView;
 use crate::lights::house::House;
 use crate::lights::reactions::Reactions;
+use crate::party::tv::Tv;
 use crate::rekordbox::control::{Act, Rekordbox};
 use crate::stereo::run::{Ask, Stereo};
 
@@ -102,6 +104,8 @@ pub struct LightsAsk {
     pub staged: Option<Staged>,
     /// What keeps them from taking a show, in the house's words.
     pub trouble: Option<String>,
+    /// How the television stands, while it is watched (§14.2).
+    pub tv: Option<Standing>,
 }
 
 /// An ask on [`LIGHTS_TOPIC`] as a frame carried it; `None` for any other
@@ -118,6 +122,7 @@ pub fn lights_asked(frame: &str) -> Option<LightsAsk> {
         lights: serde_json::from_value(p["lights"].take()).ok()?,
         staged: serde_json::from_value(p["staged"].take()).unwrap_or(None),
         trouble: p["trouble"].as_str().map(str::to_string),
+        tv: serde_json::from_value(p["tv"].take()).unwrap_or(None),
     })
 }
 
@@ -242,9 +247,10 @@ impl Bus {
         music: Music,
         reactions: Arc<Reactions>,
         house: Arc<House>,
+        tv: Arc<Tv>,
     ) {
         loop {
-            let once = self.once(&rekordbox, &stereo, &music, &reactions, &house);
+            let once = self.once(&rekordbox, &stereo, &music, &reactions, &house, &tv);
             if let Err(e) = once.await {
                 tracing::warn!("bus: {e}; connecting again in {} s", AGAIN.as_secs());
             }
@@ -259,6 +265,7 @@ impl Bus {
         music: &Music,
         reactions: &Arc<Reactions>,
         house: &Arc<House>,
+        tv: &Arc<Tv>,
     ) -> Result<(), String> {
         let mut req = self
             .url
@@ -313,12 +320,16 @@ impl Bus {
                         }
                         if let Some(ask) = lights_asked(&text) {
                             house.hear(ask.lights, ask.staged, ask.trouble, Instant::now());
-                            let (house, answers) = (house.clone(), answers.clone());
+                            tv.hear(ask.tv);
+                            let (house, tv, answers) = (house.clone(), tv.clone(), answers.clone());
                             tokio::spawn(async move {
-                                let payload = match house.wait(ask.wait).await {
+                                let mut payload = match house.wait(ask.wait).await {
                                     Some(want) => json!({"set": want}),
                                     None => json!({}),
                                 };
+                                if let Some(act) = tv.answer(Instant::now()) {
+                                    payload["tv"] = act;
+                                }
                                 let frame = json!({
                                     "op": "publish",
                                     "topic": reply_topic(LIGHTS_TOPIC, &ask.id),

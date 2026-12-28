@@ -60,7 +60,7 @@ use crate::events::{Events, Kind};
 use crate::hands::{Change, Hands, Holder};
 use crate::live::MixView;
 use crate::midi::{Map, Message, Sink, Touch};
-use crate::mixer::Mixer;
+use crate::mixer::{Mixer, HEARD};
 use crate::music::{Grid, TrackId};
 use crate::plan::{Move, Plan, Step as PlanStep, Style};
 use crate::rekordbox::spotify_log::Refusals;
@@ -116,6 +116,11 @@ pub enum Command {
     /// `button` pressed on the virtual controller: the browse keys of the
     /// scenario's MIDI hands (`rekordbox::scenario::midi_hands`).
     Press(Button),
+    /// The music stopped where it is, as a person's play button does it:
+    /// whoever has the decks has them again once it plays.
+    Pause,
+    /// The deck heard before a pause played on.
+    Resume,
     /// The music stopped at once, whoever has the decks, and they are a
     /// person's until somebody gives them back.
     Stop,
@@ -225,8 +230,9 @@ pub struct Doing {
     /// The decks being put at their own tempo to open on, and whether each is
     /// to be started once it is there.
     opening: Vec<(Own, bool)>,
-    /// When the music was last stopped by asking.
+    /// When the music was last stopped by asking, and played on.
     stopped: Option<Instant>,
+    resumed: Option<Instant>,
 }
 
 impl Conductor {
@@ -400,6 +406,44 @@ impl Conductor {
             s.back_in_s = None;
             s.lent = false;
         });
+    }
+
+    /// The music paused at `now` by asking: play pressed on each deck that
+    /// plays, and ZenJ waiting as it does when a person presses it.
+    fn halt(&mut self, d: &mut Doing, snap: &Snapshot, now: Instant) {
+        let on = snap.decks.iter().filter(|x| x.playing);
+        let on: Vec<Button> = on.map(|x| Button::Play(x.number)).collect();
+        if on.is_empty() || d.stopped.is_some_and(|t| now.duration_since(t) < STOPPING) {
+            return;
+        }
+        d.stopped = Some(now);
+        match d.lent.as_mut() {
+            Some(l) => l.touched(now, false),
+            None if self.hands.holder() == Holder::Human || d.walk.is_some() => return,
+            None => self.pause(d, Control::Button(on[0]), snap, now),
+        }
+        self.press(on);
+    }
+
+    /// The music played on at `now` after a pause: the one deck the mixer has
+    /// open, whichever was coming in left stopped, and ZenJ has them back once
+    /// it is heard.
+    fn resume(&mut self, d: &mut Doing, snap: &Snapshot, now: Instant) {
+        let asked = d.resumed.is_some_and(|t| now.duration_since(t) < STOPPING);
+        if d.lent.is_none() || asked || snap.decks.iter().any(|x| x.playing) {
+            return;
+        }
+        let mixer = self.mixer.load();
+        let open = snap.decks.iter().filter(|x| x.loaded);
+        let open = open.map(|x| (x.number, mixer.air(x.number)));
+        let open = open.filter(|(_, air)| *air > HEARD);
+        let Some((deck, _)) = open.max_by(|a, b| a.1.total_cmp(&b.1)) else {
+            let line = "nothing to play on: no deck with a track is open to the room";
+            self.events.push(Kind::Fault, line);
+            return;
+        };
+        d.resumed = Some(now);
+        self.press(vec![Button::Play(deck)]);
     }
 
     /// Play pressed at `now` on `control`'s deck, to stop the music or to
@@ -742,6 +786,8 @@ impl Conductor {
                 Ok(Command::Last(track)) => d.last = Some(track),
                 Ok(Command::Level(to)) => d.level = Some(to),
                 Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
+                Ok(Command::Pause) => self.halt(d, &snap, now),
+                Ok(Command::Resume) => self.resume(d, &snap, now),
                 Ok(Command::Stop) => self.stop(d, &snap, now),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,

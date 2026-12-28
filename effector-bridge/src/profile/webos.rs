@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use crate::proto::udp::{broadcast, magic, WAKE_PORT};
@@ -47,6 +48,32 @@ fn app_id(app: &str) -> &str {
         .find(|(n, _)| n.eq_ignore_ascii_case(app.trim()))
         .map(|(_, v)| *v)
         .unwrap_or(app.trim())
+}
+
+/// How a TV stands, as its status says.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    pub on: bool,
+    /// The app or the input on its screen, as [`APPS`] names it.
+    pub showing: Option<String>,
+}
+
+impl Standing {
+    /// What the `status` act's answer, `line`, says. A TV that does not answer
+    /// is off, and so is one that answers with nothing on its screen: in
+    /// standby some keep their socket open.
+    pub fn of(ok: bool, line: &str) -> Standing {
+        let showing = line
+            .rsplit_once(" is on, ")
+            .map(|(_, said)| said.trim_end_matches('.'))
+            .and_then(|said| said.split(", ").next())
+            .filter(|app| ok && !app.starts_with("at volume ") && *app != "muted")
+            .map(str::to_string);
+        Standing {
+            on: showing.is_some(),
+            showing,
+        }
+    }
 }
 
 /// A webOS TV at its address on the house network.
@@ -428,6 +455,26 @@ pub async fn work(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A status says whether the TV is on and what it shows.**
+    #[test]
+    fn a_status_says_how_it_stands() {
+        let on = |app: &str| Standing {
+            on: true,
+            showing: Some(app.into()),
+        };
+        let of = |line| Standing::of(true, line);
+        assert_eq!(of("The LG is on, hdmi2, at volume 0 of 100."), on("hdmi2"));
+        assert_eq!(
+            of("The LG is on, netflix, at volume 9 of 100, muted."),
+            on("netflix")
+        );
+        assert_eq!(of("The LG is on, at volume 0 of 100."), Standing::default());
+        assert_eq!(
+            Standing::of(false, "The LG did not answer"),
+            Standing::default()
+        );
+    }
 
     #[test]
     fn apps_resolve_both_ways() {

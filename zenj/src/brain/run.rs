@@ -475,7 +475,7 @@ impl Brain {
                     clock::rehearse(at);
                     self.start_over();
                     let line = format!(
-                        "rehearsing the night from {}: nothing has played yet, and the stereo is not taken",
+                        "rehearsing the night from {}: nothing has played yet",
                         at.format("%H:%M")
                     );
                     self.events.push_at(at, Kind::Moment, line.clone());

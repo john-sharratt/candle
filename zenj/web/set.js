@@ -38,33 +38,38 @@ function source() {
     el('option', { value: 'tidal' }, 'TIDAL'), el('option', { value: 'spotify' }, 'Spotify')));
 }
 
-function stereo() {
-  if (!night.stereo) return 'The stereo is not answering.';
-  return night.stereo.on
-    ? `The stereo is ON at ${night.stereo.db} dB: this will be heard.`
-    : 'The stereo is in standby and stays that way: nothing will be heard until someone turns it on.';
-}
+const HOUSE = 'The stereo and the TV come on, the lights follow the music and rekordbox opens: this will be heard. Stop puts everything back.';
 
 const BUTTONS = {
   open: ['Open rekordbox', () => press({ do: 'open' })],
-  start: ['Start ZenJ', () => sure('Start the set?', `ZenJ takes the decks for the real night. ${stereo()}`, 'Start', { do: 'start' }, source()), 'button'],
-  rehearse: ['Rehearse…', () => sure('Rehearse the night?', `ZenJ plays the night from the time you pick, as if it were New Year’s Eve. ${stereo()}`, 'Rehearse', { do: 'rehearse' },
+  start: ['Start ZenJ', () => sure('Start the set?', `ZenJ plays the real night. ${HOUSE}`, 'Start', { do: 'start' }, source()), 'button'],
+  rehearse: ['Rehearse…', () => sure('Rehearse the night?', `ZenJ plays the night from the time you pick, as if it were New Year’s Eve. ${HOUSE}`, 'Rehearse', { do: 'rehearse' },
     el('label', {}, 'From', el('input', { type: 'time', name: 'from', value: '20:00', required: true })), source())],
+  resume: ['Play on', () => press({ do: 'resume' }), 'button'],
+  pause: ['Pause', () => press({ do: 'pause' })],
   skip: ['Skip to next', () => press({ do: 'skip' }), 'button'],
   another: ['Pick another next', () => press({ do: 'another' })],
   back: ['Give back to ZenJ', () => press({ do: 'back' }), 'button'],
   lend: ['Take over', () => press({ do: 'lend' })],
   again: ['Restart set', () => sure('Restart the set?', 'Everything counts as not played yet. This song plays on, and mixes into the new first one.', 'Restart', { do: 'again' })],
-  stop: ['Stop', () => sure('Stop the music?', 'Both decks stop at once and ZenJ lets go of them.', 'Stop', { do: 'stop' }), 'stop'],
+  stop: ['Stop', () => sure('Stop the set?', 'Both decks stop at once. The lights, the stereo and the TV go back as they were, and rekordbox closes.', 'Stop', { do: 'stop' }), 'stop'],
+};
+
+const BUSY = {
+  starting: 'Starting: the stereo, the TV, the lights and rekordbox are being made ready.',
+  stopping: 'Putting the house back as it was.',
 };
 
 // Which buttons the night `n` has a use for.
 function useful(n) {
-  if (!n.rekordbox) return ['open'];
-  const stop = n.decks.some((d) => d.playing) || n.rehearsal ? ['stop'] : [];
-  if (n.lent) return ['back', 'stop'];
+  if (n.set === 'starting') return ['stop'];
+  if (n.set === 'stopping') return [];
+  const stop = n.set === 'on' || n.decks.some((d) => d.playing) || n.rehearsal ? ['stop'] : [];
+  if (!n.rekordbox) return ['start', 'rehearse', 'open', ...stop];
+  if (n.paused) return ['resume', 'stop'];
+  if (n.lent) return ['back', ...(n.live ? ['pause'] : []), 'stop'];
   if (n.hands === 'human') return ['start', 'rehearse', ...stop];
-  return ['skip', 'another', 'lend', 'again', 'stop'];
+  return ['skip', 'another', ...(n.live ? ['pause'] : []), 'lend', 'again', 'stop'];
 }
 
 function draw() {
@@ -74,7 +79,7 @@ function draw() {
     b.hidden = !use.includes(name);
     b.disabled = waiting || ((name === 'skip' || name === 'another') && !night.next);
   }
-  text(at.busy, waiting ? 'One moment…' : '');
+  text(at.busy, waiting ? 'One moment…' : BUSY[night.set] || (night.paused ? 'Paused.' : ''));
 }
 
 export const controls = {

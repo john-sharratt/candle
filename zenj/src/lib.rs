@@ -60,6 +60,7 @@ pub mod music;
 pub mod next;
 pub mod oauth;
 pub mod page;
+pub mod party;
 pub mod plan;
 pub mod presence;
 pub mod rekordbox;

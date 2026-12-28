@@ -145,6 +145,8 @@ impl Page {
             "rekordbox": live.rekordbox,
             "hands": live.holder.name(),
             "lent": live.lent,
+            "set": self.dj.party.phase(),
+            "paused": self.dj.party.paused(),
             "rehearsal": clock::rehearsal().is_some(),
             "to_midnight_s": live.to_midnight_s,
             "banner": live.banner,

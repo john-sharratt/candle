@@ -14,7 +14,9 @@
 //! light only a change, so no bulb is asked more often than the room's bulbs
 //! keep up with; a keyed moment is sent at once and again, and a light that
 //! has come to rest is told again a little after ([`SETTLED`]), so a change
-//! lost on the way is not a bulb left as the show had it. When the timeline
+//! lost on the way is not a bulb left as the show had it; and one at rest is
+//! asked every [`WATCH`] what it shows, and told again when that is another
+//! thing and nobody set it so by hand. When the timeline
 //! runs out every bulb that said what it showed is put back from the world's
 //! reading. A stage handed back ([`Stage::hand_back`]) stops sending at once
 //! and puts nothing back: the show goes on from the next owner.
@@ -25,7 +27,8 @@
 //! twice. A thread putting the room back keeps the show until it has, and a
 //! newer timeline handed it meanwhile plays on from the same thread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem::take;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -34,7 +37,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::proto::wiz::{Pilot, SigningKey, PORT};
+use crate::proto::wiz::{Pilot, Reading, SigningKey, PORT};
 use crate::scope::{in_house, LocalNet};
 
 use super::conductor::{Conductor, Drawings};
@@ -47,16 +50,30 @@ use super::timeline::Timeline;
 pub const TICK: Duration = Duration::from_millis(60);
 
 /// How long after its last change a light at rest is told it again. Then it
-/// is left be: a light set by hand under a steady look stays as it was set.
+/// is watched ([`WATCH`]).
 pub const SETTLED: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
 
-/// What a light was last told.
+/// How often a light at rest is asked what it shows, from as long after its
+/// last change.
+pub const WATCH: Duration = Duration::from_secs(5);
+
+/// How many questions running a bulb leaves unanswered before it is taken for
+/// gone: off at the wall, so whatever it shows when it is back is not a
+/// person's choice.
+const GONE: u32 = 2;
+
+/// What a light was last told, and whether it shows it.
 #[derive(Debug, Clone, Copy)]
 struct Told {
     pilot: Pilot,
     at: Instant,
     /// How many times it was told again since.
     again: usize,
+    asked: Option<Instant>,
+    /// The questions left unanswered since its last answer.
+    unanswered: u32,
+    /// Whether it has said it shows this, and has not been gone since.
+    shown: bool,
 }
 
 impl Told {
@@ -65,7 +82,43 @@ impl Told {
             pilot,
             at,
             again: 0,
+            asked: None,
+            unanswered: 0,
+            shown: false,
         }
+    }
+
+    /// Whether it is to be asked what it shows at `now`, counting it asked.
+    fn ask(&mut self, now: Instant) -> bool {
+        if now.duration_since(self.asked.unwrap_or(self.at)) < WATCH {
+            return false;
+        }
+        self.asked = Some(now);
+        self.unanswered += 1;
+        if self.gone() {
+            self.shown = false;
+        }
+        true
+    }
+
+    /// Whether its bulb has stopped answering.
+    fn gone(&self) -> bool {
+        self.unanswered > GONE
+    }
+
+    /// Whether a bulb that says it shows `r` is to be told again. One that
+    /// showed what it was told and now shows another thing was set by hand,
+    /// and is left as it was set until the show changes it.
+    fn astray(&mut self, r: &Reading) -> bool {
+        if self.asked.is_none() {
+            // An answer to a question from before its last change.
+            return false;
+        }
+        self.unanswered = 0;
+        if self.pilot.shows(r) {
+            self.shown = true;
+        }
+        !self.shown
     }
 
     /// Whether it is to be told again at `now`, counting it told.
@@ -89,7 +142,7 @@ pub struct Placed {
 
 /// What each light's bulb showed before a show, by the light's name; a light
 /// whose bulb did not say is not in it.
-pub type Reading = BTreeMap<String, Pilot>;
+pub type Before = BTreeMap<String, Pilot>;
 
 /// A show as the world keeps it, handed whole to the agent that owns the
 /// lights.
@@ -103,7 +156,7 @@ pub struct Show {
     pub timeline: Timeline,
     /// The room before the show began; `None` until it has been read.
     #[serde(default)]
-    pub before: Option<Reading>,
+    pub before: Option<Before>,
 }
 
 /// The key a show's changes are signed with, as a call hands it over.
@@ -123,13 +176,20 @@ pub struct Taken {
     /// The room as this call read it before the show began, for the world to
     /// keep; only when this call read it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<Reading>,
+    pub before: Option<Before>,
     /// The stage plays no show and was handed no key: hand it the house's.
     #[serde(default)]
     pub needs_key: bool,
     /// The timeline had run out: the room is put back and nothing plays.
     #[serde(default)]
     pub ended: bool,
+    /// The lights found showing another thing than they were told, and told
+    /// again, since the last call.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub mended: BTreeSet<String>,
+    /// The lights whose bulbs have stopped answering.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub gone: BTreeSet<String>,
 }
 
 /// The time on the stage's clock: Unix milliseconds, the clock a DJ feed's
@@ -141,7 +201,7 @@ pub fn now_ms() -> f64 {
 }
 
 /// `heard`, each bulb's answer in `names`' order, as a reading by light.
-fn keyed(names: &[String], heard: Vec<Option<Pilot>>) -> Reading {
+fn keyed(names: &[String], heard: Vec<Option<Pilot>>) -> Before {
     names
         .iter()
         .zip(heard)
@@ -150,7 +210,7 @@ fn keyed(names: &[String], heard: Vec<Option<Pilot>>) -> Reading {
 }
 
 /// `reading` in `names`' order: what each light goes back to.
-fn in_order(reading: &Reading, names: &[String]) -> Vec<Option<Pilot>> {
+fn in_order(reading: &Before, names: &[String]) -> Vec<Option<Pilot>> {
     names.iter().map(|n| reading.get(n).copied()).collect()
 }
 
@@ -163,8 +223,10 @@ struct Live {
     timeline: Timeline,
     conductor: Conductor,
     drawings: Drawings,
-    before: Reading,
+    before: Before,
     key: Option<SigningKey>,
+    mended: BTreeSet<String>,
+    gone: BTreeSet<String>,
 }
 
 /// A stage: at most one show at a time, live while its timeline lasts.
@@ -332,6 +394,8 @@ impl Stage {
             drawings,
             before,
             key,
+            mended: BTreeSet::new(),
+            gone: BTreeSet::new(),
         });
         drop(live);
         let playing = Arc::clone(&self.live);
@@ -385,6 +449,8 @@ impl Stage {
         }
         Ok(Taken {
             line: said(&l.timeline, now),
+            mended: take(&mut l.mended),
+            gone: l.gone.clone(),
             ..Taken::default()
         })
     }
@@ -401,11 +467,42 @@ impl Stage {
     }
 }
 
+/// Keep `l`'s lights at rest as `last` told them: each asked what it shows
+/// when it is time to, and each `heard` showing another thing told again.
+fn watch(
+    wire: &mut Wire,
+    l: &mut Live,
+    last: &mut [Option<Told>],
+    heard: &[(SocketAddrV4, Reading)],
+) {
+    let now = Instant::now();
+    for ((told, at), name) in last.iter_mut().zip(&l.bulbs).zip(&l.names) {
+        let Some(told) = told else {
+            continue;
+        };
+        for (_, r) in heard.iter().filter(|(from, _)| from == at) {
+            if told.astray(r) {
+                wire.send(*at, told.pilot);
+                l.mended.insert(name.clone());
+            }
+        }
+        if told.ask(now) {
+            wire.ask(*at);
+        }
+        match told.gone() {
+            true => l.gone.insert(name.clone()),
+            false => l.gone.remove(name),
+        };
+    }
+}
+
 /// Draw and send generation `generation`'s show until its timeline runs out,
 /// then put the room back; or until it is handed back or replaced by a show
 /// of another generation, putting nothing back.
 fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Played, String> {
+    wire.listen().map_err(|e| e.to_string())?;
     let mut last: Vec<Option<Told>> = Vec::new();
+    let mut placed: (Vec<String>, Vec<SocketAddrV4>) = Default::default();
     let mut last_key = None;
     // What the bulbs were last sent under: one that refused a change signed
     // with another key still shows what it did before it.
@@ -413,9 +510,10 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
     let mut frames = 0;
     loop {
         let t = now_ms();
+        let heard = wire.heard();
         let (frame, done, bulbs, before, key) = {
-            let guard = lock(live);
-            let Some(l) = guard.as_ref().filter(|l| l.generation == generation) else {
+            let mut guard = lock(live);
+            let Some(l) = guard.as_mut().filter(|l| l.generation == generation) else {
                 return Ok(Played {
                     frames,
                     sent: wire.sent,
@@ -423,6 +521,13 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
                 });
             };
             wire.set_key(l.key);
+            // Other lights, another order of them or a bulb at another
+            // address are told afresh.
+            if placed.0 != l.names || placed.1 != l.bulbs {
+                placed = (l.names.clone(), l.bulbs.clone());
+                last = vec![None; l.bulbs.len()];
+            }
+            watch(&mut wire, l, &mut last, &heard);
             (
                 l.conductor.frame(t),
                 l.timeline.done(t),
@@ -435,9 +540,7 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
             signed = key;
             last.iter_mut().for_each(|p| *p = None);
         }
-        if last.len() != bulbs.len() {
-            last = vec![None; bulbs.len()];
-        }
+
         if let Some(f) = frame {
             frames += 1;
             let keyed = f.key.is_some() && f.key != last_key;
@@ -560,6 +663,84 @@ mod tests {
         assert_eq!(when, [500, 2_000]);
     }
 
+    /// **A light at rest is asked what it shows, and told again when it is
+    /// astray** — until it has shown it; what it shows after that was set by
+    /// hand, unless its bulb was gone in between.
+    #[test]
+    fn a_light_astray_is_told_again() {
+        let start = Instant::now();
+        let s = |n| start + Duration::from_secs(n);
+        let reading = |kelvin| Reading {
+            on: true,
+            kelvin: Some(kelvin),
+            dimming: Some(80),
+            ..Reading::default()
+        };
+        let mut told = Told::new(WARM, start);
+        assert!(!told.astray(&reading(5000)), "nobody has asked it yet");
+        assert!(!told.ask(s(4)));
+        assert!(told.ask(s(5)));
+        assert!(!told.ask(s(9)));
+        assert!(told.astray(&reading(5000)), "never showed it");
+        assert!(!told.astray(&reading(2700)));
+        assert!(!told.astray(&reading(5000)), "set by hand");
+        for n in [10, 15] {
+            assert!(told.ask(s(n)));
+            assert!(!told.gone());
+        }
+        assert!(told.ask(s(20)));
+        assert!(told.gone());
+        assert!(told.astray(&reading(5000)), "back from the wall");
+        assert!(!told.gone());
+    }
+
+    /// **A bulb that loses its power and comes back as it likes is put
+    /// right**, and what was put right is said once.
+    #[test]
+    fn a_bulb_back_from_the_wall_is_put_right() {
+        let (sims, placed, key) = bulbs(1, 0);
+        let name = placed[0].light.name.clone();
+        let mut t = Timeline::default();
+        let look = ask(
+            "look",
+            "tempo 60\n4 beats: white 5000 @0.5",
+            When::Now,
+            true,
+            Transition::Cut,
+        );
+        t.ask(now_ms(), &look, &lights(&placed)).unwrap();
+        let s = Stage::default();
+        let mut first = show(1, placed.clone(), t);
+        first.before = Some(Before::from([(name.clone(), WARM)]));
+        s.take_on(first.clone(), Key::Given(Some(key)), at(&placed), none)
+            .unwrap();
+        sims[0].await_kelvin(5000);
+        let call = || {
+            s.take_on(first.clone(), Key::Kept, at(&placed), none)
+                .unwrap()
+        };
+        let until = |what: &str, ok: &dyn Fn(&Taken) -> bool| {
+            let end = Instant::now() + Duration::from_secs(40);
+            while !ok(&call()) {
+                assert!(Instant::now() < end, "{what}");
+                thread::sleep(Duration::from_millis(100));
+            }
+        };
+        // Set to another white while it answers nothing, as a bulb is that
+        // comes back from the wall.
+        let mut hand = Wire::open(Some(key)).unwrap();
+        hand.send(at(&placed)[0], WARM);
+        sims[0].await_kelvin(2700);
+        sims[0].set_silent(true);
+        until("gone", &|t| t.gone.contains(&name));
+        assert_eq!(sims[0].light().kelvin, Some(2700));
+        sims[0].set_silent(false);
+        until("mended", &|t| t.mended.contains(&name));
+        sims[0].await_kelvin(5000);
+        assert_eq!(call().gone, BTreeSet::new());
+        s.hand_back();
+    }
+
     /// **A bulb deaf when the show comes to rest still ends as the look has
     /// it**, being told again; and one set by hand later stays as set.
     #[test]
@@ -575,7 +756,7 @@ mod tests {
         );
         t.ask(now_ms(), &look, &lights(&placed)).unwrap();
         let s = Stage::default();
-        let reading = Reading::from([(placed[0].light.name.clone(), WARM)]);
+        let reading = Before::from([(placed[0].light.name.clone(), WARM)]);
         let mut first = show(1, placed.clone(), t);
         first.before = Some(reading);
         sims[0].set_silent(true);
@@ -586,11 +767,11 @@ mod tests {
         wait_for("the look told again", || {
             sims[0].light().kelvin == Some(5000)
         });
-        thread::sleep(SETTLED[1]);
+        thread::sleep(WATCH + SETTLED[1]);
         let mut hand = Wire::open(Some(key)).unwrap();
         hand.send(at(&placed)[0], WARM);
         sims[0].await_kelvin(2700);
-        thread::sleep(SETTLED[1]);
+        thread::sleep(WATCH + SETTLED[1]);
         assert_eq!(sims[0].light().kelvin, Some(2700), "left as set by hand");
         s.hand_back();
     }
@@ -950,7 +1131,7 @@ mod tests {
         stage
             .take_on(
                 Show {
-                    before: Some(Reading::from([("wiz_000000".to_string(), WARM)])),
+                    before: Some(Before::from([("wiz_000000".to_string(), WARM)])),
                     ..show(2, placed.clone(), blue)
                 },
                 Key::Given(Some(key)),
@@ -997,7 +1178,7 @@ mod tests {
             sims.iter().all(|b| b.light().rgb == Some((255, 0, 0)))
         });
         let over = Show {
-            before: Some(Reading::from([
+            before: Some(Before::from([
                 ("wiz_000000".to_string(), WARM),
                 ("wiz_000001".to_string(), WARM),
             ])),

@@ -17,6 +17,8 @@
 use chrono::{DateTime, Local};
 use effector_bridge::profile::receiver::{input_code, parse_input, Level, Status};
 
+use serde::{Deserialize, Serialize};
+
 use super::plan::Plan;
 
 /// One thing done to the stereo, or to the decks.
@@ -32,7 +34,7 @@ pub enum Move {
 }
 
 /// The stereo as it stood before the decks took it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Before {
     /// Whether it was on; one whose power was not said is taken as on, so
     /// letting go never puts it in standby on a guess.
@@ -49,6 +51,27 @@ impl Before {
             input: s.input.as_deref().and_then(input_code),
             volume: s.volume,
         }
+    }
+
+    /// The moves that put the stereo back so, it saying `s` now: turned down
+    /// before its input is changed and up after, so that no input is heard
+    /// louder than either. One in standby is left there.
+    pub fn back(&self, s: &Status) -> Vec<Move> {
+        if s.on == Some(false) {
+            return Vec::new();
+        }
+        let now_code = s.input.as_deref().and_then(input_code);
+        let input = self.input.clone().filter(|i| now_code.as_ref() != Some(i));
+        let mut moves: Vec<Move> = self.volume.map(Move::Volume).into_iter().collect();
+        let quieter = self.volume.is_some_and(|v| s.volume.is_none_or(|n| v < n));
+        moves.extend(input.map(Move::Input));
+        if !quieter {
+            moves.reverse();
+        }
+        if !self.on {
+            moves.push(Move::PowerOff);
+        }
+        moves
     }
 
     /// As said: `CD at -36.5 dB, in standby`.
@@ -182,18 +205,23 @@ impl Hold {
 
     /// The moves that put the stereo back as it was, it saying `s` now.
     pub fn release(&self, s: &Status) -> Vec<Move> {
-        let mut moves = Vec::new();
-        let now_code = s.input.as_deref().and_then(input_code);
-        if let Some(input) = &self.before.input {
-            if now_code.as_ref() != Some(input) {
-                moves.push(Move::Input(input.clone()));
-            }
+        self.before.back(s)
+    }
+
+    /// The hold with what the stereo was before being `was`: one taken again
+    /// by a `zenj` begun again in the middle of a set.
+    pub fn since_before(mut self, was: Before) -> Hold {
+        self.before = was;
+        self
+    }
+
+    /// The moves that put the stereo back on the decks' input, whose code is
+    /// `code`, it saying `s`: none when it is there, or in standby.
+    pub fn mend(&self, s: &Status, code: &str) -> Vec<Move> {
+        match s.on == Some(true) && !self.stands(s) {
+            true => vec![Move::Input(code.into())],
+            false => Vec::new(),
         }
-        moves.extend(self.before.volume.map(Move::Volume));
-        if !self.before.on {
-            moves.push(Move::PowerOff);
-        }
-        moves
     }
 
     /// The hold at `now`, said.
@@ -349,16 +377,33 @@ mod tests {
         assert_eq!(
             h.release(&stereo(true, "CD", -22.0)),
             vec![
-                Move::Input("12".into()),
                 Move::Volume(Level::of_db(-45.0)),
+                Move::Input("12".into()),
                 Move::PowerOff
             ]
+        );
+        assert_eq!(h.release(&stereo(false, "CD", -22.0)), vec![]);
+        let (loud, _) = take(at(31, 20, 0), &stereo(true, "TV", -20.0));
+        assert_eq!(
+            loud.release(&stereo(true, "CD", -35.0)),
+            vec![Move::Input("12".into()), Move::Volume(Level::of_db(-20.0))]
         );
         let (h, _) = take(at(31, 20, 0), &stereo(true, "CD", -36.5));
         assert_eq!(
             h.release(&stereo(true, "CD", -22.0)),
             vec![Move::Volume(Level::of_db(-36.5))]
         );
+    }
+
+    /// **Through a set another input is put back to the decks'**, and one in
+    /// standby is for the waking.
+    #[test]
+    fn another_input_is_put_back() {
+        let h = held(at(31, 20, 0));
+        let input = vec![Move::Input("23".into())];
+        assert_eq!(h.mend(&stereo(true, "TV", -30.0), "23"), input);
+        assert_eq!(h.mend(&stereo(true, "CD", -30.0), "23"), vec![]);
+        assert_eq!(h.mend(&stereo(false, "TV", -30.0), "23"), vec![]);
     }
 
     #[test]

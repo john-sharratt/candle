@@ -1,8 +1,8 @@
 //! The set worked from the page (§14.1), by an admin: started, rehearsed,
-//! begun again, skipped on, lent to a person and given back, and stopped.
-//! Each is what ZenJ's tools ask of the brain, so the page can do no more
-//! than they can. None of it touches the stereo: only a person at the decks'
-//! terminal takes that.
+//! paused and gone on with, begun again, skipped on, lent to a person and
+//! given back, and stopped. Each is what ZenJ's tools ask, so the page can do
+//! no more than they can. A start, a pause and a stop are the whole house's
+//! ([`crate::party`]).
 
 use chrono::Local;
 use serde::Deserialize;
@@ -13,6 +13,7 @@ use super::{held, Page};
 use crate::brain::run::Ask;
 use crate::hands::Holder;
 use crate::next::Source;
+use crate::party::run::How;
 use crate::rekordbox::control::Act;
 
 /// What an admin asks.
@@ -35,7 +36,11 @@ pub(super) enum Set {
     Lend,
     /// Lent decks ZenJ's again at once.
     Back,
-    /// The music stopped, and the decks a person's.
+    /// The decks stopped where they are, everything ready.
+    Pause,
+    /// Gone on with.
+    Resume,
+    /// The music stopped, and the house as it was before.
     Stop,
 }
 
@@ -48,26 +53,10 @@ impl Page {
                 Ok(_) => Ok("rekordbox is open. ZenJ sees the decks in about a minute.".into()),
                 Err(why) => Err(refused(why)),
             },
-            Set::Start { .. } | Set::Rehearse { .. } if !live.rekordbox => {
-                Err(refused("rekordbox is closed: open it first."))
-            }
-            Set::Start { .. } | Set::Rehearse { .. } if live.holder != Holder::Human => {
-                Err(refused("ZenJ has the decks already."))
-            }
-            Set::Start { source } => {
-                self.serve(&source).await?;
-                self.hand().await?;
-                Ok("ZenJ has the decks.".into())
-            }
-            Set::Rehearse { from, source } => {
-                self.serve(&source).await?;
-                let at = from.clone();
-                self.brain(|reply| Ask::Rehearse { from, reply })
-                    .await?
-                    .map_err(refused)?;
-                self.hand().await?;
-                Ok(format!("Rehearsing the night from {at}."))
-            }
+            Set::Start { source } => self.start(&source, None),
+            Set::Rehearse { from, source } => self.start(&source, Some(from)),
+            Set::Pause => self.dj.party.pause().map_err(refused),
+            Set::Resume => self.dj.party.resume().map_err(refused),
             Set::Again => {
                 self.brain(|reply| Ask::Again { reply }).await?;
                 Ok("From the top: this song plays on into the set's first.".into())
@@ -98,20 +87,18 @@ impl Page {
                 self.hand().await?;
                 Ok("ZenJ has the decks again.".into())
             }
-            Set::Stop => self
-                .brain(|reply| Ask::Stop { reply })
-                .await?
-                .map_err(refused),
+            Set::Stop => self.dj.party.stop().await.map_err(refused),
         }
     }
 
-    /// The decks played from the service named `source`.
-    async fn serve(&self, source: &str) -> Result<(), No> {
+    /// The set for the whole house, playing from the service named `source`.
+    fn start(&self, source: &str, rehearse: Option<String>) -> Result<String, No> {
         let source = Source::parse(source).ok_or_else(|| refused("Spotify or TIDAL?"))?;
-        self.brain(|reply| Ask::Serve { source, reply })
-            .await?
-            .map(|_| ())
-            .map_err(refused)
+        let how = How {
+            source: Some(source),
+            rehearse,
+        };
+        self.dj.party.start(how).map_err(refused)
     }
 
     /// The decks handed to ZenJ.
@@ -131,6 +118,7 @@ mod tests {
     use super::*;
     use crate::live::Live;
     use crate::page::api::tests::page;
+    use crate::party::kept::Phase;
 
     fn set(body: Value) -> Set {
         from_value(body).unwrap()
@@ -146,63 +134,37 @@ mod tests {
         }));
     }
 
-    /// **A rehearsal sets the service, then the clock, then hands the decks
-    /// over**: were they ZenJ's before the clock was set, the night would be
-    /// taken for the real one. Started for real, no clock is set.
+    /// **A start is the whole house's**, begun with rekordbox closed too, and
+    /// stopped again before it plays.
     #[tokio::test]
-    async fn a_rehearsal_is_one_before_zenj_has_the_decks() {
+    async fn a_start_is_the_whole_houses() {
         let (page, _folder, mut asks) = page();
-        live(&page, Holder::Human, false, true);
+        let start = json!({"do": "rehearse", "from": "20:00", "source": "tidal"});
+        assert!(page.work(set(start.clone())).await.is_ok());
+        assert_eq!(page.dj.party.phase(), Phase::Starting);
+        assert!(page.work(set(start)).await.is_err());
         let brain = tokio::spawn(async move {
-            let mut heard = Vec::new();
             while let Some(ask) = asks.recv().await {
-                heard.push(match ask {
-                    Ask::Serve { source, reply } => {
-                        let _ = reply.send(Ok(String::new()));
-                        format!("serve {}", source.name())
-                    }
-                    Ask::Rehearse { from, reply } => {
-                        let _ = reply.send(Ok(String::new()));
-                        format!("rehearse {from}")
-                    }
-                    Ask::Hands { holder, reply } => {
-                        let _ = reply.send(String::new());
-                        format!("hands {}", holder.name())
-                    }
-                    _ => "another".into(),
-                });
+                if let Ask::Stop { reply } = ask {
+                    let _ = reply.send(Ok("Stopped.".into()));
+                    return;
+                }
             }
-            heard
         });
-        let rehearse = json!({"do": "rehearse", "from": "20:00", "source": "tidal"});
-        let said = page.work(set(rehearse)).await;
-        assert_eq!(said.ok().unwrap(), "Rehearsing the night from 20:00.");
-        let start = json!({"do": "start", "source": "spotify"});
-        assert!(page.work(set(start)).await.is_ok());
-        drop(page);
-        assert_eq!(
-            brain.await.unwrap(),
-            [
-                format!("serve {}", Source::Tidal.name()),
-                "rehearse 20:00".into(),
-                "hands zenj".into(),
-                format!("serve {}", Source::Spotify.name()),
-                "hands zenj".into(),
-            ]
-        );
+        assert!(page.work(set(json!({"do": "stop"}))).await.is_ok());
+        assert_eq!(page.dj.party.phase(), Phase::Stopping);
+        brain.await.unwrap();
     }
 
     /// **What makes no sense now is refused before the brain hears of it.**
     #[tokio::test]
     async fn what_makes_no_sense_is_refused() {
         let (page, _folder, mut asks) = page();
-        let start = json!({"do": "start", "source": "tidal"});
-        live(&page, Holder::Human, false, false);
-        let No(_, why) = page.work(set(start.clone())).await.unwrap_err();
-        assert_eq!(why, "rekordbox is closed: open it first.");
-        live(&page, Holder::Zenj, false, true);
+        let start = json!({"do": "start", "source": "apple"});
         let No(_, why) = page.work(set(start)).await.unwrap_err();
-        assert_eq!(why, "ZenJ has the decks already.");
+        assert_eq!(why, "Spotify or TIDAL?");
+        let No(_, why) = page.work(set(json!({"do": "pause"}))).await.unwrap_err();
+        assert_eq!(why, "ZenJ does not have the decks.");
         live(&page, Holder::Human, false, true);
         let No(_, why) = page.work(set(json!({"do": "back"}))).await.unwrap_err();
         assert_eq!(why, "The decks are not lent.");

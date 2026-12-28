@@ -43,6 +43,12 @@ pub struct Watch {
 }
 
 impl Watch {
+    /// The set is for the house to hear: its stereo is woken though this has
+    /// not seen it on.
+    pub fn expect(&mut self) {
+        self.heard = true;
+    }
+
     /// The stereo saying `s` at `now`, a set under way or not.
     pub fn look(&mut self, set: bool, s: &Status, now: Instant) -> Look {
         if !set {

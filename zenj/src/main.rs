@@ -32,7 +32,8 @@ use std::fs;
 use std::io::{self, BufRead, Write as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::process::exit;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -122,6 +123,9 @@ use zenj::next::{self, Next, Source};
 use zenj::oauth::{login, Account};
 use zenj::page::api::router as page_routes;
 use zenj::page::{Page, Parts};
+use zenj::party::kept::Kept as SetKept;
+use zenj::party::run::Party;
+use zenj::party::tv::Tv;
 use zenj::presence;
 use zenj::rekordbox::analyse as read_analysis;
 use zenj::rekordbox::anlz::sections;
@@ -1260,7 +1264,16 @@ fn follow_master(file: &Path) -> anyhow::Result<()> {
     let heard = Heard::default();
     let rt = runtime()?;
     rt.spawn(heard.clone().follow(cfg.master.clone(), key));
+    heard.wait(true);
     stay_awake();
+    // Closed with the set: the launcher starts another, which waits for the
+    // next one and draws nothing until it.
+    let until = heard.clone();
+    thread::spawn(move || {
+        until.wait(false);
+        tracing::info!("follow: the set is over");
+        exit(0);
+    });
     // The room is the master's to hear: a follower's scenes are given no
     // sound but the decks'.
     let silent = cfg.screens.outputs.iter().map(|_| RingBuffer::new(1).1);
@@ -2421,11 +2434,18 @@ async fn serve(
     // The house's stereo: held for the decks while someone is connected to
     // the decks' terminal, asked over the bus.
     let stereo_said: Arc<ArcSwap<Option<String>>> = Arc::new(ArcSwap::from_pointee(None));
+    // The set as put on for the whole house, as a `zenj` before this one
+    // left it (§14.2).
+    let set_file = config.state.join("set.json");
+    let kept = SetKept::load(&set_file);
+    let party_on = Arc::new(AtomicBool::new(kept.phase.has_the_house()));
+    let party_commands = commands.clone();
     let stereo = match Stereo::new(
         config.stereo.clone(),
         live.clone(),
         commands.clone(),
         stereo_said.clone(),
+        party_on.clone(),
     ) {
         Ok(s) => {
             let s = Arc::new(s);
@@ -2522,6 +2542,7 @@ async fn serve(
     }
     // The house's lights, as the page sees and switches them.
     let house = Arc::new(House::default());
+    let tv = Arc::new(Tv::default());
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {
             let bus = Bus::at(&config.zen.gateway, &config.zen.host, key.trim());
@@ -2531,6 +2552,7 @@ async fn serve(
                 music,
                 reactions,
                 house.clone(),
+                tv.clone(),
             ));
         }
         Err(e) => {
@@ -2607,10 +2629,28 @@ async fn serve(
         }
     }
 
+    let party = Arc::new(Party {
+        live: live.clone(),
+        snapshot: snapshot.clone(),
+        stereo: stereo.clone(),
+        house: house.clone(),
+        tv,
+        rekordbox: rekordbox.clone(),
+        asks: ask_tx.clone(),
+        commands: party_commands,
+        events: events.clone(),
+        input: config.tv_input.clone(),
+        file: set_file,
+        on: party_on,
+        screens: Arc::new(AtomicBool::new(!kept.closed)),
+        kept: Mutex::new(kept),
+        turn: AtomicU64::new(0),
+    });
+    tokio::spawn(party.clone().keep());
     let dj = Arc::new(Dj {
         live,
         stereo: stereo_said,
-        sound: stereo.clone(),
+        party: party.clone(),
         house,
         events,
         asks: ask_tx,
@@ -2631,6 +2671,7 @@ async fn serve(
         snapshot: snapshot.clone(),
         mixer: mixer.clone(),
         playing: playing.clone(),
+        screens: party.screens.clone(),
         pass: pass(&key),
         began: Instant::now(),
         followers: Followers::default(),

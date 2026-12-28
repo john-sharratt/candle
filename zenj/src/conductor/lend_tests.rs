@@ -416,3 +416,34 @@ fn the_pads_give_them_straight_back() {
     d.pass(0.0);
     assert_eq!((d.holder(), d.back_in_s()), (Holder::Zenj, None));
 }
+
+/// **A pause asked for holds until it is asked to go on**, however long: each
+/// is one press however often it is asked, and ZenJ has the decks back at once
+/// after.
+#[test]
+fn a_pause_asked_for_goes_on_when_asked() {
+    let mut d = Desk::new();
+    d.commands.send(Command::Hand(Holder::Zenj)).unwrap();
+    d.pass(1.0);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    d.conductor.out = Some(Box::new(Kept(sent.clone())));
+    d.commands.send(Command::Pause).unwrap();
+    d.commands.send(Command::Pause).unwrap();
+    d.pass(0.0);
+    let play = Map::hands()
+        .press(Control::Button(Button::Play(1)))
+        .unwrap();
+    assert_eq!(*sent.lock().unwrap(), play);
+    let mut stopped = (**d.snapshot.load()).clone();
+    stopped.decks[0].playing = false;
+    d.see(stopped, 600.0);
+    assert_eq!((d.holder(), d.back_in_s()), (Holder::Human, None));
+    sent.lock().unwrap().clear();
+    d.commands.send(Command::Resume).unwrap();
+    d.commands.send(Command::Resume).unwrap();
+    let still = (**d.snapshot.load()).clone();
+    d.see(still, 0.0);
+    assert_eq!(*sent.lock().unwrap(), play);
+    d.pass(2.0);
+    assert_eq!(d.holder(), Holder::Zenj);
+}

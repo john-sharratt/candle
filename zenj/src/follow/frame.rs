@@ -61,6 +61,8 @@ pub struct Frame {
     pub pulses: Option<SocketAddr>,
     /// The night's time as it was sent, a rehearsal's too.
     pub at: DateTime<Local>,
+    /// Whether the followers' screens are to be up (§14.2).
+    pub screens: bool,
     pub snapshot: Snapshot,
     pub mixer: Mixer,
     pub said: Said,
@@ -140,6 +142,7 @@ pub mod fixture {
             n: 1,
             pulses: None,
             at: Local::now(),
+            screens: true,
             snapshot: snapshot("a", 64.0, true),
             mixer,
             said: Said {

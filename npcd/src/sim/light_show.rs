@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use effector_bridge::show::arrange::{Mood, Planned, SongMap};
 use effector_bridge::show::conductor::When;
-use effector_bridge::show::stage::Reading;
+use effector_bridge::show::stage::Before;
 use effector_bridge::show::timeline::Timeline;
 use effector_bridge::show::transition::Transition;
 use serde::{Deserialize, Serialize};
@@ -31,7 +31,7 @@ pub struct Playing {
     /// What each light showed before the show began, in the order the show's
     /// lights were placed; `None` until the agent owning them has read it.
     #[serde(default)]
-    pub before: Option<Reading>,
+    pub before: Option<Before>,
     /// The live music's mood the room is lit to, when it is.
     #[serde(default)]
     pub mood: Option<Mood>,

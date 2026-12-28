@@ -33,6 +33,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use super::ahead::{LoadTime, Prefetch};
 use super::catalogue::{scenes, Scene};
+use super::idle::{named, Rest, Turn, COMES_S};
 use super::midnight::Midnight;
 use super::overlay::{overlay, Overlay};
 use super::pictures::Pictures;
@@ -98,6 +99,7 @@ struct Screen {
     config: SurfaceConfiguration,
     engine: Option<Engine>,
     scenes: Scenes,
+    rest: Rest,
     latency_ms: f64,
     /// The beat, predicted between the reader's readings and through a gap.
     clock: BeatClock,
@@ -214,6 +216,23 @@ fn load(
     }
 }
 
+/// Load the scene shown while nothing plays into `engine`; one that does not
+/// load leaves what is there.
+fn load_idle(scene: &Scene, engine: &mut Engine, transition: Transition) {
+    let loaded = fs::read(&scene.path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| {
+            engine
+                .load_preset(&b, "idle", transition)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        });
+    match loaded {
+        Ok(()) => tracing::info!("screens: at rest"),
+        Err(e) => tracing::warn!("screens: {}: {e}", scene.path.display()),
+    }
+}
+
 pub struct Screens {
     cfg: ScreensCfg,
     shared: Shared,
@@ -223,6 +242,8 @@ pub struct Screens {
     fonts: FontSystem,
     swash: SwashCache,
     library: Vec<Scene>,
+    /// The scene of [`Self::library`] shown while nothing plays.
+    idle: Option<usize>,
     pictures: Pictures,
     start: Instant,
     /// When the windows were last seen to fill their monitors.
@@ -239,6 +260,13 @@ impl Screens {
             })
         };
         let library = scenes(&cfg.presets, &text(&cfg.list), &text(&cfg.figures));
+        let idle = cfg.idle.as_ref().and_then(|name| {
+            let found = named(&library, name);
+            if found.is_none() {
+                tracing::warn!("screens: no scene is called `{name}`: none is kept for rest");
+            }
+            found
+        });
         let pictures = Pictures::read(&cfg.textures);
         tracing::info!(
             presets = library.len(),
@@ -254,6 +282,7 @@ impl Screens {
             fonts: FontSystem::new(),
             swash: SwashCache::new(),
             library,
+            idle,
             pictures,
             start: Instant::now(),
             fitted: Instant::now(),
@@ -413,6 +442,9 @@ impl Screens {
                     &mut prefetch,
                     &mut load_time,
                 );
+                if let Some(i) = self.idle {
+                    load_idle(&self.library[i], e, Transition::Cut);
+                }
             }
             let cache = Cache::new(&gpu.device);
             let viewport = Viewport::new(&gpu.device, &cache);
@@ -438,6 +470,7 @@ impl Screens {
                     config,
                     engine,
                     scenes,
+                    rest: self.idle.map_or_else(Rest::default, |_| Rest::resting()),
                     latency_ms: out.latency_ms,
                     clock: BeatClock::new(),
                     prefetch,
@@ -508,7 +541,16 @@ impl Screens {
         // The change begins early by the screen's lag and by how long its
         // loads take, so the new scene is up when the section is.
         let lead_ms = s.latency_ms + s.load_time.lead_ms();
-        if let Some(((b, bpm), air)) = beat.zip(snap.on_air()) {
+        let on_air = beat.zip(snap.on_air());
+        let turn = match self.idle {
+            Some(_) => s.rest.look(on_air.is_some(), time),
+            None => Turn::None,
+        };
+        let idle = self.idle.filter(|_| turn == Turn::Rest);
+        if let Some((i, e)) = idle.zip(s.engine.as_mut()) {
+            load_idle(&library[i], e, Transition::Soft { seconds: COMES_S });
+        }
+        if let Some(((b, bpm), air)) = on_air {
             let track = playing
                 .iter()
                 .find(|p| Some(&p.track) == air.track.as_ref());
@@ -516,6 +558,7 @@ impl Screens {
             let (beat_s, seen) = (60.0 / bpm, b + lead_ms * bpm / 60_000.0);
             let m = moment(track, seen);
             let change = s.scenes.at(library, &m, time, beat_s);
+            let change = change.or((turn == Turn::Wake).then_some(How::Fade(4.0)));
             if let Some((how, e)) = change.zip(s.engine.as_mut()) {
                 let transition = match how {
                     How::Cut => Transition::Cut,

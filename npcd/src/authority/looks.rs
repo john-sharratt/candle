@@ -260,9 +260,9 @@ impl Runtime {
                 if matches!(on_stage(s, now), Stage::Show | Stage::Scheduled) {
                     return Ok(false);
                 }
-                s.playing_mut()
-                    .timeline
-                    .ask(now, &look.ask(Transition::Fade(fade)), lights)?;
+                let t = &mut s.playing_mut().timeline;
+                t.clear_hands(now);
+                t.ask(now, &look.ask(Transition::Fade(fade)), lights)?;
                 s.look = Some(look.clone());
                 Ok(true)
             },

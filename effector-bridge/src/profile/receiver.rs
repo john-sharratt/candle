@@ -13,6 +13,7 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::proto::eiscp::{self, PORT};
@@ -196,7 +197,7 @@ fn resolve(table: &[(&'static str, &'static str)], value: &str) -> Result<String
 /// step half a decibel, `00` the bottom and `C8` the top. The display reads a
 /// step as its decibels, `steps / 2 − 82`: the Pioneer VSX-935 answered `MVL68`
 /// while it showed −30.0 (2026-12-03).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Level(pub u8);
 
 impl Level {

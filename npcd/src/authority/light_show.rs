@@ -30,7 +30,7 @@ use effector_bridge::show::library::named;
 use effector_bridge::show::light::Light;
 use effector_bridge::show::palette::of_key;
 use effector_bridge::show::score::parse;
-use effector_bridge::show::stage::{Placed, Show};
+use effector_bridge::show::stage::{Placed, Show, Taken};
 use effector_bridge::show::transition::Transition;
 use host::cluster::bus::ask;
 use serde_json::{json, Map, Value};
@@ -247,6 +247,7 @@ pub fn hand_back(
     match look {
         Some(look) => {
             p.timeline.clear_from(now);
+            p.timeline.clear_hands(now);
             p.timeline.ask(now, &look.ask(t), lights)?;
         }
         None => p.timeline.stop(now, t),
@@ -385,15 +386,23 @@ impl Runtime {
     /// with the house's key when `keyed` or when the agent asks for it; keep
     /// the room's reading the agent answers with.
     async fn send_show(&self, hosted: &Hosted, lit: &Lit, keyed: bool) -> (bool, String) {
+        match self.tell_show(hosted, lit, keyed).await {
+            Ok(t) => (true, t.line),
+            Err(why) => (false, why),
+        }
+    }
+
+    /// [`Self::send_show`], answered with what the agent made of it.
+    async fn tell_show(&self, hosted: &Hosted, lit: &Lit, keyed: bool) -> Result<Taken, String> {
         let Some(agents) = self.agents() else {
-            return (
-                false,
-                "No agent in the house can be reached right now.".into(),
-            );
+            return Err("No agent in the house can be reached right now.".into());
         };
         let (version, playing) = hosted.sim(|s| (s.lights.version, s.lights.playing.clone()));
         let Some(playing) = playing else {
-            return (true, "No show is playing.".into());
+            return Ok(Taken {
+                line: "No show is playing.".into(),
+                ..Taken::default()
+            });
         };
         let mut call = LightsCall {
             show: Show {
@@ -410,19 +419,18 @@ impl Runtime {
             call.creds = Some(lit.creds.clone());
             taken = agents.lights(&call).await;
         }
-        match taken {
-            Ok(t) => {
-                if let Some(read) = t.before {
-                    hosted.with_sim(|s| {
-                        if let Some(p) = s.lights.playing.as_mut() {
-                            p.before.get_or_insert(read);
-                        }
-                    });
+        let mut t = taken.map_err(|e| format!("The lights could not be reached: {e}"))?;
+        if let Some(read) = t.before.take() {
+            hosted.with_sim(|s| {
+                if let Some(p) = s.lights.playing.as_mut() {
+                    p.before.get_or_insert(read);
                 }
-                (true, t.line)
-            }
-            Err(e) => (false, format!("The lights could not be reached: {e}")),
+            });
         }
+        if !t.mended.is_empty() {
+            tracing::info!(lights = ?t.mended, "lights: found astray and put right");
+        }
+        Ok(t)
     }
 
     /// Hand the agent playing the world's show the key the house holds now:
@@ -526,7 +534,8 @@ impl Runtime {
     /// Keep world `hosted`'s show: forget what the room can no longer see,
     /// send it to the agent owning the lights — which takes it over when the
     /// last owner is gone — and clear it once it has run out and been sent.
-    async fn keep_show(&self, hosted: &Hosted) {
+    /// Whether any light's bulb has stopped answering.
+    async fn keep_show(&self, hosted: &Hosted) -> bool {
         let now = unix_ms();
         // Written only when something passes out of sight: a show held
         // steady is no change to the world.
@@ -534,7 +543,7 @@ impl Runtime {
             let p = s.lights.playing.as_ref()?;
             Some((p.timeline.stale(now), p.timeline.done(now)))
         }) else {
-            return;
+            return false;
         };
         if passed {
             hosted.with_sim(|s| s.lights.prune(now));
@@ -543,18 +552,21 @@ impl Runtime {
             Ok(l) => l,
             Err(why) => {
                 tracing::debug!("lights: the show cannot be kept: {why}");
-                return;
+                return false;
             }
         };
-        let (ok, line) = self.send_show(hosted, &lit, false).await;
-        if !ok {
-            tracing::debug!("lights: the show was not taken: {line}");
-            return;
-        }
+        let gone = match self.tell_show(hosted, &lit, false).await {
+            Ok(t) => !t.gone.is_empty(),
+            Err(why) => {
+                tracing::debug!("lights: the show was not taken: {why}");
+                return false;
+            }
+        };
         if ran_out {
             hosted.with_sim(|s| s.lights.end(now));
             tracing::info!("lights: the show ran out and the room is put back");
         }
+        gone
     }
 
     /// Ask the DJ's side what plays and light it, for world `hosted`, whose
@@ -579,14 +591,16 @@ impl Runtime {
         match feed_of(&answer) {
             Some(Feed::Song { song: now }) if new_song(song.as_ref(), &now) => {
                 let (ok, line) = self
-                    .change_show(hosted, "", |s, at, lights| {
-                        light_song(s, &now, at, lights).map(|_| true)
+                    .change_show(hosted, "", |s, at, lights| match s.following {
+                        true => light_song(s, &now, at, lights).map(|_| true),
+                        // Told to stop while the DJ's side was answering.
+                        false => Ok(false),
                     })
                     .await;
                 tracing::info!(ok, track = ?now.track, "lights: a track arranged: {line}");
             }
             Some(Feed::Song { .. }) => {}
-            Some(Feed::Mood { mood: heard }) => {
+            Some(Feed::Mood { mood: heard }) if hosted.sim(|s| s.lights.following) => {
                 let (ok, line) = self.play_mood(hosted, heard).await;
                 if ok && line != UNMOVED {
                     tracing::info!("lights: the room's music moved: {line}");
@@ -596,7 +610,7 @@ impl Runtime {
                 let (_, line) = self.stop_show(hosted, Transition::Fade(4.0)).await;
                 tracing::info!("lights: the music stopped: {line}");
             }
-            Some(Feed::Silent) => {}
+            Some(Feed::Silent | Feed::Mood { .. }) => {}
             None => tracing::debug!("lights: the DJ's side answered no feed: {answer}"),
         }
     }
@@ -627,12 +641,13 @@ pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
             let Some(hosted) = rt.hosted.get(&world) else {
                 continue;
             };
-            if hosted.sim(|s| s.lights.following) {
-                looks.look(&rt, &hosted);
+            let following = hosted.sim(|s| s.lights.following);
+            if following {
                 rt.follow_music(&hosted, &member).await;
             }
             rt.keep_look(&hosted).await;
-            rt.keep_show(&hosted).await;
+            let gone = rt.keep_show(&hosted).await;
+            looks.look(&rt, &hosted, following, gone);
         }
     }
 }

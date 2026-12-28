@@ -4,6 +4,7 @@
 //! gone for [`GONE`] leaves the screens to themselves until it is back.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -34,6 +35,8 @@ const SILENT: Duration = Duration::from_secs(3);
 const AGAIN: Duration = Duration::from_secs(2);
 /// How long the music is believed to go on with no word from the master.
 const GONE: Duration = Duration::from_secs(90);
+/// How often it is looked whether the screens are to be up.
+const LOOK: Duration = Duration::from_millis(500);
 /// How often the master is told its pulses are welcome.
 const HELLO: Duration = Duration::from_secs(1);
 /// The longest line a master sends: two tracks' sounds are a tenth of it.
@@ -46,6 +49,9 @@ pub struct Heard {
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
+    /// Whether the screens are to be up, as the master last said: while it is
+    /// not heard they stay as they are.
+    pub screens: Arc<AtomicBool>,
     last: Arc<Mutex<Last>>,
 }
 
@@ -70,6 +76,7 @@ impl Default for Heard {
             snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind(NOBODY))),
             mixer: Arc::default(),
             playing: Arc::default(),
+            screens: Arc::default(),
             last: Arc::default(),
         }
     }
@@ -118,6 +125,7 @@ impl Heard {
             }
             last.pulses = f.pulses;
         }
+        self.screens.store(f.screens, Ordering::SeqCst);
         let held = self.playing.load_full();
         if held.iter().map(|p| &p.track).ne(&f.playing) || !f.new.is_empty() {
             let now = taken(&held, &f.playing, f.new);
@@ -167,6 +175,13 @@ impl Heard {
                     }
                 }
             }
+        }
+    }
+
+    /// Wait until the screens are to be up, or down again, as `up` says.
+    pub fn wait(&self, up: bool) {
+        while self.screens.load(Ordering::SeqCst) != up {
+            thread::sleep(LOOK);
         }
     }
 

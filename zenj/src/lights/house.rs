@@ -43,6 +43,8 @@ pub struct House {
     heard: Mutex<Option<Heard>>,
     drawings: Mutex<Drawings>,
     want: Mutex<Option<(Lights, Instant)>>,
+    /// What a person last switched them to.
+    by_hand: Mutex<Option<Lights>>,
     came: Notify,
 }
 
@@ -116,8 +118,26 @@ impl House {
         }
     }
 
-    /// Ask the house for `want`: why not, when it is not listening.
+    /// A person's ask of the house for `want`: why not, when it is not
+    /// listening.
     pub fn wish(&self, want: Lights, now: Instant) -> Result<(), String> {
+        self.ask(want, now)?;
+        *held(&self.by_hand) = Some(want);
+        Ok(())
+    }
+
+    /// What a person last switched them to, since [`Self::forget_wish`].
+    pub fn wished(&self) -> Option<Lights> {
+        *held(&self.by_hand)
+    }
+
+    pub fn forget_wish(&self) {
+        *held(&self.by_hand) = None;
+    }
+
+    /// Ask the house for `want` for the set: why not, when it is not
+    /// listening.
+    pub fn ask(&self, want: Lights, now: Instant) -> Result<(), String> {
         if self.stands(now).is_none() {
             return Err("The house's lights are not listening just now.".into());
         }

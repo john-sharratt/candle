@@ -4,8 +4,10 @@
 //!
 //! - **A light the rooms place that the house cannot reach is looked for**:
 //!   one switched off at the wall when the network was last surveyed is found
-//!   once it has power. While the lights follow the music and one is still
-//!   missing, the house is surveyed again every [`LOOK_EVERY`].
+//!   once it has power. While one is still missing, or its bulb has stopped
+//!   answering, the house is surveyed again: every [`LOOK_EVERY`] while the
+//!   lights follow the music, every [`LOOK_AT_HOME`] while they are the
+//!   house's own.
 //! - **Every light is asked to take a change**: what it shows, set again, so
 //!   nobody sees it. A bulb answers what it shows to anyone and refuses a
 //!   change unsigned, so only a change tells whether the show can move it.
@@ -33,6 +35,10 @@ use crate::world::Hosted;
 /// How often a light still missing is looked for while the lights follow the
 /// music.
 pub const LOOK_EVERY: Duration = Duration::from_secs(300);
+
+/// How often it is while they show the house's look: a light may be off at
+/// the wall for days.
+pub const LOOK_AT_HOME: Duration = Duration::from_secs(1800);
 
 /// What the house's lights made of a change.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -148,10 +154,11 @@ impl Runtime {
 pub struct Looks(HashMap<String, Instant>);
 
 impl Looks {
-    /// Whether `world` is due a look at `now`, which is noted when it is.
-    pub fn due(&mut self, world: &str, now: Instant) -> bool {
+    /// Whether `world` is due a look at `now`, one being made `every` so
+    /// often, which is noted when it is.
+    pub fn due(&mut self, world: &str, now: Instant, every: Duration) -> bool {
         let last = self.0.get(world);
-        let due = last.is_none_or(|at| now.duration_since(*at) >= LOOK_EVERY);
+        let due = last.is_none_or(|at| now.duration_since(*at) >= every);
         if due {
             self.0.insert(world.to_string(), now);
         }
@@ -159,9 +166,21 @@ impl Looks {
     }
 
     /// Look for `hosted`'s missing lights when it is time to, beside the show,
-    /// which plays on meanwhile.
-    pub(super) fn look(&mut self, rt: &Arc<Runtime>, hosted: &Arc<Hosted>) {
-        if rt.lights_missing(hosted) && self.due(hosted.id(), Instant::now()) {
+    /// which plays on meanwhile; `gone` when a bulb has stopped answering.
+    pub(super) fn look(
+        &mut self,
+        rt: &Arc<Runtime>,
+        hosted: &Arc<Hosted>,
+        following: bool,
+        gone: bool,
+    ) {
+        let lit = hosted.sim(|s| s.lights.playing.is_some());
+        let every = match following {
+            true => LOOK_EVERY,
+            false => LOOK_AT_HOME,
+        };
+        let missing = (following || lit) && (gone || rt.lights_missing(hosted));
+        if missing && self.due(hosted.id(), Instant::now(), every) {
             let (rt, hosted) = (rt.clone(), hosted.clone());
             tokio::spawn(async move { rt.look_for_lights(&hosted).await });
         }
@@ -212,9 +231,10 @@ mod tests {
     #[test]
     fn the_missing_are_looked_for_every_five_minutes() {
         let (mut l, now) = (Looks::default(), Instant::now());
-        assert!(l.due("moon", now));
-        assert!(!l.due("moon", now + Duration::from_secs(299)));
-        assert!(l.due("mars", now + Duration::from_secs(299)));
-        assert!(l.due("moon", now + LOOK_EVERY));
+        assert!(l.due("moon", now, LOOK_EVERY));
+        assert!(!l.due("moon", now + Duration::from_secs(299), LOOK_EVERY));
+        assert!(l.due("mars", now + Duration::from_secs(299), LOOK_EVERY));
+        assert!(!l.due("moon", now + LOOK_EVERY, LOOK_AT_HOME));
+        assert!(l.due("moon", now + LOOK_EVERY, LOOK_EVERY));
     }
 }

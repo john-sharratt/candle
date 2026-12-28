@@ -5,7 +5,8 @@
 //! otherwise.
 //!
 //! **On** is the lights following the music (`docs/house_lights.md` §6.9):
-//! the house's look between tracks, the show while one plays. **Off** is
+//! the house's look between tracks, the show while one plays. **House** is
+//! the look alone, whatever show had the room ended. **Off** is
 //! every light of the house's rooms dark, the music no longer followed. The
 //! dark is a script on the show's own timeline, so it is kept as any show is
 //! — the house's look waits behind it — and `lights_stop` ends it too.
@@ -22,7 +23,9 @@ use effector_bridge::show::transition::Transition;
 use host::cluster::bus::{ask, Unasked};
 use serde_json::{json, Value};
 
+use super::house_tv::{self, Tv};
 use super::light_show::{hand_back, unix_ms};
+use super::looks::{on_stage, Stage};
 use crate::engine::runtime::Runtime;
 use crate::house::rooms::{HOUSE, PLAN};
 use crate::sim::light_show::LightShow;
@@ -88,6 +91,15 @@ pub fn darken(show: &mut LightShow, now: f64, lights: &[Light]) -> Result<bool, 
     Ok(true)
 }
 
+/// Any show ended at `now`, the dark too: the room handed back to the house.
+/// Whether one had it.
+pub fn go_home(show: &mut LightShow, now: f64, lights: &[Light]) -> Result<bool, String> {
+    if on_stage(show, now) != Stage::Show {
+        return Ok(false);
+    }
+    hand_back(show, now, Transition::Fade(FADE), lights).map(|()| true)
+}
+
 /// The dark ended at `now`: the room handed back to the house. Whether it was
 /// dark.
 pub fn relight(show: &mut LightShow, now: f64, lights: &[Light]) -> Result<bool, String> {
@@ -135,9 +147,14 @@ impl Runtime {
                 self.change_show(hosted, "The lights are off already.", darken)
                     .await
             }
-            Lights::On | Lights::House => {
-                hosted.with_sim(|s| s.lights.following = want == Lights::On);
+            Lights::On => {
+                hosted.with_sim(|s| s.lights.following = true);
                 self.change_show(hosted, "The lights were not off.", relight)
+                    .await
+            }
+            Lights::House => {
+                hosted.with_sim(|s| s.lights.following = false);
+                self.change_show(hosted, "The lights were the house's own.", go_home)
                     .await
             }
         }
@@ -147,6 +164,7 @@ impl Runtime {
 /// Keep the page's wish asked after for as long as the daemon runs, while
 /// this member holds a house with lights, and carry each out.
 pub async fn wishes(rt: Arc<Runtime>, member: Arc<AppMember>) {
+    let tv = Arc::new(Tv::default());
     loop {
         if rt.stopping() {
             return;
@@ -165,6 +183,7 @@ pub async fn wishes(rt: Arc<Runtime>, member: Arc<AppMember>) {
             "lights": first.sim(|s| stands(&s.lights, now)),
             "staged": rt.staged(first),
             "trouble": first.sim(|s| s.lights.trouble.clone()),
+            "tv": tv.stands(),
         });
         let answer = match ask(&member, LIGHTS_TOPIC, payload, &reply, HOLD + MARGIN).await {
             Ok(a) => a,
@@ -175,6 +194,10 @@ pub async fn wishes(rt: Arc<Runtime>, member: Arc<AppMember>) {
                 continue;
             }
         };
+        match house_tv::wanted(&answer) {
+            Some(want) => tv.work(&rt, first, want),
+            None => tv.forget(),
+        }
         let Some(want) = wanted(&answer) else {
             continue;
         };
@@ -194,6 +217,10 @@ pub async fn wishes(rt: Arc<Runtime>, member: Arc<AppMember>) {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    use effector_bridge::show::conductor::{Conductor, Drawings};
+    use effector_bridge::show::render::Cell;
+    use effector_bridge::show::timeline::Piece;
 
     use super::*;
     use crate::sim::light_show::LookOn;
@@ -232,6 +259,46 @@ mod tests {
         assert_eq!(relight(&mut show, 4_000.0, &room()), Ok(false));
         show.following = true;
         assert_eq!(stands(&show, 4_000.0), Lights::On);
+    }
+
+    /// **Given back to the house, a show ends with all that rode on it**: the
+    /// look alone is left, whatever the DJ's hands had put over the show.
+    #[test]
+    fn a_show_goes_home_with_nothing_over_the_look() {
+        let mut show = LightShow {
+            look: Some(LookOn {
+                name: "day".into(),
+                mode: None,
+                score: "tempo 60\n1 bar: white 5000 @0.5".into(),
+                targets: BTreeMap::new(),
+            }),
+            following: true,
+            ..LightShow::default()
+        };
+        assert_eq!(go_home(&mut show, 0.0, &room()), Ok(false), "nothing plays");
+        let red = Planned {
+            name: "peak".into(),
+            score: "tempo 120\n1 bar: wash red".into(),
+            when: When::Now,
+            repeat: true,
+            transition: Transition::Cut,
+        };
+        let pink = Piece::of("pink", "tempo 120\n1 bar: wash #ff00bf", &room()).unwrap();
+        let t = &mut show.playing_mut().timeline;
+        t.ask(0.0, &red, &room()).unwrap();
+        t.overlay(0.0, 0.0, "blend", Some(pink), true);
+        t.trim(0.0, 0.0, 0.4, 0.0);
+        assert_eq!(go_home(&mut show, 1_000.0, &room()), Ok(true));
+        let t = &show.playing.as_ref().unwrap().timeline;
+        let drawn = Conductor::draw(t, &room(), &mut Drawings::default()).unwrap();
+        assert_eq!(
+            drawn.frame(9_000.0).unwrap().cells,
+            [Cell::White {
+                kelvin: 5000.0,
+                level: 0.5
+            }]
+        );
+        assert_eq!(go_home(&mut show, 9_000.0, &room()), Ok(false));
     }
 
     #[test]

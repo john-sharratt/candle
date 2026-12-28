@@ -126,8 +126,9 @@ pub async fn hands(rt: Arc<Runtime>, member: Arc<AppMember>) {
         let feed = feed_of(&answer);
         for hosted in rt.following() {
             let (ok, line) = rt
-                .change_show(&hosted, "", |s, now, lights| {
-                    answer_hands(s, feed.as_ref(), &reactions, now, lights)
+                .change_show(&hosted, "", |s, now, lights| match s.following {
+                    true => answer_hands(s, feed.as_ref(), &reactions, now, lights),
+                    false => Ok(false),
                 })
                 .await;
             tracing::info!(ok, n = reactions.len(), "lights: the DJ's hands: {line}");

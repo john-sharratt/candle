@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use super::arrange::Planned;
 use super::conductor::When;
 use super::light::Light;
-use super::overlay::{place, prune_overlays, prune_trims, set_trim, showing, stale, Overlay, Trim};
+use super::overlay::{
+    place, prune_overlays, prune_trims, set_trim, showing, stale, trim_at, Overlay, Trim,
+};
 use super::render::{steps, STEP};
 use super::rise::Rise;
 use super::score::parse;
@@ -204,6 +206,19 @@ impl Timeline {
     /// go, and the overlays and the trim with it.
     pub fn stop(&mut self, now: f64, transition: Transition) {
         self.clear_from(now);
+        self.clear_hands(now);
+        self.insert(Cue {
+            piece: None,
+            start: now,
+            repeat: false,
+            transition,
+        });
+    }
+
+    /// Let go at `now` of all that rides on the cues: the overlays, the trim
+    /// and a rise out of the dark. They show over whatever cue plays, so a
+    /// room handed to a look keeps the show's colours until they are.
+    pub fn clear_hands(&mut self, now: f64) {
         let slots: Vec<String> = showing(&self.overlays, now)
             .into_iter()
             .map(|o| o.slot.clone())
@@ -212,14 +227,11 @@ impl Timeline {
         for slot in slots {
             self.overlay(now, now, &slot, None, false);
         }
-        self.trim(now, now, 1.0, 0.0);
+        self.trims.retain(|t| t.start < now);
+        if !trim_at(&self.trims, now).is_none() {
+            self.trim(now, now, 1.0, 0.0);
+        }
         self.rise = None;
-        self.insert(Cue {
-            piece: None,
-            start: now,
-            repeat: false,
-            transition,
-        });
     }
 
     /// Let go every cue that begins at or after `ms`.
@@ -332,6 +344,28 @@ mod tests {
 
     fn blue(when: When, repeat: bool) -> Planned {
         ask("blue", "1 bar: wash #0000ff", when, repeat)
+    }
+
+    /// **What rides on the cues is let go whole**: a repeating overlay, the
+    /// filter's trim and one yet to come leave nothing over the next cue.
+    #[test]
+    fn the_hands_are_let_go() {
+        let mut t = Timeline::default();
+        t.ask(0.0, &blue(When::Now, true), &square()).unwrap();
+        let pink = Piece::of("pink", "tempo 120\n1 bar: wash #ff00bf", &square()).unwrap();
+        t.overlay(0.0, 100.0, "blend", Some(pink.clone()), true);
+        t.overlay(0.0, 9_000.0, "cue1", Some(pink), true);
+        t.trim(0.0, 100.0, 0.4, 0.5);
+        t.go_dark(0.0, 100.0, 60_000.0);
+        t.clear_hands(1_000.0);
+        for at in [1_000.0, 10_000.0] {
+            assert!(showing(t.overlays(), at).is_empty(), "{at}");
+            assert!(trim_at(t.trims(), at).is_none(), "{at}");
+        }
+        assert_eq!(t.rise(), None);
+        let mut plain = Timeline::default();
+        plain.clear_hands(1_000.0);
+        assert_eq!(plain, Timeline::default(), "nothing to let go");
     }
 
     /// **A piece is its score, checked on the room, with its tempo and its

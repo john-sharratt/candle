@@ -125,6 +125,10 @@ pub struct ScreensCfg {
     pub figures: PathBuf,
     /// The pictures some of them draw with, by name.
     pub textures: PathBuf,
+    /// The scene shown while nothing plays, by its file's name; left out, the
+    /// last one stays.
+    #[serde(default)]
+    pub idle: Option<String>,
     pub outputs: Vec<ScreenCfg>,
 }
 
@@ -182,6 +186,10 @@ pub struct Config {
     pub screens: ScreensCfg,
     /// The house's stereo the FLX4 plays through, and its volume plan.
     pub stereo: StereoCfg,
+    /// The input of the house's television the second machine is on, `hdmi2`,
+    /// which a set puts it on (§14.2); left out, no set touches it.
+    #[serde(default)]
+    pub tv_input: Option<String>,
     /// The page (§14.1).
     pub page: PageCfg,
 }
@@ -310,8 +318,9 @@ mod tests {
             c.state.join("nights").join("2026-12-31.jsonl")
         );
         assert!(!c.midi.combos.zenj.is_empty() && !c.midi.combos.assist.is_empty());
-        // The stereo's plan, taken by the decks at 20:00 on the night: −30
-        // at the doors, −20 at midnight, −40 by two.
+        assert_eq!(c.tv_input.as_deref(), Some("hdmi2"));
+        // The stereo's plan, taken by the decks at 20:00 on the night: −25
+        // at the doors, −15 at midnight, −35 by two.
         let at = |h, m| {
             let day = if h >= 12 {
                 c.night
@@ -333,7 +342,7 @@ mod tests {
         assert_eq!(c.stereo.input().unwrap().1, "CD");
         assert_eq!(
             [level(20, 0), level(0, 0), level(1, 0), level(2, 0)],
-            [-30.0, -20.0, -20.0, -40.0]
+            [-25.0, -15.0, -15.0, -35.0]
         );
     }
 

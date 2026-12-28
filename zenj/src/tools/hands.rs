@@ -1,11 +1,8 @@
 //! `zenj_hands`: who has the decks. Back to a person is immediate; toward
 //! ZenJ needs a person's yes in the chat first (§6.3), which the caller
-//! states with `confirmed`. A set begun `aloud` takes the house's stereo and
-//! lights with it, in the same call.
+//! states with `confirmed`. It also starts, pauses and stops the set for the
+//! whole house ([`crate::party`]).
 
-use std::time::Instant;
-
-use effector_bridge::show::floor::Lights;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 
@@ -13,6 +10,7 @@ use super::{text, Answer, Dj, Tool};
 use crate::brain::run::Ask;
 use crate::hands::Holder;
 use crate::next::Source;
+use crate::party::run::How;
 
 pub struct HandsTool;
 
@@ -22,13 +20,13 @@ impl Tool for HandsTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "Hand the decks between a person and ZenJ: `human` (a person mixes; ZenJ only keeps the next track ready) until somebody hands them back, `lend` (the same, as a touch on the decks does it: ZenJ has them back by itself once nobody has touched them for a while, and a rehearsal goes on), `assist` (ZenJ also loads and cues the next on the idle deck), `zenj` (ZenJ mixes). Moving to assist or zenj needs a person at the party to have said yes in this chat: set `confirmed` only then.",
+            "description": "Hand the decks between a person and ZenJ: `human` (a person mixes; ZenJ only keeps the next track ready) until somebody hands them back, `lend` (the same, as a touch on the decks does it: ZenJ has them back by itself once nobody has touched them for a while, and a rehearsal goes on), `assist` (ZenJ also loads and cues the next on the idle deck), `zenj` (ZenJ mixes). For the whole house: `start` (the stereo on at the night's level, the TV on ZenJ's screen, the lights following the music, rekordbox opened, and ZenJ mixing; all kept so until it is stopped), `pause` (the decks stop, the lights are the house's own, the rest stays ready), `resume`, `stop` (the music ends and the stereo, the TV, the lights and rekordbox go back as they were before the start). Moving to assist or zenj, and `start`, need a person at the party to have said yes in this chat: set `confirmed` only then.",
             "inputSchema": {"type": "object", "properties": {
-                "hands": {"type": "string", "enum": ["human", "lend", "assist", "zenj"]},
+                "hands": {"type": "string", "enum": ["human", "lend", "assist", "zenj", "start", "pause", "resume", "stop"]},
                 "confirmed": {"type": "boolean", "description": "A person at the party said yes to this, in this chat."},
-                "aloud": {"type": "boolean", "description": "With `zenj` or `assist`, a rehearsal or not: put the set on for the house. The stereo is switched on, to the decks' input, no louder than it was, and the lights follow the music. Left out, both stay as they are. Only when the person said they want to hear it."},
+
                 "source": {"type": "string", "enum": ["spotify", "tidal"], "description": "The service the decks play from, from the next track on: each song as it was mirrored there, those rekordbox has analysed there. ZenJ turns to the other one itself when Spotify gives no songs."},
-                "rehearse_from": {"type": "string", "description": "HH:MM of the night, with `zenj` or `assist`: a rehearsal. The night's clock is set there and runs on — the curve, the ranking's pace, midnight and all — with nothing played yet, and the house's stereo is never taken while it lasts. `human` ends it."}
+                "rehearse_from": {"type": "string", "description": "HH:MM of the night, with `start`, `zenj` or `assist`: a rehearsal. The night's clock is set there and runs on — the curve, the ranking's pace, midnight and all — with nothing played yet. With `zenj` or `assist` the house's stereo is not taken for it; with `start` it is, and stays at the level it starts on. `human` and `stop` end it."}
             }, "required": ["hands"]},
         })
     }
@@ -37,17 +35,21 @@ impl Tool for HandsTool {
 pub async fn call(dj: &Dj, args: &Value) -> Answer {
     let holder = match text(args, "hands") {
         Ok("lend") => return lend(dj).await,
+        Ok("start") => return start(dj, args),
+        Ok("pause") => return answer(dj.party.pause()),
+        Ok("resume") => return answer(dj.party.resume()),
+        Ok("stop") => return answer(dj.party.stop().await),
         Ok(name) => match Holder::parse(name) {
             Some(h) => h,
-            None => return Answer::error("`hands` is human, lend, assist or zenj"),
+            None => {
+                return Answer::error(
+                    "`hands` is human, lend, assist, zenj, start, pause, resume or stop",
+                )
+            }
         },
         Err(a) => return a,
     };
-    let confirmed = args
-        .get("confirmed")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    if holder != Holder::Human && !confirmed {
+    if holder != Holder::Human && !confirmed(args) {
         return Answer::error(format!(
             "handing the decks to {} needs a person at the party to say yes first: ask them, then call again with confirmed",
             holder.name()
@@ -72,18 +74,11 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
             }
         }
     };
-    let aloud = match args.get("aloud").and_then(Value::as_bool) {
-        Some(true) => match aloud(dj, args, holder).await {
-            Ok(line) => Some(line),
-            Err(why) => return Answer::error(why),
-        },
-        _ => None,
-    };
+
     let handed = hand(dj, args, holder).await;
     Answer {
         text: served
             .into_iter()
-            .chain(aloud)
             .chain([handed.text])
             .collect::<Vec<_>>()
             .join("; "),
@@ -91,24 +86,30 @@ pub async fn call(dj: &Dj, args: &Value) -> Answer {
     }
 }
 
-/// The house's stereo and lights taken for a set to be heard: how both stand,
-/// or why the room would hear nothing, and then the set is not begun. Lights
-/// that do not listen are said and hold nothing up.
-async fn aloud(dj: &Dj, args: &Value, holder: Holder) -> Result<String, String> {
-    if holder == Holder::Human {
-        return Err("`aloud` goes with zenj or assist: a person's set is theirs to put on".into());
+/// Whether a person said yes.
+fn confirmed(args: &Value) -> bool {
+    args.get("confirmed").and_then(Value::as_bool) == Some(true)
+}
+
+fn answer(said: Result<String, String>) -> Answer {
+    said.map_or_else(Answer::error, Answer::ok)
+}
+
+/// The set started for the whole house.
+fn start(dj: &Dj, args: &Value) -> Answer {
+    if !confirmed(args) {
+        return Answer::error(
+            "starting the set puts the stereo and the TV on and needs a person at the party to \
+             say yes first: ask them, then call again with confirmed",
+        );
     }
-    let stereo = dj
-        .sound
-        .as_ref()
-        .ok_or("ZenJ holds no stereo to play aloud on: its config named none it could use")?;
-    let rehearsal = args.get("rehearse_from").is_some();
-    let line = stereo.aloud(rehearsal).await?;
-    let lights = match dj.house.wish(Lights::On, Instant::now()) {
-        Ok(()) => "The lights are asked to follow the music.".to_string(),
-        Err(why) => why,
+    let named = |key: &str| args.get(key).and_then(Value::as_str);
+    let source = match named("source").map(Source::parse) {
+        Some(None) => return Answer::error("`source` is spotify or tidal"),
+        source => source.flatten(),
     };
-    Ok(format!("{line} {lights}"))
+    let rehearse = named("rehearse_from").map(str::to_string);
+    answer(dj.party.start(How { source, rehearse }))
 }
 
 /// The decks lent to a person.
@@ -153,6 +154,7 @@ async fn hand(dj: &Dj, args: &Value, holder: Holder) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::party::kept::Phase;
     use crate::tools::fixture::dj;
 
     /// **A rehearsal sets the clock, then hands the decks over**: ZenJ's
@@ -226,23 +228,21 @@ mod tests {
         brain.await.unwrap();
     }
 
-    /// **A set to be heard is not begun where nothing would be heard**: with
-    /// no stereo the decks stay whose they are, as they do for a person's set.
+    /// **The house's set needs a yes to start**, and is neither paused nor
+    /// gone on with when it does not play.
     #[tokio::test]
-    async fn a_set_aloud_needs_the_stereo() {
-        let (dj, mut rx) = dj();
-        let aloud = |hands: &str| json!({"hands": hands, "confirmed": true, "aloud": true});
-        assert_eq!(
-            call(&dj, &aloud("human")).await,
-            Answer::error("`aloud` goes with zenj or assist: a person's set is theirs to put on")
-        );
-        assert_eq!(
-            call(&dj, &aloud("zenj")).await,
-            Answer::error(
-                "ZenJ holds no stereo to play aloud on: its config named none it could use"
-            )
-        );
-        assert!(rx.try_recv().is_err(), "the brain was asked nothing");
+    async fn a_set_for_the_house_needs_a_yes() {
+        let (dj, _rx) = dj();
+        let refused = call(&dj, &json!({"hands": "start"})).await;
+        assert!(refused.is_error && refused.text.contains("needs a person"));
+        assert_eq!(dj.party.phase(), Phase::Off);
+        assert!(call(&dj, &json!({"hands": "pause"})).await.is_error);
+        assert!(call(&dj, &json!({"hands": "resume"})).await.is_error);
+        let bad = json!({"hands": "start", "confirmed": true, "source": "apple"});
+        assert!(call(&dj, &bad).await.is_error);
+        let yes = json!({"hands": "start", "confirmed": true, "source": "tidal"});
+        assert!(!call(&dj, &yes).await.is_error);
+        assert_eq!(dj.party.phase(), Phase::Starting);
     }
 
     /// **The decks are lent to a person** with no yes needed, and what the

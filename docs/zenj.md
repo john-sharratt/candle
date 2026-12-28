@@ -743,7 +743,7 @@ night and runs on from it, and everything of the night's reads it — the curve,
 ranking's pace, midnight and its drop, the countdown on the screens, the events' times. Nothing has
 played when it begins, nor when it ends: at the decks' return to a person through the tool, or at a
 restart. Two things are kept out of it: the house's stereo is not taken while it lasts, whoever
-connects to the decks, unless the rehearsal was begun `aloud` (§11.1), and Zen is asked on a
+connects to the decks, unless the rehearsal was started for the whole house (§14.2), and Zen is asked on a
 conversation of the rehearsal's own.
 
 ### 5.3 The transition plan — as soon as the next track is chosen
@@ -1625,6 +1625,8 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
 - **A display that changes mode does not stop the picture.** A frame the driver calls less than ideal is
   shown and the surface fitted after it; a window that has shown nothing for two seconds has its surface
   made again. This is every ZenJ screen's, the master's too.
+- **It is up while ZenJ says so** (§14.2). Told the set is over it ends, and the one started after it
+  waits with no window and no work for the card until the next.
 - It is started at log on by the task `zenj-follow`, through `zenj-watch`, which starts it again if it
   stops. The gateway's cluster and keep know nothing of it.
 
@@ -1722,7 +1724,7 @@ Room speaker". It does not answer eISCP's own discovery question (`!xECNQSTN`), 
 
 **The volume is the display's decibels.** The receiver steps its master volume in half decibels,
 `MVL00`–`MVLC8`, and its display shows a step as `steps / 2 − 82`. It answered `MVL68` while it
-showed −30.0 (2026-12-03). The house's levels are −30 normal and −20 loud.
+showed −30.0 (2026-12-03). The house's levels are −25 as a set begins and −15 at its loudest.
 
 **The decks hold the stereo while someone is connected to their terminal** (`stereo::hold`).
 npcd's decks terminal asks ZenJ on the bus topic `dj/stereo` — `take` when a mind or a person
@@ -1730,8 +1732,8 @@ connects, `release` when they disconnect or connect to another terminal — answ
 as rekordbox's asks are:
 
 - **Taken**, the stereo is remembered as it stood (on or in standby, its input, its volume) and
-  put on, on CD, at `stereo.start_db`, −30. The volume plan is made then, beginning at that
-  moment at −30.
+  put on, on CD, at `stereo.start_db`, −25. The volume plan is made then, beginning at that
+  moment at −25.
 - **Checked every minute.** While the decks play, the volume is set to the plan's level.
 - **A hand on the volume moves the plan's start.** A volume that is not the one ZenJ last set
   was turned by someone: the plan is made again from that level, now, to the same turns still
@@ -1741,7 +1743,8 @@ as rekordbox's asks are:
   and the decks hold the stereo no longer. A stereo put in standby ends the hold with nothing
   moved.
 - **Let go**, the stereo is put back as it was: its input, its volume, and standby if it was in
-  standby.
+  standby. It is turned down before its input changes and up after, so neither input is heard louder
+  than it was. One already in standby is left there.
 
 **Through a set the stereo is kept on** (`stereo::wake`). A receiver puts itself in standby after its
 hours, which on 28 December 2026 came in the middle of a set. While ZenJ has the decks and music
@@ -1753,13 +1756,12 @@ from the heat; to have it off during a set, stop the set.
 The hold is one, whoever connects: a second connection keeps what the first remembered, and any
 connection's letting go puts the stereo back.
 
-**A set is put on for the house in one call**: `zenj_hands` with `aloud`, once a person has said they
-want to hear it. Before the decks are handed over the stereo is taken as above, but at its own volume
-or `start_db`, whichever is quieter, and the lights are asked to follow the music. The night's plan
-climbs from there; a rehearsal's stays at that level, since the hour the turns are written for is not
-the hour it is. A stereo held already keeps its volume and follows the new set's plan from it. When
-the stereo cannot be taken the call says why and the set is not begun; lights that do not listen are
-said and hold nothing up. `zenj_now` says what keeps the lights from a show, in the house's words.
+**A set for the whole house holds it for as long as the set is on** (§14.2). It is taken at
+`start_db` and climbs with the night's plan; a rehearsal's stays at that level, since the hour the
+turns are written for is not the hour it is. A stereo held already keeps its volume and follows the
+new set's plan from it, and so does one a `zenj` before this one held. While the set is on it is
+read every second: gone off it is switched on, on another input it is put back on CD, and nobody's
+letting go of the decks gives it back. The volume stays anybody's to turn.
 
 **The plan's turns** (`stereo.volume` in `zenj.yaml`) are levels against the clock, like the
 energy curve. From the moment of taking, the level runs in straight lines to each turn still
@@ -1767,11 +1769,11 @@ ahead and holds past the last; a night whose last turn has passed gives way to t
 
 | When | Level |
 |---|---|
-| taken | −30, `start_db` |
-| 20:00, the doors | −30 |
-| 00:00 | −20, crept up to from the doors |
-| 01:00 | −20 |
-| 02:00 | −40, eased down to from one, then held |
+| taken | −25, `start_db` |
+| 20:00, the doors | −25 |
+| 00:00 | −15, crept up to from the doors |
+| 01:00 | −15 |
+| 02:00 | −35, eased down to from one, then held |
 
 `zenj_now` says the stereo, the hold and the plan, and what the stereo goes back to. `zenj
 stereo` prints every UPnP device on the network, the stereo read, and the plan the decks would
@@ -1845,7 +1847,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, the next track with its reason, the house's stereo beside its volume plan (§11.1), and how the house's lights stand (§14.1) |
 | `zenj_queue` | *NYE Next* and the set plan; reorder or pin. A song pinned is the next whenever it is named: Zen's answer to a choice under way is dropped, and a mix armed into another song gives way as the pinned one is loaded over it; named once that mix has begun, it follows the song coming in. Of a song listed twice the one ready to mix is meant, and from TIDAL one with no analysed stand-in is refused |
 | `zenj_request` | add a request, with an optional note and urgency |
-| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); `lend`: a person's until the decks are let alone (§6.3); `aloud`: the stereo and the lights with it (§11.1) |
+| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); `lend`: a person's until the decks are let alone (§6.3); `start` (a person's yes needed), `pause`, `resume`, `stop`: the set for the whole house (§14.2) |
 | `zenj_rekordbox` | open or close rekordbox; closing with a deck playing needs `force` (`docs/house_modes.md` §3) |
 | `zenj_moment` | schedule a moment: a track at a time, a dedication, an effect |
 | `zenj_sfx` | fire a sampler slot now or on the next beat or bar |
@@ -1906,17 +1908,17 @@ night has a use for it:
 | Control | What it does |
 |---|---|
 | Open rekordbox | opens it, when it is closed |
-| Start | the service set, then ZenJ given the decks |
-| Rehearse | the service set, the night's clock set to a time of the night, then ZenJ given the decks (§5.6) |
+| Start | the set for the whole house (§14.2), from the service chosen; rekordbox is opened when it is closed |
+| Rehearse | the same, with the night's clock set to a time of the night (§5.6) |
+| Pause, Play on | the decks stopped where they are and the lights the house's own; and gone on with |
 | Skip to next | the next mixed in from the next sixteen beats of the song's phrase, a quarter of a minute on at the soonest, however little of the song has played |
 | Pick another next | the next let go of for tonight, a request for it with it, and another chosen |
 | Take over, Give back | the decks lent (§6.3), and ZenJ's again at once |
 | Restart set | nothing has played yet, and a rehearsal is back at the time it began from; the song on air plays on into the set's first |
-| Stop | both decks stopped at once, the decks a person's, and a rehearsal over |
+| Stop | both decks stopped at once, a rehearsal over, and the house put back as it was |
 
 A next is neither skipped to nor passed over while it is coming in, nor when it is the midnight
-track, nor in a playlist played through. None of these touches the stereo, which only the decks'
-terminal takes (§11.1).
+track, nor in a playlist played through.
 
 **What the page is told** is one stream of server-sent events, twice a second (`page/feed.rs`):
 the decks and the mixer, and the music as the screens read it (§8) — the beat, the section and
@@ -1935,13 +1937,50 @@ the same lights as the bulbs' agent does, and tells the lights page each colour 
 the page shows what the bulbs are told even with their wall switch off. A wish nobody took in ten
 seconds is let go.
 
-**The stereo's volume** is set only while the stereo is on: the page never wakes it from standby.
+**The stereo's volume** is set only while the stereo is on: the volume never wakes it from standby, only
+a start does.
 It goes no louder than the loudest level of the night's plan, and the plan goes on from where it
 was set, as it does from a hand's (§11.1).
 
 To look at the page with no decks, house or gateway, over a night that is made up, from `zenj`:
 `cargo test --release --lib the_page_is_shown -- --ignored --nocapture`, then
 `http://127.0.0.1:8098/dj`.
+
+### 14.2 The set for the whole house
+
+One start, one pause and one stop (`zenj/src/party/`), the same from the page and from `zenj_hands`.
+Only an admin on the page, or a person's yes in the chat, starts one, since it puts the stereo on.
+
+| | Start | Pause | Stop |
+|---|---|---|---|
+| The decks | rekordbox opened, and ZenJ given them once it sees them | stopped where they are | stopped, and rekordbox closed |
+| The stereo | on, on CD, at `start_db` (§11.1) | as it is | back as it stood |
+| The TV | on, on `tv_input` | as it is | back as it stood |
+| The lights | following the music | the house's own, by the time of day | the house's own |
+| The second machine's screens (§8.1) | up | the idle scene | closed, unless the TV went back to them |
+
+- **How the house stood is kept first**, in `set.json` in ZenJ's state folder, so a `zenj` begun again
+  in the middle of a set goes on with it and still puts everything back at its end. It takes the
+  decks again only if they were its own and not paused; a rehearsal's clock is lost with it, so one is
+  not gone on with until somebody starts it again.
+- **What fails holds up nothing else.** It is said in the events, and the rest goes on.
+- **It is kept right.** Every two seconds the TV is put back on and on its input, the lights are asked
+  to follow again, and a stereo that could not be taken is tried again; the stereo itself is looked at
+  every second (§11.1), and a rekordbox gone is opened again (§7.2). Lights a person switched off on
+  the page stay off. A TV not on its input after a minute is said, for somebody to switch it on.
+- **A person who stops both decks has paused the set** (§6.3), and the lights go home as for a pause
+  asked for. Play goes on.
+- **After a pause one deck plays on**, the one the mixer has open; a song that was coming in is
+  brought in again.
+
+**The TV is the house's**: npcd holds its pairing. How it stands comes with the house's ask on
+`dj/lights`, and what is wanted of it goes in the answer beside the lights' wish,
+`{"tv": {"do": [{"action": "launch", "app": "hdmi2"}]}}` (`npcd::authority::house_tv`). An answer
+with `tv` in it, empty or not, has the house look at the TV; with none it is not looked at. What it
+showed before the set is believed once it has said so twice running.
+
+**With nothing on air** the screens show one scene, `screens.idle`, from five seconds after the music
+stops until it plays again.
 
 ## 15. The journal
 
