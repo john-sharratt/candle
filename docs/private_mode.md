@@ -166,8 +166,8 @@ Write, refused while private:
 - messaging: `bot_message_send`, `bot_channel_post`, `bot_mission_give`,
   `bot_mission_step`, `bot_mission_cancel`, `zen_chat_send`, `zen_chat_close`;
 - code, files and operations: `file_*_and_commit`, `repo_task_*`,
-  `repo_job_start`, `service_deploy`, `service_control`, `cluster_command`,
-  `gateway_command`, `job_cancel`;
+  `repo_job_start`, `service_deploy`, `service_control`, `service_world`,
+  `cluster_command`, `gateway_command`, `job_cancel`;
 - images: `image_generate`, `image_edit`, `image_upload` (prompts persist);
 - the house's terminals: `home_terminal_connect`, `home_terminal_act`,
   `home_terminal_disconnect` (a connection is kept in the world, and a verb

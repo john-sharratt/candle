@@ -97,6 +97,7 @@ pub const TOOLS: &[(&str, Access)] = &[
     ("service_deploy", Write),
     ("service_status", Read),
     ("service_control", Write),
+    ("service_world", Write),
     ("layer_read", Read),
     ("layer_toggle", Write),
     ("timeline_read", Read),

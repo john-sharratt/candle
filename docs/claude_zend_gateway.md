@@ -1193,6 +1193,7 @@ are Admin-only at the endpoint:
 | `job_read` / `job_grep` on a deploy | the build's log, a marker line, then `POST /v1/keep/trial/log` — the trial log, read on keep's machine | Look |
 | `job_status` / `job_cancel` on a deploy | the deploy's stage, waited on; or the build cancelled, or `POST /v1/keep/trial/cancel` — the trial rolled back and recorded cancelled | Look / Care |
 | `service_control {host, service, action}` | `POST /v1/keep/service/:name/:action` — `restart`, `stop`, `start` | `restart`, `start`: Care; `stop`: Decide |
+| `service_world {host, action, branch?, name?}` | none of its own: a job on that machine's agent, `cargo run --release -p battle-cities-world` in the game's checkout, which stops and starts the game server through keep's loopback (`docs/battlecities_app.md` §3.1) | `look`: Look; `import`, `reset`, `export`, `back`: Decide |
 
 Every trial keep runs — through the cluster or its loopback switch — is on its
 board (`keep/src/board.rs`) while it runs and after it ends, and a second is
