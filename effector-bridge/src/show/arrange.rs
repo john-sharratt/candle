@@ -185,8 +185,13 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
         let transition = given.unwrap_or(transition_into(kind));
         let seed = seed_of(map.track.as_deref(), i);
         let (of, hard) = part(0.0);
-        let entry = pick(of, hard, genre, seed, &played)
-            .ok_or_else(|| format!("the library has nothing for a {} section", s.kind))?;
+        // A drop is a look that holds from its first beat; what plays once is
+        // for what leads somewhere.
+        let entry = match place {
+            Some(_) => pick_loop(of, hard, genre, seed, &played),
+            None => pick(of, hard, genre, seed, &played),
+        }
+        .ok_or_else(|| format!("the library has nothing for a {} section", s.kind))?;
         let start = map.first_beat_ms + s.beat * ms_a_beat;
         let mut planned = |e: &Entry, at: f64, transition: Transition| {
             if e.repeat {

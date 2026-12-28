@@ -422,7 +422,8 @@ Every pattern is drawn on the room's own geometry (§3):
 **The speed limit.** The room is drawn on the sixteenths and a bulb takes 17 changes a second, so
 what goes round the house takes two beats at least and what crosses it one; faster, it skips the
 lights it should be seen passing. What must go faster runs down the lines, a light to a sixteenth.
-`library::tests::nothing_outruns_the_room` holds every script to it.
+`library::tests::nothing_outruns_the_room` holds every script to it. A turn in two beats is intense to
+stand in, so only a track's biggest drop has one; any other look that holds takes a bar or more.
 
 ### 6.4 Colour
 

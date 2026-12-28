@@ -415,6 +415,35 @@ mod tests {
         }
     }
 
+    /// **Only the biggest drop spins the house fast**: a look that holds
+    /// anywhere else takes a bar at least to go round it.
+    #[test]
+    fn only_the_biggest_drop_spins_fast() {
+        for e in catalog::ALL {
+            if !e.repeat || e.sections.contains(&Section::Peak) {
+                continue;
+            }
+            for l in parse(&e.score(128.0, DEFAULT))
+                .unwrap()
+                .phrases
+                .iter()
+                .flat_map(|p| &p.layers)
+            {
+                let turn = match &l.kind {
+                    Kind::Beam { turn, .. }
+                    | Kind::Orbit { turn, .. }
+                    | Kind::Counter { turn, .. }
+                    | Kind::Spectrum { turn }
+                    | Kind::Half {
+                        turn: Some(turn), ..
+                    } => *turn,
+                    _ => continue,
+                };
+                assert!(turn >= 4.0, "{}: a turn in {turn} beats", e.name);
+            }
+        }
+    }
+
     /// **The room never flashes more than four times a second**, whatever
     /// plays at whatever tempo: a flash is most of the house going from dark
     /// to bright.
