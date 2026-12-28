@@ -439,6 +439,13 @@ impl RetrievalScope {
         if let Some(kept) = self.trees.lock().unwrap().get(&at) {
             return Some(kept);
         }
+        // One conversation lists a tree and the others opening on it wait and
+        // take what it listed: when a commit moves the base, every one of them
+        // finds it missing at once.
+        let mut hints = self.hints.lock().unwrap();
+        if let Some(kept) = self.trees.lock().unwrap().get(&at) {
+            return Some(kept);
+        }
         let tree = match repo.store.tree_at(&repo.base) {
             Ok(Some(tree)) => tree,
             Ok(None) => return None,
@@ -448,7 +455,6 @@ impl RetrievalScope {
             }
         };
         let folder_scope = self.folders.as_ref().map(|(_, s)| s);
-        let mut hints = self.hints.lock().unwrap();
         let mut hint_of = |f: &TreeFile| {
             let name = f.path.rsplit('/').next().unwrap_or(&f.path);
             hints.of(name, &f.blob, |blob| {
@@ -462,7 +468,6 @@ impl RetrievalScope {
             folder_scope,
             &mut hint_of,
         ));
-        drop(hints);
         self.trees.lock().unwrap().insert(at, Arc::clone(&built));
         Some(built)
     }
@@ -878,6 +883,28 @@ mod tests {
         let changed = scope_of(&rs, &two);
         assert!(!Arc::ptr_eq(&a.files, &changed.files));
         assert!(Arc::ptr_eq(&a.files, &scope_of(&rs, &one).files));
+    }
+
+    /// **A tree is listed once however many conversations open on it at once**:
+    /// sixteen that all find it missing together end on one listing.
+    #[test]
+    fn conversations_opening_together_list_a_tree_once() {
+        let (root, ws) = workspace();
+        let rs = scoped(root.path());
+        let files = RepoFiles::overlay(ws).unwrap();
+        let index = rs.index.load_full();
+        let at = at_bases(&files).remove(0);
+        // Held, so every one of them is past the first look before any lists.
+        let held = rs.hints.lock().unwrap();
+        let listed: Vec<Arc<TreeScope>> = std::thread::scope(|s| {
+            let open: Vec<_> = (0..16)
+                .map(|_| s.spawn(|| rs.tree_scope(&index, &at).unwrap()))
+                .collect();
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+            open.into_iter().map(|t| t.join().unwrap()).collect()
+        });
+        assert!(listed.iter().all(|l| Arc::ptr_eq(l, &listed[0])));
     }
 
     fn folder_in(rs: &RetrievalScope, files: &RepoFiles, repo: &str, inner: &str) -> Option<u64> {
