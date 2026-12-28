@@ -6,6 +6,8 @@ master:
   group_key: web/secrets/group.key
 midnight: 2027-01-01T00:00:00
 screens:
+  # projectM's packs, as zenj.yaml has them: presets-cream-of-the-crop cloned to
+  # presets/cream-of-the-crop, the folder the scenes' list names.
   presets: D:/zenj/presets
   textures: D:/zenj/textures
   list: zenj/kb/nye/scenes.tsv
