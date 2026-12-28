@@ -92,6 +92,7 @@ mod reply;
 pub mod repo_job;
 pub mod service;
 pub mod service_control;
+pub mod service_world;
 mod task;
 mod threads;
 pub mod timeline_delete;
@@ -247,6 +248,7 @@ pub fn definitions() -> Value {
         service::deploy::definition(),
         service::status::definition(),
         service_control::definition(),
+        service_world::definition(),
         layer_read::definition(),
         layer_toggle::definition(),
         timeline_read::definition(),
@@ -350,6 +352,7 @@ pub async fn call(ctx: &Ctx, name: &str, args: &Value) -> Answer {
         service::deploy::NAME => service::deploy::call(ctx, args).await,
         service::status::NAME => service::status::call(ctx, args).await,
         service_control::NAME => service_control::call(ctx, args).await,
+        service_world::NAME => service_world::call(ctx, args).await,
         layer_read::NAME => blocking(ctx, args, layer_read::call).await,
         layer_toggle::NAME => layer_toggle::call(ctx, args).await,
         timeline_read::NAME => timeline_read::call(ctx, args).await,
@@ -492,6 +495,7 @@ mod tests {
                 "service_deploy",
                 "service_status",
                 "service_control",
+                "service_world",
                 "layer_read",
                 "layer_toggle",
                 "timeline_read",

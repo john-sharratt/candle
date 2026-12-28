@@ -1,7 +1,7 @@
 ---
 name: battle-cities
-description: How to build and test the Battle Cities game on a build agent — the dedicated server and the client separately, never in one cargo call — with the test command that enforces its time limits, and what to check when a machine has never built it.
-tools: [repo_job_start, job_status, job_read, job_grep, job_list, job_cancel]
+description: How to build and test the Battle Cities game on a build agent — the dedicated server and the client separately, never in one cargo call — with the test command that enforces its time limits, what to check when a machine has never built it, and how its server is deployed and its world imported, reset and exported.
+tools: [repo_job_start, job_status, job_read, job_grep, job_list, job_cancel, service_deploy, service_status, service_world]
 ---
 # Building and testing Battle Cities
 
@@ -88,9 +88,27 @@ machine, which setup command and what its log says, and wait for the user.
 
 ## Deploying
 
-There is no deploy route for Battle Cities: neither binary is a keep service,
-so `service_deploy` does not apply to it. Build it here; how a built server
-or client is put live is the user's to say.
+The server is the keep service `battlecities`: `service_deploy {host:
+"BlackWorld", service: "battlecities"}` builds `main` and tries it there, as
+the `deploy` guide says. **A push to the repository's `main` deploys by
+itself**, so push there only with the user's go. On that machine every build of
+the game writes into the folder the running server works from: test a branch on
+another machine (`node`).
+
+A deploy never touches the world being played. `service_world {host, action}`
+moves worlds, whole, to and from the branches of the world's repository:
+
+| `action` | |
+|---|---|
+| `look` | which worlds are on the machine, and where the played one came from |
+| `import` + `branch` | the world on that branch takes the played one's place |
+| `reset` | the world last imported, as it was before anybody played on it |
+| `export` + `branch` | the played world is committed and pushed to that branch, never `main` |
+| `back` + `name` | a world an earlier move set aside is played again |
+
+Everything but `look` interrupts the game: ask the user first. Each answers
+with a job's handle; wait on it with `job_status`, and tell the user the name
+the replaced world was set aside under — it is the way back.
 
 ## Report
 

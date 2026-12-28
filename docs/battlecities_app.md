@@ -42,6 +42,22 @@ The game's `.agent/setup.yaml` checks the `data` submodule out and pulls its LFS
 
 The gateway's site `battlecities` (`web/web.yaml`) sends every path to the app, and to `http://127.0.0.1:4080` while no member is joined. Sign-in stays the gateway's; the game believes who a caller is from the `X-Tokera-*` headers, on a gateway's stream and from loopback.
 
+### 3.1 Moving the world
+
+A deploy replaces the server and never the world. `service_world {host, action}` (`zend/src/mcp/tools/service_world.rs`) moves the world, whole, between the one being played and the branches of the world's repository, `battle-cities-data`:
+
+| `action` | What it does | The game is stopped |
+|---|---|---|
+| `look` | Says which worlds stand on the machine and the branch the played one came from | No |
+| `import`, with `branch` | Lays the branch out beside the played world, then puts it in its place | While the two are renamed |
+| `reset` | Imports again the commit last imported | The same |
+| `export`, with `branch` | Commits the played world and pushes it to the branch: a new one, or on top of one that is there, never forced and never `main` | While it is committed, not while it is pushed |
+| `back`, with `name` | Plays again a world an earlier move set aside | While the two are renamed |
+
+The work is the game's: its package `battle-cities-world` (`crates/world/crate.md` in that repository), run by the machine's agent from its checkout at `main` with `cargo run`. The tool only starts that job, on the agent `host` names, so a move is waited on and read with the `job_*` tools and one runs at a time beside no build. The package stops and starts `battlecities` through keep's loopback, so keep's guard refuses it as it refuses any stop, and it starts the server again whatever failed. No world is ever deleted: the one replaced is renamed `data-aside-<seconds>`, and that name is printed.
+
+Everything but `look` interrupts the game and is the user's decision (`confirm`). The tool is a person's, not a worker's.
+
 ## 4. Deploys
 
 `service_deploy {service: "battlecities"}` builds `cargo build --release -p battle-cities-server` on the agent's checkout of `battle-cities` at `main`, stages `target/release/battle-cities-server.exe`, and asks keep for the trial, as for every service. `zend/src/mcp/tools/service/mod.rs` names the repository (`repo_of`) and the package (`package_of`) of each service; a deploy's build job is read back as its service by the package it builds.
