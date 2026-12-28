@@ -16,7 +16,10 @@
 //! has come to rest is told again a little after ([`SETTLED`]), so a change
 //! lost on the way is not a bulb left as the show had it; and one at rest is
 //! asked every [`WATCH`] what it shows, and told again when that is another
-//! thing and nobody set it so by hand. When the timeline
+//! thing and nobody set it so by hand. A bulb that does not answer is asked
+//! every [`SEEK`], and once it is taken for off at the wall it is told what to
+//! show with every question, so it is right as soon as it hears anything
+//! after its switch is turned on. When the timeline
 //! runs out every bulb that said what it showed is put back from the world's
 //! reading. A stage handed back ([`Stage::hand_back`]) stops sending at once
 //! and puts nothing back: the show goes on from the next owner.
@@ -54,13 +57,19 @@ pub const TICK: Duration = Duration::from_millis(60);
 pub const SETTLED: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
 
 /// How often a light at rest is asked what it shows, from as long after its
-/// last change.
-pub const WATCH: Duration = Duration::from_secs(5);
+/// last change. With [`SEEK`] and [`GONE`] it is the shortest time off at the
+/// wall that is noticed: about as long as a bulb takes to join the network.
+pub const WATCH: Duration = Duration::from_secs(1);
+
+/// How often a bulb that left the last question unanswered is asked again,
+/// and one that is gone told again: how long after it is back on the network
+/// it shows what it should.
+pub const SEEK: Duration = Duration::from_millis(400);
 
 /// How many questions running a bulb leaves unanswered before it is taken for
 /// gone: off at the wall, so whatever it shows when it is back is not a
 /// person's choice.
-const GONE: u32 = 2;
+const GONE: u32 = 3;
 
 /// What a light was last told, and whether it shows it.
 #[derive(Debug, Clone, Copy)]
@@ -90,7 +99,8 @@ impl Told {
 
     /// Whether it is to be asked what it shows at `now`, counting it asked.
     fn ask(&mut self, now: Instant) -> bool {
-        if now.duration_since(self.asked.unwrap_or(self.at)) < WATCH {
+        let every = if self.unanswered > 0 { SEEK } else { WATCH };
+        if now.duration_since(self.asked.unwrap_or(self.at)) < every {
             return false;
         }
         self.asked = Some(now);
@@ -468,7 +478,8 @@ impl Stage {
 }
 
 /// Keep `l`'s lights at rest as `last` told them: each asked what it shows
-/// when it is time to, and each `heard` showing another thing told again.
+/// when it is time to, each `heard` showing another thing told again, and
+/// each whose bulb is gone told with every question.
 fn watch(
     wire: &mut Wire,
     l: &mut Live,
@@ -481,12 +492,20 @@ fn watch(
             continue;
         };
         for (_, r) in heard.iter().filter(|(from, _)| from == at) {
+            // One back from the wall was told as it came, and may show it
+            // already.
+            let back = told.gone();
             if told.astray(r) {
                 wire.send(*at, told.pilot);
+                l.mended.insert(name.clone());
+            } else if back {
                 l.mended.insert(name.clone());
             }
         }
         if told.ask(now) {
+            if told.gone() {
+                wire.send(*at, told.pilot);
+            }
             wire.ask(*at);
         }
         match told.gone() {
@@ -669,7 +688,7 @@ mod tests {
     #[test]
     fn a_light_astray_is_told_again() {
         let start = Instant::now();
-        let s = |n| start + Duration::from_secs(n);
+        let ms = |n| start + Duration::from_millis(n);
         let reading = |kelvin| Reading {
             on: true,
             kelvin: Some(kelvin),
@@ -678,17 +697,18 @@ mod tests {
         };
         let mut told = Told::new(WARM, start);
         assert!(!told.astray(&reading(5000)), "nobody has asked it yet");
-        assert!(!told.ask(s(4)));
-        assert!(told.ask(s(5)));
-        assert!(!told.ask(s(9)));
+        assert!(!told.ask(ms(900)));
+        assert!(told.ask(ms(1_000)));
         assert!(told.astray(&reading(5000)), "never showed it");
         assert!(!told.astray(&reading(2700)));
         assert!(!told.astray(&reading(5000)), "set by hand");
-        for n in [10, 15] {
-            assert!(told.ask(s(n)));
+        assert!(!told.ask(ms(1_900)), "it answered: asked at leisure");
+        for n in [2_000, 2_400, 2_800] {
+            assert!(!told.ask(ms(n - 100)));
+            assert!(told.ask(ms(n)));
             assert!(!told.gone());
         }
-        assert!(told.ask(s(20)));
+        assert!(told.ask(ms(3_200)));
         assert!(told.gone());
         assert!(told.astray(&reading(5000)), "back from the wall");
         assert!(!told.gone());
@@ -735,8 +755,10 @@ mod tests {
         until("gone", &|t| t.gone.contains(&name));
         assert_eq!(sims[0].light().kelvin, Some(2700));
         sims[0].set_silent(false);
-        until("mended", &|t| t.mended.contains(&name));
+        let back = Instant::now();
         sims[0].await_kelvin(5000);
+        assert!(back.elapsed() < SEEK * 2, "right as soon as it is back");
+        until("mended", &|t| t.mended.contains(&name));
         assert_eq!(call().gone, BTreeSet::new());
         s.hand_back();
     }
