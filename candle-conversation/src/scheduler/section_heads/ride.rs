@@ -173,10 +173,9 @@ impl HeadRide {
     /// that wait on `slots`.
     ///
     /// **Only the questions' own jobs are counted.** A reply asks for the heads of what
-    /// enters its range whenever it is laid out again, and nothing holds that back; with
-    /// those counted, sixteen replies kept the count full between them, and thirteen
-    /// questions were asked for nothing for eighty seconds: their first words came after
-    /// 138 to 179 s (BlackWorld, 2026-12-28).
+    /// enters its range whenever it is laid out again, and nothing holds that back, so
+    /// with those counted enough replies would leave no room for a question for as long
+    /// as they ran.
     fn takes_a_question(&self, slots: impl Iterator<Item = SequenceId>) -> bool {
         slots.filter(|&s| self.of(s).is_some()).count() < QUESTIONS
     }
