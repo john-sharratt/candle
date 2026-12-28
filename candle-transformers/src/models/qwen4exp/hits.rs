@@ -854,15 +854,15 @@ mod tests {
         assert_eq!(kept_slots(1000, 64), u64::MAX);
     }
 
-    /// **A scan waits for twelve kept queries, and for a read.** Four steps of
-    /// three positions make them; a full stride is due at once.
+    /// **A scan waits for half a stride of kept queries, and for a read.** Eleven
+    /// steps of three positions make its 32; a full stride is due at once.
     #[cfg(feature = "cuda")]
     #[test]
     fn a_scan_waits_for_enough_queries() {
         let after = |steps: usize| (0..steps).fold(0, |m, s| m | kept_slots(3 * (s + 1), 3));
         assert!(!scan_due(true, 0));
-        assert!(!scan_due(true, after(3)), "nine kept");
-        assert!(scan_due(true, after(4)), "twelve kept");
+        assert!(!scan_due(true, after(10)), "thirty kept");
+        assert!(scan_due(true, after(11)), "thirty-three kept");
         assert!(scan_due(true, u64::MAX));
         assert!(!scan_due(false, u64::MAX), "nothing read the counters");
     }

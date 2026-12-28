@@ -14,9 +14,14 @@ use super::*;
 pub(super) mod tests {
     use super::*;
 
+    use candle_nn::kv_cache::REGION_BYTES;
+
+    use super::super::super::resident_page::PageRegistry;
+    use super::super::super::sequence_pools::SequencePools;
     use super::super::tests_support::tests::{
         assert_same_walk, caged, cuda, lcg, placed_page, width_page, zero_page,
     };
+    use crate::models::piece_key::PieceKey;
 
     /// **Admission sizes a live tail by position, past the slot's holes.** A
     /// tail opening at 120,000 — a section sealed at the top of the knowledge
@@ -126,6 +131,41 @@ pub(super) mod tests {
         for cache in [&p, &p_fork] {
             let (page, _) = cache.page_at(0).expect("the page survives the pass");
             assert_eq!(page.host_rows()?, Q8Keys::quantize(&page_rows, d));
+        }
+        Ok(())
+    }
+
+    /// **A page only a pool holds moves like any other.** Three regions of pages
+    /// and 32 more above them, the three regions then dropped: the 32 are in no
+    /// cache, only a sequence's pool, and the pass moves every one of them down,
+    /// the pool reading the rows it held.
+    #[test]
+    fn a_pass_moves_the_pages_only_a_pool_holds() -> Result<()> {
+        let Some(device) = cuda() else {
+            return Ok(());
+        };
+        let (d, held) = (128usize, 32usize);
+        let rows = |seed: u64| lcg(PAGE_BLOCKS * d, seed, 1.0);
+        let below = (0..REGION_BYTES / key_page_bytes(d) * 3)
+            .map(|_| placed_page(&rows(1), 2, d, &device))
+            .collect::<Result<Vec<_>>>()?;
+        let (registry, pools) = (PageRegistry::default(), SequencePools::default());
+        let key = |i: usize| PieceKey::of(&i.to_le_bytes());
+        for i in 0..held {
+            let page = placed_page(&rows(100 + i as u64), 2, d, &device)?;
+            registry.insert(key(i), 1, &[(0, Arc::clone(&page))]);
+            pools.hold(7, key(i), vec![page])?;
+        }
+        drop(below);
+
+        let report = compact_index_caches(&mut [], &registry.standing(), d, &device, 0)?;
+        assert_eq!((report.planned, report.moved), (held, held));
+        for i in 0..held {
+            let page = registry
+                .layer(&key(i), 0)
+                .expect("the pool holds it through the pass");
+            let want = Q8Keys::quantize(&rows(100 + i as u64), d);
+            assert_eq!(page.host_rows()?, want);
         }
         Ok(())
     }
