@@ -93,6 +93,7 @@ use zenj::events::{Events, Kind};
 use zenj::follow::cfg::FollowCfg;
 use zenj::follow::feed::{router as follow_routes, Feed};
 use zenj::follow::pass;
+use zenj::follow::pulse::Followers;
 use zenj::follow::run::Heard;
 use zenj::hands::{Hands, Holder};
 use zenj::http::router;
@@ -2631,6 +2632,8 @@ async fn serve(
         mixer: mixer.clone(),
         playing: playing.clone(),
         pass: pass(&key),
+        began: Instant::now(),
+        followers: Followers::default(),
     };
     let parts = Parts {
         dj: dj.clone(),

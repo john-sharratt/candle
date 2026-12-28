@@ -2,8 +2,9 @@
 //! does not end, to whoever shows the cluster's pass.
 
 use std::convert::Infallible;
+use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 use axum::body::Body;
@@ -17,7 +18,8 @@ use futures_util::stream::unfold;
 use tokio::time::{interval, MissedTickBehavior};
 
 use super::frame::{told, Frame, Said};
-use super::{FOLLOW_PATH, PASS};
+use super::pulse::{of_the_house, send, Followers};
+use super::{FOLLOW_PATH, PASS, PULSES_TO};
 use crate::clock;
 use crate::deck::Snapshot;
 use crate::live::Live;
@@ -25,8 +27,7 @@ use crate::mixer::Mixer;
 use crate::music::TrackId;
 use crate::visual::playing::Playing;
 
-/// How often a frame is sent: a hand on the mixer is seen within two of a
-/// screen's own.
+/// How often a frame is sent: what must be fresher goes by pulse.
 const EVERY: Duration = Duration::from_millis(33);
 
 /// What frames are made of.
@@ -38,13 +39,33 @@ pub struct Feed {
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
     /// What a follower must show ([`super::pass`]).
     pub pass: String,
+    /// Since when frames and pulses are counted.
+    pub began: Instant,
+    pub followers: Followers,
+}
+
+/// One follower's connection.
+struct Told {
+    feed: Arc<Feed>,
+    run: u64,
+    pulses: Option<SocketAddr>,
+    /// Let go of with the connection, which ends its pulses.
+    _held: Arc<()>,
 }
 
 impl Feed {
+    /// The place of what is read now among all that is sent, in microseconds.
+    pub fn n(&self) -> u64 {
+        self.began.elapsed().as_micros() as u64
+    }
+
     /// The frame now, for one told of the tracks `had`.
-    fn frame(&self, had: &[TrackId]) -> Frame {
+    fn frame(&self, told_as: &Told, had: &[TrackId]) -> Frame {
         let (playing, new) = told(had, &self.playing.load());
         Frame {
+            run: told_as.run,
+            n: self.n(),
+            pulses: told_as.pulses,
             at: clock::now(),
             snapshot: Snapshot::clone(&self.snapshot.load()),
             mixer: Mixer::clone(&self.mixer.load()),
@@ -60,17 +81,32 @@ async fn follow(State(feed): State<Arc<Feed>>, headers: HeaderMap) -> Response {
     if shown != Some(feed.pass.as_str()) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    tracing::info!("follow: a follower's screens are fed");
+    let to = headers.get(PULSES_TO).and_then(|v| v.to_str().ok());
+    let to = to.and_then(|t| t.parse().ok()).filter(|t| of_the_house(*t));
+    let (run, held) = (rand::random(), Arc::new(()));
+    let pulses = match to {
+        Some(to) => send(feed.clone(), to, run, Arc::downgrade(&held))
+            .map_err(|e| tracing::warn!("follow: no pulses to {to}: {e}"))
+            .ok(),
+        None => None,
+    };
+    tracing::info!(?to, ?pulses, "follow: a follower's screens are fed");
+    let told_as = Told {
+        feed,
+        run,
+        pulses,
+        _held: held,
+    };
     let mut tick = interval(EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let lines = unfold(
-        (feed, tick, Vec::new()),
-        |(feed, mut tick, had)| async move {
+        (told_as, tick, Vec::new()),
+        |(told_as, mut tick, had)| async move {
             tick.tick().await;
-            let f = feed.frame(&had);
+            let f = told_as.feed.frame(&told_as, &had);
             let mut line = serde_json::to_string(&f).unwrap_or_default();
             line.push('\n');
-            Some((Ok::<_, Infallible>(line), (feed, tick, f.playing)))
+            Some((Ok::<_, Infallible>(line), (told_as, tick, f.playing)))
         },
     );
     (
@@ -100,6 +136,8 @@ pub mod fixture {
             mixer: Arc::new(ArcSwap::from_pointee(f.mixer)),
             playing: Arc::new(ArcSwap::from_pointee(vec![fixture::track("a")])),
             pass: crate::follow::pass(key),
+            began: Instant::now(),
+            followers: Followers::default(),
         }
     }
 }
