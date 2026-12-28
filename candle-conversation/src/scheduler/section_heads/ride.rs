@@ -283,7 +283,7 @@ impl Scheduler {
         let waiting = self.pending_submits.iter().filter(|p| self.submit_waits(p));
         beside_decodes(
             waiting.filter(|p| somebodys(p.parent())).count(),
-            self.foreground_decodes().filter(|&d| somebodys(d)).count(),
+            self.replies_awaited(),
         )
     }
 

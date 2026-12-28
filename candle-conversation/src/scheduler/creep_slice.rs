@@ -65,6 +65,11 @@ pub(super) fn beside_decodes(waiting: usize, decoding: usize) -> usize {
 /// 280 rows in all. Beside nine replies they were advanced a slice a step, in steps that
 /// ran every layer for the other questions' heads, and but for one question no first word
 /// came before 53 s (BlackWorld, 2026-12-28).
+///
+/// **`decoding` is the replies somebody waits on** (`Scheduler::replies_awaited`). Counted
+/// with the journal drafts decoding beside it, one reply was 23: two questions of 70 rows
+/// between them crept for 16 s, and the fourteen behind them, who could not join a group
+/// under way, had their first words with the last (BlackWorld, 2026-12-28).
 pub(super) fn questions_ride_whole(
     work: DecodePriority,
     waiting: usize,
@@ -266,6 +271,8 @@ mod tests {
         let urgent = DecodePriority::Urgent;
         assert!(questions_ride_whole(urgent, 13, 9, 280));
         assert!(questions_ride_whole(urgent, 39, 2, 860));
+        assert!(questions_ride_whole(urgent, 2, 1, 70));
+        assert!(!questions_ride_whole(urgent, 2, 23, 70));
         assert!(questions_ride_whole(urgent, 1, 1, 1024));
         assert!(!questions_ride_whole(urgent, 1, 1, 1025));
         assert!(!questions_ride_whole(urgent, 8, 9, 200));
