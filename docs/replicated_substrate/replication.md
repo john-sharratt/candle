@@ -164,6 +164,9 @@ events is in one of three states:
 - A reconnect therefore needs no resync of the member's own events. Everything the
   gateway might not have is still owed and goes again, and anything a receiver already
   holds is a duplicate, skipped by `(origin, oseq)` (§6.5).
+- The gateway repeats no `RECEIPT`, and one may arrive before the member has recorded
+  which frame its event was. Each open socket keeps the last frame receipted on it, and
+  an event recorded at or under that frame is received at once.
 
 A request-bound event whose socket dropped is re-sent like any other. Its request has
 already failed (§5.6).

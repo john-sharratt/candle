@@ -15,6 +15,15 @@
 //! frame number, no later receipt on the cluster's new session would cover it:
 //! on BlackWorld (2026-11-18) 964 events stood in flight that way for five
 //! hours, the oldest never moving.
+//!
+//! **A receipt may come before its event's frame number is recorded.** The
+//! writer hands the number to a task of its own, and on a busy machine the
+//! gateway's answer overtakes it. So each open socket keeps the last frame
+//! receipted, and an event recorded at or under it is received at once. The
+//! gateway repeats no receipt: one passed over left its event in flight until
+//! the stall watch closed the session a minute later, and every reply streaming
+//! over that session ended with it — sixteen at once on BlackWorld
+//! (2026-12-28).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -44,8 +53,9 @@ pub struct Outbox {
     in_flight: BTreeMap<u64, (SocketId, u64)>,
     /// Per socket, its in-flight events by the frame that completed them.
     by_frame: HashMap<SocketId, BTreeMap<u64, Vec<u64>>>,
-    /// The sockets open now: an event is in flight only on one of them.
-    open: BTreeSet<SocketId>,
+    /// The sockets open now, each with the last frame its gateway receipted:
+    /// an event is in flight only on one of them, past that frame.
+    open: BTreeMap<SocketId, u64>,
     /// The highest `oseq` the outbox has been told of.
     written: u64,
 }
@@ -89,7 +99,7 @@ impl Outbox {
 
     /// Session `socket` began: events may be queued and in flight on it.
     pub fn opened(&mut self, socket: SocketId) {
-        self.open.insert(socket);
+        self.open.insert(socket, 0);
     }
 
     /// `oseq` was handed to `socket`'s writer.
@@ -117,27 +127,36 @@ impl Outbox {
 
     /// `oseq` went out on `socket`, its last fragment as frame `frame`. A
     /// socket no longer open is a session that ended: no receipt will come for
-    /// its frame, so the event stays owed (module docs).
-    pub fn sent(&mut self, oseq: u64, socket: SocketId, frame: u64) {
-        if !self.open.contains(&socket) {
+    /// its frame, so the event stays owed (module docs). Returns whether the
+    /// frame was receipted already, which leaves the event received.
+    pub fn sent(&mut self, oseq: u64, socket: SocketId, frame: u64) -> bool {
+        let Some(&receipted) = self.open.get(&socket) else {
             self.unqueue(oseq, socket);
-            return;
-        }
+            return false;
+        };
         self.unsent.remove(&oseq);
         self.queued.remove(&oseq);
-        if let Some((s, f)) = self.in_flight.insert(oseq, (socket, frame)) {
+        if let Some((s, f)) = self.in_flight.remove(&oseq) {
             self.forget_frame(s, f, oseq);
         }
+        if frame <= receipted {
+            return true;
+        }
+        self.in_flight.insert(oseq, (socket, frame));
         self.by_frame
             .entry(socket)
             .or_default()
             .entry(frame)
             .or_default()
             .push(oseq);
+        false
     }
 
     /// `socket`'s gateway took in every frame through `through`.
     pub fn receipt(&mut self, socket: SocketId, through: u64) {
+        if let Some(receipted) = self.open.get_mut(&socket) {
+            *receipted = (*receipted).max(through);
+        }
         let Some(frames) = self.by_frame.get_mut(&socket) else {
             return;
         };
@@ -268,6 +287,46 @@ mod tests {
             }
         );
         assert_eq!(o.counts(), (3, 1));
+    }
+
+    /// **A receipt ahead of its event's frame number still covers it.** The
+    /// gateway answers a write before the member has recorded which frame it
+    /// was; the frames past the receipt still wait for theirs, and a session
+    /// opened after it starts with nothing receipted.
+    #[test]
+    fn a_receipt_ahead_of_the_write_covers_it() {
+        let mut o = Outbox::new();
+        o.opened(0);
+        for oseq in 1..=4 {
+            o.written(oseq);
+            o.queue(oseq, 0);
+        }
+        o.receipt(0, 7);
+        assert!(o.sent(1, 0, 6));
+        assert!(o.sent(2, 0, 7));
+        assert!(!o.sent(3, 0, 8));
+        assert_eq!(o.state(1), EventState::Received);
+        assert_eq!(o.state(2), EventState::Received);
+        assert_eq!(
+            o.state(3),
+            EventState::InFlight {
+                socket: 0,
+                frame: 8
+            }
+        );
+        assert_eq!(o.counts(), (0, 2));
+        assert_eq!(o.oldest_in_flight(), Some((3, 0)));
+        o.dropped(0);
+        o.opened(1);
+        o.queue(3, 1);
+        assert!(!o.sent(3, 1, 2));
+        assert_eq!(
+            o.state(3),
+            EventState::InFlight {
+                socket: 1,
+                frame: 2
+            }
+        );
     }
 
     /// With every socket down, events stay unsent — nothing is held but the

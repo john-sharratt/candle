@@ -131,10 +131,16 @@ impl Replicator {
                     let me = self.clone();
                     tokio::spawn(async move {
                         let written = written.await;
-                        let mut s = me.state();
-                        match written {
-                            Ok(frame) => s.outbox.sent(oseq, id, frame),
-                            Err(_) => s.outbox.unqueue(oseq, id),
+                        let received = match written {
+                            Ok(frame) => me.state().outbox.sent(oseq, id, frame),
+                            Err(_) => {
+                                me.state().outbox.unqueue(oseq, id);
+                                false
+                            }
+                        };
+                        // Its receipt came first and woke nobody for it.
+                        if received {
+                            me.receipts.notify_waiters();
                         }
                     });
                 }
