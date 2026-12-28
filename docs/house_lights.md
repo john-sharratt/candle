@@ -44,9 +44,11 @@ split between the one place that decides and the one place that draws (decided 2
   sends it again to that agent by node; the claim's epoch fences an owner that comes back after
   another took over. The owner draws the timeline every 60 ms and sends each bulb only its changes; a light come to rest
   is told its last one again after half a second and two, so a datagram lost as a show ends is not a
-  bulb left in its colours. From then on it is asked every five seconds what it shows
-  (`effector_bridge::show::stage`), and one astray is told again: a bulb that missed its change, or
-  comes back from the wall switch at its own power-on colour. One that was showing its value and is
+  bulb left in its colours. From then on it is asked every second what it shows
+  (`effector_bridge::show::stage`), and one astray is told again: a bulb that missed its change. One
+  that leaves four questions unanswered, 0.4 s apart, is off at the wall: it is told what to show
+  with every question from then on, so within half a second of being back on the network it leaves
+  its own power-on colour for the house's. One that was showing its value and is
   then changed while it answers was set by hand, and is left so. One that stops answering is looked
   for on the network again, under the house's own look as under a show.
 - **The owner is replaceable.** npcd sends the whole timeline, its version and the before-reading
