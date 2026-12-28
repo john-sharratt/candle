@@ -43,6 +43,11 @@ impl SequenceState {
         self.gpu_chunks.as_mut().clear();
     }
 
+    /// Whether its decode slot buffer stands on held ground being vacated.
+    pub(crate) fn stands_on_vacating_ground(&mut self) -> bool {
+        self.gpu_chunks.asked_to_move()
+    }
+
     /// Whether a decode slot buffer is cached for this sequence. A sequence
     /// that has never decoded, or whose buffer a structural mutation cleared,
     /// has none, and rebuilds it in full on its next sync.

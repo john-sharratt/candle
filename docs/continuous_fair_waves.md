@@ -330,6 +330,17 @@ charged a 144 MiB scratch it never took. On BlackWorld (72 GB, eight answers in
 flight), 75 of 241 prefill forwards in 27 minutes carried nine rows or fewer,
 each beside six to eight waiting decodes.
 
+**So do the questions people wait on, as many as the replies beside them**
+(`creep_slice::questions_ride_whole`): a group of `Urgent` prompts no fewer than
+the decoding replies, its rows within what a step carries for them
+(`beside_decodes`, 1,024 for each question a reply is held up for, eight such
+shares at most), sweeps every layer in one step and owes the replies nothing for
+it. Fewer questions than replies, a wider group and every other band are sliced
+as before. Of 32 questions asked together, thirteen were let in after 27 s with
+280 rows between them, and advanced a slice a step beside nine replies while the
+same steps ran every layer for other questions' heads; all but one of the 32 had
+no first word before 53 s (BlackWorld, 2026-12-28).
+
 The background launches (`scheduler/background_scans.rs`) — raw group-vote
 scans and the chunk-exclusion learner's held launches — are the one piece of
 background work that does not ride a forward: they run on the loop thread, one

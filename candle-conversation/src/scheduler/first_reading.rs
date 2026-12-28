@@ -4,7 +4,7 @@
 //! own slot. The first reading prefills it, to the token before its last,
 //! against the projection with the seeds held out (`WorkingSet::holds_out`),
 //! and scores it: the question chooses the knowledge base by the three phases
-//! (`first_reading_choice`), its fresh scores feed the working set's momentum
+//! (`first_files`, with the other requests waiting), its fresh scores feed the working set's momentum
 //! and the boundary takes the question, which brings the seeds back. The index's hits
 //! on each knowledge-base section — the mandatory seed files among them, which
 //! the first reading places — are the range's first step
@@ -30,7 +30,9 @@ use super::reasoning_widen::{keep_window, Widening};
 use super::*;
 use crate::files::experience_table::reading_of;
 use crate::projection::{ExperienceRecord, SpanPart, WindowSpan};
+use crate::provenance::three_phase::chosen::FilesChoice;
 use crate::provenance::three_phase::question_window::question_window;
+use crate::provenance::three_phase::run::Captured;
 
 /// What a submitted turn is, as far as reading it first depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,9 +106,15 @@ fn resubmission(work: PrefillWork, parent: SequenceId) -> Option<SchedulerReques
 }
 
 impl Scheduler {
-    /// Score `view_id`'s first reading, discard it, and submit its turn again.
-    /// A reading that cannot be scored fails the turn with the cause.
-    pub(super) fn read_first(&mut self, view_id: SequenceId) {
+    /// `view_id`'s knowledge base is `chosen`, with the question it was chosen
+    /// for: score its first reading, discard it, and submit its turn again. A
+    /// reading that was not chosen for, or cannot be scored, fails the turn
+    /// with the cause.
+    pub(super) fn finish_first_reading(
+        &mut self,
+        view_id: SequenceId,
+        chosen: Result<(FilesChoice, Option<Arc<Captured>>), ConversationError>,
+    ) {
         let Some(at) = self
             .active_prefills
             .iter()
@@ -117,7 +125,9 @@ impl Scheduler {
         let prefill = self.active_prefills.remove(at);
         let parent = self.turn_views.get(&view_id).map(|v| v.parent_id);
         let t = Instant::now();
-        let scored = self.score_first_reading(view_id, &prefill.work);
+        let scored = chosen.and_then(|(choice, question)| {
+            self.score_first_reading(view_id, &prefill.work, &choice, question)
+        });
         self.discard_turn_view(view_id);
         let event_tx = prefill.work.event_tx.clone();
         let fail = |why: ConversationError| {
@@ -164,6 +174,8 @@ impl Scheduler {
         &mut self,
         view_id: SequenceId,
         work: &PrefillWork,
+        choice: &FilesChoice,
+        question: Option<Arc<Captured>>,
     ) -> Result<(usize, usize, ProjectionScores), ConversationError> {
         let policy = work.reprojection.clone().ok_or_else(|| {
             ConversationError::Channel(format!(
@@ -185,21 +197,6 @@ impl Scheduler {
                     "first reading: view {view_id} captured no probe of its question"
                 ))
             })?;
-        // The knowledge base first, from the question alone: chosen, the
-        // files set takes no scan for the rest of the question.
-        let t_choice = Instant::now();
-        let earlier = self
-            .slot_projection_state
-            .get(&view_state.parent_id)
-            .and_then(|s| s.question.clone());
-        let (choice, question) = self.choose_first_reading_files(
-            view_id,
-            view_state.turn_start_parent_blocks,
-            view_state.question_tokens,
-            &work.tokens,
-            &policy,
-            earlier.as_deref(),
-        )?;
         // The question stays with the slot for the turn: its reasoning
         // windows attend with it, and they start again from the early
         // reasoning's (`reasoning_widen`).
@@ -238,28 +235,6 @@ impl Scheduler {
         }
         state.question = question;
         state.widening = Widening::default();
-        tracing::info!(
-            target: "candle_conversation::provenance",
-            files = choice.files.len(),
-            sections = choice.sections,
-            pool_sections = choice.timings.sections,
-            ms = t_choice.elapsed().as_millis() as u64,
-            capture_ms = choice.timings.capture_ms as u64,
-            pool_ms = choice.timings.pool_ms as u64,
-            lock_ms = choice.timings.lock_ms as u64,
-            lock_turns = choice.timings.lock_turns,
-            calibrations = choice.timings.calibrations,
-            lock_uploaded = choice.timings.lock_uploaded_turns,
-            lock_uploaded_mib = choice.timings.lock_uploaded_bytes >> 20,
-            lock_ensure_ms = choice.timings.lock_ensure_ms as u64,
-            lock_tables_ms = choice.timings.lock_tables_ms as u64,
-            lock_kernel_ms = choice.timings.lock_kernel_ms as u64,
-            exact_ms = choice.timings.exact_ms as u64,
-            reverse_ms = choice.timings.reverse_ms as u64,
-            forward_ms = choice.timings.forward_ms as u64,
-            placed = %choice.files.join(" "),
-            "first reading chose the knowledge base by the three phases"
-        );
         let schema = policy.projection.schema();
         let (scores, group_candidates) = policy.substrate.score_beliefs(
             schema,

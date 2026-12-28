@@ -50,6 +50,30 @@ impl ChunkedKvBacking {
         Ok(cleared)
     }
 
+    /// Give up every cached decode buffer that stands on held ground being vacated,
+    /// and answer how many there were. **With nothing in flight**: each is rebuilt in
+    /// full when its sequence next runs.
+    ///
+    /// A buffer moves at its sequence's next sync (`GpuChunks::asked_to_move`), and a
+    /// conversation nobody is writing to has none: after thirty-two chats at once
+    /// their buffers held one slab at region 1,938 over 751 live, and with it 19 GB of
+    /// ground from the experts, for as long as the conversations stood idle
+    /// (BlackWorld, 2026-12-28).
+    pub fn leave_vacating_ground(&self) -> Result<usize> {
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
+        let mut left = 0;
+        for seq in state.sequences.iter_mut().flatten() {
+            if seq.stands_on_vacating_ground() {
+                seq.invalidate_gpu_chunks();
+                left += 1;
+            }
+        }
+        Ok(left)
+    }
+
     /// Get the current batch capacity (number of sequence slots).
     pub fn batch_capacity(&self) -> usize {
         self.state

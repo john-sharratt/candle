@@ -148,6 +148,14 @@ by `SpanHeldGround` in `held_ground.rs`) instead of a fixed block.
   hands out no slot and goes back as soon as it is empty. A vacating arena that falls
   idle goes back whatever the headroom, and until it does, idle arenas keep room for what
   still stands in it.
+- **Let go of when nothing runs.** A holder moves at its next step, and an idle engine has
+  none, so what a rush of chats left high stood there for as long as they were idle. The
+  idle settle (`Scheduler::settle_device`) therefore gives back what the next step makes
+  again: the sampler's count tables and argument pack (`BatchedSampler::let_go`), the
+  model's draft carry and capture rows (`let_go_of_step_buffers`), and the decode buffers
+  of sequences standing on vacating ground (`leave_vacating_ground`). Before it, thirty-two
+  chats left one held region at 1,938 over 751 live, and 19 GB from the experts, until the
+  conversations expired minutes later (BlackWorld, 2026-12-28).
 
 The arenas do not move live buffers: a held buffer's holder keeps its raw address
 (recorded into graphs, baked into kernel tables), so relocating one needs its holder to

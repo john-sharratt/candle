@@ -33,6 +33,17 @@ impl BatchedInferenceSession {
         Ok(total_freed)
     }
 
+    /// Give up every layer's cached decode buffers that stand on held ground being
+    /// vacated, and answer how many
+    /// (`ChunkedKvBacking::leave_vacating_ground`). With nothing in flight.
+    pub fn leave_vacating_ground(&self) -> Result<usize> {
+        let mut left = 0;
+        for backing in &self.backings {
+            left += backing.leave_vacating_ground()?;
+        }
+        Ok(left)
+    }
+
     /// Pack the KV pools toward the lowest addresses so the arena frontier falls.
     ///
     /// Passes **every** backing, because the pool is shared but the block tables are

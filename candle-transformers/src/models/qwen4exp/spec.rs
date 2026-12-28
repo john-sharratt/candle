@@ -40,6 +40,7 @@
 //! 512-expert MoE.
 
 use std::collections::HashMap;
+use std::sync::PoisonError;
 
 #[cfg(feature = "cuda")]
 use candle::Device;
@@ -188,6 +189,20 @@ impl Qwen4ExpBatched {
             index_dim: cfg.indexer.head_dim,
         };
         CaptureRows::new(rows, widths, &self.model.device)
+    }
+
+    /// Give back the buffers the draft walk and the capture keep between steps, grown
+    /// to the widest cohort seen: neither holds anything a step reads before writing.
+    /// With no step running.
+    pub fn let_go_of_step_buffers(&self) {
+        *self
+            .parked_rows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        *self
+            .draft_carry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Hand a consumed capture's row buffers back for the next step: whatever

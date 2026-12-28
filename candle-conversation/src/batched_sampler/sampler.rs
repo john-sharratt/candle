@@ -56,6 +56,23 @@ pub struct BatchedSampler {
 }
 
 impl BatchedSampler {
+    /// Give back the device buffers kept between dispatches: the count tables,
+    /// all zero there, and the argument pack. The next dispatch makes its own.
+    /// With nothing in flight.
+    ///
+    /// Grown for a wide dispatch they land wherever the ground is free then,
+    /// which under load is high in the span, and they stand there for the
+    /// sampler's life: 121 MiB of them after thirty-two chats (BlackWorld,
+    /// 2026-12-28).
+    pub fn let_go(&self) {
+        let tables = &mut *self
+            .penalty_tables
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *tables = PenaltyTables::new(self.vocab_size);
+        *self.args.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     /// Create a new batched sampler. `live_vocab` is clamped to `vocab_size`.
     pub fn new(
         device: Device,

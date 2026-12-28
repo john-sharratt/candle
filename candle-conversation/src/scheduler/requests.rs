@@ -10,6 +10,7 @@
 //! gap. The prefill backlog is the sum of the queued and in-flight units that
 //! have not yet run, and it is read by the large-batch trigger.
 
+use super::first_files::ChosenFiles;
 use super::section_heads::HeadRoot;
 use super::*;
 use candle_nn::kv_cache::KvSide;
@@ -385,6 +386,10 @@ pub(crate) enum SchedulerRequest {
         pairs: Vec<(usize, usize)>,
         response_tx: Sender<Result<ForwardScan, String>>,
     },
+
+    /// A batch of first readings has its knowledge bases: what each view's
+    /// question chose, or why it could not (`first_files`).
+    FirstFilesChosen { chosen: ChosenFiles },
 
     /// Ingest a substrate section: fresh slot in, sealed section out.
     ///
@@ -913,6 +918,7 @@ impl SchedulerRequest {
             Self::ArenaLockScore { .. } => "req:arena_lock_score",
             Self::ArenaReverse { .. } => "req:arena_reverse",
             Self::ArenaForward { .. } => "req:arena_forward",
+            Self::FirstFilesChosen { .. } => "req:first_files_chosen",
             Self::IngestSection { .. } => "req:ingest_section",
             Self::InstallRecurrentState { .. } => "req:install_recurrent_state",
             Self::DescribeAtSeal { .. } => "req:describe_at_seal",

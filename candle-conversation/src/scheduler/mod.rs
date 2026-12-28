@@ -76,6 +76,7 @@ mod ephemeral_fork;
 mod experience_pending;
 mod expert_counters;
 pub mod exported_state;
+mod first_files;
 mod first_reading;
 mod first_reading_choice;
 mod first_sample;
@@ -592,6 +593,9 @@ pub(crate) struct Scheduler {
     /// same drain without a scan (`section_relayout`); a view also pending a
     /// reprojection is reprojected instead, which lays the range out too.
     pending_relayouts: Vec<SequenceId>,
+
+    /// The first readings whose knowledge base is being chosen, or waits to be.
+    first_files: first_files::FirstFiles,
 
     /// A request's first-reading scores, by the parent slot its turn is
     /// submitted again on (`first_reading`): the second reading's opening

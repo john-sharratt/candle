@@ -1,6 +1,6 @@
-//! A first reading's choice of the knowledge base
-//! (`docs/provenance_selection_v2.md` §3.1, §9.10): the question read alone,
-//! on the view the first reading prefilled, through the three phases.
+//! The question a first reading chooses its knowledge base by
+//! (`docs/provenance_selection_v2.md` §3.1, §9.10): read alone, off the view
+//! the first reading prefilled, for the three phases (`first_files`).
 //!
 //! The question is the last [`QUESTION_WINDOW`] tokens of the turn's user half
 //! ([`question_window`]), so whatever frames it — the turn's header, a standing
@@ -8,19 +8,16 @@
 //! One too short to rank by is read behind the tail of the question the slot
 //! read before it ([`borrowed`]).
 //! Its lock rows, raw Q and raw K come off the view's R16 blocks — its
-//! admission leaves it native for exactly this (`seal_first_reading_natively`)
-//! — and the phases' launches run here, on the scheduler thread, where the
-//! gallery arena is. With no arena nothing can be scored, and the knowledge
-//! base is chosen empty.
+//! admission leaves it native for exactly this (`seal_first_reading_natively`).
+//! With no arena nothing can be scored, and there is no question to read.
 //!
 //! [`QUESTION_WINDOW`]: crate::provenance::three_phase::question_window::QUESTION_WINDOW
 
 use std::ops::Range;
-use std::sync::Arc;
 
+use super::first_files::first_reading_error;
 use super::*;
 use crate::provenance::sig_v2::active_params;
-use crate::provenance::three_phase::chosen::FilesChoice;
 use crate::provenance::three_phase::question_window::{borrowed, question_window};
 use crate::provenance::three_phase::run::Captured;
 
@@ -36,38 +33,45 @@ pub(super) fn window_blocks(window: &Range<usize>, chunk: usize) -> (Range<usize
 }
 
 impl Scheduler {
-    /// Choose the knowledge base of `policy`'s target for the question of the
-    /// view `view_id`'s turn, which begins at block `turn_start` with a user
-    /// half of `user_half` tokens; `turn_tokens` are the turn's prefill. With
-    /// the choice, the question as captured, which the turn's reasoning
-    /// windows attend with (`reasoning_widen`); `None` when there was no
-    /// question to read. `earlier` is the question the slot read before this
-    /// one, as captured, which a short question is read behind.
-    pub(super) fn choose_first_reading_files(
+    /// The question of the first reading that stands on `view_id`, with the
+    /// turn's policy: `None` in it when there is no question to rank by, or no
+    /// arena to rank it on. `None` when no first reading waits on the view.
+    #[allow(clippy::type_complexity)]
+    pub(super) fn first_question(
         &self,
         view_id: SequenceId,
-        turn_start: usize,
-        user_half: usize,
-        turn_tokens: &[u32],
-        policy: &ReprojectionPolicy,
-        earlier: Option<&Captured>,
-    ) -> Result<(FilesChoice, Option<Arc<Captured>>), ConversationError> {
-        let fail = |m: String| ConversationError::Other(format!("first reading: {m}"));
-        let schema = policy.projection.schema();
-        let target = policy.target.timeline;
-        let Some(arena) = self.gallery_arena.as_deref() else {
-            policy.substrate.update(|s| s.files_choose(target, &[]));
-            return Ok((FilesChoice::default(), None));
+    ) -> Option<Result<(ReprojectionPolicy, Option<Captured>), ConversationError>> {
+        let prefill = self.awaiting_opening(view_id).filter(|p| p.work.rereads)?;
+        let Some(policy) = prefill.work.reprojection.clone() else {
+            let why = format!("view {view_id} carries no reprojection policy");
+            return Some(Err(first_reading_error(why)));
         };
+        let question = self.captured_question(view_id, &prefill.work.tokens);
+        Some(question.map(|q| (policy, q)))
+    }
+
+    /// The question of `view_id`'s turn, whose prefill is `turn_tokens`, as the
+    /// phases read it.
+    fn captured_question(
+        &self,
+        view_id: SequenceId,
+        turn_tokens: &[u32],
+    ) -> Result<Option<Captured>, ConversationError> {
+        let fail = |why: String| first_reading_error(why);
+        if self.gallery_arena.is_none() {
+            return Ok(None);
+        }
+        let view = self
+            .turn_views
+            .get(&view_id)
+            .ok_or_else(|| fail(format!("missing view state {view_id}")))?;
         let params =
             active_params().ok_or_else(|| fail("no signature parameters published".into()))?;
-        let window = question_window(user_half);
+        let window = question_window(view.question_tokens);
         let (blocks, skip) = window_blocks(&window, self.chunk_size);
         let held = self.session.sequence_block_count(view_id.0).unwrap_or(0);
-        let range = (
-            turn_start + blocks.start,
-            (turn_start + blocks.end).min(held),
-        );
+        let start = view.turn_start_parent_blocks;
+        let range = (start + blocks.start, (start + blocks.end).min(held));
         let rows = self.gather_probe_rows(view_id, range);
         let (q, k) = self.gather_probe_qk(view_id, range).ok_or_else(|| {
             fail(format!(
@@ -79,8 +83,7 @@ impl Scheduler {
             .min(q.tokens())
             .min(k.tokens());
         if end <= skip {
-            policy.substrate.update(|s| s.files_choose(target, &[]));
-            return Ok((FilesChoice::default(), None));
+            return Ok(None);
         }
         // The question's token ids: the turn's prefill from the window's
         // first token, one for each token read.
@@ -91,19 +94,22 @@ impl Scheduler {
                 turn_tokens.len()
             ))
         })?;
-        let mut captured = Captured::of(&rows, &q, &k, params, skip..end, ids)
+        let captured = Captured::of(&rows, &q, &k, params, skip..end, ids)
             .map_err(ConversationError::Model)?;
-        if let Some(earlier) = earlier {
-            let take = borrowed(captured.n, earlier.n);
-            captured = captured
-                .behind(earlier, take, params.n_kv_head)
-                .map_err(ConversationError::Model)?;
-        }
-        let question = Arc::new(captured.clone());
-        let choice = policy
-            .substrate
-            .choose_files(schema, target, captured, params, arena)?;
-        Ok((choice, Some(question)))
+        // One too short to rank by is read behind the question the slot read
+        // before it.
+        let earlier = self
+            .slot_projection_state
+            .get(&view.parent_id)
+            .and_then(|s| s.question.clone());
+        let Some(earlier) = earlier else {
+            return Ok(Some(captured));
+        };
+        let take = borrowed(captured.n, earlier.n);
+        captured
+            .behind(&earlier, take, params.n_kv_head)
+            .map(Some)
+            .map_err(ConversationError::Model)
     }
 }
 

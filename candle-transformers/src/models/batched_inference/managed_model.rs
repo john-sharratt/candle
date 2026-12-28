@@ -2083,6 +2083,11 @@ pub trait ManagedBatchedModel {
         Ok(RecurrentCompaction::default())
     }
 
+    /// Give back the device buffers the model keeps from one step for the next, which
+    /// it makes again when it needs them. With no step running: the scheduler's idle
+    /// settle, so one grown under load does not stand on high ground after it.
+    fn let_go_of_step_buffers(&self) {}
+
     /// Reset expert pipeline telemetry counters to zero.
     fn reset_expert_stats(&self) {}
 

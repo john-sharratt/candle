@@ -140,7 +140,7 @@ impl ProbeCtx {
             opts.beta,
             params,
             &RemotePhases(&self.scheduler_tx),
-            None,
+            &[],
             &mut timings,
         )?;
         Ok(SelectionReport {
@@ -161,8 +161,8 @@ impl ProbeCtx {
         let params = active_params().ok_or_else(|| {
             ConversationError::Channel("replay: no signature parameters published".into())
         })?;
-        let mut pool = self.substrate.kb_pool(None);
-        pool.retain_files(reads);
+        let pool = self.substrate.kb_pool(None);
+        let pool = pool.of(&pool.read_by(reads));
         let mut timings = SelectionTimings::default();
         let (dump, placements) = self.substrate.three_phases(
             windows,
@@ -174,7 +174,7 @@ impl ProbeCtx {
             LOCK_BETA,
             params,
             &RemotePhases(&self.scheduler_tx),
-            None,
+            &[],
             &mut timings,
         )?;
         Ok(SelectionReport {

@@ -221,6 +221,10 @@ impl<M: BatchedModelCore> ManagedBatchedModel for BatchedInference<M> {
         self.model().compact_recurrent(max_moves)
     }
 
+    fn let_go_of_step_buffers(&self) {
+        self.model().let_go_of_step_buffers()
+    }
+
     fn reset_expert_stats(&self) {
         self.model().reset_expert_stats()
     }

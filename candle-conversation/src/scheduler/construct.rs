@@ -226,6 +226,7 @@ impl Scheduler {
             reprojection_cooloff: reproject_batch::CoolOff::default(),
             openings: HashMap::new(),
             pending_relayouts: Vec::new(),
+            first_files: first_files::FirstFiles::default(),
             first_readings: HashMap::new(),
             request_tx: None,
             slot_tokens: HashMap::new(),

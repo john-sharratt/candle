@@ -394,6 +394,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::compact_recurrent(self, max_moves)
     }
 
+    fn let_go_of_step_buffers(&self) {
+        Qwen4ExpBatched::let_go_of_step_buffers(self)
+    }
+
     /// A view carve. The child borrows the parent's K/V; its carried state has
     /// to be copied, because it is about to advance it.
     fn fork_recurrent(&self, parent: usize, child: usize) -> Result<()> {

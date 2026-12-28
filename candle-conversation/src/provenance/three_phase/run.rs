@@ -388,17 +388,24 @@ pub struct KbPool {
 }
 
 impl KbPool {
-    /// Keep only the sections of the files `keep` takes, by their path.
-    pub fn retain_files(&mut self, keep: impl Fn(&str) -> bool + Sync) {
-        let kept: Vec<bool> = self.paths.par_iter().map(|p| keep(p)).collect();
-        let mut at = kept.iter();
-        self.turns.retain(|_| *at.next().unwrap_or(&false));
-        let mut at = kept.iter();
-        self.names.retain(|_| *at.next().unwrap_or(&false));
-        let mut at = kept.iter();
-        self.section_types.retain(|_| *at.next().unwrap_or(&false));
-        let mut at = kept.iter();
-        self.paths.retain(|_| *at.next().unwrap_or(&false));
+    /// Which sections are of files `reads` takes, by their path.
+    pub fn read_by(&self, reads: impl Fn(&str) -> bool + Sync) -> Vec<bool> {
+        self.paths.par_iter().map(|p| reads(p)).collect()
+    }
+
+    /// The pool of the sections `kept` marks alone.
+    pub fn of(&self, kept: &[bool]) -> KbPool {
+        fn only<T: Clone>(all: &[T], kept: &[bool]) -> Vec<T> {
+            let marked = all.iter().zip(kept).filter(|(_, &k)| k);
+            marked.map(|(t, _)| t.clone()).collect()
+        }
+        KbPool {
+            turns: only(&self.turns, kept),
+            paths: only(&self.paths, kept),
+            names: only(&self.names, kept),
+            types: self.types.clone(),
+            section_types: only(&self.section_types, kept),
+        }
     }
 }
 
@@ -511,6 +518,9 @@ impl Conversation {
     /// `pool`, phase 1 locking `cal`'s questions beside the content at run
     /// threshold `theta`, each row weighted by how common it is at `beta`,
     /// and answer with the data and what `dials` place for each question.
+    /// `experience[q]` is what question `q` draws on, none past its end. What
+    /// a question is answered does not depend on the others run with it: its
+    /// rows are weighted among themselves, and the pool is the same.
     /// `timings` gathers the cost.
     #[allow(clippy::too_many_arguments)]
     pub fn three_phases(
@@ -524,7 +534,7 @@ impl Conversation {
         beta: f64,
         params: &SigParams,
         launches_to: &dyn PhaseLaunches,
-        experience: Option<&dyn Reshape>,
+        experience: &[Option<&dyn Reshape>],
         timings: &mut SelectionTimings,
     ) -> crate::Result<(Dump, Vec<Placement>)> {
         let fail = |m: String| ConversationError::Model(candle::Error::Msg(m));
@@ -662,9 +672,10 @@ impl Conversation {
             .iter()
             .zip(&exact)
             .zip(caps)
-            .map(|((l, e), cap)| {
+            .enumerate()
+            .map(|(q, ((l, e), cap))| {
                 let pool = Pool::phase1(&dump, l, e, dials);
-                match experience {
+                match experience.get(q).copied().flatten() {
                     Some(widen) => widen.reshape(cap, &pool, &dump.files),
                     None => pool,
                 }
@@ -939,7 +950,7 @@ mod tests {
             sid: StreamId(sid),
             window: window(&[record(sid as u8)]),
         };
-        let mut pool = KbPool {
+        let pool = KbPool {
             turns: vec![turn(1), turn(2), turn(3), turn(4)],
             paths: [
                 "candle/a.rs",
@@ -953,7 +964,7 @@ mod tests {
             types: vec![150],
             section_types: vec![UNTYPED, 0, UNTYPED, 0],
         };
-        pool.retain_files(|p| !p.starts_with("journals/"));
+        let pool = pool.of(&pool.read_by(|p| !p.starts_with("journals/")));
         assert_eq!(
             pool.turns.iter().map(|t| t.sid.0).collect::<Vec<_>>(),
             vec![1, 3]
