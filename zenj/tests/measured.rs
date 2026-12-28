@@ -451,15 +451,28 @@ fn a_long_mix_is_let_in_a_little_way_in() {
 }
 
 /// **No song is let in too late to be heard**: whatever the blend and the hour,
-/// one of three minutes or more has a third of itself left to play alone.
+/// one of three minutes or more has a third of itself left to play alone, and
+/// one of two minutes or more the bars the next is made ready in.
 #[test]
 fn no_song_is_let_in_too_late_to_be_heard() {
-    for t in measured_tracks().iter().filter(|t| t.duration_ms > 180_000) {
+    for t in measured_tracks().iter().filter(|t| t.duration_ms > 120_000) {
         for len in [32, 64, 96, 128] {
             for night in [0.4, 0.6, 0.9] {
                 let e = entry(t, len, night);
                 let left = t.beats().saturating_sub(e.plays(len));
-                assert!(left * 3 >= t.beats(), "{} into {len}: {e:?}", t.title);
+                let long = t.duration_ms > 180_000;
+                assert!(
+                    !long || left * 3 >= t.beats(),
+                    "{} into {len}: {e:?}",
+                    t.title
+                );
+                // One entered at its very start has no more to give.
+                let whole = e.at == 0;
+                assert!(
+                    whole || left > 160,
+                    "{} into {len}, {left} left: {e:?}",
+                    t.title
+                );
             }
         }
     }

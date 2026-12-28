@@ -100,6 +100,8 @@ pub struct LightsAsk {
     pub wait: Duration,
     pub lights: Lights,
     pub staged: Option<Staged>,
+    /// What keeps them from taking a show, in the house's words.
+    pub trouble: Option<String>,
 }
 
 /// An ask on [`LIGHTS_TOPIC`] as a frame carried it; `None` for any other
@@ -115,6 +117,7 @@ pub fn lights_asked(frame: &str) -> Option<LightsAsk> {
         wait: Duration::from_millis(p["wait_ms"].as_u64().unwrap_or(0)).min(REACT_WAIT_MOST),
         lights: serde_json::from_value(p["lights"].take()).ok()?,
         staged: serde_json::from_value(p["staged"].take()).unwrap_or(None),
+        trouble: p["trouble"].as_str().map(str::to_string),
     })
 }
 
@@ -309,7 +312,7 @@ impl Bus {
                             continue;
                         }
                         if let Some(ask) = lights_asked(&text) {
-                            house.hear(ask.lights, ask.staged, Instant::now());
+                            house.hear(ask.lights, ask.staged, ask.trouble, Instant::now());
                             let (house, answers) = (house.clone(), answers.clone());
                             tokio::spawn(async move {
                                 let payload = match house.wait(ask.wait).await {
@@ -430,14 +433,19 @@ mod tests {
             json!({"op": "message", "topic": LIGHTS_TOPIC, "payload": payload}).to_string()
         };
         let said = |p: Value| {
-            lights_asked(&frame(p)).map(|a| (a.id, a.wait, a.lights, a.staged.is_some()))
+            lights_asked(&frame(p)).map(|a| (a.id, a.wait, a.lights, a.staged.is_some(), a.trouble))
         };
         let two = Duration::from_secs(2);
         let whole =
             json!({"id": "a", "wait_ms": 2000, "lights": "off", "staged": Staged::default()});
-        assert_eq!(said(whole), Some(("a".into(), two, Lights::Off, true)));
-        let odd = json!({"id": "b", "wait_ms": 2000, "lights": "on", "staged": {"floor": 3}});
-        assert_eq!(said(odd), Some(("b".into(), two, Lights::On, false)));
+        assert_eq!(
+            said(whole),
+            Some(("a".into(), two, Lights::Off, true, None))
+        );
+        let odd = json!({"id": "b", "wait_ms": 2000, "lights": "on", "staged": {"floor": 3},
+            "trouble": "2 want the key"});
+        let why = Some("2 want the key".to_string());
+        assert_eq!(said(odd), Some(("b".into(), two, Lights::On, false, why)));
         assert_eq!(said(json!({"id": "c"})), None);
     }
 

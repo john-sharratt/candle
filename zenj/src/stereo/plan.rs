@@ -65,6 +65,13 @@ impl Plan {
         Ok(Plan { points })
     }
 
+    /// A plan with no turns: `db` from `now` until a hand moves it.
+    pub fn level_at(now: DateTime<Local>, db: f32) -> Result<Plan, String> {
+        let at = now.format("%H:%M").to_string();
+        let points = vec![(now, shown(&at, db)?)];
+        Ok(Plan { points })
+    }
+
     /// The level at `at`.
     pub fn level(&self, at: DateTime<Local>) -> Level {
         let (first, last) = (self.points[0], self.points[self.points.len() - 1]);

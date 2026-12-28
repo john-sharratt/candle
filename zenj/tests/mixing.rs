@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
@@ -63,28 +64,36 @@ fn planned(o: &Outcome) -> usize {
 /// taken each time, and with the last, judged as any night is.
 #[test]
 fn every_way_offered_plays_cleanly() {
-    let first = chosen_night(
-        measured_tracks(),
-        ranking(),
-        |_, _| 1,
-        at(20, 0, 0),
-        at(3, 20, 0),
-    );
-    println!("first: {} planned", planned(&first));
-    assert!(planned(&first) >= 60);
-    assert_clean(&first);
-    let last = chosen_night(
-        measured_tracks(),
-        ranking(),
-        |n, depth| match depth {
-            Depth::Quick => 1,
-            Depth::Thought => n,
-        },
-        at(20, 0, 0),
-        at(3, 20, 0),
-    );
-    println!("last: {} planned", planned(&last));
-    assert_clean(&last);
+    let first = || {
+        let o = chosen_night(
+            measured_tracks(),
+            ranking(),
+            |_, _| 1,
+            at(20, 0, 0),
+            at(3, 20, 0),
+        );
+        println!("first: {} planned", planned(&o));
+        assert!(planned(&o) >= 60);
+        assert_clean(&o);
+    };
+    let last = || {
+        let o = chosen_night(
+            measured_tracks(),
+            ranking(),
+            |n, depth| match depth {
+                Depth::Quick => 1,
+                Depth::Thought => n,
+            },
+            at(20, 0, 0),
+            at(3, 20, 0),
+        );
+        println!("last: {} planned", planned(&o));
+        assert_clean(&o);
+    };
+    thread::scope(|s| {
+        s.spawn(first);
+        s.spawn(last);
+    });
 }
 
 /// **A Zen that names no mix changes nothing**: the night goes on by the mixes

@@ -33,6 +33,8 @@ struct Heard {
     at: Instant,
     lights: Lights,
     drawn: Option<Drawn>,
+    /// What keeps them from taking a show, in the house's words.
+    trouble: Option<String>,
 }
 
 /// The house, as last heard, and what the page wants of it.
@@ -59,9 +61,15 @@ fn shown(cell: Cell) -> Option<[u8; 3]> {
 }
 
 impl House {
-    /// The house said its lights stand as `lights`, playing `staged`. A show
-    /// that cannot be drawn is no show.
-    pub fn hear(&self, lights: Lights, staged: Option<Staged>, now: Instant) {
+    /// The house said its lights stand as `lights`, playing `staged`, with
+    /// `trouble` keeping them from it. A show that cannot be drawn is no show.
+    pub fn hear(
+        &self,
+        lights: Lights,
+        staged: Option<Staged>,
+        trouble: Option<String>,
+        now: Instant,
+    ) {
         let drawn = staged.and_then(|s| {
             let show = Conductor::draw(&s.timeline, &s.lights, &mut held(&self.drawings));
             Some(Drawn {
@@ -76,6 +84,7 @@ impl House {
             at: now,
             lights,
             drawn,
+            trouble,
         });
     }
 
@@ -97,10 +106,14 @@ impl House {
         };
         let colours = self.colours(unix_ms);
         let lit = colours.iter().flatten().filter(|c| **c != [0; 3]).count();
-        format!(
+        let said = format!(
             "The house's lights {how}: the show lights {lit} of the {} on its floor now.",
             colours.len()
-        )
+        );
+        match held(&self.heard).as_ref().and_then(|h| h.trouble.as_ref()) {
+            Some(trouble) => format!("{said} In trouble: {trouble}"),
+            None => said,
+        }
     }
 
     /// Ask the house for `want`: why not, when it is not listening.
@@ -204,7 +217,7 @@ mod tests {
     fn the_floors_lights_show_what_the_bulbs_are_told() {
         let h = House::default();
         assert_eq!(h.colours(1_500.0), Vec::new());
-        h.hear(Lights::On, Some(staged()), Instant::now());
+        h.hear(Lights::On, Some(staged()), None, Instant::now());
         let red = Some([255, 0, 0]);
         assert_eq!(h.colours(1_500.0), vec![red, None, red]);
         assert_eq!(h.colours(500.0), vec![None, None, None], "before it began");
@@ -218,6 +231,12 @@ mod tests {
             "The house's lights are not listening."
         );
         assert_eq!(h.floor().unwrap().lights.len(), 3);
+        h.hear(Lights::House, None, Some("a wants the key.".into()), now);
+        assert_eq!(
+            h.said(now, 1_500.0),
+            "The house's lights are the house's own: the show lights 0 of the 0 on its floor now. \
+             In trouble: a wants the key."
+        );
     }
 
     /// **A wish reaches a house that listens, once, and lapses**; one that
@@ -227,7 +246,7 @@ mod tests {
         let h = House::default();
         let now = Instant::now();
         assert!(h.wish(Lights::Off, now).is_err(), "never heard");
-        h.hear(Lights::On, None, now);
+        h.hear(Lights::On, None, None, now);
         assert_eq!(h.stands(now), Some(Lights::On));
         assert_eq!(h.stands(now + FRESH), None);
         h.wish(Lights::Off, now).unwrap();

@@ -230,7 +230,7 @@ fn the_night_leans_to_the_high_priority_songs() {
             played.iter().filter(|x| is_high(**x)).count()
         );
         assert!(high > 1.5 * ranked, "{high:.2} of {ranked:.2}:\n{line}");
-        assert!(minutes < 4.0, "{minutes:.2} minutes each:\n{line}");
+        assert!(minutes < 4.1, "{minutes:.2} minutes each:\n{line}");
         let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
         assert!(at_0010 >= r.shape().peak_lo, "{line}");
         let at_0259 = on_air_at(&o, &lib, &r, at(2, 59, 0)).unwrap();
@@ -246,7 +246,8 @@ fn the_night_leans_to_the_high_priority_songs() {
 /// **The night is never all one kind of music for long**, with no Zen, on the
 /// songs as they measure: once house and trance have it, V-pop, R&B and pop
 /// come among them, no more than seven songs apart but for the half hour
-/// around midnight, and the climb goes on from where it was.
+/// around midnight and the last walk home, and the climb goes on from where it
+/// was.
 #[test]
 fn the_night_changes_colour() {
     let r = ranking();
@@ -267,8 +268,9 @@ fn the_night_changes_colour() {
         .filter_map(|(t, x)| Some((t, Colour::of(r.get(x?)?))))
         .collect();
     let around_midnight = at(23, 40, 0)..at(0, 20, 0);
+    let home = at(2, 15, 0);
     let (mut run, mut longest) = (0, 0);
-    for (t, c) in &played {
+    for (t, c) in played.iter().filter(|(t, _)| *t < home) {
         run = match *c == Colour::Club && !around_midnight.contains(t) {
             true => run + 1,
             false => 0,

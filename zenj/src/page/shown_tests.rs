@@ -297,7 +297,7 @@ async fn the_page_is_shown() {
     tokio::spawn(async move {
         let mut lights = Lights::On;
         loop {
-            house.hear(lights, Some(show.clone()), Instant::now());
+            house.hear(lights, Some(show.clone()), None, Instant::now());
             if let Some(want) = house.wait(Duration::from_secs(2)).await {
                 lights = want;
             }

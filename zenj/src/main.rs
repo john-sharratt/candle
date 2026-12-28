@@ -90,7 +90,7 @@ use zenj::hands::{Hands, Holder};
 use zenj::http::router;
 use zenj::library::crates::crates_of;
 use zenj::library::ranked::{file_ranked, Analyses};
-use zenj::library::streams::{analyse_streams, found as found_streams};
+use zenj::library::streams::{analyse_streams, found as found_streams, service_of};
 use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{spotify_crates, tags, Library};
 use zenj::lights::decks::view;
@@ -1430,6 +1430,12 @@ fn take_in_analyses(config: &Config) -> anyhow::Result<()> {
     let (dir, ranking, mut all) = ranked_songs(config)?;
     match open_rows(config)? {
         Some(open) => {
+            let spotify = |l: &Listed| service_of(&l.row.path) == Some(Source::Spotify);
+            if !open.iter().any(spotify) {
+                return Err(anyhow!(
+                    "the list open in rekordbox holds no Spotify track: open the night's playlist under Spotify"
+                ));
+            }
             for stray in take_rows(&mut all, &ranking, &open) {
                 println!("{stray}: listed, and no ranked song");
             }
@@ -2534,6 +2540,7 @@ async fn serve(
     let dj = Arc::new(Dj {
         live,
         stereo: stereo_said,
+        sound: stereo.clone(),
         house,
         events,
         asks: ask_tx,

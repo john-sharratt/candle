@@ -128,6 +128,20 @@ impl Hold {
         &self.plan
     }
 
+    /// Whether the hold still stands on a stereo that says `s`: on, and on
+    /// the decks' input.
+    pub fn stands(&self, s: &Status) -> bool {
+        let ours = |i: &str| i.eq_ignore_ascii_case(&self.shown);
+        s.on == Some(true) && s.input.as_deref().is_some_and(ours)
+    }
+
+    /// `plan` followed from here on, the stereo saying `s`; what it was before
+    /// the decks took it stays remembered.
+    pub fn follow(&mut self, plan: Plan, s: &Status) {
+        self.plan = plan;
+        self.set = s.volume;
+    }
+
     /// The minute's check at `now`, the stereo saying `s`, the decks
     /// `playing` or not.
     pub fn check(&mut self, now: DateTime<Local>, s: &Status, playing: bool) -> Check {
@@ -210,6 +224,26 @@ mod tests {
 
     fn take(now: DateTime<Local>, s: &Status) -> (Hold, Vec<Move>) {
         Hold::take(now, s, taken(now), "23".into(), "CD".into())
+    }
+
+    /// **A set begun on a stereo held already takes its own plan**: a
+    /// rehearsal's level does not hold the night down, and what the stereo
+    /// goes back to is still what it was before either.
+    #[test]
+    fn a_hold_follows_a_new_plan() {
+        let was = stereo(true, "TV", -45.0);
+        let doors = at(31, 20, 0);
+        let still = Plan::level_at(doors, -28.0).unwrap();
+        let (mut h, _) = Hold::take(doors, &was, still, "23".into(), "CD".into());
+        let s = stereo(true, "CD", -28.0);
+        assert!(h.stands(&s));
+        assert!(!h.stands(&stereo(true, "TV", -28.0)) && !h.stands(&stereo(false, "CD", -28.0)));
+        h.follow(taken(doors).anchored(doors, -28.0).unwrap(), &s);
+        assert_eq!(h.before(), &Before::of(&was));
+        assert_eq!(
+            h.check(at(1, 0, 0), &s, true),
+            Check::Keep(vec![Move::Volume(Level::of_db(-20.0))])
+        );
     }
 
     /// **Taking the stereo remembers it and puts it on CD at −30**: on from

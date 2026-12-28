@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
-use chrono::Local;
+use chrono::{DateTime, Local};
 use effector_bridge::profile::receiver::{input_code, input_name, Level, Receiver, Status};
 use effector_bridge::proto::ssdp::{devices, Description};
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,24 @@ impl StereoCfg {
     pub fn plan(&self) -> Result<Plan, String> {
         let now = Local::now();
         Plan::tonight(now, &self.volume)?.anchored(now, self.start_db)
+    }
+
+    /// The level a set begun aloud starts on, the stereo saying `s`: its own
+    /// volume or [`start_db`](Self::start_db), whichever is quieter, so the
+    /// first song never comes in louder than the room was.
+    pub fn quietly(&self, s: &Status) -> f32 {
+        s.volume
+            .map_or(self.start_db, |v| v.db().min(self.start_db))
+    }
+
+    /// The plan of a set begun aloud at `now` on `db`: through the night's
+    /// turns, or, for a rehearsal, held there, since the hour the turns are
+    /// written for is not the hour it is.
+    pub fn aloud(&self, now: DateTime<Local>, db: f32, rehearsal: bool) -> Result<Plan, String> {
+        match rehearsal {
+            true => Plan::level_at(now, db),
+            false => Plan::tonight(now, &self.volume)?.anchored(now, db),
+        }
     }
 }
 
@@ -199,9 +217,36 @@ impl Stereo {
             Ask::Take if clock::rehearsal().is_some() => {
                 Err("ZenJ is rehearsing: the stereo is left as it is".into())
             }
-            Ask::Take => self.take().await,
+            Ask::Take => {
+                let mut held = self.held.lock().await;
+                self.take(&mut held, |_| self.cfg.plan()).await
+            }
             Ask::Release => self.release().await,
         }
+    }
+
+    /// Take the stereo for a set a person has asked to hear, a rehearsal or
+    /// the night ([`StereoCfg::aloud`]). One the decks hold already keeps the
+    /// volume it has, and follows this set's plan from there.
+    pub async fn aloud(&self, rehearsal: bool) -> Result<String, String> {
+        let mut held = self.held.lock().await;
+        if held.hold.is_some() {
+            let r = self.receiver(&mut held).await?;
+            let s = self.read(&r, &mut held).await?;
+            if let Some(hold) = held.hold.as_mut().filter(|h| h.stands(&s)) {
+                let db = s.volume.map_or(self.cfg.start_db, Level::db);
+                hold.follow(self.cfg.aloud(Local::now(), db, rehearsal)?, &s);
+                return Ok(self.line(&s, held.hold.as_ref()));
+            }
+            // Put in standby or turned to another source since the last
+            // check: that hold is over.
+            held.hold = None;
+        }
+        let plan = |s: &Status| {
+            let db = self.cfg.quietly(s);
+            self.cfg.aloud(Local::now(), db, rehearsal)
+        };
+        self.take(&mut held, plan).await
     }
 
     /// The stereo as last read.
@@ -365,14 +410,19 @@ impl Stereo {
         format!("{} {held}", s.line("stereo"))
     }
 
-    async fn take(&self) -> Result<String, String> {
-        let mut held = self.held.lock().await;
-        let r = self.receiver(&mut held).await?;
-        let s = self.read(&r, &mut held).await?;
+    /// Take the stereo on the plan `plan` makes from what it says; one held
+    /// already is said as it stands.
+    async fn take(
+        &self,
+        held: &mut Held,
+        plan: impl FnOnce(&Status) -> Result<Plan, String>,
+    ) -> Result<String, String> {
+        let r = self.receiver(held).await?;
+        let s = self.read(&r, held).await?;
         if held.hold.is_some() {
             return Ok(self.line(&s, held.hold.as_ref()));
         }
-        let plan = self.cfg.plan()?;
+        let plan = plan(&s)?;
         let (hold, moves) = Hold::take(
             Local::now(),
             &s,
@@ -381,7 +431,7 @@ impl Stereo {
             self.shown.clone(),
         );
         held.hold = Some(hold);
-        let s = self.moves(&r, &mut held, s, &moves).await?;
+        let s = self.moves(&r, held, s, &moves).await?;
         let line = self.line(&s, held.hold.as_ref());
         self.said.store(Arc::new(Some(line.clone())));
         Ok(line)
@@ -457,7 +507,7 @@ pub async fn say(cfg: &StereoCfg) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::live::DeckView;
-    use crate::stereo::plan::tests::house;
+    use crate::stereo::plan::tests::{at, house};
 
     /// **The stereo is the device its model names**, matched case-blind,
     /// whatever it calls itself — the VSX-935 calls itself "Living Room
@@ -485,6 +535,33 @@ mod tests {
             Some(Ipv4Addr::new(192, 168, 1, 122))
         );
         assert_eq!(named(&found, "VSX-LX305"), None);
+    }
+
+    /// **A set begun aloud starts no louder than the room was**, nor than the
+    /// decks' own start; the night climbs to its turns from there and a
+    /// rehearsal stays.
+    #[test]
+    fn a_set_begun_aloud_starts_quietly() {
+        let cfg = StereoCfg {
+            model: "VSX-935".into(),
+            input: "cd".into(),
+            start_db: -30.0,
+            volume: house(),
+        };
+        let says = |db: Option<f32>| Status {
+            volume: db.map(Level::of_db),
+            ..Status::default()
+        };
+        let (doors, midnight) = (at(31, 20, 0), at(1, 0, 0));
+        let starts = |db, rehearsal| {
+            let p = cfg.aloud(doors, cfg.quietly(&says(db)), rehearsal);
+            let p = p.unwrap();
+            (p.level(doors).db(), p.level(midnight).db())
+        };
+        assert_eq!(starts(Some(-43.5), false), (-43.5, -20.0));
+        assert_eq!(starts(Some(-43.5), true), (-43.5, -43.5));
+        assert_eq!(starts(Some(-12.0), true), (-30.0, -30.0));
+        assert_eq!(starts(None, false), (-30.0, -20.0));
     }
 
     /// **Stopping the decks presses play on each deck that plays**, and only

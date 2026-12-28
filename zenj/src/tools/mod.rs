@@ -71,6 +71,7 @@ use crate::lights::house::House;
 use crate::live::Live;
 use crate::rekordbox::control::Rekordbox;
 use crate::rekordbox::scenario::inventory::Inventory;
+use crate::stereo::run::Stereo;
 
 const DESCRIPTION: &str = "ZenJ: Zen as DJ for the party at John's — what is playing and next, \
 requests, who has the decks, moments and samples, rekordbox itself, and what the room says.";
@@ -157,6 +158,9 @@ pub struct Dj {
     pub live: Arc<ArcSwap<Live>>,
     /// The house's stereo and its volume plan, as last read (`stereo::run`).
     pub stereo: Arc<ArcSwap<Option<String>>>,
+    /// The house's stereo itself, to begin a set aloud on; none when the
+    /// config names none it could use.
+    pub sound: Option<Arc<Stereo>>,
     /// The house's lights, as it last said they stand.
     pub house: Arc<House>,
     pub events: Arc<Events>,
@@ -335,6 +339,7 @@ pub mod fixture {
                 )),
                 live,
                 stereo: Arc::new(ArcSwap::from_pointee(None)),
+                sound: None,
                 house: Arc::default(),
                 events,
                 asks: tx,

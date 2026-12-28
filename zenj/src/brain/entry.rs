@@ -54,6 +54,10 @@ const NEAR: u32 = 64;
 /// How far in a song is by the time it plays alone, at the least, as a share
 /// of it.
 const WAY: f32 = 1.0 / 6.0;
+/// The least of a song still to play once it plays alone, where it is
+/// entered further on, in beats: forty-eight bars, in which the next is
+/// chosen, loaded and laid in.
+const LEFT: u32 = 192;
 
 /// Where and how the next track enters.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -184,7 +188,7 @@ fn way_in(to: &Profile) -> u32 {
 
 /// The entry for a blend of `len` to be over with `to` [`WAY`] in or a little
 /// further, nobody singing in it until then, and over before `to` is half
-/// played; none when somebody does from
+/// played or has less than [`LEFT`] to go; none when somebody does from
 /// every point near, nor when who sings where is not known.
 fn further(to: &Profile, len: u32) -> Option<Entry> {
     if to.sound.is_empty() {
@@ -194,8 +198,8 @@ fn further(to: &Profile, len: u32) -> Option<Entry> {
     let from = (way_in(to) + LONG).saturating_sub(len);
     let last = from + 2 * NEAR;
     // Not so far that little of it is left to play.
-    let half = to.beats() / 2;
-    let unsung = |at: &u32| *at + len <= half && !(*at..*at + len).any(|b| to.sound.sings(b));
+    let most = (to.beats() / 2).min(to.beats().saturating_sub(LEFT));
+    let unsung = |at: &u32| *at + len <= most && !(*at..*at + len).any(|b| to.sound.sings(b));
     let points: Vec<u32> = points(to, last + 1)
         .into_iter()
         .filter(|at| *at >= from && unsung(at))

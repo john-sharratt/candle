@@ -740,8 +740,9 @@ the same decks, songs, choices and plans. ZenJ's clock (`zenj::clock`) is set to
 night and runs on from it, and everything of the night's reads it — the curve, the doors, the
 ranking's pace, midnight and its drop, the countdown on the screens, the events' times. Nothing has
 played when it begins, nor when it ends: at the decks' return to a person through the tool, or at a
-restart. Two things are kept out of it: the house's stereo is never taken while it lasts, whoever
-connects to the decks, and Zen is asked on a conversation of the rehearsal's own.
+restart. Two things are kept out of it: the house's stereo is not taken while it lasts, whoever
+connects to the decks, unless the rehearsal was begun `aloud` (§11.1), and Zen is asked on a
+conversation of the rehearsal's own.
 
 ### 5.3 The transition plan — as soon as the next track is chosen
 
@@ -1721,6 +1722,14 @@ from the heat; to have it off during a set, stop the set.
 The hold is one, whoever connects: a second connection keeps what the first remembered, and any
 connection's letting go puts the stereo back.
 
+**A set is put on for the house in one call**: `zenj_hands` with `aloud`, once a person has said they
+want to hear it. Before the decks are handed over the stereo is taken as above, but at its own volume
+or `start_db`, whichever is quieter, and the lights are asked to follow the music. The night's plan
+climbs from there; a rehearsal's stays at that level, since the hour the turns are written for is not
+the hour it is. A stereo held already keeps its volume and follows the new set's plan from it. When
+the stereo cannot be taken the call says why and the set is not begun; lights that do not listen are
+said and hold nothing up. `zenj_now` says what keeps the lights from a show, in the house's words.
+
 **The plan's turns** (`stereo.volume` in `zenj.yaml`) are levels against the clock, like the
 energy curve. From the moment of taking, the level runs in straight lines to each turn still
 ahead and holds past the last; a night whose last turn has passed gives way to the next:
@@ -1805,7 +1814,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, the next track with its reason, the house's stereo beside its volume plan (§11.1), and how the house's lights stand (§14.1) |
 | `zenj_queue` | *NYE Next* and the set plan; reorder or pin. A song pinned is the next whenever it is named: Zen's answer to a choice under way is dropped, and a mix armed into another song gives way as the pinned one is loaded over it; named once that mix has begun, it follows the song coming in. Of a song listed twice the one ready to mix is meant, and from TIDAL one with no analysed stand-in is refused |
 | `zenj_request` | add a request, with an optional note and urgency |
-| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); `lend`: a person's until the decks are let alone (§6.3) |
+| `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat); `lend`: a person's until the decks are let alone (§6.3); `aloud`: the stereo and the lights with it (§11.1) |
 | `zenj_rekordbox` | open or close rekordbox; closing with a deck playing needs `force` (`docs/house_modes.md` §3) |
 | `zenj_moment` | schedule a moment: a track at a time, a dedication, an effect |
 | `zenj_sfx` | fire a sampler slot now or on the next beat or bar |
