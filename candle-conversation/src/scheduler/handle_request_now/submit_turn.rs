@@ -757,6 +757,11 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::FirstFilesChosen { chosen } => {
+                self.first_files_chosen(chosen);
+                true
+            }
+
             SchedulerRequest::ArenaForward {
                 pool,
                 strips,

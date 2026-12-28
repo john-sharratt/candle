@@ -131,14 +131,38 @@ impl Scheduler {
     /// hold the weight side back by its whole tier while the engine sat idle.
     pub(super) fn settle_device(&mut self) -> SettleReport {
         let _g = super::profile::span("loop:settle");
-        if let Device::Cuda(d) = self.session.device() {
+        let device = self.session.device().clone();
+        if let Device::Cuda(d) = &device {
             let stream = d.cuda_stream();
             end_wave_transient(&stream);
             forget_recent_tiers(&stream);
+            // What the steps keep for the next one, grown to the widest seen, is made
+            // again by the next step: gone now, and its ground with it once the stream
+            // is past the last launch that read it.
+            self.sampler.let_go();
+            self.model.let_go_of_step_buffers();
+            if let Err(e) = device.synchronize() {
+                tracing::warn!("settling: the device could not be waited for: {e}");
+            }
             // The held ground's arenas, fitted to an engine with nothing coming:
             // what is held plus one region. Before the sweep and the packing, so
             // the regions they free are among what those lower the frontier past.
             settle_held_ground(d);
+            // What it asked to move and no forward is coming to move: the decode
+            // buffers of the conversations standing idle. The slabs they leave are
+            // given back by a second look.
+            match self.session.leave_vacating_ground() {
+                Ok(0) => {}
+                Ok(left) => {
+                    tracing::debug!(
+                        target: "candle_conversation::scheduler::vram_relief",
+                        left,
+                        "idle sequences gave up decode buffers on ground being vacated"
+                    );
+                    settle_held_ground(d);
+                }
+                Err(e) => tracing::warn!("leaving vacating ground failed: {e}"),
+            }
         }
         let mut arenas_released = self.session.release_empty_arenas().unwrap_or(0);
         // Lower the frontier as far as the tenants standing at it allow: each pass is

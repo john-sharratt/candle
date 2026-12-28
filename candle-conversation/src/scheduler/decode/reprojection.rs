@@ -237,6 +237,8 @@ impl Scheduler {
                 },
             }
         }
+        // The first readings that stopped are chosen for together, off this thread.
+        self.choose_first_files();
         // The batch: every front's scan side by side, then each one's selection.
         // A drain that prepared nothing — every view finished or read first —
         // was no batch, and starts no cool-off. One of re-layouts alone was:

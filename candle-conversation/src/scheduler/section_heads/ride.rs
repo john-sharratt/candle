@@ -22,7 +22,9 @@
 
 use std::time::Instant;
 
+use super::super::creep_slice::beside_decodes;
 use super::super::decode::is_step_refusal;
+use super::super::prefill::is_background;
 use super::super::*;
 use super::build::{Placed, Unmade};
 use super::prefill::{Boarded, Lane};
@@ -31,10 +33,6 @@ use super::settle::GROUP;
 use super::store::{PlacedHeads, UNPLACED_BYTES};
 use super::times::ReadPart;
 use super::IDLE_RUNS;
-
-/// The most live tokens a wave carries beside decodes: on the 35B about 170 ms of one,
-/// 300,000 tokens deep.
-const BESIDE_DECODES: usize = 1024;
 
 /// The jobs at work at once: each holds a run, and a recurrent store with it.
 const JOBS: usize = 8;
@@ -236,7 +234,7 @@ impl Scheduler {
 
     /// Lay the next sections of the jobs that wait on their runs, for the next wave to
     /// carry: before a step arms anything, since what is laid claims ground. `beside`
-    /// decodes a wave carries [`BESIDE_DECODES`] tokens of them, and alone a prefill's
+    /// decodes a wave carries [`beside_decodes`] tokens of them, and alone a prefill's
     /// pass.
     pub(in super::super) fn board_heads(&mut self, beside: bool) {
         self.land_heads();
@@ -249,7 +247,7 @@ impl Scheduler {
         }
         let pass = self.prefill_pass_budget();
         let left = match beside {
-            true => pass.min(BESIDE_DECODES),
+            true => pass.min(self.beside_the_decodes()),
             false => pass,
         };
         let left = left.min(self.head_runs.ride.width.unwrap_or(usize::MAX));
@@ -276,6 +274,17 @@ impl Scheduler {
                 Err(e) => self.finish_job(job, Err(e)),
             }
         }
+    }
+
+    /// [`beside_decodes`] for the questions that wait for their heads now and the replies
+    /// that decode. Background work is neither: nobody waits on it.
+    fn beside_the_decodes(&self) -> usize {
+        let somebodys = |id| !is_background(self.decode_priority_or_high(id));
+        let waiting = self.pending_submits.iter().filter(|p| self.submit_waits(p));
+        beside_decodes(
+            waiting.filter(|p| somebodys(p.parent())).count(),
+            self.foreground_decodes().filter(|&d| somebodys(d)).count(),
+        )
     }
 
     /// What is laid for the wave being formed: each run's sequence and its tokens.

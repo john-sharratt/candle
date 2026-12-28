@@ -9,9 +9,9 @@
 //! ([`mandatory_records`]); a path it no longer holds, or that no kind holds,
 //! hands nothing.
 //!
-//! [`Conversation::choose_files`] is the live first reading's choice: the
-//! question through the three phases at the production [`Dials`], over the
-//! knowledge base's content alone — no calibration question is locked beside
+//! [`Conversation::choose_files`] is the live first readings' choice: every
+//! question waiting through the three phases together at the production
+//! [`Dials`], over the knowledge base's content alone — no calibration question is locked beside
 //! it (`docs/calibration_ranking.md` §8: they cost phase 1 more than half its
 //! top-10 hits) — and the placed files' sections handed to the target's files
 //! set. Only the files the target's reader reads are pooled
@@ -27,8 +27,13 @@ use std::collections::{BTreeSet, HashSet};
 use std::time::Instant;
 
 use super::dials::Dials;
-use super::place::file_sections;
-use super::run::{Asked, CalibrationEntries, Captured, PhaseLaunches, Reshape, SelectionTimings};
+use super::dump::Dump;
+use super::place::{file_sections, Placement};
+use super::run::{
+    Asked, CalibrationEntries, Captured, KbPool, PhaseLaunches, Reshape, SelectionTimings,
+};
+use crate::error::ConversationError;
+use crate::files::experience_table::Drawn;
 use crate::files::names::chunk_name;
 use crate::files::{mandatory_records, FileKey, FileRecord, FilesReader, SectionKey};
 use crate::projection::files_kinds::kind_records;
@@ -40,6 +45,13 @@ use crate::provenance::sig_v2::SigParams;
 /// The most ranked sections a choice reports: what a calibration run's
 /// record keeps as its hits (`docs/calibration_experience.md` §2.1).
 pub const RANKED_HITS: usize = 16;
+
+/// One conversation's question, as [`Conversation::choose_files`] is asked it.
+pub struct Question<'a> {
+    pub schema: &'a Schema,
+    pub target: TimelineId,
+    pub captured: Captured,
+}
 
 /// What a first reading chose: the files placed, in placing order, the
 /// sections handed to the set, and what the phases cost.
@@ -65,27 +77,33 @@ pub struct FilesWidening {
 }
 
 impl Conversation {
-    /// Choose `target`'s knowledge base for the question `question` captured:
-    /// the three phases over every file section, launched through
-    /// `launches`, and the placed files' sections made the target's files
-    /// set ([`crate::files::FilesSet::choose`]). A schema with no
-    /// working-set kind, or a knowledge base with no signed section, chooses
-    /// nothing.
+    /// Choose the knowledge base of each of `questions`' targets: the three
+    /// phases over every file section, launched through `launches`, and the
+    /// placed files' sections made the target's files set
+    /// ([`crate::files::FilesSet::choose`]). A schema with no working-set
+    /// kind, or a knowledge base with no signed section, chooses nothing.
+    ///
+    /// **Together, at about the cost of one**: the pool is walked once and the
+    /// questions share their launches, each answered as it is alone
+    /// ([`Self::three_phases`]).
     pub fn choose_files(
         &self,
-        schema: &Schema,
-        target: TimelineId,
-        question: Captured,
+        questions: &[Question<'_>],
         params: &SigParams,
         launches: &dyn PhaseLaunches,
-    ) -> crate::Result<FilesChoice> {
-        let (choice, sections) =
-            self.three_phase_choice(schema, target, question, params, launches)?;
-        self.update(|s| {
-            s.files_choose(target, &sections);
-            s.files_note_experience(target, &choice.found);
-        });
-        Ok(choice)
+    ) -> Vec<crate::Result<FilesChoice>> {
+        self.three_phase_choices(questions, params, launches)
+            .into_iter()
+            .zip(questions)
+            .map(|(chosen, q)| {
+                let (choice, sections) = chosen?;
+                self.update(|s| {
+                    s.files_choose(q.target, &sections);
+                    s.files_note_experience(q.target, &choice.found);
+                });
+                Ok(choice)
+            })
+            .collect()
     }
 
     /// Widen `target`'s knowledge base by a window of its question's
@@ -102,8 +120,15 @@ impl Conversation {
         params: &SigParams,
         launches: &dyn PhaseLaunches,
     ) -> crate::Result<FilesWidening> {
-        let (choice, sections) =
-            self.three_phase_choice(schema, target, window, params, launches)?;
+        let question = Question {
+            schema,
+            target,
+            captured: window,
+        };
+        let (choice, sections) = self
+            .three_phase_choices(std::slice::from_ref(&question), params, launches)
+            .pop()
+            .expect("one question is answered once")?;
         let mut joined = Vec::new();
         self.update(|s| {
             joined = s.files_widen(target, &sections);
@@ -129,126 +154,204 @@ impl Conversation {
             .collect()
     }
 
-    /// The three phases over every file section `target`'s reader reads, for
-    /// `question`: what was placed, and the placed files' sections.
-    fn three_phase_choice(
+    /// The three phases for each of `questions`, over every file section its
+    /// target's reader reads: what was placed, and the placed files' sections.
+    /// The questions whose readers read the same files run together; a run that
+    /// fails is each of its questions' error.
+    fn three_phase_choices(
         &self,
-        schema: &Schema,
-        target: TimelineId,
-        question: Captured,
+        questions: &[Question<'_>],
         params: &SigParams,
         launches: &dyn PhaseLaunches,
-    ) -> crate::Result<(FilesChoice, Vec<ChosenSection>)> {
-        let kinds = working_set_kinds(schema);
-        let mut timings = SelectionTimings::default();
+    ) -> Vec<crate::Result<Chosen>> {
         let t = Instant::now();
-        let mut pool = self.kb_pool(None);
-        let reader = self.read().files_reader(target);
-        if reader.is_none() {
-            tracing::warn!(
-                target: "candle_conversation::files",
-                target_timeline = target.raw(),
-                "no reader was installed for this conversation: its knowledge base is chosen empty"
-            );
-        }
-        pool.retain_files(|path| readable(reader.as_deref(), path));
-        timings.pool_ms = t.elapsed().as_secs_f64() * 1e3;
-        // The conversations it may draw on, and what stands in its range already.
-        let steps = self.stored_steps();
-        let drawn = steps
-            .drawn(|source| reader.as_deref().is_some_and(|r| r.draws_on(source)))
-            .map(|d| d.beside(self.standing_files(target)));
-        let mut found_files: BTreeSet<String> = BTreeSet::new();
-        // The best sections phase 3 scored, by path and member name, with
-        // their scores: a run's record's hits.
-        let mut ranked_named: Vec<(String, String, f32)> = Vec::new();
-        let files = match (kinds.is_empty(), pool.turns.is_empty()) {
-            (false, false) => {
-                let (dump, placements) = self.three_phases(
-                    std::slice::from_ref(&question),
-                    &[Asked {
-                        id: "live".into(),
-                        ..Asked::default()
-                    }],
-                    &pool,
-                    &CalibrationEntries::default(),
-                    &Dials::production(),
-                    THETA,
-                    LOCK_BETA,
-                    params,
-                    launches,
-                    drawn.as_ref().map(|d| d as &dyn Reshape),
-                    &mut timings,
-                )?;
-                let pool_sections = file_sections(&dump);
-                found_files.extend(
-                    placements
-                        .iter()
-                        .flat_map(|p| &p.spared)
-                        .map(|&f| dump.files[f as usize].clone()),
-                );
-                if let Some(p) = placements.first() {
-                    ranked_named = p
-                        .ranked
-                        .iter()
-                        .take(RANKED_HITS)
-                        .map(|&(s, score)| {
-                            let file = dump.sections[s as usize].file as usize;
-                            (
-                                dump.files[file].clone(),
-                                pool.names[s as usize].clone(),
-                                score,
-                            )
-                        })
-                        .collect();
-                }
-                placements
-                    .first()
-                    .map(|p| {
-                        p.placed
-                            .iter()
-                            .zip(&p.sections)
-                            .map(|(&f, placed)| {
-                                let part = if placed.len() == pool_sections[f as usize].len() {
-                                    Part::Whole
-                                } else {
-                                    Part::Sections(
-                                        placed
-                                            .iter()
-                                            .map(|&s| pool.names[s as usize].clone())
-                                            .collect(),
-                                    )
-                                };
-                                (dump.files[f as usize].clone(), part)
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            }
-            _ => Vec::new(),
-        };
-        let records = self.files_records();
-        let sections = chosen_sections(&files, &records, |r| holding_kind(&kinds, r));
-        let found_keys: BTreeSet<FileKey> = records
+        let pool = self.kb_pool(None);
+        let read: Vec<Vec<bool>> = questions
             .iter()
-            .filter(|r| found_files.contains(&r.path))
-            .map(|r| r.key())
+            .map(|q| {
+                let reader = self.read().files_reader(q.target);
+                if reader.is_none() {
+                    tracing::warn!(
+                        target: "candle_conversation::files",
+                        target_timeline = q.target.raw(),
+                        "no reader was installed for this conversation: its knowledge base is \
+                         chosen empty"
+                    );
+                }
+                // No kind holds a file for it: it reads none.
+                let kinds = !working_set_kinds(q.schema).is_empty();
+                pool.read_by(|path| kinds && readable(reader.as_deref(), path))
+            })
             .collect();
-        Ok((
-            FilesChoice {
-                files: files.into_iter().map(|(path, _)| path).collect(),
-                sections: sections.len(),
-                timings,
-                ranked: ranked_keys(&ranked_named, &records),
-                found: sections
-                    .iter()
-                    .filter(|(_, file, _)| found_keys.contains(file))
-                    .map(|&(section, _, _)| section)
-                    .collect(),
-            },
-            sections,
-        ))
+        let pool_ms = t.elapsed().as_secs_f64() * 1e3;
+        let mut out: Vec<Option<crate::Result<Chosen>>> = questions.iter().map(|_| None).collect();
+        for members in alike(&read) {
+            let own = pool.of(&read[members[0]]);
+            let group: Vec<&Question<'_>> = members.iter().map(|&i| &questions[i]).collect();
+            let mut timings = SelectionTimings {
+                pool_ms,
+                ..SelectionTimings::default()
+            };
+            match self.choices_over(&own, &group, params, launches, &mut timings) {
+                Ok(chosen) => {
+                    for (i, c) in members.into_iter().zip(chosen) {
+                        out[i] = Some(Ok(c));
+                    }
+                }
+                Err(e) => {
+                    for i in members {
+                        out[i] = Some(Err(ConversationError::Other(format!("{e}"))));
+                    }
+                }
+            }
+        }
+        out.into_iter()
+            .map(|c| c.expect("every question is in one group"))
+            .collect()
     }
+
+    /// [`Self::three_phase_choices`] for questions that read all of `pool`.
+    fn choices_over(
+        &self,
+        pool: &KbPool,
+        questions: &[&Question<'_>],
+        params: &SigParams,
+        launches: &dyn PhaseLaunches,
+        timings: &mut SelectionTimings,
+    ) -> crate::Result<Vec<Chosen>> {
+        if pool.turns.is_empty() {
+            return Ok(questions
+                .iter()
+                .map(|_| {
+                    let choice = FilesChoice {
+                        timings: timings.clone(),
+                        ..FilesChoice::default()
+                    };
+                    (choice, Vec::new())
+                })
+                .collect());
+        }
+        // The conversations each may draw on, and what stands in its range
+        // already.
+        let steps = self.stored_steps();
+        let drawn: Vec<Option<Drawn<'_>>> = questions
+            .iter()
+            .map(|q| {
+                let reader = self.read().files_reader(q.target);
+                steps
+                    .drawn(|source| reader.as_deref().is_some_and(|r| r.draws_on(source)))
+                    .map(|d| d.beside(self.standing_files(q.target)))
+            })
+            .collect();
+        let draws: Vec<Option<&dyn Reshape>> = drawn
+            .iter()
+            .map(|d| d.as_ref().map(|d| d as &dyn Reshape))
+            .collect();
+        let caps: Vec<Captured> = questions.iter().map(|q| q.captured.clone()).collect();
+        let asked: Vec<Asked> = questions
+            .iter()
+            .map(|_| Asked {
+                id: "live".into(),
+                ..Asked::default()
+            })
+            .collect();
+        let (dump, placements) = self.three_phases(
+            &caps,
+            &asked,
+            pool,
+            &CalibrationEntries::default(),
+            &Dials::production(),
+            THETA,
+            LOCK_BETA,
+            params,
+            launches,
+            &draws,
+            timings,
+        )?;
+        let pool_sections = file_sections(&dump);
+        let records = self.files_records();
+        Ok(questions
+            .iter()
+            .zip(&placements)
+            .map(|(q, p)| {
+                let kinds = working_set_kinds(q.schema);
+                chosen_of(p, &dump, pool, &pool_sections, &records, &kinds, timings)
+            })
+            .collect())
+    }
+}
+
+/// What a question chose, and the sections it hands its target's set.
+type Chosen = (FilesChoice, Vec<ChosenSection>);
+
+/// The questions that read the same files, by the pool sections each reads:
+/// groups in the order of their first, each in order.
+fn alike(read: &[Vec<bool>]) -> Vec<Vec<usize>> {
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (i, own) in read.iter().enumerate() {
+        match groups.iter_mut().find(|g| read[g[0]] == *own) {
+            Some(g) => g.push(i),
+            None => groups.push(vec![i]),
+        }
+    }
+    groups
+}
+
+/// What the placement `p` of one of `dump`'s questions over `pool` chose:
+/// `pool_sections` are each file's sections, `records` the files' records and
+/// `kinds` the kinds its schema places them through.
+fn chosen_of<R: Borrow<FileRecord>>(
+    p: &Placement,
+    dump: &Dump,
+    pool: &KbPool,
+    pool_sections: &[Vec<u32>],
+    records: &[R],
+    kinds: &[&GroupSchema],
+    timings: &SelectionTimings,
+) -> Chosen {
+    let file = |f: u32| dump.files[f as usize].clone();
+    let name = |s: u32| pool.names[s as usize].clone();
+    let files: Vec<(String, Part)> = p
+        .placed
+        .iter()
+        .zip(&p.sections)
+        .map(|(&f, placed)| {
+            let part = if placed.len() == pool_sections[f as usize].len() {
+                Part::Whole
+            } else {
+                Part::Sections(placed.iter().map(|&s| name(s)).collect())
+            };
+            (file(f), part)
+        })
+        .collect();
+    // The best sections phase 3 scored, by path and member name, with their
+    // scores: a run's record's hits.
+    let ranked: Vec<(String, String, f32)> = p
+        .ranked
+        .iter()
+        .take(RANKED_HITS)
+        .map(|&(s, score)| (file(dump.sections[s as usize].file), name(s), score))
+        .collect();
+    let found_files: BTreeSet<String> = p.spared.iter().map(|&f| file(f)).collect();
+    let sections = chosen_sections(&files, records, |r| holding_kind(kinds, r));
+    let found_keys: BTreeSet<FileKey> = records
+        .iter()
+        .map(Borrow::borrow)
+        .filter(|r: &&FileRecord| found_files.contains(&r.path))
+        .map(FileRecord::key)
+        .collect();
+    let choice = FilesChoice {
+        files: files.into_iter().map(|(path, _)| path).collect(),
+        sections: sections.len(),
+        timings: timings.clone(),
+        ranked: ranked_keys(&ranked, records),
+        found: sections
+            .iter()
+            .filter(|(_, file, _)| found_keys.contains(file))
+            .map(|&(section, _, _)| section)
+            .collect(),
+    };
+    (choice, sections)
 }
 
 /// `ranked`'s sections — each a path, a member name ([`chunk_name`]) and a
@@ -393,6 +496,16 @@ mod tests {
         fn draws_on(&self, _: TimelineId) -> bool {
             false
         }
+    }
+
+    /// **Questions that read the same files run together**, in their order; one
+    /// that reads other files, or none, is a run of its own.
+    #[test]
+    fn questions_that_read_the_same_files_run_together() {
+        let (all, some, none) = (vec![true; 3], vec![true, false, true], vec![false; 3]);
+        let read = [all.clone(), some.clone(), all.clone(), none, some, all];
+        assert_eq!(alike(&read), vec![vec![0, 2, 5], vec![1, 4], vec![3]]);
+        assert!(alike(&[]).is_empty());
     }
 
     /// **A conversation is shown only what its reader reads, and nothing

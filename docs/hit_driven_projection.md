@@ -646,7 +646,7 @@ the recurrent state twice, and the reasoning it ran under looped.
 user message opens is first prefilled, on the conversation's own slot,
 to the token before its last, so nothing is sampled. That reading is scored
 like a boundary — the question chooses the knowledge base's sections through
-the three phases (`scheduler/first_reading_choice.rs`,
+the three phases, with every other request waiting (`scheduler/first_files.rs`,
 `docs/provenance_selection_v2.md` §9.10), its fresh scores feed the working
 set's momentum, and the
 boundary takes the question. Its hits on the

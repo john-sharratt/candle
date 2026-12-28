@@ -811,6 +811,7 @@ impl Scheduler {
                 && self.prefill_width() == 0
                 && self.section_ingest_width() == 0
                 && self.deferred_glue_fires.is_empty()
+                && self.pending_reprojections.is_empty()
                 && !self.heads_wait()
             {
                 let t_wait = Instant::now();

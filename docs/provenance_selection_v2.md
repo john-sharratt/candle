@@ -1138,7 +1138,12 @@ The pool reads each file's type from the classifier the engine installs at setup
 own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a
 view its admission leaves native, so its blocks are still R16 when it is read; its raw Q and K
 come off them,
-and the phases run on the scheduler thread against the resident gallery. The placed files'
+and the phases run against the resident gallery. **The questions waiting are chosen for
+together** (`scheduler::first_files`), on a thread of their own: the pool is walked once, one
+lock launch takes up to 2,048 rows of questions, and only the launches run on the scheduler
+thread, between steps. A question's scores do not depend on the others in its launch: its spreads
+are over the pool and its rows are weighted among themselves. One batch runs at a time, and the
+requests that arrive meanwhile are the next. The placed files'
 sections become the knowledge base's working set in placing order (`FilesSet::choose`), and
 they stand until the next question: no reprojection scans the knowledge base, and the decode's
 hit momentum orders, admits and evicts among them (`docs/placed_section_layout.md` §3.2). No

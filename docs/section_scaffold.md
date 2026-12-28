@@ -155,6 +155,11 @@ stored rows (`candle-conversation/src/scheduler/section_heads/`,
   reprojection, an opening, a range that brings more than 1,024
   tokens of heads, and a step that refuses them read their heads as passes of
   their own.
+- Beside decodes a wave carries 1,024 tokens of heads for each question a reply
+  is held up for (`creep_slice::beside_decodes`), eight such shares at most: one while
+  the replies are as many as the questions waiting for their first word, seven
+  with 28 waiting behind 4. At one share whatever waited, the first words of 32
+  questions asked together came after 69 s (BlackWorld, 2026-12-28).
 - Heads are quantized at the collection's level as they are made, a pass's all
   in one gap (`docs/kv_quantize_in_the_gap.md` §5); a pass the
   device has no room for ends the run, the sections left are placed as sealed,

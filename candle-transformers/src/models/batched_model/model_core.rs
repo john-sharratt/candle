@@ -521,6 +521,10 @@ pub trait BatchedModelCore {
         Ok(RecurrentCompaction::default())
     }
 
+    /// Give back the device buffers kept from one step for the next. With no step
+    /// running.
+    fn let_go_of_step_buffers(&self) {}
+
     /// Reset expert pipeline telemetry counters to zero.
     fn reset_expert_stats(&self) {}
 

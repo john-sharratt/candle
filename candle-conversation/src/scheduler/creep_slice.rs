@@ -33,7 +33,48 @@
 
 use std::time::Duration;
 
+use crate::projection::DecodePriority;
 use crate::tuning::forward::CREEP_COST_WEIGHT;
+
+/// The rows a step carries whole beside decodes for one question held up for a reply, a
+/// share: on the 35B about 170 ms of sections' heads, 300,000 tokens deep.
+const BESIDE_DECODES: usize = 1024;
+
+/// The most of those a step carries at once, whoever waits: more than a second of one.
+const MOST_SHARES: usize = 8;
+
+/// The rows a step carries whole beside `decoding` replies while `waiting` questions have
+/// no first word for want of theirs: [`BESIDE_DECODES`] for each question a reply is held
+/// up for.
+///
+/// **A reply's pace is weighed against the people behind it.** One newcomer beside four
+/// replies reads its sections' heads in shares each barely notices. Twenty-eight behind
+/// one reply read in the same shares had four and a half thousand tokens each to read, a
+/// thousand a step between them, and their first words came after 69 s (BlackWorld,
+/// 2026-12-28).
+pub(super) fn beside_decodes(waiting: usize, decoding: usize) -> usize {
+    BESIDE_DECODES * (waiting / decoding.max(1)).clamp(1, MOST_SHARES)
+}
+
+/// Whether a creep of `rows` rows, `waiting` prompts of band `work`, sweeps every layer in
+/// one step beside `decoding` replies: when people wait for it, as many as the replies it
+/// holds up, and it is within what a step carries for them ([`beside_decodes`]).
+///
+/// **A slice's price is the wide creep's, and a question is not one.** Of thirty-two
+/// questions asked together, thirteen had their heads read and were let in after 27 s,
+/// 280 rows in all. Beside nine replies they were advanced a slice a step, in steps that
+/// ran every layer for the other questions' heads, and but for one question no first word
+/// came before 53 s (BlackWorld, 2026-12-28).
+pub(super) fn questions_ride_whole(
+    work: DecodePriority,
+    waiting: usize,
+    decoding: usize,
+    rows: usize,
+) -> bool {
+    work == DecodePriority::Urgent
+        && waiting >= decoding
+        && rows <= beside_decodes(waiting, decoding)
+}
 
 /// How long a creep slice may run beside decode rows: one decode-only step's
 /// worth (`slice_steps` of them) while the creep yields to a decode beside it
@@ -203,6 +244,33 @@ mod tests {
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    /// **A step carries a share for each question a reply is held up for**: one share
+    /// while the replies are as many, a whole one each past that, eight at most.
+    #[test]
+    fn a_step_carries_a_share_for_each_question_behind_a_reply() {
+        assert_eq!(beside_decodes(0, 16), 1024);
+        assert_eq!(beside_decodes(1, 4), 1024);
+        assert_eq!(beside_decodes(7, 4), 1024);
+        assert_eq!(beside_decodes(8, 4), 2048);
+        assert_eq!(beside_decodes(28, 4), 7168);
+        assert_eq!(beside_decodes(32, 1), 8192);
+        assert_eq!(beside_decodes(3, 0), 3072);
+    }
+
+    /// **Questions as many as the replies ride whole**, within their share; fewer, a wider
+    /// creep, and any band nobody waits on are sliced.
+    #[test]
+    fn questions_as_many_as_the_replies_ride_whole() {
+        let urgent = DecodePriority::Urgent;
+        assert!(questions_ride_whole(urgent, 13, 9, 280));
+        assert!(questions_ride_whole(urgent, 39, 2, 860));
+        assert!(questions_ride_whole(urgent, 1, 1, 1024));
+        assert!(!questions_ride_whole(urgent, 1, 1, 1025));
+        assert!(!questions_ride_whole(urgent, 8, 9, 200));
+        assert!(!questions_ride_whole(DecodePriority::High, 13, 9, 280));
+        assert!(!questions_ride_whole(DecodePriority::Low, 13, 0, 280));
     }
 
     /// **A creep that yields is bounded by the decode cadence; one beside only

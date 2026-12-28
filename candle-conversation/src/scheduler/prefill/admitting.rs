@@ -768,11 +768,13 @@ impl Scheduler {
     }
 
     /// Number of in-flight prefills that still have tokens left to process
-    /// and have not errored.
+    /// and have not errored. One stopped at a boundary has no row to run until
+    /// it is handed on: a first reading waits there while its knowledge base is
+    /// chosen (`first_files`), and counted, the loop ran waves for it alone.
     pub(in super::super) fn prefill_width(&self) -> usize {
         self.active_prefills
             .iter()
-            .filter(|p| p.error.is_none() && p.offset < p.work.tokens.len())
+            .filter(|p| p.error.is_none() && !p.awaiting && p.offset < p.work.tokens.len())
             .count()
     }
 

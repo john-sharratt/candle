@@ -423,10 +423,24 @@ impl Scheduler {
         // A creep of short prompts rides the step whole, as a stencil's static
         // run does (`creep_slice::sweeps_whole`). It teaches the slice's costs
         // nothing: they price the wide creeps that are sliced.
-        self.wave_step_short_sweep = sweeps_whole(
-            self.model.short_span_rows(),
-            inputs.iter().map(|t| t.dims().get(1).copied().unwrap_or(0)),
+        //
+        // So does a creep of the questions people wait on, as many as the replies
+        // beside it, and then the replies are owed nothing for it: what it added is
+        // within what a step carries for them, as their sections' heads are.
+        let questions = questions_ride_whole(
+            work,
+            members.len(),
+            self.foreground_decode_width(),
+            creep_rows,
         );
+        if questions {
+            self.wave_step_ratio = 0.0;
+        }
+        self.wave_step_short_sweep = questions
+            || sweeps_whole(
+                self.model.short_span_rows(),
+                inputs.iter().map(|t| t.dims().get(1).copied().unwrap_or(0)),
+            );
         let budget = if finish_sweep || self.wave_step_short_sweep {
             left
         } else if head_rows > 0 {
