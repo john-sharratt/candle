@@ -11,6 +11,7 @@ const METADATA: &str = "midi2/Windows.Devices.Midi2.winmd";
 const LOOPBACK: &str = "Windows.Devices.Midi2.Transports.Loopback";
 
 fn main() {
+    static_vcruntime::metabuild();
     println!("cargo:rerun-if-changed={METADATA}");
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR")).join("midi2.rs");

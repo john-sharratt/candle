@@ -18,6 +18,7 @@
 //! | [`rekordbox`] | rekordbox's library and analysis files, its collection; opening and closing it |
 //! | [`bus`] | The house's asks of rekordbox and of the music, over the gateway's bus |
 //! | [`lights`] | What plays, for the house's lights: the music's feed and the decks' view |
+//! | [`rgb`] | The lights inside the computer, joined to the house's |
 //! | [`room`] | The FLX4's output captured, its levels, how it is landing |
 //! | [`stereo`] | The house's stereo the FLX4 plays through: on, its input, its volume ridden through the night |
 //! | [`oauth`] | Signing in to Spotify and TIDAL |
@@ -64,6 +65,7 @@ pub mod party;
 pub mod plan;
 pub mod presence;
 pub mod rekordbox;
+pub mod rgb;
 pub mod room;
 pub mod screens;
 pub mod sim;

@@ -3,7 +3,7 @@
 //! itself, so a dropped connection or the master begun again is not seen; one
 //! gone for [`GONE`] leaves the screens to themselves until it is back.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -14,17 +14,18 @@ use chrono::{DateTime, Local};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::Client;
 use tokio::net::UdpSocket;
+use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
-use url::Url;
 
-use super::cfg::Master;
 use super::frame::{run_on, taken, Frame};
 use super::pulse::{Pulse, LONGEST};
-use super::{pass, FOLLOW_PATH, PASS, PULSES_TO};
+use super::seek::seek;
+use super::{FOLLOW_PATH, PULSES_TO};
 use crate::clock;
 use crate::deck::Snapshot;
 use crate::live::Live;
 use crate::mixer::Mixer;
+use crate::rgb::glow::Glow;
 use crate::visual::playing::Playing;
 
 /// How often the beat is run on, as often as the deck reader reads it.
@@ -42,13 +43,16 @@ const HELLO: Duration = Duration::from_secs(1);
 /// The longest line a master sends: two tracks' sounds are a tenth of it.
 const LONGEST_LINE: usize = 8 << 20;
 
-/// What the screens read, as the master last said it.
+/// What the screens and the lights read, as the master last said it.
 #[derive(Clone)]
 pub struct Heard {
     pub live: Arc<ArcSwap<Live>>,
     pub snapshot: Arc<ArcSwap<Snapshot>>,
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
+    pub glow: Arc<ArcSwap<Glow>>,
+    /// Where the master is, once it has been found.
+    pub master: Arc<ArcSwap<Option<SocketAddr>>>,
     /// Whether the screens are to be up, as the master last said: while it is
     /// not heard they stay as they are.
     pub screens: Arc<AtomicBool>,
@@ -76,10 +80,28 @@ impl Default for Heard {
             snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind(NOBODY))),
             mixer: Arc::default(),
             playing: Arc::default(),
+            glow: Arc::default(),
+            master: Arc::default(),
             screens: Arc::default(),
             last: Arc::default(),
         }
     }
+}
+
+/// Where one that follows listens for its pulses.
+struct Ear {
+    ip: IpAddr,
+    at: SocketAddr,
+    hearing: JoinHandle<()>,
+}
+
+/// What a frame and a pulse both say.
+struct Word {
+    n: u64,
+    at: DateTime<Local>,
+    snap: Snapshot,
+    mixer: Mixer,
+    glow: Glow,
 }
 
 /// Why nothing is on the decks while the master is not heard.
@@ -90,17 +112,18 @@ impl Heard {
         self.last.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The decks and the mixer at `n` of the connection, unless something
+    /// The decks, the mixer and the lights as `w` has them, unless something
     /// newer was heard: a frame held up on its way changes nothing.
-    fn newer(&self, n: u64, at: DateTime<Local>, snap: Snapshot, mixer: Mixer, now: Instant) {
+    fn newer(&self, w: Word, now: Instant) {
         let mut last = self.last();
-        if n <= last.n && last.decks.is_some() {
+        if w.n <= last.n && last.decks.is_some() {
             return;
         }
-        last.n = n;
-        last.decks = Some((snap, now));
-        clock::follow(at);
-        self.mixer.store(Arc::new(mixer));
+        last.n = w.n;
+        last.decks = Some((w.snap, now));
+        clock::follow(w.at);
+        self.mixer.store(Arc::new(w.mixer));
+        self.glow.store(Arc::new(w.glow));
     }
 
     fn pulse(&self, p: Pulse, now: Instant) {
@@ -114,7 +137,14 @@ impl Heard {
                 tracing::info!("follow: the master's pulses come");
             }
         }
-        self.newer(p.n, p.at, p.snapshot(), p.mixer, now);
+        let w = Word {
+            n: p.n,
+            at: p.at,
+            snap: p.snapshot(),
+            mixer: p.mixer,
+            glow: p.glow,
+        };
+        self.newer(w, now);
     }
 
     fn take(&self, f: Frame, now: Instant) {
@@ -132,7 +162,14 @@ impl Heard {
             self.playing.store(Arc::new(now));
         }
         self.live.store(Arc::new(f.said.live()));
-        self.newer(f.n, f.at, f.snapshot, f.mixer, now);
+        let w = Word {
+            n: f.n,
+            at: f.at,
+            snap: f.snapshot,
+            mixer: f.mixer,
+            glow: f.glow,
+        };
+        self.newer(w, now);
     }
 
     /// The decks as they are at `now`, by the last frame.
@@ -185,9 +222,14 @@ impl Heard {
         }
     }
 
-    /// Read frames from `url` until the connection ends, and why it did.
-    async fn once(&self, http: &Client, url: &str, shown: &HeaderMap) -> String {
-        let asked = http.get(url).headers(shown.clone());
+    /// Read frames from `url` until the connection ends, and why it did;
+    /// its pulses are to come to `ear`.
+    async fn once(&self, http: &Client, url: &str, ear: Option<SocketAddr>) -> String {
+        let mut told = HeaderMap::new();
+        if let Some(v) = ear.and_then(|at| HeaderValue::from_str(&at.to_string()).ok()) {
+            told.insert(PULSES_TO, v);
+        }
+        let asked = http.get(url).headers(told);
         let mut res = match timeout(SILENT, asked.send()).await {
             Ok(Ok(r)) if r.status().is_success() => r,
             Ok(Ok(r)) => return format!("answered {}", r.status()),
@@ -216,8 +258,10 @@ impl Heard {
         }
     }
 
-    /// Follow `master`, whose cluster's key is `key`, for ever.
-    pub async fn follow(self, master: Master, key: String) {
+    /// Follow the master that answers on `port`, for ever: looked for again
+    /// whenever it is no longer heard, so one begun on another machine, or
+    /// given another address, is found.
+    pub async fn follow(self, port: u16) {
         let ticking = self.clone();
         // A thread's sleep is to the millisecond; the runtime's is to Windows'
         // tick of sixteen.
@@ -225,27 +269,22 @@ impl Heard {
             thread::sleep(PERIOD);
             ticking.tick(Instant::now());
         });
-        let mut shown = HeaderMap::new();
-        for (name, value) in [("host", master.host.clone()), (PASS, pass(&key))] {
-            if let Ok(v) = HeaderValue::from_str(&value) {
-                shown.insert(name, v);
-            }
-        }
-        match listen(&master.gateway).await {
-            Ok((socket, at)) => {
-                if let Ok(v) = HeaderValue::from_str(&at.to_string()) {
-                    shown.insert(PULSES_TO, v);
-                }
-                tokio::spawn(self.clone().pulses(socket));
-            }
-            Err(e) => tracing::warn!("follow: no pulses, the frames alone: {e}"),
-        }
         let http = Client::new();
-        let url = format!("{}{FOLLOW_PATH}", master.gateway.trim_end_matches('/'));
+        let mut ear: Option<Ear> = None;
         let mut said = String::new();
         loop {
             let began = Instant::now();
-            let why = self.once(&http, &url, &shown).await;
+            let why = match seek(port).await {
+                Some(at) => {
+                    self.master.store(Arc::new(Some(at)));
+                    if let Err(e) = self.hear_at(&mut ear, at).await {
+                        tracing::warn!("follow: no pulses, the frames alone: {e}");
+                    }
+                    let url = format!("http://{at}{FOLLOW_PATH}");
+                    self.once(&http, &url, ear.as_ref().map(|e| e.at)).await
+                }
+                None => "no ZenJ with the decks is found".into(),
+            };
             if why != said || began.elapsed() > GONE {
                 tracing::warn!("follow: {why}; trying again");
                 said = why;
@@ -253,25 +292,27 @@ impl Heard {
             sleep(AGAIN).await;
         }
     }
-}
 
-/// A socket for the pulses, and its address as the house sees it: the one this
-/// machine reaches `gateway` from.
-async fn listen(gateway: &str) -> Result<(UdpSocket, SocketAddr), String> {
-    let url = Url::parse(gateway).map_err(|e| e.to_string())?;
-    let host = url.host_str().ok_or("no host")?.to_string();
-    let port = url.port_or_known_default().unwrap_or(80);
-    let probe = UdpSocket::bind("0.0.0.0:0")
-        .await
-        .map_err(|e| e.to_string())?;
-    probe
-        .connect((host, port))
-        .await
-        .map_err(|e| e.to_string())?;
-    let ip = probe.local_addr().map_err(|e| e.to_string())?.ip();
-    let socket = UdpSocket::bind((ip, 0)).await.map_err(|e| e.to_string())?;
-    let at = socket.local_addr().map_err(|e| e.to_string())?;
-    Ok((socket, at))
+    /// Have `ear` hear the pulses of the master at `at`, on the address this
+    /// machine reaches it from: the one it has, when that is still so.
+    async fn hear_at(&self, ear: &mut Option<Ear>, at: SocketAddr) -> std::io::Result<()> {
+        let probe = UdpSocket::bind("0.0.0.0:0").await?;
+        probe.connect(at).await?;
+        let ip = probe.local_addr()?.ip();
+        if ear.as_ref().is_some_and(|e| e.ip == ip) {
+            return Ok(());
+        }
+        if let Some(e) = ear.take() {
+            e.hearing.abort();
+        }
+        let socket = UdpSocket::bind((ip, 0)).await?;
+        *ear = Some(Ear {
+            ip,
+            at: socket.local_addr()?,
+            hearing: tokio::spawn(self.clone().pulses(socket)),
+        });
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -281,6 +322,7 @@ mod tests {
     use super::*;
     use crate::follow::feed::{fixture::feed, router};
     use crate::follow::frame::fixture::{frame, snapshot};
+    use crate::follow::seek::answer;
 
     /// **The beat runs on through a gap, and the decks are nobody's once the
     /// master is gone.**
@@ -306,9 +348,15 @@ mod tests {
         let ms = Duration::from_millis;
         h.take(frame(), t);
         let pulse = |n: u64, run: u64, beat: f64| {
-            Pulse::of(run, n, &snapshot("a", beat, true), &Mixer::default())
+            let red = Glow {
+                calm: false,
+                lights: vec![[n as u8, 0, 0]],
+            };
+            Pulse::of(run, n, &snapshot("a", beat, true), &Mixer::default(), red)
         };
+        assert_eq!(**h.glow.load(), frame().glow);
         h.pulse(pulse(8_000, 7, 65.0), t + ms(500));
+        assert_eq!(h.glow.load().lights, [[64, 0, 0]]);
         // Those of the next half a second lost, the beat is where it would be.
         h.tick(t + ms(1000));
         assert_eq!(h.snapshot.load().decks[0].beat, Some(66.0));
@@ -325,16 +373,18 @@ mod tests {
     /// has it again when the master is begun again.
     #[tokio::test]
     async fn a_follower_has_what_the_master_has() {
+        let dir = tempfile::tempdir().unwrap();
+        let serving = |listener: TcpListener| {
+            let app = router(feed(dir.path()));
+            let app = app.into_make_service_with_connect_info::<SocketAddr>();
+            tokio::spawn(async move { axum::serve(listener, app).await })
+        };
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let at = listener.local_addr().unwrap();
-        let first = tokio::spawn(async move { axum::serve(listener, router(feed("k"))).await });
+        tokio::spawn(answer(UdpSocket::bind(at).await.unwrap()));
+        let first = serving(listener);
         let h = Heard::default();
-        let master = Master {
-            gateway: format!("http://{at}"),
-            host: "localhost".into(),
-            group_key: "".into(),
-        };
-        tokio::spawn(h.clone().follow(master, "k\n".into()));
+        tokio::spawn(h.clone().follow(at.port()));
         let on_air = |h: &Heard| h.snapshot.load().on_air().is_some();
         let heard = |h: Heard| async move {
             while !on_air(&h) || h.playing.load().is_empty() {
@@ -361,7 +411,7 @@ mod tests {
                 Err(_) => sleep(Duration::from_millis(20)).await,
             }
         };
-        tokio::spawn(async move { axum::serve(listener, router(feed("k"))).await });
+        serving(listener);
         timeout(Duration::from_secs(10), heard(h.clone()))
             .await
             .unwrap();

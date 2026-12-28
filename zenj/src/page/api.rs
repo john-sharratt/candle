@@ -9,6 +9,7 @@
 //! | `GET /api/lights` | a viewer | each light's colour as it changes, as server-sent events |
 //! | `GET /api/floor` | a viewer | where the lights hang; the walls and furniture for a contributor |
 //! | `GET /api/decks/:n/wave` | a viewer | the waveform of the song on a deck |
+//! | `GET /api/app` | a viewer | ZenJ itself, for another computer of the house (§14.1) |
 //! | `GET /api/songs?q=` | a contributor | the songs that may be asked for |
 //! | `POST /api/requests` | a contributor | ask for one, by its id |
 //! | `DELETE /api/requests/:id` | whoever asked, or an admin | let one go |
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, Query, State};
+use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -245,6 +247,23 @@ async fn wave(State(page): State<Arc<Page>>, Path(n): Path<u8>, headers: HeaderM
     Ok(Json(json!(on.map(|p| feed::wave(p)))))
 }
 
+/// This program as it runs here: one file, which on a computer that has
+/// nothing else is a follower ([`crate::follow`]).
+async fn app(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
+    page.caller(&headers, Role::Viewer)?;
+    let read = async { tokio::fs::read(std::env::current_exe()?).await };
+    let bytes = read.await.map_err(|e| {
+        tracing::warn!("page: this program does not read itself: {e}");
+        let said = "ZenJ cannot be downloaded just now.";
+        No(StatusCode::INTERNAL_SERVER_ERROR, said.into())
+    })?;
+    let head = [
+        (CONTENT_TYPE, "application/octet-stream"),
+        (CONTENT_DISPOSITION, "attachment; filename=\"ZenJ.exe\""),
+    ];
+    Ok((head, bytes).into_response())
+}
+
 async fn songs(
     State(page): State<Arc<Page>>,
     Query(q): Query<HashMap<String, String>>,
@@ -365,6 +384,7 @@ pub fn router(page: Arc<Page>) -> Router {
         .route("/api/lights", get(lit).post(lights))
         .route("/api/floor", get(floor))
         .route("/api/decks/:n/wave", get(wave))
+        .route("/api/app", get(app))
         .route("/api/songs", get(songs))
         .route("/api/requests", post(request))
         .route("/api/requests/:id", delete(withdraw))
@@ -431,7 +451,7 @@ pub(super) mod tests {
         let req = r.body(Body::from(body.to_string())).unwrap();
         let res = router(page.clone()).oneshot(req).await.unwrap();
         let status = res.status().as_u16();
-        let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
         (
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
@@ -464,6 +484,7 @@ pub(super) mod tests {
         // Signed out, a viewer, a contributor, an admin.
         let table = [
             ("GET", "/api/floor", json!({}), [401, 200, 200, 200]),
+            ("GET", "/api/app", json!({}), [401, 200, 200, 200]),
             ("GET", "/api/decks/1/wave", json!({}), [401, 200, 200, 200]),
             ("GET", "/api/songs?q=x", json!({}), [401, 403, 200, 200]),
             (

@@ -1,8 +1,8 @@
 //! The part of a frame that must be fresh, sent on its own as a datagram: the
-//! beat of each deck, which is master, and the mixer. Each says the whole of
-//! it, so one lost is made good by the next, eight milliseconds later, and is
-//! never asked for again; one overtaken is dropped. The frames over the
-//! gateway carry the same, so a house that lets no datagram through has it
+//! beat of each deck, which is master, the mixer, and what the house's lights
+//! show. Each says the whole of it, so one lost is made good by the next, eight
+//! milliseconds later, and is never asked for again; one overtaken is dropped.
+//! The frames carry the same, so a house that lets no datagram through has it
 //! from them.
 
 use std::collections::HashMap;
@@ -20,6 +20,7 @@ use crate::deck::lamps::Lamps;
 use crate::deck::{Deck, Snapshot};
 use crate::mixer::Mixer;
 use crate::music::TrackId;
+use crate::rgb::glow::Glow;
 
 /// How often one is sent: twice for each frame a screen draws at 60 a second.
 const EVERY: Duration = Duration::from_millis(8);
@@ -49,10 +50,11 @@ pub struct Pulse {
     pub master: Option<u8>,
     pub blind: Option<String>,
     pub mixer: Mixer,
+    pub glow: Glow,
 }
 
 impl Pulse {
-    pub fn of(run: u64, n: u64, snap: &Snapshot, mixer: &Mixer) -> Pulse {
+    pub fn of(run: u64, n: u64, snap: &Snapshot, mixer: &Mixer, glow: Glow) -> Pulse {
         let deck = |d: &Deck| PulseDeck {
             number: d.number,
             track: d.track.clone(),
@@ -68,6 +70,7 @@ impl Pulse {
             master: snap.master,
             blind: snap.blind.clone(),
             mixer: mixer.clone(),
+            glow,
         }
     }
 
@@ -139,7 +142,8 @@ pub fn send(
             if held.strong_count() > 0 {
                 last_held = Instant::now();
             }
-            let p = Pulse::of(run, feed.n(), &feed.snapshot.load(), &feed.mixer.load());
+            let (snap, mixer) = (feed.snapshot.load(), feed.mixer.load());
+            let p = Pulse::of(run, feed.n(), &snap, &mixer, feed.glow());
             // One the network will not take now is as one lost.
             let _ = socket.send(&serde_json::to_vec(&p).unwrap_or_default());
         }
@@ -154,7 +158,8 @@ mod tests {
     use crate::follow::frame::fixture::snapshot;
 
     /// **A pulse fits a packet and says what the scenes are moved by**, with
-    /// two decks on and every knob set.
+    /// two decks on, every knob set and as many lights as the house has room
+    /// for.
     #[test]
     fn a_pulse_fits_a_packet() {
         let mut snap = snapshot("USRC11702967", 1234.567890123, true);
@@ -176,7 +181,11 @@ mod tests {
             }
         }
         mixer.moved(Knob::Crossfader, 0.5);
-        let p = Pulse::of(u64::MAX, u64::MAX, &snap, &mixer);
+        let glow = Glow {
+            calm: false,
+            lights: vec![[255, 255, 255]; 22],
+        };
+        let p = Pulse::of(u64::MAX, u64::MAX, &snap, &mixer, glow);
         let bytes = serde_json::to_vec(&p).unwrap();
         assert!(bytes.len() < 1400, "{}", bytes.len());
         let read: Pulse = serde_json::from_slice(&bytes).unwrap();

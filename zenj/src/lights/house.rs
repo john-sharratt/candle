@@ -13,6 +13,8 @@ use effector_bridge::show::floor::{Floor, Lights, Staged};
 use effector_bridge::show::render::Cell;
 use tokio::sync::Notify;
 
+use crate::rgb::glow::Glow as Seen;
+
 /// How long what the house last said stands: past it the house is not
 /// listening.
 const FRESH: Duration = Duration::from_secs(12);
@@ -25,6 +27,8 @@ const LAPSES: Duration = Duration::from_secs(10);
 struct Drawn {
     floor: Floor,
     names: Vec<String>,
+    /// The show's lights in the order they hang round the house.
+    round: Vec<usize>,
     show: Conductor,
 }
 
@@ -74,8 +78,11 @@ impl House {
     ) {
         let drawn = staged.and_then(|s| {
             let show = Conductor::draw(&s.timeline, &s.lights, &mut held(&self.drawings));
+            let mut round: Vec<usize> = (0..s.lights.len()).collect();
+            round.sort_by(|a, b| s.lights[*a].angle.total_cmp(&s.lights[*b].angle));
             Some(Drawn {
                 floor: s.floor,
+                round,
                 names: s.lights.into_iter().map(|l| l.name).collect(),
                 show: show
                     .map_err(|e| tracing::debug!("page: the house's show: {e}"))
@@ -171,6 +178,21 @@ impl House {
         Some(held(&self.heard).as_ref()?.drawn.as_ref()?.floor.clone())
     }
 
+    /// What the lights show at `unix_ms` round the house, for a computer's own
+    /// (`crate::rgb`).
+    pub fn glow(&self, unix_ms: f64) -> Seen {
+        let heard = held(&self.heard);
+        let Some(d) = heard.as_ref().and_then(|h| h.drawn.as_ref()) else {
+            return Seen::default();
+        };
+        let cells = d.show.frame(unix_ms).map(|s| s.cells).unwrap_or_default();
+        let round = d.round.iter().filter_map(|i| cells.get(*i).copied());
+        Seen {
+            calm: !cells.iter().any(|c| matches!(c, Cell::Glow(_))),
+            lights: round.filter_map(shown).collect(),
+        }
+    }
+
     /// What each light of the floor shows at `unix_ms`, in the floor's order;
     /// `None` for one the show does not hold.
     pub fn colours(&self, unix_ms: f64) -> Vec<Option<[u8; 3]>> {
@@ -241,6 +263,9 @@ mod tests {
         let red = Some([255, 0, 0]);
         assert_eq!(h.colours(1_500.0), vec![red, None, red]);
         assert_eq!(h.colours(500.0), vec![None, None, None], "before it began");
+        let glow = h.glow(1_500.0);
+        assert_eq!((glow.calm, glow.lights), (false, vec![[255, 0, 0]; 2]));
+        assert_eq!(h.glow(500.0).lights, Vec::<[u8; 3]>::new());
         let now = Instant::now();
         assert_eq!(
             h.said(now, 1_500.0),

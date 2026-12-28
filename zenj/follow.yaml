@@ -1,19 +1,6 @@
-# The screens of a machine with no decks (docs/zenj.md §8.1), run from the
-# repository's root: `zenj follow zenj/follow.yaml`.
-master:
-  gateway: "http://gateway.tokera.local"
-  host: code.tokera.com
-  group_key: web/secrets/group.key
-midnight: 2027-01-01T00:00:00
-screens:
-  # projectM's packs, as zenj.yaml has them: presets-cream-of-the-crop cloned to
-  # presets/cream-of-the-crop, the folder the scenes' list names.
-  presets: D:/zenj/presets
-  textures: D:/zenj/textures
-  list: zenj/kb/nye/scenes.tsv
-  figures: zenj/kb/nye/figures.txt
-  # Shown while nothing plays.
-  idle: "Stahlregen & Geiss + TobiasWolfBoi - Jelly Space Desert Rose"
-  outputs:
-    # The television, over an HDMI extender: its scenes lead by its lag.
-    - {monitor: 0, latency_ms: 80}
+# The screens of the machine the television is cabled to (docs/zenj.md §8.1),
+# run from the repository's root: `zenj follow zenj/follow.yaml`. A follower
+# without a file draws on its machine's first monitor.
+outputs:
+  # The television, over an HDMI extender: its scenes lead by its lag.
+  - {monitor: 0, latency_ms: 80}

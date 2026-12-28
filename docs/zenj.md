@@ -1599,11 +1599,25 @@ BlackWorld is not reserved while rekordbox is open (§3.1): its builds, ingest a
 the cores and the card with the decks and the screens. Keeping heavy work off it during a set is a
 choice made at the time.
 
-### 8.1 A screen on another machine
+### 8.1 Other computers of the house
 
-A television too far from BlackWorld to cable is cabled to another machine, which runs
-`zenj follow zenj/follow.yaml`: ZenJ's screens and nothing else of it. No picture crosses the network.
-ZenJ serves what its own scenes are drawn from on `GET /v1/zenj/follow` (`follow/feed.rs`), a line of
+`zenj.exe` started with nothing said, on any Windows computer of the house, joins it: its first monitor
+shows ZenJ's screens and its own lights join the house's (§9.3). It is one file with nothing to set, had from the page
+(§14.1). Another monitor, or a television's lag, is said in a file: `zenj follow zenj/follow.yaml`.
+
+- **It finds ZenJ by asking** (`follow/seek.rs`): a datagram to port 8099 of every private network the
+  computer is on, which the ZenJ with the decks answers. It asks again whenever it no longer hears it.
+- **It takes the scenes from ZenJ** (`follow/kit.rs`): the presets listed, their pictures and the night's
+  midnight, as one archive on `GET /v1/zenj/kit`, kept in `%LOCALAPPDATA%\ZenJ` and taken again only
+  when ZenJ's is another.
+- **The house alone is served** (`follow/feed.rs`): a listener of its own on port 8099, which answers private
+  addresses and refuses the rest, and is no route of the gateway's. It needs no sign-in, as all there is
+  to do is look. The machine with the decks must let port 8099 in, TCP and UDP; a follower needs nothing let in
+  for the frames, and without its pulses it has the same from them.
+- **Its lights do not wait on its screens**: they are processes of their own, the screens begun again when they end.
+
+No picture crosses the network.
+ZenJ serves what its own scenes are drawn from on `GET /v1/zenj/follow`, a line of
 JSON 30 times a second: the decks as read, the mixer, what the overlay says, the night's time,
 and each track's sound and sections once as a deck loads it (`follow/frame.rs`). The follower draws the
 scenes with its own card, so they are as sharp as ZenJ's own and lead by that television's `latency_ms`.
@@ -1611,15 +1625,14 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
 - **The same show.** Its first screen draws its scenes by the same seed as ZenJ's first, so it mostly
   shows the same ones; one begun mid-night has another history and may differ until scenes repeat.
 - **It keeps ZenJ's time** (`clock::follow`), a rehearsal's too, so the countdown is in step whatever
-  its machine's clock says. Midnight is in its own file, so it counts down with no word from ZenJ.
-- **What must be fresh goes by datagram** (`follow/pulse.rs`): the beat of each deck and the mixer, 125 times
+  its machine's clock says. Midnight comes with the scenes, so it counts down with no word from ZenJ.
+- **What must be fresh goes by datagram** (`follow/pulse.rs`): the beat of each deck, the mixer and the lights, 125 times
   a second over UDP, straight from one machine to the other. Each says the whole of it, so one lost is
   skipped and never sent again, and one overtaken is dropped; the beat runs on between them. The follower
   says where it listens as it connects, and pulses go only to an address of the house. Where none get
   through, the frames carry the same.
 - **A gap is not seen** (`follow/run.rs`): the beat runs on by itself for up to 90 seconds, and the
   connection is made again every two. After that the scenes go on with no music until ZenJ is back.
-- **It is reached through the gateway**, and answers only one who shows a digest of the cluster's key.
 - **A television off or unplugged is no fault**: every two seconds the window is put back over its
   monitor where it is not (`Screens::fit`), and the machine's display is kept from sleeping.
 - **A display that changes mode does not stop the picture.** A frame the driver calls less than ideal is
@@ -1627,7 +1640,7 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
   made again. This is every ZenJ screen's, the master's too.
 - **It is up while ZenJ says so** (§14.2). Told the set is over it ends, and the one started after it
   waits with no window and no work for the card until the next.
-- It is started at log on by the task `zenj-follow`, through `zenj-watch`, which starts it again if it
+- WhiteWorld's is started at log on by the task `zenj-follow`, through `zenj-watch`, which starts it again if it
   stops. The gateway's cluster and keep know nothing of it.
 
 ## 9. Lights
@@ -1684,6 +1697,27 @@ Nothing in ZenJ waits on a light, and nothing on the audio path reads one: the f
 from what the deck reader and the room already publish. A show that fails — no agent can be
 reached, a bulb gone — changes nothing on the decks; the owning agent drives the bulbs that answer
 and leaves the rest (`docs/house_lights.md` §2).
+
+### 9.3 The computers' own lights
+
+Every computer ZenJ runs on, the decks' own and each follower (§8.1), joins its lights to the house's
+(`zenj/src/rgb/`): what the bulbs are told, in the order they hang round the house, goes along each
+row of LEDs, so a lap of the house is a lap of the ring. They are found, not configured:
+
+| Lights | Driven by |
+|---|---|
+| MSI motherboards, with all that is plugged into them | `rgb/mystic.rs`, and the newer ones' headers `rgb/mystic_ports.rs` |
+| SteelSeries QcK Prism mats, Razer DeathAdder Elite | `rgb/desk.rs` |
+| Anything OpenRGB drives, on a computer where it runs with its server on | `rgb/openrgb.rs`, in place of the others |
+
+- **They are borrowed.** A device is asked how it is lit as it is taken, and lit so again when it is let
+  go. They are the show's while a deck plays, and let go five seconds after the music stops, as the screens' idle
+  scene comes up (§14.2). A mat cannot say how it was lit, and is left dark.
+- **They are put back however ZenJ ends** (`rgb/keeper.rs`): a process of their own, `zenj-lights`, drives
+  them, and puts them back when what feeds it is gone, killed or fallen over too.
+- **Only a board known to take a report is sent it**, and only once it has answered with one of the right size: a wrong
+  write has ruined such controllers. Nothing is ever saved to a device.
+- Each device has a thread of its own, so a slow one holds up no other.
 
 ## 10. Models
 
@@ -1874,7 +1908,8 @@ page, `/files` and `/api` to `cluster: zenj`, and serves the site switcher in th
 the estate's marks from its own checkout; `zenj` carries those too, for a page opened on its
 listener. The gateway's Google sign-in is the page's, believed as the tools believe it. Anyone may
 load the page; nothing is told to somebody who has not signed in. The tools stay at
-`code.tokera.com/v1/zenj`.
+`code.tokera.com/v1/zenj`. Whoever has signed in may download ZenJ itself there (`GET /api/app`), the
+file the page is served by, for another computer of the house (§8.1).
 
 | Page | Shows |
 |---|---|
@@ -1946,7 +1981,7 @@ It goes no louder than the loudest level of the night's plan, and the plan goes 
 was set, as it does from a hand's (§11.1).
 
 To look at the page with no decks, house or gateway, over a night that is made up, from `zenj`:
-`cargo test --release --lib the_page_is_shown -- --ignored --nocapture`, then
+`cargo test --lib the_page_is_shown -- --ignored --nocapture`, then
 `http://127.0.0.1:8098/`.
 
 ### 14.2 The set for the whole house

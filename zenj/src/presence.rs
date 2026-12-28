@@ -29,7 +29,6 @@ use tower::Service;
 use web::cluster::ClusterPeer;
 
 use crate::config::Config;
-use crate::follow::FOLLOW_PATH;
 use crate::http::{EVENTS_PATH, MCP_PATH, STATUS_PATH};
 use crate::page::{PAGE_API, PAGE_FILES, PAGE_PATH};
 
@@ -40,7 +39,6 @@ pub fn table() -> RouteTable {
         Route::new(&["POST", "GET", "DELETE"], MCP_PATH, Dispatch::Any),
         Route::new(&["GET"], STATUS_PATH, Dispatch::Any),
         Route::new(&["GET"], EVENTS_PATH, Dispatch::Any),
-        Route::new(&["GET"], FOLLOW_PATH, Dispatch::Any),
         Route::new(&["GET"], PAGE_PATH, Dispatch::Any),
         Route::new(&["GET"], PAGE_FILES, Dispatch::Any),
         Route::new(&["GET", "POST", "DELETE"], PAGE_API, Dispatch::Any),

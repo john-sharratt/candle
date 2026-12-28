@@ -1,0 +1,244 @@
+//! MSI's newer motherboards, where each fan and strip header is told by
+//! itself. One report, [`setup`], has every header light each LED as told;
+//! [`colours`] tells one header's.
+//!
+//! **Only boards known to take these reports are sent any**, as with the
+//! older ones ([`super::mystic`]), and the byte that would save to the
+//! controller's memory is never set.
+
+use hidapi::{HidApi, HidDevice};
+
+use super::glow::Glow;
+use super::Device;
+
+/// What the USB device calls itself on every one of them.
+pub const ID: (u16, u16) = (0x0DB0, 0x0076);
+
+/// The boards, by the number in the product's name: `(MS-7E84)`.
+const BOARDS: &[&str] = &[
+    "7E20", "7E32", "7E34", "7E41", "7E47", "7E49", "7E50", "7E51", "7E53", "7E56", "7E57", "7E59",
+    "7E61", "7E62", "7E66", "7E70", "7E71", "7E75", "7E76", "7E78", "7E79", "7E80", "7E81", "7E82",
+    "7E84", "7E86", "7E87", "7E89", "7E97",
+];
+
+const SETUP: u8 = 0x50;
+const SETUP_LEN: usize = 290;
+/// A row of the setup: how a header is lit.
+const ROW: usize = 16;
+const ROWS: usize = 18;
+/// The rows of headers this board may have beyond [`PORTS`], all left dark.
+const OTHERS: std::ops::Range<usize> = 4..17;
+
+const COLOURS: u8 = 0x51;
+const COLOURS_HEAD: usize = 7;
+const COLOURS_LEN: usize = COLOURS_HEAD + 3 * 240;
+/// How many LEDs a header is told of: what it is given unless a person says
+/// how many there are.
+const LEDS: u8 = 120;
+
+/// The headers — the fans' own, and three for strips — each by the two bytes
+/// it is named with.
+const PORTS: [[u8; 2]; 4] = [[8, 0], [4, 0], [4, 1], [4, 2]];
+
+/// The controller's own reports, for how a header is driven.
+const COMMAND_LEN: usize = 64;
+const COMMAND_WAIT_MS: i32 = 50;
+
+/// Every header lit LED by LED.
+pub fn setup() -> [u8; SETUP_LEN] {
+    let lit = |options, leds| {
+        [
+            0x09, 0xFF, 0, 0, 0, 0xFF, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 3, options, leds,
+        ]
+    };
+    let mut r = [0; SETUP_LEN];
+    r[0] = SETUP;
+    for (i, row) in r[1..]
+        .as_chunks_mut::<ROW>()
+        .0
+        .iter_mut()
+        .take(ROWS)
+        .enumerate()
+    {
+        if OTHERS.contains(&i) {
+            row[ROW - 1] = 30;
+        } else if i < PORTS.len() {
+            row.copy_from_slice(&lit(0x15, LEDS));
+        } else {
+            row.copy_from_slice(&lit(0x95, 30));
+        }
+    }
+    r
+}
+
+/// The LEDs on header `port`.
+fn colours(port: [u8; 2], glow: &Glow) -> [u8; COLOURS_LEN] {
+    let mut r = [0; COLOURS_LEN];
+    r[..COLOURS_HEAD].copy_from_slice(&[COLOURS, 0x09, port[0], port[1], 0, 0, LEDS]);
+    for (led, colour) in r[COLOURS_HEAD..]
+        .as_chunks_mut::<3>()
+        .0
+        .iter_mut()
+        .zip(glow.row(usize::from(LEDS)))
+    {
+        led.copy_from_slice(&colour);
+    }
+    r
+}
+
+/// A command to the controller, `args` from its sixth byte.
+fn command(id: u8, args: [u8; 2]) -> [u8; COMMAND_LEN] {
+    let mut r = [0; COMMAND_LEN];
+    (r[0], r[1], r[6], r[7]) = (0x01, id, args[0], args[1]);
+    r
+}
+
+/// Whether the controller's `answer` says its lights are switched off.
+fn is_off(answer: &[u8]) -> bool {
+    answer[1] == 0x5A && answer[6] == 0
+}
+
+struct Board {
+    device: HidDevice,
+    name: String,
+    /// How it was lit, for it to be again.
+    before: [u8; SETUP_LEN],
+}
+
+/// How `device` is lit.
+fn now(device: &HidDevice) -> Result<[u8; SETUP_LEN], String> {
+    let mut answer = [0; 1024];
+    answer[0] = SETUP;
+    let len = device
+        .get_feature_report(&mut answer)
+        .map_err(|e| e.to_string())?;
+    // Some count the report's number and some do not.
+    if len != SETUP_LEN && len != SETUP_LEN + 1 {
+        return Err(format!("its report is {len} bytes, not {SETUP_LEN}"));
+    }
+    let mut r = [0; SETUP_LEN];
+    r.copy_from_slice(&answer[..SETUP_LEN]);
+    // Told again it is not to be saved.
+    r[SETUP_LEN - 1] = 0;
+    Ok(r)
+}
+
+impl Board {
+    /// `r` sent, and what comes back in time.
+    fn ask(&self, r: [u8; COMMAND_LEN]) -> Result<Option<[u8; COMMAND_LEN]>, String> {
+        self.device.write(&r).map_err(|e| e.to_string())?;
+        let mut answer = [0; COMMAND_LEN];
+        let len = self
+            .device
+            .read_timeout(&mut answer, COMMAND_WAIT_MS)
+            .map_err(|e| e.to_string())?;
+        Ok((len > 0).then_some(answer))
+    }
+
+    /// The lights switched on, and every header driven the way [`colours`]
+    /// tells it.
+    fn begin(&self) -> Result<(), String> {
+        if self.ask(command(0xBA, [0, 0]))?.is_some_and(|a| is_off(&a)) {
+            self.ask(command(0xBB, [1, 0]))?;
+        }
+        for port in 0..PORTS.len() as u8 {
+            self.ask(command(0x84, [port, 0]))?;
+        }
+        self.device
+            .send_feature_report(&setup())
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl Device for Board {
+    fn name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn show(&mut self, glow: &Glow) -> Result<(), String> {
+        PORTS.iter().try_for_each(|p| {
+            self.device
+                .send_feature_report(&colours(*p, glow))
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn restore(&mut self) -> Result<(), String> {
+        self.device
+            .send_feature_report(&self.before)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Whether a product so named is one of [`BOARDS`].
+fn known(product: &str) -> bool {
+    let number = product.split("(MS-").nth(1).and_then(|n| n.get(..4));
+    number.is_some_and(|n| BOARDS.contains(&n))
+}
+
+/// This computer's board, when it is one of them. It is there more than once,
+/// each with some of its reports: the first that takes them all is it.
+pub fn find(api: &HidApi) -> Vec<Box<dyn Device>> {
+    for d in api.device_list() {
+        let product = d.product_string().unwrap_or_default();
+        if (d.vendor_id(), d.product_id()) != ID || !known(product) {
+            continue;
+        }
+        let opened = d.open_device(api).map_err(|e| e.to_string());
+        let begun = opened.and_then(|device| {
+            let b = Board {
+                before: now(&device)?,
+                device,
+                name: format!("MSI {product}"),
+            };
+            b.begin().map(|()| b)
+        });
+        match begun {
+            Ok(b) => return vec![Box::new(b)],
+            Err(e) => tracing::debug!("rgb: {product}, {:04X}: {e}", d.usage_page()),
+        }
+    }
+    Vec::new()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The four headers are lit LED by LED, the rest dark, and nothing is
+    /// saved.**
+    #[test]
+    fn the_headers_are_lit_led_by_led() {
+        let r = setup();
+        let port = [9, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 3];
+        for at in [1, 17, 33, 49] {
+            assert_eq!(r[at..at + 14], port);
+            assert_eq!(r[at + 14..at + 16], [0x15, 120]);
+        }
+        let mut dark = [0; 16];
+        dark[15] = 30;
+        assert_eq!(r[65..81], dark);
+        assert_eq!(r[257..273], dark);
+        assert_eq!(r[273..287], port);
+        assert_eq!(r[287..], [0x95, 30, 0]);
+    }
+
+    #[test]
+    fn a_header_is_told_its_leds() {
+        let g = Glow {
+            calm: false,
+            lights: vec![[1, 2, 3], [4, 5, 6]],
+        };
+        let r = colours([4, 1], &g);
+        assert_eq!(r.len(), 727);
+        assert_eq!(r[..14], [0x51, 9, 4, 1, 0, 0, 120, 1, 2, 3, 4, 5, 6, 1]);
+        assert_eq!(r[364..370], [4, 5, 6, 0, 0, 0]);
+    }
+
+    #[test]
+    fn only_a_known_board_is_driven() {
+        assert!(known("MAG X870E TOMAHAWK MAX WIFI PZ (MS-7E84)"));
+        assert!(!known("MEG X870E ACE MAX (MS-7E85)"));
+        assert!(!known("USB Audio"));
+    }
+}

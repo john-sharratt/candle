@@ -1,30 +1,29 @@
-//! A follower's file, `zenj/follow.yaml`.
+//! What a follower's file says, `zenj/follow.yaml`: the monitors its machine
+//! draws on, where that is not its first. A follower needs no file.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use chrono::NaiveDateTime;
 use serde::Deserialize;
 
-use crate::config::ScreensCfg;
-
-/// The ZenJ followed, reached through the gateway.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Master {
-    /// `http://gateway.tokera.local`.
-    pub gateway: String,
-    /// The site named in `Host`.
-    pub host: String,
-    /// The cluster's key, which both machines hold.
-    pub group_key: PathBuf,
-}
+use crate::config::ScreenCfg;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct FollowCfg {
-    pub master: Master,
-    /// Midnight, counted down to whether the master is heard or not.
-    pub midnight: NaiveDateTime,
-    pub screens: ScreensCfg,
+    pub outputs: Vec<ScreenCfg>,
+}
+
+impl Default for FollowCfg {
+    /// The whole of the machine's first monitor.
+    fn default() -> FollowCfg {
+        FollowCfg {
+            outputs: vec![ScreenCfg {
+                monitor: 0,
+                latency_ms: 0.0,
+                beside_decks: false,
+            }],
+        }
+    }
 }
 
 impl FollowCfg {
@@ -39,13 +38,13 @@ mod tests {
     use super::*;
 
     /// **The file kept beside this one's `zenj.yaml` reads**, one screen and
-    /// the whole of it.
+    /// the whole of it, as a machine with no file has.
     #[test]
     fn the_kept_file_reads() {
         let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("follow.yaml");
-        let c = FollowCfg::load(&at).unwrap();
-        assert_eq!(c.screens.outputs.len(), 1);
-        assert!(!c.screens.outputs[0].beside_decks);
-        assert_eq!(c.midnight.to_string(), "2027-01-01 00:00:00");
+        for c in [FollowCfg::load(&at).unwrap(), FollowCfg::default()] {
+            assert_eq!(c.outputs.len(), 1);
+            assert!(!c.outputs[0].beside_decks);
+        }
     }
 }
