@@ -25,9 +25,11 @@ use rayon::prelude::*;
 use crate::persistence::streams::StreamId;
 use crate::scheduler::profile;
 
+use super::super::sig_v2::SIG_BYTES;
 use super::dedup::{Keep, KeepMask};
 use super::groups::GroupSet;
 use super::holder::Holder;
+use super::host_copy::HostTurn;
 use super::page_io;
 use super::pages::{pages_for, transpose_into};
 use super::turn_sigs::TurnSigs;
@@ -78,22 +80,23 @@ impl GalleryArena {
             let mut res = self.residency.lock().unwrap_or_else(|e| e.into_inner());
             for (at, w) in wanted.iter().enumerate() {
                 let lru = self.lru_clock.fetch_add(1, Ordering::Relaxed);
-                match res.get_mut(&w.sid) {
-                    Some(rt) if rt.serves(w.fingerprint, w.groups, w.keep) => {
+                if let Some(rt) = res.get_mut(&w.sid) {
+                    if rt.serves(w.fingerprint, w.groups, w.keep) {
                         out[at] = Some(rt.hit(lru, w.holder, true));
+                        continue;
                     }
-                    old => misses.push(Planned {
-                        at,
-                        held: Held::widened(
-                            old.as_deref(),
-                            w.fingerprint,
-                            w.holder,
-                            w.groups,
-                            w.keep,
-                            book.is_some(),
-                        ),
-                    }),
                 }
+                misses.push(Planned {
+                    at,
+                    held: Held::widened(
+                        self.standing(&res, w.sid),
+                        w.fingerprint,
+                        w.holder,
+                        w.groups,
+                        w.keep,
+                        book.is_some(),
+                    ),
+                });
             }
         }
         let admitted = self.admit_misses(wanted, &misses, book_id, &mut out);
@@ -158,6 +161,42 @@ impl GalleryArena {
         Ok(())
     }
 
+    /// The pages of `sid`'s `held` into `out`, zeroed by the caller: from its host
+    /// copy where one serves ([`host_copy`](super::host_copy)), else its kept tokens
+    /// transposed from its records' bytes — a stored window's read straight from the
+    /// log, without a record a token. Answers the copy to keep of pages made now, on
+    /// a machine that keeps them; a window that could not be read whole leaves none,
+    /// so the next upload reads it again.
+    pub(super) fn fill_pages(
+        &self,
+        sid: StreamId,
+        fingerprint: u64,
+        held: Held,
+        mask: &Arc<KeepMask>,
+        sigs: TurnSigs<'_>,
+        out: &mut [u64],
+    ) -> Option<HostTurn> {
+        if let Some(copy) = self.host.serving(sid, fingerprint, held.groups, mask) {
+            let _g = profile::span("gallery:from_host");
+            out.copy_from_slice(copy.pages());
+            return None;
+        }
+        let read = profile::span("gallery:read_records");
+        let records = sigs.record_bytes();
+        read.end();
+        let _g = profile::span("gallery:transpose");
+        transpose_into(
+            &records,
+            mask,
+            held.groups,
+            self.stride_words(held.groups),
+            out,
+        );
+        let whole = records.len() == mask.len() * SIG_BYTES;
+        (self.host.kept() && whole)
+            .then(|| HostTurn::new(fingerprint, held, Arc::clone(mask), out.to_vec()))
+    }
+
     /// Words a slot holding pages of `groups` spans.
     fn stride_words(&self, groups: GroupSet) -> usize {
         slot_stride(self.page_bytes_for(groups) as usize) / std::mem::size_of::<u64>()
@@ -214,7 +253,7 @@ impl GalleryArena {
         // waits for before its copies (`evict::fold_upload`).
         let t_host = Instant::now();
         let mut host = vec![0u64; total * stride_words];
-        {
+        let copies: Vec<Option<HostTurn>> = {
             let _g = profile::span("gallery:prepare");
             let mut parts: Vec<(&Staged, &mut [u64])> = Vec::with_capacity(turns.len());
             let mut rest: &mut [u64] = &mut host;
@@ -223,10 +262,14 @@ impl GalleryArena {
                 parts.push((t, part));
                 rest = tail;
             }
-            parts.into_par_iter().for_each(|(t, part)| {
-                transpose_turn(wanted[t.at].sigs, &t.mask, groups, stride_words, part);
-            });
-        }
+            parts
+                .into_par_iter()
+                .map(|(t, part)| {
+                    let w = &wanted[t.at];
+                    self.fill_pages(w.sid, w.fingerprint, t.held, &t.mask, w.sigs, part)
+                })
+                .collect()
+        };
         let prepared = t_host.elapsed();
         let mut res = self.residency.lock().unwrap_or_else(|e| e.into_inner());
         if !slots.is_empty() {
@@ -241,7 +284,7 @@ impl GalleryArena {
         }
         let current_book = self.dedup.book().as_deref().map(|b| b.id());
         let mut slots = slots.into_iter();
-        for t in turns {
+        for (t, copy) in turns.into_iter().zip(copies) {
             let run: Vec<ArenaSlot> = slots.by_ref().take(t.pages).collect();
             let w = &wanted[t.at];
             let lru = self.lru_clock.fetch_add(1, Ordering::Relaxed);
@@ -254,7 +297,7 @@ impl GalleryArena {
                 }
             }
             let now = Held::widened(
-                res.get(&w.sid),
+                self.standing(&res, w.sid),
                 w.fingerprint,
                 w.holder,
                 w.groups,
@@ -284,6 +327,9 @@ impl GalleryArena {
                 continue;
             }
             self.drop_replaced(&mut res, w.sid);
+            if let Some(copy) = copy {
+                self.host.keep(w.sid, copy);
+            }
             let run = PageRun { slots: run };
             let addrs = run.addrs();
             let run_id = self.next_run_id.fetch_add(1, Ordering::Relaxed);
@@ -313,23 +359,6 @@ impl GalleryArena {
         }
         Ok(())
     }
-}
-
-/// One turn's kept tokens into its slice of the batch's buffer, from its
-/// records' bytes — a stored window's read straight from the log, without a
-/// record a token.
-fn transpose_turn(
-    sigs: TurnSigs<'_>,
-    mask: &KeepMask,
-    groups: GroupSet,
-    stride_words: usize,
-    out: &mut [u64],
-) {
-    let read = profile::span("gallery:read_records");
-    let records = sigs.record_bytes();
-    read.end();
-    let _g = profile::span("gallery:transpose");
-    transpose_into(&records, mask, groups, stride_words, out);
 }
 
 #[cfg(test)]

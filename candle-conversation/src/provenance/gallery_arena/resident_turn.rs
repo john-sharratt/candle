@@ -53,6 +53,18 @@ pub(super) struct ResidentTurn {
 }
 
 impl ResidentTurn {
+    /// The content its pages were made from, and what they hold.
+    pub(super) fn standing(&self) -> Standing {
+        Standing {
+            fingerprint: self.fingerprint,
+            held: Held {
+                holder: self.holder,
+                groups: self.groups,
+                keep: self.keep,
+            },
+        }
+    }
+
     /// Whether its pages serve a read of the content `fingerprint` names,
     /// weighing `groups` of the tokens `keep` keeps.
     pub(super) fn serves(&self, fingerprint: u64, groups: GroupSet, keep: Keep) -> bool {

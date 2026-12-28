@@ -138,6 +138,7 @@ pub(super) mod tests {
             gallery: GallerySection {
                 resident_bytes: 268_435_456,
                 resident_turns: 42,
+                host_copy_bytes: 268_435_456,
             },
             state: StateSection {
                 gallery: Some(GalleryCensus {

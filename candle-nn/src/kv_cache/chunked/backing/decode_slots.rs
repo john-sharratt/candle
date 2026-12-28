@@ -59,12 +59,15 @@ impl ChunkedKvBacking {
     /// their buffers held one slab at region 1,938 over 751 live, and with it 19 GB of
     /// ground from the experts, for as long as the conversations stood idle
     /// (BlackWorld, 2026-12-28).
+    ///
+    /// The stager's resident slab goes the same way: it moves when its arenas next
+    /// reset, and an idle stager resets none.
     pub fn leave_vacating_ground(&self) -> Result<usize> {
+        let mut left = usize::from(self.inner.pinned_stager.leave_vacating_ground());
         let mut state = self
             .state
             .write()
             .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-        let mut left = 0;
         for seq in state.sequences.iter_mut().flatten() {
             if seq.stands_on_vacating_ground() {
                 seq.invalidate_gpu_chunks();

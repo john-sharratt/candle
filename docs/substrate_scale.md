@@ -48,7 +48,9 @@ whole. O1 is built (§1.1); its row records the cost it removed.
   stored record goes lock-free to the durable copy at its location and checks
   the header names the same stream and identity; otherwise it reads the record
   by identity through the owner, which finds it wherever maintenance moved it.
-  A read never runs on the owner's thread or inside a substrate edit.
+  A read never runs on the owner's thread or inside a substrate edit. A machine of
+  128 GiB of RAM or more reads a signature window for the gallery once: the pages
+  made from it stay on the host (`docs/gallery_residency.md` §1).
 - **What scans read without the bytes.** A signature window's token count and
   stamp come from the record's first bytes (`SigHead`, `provenance/sig_window.rs`),
   read once and memoized on the stream (`sig_head`); its fingerprint is the

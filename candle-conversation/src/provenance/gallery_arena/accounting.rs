@@ -8,6 +8,8 @@
 //! were evicted. The per-turn run list is what breaks the gallery down by whose
 //! turns it holds, and what the sweep of turns no scan can read is made from.
 
+use std::collections::HashSet;
+
 use super::*;
 
 impl GalleryArena {
@@ -55,6 +57,21 @@ impl GalleryArena {
                 holder: rt.holder,
             })
             .collect()
+    }
+
+    /// [`Self::resident_runs`], and after them the turns the card has given up whose
+    /// pages the host still holds — what the sweep judges, since a turn no scan can
+    /// read any more is as dead there as here.
+    pub fn held_runs(&self) -> Vec<ResidentRun> {
+        let mut runs = self.resident_runs();
+        let resident: HashSet<StreamId> = runs.iter().map(|r| r.sid).collect();
+        runs.extend(self.host.runs_without(|sid| resident.contains(sid)));
+        runs
+    }
+
+    /// Bytes of host memory the turns' copies hold.
+    pub fn host_copy_bytes(&self) -> u64 {
+        self.host.bytes()
     }
 
     /// Pages this arena's resident turns hold — its own share, where

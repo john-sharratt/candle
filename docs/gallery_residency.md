@@ -37,6 +37,17 @@ the schema already says who can read what:
   from its record's header, and an upload reads the record, decodes and
   transposes it. The upload cost the keep trade weighs is that whole step,
   timed, so the read is priced in with the rest.
+
+  **A machine with memory to spare keeps the pages it made**
+  (`gallery_arena/host_copy.rs`): 128 GiB of RAM or more. Every uploaded turn's
+  pages stay in pageable host memory exactly as the card holds them, so a turn
+  the keep trade gave up goes back with one copy and no read. On BlackWorld
+  (2026-12-28) the 7 GiB of a knowledge base came back from the log in 11 s
+  with every conversation waiting, nearly all of it the reads. Pageable, because
+  page-locked memory is the expert cache's; bounded, because a copy goes when no
+  scan can read its turn (§3); and one copy a turn, of the content, groups and
+  tokens its last upload held — an upload of a turn the card gave up widens over
+  its copy as over a resident turn.
 - **Conversation turns** — read only by their own conversation. A belief scan
   masked to its target's own timeline (the target's own group, or every group
   of an append-only target) reads nothing else. zend's `dialogue` layer is the
@@ -91,6 +102,9 @@ gallery gives up every unpinned resident turn that **no scan can read**:
 3. **A turn no attached substrate declares** — its substrate was detached.
    Only when every substrate could be read: a substrate whose lock a writer
    holds is skipped, and its turns are not judged absent.
+
+A turn that goes takes its host copy with it, and the sweep judges the copies of
+turns the card has already given up by the same three rules.
 
 A turn an in-flight scan reads is never dropped; the next sweep takes it. The
 scan that builds an index pins each turn; every scan that reuses one leases the
