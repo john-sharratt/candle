@@ -29,7 +29,7 @@ use std::thread;
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::heap::words;
 use super::memory::{Memory, Process};
@@ -63,7 +63,7 @@ pub const PERIOD: Duration = Duration::from_millis(20);
 const RESEARCH: Duration = Duration::from_secs(5);
 
 /// A deck's song as rekordbox shows it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Song {
     pub title: String,
     pub artist: String,

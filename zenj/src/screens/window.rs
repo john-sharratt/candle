@@ -78,7 +78,12 @@ struct Gpu {
     adapter: Adapter,
 }
 
+/// How often each window is seen to fill its monitor still.
+const FIT: Duration = Duration::from_secs(2);
+
 struct Screen {
+    /// The monitor it has the whole of, when it has.
+    fills: Option<usize>,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     engine: Option<Engine>,
@@ -176,6 +181,8 @@ pub struct Screens {
     library: Vec<Scene>,
     pictures: Pictures,
     start: Instant,
+    /// When the windows were last seen to fill their monitors.
+    fitted: Instant,
 }
 
 impl Screens {
@@ -205,12 +212,33 @@ impl Screens {
             library,
             pictures,
             start: Instant::now(),
+            fitted: Instant::now(),
         }
     }
 
     /// How many scenes the library holds.
     pub fn scenes(&self) -> usize {
         self.library.len()
+    }
+
+    /// Each window that has the whole of a monitor put back over it where it
+    /// is not: a television switched on after this began, or off and on
+    /// again, comes back at another size and place.
+    fn fit(&mut self, el: &ActiveEventLoop) {
+        let monitors: Vec<_> = el.available_monitors().collect();
+        for (_, s) in &self.screens {
+            let Some(m) = s.fills.and_then(|n| monitors.get(n)) else {
+                continue;
+            };
+            let at = s.window.outer_position().ok();
+            if s.window.inner_size() == m.size() && at == Some(m.position()) {
+                continue;
+            }
+            tracing::info!(size = ?m.size(), "screens: a monitor is filled again");
+            s.window.set_fullscreen(None);
+            s.window
+                .set_fullscreen(Some(Fullscreen::Borderless(Some(m.clone()))));
+        }
     }
 
     fn open(&mut self, el: &ActiveEventLoop) {
@@ -252,6 +280,7 @@ impl Screens {
                     continue;
                 }
             };
+            window.set_cursor_visible(out.beside_decks);
             if self.gpu.is_none() {
                 let instance = Instance::new(InstanceDescriptor::new_with_display_handle(
                     Box::new(el.owned_display_handle()),
@@ -357,6 +386,7 @@ impl Screens {
             self.screens.push((
                 window.id(),
                 Screen {
+                    fills: (!out.beside_decks).then_some(out.monitor),
                     surface,
                     config,
                     engine,
@@ -618,7 +648,11 @@ impl ApplicationHandler for Screens {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.fitted.elapsed() >= FIT {
+            self.fitted = Instant::now();
+            self.fit(el);
+        }
         for (_, s) in &self.screens {
             s.window.request_redraw();
         }

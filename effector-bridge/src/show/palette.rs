@@ -4,8 +4,10 @@
 //! `{a}` (the key's own), `{b}` (its contrast) and `{c}` (its neighbour), and
 //! the palette fills them.
 
+use serde::{Deserialize, Serialize};
+
 /// Three colours, as hues in degrees.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Palette {
     pub a: f64,
     pub b: f64,

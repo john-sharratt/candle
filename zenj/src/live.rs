@@ -1,14 +1,14 @@
 //! What the night looks like now, for the tools and the screens: published
 //! whole by the brain each time it changes, read without a lock.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::deck::browser::Browser;
 use crate::hands::Holder;
 use crate::plan::Plan;
 
 /// One deck as shown.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DeckView {
     pub number: u8,
     /// Whether a track is loaded; its title is empty when no library names
@@ -34,7 +34,7 @@ pub struct DeckView {
 }
 
 /// A loop as shown.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct LoopView {
     /// One time round, in milliseconds of the track.
     pub length_ms: f64,
@@ -67,7 +67,7 @@ impl MixView {
 }
 
 /// The next track as shown.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct NextView {
     pub title: String,
     pub artist: String,

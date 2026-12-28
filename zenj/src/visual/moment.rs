@@ -6,6 +6,7 @@
 
 use effector_bridge::show::library::Genre;
 use effector_bridge::show::palette::{of_key, Palette};
+use serde::{Deserialize, Serialize};
 
 use super::playing::Playing;
 use crate::brain::heart::heart;
@@ -23,7 +24,7 @@ const HITS: f32 = 0.75;
 const LOUD: f32 = 0.6;
 
 /// A section of a track, in beats from its first.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Section {
     pub kind: PhraseKind,
     pub start: u32,
@@ -35,7 +36,7 @@ pub struct Section {
 }
 
 /// What a track feels like, all through.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Feel {
     pub sections: Vec<Section>,
     /// Its key's colours.

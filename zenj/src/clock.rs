@@ -38,6 +38,17 @@ pub fn rehearse(from: DateTime<Local>) {
     });
 }
 
+/// How far this clock may be from the one it follows.
+const NEAR: TimeDelta = TimeDelta::milliseconds(50);
+
+/// Keep another ZenJ's time, which is `theirs` now: its rehearsal, and its
+/// machine's clock where this one's is off.
+pub fn follow(theirs: DateTime<Local>) {
+    if (theirs - now()).abs() > NEAR {
+        rehearse(theirs);
+    }
+}
+
 impl Rehearsal {
     /// The night's time it began at.
     fn from(&self) -> DateTime<Local> {

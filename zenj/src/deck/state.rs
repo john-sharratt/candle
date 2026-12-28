@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::lamps::Lamps;
 use super::memory::NOT_RUNNING;
@@ -37,7 +37,7 @@ pub struct Raw {
 }
 
 /// One deck as believed.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Deck {
     pub number: u8,
     /// Whether a track is loaded, named or not.
@@ -62,7 +62,7 @@ pub struct Deck {
 /// A loop a deck plays: rekordbox's loop lamp lit, its length the jump back
 /// the position makes each time round — a loop set by hand, an auto loop or
 /// a pad's alike.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Looping {
     /// One time round, in milliseconds of the track.
     pub length_ms: f64,
@@ -71,7 +71,7 @@ pub struct Looping {
 }
 
 /// All decks at one instant.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub decks: Vec<Deck>,
     /// The deck rekordbox follows as master, 1-based.

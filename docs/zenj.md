@@ -1599,6 +1599,27 @@ BlackWorld is not reserved while rekordbox is open (§3.1): its builds, ingest a
 the cores and the card with the decks and the screens. Keeping heavy work off it during a set is a
 choice made at the time.
 
+### 8.1 A screen on another machine
+
+A television too far from BlackWorld to cable is cabled to another machine, which runs
+`zenj follow zenj/follow.yaml`: ZenJ's screens and nothing else of it. No picture crosses the network.
+ZenJ serves what its own scenes are drawn from on `GET /v1/zenj/follow` (`follow/feed.rs`), a line of
+JSON about 30 times a second: the decks as read, the mixer, what the overlay says, the night's time,
+and each track's sound and sections once as a deck loads it (`follow/frame.rs`). The follower draws the
+scenes with its own card, so they are as sharp as ZenJ's own and lead by that television's `latency_ms`.
+
+- **The same show.** Its first screen draws its scenes by the same seed as ZenJ's first, so it mostly
+  shows the same ones; one begun mid-night has another history and may differ until scenes repeat.
+- **It keeps ZenJ's time** (`clock::follow`), a rehearsal's too, so the countdown is in step whatever
+  its machine's clock says. Midnight is in its own file, so it counts down with no word from ZenJ.
+- **A gap is not seen** (`follow/run.rs`): the beat runs on by itself for up to 90 seconds, and the
+  connection is made again every two. After that the scenes go on with no music until ZenJ is back.
+- **It is reached through the gateway**, and answers only one who shows a digest of the cluster's key.
+- **A television off or unplugged is no fault**: every two seconds the window is put back over its
+  monitor where it is not (`Screens::fit`), and the machine's display is kept from sleeping.
+- It is started at log on by the task `zenj-follow`, through `zenj-watch`, which starts it again if it
+  stops. The gateway's cluster and keep know nothing of it.
+
 ## 9. Lights
 
 **ZenJ drives no bulb** (decided 2026-12-01, `docs/house_lights.md` §2). The room's lights are

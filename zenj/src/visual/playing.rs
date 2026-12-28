@@ -9,6 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
+use serde::{Deserialize, Serialize};
 
 use super::moment::Feel;
 use crate::deck::{Known, Snapshot};
@@ -19,7 +20,7 @@ use crate::music::{Profile, TrackId};
 const LOOK: Duration = Duration::from_millis(100);
 
 /// A track on a deck, what it sounds like and how it feels all through.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Playing {
     pub track: TrackId,
     pub sound: Sound,

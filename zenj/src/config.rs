@@ -139,7 +139,7 @@ pub struct AmbienceCfg {
 }
 
 /// `t` on this machine's clock.
-fn local(t: NaiveDateTime) -> Result<DateTime<Local>, String> {
+pub fn local(t: NaiveDateTime) -> Result<DateTime<Local>, String> {
     Local
         .from_local_datetime(&t)
         .earliest()
