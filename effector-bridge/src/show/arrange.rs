@@ -78,15 +78,37 @@ pub struct Planned {
 /// fades everywhere the music eases.
 pub fn transition_into(kind: Section) -> Transition {
     match kind {
-        Section::Drop => Transition::Hit,
+        Section::Drop | Section::Dark => Transition::Hit,
         Section::Chorus => Transition::Cut,
-        Section::Build | Section::Pre => Transition::Fade(1.0),
-        Section::Verse | Section::Bridge => Transition::Fade(2.0),
-        Section::Intro | Section::Breakdown | Section::Outro | Section::Ambient => {
-            Transition::Fade(4.0)
-        }
+        Section::Build | Section::Pre | Section::Vocal => Transition::Fade(1.0),
+        Section::Verse | Section::Bridge | Section::Acapella => Transition::Fade(2.0),
+        Section::Intro
+        | Section::Breakdown
+        | Section::Outro
+        | Section::Ambient
+        | Section::Still => Transition::Fade(4.0),
     }
 }
+
+/// The look that loops, of those that suit the section: [`pick`], passing
+/// over the once-only ones.
+fn pick_loop(
+    kind: Section,
+    energy: f32,
+    genre: Option<Genre>,
+    seed: u64,
+    played: &[&'static str],
+) -> Option<&'static Entry> {
+    let mut played = played.to_vec();
+    (0..8).find_map(|_| {
+        let e = pick(kind, energy, genre, seed, &played)?;
+        played.push(e.name);
+        e.repeat.then_some(e)
+    })
+}
+
+/// The most looks one section is given: a loop held is a section with no end.
+const LOOKS: usize = 32;
 
 fn seed_of(track: Option<&str>, i: usize) -> u64 {
     let mut h = DefaultHasher::new();
@@ -142,6 +164,23 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
         };
         if entry.repeat {
             out.push(planned(entry, start, transition));
+            // A long section does not hold one look: another that suits it
+            // takes over on each phrase, while there is half a phrase to run.
+            let holds = kind.holds();
+            let mut at = holds;
+            let mut last = entry;
+            while at + holds / 2.0 <= beats && at < holds * LOOKS as f64 {
+                played.push(last.name);
+                let seed = seed ^ (at as u64).wrapping_mul(0x9E37_79B9);
+                match pick_loop(kind, energy, genre, seed, &played) {
+                    Some(next) => {
+                        out.push(planned(next, start + at * ms_a_beat, transition));
+                        last = next;
+                    }
+                    None => break,
+                }
+                at += holds;
+            }
         } else {
             let len = script_beats(entry);
             let lead = (beats - len).max(0.0);
@@ -267,6 +306,33 @@ mod tests {
     use super::*;
     use crate::show::library::named;
 
+    /// **A long section changes its look on the phrase**, each by the
+    /// section's own transition, and no look follows itself; a loop held for
+    /// ever is given only so many.
+    #[test]
+    fn a_long_section_changes_its_look() {
+        let drop = |beats| SongMap {
+            sections: vec![SectionMap {
+                kind: "drop".into(),
+                beat: 0.0,
+                beats: Some(beats),
+                energy: None,
+                transition: None,
+            }],
+            first_beat_ms: 0.0,
+            ..house()
+        };
+        let plan = arrange(&drop(128.0)).unwrap();
+        let at: Vec<When> = plan.iter().map(|p| p.when).collect();
+        assert_eq!(
+            at,
+            [0.0, 15_000.0, 30_000.0, 45_000.0].map(|ms| When::At { ms })
+        );
+        assert!(plan.iter().all(|p| p.transition == Transition::Hit));
+        assert!(plan.windows(2).all(|w| w[0].name != w[1].name));
+        assert_eq!(arrange(&drop(4096.0)).unwrap().len(), LOOKS);
+    }
+
     /// A 128 BPM house track: a beat is 468.75 ms. Intro 32 bars, build 16,
     /// drop 32, breakdown 16, build 8, drop 32, outro 16.
     fn house() -> SongMap {
@@ -309,13 +375,15 @@ mod tests {
     #[test]
     fn a_track_is_scheduled_on_its_sections() {
         let plan = arrange(&house()).unwrap();
-        let drops: Vec<&Planned> = plan
+        let hits: Vec<f64> = plan
             .iter()
             .filter(|p| p.transition == Transition::Hit)
+            .map(|p| (start(p) - 1_000_000.0) / (4.0 * 468.75))
             .collect();
-        assert_eq!(drops.len(), 2);
-        assert_eq!(start(drops[0]), 1_000_000.0 + 48.0 * 4.0 * 468.75);
-        assert_eq!(start(drops[1]), 1_000_000.0 + 104.0 * 4.0 * 468.75);
+        for drop in [48.0, 104.0] {
+            assert!(hits.contains(&drop), "{hits:?}");
+        }
+        assert!(hits.iter().all(|bar| bar % 8.0 == 0.0), "on the phrase");
         assert_eq!(start(&plan[0]), 1_000_000.0);
         assert_eq!(plan[0].transition, Transition::Fade(4.0));
         for p in &plan {

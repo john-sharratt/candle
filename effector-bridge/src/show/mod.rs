@@ -14,6 +14,7 @@
 //! | [`transition`] | how one script hands the room to the next |
 //! | [`timeline`] | the show as data: now, interrupt, queue, at, stop — what the world keeps |
 //! | [`overlay`] | what rides on the playing script: accents, a blend's colour, the filter's trim |
+//! | [`rise`] | the room out at midnight's stroke and slowly back |
 //! | [`react`] | the DJ's hands at the controller, as changes of the timeline |
 //! | [`conductor`] | a timeline drawn on the room: what every light shows at an instant |
 //! | [`palette`] | a track's key as its colours |
@@ -40,6 +41,7 @@ pub mod plan;
 pub mod player;
 pub mod react;
 pub mod render;
+pub mod rise;
 pub mod score;
 pub mod stage;
 pub mod timeline;

@@ -66,6 +66,7 @@ mod tests {
             angle: 0.0,
             depth: 0.0,
             run: run.into(),
+            at: [0.0, 0.0],
         };
         let lights = [light("a"), light("b"), light("c")];
         let (red, blue) = (Glow::hue(0.0), Glow::hue(240.0));

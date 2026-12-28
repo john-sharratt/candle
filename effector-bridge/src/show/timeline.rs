@@ -15,6 +15,7 @@ use super::conductor::When;
 use super::light::Light;
 use super::overlay::{place, prune_overlays, prune_trims, set_trim, showing, stale, Overlay, Trim};
 use super::render::{steps, STEP};
+use super::rise::Rise;
 use super::score::parse;
 use super::transition::Transition;
 
@@ -87,6 +88,9 @@ pub struct Timeline {
     overlays: Vec<Overlay>,
     #[serde(default)]
     trims: Vec<Trim>,
+    /// The room coming back from midnight's dark, while it does.
+    #[serde(default)]
+    rise: Option<Rise>,
 }
 
 impl Timeline {
@@ -100,6 +104,19 @@ impl Timeline {
 
     pub fn trims(&self) -> &[Trim] {
         &self.trims
+    }
+
+    pub fn rise(&self) -> Option<Rise> {
+        self.rise
+    }
+
+    /// Put the room out at `at`, made at `now`, and bring it back over `over`
+    /// ms; an instant gone is now.
+    pub fn go_dark(&mut self, now: f64, at: f64, over: f64) {
+        self.rise = Some(Rise {
+            start: at.max(now),
+            over: over.max(1.0),
+        });
     }
 
     /// Put `piece` — or, with none, nothing — in `slot` from `at`, made at
@@ -196,6 +213,7 @@ impl Timeline {
             self.overlay(now, now, &slot, None, false);
         }
         self.trim(now, now, 1.0, 0.0);
+        self.rise = None;
         self.insert(Cue {
             piece: None,
             start: now,
@@ -266,6 +284,7 @@ impl Timeline {
         }
         prune_overlays(&mut self.overlays, t);
         prune_trims(&mut self.trims, t);
+        self.rise = self.rise.filter(|r| !r.done(t));
     }
 
     /// The script playing at `t`, by name; `None` before the first and once
@@ -323,7 +342,7 @@ mod tests {
         assert_eq!((p.tempo, p.len_ms), (120.0, 2_000.0));
         assert_eq!(
             Piece::of("x", "1 bar: sparkle", &square()).unwrap_err(),
-            "x: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, black, hit, handback or white"
+            "x: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, meet, orbit, half, wave, ripple, twinkle, fill, breathe, spectrum, strobe, black, hit, handback or white"
         );
         assert!(Piece::of("x", "1 bar: wash red on the attic", &square())
             .unwrap_err()

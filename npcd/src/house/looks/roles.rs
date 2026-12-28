@@ -50,6 +50,7 @@ pub mod tests {
                 angle: 0.0,
                 depth: 0.0,
                 run: run.into(),
+                at: [0.0, 0.0],
             },
             spot: id.into(),
             at,

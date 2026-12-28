@@ -65,6 +65,7 @@ fn room() -> (Vec<SimBulb>, Vec<Placed>, SigningKey) {
                 angle: i as f64 * 60.0,
                 depth: (i % 3) as f64 / 2.0,
                 run: ["lounge", "desk", "kitchen"][i % 3].into(),
+                at: [0.0, 0.0],
             },
             address: b.addr().to_string(),
         })

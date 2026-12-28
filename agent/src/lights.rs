@@ -342,6 +342,7 @@ mod tests {
                 angle: 0.0,
                 depth: 0.0,
                 run: "a".into(),
+                at: [0.0, 0.0],
             },
             address: sim.addr().to_string(),
         }];
@@ -406,7 +407,8 @@ mod tests {
         assert_eq!(
             v,
             json!({ "show": { "world": "moon", "version": 7, "lights": [],
-                              "timeline": { "cues": [] }, "before": null } })
+                              "timeline": { "cues": [], "overlays": [], "trims": [], "rise": null },
+                              "before": null } })
         );
         assert_eq!(serde_json::from_value::<LightsCall>(v).unwrap(), call(None));
         assert_eq!(lights_key("moon"), "lights/moon");

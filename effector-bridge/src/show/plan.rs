@@ -165,6 +165,7 @@ pub fn room(file: &str, json: &str) -> Result<Room, String> {
                 angle: bearing(mid, (s.at[0], s.at[1])),
                 depth: (s.at[1] - near) / span,
                 run: s.track.clone(),
+                at: [s.at[0] - mid.0, s.at[1] - mid.1],
             },
             spot: s.id.clone(),
             at: (s.at[0], s.at[1]),
@@ -211,6 +212,7 @@ mod tests {
         let depths: Vec<f64> = l.iter().map(|x| x.depth).collect();
         assert_eq!(depths, [0.0, 1.0, 0.0, 1.0]);
         assert_eq!(l[2].run, "desk");
+        assert_eq!(l[0].at, [300.0, -300.0], "from their middle");
     }
 
     /// **The room is its lit spots with their aims, its spots with no bulb,

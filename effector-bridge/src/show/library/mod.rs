@@ -29,6 +29,14 @@ pub enum Section {
     Outro,
     /// Music with no sections known: what the room is in.
     Ambient,
+    /// A voice over the beat.
+    Vocal,
+    /// A voice with no beat under it.
+    Acapella,
+    /// Instruments with no beat under them.
+    Still,
+    /// A drop that is all bass and nothing bright over it.
+    Dark,
 }
 
 impl Section {
@@ -46,6 +54,10 @@ impl Section {
             "bridge" => Section::Bridge,
             "outro" => Section::Outro,
             "ambient" => Section::Ambient,
+            "vocal" => Section::Vocal,
+            "acapella" => Section::Acapella,
+            "still" => Section::Still,
+            "dark" => Section::Dark,
             _ => return None,
         })
     }
@@ -63,6 +75,19 @@ impl Section {
             Section::Bridge => 0.5,
             Section::Outro => 0.3,
             Section::Ambient => 0.3,
+            Section::Vocal => 0.55,
+            Section::Acapella => 0.25,
+            Section::Still => 0.25,
+            Section::Dark => 0.85,
+        }
+    }
+
+    /// How many beats a look of a section holds before another takes over:
+    /// the harder it hits, the sooner.
+    pub fn holds(self) -> f64 {
+        match self {
+            Section::Drop | Section::Dark | Section::Chorus => 32.0,
+            _ => 64.0,
         }
     }
 }
@@ -173,7 +198,9 @@ impl Entry {
             0.0
         };
         let genre_fit = match (genre, self.genres.is_empty()) {
-            (_, true) => 0.5,
+            // Slow R&B keeps to the looks written for it where it has any.
+            (Some(Genre::Rnb), true) => 0.5,
+            (_, true) => 0.9,
             (Some(g), false) if self.genres.contains(&g) => 1.0,
             _ => 0.0,
         };
@@ -224,6 +251,8 @@ pub fn named(name: &str) -> Option<&'static Entry> {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::TAU;
+
     use super::*;
     use crate::proto::wiz::Pilot;
     use crate::show::colour::Glow;
@@ -247,6 +276,10 @@ mod tests {
                 angle: i as f64 * 360.0 / 13.0,
                 depth: (i % 5) as f64 / 4.0,
                 run: run.to_string(),
+                at: {
+                    let (sin, cos) = (i as f64 * TAU / 13.0).sin_cos();
+                    [500.0 * sin, -500.0 * cos]
+                },
             })
             .collect()
     }
@@ -342,7 +375,8 @@ mod tests {
     fn the_library_covers_every_section_and_genre() {
         use Section::*;
         for s in [
-            Intro, Verse, Pre, Chorus, Build, Drop, Breakdown, Bridge, Outro, Ambient,
+            Intro, Verse, Pre, Chorus, Build, Drop, Breakdown, Bridge, Outro, Ambient, Vocal,
+            Acapella, Still, Dark,
         ] {
             assert!(
                 catalog::ALL.iter().any(|e| e.sections.contains(&s)),

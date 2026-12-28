@@ -311,7 +311,16 @@ pub const LIGHTS_PLAY: Tool = Tool {
                   turn 4, `from` degrees, `back` anticlockwise, `accel` doubling each bar); \
                   `counter C`, two beams each way, C and its complement (`width`, `turn`); \
                   `tide C` from the glass to the far end and back (`width` 0.2, `over` beats \
-                  4); `call C C …`, the tracks lit in turn (`every` beats 1); `meet C C`, two zones crossing the tracks through each other (`over` beats 4); `spectrum` \
+                  4); `call C C …`, the tracks lit in turn (`every` beats 1); `meet C C`, two zones crossing the tracks through each other (`over` beats 4); \
+                  `orbit C`, comets running light to light round the house (`turn` beats a lap 4, \
+                  `count` 1, `width` the tail's share of the lap 0.3, `back`, `accel`); `half C [C]`, \
+                  half the house lit and the other dark (`from` degrees the lit side is toward, 90; \
+                  `every` beats they change over; `turn` beats the line between them turns in); \
+                  `wave C`, a front crossing the floor (`from` degrees it heads for, `width` 0.3, \
+                  `over` beats 4); `ripple C`, a ring from the middle out, `back` inward (`width`, \
+                  `over`); `twinkle C`, lights glinting by themselves (`share` 0.25, `every` beats \
+                  1); `fill C`, the house filling a light at a time across the phrase, `back` \
+                  emptying; `breathe C`, every light swelling and falling (`over` beats 8); `spectrum` \
                   (`turn`); `strobe C` (`every` 1/4); `black`; `hit`, every light full white at \
                   once; `handback`, the lights given back in turn. Any layer takes `@L` \
                   brightness 0–1 or `@A>B` across the phrase, `kick K` (full on each beat's \

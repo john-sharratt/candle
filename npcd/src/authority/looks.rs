@@ -500,6 +500,7 @@ mod tests {
             angle: 0.0,
             depth: 0.0,
             run: "a".into(),
+            at: [0.0, 0.0],
         }]
     }
 

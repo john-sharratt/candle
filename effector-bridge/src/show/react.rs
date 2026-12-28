@@ -14,6 +14,7 @@
 //! | fires a hot cue | a white accent on that deck's side |
 //! | brings a deck up across a blend | the incoming track's colour rises on its side with its fader |
 //! | loads the next track | its colour, faint, on its deck's side |
+//! | sees the new year in | every light out at the stroke, and slowly back |
 //!
 //! A deck's **side** is one of the room's tracks: decks 1 and 3 the first
 //! by name, 2 and 4 the second — as the crossfader puts them left and right.
@@ -73,6 +74,8 @@ pub enum Act {
         #[serde(default)]
         key: Option<String>,
     },
+    /// Midnight: the room out at the stroke and back over `over_ms`.
+    Midnight { over_ms: f64 },
     /// A track loaded on `deck` and not yet up, in its `key`; `loaded:
     /// false` when it is up or gone.
     Hint {
@@ -278,6 +281,13 @@ fn act(
             t.trim(now, at, level, white);
             Ok(format!(
                 "the filter at {amount:.2}: the room at {level:.2}, {white:.2} white"
+            ))
+        }
+        Act::Midnight { over_ms } => {
+            t.go_dark(now, at, *over_ms);
+            let minutes = over_ms / 60_000.0;
+            Ok(format!(
+                "midnight: every light out, back over {minutes} min"
             ))
         }
         Act::HotCue { deck } => {

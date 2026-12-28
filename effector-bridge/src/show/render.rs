@@ -9,10 +9,14 @@ use super::colour::{Glow, FAINTEST};
 use super::light::Light;
 use super::pattern::call::{call, runs};
 use super::pattern::counter::counter;
+use super::pattern::half::half;
+use super::pattern::lap::{fill, orbit, Comets};
 use super::pattern::meet::meet;
 use super::pattern::rotation::{beams, Beam};
 use super::pattern::spectrum::spectrum;
 use super::pattern::tide::tide;
+use super::pattern::twinkle::{breath, twinkle};
+use super::pattern::wave::{ripple, wave};
 use super::score::{Kind, Layer, Phrase, Score};
 
 /// How often the room is drawn, in beats: on the sixteenths.
@@ -203,6 +207,42 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
         Kind::Tide { width, over } => tide(lights, colour, *width, *over, b),
         Kind::Call { colours, every } => call(lights, colours, (b / every).floor() as usize),
         Kind::Meet { other, over } => meet(lights, colour, *other, *over, b),
+        Kind::Orbit {
+            turn,
+            count,
+            tail,
+            back,
+            accel,
+        } => {
+            let laps = if *accel {
+                accel_turns(*turn, b)
+            } else {
+                b / turn
+            };
+            let comets = Comets {
+                colour,
+                count: *count,
+                tail: *tail,
+                dir: if *back { -1.0 } else { 1.0 },
+            };
+            orbit(lights, comets, laps)
+        }
+        Kind::Half {
+            other,
+            from,
+            every,
+            turn,
+        } => {
+            let swapped = every.is_some_and(|e| ((b / e).floor() as u64) % 2 == 1);
+            let turned = turn.map_or(0.0, |t| 360.0 * b / t);
+            let bearing = from + turned + if swapped { 180.0 } else { 0.0 };
+            half(lights, if swapped { *other } else { colour }, bearing)
+        }
+        Kind::Wave { from, width, over } => wave(lights, colour, *from, *width, *over, b),
+        Kind::Ripple { width, over, back } => ripple(lights, colour, *back, *width, *over, b),
+        Kind::Twinkle { share, every } => twinkle(lights, colour, *share, *every, b),
+        Kind::Fill { back } => fill(lights, colour, *back, t),
+        Kind::Breathe { over } => vec![colour.times(breath(*over, b)); n],
         Kind::Spectrum { turn } => spectrum(lights, *turn, b),
         Kind::Strobe { every } => {
             let on = ((b / every).floor() as u64).is_multiple_of(2);
@@ -510,6 +550,42 @@ mod tests {
                 level: 0.125
             }
         );
+    }
+
+    /// **Half the house is lit and the halves change over**, in the second
+    /// colour, and a turning line sweeps every light round.
+    #[test]
+    fn the_halves_change_over() {
+        let f = frames("2 bars: half red blue every 4");
+        let (red, blue) = (Some(Glow::hue(0.0).pilot()), Some(Glow::hue(228.0).pilot()));
+        let d = Some(BLACK);
+        assert_eq!(f[0].lights, [red, red, d, d], "the east");
+        assert_eq!(f[16].lights, [d, d, blue, blue], "the west");
+        let f = frames("1 bar: half red turn 4");
+        assert_eq!(f[4].lights, [d, red, red, d], "the south, a beat on");
+        assert_eq!(f[8].lights, [d, d, red, red]);
+    }
+
+    /// **The new layers are read with what they take and refused what they do
+    /// not.**
+    #[test]
+    fn the_floor_layers_are_read() {
+        let f = frames(
+            "1 bar: orbit red width .2 turn 4\n1 bar: fill white\n1 bar: breathe red over 4",
+        );
+        let red = Some(Glow::hue(0.0).pilot());
+        assert_eq!((f[0].lights[0], f[4].lights[1]), (red, red));
+        assert_eq!(f[31].lights, vec![white(); 4], "filled");
+        assert_eq!(f[40].lights, vec![red; 4], "the breath full");
+        for bad in [
+            "orbit red count 1.5",
+            "half",
+            "wave",
+            "twinkle red share 0",
+            "fill red over 2",
+        ] {
+            assert!(parse(&format!("1 bar: {bad}")).is_err(), "{bad}");
+        }
     }
 
     /// **A counter-rotation turns the colour's hue and its complement**, at

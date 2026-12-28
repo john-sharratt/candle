@@ -30,6 +30,13 @@
 //! | `tide <colour>` | a crest from the glass to the far end and back; `width` of the room's depth (0.2), `over` beats each way (4) |
 //! | `call <colour> <colour> …` | the tracks lit in turn, each its own colour; `every` beats a turn (1) |
 //! | `meet <colour> <colour>` | two zones of light, one from the first track and one from the last, passing through each other and back, white where they lie over each other and dark where neither is; `over` beats each way (4) |
+//! | `orbit <colour>` | comets running light to light round the house, as far apart in time as the lights are on the floor; `turn` beats a lap (4), `count` of them (1), `width` the tail's share of the lap (0.3), `back`, `accel` |
+//! | `half <colour> [<colour>]` | the half of the house toward `from` degrees (90, the east) lit, the other dark; `every` beats it changes sides, in the second colour if there is one, and with `turn` the line between them turns, once in so many beats |
+//! | `wave <colour>` | a front of light crossing the floor toward `from` degrees (90), dark before and behind it; `width` of the way (0.3), `over` beats a crossing (4) |
+//! | `ripple <colour>` | a ring of light from the middle of the house out, or `back`, from its edges in; `width` (0.35), `over` (4) |
+//! | `twinkle <colour>` | lights glinting by themselves and dying away; `share` of them at once (0.25), `every` beats (1) |
+//! | `fill <colour>` | the house filling a light at a time round the loop across the phrase, or `back`, emptying |
+//! | `breathe <colour>` | every light swelling and falling; `over` beats a breath (8) |
 //! | `spectrum` | the colour wheel laid round the room, turning; `turn` (4) |
 //! | `strobe <colour>` | the colour and black in turn; `every` beats (1/4) |
 //! | `black` | nothing |
@@ -112,6 +119,43 @@ pub enum Kind {
     /// Two zones crossing the tracks, `one` the layer's colour.
     Meet {
         other: Glow,
+        over: f64,
+    },
+    /// Comets running the lap of the house.
+    Orbit {
+        turn: f64,
+        count: usize,
+        tail: f64,
+        back: bool,
+        accel: bool,
+    },
+    /// The half of the house toward `from` lit.
+    Half {
+        other: Glow,
+        from: f64,
+        every: Option<f64>,
+        turn: Option<f64>,
+    },
+    /// A front crossing the floor toward `from`.
+    Wave {
+        from: f64,
+        width: f64,
+        over: f64,
+    },
+    Ripple {
+        width: f64,
+        over: f64,
+        back: bool,
+    },
+    Twinkle {
+        share: f64,
+        every: f64,
+    },
+    /// The lap filling light by light across the phrase.
+    Fill {
+        back: bool,
+    },
+    Breathe {
         over: f64,
     },
     Spectrum {
@@ -250,7 +294,7 @@ fn layer(text: &str) -> Result<Layer, String> {
                 let n = it.next().and_then(|n| n.parse().ok()).filter(|n| *n > 0);
                 l.zone = Some(n.ok_or("`zone` is followed by no number from 1")?);
             }
-            "width" | "turn" | "from" | "over" | "every" | "kick" => {
+            "width" | "turn" | "from" | "over" | "every" | "kick" | "count" | "share" => {
                 let v = it
                     .next()
                     .and_then(number)
@@ -279,6 +323,13 @@ fn layer(text: &str) -> Result<Layer, String> {
         "tide" => &["width", "over", "kick"],
         "call" => &["every", "kick"],
         "meet" => &["over", "kick"],
+        "orbit" => &["turn", "count", "width", "kick", "back", "accel"],
+        "half" => &["from", "every", "turn", "kick"],
+        "wave" => &["from", "width", "over", "kick"],
+        "ripple" => &["width", "over", "kick", "back"],
+        "twinkle" => &["share", "every", "kick"],
+        "fill" => &["kick", "back"],
+        "breathe" => &["over", "kick"],
         "spectrum" => &["turn", "kick"],
         "strobe" => &["every"],
         _ => &["kick"],
@@ -307,7 +358,71 @@ fn layer(text: &str) -> Result<Layer, String> {
             .then_some(v)
             .ok_or_else(|| format!("`{key}` must be more than 0"))
     };
+    let given = |key: &str| named.iter().any(|(k, _)| *k == key);
     let kind = match name {
+        "orbit" => {
+            one_colour(&mut l)?;
+            let count = positive("count", 1.0)?;
+            if count.fract() != 0.0 {
+                return Err("`count` must be a whole number".into());
+            }
+            Kind::Orbit {
+                turn: positive("turn", 4.0)?,
+                count: count as usize,
+                tail: positive("width", 0.3)?,
+                back: flags.contains(&"back"),
+                accel: flags.contains(&"accel"),
+            }
+        }
+        "half" => {
+            let (one, other) = match colours.as_slice() {
+                [one] => (*one, one.from),
+                [one, other] => (*one, other.from),
+                _ => return Err("`half` takes one colour or two".into()),
+            };
+            l.colour = one;
+            Kind::Half {
+                other,
+                from: get("from", 90.0),
+                every: given("every").then(|| positive("every", 4.0)).transpose()?,
+                turn: given("turn").then(|| positive("turn", 4.0)).transpose()?,
+            }
+        }
+        "wave" => {
+            one_colour(&mut l)?;
+            Kind::Wave {
+                from: get("from", 90.0),
+                width: positive("width", 0.3)?,
+                over: positive("over", 4.0)?,
+            }
+        }
+        "ripple" => {
+            one_colour(&mut l)?;
+            Kind::Ripple {
+                width: positive("width", 0.35)?,
+                over: positive("over", 4.0)?,
+                back: flags.contains(&"back"),
+            }
+        }
+        "twinkle" => {
+            one_colour(&mut l)?;
+            Kind::Twinkle {
+                share: positive("share", 0.25)?,
+                every: positive("every", 1.0)?,
+            }
+        }
+        "fill" => {
+            one_colour(&mut l)?;
+            Kind::Fill {
+                back: flags.contains(&"back"),
+            }
+        }
+        "breathe" => {
+            one_colour(&mut l)?;
+            Kind::Breathe {
+                over: positive("over", 8.0)?,
+            }
+        }
         "wash" => {
             one_colour(&mut l)?;
             Kind::Wash
@@ -377,8 +492,8 @@ fn layer(text: &str) -> Result<Layer, String> {
         "handback" => Kind::Handback,
         other => {
             return Err(format!(
-                "`{other}` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, \
-                 black, hit, handback or white"
+                "`{other}` is no layer: wash, beam, counter, tide, call, meet, orbit, half, wave, \
+                 ripple, twinkle, fill, breathe, spectrum, strobe, black, hit, handback or white"
             ))
         }
     };
@@ -559,7 +674,7 @@ mod tests {
         let fault = |s: &str| parse(s).unwrap_err();
         assert_eq!(
             fault("4 bars: wash red\n2 bars: sparkle red"),
-            "line 2: `sparkle` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, \
+            "line 2: `sparkle` is no layer: wash, beam, counter, tide, call, meet, orbit, half, wave, ripple, twinkle, fill, breathe, spectrum, strobe, \
              black, hit, handback or white"
         );
         assert_eq!(

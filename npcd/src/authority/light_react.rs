@@ -153,6 +153,7 @@ mod tests {
                 angle: f64::from(i) * 90.0,
                 depth: f64::from(i) / 4.0,
                 run: if i < 2 { "desk" } else { "lounge" }.into(),
+                at: [0.0, 0.0],
             })
             .collect()
     }

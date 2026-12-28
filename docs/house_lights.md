@@ -388,6 +388,17 @@ Every pattern is drawn on the room's own geometry (§3):
 - **Call and response** between the desk track and the lounge track.
 - **Targets**: the table, the pillar, the decks lit on their own (the DJ's hands are under spots 5
   and 6).
+- **Laps** (`orbit`, `fill`): comets running light to light round the house, placed by the distance
+  between the lights on the floor. The desk track points away from the middle, so its four lights
+  share a bearing and a beam lights them together; a comet runs down them one by one, crosses to the
+  lounge, and comes back through the entrance and the kitchen.
+- **Halves** (`half`): one side of the house lit and the other dark. The line between them lies in
+  the widest gap between lights that leaves a third of them on each side, so it parts the kitchen and
+  the entrance from the desks and the lounge and cuts no track; the halves change over, or the line
+  turns round the house.
+- **Waves** (`wave`, `ripple`): a front crossing the floor along any bearing, and a ring opening
+  from the middle or closing on it, dark before and behind.
+- **Lights by themselves** (`twinkle`, `breathe`), for music with no beat to hit.
 - **The whole room**, once the kitchen and entrance are WiZ bulbs: thirteen lights, the loop
   widened through the kitchen and past the bench, so a beam crosses the room instead of circling
   half of it; the kitchen trio and the bench pair are a third and fourth run for call and response,
@@ -485,6 +496,11 @@ sixteenth note** and sent early by the lag like everything else: at club tempos 
 about the bulb's lag, so a bass brought back on the downbeat lands its hit on the downbeat, and no
 reaction waits more than a sixteenth.
 
+**Midnight** (`show::rise`, `zenj::lights::midnight`): as the new year drops every light goes out,
+whatever plays, and the room comes back to the brightness its script draws over fifteen minutes,
+slowly at first. `zenj` says it a second ahead, for the stroke itself, so it lands with the drop. It
+goes by the night's clock, so a rehearsal has it too; stopping the show ends it.
+
 ### 6.7 Where the music comes from
 
 Following the music has two sources, and the service always knows which it has:
@@ -532,8 +548,8 @@ with the plan.
 ### 6.9 Shows: the score, the library and the conductor
 
 A show is written in the show's dialect (`effector_bridge::show::score`): a phrase a line — its
-length, a colon, and layers joined by `+` (`beam`, `counter`, `tide`, `call`, `meet`, `spectrum`,
-`strobe`, `wash`, `black`, `hit`, `handback`, and `white <kelvin>`, the bulb's own white the looks
+length, a colon, and layers joined by `+` (`beam`, `counter`, `tide`, `call`, `meet`, `orbit`,
+`half`, `wave`, `ripple`, `twinkle`, `fill`, `breathe`, `spectrum`, `strobe`, `wash`, `black`, `hit`, `handback`, and `white <kelvin>`, the bulb's own white the looks
 are drawn with), each with its brightness, kick, and the track it alone draws on: by name (`on
 lounge`), or by its place among the room's (`zone 2`, counted round again where there are fewer),
 which is how a library script written for no one room gives each part of it its own. It is
@@ -543,7 +559,7 @@ what happens. A show changes without a deploy: the score travels in the request.
 
 **The library** (`show::library`) is the set of scores the house plays without being written
 one: each a named script for a section of a song — `intro`, `verse`, `pre`, `chorus`, `build`,
-`drop`, `breakdown`, `bridge`, `outro`, `ambient` — with the energies and genres it suits, its
+`drop`, `breakdown`, `bridge`, `outro`, `ambient`, `vocal`, `acapella`, `still`, `dark` — with the energies and genres it suits, its
 length in bars and whether it loops. A script's colours are the palette's (`{a}`, `{b}`, `{c}`),
 filled from the track's key round the colour wheel and its energy, so one script serves every
 key. The rules it is written to, from how lighting designers light a set:
@@ -562,6 +578,11 @@ key. The rules it is written to, from how lighting designers light a set:
 - **The zones cross** (`meet`): two zones of colour slide track to track through each other, add
   where they lie over each other and turn white there, so the crossing is the bright moment of the
   look and what neither is on stays dark.
+- **Each moment its own light**: a voice over the beat has one part of the house or one half; a
+  voice alone a single warm part and black round it; instruments with no beat glints, breaths and
+  slow fronts, never a flash; a drop that is all bass deep red or blue slamming in a black house.
+- **No look holds a long section**: another takes over every 8 bars of a drop or a chorus and every
+  16 of anything else, by the section's own transition.
 
 Tempos and phrase lengths the arrangements expect, by genre: house and tech house 120–128 BPM,
 techno 125–140, trance 136–140, drum and bass 170–175, dubstep and halftime 140 (felt at 70),
@@ -616,7 +637,8 @@ the music are kept with the show, so following carries on across a restart too.
 answers at once with the music's feed (`zenj::lights::feed`): the track on air, whoever mixes, which
 is the one the room hears when a person fades the master out and leaves it running — its live tempo,
 its first beat on the house's clock, its key, a genre from its tags, its phrase map, a
-high-energy track's chorus as its drop — or, with no deck on air, the room's mood as heard
+high-energy track's chorus as its drop, and each phrase cut into its moments (`zenj::lights::moments`), four bars at a time, where a voice
+comes in or the bass goes from under it — or, with no deck on air, the room's mood as heard
 (`zenj::room::listen`: loudness, low end and how strongly it beats over eight seconds, its tempo
 from the low end's onsets), or silence. Any track rekordbox holds is lit, ZenJ's library or not
 (`docs/zenj.md` §4.2). A track is arranged when it is new or has moved on its grid — a jump, the

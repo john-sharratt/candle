@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::light::Light;
 use super::overlay::{add, showing_by, trim_at, Overlay, Trim};
 use super::render::{steps, Cell, Step, STEP};
+use super::rise::Rise;
 use super::score::{parse, Score};
 use super::timeline::{Cue, Timeline};
 
@@ -159,6 +160,7 @@ pub struct Conductor {
     cues: Vec<Drawn>,
     overlays: Vec<DrawnOverlay>,
     trims: Vec<Trim>,
+    rise: Option<Rise>,
 }
 
 impl Conductor {
@@ -203,6 +205,7 @@ impl Conductor {
             cues,
             overlays,
             trims: timeline.trims().to_vec(),
+            rise: timeline.rise(),
         })
     }
 
@@ -249,6 +252,11 @@ impl Conductor {
             if !trim.is_none() {
                 for c in &mut cells {
                     *c = trim.apply_cell(*c);
+                }
+            }
+            if let Some(rise) = self.rise {
+                for c in &mut cells {
+                    *c = rise.apply(*c, t);
                 }
             }
         }
@@ -346,6 +354,37 @@ mod tests {
         assert!(flash.key.is_some());
         assert_eq!(at(&c, 3_200.0), RED);
         assert!(c.frame(3_200.0).unwrap().key.is_none());
+    }
+
+    /// **At midnight's stroke the room is dark whatever plays**, and it comes
+    /// back to the script; a stop ends it.
+    #[test]
+    fn the_room_goes_dark_and_comes_back() {
+        let mut t = Timeline::default();
+        let red = ask(
+            "red",
+            "1 bar: wash red",
+            When::At { ms: 0.0 },
+            Transition::Cut,
+        );
+        t.ask(
+            0.0,
+            &Planned {
+                repeat: true,
+                ..red
+            },
+            &square(),
+        )
+        .unwrap();
+        t.go_dark(0.0, 1_000.0, 900_000.0);
+        let c = Conductor::draw(&t, &square(), &mut Drawings::default()).unwrap();
+        let at = |ms| c.frame(ms).unwrap().cells[0];
+        assert_eq!(at(900.0), RED);
+        assert_eq!(at(1_000.0), Cell::Glow(Glow::DARK));
+        assert_eq!(at(226_000.0), RED.times(0.125));
+        assert_eq!(at(901_000.0), RED);
+        t.stop(2_000.0, Transition::Cut);
+        assert_eq!(t.rise(), None);
     }
 
     /// **An overlay rides on the playing script and the trim on both; with

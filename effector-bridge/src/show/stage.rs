@@ -619,6 +619,7 @@ mod tests {
                     angle: i as f64 * 360.0 / n as f64,
                     depth: i as f64 / n as f64,
                     run: if i % 2 == 0 { "a".into() } else { "b".into() },
+                    at: [0.0, 0.0],
                 },
                 address: b.addr().to_string(),
             })

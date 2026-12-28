@@ -655,6 +655,7 @@ mod tests {
                 angle: f64::from(i) * 90.0,
                 depth: f64::from(i) / 4.0,
                 run: "lounge".into(),
+                at: [0.0, 0.0],
             })
             .collect()
     }
@@ -677,7 +678,7 @@ mod tests {
         assert!(!once.repeat);
         assert_eq!(
             play_ask(&args(json!({"score": "4 bars: sparkle"}))).unwrap_err(),
-            "The score is wrong: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, meet, spectrum, strobe, black, hit, handback or white"
+            "The score is wrong: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, meet, orbit, half, wave, ripple, twinkle, fill, breathe, spectrum, strobe, black, hit, handback or white"
         );
         assert!(play_ask(&args(json!({"script": "nope"})))
             .unwrap_err()

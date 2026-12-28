@@ -121,21 +121,31 @@ mod tests {
         t.cues().iter().any(|c| (c.start - ms).abs() < 1e-6)
     }
 
-    /// **A tempo eased is no new look**: the drop goes on from its own first
-    /// beat at the new tempo, its hit long past, and the outro moves with it.
+    /// **A tempo eased is no new look**: the drop's look goes on from its own
+    /// first beat at the new tempo, its hit past, and the looks and the outro
+    /// after it move with it.
     #[test]
     fn a_tempo_eased_is_no_new_look() {
         let mut t = Timeline::default();
         let (was, now) = (map(120.0, "a"), map(125.0, "a"));
         light(&mut t, &was, None, 60_000.0, &square()).unwrap();
         let (name, first, _) = playing(&t);
-        assert_eq!(first, 82_000.0, "36 beats of 500 ms before");
+        assert_eq!(first, 98_000.0, "4 beats of 500 ms before");
         light(&mut t, &now, Some(&was), 100_000.0, &square()).unwrap();
         let (after, first, how) = playing(&t);
         assert_eq!((after, how), (name, Transition::Hit));
-        assert!((first - 82_720.0).abs() < 1e-6, "36 beats of 480 ms before");
-        let drops = t.cues().iter().filter(|c| c.transition == Transition::Hit);
-        assert_eq!(drops.count(), 1, "one hit, once");
+        assert!((first - 98_080.0).abs() < 1e-6, "4 beats of 480 ms before");
+        let hits: Vec<f64> = t
+            .cues()
+            .iter()
+            .filter(|c| c.transition == Transition::Hit && c.start > 90_000.0)
+            .map(|c| c.start.round())
+            .collect();
+        assert_eq!(
+            hits,
+            [98_080.0, 113_440.0, 128_800.0],
+            "a hit a phrase, once"
+        );
         assert!(begins(&t, 144_160.0), "the outro moves with it");
     }
 
@@ -168,7 +178,7 @@ mod tests {
         light(&mut t, &map(120.0, "b"), Some(&was), 100_200.0, &square()).unwrap();
         let c = &t.cues()[t.current(100_200.0).unwrap()];
         assert_eq!((c.start, c.transition), (100_000.0, Transition::Hit));
-        assert_eq!(t.cues()[t.current(99_999.0).unwrap()].start, 82_000.0);
+        assert_eq!(t.cues()[t.current(99_999.0).unwrap()].start, 98_000.0);
     }
 
     /// **A track not yet begun waits for its first beat.**
