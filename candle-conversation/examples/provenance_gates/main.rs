@@ -57,6 +57,8 @@
 //! - **Logits from stored keys** (`qk-bench`): forward attention's logits on
 //!   the host decoded to floats and read directly from the stored codes,
 //!   timed on the same keys and compared.
+//! - **K pages** (`kstrip-bench`): what reading, decoding and quantizing the
+//!   sections' keys for phase 3 costs, each step timed alone.
 //! - **Hit maps** (`hit-map`): a captured question against its answer file's
 //!   best section, token by token at each signed layer, raw and phase-lock
 //!   filtered, drawn as PNGs.
@@ -108,6 +110,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     qk-bench <dir> <questions.yaml> <workspace> [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     kstrip-bench <workspace> [sections]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-grid <dir> <questions.yaml> <workspace> <out dir> <question id> [seed]
@@ -135,6 +139,7 @@ mod hit_grid;
 mod hit_map;
 mod inspect;
 mod key_reads;
+mod kstrip_bench;
 mod lock_dump;
 mod lock_gpu;
 mod lock_reverse;
@@ -371,6 +376,10 @@ fn main() -> anyhow::Result<()> {
             let workspace = Path::new(arg(&args, 3, "the workspace")?);
             let max_depth = args.get(4).map(|a| a.parse()).transpose()?;
             qk_bench::run(workspace, &dir, questions, max_depth)
+        }
+        "kstrip-bench" => {
+            let sections = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(400);
+            kstrip_bench::run(&dir, sections)
         }
         "lock-score-gpu" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);

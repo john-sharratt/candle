@@ -124,12 +124,7 @@ impl GgmlType for BlockQ2_K {
 
         for (block, x) in group_for_quantization(xs, ys) {
             //calculate scales and mins
-            let mut mins: [f32; QK_K / 16] = [0.0; QK_K / 16];
-            let mut scales: [f32; QK_K / 16] = [0.0; QK_K / 16];
-
-            for (j, x_scale_slice) in x.chunks(16).enumerate() {
-                (scales[j], mins[j]) = make_qkx1_quants(3, 5, x_scale_slice);
-            }
+            let (scales, mins) = q2_k_encode::scales_and_mins(x);
             // get max scale and max min and ensure they are >= 0.0
             let max_scale = scales.iter().fold(0.0, |max, &val| val.max(max));
             let max_min = mins.iter().fold(0.0, |max, &val| val.max(max));
@@ -156,19 +151,7 @@ impl GgmlType for BlockQ2_K {
                 block.dmin = f16::from_f32(0.0);
             }
 
-            let mut big_l: [u8; QK_K] = [0; QK_K];
-
-            for j in 0..QK_K / 16 {
-                let d = block.d.to_f32() * (block.scales[j] & 0xF) as f32;
-                if d == 0.0 {
-                    continue;
-                }
-                let dm = block.dmin.to_f32() * (block.scales[j] >> 4) as f32;
-                for ii in 0..16 {
-                    let ll = nearest_int((x[16 * j + ii] + dm) / d).clamp(0, 3);
-                    big_l[16 * j + ii] = ll as u8;
-                }
-            }
+            let big_l = q2_k_encode::codes(x, &block.scales, block.d.to_f32(), block.dmin.to_f32());
 
             for j in (0..QK_K).step_by(128) {
                 for ll in 0..32 {

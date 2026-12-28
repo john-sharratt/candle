@@ -240,8 +240,10 @@ impl SealedReader {
     }
 
     /// The records at `locs`, in `(segment, offset)` order, or `None` when any
-    /// is not yet durable. Each segment is opened once, so a timeline's
-    /// thousands of small records are not thousands of opens.
+    /// is not yet durable. Each segment is opened once and records that follow
+    /// one another in it are read together ([`runs`]), so a timeline's
+    /// thousands of small records are neither thousands of opens nor thousands
+    /// of reads.
     pub fn read_records(&self, locs: &[RecordLoc]) -> Option<Result<Vec<Record>>> {
         if !locs.iter().all(|l| self.active.is_durable(l)) {
             return None;
@@ -254,14 +256,22 @@ impl SealedReader {
         sorted.sort_by_key(|l| (l.segment, l.offset));
         let mut out = Vec::with_capacity(sorted.len());
         let mut scratch = AlignedScratch::new();
+        let mut bytes = Vec::new();
         let mut open: Option<(SegmentId, UnbufferedFile)> = None;
-        for loc in &sorted {
+        for run in runs(&sorted) {
+            let segment = run[0].segment;
             let file = match open.take() {
-                Some((segment, file)) if segment == loc.segment => file,
-                _ => UnbufferedFile::open(&segment_path(&self.dir, loc.segment), Access::ReadOnly)?,
+                Some((opened, file)) if opened == segment => file,
+                _ => UnbufferedFile::open(&segment_path(&self.dir, segment), Access::ReadOnly)?,
             };
-            out.push(read_sealed(&file, loc, &mut scratch)?);
-            open = Some((loc.segment, file));
+            read_run(&file, run, &mut bytes, &mut scratch)?;
+            let mut rest = bytes.as_slice();
+            for loc in run {
+                let (record, after) = rest.split_at(loc.record_size as usize);
+                out.push(checked(record)?);
+                rest = after;
+            }
+            open = Some((segment, file));
         }
         Ok(out)
     }
@@ -299,23 +309,61 @@ impl SealedReader {
     }
 }
 
+/// Bytes one read of a run takes at most, unless a single record is longer.
+const RUN_BYTES: u64 = 4 << 20;
+
+/// `sorted` — in `(segment, offset)` order — cut into runs of records that lie
+/// end to end in one segment, each at most [`RUN_BYTES`].
+fn runs(sorted: &[RecordLoc]) -> Vec<&[RecordLoc]> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for i in 1..=sorted.len() {
+        let follows = sorted.get(i).is_some_and(|next| {
+            let last = &sorted[i - 1];
+            next.segment == last.segment
+                && next.offset == last.offset + last.record_size
+                && next.offset + next.record_size - sorted[from].offset <= RUN_BYTES
+        });
+        if !follows {
+            out.push(&sorted[from..i]);
+            from = i;
+        }
+    }
+    out
+}
+
+/// The bytes of `run`, records end to end in `file`, into `bytes`.
+fn read_run(
+    file: &UnbufferedFile,
+    run: &[RecordLoc],
+    bytes: &mut Vec<u8>,
+    scratch: &mut AlignedScratch,
+) -> Result<()> {
+    let need = run.iter().map(|l| l.record_size as usize).sum();
+    bytes.resize(need, 0);
+    file.read_span(run[0].offset, bytes, scratch).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::UnexpectedEof {
+            PersistenceError::Truncated { need, have: 0 }
+        } else {
+            PersistenceError::Io(e)
+        }
+    })
+}
+
 /// The record at `loc` of `file`, decoded and checked by its CRC.
 fn read_sealed(
     file: &UnbufferedFile,
     loc: &RecordLoc,
     scratch: &mut AlignedScratch,
 ) -> Result<Record> {
-    let len = loc.record_size as usize;
-    let mut bytes = vec![0u8; len];
-    file.read_span(loc.offset, &mut bytes, scratch)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::UnexpectedEof {
-                PersistenceError::Truncated { need: len, have: 0 }
-            } else {
-                PersistenceError::Io(e)
-            }
-        })?;
-    let (header, payload, _) = decode_record(&bytes)?;
+    let mut bytes = Vec::new();
+    read_run(file, std::slice::from_ref(loc), &mut bytes, scratch)?;
+    checked(&bytes)
+}
+
+/// The record `bytes` hold, checked by its CRC.
+fn checked(bytes: &[u8]) -> Result<Record> {
+    let (header, payload, _) = decode_record(bytes)?;
     verify_record_crc(&header, payload)?;
     Ok(Record {
         header,
@@ -691,6 +739,64 @@ mod tests {
             .expect("nothing")
             .expect("to read")
             .is_empty());
+    }
+
+    /// **Records end to end are one run**: three that follow one another are
+    /// read together, a gap or another segment starts a run, and a run stops
+    /// short of passing [`RUN_BYTES`] — a longer record is its own.
+    #[test]
+    fn records_end_to_end_are_one_run() {
+        let at = |segment: u64, offset: u64, record_size: u64| RecordLoc {
+            segment: SegmentId(segment),
+            offset,
+            payload_len: 8,
+            record_size,
+        };
+        let lens = |locs: &[RecordLoc]| runs(locs).iter().map(|r| r.len()).collect::<Vec<_>>();
+        assert_eq!(
+            lens(&[
+                at(1, 0, 64),
+                at(1, 64, 128),
+                at(1, 192, 64),
+                at(1, 512, 64),
+                at(2, 576, 64),
+            ]),
+            [3, 1, 1]
+        );
+        assert_eq!(
+            lens(&[
+                at(1, 0, RUN_BYTES - 64),
+                at(1, RUN_BYTES - 64, 64),
+                at(1, RUN_BYTES, 2 * RUN_BYTES),
+                at(1, 3 * RUN_BYTES, 64),
+            ]),
+            [2, 1, 1]
+        );
+        assert!(runs(&[]).is_empty());
+    }
+
+    /// **A run reads back as its records**: three written end to end and one
+    /// after a gap come back each with its own stream and payload.
+    #[test]
+    fn a_run_reads_back_as_its_records() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut log = open(dir.path());
+        let locs: Vec<RecordLoc> = (0..5u64)
+            .map(|i| write(&mut log, i, &vec![i as u8; 100 + 40 * i as usize]))
+            .collect();
+        let read = log
+            .sealed_reader()
+            .read_records(&[locs[4], locs[2], locs[0], locs[1]])
+            .expect("durable")
+            .expect("read");
+        let got: Vec<(u64, Vec<u8>)> = read
+            .into_iter()
+            .map(|r| (r.header.stream_id, r.payload))
+            .collect();
+        let want: Vec<(u64, Vec<u8>)> = [0u64, 1, 2, 4]
+            .map(|i| (i, vec![i as u8; 100 + 40 * i as usize]))
+            .to_vec();
+        assert_eq!(got, want);
     }
 
     /// **A whole record reads back as the log wrote it**, header and padding

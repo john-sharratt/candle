@@ -27,6 +27,8 @@ use std::marker::PhantomData;
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 pub mod avx;
+#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+mod avx_q2k;
 pub mod decode_rows;
 mod dummy_cuda;
 mod dummy_metal;

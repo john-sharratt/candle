@@ -20,6 +20,7 @@
 //! - `q0_family`: the INT8-scaled Q0 family.
 //! - `q0_outlier`: Q0_X and the Q0_M2 and Q0_M4 mask blocks.
 //! - `q0_v_codec`: the Q0_V pattern-indexed block.
+//! - `q2_k_encode`: the scale and code searches of the Q2_K encoder.
 //! - `tests_mxfp4`: tests for the MXFP4 block.
 
 use super::utils::{
@@ -221,6 +222,7 @@ mod primitive_impls;
 mod q0_family;
 mod q0_outlier;
 mod q0_v_codec;
+mod q2_k_encode;
 #[cfg(test)]
 mod tests_mxfp4;
 

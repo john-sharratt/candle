@@ -1,9 +1,10 @@
 //! A stream's stored K/V chunk records read from the redo log without blocking
-//! the log's owner: each read as [`Conversation::read_located`] reads a record —
-//! a durable one through the sealed reader on the caller's thread, one still
-//! staged in RAM by the owner, and one compaction moved read again where the
-//! substrate names it now. What phase 3 of selection reads its keys through
-//! (`docs/provenance_selection_v2.md` §9.10).
+//! the log's owner. Durable records are read together on the caller's thread,
+//! neighbours in one read. When any cannot be read that way, each is read as
+//! [`Conversation::read_located`] reads a record: one still staged in RAM by the
+//! owner, and one compaction moved where the substrate names it now. What
+//! phase 3 of selection reads its keys through
+//! (`docs/provenance_selection_v2.md` §9.11).
 
 use super::*;
 use crate::persistence::manifest::ChunkLoc;
@@ -60,6 +61,9 @@ impl Conversation {
                 stream_id.0
             ))
         };
+        if let Some(together) = self.read_chunks_together(stream_id, &locs) {
+            return Ok(together);
+        }
         locs.into_iter()
             .map(|(i, c)| {
                 let bytes = self
@@ -74,6 +78,31 @@ impl Conversation {
                     .map_err(|e| unreadable(i, e))?;
                 let payload = ChunkPayload::decode(&bytes).map_err(|e| unreadable(i, e))?;
                 Ok((payload, c.token_count))
+            })
+            .collect()
+    }
+
+    /// The chunks at `locs`, in index order, their records read together: one
+    /// open a segment and one read a run of neighbours
+    /// ([`crate::persistence::sealed_reader::SealedReader::read_records`]).
+    /// `None` when any is not durable yet, was moved, or does not read as the
+    /// chunk it is named for: each is then read alone, which follows a record
+    /// to where it is now and says what is wrong with one that is nowhere.
+    fn read_chunks_together(
+        &self,
+        stream_id: StreamId,
+        locs: &[(u64, ChunkLoc)],
+    ) -> Option<Vec<(ChunkPayload, u64)>> {
+        let at: Vec<RecordLoc> = locs.iter().map(|(_, c)| record_loc(c)).collect();
+        let mut records = self.sealed.read_records(&at)?.ok()?;
+        records.sort_unstable_by_key(|r| r.header.chunk_index);
+        records
+            .iter()
+            .zip(locs)
+            .map(|(r, (i, c))| {
+                let named = r.header.stream_id == stream_id.0 && r.header.chunk_index == *i;
+                let payload = named.then(|| ChunkPayload::decode(&r.payload).ok())??;
+                Some((payload, c.token_count))
             })
             .collect()
     }

@@ -1243,6 +1243,20 @@ are kept in a host cache (`three_phase::kstrip_cache`, 2 GiB, least recently use
 the section's stream and its signature window's fingerprint, and staged from there for each
 launch that reads the section.
 
+Building them, over 400 sections spread through the knowledge base (854,531 tokens, 26,896
+records, 512 MiB; `provenance_gates kstrip-bench` on BlackWorld, 32 threads):
+
+- **The reads.** A section's records lie end to end, so they are read together, one open a
+  segment and one read a run (`SealedReader::read_records`): 0.29 s, against 1.41 s with an
+  open and a read a record.
+- **The quantizing.** The encoder's scale search runs eight groups of 16 values at once, each
+  group's sums in its own order, so its bytes are the portable loop's
+  (`k_quants::q2_k_encode`): 0.80 µs a row on one thread, against 5.19. Decoding the records is
+  0.52 µs a row and gathering them 0.14.
+- **The build after the read**, a section a thread: 0.69 s, against 0.76 s. It does not scale
+  with the threads, so the faster encoder shows in the processor time it takes rather than in
+  the wait.
+
 **The kernel** (`prov_forward_q2k.cu`): one launch for every (question, section) pair, the pairs
 cut into segments of at most 32 pages. A CTA takes one segment and one head; each of its warps
 takes 16 of the question's query rows and works alone.
