@@ -7,13 +7,15 @@
 //! keyed by stream, so every conversation on the card shares one arena, and each
 //! turn records who holds it, so a conversation's turns can be given up when it
 //! unloads. The substrate keeps the encoded signatures as the colder tier, so an
-//! evicted turn is rebuilt on demand rather than kept on the card.
+//! evicted turn is rebuilt on demand rather than kept on the card, and a machine
+//! with memory to spare keeps its pages on the host too, so it goes back in one copy.
 //!
 //! - `accounting`: the bytes the gallery holds and can give back.
 //! - `compaction`: packing pages toward the low end of the span.
 //! - `evict`: giving up turns by recency and keep time.
 //! - `eviction`, `keep_price`: the keep trade's rule, and its weight side's price.
 //! - `held`: who holds a turn, and which tokens and groups it holds.
+//! - `host_copy`: every uploaded turn's pages in pageable host memory.
 //! - `index_cache`: reusing a scan's index while its turns are unchanged.
 //! - `lock_score`: the phase-lock score over a pool made resident whole, the
 //!   tokens its keep keeps.
@@ -35,6 +37,7 @@ mod groups;
 mod held_merge;
 mod held_scan;
 mod holder;
+mod host_copy;
 mod index_entries;
 mod installed_codebook;
 pub(crate) mod keep_price;
@@ -94,6 +97,7 @@ use crate::persistence::streams::StreamId;
 use super::sig_v2::SIG_LAYERS;
 use dedup::Dedup;
 use eviction::{index_cache_budget, index_cache_evictions, past_keep, preloads_on, Resident};
+use host_copy::HostCopies;
 use lease::IndexLease;
 
 /// How long a cached scan index stays once no scan stores or reuses it — a
@@ -167,6 +171,9 @@ pub struct GalleryArena {
     zero_page: Mutex<Option<ArenaSlot>>,
     /// The dedup overlay: the codebook and every turn's mask.
     dedup: Dedup,
+    /// Every uploaded turn's pages in host memory, on a machine that keeps them.
+    /// Its lock is taken under `residency`, and takes nothing.
+    host: HostCopies,
     device: Device,
 }
 

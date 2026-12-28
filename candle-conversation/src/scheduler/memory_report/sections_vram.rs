@@ -87,6 +87,9 @@ pub struct GallerySection {
     pub resident_bytes: u64,
     /// Turns currently paged into the arena.
     pub resident_turns: usize,
+    /// Pageable host memory the copies of its turns' pages hold: what a turn the
+    /// card gave up goes back from. Zero on a machine that keeps none.
+    pub host_copy_bytes: u64,
 }
 
 /// Device + pool + governor view of the card.

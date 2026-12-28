@@ -18,16 +18,24 @@ pub(super) struct Held {
     pub(super) keep: Keep,
 }
 
+/// What already stands for a turn, on the card or in its host copy: the content
+/// it was made from and what it holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Standing {
+    pub(super) fingerprint: u64,
+    pub(super) held: Held,
+}
+
 impl Held {
     /// What an upload of the content `fingerprint`, read for `holder`
-    /// weighing `groups` of the tokens `keep` keeps, holds over `old`, the
-    /// entry it replaces: the wider holder, the union of the groups, and of the
+    /// weighing `groups` of the tokens `keep` keeps, holds over `old`, what
+    /// stands for the turn already: the wider holder, the union of the groups, and of the
     /// keeps while the content is unchanged — a re-seal is a new turn to its
     /// readers. A keep with no codebook (`has_book` false) to name its tokens
     /// holds them all, and says so: the turn is not held under a keep it was
     /// never reduced by.
     pub(super) fn widened(
-        old: Option<&ResidentTurn>,
+        old: Option<Standing>,
         fingerprint: u64,
         holder: Holder,
         groups: GroupSet,
@@ -40,10 +48,10 @@ impl Held {
             keep,
         };
         if let Some(old) = old {
-            held.holder = old.holder.widen(holder);
-            held.groups = old.groups.union(groups);
+            held.holder = old.held.holder.widen(holder);
+            held.groups = old.held.groups.union(groups);
             if old.fingerprint == fingerprint {
-                held.keep = old.keep.union(keep);
+                held.keep = old.held.keep.union(keep);
             }
         }
         if !has_book {

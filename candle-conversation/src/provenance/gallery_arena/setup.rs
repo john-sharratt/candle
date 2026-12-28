@@ -7,6 +7,8 @@
 //! scan reads a valid address rather than nothing. The arena reports its device
 //! for the scan kernels that read its pages.
 
+use candle::vram::total_physical_ram;
+
 use super::*;
 
 impl GalleryArena {
@@ -16,13 +18,14 @@ impl GalleryArena {
             candle::bail!("gallery arena requires a CUDA device");
         };
         let (_, total) = cuda.mem_get_info()?;
-        Self::sized_for(device, total as u64)
+        Self::sized_for(device, total as u64, total_physical_ram().unwrap_or(0))
     }
 
-    /// [`Self::new`] on a card of `total` bytes: the share its scan indices
-    /// may hold ([`index_cache_budget`]) and whether a preload fills it
-    /// ([`preloads_on`]) are both that card's.
-    pub fn sized_for(device: &Device, total: u64) -> Result<Self> {
+    /// [`Self::new`] on a card of `total` bytes in a machine of `ram`: the share
+    /// its scan indices may hold ([`index_cache_budget`]) and whether a preload
+    /// fills it ([`preloads_on`]) are that card's, and whether its turns keep a
+    /// host copy ([`host_copy::kept_on`]) is that machine's.
+    pub fn sized_for(device: &Device, total: u64, ram: u64) -> Result<Self> {
         if !matches!(device, Device::Cuda(_)) {
             candle::bail!("gallery arena requires a CUDA device");
         }
@@ -39,6 +42,7 @@ impl GalleryArena {
             born: Instant::now(),
             zero_page: Mutex::new(None),
             dedup: Dedup::new(),
+            host: HostCopies::new(host_copy::kept_on(ram)),
             index_cache_bytes: index_cache_budget(total),
             preloads: preloads_on(total),
             device: device.clone(),

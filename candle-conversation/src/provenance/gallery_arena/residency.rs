@@ -14,7 +14,9 @@ use super::*;
 impl GalleryArena {
     /// Give up the unpinned turns among `sids` — turns no scan can read any
     /// more (`docs/gallery_residency.md` §3). A pinned one stays: an in-flight
-    /// scan reads its pages. Returns the turns and page bytes freed.
+    /// scan reads its pages, and so does its host copy. A turn that goes takes its
+    /// host copy with it. Returns the turns that went, on the card or off it, and
+    /// the page bytes the card got back.
     pub fn drop_turns(&self, sids: &[StreamId]) -> (usize, u64) {
         let mut res = self.residency.lock().unwrap_or_else(|e| e.into_inner());
         let mut freed = (0usize, 0u64);
@@ -22,13 +24,14 @@ impl GalleryArena {
         for sid in sids {
             if res
                 .get(sid)
-                .is_some_and(|rt| rt.pinned == 0 && !self.leased(sid))
+                .is_some_and(|rt| rt.pinned != 0 || self.leased(sid))
             {
-                if let Some(rt) = res.remove(sid) {
-                    freed.0 += 1;
-                    freed.1 += self.run_bytes(&rt);
-                }
+                continue;
             }
+            let copied = self.host.forget(*sid);
+            let resident = res.remove(sid);
+            freed.0 += usize::from(copied || resident.is_some());
+            freed.1 += resident.map_or(0, |rt| self.run_bytes(&rt));
         }
         if freed.0 > 0 {
             self.residency_gen.fetch_add(1, Ordering::Relaxed);
@@ -36,6 +39,19 @@ impl GalleryArena {
         drop(res);
         self.dedup.forget(sids);
         freed
+    }
+
+    /// What stands for `sid` already: its pages on the card, or, given up there, its
+    /// host copy.
+    pub(super) fn standing(
+        &self,
+        res: &HashMap<StreamId, ResidentTurn>,
+        sid: StreamId,
+    ) -> Option<Standing> {
+        match res.get(&sid) {
+            Some(rt) => Some(rt.standing()),
+            None => self.host.standing(sid),
+        }
     }
 
     /// Claim and upload a turn's pages, returning the run.
@@ -46,14 +62,18 @@ impl GalleryArena {
     /// own keep rule (`evict_past_keep_locked`, run once before a scan's index build,
     /// a preload, and a single turn's miss), so
     /// reaching a refusal is the KV side having no region to spare for a gallery
-    /// that is already inside its budget. The pages hold `groups` of the
-    /// tokens `mask` keeps only.
+    /// that is already inside its budget. The pages hold `held`'s groups of the
+    /// tokens `mask` keeps only, and come from the turn's host copy where one
+    /// serves ([`Self::fill_pages`]).
     pub(super) fn alloc_and_upload(
         &self,
+        sid: StreamId,
+        fingerprint: u64,
         sigs: TurnSigs<'_>,
-        groups: GroupSet,
-        mask: &KeepMask,
+        held: Held,
+        mask: &Arc<KeepMask>,
     ) -> Result<PageRun> {
+        let groups = held.groups;
         let n_pages = pages_for(mask.kept());
         if n_pages == 0 {
             return Ok(PageRun { slots: Vec::new() });
@@ -66,8 +86,12 @@ impl GalleryArena {
         )?;
         let stride_words = slots[0].stride() / std::mem::size_of::<u64>();
         let t_host = Instant::now();
-        let host_pages = transpose_to_pages(&sigs.record_bytes(), mask, groups, stride_words);
+        let mut host_pages = vec![0u64; n_pages * stride_words];
+        let copy = self.fill_pages(sid, fingerprint, held, mask, sigs, &mut host_pages);
         page_io::write_pages(&self.device, &slots, &host_pages)?;
+        if let Some(copy) = copy {
+            self.host.keep(sid, copy);
+        }
         self.note_upload(
             n_pages as u64 * self.page_bytes_for(groups),
             t_host.elapsed(),
@@ -153,7 +177,7 @@ impl GalleryArena {
     ) -> Result<(Vec<u64>, u64, GroupSet, Arc<KeepMask>)> {
         let book = self.dedup.book();
         let held = Held::widened(
-            res.get(&sid),
+            self.standing(res, sid),
             fingerprint,
             holder,
             groups,
@@ -169,7 +193,7 @@ impl GalleryArena {
         let mask = self
             .dedup
             .mask(sid, fingerprint, sigs, keep, book.as_deref());
-        let run = self.alloc_and_upload(sigs, groups, &mask)?;
+        let run = self.alloc_and_upload(sid, fingerprint, sigs, held, &mask)?;
         let addrs = run.addrs();
         let run_id = self.next_run_id.fetch_add(1, Ordering::Relaxed);
         res.insert(

@@ -71,11 +71,12 @@ impl RingPlan {
     }
 
     /// Rewind for the next generation. `true` when the held slabs must be
-    /// dropped: several were held, and the next generation opens one slab as
-    /// wide as all of them, so a generation of the same shape fits in one.
-    pub(crate) fn reset(&mut self) -> bool {
+    /// dropped: several were held, or `leave` — their ground is wanted
+    /// vacated. The next generation then opens one slab as wide as all of
+    /// them, so a generation of the same shape fits in one.
+    pub(crate) fn reset(&mut self, leave: bool) -> bool {
         self.cursor = 0;
-        if self.slabs.len() <= 1 {
+        if self.slabs.is_empty() || (self.slabs.len() == 1 && !leave) {
             return false;
         }
         self.first_width = self.slabs.iter().sum();
@@ -118,13 +119,24 @@ mod tests {
         let mut r = RingPlan::default();
         r.carve(FIRST_SLAB_BYTES);
         r.carve(1);
-        assert!(r.reset());
+        assert!(r.reset(false));
         assert_eq!(
             r.carve(2 * FIRST_SLAB_BYTES),
             Carve::NewSlab(3 * FIRST_SLAB_BYTES)
         );
         assert_eq!(r.carve(1), Carve::At(2 * FIRST_SLAB_BYTES));
-        assert!(!r.reset());
+        assert!(!r.reset(false));
         assert_eq!(r.carve(1), Carve::At(0));
+    }
+
+    /// A single slab asked to leave is dropped at the reset, and the next carve
+    /// opens one of the same width; with no slab held there is none to drop.
+    #[test]
+    fn a_slab_asked_to_leave_goes_at_the_reset() {
+        let mut r = RingPlan::default();
+        assert!(!r.reset(true));
+        r.carve(3 * FIRST_SLAB_BYTES);
+        assert!(r.reset(true));
+        assert_eq!(r.carve(1), Carve::NewSlab(3 * FIRST_SLAB_BYTES));
     }
 }

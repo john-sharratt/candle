@@ -143,7 +143,8 @@ by `SpanHeldGround` in `held_ground.rs`) instead of a fixed block.
   ground is not headroom. Holders that can take afresh do so at their natural point:
   `GpuChunks` rebuilds into a fresh slot the way a promotion does
   (`sync_decode_gpu_chunks`), the staging and synced-upload scratches re-take at their
-  width, and a kernel's launch scratch already re-takes at every forward. The check is
+  width, a `PinnedStager`'s resident slab goes when its arenas next reset (or, idle, at
+  `leave_vacating_ground`) and is taken afresh by the next copy, and a kernel's launch scratch already re-takes at every forward. The check is
   `Held::asked_to_move` — one atomic load while the epoch stands still. A vacating slab
   hands out no slot and goes back as soon as it is empty. A vacating arena that falls
   idle goes back whatever the headroom, and until it does, idle arenas keep room for what
@@ -155,7 +156,9 @@ by `SpanHeldGround` in `held_ground.rs`) instead of a fixed block.
   model's draft carry and capture rows (`let_go_of_step_buffers`), and the decode buffers
   of sequences standing on vacating ground (`leave_vacating_ground`). Before it, thirty-two
   chats left one held region at 1,938 over 751 live, and 19 GB from the experts, until the
-  conversations expired minutes later (BlackWorld, 2026-12-28).
+  conversations expired minutes later (BlackWorld, 2026-12-28). A stager's slab was the
+  one holder that never asked: 36 MB of it, grown by thirty-two chats, stood in an arena
+  marked vacating for over two and a half minutes, the frontier at 1,896 over 869 live.
 
 The arenas do not move live buffers: a held buffer's holder keeps its raw address
 (recorded into graphs, baked into kernel tables), so relocating one needs its holder to

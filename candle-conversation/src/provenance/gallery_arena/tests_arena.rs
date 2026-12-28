@@ -84,6 +84,76 @@ pub(super) mod tests {
         POOL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Turn `n`'s pages as the card holds them now.
+    fn on_card(arena: &GalleryArena, device: &Device, n: u64) -> Vec<u64> {
+        let res = arena.residency.lock().unwrap();
+        let rt = res.get(&sid(n)).expect("resident");
+        let pw = page_words(rt.groups);
+        rt.run
+            .slots
+            .iter()
+            .flat_map(|slot| page_io::read_page(device, slot, pw).unwrap())
+            .collect()
+    }
+
+    /// **A turn the card gave up goes back from its host copy, its records unread.**
+    /// Each upload after an eviction is handed other records under the turn's own
+    /// fingerprint, which no reader does: the pages that land are the first
+    /// records', so they came from the copy — a scan's batch and a single turn's
+    /// upload alike, and a reader weighing one group served by the copy of all. New
+    /// content is not served by the old copy; a turn that no scan can read takes its
+    /// copy with it, resident or not; and a machine that keeps none reads again.
+    #[test]
+    fn a_given_up_turn_goes_back_from_its_host_copy() {
+        let Some(device) = cuda_alone(0) else {
+            return;
+        };
+        let _pool = gallery_pool();
+        let first: Vec<SigRecord> = (0..40).map(|t| sig(t << 40)).collect();
+        let other: Vec<SigRecord> = (0..40).map(|t| sig((t + 100) << 40)).collect();
+        let (first_pages, _) = pages_of(&first);
+        let (other_pages, _) = pages_of(&other);
+        let bytes = 2 * PAGE_BYTES;
+
+        let arena =
+            GalleryArena::sized_for(&device, 72 << 30, host_copy::HOST_COPY_MIN_RAM).unwrap();
+        for n in 0..2 {
+            arena.shared(sid(n), &first, 7).unwrap();
+        }
+        assert_eq!(arena.host_copy_bytes(), 2 * bytes);
+        arena.evict_lru(u64::MAX);
+        assert_eq!((arena.resident_turns(), arena.held_runs().len()), (0, 2));
+
+        assert!(arena.pinned(sid(0), &other, 7).unwrap().uploaded);
+        assert_eq!(on_card(&arena, &device, 0), first_pages, "a scan's batch");
+        let one = GroupSet::default().with(1);
+        arena
+            .ensure_resident(sid(1), &other, 7, Holder::Shared, one, Keep::All)
+            .unwrap();
+        assert_eq!(on_card(&arena, &device, 1), first_pages, "a narrower read");
+        assert_eq!(arena.held_runs().len(), 2, "a turn is judged once");
+
+        arena.shared(sid(1), &other, 8).unwrap();
+        assert_eq!(on_card(&arena, &device, 1), other_pages, "a new content");
+        assert_eq!(arena.host_copy_bytes(), 2 * bytes, "in the old one's place");
+
+        assert_eq!(arena.drop_turns(&[sid(0)]).0, 0, "a pinned turn stays");
+        assert_eq!(arena.host_copy_bytes(), 2 * bytes);
+        arena.unpin_all(&[sid(0)]);
+        arena.evict_lru(u64::MAX);
+        assert_eq!(arena.drop_turns(&[sid(0), sid(1)]), (2, 0));
+        assert_eq!((arena.host_copy_bytes(), arena.held_runs().len()), (0, 0));
+        arena.shared(sid(0), &other, 7).unwrap();
+        assert_eq!(on_card(&arena, &device, 0), other_pages, "the copy went");
+
+        let small = GalleryArena::sized_for(&device, 24 << 30, 64 << 30).unwrap();
+        small.shared(sid(0), &first, 7).unwrap();
+        small.evict_lru(u64::MAX);
+        small.shared(sid(0), &other, 7).unwrap();
+        assert_eq!(on_card(&small, &device, 0), other_pages, "none kept");
+        assert_eq!(small.host_copy_bytes(), 0);
+    }
+
     /// Round-trip: upload a turn, read its pages back, verify the group-major
     /// transpose survived the H2D exactly (raw bytes, not a threshold).
     #[test]

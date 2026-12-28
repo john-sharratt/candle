@@ -119,7 +119,7 @@ impl Scheduler {
         if !self.gallery_sweep.owed && !moved {
             return;
         }
-        let runs = arena.resident_runs();
+        let runs = arena.held_runs();
         let loaded: HashSet<TimelineId> = self.slot_targets.values().map(|t| t.timeline).collect();
         let doom = if moved {
             // Every substrate is read — a read never waits — so a turn found

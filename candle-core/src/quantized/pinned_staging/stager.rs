@@ -92,7 +92,11 @@ impl PinnedStagerInner {
         self.pending_owned.clear();
         self.pending_owned_bytes = 0;
         self.pending_reset = None;
-        if self.resident.reset() {
+        // The slab is taken afresh at every reset that finds its ground wanted
+        // vacated: nothing reads it now, and kept, one slab grown wide by a rush
+        // holds the frontier for as long as the stager lives.
+        let leave = self.resident_slabs.iter_mut().any(Held::asked_to_move);
+        if self.resident.reset(leave) {
             // Retired rather than dropped: a reset can run on a thread that is
             // recording a wave, where a free is refused until its segment has
             // launched.
@@ -548,6 +552,28 @@ impl PinnedStager {
             len,
             _owned: None,
         })
+    }
+
+    /// Give back the resident slab if its ground is wanted vacated, answering
+    /// whether it went. For a stager no generation is coming to: an idle one's
+    /// slab otherwise stands where the last rush left it. Declined while a
+    /// generation is live or its fence has not fired — the reset that follows
+    /// asks the same question.
+    pub fn leave_vacating_ground(&self) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.live_generations != 0 || inner.bump_outstanding != 0 {
+            return false;
+        }
+        let held = inner.resident_slabs.len();
+        if held == 0 {
+            return false;
+        }
+        if inner.pending_reset.is_some() {
+            inner.try_reclaim();
+        } else if !inner.arena_dirty {
+            inner.reset_arenas_now();
+        }
+        inner.resident_slabs.is_empty()
     }
 
     /// Synchronise the stream and free all pending resources.

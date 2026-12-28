@@ -245,6 +245,10 @@ impl Scheduler {
                 .gallery_arena
                 .as_ref()
                 .map_or(0, |a| a.resident_turns()),
+            host_copy_bytes: self
+                .gallery_arena
+                .as_ref()
+                .map_or(0, |a| a.host_copy_bytes()),
         };
 
         // ── Whole-card reconciliation ───────────────────────────────────────

@@ -217,7 +217,7 @@ fn a_card_under_64_gib_preloads_nothing() {
     };
     let dir = tempfile::tempdir().unwrap();
     let (conv, builder) = preload_fixture(dir.path());
-    let arena = GalleryArena::sized_for(&device, 24 << 30).unwrap();
+    let arena = GalleryArena::sized_for(&device, 24 << 30, 64 << 30).unwrap();
     assert_eq!(
         conv.preload_galleries(builder.schema(), Some(&arena)),
         GalleryPreload {
@@ -260,8 +260,9 @@ fn the_first_scan_after_a_preload_uploads_nothing_and_scores_the_same() {
             .collect::<Vec<u32>>()
     };
 
-    // On the 72 GB card, whatever card runs the test: the preload's own.
-    let preloaded = GalleryArena::sized_for(&device, 72 << 30).unwrap();
+    // On the 72 GB card and its 189 GB host, whatever machine runs the test: the
+    // preload's own.
+    let preloaded = GalleryArena::sized_for(&device, 72 << 30, 189 << 30).unwrap();
     assert_eq!(
         conv.preload_galleries(builder.schema(), Some(&preloaded)),
         GalleryPreload {

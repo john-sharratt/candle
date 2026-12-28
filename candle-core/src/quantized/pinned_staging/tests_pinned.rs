@@ -12,7 +12,13 @@ use super::*;
 
 #[cfg(test)]
 pub(super) mod deferred_reset_tests {
+    use std::panic::Location;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread::{self, ThreadId};
+
     use super::*;
+    use crate::backend::BackendDevice;
+    use crate::cuda_backend::{ask_holders_to_move, install_held_ground, HeldGround};
 
     /// Dropping the last generation must NOT leave the arena permanently dirty.
     ///
@@ -41,6 +47,85 @@ pub(super) mod deferred_reset_tests {
             inner.pending_reset.is_none(),
             "no fence should be parked when there is no stream",
         );
+    }
+
+    /// Held ground that serves this test's thread alone, from one allocation, and
+    /// wants everything it handed out before `wanted` moved.
+    struct TestGround {
+        thread: ThreadId,
+        base: u64,
+        next: AtomicU64,
+        wanted_below: AtomicU64,
+        back: Mutex<Vec<u64>>,
+    }
+
+    impl HeldGround for TestGround {
+        fn take(&self, bytes: usize, _site: &'static Location<'static>) -> Option<u64> {
+            let width = bytes.next_multiple_of(256) as u64;
+            (thread::current().id() == self.thread)
+                .then(|| self.base + self.next.fetch_add(width, Ordering::Relaxed))
+        }
+
+        fn give_back(&self, ptr: u64, _stream: &Arc<CudaStream>) {
+            self.back.lock().unwrap().push(ptr);
+        }
+
+        fn vacating(&self, ptr: u64) -> bool {
+            ptr < self.wanted_below.load(Ordering::Relaxed)
+        }
+    }
+
+    /// **The resident slab leaves ground that is wanted vacated**, at the reset that
+    /// follows its generation, or from an idle stager when asked; and the next
+    /// generation takes a slab elsewhere. Until its ground is wanted, one slab is
+    /// kept across resets.
+    #[test]
+    fn a_resident_slab_leaves_ground_wanted_vacated() {
+        let dev = CudaDevice::new(0).unwrap();
+        let stream = dev.cuda_stream();
+        let memory = unsafe { stream.alloc::<u8>(16 << 20) }.unwrap();
+        let ground = Arc::new(TestGround {
+            thread: thread::current().id(),
+            base: memory.device_ptr(&stream).0.next_multiple_of(256),
+            next: AtomicU64::new(0),
+            wanted_below: AtomicU64::new(0),
+            back: Mutex::new(Vec::new()),
+        });
+        install_held_ground(0, ground.clone());
+        let stager = PinnedStager::new(&dev);
+        let submit = || {
+            let generation = stager.begin_generation();
+            let buf = generation.alloc(1024).unwrap();
+            let at = generation.submit_resident(buf).unwrap().dev_ptr;
+            drop(generation);
+            dev.synchronize().unwrap();
+            at
+        };
+        let want_all = || {
+            let end = ground.base + ground.next.load(Ordering::Relaxed);
+            ground.wanted_below.store(end, Ordering::Relaxed);
+            ask_holders_to_move();
+        };
+
+        let first = submit();
+        assert_eq!(submit(), first, "one slab, kept");
+        assert!(!stager.leave_vacating_ground(), "its ground is not wanted");
+        assert_eq!(submit(), first);
+
+        want_all();
+        let second = submit();
+        assert!(second > first, "taken afresh, past what is wanted");
+        assert_eq!(*ground.back.lock().unwrap(), vec![first]);
+
+        // Begun before the ground is wanted: a generation's start is a reset too.
+        let live = stager.begin_generation();
+        want_all();
+        assert!(!stager.leave_vacating_ground(), "a generation may read it");
+        drop(live);
+        dev.synchronize().unwrap();
+        assert!(stager.leave_vacating_ground(), "idle, and asked");
+        assert_eq!(*ground.back.lock().unwrap(), vec![first, second]);
+        assert!(submit() > second);
     }
 
     /// A generation still live must block the reset — the whole invariant the
