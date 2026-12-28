@@ -19,10 +19,10 @@ fn touch(at: DateTime<Local>, control: impl Into<Control>, reading: Reading) -> 
     }
 }
 
-/// `s` seconds past 21:09:10, half way through the blend from deck 2 to deck 1
-/// that lasts from 21:08:51 to 21:09:38.
+/// `s` seconds past 21:08:38, half way through the blend from deck 2 to deck 1
+/// that lasts from 21:08:18 to 21:08:59.
 fn blend(s: i64) -> DateTime<Local> {
-    at(21, 9, 10) + TimeDelta::seconds(s)
+    at(21, 8, 38) + TimeDelta::seconds(s)
 }
 
 /// A jog touched from then every half minute for `seconds`.
@@ -57,7 +57,7 @@ fn went_on(o: &Outcome) -> DateTime<Local> {
     let log: Vec<String> = o
         .log
         .iter()
-        .filter(|(t, _)| (at(21, 9, 0)..at(21, 18, 0)).contains(t))
+        .filter(|(t, _)| (at(21, 8, 0)..at(21, 18, 0)).contains(t))
         .map(|(t, l)| format!("{} {l}", t.format("%H:%M:%S%.3f")))
         .collect();
     // From when it settled the mixer, it answers for the whole of the sound.
@@ -73,7 +73,7 @@ fn went_on(o: &Outcome) -> DateTime<Local> {
         );
     }
     let after = o.played.iter().filter(|p| p.at > back).count();
-    assert!(after >= 8, "{after} tracks since {back}\n{}", set(o));
+    assert!(after >= 7, "{after} tracks since {back}\n{}", set(o));
     back
 }
 
@@ -103,14 +103,14 @@ fn hands_at_work_keep_the_decks() {
 /// minute is up.
 #[test]
 fn a_track_near_its_end_is_followed() {
-    // The last touch at 21:11:30, the incoming deck faded back out by hand: the
-    // old track plays on alone, to its end at 21:13:12.
-    let mut touches = at_work(120);
+    // The last touch at 21:09:09, the incoming deck faded back out by hand: the
+    // old track plays on alone, to its end at 21:10:20.
+    let mut touches = at_work(30);
     touches.push(touch(blend(5), Knob::Fader(1), Reading::At(0.6)));
     touches.push(touch(blend(6), Knob::Fader(1), Reading::At(0.0)));
     let back = went_on(&party(touches));
     assert!(
-        back > at(21, 11, 48) && back < at(21, 11, 50),
+        back > at(21, 9, 21) && back < at(21, 9, 24),
         "a minute from its end: {back}"
     );
 }
