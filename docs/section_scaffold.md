@@ -160,6 +160,10 @@ stored rows (`candle-conversation/src/scheduler/section_heads/`,
   the replies are as many as the questions waiting for their first word, seven
   with 28 waiting behind 4. At one share whatever waited, the first words of 32
   questions asked together came after 69 s (BlackWorld, 2026-12-28).
+- Eight questions have their heads read at once, whatever the replies under way read
+  for themselves (`HeadRide::takes_a_question`). Counted together, sixteen replies left
+  no room for a question for eighty seconds, and thirteen first words came after 138 s
+  and more (BlackWorld, 2026-12-28).
 - Heads are quantized at the collection's level as they are made, a pass's all
   in one gap (`docs/kv_quantize_in_the_gap.md` §5); a pass the
   device has no room for ends the run, the sections left are placed as sealed,

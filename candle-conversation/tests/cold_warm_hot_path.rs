@@ -49,6 +49,7 @@ use candle_nn::kv_cache::{
     quantize_sealed_in_place, ChunkedKvBacking, CompressionPolicy, KvFormat, QuantFormat,
     SealedSequence, WarmLiftRing,
 };
+use candle_transformers::models::profile::pipeline_snapshot_and_reset;
 use half::bf16;
 
 mod common;
@@ -3756,10 +3757,15 @@ fn bench_sections_loaded_together() {
             .unwrap();
         }
         let alone = t.elapsed();
+        pipeline_snapshot_and_reset();
         let t = std::time::Instant::now();
         let loaded = conv.cold_load_sections_into_hot(&wanted, &backings, &device, &mut stager);
         let together = t.elapsed();
         assert!(loaded.iter().all(Result::is_ok));
+        // Where the load of them all went, in a `profile` build.
+        for (name, ms, count) in pipeline_snapshot_and_reset().entries {
+            println!("    {ms:8.1} ms  {count:5} x  {name}");
+        }
         println!(
             "round {round}: {SECTIONS} sections, {mib} MiB: one at a time {:.1} ms, together {:.1} ms",
             alone.as_secs_f64() * 1e3,

@@ -34,8 +34,9 @@ use super::store::{PlacedHeads, UNPLACED_BYTES};
 use super::times::ReadPart;
 use super::IDLE_RUNS;
 
-/// The jobs at work at once: each holds a run, and a recurrent store with it.
-const JOBS: usize = 8;
+/// The questions whose heads are read at once: each holds a run, and a recurrent store
+/// with it.
+const QUESTIONS: usize = 8;
 
 /// A job whose pass was refused this many times in a row ends with what it has.
 const REFUSALS: u32 = 6;
@@ -168,6 +169,18 @@ impl HeadRide {
         self.jobs.insert(at.unwrap_or(self.jobs.len()), job);
     }
 
+    /// Whether another question's heads may be asked for beside those of the questions
+    /// that wait on `slots`.
+    ///
+    /// **Only the questions' own jobs are counted.** A reply asks for the heads of what
+    /// enters its range whenever it is laid out again, and nothing holds that back; with
+    /// those counted, sixteen replies kept the count full between them, and thirteen
+    /// questions were asked for nothing for eighty seconds: their first words came after
+    /// 138 to 179 s (BlackWorld, 2026-12-28).
+    fn takes_a_question(&self, slots: impl Iterator<Item = SequenceId>) -> bool {
+        slots.filter(|&s| self.of(s).is_some()).count() < QUESTIONS
+    }
+
     /// `lane` settles `slot`'s range.
     pub(super) fn settle(&mut self, slot: SequenceId, lane: Lane) {
         self.jobs.push(HeadJob {
@@ -190,7 +203,7 @@ impl Scheduler {
     }
 
     /// Ask for the heads of the submitted turns that have not, as far as there is room
-    /// for jobs.
+    /// for questions ([`HeadRide::takes_a_question`]).
     pub(in super::super) fn ask_submit_heads(&mut self) {
         for i in 0..self.pending_submits.len() {
             let p = &self.pending_submits[i];
@@ -202,7 +215,12 @@ impl Scheduler {
                 .then(|| self.slot_conversations.get(&slot).cloned())
                 .flatten();
             if let Some(conversation) = reads {
-                if self.head_runs.ride.jobs.len() >= JOBS {
+                let asked = self.pending_submits.iter().filter(|p| p.asked);
+                if !self
+                    .head_runs
+                    .ride
+                    .takes_a_question(asked.map(|p| p.parent()))
+                {
                     continue;
                 }
                 let segments = p.projected_segments.clone();
@@ -725,6 +743,30 @@ mod tests {
         let runs: Vec<usize> = ride.jobs.iter().map(|j| j.lane.run.seq.0).collect();
         assert_eq!(runs, [2, 3, 1]);
         assert_eq!(ride.of(SLOT), Some(0));
+    }
+
+    /// **Replies hold back no question.** Twenty jobs of replies leave room for all
+    /// eight questions; an eighth question's job leaves none for a ninth, and a question
+    /// whose job is over makes room again.
+    #[test]
+    fn replies_hold_back_no_question() {
+        let mut ride = HeadRide::default();
+        let asks = |ride: &mut HeadRide, slot| {
+            let lane = job(slot, &[1], 0).lane;
+            ride.open(HeadJob::new(SequenceId(slot), lane));
+        };
+        for reply in 100..120 {
+            asks(&mut ride, reply);
+        }
+        let waiting = |n: usize| (0..n).map(SequenceId);
+        assert!(ride.takes_a_question(waiting(0)));
+        for question in 0..8 {
+            assert!(ride.takes_a_question(waiting(question)));
+            asks(&mut ride, question);
+        }
+        assert!(!ride.takes_a_question(waiting(8)));
+        ride.jobs.retain(|j| j.slot != SequenceId(3));
+        assert!(ride.takes_a_question(waiting(8)));
     }
 
     /// **A slot has the heads settled for the ones it had, and in the end their run.** A
