@@ -1,8 +1,8 @@
 // The lights over the house's floor, each in the colour its bulb is told this
 // instant, and, for an admin, the switch and the stereo's volume.
 
-import { ask, el, fit, say, text } from '/dj/files/dom.js';
-import { may } from '/dj/files/app.js';
+import { ask, el, fit, say, text } from '/files/dom.js';
+import { may } from '/files/app.js';
 
 const STANDS = { on: 'Following the music', off: 'Off', house: 'The house’s own' };
 
@@ -75,7 +75,7 @@ export const lights = {
     side.append(stereo);
     root.append(el('div', { class: 'house' }, at.canvas, at.empty), side);
     plan();
-    source = new EventSource('/dj/api/lights');
+    source = new EventSource('/api/lights');
     source.onmessage = (m) => {
       const next = JSON.parse(m.data);
       // Lights heard of after the floor was asked for: it is asked for again.

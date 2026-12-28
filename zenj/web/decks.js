@@ -1,8 +1,8 @@
 // The decks, simplified: each song's waveform running under its needle, the
 // whole song below it, its EQ, and the mix between them.
 
-import { ask, artwork, clock, el, fit, safeArt, text } from '/dj/files/dom.js';
-import { mix } from '/dj/files/mix.js';
+import { ask, artwork, clock, el, fit, safeArt, text } from '/files/dom.js';
+import { mix } from '/files/mix.js';
 
 // Beats shown either side of the needle.
 const SPAN = 16;

@@ -37,7 +37,7 @@ export function say(message) {
 // comes back.
 export async function ask(path, method = 'GET', body = undefined) {
   try {
-    const res = await fetch(`/dj/api/${path}`, {
+    const res = await fetch(`/api/${path}`, {
       method,
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -68,5 +68,5 @@ export function artwork(url) {
 }
 
 export function safeArt(url) {
-  return url && url.startsWith('https://') ? url : '/dj/files/zen.png';
+  return url && url.startsWith('https://') ? url : '/files/zen.png';
 }

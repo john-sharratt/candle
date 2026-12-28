@@ -2,7 +2,7 @@
 // now, each a tug of war between the two songs, their channel faders either
 // side and the crossfader under them. Above it, the mix that is coming.
 
-import { el, fit, text } from '/dj/files/dom.js';
+import { el, fit, text } from '/files/dom.js';
 
 const BANDS = ['Treble', 'Mids', 'Bass'];
 // Each band's place in a beat of the waveform, and its knob.

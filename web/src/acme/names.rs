@@ -149,6 +149,7 @@ sites:
             "www.tokera.com",
             "code.tokera.com",
             "bot.tokera.com",
+            "zenj.tokera.com",
             "battlecities.net",
             "www.battlecities.net",
             "tokera.co.uk",

@@ -41,9 +41,11 @@ a { color: inherit; }
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-size: 1.25rem; letter-spacing: .02em; }
-.brand img { width: 34px; height: 34px; border-radius: 50%; }
-.brand i, #gate i { color: var(--accent); font-style: normal; }
+/* The site switcher: its list is solid, over whatever the page shows. */
+.brand { flex: none; font-size: 1.15rem; }
+.brand .estate-chip { width: 28px; height: 28px; }
+.brand .estate-menu { background: #1c1714; --bg-deep: #2a221c; --line-2: rgba(201, 138, 62, .35); --ink-dim: var(--soft); }
+#gate i { color: var(--accent); font-style: normal; }
 nav { display: flex; gap: 4px; flex: 1; overflow-x: auto; scrollbar-width: none; }
 nav a {
   padding: 7px 14px; border-radius: 99px; text-decoration: none; white-space: nowrap;

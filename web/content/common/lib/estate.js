@@ -1,7 +1,7 @@
 /* The estate switcher — one control that names every site and says which one
  * you are on.
  *
- * There are four hosts and no obvious way between them. A row of "other sites"
+ * There are several hosts and no obvious way between them. A row of "other sites"
  * links says where you can go but never where you are, and it grows a new entry
  * every time a product ships. Folding the whole set into the brand — the one
  * element every page already has in the same corner — makes the answer to
@@ -40,6 +40,7 @@ export const SITES = [
   { id: 'tokera',       name: 'Tokera',        url: 'https://tokera.com/',       icon: '/brand/tokera.png' },
   { id: 'zend',         name: 'Zen',           url: 'https://code.tokera.com/',  icon: '/brand/zen.png' },
   { id: 'npcd',         name: 'NPCs',          url: 'https://bot.tokera.com/',   icon: '/brand/npcd.svg' },
+  { id: 'zenj',         name: 'ZenJ',          url: 'https://zenj.tokera.com/',  icon: '/brand/zenj.svg' },
   { id: 'battlecities', name: 'Battle Cities', url: 'https://battlecities.net/', icon: '/brand/battlecities.png' },
   { id: 'yenbot',       name: 'Yen Bots',      url: 'https://yenbot.com.au/',    icon: '/brand/yenbot.svg' },
 ];

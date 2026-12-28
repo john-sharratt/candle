@@ -39,8 +39,59 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ("people.js", JS, include_bytes!("../../web/people.js")),
     (
         "zen.png",
-        "image/png",
+        PNG,
         include_bytes!("../../../web/content/common/brand/zen.png"),
+    ),
+];
+
+/// The site switcher, as every page of the estate loads it.
+const SHARED: &[(&str, &str, &[u8])] = &[
+    (
+        "estate.js",
+        JS,
+        include_bytes!("../../../web/content/common/lib/estate.js"),
+    ),
+    (
+        "estate.css",
+        "text/css; charset=utf-8",
+        include_bytes!("../../../web/content/common/lib/estate.css"),
+    ),
+];
+
+const PNG: &str = "image/png";
+const SVG: &str = "image/svg+xml";
+
+/// The mark of each site the switcher names.
+const MARKS: &[(&str, &str, &[u8])] = &[
+    (
+        "tokera.png",
+        PNG,
+        include_bytes!("../../../web/content/common/brand/tokera.png"),
+    ),
+    (
+        "zen.png",
+        PNG,
+        include_bytes!("../../../web/content/common/brand/zen.png"),
+    ),
+    (
+        "npcd.svg",
+        SVG,
+        include_bytes!("../../../web/content/common/brand/npcd.svg"),
+    ),
+    (
+        "zenj.svg",
+        SVG,
+        include_bytes!("../../../web/content/common/brand/zenj.svg"),
+    ),
+    (
+        "battlecities.png",
+        PNG,
+        include_bytes!("../../../web/content/common/brand/battlecities.png"),
+    ),
+    (
+        "yenbot.svg",
+        SVG,
+        include_bytes!("../../../web/content/common/brand/yenbot.svg"),
     ),
 ];
 
@@ -57,10 +108,45 @@ pub async fn page() -> Response {
 }
 
 pub async fn file(Path(name): Path<String>) -> Response {
-    match FILES.iter().find(|(n, _, _)| *n == name) {
+    one_of(FILES, &name)
+}
+
+pub async fn shared(Path(name): Path<String>) -> Response {
+    one_of(SHARED, &name)
+}
+
+pub async fn mark(Path(name): Path<String>) -> Response {
+    one_of(MARKS, &name)
+}
+
+fn one_of(files: &'static [(&str, &str, &[u8])], name: &str) -> Response {
+    match files.iter().find(|(n, _, _)| *n == name) {
         Some((_, kind, bytes)) => {
             ([(CONTENT_TYPE, *kind), (CACHE_CONTROL, KEEP)], *bytes).into_response()
         }
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use web::site::tokera::page::ESTATE;
+
+    use super::MARKS;
+
+    /// **The switcher shows a mark for every site it names**, ZenJ's own among
+    /// them.
+    #[test]
+    fn every_site_named_has_its_mark() {
+        let named: Vec<String> = ESTATE
+            .iter()
+            .map(|(_, _, _, icon)| icon.to_string())
+            .collect();
+        let held: Vec<String> = MARKS
+            .iter()
+            .map(|(n, _, _)| format!("/brand/{n}"))
+            .collect();
+        assert_eq!(held, named);
+        assert!(ESTATE.iter().any(|(id, ..)| *id == "zenj"));
     }
 }

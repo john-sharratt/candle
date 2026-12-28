@@ -3,7 +3,7 @@
 //!
 //! `cargo test --release --lib the_page_is_shown -- --ignored --nocapture`
 //!
-//! then `http://127.0.0.1:8098/dj`, for ten minutes. Whoever looks is its
+//! then `http://127.0.0.1:8098/`, for ten minutes. Whoever looks is its
 //! admin.
 
 use std::sync::Arc;
@@ -313,7 +313,7 @@ async fn the_page_is_shown() {
         }
     });
     let listener = TcpListener::bind("127.0.0.1:8098").await.unwrap();
-    println!("http://127.0.0.1:8098/dj");
+    println!("http://127.0.0.1:8098/");
     let app = router(page).layer(from_fn(as_the_admin));
     let serving = async { axum::serve(listener, app).await };
     let _ = tokio::time::timeout(Duration::from_secs(600), serving).await;

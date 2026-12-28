@@ -243,7 +243,7 @@ pub const LINKS: [(&str, &str, Nav); 3] = [
 /// one list is exactly the thing that drifts, so
 /// [`tests::the_estate_list_matches_the_shared_module`] compares this against
 /// the JavaScript rather than trusting them to stay level.
-pub const ESTATE: [(&str, &str, &str, &str); 5] = [
+pub const ESTATE: [(&str, &str, &str, &str); 6] = [
     (
         "tokera",
         "Tokera",
@@ -252,6 +252,12 @@ pub const ESTATE: [(&str, &str, &str, &str); 5] = [
     ),
     ("zend", "Zen", "https://code.tokera.com/", "/brand/zen.png"),
     ("npcd", "NPCs", "https://bot.tokera.com/", "/brand/npcd.svg"),
+    (
+        "zenj",
+        "ZenJ",
+        "https://zenj.tokera.com/",
+        "/brand/zenj.svg",
+    ),
     (
         "battlecities",
         "Battle Cities",
@@ -923,7 +929,7 @@ mod tests {
 
     /// Every switcher icon is the mark that site actually serves.
     ///
-    /// They are copies, because the switcher is rendered by all four sites and
+    /// They are copies, because the switcher is rendered by every site and
     /// a site's own favicon is unreachable exactly when that site is down —
     /// zend's row lost its mark the moment zend stopped, which is the one time
     /// somebody is looking for the way somewhere else. A copy is a second file

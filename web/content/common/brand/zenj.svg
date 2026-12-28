@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="ZenJ">
+  <!-- The mark: a record on Zen's dark stone, its grooves in bronze, and the
+       needle's light on it — a deck at 16px. -->
+  <rect width="32" height="32" rx="8" fill="#1c1917"/>
+  <circle cx="16" cy="16" r="12" fill="#0d0a09" stroke="#e0a050" stroke-width="1.6"/>
+  <circle cx="16" cy="16" r="8.6" fill="none" stroke="#e0a050" stroke-width="1" opacity=".45"/>
+  <path d="M16 4a12 12 0 0 1 10.4 6L19.5 14a4 4 0 0 0-3.5-2z" fill="#a8dcf5" opacity=".85"/>
+  <circle cx="16" cy="16" r="4.4" fill="#e0a050"/>
+  <circle cx="16" cy="16" r="1.4" fill="#1c1917"/>
+</svg>

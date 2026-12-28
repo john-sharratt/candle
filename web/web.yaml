@@ -425,8 +425,24 @@ sites:
       - prefix: /v1/zenj
         upstream: "http://127.0.0.1:8097"
         cluster: zenj
-      # Its page (docs/zenj.md §14.1), served by the same member.
-      - prefix: /dj
+
+  # ── zenj.tokera.com — the DJ ────────────────────────────────────────────
+  # ZenJ's page (docs/zenj.md §14.1): the night's decks, lights and visuals.
+  # zenj serves the page, its files and what it is told; the site switcher and
+  # the estate's marks come from this box's checkout, as they do for the
+  # consoles above.
+  - name: zenj
+    hosts: ["zenj.tokera.com", "zenj.localhost"]
+    roots: ["content", "content/common"]
+    api:
+      - prefix: /
+        exact: true
+        upstream: "http://127.0.0.1:8097"
+        cluster: zenj
+      - prefix: /files
+        upstream: "http://127.0.0.1:8097"
+        cluster: zenj
+      - prefix: /api
         upstream: "http://127.0.0.1:8097"
         cluster: zenj
 

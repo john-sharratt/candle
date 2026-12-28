@@ -53,6 +53,7 @@ pub enum Tint {
     Violet,
     Warn,
     Crit,
+    Rose,
 }
 
 impl Tint {
@@ -65,6 +66,7 @@ impl Tint {
             Tint::Violet => "tint-violet",
             Tint::Warn => "tint-warn",
             Tint::Crit => "tint-crit",
+            Tint::Rose => "tint-rose",
         }
     }
 }
@@ -181,6 +183,7 @@ mod tests {
     fn a_tint_is_a_closed_set() {
         let src = |t| format!("---\ntitle: t\ndate: 2026-08-25\ntint: {t}\n---\nx");
         assert_eq!(post(&src("violet")).unwrap().0.tint, Tint::Violet);
+        assert_eq!(post(&src("rose")).unwrap().0.tint, Tint::Rose);
         assert_eq!(post(&src("ok")).unwrap().0.tint, Tint::Ok);
         // A colour outside the theme is a mistake in the file, not a new colour.
         assert!(post(&src("hotpink")).is_err());

@@ -2,19 +2,20 @@
 //!
 //! | Route | For | |
 //! |---|---|---|
-//! | `GET /dj` | anyone | the page itself |
-//! | `GET /dj/files/:name` | anyone | its files |
-//! | `GET /dj/api/live` | a viewer | the night, twice a second, as server-sent events |
-//! | `GET /dj/api/lights` | a viewer | each light's colour as it changes, as server-sent events |
-//! | `GET /dj/api/floor` | a viewer | where the lights hang; the walls and furniture for a contributor |
-//! | `GET /dj/api/decks/:n/wave` | a viewer | the waveform of the song on a deck |
-//! | `GET /dj/api/songs?q=` | a contributor | the songs that may be asked for |
-//! | `POST /dj/api/requests` | a contributor | ask for one, by its id |
-//! | `DELETE /dj/api/requests/:id` | whoever asked, or an admin | let one go |
-//! | `POST /dj/api/set` | an admin | the set worked (`page::set`) |
-//! | `POST /dj/api/lights` | an admin | the lights on, following the music, or off |
-//! | `POST /dj/api/stereo` | an admin | the stereo's volume |
-//! | `GET`, `POST /dj/api/people` | an admin | who has signed in, and who contributes |
+//! | `GET /` | anyone | the page itself |
+//! | `GET /common/lib/:name`, `GET /brand/:name` | anyone | the site switcher and its marks |
+//! | `GET /files/:name` | anyone | its files |
+//! | `GET /api/live` | a viewer | the night, twice a second, as server-sent events |
+//! | `GET /api/lights` | a viewer | each light's colour as it changes, as server-sent events |
+//! | `GET /api/floor` | a viewer | where the lights hang; the walls and furniture for a contributor |
+//! | `GET /api/decks/:n/wave` | a viewer | the waveform of the song on a deck |
+//! | `GET /api/songs?q=` | a contributor | the songs that may be asked for |
+//! | `POST /api/requests` | a contributor | ask for one, by its id |
+//! | `DELETE /api/requests/:id` | whoever asked, or an admin | let one go |
+//! | `POST /api/set` | an admin | the set worked (`page::set`) |
+//! | `POST /api/lights` | an admin | the lights on, following the music, or off |
+//! | `POST /api/stereo` | an admin | the stereo's volume |
+//! | `GET`, `POST /api/people` | an admin | who has signed in, and who contributes |
 //!
 //! Every write is JSON or a `DELETE`, which no other site's page can send
 //! here for a person without this one's leave.
@@ -45,6 +46,7 @@ use super::asked::Came;
 use super::people::{key, Role};
 use super::set::Set;
 use super::{feed, files, held, Page};
+use super::{PAGE_FILES, PAGE_PATH};
 use crate::brain::run::{Ask, Hit};
 use crate::clock;
 use crate::control::Knob;
@@ -355,19 +357,20 @@ async fn promote(
 /// The page's routes.
 pub fn router(page: Arc<Page>) -> Router {
     Router::new()
-        .route("/dj", get(files::page))
-        .route("/dj/", get(files::page))
-        .route("/dj/files/:name", get(files::file))
-        .route("/dj/api/live", get(live))
-        .route("/dj/api/lights", get(lit).post(lights))
-        .route("/dj/api/floor", get(floor))
-        .route("/dj/api/decks/:n/wave", get(wave))
-        .route("/dj/api/songs", get(songs))
-        .route("/dj/api/requests", post(request))
-        .route("/dj/api/requests/:id", delete(withdraw))
-        .route("/dj/api/set", post(set))
-        .route("/dj/api/stereo", post(stereo))
-        .route("/dj/api/people", get(people).post(promote))
+        .route(PAGE_PATH, get(files::page))
+        .route(PAGE_FILES, get(files::file))
+        .route("/common/lib/:name", get(files::shared))
+        .route("/brand/:name", get(files::mark))
+        .route("/api/live", get(live))
+        .route("/api/lights", get(lit).post(lights))
+        .route("/api/floor", get(floor))
+        .route("/api/decks/:n/wave", get(wave))
+        .route("/api/songs", get(songs))
+        .route("/api/requests", post(request))
+        .route("/api/requests/:id", delete(withdraw))
+        .route("/api/set", post(set))
+        .route("/api/stereo", post(stereo))
+        .route("/api/people", get(people).post(promote))
         .with_state(page)
 }
 
@@ -460,41 +463,31 @@ pub(super) mod tests {
         let promote = json!({"id": "google:guest", "contributor": true});
         // Signed out, a viewer, a contributor, an admin.
         let table = [
-            ("GET", "/dj/api/floor", json!({}), [401, 200, 200, 200]),
-            (
-                "GET",
-                "/dj/api/decks/1/wave",
-                json!({}),
-                [401, 200, 200, 200],
-            ),
-            ("GET", "/dj/api/songs?q=x", json!({}), [401, 403, 200, 200]),
+            ("GET", "/api/floor", json!({}), [401, 200, 200, 200]),
+            ("GET", "/api/decks/1/wave", json!({}), [401, 200, 200, 200]),
+            ("GET", "/api/songs?q=x", json!({}), [401, 403, 200, 200]),
             (
                 "POST",
-                "/dj/api/requests",
+                "/api/requests",
                 json!({"id": "x"}),
                 [401, 403, 409, 409],
             ),
-            (
-                "DELETE",
-                "/dj/api/requests/9",
-                json!({}),
-                [401, 403, 409, 409],
-            ),
-            ("POST", "/dj/api/lights", on, [401, 403, 403, 409]),
+            ("DELETE", "/api/requests/9", json!({}), [401, 403, 409, 409]),
+            ("POST", "/api/lights", on, [401, 403, 403, 409]),
             (
                 "POST",
-                "/dj/api/set",
+                "/api/set",
                 json!({"do": "back"}),
                 [401, 403, 403, 409],
             ),
             (
                 "POST",
-                "/dj/api/stereo",
+                "/api/stereo",
                 json!({"db": -30.0}),
                 [401, 403, 403, 409],
             ),
-            ("GET", "/dj/api/people", json!({}), [401, 403, 403, 200]),
-            ("POST", "/dj/api/people", promote, [401, 403, 403, 200]),
+            ("GET", "/api/people", json!({}), [401, 403, 403, 200]),
+            ("POST", "/api/people", promote, [401, 403, 403, 200]),
         ];
         for (method, path, body, want) in table {
             let who = [None, Some("guest"), Some("yen"), Some("john")];
@@ -503,13 +496,20 @@ pub(super) mod tests {
                 assert_eq!(got, want, "{method} {path} for {who:?}: {said}");
             }
         }
-        for path in ["/dj/api/live", "/dj/api/lights"] {
+        for path in ["/api/live", "/api/lights"] {
             assert_eq!(asked(&page, None, "GET", path, json!({})).await.0, 401);
         }
-        assert_eq!(asked(&page, None, "GET", "/dj", json!({})).await.0, 200);
-        let globe = asked(&page, None, "GET", "/dj/files/zen.png", json!({}));
-        assert_eq!(globe.await.0, 200);
-        let other = asked(&page, None, "GET", "/dj/files/zenj.yaml", json!({}));
+        for path in [
+            "/",
+            "/files/zen.png",
+            "/common/lib/estate.js",
+            "/common/lib/estate.css",
+            "/brand/zenj.svg",
+        ] {
+            let got = asked(&page, None, "GET", path, json!({})).await.0;
+            assert_eq!(got, 200, "{path}");
+        }
+        let other = asked(&page, None, "GET", "/files/zenj.yaml", json!({}));
         assert_eq!(other.await.0, 404);
     }
 
@@ -546,17 +546,10 @@ pub(super) mod tests {
             }
         });
         let want = json!({"id": "t1"});
-        let (ok, said) = asked(
-            &page,
-            Some("john"),
-            "POST",
-            "/dj/api/requests",
-            want.clone(),
-        )
-        .await;
+        let (ok, said) = asked(&page, Some("john"), "POST", "/api/requests", want.clone()).await;
         assert_eq!((ok, said), (200, json!({"title": "Sandstorm"})));
         assert_eq!(heard.recv().await.unwrap(), "john wants t1");
-        let again = asked(&page, Some("john"), "POST", "/dj/api/requests", want).await;
+        let again = asked(&page, Some("john"), "POST", "/api/requests", want).await;
         assert_eq!(
             again.1["error"],
             "Sandstorm is on its way: john asked for it."
@@ -566,13 +559,7 @@ pub(super) mod tests {
         assert_eq!(night["you"], json!({"name": "John", "role": "admin"}));
         assert_eq!(night["requests"][0]["title"], "Sandstorm");
         assert_eq!(night["requests"][0]["mine"], false, "another account");
-        let gone = asked(
-            &page,
-            Some("john"),
-            "DELETE",
-            "/dj/api/requests/1",
-            json!({}),
-        );
+        let gone = asked(&page, Some("john"), "DELETE", "/api/requests/1", json!({}));
         assert_eq!(gone.await.0, 200);
         assert_eq!(heard.recv().await.unwrap(), "not t1");
         assert_eq!(page.night(&p)["requests"], json!([]));

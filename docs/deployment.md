@@ -175,7 +175,7 @@ as its working directory. cf-ddns is the exception — see below.
 | keep | BlackWorld | `127.0.0.1:8092` (its switch); watches web on `:80` and motherd on `192.168.1.2:8081` | `cargo build --release -p keep` | **never** |
 | mcp | BlackWorld, WhiteWorld | `127.0.0.1:8095` (`mcp/mcp.yaml`, `mcp/mcp.whiteworld.yaml`); joins the gateway as the app `mcp` (`docs/mcp_app.md` §5, §6) | `cargo build --release -p mcp`; released with `service_deploy {host, service: mcp}` | not covered by `/down`; stop with `service_control` |
 | battlecities | BlackWorld | UDP `14300` and `14123` (the gateway forwards the game's 4300 and 4123 to them); the site itself is served over the cluster socket, with `127.0.0.1:4080` as the gateway's fallback upstream (`keep/keep.yaml`, `web/web.yaml`, `docs/battlecities_app.md` §3, §5) | built from the game's own repository; released with `service_deploy {host: BlackWorld, service: battlecities}` | not covered by `/down`; stop with `service_control` |
-| zenj | BlackWorld | `127.0.0.1:8097` (`keep/keep.yaml` `guards`) | its own Cargo workspace, `--manifest-path zenj/Cargo.toml` (`docs/zenj.md` §3.2); not run by keep, started at logon | not covered by `/down`; it reserves the machine itself while rekordbox is open |
+| zenj | BlackWorld | `127.0.0.1:8097` (`keep/keep.yaml` `guards`) | its own Cargo workspace, `--manifest-path zenj/Cargo.toml` (`docs/zenj.md` §3.2); not run by keep, started at logon; the gateway's `zenj` site forwards zenj.tokera.com to it | not covered by `/down`; it reserves the machine itself while rekordbox is open |
 | yenbot | BlackWorld | `127.0.0.1:8096` (from `D:\yenbot\live\yenbot.yaml`) — loopback only; the gateway's `yenbot` site forwards yenbot.com.au to it | `cargo build --release` in `D:\prog\yenbot` (its own repository, `docs/yenbot_app_host.md` §5.5); released with `service_deploy {host: BlackWorld, service: yenbot}` | yes |
 | cf-ddns | BlackWorld | — (outbound only) | scheduled task, see below | **never** |
 
@@ -473,7 +473,7 @@ Expected results, as measured 2026-09-13:
 | yenbot on loopback | `curl http://127.0.0.1:8096/v1/status` | `{"state":"ready","build":"<count>-<hash>","store":{"schema":…}}` |
 | gateway config | `target\release\web.exe --config web/web.yaml --check` | exit 0 |
 | gateway routing | `curl -H "Host: <name>" http://127.0.0.1/` for `tokera.com`, `code.tokera.com`, `bot.tokera.com` | `200` / `30x` / `401`; `503` = that upstream is down |
-| from the internet | `curl https://<name>/` for `tokera.com`, `www.tokera.com`, `battlecities.net`, `code.tokera.com`, `bot.tokera.com` | not `5xx`, not `000` |
+| from the internet | `curl https://<name>/` for `tokera.com`, `www.tokera.com`, `battlecities.net`, `code.tokera.com`, `bot.tokera.com`, `zenj.tokera.com` | not `5xx`, not `000` |
 | DNS vs public IP | `curl https://api.ipify.org` vs `Resolve-DnsName gateway.tokera.com -Server 1.1.1.1 -DnsOnly -Type A` | equal |
 | cf-ddns | task `Running` + a `cf-ddns` process; no error lines at the end of its log | yes |
 
