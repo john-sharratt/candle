@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
-use candle::Result;
+use candle::{step_pool, Result};
 use candle_nn::kv_cache::{claim_arena_slots, slot_stride, ArenaSlot, SlotTenant};
 use rayon::prelude::*;
 
@@ -129,14 +129,16 @@ impl GalleryArena {
         // words through the codebook, and most were computed already
         // (`prepare_keeps`).
         let masking = profile::span("gallery:masks");
-        let masks: Vec<Arc<KeepMask>> = misses
-            .par_iter()
-            .map(|m| {
-                let w = &wanted[m.at];
-                self.dedup
-                    .mask(w.sid, w.fingerprint, w.sigs, m.held.keep, book.as_deref())
-            })
-            .collect();
+        let masks: Vec<Arc<KeepMask>> = step_pool::run(|| {
+            misses
+                .par_iter()
+                .map(|m| {
+                    let w = &wanted[m.at];
+                    self.dedup
+                        .mask(w.sid, w.fingerprint, w.sigs, m.held.keep, book.as_deref())
+                })
+                .collect()
+        });
         masking.end();
         let mut batch: Vec<Staged> = Vec::new();
         let mut words = 0usize;
@@ -262,13 +264,15 @@ impl GalleryArena {
                 parts.push((t, part));
                 rest = tail;
             }
-            parts
-                .into_par_iter()
-                .map(|(t, part)| {
-                    let w = &wanted[t.at];
-                    self.fill_pages(w.sid, w.fingerprint, t.held, &t.mask, w.sigs, part)
-                })
-                .collect()
+            step_pool::run(|| {
+                parts
+                    .into_par_iter()
+                    .map(|(t, part)| {
+                        let w = &wanted[t.at];
+                        self.fill_pages(w.sid, w.fingerprint, t.held, &t.mask, w.sigs, part)
+                    })
+                    .collect()
+            })
         };
         let prepared = t_host.elapsed();
         let mut res = self.residency.lock().unwrap_or_else(|e| e.into_inner());

@@ -25,12 +25,12 @@
 //! **A wide gather copies its rows side by side.** Hashed rows fall one to a
 //! page, so each copy waits on memory the last one did not touch. The rows are
 //! independent, so past [`SPLIT_ROWS`] they are copied by as many threads as
-//! the pool has.
+//! the step's pool has ([`step_pool`]), which no other work holds.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
-use candle::Result;
+use candle::{step_pool, Result};
 use rayon::prelude::*;
 
 use super::ple_cache::{PleCacheStats, PleRowFetch, PleRows};
@@ -200,11 +200,12 @@ impl<F: PleRowFetch> PleRows for ResidentTable<F> {
         }
         let mut missing = Misses::default();
         let unread: Vec<Vec<usize>> = match ids.len() > SPLIT_ROWS {
-            true => ids
-                .par_chunks(SPLIT_ROWS)
-                .zip(out.par_chunks_mut(SPLIT_ROWS * rb))
-                .map(|(ids, out)| self.copy_held(ids, out))
-                .collect(),
+            true => step_pool::run(|| {
+                ids.par_chunks(SPLIT_ROWS)
+                    .zip(out.par_chunks_mut(SPLIT_ROWS * rb))
+                    .map(|(ids, out)| self.copy_held(ids, out))
+                    .collect()
+            }),
             false => vec![self.copy_held(ids, out)],
         };
         for (chunk, unread) in unread.into_iter().enumerate() {

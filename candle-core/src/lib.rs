@@ -163,6 +163,7 @@ pub mod sampling_demo;
 pub mod scalar;
 pub mod shape;
 mod sort;
+pub mod step_pool;
 mod storage;
 pub mod streaming;
 mod strided_index;

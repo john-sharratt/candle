@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use candle::cuda_backend::cudarc::driver::result::memcpy_htod_async;
 use candle::cuda_backend::cudarc::driver::CudaStream;
-use candle::{CudaDevice, Result};
+use candle::{step_pool, CudaDevice, Result};
 use rayon::prelude::*;
 
 use super::dedup::KeepMask;
@@ -83,12 +83,14 @@ pub(super) fn lay_pages(turns: &[(TurnSigs<'_>, Arc<KeepMask>)], layers: usize) 
         parts.push(part);
         rest = tail;
     }
-    parts
-        .into_par_iter()
-        .zip(turns.par_iter())
-        .for_each(|(part, (sigs, mask))| {
-            transpose_into(&sigs.record_bytes(), mask, groups, stride, part);
-        });
+    step_pool::run(|| {
+        parts
+            .into_par_iter()
+            .zip(turns.par_iter())
+            .for_each(|(part, (sigs, mask))| {
+                transpose_into(&sigs.record_bytes(), mask, groups, stride, part);
+            });
+    });
     host
 }
 

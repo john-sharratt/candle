@@ -8,6 +8,8 @@
 //! by every holder of its chunk. A host copy names no GPU arena that the pass moved,
 //! so it is not walked at all.
 
+use candle::step_pool;
+
 use super::*;
 
 /// Band allocations and records a sweep replaced — see [`Sweep::replaced`].
@@ -130,7 +132,7 @@ pub(super) fn moved_chunks(seqs: &[SealedSequence], map: &CompactionMap) -> Vec<
     if seqs.iter().map(|s| s.chunks.len()).sum::<usize>() < PARALLEL_CHUNKS {
         seqs.iter().map(of).collect()
     } else {
-        seqs.par_iter().map(of).collect()
+        step_pool::run(|| seqs.par_iter().map(of).collect())
     }
 }
 
