@@ -90,6 +90,8 @@ struct Log {
     dropped: usize,
     refused: Vec<i64>,
     silent: bool,
+    /// When the last change it took was signed; 0 since it was powered.
+    signed: u64,
 }
 
 enum Due {
@@ -183,6 +185,20 @@ impl SimBulb {
             );
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Cut its power and give it back: it shows its own power-on look, and
+    /// has taken no change.
+    pub fn restart(&self) {
+        let mut l = lock(&self.log);
+        l.now = Light {
+            on: true,
+            kelvin: Some(2700),
+            dimming: 100,
+            rgb: None,
+            scene: Some(11),
+        };
+        l.signed = 0;
     }
 
     /// Make it answer nothing and show nothing new, or answer again.
@@ -377,6 +393,9 @@ fn take(b: &Behaviour, l: &mut Log, bytes: &[u8]) -> (Vec<u8>, Option<Light>) {
                 r["temp"] = json!(k);
             }
             r["sceneId"] = json!(l.now.scene.unwrap_or(0));
+            if b.key.is_some() {
+                r["sigTs"] = json!(l.signed);
+            }
             (answer("getPilot", r), None)
         }
         "getSystemConfig" => (
@@ -391,6 +410,7 @@ fn take(b: &Behaviour, l: &mut Log, bytes: &[u8]) -> (Vec<u8>, Option<Light>) {
                 if let Err((code, message)) = check_signature(&text, &v, key) {
                     return refuse(l, &method, code, message);
                 }
+                l.signed = v["params"]["sigTs"].as_u64().unwrap_or(0);
             }
             let show = (method == "setPilot").then(|| applied(l.now, &v["params"]));
             (answer(&method, json!({"success": true})), show)

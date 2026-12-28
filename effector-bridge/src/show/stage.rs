@@ -57,8 +57,7 @@ pub const TICK: Duration = Duration::from_millis(60);
 pub const SETTLED: [Duration; 2] = [Duration::from_millis(500), Duration::from_secs(2)];
 
 /// How often a light at rest is asked what it shows, from as long after its
-/// last change. With [`SEEK`] and [`GONE`] it is the shortest time off at the
-/// wall that is noticed: about as long as a bulb takes to join the network.
+/// last change.
 pub const WATCH: Duration = Duration::from_secs(1);
 
 /// How often a bulb that left the last question unanswered is asked again,
@@ -118,13 +117,17 @@ impl Told {
 
     /// Whether a bulb that says it shows `r` is to be told again. One that
     /// showed what it was told and now shows another thing was set by hand,
-    /// and is left as it was set until the show changes it.
+    /// and is left as it was set until the show changes it; unless it has
+    /// taken no change since it was powered, and shows its own power-on look.
     fn astray(&mut self, r: &Reading) -> bool {
         if self.asked.is_none() {
             // An answer to a question from before its last change.
             return false;
         }
         self.unanswered = 0;
+        if r.fresh {
+            self.shown = false;
+        }
         if self.pilot.shows(r) {
             self.shown = true;
         }
@@ -760,6 +763,33 @@ mod tests {
         assert!(back.elapsed() < SEEK * 2, "right as soon as it is back");
         until("mended", &|t| t.mended.contains(&name));
         assert_eq!(call().gone, BTreeSet::new());
+        s.hand_back();
+    }
+
+    /// **A switch flicked off and on is put right too**: a bulb never missed,
+    /// but powered afresh, shows no choice of anybody's.
+    #[test]
+    fn a_bulb_flicked_off_and_on_is_put_right() {
+        let (sims, placed, key) = bulbs(1, 0);
+        let mut t = Timeline::default();
+        let look = ask(
+            "look",
+            "tempo 60\n4 beats: white 5000 @0.5",
+            When::Now,
+            true,
+            Transition::Cut,
+        );
+        t.ask(now_ms(), &look, &lights(&placed)).unwrap();
+        let s = Stage::default();
+        let mut first = show(1, placed.clone(), t);
+        first.before = Some(Before::from([(placed[0].light.name.clone(), WARM)]));
+        s.take_on(first, Key::Given(Some(key)), at(&placed), none)
+            .unwrap();
+        thread::sleep(SETTLED[1] + WATCH * 2);
+        assert_eq!(sims[0].light().kelvin, Some(5000));
+        sims[0].restart();
+        assert_eq!(sims[0].light().kelvin, Some(2700));
+        sims[0].await_kelvin(5000);
         s.hand_back();
     }
 

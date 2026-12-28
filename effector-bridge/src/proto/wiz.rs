@@ -187,6 +187,9 @@ pub struct Reading {
     pub scene: Option<u8>,
     /// Its signal, in dBm.
     pub rssi: Option<i32>,
+    /// Whether it has taken no signed change since it was powered: what it
+    /// shows is its own power-on look.
+    pub fresh: bool,
 }
 
 impl Reading {
@@ -234,6 +237,7 @@ pub fn read(answer: &[u8]) -> Result<Reading> {
         kelvin: small(&r["temp"]),
         scene: small(&r["sceneId"]),
         rssi: r["rssi"].as_i64().and_then(|n| i32::try_from(n).ok()),
+        fresh: r["sigTs"].as_u64() == Some(0),
     })
 }
 
@@ -343,8 +347,13 @@ mod tests {
                 kelvin: Some(2700),
                 scene: Some(0),
                 rssi: Some(-58),
+                fresh: false,
             }
         );
+        for (ts, fresh) in [(0, true), (1_798_502_044, false)] {
+            let said = format!(r#"{{"result":{{"state":true,"sigTs":{ts}}}}}"#);
+            assert_eq!(read(said.as_bytes()).unwrap().fresh, fresh);
+        }
         assert_eq!(r.line("bulb"), "The bulb is on, white at 2700 K, at 60%.");
         let red = read(br#"{"result":{"state":true,"r":255,"g":0,"b":0,"dimming":100}}"#).unwrap();
         assert_eq!(
