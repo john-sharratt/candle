@@ -42,6 +42,10 @@ pub const REPO_HEADER: &str = "x-tokera-repo";
 /// The header naming the program a job starts; absent for a git job.
 pub const TOOLCHAIN_HEADER: &str = "x-tokera-toolchain";
 
+/// The header naming the workspace of its own a job builds, by the folder its
+/// manifest is in (`zenj`); absent for the repository's own.
+pub const WORKSPACE_HEADER: &str = "x-tokera-workspace";
+
 /// The header a job that pushes carries, set to `1`.
 pub const PUSH_HEADER: &str = "x-tokera-push";
 
@@ -56,6 +60,8 @@ pub struct Need {
     pub repo: String,
     /// The program it starts; `None` for a git job.
     pub toolchain: Option<String>,
+    /// The workspace of its own it builds; `None` for the repository's.
+    pub workspace: Option<String>,
     /// It pushes to the repository's origin.
     pub push: bool,
 }
@@ -111,9 +117,10 @@ fn dedicated(agent: &MemberView) -> bool {
 }
 
 /// Its machine's place among the machines that build, lower first; a machine
-/// the table gives no `builds` comes after every one it does.
-fn build_rank(agent: &MemberView, machines: &MachineTable) -> Reverse<u32> {
-    Reverse(machines.builds(&agent.host).unwrap_or(u32::MAX))
+/// the table gives no preference comes after every one it does.
+fn build_rank(agent: &MemberView, machines: &MachineTable, need: &Need) -> Reverse<u32> {
+    let rank = machines.builds_for(&agent.host, need.workspace.as_deref());
+    Reverse(rank.unwrap_or(u32::MAX))
 }
 
 /// Choose among `ready` agents for a job needing `need`, whose lineage
@@ -137,7 +144,7 @@ pub fn choose(
         return Choice::NoAgent;
     }
     // What one agent is preferred over another for, before idle cores.
-    let standing = |a: &MemberView| (build_rank(a, machines), dedicated(a));
+    let standing = |a: &MemberView| (build_rank(a, machines, need), dedicated(a));
     let held = holder.and_then(|h| fit.iter().copied().find(|a| a.node == h));
     if let Some(h) = held {
         let outranked = fit.iter().any(|a| free(a) && standing(a) > standing(h));
@@ -149,7 +156,7 @@ pub fn choose(
         among
             .max_by_key(|a| {
                 (
-                    build_rank(a, machines),
+                    build_rank(a, machines, need),
                     dedicated(a),
                     idle_cores(a),
                     Reverse(a.node),
@@ -261,6 +268,7 @@ mod tests {
         Need {
             repo: repo.into(),
             toolchain: toolchain.map(str::to_string),
+            workspace: None,
             push,
         }
     }
@@ -272,6 +280,32 @@ mod tests {
     /// [`super::choose`] with a table that ranks no machine for builds.
     fn choose(ready: &[&MemberView], holder: Option<u64>, need: &Need) -> Choice {
         super::choose(ready, &MachineTable::default(), holder, need)
+    }
+
+    /// **A workspace with an order of its own is built by it**, and every other
+    /// build by the machines' own.
+    #[test]
+    fn a_workspace_is_built_where_the_table_says() {
+        let machines = MachineTable::from_yaml(
+            "BlackWorld:\n  builds: 1\n  builds_of: {zenj: 2}\n\
+             WhiteWorld:\n  builds: 2\n  builds_of: {zenj: 1}\n",
+        )
+        .unwrap();
+        let (mut bw, mut ww) = (agent(1, 32, 0, 1), beside(2, 8, 4_000, 1));
+        bw.host = "BlackWorld".into();
+        ww.host = "WhiteWorld".into();
+        let zenj = Need {
+            workspace: Some("zenj".into()),
+            ..cargo()
+        };
+        let picked = |ww: &MemberView, holder, need: &Need| {
+            super::choose(&[&bw, ww], &machines, holder, need)
+        };
+        assert_eq!(picked(&ww, None, &zenj), Choice::Run(2));
+        assert_eq!(picked(&ww, Some(1), &zenj), Choice::Run(2));
+        assert_eq!(picked(&ww, None, &cargo()), Choice::Run(1));
+        ww.handed = 1;
+        assert_eq!(picked(&ww, None, &zenj), Choice::Run(1), "WhiteWorld full");
     }
 
     /// **The machine the table prefers to build on takes the job** while it has

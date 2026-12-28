@@ -1016,6 +1016,7 @@ fn a_picked_job_is_handed_until_the_next_capacity() {
     let need = Need {
         repo: "candle".into(),
         toolchain: None,
+        workspace: None,
         push: false,
     };
     assert_eq!(r.pick_agent("agent", None, &need), Choice::Run(1));

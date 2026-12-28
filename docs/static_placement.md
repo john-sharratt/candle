@@ -82,6 +82,7 @@ worked with.
 | `characters` | its share of the cast while it is free of conversations (§5) | hosts no characters |
 | `pinned_experts_gib` | how much host RAM its expert cache may page-lock (§7) | derived (§7) |
 | `builds` | its build preference; lower first. A build or test job (`repo_job_start` with no `node`) goes to the agent on the most preferred machine with a free slot, before a dedicated agent elsewhere and before idle cores, and a lineage it holds stays there (`gateway::agents::choose`). A standby agent (`cluster.standby_agents`) still runs only what no other can | after every machine that has one |
+| `builds_of` | its preference for the builds of one workspace, by the folder its manifest is in (`builds_of: {zenj: 1}`), in place of `builds`: what a job names with `--manifest-path` | its `builds` |
 
 The gateway reads `conversations`, `pictures`, `characters` and `builds`; motherd reads
 its own machine's `pinned_experts_gib` at startup, before any tenant loads the
@@ -439,7 +440,7 @@ and only a gateway restart forgets it. No gateway relays a node its own claims, 
 that restarts behind the new gateway releases its own.
 
 The table's entries are checked strictly: an earlier gateway refuses a table
-naming a key it does not know (`builds`, at the build that introduced it), so a
+naming a key it does not know (`builds` or `builds_of`, at the build that introduced it), so a
 gateway is restarted on the new table only with the new `web.exe`.
 
 The new `web.exe` reads `cluster.machines_file` from `web/web.yaml`, which the

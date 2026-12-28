@@ -43,6 +43,10 @@ pub struct Machine {
     /// (§2). Absent: after every machine that has one.
     #[serde(default)]
     pub builds: Option<u32>,
+    /// Its preference for one workspace's builds, by the folder its manifest
+    /// is in (`zenj`), in place of `builds`.
+    #[serde(default)]
+    pub builds_of: BTreeMap<String, u32>,
 }
 
 /// A machine's conversations (§3.2): its place in the deterministic fill and
@@ -141,7 +145,15 @@ impl MachineTable {
 
     /// `host`'s build preference, when the table gives one.
     pub fn builds(&self, host: &str) -> Option<u32> {
-        self.get(host).and_then(|m| m.builds)
+        self.builds_for(host, None)
+    }
+
+    /// `host`'s preference for a build of `workspace`, the repository's own
+    /// when it names none, when the table gives one.
+    pub fn builds_for(&self, host: &str, workspace: Option<&str>) -> Option<u32> {
+        let m = self.get(host)?;
+        let own = workspace.and_then(|w| m.builds_of.get(w));
+        own.copied().or(m.builds)
     }
 
     /// Of `hosts`, the machine the table most prefers to build on — the lowest
