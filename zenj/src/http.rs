@@ -6,13 +6,15 @@
 //! | `/v1/zenj/mcp` | the tools |
 //! | `GET /v1/zenj/status` | the live view, for a page or a watcher |
 //! | `GET /v1/zenj/events?since=N` | the event log after a cursor |
-//! | `GET /v1/zenj/follow` | what a follower's screens are drawn from ([`crate::follow`], §8.1) |
 //! | `GET /v1/status` | what keep's guard reads: the decks' state, refusing nothing |
 //! | `/` | the page, its files and what it is told ([`crate::page`], §14.1) |
 //!
 //! Identity headers are believed only from the socket and from a listed
 //! gateway, as the aggregator believes them; from anyone else they are
 //! dropped before anything reads them.
+//!
+//! What followers read is served on a listener of the house's own
+//! ([`crate::follow::feed`], §8.1) and is none of these.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};

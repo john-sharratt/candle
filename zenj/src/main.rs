@@ -32,7 +32,7 @@ use std::fs;
 use std::io::{self, BufRead, Write as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::exit;
+use std::process::{exit, Command as Program, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -42,6 +42,7 @@ use std::time::{Duration, Instant};
 use anyhow::{anyhow, Context};
 use arc_swap::ArcSwap;
 use axum::Router;
+use chrono::NaiveDateTime;
 use clap::{Parser, Subcommand};
 use cluster::upgrade::switch::PROOF;
 use cluster::version::info::{answer_if_asked, Opens, ZENJ};
@@ -50,6 +51,7 @@ use effector_bridge::show::stage::now_ms;
 use mcp_server::SealedStore;
 use rtrb::RingBuffer;
 use tokio::net::TcpListener;
+use tokio::sync::OnceCell;
 use tokio::time::sleep;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -73,7 +75,7 @@ use zenj::brain::run::{Ask, Brain};
 use zenj::brain::serving::Service;
 use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
-use zenj::config::{local, Config};
+use zenj::config::{local, Config, ScreenCfg, ScreensCfg};
 use zenj::control::{Button, Control};
 use zenj::deck::browser::{self, Browser, Vtables as BrowserVtables, LIST, ROWS};
 use zenj::deck::display::{self, DISPLAY};
@@ -92,10 +94,11 @@ use zenj::deck::tree;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
 use zenj::follow::cfg::FollowCfg;
-use zenj::follow::feed::{router as follow_routes, Feed};
-use zenj::follow::pass;
+use zenj::follow::feed::{serve as serve_followers, Feed, Kits};
+use zenj::follow::kit::Kit;
 use zenj::follow::pulse::Followers;
 use zenj::follow::run::Heard;
+use zenj::follow::seek::PORT as FOLLOW_PORT;
 use zenj::hands::{Hands, Holder};
 use zenj::http::router;
 use zenj::library::crates::crates_of;
@@ -147,6 +150,9 @@ use zenj::rekordbox::scenario::target::{self, Target};
 use zenj::rekordbox::screen::drive::Icons;
 use zenj::rekordbox::spotify_log::Refusals;
 use zenj::rekordbox::study::{self, Streams};
+use zenj::rgb;
+use zenj::rgb::glow::Glow;
+use zenj::rgb::keeper::light;
 use zenj::room::capture::{self, Capture};
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
@@ -176,8 +182,11 @@ const PER_PERSON: usize = 1500;
 
 #[derive(Parser)]
 struct Args {
-    #[arg(long, default_value = "zenj/zenj.yaml")]
-    config: PathBuf,
+    /// The machine's file, `zenj/zenj.yaml` for a command that needs one. The
+    /// decks' machine names it; started with nothing said, as somebody who
+    /// has downloaded it does, this is a follower.
+    #[arg(long)]
+    config: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Cmd>,
 }
@@ -195,11 +204,23 @@ enum Cmd {
     Midi(MidiCmd),
     /// Send each virtual control on Enter, for rekordbox's MIDI LEARN.
     Learn,
-    /// Draw the screens `file` says on this machine, following the ZenJ that
-    /// has the decks (`follow`); run from the repository's root.
+    /// Join this machine's screens and lights to the ZenJ that has the decks,
+    /// wherever in the house it is (`follow`): on the monitors `file` says, or
+    /// the first.
     Follow {
-        #[arg(default_value = "zenj/follow.yaml")]
-        file: PathBuf,
+        file: Option<PathBuf>,
+        /// The screens alone, as the follower itself starts them; they end with
+        /// it.
+        #[arg(long, hide = true)]
+        screens: bool,
+    },
+    /// This computer's own lights, each named, and lit `colour` (`ff8000`)
+    /// until Enter is pressed.
+    Rgb {
+        colour: Option<String>,
+        /// The lights' process, as ZenJ starts it.
+        #[arg(long, hide = true)]
+        keep: bool,
     },
     #[command(subcommand)]
     Offsets(OffsetsCmd),
@@ -482,6 +503,34 @@ fn logging(state: &Path) {
         .init();
 }
 
+/// Standard error, for one that may outlive whoever reads it: what cannot be
+/// written is let go.
+struct Unread;
+
+impl io::Write for Unread {
+    fn write(&mut self, said: &[u8]) -> io::Result<usize> {
+        let _ = io::stderr().write_all(said);
+        Ok(said.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The lights' process: ZenJ again, with only the lights to see to.
+fn keep_lights() {
+    tracing_subscriber::fmt()
+        .with_writer(|| Unread)
+        .with_ansi(false)
+        .without_time()
+        .with_level(false)
+        .with_target(false)
+        .with_env_filter(EnvFilter::new("info"))
+        .init();
+    rgb::run::serve(io::BufReader::new(io::stdin()), rgb::run::find);
+}
+
 /// Logging to standard error alone.
 fn to_stderr() {
     tracing_subscriber::fmt()
@@ -494,14 +543,41 @@ fn main() -> anyhow::Result<()> {
     answer_if_asked(ZENJ, Opens::default);
     let args = Args::parse();
 
-    let config = Config::load(&args.config).map_err(|e| anyhow!(e))?;
+    let command = match (args.command, &args.config) {
+        (None, None) => Some(Cmd::Follow {
+            file: None,
+            screens: false,
+        }),
+        (command, _) => command,
+    };
+    // A follower is any computer of the house, which has no file of ours.
+    match command {
+        Some(Cmd::Follow { file, screens }) => {
+            to_stderr();
+            return match screens {
+                true => follow_screens(file.as_deref()),
+                false => follow_master(file),
+            };
+        }
+        Some(Cmd::Rgb { keep: true, .. }) => {
+            keep_lights();
+            return Ok(());
+        }
+        Some(Cmd::Rgb { colour, .. }) => {
+            to_stderr();
+            return light_up(colour.as_deref());
+        }
+        _ => {}
+    }
+    let file = args.config.unwrap_or_else(|| "zenj/zenj.yaml".into());
+    let config = Config::load(&file).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(&config.state).with_context(|| config.state.display().to_string())?;
     // The watchdog logs nothing of its own: the zenj it runs does. A
     // playlists listing, or one of what was added to them, runs beside the
     // night's zenj and leaves its log alone; a build or a rename says what
     // Spotify answers on standard error only, so a long build shows its
     // waits.
-    match args.command {
+    match command {
         Some(Cmd::Ascent)
         | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
         | Some(Cmd::Library(LibraryCmd::Recent { .. }))
@@ -514,15 +590,16 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Voices))
         | Some(Cmd::Library(LibraryCmd::Search { .. }))
         | Some(Cmd::Library(LibraryCmd::Studied)) => {}
-        Some(Cmd::Follow { .. })
-        | Some(Cmd::Library(LibraryCmd::Build { .. }))
+        Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
         | Some(Cmd::Library(LibraryCmd::Rename { .. })) => to_stderr(),
         _ => logging(&config.state),
     }
-    match args.command {
+    match command {
         None => night(config),
-        Some(Cmd::Follow { file }) => follow_master(&file),
+        Some(Cmd::Follow { .. } | Cmd::Rgb { .. }) => {
+            unreachable!("a command with no file of the machine's is carried out above")
+        }
         Some(Cmd::Login { account }) => runtime()?.block_on(sign_in(&config, &account)),
         Some(Cmd::Library(LibraryCmd::Sync)) => runtime()?.block_on(sync(&config)),
         Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
@@ -1255,19 +1332,107 @@ fn link_watch(seconds: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The screens `file` says, fed by the ZenJ it names.
-fn follow_master(file: &Path) -> anyhow::Result<()> {
-    let cfg = FollowCfg::load(file).map_err(|e| anyhow!(e))?;
-    let midnight = local(cfg.midnight).map_err(|e| anyhow!(e))?;
-    let key = fs::read_to_string(&cfg.master.group_key)
-        .with_context(|| cfg.master.group_key.display().to_string())?;
+/// This computer's lights named, and lit `colour` when one is given.
+fn light_up(colour: Option<&str>) -> anyhow::Result<()> {
+    let mut found = rgb::run::find();
+    if found.is_empty() {
+        println!("This computer has no lights ZenJ can drive.");
+    }
+    for d in &found {
+        println!("{}", d.name());
+    }
+    let Some(colour) = colour else { return Ok(()) };
+    let c = u32::from_str_radix(colour, 16).context("a colour is six hex digits: ff8000")?;
+    let [_, r, g, b] = c.to_be_bytes();
+    let glow = Glow {
+        calm: true,
+        lights: vec![[r, g, b]],
+    };
+    for d in &mut found {
+        let began = Instant::now();
+        let shown = d.show(&glow);
+        println!("{}: {shown:?} in {:?}", d.name(), began.elapsed());
+    }
+    println!("Enter puts them back as they were.");
+    io::stdin().read_line(&mut String::new())?;
+    for d in &mut found {
+        println!("{}: {:?}", d.name(), d.restore());
+    }
+    Ok(())
+}
+
+/// This computer joined to the ZenJ with the decks: its own lights from now
+/// on, and its screens, run as a process of their own that is started again
+/// whenever it ends — with the set, or by a fault of the picture's, which the
+/// lights do not see.
+fn follow_master(file: Option<PathBuf>) -> anyhow::Result<()> {
+    eprintln!("ZenJ: joining the house. Close this window to leave.");
     let heard = Heard::default();
     let rt = runtime()?;
-    rt.spawn(heard.clone().follow(cfg.master.clone(), key));
+    rt.spawn(heard.clone().follow(FOLLOW_PORT));
+    light(heard.snapshot.clone(), move || {
+        Glow::clone(&heard.glow.load())
+    });
+    let exe = std::env::current_exe()?;
+    loop {
+        // Its input is held for as long as this runs: the screens end when it
+        // closes.
+        let mut screens = Program::new(&exe)
+            .arg("follow")
+            .args(&file)
+            .arg("--screens")
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let ear = screens.stdin.take();
+        let ended = screens.wait()?;
+        drop(ear);
+        tracing::info!("follow: the screens ended: {ended}");
+        thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// The scenes this machine draws with, the same as the master's: taken from it
+/// once it is found.
+async fn same_scenes(heard: &Heard, outputs: Vec<ScreenCfg>) -> (ScreensCfg, NaiveDateTime) {
+    let http = reqwest::Client::new();
+    let mut said = String::new();
+    loop {
+        let got = async {
+            let at = heard.master.load().ok_or("the master is not found yet")?;
+            let kit = Kit::here()?;
+            kit.fetch(&http, at).await?;
+            kit.screens(outputs.clone())
+        };
+        match got.await {
+            Ok(got) => return got,
+            Err::<_, String>(e) if e != said => {
+                tracing::info!("follow: no scenes yet: {e}");
+                said = e;
+            }
+            Err(_) => {}
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// The screens `file` says, fed by the ZenJ with the decks.
+fn follow_screens(file: Option<&Path>) -> anyhow::Result<()> {
+    let cfg = file.map_or_else(|| Ok(FollowCfg::default()), FollowCfg::load);
+    let cfg = cfg.map_err(|e| anyhow!(e))?;
+    // Whoever started this holds its input open.
+    thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        exit(0);
+    });
+    let heard = Heard::default();
+    let rt = runtime()?;
+    rt.spawn(heard.clone().follow(FOLLOW_PORT));
+    let (screens, midnight) = rt.block_on(same_scenes(&heard, cfg.outputs));
+    let midnight = local(midnight).map_err(|e| anyhow!(e))?;
     heard.wait(true);
     stay_awake();
-    // Closed with the set: the launcher starts another, which waits for the
-    // next one and draws nothing until it.
+    // Closed with the set: another is started, which waits for the next one
+    // and draws nothing until it.
     let until = heard.clone();
     thread::spawn(move || {
         until.wait(false);
@@ -1276,9 +1441,9 @@ fn follow_master(file: &Path) -> anyhow::Result<()> {
     });
     // The room is the master's to hear: a follower's scenes are given no
     // sound but the decks'.
-    let silent = cfg.screens.outputs.iter().map(|_| RingBuffer::new(1).1);
+    let silent = screens.outputs.iter().map(|_| RingBuffer::new(1).1);
     let mut screens = Screens::new(
-        cfg.screens.clone(),
+        screens.clone(),
         Shared {
             live: heard.live,
             snapshot: heard.snapshot,
@@ -1291,7 +1456,7 @@ fn follow_master(file: &Path) -> anyhow::Result<()> {
         silent.collect(),
     );
     if screens.scenes() == 0 {
-        return Err(anyhow!("no scenes in {}", cfg.screens.presets.display()));
+        return Err(anyhow!("no scenes came from the master"));
     }
     EventLoop::new()?.run_app(&mut screens)?;
     Ok(())
@@ -2664,18 +2829,33 @@ async fn serve(
         inventory,
         hands: config.state.clone(),
     });
-    // What the screens of a machine with no decks are drawn from.
-    let key = fs::read_to_string(&config.cluster.group_key).context("the cluster's key")?;
+    // This machine's own lights.
+    let house = dj.house.clone();
+    light(snapshot.clone(), move || house.glow(now_ms()));
+    // What the screens and lights of the house's other machines are drawn
+    // from. A night with no followers is a night all the same.
     let fed = Feed {
         live: dj.live.clone(),
         snapshot: snapshot.clone(),
         mixer: mixer.clone(),
         playing: playing.clone(),
+        house: dj.house.clone(),
         screens: party.screens.clone(),
-        pass: pass(&key),
+        kits: Kits {
+            screens: config.screens.clone(),
+            midnight: config.midnight,
+            packed: OnceCell::new(),
+        },
         began: Instant::now(),
         followers: Followers::default(),
     };
+    let events = dj.clone();
+    tokio::spawn(async move {
+        if let Err(e) = serve_followers(fed, FOLLOW_PORT).await {
+            let said = format!("no other machine can follow: {e}");
+            events.events.push(Kind::Fault, said);
+        }
+    });
     let parts = Parts {
         dj: dj.clone(),
         snapshot,
@@ -2696,8 +2876,7 @@ async fn serve(
             Router::new()
         }
     };
-    let routes = page.merge(follow_routes(fed));
-    let app = router(dj, routes, config.trusted_gateways.clone().into());
+    let app = router(dj, page, config.trusted_gateways.clone().into());
     let listener = TcpListener::bind(&config.bind)
         .await
         .with_context(|| config.bind.clone())?;

@@ -14,6 +14,7 @@ use crate::hands::Holder;
 use crate::live::{DeckView, Live, NextView};
 use crate::mixer::Mixer;
 use crate::music::TrackId;
+use crate::rgb::glow::Glow;
 use crate::visual::playing::Playing;
 
 /// The part of the live view a screen says (`screens::overlay`).
@@ -65,6 +66,8 @@ pub struct Frame {
     pub screens: bool,
     pub snapshot: Snapshot,
     pub mixer: Mixer,
+    /// What the house's lights show.
+    pub glow: Glow,
     pub said: Said,
     /// The decks' tracks whose sound is known.
     pub playing: Vec<TrackId>,
@@ -145,6 +148,10 @@ pub mod fixture {
             screens: true,
             snapshot: snapshot("a", 64.0, true),
             mixer,
+            glow: Glow {
+                calm: false,
+                lights: vec![[255, 0, 0], [0, 0, 255]],
+            },
             said: Said {
                 banner: Some("one for Yen's mum".into()),
                 holder: Holder::Zenj,

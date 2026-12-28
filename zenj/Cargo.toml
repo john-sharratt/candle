@@ -43,6 +43,8 @@ effector-bridge = { path = "../effector-bridge" }
 # The screens (§8): MilkDrop scenes, the overlay's text, one window per output.
 glyphon      = "0.12"
 futures-util = "0.3"
+# The lights inside the computer (`rgb`): Windows' own HID calls, no C.
+hidapi       = { version = "2", default-features = false, features = ["windows-native"] }
 hmac         = "0.12"
 hyper        = { version = "1", features = ["server", "http1"] }
 hyper-util   = { version = "0.1", features = ["server", "server-auto", "http1", "tokio"] }
@@ -128,6 +130,32 @@ windows-sys  = { version = "0.59", features = [
 
 [target.'cfg(windows)'.build-dependencies]
 windows-bindgen = "=0.100.0"
+# The C runtime built in, so the file the page gives out (§14.1) runs on a
+# computer that has never had Visual C++'s installed.
+static_vcruntime = "3"
 
 [dev-dependencies]
 tempfile     = "3"
+
+# What ZenJ is built on that is not ours is compiled once, as for release;
+# ours is not (`docs/nightly.md` §3.3).
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev.package.applied-set]
+opt-level = 0
+
+[profile.dev.package.cluster]
+opt-level = 0
+
+[profile.dev.package.cluster-dial]
+opt-level = 0
+
+[profile.dev.package.effector-bridge]
+opt-level = 0
+
+[profile.dev.package.mcp-server]
+opt-level = 0
+
+[profile.dev.package.web]
+opt-level = 0

@@ -60,6 +60,12 @@ impl Rest {
         self.resting = true;
         Turn::Rest
     }
+
+    /// As [`Rest::look`], and whether it rests now.
+    pub fn rests(&mut self, on_air: bool, time: f64) -> bool {
+        self.look(on_air, time);
+        self.resting
+    }
 }
 
 #[cfg(test)]
