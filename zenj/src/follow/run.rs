@@ -5,6 +5,7 @@
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
@@ -12,7 +13,7 @@ use chrono::{DateTime, Local};
 use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::Client;
 use tokio::net::UdpSocket;
-use tokio::time::{interval, sleep, timeout, MissedTickBehavior};
+use tokio::time::{interval, sleep, timeout};
 use url::Url;
 
 use super::cfg::Master;
@@ -203,13 +204,11 @@ impl Heard {
     /// Follow `master`, whose cluster's key is `key`, for ever.
     pub async fn follow(self, master: Master, key: String) {
         let ticking = self.clone();
-        tokio::spawn(async move {
-            let mut tick = interval(PERIOD);
-            tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-            loop {
-                tick.tick().await;
-                ticking.tick(Instant::now());
-            }
+        // A thread's sleep is to the millisecond; the runtime's is to Windows'
+        // tick of sixteen.
+        thread::spawn(move || loop {
+            thread::sleep(PERIOD);
+            ticking.tick(Instant::now());
         });
         let mut shown = HeaderMap::new();
         for (name, value) in [("host", master.host.clone()), (PASS, pass(&key))] {

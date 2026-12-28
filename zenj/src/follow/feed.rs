@@ -86,7 +86,6 @@ async fn follow(State(feed): State<Arc<Feed>>, headers: HeaderMap) -> Response {
     let (run, held) = (rand::random(), Arc::new(()));
     let pulses = match to {
         Some(to) => send(feed.clone(), to, run, Arc::downgrade(&held))
-            .await
             .map_err(|e| tracing::warn!("follow: no pulses to {to}: {e}"))
             .ok(),
         None => None,
