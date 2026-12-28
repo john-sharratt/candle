@@ -1,6 +1,6 @@
 // Who has signed in, for the admins, who say which of them may ask for songs.
 
-import { ask, el } from '/dj/files/dom.js';
+import { ask, el } from '/files/dom.js';
 
 let list;
 

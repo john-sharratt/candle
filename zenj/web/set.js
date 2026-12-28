@@ -1,7 +1,7 @@
 // The set's controls, for the admins: only what makes sense as the night
 // stands is shown. What cannot be taken back is asked about first.
 
-import { ask, el, say, text } from '/dj/files/dom.js';
+import { ask, el, say, text } from '/files/dom.js';
 
 let waiting = false;
 let at = null;

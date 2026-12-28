@@ -1,7 +1,7 @@
 // The songs asked for, and, for a contributor, the search that asks for one.
 
-import { ask, el, say } from '/dj/files/dom.js';
-import { may } from '/dj/files/app.js';
+import { ask, el, say } from '/files/dom.js';
+import { may } from '/files/app.js';
 
 let at = {};
 let last = '';

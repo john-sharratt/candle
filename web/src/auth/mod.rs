@@ -1,6 +1,6 @@
 //! Sign-in for the whole estate, owned by the gateway.
 //!
-//! One account reaches `tokera.com`, `code.tokera.com` and `bot.tokera.com`,
+//! One account reaches `tokera.com`, `code.tokera.com`, `bot.tokera.com` and `zenj.tokera.com`,
 //! and the mechanism is deliberately boring: the gateway runs the OIDC dance
 //! and issues a session cookie on the **parent domain**, so the browser
 //! presents it to each subsite without any of them being involved. No

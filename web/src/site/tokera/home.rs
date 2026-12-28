@@ -30,11 +30,10 @@ const STATS: [(&str, &str); 4] = [
 ];
 
 /// One tile. `span` is twelfths of the grid — the mosaic runs 5+7, then 4+4+4,
-/// then one full-width band, which is what stops the page reading as a column
-/// of equal things.
+/// then 7+5, which is what stops the page reading as a column of equal things.
 ///
 /// `tint` is the same closed set the blog uses, so every project carries a
-/// colour and the page is not six grey boxes. Where a project also has a post,
+/// colour and the page is not seven grey boxes. Where a project also has a post,
 /// the two agree.
 ///
 /// `art` marks the one tile that carries the error-curve diagram and the
@@ -53,7 +52,7 @@ struct Work {
     art: bool,
 }
 
-const WORK: [Work; 6] = [
+const WORK: [Work; 7] = [
     Work {
         kicker: "The game",
         name: "Battle Cities",
@@ -133,6 +132,24 @@ const WORK: [Work; 6] = [
         art: false,
     },
     Work {
+        kicker: "The DJ",
+        name: "ZenJ",
+        tagline: "A DJ that hears the whole song before playing it",
+        body: "It works real decks. It knows where the voices come in, where the drop is and what \
+               key a song is in, and it plans every blend from that: beat to beat, phrase to \
+               phrase, one bass line at a time. Take over whenever you like, and it carries on \
+               from the song you leave it with.",
+        points: &[
+            "Zen chooses the next song by the hour, the mood and what people ask for",
+            "Lights and visuals drawn from the music itself, on the beat",
+        ],
+        links: &[("https://zenj.tokera.com/", "zenj.tokera.com")],
+        status: "Working · Rust, rekordbox",
+        span: 4,
+        tint: "tint-rose",
+        art: false,
+    },
+    Work {
         kicker: "The writing",
         name: "Papers",
         tagline: "The proof, in full and in the open",
@@ -144,7 +161,7 @@ const WORK: [Work; 6] = [
             ("/papers/palquant", "PalQuant"),
         ],
         status: "Published here",
-        span: 4,
+        span: 7,
         tint: "tint-violet",
         art: false,
     },
@@ -161,9 +178,7 @@ const WORK: [Work; 6] = [
         ],
         links: &[("https://github.com/john-sharratt", "GitHub")],
         status: "Past work",
-        // Full width, and last: a closing band rather than a peer of the
-        // things still being built.
-        span: 12,
+        span: 5,
         tint: "tint-warn",
         art: false,
     },
@@ -362,7 +377,8 @@ fn render() -> String {
         subtitle: None,
         byline: None,
         description: "Tokera — a post-apocalyptic strategy game, an inference engine with \
-                      unbounded context, characters built on it that remember you, the papers \
+                      unbounded context, characters built on it that remember you, a DJ that plans \
+                      its own mixes, the papers \
                       behind them, and earlier work on WebAssembly.",
         nav: Nav::Home,
         width: Width::Wide,
@@ -437,15 +453,15 @@ mod tests {
 
     #[test]
     fn the_mosaic_rows_are_whole() {
-        // 5+7, then 4+4+4, then a full-width band. A span that does not
+        // 5+7, then 4+4+4, then 7+5. A span that does not
         // complete its row leaves a gap and the layout silently reads as a
         // list again. The engine takes the wide half of the first row because
         // it carries the diagram, the stats and the most copy.
         let spans: Vec<u8> = WORK.iter().map(|w| w.span).collect();
-        assert_eq!(spans, [5, 7, 4, 4, 4, 12]);
+        assert_eq!(spans, [5, 7, 4, 4, 4, 7, 5]);
         assert_eq!(spans[0] + spans[1], 12);
         assert_eq!(spans[2] + spans[3] + spans[4], 12);
-        assert_eq!(spans[5], 12);
+        assert_eq!(spans[5] + spans[6], 12);
     }
 
     #[test]
@@ -456,7 +472,7 @@ mod tests {
 
     #[test]
     fn every_tile_carries_its_own_colour() {
-        // Six grey boxes is the failure this prevents. Distinct tints also
+        // Seven grey boxes is the failure this prevents. Distinct tints also
         // mean the eye can tell the projects apart before reading them.
         let tints: Vec<&str> = WORK.iter().map(|w| w.tint).collect();
         for t in &tints {
@@ -482,12 +498,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_page_covers_the_five_things_and_their_crossings() {
+    async fn the_page_covers_the_projects_and_their_crossings() {
         let html = rendered().await;
         for expect in [
             "Battle Cities",
             "Unbounded context",
             "NPC engine",
+            "ZenJ",
             "Papers",
             "WebAssembly",
         ] {
@@ -529,6 +546,7 @@ mod tests {
         assert!(html.contains("href=\"/papers/one-card-v3\""));
         assert!(html.contains("href=\"/papers/palquant\""));
         assert!(html.contains("href=\"https://bot.tokera.com/\""));
+        assert!(html.contains("href=\"https://zenj.tokera.com/\""));
     }
 
     #[tokio::test]

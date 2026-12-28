@@ -8,7 +8,7 @@
 //! | `GET /v1/zenj/events?since=N` | the event log after a cursor |
 //! | `GET /v1/zenj/follow` | what a follower's screens are drawn from ([`crate::follow`], §8.1) |
 //! | `GET /v1/status` | what keep's guard reads: the decks' state, refusing nothing |
-//! | `/dj` | the page, its files and what it is told ([`crate::page`], §14.1) |
+//! | `/` | the page, its files and what it is told ([`crate::page`], §14.1) |
 //!
 //! Identity headers are believed only from the socket and from a listed
 //! gateway, as the aggregator believes them; from anyone else they are
@@ -162,10 +162,10 @@ mod tests {
         }
         let (dj, _rx) = dj();
         let gw: IpAddr = "127.0.0.1".parse().unwrap();
-        let page = Router::new().route("/dj", get(who));
+        let page = Router::new().route("/", get(who));
         let r = router(Arc::new(dj), page, Arc::from(vec![gw]));
         let ask = |from: [u8; 4]| {
-            let mut req = HttpRequest::get("/dj")
+            let mut req = HttpRequest::get("/")
                 .header("x-tokera-user", "1")
                 .header(GATEWAY_HOP, GATEWAY_HOP_VALUE)
                 .body(Body::empty())

@@ -1,8 +1,8 @@
 // Home: Zen's globe on the beat, what plays, what is next, and the count to
 // midnight.
 
-import { artwork, clock, el, fit, safeArt, text } from '/dj/files/dom.js';
-import { controls } from '/dj/files/set.js';
+import { artwork, clock, el, fit, safeArt, text } from '/files/dom.js';
+import { controls } from '/files/set.js';
 
 const HANDS = { zenj: 'ZenJ is mixing', assist: 'ZenJ is helping', human: 'A human is mixing' };
 
@@ -24,7 +24,7 @@ export const home = {
   show(root, n) {
     at = {
       rings: el('canvas', { class: 'rings', 'aria-hidden': 'true' }),
-      globe: el('img', { class: 'globe', src: '/dj/files/zen.png', alt: 'Zen' }),
+      globe: el('img', { class: 'globe', src: '/files/zen.png', alt: 'Zen' }),
       hands: el('p', { class: 'eyebrow' }),
       title: el('h1'),
       artist: el('p', { class: 'artist' }),

@@ -32,6 +32,7 @@ deploying it behind the gateway are the same build.
                          │   • tokera.com, rendered     │
    bot.tokera.com ──────▶│   • sign-in for the estate   │──▶ cluster members: npcd
    code.tokera.com ─────▶│   • everything else: proxy   │──▶ cluster members: zend
+   zenj.tokera.com ─────▶│                              │──▶ cluster member:  zenj
    battlecities.net ────▶│                              │──▶ cluster members: battlecities
                          └──────────────────────────────┘
 ```
@@ -181,7 +182,7 @@ to invalidate.
 
 ## 5. Sign-in, and why the gateway owns it
 
-One Google account reaches tokera.com, code.tokera.com and bot.tokera.com. The
+One Google account reaches tokera.com, code.tokera.com, bot.tokera.com and zenj.tokera.com. The
 mechanism is deliberately boring:
 
 1. The gateway runs the OIDC authorization-code exchange with PKCE.

@@ -309,10 +309,9 @@ main.split {
 .work.s7 { grid-column: span 7; }
 .work.s5 { grid-column: span 5; }
 .work.s4 { grid-column: span 4; }
-.work.s12 { grid-column: span 12; }
 
 /* A hairline of the tile's colour along the top edge — enough to read the
-   page as six different things at a glance, without six coloured boxes. */
+   page as seven different things at a glance, without seven coloured boxes. */
 .work::after {
   content: "";
   position: absolute;
@@ -327,22 +326,6 @@ main.split {
 }
 .work { position: relative; }
 .work:hover::after { opacity: 1; left: 0; right: 0; }
-
-/* The closing band runs wide, so it splits: heading left, substance right. */
-.work.s12 {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
-  column-gap: clamp(24px, 4vw, 60px);
-  align-items: start;
-}
-.work.s12 .kicker,
-.work.s12 h2,
-.work.s12 .work-tag { grid-column: 1; }
-.work.s12 .work-body,
-.work.s12 .points,
-.work.s12 .work-links,
-.work.s12 .work-status { grid-column: 2; }
-.work.s12 .work-links { margin-top: 18px; padding-top: 0; }
 
 .kicker {
   color: var(--post, var(--accent));
@@ -476,6 +459,7 @@ main.split {
 .tint-violet { --post: var(--violet); --post-soft: rgba(155,139,196,.15); }
 .tint-warn   { --post: var(--warn);   --post-soft: rgba(216,164,69,.14); }
 .tint-crit   { --post: var(--crit);   --post-soft: rgba(207,111,94,.14); }
+.tint-rose   { --post: var(--rose);   --post-soft: rgba(207,127,164,.14); }
 
 /* ── callouts and figures inside a post ──────────────────────────────────── */
 
@@ -923,8 +907,8 @@ img, svg, video, canvas { max-width: 100%; }
   /* Two even columns: the mosaic keeps its variation from tile height rather
      than tile width, which is what a narrower page can still carry. */
   .work.s7, .work.s5, .work.s4 { grid-column: span 6; }
-  /* The wide band stops being wide, so it stops being two columns. */
-  .work.s12 { display: flex; }
+  /* An odd tile out takes its whole row. */
+  .work:last-child:nth-child(odd) { grid-column: span 12; }
 }
 
 @media (max-width: 900px) {

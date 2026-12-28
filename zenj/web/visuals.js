@@ -2,10 +2,10 @@
 // pattern is chosen by the song and its section, so everyone looking sees the
 // same one change on the same beat; anyone can pick their own.
 
-import { el, text } from '/dj/files/dom.js';
-import { HARD } from '/dj/files/clock.js';
-import { onAir } from '/dj/files/home.js';
-import { HEAD, SCENES, VERTEX } from '/dj/files/scenes.js';
+import { el, text } from '/files/dom.js';
+import { HARD } from '/files/clock.js';
+import { onAir } from '/files/home.js';
+import { HEAD, SCENES, VERTEX } from '/files/scenes.js';
 
 const UNIFORMS = ['size', 'beat', 'pulse', 'low', 'mid', 'high', 'strength', 'into', 'seed', 'kick', 'build', 'burst', 'ca', 'cb', 'cc'];
 

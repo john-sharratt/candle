@@ -1,5 +1,5 @@
 //! ZenJ's page (§14.1): the night in a browser, served by `zenj` itself at
-//! `/dj` and reached through the gateway, whose sign-in it is. What plays,
+//! its root and reached at zenj.tokera.com, whose sign-in is the gateway's. What plays,
 //! the decks, the house's lights over its floor, the visuals drawn in the
 //! browser, and the songs people ask for.
 //!
@@ -45,9 +45,11 @@ use crate::visual::playing::Playing;
 use asked::Requests;
 use people::People;
 
-/// Where the page is, and all it asks for below that, as the gateway is told.
-pub const PAGE_PATH: &str = "/dj";
-pub const PAGE_REST: &str = "/dj/*rest";
+/// Where the page is, and all it asks ZenJ for, as the gateway is told. The
+/// gateway serves the site switcher and the estate's marks itself.
+pub const PAGE_PATH: &str = "/";
+pub const PAGE_FILES: &str = "/files/:name";
+pub const PAGE_API: &str = "/api/*rest";
 
 /// How often the deck on air is looked at for a request it plays.
 const LOOK: Duration = Duration::from_secs(2);

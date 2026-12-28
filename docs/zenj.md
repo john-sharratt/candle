@@ -1868,10 +1868,13 @@ The lights are not among them: they are the house's lights terminal's (`lights_p
 
 ### 14.1 The page
 
-`code.tokera.com/dj` is the night in a browser, a phone's or a laptop's (`zenj/src/page/`, its
-files in `zenj/web/`, compiled in). `zenj` serves it itself: `web/web.yaml` routes `/dj` to
-`cluster: zenj` beside `/v1/zenj`, and the gateway's Google sign-in is the page's, believed as
-the tools believe it. Anyone may load the page; nothing is told to somebody who has not signed in.
+`zenj.tokera.com` is the night in a browser, a phone's or a laptop's (`zenj/src/page/`, its
+files in `zenj/web/`, compiled in). `zenj` serves it itself: `web/web.yaml`'s site `zenj` sends the
+page, `/files` and `/api` to `cluster: zenj`, and serves the site switcher in the page's corner and
+the estate's marks from its own checkout; `zenj` carries those too, for a page opened on its
+listener. The gateway's Google sign-in is the page's, believed as the tools believe it. Anyone may
+load the page; nothing is told to somebody who has not signed in. The tools stay at
+`code.tokera.com/v1/zenj`.
 
 | Page | Shows |
 |---|---|
@@ -1944,7 +1947,7 @@ was set, as it does from a hand's (§11.1).
 
 To look at the page with no decks, house or gateway, over a night that is made up, from `zenj`:
 `cargo test --release --lib the_page_is_shown -- --ignored --nocapture`, then
-`http://127.0.0.1:8098/dj`.
+`http://127.0.0.1:8098/`.
 
 ### 14.2 The set for the whole house
 

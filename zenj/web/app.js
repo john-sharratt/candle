@@ -1,18 +1,21 @@
 // The page: one stream from ZenJ, one view at a time, and the glow behind
 // all of them. A view is `{ show(root, night), hear?(night), draw?(beat), hide?() }`.
 
-import { Beat } from '/dj/files/clock.js';
-import { fit, text } from '/dj/files/dom.js';
-import { home } from '/dj/files/home.js';
-import { decks } from '/dj/files/decks.js';
-import { lights } from '/dj/files/lights.js';
-import { visuals } from '/dj/files/visuals.js';
-import { requests } from '/dj/files/requests.js';
-import { people } from '/dj/files/people.js';
+import { estateSwitcher } from '/common/lib/estate.js';
+import { Beat } from '/files/clock.js';
+import { fit, text } from '/files/dom.js';
+import { home } from '/files/home.js';
+import { decks } from '/files/decks.js';
+import { lights } from '/files/lights.js';
+import { visuals } from '/files/visuals.js';
+import { requests } from '/files/requests.js';
+import { people } from '/files/people.js';
 
 const VIEWS = { home, decks, lights, visuals, requests, people };
 const RANK = { viewer: 0, contributor: 1, admin: 2 };
 const FRAME = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 0;
+
+document.getElementById('brand').append(estateSwitcher('zenj', { homeHref: '#home' }));
 
 const root = document.getElementById('view');
 const beat = new Beat();
@@ -71,7 +74,7 @@ let again = null;
 function listen() {
   clearTimeout(again);
   if (source || document.hidden) return;
-  source = new EventSource('/dj/api/live');
+  source = new EventSource('/api/live');
   source.onmessage = (m) => {
     document.body.classList.remove('lost');
     hear(JSON.parse(m.data));
@@ -81,7 +84,7 @@ function listen() {
     source.close();
     source = null;
     // A stream does not say why it was refused; the floor does.
-    const res = await fetch('/dj/api/floor').catch(() => null);
+    const res = await fetch('/api/floor').catch(() => null);
     if (res && res.status === 401) document.getElementById('gate').hidden = false;
     else again = setTimeout(listen, 3000);
   };

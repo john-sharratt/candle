@@ -31,7 +31,7 @@ use web::cluster::ClusterPeer;
 use crate::config::Config;
 use crate::follow::FOLLOW_PATH;
 use crate::http::{EVENTS_PATH, MCP_PATH, STATUS_PATH};
-use crate::page::{PAGE_PATH, PAGE_REST};
+use crate::page::{PAGE_API, PAGE_FILES, PAGE_PATH};
 
 /// The routes the socket declares, each to any member: there is one, on the
 /// machine the decks are cabled to.
@@ -42,7 +42,8 @@ pub fn table() -> RouteTable {
         Route::new(&["GET"], EVENTS_PATH, Dispatch::Any),
         Route::new(&["GET"], FOLLOW_PATH, Dispatch::Any),
         Route::new(&["GET"], PAGE_PATH, Dispatch::Any),
-        Route::new(&["GET", "POST", "DELETE"], PAGE_REST, Dispatch::Any),
+        Route::new(&["GET"], PAGE_FILES, Dispatch::Any),
+        Route::new(&["GET", "POST", "DELETE"], PAGE_API, Dispatch::Any),
     ])
     .expect("ZenJ's routes are distinct")
 }
@@ -133,9 +134,11 @@ mod tests {
         }
         assert!(t.lookup("GET", STATUS_PATH).is_some());
         assert!(t.lookup("POST", STATUS_PATH).is_none());
-        assert!(t.lookup("GET", "/dj").is_some());
-        assert!(t.lookup("GET", "/dj/files/app.js").is_some());
-        assert!(t.lookup("DELETE", "/dj/api/requests/3").is_some());
+        assert!(t.lookup("GET", "/").is_some());
+        assert!(t.lookup("GET", "/files/app.js").is_some());
+        assert!(t.lookup("DELETE", "/api/requests/3").is_some());
+        assert!(t.lookup("GET", "/api/decks/1/wave").is_some());
+        assert!(t.lookup("GET", "/brand/zenj.svg").is_none());
         assert!(
             t.lookup("GET", "/v1/status").is_none(),
             "keep's is the listener's alone"
