@@ -110,17 +110,50 @@ mod store {
     }
 }
 
+/// A single span this long is named in the log as it ends.
+#[cfg(feature = "profile")]
+const LONG_SPAN: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether one run of a span is worth a line of its own. A duration that sums
+/// several runs (`count` above one) says nothing about any of them.
+#[cfg(feature = "profile")]
+fn is_long(elapsed: std::time::Duration, count: u64) -> bool {
+    count == 1 && elapsed >= LONG_SPAN
+}
+
+/// Name a long span and the thread it held.
+///
+/// **A table of sums hides the one that matters.** A forward that stands still for
+/// seven seconds among eight hundred of a tenth reads as an average nobody
+/// questions. Spans nest, so the innermost name logged at one moment is where the
+/// time went.
+#[cfg(feature = "profile")]
+#[cold]
+fn report_long(name: &'static str, elapsed: std::time::Duration) {
+    let thread = std::thread::current();
+    tracing::warn!(
+        target: "candle_transformers::profile",
+        span = name,
+        ms = elapsed.as_millis() as u64,
+        thread = thread.name().unwrap_or("unnamed"),
+        "a span ran long"
+    );
+}
+
 /// Record elapsed time for a pipeline span.
 #[cfg(feature = "profile")]
 #[inline(always)]
 pub fn pipeline_record(name: &'static str, start: ProfileMark) {
-    store::with_local(|a| a.record(name, start));
+    pipeline_record_duration(name, start.elapsed(), 1);
 }
 
 /// Record an already measured duration for a pipeline span.
 #[cfg(feature = "profile")]
 #[inline(always)]
 pub fn pipeline_record_duration(name: &'static str, elapsed: std::time::Duration, count: u64) {
+    if is_long(elapsed, count) {
+        report_long(name, elapsed);
+    }
     store::with_local(|a| a.record_duration(name, elapsed, count));
 }
 
@@ -169,4 +202,18 @@ pub fn pipeline_snapshot() -> ProfileSnapshot {
 #[inline(always)]
 pub fn pipeline_snapshot() -> ProfileSnapshot {
     ProfileSnapshot::default()
+}
+
+#[cfg(all(test, feature = "profile"))]
+mod tests {
+    use super::is_long;
+    use std::time::Duration;
+
+    /// One run of a second is long; a sum of runs never is.
+    #[test]
+    fn one_run_of_a_second_is_long() {
+        assert!(is_long(Duration::from_millis(1_000), 1));
+        assert!(!is_long(Duration::from_millis(999), 1));
+        assert!(!is_long(Duration::from_secs(60), 2));
+    }
 }

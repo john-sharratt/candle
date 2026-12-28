@@ -304,7 +304,11 @@ a twelfth of host RAM (`qwen4exp::ple_cache_size`); on a machine whose eighth
 holds the whole table — BlackWorld's 186 GiB — the table is held in RAM by row
 instead (`qwen4exp::ple_resident`), read in one sequential pass from the moment
 it opens, so after a restart no step waits on a row for longer than that pass
-takes rather than until the traffic has warmed a cache. Resident
+takes rather than until the traffic has warmed a cache. A prompt's rows are copied out of
+it by the step's own threads (`candle::step_pool`), as is all the host work the forward's
+thread splits: over rayon's global pool that copy waited behind whatever else the process
+had split there, and with 32 conversations opening at once one gather stood for 6.3 s
+where it takes 17 ms (BlackWorld, 2026-12-28). Resident
 is the dense block plus the streaming expert working set — the same shape that
 fits a 35B-A3B on the 16 GB card. Greedy continuation of "The capital of France
 is" on WW's 24 GB (RTX 3090) → " Paris. The capital of Germany is Berlin. The
