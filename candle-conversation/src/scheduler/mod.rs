@@ -62,6 +62,7 @@ mod answered;
 mod background_scans;
 mod band;
 mod block_guard;
+mod by_substrate;
 mod census_stage;
 mod compaction_split;
 mod compaction_stall;
@@ -165,6 +166,7 @@ mod wave_retry;
 mod wave_telemetry;
 mod wave_timing;
 mod whole_conversations;
+mod widen_batch;
 
 use band::recorded_band;
 use census_stage::Stage;
@@ -596,6 +598,9 @@ pub(crate) struct Scheduler {
 
     /// The first readings whose knowledge base is being chosen, or waits to be.
     first_files: first_files::FirstFiles,
+
+    /// The reasoning windows being searched, and those that wait to be.
+    widenings: widen_batch::Batches<widen_batch::Window>,
 
     /// A request's first-reading scores, by the parent slot its turn is
     /// submitted again on (`first_reading`): the second reading's opening

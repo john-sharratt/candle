@@ -103,10 +103,24 @@ pub(in super::super) struct PackPass {
 /// loop continues past lowered the frontier or the pools' arena count, so the loop
 /// ends within as many passes as there are KV arenas.
 pub(super) fn settle_passes(mut pass: impl FnMut() -> Option<PackPass>) -> usize {
+    settle_until(&mut (), |_| pass(), |_| false)
+}
+
+/// [`settle_passes`] over `on`, ending too once `enough` says what was asked for
+/// is there. Every pass holds the wave thread and every reply with it, so one
+/// that packs for a shortfall packs for that and leaves the rest to the wave
+/// loop's own passes: with 32 replies on BlackWorld (2026-12-29) a relief short
+/// of 48 regions had 87 more after its second pass and ran three others, 5 of
+/// the 8 s everybody stood still.
+pub(super) fn settle_until<S>(
+    on: &mut S,
+    mut pass: impl FnMut(&mut S) -> Option<PackPass>,
+    enough: impl Fn(&S) -> bool,
+) -> usize {
     let mut released = 0;
-    while let Some(p) = pass() {
+    while let Some(p) = pass(on) {
         released += p.released;
-        if !p.clipped || !p.gained {
+        if !p.clipped || !p.gained || enough(on) {
             break;
         }
     }
@@ -609,6 +623,16 @@ impl Scheduler {
     /// [`settle_passes`] for why the loop ends.
     pub(in super::super) fn pack_until_settled(&mut self, goal: PackGoal) -> usize {
         settle_passes(|| self.pack_kv_pools(goal))
+    }
+
+    /// [`Self::pack_until_settled`] for ground, no further than until
+    /// `target` regions are free ([`settle_until`]).
+    pub(in super::super) fn pack_until_free(&mut self, target: usize) -> usize {
+        settle_until(
+            self,
+            |s| s.pack_kv_pools(PackGoal::Ground),
+            |s| s.kv_regions().is_some_and(|r| r.free + r.blocked >= target),
+        )
     }
 
     /// One KV compaction pass if the pools are fragmented enough to be worth it, then

@@ -18,8 +18,8 @@
 //! (`files::reader`): the memory's journals are their groups' and people's, and
 //! a target no reader was installed for is chosen nothing.
 //!
-//! [`Conversation::widen_files`] runs a window of the question's reasoning the
-//! same way and joins what it places to the set beside the first reading's
+//! [`Conversation::widen_files`] runs windows of the questions' reasoning the
+//! same way and joins what each places to the set beside the first reading's
 //! choice (`docs/provenance_selection_v2.md` §3.1).
 
 use std::borrow::Borrow;
@@ -106,35 +106,31 @@ impl Conversation {
             .collect()
     }
 
-    /// Widen `target`'s knowledge base by a window of its question's
-    /// reasoning (`docs/provenance_selection_v2.md` §3.1): `window` —
-    /// [`Captured::reasoning`] — through the three phases as
-    /// [`Self::choose_files`] runs its question, and the placed files'
-    /// sections the set does not hold joined to it
+    /// Widen the knowledge base of each of `windows`' targets by a window of
+    /// its question's reasoning (`docs/provenance_selection_v2.md` §3.1):
+    /// [`Captured::reasoning`] through the three phases together, as
+    /// [`Self::choose_files`] runs questions, and the placed files' sections
+    /// each set does not hold joined to it
     /// ([`crate::files::FilesSet::widen`]).
     pub fn widen_files(
         &self,
-        schema: &Schema,
-        target: TimelineId,
-        window: Captured,
+        windows: &[Question<'_>],
         params: &SigParams,
         launches: &dyn PhaseLaunches,
-    ) -> crate::Result<FilesWidening> {
-        let question = Question {
-            schema,
-            target,
-            captured: window,
-        };
-        let (choice, sections) = self
-            .three_phase_choices(std::slice::from_ref(&question), params, launches)
-            .pop()
-            .expect("one question is answered once")?;
-        let mut joined = Vec::new();
-        self.update(|s| {
-            joined = s.files_widen(target, &sections);
-            s.files_note_experience(target, &choice.found);
-        });
-        Ok(FilesWidening { choice, joined })
+    ) -> Vec<crate::Result<FilesWidening>> {
+        self.three_phase_choices(windows, params, launches)
+            .into_iter()
+            .zip(windows)
+            .map(|(chosen, w)| {
+                let (choice, sections) = chosen?;
+                let mut joined = Vec::new();
+                self.update(|s| {
+                    joined = s.files_widen(w.target, &sections);
+                    s.files_note_experience(w.target, &choice.found);
+                });
+                Ok(FilesWidening { choice, joined })
+            })
+            .collect()
     }
 
     /// The files `target`'s range holds a section of.

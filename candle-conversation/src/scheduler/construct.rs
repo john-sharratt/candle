@@ -227,6 +227,7 @@ impl Scheduler {
             openings: HashMap::new(),
             pending_relayouts: Vec::new(),
             first_files: first_files::FirstFiles::default(),
+            widenings: widen_batch::Batches::default(),
             first_readings: HashMap::new(),
             request_tx: None,
             slot_tokens: HashMap::new(),

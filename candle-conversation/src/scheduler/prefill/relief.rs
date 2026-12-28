@@ -153,8 +153,12 @@ impl Scheduler {
         // Where relief spends its time, stage by stage, for its log line.
         let (mut pack_ms, mut evict_ms, mut flush_ms) = (0u64, 0u64, 0u64);
         let t_stage = std::time::Instant::now();
+        // What the shortfall was measured to: the packing stops there.
+        let target = self
+            .kv_regions()
+            .map_or(0, |r| phase_target(phase).relieved(r.total));
         if self.vram_under_pressure_for(phase) {
-            packed = self.pack_until_settled(PackGoal::Ground);
+            packed = self.pack_until_free(target);
         }
 
         pack_ms += t_stage.elapsed().as_millis() as u64;
@@ -204,7 +208,7 @@ impl Scheduler {
         // residency with `arenas_packed=0`. Whenever eviction ran, for the reason the
         // first pack runs whenever compression did.
         if evicted.count > 0 || self.vram_under_pressure_for(phase) {
-            packed += self.pack_until_settled(PackGoal::Ground);
+            packed += self.pack_until_free(target);
         }
         pack_ms += t_stage.elapsed().as_millis() as u64;
 
