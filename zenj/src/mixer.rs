@@ -11,7 +11,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::control::{Button, Control, Knob};
 use crate::deck::Snapshot;
@@ -21,7 +21,7 @@ use crate::midi::{Reading, Touch};
 pub const HEARD: f32 = 0.05;
 
 /// The mixer as the hands and ZenJ have set it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Mixer {
     /// Each knob's last position, `0..=1`.
     pub knobs: BTreeMap<Knob, f32>,

@@ -45,6 +45,7 @@ pub mod config;
 pub mod control;
 pub mod deck;
 pub mod events;
+pub mod follow;
 pub mod hands;
 pub mod http;
 pub mod launcher;

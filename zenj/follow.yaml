@@ -1,0 +1,15 @@
+# The screens of a machine with no decks (docs/zenj.md §8.1), run from the
+# repository's root: `zenj follow zenj/follow.yaml`.
+master:
+  gateway: "http://gateway.tokera.local"
+  host: code.tokera.com
+  group_key: web/secrets/group.key
+midnight: 2027-01-01T00:00:00
+screens:
+  presets: D:/zenj/presets
+  textures: D:/zenj/textures
+  list: zenj/kb/nye/scenes.tsv
+  figures: zenj/kb/nye/figures.txt
+  outputs:
+    # The television, over an HDMI extender: its scenes lead by its lag.
+    - {monitor: 0, latency_ms: 80}

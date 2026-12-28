@@ -10,6 +10,8 @@
 
 pub mod catalog;
 
+use serde::{Deserialize, Serialize};
+
 use super::palette::Palette;
 
 /// A section of a song.
@@ -93,7 +95,7 @@ impl Section {
 }
 
 /// A family of music.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Genre {
     House,
     Techno,

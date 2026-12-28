@@ -54,6 +54,10 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::log_file::RotatingFileLog;
+#[cfg(windows)]
+use windows_sys::Win32::System::Power::{
+    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+};
 use winit::event_loop::EventLoop;
 use zenj::ascent::listing::take_rows;
 use zenj::ascent::measured::Analysed;
@@ -68,7 +72,7 @@ use zenj::brain::run::{Ask, Brain};
 use zenj::brain::serving::Service;
 use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
-use zenj::config::Config;
+use zenj::config::{local, Config};
 use zenj::control::{Button, Control};
 use zenj::deck::browser::{self, Browser, Vtables as BrowserVtables, LIST, ROWS};
 use zenj::deck::display::{self, DISPLAY};
@@ -86,6 +90,10 @@ use zenj::deck::rtti::class_of;
 use zenj::deck::tree;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
+use zenj::follow::cfg::FollowCfg;
+use zenj::follow::feed::{router as follow_routes, Feed};
+use zenj::follow::pass;
+use zenj::follow::run::Heard;
 use zenj::hands::{Hands, Holder};
 use zenj::http::router;
 use zenj::library::crates::crates_of;
@@ -182,6 +190,12 @@ enum Cmd {
     Midi(MidiCmd),
     /// Send each virtual control on Enter, for rekordbox's MIDI LEARN.
     Learn,
+    /// Draw the screens `file` says on this machine, following the ZenJ that
+    /// has the decks (`follow`); run from the repository's root.
+    Follow {
+        #[arg(default_value = "zenj/follow.yaml")]
+        file: PathBuf,
+    },
     #[command(subcommand)]
     Offsets(OffsetsCmd),
     /// Listen to the Ableton Link session for `seconds`, saying each second
@@ -474,6 +488,7 @@ fn to_stderr() {
 fn main() -> anyhow::Result<()> {
     answer_if_asked(ZENJ, Opens::default);
     let args = Args::parse();
+
     let config = Config::load(&args.config).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(&config.state).with_context(|| config.state.display().to_string())?;
     // The watchdog logs nothing of its own: the zenj it runs does. A
@@ -494,13 +509,15 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::Voices))
         | Some(Cmd::Library(LibraryCmd::Search { .. }))
         | Some(Cmd::Library(LibraryCmd::Studied)) => {}
-        Some(Cmd::Library(LibraryCmd::Build { .. }))
+        Some(Cmd::Follow { .. })
+        | Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
         | Some(Cmd::Library(LibraryCmd::Rename { .. })) => to_stderr(),
         _ => logging(&config.state),
     }
     match args.command {
         None => night(config),
+        Some(Cmd::Follow { file }) => follow_master(&file),
         Some(Cmd::Login { account }) => runtime()?.block_on(sign_in(&config, &account)),
         Some(Cmd::Library(LibraryCmd::Sync)) => runtime()?.block_on(sync(&config)),
         Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
@@ -1231,6 +1248,48 @@ fn link_watch(seconds: u64) -> anyhow::Result<()> {
     }
     stop.store(true, Ordering::Relaxed);
     Ok(())
+}
+
+/// The screens `file` says, fed by the ZenJ it names.
+fn follow_master(file: &Path) -> anyhow::Result<()> {
+    let cfg = FollowCfg::load(file).map_err(|e| anyhow!(e))?;
+    let midnight = local(cfg.midnight).map_err(|e| anyhow!(e))?;
+    let key = fs::read_to_string(&cfg.master.group_key)
+        .with_context(|| cfg.master.group_key.display().to_string())?;
+    let heard = Heard::default();
+    let rt = runtime()?;
+    rt.spawn(heard.clone().follow(cfg.master.clone(), key));
+    stay_awake();
+    // The room is the master's to hear: a follower's scenes are given no
+    // sound but the decks'.
+    let silent = cfg.screens.outputs.iter().map(|_| RingBuffer::new(1).1);
+    let mut screens = Screens::new(
+        cfg.screens.clone(),
+        Shared {
+            live: heard.live,
+            snapshot: heard.snapshot,
+            playing: heard.playing,
+            mixer: heard.mixer,
+            midnight,
+            sample_rate: 48_000,
+            stop: Arc::new(AtomicBool::new(false)),
+        },
+        silent.collect(),
+    );
+    if screens.scenes() == 0 {
+        return Err(anyhow!("no scenes in {}", cfg.screens.presets.display()));
+    }
+    EventLoop::new()?.run_app(&mut screens)?;
+    Ok(())
+}
+
+/// Keep the display on while this process runs.
+fn stay_awake() {
+    #[cfg(windows)]
+    // SAFETY: a plain call that sets this thread's own request.
+    unsafe {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    }
 }
 
 fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
@@ -2564,6 +2623,15 @@ async fn serve(
         inventory,
         hands: config.state.clone(),
     });
+    // What the screens of a machine with no decks are drawn from.
+    let key = fs::read_to_string(&config.cluster.group_key).context("the cluster's key")?;
+    let fed = Feed {
+        live: dj.live.clone(),
+        snapshot: snapshot.clone(),
+        mixer: mixer.clone(),
+        playing: playing.clone(),
+        pass: pass(&key),
+    };
     let parts = Parts {
         dj: dj.clone(),
         snapshot,
@@ -2584,7 +2652,8 @@ async fn serve(
             Router::new()
         }
     };
-    let app = router(dj, page, config.trusted_gateways.clone().into());
+    let routes = page.merge(follow_routes(fed));
+    let app = router(dj, routes, config.trusted_gateways.clone().into());
     let listener = TcpListener::bind(&config.bind)
         .await
         .with_context(|| config.bind.clone())?;
