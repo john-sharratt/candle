@@ -80,10 +80,20 @@ struct Gpu {
 
 /// How often each window is seen to fill its monitor still.
 const FIT: Duration = Duration::from_secs(2);
+/// The least between two fittings of a surface to its display.
+const FRESHEN: Duration = Duration::from_millis(500);
+/// How long a window shows nothing before its surface is made again.
+const STUCK: Duration = Duration::from_secs(2);
 
 struct Screen {
     /// The monitor it has the whole of, when it has.
     fills: Option<usize>,
+    /// Whether the surface no longer suits the display, and when it was last
+    /// fitted to it.
+    stale: bool,
+    freshened: Instant,
+    /// When a frame was last had to draw on.
+    shown: Instant,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     engine: Option<Engine>,
@@ -108,6 +118,40 @@ struct Screen {
     frame: u32,
     // Dropped last: the surface borrows it.
     window: Arc<Window>,
+}
+
+impl Screen {
+    /// Its surface, its scene and its words made `size`.
+    fn sized(&mut self, gpu: &Gpu, size: PhysicalSize<u32>) {
+        // A window put away has no size, and keeps what it had.
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let changed = (size.width, size.height) != (self.config.width, self.config.height);
+        (self.config.width, self.config.height) = (size.width, size.height);
+        self.surface.configure(&gpu.device, &self.config);
+        self.stale = false;
+        if changed {
+            if let Some(e) = self.engine.as_mut() {
+                let _ = e.resize(size.width, size.height);
+            }
+            self.corner
+                .set_size(Some(size.width as f32 - 80.0), Some(size.height as f32));
+        }
+    }
+
+    fn fit_surface(&mut self, gpu: &Gpu) {
+        self.sized(gpu, self.window.inner_size());
+    }
+
+    /// The surface fitted to its window and display again when a frame said it
+    /// is not, at most once every [`FRESHEN`]: a driver may say so for good.
+    fn freshen(&mut self, gpu: &Gpu, now: Instant) {
+        if self.stale && now.duration_since(self.freshened) >= FRESHEN {
+            self.freshened = now;
+            self.fit_surface(gpu);
+        }
+    }
 }
 
 /// Load `scenes`' current preset from `library` into `engine` — from the
@@ -387,6 +431,9 @@ impl Screens {
                 window.id(),
                 Screen {
                     fills: (!out.beside_decks).then_some(out.monitor),
+                    stale: false,
+                    freshened: Instant::now(),
+                    shown: Instant::now(),
                     surface,
                     config,
                     engine,
@@ -545,20 +592,44 @@ impl Screens {
             tracing::debug!("screens: text: {e}");
         }
 
-        let frame = match s.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(f) => f,
-            CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Suboptimal(_) => {
-                s.surface.configure(&gpu.device, &s.config);
-                return;
+        s.freshen(gpu, instant);
+        let got = match s.surface.get_current_texture() {
+            CurrentSurfaceTexture::Success(f) => Ok(f),
+            // Shown as it is: the surface is fitted to the display after it.
+            CurrentSurfaceTexture::Suboptimal(f) => {
+                s.stale = true;
+                Ok(f)
             }
-            CurrentSurfaceTexture::Lost => {
-                if let Ok(surface) = gpu.instance.create_surface(s.window.clone()) {
-                    s.surface = surface;
-                    s.surface.configure(&gpu.device, &s.config);
+            CurrentSurfaceTexture::Outdated => {
+                s.stale = true;
+                Err("outdated")
+            }
+            CurrentSurfaceTexture::Lost => Err("lost"),
+            CurrentSurfaceTexture::Timeout => Err("timed out"),
+            CurrentSurfaceTexture::Occluded => Err("occluded"),
+            CurrentSurfaceTexture::Validation => Err("not valid"),
+        };
+        let frame = match got {
+            Ok(f) => {
+                s.shown = instant;
+                f
+            }
+            Err(why) => {
+                // A window that has shown nothing for a while is given
+                // another surface, whatever is said to be wrong with this one.
+                if instant.duration_since(s.shown) >= STUCK {
+                    tracing::warn!(
+                        why,
+                        "screens: a window shows nothing; its surface is made again"
+                    );
+                    s.shown = instant;
+                    if let Ok(surface) = gpu.instance.create_surface(s.window.clone()) {
+                        s.surface = surface;
+                        s.fit_surface(gpu);
+                    }
                 }
                 return;
             }
-            _ => return,
         };
         let view = frame.texture.create_view(&TextureViewDescriptor::default());
         let mut enc = gpu
@@ -629,16 +700,7 @@ impl ApplicationHandler for Screens {
             WindowEvent::Resized(size) => {
                 let Some(gpu) = self.gpu.as_ref() else { return };
                 if let Some((_, s)) = self.screens.iter_mut().find(|(w, _)| *w == id) {
-                    s.config.width = size.width.max(1);
-                    s.config.height = size.height.max(1);
-                    s.surface.configure(&gpu.device, &s.config);
-                    if let Some(e) = s.engine.as_mut() {
-                        let _ = e.resize(s.config.width, s.config.height);
-                    }
-                    s.corner.set_size(
-                        Some(s.config.width as f32 - 80.0),
-                        Some(s.config.height as f32),
-                    );
+                    s.sized(gpu, size);
                 }
             }
             // The screens close only with the process: a stray close on the

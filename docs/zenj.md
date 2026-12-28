@@ -1617,6 +1617,9 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
 - **It is reached through the gateway**, and answers only one who shows a digest of the cluster's key.
 - **A television off or unplugged is no fault**: every two seconds the window is put back over its
   monitor where it is not (`Screens::fit`), and the machine's display is kept from sleeping.
+- **A display that changes mode does not stop the picture.** A frame the driver calls less than ideal is
+  shown and the surface fitted after it; a window that has shown nothing for two seconds has its surface
+  made again. This is every ZenJ screen's, the master's too.
 - It is started at log on by the task `zenj-follow`, through `zenj-watch`, which starts it again if it
   stops. The gateway's cluster and keep know nothing of it.
 
