@@ -436,7 +436,7 @@ pub(super) mod tests {
         sub.residence(transient).set_flag(NO_COLD_PERSIST);
 
         // A budget of zero asks the purge to shed everything it safely can.
-        let report = sub.purge_warm_to_budget(0, 0);
+        let report = sub.purge_warm_to_budget(0);
 
         assert!(
             sub.residence(durable).has_warm(),
@@ -461,7 +461,7 @@ pub(super) mod tests {
         sub.residence(r).set_flag(NO_COLD_PERSIST);
         sub.set_working_set_pins(&[TurnKey::new(timeline, idx)], &[]);
 
-        sub.purge_warm_to_budget(0, 0);
+        sub.purge_warm_to_budget(0);
 
         assert!(
             sub.residence(r).has_warm(),

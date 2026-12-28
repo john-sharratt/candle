@@ -37,7 +37,6 @@ use candle_conversation::persistence::elevate::{elevate_to_hot, evict_from_hot};
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::persistence::thread::PersistenceThread;
 use candle_conversation::persistence::transfer::seal_to_chunk_images;
-use candle_conversation::persistence::warm_asks::WarmUnit;
 use candle_conversation::persistence::warm_ledger::WarmLedger;
 use candle_conversation::projection::{
     Conversation, GroupId, LayerId, SectionId, TimelineAllocator, TimelineId, TurnIndex, TurnKey,
@@ -313,25 +312,6 @@ fn turn_state(conv: &Conversation, key: TurnKey) -> TierState {
     conv.read()
         .turn_tier_state(key.timeline, key.index)
         .expect("turn must be tracked")
-}
-
-/// Give a reloaded turn its warm copy the way a running daemon does: a turn
-/// with a cold copy never takes one from hot (`pending_warm` skips it — the log
-/// already holds those bytes), so it is warmed from the log on request
-/// (`Conversation::warm_from_cold`) while it holds the cold copy alone.
-/// The next elevate then reads warm.
-fn warm_from_cold(conv: &Conversation, backings: &[ChunkedKvBacking], key: TurnKey) {
-    assert_eq!(
-        turn_state(conv, key),
-        TierState {
-            hot: false,
-            warm: false,
-            cold: true,
-        },
-        "{key:?} is warmed from the log while it holds only its cold copy"
-    );
-    let warmed = conv.warm_from_cold(backings, &[WarmUnit::Turn(key)], u64::MAX);
-    assert_eq!(warmed.units, 1, "{key:?} warmed from the log: {warmed:?}");
 }
 
 /// Quantize the seeded turn the way the scheduler's gap does
@@ -623,188 +603,6 @@ fn full_cold_warm_hot_round_trip() {
             "cold→hot leg corrupted bytes for {key:?} — the full round-trip is broken"
         );
     }
-}
-
-/// **Cold → warm on request, then warm → hot, byte for byte.**
-///
-/// Turns reloaded cold-only are warmed from the log without touching the
-/// device (`Conversation::warm_from_cold`, what
-/// `PersistenceTrigger::warm` runs at the next pass): each lands
-/// warm + cold and not hot. Asked again they are skipped; asked with no room
-/// they are dropped. The warm copies then lift to hot through the warm path,
-/// and the bytes equal those the turns were sealed with.
-#[test]
-fn cold_to_warm_on_request_round_trip() {
-    let _persist = persistence_serial();
-    let Some(device) = cuda_device_or_skip() else {
-        return;
-    };
-    let tmpdir = tempfile::tempdir().unwrap();
-    let dir = tmpdir.path().to_path_buf();
-    let layer_id = LayerId::from_raw(1).unwrap();
-    let group_id = GroupId::from_raw(1).unwrap();
-    let timeline = TimelineAllocator::new().next();
-    let pattern_bases: Vec<u32> = (0..N_TURNS)
-        .map(|i| 3000 + (i as u32) * 1_000_000)
-        .collect();
-
-    let (snapshots, turn_keys) = {
-        let conv = open_conversation(&dir);
-        let backings = make_backings(&device);
-        conv.register_timeline(timeline, layer_id, group_id);
-        let turn_keys: Vec<TurnKey> = pattern_bases
-            .iter()
-            .map(|&base| {
-                TurnKey::new(
-                    timeline,
-                    seed_turn(&conv, &backings, &device, timeline, base),
-                )
-            })
-            .collect();
-        let snapshots: Vec<(TurnKey, Vec<Vec<u8>>)> = turn_keys
-            .iter()
-            .map(|&k| {
-                (
-                    k,
-                    snapshot_turn_bytes(&conv, &backings, &device, k.timeline, k.index),
-                )
-            })
-            .collect();
-        let persist = PersistenceThread::spawn(
-            conv.clone(),
-            Arc::new(backings.clone()),
-            device.clone(),
-            None,
-            WarmLedger::new().join(),
-        );
-        persist.shutdown();
-        (snapshots, turn_keys)
-    };
-
-    let conv = open_conversation(&dir);
-    let backings = make_backings(&device);
-    conv.register_timeline(timeline, layer_id, group_id);
-    assert_eq!(conv.reconstruct_from_log(N_LAYERS, None).unwrap(), N_TURNS);
-    for &key in &turn_keys {
-        let st = turn_state(&conv, key);
-        assert!(
-            !st.hot && !st.warm && st.cold,
-            "reloaded {key:?} cold-only, got {st:?}"
-        );
-    }
-
-    // No room: every turn is dropped, none touched.
-    let units: Vec<WarmUnit> = turn_keys.iter().map(|&k| WarmUnit::Turn(k)).collect();
-    let none = conv.warm_from_cold(&backings, &units, 0);
-    assert_eq!((none.units, none.dropped), (0, N_TURNS));
-    for &key in &turn_keys {
-        assert!(!turn_state(&conv, key).warm, "nothing warmed without room");
-    }
-
-    let warmed = conv.warm_from_cold(&backings, &units, u64::MAX);
-    assert_eq!(
-        warmed.units, N_TURNS,
-        "every cold-only turn warmed: {warmed:?}"
-    );
-    assert_eq!((warmed.failed, warmed.dropped, warmed.skipped), (0, 0, 0));
-    assert!(warmed.bytes > 0);
-    for &key in &turn_keys {
-        let st = turn_state(&conv, key);
-        assert!(
-            !st.hot && st.warm && st.cold,
-            "{key:?} warm + cold, not hot, got {st:?}"
-        );
-    }
-
-    let again = conv.warm_from_cold(&backings, &units, u64::MAX);
-    assert_eq!(
-        (again.units, again.skipped),
-        (0, N_TURNS),
-        "a warm turn is skipped"
-    );
-
-    let mut stager = ColdLoadStager::new();
-    let mut ring = WarmLiftRing::new().unwrap();
-    let report = elevate_to_hot(
-        &conv,
-        &backings,
-        &device,
-        &mut ring,
-        &mut stager,
-        &[],
-        &turn_keys,
-    )
-    .unwrap();
-    assert_eq!(report.warm_to_hot, N_TURNS, "the lift took the warm path");
-    assert_eq!(report.cold_to_hot, 0);
-    for (key, original) in &snapshots {
-        let now = snapshot_turn_bytes(&conv, &backings, &device, key.timeline, key.index);
-        assert_eq!(&now, original, "cold → warm → hot changed {key:?}'s bytes");
-    }
-}
-
-/// **A retired turn is never read back from the log.**
-///
-/// Retention kills a turn's residence but leaves its cold reference, and
-/// compaction sheds the chunks that reference names together with their
-/// segment, so a read of it opens a file that is gone. The warming pass skips
-/// the retired turn — not read, not failed — and warms the rest.
-#[test]
-fn cold_to_warm_skips_a_retired_turn() {
-    let _persist = persistence_serial();
-    let Some(device) = cuda_device_or_skip() else {
-        return;
-    };
-    let tmpdir = tempfile::tempdir().unwrap();
-    let dir = tmpdir.path().to_path_buf();
-    let layer_id = LayerId::from_raw(1).unwrap();
-    let group_id = GroupId::from_raw(1).unwrap();
-    let timeline = TimelineAllocator::new().next();
-
-    let turn_keys = {
-        let conv = open_conversation(&dir);
-        let backings = make_backings(&device);
-        conv.register_timeline(timeline, layer_id, group_id);
-        let turn_keys: Vec<TurnKey> = (0..N_TURNS)
-            .map(|i| {
-                let base = 7000 + (i as u32) * 1_000_000;
-                TurnKey::new(
-                    timeline,
-                    seed_turn(&conv, &backings, &device, timeline, base),
-                )
-            })
-            .collect();
-        let persist = PersistenceThread::spawn(
-            conv.clone(),
-            Arc::new(backings.clone()),
-            device.clone(),
-            None,
-            WarmLedger::new().join(),
-        );
-        persist.shutdown();
-        turn_keys
-    };
-
-    let conv = open_conversation(&dir);
-    let backings = make_backings(&device);
-    conv.register_timeline(timeline, layer_id, group_id);
-    assert_eq!(conv.reconstruct_from_log(N_LAYERS, None).unwrap(), N_TURNS);
-    let retired = turn_keys[0];
-    conv.tombstone_turn(retired.timeline, retired.index.0)
-        .unwrap();
-    assert!(
-        turn_state(&conv, retired).cold,
-        "the retired turn keeps its cold reference"
-    );
-
-    let units: Vec<WarmUnit> = turn_keys.iter().map(|&k| WarmUnit::Turn(k)).collect();
-    let warmed = conv.warm_from_cold(&backings, &units, u64::MAX);
-    assert_eq!(
-        (warmed.units, warmed.skipped, warmed.failed, warmed.dropped),
-        (N_TURNS - 1, 1, 0, 0),
-        "the retired turn skipped, the rest warmed: {warmed:?}"
-    );
-    assert!(!turn_state(&conv, retired).warm, "nothing warmed onto it");
 }
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -2376,31 +2174,18 @@ fn snapshot_turn_images(
     out
 }
 
-/// How a reloaded turn is lifted back to hot.
-#[derive(Clone, Copy)]
-enum Leg {
-    /// Straight from the log.
-    ColdToHot,
-    /// From a warm copy rebuilt from the log first.
-    WarmToHot,
-}
-
 /// Open the substrate at `dir` afresh, as a restart does, reload the log and
-/// lift `key` to hot by `leg`; answers the turn's chunk images as it lands.
-fn reload_leg(
+/// lift `key` from it to hot; answers the turn's chunk images as it lands.
+fn reload(
     dir: &Path,
     device: &Device,
     backings: Vec<ChunkedKvBacking>,
     (layer_id, group_id): (LayerId, GroupId),
     key: TurnKey,
-    leg: Leg,
 ) -> Vec<Vec<ChunkImage>> {
     let conv = open_conversation(dir);
     conv.register_timeline(key.timeline, layer_id, group_id);
     conv.reconstruct_from_log(backings.len(), None).unwrap();
-    if let Leg::WarmToHot = leg {
-        warm_from_cold(&conv, &backings, key);
-    }
     let mut stager = ColdLoadStager::new();
     let mut ring = WarmLiftRing::new().unwrap();
     let report = elevate_to_hot(
@@ -2413,14 +2198,10 @@ fn reload_leg(
         &[key],
     )
     .unwrap();
-    let (warm, cold) = match leg {
-        Leg::ColdToHot => (0, 1),
-        Leg::WarmToHot => (1, 0),
-    };
     assert_eq!(
         (report.warm_to_hot, report.cold_to_hot),
-        (warm, cold),
-        "the lift took the leg it was asked for"
+        (0, 1),
+        "a reloaded turn is lifted from the log"
     );
     snapshot_turn_images(&conv, &backings, device, key.timeline, key.index)
 }
@@ -2866,22 +2647,16 @@ fn run_quantize_on_evict_metadata_round_trip(device: &Device, n_layers: usize, m
     };
     let log_len_sealed = std::fs::metadata(&log_path).unwrap().len();
 
-    // ── Mini path: one reopen per reload leg ───────────────────────────
+    // ── Mini path: one reopen ──────────────────────────────────────────
     //
     // The `#[ignore]`d full version below also re-reads the log a second time
-    // for cold→hot determinism. The per-cycle guard keeps the two legs that
-    // matter: cold→hot (reference + varied-format sanity), then warm→hot from a
-    // copy warmed from the log, asserting the two produce byte-identical
-    // metadata. A cold-backed turn is warmed only while it holds the cold copy
-    // alone, so each leg opens the substrate afresh. Same per-(h, p)
-    // reorder/drift/fallback coverage, at the small depth.
+    // for cold→hot determinism. The per-cycle guard keeps the leg that matters
+    // beside the warm→hot one above: cold→hot from a substrate opened afresh.
+    // Same per-(h, p) reorder/drift/fallback coverage, at the small depth.
     if mini {
-        let ids = (layer_id, group_id);
-        let backings = || make_backings_metadata(&device, &policy, n_layers);
-        let reference = reload_leg(&dir, &device, backings(), ids, key, Leg::ColdToHot);
-        assert_chunk_images_eq(&sealed, &reference, "mini cold→hot");
-        let snap = reload_leg(&dir, &device, backings(), ids, key, Leg::WarmToHot);
-        assert_chunk_images_eq(&reference, &snap, "mini warm→hot");
+        let backings = make_backings_metadata(&device, &policy, n_layers);
+        let snap = reload(&dir, &device, backings, (layer_id, group_id), key);
+        assert_chunk_images_eq(&sealed, &snap, "mini cold→hot");
         assert_eq!(
             std::fs::metadata(&log_path).unwrap().len(),
             log_len_sealed,
@@ -2956,23 +2731,7 @@ fn run_quantize_on_evict_metadata_round_trip(device: &Device, n_layers: usize, m
         assert_chunk_images_eq(&reference, &snap, "second cold→hot reload");
     }
 
-    // ── Phase 4: same on-disk state, but exercise the warm→hot leg ─────
-    //            from a copy warmed from the log — the path a running    ─
-    //            daemon lifts a cold-backed turn by once it is warm.     ─
-    {
-        let backings = make_backings_metadata(&device, &policy, n_layers);
-        let snap = reload_leg(
-            &dir,
-            &device,
-            backings,
-            (layer_id, group_id),
-            key,
-            Leg::WarmToHot,
-        );
-        assert_chunk_images_eq(&reference, &snap, "warm→hot from the log's warm copy");
-    }
-
-    // ── Phase 5: redo log must not have grown across all reloads ───────
+    // ── Phase 4: redo log must not have grown across all reloads ───────
     //
     // Any tier transition that silently appended a record during reload
     // would be a write-amplification bug; the cold tier is meant to be
@@ -3077,16 +2836,13 @@ fn run_no_policy_metadata_round_trip(device: &Device, n_layers: usize, mini: boo
         (key, sealed)
     };
 
-    // Mini path: one reopen per reload leg (see the policy-driven sibling for
-    // the rationale). No `assert_varied_formats` here — the no-policy path
-    // deliberately preserves the uniform seed format.
+    // Mini path: one reopen (see the policy-driven sibling for the rationale).
+    // No `assert_varied_formats` here — the no-policy path deliberately
+    // preserves the uniform seed format.
     if mini {
-        let ids = (layer_id, group_id);
-        let backings = || make_backings_metadata_no_policy(&device, n_layers);
-        let reference = reload_leg(&dir, &device, backings(), ids, key, Leg::ColdToHot);
-        assert_chunk_images_eq(&sealed, &reference, "no-policy mini cold→hot");
-        let snap = reload_leg(&dir, &device, backings(), ids, key, Leg::WarmToHot);
-        assert_chunk_images_eq(&reference, &snap, "no-policy mini warm→hot");
+        let backings = make_backings_metadata_no_policy(&device, n_layers);
+        let snap = reload(&dir, &device, backings, (layer_id, group_id), key);
+        assert_chunk_images_eq(&sealed, &snap, "no-policy mini cold→hot");
         return;
     }
 
@@ -3094,34 +2850,13 @@ fn run_no_policy_metadata_round_trip(device: &Device, n_layers: usize, mini: boo
     // the log gives them back.
     let reference = {
         let backings = make_backings_metadata_no_policy(&device, n_layers);
-        reload_leg(
-            &dir,
-            &device,
-            backings,
-            (layer_id, group_id),
-            key,
-            Leg::ColdToHot,
-        )
+        reload(&dir, &device, backings, (layer_id, group_id), key)
     };
     assert_chunk_images_eq(
         &sealed,
         &reference,
         "no-policy cold→hot against the sealed form",
     );
-
-    // Warm→hot leg, from a copy warmed from the log.
-    {
-        let backings = make_backings_metadata_no_policy(&device, n_layers);
-        let snap = reload_leg(
-            &dir,
-            &device,
-            backings,
-            (layer_id, group_id),
-            key,
-            Leg::WarmToHot,
-        );
-        assert_chunk_images_eq(&reference, &snap, "no-policy warm→hot");
-    }
 
     // Second cold→hot reload from the same log.
     {
@@ -3470,8 +3205,8 @@ fn drive_section_round_trip<F>(
         &format!("{label}: cold-load round-trip"),
     );
 
-    // Warmed from the log off the device, then lifted: the way a knowledge-base
-    // section resident on a slot enters its range.
+    // Evicted, then lifted from the log: the way a knowledge-base section
+    // resident on a slot enters its range.
     assert_eq!(
         conv.read().demote_idle_hot(0),
         1,
@@ -3481,31 +3216,6 @@ fn drive_section_round_trip<F>(
     assert!(
         tier.cold && !tier.hot && !tier.warm,
         "{label}: cold-only once evicted, got {tier:?}",
-    );
-    let elsewhere = conv.warm_from_cold(
-        &backings,
-        &[WarmUnit::Section(section, StreamId::default())],
-        u64::MAX,
-    );
-    assert_eq!(
-        (elsewhere.units, elsewhere.skipped),
-        (0, 1),
-        "{label}: another stream's section by this id is skipped",
-    );
-    let warmed = conv.warm_from_cold(
-        &backings,
-        &[WarmUnit::Section(section, stream_id)],
-        u64::MAX,
-    );
-    assert_eq!(
-        (warmed.units, warmed.failed, warmed.dropped, warmed.skipped),
-        (1, 0, 0, 0),
-        "{label}: the section warmed from the log",
-    );
-    let tier = conv.read().section_tier_state(section).unwrap();
-    assert!(
-        tier.cold && tier.warm && !tier.hot,
-        "{label}: warm and cold, not hot, got {tier:?}",
     );
     let mut ring = WarmLiftRing::new().unwrap();
     let report = elevate_to_hot(
@@ -3520,13 +3230,13 @@ fn drive_section_round_trip<F>(
     .unwrap();
     assert_eq!(
         (report.warm_to_hot, report.cold_to_hot),
-        (1, 0),
-        "{label}: the lift read RAM, not the log",
+        (0, 1),
+        "{label}: the lift read the log",
     );
     assert_section_bytes_eq(
         &reference,
         &snapshot_section_bytes_at(&conv, &backings, &device, section),
-        &format!("{label}: cold → warm → hot"),
+        &format!("{label}: evicted and lifted again"),
     );
 }
 

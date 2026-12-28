@@ -10,7 +10,6 @@
 use std::time::{Duration, Instant};
 
 use super::thread::PersistenceTrigger;
-use super::warm_asks::WarmUnit;
 
 /// The id of the attachment an engine is built with; every later one takes the
 /// next.
@@ -57,20 +56,6 @@ impl PersistenceTriggers {
     pub fn fire(&self) {
         for (_, t) in &self.members {
             t.fire();
-        }
-    }
-
-    /// Ask every attached persistence thread to bring `units` from cold into
-    /// warm ([`PersistenceTrigger::warm`]). A unit names no attachment, so each
-    /// thread gets the whole list and warms only what its own substrate holds:
-    /// one another substrate owns has no tier there, or another stream
-    /// ([`WarmUnit`]), and is skipped at a lookup's cost.
-    pub fn warm(&self, units: Vec<WarmUnit>) {
-        if units.is_empty() {
-            return;
-        }
-        for (_, t) in &self.members {
-            t.warm(units.clone());
         }
     }
 

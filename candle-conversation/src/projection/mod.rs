@@ -201,7 +201,6 @@ pub(crate) mod belief_members;
 mod belief_scan_split;
 mod builder;
 mod chunk_exclusion;
-mod cold_to_warm;
 pub mod dialogue_fill;
 mod error;
 pub(crate) mod event;
@@ -269,7 +268,6 @@ pub use adaptive::{
 };
 pub use builder::Builder;
 pub use chunk_exclusion::{CompetitionCut, ExclusionLearner, FoldCounts, FoldReport};
-pub use cold_to_warm::Warmed;
 pub use error::ConstructionError;
 pub use event::experience::{
     finished as finished_experience, mark_read, mark_tool_call, ExperienceHit, ExperienceKind,

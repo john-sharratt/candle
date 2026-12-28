@@ -389,11 +389,12 @@ the next boundary makes them resident. Each
 resident section's index page — a section seals one, bare, over all its
 tokens, where a turn's payload frames one per record — is held in the slot's
 pool under the key it is placed by, and declared as one pooled round, so the
-shadow scan rates it at every step. Its K/V waits in RAM: a section held on
-disk alone is asked of the store's thread, which reads it into the warm tier
-off the wave thread, 24 a boundary (`kb_residency`, `PersistenceTrigger::warm`),
-and the step that admits it lifts it at the link's speed. Lifted to the card at
-the boundary instead, every resident was copied for the few that enter. One
+shadow scan rates it at every step. Its K/V stays where it is: the layout that
+admits it brings it onto the card with whatever else it admits, in one load
+(`persistence/load_streams.rs`). Lifted to the card at the boundary instead, every
+resident was copied for the few that enter; read ahead into RAM by the store's
+thread, the guesses held the log's owner while the sections somebody waited for
+stood behind them (BlackWorld, 2026-12-28). One
 already on the card is protected from relief eviction while it stays
 resident. On a model the shadow scan rates sections for, a section whose
 page this process does not hold could never enter at a step, so it is not

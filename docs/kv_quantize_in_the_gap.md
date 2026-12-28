@@ -614,14 +614,6 @@ scale whichever gap quantizes them.
   from the log when wanted. A block the log does not yet hold is never
   dropped. The gap never waits on the tier: a block that cannot be copied yet
   stays hot and quantized.
-- **Read from cold into warm.** `PersistenceTrigger::warm` asks the
-  persistence thread to bring a list of turns and sections from the log into the
-  warm tier, without placing them hot: best-effort, skipping one already warm or
-  hot, taking the place of the tier's oldest copies up to 1 GiB a pass
-  (`ASKED_ROOM`: a tier at its share has no room of its own to give), and
-  dropping what does not fit that. The knowledge base's
-  resident sections are warmed this way (`docs/placed_section_layout.md` §3.5),
-  so one a step later admits lifts at the link's speed rather than the disk's.
 - **Holding while copying.** The copy holds the quantized blocks' `ChunkGid`s
   until its own event completes, so no free or compaction can recycle them under
   it. `HeldChunks` already lets a copy run beside a compaction pass, which steps
@@ -946,9 +938,8 @@ Paths and line numbers are as of the current tree.
 - `candle-nn/src/kv_cache/chunked/chunk_ops/tier_migration.rs:403`,
   `migrate_sealed_to_cpu_batch_async`: the copy, on the thread's own stream,
   through its pinned staging into the warm arenas.
-- `candle-conversation/src/persistence/`: `PersistenceTrigger::warm`, a
-  cold-to-warm read on the persistence thread. `persistence/warm_ledger.rs`
-  gives each thread its share of the warm budget, as today.
+- `candle-conversation/src/persistence/warm_ledger.rs`: gives each thread its
+  share of the warm budget, as today.
 - `candle-nn/src/kv_cache/chunked/migrate_flight.rs:129` (`MigrateFlight`, the
   quantize lock §6 deletes) and `:210` (`HeldChunks`, kept).
 - `candle-conversation/src/persistence/group_cap.rs` and `reserve_log.rs`:

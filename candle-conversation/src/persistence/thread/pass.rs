@@ -12,11 +12,6 @@
 
 use super::*;
 
-/// The most of the warm tier's share one pass's asks may take from its oldest
-/// copies ([`PersistenceTrigger::warm`]): a boundary's worth of the knowledge
-/// base's sections, 24 of about 25 MB, with room to spare.
-const ASKED_ROOM: u64 = 1 << 30;
-
 /// A pass's segment maintenance: the op an earlier pass left in flight, and
 /// whether this pass may start one (`MAINTENANCE_INTERVAL`).
 pub(super) struct PassMaintenance<'a> {
@@ -33,7 +28,6 @@ pub(super) fn run_pass(
     maintenance: PassMaintenance<'_>,
     backlog: &BacklogGauge,
     warm: &WarmShare,
-    warm_asks: &WarmAsks,
     flush: &mut PassFlush<'_>,
 ) {
     let t_pass = std::time::Instant::now();
@@ -518,8 +512,7 @@ pub(super) fn run_pass(
     };
     backlog.stamp_residents(warm_resident as u64, warm_bytes, held);
     warm.hold(warm_bytes);
-    let asked = warm_asks.take();
-    if warm_resident > 0 || !asked.is_empty() {
+    if warm_resident > 0 {
         let mut sys = System::new();
         sys.refresh_memory();
         // Budget-based purge: warm may hold up to what RAM affords after the OS
@@ -531,37 +524,7 @@ pub(super) fn run_pass(
         // summary (see substrate.rs).
         let budget = candle::vram::host_ram_budget(sys.total_memory());
         let target = warm.target(budget.kv_warm_budget_bytes);
-        // A tier at its share has no room of its own to give, so what is asked
-        // for takes the oldest copies' place.
-        let incoming = match asked.is_empty() {
-            true => 0,
-            false => ASKED_ROOM.min(target / 2),
-        };
-        if warm_resident > 0 {
-            let _ = conversation.read().purge_warm_to_budget(target, incoming);
-        }
-        // ── Phase 2.65: warm what was asked for, in the room the purge left ──
-        //
-        // After the purge, so an ask never pushes the tier past its share and
-        // the next pass's purge never sheds what this one just warmed. Every
-        // unit read here is cold-backed by construction, so a later purge may
-        // drop it again without loss.
-        if !asked.is_empty() {
-            let room = target.saturating_sub(conversation.read().warm_resident_bytes());
-            let warmed = conversation.warm_from_cold(backings, &asked, room);
-            if warmed.units > 0 || warmed.failed > 0 || warmed.dropped > 0 {
-                tracing::debug!(
-                    target: "candle_conversation::persistence::tier",
-                    asked = asked.len(),
-                    warmed = warmed.units,
-                    mib = warmed.bytes / (1024 * 1024),
-                    skipped = warmed.skipped,
-                    dropped = warmed.dropped,
-                    failed = warmed.failed,
-                    "cold → warm on request"
-                );
-            }
-        }
+        let _ = conversation.read().purge_warm_to_budget(target);
     }
 
     // ── Phase 2.7: the memory census's gauge ──────────────────────────────

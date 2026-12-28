@@ -22,8 +22,6 @@ pub struct PersistenceTrigger {
     /// Live drain gauges, stamped by the persistence loop each pass. The
     /// scheduler polls them to throttle admission off a leading signal.
     pub(super) backlog: BacklogGauge,
-    /// Units asked to be brought from cold into warm ([`Self::warm`]).
-    pub(super) warm_asks: WarmAsks,
 }
 
 /// What a fall in the backlog calls: the scheduler's wake.
@@ -34,22 +32,6 @@ impl PersistenceTrigger {
     /// already full (one wake is as good as several).
     pub fn fire(&self) {
         let _ = self.tx.try_send(());
-    }
-
-    /// Ask the persistence thread to bring `units` from cold into warm,
-    /// without placing them hot (`docs/kv_quantize_in_the_gap.md` §5). Returns
-    /// at once: the next pass reads each listed unit that holds only a cold
-    /// copy from the log into the warm tier, within this substrate's share of
-    /// the warm budget, and drops what does not fit. A unit already warm or
-    /// hot is skipped, so sending a whole list again costs a lookup a unit.
-    /// Nothing reports back; a unit's tier is read as usual
-    /// (`Substrate::turn_tier_state`, `Substrate::section_tier_state`).
-    pub fn warm(&self, units: Vec<WarmUnit>) {
-        if units.is_empty() {
-            return;
-        }
-        self.warm_asks.ask(units);
-        self.fire();
     }
 
     /// Block until the persistence thread completes a pass that drains the
@@ -141,7 +123,6 @@ impl PersistenceTrigger {
             tx,
             flush_tx,
             backlog: BacklogGauge::default(),
-            warm_asks: WarmAsks::default(),
         }
     }
 }
@@ -162,8 +143,6 @@ pub struct PersistenceThread {
     /// Shared with the loop (which stamps them) and every [`PersistenceTrigger`]
     /// handed out (which reads them) — the live drain gauges.
     pub(super) backlog: BacklogGauge,
-    /// Shared with the loop (which takes them) and every trigger (which asks).
-    pub(super) warm_asks: WarmAsks,
 }
 
 impl PersistenceThread {
@@ -193,8 +172,6 @@ impl PersistenceThread {
         let (shutdown_tx, shutdown_rx) = channel::bounded::<()>(1);
         let backlog = BacklogGauge::default();
         let loop_backlog = backlog.clone();
-        let warm_asks = WarmAsks::default();
-        let loop_warm_asks = warm_asks.clone();
 
         // All persist-thread CUDA work runs on the device's one stream —
         // selection, convert, gather, DtoH — taken under a lease per group
@@ -222,7 +199,6 @@ impl PersistenceThread {
                     shutdown_rx,
                     loop_backlog,
                     warm,
-                    loop_warm_asks,
                 );
             })
             .expect("failed to spawn substrate-persistence thread");
@@ -233,7 +209,6 @@ impl PersistenceThread {
             flush_tx,
             shutdown_tx,
             backlog,
-            warm_asks,
         }
     }
 
@@ -251,7 +226,6 @@ impl PersistenceThread {
             tx: self.trigger_tx.clone(),
             flush_tx: self.flush_tx.clone(),
             backlog: self.backlog.clone(),
-            warm_asks: self.warm_asks.clone(),
         }
     }
 

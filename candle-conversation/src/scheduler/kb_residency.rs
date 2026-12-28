@@ -8,14 +8,13 @@
 //! over all its tokens — is held in the slot's pool at the sampled layers, the
 //! rows the shadow scan rates it by at every step.
 //!
-//! **Its K/V waits in RAM, not on the card and not on the disk.** A section
-//! held on disk alone is asked of the persistence thread, which reads it into
-//! the warm tier off the wave thread ([`WarmUnit`]), so the step that admits it
-//! lifts it at the link's speed. Lifted at the boundary instead, every resident
-//! was copied to the card for the few that enter; read from the log there, the
-//! lift held the wave thread 0.15-2.2 s; and left to the step that admits
-//! them, a codebase tour's entries each read 14-128 MB off the disk between two
-//! tokens (BlackWorld, 2026-12-23).
+//! **Its K/V is left where it is.** The layout that admits it brings it onto the
+//! card, with whatever else it admits, in one load
+//! (`persistence::load_streams`). Lifted at the boundary instead, every resident
+//! was copied to the card for the few that enter; and read ahead into RAM by the
+//! persistence thread, 24 guessed sections held the log's owner 0.3-0.6 s apiece
+//! while the ones somebody waited for stood behind them (BlackWorld,
+//! 2026-12-28).
 //!
 //! The pages come from the sections' page cache (`section_pages`), never the log:
 //! on a model the shadow scan rates sections for, a section whose page this
@@ -32,18 +31,13 @@ use super::Scheduler;
 use crate::files::scope::{resident, Candidate};
 use crate::files::{FilesPin, SectionKey};
 use crate::index_pages::StoredPages;
-use crate::persistence::warm_asks::WarmUnit;
 use crate::projection::{Conversation, SectionId, TimelineId};
 use crate::sequence_handle::SequenceId;
 
-/// The most sections one boundary asks into RAM: about half a gigabyte of a
-/// code file's sections, 14-35 MB each.
-const WARMED_A_BOUNDARY: usize = 24;
-
 impl Scheduler {
-    /// Choose `slot`'s resident sections of `target`'s knowledge base, hold
-    /// their index pages in its pool and have their K/V brought into RAM; the
-    /// page keys the pool keeps for them. A slot whose target has no free range keeps none.
+    /// Choose `slot`'s resident sections of `target`'s knowledge base and hold
+    /// their index pages in its pool; the page keys the pool keeps for them. A
+    /// slot whose target has no free range keeps none.
     pub(super) fn refresh_kb_residency(
         &mut self,
         slot: SequenceId,
@@ -139,16 +133,13 @@ impl Scheduler {
             }
         }
         drop(items);
-        let on_disk: Vec<WarmUnit> = {
+        let on_disk = {
             let read = conversation.read();
-            residents
-                .iter()
-                .filter(|r| {
-                    read.section_tier_state(r.id)
-                        .is_some_and(|t| t.cold && !t.warm && !t.hot)
-                })
-                .filter_map(|r| Some(WarmUnit::Section(r.id, read.section_stream(r.id)?)))
-                .collect()
+            let cold_only = |r: &&KbResident| {
+                read.section_tier_state(r.id)
+                    .is_some_and(|t| t.cold && !t.warm && !t.hot)
+            };
+            residents.iter().filter(cold_only).count()
         };
         tracing::debug!(
             target: "candle_conversation::scheduler::pool",
@@ -156,13 +147,9 @@ impl Scheduler {
             resident = residents.len(),
             tokens = residents.iter().map(|r| r.tokens).sum::<usize>(),
             pages = keep.len(),
-            on_disk = on_disk.len(),
+            on_disk,
             "knowledge base residency"
         );
-        // The likeliest first, a pass's worth at a time: the rest are asked at
-        // the next boundary, and the store's thread is never held for long.
-        self.persist_triggers
-            .warm(on_disk.into_iter().take(WARMED_A_BOUNDARY).collect());
         self.set_kb_resident(slot, residents);
         keep
     }

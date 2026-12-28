@@ -68,8 +68,10 @@ AlienWorld: {}                 # an agent only, and a standby one
 ```
 
 The shipped `host/machines.yaml` gives BlackWorld no `characters`, so the whole
-cast runs on WhiteWorld; the shares above are the ones §5 and §9 are worked
-with.
+cast runs on WhiteWorld, and a `max` of 32: held to 16, the later half of 32
+questions asked together had a first word after 104–157 s, and let in together the
+median was 36 s (2026-12-28). The shares above are the ones §3, §5 and §9 are
+worked with.
 
 | Key | Means | Absent |
 |---|---|---|

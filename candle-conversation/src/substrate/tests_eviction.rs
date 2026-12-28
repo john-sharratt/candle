@@ -118,7 +118,7 @@ pub(super) mod tests {
         install_warm_only(&mut sub, timeline, 1_000_000, true);
 
         // Warm holds 2 MB against a 32 GiB budget — nothing to shed.
-        let r = sub.purge_warm_to_budget(32 * 1024 * 1024 * 1024, 1_000_000);
+        let r = sub.purge_warm_to_budget(32 * 1024 * 1024 * 1024);
         assert_eq!(r.count, 0);
         assert_eq!(r.bytes, 0);
     }
@@ -134,9 +134,9 @@ pub(super) mod tests {
         let a = install_warm_only(&mut sub, timeline, 500_000_000, true);
         let b = install_warm_only(&mut sub, timeline, 500_000_000, true);
 
-        // Warm holds 1 GB; the budget is 500 MB and an incoming 500 MB recall
-        // needs its room too → target 0 → both LRU victims go.
-        let r = sub.purge_warm_to_budget(500_000_000, 500_000_000);
+        // Warm holds 1 GB against a budget short of one of them → both LRU
+        // victims go.
+        let r = sub.purge_warm_to_budget(499_999_999);
         assert_eq!(r.count, 2, "both warm residences should be popped");
         assert_eq!(r.bytes, 1_000_000_000);
         assert!(!sub.residence(a).has_warm(), "a (LRU) dropped first");
@@ -155,7 +155,7 @@ pub(super) mod tests {
         let b = install_warm_only(&mut sub, timeline, 500_000_000, true);
 
         // A zero budget would otherwise purge both.
-        let r = sub.purge_warm_to_budget(0, 0);
+        let r = sub.purge_warm_to_budget(0);
         // Only the cold-backed residence (b) is dropped; the un-backed one (a)
         // is preserved and stays warm-resident.
         assert_eq!(r.count, 1, "only the cold-backed warm is purgeable");
@@ -173,8 +173,8 @@ pub(super) mod tests {
     fn purge_handles_empty_warm_set() {
         let sub = Substrate::new();
         // No warm residences exist; warm_now = 0 <= any target → no-op even at
-        // a zero budget with a large incoming reservation.
-        let r = sub.purge_warm_to_budget(0, 10 * 1024 * 1024 * 1024);
+        // a zero budget.
+        let r = sub.purge_warm_to_budget(0);
         assert_eq!(r.count, 0);
         assert_eq!(r.bytes, 0);
     }
@@ -195,7 +195,7 @@ pub(super) mod tests {
         }
         assert_eq!(sub.warm_resident_count(), 24);
 
-        let r = sub.purge_warm_to_budget(0, 0);
+        let r = sub.purge_warm_to_budget(0);
 
         // Exactly the per-pass bound is shed — 1 GiB, i.e. four victims — and the
         // rest of the warm tier survives for the next pass.
@@ -204,7 +204,7 @@ pub(super) mod tests {
         assert_eq!(sub.warm_resident_count(), 20);
 
         // A second pass sheds the next slice rather than everything at once.
-        let r2 = sub.purge_warm_to_budget(0, 0);
+        let r2 = sub.purge_warm_to_budget(0);
         assert_eq!(r2.count, 4);
         assert_eq!(sub.warm_resident_count(), 16);
     }
@@ -220,7 +220,7 @@ pub(super) mod tests {
         }
         // 6 GiB warm against a budget one victim short of it.
         let budget = 23 * VICTIM;
-        let r = sub.purge_warm_to_budget(budget, 0);
+        let r = sub.purge_warm_to_budget(budget);
         assert_eq!(r.count, 1);
         assert_eq!(r.bytes, VICTIM);
         assert_eq!(sub.warm_resident_count(), 23);
@@ -242,13 +242,13 @@ pub(super) mod tests {
 
         // Purging drops them out of the population, so a workspace that has been
         // purged clean stops paying for the OS query.
-        let r = sub.purge_warm_to_budget(0, 0);
+        let r = sub.purge_warm_to_budget(0);
         assert_eq!(r.count, 2);
         assert_eq!(sub.warm_resident_count(), 0);
     }
 
     /// The purge fires exactly at the budget boundary: warm at or under the
-    /// budget is untouched; one byte of incoming reservation over tips it.
+    /// budget is untouched; a budget one byte short of it tips it.
     #[test]
     fn purge_fires_exactly_at_the_budget_boundary() {
         let (_, _, timeline, mut sub) = make_timeline();
@@ -256,11 +256,11 @@ pub(super) mod tests {
         install_warm_only(&mut sub, timeline, 2_000_000_000, true);
 
         // Warm == budget → nothing shed.
-        let r = sub.purge_warm_to_budget(2_000_000_000, 0);
+        let r = sub.purge_warm_to_budget(2_000_000_000);
         assert_eq!(r.count, 0, "warm exactly at budget stays");
 
-        // Incoming reservation pushes the target below current warm → shed.
-        let r = sub.purge_warm_to_budget(2_000_000_000, 1);
+        // A byte less than what is warm → shed.
+        let r = sub.purge_warm_to_budget(1_999_999_999);
         assert_eq!(r.count, 1);
         assert_eq!(r.bytes, 2_000_000_000);
     }

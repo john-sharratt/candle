@@ -312,8 +312,7 @@ impl Substrate {
 
     /// Drop warm-tier residences from the LRU tail until the warm tier fits its
     /// host-RAM **budget** (`candle::vram::host_ram_budget` — total minus the OS
-    /// buffer, the pinned pools, and the fully-reserved weights), leaving room
-    /// for `incoming_bytes` about to be installed.
+    /// buffer, the pinned pools, and the fully-reserved weights).
     ///
     /// Budget-based, not availability-based. The old threshold compared OS
     /// "available" against `max(2 GiB, 5%)` — a number the mmap'd weights push
@@ -346,9 +345,7 @@ impl Substrate {
     ///
     /// Returns a [`PurgeReport`] with `count` victims and `bytes`
     /// freed (sum of `residence.byte_size`).
-    pub fn purge_warm_to_budget(&self, warm_budget: u64, incoming_bytes: u64) -> PurgeReport {
-        // Room the incoming install needs comes out of the same budget.
-        let target: u64 = warm_budget.saturating_sub(incoming_bytes);
+    pub fn purge_warm_to_budget(&self, target: u64) -> PurgeReport {
         let mut warm_now: u64 = self.warm_resident_bytes();
         let mut freed_bytes: u64 = 0;
         let mut count: usize = 0;
@@ -407,8 +404,7 @@ impl Substrate {
                 target: "candle_conversation::persistence::tier",
                 count,
                 bytes = freed_bytes,
-                warm_budget,
-                incoming_bytes,
+                target,
                 "warm purge batch complete"
             );
         }

@@ -221,13 +221,18 @@ No partial lift is installed.
 
 ## 4. The cold lift
 
-Cold items are read from the redo log (`cold_load_section_into_hot`,
-`cold_load_turns_into_hot`, the turn recall path) and are 2.1 GB/s, bound mostly by the
-read. The expert stager reads NVMe unbuffered into pinned memory the same way
-(`docs/moe_live_dispatch_design.md` §0.10.2).
+Cold items are read from the redo log (`cold_load_sections_into_hot`,
+`cold_load_turns_into_hot`, the turn recall path) at about 2 GB/s, bound by the host's
+own work and not the read: of the 17.4 s a rush of 32 conversations spent loading 544
+sections, the disk was 0.9 s (BlackWorld, 2026-12-28). The expert stager reads NVMe
+unbuffered into pinned memory the same way (`docs/moe_live_dispatch_design.md` §0.10.2).
 
-**What the code does.** The cold path is its own pipeline, not the warm lift's ring:
-`load_stream_into_hot` (`candle-conversation/src/persistence/transfer.rs`) runs
+**What the code does.** The cold path is its own pipeline, not the warm lift's ring. Every
+section an elevate brings goes in one load (`persistence/load_streams.rs`), and every turn
+in another: one call to the log's owner plans every read, the streams' batches are packed
+into as few runs as the pinned buffer allows (`persistence/load_run.rs`), and each layer's
+blocks are claimed beside the others' (`persistence/cold_place.rs`). A stream that does
+not decode or cannot be read fails alone. A run goes through
 `persistence/pipeline.rs`, whose reader pool reads each record's 1 MiB units unbuffered
 into the stager's pinned scratch (`ColdLoadStager`, `PINNED_PREALLOC_BYTES` = 64 MiB,
 not write-combined), the dispatcher queues a `memcpy_htod` per unit into VRAM staging on

@@ -23,7 +23,6 @@ pub(super) fn run_loop(
     shutdown_rx: Receiver<()>,
     backlog: BacklogGauge,
     warm: WarmShare,
-    warm_asks: WarmAsks,
 ) {
     // Bind this thread to the device's CUDA context BEFORE any pinned
     // alloc — the CUDA context is per-thread on Windows and the
@@ -111,7 +110,6 @@ pub(super) fn run_loop(
             },
             &backlog,
             &warm,
-            &warm_asks,
             &mut flush,
         );
         carried = flush.carried();
@@ -218,9 +216,6 @@ pub(super) fn run_loop(
                     // reading would publish a deficit that never clears.
                     &backlog,
                     &warm,
-                    // A shutdown drain warms nothing: what it reads, it reads
-                    // to put away.
-                    &WarmAsks::default(),
                     // Nothing waits on the shutdown drain's passes.
                     &mut PassFlush::new(None, None),
                 );

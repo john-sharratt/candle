@@ -29,8 +29,11 @@
 # The RTX PRO 5000 (72 GB), 194 GB of host RAM, PCIe 5.0: people's
 # conversations and ZenJ first, and every build it has a slot for. No character: npcd runs on WhiteWorld
 # alone, on WhiteWorld's primary (docs/parasite_model.md §16, step 7).
+# It takes 32 at once: of 32 asked together, held to 16 the later half had a
+# first word after 104-157 s, and let in together the median was 36 s
+# (2026-12-28).
 BlackWorld:
-  conversations: {rank: 1, min: 8, max: 16}
+  conversations: {rank: 1, min: 8, max: 32}
   pictures: 2
   builds: 1
 
