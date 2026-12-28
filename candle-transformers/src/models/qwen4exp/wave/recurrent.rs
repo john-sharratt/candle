@@ -5,6 +5,12 @@
 use super::*;
 use crate::models::batched_inference::{move_gdn, Moved};
 
+/// Index pages a compaction pass may move for each layer state it may: a page is
+/// 128 KiB beside a state's 3 MiB, so a pass of 256 states moves up to 256 MiB of
+/// pages, sixteen regions. Bounded at a page a state it emptied two regions a pass,
+/// and the pages of sixteen conversations stand on a hundred.
+const INDEX_MOVES_A_STATE: usize = 8;
+
 /// The carried per-sequence state, and what persisting it costs.
 ///
 /// This model carries four classes outside the paged K/V, and they divide on
@@ -801,20 +807,23 @@ impl Qwen4ExpBatched {
             .write()
             .map_err(|_| candle::Error::Msg("index lock poisoned".into()))?;
         let mut caches: Vec<&mut IndexCache> = idx.values_mut().flatten().collect();
-        let retired: Vec<Arc<ResidentPage>> = self
-            .retired
-            .read()
-            .map_err(|_| candle::Error::Msg("qwen4exp: retired lock poisoned".into()))?
-            .values()
-            .flatten()
-            .cloned()
-            .collect();
+        // Every placed page, whoever holds it, and the pages a reset dropped, which
+        // it holds for the rebuild: a tail's own page is in no registry.
+        let mut resident = self.pages.standing();
+        resident.extend(
+            self.retired
+                .read()
+                .map_err(|_| candle::Error::Msg("qwen4exp: retired lock poisoned".into()))?
+                .values()
+                .flatten()
+                .cloned(),
+        );
         let qsa = compact_index_caches(
             &mut caches,
-            &retired,
+            &resident,
             self.model.cfg.indexer.head_dim,
             &self.model.device,
-            max_moves,
+            max_moves * INDEX_MOVES_A_STATE,
         )?;
         let (planned, moved) = self.compact_carried(max_moves)?;
         // The carried buffers share the GDN state's tenant, so its region count

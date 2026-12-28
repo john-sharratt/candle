@@ -408,6 +408,17 @@ impl PageRegistry {
         }
     }
 
+    /// Every placed page something still holds — a slot's cache, a sequence's
+    /// pool, a reset's pages kept for the rebuild — which a compaction pass must
+    /// all be able to move.
+    pub fn standing(&self) -> Vec<Arc<ResidentPage>> {
+        let map = self.map.lock().unwrap_or_else(|e| e.into_inner());
+        map.values()
+            .flatten()
+            .filter_map(|w| w.as_ref()?.upgrade())
+            .collect()
+    }
+
     /// Entries standing — for a test, and for the memory report.
     pub fn len(&self) -> usize {
         self.map.lock().unwrap_or_else(|e| e.into_inner()).len()

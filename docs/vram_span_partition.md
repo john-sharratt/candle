@@ -808,7 +808,7 @@ set is a bitmap, so an arena of thousands of slots is as cheap as one of five.
 |---|---|---|
 | `RecurrentState` | one DeltaNet layer state (`s` + conv tail + 8-row timeline), or the prefill scratch beside it (`docs/deltanet_timeline.md`) | `RecurrentStateStore` |
 | `Gallery` | one provenance gallery page: 32 tokens' regions of the signed layers its turn keeps resident (10 words a token a layer) and their header strip (2 words a token), 8,192 B with all three layers (`gallery_arena/pages.rs`) | `GalleryArena`'s page runs |
-| `QsaIndex` | one live-tail key page (256 block keys), an open block, or a rewind copy of one | `IndexCache` (`qwen4exp::index_keys`) |
+| `QsaIndex` | one key page (256 block keys) of a live tail or an injected piece, an open block, or a rewind copy of one | `IndexCache` (`qwen4exp::index_keys`); an injected piece's page also by any sequence's pool (`sequence_pools`) and the page registry's readers |
 | `CreepResidual` | one block of whole rows of a creep's residual, held between the steps of its sweep (`docs/wave_step.md` §3) | `CreepResidual` (`models/residual_rows`) |
 
 Common to all of them:
@@ -821,6 +821,13 @@ Common to all of them:
 - **Views are anchored.** A tensor over a slot (`ArenaSlot::tensor`) holds an `Arc` of the
   slot in its storage (`LeaseAnchor`), so the slot goes back only when no view of it is
   left.
+- **A pass visits every holder.** A slot whose holder a pass does not reach stays where it
+  is, and one such slot on the top region keeps the frontier there. The index pass takes
+  the caches' buffers, a reset's retired pages and every page the registry has standing
+  (`PageRegistry::standing`), which is how it reaches the pages only a sequence's pool
+  holds. With the pools left out, sixteen conversations on BlackWorld (2026-12-28) left the
+  frontier at 2,660 regions over 764 live, every pass planning 386 moves and making none:
+  30 GB of holes, and 17 GB of experts resident of 65.
 - **Accounted as regions.** Each holder's whole-card figure counts its tenant's regions:
   `RecurrentStateStore::arena_reserved_bytes` (recurrent state and rewind stash),
   `GalleryArena::resident_bytes`, and the QSA-index share of qwen4exp's

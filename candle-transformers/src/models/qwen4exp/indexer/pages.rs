@@ -64,12 +64,17 @@ pub(super) fn open_block_buffers(
 /// destination. The same walk and the same provisioning as the recurrent-state
 /// pass (`compact_stores`); `max_moves` (zero for none) bounds each stride.
 ///
-/// **Between forwards.** Every cache that could hold a source must be in `caches`:
-/// a source left behind keeps its slot and its claimed destination goes back, which
-/// is safe and shows as `moved` short of `planned`.
+/// **Between forwards, and over every holder.** Every cache that could hold a source
+/// must be in `caches`, and every page held outside one in `resident`: a source left
+/// behind keeps its slot and its claimed destination goes back, which is safe and
+/// shows as `moved` short of `planned`. It also keeps the region it stands on. The
+/// sequences' pools hold pages no cache reaches, and with those left out one of them
+/// on the top region stood there through pass after pass — 386 planned, none moved —
+/// over 30 GB of holes, two thirds of the experts off the card (BlackWorld,
+/// 2026-12-28).
 pub fn compact_index_caches(
     caches: &mut [&mut IndexCache],
-    retired: &[Arc<ResidentPage>],
+    resident: &[Arc<ResidentPage>],
     head_dim: usize,
     device: &Device,
     max_moves: usize,
@@ -89,9 +94,7 @@ pub fn compact_index_caches(
         for cache in caches.iter_mut() {
             moved += cache.relocate(&mut by_source)?;
         }
-        // Pages a reset dropped are held for the rebuild by nothing a cache
-        // reaches; left out, their slots kept every arena they sat in from emptying.
-        for page in retired {
+        for page in resident {
             moved += page.relocate(&mut by_source)?;
         }
         // Destinations whose source nothing here held go back to their arenas.
