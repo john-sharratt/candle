@@ -249,7 +249,9 @@ Decided 2026-12-18: **the look never fights the show, and a show hands the room 
   (`authority::light_show::hand_back`), faded by the stop's own transition and held — never to
   the bulbs' reading from before the show, which would be a stale look. The before-reading is
   only the room's when the mind writes no looks. What the DJ's hands had put over the show, its
-  overlays and its trim, ends with it: neither rides on the look.
+  overlays and its trim, ends with it: neither rides on the look. The leaseholder looks for them
+  each time it keeps the look, and puts the look up again without them however they came to be
+  there (`authority::looks::wanted`), since a bulb showing them shows what it was told.
 - A show asked over a look fades out of it by its own transition, as it would out of any script.
 - A mind that stops writing looks lets the look go: the room is handed back to the bulbs' own.
 

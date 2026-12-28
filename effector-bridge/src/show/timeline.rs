@@ -234,6 +234,19 @@ impl Timeline {
         self.rise = None;
     }
 
+    /// Whether anything of a show's rides on the cues at `now`, or is to:
+    /// what [`Self::clear_hands`] would let go.
+    pub fn ridden(&self, now: f64) -> bool {
+        !showing(&self.overlays, now).is_empty()
+            || self
+                .overlays
+                .iter()
+                .any(|o| o.start > now && o.piece.is_some())
+            || !trim_at(&self.trims, now).is_none()
+            || self.trims.iter().any(|t| t.start > now && !t.is_none())
+            || self.rise.is_some()
+    }
+
     /// Let go every cue that begins at or after `ms`.
     pub fn clear_from(&mut self, ms: f64) {
         self.cues.retain(|c| c.start < ms);
@@ -357,7 +370,9 @@ mod tests {
         t.overlay(0.0, 9_000.0, "cue1", Some(pink), true);
         t.trim(0.0, 100.0, 0.4, 0.5);
         t.go_dark(0.0, 100.0, 60_000.0);
+        assert!(t.ridden(1_000.0));
         t.clear_hands(1_000.0);
+        assert!(!t.ridden(1_000.0));
         for at in [1_000.0, 10_000.0] {
             assert!(showing(t.overlays(), at).is_empty(), "{at}");
             assert!(trim_at(t.trims(), at).is_none(), "{at}");

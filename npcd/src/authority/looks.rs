@@ -83,6 +83,15 @@ pub fn moved(was: &LookOn, now: &LookOn) -> bool {
             .any(|(light, t)| was.targets.get(light).is_none_or(|before| before.moved(*t)))
 }
 
+/// Whether the look `now` is to be put on `show`, `stage` having the room at
+/// `at`: nothing or another look has it, or something a show left rides on
+/// the look, which would colour it until it is let go.
+pub fn wanted(show: &LightShow, now: &LookOn, stage: Stage, at: f64) -> bool {
+    stage != Stage::Look
+        || show.look.as_ref().is_none_or(|was| moved(was, now))
+        || show.playing.as_ref().is_some_and(|p| p.timeline.ridden(at))
+}
+
 /// How long `now` fades in over `was`, on a stage holding `stage`: the day's
 /// fade while a look holds the room and the mode holds; the change's
 /// otherwise.
@@ -401,8 +410,13 @@ impl Runtime {
             ScriptStep::Keep if stage == Stage::Scheduled => return,
             ScriptStep::Keep => {}
         }
-        let kept = hosted.sim(|s| s.lights.look.clone());
-        if stage == Stage::Look && kept.as_ref().is_some_and(|k| !moved(k, &e.look)) {
+        let (kept, wanted) = hosted.sim(|s| {
+            (
+                s.lights.look.clone(),
+                wanted(&s.lights, &e.look, stage, now),
+            )
+        });
+        if !wanted {
             return;
         }
         let fade = fade_for(kept.as_ref(), &e.look, stage, &ctx.tuned);
@@ -488,6 +502,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use effector_bridge::show::light::Light;
+    use effector_bridge::show::timeline::Piece;
     use serde_json::json;
 
     use super::*;
@@ -590,6 +605,31 @@ mod tests {
         );
         assert_eq!(fade_for(None, &now, Stage::Look, &t), 3.0);
         assert_eq!(fade_for(Some(&was), &now, Stage::Empty, &t), 3.0);
+    }
+
+    /// **A look a show's colours were left on is put up again, without
+    /// them**, though the look itself has not moved: a world kept from
+    /// before, or a hand that came as the show ended.
+    #[test]
+    fn a_look_with_a_shows_colours_on_it_is_put_up_again() {
+        let day = look("day", None, 40);
+        let mut s = LightShow::default();
+        let put = |s: &mut LightShow, at: f64| {
+            let t = &mut s.playing_mut().timeline;
+            t.clear_hands(at);
+            t.ask(at, &day.ask(Transition::Cut), &room()).unwrap();
+            s.look = Some(day.clone());
+        };
+        assert!(wanted(&s, &day, Stage::Empty, 0.0));
+        put(&mut s, 0.0);
+        assert!(!wanted(&s, &day, Stage::Look, 10.0));
+        let pink = Piece::of("pink", "tempo 120\n1 bar: wash #ff00bf @0.15", &room()).unwrap();
+        s.playing_mut()
+            .timeline
+            .overlay(20.0, 20.0, "blend", Some(pink), true);
+        assert!(wanted(&s, &day, Stage::Look, 30.0));
+        put(&mut s, 40.0);
+        assert!(!wanted(&s, &day, Stage::Look, 50.0));
     }
 
     /// **A scheduled script begins once, over a look or nothing, while the
