@@ -517,6 +517,23 @@ layers:
         assert_eq!(sched.airtime_ratio_over(DecodePriority::High), 2);
     }
 
+    /// **A background decode is no reply anybody waits on**: a conversation's decode and
+    /// an ingest's stand beside each other, and one reply is awaited, not two.
+    #[test]
+    fn only_a_conversations_decode_is_a_reply_awaited() {
+        let (mut sched, _tx) = make_test_scheduler();
+        let builder = Arc::new(Builder::from_yaml(YAML).unwrap());
+        assert_eq!(sched.replies_awaited(), 0);
+        for (layer, timeline) in [("ingest", 1), ("dialogue", 2)] {
+            let seq = SequenceId(sched.session.create_sequence().expect("create"));
+            bind(&mut sched, &builder, seq, layer, timeline);
+            let (state, _rx) = boundary_state();
+            sched.active_decodes.insert(seq, state);
+        }
+        assert_eq!(sched.foreground_decode_width(), 2);
+        assert_eq!(sched.replies_awaited(), 1);
+    }
+
     /// **A summary probe decodes at `Normal`**, though its slot is bound to the
     /// dialogue it compresses: it holds ingest back at `Normal`'s ratio and
     /// never paces a dialogue prompt.

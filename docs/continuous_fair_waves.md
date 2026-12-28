@@ -339,7 +339,10 @@ it. Fewer questions than replies, a wider group and every other band are sliced
 as before. Of 32 questions asked together, thirteen were let in after 27 s with
 280 rows between them, and advanced a slice a step beside nine replies while the
 same steps ran every layer for other questions' heads; all but one of the 32 had
-no first word before 53 s (BlackWorld, 2026-12-28).
+no first word before 53 s (BlackWorld, 2026-12-28). The replies counted are the
+ones somebody waits on (`Scheduler::replies_awaited`), not the background decodes
+beside them: with 22 journal drafts counted beside one reply, two questions of 70
+rows crept for 16 s and held fourteen others out of the group behind them.
 
 The background launches (`scheduler/background_scans.rs`) — raw group-vote
 scans and the chunk-exclusion learner's held launches — are the one piece of

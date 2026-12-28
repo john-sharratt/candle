@@ -80,6 +80,15 @@ impl Scheduler {
             .map(|(&id, _)| id)
     }
 
+    /// The replies somebody waits on: the foreground decodes above the background
+    /// bands. A journal draft or an ingest's summary decodes beside them, and what a
+    /// step takes from it holds nobody up.
+    pub(in super::super) fn replies_awaited(&self) -> usize {
+        self.foreground_decodes()
+            .filter(|&id| !is_background(self.decode_priority_or_high(id)))
+            .count()
+    }
+
     /// Run decode steps until the `wave_slice` deadline or decode is empty.
     ///
     /// The quantum is clipped by wall-clock, not step count — an unfinished
