@@ -15,7 +15,8 @@ The day is for fast turns: a change is built in the dev profile, tested narrowly
 | | Day | Night, from 02:00 Sydney time |
 |---|---|---|
 | Builds | dev profile only (`cargo build`, `cargo test`) | release (`--release`) |
-| Tests | what the change touches: its module, its crate | every suite, the slow ones included, and the model gates |
+| Tests | the changed module's, not its crate's whole suite | every suite, the slow ones included, and the model gates |
+| Format and lint | not run | `cargo fmt` and `cargo clippy`, and what they find fixed |
 | Reviews | the author's own | a code review and a security review of everything that landed since the last night |
 | Deploys | a dev build, to try the change where it runs | the release build of a commit that passed |
 | Fixes | whatever is being worked on | what failed, what is critical, and what is no-regret (§4.3) |
