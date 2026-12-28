@@ -10,7 +10,7 @@ The day is for fast turns: a change is built in the dev profile, tested narrowly
 
 **Bugs by day are expected.** The day tests narrowly, so some will get through, and the night finds and fixes them. A bug that stops the work or loses data is fixed at once.
 
-**A dev build runs fast by its profile.** Speed by day comes from what the dev profile optimises (§3.3), never from a release build.
+**A dev build runs fast because the code is fast.** Something of ours that is too slow by day is optimised in the code, not by the build settings (§3.3).
 
 | | Day | Night, from 02:00 Sydney time |
 |---|---|---|
@@ -52,7 +52,12 @@ The profile becomes part of the identity: `profile`, `dev` or `release`, stamped
 
 ### 3.3 The dev profile
 
-Each workspace's dev profile is tuned so that a daemon built with it serves at a speed people can work with, while a change still rebuilds quickly: dependencies are optimised, since they are built once and kept; the crates on a hot path are optimised by name; everything else stays quick to compile. A daemon too slow in dev is a reason to name another crate in the profile, not to build release. Battle Cities' is set so already (`Cargo.toml`, `[profile.dev]`); candle's names the tensor, model, conversation and cluster crates, and is measured against a daemon that serves.
+A dev build is a real dev build. What makes it fast enough is the code:
+
+- **Code we do not own is optimised by the profile.** A third-party dependency is built once and kept, so it may be compiled as a release build compiles it.
+- **Our own code is not.** When something of ours is too slow in a dev build, the code is made faster: the wasted work, the copy, the scan or the lock is found by measuring and taken out. Raising our crates' `opt-level` is a release build under another name: it slows every rebuild and hides the slow code.
+
+The crates of ours a dev profile raises already (`[profile.dev.package.*]` in candle's `Cargo.toml`, the game's own in its `Cargo.toml`) are not added to, and an entry goes once its code is fast enough without it.
 
 ## 4. The night
 
@@ -100,5 +105,5 @@ On the run's thread, most important first: what was released and where, with eac
 | Part | Where |
 |---|---|
 | The rule for whoever works here | `AGENTS.md`, here and in `battle-cities` |
-| Profile in the identity, the dev profile's speed, `service_deploy`, deploy on push, keep | `cluster/src/version/`, `zend/src/mcp/tools/service/`, `keep/` |
+| Profile in the identity, `service_deploy`, deploy on push, keep | `cluster/src/version/`, `zend/src/mcp/tools/service/`, `keep/` |
 | The nightly run, and the guides `test`, `deploy`, `release` and `overnight` | `mcp/src/guides/`, and the run's own module |
