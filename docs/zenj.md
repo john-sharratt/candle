@@ -431,7 +431,9 @@ loudness and spectral energy over the last minutes. The FLX4 has no ASIO driver 
 class compliant and rekordbox drives it through WASAPI (`DDJ-FLX4 WASAPI: MASTER` and `PHONES`),
 which is also how Pioneer's own streaming guide captures it in OBS — so loopback has a device to
 capture. If it captures nothing in practice, the fallback is physical: the FLX4's master out into a
-USB audio input (spike 2).
+USB audio input (spike 2). The capture is kept (`capture::keep`): a device that is refused, as it was to
+a ZenJ begun again beside an open rekordbox on 28 December 2026, is tried every five seconds, and one
+that breaks off is opened again.
 
 Requests are a signal too: their rate, and who is making them. A "more energy" / "chill" pair of
 pads (on the FLX4 in a spare pad mode, or on the phones through the Zen chat) gives the room a

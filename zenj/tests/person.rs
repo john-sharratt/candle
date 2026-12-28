@@ -127,8 +127,10 @@ fn loans(o: &Outcome) -> Vec<(DateTime<Local>, DateTime<Local>)> {
 /// nothing, and moved what it had moved itself back and nothing after.
 fn undisturbed(o: &Outcome) {
     for (from, to) in loans(o) {
-        // The log is written every half second.
-        let from = from - TimeDelta::milliseconds(500);
+        // The log is written every half second: a touch, and the decks'
+        // coming back, are each up to that much before their lines.
+        let half = TimeDelta::milliseconds(500);
+        let (from, to) = (from - half, to - half);
         for (t, c) in o.moved.iter().filter(|(t, _)| *t > from && *t < to) {
             let eased = *t < from + TimeDelta::seconds(EASED_S);
             let ours = matches!(c, Control::Knob(_)) && eased;
@@ -342,7 +344,8 @@ fn a_second_deck_started_is_theirs_to_mix() {
         .visits();
     let back = went_on(&o);
     let held = (back - mid_song(20)).num_seconds();
-    assert!((60..=61).contains(&held), "{held} s");
+    // A minute, less what the song on air is short of to be followed in.
+    assert!((58..=61).contains(&held), "{held} s");
 }
 
 /// **Music stopped by nobody at the decks**, by rekordbox itself or on its

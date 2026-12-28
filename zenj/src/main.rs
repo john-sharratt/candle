@@ -134,7 +134,7 @@ use zenj::rekordbox::scenario::target::{self, Target};
 use zenj::rekordbox::screen::drive::Icons;
 use zenj::rekordbox::spotify_log::Refusals;
 use zenj::rekordbox::study::{self, Streams};
-use zenj::room::capture;
+use zenj::room::capture::{self, Capture};
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::api::Track;
@@ -2084,17 +2084,27 @@ fn night(config: Config) -> anyhow::Result<()> {
         sinks.push(tx);
         screen_pcm.push(rx);
     }
-    let capture = capture::open(&config.audio_device, sinks);
-    let rate = match &capture {
-        Ok(c) => {
-            tracing::info!(device = %c.device, rate = c.rate, "room: capturing");
-            c.rate
-        }
-        Err(e) => {
-            events.push(Kind::Fault, format!("the room is not heard: {e}"));
-            48_000
-        }
-    };
+    let rate = capture::rate(&config.audio_device).unwrap_or(48_000);
+    {
+        let (device, events, stop) = (config.audio_device.clone(), events.clone(), stop.clone());
+        let mut missed = false;
+        let say = move |c: Result<&Capture, &str>| match c {
+            Ok(c) => {
+                tracing::info!(device = %c.device, rate = c.rate, "room: capturing");
+                if missed {
+                    events.push(Kind::Moment, "the room is heard again".to_string());
+                }
+                missed = false;
+            }
+            Err(e) => {
+                missed = true;
+                events.push(Kind::Fault, format!("the room is not heard: {e}"));
+            }
+        };
+        thread::Builder::new()
+            .name("zenj-capture".into())
+            .spawn(move || capture::keep(&device, sinks, say, &stop))?;
+    }
     // Live music's mood as the room hears it, for the house's lights to
     // follow when no deck is on air (`docs/house_lights.md` §6.9).
     let heard: Arc<Mutex<Option<Mood>>> = Arc::new(Mutex::new(None));
@@ -2210,7 +2220,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             ),
         );
     }
-    let _keep_capture = capture;
+
     event_loop.run_app(&mut screens)?;
     stop.store(true, Ordering::Relaxed);
     Ok(())

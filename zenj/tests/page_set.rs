@@ -40,10 +40,12 @@ fn pressed(press: Press, when: DateTime<Local>) -> Outcome {
 }
 
 /// Nothing went wrong in `o`, `press` made at `when`, but a browser overtaken
-/// on its way to a song; a set begun again may play a song again.
+/// on its way to a song; a set begun again may play a song again, or its
+/// artist, whatever was heard before.
 fn clean(o: &Outcome, press: Press, when: DateTime<Local>) {
     let expected = |f: &str| {
-        f.contains("is not ready to load") || press == Press::Again && f.contains("repeat:")
+        let again = f.contains("repeat:") || f.contains("same artist:");
+        f.contains("is not ready to load") || press == Press::Again && again
     };
     let heard = |f: &&Failure| !expected(&f.to_string());
     let failed = o.verdict.failures.iter().find(heard);
