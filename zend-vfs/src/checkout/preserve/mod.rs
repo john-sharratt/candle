@@ -217,6 +217,19 @@ fn refuse_mid_operation(repo: &Repo) -> Result<(), CheckoutError> {
 /// is one a run that is gone left behind.
 fn recover_locked(repo: &Arc<Repo>) -> Result<(), CheckoutError> {
     for place in Place::left_in(repo.git_dir()?)? {
+        if place.is_unjournalled()? {
+            // Nothing says what to undo, and nothing needs undoing — unless
+            // a file is still kept here, which is its owner's.
+            if place.keeps_files()? {
+                return Err(CheckoutError::NotPutBack {
+                    journal: place.dir.to_string_lossy().into_owned(),
+                    detail: "its journal is gone, and files moved aside are still in it"
+                        .to_string(),
+                });
+            }
+            place.remove()?;
+            continue;
+        }
         let journal = place.load()?;
         let mut left = Preserved {
             repo: Arc::clone(repo),
