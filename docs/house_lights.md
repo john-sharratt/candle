@@ -472,7 +472,7 @@ what is loaded but not yet up.
 
 | The DJ does | The room does |
 |---|---|
-| Brings a deck up across a blend | The incoming deck's colour (its key) rises on its side with its air, a tenth at a time, over the outgoing track's show; when the incoming deck is the one on air, the room is the new track's |
+| Brings a deck up across a blend | The incoming deck's colour (its key, within its genre's part of the wheel, as its own show has it) rises on its side with its air, a tenth at a time, over the outgoing track's show; when the incoming deck is the one on air, the room is the new track's |
 | Loads the next track | Its colour appears faintly (15%) on its deck's side — a hint of the key to come — until the deck plays |
 | Engages a loop | A beam turns once a loop, so each halving of the loop doubles its speed, and each halving lifts the brightness a step (0.45 at 16 beats to full at under a beat) — the loop is played as a build |
 | Lets the loop go | The hit, on the sixteenth it is released on, and the track's own show from where it is |
@@ -501,7 +501,7 @@ Neither keeps a show alive nor shows over a room handed back, and a stop clears 
 **How the hands reach the lights.** `zenj` looks at the deck reader's snapshot and the mixer
 every 10 ms (`zenj::lights::watch`) and says each change as a **reaction** at the next sixteenth
 on the deck's grid (`zenj::lights::react`): `bass_out`, `bass_in`, `loop {beats}`, `loop_out`,
-`filter {amount}`, `hot_cue`, `blend {air, key}`, `hint {loaded, key}`. While a world's lights
+`filter {amount}`, `hot_cue`, `blend {air, key, genre}`, `hint {loaded, key, genre}`. While a world's lights
 follow the music, its leaseholder keeps an ask open on the bus's `dj/react`
 (`npcd::authority::light_react`); `zenj` holds it — up to ten seconds — until a reaction comes,
 and answers with every reaction waiting and the music's feed as it stands then. npcd lights the

@@ -18,7 +18,7 @@
 //! | its filter moved a tenth | `filter` |
 //! | a hot cue pressed on a deck the room hears | `hot_cue` |
 //! | another deck brought up while the one on air plays | `blend` with its air, a tenth at a time, and 0 when the blend is over |
-//! | a track loaded on a deck not playing | `hint` with its key; cleared when it plays or is gone |
+//! | a track loaded on a deck not playing | `hint` with its key and genre; cleared when it plays or is gone |
 //!
 //! Pure: what was seen in, what to say out. Nothing is said for the first
 //! look, nor while the deck reader is blind.
@@ -26,6 +26,9 @@
 use std::collections::BTreeMap;
 
 use effector_bridge::show::react::{Act, Reaction};
+
+/// What a track's colour is made of: its key and its genre.
+type Colour = (Option<String>, Option<String>);
 
 /// One deck as the lights read it.
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +47,8 @@ pub struct DeckSeen {
     pub loaded: bool,
     /// The loaded track's key, as rekordbox writes it.
     pub key: Option<String>,
+    /// Its genre, as its map on air names it.
+    pub genre: Option<String>,
     /// How many of its hot cues are held down.
     pub cues_held: usize,
     /// Its beat on the track's grid, and its tempo: where the next sixteenth
@@ -111,7 +116,7 @@ pub struct Reactor {
     /// The blend said last: its deck and air.
     blend: Option<(u8, f64)>,
     /// The hint said last, per deck: its key.
-    hint: BTreeMap<u8, Option<String>>,
+    hint: BTreeMap<u8, Colour>,
 }
 
 impl Reactor {
@@ -169,18 +174,23 @@ impl Reactor {
                 say(at(d), Act::HotCue { deck });
             }
             // What waits on a deck not playing.
-            let waiting =
-                (d.loaded && !d.playing && now.on_air != Some(deck)).then(|| d.key.clone());
+            let waiting = (d.loaded && !d.playing && now.on_air != Some(deck))
+                .then(|| (d.key.clone(), d.genre.clone()));
             let told = self.hint.get(&deck).cloned();
-            let hint = |loaded: bool, key: Option<String>| Act::Hint { deck, loaded, key };
+            let hint = |loaded: bool, (key, genre): Colour| Act::Hint {
+                deck,
+                loaded,
+                key,
+                genre,
+            };
             match (waiting, told) {
-                (Some(key), told) if told.as_ref() != Some(&key) => {
-                    self.hint.insert(deck, key.clone());
-                    say(now_ms, hint(true, key));
+                (Some(colour), told) if told.as_ref() != Some(&colour) => {
+                    self.hint.insert(deck, colour.clone());
+                    say(now_ms, hint(true, colour));
                 }
                 (None, Some(_)) => {
                     self.hint.remove(&deck);
-                    say(now_ms, hint(false, None));
+                    say(now_ms, hint(false, Colour::default()));
                 }
                 _ => {}
             }
@@ -194,18 +204,26 @@ impl Reactor {
                 .filter(|d| d.number != o.number && d.playing && d.air >= HEARD && o.air >= HEARD)
                 .max_by(|a, b| a.air.total_cmp(&b.air))
         });
-        let blend = |deck: u8, air: f64, key: Option<String>| Act::Blend { deck, air, key };
+        let blend = |deck: u8, air: f64, (key, genre): Colour| Act::Blend {
+            deck,
+            air,
+            key,
+            genre,
+        };
         match (incoming, self.blend) {
             (Some(d), told) => {
                 let air = tenth(f64::from(d.air));
                 if told != Some((d.number, air)) {
                     self.blend = Some((d.number, air));
-                    say(at(d), blend(d.number, air, d.key.clone()));
+                    say(
+                        at(d),
+                        blend(d.number, air, (d.key.clone(), d.genre.clone())),
+                    );
                 }
             }
             (None, Some((deck, _))) => {
                 self.blend = None;
-                say(now_ms, blend(deck, 0.0, None));
+                say(now_ms, blend(deck, 0.0, Colour::default()));
             }
             (None, None) => {}
         }
@@ -241,6 +259,7 @@ mod tests {
             loop_beats: None,
             loaded: false,
             key: None,
+            genre: None,
             cues_held: 0,
             beat: None,
             bpm: 120.0,
@@ -352,23 +371,31 @@ mod tests {
         assert!(r.step(c, 40.0).is_empty(), "nobody hears it");
     }
 
-    /// **A track waiting on a deck is hinted in its key; the blend follows
+    /// **A track waiting on a deck is hinted in its key and genre; the blend follows
     /// the incoming fader a tenth at a time, the hint gives way once it
     /// plays, and the blend's end is said once.**
     #[test]
     fn the_hint_and_the_blend() {
         let nine = || Some("9A".to_string());
+        let trance = |key: &Option<String>| key.as_ref().map(|_| "trance".to_string());
         let hint = |loaded, key| Act::Hint {
             deck: 2,
             loaded,
+            genre: trance(&key),
             key,
         };
-        let blend = |air, key| Act::Blend { deck: 2, air, key };
+        let blend = |air, key| Act::Blend {
+            deck: 2,
+            air,
+            genre: trance(&key),
+            key,
+        };
         let mut r = Reactor::default();
         r.step(seen(0.0), 0.0);
         let mut b = seen(0.0);
         b.decks[1].loaded = true;
         b.decks[1].key = nine();
+        b.decks[1].genre = Some("trance".into());
         b.decks[1].air = 0.0;
         assert_eq!(acts(&r.step(b.clone(), 10.0)), [hint(true, nine())]);
         b.decks[1].playing = true;

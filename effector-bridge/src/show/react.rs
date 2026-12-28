@@ -32,7 +32,7 @@ use super::conductor::When;
 use super::library::catalog::ALL;
 use super::library::{pick, Genre, Section};
 use super::light::Light;
-use super::palette::{of_key, of_track, Palette};
+use super::palette::{of_track, Palette};
 use super::score::MAX_TEMPO;
 use super::timeline::{Piece, Timeline};
 use super::transition::Transition;
@@ -67,22 +67,27 @@ pub enum Act {
     /// A hot cue fired.
     HotCue { deck: u8 },
     /// How much of `deck`, coming in across a blend, the room hears, `0..=1`,
-    /// in its track's `key`; 0 ends the blend.
+    /// in the colour of its track's `key` and `genre`; 0 ends the blend.
     Blend {
         deck: u8,
         air: f64,
         #[serde(default)]
         key: Option<String>,
+        #[serde(default)]
+        genre: Option<String>,
     },
     /// Midnight: the room out at the stroke and back over `over_ms`.
     Midnight { over_ms: f64 },
-    /// A track loaded on `deck` and not yet up, in its `key`; `loaded:
+    /// A track loaded on `deck` and not yet up, in the colour of its `key`
+    /// and `genre`; `loaded:
     /// false` when it is up or gone.
     Hint {
         deck: u8,
         loaded: bool,
         #[serde(default)]
         key: Option<String>,
+        #[serde(default)]
+        genre: Option<String>,
     },
 }
 
@@ -137,10 +142,15 @@ fn tempo(song: Option<&SongMap>) -> f64 {
     song.map_or(120.0, |s| s.bpm).clamp(40.0, MAX_TEMPO)
 }
 
+/// The colours of a track in `key`, its genre as its map names it.
+fn of_named(key: Option<&str>, genre: Option<&str>) -> Palette {
+    of_track(key, genre.and_then(Genre::parse))
+}
+
 fn palette(song: Option<&SongMap>) -> Palette {
-    of_track(
+    of_named(
         song.and_then(|s| s.key.as_deref()),
-        song.and_then(|s| s.genre.as_deref()).and_then(Genre::parse),
+        song.and_then(|s| s.genre.as_deref()),
     )
 }
 
@@ -299,27 +309,49 @@ fn act(
             t.overlay(now, at, &cue_slot(*deck), Some(p), false);
             Ok(format!("a hot cue on deck {deck}: an accent on its side"))
         }
-        Act::Blend { deck, air, key } => {
+        Act::Blend {
+            deck,
+            air,
+            key,
+            genre,
+        } => {
             if *air < 0.1 {
                 t.overlay(now, at, BLEND, None, false);
                 return Ok(format!("deck {deck}'s blend is over"));
             }
             let level = (air.clamp(0.0, 1.0) * 0.7 * 100.0).round() / 100.0;
             let text = format!("1 bar: wash {{a}} @{level}{}", side(lights, *deck));
-            let p = piece("blend", bpm, of_key(key.as_deref()), &text, lights)?;
+            let p = piece(
+                "blend",
+                bpm,
+                of_named(key.as_deref(), genre.as_deref()),
+                &text,
+                lights,
+            )?;
             t.overlay(now, at, BLEND, Some(p), true);
             t.overlay(now, at, &hint_slot(*deck), None, false);
             Ok(format!(
                 "deck {deck} comes in: its colour at {level} on its side"
             ))
         }
-        Act::Hint { deck, loaded, key } => {
+        Act::Hint {
+            deck,
+            loaded,
+            key,
+            genre,
+        } => {
             if !loaded {
                 t.overlay(now, at, &hint_slot(*deck), None, false);
                 return Ok(format!("deck {deck} has nothing waiting"));
             }
             let text = format!("1 bar: wash {{a}} @.15{}", side(lights, *deck));
-            let p = piece("hint", bpm, of_key(key.as_deref()), &text, lights)?;
+            let p = piece(
+                "hint",
+                bpm,
+                of_named(key.as_deref(), genre.as_deref()),
+                &text,
+                lights,
+            )?;
             t.overlay(now, at, &hint_slot(*deck), Some(p), true);
             Ok(format!(
                 "deck {deck} has a track waiting: its colour, faint, on its side"
@@ -414,12 +446,13 @@ mod tests {
                 deck: 2,
                 air: 0.5,
                 key: Some("8A".into()),
+                genre: Some("trance".into()),
             },
         };
         let json = serde_json::to_string(&x).unwrap();
         assert_eq!(
             json,
-            r#"{"at_ms":1000.0,"act":"blend","deck":2,"air":0.5,"key":"8A"}"#
+            r#"{"at_ms":1000.0,"act":"blend","deck":2,"air":0.5,"key":"8A","genre":"trance"}"#
         );
         assert_eq!(serde_json::from_str::<Reaction>(&json).unwrap(), x);
         let k: Reaction = serde_json::from_str(r#"{"at_ms":5,"act":"bass_out","deck":1}"#).unwrap();
@@ -525,6 +558,7 @@ mod tests {
             deck: 2,
             loaded: true,
             key: Some("8A".into()),
+            genre: Some("trance".into()),
         };
         go(&mut t, None, 2_000.0, hint, 2_000.0).unwrap();
         assert!((glow(frame(&t, 2_000.0)[0]).level() - 0.15).abs() < 1e-9);
@@ -532,6 +566,7 @@ mod tests {
             deck: 2,
             air,
             key: Some("8A".into()),
+            genre: Some("trance".into()),
         };
         go(&mut t, None, 3_000.0, blend(1.0), 3_000.0).unwrap();
         let b = glow(frame(&t, 3_000.0)[0]);
@@ -546,6 +581,37 @@ mod tests {
         );
         go(&mut t, None, 4_000.0, blend(0.0), 4_000.0).unwrap();
         assert_eq!(glow(frame(&t, 4_000.0)[0]), Glow::DARK);
+    }
+
+    /// **A track is one colour from the deck it waits on to its own show**:
+    /// the hint and the blend take its genre's part of the wheel, as its
+    /// arrangement does.
+    #[test]
+    fn a_track_coming_in_is_its_own_colour() {
+        let trance = Glow::hue(of_track(Some("3B"), Some(Genre::Trance)).a.round());
+        assert_ne!(trance, Glow::hue(of_track(Some("3B"), None).a.round()));
+        let (key, genre) = (Some("3B".to_string()), Some("trance".to_string()));
+        let hint = Act::Hint {
+            deck: 2,
+            loaded: true,
+            key: key.clone(),
+            genre: genre.clone(),
+        };
+        let blend = Act::Blend {
+            deck: 2,
+            air: 1.0,
+            key,
+            genre,
+        };
+        for (act, level) in [(hint, 0.15), (blend, 0.7)] {
+            let mut t = Timeline::default();
+            t.ask(0.0, &wash("dark", "black"), &square()).unwrap();
+            go(&mut t, None, 1_000.0, act, 1_000.0).unwrap();
+            let (got, want) = (glow(frame(&t, 1_000.0)[0]).0, trance.0);
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w * level).abs() < 1e-9, "{got:?} of {want:?}");
+            }
+        }
     }
 
     /// **A reaction that needs a track and has none changes nothing.**
