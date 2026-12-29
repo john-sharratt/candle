@@ -754,7 +754,9 @@
           h('span', { class: 'z-dial-label', style: 'font-size:0.72rem; color:#6a625a;' }, 'answer'),
           buildDial('verbosity'),
           h('span', { class: 'z-dial-label', style: 'font-size:0.72rem; color:#6a625a;' }, 'tools'),
-          buildDial('tools')),
+          buildDial('tools'),
+          h('span', { class: 'z-dial-label', style: 'font-size:0.72rem; color:#6a625a;' }, 'provenance'),
+          buildDial('provenance')),
         h('div', { style: 'display:flex; align-items:center; gap:0.55rem;' },
           h('span', { class: 'z-sendhint', style: 'font-size:0.72rem; color:#5a5652; white-space:nowrap;' }, sendHint),
           attachBtn,
@@ -771,12 +773,14 @@
   // Compact glyphs for the narrow (mobile) dials — icon-only, tap to open the menu.
   const GLYPH_BRAIN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"/><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"/></svg>';
   const GLYPH_LINES = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M4 6h16M4 12h16M4 18h10"/></svg>';
+  const GLYPH_BOOK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M12 6.5C10 5 7 4.5 3.5 5v13.5c3.500-.5 6.500 0 8.500 1.500 2-1.500 5-2 8.500-1.500V5C17 4.500 14 5 12 6.500Z"/><path d="M12 6.500V20"/></svg>';
   const DIALS = {
     effort: { label: 'Thinking effort', names: ['Off', 'Quick', 'Balanced', 'Deep', 'Exhaustive'], subs: ['no thinking', 'a moment', 'default pace', 'careful reasoning', 'leave nothing out'], key: 'effortLevel', pref: 'zend.effort', ticksGrow: true, glyph: GLYPH_BRAIN },
     verbosity: { label: 'Response length', names: ['Terse', 'Concise', 'Standard', 'Detailed', 'Comprehensive'], subs: ['a line or two', 'just essentials', 'balanced detail', 'full explanation', 'exhaustive depth'], key: 'verbosityLevel', pref: 'zend.verbosity', ticksGrow: false, glyph: GLYPH_LINES },
     // `allowed` limits the menu to the levels this caller may use, and `clamp`
     // turns the level asked for into the one a turn will use (GET /v1/me).
     tools: { label: 'Tools', names: ['None', 'Restricted', 'Comprehensive'], subs: ['no tools', 'files and git reads', 'every tool'], key: 'toolsLevel', pref: 'zend.tools', ticksGrow: false, icon: HAMMER_SVG, glyph: HAMMER_SVG, zeroable: true, allowed: toolsAllowed, clamp: clampTools },
+    provenance: { label: 'Provenance', names: ['Off', 'Light', 'Extensive'], subs: ['no files or journals', 'a few, chosen once', 'many, kept up to date'], key: 'provenanceLevel', pref: 'zend.provenance', ticksGrow: false, glyph: GLYPH_BOOK, zeroable: true },
   };
   function buildDial(which) {
     const d = DIALS[which];

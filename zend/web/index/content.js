@@ -94,6 +94,11 @@
   // Everything that shows or sends the level reads it through here.
   function clampTools(level) { return (typeof level === 'number' && toolsAllowed(level)) ? level : toolsDefaultLevel(); }
   function toolsPref() { return dialPref('zend.tools', null); }
+  // The provenance settings, by wire id, in dial order — a setting's level is
+  // its index. A new user starts at the last, the daemon's own default.
+  const PROVENANCE_IDS = ['off', 'light', 'extensive'];
+  function clampProvenance(level) { return PROVENANCE_IDS[level] ? level : PROVENANCE_IDS.length - 1; }
+  function provenancePref() { return clampProvenance(dialPref('zend.provenance', null)); }
   // The dials a conversation was last run at, adopted when it opens so the
   // composer shows what its next turn will actually use. Deliberately NOT
   // written to localStorage: that preference is the starting point for NEW
@@ -107,11 +112,13 @@
       S.effortLevel = dialPref('zend.effort', 2);
       S.verbosityLevel = dialPref('zend.verbosity', 2);
       S.toolsLevel = toolsPref();
+      S.provenanceLevel = provenancePref();
       return;
     }
     if (typeof d.effort === 'number') S.effortLevel = d.effort;
     if (typeof d.verbosity === 'number') S.verbosityLevel = d.verbosity;
     if (typeof d.tools === 'number') S.toolsLevel = d.tools;
+    if (typeof d.provenance === 'number') S.provenanceLevel = clampProvenance(d.provenance);
   }
 
   const S = {
@@ -150,6 +157,7 @@
     effortLevel: dialPref('zend.effort', 2),
     verbosityLevel: dialPref('zend.verbosity', 2),
     toolsLevel: toolsPref(),
+    provenanceLevel: provenancePref(),
     openMenu: null,
     theme: (function () { try { return localStorage.getItem('zend.theme') || 'dark'; } catch (_) { return 'dark'; } })(),
     themeMenuOpen: false,

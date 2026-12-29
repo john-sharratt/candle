@@ -42,7 +42,7 @@ use crate::mcp::ops;
 use crate::mcp::ownership::Viewer;
 use crate::mcp::threads::Effort;
 use crate::mcp::workers;
-use crate::retrieval_dials::RetrievalDials;
+use crate::retrieval_dials::{ProvenanceDial, RetrievalDials};
 use crate::session::{ConvEntry, ConversationDials, ZendSession};
 use crate::turn_claims;
 use crate::types::{Role, ToolMode};
@@ -134,6 +134,9 @@ pub fn request(
         body["verbosity"] = json!(d.verbosity);
         body["think"] = json!(d.think);
         body["tools"] = json!(ToolMode::from_level(d.tools).id());
+        if let Some(p) = ProvenanceDial::ALL.get(d.provenance as usize) {
+            body["provenance"] = json!(p.id());
+        }
     }
     if let Some(e) = effort {
         body["effort"] = json!(e.level());
@@ -346,6 +349,7 @@ mod tests {
             verbosity: 3,
             think: true,
             tools: 2,
+            provenance: 1,
         };
         let none = RetrievalDials::default();
         assert_eq!(
@@ -354,6 +358,7 @@ mod tests {
                 "model": "zen-code", "stream": true, "conv_id": "c-1",
                 "messages": [{"role": "user", "content": "fix it"}],
                 "effort": 2, "verbosity": 3, "think": true, "tools": "comprehensive",
+                "provenance": "light",
             })
         );
         let deep = request(
@@ -399,6 +404,7 @@ mod tests {
     #[test]
     fn a_send_carries_the_retrieval_dials_it_names() {
         let named = RetrievalDials {
+            provenance: None,
             projection: Some(ProjectionDial::Limited),
             seed: Some(false),
             reprojection: None,

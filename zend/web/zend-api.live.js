@@ -239,6 +239,7 @@
         verbosity: opts ? opts.verbosity : undefined,
         think: opts ? opts.think : undefined,
         tools: opts ? opts.tools : undefined,
+        provenance: opts ? opts.provenance : undefined,
       };
       // **A 503 that says when to come back is a wait, not a failure.** The
       // gateway answers one, with `Retry-After`, while the member holding this

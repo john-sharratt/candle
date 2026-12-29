@@ -5,10 +5,76 @@
 //!
 //! Every dial is optional and an absent one is the production default: full
 //! projection, seeds on, and the daemon's configured reprojection.
+//!
+//! **`provenance` is the one a person turns** — off, light or extensive, beside
+//! the thinking, answer and tools dials of the composer — and sets the three
+//! together. A chat request that names one of them as well has that one.
+//!
+//! **Light chooses once.** With 32 replies decoding, the sections that enter
+//! their ranges as they write cost more than everything else the replies do:
+//! chosen at the opening alone they ran at 19.7 tokens a second each, where
+//! re-choosing as they went ran at 7.2 and no memory at all at 18.9
+//! (BlackWorld, 2026-12-29).
 
 use candle_conversation::{ProjectionLevel, ReprojectionMode, SelectionState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// `provenance`: how much of the memory a turn is shown and how often that is
+/// chosen again, as one setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProvenanceDial {
+    /// None of the memory, and no seeds.
+    Off,
+    /// Every kind in a part of its room, chosen once at the turn's opening.
+    Light,
+    /// Everything, chosen again as the turn goes: the production default.
+    Extensive,
+}
+
+impl ProvenanceDial {
+    /// The dial's settings, in the order a composer shows them: a setting's
+    /// level is its index.
+    pub const ALL: [ProvenanceDial; 3] = [Self::Off, Self::Light, Self::Extensive];
+
+    /// The id a request names it by, and a conversation's record keeps.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Light => "light",
+            Self::Extensive => "extensive",
+        }
+    }
+
+    pub const fn level(self) -> u8 {
+        self as u8
+    }
+
+    /// The setting `selection` runs at, by how much it takes of the memory.
+    /// `None` at a level the dial has no setting for.
+    pub fn of(selection: &SelectionState) -> Option<Self> {
+        match selection.projection_level() {
+            ProjectionLevel::Full => Some(Self::Extensive),
+            ProjectionLevel::Light => Some(Self::Light),
+            ProjectionLevel::Limited => None,
+            ProjectionLevel::Minimal => Some(Self::Off),
+        }
+    }
+
+    fn apply(self, selection: &mut SelectionState) {
+        match self {
+            Self::Off => selection
+                .set_projection_level(ProjectionLevel::Minimal)
+                .set_seeds(false)
+                .set_reprojection_mode(ReprojectionMode::Opening),
+            Self::Light => selection
+                .set_projection_level(ProjectionLevel::Light)
+                .set_reprojection_mode(ReprojectionMode::Opening),
+            Self::Extensive => selection.set_projection_level(ProjectionLevel::Full),
+        };
+    }
+}
 
 /// `projection`: how much of the retrieved memory the turn's slot takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,6 +82,8 @@ use serde_json::Value;
 pub enum ProjectionDial {
     /// Every kind provenance selects from.
     Full,
+    /// Every kind, each in a part of its room.
+    Light,
     /// The journals alone.
     Limited,
     /// The tool catalog alone — and so nothing, with tools off.
@@ -34,9 +102,11 @@ pub enum ReprojectionDial {
     Opening,
 }
 
-/// The three dials a turn may name.
+/// The dials a turn may name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetrievalDials {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<ProvenanceDial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<ProjectionDial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +119,7 @@ impl ProjectionDial {
     fn level(self) -> ProjectionLevel {
         match self {
             Self::Full => ProjectionLevel::Full,
+            Self::Light => ProjectionLevel::Light,
             Self::Limited => ProjectionLevel::Limited,
             Self::Minimal => ProjectionLevel::Minimal,
         }
@@ -66,9 +137,12 @@ impl ReprojectionDial {
 }
 
 impl RetrievalDials {
-    /// Set every dial this names on `selection`; an unnamed one stays unset,
-    /// and reads as the production default.
+    /// Set every dial this names on `selection`, the provenance dial's three
+    /// first; an unnamed one stays unset, and reads as the production default.
     pub fn apply(&self, selection: &mut SelectionState) {
+        if let Some(p) = self.provenance {
+            p.apply(selection);
+        }
         if let Some(p) = self.projection {
             selection.set_projection_level(p.level());
         }
@@ -99,6 +173,7 @@ impl RetrievalDials {
             .transpose()
             .map_err(|_| "`reprojection` is `full`, `held` or `opening`".to_string())?;
         Ok(Self {
+            provenance: None,
             projection,
             seed,
             reprojection,
@@ -162,10 +237,56 @@ mod tests {
         assert_eq!(s, SelectionState::new());
     }
 
+    /// **The provenance dial sets the three together**: off takes nothing and
+    /// seeds nothing, light a part of everything chosen once, extensive what no
+    /// dial at all does. The setting reads back off the selection.
+    #[test]
+    fn the_provenance_dial_sets_the_three() {
+        let ran = |provenance| {
+            let mut s = SelectionState::new();
+            RetrievalDials {
+                provenance,
+                ..RetrievalDials::default()
+            }
+            .apply(&mut s);
+            let dial = ProvenanceDial::of(&s);
+            (s.projection_level(), s.seeds(), s.reprojection_mode(), dial)
+        };
+        let opening = Some(ReprojectionMode::Opening);
+        let [off, light, extensive] = ProvenanceDial::ALL.map(Some);
+        assert_eq!(
+            ran(off),
+            (ProjectionLevel::Minimal, false, opening, off),
+            "off"
+        );
+        assert_eq!(ran(light), (ProjectionLevel::Light, true, opening, light));
+        assert_eq!(
+            ran(extensive),
+            (ProjectionLevel::Full, true, None, extensive)
+        );
+        assert_eq!(ran(None), ran(extensive));
+        assert_eq!(ProvenanceDial::ALL.map(ProvenanceDial::level), [0, 1, 2]);
+        for d in ProvenanceDial::ALL {
+            assert_eq!(serde_json::to_value(d).unwrap(), json!(d.id()));
+        }
+    }
+
+    /// One of the three named beside the provenance dial is the one that runs.
+    #[test]
+    fn a_dial_named_beside_provenance_wins() {
+        let d: RetrievalDials =
+            serde_json::from_value(json!({"provenance": "light", "reprojection": "held"})).unwrap();
+        let mut s = SelectionState::new();
+        d.apply(&mut s);
+        assert_eq!(s.projection_level(), ProjectionLevel::Light);
+        assert_eq!(s.reprojection_mode(), Some(ReprojectionMode::Held));
+    }
+
     #[test]
     fn each_dial_lands_on_the_selection() {
         let mut s = SelectionState::new();
         RetrievalDials {
+            provenance: None,
             projection: Some(ProjectionDial::Minimal),
             seed: Some(false),
             reprojection: Some(ReprojectionDial::Held),
@@ -197,6 +318,7 @@ mod tests {
         assert_eq!(
             RetrievalDials::of_args(&json!({"projection": "minimal", "seed": false})),
             Ok(RetrievalDials {
+                provenance: None,
                 projection: Some(ProjectionDial::Minimal),
                 seed: Some(false),
                 reprojection: None,

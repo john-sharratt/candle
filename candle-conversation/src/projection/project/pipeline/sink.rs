@@ -773,15 +773,13 @@ pub fn run_with_sink<R: ContentResolver>(
             let Some(shares) = &shares else {
                 return 0;
             };
-            if !level.places(share_kind(Some(share))) {
-                return 0;
-            }
-            match share {
+            let room = match share {
                 WorkingSetShare::Readings => shares.readings,
                 WorkingSetShare::Folders => shares.folders,
                 WorkingSetShare::Guides => shares.guides,
                 WorkingSetShare::Journals => shares.journals,
-            }
+            };
+            level.cap(share_kind(Some(share)), room)
         };
         let splice = files_splice(
             schema,
@@ -1201,9 +1199,9 @@ pub fn run_with_sink<R: ContentResolver>(
         }
         // Each kind's cap is its share of this projection's room
         // (`docs/hit_driven_projection.md` §7.2 step 4).
-        // A kind the projection dial leaves out has no room at all.
+        // The projection dial takes some of a kind's room, or all of it.
         let shares = ws.fill_shares.caps(room);
-        let cap = |kind: Kind, tokens: usize| if level.places(kind) { tokens } else { 0 };
+        let cap = |kind: Kind, tokens: usize| level.cap(kind, tokens);
         let readings = cap(Kind::Reading, shares.readings);
         let caps = Caps {
             readings,

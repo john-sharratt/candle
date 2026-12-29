@@ -5,10 +5,11 @@
 //! answer.
 //!
 //! - **`projection`** — what the slot takes beyond the conversation's own
-//!   turns: [`ProjectionLevel::Full`] every kind, [`ProjectionLevel::Limited`]
-//!   the journals alone, [`ProjectionLevel::Minimal`] nothing (the tool
-//!   catalog, which the system prompt carries under the tools dial, is all
-//!   that is left; with tools off, nothing is).
+//!   turns: [`ProjectionLevel::Full`] every kind, [`ProjectionLevel::Light`]
+//!   every kind in a share of its room, [`ProjectionLevel::Limited`] the
+//!   journals alone, [`ProjectionLevel::Minimal`] nothing (the tool catalog,
+//!   which the system prompt carries under the tools dial, is all that is
+//!   left; with tools off, nothing is).
 //! - **`seed`** — whether a free knowledge base places its mandatory files
 //!   (`files::mandatory`).
 //! - **`reprojection`** — whether the decode re-selects inside its think
@@ -31,12 +32,17 @@ pub const SEED_SELECTOR: &str = "seed";
 /// Selector for [`ReprojectionMode`].
 pub const REPROJECTION_SELECTOR: &str = "reprojection";
 
+/// What a kind's room is divided by at [`ProjectionLevel::Light`].
+const LIGHT_PART: usize = 4;
+
 /// How much of the retrieved memory a turn's slot takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProjectionLevel {
     /// Every kind provenance selects from.
     #[default]
     Full,
+    /// Every kind, each in one part of [`LIGHT_PART`] of its room.
+    Light,
     /// The journals alone.
     Limited,
     /// None of the retrieved memory.
@@ -48,6 +54,7 @@ impl ProjectionLevel {
     pub const fn as_id(self) -> &'static str {
         match self {
             ProjectionLevel::Full => "full",
+            ProjectionLevel::Light => "light",
             ProjectionLevel::Limited => "limited",
             ProjectionLevel::Minimal => "minimal",
         }
@@ -57,6 +64,7 @@ impl ProjectionLevel {
     pub fn from_id(id: &str) -> Option<Self> {
         match id {
             "full" => Some(ProjectionLevel::Full),
+            "light" => Some(ProjectionLevel::Light),
             "limited" => Some(ProjectionLevel::Limited),
             "minimal" => Some(ProjectionLevel::Minimal),
             _ => None,
@@ -68,16 +76,27 @@ impl ProjectionLevel {
     /// what a lower level leaves out is the retrieved memory.
     pub fn places(self, kind: Kind) -> bool {
         match self {
-            ProjectionLevel::Full => true,
+            ProjectionLevel::Full | ProjectionLevel::Light => true,
             ProjectionLevel::Limited => matches!(kind, Kind::Journal | Kind::Dialogue),
             ProjectionLevel::Minimal => kind == Kind::Dialogue,
+        }
+    }
+
+    /// The tokens units of `kind` may take at this level, of the `room` the
+    /// kind has: none where the level leaves the kind out. The conversation's
+    /// own rounds keep theirs at every level.
+    pub fn cap(self, kind: Kind, room: usize) -> usize {
+        match self {
+            _ if !self.places(kind) => 0,
+            ProjectionLevel::Light if kind != Kind::Dialogue => room / LIGHT_PART,
+            _ => room,
         }
     }
 
     /// Whether the conversation's inherited lineage — the priming chain of
     /// repository roots and guides it was forked from — is placed.
     pub fn places_lineage(self) -> bool {
-        self == ProjectionLevel::Full
+        matches!(self, ProjectionLevel::Full | ProjectionLevel::Light)
     }
 }
 
@@ -237,15 +256,32 @@ mod tests {
             .filter(|&k| ProjectionLevel::Minimal.places(k))
             .collect();
         assert_eq!(minimal, vec![Kind::Dialogue]);
+        assert!(every.iter().all(|&k| ProjectionLevel::Light.places(k)));
         assert!(ProjectionLevel::Full.places_lineage());
+        assert!(ProjectionLevel::Light.places_lineage());
         assert!(!ProjectionLevel::Limited.places_lineage());
         assert!(!ProjectionLevel::Minimal.places_lineage());
+    }
+
+    /// **Light gives every retrieved kind a quarter of its room and the
+    /// conversation all of its own**; the other levels give a kind all of it
+    /// or none.
+    #[test]
+    fn a_level_caps_a_kind_by_its_room() {
+        let caps = |l: ProjectionLevel| {
+            [Kind::Reading, Kind::Journal, Kind::Dialogue].map(|k| l.cap(k, 8_000))
+        };
+        assert_eq!(caps(ProjectionLevel::Full), [8_000, 8_000, 8_000]);
+        assert_eq!(caps(ProjectionLevel::Light), [2_000, 2_000, 8_000]);
+        assert_eq!(caps(ProjectionLevel::Limited), [0, 8_000, 8_000]);
+        assert_eq!(caps(ProjectionLevel::Minimal), [0, 0, 8_000]);
     }
 
     #[test]
     fn ids_round_trip() {
         for l in [
             ProjectionLevel::Full,
+            ProjectionLevel::Light,
             ProjectionLevel::Limited,
             ProjectionLevel::Minimal,
         ] {

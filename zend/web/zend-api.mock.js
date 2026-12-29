@@ -59,7 +59,7 @@
           // The dials this conversation was last run at. The seeded conversation
           // is the one that arrives already hydrated, so it is also the one whose
           // dials have to come with it: there is no later fetch to carry them.
-          dials: { effort: 3, verbosity: 1, think: true, tools: 1 },
+          dials: { effort: 3, verbosity: 1, think: true, tools: 1, provenance: 1 },
           history: [
             { role: 'user', content: 'Trace how the substrate redo log gets replayed on daemon boot.' },
             { role: 'assistant', content: J([
@@ -112,7 +112,7 @@
       // The dials the daemon holds for a conversation — the levels its last
       // turn ran at. Deliberately not the composer's defaults, so adopting them
       // on open is visible.
-      const dials = { effort: 3, verbosity: 1, think: true, tools: 1 };
+      const dials = { effort: 3, verbosity: 1, think: true, tools: 1, provenance: 1 };
       // Under `__ZEND_MOCK_DAEMON_TURNS__` a conversation that has taken a
       // turn reads as the daemon stores it: the turns so far, ending at the
       // question while its reply is still running, and `live` until it ends.

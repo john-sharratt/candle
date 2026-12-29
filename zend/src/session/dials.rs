@@ -10,6 +10,7 @@
 //! invented ones.
 
 use super::*;
+use crate::retrieval_dials::ProvenanceDial;
 
 /// Metadata keys carrying the composer dials a conversation last ran under.
 ///
@@ -25,6 +26,8 @@ pub(super) const DIAL_LENGTH_KEY: &str = "dial_response_length";
 pub(super) const DIAL_THINK_KEY: &str = "dial_think";
 
 pub(super) const DIAL_TOOLS_KEY: &str = "dial_tools";
+
+pub(super) const DIAL_PROVENANCE_KEY: &str = "dial_provenance";
 
 /// The dials `selection` and `tools_mode` express, as the metadata bag stores
 /// them. A selector the turn left unset is stored empty, so "ran without this
@@ -56,6 +59,12 @@ pub(super) fn dials_metadata(
         ),
         (DIAL_THINK_KEY.to_string(), think.to_string()),
         (DIAL_TOOLS_KEY.to_string(), tools_mode.id().to_string()),
+        (
+            DIAL_PROVENANCE_KEY.to_string(),
+            ProvenanceDial::of(selection)
+                .map_or("", ProvenanceDial::id)
+                .to_string(),
+        ),
     ])
 }
 
@@ -67,6 +76,7 @@ pub struct ConversationDials {
     pub verbosity: u8,
     pub think: bool,
     pub tools: u8,
+    pub provenance: u8,
 }
 
 /// Map a turn's `thinking_effort` dial to the steering [`ThinkMode`].  Mirrors
@@ -153,12 +163,14 @@ impl ZendSession {
             let verbosity = level(DIAL_LENGTH_KEY, &RESPONSE_LENGTH_OPTIONS);
             let tool_ids = ToolMode::ALL.map(ToolMode::id);
             let tools = level(DIAL_TOOLS_KEY, &tool_ids);
+            let provenance_ids = ProvenanceDial::ALL.map(ProvenanceDial::id);
+            let provenance = level(DIAL_PROVENANCE_KEY, &provenance_ids);
             let think = meta.get(DIAL_THINK_KEY).map(|v| v != "off");
             // Nothing recorded at all: the conversation predates the dial record, or
             // has never taken a turn. Say so rather than inventing levels.
             //
             // The test is whether any dial key is present, NOT whether effort parses
-            // to a level. `dials_metadata` writes all four keys on every turn and
+            // to a level. `dials_metadata` writes every key on every turn and
             // stores `""` for a selector the turn left unset, so a request carrying
             // a tools dial but no thinking effort records `dial_effort = ""` — a
             // record that plainly exists while parsing to no level. Gating on effort
@@ -180,6 +192,7 @@ impl ZendSession {
                 verbosity: verbosity.unwrap_or(2),
                 think: think.unwrap_or(true),
                 tools: tools.unwrap_or(ToolMode::Comprehensive.level()),
+                provenance: provenance.unwrap_or(ProvenanceDial::Extensive.level()),
             })
         };
         state.engine.conversation_metadata_with(timeline, dials)?
