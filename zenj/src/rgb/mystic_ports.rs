@@ -292,6 +292,48 @@ mod tests {
         b.restore().unwrap();
     }
 
+    /// For a person watching this computer's board: each header white by
+    /// itself in turn, then every header one colour by the setup alone, a
+    /// report an eighth of a change's length, at the brightness the older
+    /// boards write and at the one [`setup`] does.
+    #[test]
+    #[ignore = "drives this computer's own lights, for a person watching them"]
+    fn this_board_is_seen() {
+        const EACH: Duration = Duration::from_secs(5);
+        let api = HidApi::new().unwrap();
+        let mut b = boards(&api).next().expect("a board of BOARDS");
+        let of = |c| Glow {
+            calm: true,
+            lights: vec![c],
+        };
+        for lit in 0..PORTS.len() {
+            println!("header {} of 4 white, the others dark", lit + 1);
+            for (i, port) in PORTS.into_iter().enumerate() {
+                let c = if i == lit { [255; 3] } else { [0; 3] };
+                b.device
+                    .send_feature_report(&colours(port, &of(c)))
+                    .unwrap();
+            }
+            sleep(EACH);
+        }
+        for (name, c) in [("red", [255, 0, 0]), ("blue", [0, 0, 255])] {
+            for brightness in [0x29, 0x03] {
+                println!("all {name} by the setup alone, brightness {brightness:02X}");
+                let mut r = setup();
+                for row in r[1..].as_chunks_mut::<ROW>().0.iter_mut().take(PORTS.len()) {
+                    row[0] = 1;
+                    row[1..13].as_chunks_mut::<3>().0.fill(c);
+                    row[13] = brightness;
+                    row[14] = 0x95;
+                }
+                b.device.send_feature_report(&r).unwrap();
+                sleep(EACH);
+            }
+        }
+        b.restore().unwrap();
+        println!("put back");
+    }
+
     /// **Lights switched off are known by the controller's own answer**, and
     /// no other answer is taken for it.
     #[test]
