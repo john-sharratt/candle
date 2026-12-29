@@ -1586,7 +1586,8 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   back to what its first showed. No scene of the last 400 is shown for another track.
 - **A soft song is shown softly** (`Moment::drive`). How hard a section hits is said against the rest
   of its own song, so the chorus of a ballad is as strong as a drop. How hard the whole song drives,
-  from its energy — none at 0.4 and under, all of it from 0.8 — says how it is shown: only a song at
+  from its energy — none at 0.4 and under, all of it from 0.8, and all of it for dance music whatever
+  its energy, which with no card is an estimate — says how it is shown: of the rest only a song at
   0.7 or more has a high point with the fierce scenes; under 0.6 nothing is cut to, and every fade is
   over two bars or four; and with no drive a scene is up 16 bars, 8 into a chorus, through as many
   sections as that takes.

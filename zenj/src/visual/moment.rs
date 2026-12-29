@@ -24,6 +24,28 @@ const HITS: f32 = 0.75;
 /// drives as a peak hour's does.
 const GENTLE: f32 = 0.4;
 const DRIVING: f32 = 0.8;
+/// Whether music of `genre` is made to drive a floor: it does whatever its
+/// energy is put at, which for a track with no card is only an estimate.
+fn drives(genre: Genre) -> bool {
+    matches!(
+        genre,
+        Genre::House
+            | Genre::Techno
+            | Genre::Trance
+            | Genre::DrumAndBass
+            | Genre::Dubstep
+            | Genre::Dance
+    )
+}
+
+/// How hard a track that feels like `feel` drives, `0..=1`.
+fn drive(feel: &Feel) -> f32 {
+    match feel.genre.is_some_and(drives) {
+        true => 1.0,
+        false => ((feel.energy - GENTLE) / (DRIVING - GENTLE)).clamp(0.0, 1.0),
+    }
+}
+
 /// How much drive a track needs for its high point to be shown as one: a soft
 /// song's chorus is its own height, and no drop.
 const DROPS: f32 = 0.75;
@@ -126,9 +148,7 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
         kind,
         strength,
         high: false,
-        drive: playing.map_or(UNKNOWN, |p| {
-            ((p.feel.energy - GENTLE) / (DRIVING - GENTLE)).clamp(0.0, 1.0)
-        }),
+        drive: playing.map_or(UNKNOWN, |p| drive(&p.feel)),
         into: beat.max(0.0),
         left: f64::INFINITY,
         palette: None,
@@ -216,6 +236,24 @@ mod tests {
         assert!((soft.shown() - 0.2475).abs() < 1e-6, "{}", soft.shown());
         assert_eq!(hard.shown(), 0.9);
         assert_eq!([of(0.6), of(0.72)].map(|m| m.fierce()), [false, true]);
+    }
+
+    /// **Dance music drives whatever its energy is put at**: a track with no
+    /// card has only an estimate, and one a genre softer is gentle there.
+    #[test]
+    fn dance_music_always_drives() {
+        let of = |genre, energy| {
+            drive(&Feel {
+                genre,
+                energy,
+                ..Feel::default()
+            })
+        };
+        assert_eq!(of(Some(Genre::House), 0.5), 1.0);
+        assert_eq!(of(Some(Genre::Trance), 0.6), 1.0);
+        assert_eq!(of(Some(Genre::Dance), 0.6), 1.0);
+        assert_eq!(of(Some(Genre::Rnb), 0.4), 0.0);
+        assert_eq!(of(None, 0.4), 0.0);
     }
 
     /// **Music nobody has mapped is one section without end**, as hard as its
