@@ -10,13 +10,14 @@ use std::time::Duration;
 use candle::cuda_backend::cudarc::driver::result::memcpy_dtod_async;
 use candle::DType;
 
+use super::super::bump_arena::enter_arena_window;
 use super::super::compress::band_ptr;
 use super::super::compression_policy::CompressionPolicy;
 use super::super::head_gids::HeadGids;
 use super::cycle::{GapCycle, GapSeq};
 use super::demand::GapKind;
 use super::install_tests::{assert_installed, live, live_bands, Live};
-use super::launch_tests::{write_turn, LAYERS};
+use super::launch_tests::{write_turn, HEAD_DIM, LAYERS, N_KV_HEAD};
 use crate::kv_cache::arena_table::ArenaLocation;
 use crate::kv_cache::{
     compact_backings, CompactionRefused, CompactionReport, KvFormat, QuantFormat,
@@ -258,6 +259,98 @@ fn one_deferred(l: &Live, policy: &CompressionPolicy) -> GapCycle {
     let done = cycle.catch_up(&l.layers).unwrap();
     assert_eq!((done.installed, done.deferred), (3 * LAYERS - 1, 1));
     cycle
+}
+
+/// Every band of `slot`'s blocks 0 to 2 on every layer, as its gid names it and as
+/// its chunk's resident record addresses it.
+fn names_and_addresses(l: &Live) -> Vec<(i64, u64)> {
+    let bands = 4;
+    let head_sz = HEAD_DIM / 2 + bands * 26;
+    let mut out = Vec::new();
+    for b in &l.layers {
+        let state = b.state.read().unwrap();
+        let seq = state.sequences[l.slot].as_ref().unwrap();
+        for blk in 0..3 {
+            let c = &seq.chunks_slice()[blk];
+            let mut record = vec![0u8; N_KV_HEAD * head_sz];
+            let at = c.meta.as_ref().expect("a sealed block's record").device_addr();
+            // SAFETY: a live record of this geometry.
+            unsafe { l.cuda.read_raw(at, &mut record).unwrap() };
+            for (i, gid) in c.gids.as_slice().iter().enumerate() {
+                let (h, rest) = (i / (bands * 2), i % (bands * 2));
+                let (p, side) = (rest / 2, rest % 2);
+                let word = h * head_sz + HEAD_DIM / 2 + (side * bands + p) * 8;
+                let addr = u64::from_le_bytes(record[word..word + 8].try_into().unwrap());
+                out.push((gid.raw(), addr));
+            }
+        }
+    }
+    out
+}
+
+/// **An arena moved whole keeps every gid, every byte and every record.** The live
+/// sequence is quantized over arenas that stand above another backing's; that one
+/// goes, and the arenas move into the holes it left. No gid changes, the bands read
+/// back through them are today's to the byte, and each resident record addresses the
+/// slot its gid names — which stands lower than before.
+#[test]
+fn an_arena_moved_whole_keeps_its_gids_and_its_records_follow() {
+    let policy = CompressionPolicy::new(5);
+    let Some(mut l) = live(&policy) else {
+        return;
+    };
+    let mut cycle = GapCycle::new(&l.layers, 1024, None).unwrap();
+    run_until_quiet(&mut cycle, &l, &policy);
+    drop(cycle);
+    l.device.synchronize().unwrap();
+    let before = names_and_addresses(&l);
+    l.reference.clear();
+    l.layers[0].release_empty_arenas().unwrap();
+
+    let moved = {
+        let _window = enter_arena_window(l.cuda.cuda_stream(), "a test").unwrap();
+        l.layers[0]
+            .move_whole_arenas(&l.layers, |live, _| live > 0)
+            .unwrap()
+    };
+    assert!(moved > 0, "the reference's arenas left holes below");
+
+    let after = names_and_addresses(&l);
+    let names = |v: &[(i64, u64)]| v.iter().map(|&(g, _)| g).collect::<Vec<_>>();
+    assert_eq!(names(&before), names(&after), "no gid is rewritten");
+    assert_eq!(live_bands(&l, 0..3), l.want, "the bytes came along");
+    let b = &l.layers[0];
+    let state: Vec<HeadGids> = l
+        .layers
+        .iter()
+        .flat_map(|b| {
+            let state = b.state.read().unwrap();
+            let seq = state.sequences[l.slot].as_ref().unwrap();
+            (0..3)
+                .map(|blk| seq.chunks_slice()[blk].gids.clone())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let stands: Vec<u64> = state
+        .iter()
+        .flat_map(|g| g.as_slice())
+        .map(|gid| {
+            b.inner
+                .storage
+                .read(|s| band_ptr(s, gid, "test").unwrap())
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        after.iter().map(|&(_, a)| a).collect::<Vec<_>>(),
+        stands,
+        "each record addresses the slot its gid names"
+    );
+    assert!(
+        before.iter().zip(&after).all(|(b, a)| a.1 <= b.1)
+            && before.iter().zip(&after).any(|(b, a)| a.1 < b.1),
+        "every band stands as low or lower"
+    );
 }
 
 /// A pass over `l`'s pools, its holders these backings alone, and what it

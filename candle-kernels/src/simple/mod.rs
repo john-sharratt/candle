@@ -155,6 +155,10 @@ pub mod kv_hash;
 // addresses computed from an arena extent table rather than serialized on the host
 pub mod kv_record_fill;
 
+// Whole arenas that moved, followed in every resident KvHead record: one launch adds
+// each arena's difference to the band addresses that lay inside it
+pub mod kv_record_rebase;
+
 // The gap quantize's destination claim: each band's slot in its class's leased
 // stack by prefix count, the destination records the convert reads, and the
 // mapped summary and completion word the host catches up from

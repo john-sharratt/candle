@@ -27,19 +27,24 @@ use super::*;
 /// setting a setpoint of two regions and stalling mid-seal. Relief frees
 /// [`RELIEF_OVERSHOOT_REGIONS`] past it.
 ///
+/// **At most 128 regions, 2 GiB.** Thirty-two conversations opening at once on
+/// BlackWorld (2026-12-29) claimed about 0.27 GiB a second, and the largest one
+/// admission about 0.6 GiB, so this is several seconds of a rush. Past it the
+/// share only keeps the weight side off ground nothing is about to claim.
+///
 /// **The weight side is told this target** (`set_kv_free_target`, at scheduler
 /// start), and its growth leaves the relieved count free. Without that the two
 /// sides of the boundary traded the same regions every decode step — see
 /// [`FreeRegionTarget`].
 pub(in super::super) const LOAD_TARGET: FreeRegionTarget =
-    FreeRegionTarget::new(8, 24, RELIEF_OVERSHOOT_REGIONS);
+    FreeRegionTarget::new(8, 24, 128, RELIEF_OVERSHOOT_REGIONS);
 
 /// Decode's setpoint is half of load's: a decode step advances one token per
 /// sequence, so KV grows by ~one chunk per sequence per 32 steps — orders of
 /// magnitude slower than a prefill's upload, and the whole point of unbounded
 /// context is to leave KV resident rather than evict it defensively.
 pub(super) const DECODE_TARGET: FreeRegionTarget =
-    FreeRegionTarget::new(16, 8, RELIEF_OVERSHOOT_REGIONS);
+    FreeRegionTarget::new(16, 8, 64, RELIEF_OVERSHOOT_REGIONS);
 
 /// The region quantum in bytes.
 pub(super) fn region_bytes() -> u64 {

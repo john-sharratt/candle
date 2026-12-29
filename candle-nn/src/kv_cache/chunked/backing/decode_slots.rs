@@ -50,6 +50,28 @@ impl ChunkedKvBacking {
         Ok(cleared)
     }
 
+    /// Throw away every cached decode buffer that names a band of one of `arenas`
+    /// inline — arenas that moved whole, whose gids still hold and whose addresses do
+    /// not. A chunk with a record is followed through it instead.
+    #[cfg(feature = "cuda")]
+    pub(in super::super) fn invalidate_inline_heads_in(
+        &self,
+        arenas: &std::collections::HashSet<usize>,
+    ) -> Result<()> {
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
+        for seq in state.sequences.iter_mut().flatten() {
+            if seq.has_decode_gpu_chunks()
+                && seq.gpu_chunk_pins().iter().any(|p| p.inline_in(arenas))
+            {
+                seq.invalidate_gpu_chunks();
+            }
+        }
+        Ok(())
+    }
+
     /// Give up every cached decode buffer that stands on held ground being vacated,
     /// and answer how many there were. **With nothing in flight**: each is rebuilt in
     /// full when its sequence next runs.

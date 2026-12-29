@@ -134,6 +134,12 @@ when the reasoning reads it as hard as what is placed (`placed_section_layout.md
 phases run on a thread of their own, one window of a turn at a time, and only their three launches
 go to the wave thread (`scheduler::remote_phases`).
 
+Those launches hold every decode, so the windows of different turns share them
+(`scheduler/widen_batch.rs`): one search runs at a time, and the windows that come due meanwhile
+are the next, at most eight together. A window alone does not wait. Searched one at a time, the 62
+windows of 32 conversations held every reply for 25 s of a 168 s run; together they and the
+openings took 15.5 s of 155 (BlackWorld, 2026-12-29, one run each).
+
 ### 3.2 What is captured
 
 For each probe token and signature layer, the Q and the K of the layer's two KV heads (the first

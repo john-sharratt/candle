@@ -15,6 +15,9 @@ use super::*;
 pub struct CompactionReport {
     /// Chunk slots physically copied to a lower address.
     pub moves: usize,
+    /// Arenas moved to a lower region whole, before any slot was planned: no gid
+    /// rewritten and none of their slots counted in `moves`.
+    pub arenas_moved: usize,
     /// Moves the plan produced, of which the budget let `moves` through.
     pub planned_moves: usize,
     /// Moves dropped from the plan because a migrate group holds their chunk
@@ -141,6 +144,9 @@ pub struct CompactionTimings {
     /// flight, so a large reading is a statement about the work the pass arrived
     /// behind rather than about the pass. Outside the budget for the same reason.
     pub quiesce: Duration,
+    /// Moving mostly full arenas whole: the copies, the records' rewrite and the wait
+    /// for both. Outside the budget, which is the slot moves'.
+    pub whole: Duration,
     /// Ranking the pools, then walking every arena's occupancy bitmap and planning.
     /// Usually the largest share, and the one the budget's planning half bounds.
     /// The sum of the three below.
@@ -179,6 +185,6 @@ impl CompactionReport {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.moves == 0
+        self.moves == 0 && self.arenas_moved == 0
     }
 }

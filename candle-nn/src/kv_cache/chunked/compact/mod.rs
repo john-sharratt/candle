@@ -11,6 +11,7 @@
 //! - `plan`: the budget, the pool ranking and each pool's plan cap.
 //! - `pass`: the pass itself, from census to publish.
 //! - `copy`: the single-launch copy of moved slots, with its collision check.
+//! - `whole`: mostly full arenas moved by their base address, no gid rewritten.
 //! - `verify`: the post-copy byte comparison and the own-holder rewrite.
 //! - `provision`: fresh low arenas for the frontier's pools.
 //! - `readonly`: source slots declared immutable for the pass.
@@ -51,6 +52,8 @@ mod tally;
 #[cfg(test)]
 mod tests_compact;
 mod verify;
+#[cfg(feature = "cuda")]
+mod whole;
 
 #[cfg(test)]
 use copy::*;

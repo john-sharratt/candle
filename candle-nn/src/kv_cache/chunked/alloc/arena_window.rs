@@ -406,6 +406,42 @@ impl BackingInner {
         out
     }
 
+    /// A region below `rank` and a slab of `key`'s arena over it, or `None` when the
+    /// lowest one free stands no lower. For an arena that moves whole: it is given to
+    /// no arena index here.
+    #[cfg(feature = "cuda")]
+    pub(in super::super) fn claim_region_below(
+        &self,
+        key: ArenaKey,
+        rank: usize,
+    ) -> Result<Option<(region_pool::RegionHandle, Tensor)>> {
+        let Device::Cuda(cuda) = &self.device else {
+            return Ok(None);
+        };
+        // Asked of the free list first: a claim that finds none buys ground.
+        if self.lowest_hole(key).is_none_or(|hole| hole >= rank) {
+            return Ok(None);
+        }
+        let Some(region) = region_pool::claim_region(&cuda.cuda_stream())? else {
+            return Ok(None);
+        };
+        if region.index() >= rank {
+            return Ok(None);
+        }
+        // SAFETY: as in `claim_slab`: the region is mapped, this handle alone holds it,
+        // and an arena's bytes never exceed one.
+        let data = unsafe {
+            Tensor::from_leased_cuda_ptr(
+                region.base(),
+                DType::U8,
+                key.chunks() * key.slot_stride(),
+                &self.device,
+                LeaseOrigin::Foreign,
+            )?
+        };
+        Ok(Some((region, data)))
+    }
+
     #[cfg(feature = "cuda")]
     pub(super) fn claim_slab(
         &self,

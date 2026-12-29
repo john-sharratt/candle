@@ -28,6 +28,17 @@ pub(super) mod setpoint_tests {
         assert!(decode < load);
     }
 
+    /// **A large span stops at the ceiling**: 128 regions from a KV side of
+    /// 1,024 on, where an eighth of BlackWorld's 2,543 would be 317; decode
+    /// stops at 64.
+    #[test]
+    fn a_large_span_stops_at_the_ceiling() {
+        assert_eq!(setpoint_regions(VramPhase::Load, 1_016), 127);
+        assert_eq!(setpoint_regions(VramPhase::Load, 1_024), 128);
+        assert_eq!(setpoint_regions(VramPhase::Load, 2_543), 128);
+        assert_eq!(setpoint_regions(VramPhase::Decode, 2_543), 64);
+    }
+
     /// On a span too small for the floors, the setpoint stops at half the span.
     /// Asking for more would mean permanent pressure: every wave would run a
     /// relief pass that cannot possibly reach a setpoint the card can't hold.

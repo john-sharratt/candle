@@ -236,7 +236,7 @@ free ground back between forwards (`GrowthPolicy::spare`), leaving a slack; the
 scheduler's relief concedes weight ground whenever the KV side's free regions fall
 below its setpoint. Those are one quantity seen from two sides, so the scheduler
 states its target to the pool at start (`set_kv_free_target`, a `FreeRegionTarget`:
-span/8, at least 24 regions, freed 8 past) and growth leaves at least what relief frees
+span/8, at least 24 regions and at most 128, freed 8 past) and growth leaves at least what relief frees
 to. With the two disagreeing — a 32-region slack against a setpoint of 50 — they traded
 the same twelve regions on every decode step of a 128K turn, 277 boundary moves in one
 Strata run, each behind two device-wide quiesces. Every concession is also recorded as
@@ -355,6 +355,27 @@ it, and still gates it, is `candle-conversation/examples/kv_fragmentation.rs`.
 
 ### What the shape is, and why each part is that shape
 
+- **A mostly full arena moves whole, before any slot is planned** (`compact/whole.rs`).
+  A gid is an arena and a slot in it, and an arena's address is read from its region at
+  each use, so an arena copied to a lower region keeps every gid that names it: its
+  region changes and no holder is visited. It moves when it stands at the frontier with
+  a hole below (`region_pool::frontier_relocations`) and at least half its slots are
+  live. A sparser one is left to the slot moves below, which empty it into its pool's
+  gaps and return its region; moved whole it would only stand somewhere else.
+
+  Two things hold raw band addresses and are followed. The resident `KvHead` records are
+  rewritten in place by one launch over the record arenas (`kv_record_rebase.cu`), which
+  adds each moved arena's difference to the addresses inside it. That is sound here and
+  not for a slot that moves alone (below) because every band of the arena moves, for
+  every holder at once: nobody is left naming the old ground. And a cached decode buffer
+  that serialises a live writer window's heads inline is dropped
+  (`invalidate_inline_heads_in`). An arena a migrate group holds a slot of stays put,
+  since the group keeps the addresses it gathered. Record arenas stay with the slot
+  moves: every slice header holds a record's address.
+
+  Before it, of 1,870 arenas emptied in a run of 32 conversations (BlackWorld,
+  2026-12-29), 759 were matched by a fresh lower arena their slots were copied into one
+  at a time, and rewriting the holders was nearly all of a pass: 1.9 s for 360,000 slots.
 - **It relocates, it does not merely release.** `release_empty_arenas()` returns an
   arena whose *last* chunk has gone; the defect is a *sparse* arena at a high index,
   which that can never reach. `plan_pool` is a two-cursor walk over one pool's slots
