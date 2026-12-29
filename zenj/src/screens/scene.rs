@@ -20,11 +20,12 @@ use crate::visual::moment::Moment;
 
 /// How many of the scenes shown last are not another track's yet.
 const REMEMBERED: usize = 400;
-/// The least beats a scene is up, but where a chorus begins.
-const LEAST: f64 = 8.0;
-/// The least beats up where a chorus begins: a loop let go on it, a deck
-/// thrown in.
-const LEAST_TO_CHORUS: f64 = 2.0;
+/// The least beats a scene is up, but where a chorus begins: a part shorter
+/// than a phrase goes by under the scene that is up.
+const LEAST: f64 = 32.0;
+/// The least beats up where a chorus begins: a build of four bars has its own
+/// scene and its drop another.
+const LEAST_TO_CHORUS: f64 = 16.0;
 /// The same two of a track with no drive: 40 seconds at 95 BPM, and half that
 /// into a chorus.
 const LEAST_GENTLE: f64 = 64.0;
@@ -303,7 +304,7 @@ mod tests {
         };
         assert_eq!(of(&a, 64.0, 128.0), of(&a, 160.0, 224.0));
         let unlike: BTreeSet<usize> = a.iter().map(|c| c.2).collect();
-        assert_eq!(unlike.len(), 5, "six changes, one of them back");
+        assert_eq!(unlike.len(), 4, "five changes, one of them back");
         let b = played(&mut s, &lib, &track("b"), 200.0);
         assert!(b.iter().all(|c| !unlike.contains(&c.2)));
         let high: BTreeSet<usize> = of(&b, 64.0, 128.0).into_iter().collect();
@@ -338,7 +339,7 @@ mod tests {
     }
 
     /// **A deck jumping about does not flicker the screen**: a scene is up for
-    /// two bars at least, but where a chorus comes in.
+    /// eight bars at least, and for four where a chorus comes in.
     #[test]
     fn a_scene_is_up_a_while() {
         let (lib, t) = (library(1000), track("a"));
@@ -346,9 +347,11 @@ mod tests {
         let mut at = |beat: f64, now: f64| s.at(&lib, &moment(Some(&t), beat), now, BEAT_S);
         assert!(at(30.0, 0.0).is_some());
         assert_eq!(at(33.0, 1.5), None, "three beats on");
-        assert_eq!(at(64.0, 2.0), Some(How::Cut), "a chorus, four beats on");
-        assert_eq!(at(130.0, 3.0), None);
-        assert_eq!(at(140.0, 60.0), None, "its place passed, the scene stays");
+        assert_eq!(at(64.0, 8.0), Some(How::Cut), "a chorus, 16 beats on");
+        assert_eq!(at(130.0, 23.0), None, "30 beats on");
+        assert_eq!(at(160.0, 24.0), Some(How::Cut), "the next chorus");
+        assert_eq!(at(230.0, 30.0), None);
+        assert_eq!(at(240.0, 60.0), None, "its place passed, the scene stays");
     }
 
     /// **One that would not load is passed over and never drawn again**, and

@@ -1586,8 +1586,9 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   on, and as a song goes into another part — a build, a chorus, a breakdown, its high point — however
   long that is. Sections that run on alike are one part (`Moment::part`): a second build after a
   build is no change. A chorus that hits is cut to on its first beat; a breakdown is faded into over two bars; the rest
-  fade over one to four beats. A scene is up two bars at least, so a deck jumping about does not
-  flicker the screen, but where a chorus comes in. A track keeps its scenes: its second chorus comes
+  fade over one to four beats. A scene is up eight bars at least, four where a
+  chorus comes in, so a short part goes by under the one that is up and a deck jumping about does not
+  flicker the screen. A track keeps its scenes: its second chorus comes
   back to what its first showed. No scene of the last 400 is shown for another track.
 - **A soft song is shown softly** (`Moment::drive`). How hard a section hits is said against the rest
   of its own song, so the chorus of a ballad is as strong as a drop. How hard the whole song drives,
