@@ -13,7 +13,11 @@
 //! opens the reply with its reasoning block already closed, so the cap is all
 //! answer; and `priority`, the band the conversation decodes in — `urgent`, a
 //! person waiting, unless the caller names a lower one for work nobody waits
-//! on (the gateway's ops assistant, `docs/gateway_deception.md` §10).
+//! on (the gateway's ops assistant, `docs/gateway_deception.md` §10); and
+//! `keep: false`, for a program whose every call is a question of its own: the
+//! conversation ends with its reply. A kept turn writes its conversation's whole
+//! recurrent state, some 63 MB whatever its length, to the log and to every
+//! other member; 128 programs asking a few times a minute wrote 270 MB/s.
 //!
 //! A conversation is identified by its opening — its system messages, its tools
 //! and every message before the first reply ([`Transcript::key`]), the key a
@@ -84,6 +88,9 @@ pub struct Call {
     /// Whether the reply reasons first; `false` opens it with its reasoning
     /// block already closed, so the whole cap goes to the answer.
     pub thinks: bool,
+    /// Whether the conversation outlives its reply. `false` ends it there:
+    /// neither its K/V nor its recurrent state is ever written.
+    pub keeps: bool,
 }
 
 /// One prior user half and the assistant reply to it.
@@ -375,14 +382,15 @@ fn tool_stencil(
 }
 
 /// Resume the newest stored conversation `transcript` extends, or open a new
-/// one, decoding in `band` — `urgent` for a person waiting, lower when the
-/// caller says nobody is. The newest first: a conversation reopened after a
-/// divergence supersedes the one it left.
+/// one, decoding in the call's band — `urgent` for a person waiting, lower when
+/// the caller says nobody is. The newest first: a conversation reopened after a
+/// divergence supersedes the one it left. A call that is not kept resumes none,
+/// and its own is found by no later call.
 pub fn open(
     engine: &ConversationEngine,
     mut config: SequenceConfig,
     transcript: &Transcript,
-    band: DecodePriority,
+    call: Call,
 ) -> anyhow::Result<LiveConv> {
     // The prompt is the client's transcript and nothing else — one frame
     // section, no collections — so a mid-decode reprojection has no selection
@@ -402,11 +410,14 @@ pub fn open(
     // already demoted.
     let builder = || {
         // A client's conversation, in the band its caller named.
-        Builder::for_reserved_corpus(&transcript.system, Reserved::Passthrough, base, band)
+        Builder::for_reserved_corpus(&transcript.system, Reserved::Passthrough, base, call.band)
             .free_tool_calls_from_penalties()
     };
 
-    let mut stored = engine.find_conversations_by_metadata(METADATA_KEY, &key);
+    let mut stored = match call.keeps {
+        true => engine.find_conversations_by_metadata(METADATA_KEY, &key),
+        false => Vec::new(),
+    };
     stored.sort_unstable_by(|a, b| b.cmp(a));
     for timeline in stored {
         let history = held_history(engine, timeline);
@@ -438,10 +449,15 @@ pub fn open(
             config,
         )
         .map_err(|e| anyhow::anyhow!("opening passthrough conversation: {e}"))?;
-    engine
-        .set_conversation_metadata(seq.timeline_id(), METADATA_KEY, &key)
-        .map_err(|e| anyhow::anyhow!("tagging passthrough conversation: {e}"))?;
-    name(engine, seq.timeline_id(), &transcript.first_user())?;
+    if call.keeps {
+        engine
+            .set_conversation_metadata(seq.timeline_id(), METADATA_KEY, &key)
+            .map_err(|e| anyhow::anyhow!("tagging passthrough conversation: {e}"))?;
+        name(engine, seq.timeline_id(), &transcript.first_user())?;
+    } else {
+        // Before its first turn seals: what is written once stays written.
+        engine.mark_timeline_transient(seq.timeline_id());
+    }
     Ok(LiveConv {
         seq,
         system: transcript.system.clone(),

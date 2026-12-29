@@ -235,6 +235,12 @@ pub struct ChatCompletionRequest {
     /// it. Absent, it is kept until somebody deletes it.
     #[serde(default)]
     pub delete_after_idle_min: Option<u32>,
+    /// `false` ends a passthrough call's conversation with its reply, nothing
+    /// of it written (`crate::passthrough`): for a program whose every call is
+    /// a question of its own. Absent, it is kept, and a later call that sends
+    /// its history goes on with it.
+    #[serde(default)]
+    pub keep: Option<bool>,
     /// The calibration set this conversation is of, or the one set it draws on
     /// (`docs/conversation_experience.md` §3.2). Named with its first turn and
     /// kept: a conversation that has begun takes neither.

@@ -10,11 +10,14 @@
 //! (`think: false`), opened already closed. The conversation decodes in the
 //! band the call names (`priority`), `urgent` unless it names a lower one. A
 //! client that goes away before a token is due stops the decode, and the turn
-//! is never sealed.
+//! is never sealed. A call that is not kept (`keep: false`) opens a
+//! conversation of its own, never written, which ends with the reply.
 
 use super::*;
 
 use candle_conversation::{OptionalState, SelectionState, NO_THINK_SELECTOR};
+
+use candle_conversation::projection::TimelineId;
 
 use crate::passthrough::Call;
 
@@ -32,14 +35,16 @@ pub(super) async fn run_passthrough(
     tx: tokio::sync::mpsc::Sender<anyhow::Result<StreamItem>>,
 ) {
     let reusable = conv.as_ref().is_some_and(|live| {
-        live.system == transcript.system && passthrough::extends(&live.history, &transcript.history)
+        call.keeps
+            && live.system == transcript.system
+            && passthrough::extends(&live.history, &transcript.history)
     });
     if !reusable {
         // Free the stale conversation's slot before opening another.
         *conv = None;
         let opened = {
             let engine = &state.engine;
-            passthrough::open(engine, state.refresh_config.clone(), &transcript, call.band)
+            passthrough::open(engine, state.refresh_config.clone(), &transcript, call)
         };
         match opened {
             Ok(live) => *conv = Some(live),
@@ -54,10 +59,28 @@ pub(super) async fn run_passthrough(
         Some(live) => passthrough_turn(&state, &key, live, transcript, call, &tx).await,
         None => false,
     };
-    if !healthy {
+    let ended = conv.as_ref().map(|live| live.seq.timeline_id());
+    if !healthy || !call.keeps {
         *conv = None;
     }
+    if let (false, Some(timeline)) = (call.keeps, ended) {
+        forget(state.clone(), key.clone(), timeline).await;
+    }
     state.passthrough.touch(&key);
+}
+
+/// Drop what the substrate holds of a conversation that ended with its reply:
+/// its K/V in memory, and at the next compaction its few records.
+async fn forget(state: Arc<InferenceState>, key: String, timeline: TimelineId) {
+    // It writes through the persistence owner, whose flow control can wait for
+    // room: off the runtime's threads.
+    let forgot =
+        tokio::task::spawn_blocking(move || state.engine.tombstone_timeline(timeline)).await;
+    match forgot {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!(key, "passthrough: an ended conversation is still held: {e}"),
+        Err(e) => tracing::warn!(key, "passthrough: letting go of a conversation panicked: {e}"),
+    }
 }
 
 /// The think dial a call's turn runs at: balanced, as a dialogue turn's, or
@@ -320,6 +343,7 @@ mod tests {
             max_tokens: Some(300),
             band: DecodePriority::Low,
             thinks,
+            keeps: true,
         };
         assert_eq!(think_mode_of(call(true)), ThinkMode::Balanced);
         assert_eq!(think_mode_of(call(false)), ThinkMode::Off);

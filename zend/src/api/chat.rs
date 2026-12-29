@@ -242,6 +242,7 @@ pub async fn completions(
                     max_tokens,
                     band,
                     thinks: think != Some(false),
+                    keeps: req.keep != Some(false),
                 },
             )
             .await

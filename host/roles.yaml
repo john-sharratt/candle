@@ -55,6 +55,10 @@ people:
   # touching anyone else's (`docs/unbounded_agents.md` §9.12).
   - sub: "service:battery"
     role: user
+  # Battle Cities' players that a model plays (`tools/players` in its
+  # repository): each asks for its next act as a passthrough, in the lowest band.
+  - sub: "service:players"
+    role: user
   # The calibration sets' conversations (`docs/conversation_experience.md` §5),
   # asked and ended by what drives a set, on conversations of its own.
   - sub: "service:experience"
