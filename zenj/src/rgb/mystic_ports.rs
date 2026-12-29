@@ -135,11 +135,13 @@ impl Board {
         Ok((len > 0).then_some(answer))
     }
 
-    /// The lights switched on, and every header driven the way [`colours`]
-    /// tells it.
+    /// Every header driven the way [`colours`] tells it; refused where the
+    /// lights are switched off, before anything is changed: a person did that,
+    /// and it could not be put back.
     fn begin(&self) -> Result<(), String> {
         if self.ask(command(0xBA, [0, 0]))?.is_some_and(|a| is_off(&a)) {
-            self.ask(command(0xBB, [1, 0]))?;
+            tracing::info!("rgb: {}'s lights are switched off, and left so", self.name);
+            return Err("its lights are switched off".into());
         }
         for port in 0..PORTS.len() as u8 {
             self.ask(command(0x84, [port, 0]))?;
@@ -221,6 +223,18 @@ mod tests {
         assert_eq!(r[257..273], dark);
         assert_eq!(r[273..287], port);
         assert_eq!(r[287..], [0x95, 30, 0]);
+    }
+
+    /// **Lights switched off are known by the controller's own answer**, and
+    /// no other answer is taken for it.
+    #[test]
+    fn lights_switched_off_are_known() {
+        let mut a = [0; COMMAND_LEN];
+        assert!(!is_off(&a), "another answer");
+        a[1] = 0x5A;
+        assert!(is_off(&a));
+        a[6] = 1;
+        assert!(!is_off(&a));
     }
 
     #[test]
