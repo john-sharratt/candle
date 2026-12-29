@@ -22,6 +22,8 @@
 #                       goes to the agent on the preferred machine with a free
 #                       slot, a model member beside it or not. Absent: after
 #                       every machine that has one.
+#   builds_of           the same for the builds of one workspace, by its
+#                       folder, in place of `builds`.
 #
 # Changing a number is changing the deployment: it takes a restart of the
 # gateway and a build of the daemons.
@@ -36,6 +38,8 @@ BlackWorld:
   conversations: {rank: 1, min: 8, max: 32}
   pictures: 2
   builds: 1
+  # ZenJ's go to WhiteWorld first: the decks play here.
+  builds_of: {zenj: 2}
 
 # The RTX 3090 (24 GB), 64 GB of host RAM, PCIe 3.0: pictures first
 # and the whole cast, and a conversation only once BlackWorld holds eight. Two of
@@ -49,8 +53,9 @@ WhiteWorld:
   characters: 1
   pinned_experts_gib: 28
   # Builds only while BlackWorld has no free slot: its memory is the engine's,
-  # and a build beside it pages.
+  # and a build beside it pages. ZenJ's are small, and come here first.
   builds: 2
+  builds_of: {zenj: 1}
 
 # The laptop: an agent, no model member, and a standby one (web/web.yaml's
 # `cluster.standby_agents`): it builds only when no other agent can.
