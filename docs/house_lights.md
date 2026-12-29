@@ -48,7 +48,9 @@ split between the one place that decides and the one place that draws (decided 2
   (`effector_bridge::show::stage`), and one astray is told again: a bulb that missed its change. One
   that leaves four questions unanswered, 0.4 s apart, is off at the wall: it is told what to show
   with every question from then on, so within half a second of being back on the network it leaves
-  its own power-on colour for the house's. One that was showing its value and is
+  its own power-on colour for the house's. One flicked off and on too fast to be missed is known by
+  its answer: `sigTs`, the time of the last signed change it took, is 0 from its power-on to its
+  first change. One that was showing its value and is
   then changed while it answers was set by hand, and is left so. One that stops answering is looked
   for on the network again, under the house's own look as under a show.
 - **The owner is replaceable.** npcd sends the whole timeline, its version and the before-reading
