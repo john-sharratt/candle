@@ -692,7 +692,8 @@ one recording from any service is one rank.
   before 23:45 unless someone asked for it.
 
 Zen is asked through the gateway's `/v1/chat/completions`, as the service `zenj` — a service key,
-as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools and
+as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools, nothing
+retrieved (`provenance` off: a pick has the cards it pins, a mix its sheet, and neither the code) and
 no thinking, on the machine `prefer_host` names while it has room (BlackWorld,
 the faster card; `docs/static_placement.md` §3.2), on one conversation for the night (`mcp:<zenj's key>:zenj/2026-12-31`, the night
 named in `zenj.yaml`). Every choice and its reason therefore stays before Zen while the night runs.

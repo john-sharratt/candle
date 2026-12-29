@@ -1,5 +1,6 @@
 //! The pick as zend is asked it (`docs/zenj.md` §5.2): one turn on the
-//! night's conversation, with no tools and no thinking, the knowledge base's
+//! night's conversation, with no tools, no thinking and nothing retrieved
+//! (`provenance` off, which leaves a pin as it is), the knowledge base's
 //! sections pinned whole in the question's order (`knowledge_base`), and
 //! the answer held to its one form by a JSON schema (`response_format`) —
 //! a shortlist number in range, a reason for John, a line for the room no
@@ -38,6 +39,7 @@ pub fn body(conversation: &str, q: &Question) -> Value {
         "stream": false,
         "think": false,
         "tools": "none",
+        "provenance": "off",
         "max_tokens": MAX_TOKENS,
         "knowledge_base": kb,
         "response_format": {
@@ -123,7 +125,7 @@ mod tests {
         assert_eq!(
             b.to_string(),
             format!(
-                r#"{{"model":"zen-code","conv_id":"mcp:1f4a71d405ec76da:zenj/2026-12-31","stream":false,"think":false,"tools":"none","max_tokens":400,"knowledge_base":["candle/zenj/kb/nye/ranking.md","candle/zenj/kb/nye/craft.md"],"response_format":{{"type":"json_schema","json_schema":{{"name":"pick","schema":{{"type":"object","properties":{{"pick":{{"type":"integer","minimum":1,"maximum":3}},"reason":{{"type":"string","maxLength":300}},"screen":{{"type":"string","maxLength":60}}}},"required":["pick","reason","screen"]}}}}}},"messages":[{{"role":"system","content":{}}},{{"role":"user","content":"U"}}]}}"#,
+                r#"{{"model":"zen-code","conv_id":"mcp:1f4a71d405ec76da:zenj/2026-12-31","stream":false,"think":false,"tools":"none","provenance":"off","max_tokens":400,"knowledge_base":["candle/zenj/kb/nye/ranking.md","candle/zenj/kb/nye/craft.md"],"response_format":{{"type":"json_schema","json_schema":{{"name":"pick","schema":{{"type":"object","properties":{{"pick":{{"type":"integer","minimum":1,"maximum":3}},"reason":{{"type":"string","maxLength":300}},"screen":{{"type":"string","maxLength":60}}}},"required":["pick","reason","screen"]}}}}}},"messages":[{{"role":"system","content":{}}},{{"role":"user","content":"U"}}]}}"#,
                 serde_json::to_string(SYSTEM).unwrap()
             )
         );

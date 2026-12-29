@@ -57,6 +57,7 @@ pub fn body(conversation: &str, q: &Question, depth: Depth) -> Value {
         "conv_id": conversation,
         "stream": false,
         "tools": "none",
+        "provenance": "off",
         "messages": [
             {"role": "system", "content": q.system},
             {"role": "user", "content": q.user},
@@ -120,12 +121,14 @@ mod tests {
         assert_eq!(q.user, format!("U\n\n{FORM}"));
         let quick = body("c", &q, Depth::Quick);
         assert_eq!(quick["think"], false);
+        assert_eq!(quick["provenance"], "off");
         assert_eq!(
             quick["response_format"].to_string(),
             r#"{"type":"json_schema","json_schema":{"name":"mix","schema":{"type":"object","properties":{"mix":{"type":"integer","minimum":1,"maximum":2},"reason":{"type":"string","maxLength":80}},"required":["mix","reason"]}}}"#
         );
         let thought = body("c", &q, Depth::Thought);
         assert_eq!(thought["think"], true);
+        assert_eq!(thought["provenance"], "off");
         assert_eq!(thought["effort"], 1);
         assert_eq!(thought.get("response_format"), None);
         assert_eq!(thought["messages"], quick["messages"]);

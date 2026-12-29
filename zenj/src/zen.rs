@@ -1,7 +1,8 @@
 //! Asking Zen (§5.2, §9): one chat completion through the gateway, as the
 //! service `zenj` (a service key, as yenbot acts as itself), on the night's
 //! own conversation — so every choice and its reason stays before Zen through
-//! the night. No tools and no thinking: Zen chooses from what it is given,
+//! the night. No tools, no thinking and nothing retrieved (`provenance` off):
+//! Zen chooses from what it is given,
 //! inside a deadline, and a call that misses it is not waited for. The
 //! night's pick is asked over its knowledge base (`ascent::pick`); a plain
 //! question (`ask`) is a system prompt and a user line.
@@ -117,6 +118,7 @@ pub fn body(conversation: &str, system: &str, user: &str) -> Value {
         "stream": false,
         "think": false,
         "tools": "none",
+        "provenance": "off",
         "max_tokens": 200,
         "messages": [
             {"role": "system", "content": system},
@@ -324,7 +326,7 @@ mod tests {
     fn the_request_is_one_turn_on_the_nights_conversation() {
         assert_eq!(
             body(&conv_id("2026-12-31"), "S", "U").to_string(),
-            r#"{"model":"zen-code","conv_id":"mcp:1f4a71d405ec76da:zenj/2026-12-31","stream":false,"think":false,"tools":"none","max_tokens":200,"messages":[{"role":"system","content":"S"},{"role":"user","content":"U"}]}"#
+            r#"{"model":"zen-code","conv_id":"mcp:1f4a71d405ec76da:zenj/2026-12-31","stream":false,"think":false,"tools":"none","provenance":"off","max_tokens":200,"messages":[{"role":"system","content":"S"},{"role":"user","content":"U"}]}"#
         );
     }
 
