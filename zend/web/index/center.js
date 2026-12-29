@@ -813,7 +813,7 @@
     }
     const wrap = h('span', { style: 'position:relative; z-index:50;' }, btn);
     if (open) {
-      wrap.appendChild(h('div', { style: 'position:absolute; bottom:calc(100% + 7px); ' + (S.narrow && d.opensLeft ? 'right' : 'left') + ':0; min-width:200px; background:#26231f; border:1px solid #4a443e; border-radius:10px; box-shadow:0 -10px 30px rgba(0,0,0,0.55); padding:5px;' },
+      wrap.appendChild(h('div', { style: 'position:absolute; bottom:calc(100% + 7px); ' + (S.narrow && d.opensLeft ? 'right:-32px' : 'left:0') + '; min-width:200px; background:#26231f; border:1px solid #4a443e; border-radius:10px; box-shadow:0 -10px 30px rgba(0,0,0,0.55); padding:5px;' },
         h('div', { style: 'font-size:0.62rem; text-transform:uppercase; letter-spacing:0.07em; color:#7c736a; padding:5px 8px 4px;' }, d.label),
         d.names.map((name, i) => (d.allowed && !d.allowed(i)) ? null : h('button', { onClick: () => { saveDialPref(d.pref, i); setState({ ['' + d.key]: i, openMenu: null }); }, style: 'display:flex; align-items:center; gap:9px; width:100%; padding:7px 9px; border:none; background:' + (i === lvl ? 'rgba(201,138,62,0.16)' : 'transparent') + '; color:' + (i === lvl ? ACCENT : '#cfc8c0') + '; border-radius:6px; cursor:pointer; font:inherit; font-size:0.78rem; text-align:left; white-space:nowrap;' },
           h('span', { style: 'width:7px; height:7px; border-radius:50%; background:' + (i === lvl ? ACCENT : '#3a352f') + ';' }),
