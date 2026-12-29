@@ -95,10 +95,18 @@
   function clampTools(level) { return (typeof level === 'number' && toolsAllowed(level)) ? level : toolsDefaultLevel(); }
   function toolsPref() { return dialPref('zend.tools', null); }
   // The provenance settings, by wire id, in dial order — a setting's level is
-  // its index. A new user starts at balanced.
+  // its index. `S.provenanceLevel` holds what was asked for, or null for none;
+  // the level a turn uses is read through `clampProvenance`, where none asked
+  // for follows the tools dial as the daemon's own default does: memory with
+  // tools, balanced without.
   const PROVENANCE_IDS = ['off', 'memory', 'balanced', 'extensive'];
-  function clampProvenance(level) { return PROVENANCE_IDS[level] ? level : PROVENANCE_IDS.indexOf('balanced'); }
-  function provenancePref() { return clampProvenance(dialPref('zend.provenanceLevel', null)); }
+  function clampProvenance(level) {
+    if (PROVENANCE_IDS[level]) return level;
+    return PROVENANCE_IDS.indexOf(clampTools(S.toolsLevel) > 0 ? 'memory' : 'balanced');
+  }
+  function provenancePref() { return dialPref('zend.provenanceLevel', null); }
+  // Thinking starts at deep.
+  function effortPref() { return dialPref('zend.effort', 3); }
   // The dials a conversation was last run at, adopted when it opens so the
   // composer shows what its next turn will actually use. Deliberately NOT
   // written to localStorage: that preference is the starting point for NEW
@@ -109,7 +117,7 @@
     // whatever the conversation they just closed happened to be held at, which
     // is what leaving the composer untouched would have shown them.
     if (!d) {
-      S.effortLevel = dialPref('zend.effort', 2);
+      S.effortLevel = effortPref();
       S.verbosityLevel = dialPref('zend.verbosity', 2);
       S.toolsLevel = toolsPref();
       S.provenanceLevel = provenancePref();
@@ -118,7 +126,7 @@
     if (typeof d.effort === 'number') S.effortLevel = d.effort;
     if (typeof d.verbosity === 'number') S.verbosityLevel = d.verbosity;
     if (typeof d.tools === 'number') S.toolsLevel = d.tools;
-    if (typeof d.provenance === 'number') S.provenanceLevel = clampProvenance(d.provenance);
+    if (typeof d.provenance === 'number') S.provenanceLevel = d.provenance;
   }
 
   const S = {
@@ -154,7 +162,7 @@
     // Composer dials are a per-user browser preference (persisted in
     // localStorage, like the theme), so a new conversation starts
     // with the user's last-chosen settings rather than a hardcoded default.
-    effortLevel: dialPref('zend.effort', 2),
+    effortLevel: effortPref(),
     verbosityLevel: dialPref('zend.verbosity', 2),
     toolsLevel: toolsPref(),
     provenanceLevel: provenancePref(),
