@@ -204,8 +204,9 @@ pub struct ChatCompletionRequest {
     /// nothing else.
     #[serde(default)]
     pub stream_options: Option<StreamOptions>,
-    /// The turn's retrieval dials — `projection`, `seed`, `reprojection` —
-    /// each absent for the production default ([`RetrievalDials`]).
+    /// The turn's retrieval dials — `provenance`, or `projection`, `seed` and
+    /// `reprojection` — balanced provenance where none is named
+    /// ([`RetrievalDials`]).
     #[serde(flatten)]
     pub dials: RetrievalDials,
     /// OpenAI `response_format`. `json_schema` holds the answer to one JSON
