@@ -1468,6 +1468,7 @@ music.
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
+| The driver takes the card from the screens, or a frame fails | The windows are closed and opened again on a new device after 2 s, and at up to 30 s apart while that fails (`screens/again.rs`); the decks are mixed on meanwhile |
 | rekordbox crashes | Opened again by ZenJ while it mixes or the decks are lent (§6.3), once it has been gone 3 s and then every 30 s until it runs (`Rekordbox::keep_open`); one somebody asked closed stays closed. Its decks come back empty, and ZenJ opens on them (§7.3). With the decks a person's by name it is opened by Zen (`zenj_rekordbox`) or by hand. The crates live in TIDAL, so nothing is lost |
 | motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 

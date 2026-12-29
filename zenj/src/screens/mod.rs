@@ -2,11 +2,12 @@
 //! like ([`look`]) and which draw a thing ([`figure`]), which suits the music ([`choose`]) and when it changes
 //! with it ([`scene`]), the pictures scenes are made with ([`pictures`]), what is done
 //! ahead of a change so it lands on the phrase ([`ahead`]), the one shown while
-//! nothing plays ([`idle`]), where each window
-//! stands ([`place`]), ZenJ's layer over it ([`overlay`]) with midnight's own
+//! nothing plays ([`idle`]), when they are opened again after a fault
+//! ([`again`]), where each window stands ([`place`]), ZenJ's layer over it ([`overlay`]) with midnight's own
 //! picture ([`midnight`], its words by [`glyphs`]), and the windows that draw
 //! them ([`window`]).
 
+pub mod again;
 pub mod ahead;
 pub mod catalogue;
 pub mod choose;

@@ -2,10 +2,15 @@
 //! drawing a MilkDrop scene with lactea from the visual feed
 //! ([`crate::visual`]) and the beat, and ZenJ's own layer over it with glyphon. One GPU device for
 //! all of them; every window redraws each frame the display gives it.
+//!
+//! **A fault of the picture's is the picture's alone.** The process has the
+//! decks too, so a frame that panics or a device the driver took away closes
+//! the windows and opens them again on a new device ([`super::again`]).
 
 use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -31,6 +36,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::{Fullscreen, Window, WindowId};
 
+use super::again::Again;
 use super::ahead::{LoadTime, Prefetch};
 use super::catalogue::{scenes, Scene};
 use super::idle::{named, Rest, Turn, COMES_S};
@@ -77,6 +83,8 @@ struct Gpu {
     device: Device,
     queue: Queue,
     adapter: Adapter,
+    /// Set when the driver takes the device away.
+    lost: Arc<AtomicBool>,
 }
 
 /// How often each window is seen to fill its monitor still.
@@ -87,6 +95,8 @@ const FRESHEN: Duration = Duration::from_millis(500);
 const STUCK: Duration = Duration::from_secs(2);
 
 struct Screen {
+    /// Which of the outputs it is.
+    output: usize,
     /// The monitor it has the whole of, when it has.
     fills: Option<usize>,
     /// Whether the surface no longer suits the display, and when it was last
@@ -139,6 +149,22 @@ impl Screen {
             }
             self.corner
                 .set_size(Some(size.width as f32 - 80.0), Some(size.height as f32));
+        }
+    }
+
+    /// Another surface for its window; none for a window put away, which could
+    /// not be fitted to it.
+    fn resurface(&mut self, gpu: &Gpu) {
+        let size = self.window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        match gpu.instance.create_surface(self.window.clone()) {
+            Ok(surface) => {
+                self.surface = surface;
+                self.fit_surface(gpu);
+            }
+            Err(e) => tracing::warn!("screens: no surface: {e}"),
         }
     }
 
@@ -248,6 +274,9 @@ pub struct Screens {
     start: Instant,
     /// When the windows were last seen to fill their monitors.
     fitted: Instant,
+    again: Again,
+    /// Whether rekordbox is being kept in its half.
+    decks_kept: bool,
 }
 
 impl Screens {
@@ -286,6 +315,51 @@ impl Screens {
             pictures,
             start: Instant::now(),
             fitted: Instant::now(),
+            again: Again::new(Instant::now()),
+            decks_kept: false,
+        }
+    }
+
+    /// `act`, and the screens closed to be opened again when it panics or the
+    /// device is gone.
+    fn guarded(&mut self, el: &ActiveEventLoop, act: impl FnOnce(&mut Screens)) {
+        let whole = catch_unwind(AssertUnwindSafe(|| act(self))).is_ok();
+        let lost = self
+            .gpu
+            .as_ref()
+            .is_some_and(|g| g.lost.load(Ordering::Relaxed));
+        if whole && !lost {
+            return;
+        }
+        let why = if lost {
+            "the device was lost"
+        } else {
+            "a frame failed"
+        };
+        self.close(el, why);
+    }
+
+    /// Every window and the device let go, to be opened again in a while.
+    fn close(&mut self, el: &ActiveEventLoop, why: &str) {
+        let wait = self.again.fault(Instant::now());
+        tracing::error!(?wait, "screens: {why}; opened again in a while");
+        for (_, s) in self.screens.drain(..) {
+            let Screen {
+                output, pcm, ..
+            } = s;
+            self.pcm[output] = Some(pcm);
+        }
+        self.gpu = None;
+        el.set_control_flow(ControlFlow::wait_duration(wait));
+    }
+
+    /// The windows opened; when none could be, that is a fault like another.
+    fn begin(&mut self, el: &ActiveEventLoop) {
+        self.again.opening(Instant::now());
+        el.set_control_flow(ControlFlow::Poll);
+        self.guarded(el, |s| s.open(el));
+        if self.screens.is_empty() && self.again.due().is_none() {
+            self.close(el, "none could be opened");
         }
     }
 
@@ -336,7 +410,10 @@ impl Screens {
             let shared = out.beside_decks.then(|| halves(work(whole)));
             if let Some((left, _)) = shared {
                 let left = Rect::new(left.x, left.y, left.w as i32, left.h as i32);
-                keep(EXE, left, self.shared.stop.clone());
+                if !self.decks_kept {
+                    keep(EXE, left, self.shared.stop.clone());
+                    self.decks_kept = true;
+                }
             }
             let attrs = match shared {
                 Some((_, p)) => attrs
@@ -376,11 +453,18 @@ impl Screens {
                         return;
                     }
                 };
+                let lost = Arc::new(AtomicBool::new(false));
+                let told = lost.clone();
+                device.set_device_lost_callback(move |why, what| {
+                    tracing::warn!("screens: the device is lost: {why:?}: {what}");
+                    told.store(true, Ordering::Relaxed);
+                });
                 self.gpu = Some(Gpu {
                     instance,
                     device,
                     queue,
                     adapter,
+                    lost,
                 });
             }
             let gpu = self.gpu.as_ref().expect("made above");
@@ -462,6 +546,7 @@ impl Screens {
             self.screens.push((
                 window.id(),
                 Screen {
+                    output: n,
                     fills: (!out.beside_decks).then_some(out.monitor),
                     stale: false,
                     freshened: Instant::now(),
@@ -666,10 +751,7 @@ impl Screens {
                         "screens: a window shows nothing; its surface is made again"
                     );
                     s.shown = instant;
-                    if let Ok(surface) = gpu.instance.create_surface(s.window.clone()) {
-                        s.surface = surface;
-                        s.fit_surface(gpu);
-                    }
+                    s.resurface(gpu);
                 }
                 return;
             }
@@ -732,20 +814,19 @@ impl Screens {
 impl ApplicationHandler for Screens {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.screens.is_empty() {
-            el.set_control_flow(ControlFlow::Poll);
-            self.open(el);
+            self.begin(el);
         }
     }
 
-    fn window_event(&mut self, _el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::RedrawRequested => self.draw(id),
-            WindowEvent::Resized(size) => {
-                let Some(gpu) = self.gpu.as_ref() else { return };
-                if let Some((_, s)) = self.screens.iter_mut().find(|(w, _)| *w == id) {
+            WindowEvent::RedrawRequested => self.guarded(el, |s| s.draw(id)),
+            WindowEvent::Resized(size) => self.guarded(el, |all| {
+                let Some(gpu) = all.gpu.as_ref() else { return };
+                if let Some((_, s)) = all.screens.iter_mut().find(|(w, _)| *w == id) {
                     s.sized(gpu, size);
                 }
-            }
+            }),
             // The screens close only with the process: a stray close on the
             // party's monitors is not obeyed.
             WindowEvent::CloseRequested => {}
@@ -754,6 +835,13 @@ impl ApplicationHandler for Screens {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if let Some(due) = self.again.due() {
+            if Instant::now() < due {
+                el.set_control_flow(ControlFlow::WaitUntil(due));
+                return;
+            }
+            self.begin(el);
+        }
         if self.fitted.elapsed() >= FIT {
             self.fitted = Instant::now();
             self.fit(el);
@@ -761,5 +849,92 @@ impl ApplicationHandler for Screens {
         for (_, s) in &self.screens {
             s.window.request_redraw();
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::path::PathBuf;
+
+    use winit::event_loop::EventLoop;
+    use winit::platform::windows::EventLoopBuilderExtWindows;
+
+    use super::*;
+    use crate::config::ScreenCfg;
+
+    /// The device taken away, then a frame that panics; it ends once frames
+    /// are drawn again after each.
+    struct Faults {
+        screens: Screens,
+        done: usize,
+        began: Instant,
+    }
+
+    impl ApplicationHandler for Faults {
+        fn resumed(&mut self, el: &ActiveEventLoop) {
+            self.screens.resumed(el);
+        }
+
+        fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+            self.screens.window_event(el, id, event);
+        }
+
+        fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+            self.screens.about_to_wait(el);
+            assert!(self.began.elapsed().as_secs() < 120, "never drawn again");
+            if self.screens.screens.first().is_none_or(|(_, s)| s.frame < 20) {
+                return;
+            }
+            match self.done {
+                0 => self.screens.gpu.as_ref().unwrap().device.destroy(),
+                1 => self.screens.guarded(el, |_| panic!("a frame's fault")),
+                _ => return el.exit(),
+            }
+            // Drawn again is a new window's frames, not the old one's.
+            for (_, s) in &mut self.screens.screens {
+                s.frame = 0;
+            }
+            self.done += 1;
+        }
+    }
+
+    /// **The screens come back on a new device after the driver takes theirs
+    /// away, and after a frame that panics**, and the process goes on.
+    ///
+    /// Covers the first monitor for some seconds; needs a display and a card.
+    #[test]
+    #[ignore]
+    fn the_screens_come_back_after_a_fault() {
+        let cfg = ScreensCfg {
+            presets: PathBuf::new(),
+            list: PathBuf::new(),
+            figures: PathBuf::new(),
+            textures: PathBuf::new(),
+            idle: None,
+            outputs: vec![ScreenCfg {
+                monitor: 0,
+                latency_ms: 0.0,
+                beside_decks: false,
+            }],
+        };
+        let shared = Shared {
+            live: Arc::default(),
+            snapshot: Arc::new(ArcSwap::from_pointee(Snapshot::blind("none"))),
+            playing: Arc::default(),
+            mixer: Arc::default(),
+            midnight: Local::now(),
+            sample_rate: 48_000,
+            stop: Arc::default(),
+        };
+        let pcm = vec![rtrb::RingBuffer::new(1).1];
+        let mut faults = Faults {
+            screens: Screens::new(cfg, shared, pcm),
+            done: 0,
+            began: Instant::now(),
+        };
+        let el = EventLoop::builder().with_any_thread(true).build().unwrap();
+        el.run_app(&mut faults).unwrap();
+        assert_eq!(faults.done, 2);
+        assert!(faults.screens.again.due().is_none());
     }
 }
