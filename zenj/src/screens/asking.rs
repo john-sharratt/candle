@@ -214,13 +214,13 @@ impl Question {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod fixture {
     use super::*;
-    use crate::music::track::fixture::club;
     use crate::screens::dance::Dance;
     use crate::screens::look::Look;
 
-    fn library() -> Vec<Scene> {
+    /// A hundred scenes alike but for how lively each is.
+    pub fn library() -> Vec<Scene> {
         (0..100)
             .map(|i| Scene {
                 path: format!("p/F/G/{i}.milk").into(),
@@ -233,6 +233,13 @@ mod tests {
             })
             .collect()
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::library;
+    use super::*;
+    use crate::music::track::fixture::club;
 
     fn asked(used: &HashMap<String, u32>) -> Question {
         let song = club("a", 128.0, "8A", 1.0);

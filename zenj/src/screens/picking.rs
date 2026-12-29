@@ -45,8 +45,15 @@ impl Waiting {
     }
 }
 
+/// What `zen` picks for the song `q`; else why nothing.
+pub async fn asked(zen: &Zen, q: &Question) -> Result<Picked, String> {
+    let text = zen.scenes(q, WITHIN).await?;
+    q.read(&text)
+        .ok_or_else(|| "it picked none of those offered".to_string())
+}
+
 /// `held` with `picked` for `track`.
-fn with(held: &[Arc<Playing>], track: &TrackId, picked: &Picked) -> Vec<Arc<Playing>> {
+pub fn with(held: &[Arc<Playing>], track: &TrackId, picked: &Picked) -> Vec<Arc<Playing>> {
     let set = |p: &Arc<Playing>| match p.track == *track {
         true => Arc::new(Playing {
             picked: Some(picked.clone()),
@@ -79,12 +86,7 @@ pub async fn pick(
         let Some(q) = Question::of(&song, &artists, &p, &library, &picks.used()) else {
             continue;
         };
-        let answer = zen.scenes(&q, WITHIN).await;
-        let picked = answer.and_then(|text| {
-            q.read(&text)
-                .ok_or_else(|| "it picked none of those offered".to_string())
-        });
-        match picked {
+        match asked(&zen, &q).await {
             Ok(picked) => {
                 tracing::info!(song = song.title, why = picked.why, "screens: Zen's scenes");
                 playing.rcu(|held| with(held, &p.track, &picked));

@@ -326,12 +326,21 @@ enum Failed {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc::{channel, Receiver};
+    use std::sync::Arc;
     use std::thread;
 
     use super::*;
+    use crate::follow::frame::{taken, told};
+    use crate::music::track::fixture::club;
+    use crate::screens::asking::fixture::library;
+    use crate::screens::picking::{asked, with};
+    use crate::visual::moment::moment;
+    use crate::visual::picked::Part;
+    use crate::visual::playing::Playing;
 
     #[test]
     fn the_request_is_one_turn_on_the_nights_conversation() {
@@ -417,6 +426,36 @@ mod tests {
             http: reqwest::Client::new(),
             night: Talk::default(),
         }
+    }
+
+    /// **A request's scenes reach every screen while it plays**: a song nobody
+    /// picked for is shown what the screens choose, Zen is asked, and its
+    /// picks go to a follower that has the song already and are what is shown.
+    /// An answer that picks nothing leaves the song as it was.
+    #[tokio::test]
+    async fn a_requests_scenes_reach_every_screen() {
+        const GOOD: &str = r#"{"choices":[{"message":{"content":"{\"why\":\"w\",\"edges\":1,\"build\":2,\"chorus\":3,\"high\":4,\"breakdown\":5}"}}]}"#;
+        const BAD: &str = r#"{"choices":[{"message":{"content":"{\"edges\":99}"}}]}"#;
+        let (at, conversations) = gateway(vec![("200 OK", BAD), ("200 OK", GOOD)]);
+        let zen = zen(at);
+        let song = club("a request", 128.0, "8A", 1.0);
+        let on = vec![Arc::new(Playing::of(song.clone()))];
+        let (ids, new) = told(&[], &on);
+        let follower = taken(&[], &ids, new);
+        let shown = |held: &[Arc<Playing>], beat| moment(Some(&held[0]), beat).picked;
+        assert_eq!(shown(&follower, 0.0), None);
+        let q = Scenes::of(&song, "A", &on[0], &library(), &HashMap::new()).unwrap();
+        assert!(asked(&zen, &q).await.is_err());
+        let picked = asked(&zen, &q).await.unwrap();
+        let first = conversations.recv().unwrap();
+        assert!(first.contains("scenes-"), "{first}");
+        let now = with(&on, &song.id, &picked);
+        let (ids, new) = told(&on, &now);
+        assert_eq!(new.len(), 1, "told again of a song it has");
+        let follower = taken(&follower, &ids, new);
+        assert_eq!(shown(&follower, 0.0).as_ref(), Some(&picked.scenes[&Part::Edges]));
+        assert_eq!(shown(&now, 0.0), shown(&follower, 0.0));
+        assert_eq!(told(&now, &now).1, Vec::new(), "and once only");
     }
 
     /// **A gateway that is restarting is asked again until it is back**, on
