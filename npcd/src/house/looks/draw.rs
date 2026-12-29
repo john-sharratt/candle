@@ -13,16 +13,15 @@
 //!
 //! Three rules hold in every look: the world's settings tune it (white
 //! shifted and brightness scaled, but the day's, which the daylight sets), a
-//! light that falls on a face is never warmer than
-//! neutral, and in the watching look a light aimed across the screen is off.
+//! light that falls on a face is never warmer than neutral, and in the
+//! watching look a light is dimmed, never put out.
 //! A light the house cannot reach is left out and said.
 
 use std::collections::BTreeMap;
 
-use effector_bridge::show::plan::{Fixture, Rect};
+use effector_bridge::show::plan::Fixture;
 
 use super::day::{fill, Sky};
-use super::glare::crosses;
 use super::roles::{any, pick};
 use super::settings::Tuned;
 use super::sun::sun;
@@ -71,7 +70,7 @@ pub enum Touch {
     /// A step warmer and lower: listening.
     Softer,
     /// The lights the `watching` look names no brighter than it writes them,
-    /// one aimed across the screen off, and every other as it is.
+    /// and every other as it is.
     Watching,
 }
 
@@ -125,7 +124,6 @@ pub fn choose(mode: Option<Mode>, scheduled: Look) -> Chosen {
 /// What a look is drawn on.
 pub struct Room<'a> {
     pub fixtures: &'a [Fixture],
-    pub items: &'a BTreeMap<String, Rect>,
     /// The lights the house can reach, by name.
     pub reached: &'a [String],
 }
@@ -159,7 +157,6 @@ pub fn draw(
         },
         _ => *tuned,
     };
-    let screen = looks.screen.as_ref().and_then(|s| room.items.get(s));
     let dimmed = looks.looks.get("watching");
     let mut targets = BTreeMap::new();
     let mut unreached = Vec::new();
@@ -188,9 +185,7 @@ pub fn draw(
         if chosen.touch == Touch::Watching && !t.is_off() {
             // The dimmed levels are what a watcher sees by, so the settings'
             // brightness does not scale them.
-            if screen.is_some_and(|s| crosses(f, *s)) {
-                t = Target::OFF;
-            } else if let Some(low) = dimmed.and_then(|roles| pick(f, roles)) {
+            if let Some(low) = dimmed.and_then(|roles| pick(f, roles)) {
                 t.level = t.level.min(low.level);
             }
         }
@@ -243,18 +238,6 @@ pub mod tests {
         vec![desk, tv, table, kitchen, gone]
     }
 
-    pub fn items() -> BTreeMap<String, Rect> {
-        BTreeMap::from([(
-            "tv".to_string(),
-            Rect {
-                x: 1050.0,
-                y: 230.0,
-                w: 44.0,
-                h: 320.0,
-            },
-        )])
-    }
-
     pub fn reached() -> Vec<String> {
         ["wiz_5", "wiz_2", "wiz_4", "wiz_12"]
             .map(String::from)
@@ -277,10 +260,9 @@ pub mod tests {
         settings: &Settings,
         sky: Sky,
     ) -> Drawn {
-        let (f, i, r) = (fixtures(), items(), reached());
+        let (f, r) = (fixtures(), reached());
         let room = Room {
             fixtures: &f,
-            items: &i,
             reached: &r,
         };
         let chosen = Chosen {
@@ -366,7 +348,7 @@ pub mod tests {
     }
 
     /// **Watching dims the lights round the screen and leaves the rest of the
-    /// house as it was**: a light aimed across the screen off, the ones the
+    /// house as it was**: the lights the
     /// watching look names no brighter than it writes them however bright the
     /// settings make a look, the others the look in force; and it lights
     /// nothing the look leaves off.
@@ -379,7 +361,7 @@ pub mod tests {
         let at = darwin(0, 21, 0);
         let d = drawn_with("evening", Touch::Watching, at, &bright);
         assert_eq!(d.name, "watching evening");
-        assert_eq!(d.targets["wiz_2"], Target::OFF, "aimed at the TV");
+        assert_eq!(d.targets["wiz_2"], t(2700, 40), "aimed at the TV, still on");
         assert_eq!(d.targets["wiz_4"], t(2700, 40), "from 100");
         assert_eq!(d.targets["wiz_5"], t(4000, 15), "from 70");
         let night = drawn_with("night", Touch::Watching, at, &bright);

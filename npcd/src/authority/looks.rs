@@ -242,7 +242,6 @@ impl Runtime {
             &ctx.tuned,
             &Room {
                 fixtures: &ctx.room.fixtures,
-                items: &ctx.room.items,
                 reached: &reached,
             },
             now,

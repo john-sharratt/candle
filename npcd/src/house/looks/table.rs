@@ -6,7 +6,6 @@
 //! place: {lat: -12.5, lon: 130.8, tz: Australia/Darwin}
 //! night_at: "00:00"
 //! faces: [desk]
-//! screen: tv
 //! brightness: 1.0          # optional: every look's brightness, scaled
 //! warmth: 0                # optional: kelvin taken off every white
 //! fades: {day: 60, change: 4}   # optional: seconds
@@ -32,8 +31,6 @@
 //!   schedule's `night`.
 //! - **`faces`** names the lights that fall on a face — the desks — which are
 //!   never warmer than neutral (4000 K), whatever the look or the hour.
-//! - **`screen`** is the plan's item the watchers watch: in the watching look
-//!   a light aimed across it is off.
 //! - **`brightness`**, **`warmth`** and **`fades`** are the defaults the
 //!   world's settings override (`settings.rs`).
 //! - **`day`** is what the day's look, drawn from the sun, takes from the
@@ -112,7 +109,6 @@ pub struct Looks {
     /// The minute of the day the night begins.
     pub night_at: u32,
     pub faces: Vec<String>,
-    pub screen: Option<String>,
     /// Every look's brightness, scaled.
     pub brightness: f64,
     /// Kelvin taken off every white: warmer when more.
@@ -150,8 +146,6 @@ struct File {
     night_at: String,
     #[serde(default)]
     faces: Vec<String>,
-    #[serde(default)]
-    screen: Option<String>,
     #[serde(default)]
     brightness: Option<f64>,
     #[serde(default)]
@@ -325,7 +319,6 @@ pub fn parse(file: &str, yaml: &str) -> Result<Looks, String> {
         place: Place { lat, lon, tz },
         night_at,
         faces: f.faces,
-        screen: f.screen.filter(|s| !s.trim().is_empty()),
         brightness,
         warmth,
         fade_day,
@@ -353,7 +346,6 @@ pub mod tests {
 place: {lat: -12.5, lon: 130.8, tz: Australia/Darwin}
 night_at: \"23:30\"
 faces: [desk]
-screen: tv
 looks:
   evening:
     desk: {white: 4000, level: 0.35}
@@ -368,7 +360,7 @@ looks:
     lounge: {white: 4000, level: 0.6}
 ";
 
-    /// **The looks read as the house, its night, its faces, its screen, its
+    /// **The looks read as the house, its night, its faces, its
     /// defaults and each look's whites by role.**
     #[test]
     fn the_looks_read() {
@@ -377,7 +369,6 @@ looks:
         assert_eq!(l.place.tz, chrono_tz::Australia::Darwin);
         assert_eq!(l.night_at, 23 * 60 + 30);
         assert_eq!(l.faces, ["desk"]);
-        assert_eq!(l.screen.as_deref(), Some("tv"));
         assert_eq!(
             (l.brightness, l.warmth, l.fade_day, l.fade_change),
             (1.0, 0, 60.0, 4.0),
@@ -399,8 +390,8 @@ looks:
         let tuned = parse(
             "f",
             &LOOKS.replace(
-                "screen: tv\n",
-                "screen: tv\nbrightness: 0.8\nwarmth: 200\nfades: {day: 90}\n",
+                "faces: [desk]\n",
+                "faces: [desk]\nbrightness: 0.8\nwarmth: 200\nfades: {day: 90}\n",
             ),
         )
         .unwrap();
@@ -500,11 +491,11 @@ looks:
              is lit at"
         );
         assert_eq!(
-            fault("screen: tv\n", "screen: tv\nbrightness: 3\n"),
+            fault("faces: [desk]\n", "faces: [desk]\nbrightness: 3\n"),
             "f: brightness 3 is out of its range: 0.2 to 2"
         );
         assert_eq!(
-            fault("screen: tv\n", "screen: tv\nfades: {change: 120}\n"),
+            fault("faces: [desk]\n", "faces: [desk]\nfades: {change: 120}\n"),
             "f: fade_change 120 is out of its range: 0 to 60"
         );
         let no_watching = LOOKS.split("  watching:").next().unwrap();

@@ -6,11 +6,10 @@
 //!
 //! | Module | |
 //! |---|---|
-//! | [`table`] | `house/looks.yaml`: where the house is, its night, its faces, its screen, its defaults, the looks written by hand |
+//! | [`table`] | `house/looks.yaml`: where the house is, its night, its faces, its defaults, the looks written by hand |
 //! | [`sun`] | where the sun stands, a day's sunrise and sunset, from latitude, longitude and the clock |
 //! | [`target`] | one light's white and brightness |
 //! | [`roles`] | what a look's role names in the room's plan |
-//! | [`glare`] | a beam across the screen |
 //! | [`day`] | the day's fill, from the sun, the windows and the cloud |
 //! | [`cloud`] | the cloud over the house: its readings, and when the next is due |
 //! | [`schedule`] | the world's schedule: entries, their times today, the look in force, the script playing |
@@ -20,7 +19,6 @@
 pub mod cloud;
 pub mod day;
 pub mod draw;
-pub mod glare;
 pub mod roles;
 pub mod schedule;
 pub mod settings;

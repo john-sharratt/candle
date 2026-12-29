@@ -13,7 +13,7 @@ the decks.
 | Day | The balcony glass lights the room. The lights fill what it does not reach: the far side of the room, never the side by the glass, and cooler when the day is |
 | Evening | Warm, low, pooled: the table, the sofas, the desks; nothing aimed into eyes |
 | Night | From midnight: the house asleep but for the kitchen |
-| Watching | The television is the brightest thing in the room: soft light behind the watchers, nothing on the screen or reflecting in it |
+| Watching | The television is the brightest thing in the room: soft light behind the watchers, the lights nearest the screen lowest |
 | Party | The best show the room can put on, driven by the decks |
 
 Two kinds of thing, then, and they want different machinery:
@@ -93,7 +93,6 @@ what the looks and the show need:
 | **north–south order** | distance from the glass | waves, tides, daylight fill (§4.2) |
 | **runs** | the tracks | call and response between the two tracks |
 | **targets** | `aim_target`, or what lies along a bearing | roles: the table, the pillar, the TV, the desks, the decks |
-| **glare** | a bearing that crosses the TV or a seat | what a look must leave off (§4.4) |
 | **daylight reach** | distance from the glass | how much a light must fill by day |
 
 A bulb is reached by its **hardware address**, from the plan's `bulb` (`wiz_d422c8` is
@@ -121,7 +120,6 @@ letters, digits and dashes, for the schedule to name (§4.7). `day` is drawn fro
 place: {lat: <latitude>, lon: <longitude>, tz: <Area/City>}
 night_at: "00:00"      # the house's bedtime: the schedule's `night`
 faces: [desk]          # lights that fall on a face: never warmer than 4000 K
-screen: tv             # the plan's item the watchers watch (§4.4)
 brightness: 1.0        # optional, 0.2–2: every look's brightness, scaled
 warmth: 0              # optional, −2000–2000: kelvin taken off every white
 fades: {day: 60, change: 4}   # optional, seconds (1–600, 0–60)
@@ -236,12 +234,10 @@ on its schedule: one asleep, away or at a party stays as it is.
 - The look is the schedule's, at the settings' brightness. The `watching` look is written over it:
   a light it names is **no brighter than it writes**, whatever the brightness setting, and one it
   does not name is as the schedule has it. Nothing the schedule leaves off is lit.
-- a light whose bearing crosses the TV wall (spot 2 at 70°) is **off**;
+- **No light is put out for the television** (decided 2026-12-29): one bulb off among lit ones looks
+  broken. The two spots nearest the screen (1 and 2) are written lowest, by their ids.
 - the lights behind the watchers (the desk track behind sofa 1), which shine back off the screen,
   are a low backlight; the dining table, the kitchen and the entrance stay bright.
-
-These rules are computed from the plan's bearings, so a spot re-aimed or added is handled without
-a new look being written.
 
 ### 4.5 The modes and their looks
 
@@ -766,7 +762,6 @@ npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn 
   cloud.rs                the cloud over the house: its readings, and when the next is due
   target.rs               one light's white and brightness, and when a change is worth sending
   roles.rs                what a look's role names in the room's plan
-  glare.rs                a beam across the screen
   day.rs                  the day's fill
   schedule.rs             the world's schedule: entries, their instants on the house's clock,
                           the look in force, the script playing, what fires next (§4.7)
@@ -816,7 +811,7 @@ tested without a socket.
 - **Spot 4's bulb** drops answers more than the rest; its Wi-Fi is the weakest in the room.
 - **The kitchen and entrance spots** are plain bulbs until they are swapped for WiZ bulbs; each is
   driven from the moment the plan names its bulb (§4.3).
-- **The house's looks** (`house/looks.yaml`: `place`, `night_at`, `faces`, `screen`, the optional
+- **The house's looks** (`house/looks.yaml`: `place`, `night_at`, `faces`, the optional
   defaults, and at least the three needed looks, §4.1) are written into the mind, and the light
   steps taken out of
   `house/moon.yaml` — its table is refused while it still has them.
