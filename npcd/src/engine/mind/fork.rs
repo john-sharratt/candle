@@ -76,11 +76,12 @@ impl Minds {
         self.forks_working
             .pin()
             .insert(sequence.timeline_id().raw(), ());
+        let stand_ins = self.stand_ins();
         Ok(Fork {
             live: Live {
                 sequence,
-                mission: Carried::new(true),
-                journal: Carried::new(true),
+                mission: Carried::behind(true, stand_ins.clone()),
+                journal: Carried::behind(true, stand_ins),
                 channels: Carried::new(true),
                 journal_record: String::new(),
                 pending: Vec::new(),

@@ -15,6 +15,8 @@
 
 use zend_tools::state::launch as secrets;
 
+use crate::engine::mind::shared_sweep;
+
 use super::*;
 
 pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<Running> {
@@ -333,6 +335,9 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
             stopping: ctx.stopping.clone(),
         },
     );
+
+    // The shared journal sections nothing holds any more, ended by the day.
+    tokio::spawn(shared_sweep::run(Arc::downgrade(&runtime)));
 
     // The guardian, when `guardian.yaml` asks for one.
     let guardian = match GuardianConfig::load(&data)?.filter(|c| c.enabled) {
