@@ -80,6 +80,14 @@ impl Judge {
         ambience: Ambience,
         ranking: Option<Arc<Ranking>>,
     ) -> Judge {
+        // What the day plays is the ranking's to say when there is one.
+        let ambience = Ambience {
+            tags: match ranking {
+                Some(_) => Vec::new(),
+                None => ambience.tags,
+            },
+            ..ambience
+        };
         let walked = ranking.map(|ranking| Walked { ranking, midnight });
         Judge {
             party,

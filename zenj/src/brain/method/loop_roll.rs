@@ -4,7 +4,7 @@
 
 use super::traits::{bass, first_drop, on_phrase};
 use super::{Offer, UNHEARD};
-use crate::brain::transition::{at, out_at, played, ramp, set, Enter, Lay, Pair, HEARD_MS, LEAD};
+use crate::brain::transition::{at, out_at, played, ramp, set, Enter, Lay, Pair, LEAD};
 use crate::control::{Band, Button, Knob};
 use crate::plan::{Move, Step, Style};
 
@@ -33,7 +33,7 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     // The bar it rolls on: its drums, and nobody's word cut in pieces.
     let sung = (from..from + 4).any(|x| a.sound.sings(x));
     let on = on_phrase(a, start) && on_phrase(a, from);
-    let heard = f64::from(start) >= played(a, pair.entered, HEARD_MS).max(pair.now + LEAD);
+    let heard = f64::from(start) >= played(a, pair.entered, pair.stay().heard()).max(pair.now + LEAD);
     if sung || !on || !heard || start + TAIL > a.beats() {
         return None;
     }

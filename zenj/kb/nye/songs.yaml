@@ -20,7 +20,10 @@
 #              playlists too, or were in the ranking already, are high.
 #   flavour    v-pop for a Vietnamese song, whatever its stage: ZenJ mixes one
 #              in now and then, off the pace, when the night has been all of
-#              one kind. R&B, hip hop and pop are known by their stage.
+#              one kind. ballad for a slow song, whatever its stage: one comes
+#              about each half hour among the R&B of the day before the doors
+#              and of the last hour, and at no other time. R&B, hip hop and pop
+#              are known by their stage.
 #   notes      anything Zen should know when it chooses; it goes on the card
 #
 # What rekordbox measured of each song, and when it is sung, is in studied.json,
@@ -221,7 +224,7 @@
 - {song: "ZAYN, PARTYNEXTDOOR – Still Got Time (feat. PARTYNEXTDOOR)", id: 000xQL6tZNLJzIrtIgxqSl, priority: high, stage: r&b / soul, bpm: 121, key: 9B, energy: 0.6, voice: vocal, for: [yen]}
 - {song: "Justin Timberlake, T.I. – My Love (feat. T.I.)", id: 4NeOWqHmlrGRuBvsLJC9rL, priority: high, stage: r&b / soul, bpm: 120, key: 10A, energy: 0.65, voice: vocal, singalong: true, for: [yen]}
 - {song: "Mariah Carey, Miguel – #Beautiful", id: 1ahAuX3F6tDdNRfMdiLsv6, priority: high, stage: r&b / soul, bpm: 107, key: 12B, energy: 0.55, voice: vocal, singalong: true, for: [yen]}
-- {song: "Uncle Sam – I Don't Ever Want to See You Again", id: 4oJEy4qDPwDk5ac26yEMeL, stage: r&b / soul, bpm: 126, key: 1B, energy: 0.3, voice: vocal, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
+- {song: "Uncle Sam – I Don't Ever Want to See You Again", id: 4oJEy4qDPwDk5ac26yEMeL, stage: r&b / soul, bpm: 126, key: 1B, energy: 0.3, voice: vocal, for: [yen], flavour: ballad, notes: "A slow ballad: for the first half hour or the background."}
 - {song: "Ne-Yo – Sexy Love", id: 5Kz0K7rI3k1GALh2jkz3q6, priority: high, stage: r&b / soul, bpm: 94, key: 4B, energy: 0.5, voice: vocal, singalong: true, for: [yen]}
 - {song: "Craig David, Mos Def, DJ Premier – 7 Days (feat. Mos Def) - DJ Premier Remix", id: 2FMSKJXQIw2roTAZp9FbJK, priority: high, stage: r&b / soul, energy: 0.55, voice: vocal, singalong: true, for: [yen]}
 - {song: "Craig David – Rendezvous", id: 6QaOU7xPK3UJKsoNroRCWn, stage: r&b / soul, bpm: 80, key: 7A, energy: 0.45, voice: vocal, for: [yen]}
@@ -230,29 +233,29 @@
 - {song: "Fantasia – When I See U", id: 2t0nY5JEPcqkp3aeN9kZMK, priority: high, stage: r&b / soul, bpm: 92.5, key: 4B, energy: 0.5, voice: vocal, singalong: true, for: [yen]}
 - {song: "Olivia Dean – Man I Need", id: 1qbmS6ep2hbBRaEZFpn7BX, stage: r&b / soul, bpm: 119, key: 3B, energy: 0.55, voice: vocal, singalong: true, for: [yen]}
 - {song: "Kehlani – Folded", id: 6sTlzpJaFGkFQ4BNccmbW9, stage: r&b / soul, bpm: 136, key: 3B, energy: 0.5, voice: vocal, singalong: true, for: [yen]}
-- {song: "Desmond Dennis, SJ3 – Can You Stand the Rain", id: 2hNH4kcuVs9sKV7fWY1ELw, stage: r&b / soul, bpm: 73, key: 4A, energy: 0.3, voice: vocal, for: [yen], notes: "A slow cover of New Edition's song, which Yen also asked for: play one of the two."}
-- {song: "New Edition – Can You Stand The Rain", id: 1BAjT9ZkfMXerkzWvBiTjb, stage: r&b / soul, bpm: 143, key: 4B, energy: 0.35, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
+- {song: "Desmond Dennis, SJ3 – Can You Stand the Rain", id: 2hNH4kcuVs9sKV7fWY1ELw, stage: r&b / soul, bpm: 73, key: 4A, energy: 0.3, voice: vocal, for: [yen], flavour: ballad, notes: "A slow cover of New Edition's song, which Yen also asked for: play one of the two."}
+- {song: "New Edition – Can You Stand The Rain", id: 1BAjT9ZkfMXerkzWvBiTjb, stage: r&b / soul, bpm: 143, key: 4B, energy: 0.35, voice: vocal, singalong: true, for: [yen], flavour: ballad, notes: "A slow ballad: for the first half hour or the background."}
 - {song: "Hi-Five – I Like the Way (The Kissing Game)", id: 0u16RbrSY7DWF3WAr0aaZ3, stage: r&b / soul, bpm: 104, key: 3B, energy: 0.6, voice: vocal, singalong: true, for: [yen]}
 - {song: "Ralph Tresvant – Sensitivity", id: 4fSygt88o80IT33A1dbj3U, priority: high, stage: r&b / soul, bpm: 97, key: 3B, energy: 0.5, voice: vocal, for: [yen]}
-- {song: "Force M.D.'s – Tender Love", id: 6D527hFJzl1vWSzosEbyQk, stage: r&b / soul, bpm: 143, key: 4B, energy: 0.25, voice: vocal, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
+- {song: "Force M.D.'s – Tender Love", id: 6D527hFJzl1vWSzosEbyQk, stage: r&b / soul, bpm: 143, key: 4B, energy: 0.25, voice: vocal, for: [yen], flavour: ballad, notes: "A slow ballad: for the first half hour or the background."}
 - {song: "Ciara, Chris Brown – How We Roll", id: 1m0qZIhHH1v0gKogp6l34W, stage: r&b / soul, bpm: 96, key: 1A, energy: 0.6, voice: vocal, for: [yen]}
 - {song: "Trey Songz – Can't Help but Wait", id: 5k3VjTwIsOjQ2woGz3Yx71, stage: r&b / soul, bpm: 95, key: 1A, energy: 0.5, voice: vocal, singalong: true, for: [yen]}
 - {song: "Rihanna – If It's Lovin' That You Want", id: 4x2rgtSFOI4hRvEvDj02KP, stage: r&b / soul, bpm: 96, key: 4B, energy: 0.6, voice: vocal, for: [yen]}
 - {song: "Miguel – Adorn", id: 1GYjMhOZ4sLd3xGvelcsi3, priority: high, stage: r&b / soul, bpm: 89.5, key: 10A, energy: 0.45, voice: vocal, singalong: true, for: [yen]}
 - {song: "Lloyd, Lil Wayne – You", id: 5Y77SQxEr1eiofPeUTPHxM, stage: r&b / soul, bpm: 130, key: 4A, energy: 0.6, voice: vocal, singalong: true, for: [yen]}
-- {song: "Amanda Perez – Angel", id: 2T4rXDppGlcy2lLuF4IyHq, stage: r&b / soul, bpm: 144, key: 8B, energy: 0.35, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
+- {song: "Amanda Perez – Angel", id: 2T4rXDppGlcy2lLuF4IyHq, stage: r&b / soul, bpm: 144, key: 8B, energy: 0.35, voice: vocal, singalong: true, for: [yen], flavour: ballad, notes: "A slow ballad: for the first half hour or the background."}
 - {song: "benny blanco, Halsey, Khalid – Eastside (with Halsey & Khalid)", id: 7FGq80cy8juXBCD2nrqdWU, priority: high, stage: r&b / soul, bpm: 90, key: 11A, energy: 0.55, voice: vocal, singalong: true, for: [yen]}
 - {song: "DJ Khaled, Nicki Minaj, Chris Brown, August Alsina, Jeremih, Future, Rick Ross – Do You Mind (feat. Nicki Minaj, Chris Brown, August Alsina, Jeremih, Future & Rick Ross)", id: 6ezg5Mm5UEEi3Oqsbb7Cjn, stage: r&b / soul, bpm: 81, key: 6B, energy: 0.55, voice: vocal, for: [yen]}
 - {song: "USHER – Hey Daddy (Daddy's Home)", id: 030OCtLMrljNhp8OWHBWW3, priority: high, stage: r&b / soul, bpm: 96, key: 1B, energy: 0.65, voice: vocal, singalong: true, for: [yen]}
 - {song: "Ella Mai – DFMU", id: 1bdm32mVmoGcek5bVKxQKd, stage: r&b / soul, bpm: 137, key: 2B, energy: 0.45, voice: vocal, for: [yen]}
-- {song: "Cyndi Lauper – True Colors", id: 2A6yzRGMgSQCUapR2ptm6A, priority: high, stage: r&b / soul, bpm: 86, key: 8B, energy: 0.25, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
-- {song: "Cyndi Lauper – Time After Time", id: 1Jj6MF0xDOMA3Ut2Z368Bx, priority: high, stage: r&b / soul, bpm: 130, key: 8B, energy: 0.4, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad the whole room knows."}
-- {song: "Sinéad O'Connor – Nothing Compares 2 U", id: 5GHY1DFWKz3Prg2V0Iodqo, priority: high, stage: r&b / soul, bpm: 120, key: 7B, energy: 0.3, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad the whole room knows."}
-- {song: "Tracy Chapman – Fast Car", id: 2M9ro2krNb7nr7HSprkEgo, stage: r&b / soul, bpm: 104, key: 9A, energy: 0.3, voice: vocal, singalong: true, for: [yen], notes: "Acoustic and slow, but the whole room knows it."}
-- {song: "Hikaru Utada – First Love", id: 39HrUxcvKF3jtLz7fUDWXc, stage: r&b / soul, bpm: 90, key: 9B, energy: 0.35, voice: vocal, for: [yen], notes: "A slow ballad, sung mostly in Japanese."}
-- {song: "Billie Eilish – ocean eyes", id: 7hDVYcQq6MxkdJGweuCtl9, stage: r&b / soul, bpm: 145, key: 9A, energy: 0.3, voice: vocal, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
-- {song: "Selena Gomez – Lose You To Love Me", id: 4l0Mvzj72xxOpRrp6h8nHi, stage: r&b / soul, bpm: 103, key: 12B, energy: 0.3, voice: vocal, singalong: true, for: [yen], notes: "A slow ballad: for the first half hour or the background."}
-- {song: "Hey Ocean! – Amsterdam - Acoustic", id: 3zedybo9WQw01Z5rHbcitF, stage: r&b / soul, bpm: 125, key: 8B, energy: 0.35, voice: vocal, for: [yen], notes: "Acoustic: for the first half hour or the background."}
+- {song: "Cyndi Lauper – True Colors", id: 2A6yzRGMgSQCUapR2ptm6A, priority: high, stage: r&b / soul, bpm: 86, key: 8B, energy: 0.25, voice: vocal, singalong: true, for: [yen], flavour: ballad, notes: "A slow ballad: for the first half hour or the background."}
+- {song: "Cyndi Lauper – Time After Time", id: 1Jj6MF0xDOMA3Ut2Z368Bx, priority: high, stage: r&b / soul, bpm: 130, key: 8B, energy: 0.4, voice: vocal, singalong: true, for: [yen], flavour: ballad, notes: "A slow ballad the whole room knows."}
+- {song: "Sinéad O'Connor – Nothing Compares 2 U", id: 5GHY1DFWKz3Prg2V0Iodqo, priority: high, stage: r&b / soul, bpm: 120, key: 7B, energy: 0.3, voice: vocal, singalong: true, for: [yen], flavour: ballad, notes: "A slow ballad the whole room knows."}
+- {song: "Tracy Chapman – Fast Car", id: 2M9ro2krNb7nr7HSprkEgo, stage: r&b / soul, bpm: 104, key: 9A, energy: 0.3, voice: vocal, singalong: true, for: [yen], flavour: ballad, notes: "Acoustic and slow, but the whole room knows it."}
+- {song: "Hikaru Utada – First Love", id: 39HrUxcvKF3jtLz7fUDWXc, stage: r&b / soul, bpm: 90, key: 9B, energy: 0.35, voice: vocal, for: [yen], flavour: ballad, notes: "A slow ballad, sung mostly in Japanese."}
+- {song: "Billie Eilish – ocean eyes", id: 7hDVYcQq6MxkdJGweuCtl9, stage: r&b / soul, bpm: 145, key: 9A, energy: 0.3, voice: vocal, for: [yen], flavour: ballad, notes: "A slow ballad: for the first half hour or the background."}
+- {song: "Selena Gomez – Lose You To Love Me", id: 4l0Mvzj72xxOpRrp6h8nHi, stage: r&b / soul, bpm: 103, key: 12B, energy: 0.3, voice: vocal, singalong: true, for: [yen], flavour: ballad, notes: "A slow ballad: for the first half hour or the background."}
+- {song: "Hey Ocean! – Amsterdam - Acoustic", id: 3zedybo9WQw01Z5rHbcitF, stage: r&b / soul, bpm: 125, key: 8B, energy: 0.35, voice: vocal, for: [yen], flavour: ballad, notes: "Acoustic: for the first half hour or the background."}
 
 # Yen's songs, hip hop.
 - {song: "Chris Brown, Tyga – Ayo", id: 0k6DnZMLoEUH8NGD5zh2SE, stage: hip hop, bpm: 98, key: 2B, energy: 0.65, voice: vocal, singalong: true, for: [yen]}

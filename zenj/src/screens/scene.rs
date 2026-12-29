@@ -1,7 +1,8 @@
 //! When each screen's scene changes and to what (§8): on the music's own
 //! section boundaries, and within a long section on its bars, the oftener the
 //! harder it hits. A chorus that hits is cut to on its beat; a breakdown is
-//! faded into over bars. A track keeps its scenes: its second chorus comes
+//! faded into over bars. A gentle song's scenes stay up through several of
+//! its sections and fade slowly, its choruses too. A track keeps its scenes: its second chorus comes
 //! back to what its first showed, so the scenes are the song's as its
 //! sections are. No other track of the hours around shows them.
 //!
@@ -23,6 +24,22 @@ const LEAST: f64 = 8.0;
 /// The least beats up where a chorus begins: a loop let go on it, a deck
 /// thrown in.
 const LEAST_TO_CHORUS: f64 = 2.0;
+/// The same two of a track with no drive: 40 seconds at 95 BPM, and half that
+/// into a chorus.
+const LEAST_GENTLE: f64 = 64.0;
+const LEAST_GENTLE_TO_CHORUS: f64 = 32.0;
+/// The drive under which nothing is cut to and every fade is a slow one.
+const GENTLE: f32 = 0.5;
+
+/// The least beats a scene is up before `m` may change it, a chorus beginning
+/// or not.
+fn least(m: &Moment, to_chorus: bool) -> f64 {
+    let (gentle, driving) = match to_chorus {
+        true => (LEAST_GENTLE_TO_CHORUS, LEAST_TO_CHORUS),
+        false => (LEAST_GENTLE, LEAST),
+    };
+    gentle + (driving - gentle) * f64::from(m.drive)
+}
 
 /// How many beats a scene is held in a section shown this hard
 /// ([`Moment::shown`]): two scenes to a phrase of 32 at a high point, one to
@@ -66,6 +83,9 @@ pub enum How {
 
 /// How a scene comes in where `m` begins, `within` its section or with it.
 fn how(m: &Moment, within: bool) -> How {
+    if m.drive < GENTLE {
+        return How::Fade(if m.strength >= 0.45 { 8.0 } else { 16.0 });
+    }
     match (m.kind, m.strength) {
         (PhraseKind::Chorus, s) if s >= 0.6 && !within => How::Cut,
         (_, s) if s >= 0.7 => How::Fade(1.0),
@@ -125,7 +145,7 @@ impl Scenes {
         let new_track = was.as_ref().is_none_or(|w| w.track != slot.track);
         let within = !new_track && was.is_some_and(|w| w.section == slot.section);
         let to_chorus = m.kind == PhraseKind::Chorus && self.run.is_none_or(|r| r.0 != m.kind);
-        let least = if to_chorus { LEAST_TO_CHORUS } else { LEAST };
+        let least = least(m, to_chorus);
         if new_track {
             self.own.clear();
         }
@@ -279,6 +299,27 @@ mod tests {
         );
     }
 
+    /// **A gentle song's scenes stay up**: 32 beats at the least into a
+    /// chorus and 64 into anything else, each faded into slowly and none cut
+    /// to, and none of them fierce.
+    #[test]
+    fn a_gentle_songs_scenes_stay_up() {
+        let lib = library(1000);
+        let all = played(&mut Scenes::new(0), &lib, &of_energy("a", 0.4), 0.0);
+        let when: Vec<(f64, How)> = all.iter().map(|c| (c.0, c.1)).collect();
+        assert_eq!(
+            when,
+            [
+                (0.0, How::Fade(16.0)),
+                (64.0, How::Fade(8.0)),
+                (128.0, How::Fade(16.0)),
+                (160.0, How::Fade(8.0)),
+                (224.0, How::Fade(16.0)),
+            ]
+        );
+        assert!(all.iter().all(|c| lib[c.2].lively < 0.5));
+    }
+
     /// **The second chorus comes back to the first's scenes**, but not to a
     /// high point's, which are its own; nothing else is shown twice, and
     /// another track shows none of them.
@@ -286,7 +327,7 @@ mod tests {
     fn a_track_keeps_its_scenes() {
         let lib = library(1000);
         let mut s = Scenes::new(0);
-        let a = played(&mut s, &lib, &of_energy("a", 0.4), 0.0);
+        let a = played(&mut s, &lib, &of_energy("a", 0.65), 0.0);
         let of = |v: &[(f64, How, usize)], from: f64, to: f64| -> Vec<usize> {
             let there = v.iter().filter(|c| (from..to).contains(&c.0));
             there.map(|c| c.2).collect()
@@ -298,7 +339,7 @@ mod tests {
         assert!(b.iter().all(|c| !unlike.contains(&c.2)));
         let high: BTreeSet<usize> = of(&b, 64.0, 128.0).into_iter().collect();
         assert!(of(&b, 160.0, 224.0).iter().all(|i| !high.contains(i)));
-        let other = played(&mut Scenes::new(1), &lib, &of_energy("a", 0.4), 0.0);
+        let other = played(&mut Scenes::new(1), &lib, &of_energy("a", 0.65), 0.0);
         assert_ne!(of(&a, 0.0, 256.0), of(&other, 0.0, 256.0), "another screen");
     }
 

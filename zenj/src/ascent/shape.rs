@@ -7,6 +7,9 @@ use super::ranking::Ranked;
 
 /// The stage the walk back down ends in, where the night began.
 const END: &str = "r&b / soul";
+/// The last stage of the day before the doors, which plays to its end by
+/// then.
+const DAY: &str = "hip hop";
 /// The stage midnight is in.
 const PEAK: &str = "trance / techno";
 /// How far into the R&B the night ends, in thousandths: past its liveliest
@@ -22,6 +25,9 @@ const MIDNIGHT: u32 = 460;
 pub struct Shape {
     /// The last rank, the hardest trance.
     pub top: u32,
+    /// Where the night should be at the doors: the last of the R&B and hip
+    /// hop the day before them plays.
+    pub doors: u32,
     /// Where the night should be at midnight.
     pub midnight: u32,
     /// The lowest rank of the trance end, which the hour after midnight
@@ -44,11 +50,12 @@ impl Shape {
                 .ok_or_else(|| format!("ranking.md ranks no {stage}"))?;
             Ok::<_, String>((first, ranks.next_back().unwrap_or(first)))
         };
-        let (close, peak) = (of(END)?, of(PEAK)?);
+        let (close, day, peak) = (of(END)?, of(DAY)?, of(PEAK)?);
         let into =
             |(first, last): (u32, u32), share: u32| first + (last + 1 - first) * share / 1000;
         Ok(Shape {
             top: tracks.len() as u32,
+            doors: day.1,
             midnight: into(peak, MIDNIGHT),
             peak_lo: into(peak, HOLD),
             end: into(close, CLOSE),
@@ -64,6 +71,7 @@ pub mod fixture {
     /// A ranking of 307: R&B to #15, hip hop to #40, trance from #201.
     pub const OF_307: Shape = Shape {
         top: 307,
+        doors: 40,
         midnight: 250,
         peak_lo: 240,
         end: 8,
@@ -121,6 +129,7 @@ mod tests {
             Shape::of(&t),
             Ok(Shape {
                 top: 347,
+                doors: 80,
                 midnight: 290,
                 peak_lo: 280,
                 end: 28,
@@ -129,7 +138,7 @@ mod tests {
         );
         assert_eq!(
             Shape::of(&tracks(&[("r&b / soul", 3)])),
-            Err("ranking.md ranks no trance / techno".into())
+            Err("ranking.md ranks no hip hop".into())
         );
     }
 }

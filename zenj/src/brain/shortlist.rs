@@ -10,8 +10,8 @@
 //! balance, requests, the priority `songs.yaml` gives it, how many published
 //! NYE sets played it, and likeness to
 //! what is landing now; and a song of another colour is let in off the pace
-//! once the night has played one colour for long ([`Spice`]). The top entries
-//! go to Zen.
+//! once the night has played one colour for long ([`Spice`]). A ballad is out
+//! but where one is due ([`Ballads`]). The top entries go to Zen.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,7 +20,8 @@ use serde::Serialize;
 use super::ambience::tagged;
 use super::budget::Budget;
 use super::transition::{tempo_gap, NUDGED};
-use crate::ascent::{Priority, Ranking, Spice};
+use crate::ascent::spice::Colour;
+use crate::ascent::{Ballads, Priority, Ranked, Ranking, Spice};
 use crate::music::{Profile, TrackId};
 use crate::plan::Style;
 
@@ -96,6 +97,9 @@ pub const W_TRICK: f32 = 0.08;
 /// wholly due: with it one that mixes leads the list by the fifth song of a
 /// colour.
 const W_SPICE: f32 = 0.15;
+/// What club music loses by day, before the doors: more than all else could
+/// gain it, so it plays only when nothing else is left to.
+const TOO_EARLY: f32 = 5.0;
 /// The bonus for a track every person likes.
 const BOTH: f32 = 0.08;
 
@@ -127,6 +131,10 @@ pub struct Moment<'a> {
     pub pace: Option<Paced<'a>>,
     /// How the night's colours have run, while a change is allowed.
     pub spice: Option<Spice>,
+    /// How long it is since a ballad, in a calm hour; none in any other.
+    pub ballads: Option<Ballads>,
+    /// Whether it is before the doors.
+    pub day: bool,
     /// Whether the playing track came in on a tempo leap from the one
     /// before it.
     pub leapt: bool,
@@ -181,9 +189,22 @@ impl<'a> Paced<'a> {
     /// Whether the night goes on from `c` as from a song of its own part:
     /// its energy is within a step of the [`level`](Self::level) there. From
     /// a softer one no song of that part could follow.
+    /// A ballad is softer than its part of the night, and may be by a whole
+    /// step of the mood: the song after it is that part's again.
     fn holds(&self, c: &Profile) -> bool {
-        self.level
-            .is_none_or(|l| (c.energy - l).abs() <= RANKED_RISE)
+        let most = match self.ballad(c) {
+            true => MOOD_STEP,
+            false => RANKED_RISE,
+        };
+        self.level.is_none_or(|l| (c.energy - l).abs() <= most)
+    }
+
+    fn ranked(&self, c: &Profile) -> Option<&'a Ranked> {
+        self.ranking.get(self.ranking.rank_of(c)?)
+    }
+
+    fn ballad(&self, c: &Profile) -> bool {
+        self.ranked(c).is_some_and(Ranked::ballad)
     }
 
     /// How near `c` is to the pace's want: 1 on it, 0 [`PACE_SPAN`] ranks
@@ -242,6 +263,8 @@ pub enum Out {
     Genre,
     /// Not in the ranking the night walks.
     Unranked,
+    /// A ballad where none is due, that nobody asked for.
+    Ballad,
 }
 
 /// The hard rules: why `c` cannot follow now, if it cannot.
@@ -259,6 +282,10 @@ fn barred(c: &Profile, m: &Moment<'_>) -> Option<Out> {
     }
     if m.pace.is_some_and(|p| p.ranking.rank_of(c).is_none()) {
         return Some(Out::Unranked);
+    }
+    let due = m.ballads.is_some_and(|b| b.welcome() > 0.0);
+    if !due && !m.requests.contains_key(&c.id) && m.pace.is_some_and(|p| p.ballad(c)) {
+        return Some(Out::Ballad);
     }
     let recent = m.recent_artists;
     if c.artists
@@ -357,12 +384,20 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
     };
     let energy = 1.0 - (c.energy - m.target).abs();
     // A change of colour must still ride, a great mix coming first, and
-    // leave the night where it was.
+    // leave the night where it was; a ballad long due need not.
     let spice = m
-        .spice
-        .zip(m.pace)
-        .filter(|(_, p)| tempo > 0.0 && p.holds(c))
-        .and_then(|(s, p)| Some(s.welcome(p.ranking.get(p.ranking.rank_of(c)?)?)))
+        .pace
+        .filter(|p| p.holds(c))
+        .and_then(|p| {
+            let t = p.ranked(c)?;
+            match t.ballad() {
+                true => {
+                    let b = m.ballads.filter(|b| tempo > 0.0 || b.overdue())?;
+                    Some(b.welcome())
+                }
+                false => m.spice.filter(|_| tempo > 0.0).map(|s| s.welcome(t)),
+            }
+        })
         .unwrap_or(0.0);
     // A song asked for is not held against the pace: the room outweighs it.
     let asked = m.requests.contains_key(&c.id);
@@ -404,6 +439,8 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         .pace
         .and_then(|p| p.ranking.get(p.ranking.rank_of(c)?))
         .map_or(0.0, |t| t.sets.min(ANTHEM_SETS) as f32 / ANTHEM_SETS as f32);
+    let club = |t: &Ranked| Colour::of(t) == Colour::Club;
+    let early = m.day && !asked && m.pace.and_then(|p| p.ranked(c)).is_some_and(club);
     let score = W_TEMPO * tempo
         + W_KEY * key
         + w_mood
@@ -412,7 +449,8 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         + W_OWED * owed
         + W_LIKE_NOW * like_now
         + W_SPICE * spice
-        + (W_WANTED * wanted).max(W_KNOWN * known);
+        + (W_WANTED * wanted).max(W_KNOWN * known)
+        - if early { TOO_EARLY } else { 0.0 };
     Some(Scored {
         id: c.id.clone(),
         score,
@@ -564,6 +602,8 @@ mod tests {
                 wishes: None,
                 pace: None,
                 spice: None,
+                ballads: None,
+                day: false,
                 leapt: false,
                 cut: false,
             }
@@ -652,6 +692,62 @@ mod tests {
         };
         assert_eq!(after(&[411, 412])[0], "r414");
         assert_eq!(after(&[408, 409, 410, 411, 412]), ["r52", "r414", "r53"]);
+    }
+
+    /// **By day club music comes after everything else**, on the pace as it
+    /// may be, and is still there when nothing else is.
+    #[test]
+    fn club_music_waits_for_the_doors() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let club = r.tracks().iter().find(|t| t.stage == "house").unwrap().rank;
+        let now = ranked(&r, 60, 96.0, "9A", 0.6);
+        let house = ranked(&r, club, 96.0, "9A", 0.6);
+        let left = ranked(&r, 61, 140.0, "2B", 0.6);
+        let w = World::new();
+        let ids = |day: bool, of: &[Profile]| {
+            let m = Moment {
+                pace: Some(Paced::new(&r, club, &[])),
+                day,
+                ..w.moment(&now, 0.6)
+            };
+            let l = shortlist(of, &m, 8);
+            l.into_iter().map(|s| s.id).collect::<Vec<_>>()
+        };
+        let both = [house.clone(), left.clone()];
+        assert_eq!(ids(false, &both)[0], house.id);
+        assert_eq!(ids(true, &both)[0], left.id);
+        assert_eq!(ids(true, &both[..1]), [house.id]);
+    }
+
+    /// **A ballad is offered only where one is due**: not in the party's
+    /// hours, nor soon after another, unless somebody asked for it; and once
+    /// due it leads the list from the bottom of the ranking, though softer
+    /// than its part of the night.
+    #[test]
+    fn a_ballad_is_offered_only_where_one_is_due() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let slow = r.tracks().iter().find(|t| t.ballad()).unwrap().rank;
+        let now = ranked(&r, 60, 96.0, "9A", 0.5);
+        let next = ranked(&r, 61, 96.0, "9A", 0.5);
+        let ballad = ranked(&r, slow, 96.0, "9A", 0.32);
+        let near = [next.clone()];
+        let w = World::new();
+        let after = |since: Option<usize>| Moment {
+            pace: Some(Paced::new(&r, 61, &near)),
+            ballads: since.map(|since| Ballads { since }),
+            ..w.moment(&now, 0.5)
+        };
+        assert_eq!(out(&ballad, &after(None)), Some(Out::Ballad), "the party");
+        assert_eq!(out(&ballad, &after(Some(6))), Some(Out::Ballad), "too soon");
+        let both = [next.clone(), ballad.clone()];
+        let list = shortlist(&both, &after(Some(9)), 8);
+        assert_eq!(list[0].id, ballad.id);
+        let asked = HashMap::from([(ballad.id.clone(), 1.0)]);
+        let m = Moment {
+            requests: &asked,
+            ..after(None)
+        };
+        assert_eq!(out(&ballad, &m), None, "asked for");
     }
 
     /// **A high-priority song leads its neighbours, but not the walk**: it

@@ -13,8 +13,7 @@ use super::songs::Flavour;
 
 /// How many songs in a row of one colour make a change welcome.
 pub const RUN: usize = 3;
-/// The least a change drives a floor: under it a song is a ballad, which
-/// empties one.
+/// The least a change drives a floor: under it a song empties one.
 const DRIVES: f32 = 0.6;
 /// What another change to the same colour as the last loses.
 const SAME_AGAIN: f32 = 0.3;
@@ -26,6 +25,8 @@ const FAR: u32 = 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Colour {
     VPop,
+    /// A slow song, which the calm hours take in turn ([`super::ballads`]).
+    Ballad,
     Rnb,
     Pop,
     /// House, dance and trance.
@@ -36,6 +37,7 @@ impl Colour {
     pub fn of(t: &Ranked) -> Colour {
         match (t.flavour, t.stage.as_str()) {
             (Some(Flavour::VPop), _) => Colour::VPop,
+            (Some(Flavour::Ballad), _) => Colour::Ballad,
             (None, "r&b / soul" | "hip hop") => Colour::Rnb,
             (None, "pop / disco") => Colour::Pop,
             (None, _) => Colour::Club,
@@ -45,6 +47,7 @@ impl Colour {
     pub fn name(self) -> &'static str {
         match self {
             Colour::VPop => "V-pop",
+            Colour::Ballad => "ballads",
             Colour::Rnb => "R&B and hip hop",
             Colour::Pop => "pop",
             Colour::Club => "club music",
@@ -86,11 +89,13 @@ impl Spice {
 
     /// How welcome `t` is as a change, `0..=1`: more with every song the run
     /// has gone on. Club music is what the night walks through, never a
-    /// change from it, and nor is a song that does not drive a floor.
+    /// change from it, and nor is a song that does not drive a floor, a
+    /// ballad least of all.
     pub fn welcome(&self, t: &Ranked) -> f32 {
         let colour = Colour::of(t);
         let drives = t.energy.is_some_and(|e| e >= DRIVES);
-        if self.run < RUN || colour == self.of || colour == Colour::Club || !drives {
+        let never = matches!(colour, Colour::Club | Colour::Ballad);
+        if self.run < RUN || colour == self.of || never || !drives {
             return 0.0;
         }
         let due = match self.run - RUN {
@@ -105,11 +110,16 @@ impl Spice {
 
 /// Where the night stands in the ranking after `played`: the last song's
 /// rank, but for one of another colour far off the walk, which it goes on
-/// past. Two such in a row are no change but the night gone elsewhere.
+/// past. Two such in a row are no change but the night gone elsewhere. A
+/// ballad, ranked at the bottom, never says where the night is while anything
+/// else does.
 pub fn stands(r: &Ranking, played: &[u32]) -> Option<u32> {
     let mut at: Option<u32> = None;
     let mut strayed = false;
     for &x in played {
+        if at.is_some() && r.get(x).is_some_and(Ranked::ballad) {
+            continue;
+        }
         let off = at.is_some_and(|a| {
             let colour = |rank| r.get(rank).map(Colour::of);
             x.abs_diff(a) > FAR && colour(x) != colour(a) && colour(x) != Some(Colour::Club)
@@ -170,5 +180,8 @@ mod tests {
         assert_eq!(stands(&r, &[400, 402, 52, 404]), Some(404));
         assert_eq!(stands(&r, &[400, 402, 52, 60]), Some(60));
         assert_eq!(stands(&r, &[100, 113]), Some(113), "near is the walk");
+        let ballad = rank(&r, "Nothing Compares 2 U");
+        assert_eq!(stands(&r, &[21, ballad]), Some(21), "a ballad is not");
+        assert_eq!(stands(&r, &[ballad]), Some(ballad));
     }
 }

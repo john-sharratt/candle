@@ -123,6 +123,7 @@ use zenj::midi::{ports, service, Map, Message, Out, Reading, Sink};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::next::{self, Next, Source};
+use zenj::ntp;
 use zenj::oauth::{login, Account};
 use zenj::page::api::router as page_routes;
 use zenj::page::{Page, Parts};
@@ -2604,6 +2605,8 @@ async fn serve(
     // The house's stereo: held for the decks while someone is connected to
     // the decks' terminal, asked over the bus.
     let stereo_said: Arc<ArcSwap<Option<String>>> = Arc::new(ArcSwap::from_pointee(None));
+    // The countdown and the midnight drop go by the true time.
+    ntp::keep();
     // The set as put on for the whole house, as a `zenj` before this one
     // left it (§14.2).
     let set_file = config.state.join("set.json");

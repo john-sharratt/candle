@@ -1,6 +1,6 @@
 //! The party walking the night's ranking, *NYE Ascent* (`docs/zenj.md`
-//! §5.2), on the simulated rekordbox: the shortlist led by the pace from the
-//! doors, the midnight track the biggest anthem at the trance end, and — in
+//! §5.2), on the simulated rekordbox: the shortlist led by the pace all
+//! day, the midnight track the biggest anthem at the trance end, and — in
 //! the nights marked `#[ignore]`, which need the gateway and ZenJ's service
 //! key — every pick asked of the real Zen over its knowledge base, answered
 //! in the schema's one form, inside the deadline, its answer reaching the
@@ -144,9 +144,9 @@ fn the_party_walks_the_ranking() {
     );
 }
 
-/// **New Year's Eve on a library and its ranking together**: the afternoon
-/// is the library's R&B in the background, and from the doors the party
-/// walks the ranking — no track it does not hold — to the set's end, clean.
+/// **New Year's Eve on a library and its ranking together**: from the
+/// afternoon on, the night walks the ranking — no track it does not hold —
+/// to the set's end, clean.
 #[test]
 fn the_afternoon_then_the_ranking_to_the_end() {
     let r = ranking();
@@ -164,14 +164,10 @@ fn the_afternoon_then_the_ranking_to_the_end() {
     println!("{line}");
     assert!(o.played.len() >= 13 * 8, "too few tracks:\n{}", set(&o));
     assert_clean(&o);
-    let after_doors: Vec<Option<u32>> = ranks(&o, &lib, &r)
-        .into_iter()
-        .filter(|(t, _)| *t >= at(20, 10, 0))
-        .map(|(_, x)| x)
-        .collect();
+    // The first is opened by hand, from anywhere in the library.
     assert!(
-        after_doors.iter().all(Option::is_some),
-        "an unranked track after the doors:\n{line}"
+        ranks(&o, &lib, &r).iter().skip(1).all(|(_, x)| x.is_some()),
+        "an unranked track:\n{line}"
     );
 }
 

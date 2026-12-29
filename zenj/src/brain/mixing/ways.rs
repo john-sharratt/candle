@@ -14,7 +14,7 @@ use crate::brain::heart::heart;
 use crate::brain::method::traits::{bass, first_drop, four_bars};
 use crate::brain::method::Offer;
 use crate::brain::transition::{
-    begins_from, hush, keys_together, leaves_from, played, tempo_gap, Enter, Lay, Pair, LATEST_MS,
+    begins_from, hush, keys_together, leaves_from, played, tempo_gap, Enter, Lay, Pair,
     TEMPO_RIDE,
 };
 use crate::music::{PhraseKind, Profile};
@@ -193,14 +193,14 @@ fn alike(a: &Way, b: &Way) -> f32 {
         + same(x.len - x.swap == y.len - y.swap, 0.5)
 }
 
-/// Where the playing song may give way, in its beats, once it has played its
-/// two minutes and before it has played on too long: a phrase's start that is
+/// Where the playing song may give way, in its beats, once it has been
+/// heard and before it has played on too long: a phrase's start that is
 /// no chorus's, or four bars into one with nobody singing. With none, the first
 /// after that.
 fn exits(pair: &Pair<'_>) -> Vec<u32> {
     let t = pair.from;
-    let from = leaves_from(t, pair.entered);
-    let late = played(t, pair.entered, LATEST_MS).max(from + f64::from(FOUR_BARS));
+    let from = leaves_from(t, pair.entered, pair.stay());
+    let late = played(t, pair.entered, pair.stay().latest()).max(from + f64::from(FOUR_BARS));
     let quiet = |b: u32| !(b..b + FOUR_BARS).any(|x| t.sound.sings(x));
     let suits = |b: &u32| {
         let p = t.phrases.iter().find(|p| (p.start..p.end).contains(b));
@@ -386,7 +386,7 @@ pub fn within(t: &Profile, from: u32, to: u32) -> impl Iterator<Item = &crate::m
 mod tests {
     use super::*;
     use crate::brain::method::fixture::dropper;
-    use crate::brain::transition::HEARD_MS;
+    use crate::brain::stay::HEARD_MS;
 
     /// `a` at 128 BPM, sung on beats 96 to 288, its choruses at 96 and 320; `b`
     /// the same song, sung from beat 64.

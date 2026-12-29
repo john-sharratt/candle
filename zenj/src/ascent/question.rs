@@ -15,8 +15,9 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 
+use super::ballads::Ballads;
 use super::pace::{minutes, pace};
-use super::ranking::{artists_of, Ranking};
+use super::ranking::{artists_of, Ranked, Ranking};
 use super::saved::{saved, sets, SAVED_UNTIL};
 use super::songs::{names, Priority};
 use super::spice::{Colour, Spice};
@@ -246,7 +247,15 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             "That is {run} high-energy tracks ({RUN_HIGH:.2} or more) in a row."
         );
     }
-    if s.candidates.iter().any(|c| c.change) {
+    let ballad = |c: &Candidate| r.get(c.rank).is_some_and(Ranked::ballad);
+    if s.candidates.iter().any(|c| c.change && ballad(c)) {
+        let _ = writeln!(
+            u,
+            "It is {} tracks since a ballad. One is welcome now: the shortlist says which track is one.",
+            Ballads::after(r, s.played).since
+        );
+    }
+    if s.candidates.iter().any(|c| c.change && !ballad(c)) {
         if let Some(sp) = Spice::after(r, s.played) {
             let before = match sp.before {
                 Some(c) => format!("; before them came {}", c.name()),
@@ -336,6 +345,9 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
             d => off.signum() == d,
         };
         let on = match (off, r.get(c.rank).filter(|_| c.change)) {
+            (_, Some(t)) if t.ballad() => {
+                format!("a ballad, after which the night goes on from #{here}")
+            }
             (_, Some(t)) => format!(
                 "a change of colour to {}, after which the night goes on from #{here}",
                 Colour::of(t).name()
@@ -544,6 +556,36 @@ Midnight is 35 min away: any other time said earlier is past.
         let said = ask(&r, &after).user;
         assert!(said.contains("The night is at #412;"), "{said}");
         assert!(said.contains("Playing: Justin Timberlake"), "{said}");
+    }
+
+    /// **A ballad is said to be welcome, and which track is one.**
+    #[test]
+    fn a_ballad_is_said() {
+        let r = nye();
+        let slow = r.tracks().iter().find(|t| t.ballad()).unwrap().rank;
+        let mut c = cands(&r, 60, &[slow, 61]);
+        c[0].change = true;
+        let scene = Scene {
+            clock: (17, 0),
+            here: 60,
+            stands: 60,
+            history: &[57, 58, 59],
+            played: &[52, 53, 54, 55, 56, 57, 58, 59, 60],
+            notes: &[],
+            promises: &[],
+            room: &[],
+            candidates: &c,
+        };
+        let said = ask(&r, &scene).user;
+        assert!(
+            said.contains("It is 9 tracks since a ballad. One is welcome now:"),
+            "{said}"
+        );
+        assert!(
+            said.contains(", a ballad, after which the night goes on from #60"),
+            "{said}"
+        );
+        assert!(!said.contains("A change of colour is due"), "{said}");
     }
 
     /// **A candidate says which version plays**, when it is not the one the

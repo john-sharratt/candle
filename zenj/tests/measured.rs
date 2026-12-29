@@ -15,8 +15,9 @@ use zenj::brain::heart::heart;
 use zenj::brain::method::bars::Bars;
 use zenj::brain::method::SPECIAL;
 use zenj::brain::opening::begins;
+use zenj::brain::stay::{Stay, HEART_MS};
 use zenj::brain::transition::{
-    early_out, plan, tempo_gap, Pair, HEART_MS, LAY_IN, TEMPO_BLEND, TEMPO_RIDE,
+    early_out, plan, tempo_gap, Pair, LAY_IN, TEMPO_BLEND, TEMPO_RIDE,
 };
 use zenj::control::{Band, Knob};
 use zenj::music::{Profile, TrackId};
@@ -334,7 +335,7 @@ fn a_long_mix_is_heard_for_its_song() {
             long += 1;
             sooner += usize::from(entry(t, 64, 0.5).at > 0);
         }
-        if let Some(left) = early_out(t, 0.0, 0) {
+        if let Some(left) = early_out(t, 0.0, 0, Stay::HEIGHT) {
             let counted = (opening - 15_000.0).clamp(0.0, 90_000.0);
             let left = f64::from(left) * beat;
             assert!(left >= counted + 120_000.0 - beat, "{}", t.title);
@@ -356,7 +357,7 @@ fn a_long_mix_plays_its_middle() {
         let Some(h) = heart(t) else { continue };
         let e = entry(t, 96, 0.7);
         let alone = e.plays(96);
-        let out = early_out(t, f64::from(alone), e.at).unwrap_or(t.beats());
+        let out = early_out(t, f64::from(alone), e.at, Stay::HEIGHT).unwrap_or(t.beats());
         let ms = |b: u32| f64::from(b) * t.grid.ms_per_beat();
         let heard = ms(out - alone);
         n += 1;
@@ -400,7 +401,7 @@ fn a_song_is_left_early_for_one_it_meets_half_way() {
         let p = mix(from, to);
         assert!(p.style.lays(), "{title}: {}", p.why);
         // The next is under it 16 bars before it gives way.
-        let out = early_out(from, 64.0, 0).map(|b| f64::from(b - LAY_IN));
+        let out = early_out(from, 64.0, 0, Stay::HEIGHT).map(|b| f64::from(b - LAY_IN));
         assert_eq!(Some(p.start), out, "{title}");
         let ms = p.start * from.grid.ms_per_beat();
         assert!(p.start < outro && ms < HEART_MS, "{title}: {ms}");

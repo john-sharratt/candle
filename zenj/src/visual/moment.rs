@@ -20,6 +20,15 @@ const UNKNOWN: f32 = 0.5;
 const HELD_BACK: f32 = 0.55;
 /// How hard a high point hits for it to be shown as hard as it does.
 const HITS: f32 = 0.75;
+/// The energy of a track up to which it is all gentle, and from which it
+/// drives as a peak hour's does.
+const GENTLE: f32 = 0.4;
+const DRIVING: f32 = 0.8;
+/// How much drive a track needs for its high point to be shown as one: a soft
+/// song's chorus is its own height, and no drop.
+const DROPS: f32 = 0.75;
+/// The share of a section's strength shown of a track with no drive.
+const SOFT: f32 = 0.5;
 /// The energy from which a track with no phrases is all chorus.
 const LOUD: f32 = 0.6;
 
@@ -77,6 +86,9 @@ pub struct Moment {
     pub strength: f32,
     /// Whether it is the track's high point.
     pub high: bool,
+    /// How hard the whole track drives, `0..=1`: a section's strength is
+    /// against its own track's others, this against the night's.
+    pub drive: f32,
     /// Beats since the section began, and until it ends: without end when
     /// that is not known.
     pub into: f64,
@@ -86,19 +98,20 @@ pub struct Moment {
 }
 
 impl Moment {
-    /// Whether this is what the fiercest scenes are kept for: a track's high
-    /// point, and one that hits.
+    /// Whether this is what the fiercest scenes are kept for: the high point
+    /// of a track that drives, and one that hits.
     pub fn fierce(&self) -> bool {
-        self.high && self.strength >= HITS
+        self.high && self.strength >= HITS && self.drive >= DROPS
     }
 
     /// How hard it is shown, `0..=1`: as hard as it hits at a high point, and
-    /// held back everywhere else, however loud, so there is somewhere to go.
+    /// held back everywhere else, however loud, so there is somewhere to go,
+    /// and the more so the gentler the track.
     pub fn shown(&self) -> f32 {
         let s = self.strength.clamp(0.0, 1.0);
         match self.fierce() {
             true => s,
-            false => s * HELD_BACK,
+            false => s * HELD_BACK * (SOFT + (1.0 - SOFT) * self.drive),
         }
     }
 }
@@ -113,6 +126,9 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
         kind,
         strength,
         high: false,
+        drive: playing.map_or(UNKNOWN, |p| {
+            ((p.feel.energy - GENTLE) / (DRIVING - GENTLE)).clamp(0.0, 1.0)
+        }),
         into: beat.max(0.0),
         left: f64::INFINITY,
         palette: None,
@@ -180,6 +196,26 @@ mod tests {
         assert_eq!((before.section, before.into), (0, 0.0));
         let after = moment(Some(&playing(&p)), 300.0);
         assert_eq!((after.section, after.into, after.left), (5, 32.0, 0.0));
+    }
+
+    /// **A soft song's chorus is no drop**: as strong and as high as a dance
+    /// track's, it is shown at half and is not fierce.
+    #[test]
+    fn a_soft_songs_chorus_is_no_drop() {
+        let of = |energy: f32| {
+            let m = moment(Some(&playing(&club("a", 128.0, "8A", energy))), 70.5);
+            Moment {
+                strength: 0.9,
+                high: true,
+                ..m
+            }
+        };
+        let (soft, hard) = (of(0.4), of(0.8));
+        assert_eq!((soft.drive, hard.drive), (0.0, 1.0));
+        assert_eq!((soft.fierce(), hard.fierce()), (false, true));
+        assert!((soft.shown() - 0.2475).abs() < 1e-6, "{}", soft.shown());
+        assert_eq!(hard.shown(), 0.9);
+        assert_eq!([of(0.6), of(0.72)].map(|m| m.fierce()), [false, true]);
     }
 
     /// **Music nobody has mapped is one section without end**, as hard as its

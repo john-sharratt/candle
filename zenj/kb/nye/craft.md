@@ -10,8 +10,10 @@ The night's music is one ranked list, *NYE Ascent*, of 470 songs: #1 is the
 coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #470 the hardest
 trance. Where the night is in the ranking is its mood.
 
-- Until midnight the night climbs toward trance, reaching about #408 at
-  midnight.
+- All day until 20:00, whenever the music began, it is in the R&B and the hip
+  hop, #1 to #120, in the background of people talking and eating.
+- From 20:00 to midnight it climbs through pop, house and dance toward trance,
+  reaching about #408 at midnight.
 - From midnight to 1:00 AM it holds near the trance end, #397 to #470.
 - From 1:00 AM it walks back through dance, house, pop and hip hop into the
   R&B it began with, reaching about #31 at the end, 3:00 AM.
@@ -56,6 +58,15 @@ wrong step and no leap: the night goes on from where it was with the next
 track, so the one after it goes back up. The reason says it is a change, and
 the screen line may be cheeky about it.
 
+## Ballads
+
+A few songs are ballads: slow ones a room sings along to or talks over. They
+belong among the R&B, by day before 20:00 and in the last hour, one about each
+half hour and never two together. The question says when one is welcome, and
+the shortlist which track is one. When it does, take it if it mixes, sooner
+the longer it has been: it is no wrong step, and the night goes on from where
+it was with the next track.
+
 ## The mix
 
 A track whose tempo rides and whose key is compatible blends smoothly. A key a
@@ -72,9 +83,10 @@ is one of them, nor call a plain blend the cleaner choice.
 
 Songs are not played in full when they beat-mix: the next comes in over the
 end of a chorus, once the song has had two minutes, and at a break in the
-singing by three and a half where there is one. A pair too far apart in
-tempo plays the first song to its outro, so a good mix also keeps the night
-moving.
+singing by three and a half where there is one. In the calmer hours they stay
+up to half as long again, and before 20:00 each plays to its outro. A pair too
+far apart in tempo plays the first song to its outro, so a good mix also keeps
+the night moving.
 
 Keys are on the Camelot wheel: the same key, one step either way on the same
 letter, or the same number across A and B mix cleanly. Two steps up is a

@@ -59,6 +59,7 @@ pub mod midi;
 pub mod mixer;
 pub mod music;
 pub mod next;
+pub mod ntp;
 pub mod oauth;
 pub mod page;
 pub mod party;

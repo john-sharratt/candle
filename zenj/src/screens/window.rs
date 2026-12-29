@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, TimeDelta};
 
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
@@ -584,7 +584,9 @@ impl Screens {
         };
         let live = self.shared.live.load_full();
         let now = clock::now();
-        let ov = overlay(&live, now, self.shared.midnight);
+        // Said as it is when the screen shows it: a television is late.
+        let late = TimeDelta::microseconds((self.screens[i].1.latency_ms * 1_000.0) as i64);
+        let ov = overlay(&live, now + late, self.shared.midnight);
         let (read, mixer) = (self.shared.snapshot.load(), self.shared.mixer.load());
         let snap = mixer.led(&read);
         let instant = Instant::now();

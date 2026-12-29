@@ -34,6 +34,10 @@ pub enum Flavour {
     /// Vietnamese pop, whatever stage its remix belongs in.
     #[serde(rename = "v-pop")]
     VPop,
+    /// A slow song, whatever stage it is ranked in: it comes among the R&B
+    /// of a calm hour, one at a time ([`super::ballads`]).
+    #[serde(rename = "ballad")]
+    Ballad,
 }
 
 /// One song's line.

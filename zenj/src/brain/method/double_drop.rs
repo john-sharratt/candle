@@ -5,7 +5,7 @@
 use super::traits::{both_sing, chorus_len, choruses, first_drop, on_phrase, punch};
 use super::Offer;
 use crate::brain::transition::{
-    at, drops_from, keys_together, played, ramp, set, Enter, Lay, Pair, HIGH_OUT, LATEST_MS, LEAD,
+    at, drops_from, keys_together, played, ramp, set, Enter, Lay, Pair, HIGH_OUT, LEAD,
     MID_OUT,
 };
 use crate::control::{Band, Knob};
@@ -30,8 +30,8 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
         return None;
     }
     let (into, lands) = first_drop(b).filter(|(d, _)| chorus_len(b, *d) >= HELD)?;
-    let soonest = drops_from(a, pair.entered);
-    let latest = played(a, pair.entered, LATEST_MS).max(soonest);
+    let soonest = drops_from(a, pair.entered, pair.stay());
+    let latest = played(a, pair.entered, pair.stay().latest()).max(soonest);
     let mut best: Option<Offer> = None;
     for drop in choruses(a) {
         let timely = (soonest..=latest).contains(&f64::from(drop));

@@ -3,7 +3,7 @@
 
 use super::traits::{choruses, first_drop, punch};
 use super::{Offer, UNHEARD};
-use crate::brain::transition::{at, drops_from, played, set, Enter, Lay, Pair, LATEST_MS, LEAD};
+use crate::brain::transition::{at, drops_from, played, set, Enter, Lay, Pair, LEAD};
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
 
@@ -23,9 +23,9 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
         return None;
     }
     let (into, lands) = first_drop(b)?;
-    let high = drops_from(a, pair.entered);
+    let high = drops_from(a, pair.entered, pair.stay());
     let soonest = high.max(pair.now + LEAD);
-    let latest = played(a, pair.entered, LATEST_MS).max(high);
+    let latest = played(a, pair.entered, pair.stay().latest()).max(high);
     let (start, due) = choruses(a)
         .filter(|&d| (soonest..=latest).contains(&f64::from(d)) && d.is_multiple_of(4))
         .filter_map(|d| Some((d, punch(a, d)?)))

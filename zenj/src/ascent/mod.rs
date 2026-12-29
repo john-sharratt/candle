@@ -16,6 +16,7 @@
 //! The question is pure and tested to the character.
 
 pub mod agree;
+pub mod ballads;
 pub mod card;
 pub mod fit;
 pub mod heard;
@@ -32,8 +33,9 @@ pub mod songs;
 pub mod spice;
 pub mod studied;
 
+pub use ballads::Ballads;
 pub use card::Voice;
-pub use pace::{pace, Pace};
+pub use pace::{due, pace, Pace};
 pub use pick::{read, Picked};
 pub use question::{ask, Candidate, Promise, Question, Scene};
 pub use ranking::{Ranked, Ranking};

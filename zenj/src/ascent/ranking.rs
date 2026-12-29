@@ -50,9 +50,14 @@ pub struct Ranked {
 }
 
 impl Ranked {
-    /// Whether it is R&B or hip hop.
+    /// Whether it is R&B or hip hop; a ballad is neither, wherever it is
+    /// ranked.
     pub fn urban(&self) -> bool {
-        matches!(self.stage.as_str(), "r&b / soul" | "hip hop")
+        !self.ballad() && matches!(self.stage.as_str(), "r&b / soul" | "hip hop")
+    }
+
+    pub fn ballad(&self) -> bool {
+        self.flavour == Some(Flavour::Ballad)
     }
 }
 
@@ -393,6 +398,7 @@ mod tests {
             *r.shape(),
             Shape {
                 top: 443,
+                doors: 112,
                 midnight: 381,
                 peak_lo: 370,
                 end: 28,

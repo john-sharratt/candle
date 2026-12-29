@@ -1,5 +1,6 @@
-//! The night's clock (`docs/zenj.md` §5.6): the wall clock, or in a rehearsal
-//! the wall clock moved so that the night's own hours pass now. Everything
+//! The night's clock (`docs/zenj.md` §5.6): the true time ([`crate::ntp`]), or
+//! in a rehearsal that time moved so that the night's own hours pass now.
+//! Everything
 //! the night reads the time for — the curve, the pace, the doors, midnight,
 //! the countdown, the events' times — reads it here; what belongs to the
 //! house, the stereo's plan, reads the wall. A restart ends a rehearsal.
@@ -7,6 +8,8 @@
 use std::sync::{Mutex, MutexGuard};
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeDelta, TimeZone};
+
+use crate::ntp;
 
 /// A rehearsal under way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,13 +28,13 @@ fn held() -> MutexGuard<'static, Option<Rehearsal>> {
 
 /// The night's time now.
 pub fn now() -> DateTime<Local> {
-    let wall = Local::now();
+    let wall = ntp::now();
     held().map_or(wall, |r| wall + r.ahead)
 }
 
 /// Rehearse from `from`: the night's clock stands there now and runs on.
 pub fn rehearse(from: DateTime<Local>) {
-    let began = Local::now();
+    let began = ntp::now();
     *held() = Some(Rehearsal {
         ahead: from - began,
         began,
@@ -69,7 +72,7 @@ impl Rehearsal {
 pub fn again() -> Option<DateTime<Local>> {
     let mut held = held();
     let r = held.as_mut()?;
-    *r = r.again(Local::now());
+    *r = r.again(ntp::now());
     Some(r.from())
 }
 

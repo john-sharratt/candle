@@ -5,7 +5,7 @@
 use super::traits::{bass, chorus_len, choruses, four_bars};
 use super::{Offer, UNHEARD};
 use crate::brain::transition::{
-    at, played, set, tempo_gap, Enter, Lay, Pair, HEARD_MS, LEAD, LONGEST_MS, TEMPO_BLEND,
+    at, played, set, tempo_gap, Enter, Lay, Pair, LEAD, TEMPO_BLEND,
 };
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
@@ -21,8 +21,8 @@ pub fn offer(pair: &Pair<'_>) -> Option<Offer> {
     if !pair.early || !pair.urban || gap > TEMPO_BLEND {
         return None;
     }
-    let soonest = played(a, pair.entered, HEARD_MS).max(pair.now + LEAD);
-    let latest = played(a, pair.entered, LONGEST_MS);
+    let soonest = played(a, pair.entered, pair.stay().heard()).max(pair.now + LEAD);
+    let latest = played(a, pair.entered, pair.stay().longest());
     // The first phrase past its hook, or four bars into one, that no line
     // runs on into.
     let hook = choruses(a).next().map(|c| c + chorus_len(a, c))?;

@@ -172,6 +172,7 @@ mod tests {
             kind,
             strength,
             high: kind == PhraseKind::Chorus,
+            drive: 1.0,
             into: 0.0,
             left: 32.0,
             palette: Some(Palette {

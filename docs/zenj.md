@@ -486,9 +486,26 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   the minutes (1.5 to 2 s in a rehearsal on the decks). At midnight the events say how far off it the
   drop landed. With no phrase of the playing track left to start on, the plan is the
   pair's own and says the drop cannot land.
-- **The afternoon.** Before the doors the night is ambience (`ambience` in `zenj.yaml`: R&B from
-  14:00, at fader 0.4, until 20:00): the shortlist keeps to its tags, and each incoming comes in at
-  the level of the hour its blend starts in, so the blend that opens the party brings it in at full.
+- **The day.** Until the doors, 20:00, the night is in the background (`ambience` in `zenj.yaml`,
+  fader 0.4): each incoming comes in at the level of the hour its blend starts in, so the blend that
+  opens the party brings it in at full. It walks the ranking as the party does, from the first R&B to
+  the last hip hop at the doors (`Shape::doors`), Zen asked for every pick, and its songs play to
+  their outros. The ambience's tags say what a night with no ranking plays then.
+- **No start.** The night has no time it begins at. When nothing has played, or no song has come on
+  air for 30 minutes (`night::LONG_STOP`), the night's place in the ranking is the clock's
+  (`pace::due`): the first song up to 14:00, the end of the hip hop at 20:00, midnight's rank at
+  midnight, and home by 3:00, evenly between. So music begun early, late or again after a long stop
+  goes on from the hour it is. Begun in the morning, the R&B and hip hop last until the evening at a
+  song every four minutes, the pop after them, and house or later only when nothing else is left, and a song heard 12 hours before may be played again
+  (`night::FORGOTTEN`).
+- **How long a song stays** (`brain/stay.rs`): two minutes at the least and three and a half as a
+  rule at the night's height; half as long again where the curve is at 0.5 or under, and evenly
+  between up to 0.7. So an extended mix plays most of itself early and late in the night.
+- **Ballads** (`ascent/ballads.rs`). A song `songs.yaml` gives the flavour `ballad` is no R&B,
+  whatever its stage: it is never cut quickly, and it never says where the night is. One is offered
+  only before the doors and in the last hour, once seven other songs have played since the last,
+  about each half hour; it must ride at the tempo until ten have. At any other time one is out,
+  unless somebody asks for it.
 - **The end.** Over a track that lasts to `end` (03:00) no next is chosen; that last track rings out (`Command::Last`) and
   the watchdog lets it.
 - **Moments** John or Yen ask for ("Yen's song at 22:30").
@@ -737,6 +754,12 @@ The simulated night plays one through (`zenj/tests/play_through.rs`): four rows 
 each on air in order, each a mix, nothing chosen after.
 
 ### 5.6 A rehearsal
+
+**The true time.** The night's clock (`clock.rs`), which the countdown, the lights and the midnight drop go
+by, is told by public NTP servers (`ntp.rs`): three are asked every five minutes, the middle answer
+taken when two agree within 100 ms and none is over ten minutes off. It is carried on by the machine's
+steady counter, so Windows setting its own clock in between moves nothing. With no answer for an hour it is
+the system's clock. A television draws the countdown early by its `latency_ms`.
 
 `zenj_hands` with `rehearse_from` (`HH:MM` of the night) plays the night before its date, for real:
 the same decks, songs, choices and plans. ZenJ's clock (`zenj::clock`) is set to that hour of the
@@ -1561,6 +1584,12 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   fade over one to four beats. A scene is up two bars at least, so a deck jumping about does not
   flicker the screen, but where a chorus comes in. A track keeps its scenes: its second chorus comes
   back to what its first showed. No scene of the last 400 is shown for another track.
+- **A soft song is shown softly** (`Moment::drive`). How hard a section hits is said against the rest
+  of its own song, so the chorus of a ballad is as strong as a drop. How hard the whole song drives,
+  from its energy — none at 0.4 and under, all of it from 0.8 — says how it is shown: only a song at
+  0.7 or more has a high point with the fierce scenes; under 0.6 nothing is cut to, and every fade is
+  over two bars or four; and with no drive a scene is up 16 bars, 8 into a chorus, through as many
+  sections as that takes.
 - **The visual feed** (`zenj/src/visual/`) is made from the decks, not from sound, so it is there with
   the stereo off. Every playing track's low, mid and high come beat by beat from rekordbox's own
   waveform of it (§5.3), at the deck's beat, through the mixer as it stands: the faders and the

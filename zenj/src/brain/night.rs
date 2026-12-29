@@ -27,10 +27,11 @@ use super::mixing::Sheets;
 use super::shortlist::{
     shortlist, Moment, Paced, Scored, ARTIST_GAP, SHORTLIST, TEMPO_MAX, W_TRICK,
 };
+use super::stay::Stay;
 use super::transition::{early_out, tempo_gap, Pair, LAY_IN, LEAD};
 use crate::ascent::pace::minutes;
 use crate::ascent::saved::saved;
-use crate::ascent::{pace, stands, Ranked, Ranking, Spice};
+use crate::ascent::{due, pace, stands, Ballads, Ranked, Ranking, Spice};
 use crate::deck::players::Song;
 use crate::deck::Snapshot;
 use crate::library::matching::{normal, same_song};
@@ -91,6 +92,14 @@ fn starts_for(t: &Profile, midnight: DateTime<Local>) -> DateTime<Local> {
 
 /// How long either side of midnight the night takes no change of colour.
 const SPICE_STOPS: Duration = Duration::minutes(15);
+/// How long with no song coming on air is a long stop: the music that follows
+/// begins where the clock says, not where the night was left.
+const LONG_STOP: Duration = Duration::minutes(30);
+/// How long after it was heard a song may be played again: a day of music
+/// begun in the morning is longer than the songs before the doors last.
+const FORGOTTEN: Duration = Duration::hours(12);
+/// How long before the night's end ballads are let in again.
+const WINDING_DOWN: Duration = Duration::minutes(60);
 /// How long before its end it takes none: a change holds the walk where it
 /// is, and the last of it is the way back to the music it opened with.
 const LAST_WALK: Duration = Duration::minutes(45);
@@ -332,7 +341,8 @@ impl Night {
             return None;
         }
         self.on_air = Some((d.number, track.clone()));
-        if self.played_set.insert(track.clone()) {
+        if !self.recent(now).any(|t| *t == track) {
+            self.played_set.insert(track.clone());
             self.played.push((track.clone(), now));
             let requested = self.requested_ids.contains(&track);
             if let Some(p) = self.library.get(&track).cloned() {
@@ -443,7 +453,8 @@ impl Night {
         // With its voice, as the plan will have it, so both leave it at once.
         let t = self.voiced(self.playing()?.clone());
         let beat = t.grid.beat_at(d.position_ms);
-        let out = early_out(&t, beat + LEAD, self.entered_at(&t));
+        let stay = Stay::at(self.curve.target(now));
+        let out = early_out(&t, beat + LEAD, self.entered_at(&t), stay);
         match out.filter(|_| self.leaves_early(now)) {
             Some(out) => {
                 let comes_in = (f64::from(out) - f64::from(LAY_IN)).max(beat + LEAD);
@@ -472,24 +483,58 @@ impl Night {
     /// would be by then.
     pub fn want(&self, when: DateTime<Local>) -> Option<u32> {
         let r = self.ranking.as_deref()?;
-        if when < self.ambience.until {
-            return None;
-        }
-        let played = self.walked(r);
-        let here = stands(r, &played).unwrap_or_else(|| self.due_rank(when, r.shape().midnight));
-        let done: HashSet<u32> = played.into_iter().chain([here]).collect();
+        let here = self.stands_at(r, when);
+        let done: HashSet<u32> = played_ranks(self, r, when)
+            .into_iter()
+            .chain([here])
+            .collect();
         let now = minutes(when.hour(), when.minute());
         Some(pace(now, here, &done, r.shape()).want)
     }
 
-    /// The ranks played so far in order, the playing one last.
-    fn walked(&self, r: &Ranking) -> Vec<u32> {
-        let mut out = played_ranks(self, r);
-        if let Some(here) = self.playing().and_then(|p| r.rank_of(p)) {
-            out.retain(|x| *x != here);
-            out.push(here);
+    /// The rank the night is at, at `when`: where what has played since the
+    /// music last began leaves it ([`stands`]), or, with nothing played since,
+    /// where the clock says ([`due`]).
+    pub fn stands_at(&self, r: &Ranking, when: DateTime<Local>) -> u32 {
+        let clock = || due(minutes(when.hour(), when.minute()), r.shape());
+        stands(r, &self.sitting(r, when)).unwrap_or_else(clock)
+    }
+
+    /// The ranks played since the music last began, in order: since the last
+    /// time no song came on air for [`LONG_STOP`].
+    fn sitting(&self, r: &Ranking, when: DateTime<Local>) -> Vec<u32> {
+        let mut next = when;
+        let mut out = Vec::new();
+        for (id, at) in self.played.iter().rev() {
+            if next - *at >= LONG_STOP {
+                break;
+            }
+            next = *at;
+            out.extend(self.library.get(id).and_then(|p| r.rank_of(p)));
         }
+        out.reverse();
         out
+    }
+
+    /// Whether `at` is one of the calm hours a ballad may come in: before the
+    /// doors, or on the last of the way home.
+    fn calm(&self, at: DateTime<Local>) -> bool {
+        self.ambience.holds(at) || at >= self.end - WINDING_DOWN
+    }
+
+    /// The tracks a song may not be played again at `when` for: those heard
+    /// less than [`FORGOTTEN`] before.
+    fn lately(&self, when: DateTime<Local>) -> HashSet<TrackId> {
+        self.recent(when).cloned().collect()
+    }
+
+    /// What has played in the [`FORGOTTEN`] before `when`, in order.
+    pub fn recent(&self, when: DateTime<Local>) -> impl Iterator<Item = &TrackId> {
+        let since = when - FORGOTTEN;
+        self.played
+            .iter()
+            .filter(move |(_, at)| *at > since)
+            .map(|(id, _)| id)
     }
 
     /// How the night's colours have run, for a change of colour at `when`:
@@ -501,28 +546,15 @@ impl Night {
         if midnight.contains(&when) || when >= self.end - LAST_WALK {
             return None;
         }
-        Spice::after(r, &self.walked(r))
+        Spice::after(r, &self.sitting(r, when))
     }
 
-    /// The rank an even walk from the doors to `midnight`'s would have come to
-    /// at `when`, before the first at the doors.
-    fn due_rank(&self, when: DateTime<Local>, midnight: u32) -> u32 {
-        let doors = self.ambience.until;
-        let whole = (self.midnight - doors).num_seconds().max(1) as f64;
-        let gone = (when - doors).num_seconds() as f64;
-        ((gone / whole).clamp(0.0, 1.0) * f64::from(midnight)).round() as u32
-    }
-
-    /// Whether a track's song has played tonight under another id: another
-    /// file of it, or another mix the ranking holds at a rank of its own.
-    /// The titles heard are read once, for every track asked of.
-    fn sung(&self) -> impl Fn(&Profile) -> bool + '_ {
+    /// Whether a track's song was heard lately, at `when`, under another id:
+    /// another file of it, or another mix the ranking holds at a rank of its
+    /// own. The titles heard are read once, for every track asked of.
+    fn sung(&self, when: DateTime<Local>) -> impl Fn(&Profile) -> bool + '_ {
         let mut heard: HashMap<String, Vec<&Profile>> = HashMap::new();
-        for p in self
-            .played
-            .iter()
-            .filter_map(|(id, _)| self.library.get(id))
-        {
+        for p in self.recent(when).filter_map(|id| self.library.get(id)) {
             heard.entry(normal(&p.title)).or_default().push(p);
         }
         move |c| {
@@ -546,7 +578,8 @@ impl Night {
         ends: DateTime<Local>,
         landing: f32,
     ) -> Vec<Scored> {
-        let sung = self.sung();
+        let sung = self.sung(when);
+        let played = self.lately(when);
         let kept = self.kept_for_midnight(when);
         let saved = self.saved_anthems(when);
         let is_kept = |c: &Profile| {
@@ -590,8 +623,13 @@ impl Night {
             after: after.as_ref(),
             target: self.curve.target(when),
             falling: self.curve.target(when) < self.curve.target(when - Duration::minutes(10)),
-            tags: self.ambience.tags_at(when),
-            played: &self.played_set,
+            // A ranking says what the day plays; its tags are for a night
+            // without one.
+            tags: match self.ranking {
+                Some(_) => &[],
+                None => self.ambience.tags_at(when),
+            },
+            played: &played,
             recent_artists: &artists,
             requests: &requests,
             budget: &self.budget,
@@ -603,6 +641,12 @@ impl Night {
                 .zip(self.want(when))
                 .map(|(ranking, want)| Paced::new(ranking, want, &candidates)),
             spice: self.spice(when),
+            day: self.ambience.holds(when),
+            ballads: self
+                .ranking
+                .as_deref()
+                .filter(|_| self.calm(when))
+                .map(|r| Ballads::after(r, &self.sitting(r, when))),
             leapt,
             cut: false,
         };
@@ -745,7 +789,7 @@ impl Night {
                 .requests
                 .iter()
                 .filter_map(|q| self.library.get(&q.track));
-            let gone = played_ranks(self, r)
+            let gone = played_ranks(self, r, when)
                 .into_iter()
                 .chain(asked.filter_map(|p| r.rank_of(p)))
                 .collect();
@@ -775,7 +819,7 @@ impl Night {
         let target = self.curve.target(self.midnight);
         let next = self.next.as_ref().map(|n| &n.track);
         let walking = self.ranking.is_some();
-        let sung = self.sung();
+        let sung = self.sung(self.midnight);
         self.library
             .playable()
             .into_iter()
@@ -1141,16 +1185,50 @@ mod tests {
         }
     }
 
-    /// **A night opened late opens where it would be by then**: half way to
-    /// midnight's rank half way there from the doors, and no further.
+    /// **Music begun late, or again after a long stop, goes on from the
+    /// clock**: the night is where the hour has it, not where it was left,
+    /// though the song left on the deck is the one started again; and from
+    /// then on where the songs since have it.
     #[test]
-    fn a_night_opened_late_opens_where_it_would_be() {
-        let n = night();
-        let of = |h, m| n.due_rank(at(h, m), 250);
-        assert_eq!(
-            [of(19, 0), of(20, 0), of(22, 0), of(22, 30), of(1, 0)],
-            [0, 0, 125, 156, 250]
-        );
+    fn music_begun_again_goes_on_from_the_clock() {
+        let r = nye();
+        let shape = *r.shape();
+        let mut n = night();
+        let songs = [70, 72, 100].map(|rank| {
+            let (artists, title) = r.get(rank).unwrap().song.split_once(" – ").unwrap();
+            let mut p = analysed(&format!("r{rank}"), 100.0, "8A", 0.5);
+            p.title = title.to_string();
+            p.artists = artists.split(", ").map(str::to_string).collect();
+            p
+        });
+        n.library = Library::new(songs.to_vec());
+        let clock = |h, m| due(minutes(h, m), &shape);
+        assert_eq!(n.stands_at(&r, at(17, 0)), clock(17, 0), "begun late");
+        n.see(&on("r70", 0.0), at(15, 0));
+        n.see(&on("r72", 0.0), at(15, 4));
+        assert_eq!(n.stands_at(&r, at(15, 8)), 72);
+        assert_eq!(n.stands_at(&r, at(19, 0)), clock(19, 0), "a long stop");
+        n.see(&on("r100", 0.0), at(19, 3));
+        assert_eq!(n.stands_at(&r, at(19, 7)), 100);
+        assert_eq!(n.sitting(&r, at(19, 7)), [100]);
+    }
+
+    /// **A song heard at noon may be played again after midnight**, and is
+    /// counted again; one heard in the evening may not.
+    #[test]
+    fn a_song_long_heard_comes_again() {
+        let mut n = night();
+        n.see(&on("a", 0.0), at(12, 0));
+        n.see(&on("b", 0.0), at(20, 0));
+        let heard = |n: &Night, t: DateTime<Local>| {
+            let h = n.lately(t);
+            ["a", "b"].map(|x| h.contains(&TrackId(x.into())))
+        };
+        assert_eq!(heard(&n, at(23, 30)), [true, true]);
+        assert_eq!(heard(&n, at(0, 30)), [false, true]);
+        n.see(&on("a", 0.0), at(0, 40));
+        assert_eq!(n.played.len(), 3);
+        assert_eq!(heard(&n, at(1, 0)), [true, true]);
     }
 
     /// **A song heard tonight is not offered again under another id**: c's

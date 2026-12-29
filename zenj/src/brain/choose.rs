@@ -2,16 +2,16 @@
 //! (`ascent::question`) — the clock and the pace, the night so far, what the
 //! room said, the requests waiting, and each candidate against the playing
 //! track as the decks know them — and Zen's answer read back to a track, a
-//! reason and a line for the room. Zen is asked from the doors, once the
-//! playing track is in the ranking; before that, and when it does not
-//! answer in time, the shortlist's top entry stands.
+//! reason and a line for the room. Zen is asked once the playing track is in
+//! the ranking; before that, and when it does not answer in time, the
+//! shortlist's top entry stands.
 
 use chrono::{DateTime, Local, Timelike};
 
 use super::credits::strays;
 use super::night::Night;
 use super::shortlist::Scored;
-use crate::ascent::{ask, fit, read, stands, Candidate, Promise, Question, Ranking, Scene};
+use crate::ascent::{ask, fit, read, Candidate, Promise, Question, Ranking, Scene};
 use crate::music::TrackId;
 
 /// How many of the tracks before the playing one the question names: enough
@@ -28,23 +28,19 @@ pub struct Choice {
     pub screen: String,
 }
 
-/// The ranks of the night's tracks played so far, in order.
-pub fn played_ranks(night: &Night, r: &Ranking) -> Vec<u32> {
+/// The ranks of the night's tracks played so far, in order, but for those
+/// so long ago at `when` that they may be played again ([`Night::recent`]).
+pub fn played_ranks(night: &Night, r: &Ranking, when: DateTime<Local>) -> Vec<u32> {
     night
-        .played
-        .iter()
-        .filter_map(|(id, _)| r.rank_of(night.library.get(id)?))
+        .recent(when)
+        .filter_map(|id| r.rank_of(night.library.get(id)?))
         .collect()
 }
 
-/// The question for `list` at `now`, or why Zen is not asked: before the
-/// doors, without a ranking, or while the playing track or a candidate is
-/// not in it.
+/// The question for `list` at `now`, or why Zen is not asked: without a
+/// ranking, or while the playing track or a candidate is not in it.
 pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<Question, String> {
     let r = night.ranking.as_deref().ok_or("the night has no ranking")?;
-    if now < night.ambience.until {
-        return Err("before the doors".into());
-    }
     let playing = &night.sounding().ok_or("nothing known is playing")?;
     let here = r
         .rank_of(playing)
@@ -72,9 +68,8 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
     if candidates.is_empty() {
         return Err("the shortlist is empty".into());
     }
-    let played = played_ranks(night, r);
+    let played = played_ranks(night, r, now);
     let before: Vec<u32> = played.iter().copied().filter(|x| *x != here).collect();
-    let walked: Vec<u32> = before.iter().copied().chain([here]).collect();
     let history = &before[before.len().saturating_sub(HISTORY)..];
     let promises: Vec<Promise> = night
         .requests
@@ -107,7 +102,7 @@ pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<
         &Scene {
             clock: (now.hour(), now.minute()),
             here,
-            stands: stands(r, &walked).unwrap_or(here),
+            stands: night.stands_at(r, now),
             history,
             played: &played,
             notes: &notes,

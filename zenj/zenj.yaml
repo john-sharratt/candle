@@ -33,8 +33,9 @@ night: 2026-12-31
 midnight: 2027-01-01T00:00:00
 # The set's end: no track starts after it, the last one rings out.
 end: 2027-01-01T03:00:00
-# The afternoon (§5.1): from the set's start at 14:00 to the doors, R&B
-# for the room to talk over, every track brought in at background level.
+# The day (§5.1): whenever the music begins, until the doors it is R&B and
+# hip hop for the room to talk over, every track brought in at background
+# level. The tags are for a night with no ranking to say what plays.
 ambience:
   until: 2026-12-31T20:00:00
   tags: [r&b]
