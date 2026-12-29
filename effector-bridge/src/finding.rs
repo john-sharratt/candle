@@ -141,6 +141,15 @@ fn is_wiz(f: &Finding) -> bool {
             .any(|n| n.to_ascii_lowercase().starts_with("wiz_"))
 }
 
+/// Whether `f` is an LG webOS TV by the name it goes by: `LGwebOSTV` to the
+/// router, asleep too, and `[LG] webOS TV` awake. Not every one announces the
+/// second-screen service.
+fn is_webos(f: &Finding) -> bool {
+    f.names
+        .iter()
+        .any(|n| n.to_ascii_lowercase().contains("webos"))
+}
+
 /// Whether a device of `profile` earns its credentials by pairing before the
 /// world can work it — an LG webOS TV (accept on the screen, one client-key)
 /// and a Google TV (a six-digit code, an RSA client certificate). The others
@@ -177,7 +186,7 @@ pub fn profile_of(f: &Finding) -> &'static str {
         ANDROIDTV
     } else if said(&["googlecast", "google cast"]) {
         CAST
-    } else if said(&["webos", "lge-com", "lg smart tv"]) {
+    } else if said(&["webos", "lge-com", "lg smart tv"]) || is_webos(f) {
         WEBOS
     } else if said(&["internetgatewaydevice", "wandevice", "wanconnectiondevice"]) {
         GATEWAY
@@ -197,6 +206,29 @@ pub fn profile_of(f: &Finding) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **An LG TV is known by its name**: awake it may announce itself as a
+    /// media player and no more, and asleep only the router names it.
+    #[test]
+    fn an_lg_tv_is_known_by_its_name() {
+        let awake = Finding {
+            names: vec!["[LG] webOS TV".into(), "LGwebOSTV".into()],
+            ..with(
+                &[
+                    "urn:dial-multiscreen-org:service:dial:1",
+                    "urn:schemas-upnp-org:device:MediaRenderer:1",
+                ],
+                "LG Electronics.",
+                "LG TV",
+            )
+        };
+        assert_eq!(profile_of(&awake), WEBOS);
+        let asleep = Finding {
+            names: vec!["LGwebOSTV".into()],
+            ..Finding::default()
+        };
+        assert_eq!(profile_of(&asleep), WEBOS);
+    }
 
     fn with(services: &[&str], maker: &str, model: &str) -> Finding {
         Finding {

@@ -2052,7 +2052,8 @@ Only an admin on the page, or a person's yes in the chat, starts one, since it p
 - **After a pause one deck plays on**, the one the mixer has open; a song that was coming in is
   brought in again.
 
-**The TV is the house's**: npcd holds its pairing. How it stands comes with the house's ask on
+**The TV is the house's**: npcd holds its pairing. A survey knows it by the name it goes by, which the
+router gives while it is off too, and once paired it stays a TV whatever a later survey makes of it. How it stands comes with the house's ask on
 `dj/lights`, and what is wanted of it goes in the answer beside the lights' wish,
 `{"tv": {"do": [{"action": "launch", "app": "hdmi2"}]}}` (`npcd::authority::house_tv`). An answer
 with `tv` in it, empty or not, has the house look at the TV; with none it is not looked at. What it

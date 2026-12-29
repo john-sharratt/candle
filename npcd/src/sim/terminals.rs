@@ -12,10 +12,11 @@
 //! on the world's authority is the one every member reads.
 
 use std::collections::BTreeMap;
+use std::mem::replace;
 
 use serde::{Deserialize, Serialize};
 
-use crate::bridge::finding::{Finding, WIZ};
+use crate::bridge::finding::{workable, Finding, WIZ};
 
 /// How many surveys in a row must miss a watched handset before it is said to
 /// have left: one missed survey is a phone asleep, not a person gone out.
@@ -110,8 +111,10 @@ impl Terminals {
     /// Take in a survey of the house network: each device found is kept under
     /// its hardware address — a new one named for what it calls itself, a
     /// known one followed to its new address with its name and what was earned
-    /// for it kept — and each known one not found is counted missed. Returns
-    /// every watched handset whose standing changed.
+    /// for it kept — and each known one not found is counted missed. One a
+    /// pairing earned something for stays the kind it was paired as when a
+    /// survey, made while it slept, cannot tell what it is. Returns every
+    /// watched handset whose standing changed.
     pub fn surveyed(&mut self, found: Vec<Finding>) -> Vec<Presence> {
         let mut seen: Vec<String> = Vec::new();
         let mut changes = Vec::new();
@@ -124,7 +127,10 @@ impl Terminals {
             match self.devices.get_mut(&key) {
                 Some(known) => {
                     let was_here = known.present;
-                    known.finding = finding;
+                    let was = replace(&mut known.finding, finding);
+                    if !known.creds.is_empty() && !workable(&known.finding.profile) {
+                        known.finding.profile = was.profile;
+                    }
                     known.present = true;
                     known.missed = 0;
                     if let (false, Some(person)) = (was_here, &known.person) {
@@ -359,7 +365,7 @@ fn first_name(f: &Finding) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bridge::finding::{DEVICE, SONOS};
+    use crate::bridge::finding::{DEVICE, SONOS, WEBOS};
 
     fn finding(hardware: &str, address: &str, name: &str, profile: &str) -> Finding {
         Finding {
@@ -419,6 +425,29 @@ mod tests {
             "There is no device called the toaster."
         );
         assert!(t.rename("SonosZP", "  ").is_err());
+    }
+
+    /// **A paired device stays what it was paired as**: one a survey sees
+    /// asleep says nothing of itself, and is worked as before; one never
+    /// paired is what the last survey says.
+    #[test]
+    fn a_paired_device_stays_what_it_was_paired_as() {
+        let at = |profile: &str| {
+            let tv = finding("00:11:22:33:44:55", "192.168.1.103", "the TV", profile);
+            vec![tv]
+        };
+        let mut t = Terminals::default();
+        t.surveyed(at(WEBOS));
+        t.surveyed(at(DEVICE));
+        assert_eq!(t.named("the TV").unwrap().finding.profile, DEVICE);
+        t.surveyed(at(WEBOS));
+        t.keep_creds(
+            "00:11:22:33:44:55",
+            &BTreeMap::from([("key".to_string(), "K".to_string())]),
+            &[],
+        );
+        t.surveyed(at(DEVICE));
+        assert_eq!(t.named("the TV").unwrap().finding.profile, WEBOS);
     }
 
     /// **What the house holds for a kind reaches every device of it** — one
