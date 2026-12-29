@@ -195,7 +195,6 @@ pub use chunked::{
     QWEN3_8B_KV_FACTORS, QWEN3_MOE_KV_FACTORS, QWEN4EXP_KV_FACTORS, QWEN4EXP_Q2KO_KV_FACTORS,
     QWEN4_35B_KV_FACTORS,
 };
-pub use chunked::{rewrite_sealed, ArenaSet, CompactionMap, Sweep};
 pub use chunked::{DecodeGpuChunkSyncStats, DecodeSlot, KvSide};
 pub use chunked::{
     DecodeTable, DetachedChunks, LiveChunkRef, MetaGid, ProvSource, SealedChunk, SealedSequence,

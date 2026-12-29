@@ -1,14 +1,14 @@
 # A KV slot's name is not its address
 
-**Status: designed (29 December 2026), not built.** What runs today is `vram_span_partition.md` §6: a slot that moves alone gets a new gid, every holder of the old one is found and rewritten, and each chunk is given a new record. An arena that moves whole already works as this document proposes (`compact/whole.rs`).
+**Status: built (29 December 2026).** The code is `candle-nn/src/kv_cache/chunked/gid_pool/piece.rs` (the entries), `compact/moves.rs` (a pass's moves) and `compact/follow.rs` (the records, on the card).
 
 ## 1. The fault this removes
 
-A `ChunkGid` is `arena × GID_STRIDE + slot`: the name is the place. So a slot that moves changes its name, and every holder of the name has to be found. There is no index from a gid to its holders. A pass sweeps the holders it knows of, and one it misses goes on naming the old slot.
+A `ChunkGid` was `arena × GID_STRIDE + slot`: the name was the place. So a slot that moved changed its name, and every holder of the name had to be found. There was no index from a gid to its holders. A pass swept the holders it knew of, and one it missed went on naming the old slot.
 
-That is harmless for the holder, whose reference keeps the old slot alive. It was fatal for the resident `KvHead` record, which all of a chunk's holders share: patched to the new slot it was wrong for the holder left behind, and left alone it was wrong for the others. Until `a0b3a86ad` (28 September 2026) the card patched the records in place, and the Flash-Next probe answered 8/8, 5/8, 8/8, 5/8.
+That was harmless for the holder, whose reference kept the old slot alive. It was fatal for the resident `KvHead` record, which all of a chunk's holders share: patched to the new slot it was wrong for the holder left behind, and left alone it was wrong for the others. Until `a0b3a86ad` (28 September 2026) the card patched the records in place, and the Flash-Next probe answered 8/8, 5/8, 8/8, 5/8.
 
-Minting a new record for each moved chunk made both sides right. It also put the work on one host thread, for every chunk of every pass: 69,000 records in one pass held 32 replies for 2.9 s (BlackWorld, 2026-12-29, a dev build).
+Minting a new record for each moved chunk made both sides right. It also put the work on one host thread, for every chunk of every pass.
 
 **The defect was never where the record is patched. It is that a name can be right for one holder and wrong for another.**
 
@@ -16,41 +16,39 @@ Minting a new record for each moved chunk made both sides right. It also put the
 
 **A piece has a name that never changes, and one entry that says where it stands.**
 
-- A *cell* holds a piece's place (arena and slot) and its reference count. A `ChunkGid` names a cell. `arena_idx()` and `chunk_idx()` read the cell.
-- An arena's per-slot word, which is the reference count today, is the slot's cell while the slot is occupied and the free-list link while it is not. That is the way back from a slot to its name, which a pass plans from.
-- The last reference dropped frees the slot the cell names then, and the cell.
+- An entry holds a piece's place (arena and slot) and its reference count. A `ChunkGid` names an entry. `raw()`, `arena_idx()` and `chunk_idx()` read it.
+- An arena's per-slot word is the slot's piece while the slot is occupied and the free-list link while it is not. That is the way back from a slot to its name, which a pass plans from.
+- The last reference dropped frees the slot the entry names then, and the entry. An entry's memory is never given back, only its use, so a walk racing a drop reads an entry and never freed memory.
 
-**A move writes one cell.** Every holder follows at that instant, whoever and wherever it is. There is no sweep, no witness count, no holder a pass can miss, and no rewritten `HeadGids`.
+**A move writes one entry.** Every holder follows at that instant, whoever and wherever it is. There is no sweep, no witness count, no holder a pass can miss, and no rewritten `HeadGids`.
 
-**The record is patched in place, on the card.** All its holders name the new place, so one word is right for all of them. One launch takes the pass's moves as `(old address, new address)`, sorted, and walks the record arenas as `kv_record_rebase.cu` does, looking each band address up. The minting, its slot reservation and its fill go.
+**The record is patched in place, on the card.** All its holders name the new place, so one word is right for all of them. One launch of `kv_record_rebase.cu` takes the pass's moves as `(old address, difference)`, sorted, walks the record arenas and looks each band address up. It is the launch an arena that moves whole already used, with a row covering one address instead of a region.
 
-**A record is a piece too.** Its address is cached in every slice header (`kvheads_ptr`), so a moved record's headers are re-serialised, as they are today.
+**A record is a piece too.** Its entry keeps its device address as well, which a move writes. Its address is cached in every slice header (`kvheads_ptr`), so a moved record's headers are serialised again.
+
+**A pass holds a reference to every piece it moves**, from the claim to the publish, so an old slot cannot be let go of and claimed by another while it is planned. Until the records' rewrite is launched a pass can be abandoned: nothing is published and each claim goes back as it is dropped.
 
 ## 3. What a reader must hold
 
-Today a holder that computed an address keeps it valid by keeping its gid: the old slot lives as long as the reference does. Under this design the reference follows the piece, and the old slot is free as soon as the pass ends. **So whoever keeps an address, rather than a name, across a point where a pass can run must stop the piece from moving.**
-
-The means exist: `HeldChunks` pins slots against a pass, `try_hold_chunk_locations` holds every location, and a pass refuses while a gap quantize or a migrate writes. What changes is that relying on the reference alone is no longer enough. Every place that computes an address from a gid is audited for this before the switch, and each is one of:
+A holder that computed an address used to keep it valid by keeping its gid: the old slot lived as long as the reference did. Now the reference follows the piece, and the old slot is free as soon as the pass ends. **So whoever keeps an address, rather than a name, across a point where a pass can run must stop the piece from moving.** A pass runs on the scheduler's thread, between forwards. Every place that computes an address from a gid was read for this (29 December 2026):
 
 | Reader | Why it is safe |
 |---|---|
-| A forward and its launches | the pass holds the arena window, and drains the device before it moves anything |
-| The cached decode buffers | dropped for any slot whose live windows name a moved piece |
-| Hot→warm migrate, cold writes, the warm lift | to audit: each must hold its slots, or resolve and finish inside a location hold |
-| A raw id kept in a map | to audit: a raw id is a cell's, valid while a reference is held, and never an address |
+| A forward and its launches; the draft walk | the pass holds the arena window, and drains the device before it moves anything |
+| A live slot's decode buffer | its entries that name a moved record, or a moved band inline, are marked (`SequenceState::mark_moved`) |
+| **A decode buffer parked between two sequences** | known to no pass. It keeps the compaction epoch it was parked at and checks its headers when that has moved on (`types/decode_table.rs`) |
+| The warm lift, cold loads, seals, quantizes, forks | on the scheduler's thread, and finished before they return |
+| A gap quantize | the pass refuses while one is outstanding |
+| The hot→warm copy, on the persistence thread | the group registers every band and record it reads (`HeldChunks`) while it still holds the locations, and a pass steps around them |
+| The section persist, on the persistence thread | takes its addresses and gathers under a location hold, which refuses the pass |
+| A place kept as a map's key | within one call, or registered in `HeldChunks`, where the piece does not move |
+
+The parked buffer is the one that a compaction of new gids protected by accident: its chunks compared unequal once a pass had rewritten them. With permanent names they compare equal, and only the header is wrong.
 
 ## 4. Proving it
 
-1. **The old corruption, as a test.** A chunk with two holders, one of which no pass is told about, is moved. Both read the piece's bytes, and the record addresses the slot both name. Under the patching of September the second holder reads another chunk's bytes.
-2. The kernel alone, against a host rewrite of the same records, byte for byte.
-3. The concurrent case: references cloned and dropped on other threads through a run of passes, with every slot's owner checked after each.
-4. The engine probe's story gate, several times in a row, on the recurrent model that failed.
-5. The time of a pass against the minting one, on the same moves.
-
-The first three are the change's own tests. The fourth is a model gate, and belongs to the night (`nightly.md` §1).
-
-## 5. Order of the work
-
-1. Cells under `ChunkGid`, with moves still made by new gids: no behaviour changes.
-2. The audit of §3, each reader fixed or shown safe.
-3. Moves by cell, with the record launch. The sweep, `compact_map` and `compact_mint` are deleted in the same change.
+1. **The old corruption, as a test** (`gap/cycle_tests.rs`, `a_slot_moved_alone_is_followed_by_holders_no_pass_is_told_of`). A clone of each band is held where no pass knows of it, the slots are packed, and what the pass vacated is claimed again and zeroed. The clones, the block tables and the records name one place, and the bytes there are the ones it held.
+2. The kernel alone, for whole arenas and for single slots, byte for byte (`compact/follow.rs`).
+3. References cloned and dropped on other threads while pieces move, and last drops racing moves (`gid_pool/tests_piece.rs`).
+4. The live and the parked buffers' headers after a move (`types/tests_moved.rs`).
+5. The engine probe's story gate, several times in a row, on the recurrent model that failed. This is a model gate, and belongs to the night (`nightly.md` §1).

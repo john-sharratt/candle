@@ -2,52 +2,50 @@
 //!
 //! A slot buffer caches band and record addresses, and it is reused whenever the
 //! chunk count still matches. A compaction never changes that count, so ground
-//! that moves must invalidate the buffers that name it. A buffer is dropped only
-//! when it names replaced ground, since clearing a clean one costs a
-//! re-serialization. Re-serialized slots are uploaded in one batch under the state
-//! lock.
+//! that moves must be marked in the buffers that name it, entry by entry, since a
+//! cleared buffer costs its whole depth. Re-serialized slots are uploaded in one
+//! batch under the state lock.
+
+#[cfg(feature = "cuda")]
+use candle::step_pool;
+#[cfg(feature = "cuda")]
+use rayon::prelude::*;
+
+#[cfg(feature = "cuda")]
+use super::super::gid_pool::MovedPieces;
 
 use super::*;
 
 impl ChunkedKvBacking {
-    /// Throw away every cached decode buffer in this backing that was serialised from
-    /// ground a compaction's sweep replaced, and answer which slots those were.
+    /// Mark, in every live slot of this backing, the decode buffer's entries that name a
+    /// piece of `moved` by address, and answer how many slots had one
+    /// ([`SequenceState::mark_moved`](super::super::types::SequenceState::mark_moved)).
     ///
-    /// **A buffer caches addresses it does not own the meaning of.** Each slice header
-    /// carries a `kvheads_ptr` — its chunk's record address — and band addresses behind
-    /// it, and the buffer is reused whenever the chunk *count* agrees, which a compaction
-    /// never changes. `SequenceState::rewrite_for_compaction` clears the buffer of a slot
-    /// whose own chunks it rewrote; this catches a buffer that names replaced ground
-    /// through anything else.
-    ///
-    /// **Decided from the buffer's own pins, not by clearing everything.** Every buffer
-    /// holds a [`ChunkPin`](super::gpu_chunks::ChunkPin) per serialised chunk, so it can
-    /// say exactly which bands and records its headers name. A buffer naming none of what
-    /// the sweep replaced is still exact and is kept: clearing it would cost its slot a
-    /// host re-serialisation, and would make the count below mean nothing.
-    ///
-    /// A non-empty answer is therefore a real finding: a buffer whose slot the sweep did
-    /// not rewrite, naming ground it moved other holders off. Not a correctness fault on
-    /// its own, since the pins keep that ground alive for as long as the buffer is held,
-    /// but it is a holder the sweep does not reach and ground the pass cannot reclaim.
+    /// **Searched on many threads, marked on this one.** A slot's table names every block
+    /// it attends, the shared knowledge base's among them, so 32 conversations name the
+    /// same blocks 32 times over: 2.2 million of them on BlackWorld (2026-12-28), 150 ms
+    /// on one thread, to find a few hundred.
     #[cfg(feature = "cuda")]
-    pub(in super::super) fn invalidate_decode_buffers_naming(
-        &self,
-        replaced: &Replaced,
-    ) -> Result<Vec<usize>> {
+    pub(in super::super) fn mark_moved(&self, moved: &MovedPieces) -> Result<usize> {
         let mut state = self
             .state
             .write()
             .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-        let mut cleared = Vec::new();
-        for (slot, entry) in state.sequences.iter_mut().enumerate() {
-            let Some(seq) = entry.as_mut() else { continue };
-            if seq.has_decode_gpu_chunks() && replaced.names_any(&seq.gpu_chunk_pins()) {
-                seq.invalidate_gpu_chunks();
-                cleared.push(slot);
+        let sequences = &state.sequences;
+        let places: Vec<Vec<usize>> = step_pool::run(|| {
+            sequences
+                .par_iter()
+                .map(|s| s.as_ref().map_or_else(Vec::new, |s| s.moved_places(moved)))
+                .collect()
+        });
+        let mut marked = 0usize;
+        for (entry, places) in state.sequences.iter_mut().zip(&places) {
+            if let Some(seq) = entry.as_mut().filter(|_| !places.is_empty()) {
+                seq.mark_moved(places);
+                marked += 1;
             }
         }
-        Ok(cleared)
+        Ok(marked)
     }
 
     /// Throw away every cached decode buffer that names a band of one of `arenas`

@@ -32,18 +32,6 @@ impl ChunkPin {
         }
     }
 
-    /// `HeadGids::alloc_id` of the bands this pin holds. Stable for as long as the pin
-    /// lives, because the pin is what keeps the allocation alive.
-    pub(crate) fn bands_alloc_id(&self) -> usize {
-        self.gids.alloc_id()
-    }
-
-    /// Raw id of the record slot this pin holds, if the chunk has a record. Unique for
-    /// as long as the pin lives, for the same reason.
-    pub(crate) fn record_raw(&self) -> Option<i64> {
-        self.meta.as_ref().map(MetaGid::raw)
-    }
-
     /// Whether the header names a band of one of `arenas` by its raw address: a chunk
     /// with no record, whose heads are serialised inline.
     #[cfg(feature = "cuda")]
@@ -57,10 +45,10 @@ impl ChunkPin {
     }
 
     /// Whether this pin already holds exactly what `chunk`'s header will name — its band
-    /// allocation and its record slot — the cheap check `update_chunk` uses before
-    /// replacing a pin.
+    /// allocation and its record — the cheap check `update_chunk` uses before replacing
+    /// a pin. It says what is held, not where that stands: a header's addresses are
+    /// checked by [`GpuChunks::names_ground_of`].
     pub(super) fn describes(&self, chunk: &ChunkWindow) -> bool {
-        self.gids.is_same_alloc(&chunk.gids)
-            && self.record_raw() == chunk.meta.as_ref().map(MetaGid::raw)
+        self.gids.is_same_alloc(&chunk.gids) && same_record(&self.meta, &chunk.meta)
     }
 }

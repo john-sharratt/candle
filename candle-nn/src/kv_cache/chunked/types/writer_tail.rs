@@ -44,26 +44,3 @@ impl WriterTail {
         self.chunks.len()
     }
 }
-
-/// What one slot's compaction rewrite did.
-#[cfg(feature = "cuda")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CompactionRewrite {
-    /// A chunk's gids or record moved, so the slot's decode buffer was thrown
-    /// away.
-    pub moved: bool,
-    /// Writer-owned chunks that carry a record, left where they are — see
-    /// [`SequenceState::rewrite_for_compaction`].
-    pub stranded: Option<StrandedRecords>,
-}
-
-/// The writer-owned chunks of one slot that carry a record: the first and last
-/// such block, how many, and the boundary they sit at or above.
-#[cfg(feature = "cuda")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct StrandedRecords {
-    pub first: usize,
-    pub last: usize,
-    pub count: usize,
-    pub writer_start: usize,
-}

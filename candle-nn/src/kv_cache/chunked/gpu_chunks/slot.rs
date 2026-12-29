@@ -95,10 +95,9 @@ pub(crate) struct GpuChunks {
     ///
     /// **The record handles are pinned for the same reason and it is not optional.**
     /// A header's `kvheads_ptr` is a *record's* address, and a record slot is an
-    /// ordinary arena slot: a compaction mints a fresh record per relocated chunk —
-    /// 800–1,400 a pass — which frees the old one and reissues its slot inside the
-    /// same sweep. A launch holding only the band gids would keep the bands alive
-    /// while the record its headers point at was handed to another chunk.
+    /// ordinary arena slot, freed with its last handle. A launch holding only the band
+    /// gids would keep the bands alive while the record its headers point at was handed
+    /// to another chunk.
     ///
     /// Shared, so a launch holds the set it actually read with ONE refcount
     /// bump rather than a clone per chunk: `clear` installs a fresh set and
@@ -234,7 +233,7 @@ impl GpuChunks {
     /// The entry's pin is taken onto the chunk as it now stands, at once. The
     /// entry is re-serialised by the next sync before anything reads the
     /// buffer, so the ground it named before — native bands a quantize
-    /// replaced, a source a compaction moved off — is held by nothing that
+    /// replaced — is held by nothing that
     /// will read it, and holding it until then would only keep it from going
     /// back (a compaction reclaims only ground nothing pins). A launch still
     /// reading the previous serialisation holds its own copy of the pins
@@ -262,6 +261,19 @@ impl GpuChunks {
         {
             self.cut_kept_from(idx);
         }
+    }
+
+    /// Whether entry `idx`'s header still names where `chunk`'s record stands. Never for
+    /// a chunk with no record: its heads stand inline, and where their bands stood when
+    /// they were written is not kept.
+    pub(crate) fn names_ground_of(&self, idx: usize, chunk: &ChunkWindow) -> bool {
+        let at = idx * SLICE_HEADER_BYTES + 8;
+        let record = chunk.meta.as_ref().map_or(0, |m| m.device_addr());
+        record != 0
+            && self
+                .host
+                .get(at..at + 8)
+                .is_some_and(|named| named == record.to_le_bytes())
     }
 
     /// Whether entry `idx`'s pin holds `gids`' allocation.

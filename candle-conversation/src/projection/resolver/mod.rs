@@ -114,7 +114,7 @@ use crate::token_buffer::TokenBuffer;
 use crate::turn::Role;
 use crate::turn_layout::{TurnLayout, TurnSegment};
 use crate::working_set::marks::is_dialogue;
-use candle_nn::kv_cache::{SealedSequence, Sweep};
+use candle_nn::kv_cache::SealedSequence;
 
 // ── Conversation ──────────────────────────────────────────────────────────────
 

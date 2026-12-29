@@ -76,15 +76,8 @@ pub struct SlotIntegrity {
     pub orphaned_records: usize,
     /// Bands whose record pointer and gid name different addresses.
     ///
-    /// Reported rather than judged: a record is shared by every holder of a chunk, so
-    /// a holder that is not its owner can disagree legitimately. A *rising* count
-    /// across an operation is the signal; an absolute count is not.
-    ///
-    /// **A compaction has one routine source of its own, so read it against it.** A
-    /// writer-owned chunk carrying a record, which the sweep skips, keeps both halves on
-    /// the source and is not a defect. A chunk the sweep could not mint a record for
-    /// (`records_declined`) is not a source: it stays whole on its source, gids and record
-    /// together (`Sweep::remint`).
+    /// **Zero, at every boundary.** A gid and the record beside it name one piece, and a
+    /// compaction moves the piece and rewrites the record in one pass.
     pub pointer_disagreements: usize,
 }
 
@@ -273,9 +266,9 @@ pub fn snapshot(backings: &[ChunkedKvBacking]) -> Result<IntegrityReport> {
 /// names the operation that broke them.** A check wired differently at each site
 /// cannot be compared across sites.
 ///
-/// `whence` names the boundary in the log. `moves` and `unwitnessed` are the pass's own
-/// accounting, passed through so one line carries both what the pass did and what the
-/// state looks like afterwards; zero for a boundary that is not a compaction. `before`
+/// `whence` names the boundary in the log. `moves` is the pass's own count, passed
+/// through so one line carries both what the pass did and what the state looks like
+/// afterwards; zero for a boundary that is not a compaction. `before`
 /// is the snapshot from the opening boundary of the same operation, against which content
 /// is compared — `None` at an opening boundary, which has nothing to compare against.
 ///
@@ -311,7 +304,6 @@ pub fn report_boundary(
     backings: &[ChunkedKvBacking],
     whence: &str,
     moves: usize,
-    unwitnessed: usize,
     before: Option<&IntegrityReport>,
 ) -> IntegrityReport {
     let report = match snapshot(backings) {
@@ -344,7 +336,6 @@ pub fn report_boundary(
                 .map(|s| s.pointer_disagreements)
                 .sum::<usize>(),
             moves,
-            unwitnessed,
             worst = ?worst,
             "ORPHANED REFERENCES: live slots name bands the refcount tables call free, so \
              the allocator will reissue that ground while these references still point at \
@@ -361,7 +352,6 @@ pub fn report_boundary(
                 changed = changed.len(),
                 slots = report.slots.len(),
                 moves,
-                unwitnessed,
                 worst = ?changed.iter().take(8).collect::<Vec<_>>(),
                 "K/V CHANGED ACROSS AN OPERATION THAT MOVES IT WITHOUT REWRITING IT: these \
                  slots read different bytes than they did at the opening boundary, so some \

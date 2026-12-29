@@ -4,15 +4,12 @@
 //! here, once however many slots read it. Heads no slot places are kept for
 //! the next conversation that opens on the same files, the least recently used
 //! let go of past [`UNPLACED_BYTES`].
-//!
-//! **A holder like any other**: a compaction that did not visit it would copy
-//! its chunks and find nobody naming the copies.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use candle_nn::kv_cache::{rewrite_sealed, SealedSequence, Sweep};
+use candle_nn::kv_cache::SealedSequence;
 
 use super::chain::HeadKey;
 use super::overlay::{aligned, laid};
@@ -181,27 +178,12 @@ impl HeadStore {
     pub(super) fn census(&self) -> (usize, u64) {
         (self.heads.len(), self.heads.values().map(|h| h.bytes).sum())
     }
-
-    /// Install a compaction's replacement for every chunk held that moved.
-    pub(in super::super) fn rewrite_for_compaction(
-        &mut self,
-        sweep: &mut Sweep<'_>,
-    ) -> candle::Result<usize> {
-        let mut moved = 0;
-        for h in self.heads.values_mut() {
-            if let Some(next) = rewrite_sealed(&h.layers, sweep)? {
-                h.layers = next;
-                moved += 1;
-            }
-        }
-        Ok(moved)
-    }
 }
 
 #[cfg(test)]
 #[allow(clippy::single_range_in_vec_init)]
 mod tests {
-    use candle_nn::kv_cache::{ArenaLocation, ChunkGid, CompactionMap, SealedChunk, GID_STRIDE};
+    use candle_nn::kv_cache::{ArenaLocation, SealedChunk};
 
     use super::*;
     use crate::substrate::residence::own_device_frees;
@@ -265,20 +247,5 @@ mod tests {
         };
         assert_eq!(read(&out[0]), [(900, 32), (2, 5)]);
         assert_eq!(read(&out[1]), [(800, 32), (10, 5)]);
-    }
-
-    /// **The store is a holder a compaction reaches.**
-    #[test]
-    fn a_held_head_is_swept() {
-        own_device_frees();
-        let (src, dst) = ((5 * GID_STRIDE + 2) as i64, (GID_STRIDE + 1) as i64);
-        let mut s = HeadStore::default();
-        s.insert(HeadKey(1), head(src, 100), vec![0..32], true);
-        let mut map = CompactionMap::new();
-        map.insert(src, ChunkGid::detached(dst), 0x4000);
-        let mut sweep = Sweep::new(&map);
-        assert_eq!(s.rewrite_for_compaction(&mut sweep).unwrap(), 1);
-        let held = &s.heads[&HeadKey(1)].layers;
-        assert_eq!(held[0].chunks[0].gids.as_slice()[0].raw(), dst);
     }
 }

@@ -173,8 +173,8 @@ pub struct GapCycle {
     codes: CodeTables,
     shares: PeakShares,
     /// The one gap that holds slots: its lease and its jobs' native bands.
-    /// A compaction pass refuses while it stands (`compact_backings`), since
-    /// its sweep does not reach them.
+    /// A compaction pass refuses while it stands (`compact_backings`), since its
+    /// launches hold their addresses.
     outstanding: Option<Outstanding>,
     /// Deferred blocks still standing, with the policy they are claimed under
     /// — by where they stand, holding no band.

@@ -138,7 +138,7 @@ where
         let kv_on_top = session.kv_top_rank().map(|t| t + 1) == Some(frontier);
         if kv_on_top {
             gaps.catch_up_outstanding(session)?;
-            if session.compact_kv(KV_BUDGET, &mut |_| Ok(())).is_err() {
+            if session.compact_kv(KV_BUDGET).is_err() {
                 break;
             }
         } else {

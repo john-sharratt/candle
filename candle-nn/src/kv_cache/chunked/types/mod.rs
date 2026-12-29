@@ -22,13 +22,13 @@
 //! - `live_chunk`: the per-block chunk window and its borrowed view.
 //! - `sealed`: the immutable, shareable record of committed history.
 //! - `sequence_state`: sliding-window eviction and absolute-position bookkeeping.
-//! - `writer_region`: the writer boundary and the compaction rewrite.
+//! - `writer_region`: the writer boundary and the marks a compaction leaves.
 //! - `writer_tail`: the snapshot of writer-owned chunks kept across a rebuild.
 //!
-//! - `tests_bands`, `tests_front_evict`, `tests_sealed_tail`, `tests_slot_count`,
-//!   `tests_stale_pins`, `tests_writer_region`: tests for the band tags,
-//!   eviction, trimming, the slot-count check, the pins a stale mark lets go of
-//!   and the writer boundary.
+//! - `tests_bands`, `tests_front_evict`, `tests_moved`, `tests_sealed_tail`,
+//!   `tests_slot_count`, `tests_stale_pins`, `tests_writer_region`: tests for the
+//!   band tags, eviction, the addresses a compaction moved, trimming, the
+//!   slot-count check, the pins a stale mark lets go of and the writer boundary.
 
 // Constants
 
@@ -42,8 +42,6 @@ pub const TARGET_ARENA_BYTES: usize = 16 * 1024 * 1024;
 /// stride lives with the size-class ladder because that is what bounds it.
 pub use super::size_class::GID_STRIDE;
 
-#[cfg(feature = "cuda")]
-use super::compact_mint::RecordInputs;
 use super::gap::{cursor_after_front_eviction, cursor_after_splice, cursor_after_truncate};
 use super::gid_pool::ChunkGid;
 use super::gpu_chunks::{ChunkPin, GpuChunks};
@@ -171,6 +169,8 @@ mod gpu_sync;
 mod tests_bands;
 #[cfg(test)]
 mod tests_front_evict;
+#[cfg(all(test, feature = "cuda"))]
+mod tests_moved;
 #[cfg(test)]
 mod tests_sealed_tail;
 #[cfg(test)]

@@ -1,12 +1,10 @@
 //! Names the thread that frees a chunk slot while a compaction pass is running.
 //!
-//! A pass plans its moves from an occupancy census and then claims, copies and
-//! sweeps. A slot freed by another thread inside that window breaks two of its
-//! assumptions at once: the copy of a source nobody holds any more is named by no
-//! holder (`unwitnessed`), and the freed slot goes back on the free list where the
+//! A pass plans its moves from an occupancy census and then claims and copies. A slot
+//! freed by another thread inside that window goes back on the free list, where the
 //! pass's own claims can be handed it as a destination (`source_collisions`, a move
-//! declined). Neither is a wrong read — the sweep only rewrites holders it finds — but
-//! both are a pass that cannot finish packing, which is what pins the frontier.
+//! declined), or is copied for nobody. Neither is a wrong read, but both are a pass
+//! that cannot finish packing, which is what pins the frontier.
 //!
 //! The pass marks its window; a last release on any other thread inside it is
 //! reported with its backtrace, once per distinct site and then at powers of two.
@@ -20,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::thread::ThreadId;
 
-/// Whether a pass is between its census and the end of its sweep.
+/// Whether a pass is between its census and its publish.
 static IN_PASS: AtomicBool = AtomicBool::new(false);
 
 /// The pass's own thread, whose releases are the pass's business.

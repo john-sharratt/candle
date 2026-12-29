@@ -60,7 +60,7 @@ use crate::projection::DecodePriority;
 use crate::recorded_reply::replayed_step;
 use crate::recurrent_span::{snap_advance, span_at, ArmKind};
 use crate::stats::streams_committed;
-use crate::substrate::residence::{drain_reclaimed, rewrite_reclaimed};
+use crate::substrate::residence::drain_reclaimed;
 use crate::substrate::EvictionReport;
 use crate::token_buffer::TokenBuffer;
 use crate::tuning::PREFILL_WIDTH;

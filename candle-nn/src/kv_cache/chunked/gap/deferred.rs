@@ -1,10 +1,9 @@
 //! A deferred block between gaps (`docs/kv_quantize_in_the_gap.md` §3.2,
 //! §3.5): where it stands — its layer, sequence, index and valid window — and
 //! nothing it holds. Its bands are read again from the block table when it
-//! leads the next table, so between gaps the cycle names no slot, and a
-//! compaction pass run then has no holder in the cycle to sweep: the block
-//! table it relocates through is the one that names the block, and a block
-//! whose sequence let it go is gone with it rather than kept alive here.
+//! leads the next table, so between gaps the cycle keeps no address a compaction
+//! pass could make wrong, and a block whose sequence let it go is gone with it
+//! rather than kept alive here.
 
 use candle::Result;
 

@@ -1,19 +1,14 @@
-//! Checks after the copy that each destination holds the bytes its source held,
-//! and rewrites this backing's own holders.
+//! Checks after the copy that each destination holds the bytes its source held.
 //!
 //! Address checks cannot see a copy that landed with wrong bytes, and such bytes
 //! decode to plausible wrong values. Every destination is compared with its
 //! source after the fence, while the sources are still live, within a byte
 //! budget. A mismatch is read twice, which separates a copy that never landed
-//! from a source written after it did. `rewrite_own_holders` updates this
-//! backing's block tables and reports which slots it touched.
-
-use candle::step_pool;
-use rayon::prelude::*;
+//! from a source written after it did.
 
 use super::*;
 
-impl super::super::backing::ChunkedKvBacking {
+impl ChunkedKvBacking {
     /// Compare every one of the pass's destinations against its source.
     ///
     /// Called after the copy's fence, while both ends are still live — the sources are
@@ -139,74 +134,5 @@ impl super::super::backing::ChunkedKvBacking {
             }
         }
         Ok(())
-    }
-
-    /// Rewrite this backing's own block tables, returning the slots touched.
-    ///
-    /// The live side of the sweep: one `ChunkWindow` per block per slot, whose
-    /// `gids` are frequently the very same allocation a sealed chunk holds — an
-    /// injected sealed chunk, a view borrowing its parent's blocks, a fork. They
-    /// share one `Sweep`, so such an allocation is rewritten once and both holders
-    /// receive the same replacement; rewriting them independently would leave two
-    /// holders with equal-but-distinct gids and refcounts that disagree with the
-    /// sharing the cache believes exists.
-    ///
-    /// The returned slots are what must have their cached decode buffers thrown
-    /// away — see the note on `invalidate_decode_slot` in [`Self::compact`].
-    pub(super) fn rewrite_own_holders(&self, sweep: &mut Sweep<'_>) -> Result<usize> {
-        let mut touched = 0usize;
-        let mut stranded: Vec<(usize, StrandedRecords)> = Vec::new();
-        {
-            let mut state = self
-                .state
-                .write()
-                .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-            // Found on many threads, rewritten on this one: rewriting shares the
-            // sweep's state between slots, and has little to visit.
-            let map = sweep.map();
-            let sequences = &state.sequences;
-            let places: Vec<Vec<usize>> = step_pool::run(|| {
-                sequences
-                    .par_iter()
-                    .map(|entry| {
-                        entry
-                            .as_ref()
-                            .map_or_else(Vec::new, |seq| seq.compaction_places(map))
-                    })
-                    .collect()
-            });
-            for (slot, (entry, places)) in state.sequences.iter_mut().zip(&places).enumerate() {
-                let Some(seq) = entry.as_mut() else { continue };
-                // `rewrite_for_compaction` invalidates the slot's cached decode
-                // buffer itself when it moves anything, so there is no separate
-                // invalidation step for this pass to forget.
-                let rewrite = seq.rewrite_for_compaction(places, sweep)?;
-                if rewrite.moved {
-                    touched += 1;
-                }
-                if let Some(s) = rewrite.stranded {
-                    stranded.push((slot, s));
-                }
-            }
-        }
-        // **One line per slot, named, after the lock is released.** Logged per
-        // chunk inside the pass it was hundreds of lines a pass — 66,471 in a
-        // minute — that named no slot, the one fact a reader needs, and that
-        // lengthened the quiesced pass it was logged from.
-        for (slot, s) in stranded {
-            tracing::error!(
-                target: "candle_nn::kv_cache::compact",
-                slot,
-                first_block = s.first,
-                last_block = s.last,
-                chunks = s.count,
-                writer_start = s.writer_start,
-                "writer-owned chunks carry KvHead records: they are written through their \
-                 gids and read through those records, so relocating them would let the two \
-                 diverge on the next token. Left where they are — some path handed this \
-                 slot records at or above its write boundary",
-            );
-        }
-        Ok(touched)
     }
 }

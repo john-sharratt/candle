@@ -16,9 +16,9 @@
 //!
 //! **A record also holds the bands it names**, and that is the property the rest of the
 //! cache leans on: its pointer words are raw addresses, so without a reference to the
-//! gids they were derived from the record is a dead copy of a fact somebody else owns —
-//! which is what let a KV compaction rewrite the gids, free the slots, and leave records
-//! reading another chunk's K/V. See [`MetaGid`] and `compact_backings`.
+//! gids they were derived from the record is a dead copy of a fact somebody else owns.
+//! A compaction that moves a band rewrites the word in place, once for every holder.
+//! See [`MetaGid`] and `compact_backings`.
 //!
 //! It used to own growable `CudaSlice<u8>` slabs with a refcount table per slab: a
 //! second allocator, over ground the span partition could not account for, whose records
@@ -61,9 +61,8 @@ pub(crate) fn chunk_record_bytes(n_kv_head: usize, head_dim: usize, n_palette: u
 /// which word of the resident record names it. Two readers, both diagnostic — the
 /// integrity check, which reads a record back and compares that word against the band's
 /// own address, and the test that holds the device fill kernel against the host
-/// serializer. **Nothing in production rewrites a record**; it used to be how a KV
-/// compaction patched one in place, and that is exactly what corrupted K/V (see
-/// `compact_backings`).
+/// serializer. A compaction rewrites these words on the card, finding them by the same
+/// layout (`kv_record_rebase.cu`).
 ///
 /// `is_value` selects the V pointer over the K pointer. `p` is the band (palette)
 /// index; the gid that feeds this word is `gids[h * n_palette * 2 + p * 2 +
@@ -315,10 +314,9 @@ pub(crate) fn serialize_kv_heads(
 /// it was derived from — and nothing structurally stopped the copy outliving its
 /// subject. That is the general rule `AGENTS.md` states as "a captured device address
 /// is invalidated by anything that moves what it names, and a reference count is not
-/// a location", and it is what made a KV compaction corrupt K/V: the pass rewrote the
-/// holders' gids, the source lost its last refcount, the allocator reissued that
-/// ground, and records still naming it read another chunk's K/V — finite, plausibly
-/// shaped and wrong, with nothing anywhere to fault.
+/// a location". A compaction that moves a band rewrites the record's word for it on
+/// the card before the band's old slot goes back (`compact::follow`), and the gids need
+/// no rewriting: they name the piece, wherever it stands.
 ///
 /// One `Arc` bump per record, eight bytes on the handle, nothing per band: the clone
 /// shares the same `ChunkGid` objects, so each refcount lands on the arena the gid
@@ -334,19 +332,9 @@ pub struct MetaGid {
     ///
     /// See the type note. `None` only for a detached record, which names nothing.
     bands: Option<HeadGids>,
-    /// Cached device address of this record — `arena_base + slot · stride`,
-    /// resolved at allocation.
-    ///
-    /// **Stable for the handle's life, and every paged kernel depends on that.**
-    /// It is written raw into each slice header's `kvheads_ptr` word and
-    /// dereferenced by `reinterpret_cast` with no indirection
-    /// (`paged-decode/slot_types.cuh`), so nothing may relocate a held record. A
-    /// compaction that packs the record arenas does not: it copies the bytes to a
-    /// new slot, gives the holders it reaches a *new* handle for that slot, and
-    /// leaves this one — and its address — valid for whoever still holds it. `0` ⇒
-    /// no device residence (a host-only pool), in which case the chunk has no
-    /// record at all.
-    device_addr: u64,
+    /// The address of a record whose gid is detached: no pool stands behind it to
+    /// keep one. 0 for a pooled record, whose piece says where it stands.
+    detached_addr: u64,
 }
 
 impl MetaGid {
@@ -357,10 +345,28 @@ impl MetaGid {
         self.gid.raw()
     }
 
-    /// Cached device address of this record (0 if not device-resident).
+    /// Where this record stands on the device: `arena_base + slot · stride`, resolved
+    /// at allocation and kept by its piece, so a compaction that moves the record has
+    /// moved it for every handle.
+    ///
+    /// **It is written raw into each slice header's `kvheads_ptr` word** and
+    /// dereferenced by `reinterpret_cast` with no indirection
+    /// (`paged-decode/slot_types.cuh`), so a header is right only until the next pass
+    /// that moves the record, which marks it (`SequenceState::mark_moved`). `0` ⇒ no
+    /// device residence (a host-only pool), in which case the chunk has no record at
+    /// all.
     #[inline]
     pub fn device_addr(&self) -> u64 {
-        self.device_addr
+        match self.detached_addr {
+            0 => self.gid.record_address(),
+            addr => addr,
+        }
+    }
+
+    /// Whether both are handles on one record. Reads neither's place.
+    #[inline]
+    pub fn is_same_record(&self, other: &Self) -> bool {
+        self.gid.is_same_piece(&other.gid)
     }
 
     /// The arena slot this record occupies.
@@ -392,7 +398,7 @@ impl MetaGid {
         Self {
             gid: ChunkGid::detached(id),
             bands: None,
-            device_addr: 0,
+            detached_addr: 0,
         }
     }
 
@@ -402,11 +408,22 @@ impl MetaGid {
     /// from — that is the whole contract, and it is what
     /// `a_record_holds_the_bands_it_names` pins.
     pub(super) fn from_slot(gid: ChunkGid, bands: HeadGids, device_addr: u64) -> Self {
+        let pooled = gid.set_record_address(device_addr);
         Self {
             gid,
             bands: Some(bands),
-            device_addr,
+            detached_addr: if pooled { 0 } else { device_addr },
         }
+    }
+}
+
+/// Whether two chunks name one record, or neither has any.
+#[inline]
+pub(crate) fn same_record(a: &Option<MetaGid>, b: &Option<MetaGid>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.is_same_record(b),
+        (None, None) => true,
+        _ => false,
     }
 }
 

@@ -4,13 +4,8 @@
 //! its region at each use. So an arena whose bytes are copied to another region
 //! keeps every gid that names it: only its region changes, and no holder is
 //! visited. What holds raw band addresses is followed separately: the resident
-//! `KvHead` records by one launch over the record arenas
-//! (`kv_record_rebase.cu`), and the cached decode buffers of live writer
-//! windows, whose heads are serialised inline, by dropping them.
-//!
-//! **Every band of a moved arena moves, for every holder at once.** That is what
-//! makes writing a shared record in place sound here where it is not for a slot
-//! that moves alone: no holder is left naming the old ground (`compact_mint`).
+//! `KvHead` records on the card (`follow`), and the cached decode buffers of live
+//! writer windows, whose heads are serialised inline, by dropping them.
 //!
 //! Only an arena at the frontier with a hole below it is moved
 //! (`region_pool::frontier_relocations`), and only one at least half full:
@@ -21,8 +16,6 @@
 use std::collections::{HashMap, HashSet};
 
 use candle::cuda_backend::cudarc::driver::result::memcpy_dtod_async;
-use candle::cuda_backend::kernels::simple::kv_record_rebase::{run_kv_record_rebase, REBASE_WORDS};
-use candle::cuda_backend::staged::segment;
 use candle::{Device, Result, Tensor};
 
 use super::super::arena::ArenaKey;
@@ -49,16 +42,6 @@ struct Move {
     data: Tensor,
 }
 
-/// The table `run_kv_record_rebase` reads: each `(from, to)` as its base before the
-/// move and the difference, ascending by the first.
-fn rebase_words(moves: impl Iterator<Item = (u64, u64)>) -> Vec<i64> {
-    let mut words: Vec<[i64; REBASE_WORDS]> = moves
-        .map(|(from, to)| [from as i64, to.wrapping_sub(from) as i64])
-        .collect();
-    words.sort_unstable_by_key(|w| w[0]);
-    words.concat()
-}
-
 impl ChunkedKvBacking {
     /// Move the mostly full arenas at the frontier into the holes below them, and
     /// answer how many moved. The caller holds the arena window and the chunk
@@ -76,10 +59,6 @@ impl ChunkedKvBacking {
         let Device::Cuda(cuda) = self.device() else {
             return Ok(0);
         };
-        let records = match self.records_are_resident() {
-            true => Some(self.record_layout()?),
-            false => None,
-        };
         // Every KV arena's region: what holds the frontier, and which arena stands
         // on each region a move would empty.
         let mut held: HashSet<usize> = HashSet::new();
@@ -91,12 +70,9 @@ impl ChunkedKvBacking {
                 bands.insert(load.rank, (key, load));
             }
         }
-        let mut record_arenas = Vec::new();
-        if let Some(layout) = &records {
-            for load in self.compaction_load(layout.key)? {
-                held.insert(load.rank);
-                record_arenas.push(load.arena_idx);
-            }
+        if self.records_are_resident() {
+            let key = self.record_layout()?.key;
+            held.extend(self.compaction_load(key)?.iter().map(|load| load.rank));
         }
         let relocate = self.regions_to_relocate(&held);
         if relocate.is_empty() {
@@ -105,8 +81,7 @@ impl ChunkedKvBacking {
         // A migrate group keeps the addresses it gathered: its arenas stay put.
         let pinned = held_arenas();
         let info = self.resolve_arena_info()?;
-        let stream = cuda.cuda_stream();
-        let mut moves: Vec<Move> = Vec::new();
+        let stream = cuda.cuda_stream();        let mut moves: Vec<Move> = Vec::new();
         for rank in relocate {
             if moves.len() == MOST {
                 break;
@@ -146,31 +121,10 @@ impl ChunkedKvBacking {
             return Ok(0);
         }
 
-        if let Some(layout) = records.filter(|_| !record_arenas.is_empty()) {
-            let bases: Vec<u64> = record_arenas.iter().map(|&a| info[a].base_ptr).collect();
-            let words = rebase_words(moves.iter().map(|m| (m.from, m.region.base())));
-            cuda.with_staged_segments(&[segment(&bases), segment(&words)], |at| {
-                candle::set_kernel_breadcrumb("run_kv_record_rebase", file!(), line!());
-                // SAFETY: `at` names the two uploaded tables; every base is a live record
-                // arena of this geometry, and no launch is in flight to read a record.
-                unsafe {
-                    run_kv_record_rebase(
-                        at[0] as *const u64,
-                        at[1] as *const std::ffi::c_void,
-                        bases.len() as i32,
-                        moves.len() as i32,
-                        layout.key.chunks() as i32,
-                        layout.key.slot_stride() as i32,
-                        REGION_BYTES as u64,
-                        layout.n_kv_head as i32,
-                        layout.head_dim as i32,
-                        layout.n_palette as i32,
-                        stream.cu_stream() as *mut std::ffi::c_void,
-                    );
-                }
-                Ok(())
-            })?;
-        }
+        self.follow_in_records(
+            moves.iter().map(|m| (m.from, m.region.base())),
+            REGION_BYTES as u64,
+        )?;
         // **Fatal from here.** The records name the new ground, so the host must too, and
         // a copy not known to have landed cannot be read through either.
         if let Err(e) = self.device().synchronize() {
@@ -217,83 +171,5 @@ mod tests {
         assert!(moves_whole(4096, 8192));
         assert!(!moves_whole(4095, 8192));
         assert!(!moves_whole(0, 8192));
-    }
-
-    /// **The table ascends by the old base**, whatever order the moves were made in,
-    /// and a move down is a negative difference.
-    #[test]
-    fn the_table_ascends_by_where_each_arena_stood() {
-        let words = rebase_words([(0x3000, 0x1000), (0x2000, 0x500)].into_iter());
-        assert_eq!(words, vec![0x2000, -0x1B00, 0x3000, -0x2000]);
-    }
-
-    /// **The kernel adds each arena's difference to the addresses inside it and leaves
-    /// every other byte alone.** Two record arenas of three slots, two heads of four
-    /// bands: every address cycles over one below the first moved arena, the first and
-    /// last byte of each moved arena, one just past the first, one in the arena whose
-    /// old base is where the first moved to, and null. Each is followed once.
-    #[test]
-    fn the_kernel_follows_moved_arenas_and_nothing_else() {
-        use candle::cuda_backend::cudarc::driver::DevicePtr;
-
-        let _gpu = super::super::super::gpu_test_lock::gpu_serial();
-        let dev = Device::new_cuda(0).unwrap();
-        let Device::Cuda(cuda) = &dev else {
-            unreachable!()
-        };
-        let (heads, head_dim, bands, slots, stride) = (2usize, 128usize, 4usize, 3usize, 512usize);
-        let head_sz = head_dim / 2 + bands * 26;
-        const EXTENT: u64 = 0x1000;
-        // The second moves to where the first stood.
-        let moved = [(0x5_0000u64, 0x1_0000u64), (0x8_0000, 0x5_0000)];
-        let cases = [
-            (0x4_FFFFu64, 0x4_FFFFu64),
-            (0x5_0000, 0x1_0000),
-            (0x5_0FFF, 0x1_0FFF),
-            (0x5_1000, 0x5_1000),
-            (0x8_0000, 0x5_0000),
-            (0x8_0FFF, 0x5_0FFF),
-            (0x8_1000, 0x8_1000),
-            (0, 0),
-        ];
-        let arena = |seed: usize, after: bool| -> Vec<u8> {
-            let mut bytes: Vec<u8> = (0..slots * stride).map(|i| (i * 31 + seed) as u8).collect();
-            for i in 0..slots * heads * bands * 2 {
-                let (slot, rest) = (i / (heads * bands * 2), i % (heads * bands * 2));
-                let (h, p) = (rest / (bands * 2), rest % (bands * 2));
-                let at = slot * stride + h * head_sz + head_dim / 2 + p * 8;
-                let (was, is) = cases[(i + seed) % cases.len()];
-                let v = if after { is } else { was };
-                bytes[at..at + 8].copy_from_slice(&v.to_le_bytes());
-            }
-            bytes
-        };
-        let on_device = [0, 3].map(|s| cuda.memcpy_stod(&arena(s, false)).unwrap());
-        let stream = cuda.cuda_stream();
-        let bases: Vec<u64> = on_device.iter().map(|a| a.device_ptr(&stream).0).collect();
-        let words = rebase_words(moved.into_iter());
-        cuda.with_staged_segments(&[segment(&bases), segment(&words)], |at| {
-            // SAFETY: two arenas of `slots * stride` bytes and two moves.
-            unsafe {
-                run_kv_record_rebase(
-                    at[0] as *const u64,
-                    at[1] as *const std::ffi::c_void,
-                    2,
-                    2,
-                    slots as i32,
-                    stride as i32,
-                    EXTENT,
-                    heads as i32,
-                    head_dim as i32,
-                    bands as i32,
-                    stream.cu_stream() as *mut std::ffi::c_void,
-                );
-            }
-            Ok(())
-        })
-        .unwrap();
-        for (a, seed) in on_device.iter().zip([0, 3]) {
-            assert_eq!(cuda.memcpy_dtov(a).unwrap(), arena(seed, true), "seed {seed}");
-        }
     }
 }
