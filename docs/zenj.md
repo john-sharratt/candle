@@ -1563,6 +1563,10 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   `screens/catalogue.rs`). One that is black, stands still, does not load or is too slow to fade
   between two of is not in the list, and one not in the list is not shown. A list that names nothing
   on the disk is a fault, said as ZenJ starts.
+- **None that flashes is shown**, at a drop either (`Look::flashes`): one where the mean pixel changes
+  by more than 0.08 of the most it could ten times a beat, which is a strobe on the beat or off it,
+  or whose light or motion swings within a beat by more than 0.8 of its mean. That leaves 2,333 of the
+  6,889 in the list, and how lively a scene is is its place among those.
 - **The scene suits the music** (`screens/choose.rs`), chosen as it plays and scripted for no song.
   What is known of the music is where it is in its track (`visual/moment.rs`): the section from
   rekordbox's phrase map, how hard that section hits, the key's colour and the genre. Those are the
@@ -1578,9 +1582,10 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   when it draws a shape of 50 parts or more with eight or more placed by their number, which is how
   a jointed figure is drawn. The 283 of them in the scenes' list are named in `kb/nye/figures.txt`
   (`figures`), written by `tests/figures.rs`. How lively it is still weighs more.
-- **It changes when the music does** (`screens/scene.rs`): on every section boundary, and within a
-  section every 4 bars where it hits hard, every 8 where it hits less, every 16 where it is calm. A
-  chorus that hits is cut to on its first beat; a breakdown is faded into over two bars; the rest
+- **It changes when the song does, and at no other time** (`screens/scene.rs`): as another song comes
+  on, and as a song goes into another part — a build, a chorus, a breakdown, its high point — however
+  long that is. Sections that run on alike are one part (`Moment::part`): a second build after a
+  build is no change. A chorus that hits is cut to on its first beat; a breakdown is faded into over two bars; the rest
   fade over one to four beats. A scene is up two bars at least, so a deck jumping about does not
   flicker the screen, but where a chorus comes in. A track keeps its scenes: its second chorus comes
   back to what its first showed. No scene of the last 400 is shown for another track.

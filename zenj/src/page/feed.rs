@@ -115,7 +115,7 @@ pub fn music(snap: &Snapshot, mixer: &Mixer, playing: &[Arc<Playing>]) -> Option
         into: m.into,
         left: m.left.is_finite().then_some(m.left),
         hues: m.palette.map(|p| [p.a, p.b, p.c]),
-        seed: song.wrapping_add(m.section as u32),
+        seed: song.wrapping_add(m.part as u32),
         bands: match parts.is_empty() {
             true => Vec::new(),
             false => (0..AHEAD).map(band).collect(),

@@ -12,6 +12,11 @@ const STILL: f32 = 0.001;
 /// The most milliseconds a frame may take: half of what a display drawing 60
 /// a second gives it, since a fade draws two scenes at once.
 const SLOW: f32 = 8.0;
+/// The most a pixel may change on the mean from one look to the next, ten
+/// looks a beat: past it the picture strobes, whether on the beat or off it.
+const STROBES: f32 = 0.08;
+/// The furthest its light or its motion may swing within a beat, of its mean.
+const STRIKES: f32 = 0.8;
 
 /// A scene's look; every share is of the most there could be, `0..=1`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -112,6 +117,12 @@ impl Look {
         self.light > BLACK && self.motion > STILL && self.ms <= SLOW
     }
 
+    /// Whether it flashes: the whole picture changes from look to look, or it
+    /// is struck on the beat. A room is not to be shown that at any strength.
+    pub fn flashes(&self) -> bool {
+        self.motion > STROBES || self.pulse > STRIKES
+    }
+
     /// Its line in the list: its numbers, tabs between.
     pub fn line(&self) -> String {
         format!(
@@ -163,6 +174,7 @@ mod tests {
         assert_eq!(l.hue, 0.0);
         assert!((l.colour - 0.25).abs() < 1e-6);
         assert!(l.fit());
+        assert!(l.flashes());
     }
 
     /// **A steady picture of two opposite colours has no pulse and little of
@@ -175,6 +187,23 @@ mod tests {
         assert!(!l.fit());
         let l = Look::of(&vec![vec![BLUE; 4]; 8], 4, 2.0);
         assert_eq!((l.hue.round(), l.colour), (240.0, 1.0));
+    }
+
+    /// **A strobe off the beat flashes too**: its beats laid over each other
+    /// are even, and only how much of it changes tells.
+    #[test]
+    fn a_strobe_off_the_beat_flashes() {
+        let pictures: Vec<Vec<[u8; 3]>> =
+            (0..10).map(|k| vec![[RED, NONE][k % 2]; 10]).collect();
+        let l = Look::of(&pictures, 5, 2.0);
+        assert!(l.pulse < 1e-5);
+        assert!(l.flashes());
+        let drifts = Look {
+            motion: 0.08,
+            pulse: 0.8,
+            ..l
+        };
+        assert!(!drifts.flashes());
     }
 
     #[test]

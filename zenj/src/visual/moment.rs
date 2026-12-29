@@ -102,8 +102,9 @@ impl Feel {
 pub struct Moment {
     /// The track on air; none when nobody can name it.
     pub track: Option<TrackId>,
-    /// Which of its sections the beat is in.
-    pub section: usize,
+    /// Which part of it the beat is in: the first of its sections that run on
+    /// alike, of one kind and all of its high point or none.
+    pub part: usize,
     pub kind: PhraseKind,
     pub strength: f32,
     /// Whether it is the track's high point.
@@ -111,8 +112,8 @@ pub struct Moment {
     /// How hard the whole track drives, `0..=1`: a section's strength is
     /// against its own track's others, this against the night's.
     pub drive: f32,
-    /// Beats since the section began, and until it ends: without end when
-    /// that is not known.
+    /// Beats since the part began, and until it ends: without end when that
+    /// is not known.
     pub into: f64,
     pub left: f64,
     pub palette: Option<Palette>,
@@ -144,7 +145,7 @@ impl Moment {
 pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
     let whole = |kind, strength| Moment {
         track: None,
-        section: 0,
+        part: 0,
         kind,
         strength,
         high: false,
@@ -162,10 +163,16 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
     let at = feel.sections.iter().rposition(begun).unwrap_or(0);
     let here = match feel.sections.get(at) {
         Some(s) => {
-            let beats = f64::from(s.end.saturating_sub(s.start));
-            let into = (beat - f64::from(s.start)).clamp(0.0, beats);
+            let alike = |o: &Section| (o.kind, o.high) == (s.kind, s.high);
+            let before = feel.sections[..at].iter().rev();
+            let first = at - before.take_while(|o| alike(o)).count();
+            let after = feel.sections[at..].iter().take_while(|o| alike(o));
+            let end = after.last().map_or(s.end, |o| o.end);
+            let start = feel.sections[first].start;
+            let beats = f64::from(end.saturating_sub(start));
+            let into = (beat - f64::from(start)).clamp(0.0, beats);
             Moment {
-                section: at,
+                part: first,
                 high: s.high,
                 into,
                 left: beats - into,
@@ -204,7 +211,7 @@ mod tests {
         p.tags = vec!["Peak Trance".into()];
         let m = moment(Some(&playing(&p)), 70.5);
         assert_eq!(m.track, Some(p.id.clone()));
-        assert_eq!((m.section, m.kind), (2, PhraseKind::Chorus));
+        assert_eq!((m.part, m.kind), (2, PhraseKind::Chorus));
         assert_eq!((m.into, m.left), (6.5, 57.5));
         assert!((m.strength - 0.9).abs() < 1e-6);
         assert_eq!(
@@ -213,9 +220,43 @@ mod tests {
         );
         assert_eq!(m.genre, Some(Genre::Trance));
         let before = moment(Some(&playing(&p)), -3.0);
-        assert_eq!((before.section, before.into), (0, 0.0));
+        assert_eq!((before.part, before.into), (0, 0.0));
         let after = moment(Some(&playing(&p)), 300.0);
-        assert_eq!((after.section, after.into, after.left), (5, 32.0, 0.0));
+        assert_eq!((after.part, after.into, after.left), (5, 32.0, 0.0));
+    }
+
+    /// **Sections that run on alike are one part**: another build after a
+    /// build is no change in the song, and its high point beginning is one.
+    #[test]
+    fn sections_that_run_on_alike_are_one_part() {
+        let section = |kind, start, high| Section {
+            kind,
+            start,
+            end: start + 32,
+            strength: 0.8,
+            high,
+        };
+        let p = Playing {
+            feel: Feel {
+                sections: vec![
+                    section(PhraseKind::Up, 0, false),
+                    section(PhraseKind::Up, 32, false),
+                    section(PhraseKind::Chorus, 64, false),
+                    section(PhraseKind::Chorus, 96, true),
+                    section(PhraseKind::Chorus, 128, true),
+                ],
+                ..Feel::default()
+            },
+            ..playing(&club("a", 128.0, "8A", 0.8))
+        };
+        let at = |beat| {
+            let m = moment(Some(&p), beat);
+            (m.part, m.into, m.left)
+        };
+        assert_eq!(at(10.0), (0, 10.0, 54.0));
+        assert_eq!(at(40.0), (0, 40.0, 24.0));
+        assert_eq!(at(70.0), (2, 6.0, 26.0));
+        assert_eq!(at(130.0), (3, 34.0, 30.0));
     }
 
     /// **A soft song's chorus is no drop**: as strong and as high as a dance
@@ -264,7 +305,7 @@ mod tests {
         p.phrases.clear();
         let m = moment(Some(&playing(&p)), 40.0);
         assert_eq!((m.kind, m.strength), (PhraseKind::Chorus, 0.8));
-        assert_eq!((m.section, m.into, m.left), (0, 40.0, f64::INFINITY));
+        assert_eq!((m.part, m.into, m.left), (0, 40.0, f64::INFINITY));
         let m = moment(None, 40.0);
         assert_eq!((m.kind, m.strength), (PhraseKind::Bridge, 0.5));
         assert_eq!((m.track, m.palette), (None, None));

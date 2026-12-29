@@ -1,10 +1,11 @@
-//! When each screen's scene changes and to what (§8): on the music's own
-//! section boundaries, and within a long section on its bars, the oftener the
-//! harder it hits. A chorus that hits is cut to on its beat; a breakdown is
-//! faded into over bars. A gentle song's scenes stay up through several of
-//! its sections and fade slowly, its choruses too. A track keeps its scenes: its second chorus comes
-//! back to what its first showed, so the scenes are the song's as its
-//! sections are. No other track of the hours around shows them.
+//! When each screen's scene changes and to what (§8): when the song does, as
+//! it goes into another part or gives way to another song, and at no other
+//! time however long that is. A chorus that hits is cut to on its beat; a
+//! breakdown is faded into over bars. A gentle song's scenes stay up through
+//! several of its parts and fade slowly, its choruses too. A track keeps its
+//! scenes: its second chorus comes back to what its first showed, so the
+//! scenes are the song's as its parts are. No other track of the hours around
+//! shows them.
 //!
 //! Pure but for the draw it is given: the music's moment in, a change out. The
 //! caller reads the moment early by the screen's own lag and by how long a
@@ -41,35 +42,11 @@ fn least(m: &Moment, to_chorus: bool) -> f64 {
     gentle + (driving - gentle) * f64::from(m.drive)
 }
 
-/// How many beats a scene is held in a section shown this hard
-/// ([`Moment::shown`]): two scenes to a phrase of 32 at a high point, one to
-/// two phrases everywhere else.
-pub fn held(strength: f32) -> f64 {
-    match strength {
-        s if s >= 0.7 => 16.0,
-        s if s >= 0.3 => 32.0,
-        _ => 64.0,
-    }
-}
-
-/// Where in a track a scene belongs: the section, and which of its scenes.
+/// Where a scene belongs: a track, and which part of it.
 #[derive(Debug, Clone, PartialEq)]
 struct Slot {
     track: Option<TrackId>,
-    section: usize,
-    nth: u32,
-}
-
-/// The slot `m` is in. A section's last scene is up until its end when fewer
-/// than [`LEAST`] beats would be left for another.
-fn slot(m: &Moment) -> Slot {
-    let held = held(m.shown());
-    let last = ((m.into + m.left - LEAST) / held).floor().max(0.0);
-    Slot {
-        track: m.track.clone(),
-        section: m.section,
-        nth: (m.into / held).floor().min(last) as u32,
-    }
+    part: usize,
 }
 
 /// How one scene gives way to the next.
@@ -81,13 +58,13 @@ pub enum How {
     Fade(f64),
 }
 
-/// How a scene comes in where `m` begins, `within` its section or with it.
-fn how(m: &Moment, within: bool) -> How {
+/// How a scene comes in where `m` begins.
+fn how(m: &Moment) -> How {
     if m.drive < GENTLE {
         return How::Fade(if m.strength >= 0.45 { 8.0 } else { 16.0 });
     }
     match (m.kind, m.strength) {
-        (PhraseKind::Chorus, s) if s >= 0.6 && !within => How::Cut,
+        (PhraseKind::Chorus, s) if s >= 0.6 => How::Cut,
         (_, s) if s >= 0.7 => How::Fade(1.0),
         (PhraseKind::Up, _) => How::Fade(2.0),
         (_, s) if s >= 0.45 => How::Fade(4.0),
@@ -104,8 +81,8 @@ pub struct Scenes {
     slot: Option<Slot>,
     /// When it last changed, in seconds.
     changed: f64,
-    /// The sections of one kind running on, and how many scenes they have
-    /// had: what a scene of the track is remembered by.
+    /// The parts of one kind running on, and how many scenes they have had:
+    /// what a scene of the track is remembered by.
     run: Option<(PhraseKind, u32)>,
     /// The track's scenes, by the run, whether they are its high point's, and
     /// the place in it they are for.
@@ -137,13 +114,15 @@ impl Scenes {
     /// The change `m` calls for at `now` seconds, `beat_s` a beat, if it calls
     /// for one: how; the scene is then [`Scenes::current`].
     pub fn at(&mut self, scenes: &[Scene], m: &Moment, now: f64, beat_s: f64) -> Option<How> {
-        let slot = slot(m);
+        let slot = Slot {
+            track: m.track.clone(),
+            part: m.part,
+        };
         if self.slot.as_ref() == Some(&slot) {
             return None;
         }
         let was = self.slot.replace(slot.clone());
         let new_track = was.as_ref().is_none_or(|w| w.track != slot.track);
-        let within = !new_track && was.is_some_and(|w| w.section == slot.section);
         let to_chorus = m.kind == PhraseKind::Chorus && self.run.is_none_or(|r| r.0 != m.kind);
         let least = least(m, to_chorus);
         if new_track {
@@ -159,7 +138,7 @@ impl Scenes {
         }
         self.pick(scenes, m)?;
         self.changed = now;
-        Some(how(m, within))
+        Some(how(m))
     }
 
     /// The scene that would not load passed over for another for `m`.
@@ -214,13 +193,9 @@ impl Scenes {
 }
 
 /// The next beat at which `m`, read at `beat`, may call for a change: its
-/// section's end or its next scene's place, whichever is sooner; none when
-/// neither is known.
+/// part's end; none when that is not known.
 pub fn next_change(m: &Moment, beat: f64) -> Option<f64> {
-    let held = held(m.shown());
-    let nth = ((m.into / held).floor() + 1.0) * held - m.into;
-    let left = if m.left - nth >= LEAST { nth } else { m.left };
-    (left.is_finite() && left > 0.0).then_some(beat + left)
+    (m.left.is_finite() && m.left > 0.0).then_some(beat + m.left)
 }
 
 #[cfg(test)]
@@ -273,10 +248,8 @@ mod tests {
             .collect()
     }
 
-    /// **The scenes change where the song does**: on each of its sections, a
-    /// chorus cut to on its first beat, the song's high point changed every
-    /// four bars and everything else held for eight or more, a breakdown faded
-    /// into.
+    /// **The scenes change where the song does, and nowhere else**: on each of
+    /// its parts, a chorus cut to on its first beat, a breakdown faded into.
     #[test]
     fn the_scenes_change_where_the_song_does() {
         let lib = library(1000);
@@ -288,12 +261,8 @@ mod tests {
                 (0.0, How::Fade(8.0)),
                 (32.0, How::Fade(1.0)),
                 (64.0, How::Cut),
-                (80.0, How::Fade(1.0)),
-                (96.0, How::Fade(1.0)),
-                (112.0, How::Fade(1.0)),
                 (128.0, How::Fade(8.0)),
                 (160.0, How::Cut),
-                (192.0, How::Fade(1.0)),
                 (224.0, How::Fade(8.0)),
             ]
         );
@@ -334,7 +303,7 @@ mod tests {
         };
         assert_eq!(of(&a, 64.0, 128.0), of(&a, 160.0, 224.0));
         let unlike: BTreeSet<usize> = a.iter().map(|c| c.2).collect();
-        assert_eq!(unlike.len(), 6, "eight changes, two of them back");
+        assert_eq!(unlike.len(), 5, "six changes, one of them back");
         let b = played(&mut s, &lib, &track("b"), 200.0);
         assert!(b.iter().all(|c| !unlike.contains(&c.2)));
         let high: BTreeSet<usize> = of(&b, 64.0, 128.0).into_iter().collect();
@@ -365,7 +334,7 @@ mod tests {
             assert_eq!(ahead, (then < 256.0).then_some(real.current()).flatten());
             b = then;
         }
-        assert_eq!(changes, 10);
+        assert_eq!(changes, 6);
     }
 
     /// **A deck jumping about does not flicker the screen**: a scene is up for

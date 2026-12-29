@@ -2,7 +2,8 @@
 //! disk that are in the scenes' list, `kb/nye/scenes.tsv` — each found fit to
 //! be shown and measured ([`super::look`]) — a line each, its path under the
 //! packs' folder and its look. One not in the list is not shown: it is black,
-//! or stands still, or is too slow, or nobody has looked.
+//! or stands still, or is too slow, or nobody has looked. Nor is one that
+//! flashes ([`Look::flashes`]), though it is in the list.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -81,7 +82,8 @@ fn places(v: &[f32]) -> Vec<f32> {
     out
 }
 
-/// The scenes in `list`, the text of the scenes' list, that are under `dir`;
+/// The scenes in `list`, the text of the scenes' list, that are under `dir`
+/// and do not flash;
 /// `figures` the names of those that draw a thing, a line each.
 pub fn scenes(dir: &Path, list: &str, figures: &str) -> Vec<Scene> {
     let figures: BTreeSet<&str> = figures.lines().collect();
@@ -94,7 +96,7 @@ pub fn scenes(dir: &Path, list: &str, figures: &str) -> Vec<Scene> {
         .into_iter()
         .filter_map(|path| {
             let name = named(dir, &path);
-            let look = *looks.get(name.as_str())?;
+            let look = *looks.get(name.as_str()).filter(|l| !l.flashes())?;
             let family = name.split('/').nth(1).unwrap_or_default().to_string();
             Some(Scene {
                 path,
@@ -157,6 +159,9 @@ mod tests {
         assert!(!of(&["pack/Dancer/a.milk"])[0].figure);
         assert_eq!(got[0].look, look(0.3, 0.05, 0.4));
         assert!(of(&[]).is_empty());
+        let strobe = [("pack/Dancer/a.milk".to_string(), look(0.3, 0.2, 0.4))];
+        let list = written(&strobe.into_iter().collect());
+        assert!(scenes(dir.path(), &list, "").is_empty());
         assert!(scenes(&dir.path().join("none"), "", "").is_empty());
     }
 
@@ -168,7 +173,7 @@ mod tests {
         fs::create_dir_all(dir.path().join("p/F")).unwrap();
         let mut list = BTreeMap::new();
         for (n, l) in [
-            ("a", look(0.6, 0.20, 0.9)),
+            ("a", look(0.6, 0.07, 0.7)),
             ("b", look(0.1, 0.01, 0.1)),
             ("c", look(0.3, 0.05, 0.4)),
         ] {

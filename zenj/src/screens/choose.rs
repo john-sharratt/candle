@@ -46,20 +46,15 @@ const FIGURE: f32 = 0.6;
 /// The most a scene gains by chance.
 const CHANCE: f32 = 0.5;
 
-/// A scene past any of these — its place among the rest, its swing within a
-/// beat, how much of it moves — is one to look away from in anything but the
-/// biggest moment.
-const FIERCE_LIVELY: f32 = 0.75;
-const FIERCE_PULSE: f32 = 1.5;
-const FIERCE_MOTION: f32 = 0.15;
+/// A scene livelier than this, by its place among the rest, is one to look
+/// away from in anything but the biggest moment.
+const FIERCE: f32 = 0.75;
 /// What a fierce scene loses outside one: more than all else could gain it.
 const OUT_OF_PLACE: f32 = 20.0;
 
 /// Whether `scene` is kept for a high point.
 pub fn fierce(scene: &Scene) -> bool {
-    scene.lively > FIERCE_LIVELY
-        || scene.look.pulse > FIERCE_PULSE
-        || scene.look.motion > FIERCE_MOTION
+    scene.lively > FIERCE
 }
 
 /// The families that suit a section.
@@ -168,7 +163,7 @@ mod tests {
     fn at(kind: PhraseKind, strength: f32) -> Moment {
         Moment {
             track: None,
-            section: 0,
+            part: 0,
             kind,
             strength,
             high: kind == PhraseKind::Chorus,
@@ -200,7 +195,7 @@ mod tests {
 
     /// **The fiercest scenes are kept for a song's high point**: another
     /// chorus of it as loud has none of them, nor has a high point that does
-    /// not hit; and neither has one that only flashes or only moves.
+    /// not hit.
     #[test]
     fn the_fiercest_scenes_are_kept_for_the_high_point() {
         let all: Vec<Scene> = (0..=10)
@@ -217,13 +212,6 @@ mod tests {
             assert!(fierce(&all[of(&high)]));
             assert!((4..=7).contains(&of(&another)), "{}", of(&another));
             assert!(of(&soft) <= 5);
-        }
-        let mut flashes = scene("Other", 0.5, 0.0, 0.0);
-        flashes.look.pulse = 2.0;
-        let mut moves = scene("Other", 0.5, 0.0, 0.0);
-        moves.look.motion = 0.2;
-        for s in [flashes, moves] {
-            assert!(fierce(&s) && suits(&s, &another) < -10.0);
         }
     }
 
