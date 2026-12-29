@@ -20,7 +20,7 @@ pub struct Glow {
 /// A motherboard's headers tried out: all a person may say of how it is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trial {
-    /// The one header lit, from 0; every one when not said.
+    /// The one header or zone lit, from 0; every one when not said.
     pub header: Option<u8>,
     pub way: Way,
 }

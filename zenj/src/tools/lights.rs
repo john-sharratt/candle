@@ -12,8 +12,9 @@ use crate::rgb::glow::{Glow, Trial, Way};
 
 /// The longest a trial lasts.
 const LONGEST: u64 = 30;
-/// A motherboard's headers, as a person counts them.
-const HEADERS: std::ops::RangeInclusive<u64> = 1..=4;
+/// A motherboard's zones, as a person counts them: its four headers, and two
+/// only the setup reaches.
+const HEADERS: std::ops::RangeInclusive<u64> = 1..=6;
 
 pub struct LightsTool;
 
@@ -26,7 +27,7 @@ impl Tool for LightsTool {
             "description": "Try the lights inside the computers ZenJ runs on — cases, mouse, mat, never the house's bulbs — with one colour, on every machine at once, for `seconds`; they go back to how they were a few seconds after. `header` lights one header of a newer MSI motherboard alone, and `way` is how that board is told: `leds` (each header's LEDs), `setup` (one short report for all) or `setup_low`. Refused while music plays.",
             "inputSchema": {"type": "object", "properties": {
                 "colour": {"type": "string", "description": "Six hex digits: ff8000."},
-                "header": {"type": "integer", "minimum": 1, "maximum": 4},
+                "header": {"type": "integer", "minimum": 1, "maximum": 6, "description": "5 and 6 are zones only `setup` reaches."},
                 "way": {"type": "string", "enum": ["leds", "setup", "setup_low"]},
                 "seconds": {"type": "integer", "minimum": 1, "maximum": LONGEST}
             }, "required": ["colour"]},
@@ -46,7 +47,7 @@ fn wanted(args: &Value) -> Result<(Glow, Duration), Answer> {
         None | Some(Value::Null) => None,
         Some(h) => match h.as_u64().filter(|h| HEADERS.contains(h)) {
             Some(h) => Some(h as u8 - 1),
-            None => return Err(Answer::error("`header` is 1 to 4")),
+            None => return Err(Answer::error("`header` is 1 to 6")),
         },
     };
     let way = match args.get("way") {
@@ -103,7 +104,7 @@ mod tests {
             json!({"colour": "+f8000"}),
             json!({"colour": "ff80001"}),
             json!({"colour": "ff8000", "header": 0}),
-            json!({"colour": "ff8000", "header": 5}),
+            json!({"colour": "ff8000", "header": 7}),
             json!({"colour": "ff8000", "header": [1, 2]}),
             json!({"colour": "ff8000", "way": "50"}),
         ] {

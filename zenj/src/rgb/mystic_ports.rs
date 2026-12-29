@@ -76,10 +76,16 @@ pub fn setup() -> [u8; SETUP_LEN] {
 const BRIGHT: u8 = 0x29;
 const LOW: u8 = 0x03;
 
-/// Each header lit one colour, by the setup alone.
-fn whole(each: [Rgb; PORTS.len()], brightness: u8) -> [u8; SETUP_LEN] {
+/// The setup's rows a board of these answers for: the headers', in the order
+/// of [`PORTS`], and two that no report of LEDs reaches.
+const ZONES: [usize; 6] = [0, 1, 2, 3, 10, 17];
+
+/// Each zone lit one colour, by the setup alone.
+fn whole(each: [Rgb; ZONES.len()], brightness: u8) -> [u8; SETUP_LEN] {
     let mut r = setup();
-    for (row, c) in r[1..].as_chunks_mut::<ROW>().0.iter_mut().zip(each) {
+    let rows = r[1..].as_chunks_mut::<ROW>().0;
+    for (zone, c) in ZONES.into_iter().zip(each) {
+        let row = &mut rows[zone];
         row[0] = 1;
         row[1..13].as_chunks_mut::<3>().0.fill(c);
         row[13] = brightness;
@@ -343,11 +349,12 @@ mod tests {
         assert!(!is_off(&a));
     }
 
-    /// **The setup alone carries a colour for each header**, the rows for
+    /// **The setup alone carries a colour for each zone**, the rows for
     /// headers it does not have as they are, and nothing saved.
     #[test]
     fn the_setup_carries_a_colour_for_each_header() {
-        let r = whole([[1, 2, 3], [4, 5, 6], [0; 3], [7, 8, 9]], BRIGHT);
+        let each = [[1, 2, 3], [4, 5, 6], [0; 3], [7, 8, 9], [10; 3], [11; 3]];
+        let r = whole(each, BRIGHT);
         assert_eq!(
             r[1..17],
             [1, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 0x29, 0x95, 120]
@@ -355,7 +362,11 @@ mod tests {
         assert_eq!(r[17..21], [1, 4, 5, 6]);
         assert_eq!(r[33..37], [1, 0, 0, 0]);
         assert_eq!(r[49..53], [1, 7, 8, 9]);
-        assert_eq!(r[65..], setup()[65..]);
+        assert_eq!(r[65..161], setup()[65..161]);
+        assert_eq!(r[161..165], [1, 10, 10, 10]);
+        assert_eq!(r[177..273], setup()[177..273]);
+        assert_eq!(r[273..277], [1, 11, 11, 11]);
+        assert_eq!(r[SETUP_LEN - 1], 0);
     }
 
     #[test]
