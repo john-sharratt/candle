@@ -6113,6 +6113,7 @@ dependencies = [
  "iced-x86",
  "image",
  "lactea",
+ "lactea-audio",
  "mcp-server",
  "midir",
  "pbkdf2",

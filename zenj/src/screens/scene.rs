@@ -5,7 +5,8 @@
 //! several of its parts and fade slowly, its choruses too. A track keeps its
 //! scenes: its second chorus comes back to what its first showed, so the
 //! scenes are the song's as its parts are. No other track of the hours around
-//! shows them.
+//! shows them. The scenes picked for the song ([`crate::visual::picked`]) are
+//! shown where they are picked for, and one is chosen for the rest.
 //!
 //! Pure but for the draw it is given: the music's moment in, a change out. The
 //! caller reads the moment early by the screen's own lag and by how long a
@@ -157,13 +158,18 @@ impl Scenes {
         then.at
     }
 
-    /// The scene for `m`: the track's own for this place in a run of this
-    /// kind, else one drawn that has not been up of late.
+    /// The scene for `m`: the one picked for its part, the first of a run of
+    /// its kind, else the track's own for this place in the run, else one
+    /// drawn that has not been up of late.
     fn pick(&mut self, scenes: &[Scene], m: &Moment) -> Option<usize> {
         let (kind, n) = self.run.unwrap_or((m.kind, 0));
         let place = (kind as u8, m.fierce(), n);
-        let i = match self.own.get(&place).filter(|i| Some(**i) != self.at) {
-            Some(i) => *i,
+        let picked = m.picked.as_ref().filter(|_| n == 0 || m.fierce());
+        let picked = picked.and_then(|name| scenes.iter().position(|s| s.name == *name));
+        let picked = picked.filter(|i| !self.bad.contains(i) && Some(*i) != self.at);
+        let own = || self.own.get(&place).filter(|i| Some(**i) != self.at);
+        let i = match picked.or_else(|| own().copied()) {
+            Some(i) => i,
             None => {
                 let track = m.track.as_ref().map_or("", TrackId::as_str);
                 let seed = format!("{}/{track}/{kind:?}/{n}", self.screen);
@@ -203,8 +209,10 @@ pub fn next_change(m: &Moment, beat: f64) -> Option<f64> {
 mod tests {
     use super::*;
     use crate::music::track::fixture::club;
+    use crate::screens::dance::Dance;
     use crate::screens::look::Look;
     use crate::visual::moment::{moment, Feel};
+    use crate::visual::picked::{Part, Picked};
     use crate::visual::playing::Playing;
 
     /// Half a second a beat.
@@ -214,6 +222,8 @@ mod tests {
         (0..n)
             .map(|i| Scene {
                 path: format!("{i}.milk").into(),
+                name: format!("{i}.milk"),
+                dance: Dance::default(),
                 family: "Dancer".into(),
                 look: Look::default(),
                 figure: false,
@@ -234,6 +244,7 @@ mod tests {
             track: p.id.clone(),
             sound: p.sound.clone(),
             feel: Feel::of(&p),
+            picked: None,
         }
     }
 
@@ -267,6 +278,29 @@ mod tests {
                 (224.0, How::Fade(8.0)),
             ]
         );
+    }
+
+    /// **What is picked for a part is what it shows**, each time it comes, and
+    /// the parts with none are chosen for; one that would not load is passed
+    /// over.
+    #[test]
+    fn what_is_picked_is_shown() {
+        let (lib, mut t) = (library(1000), track("a"));
+        t.picked = Some(Picked {
+            scenes: [
+                (Part::High, "7.milk".to_string()),
+                (Part::Edges, "3.milk".to_string()),
+            ]
+            .into(),
+            black: true,
+            why: String::new(),
+        });
+        let mut s = Scenes::new(0);
+        let all: Vec<usize> = played(&mut s, &lib, &t, 0.0).iter().map(|c| c.2).collect();
+        assert_eq!((all[0], all[2], all[5]), (3, 7, 3));
+        assert!(!all[3..5].contains(&7) && !all[1..2].contains(&3));
+        let m = moment(Some(&t), 230.0);
+        assert_ne!(s.failed(&lib, &m), Some(3));
     }
 
     /// **A gentle song's scenes stay up**: 32 beats at the least into a

@@ -1567,14 +1567,31 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   by more than 0.08 of the most it could ten times a beat, which is a strobe on the beat or off it,
   or whose light or motion swings within a beat by more than 0.8 of its mean. That leaves 2,333 of the
   6,889 in the list, and how lively a scene is is its place among those.
+- **How each scene moves to a beat** is measured too (`tests/dances.rs`, `screens/dance.rs`), and kept in
+  `kb/nye/dances.tsv` (`dances`): each is drawn to a beat at 90 BPM and at 120 and then with the kick
+  taken away, and what is written is how much of its coming and going the beat tells, how long after
+  the beat it moves the most, how much of its movement is left when the kick stops, how much it jumps
+  from frame to frame, and its shape — how fine, how much in the middle, how alike its halves, how
+  much of the screen it covers. Its look in the scenes' list is taken from the same run. A scene
+  without a dance is not shown.
+- **Zen picks a song's scenes** (`screens/asking.rs`, `visual/picked.rs`): one for each of its parts —
+  its edges, verse, build, chorus, high point and breakdown — of the seven of each that suit it best by
+  what is measured, told to it in words made from the measurements (`screens/told.rs`); and whether the
+  screens go black before the drop. It says the idea that ties them together first, and picks to it.
+  A scene picked for other songs, ahead or on the night, is offered after those that are not. The ranking's songs are picked
+  for ahead of the night (`tests/picked.rs`, `kb/nye/picked.json`), by the ranking's names, so either
+  service's recording has them. Another song's scenes are asked on a conversation of their own, deleted
+  once idle, twenty seconds after it is loaded, for its mix is asked first (`screens/picking.rs`). The
+  screens never wait for it: with no answer, and for a part with none, they choose as below.
 - **The scene suits the music** (`screens/choose.rs`), chosen as it plays and scripted for no song.
   What is known of the music is where it is in its track (`visual/moment.rs`): the section from
   rekordbox's phrase map, how hard that section hits, the key's colour and the genre. Those are the
   same the house's lights are given (`music/feel.rs`, §9), so the room and the screens say one thing.
   Liveliness weighs the most: a drop has the scenes that move and strike the most, a breakdown the
   calm and dark ones. Then the colours the lights take from the key, for a scene that is of one: the
-  key's own, its neighbour in a breakdown or a bridge, and its contrast as well on a chorus; the
-  pulse, in a build or a chorus; the pack's own families (*Dancer*, *Hypnotic*, *Sparkle*, …) against the section and
+  key's own, its neighbour in a breakdown or a bridge, and its contrast as well on a chorus; how it
+  goes with the beat at the song's own tempo, the most in a build or a chorus and half as much in a
+  verse, and how smoothly it glides where the beat rests; the pack's own families (*Dancer*, *Hypnotic*, *Sparkle*, …) against the section and
   the genre; and chance.
 - **A scene that draws a thing is preferred** — a dancer, a skull, a shoal of fish — to one more pattern
   (`screens/figure.rs`, `choose::FIGURE`, 0.6 where chance gives 0.5 at most): a room looks up at it.
@@ -1602,8 +1619,10 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   waveform of it (§5.3), at the deck's beat, through the mixer as it stands: the faders and the
   crossfader, the EQ and the filter, wherever a hand or ZenJ last left them. So a blend moves the
   scenes with both tracks and a bass cut takes the bass out of them. lactea reads samples, so the
-  bands are given to it as three tones: the low struck on the beat, the high on the half beat, the
-  mids held. With no named track playing, the captured audio (§4.4) moves the scenes. The lights read the same:
+  bands are given to it as three tones (`visual/tone.rs`): the low struck on the beat, the high on the
+  half beat, the mids held. Each is where a scene listens for it, and that is not where a mixer has
+  it: to MilkDrop all under 4 kHz is bass, the 4 kHz above that the mids and the next 4 the highs. A
+  test holds them to it by lactea's own analysis. With no named track playing, the captured audio (§4.4) moves the scenes. The lights read the same:
   a section's energy is half its kind and half how loud its beats are (`music/feel.rs`), and their
   reactions are the same mixer's moves, ZenJ's as well as a hand's.
 - **It goes black in the pause before a big drop** (`visual/hush.rs`, `screens/dark.rs`). Where a

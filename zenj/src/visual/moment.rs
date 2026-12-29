@@ -8,6 +8,7 @@ use effector_bridge::show::library::Genre;
 use effector_bridge::show::palette::{of_track, Palette};
 use serde::{Deserialize, Serialize};
 
+use super::picked::Part;
 use super::playing::Playing;
 use crate::brain::heart::heart;
 use crate::music::feel::{genre, strength};
@@ -67,6 +68,8 @@ pub struct Feel {
     pub genre: Option<Genre>,
     /// The whole track's energy, `0..=1`.
     pub energy: f32,
+    /// Its tempo.
+    pub bpm: f32,
 }
 
 impl Feel {
@@ -85,6 +88,7 @@ impl Feel {
             palette: p.key.map(|k| of_track(Some(&k.to_string()), of)),
             genre: of,
             energy: p.energy.clamp(0.0, 1.0),
+            bpm: p.grid.bpm,
         }
     }
 
@@ -118,7 +122,14 @@ pub struct Moment {
     pub left: f64,
     pub palette: Option<Palette>,
     pub genre: Option<Genre>,
+    /// The track's tempo.
+    pub bpm: f32,
+    /// The scene picked for the part, by its name in the scenes' list.
+    pub picked: Option<String>,
 }
+
+/// The tempo of music nobody can name.
+const SOME_BPM: f32 = 120.0;
 
 impl Moment {
     /// Whether this is what the fiercest scenes are kept for: the high point
@@ -154,6 +165,8 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
         left: f64::INFINITY,
         palette: None,
         genre: None,
+        bpm: playing.map_or(SOME_BPM, |p| p.feel.bpm),
+        picked: None,
     };
     let Some(p) = playing else {
         return whole(PhraseKind::Bridge, UNKNOWN);
@@ -182,8 +195,11 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
         None if feel.energy >= LOUD => whole(PhraseKind::Chorus, feel.energy),
         None => whole(PhraseKind::Bridge, feel.energy),
     };
+    let part = Part::of(here.kind, here.high);
+    let picked = p.picked.as_ref().and_then(|x| x.scenes.get(&part));
     Moment {
         track: Some(p.track.clone()),
+        picked: picked.cloned(),
         palette: feel.palette,
         genre: feel.genre,
         ..here
@@ -197,6 +213,7 @@ mod tests {
 
     fn playing(p: &Profile) -> Playing {
         Playing {
+            picked: None,
             track: p.id.clone(),
             sound: p.sound.clone(),
             feel: Feel::of(p),

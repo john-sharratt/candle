@@ -107,6 +107,7 @@ mod tests {
         };
         let beats = [100, 100, 100, 100, 0, 0, 0, 0].map(beat).to_vec();
         Arc::new(Playing {
+            picked: None,
             track: TrackId(name.into()),
             sound: Sound::from_beats(beats),
             feel: Feel::default(),

@@ -9,7 +9,6 @@
 
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -38,7 +37,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use super::again::Again;
 use super::ahead::{LoadTime, Prefetch};
-use super::catalogue::{scenes, Scene};
+use super::catalogue::{library, Scene};
 use super::dark::Dark;
 use super::idle::{named, Rest, Turn, COMES_S};
 use super::midnight::Midnight;
@@ -285,13 +284,7 @@ pub struct Screens {
 impl Screens {
     /// The screens `cfg` names, each fed by its own of `pcm`.
     pub fn new(cfg: ScreensCfg, shared: Shared, pcm: Vec<Consumer<f32>>) -> Screens {
-        let text = |of: &Path| {
-            fs::read_to_string(of).unwrap_or_else(|e| {
-                tracing::warn!("screens: {}: {e}", of.display());
-                String::new()
-            })
-        };
-        let library = scenes(&cfg.presets, &text(&cfg.list), &text(&cfg.figures));
+        let library = library(&cfg);
         let idle = cfg.idle.as_ref().and_then(|name| {
             let found = named(&library, name);
             if found.is_none() {
@@ -927,6 +920,7 @@ mod tests {
             presets: PathBuf::new(),
             list: PathBuf::new(),
             figures: PathBuf::new(),
+            dances: PathBuf::new(),
             textures: PathBuf::new(),
             idle: None,
             outputs: vec![ScreenCfg {

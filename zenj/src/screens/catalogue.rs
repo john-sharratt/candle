@@ -3,12 +3,16 @@
 //! be shown and measured ([`super::look`]) — a line each, its path under the
 //! packs' folder and its look. One not in the list is not shown: it is black,
 //! or stands still, or is too slow, or nobody has looked. Nor is one that
-//! flashes ([`Look::flashes`]), though it is in the list.
+//! flashes ([`Look::flashes`]), though it is in the list, nor one whose dance
+//! ([`super::dance`]) is not in the dances'.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::config::ScreensCfg;
+
+use super::dance::Dance;
 use super::look::Look;
 
 /// Every `.milk` file under `dir`, but not under a folder whose name begins
@@ -59,10 +63,13 @@ pub fn written(scenes: &BTreeMap<String, Look>) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {
     pub path: PathBuf,
+    /// Its name in the lists.
+    pub name: String,
     /// The pack's own word for its look: the folder under the pack it is in,
     /// `Dancer` or `Hypnotic`.
     pub family: String,
     pub look: Look,
+    pub dance: Dance,
     /// Whether it draws a thing one could name ([`super::figure`]).
     pub figure: bool,
     /// How lively it is among the others, `0..=1`: its place by its motion,
@@ -82,16 +89,32 @@ fn places(v: &[f32]) -> Vec<f32> {
     out
 }
 
-/// The scenes in `list`, the text of the scenes' list, that are under `dir`
-/// and do not flash;
-/// `figures` the names of those that draw a thing, a line each.
-pub fn scenes(dir: &Path, list: &str, figures: &str) -> Vec<Scene> {
-    let figures: BTreeSet<&str> = figures.lines().collect();
-    let looks: BTreeMap<&str, Look> = list
-        .lines()
+/// The scenes `cfg` names; a list that cannot be read is said, and empty.
+pub fn library(cfg: &ScreensCfg) -> Vec<Scene> {
+    let text = |of: &Path| {
+        fs::read_to_string(of).unwrap_or_else(|e| {
+            tracing::warn!("screens: {}: {e}", of.display());
+            String::new()
+        })
+    };
+    let (list, dances) = (text(&cfg.list), text(&cfg.dances));
+    scenes(&cfg.presets, &list, &dances, &text(&cfg.figures))
+}
+
+/// The lines of `list`, a scene's name before each, as `read` reads them.
+fn lines<T>(list: &str, read: fn(&str) -> Option<T>) -> BTreeMap<&str, T> {
+    list.lines()
         .filter_map(|l| l.split_once('\t'))
-        .filter_map(|(name, look)| Some((name, Look::read(look)?)))
-        .collect();
+        .filter_map(|(name, rest)| Some((name, read(rest)?)))
+        .collect()
+}
+
+/// The scenes in `list`, the text of the scenes' list, and in `dances`, the
+/// dances', that are under `dir` and do not flash;
+/// `figures` the names of those that draw a thing, a line each.
+pub fn scenes(dir: &Path, list: &str, dances: &str, figures: &str) -> Vec<Scene> {
+    let figures: BTreeSet<&str> = figures.lines().collect();
+    let (looks, dances) = (lines(list, Look::read), lines(dances, Dance::read));
     let mut out: Vec<Scene> = presets(dir)
         .into_iter()
         .filter_map(|path| {
@@ -102,7 +125,9 @@ pub fn scenes(dir: &Path, list: &str, figures: &str) -> Vec<Scene> {
                 path,
                 family,
                 look,
+                dance: *dances.get(name.as_str())?,
                 figure: figures.contains(name.as_str()),
+                name,
                 lively: 0.0,
             })
         })
@@ -133,6 +158,11 @@ mod tests {
         }
     }
 
+    fn danced(names: &[&str]) -> String {
+        let line = Dance::default().line();
+        names.iter().map(|n| format!("{n}\t{line}\n")).collect()
+    }
+
     /// **The library is what is both on the disk and in the list**, at any
     /// depth, but a pack's fades.
     #[test]
@@ -150,7 +180,8 @@ mod tests {
         assert_eq!(all, ["pack/Dancer/a.milk", "pack/Dancer/b.MILK"]);
         let of = |names: &[&str]| {
             let l = names.iter().map(|n| (n.to_string(), look(0.3, 0.05, 0.4)));
-            scenes(dir.path(), &written(&l.collect()), "pack/Dancer/b.MILK\n")
+            let figures = "pack/Dancer/b.MILK\n";
+            scenes(dir.path(), &written(&l.collect()), &danced(names), figures)
         };
         let got = of(&["pack/Dancer/b.MILK", "pack/Dancer/gone.milk"]);
         assert_eq!(got.len(), 1);
@@ -161,8 +192,12 @@ mod tests {
         assert!(of(&[]).is_empty());
         let strobe = [("pack/Dancer/a.milk".to_string(), look(0.3, 0.2, 0.4))];
         let list = written(&strobe.into_iter().collect());
-        assert!(scenes(dir.path(), &list, "").is_empty());
-        assert!(scenes(&dir.path().join("none"), "", "").is_empty());
+        let name = ["pack/Dancer/a.milk"];
+        assert!(scenes(dir.path(), &list, &danced(&name), "").is_empty());
+        let calm = written(&[(name[0].to_string(), look(0.3, 0.05, 0.4))].into());
+        assert_eq!(scenes(dir.path(), &calm, &danced(&name), "").len(), 1);
+        assert!(scenes(dir.path(), &calm, "", "").is_empty(), "no dance");
+        assert!(scenes(&dir.path().join("none"), "", "", "").is_empty());
     }
 
     /// **The liveliest moves most, strikes hardest and shines brightest**, and
@@ -180,7 +215,8 @@ mod tests {
             fs::write(dir.path().join(format!("p/F/{n}.milk")), "").unwrap();
             list.insert(format!("p/F/{n}.milk"), l);
         }
-        let got = scenes(dir.path(), &written(&list), "");
+        let names = ["p/F/a.milk", "p/F/b.milk", "p/F/c.milk"];
+        let got = scenes(dir.path(), &written(&list), &danced(&names), "");
         let lively: Vec<f32> = got.iter().map(|s| s.lively).collect();
         assert_eq!(lively, [1.0, 0.0, 0.5]);
     }

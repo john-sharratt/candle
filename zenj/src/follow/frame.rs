@@ -75,9 +75,12 @@ pub struct Frame {
     pub new: Vec<Playing>,
 }
 
-/// The ids of `now`, and those of it `had` has not.
-pub fn told(had: &[TrackId], now: &[Arc<Playing>]) -> (Vec<TrackId>, Vec<Playing>) {
-    let new = now.iter().filter(|p| !had.contains(&p.track));
+/// The ids of `now`, and those of it `had` has not, or not as it is now: a
+/// track's scenes may be picked while it is on a deck.
+pub fn told(had: &[Arc<Playing>], now: &[Arc<Playing>]) -> (Vec<TrackId>, Vec<Playing>) {
+    let new = now
+        .iter()
+        .filter(|p| !had.iter().any(|h| Arc::ptr_eq(h, p)));
     (
         now.iter().map(|p| p.track.clone()).collect(),
         new.map(|p| Playing::clone(p)).collect(),
@@ -187,7 +190,7 @@ mod tests {
         let (ids, new) = told(&[], std::slice::from_ref(&a));
         assert_eq!(new.len(), 1);
         let held = taken(&[], &ids, new);
-        let (both, new) = told(&ids, &[a.clone(), b]);
+        let (both, new) = told(std::slice::from_ref(&a), &[a.clone(), b]);
         assert_eq!(new[0].track, TrackId("b".into()));
         assert_eq!(new.len(), 1);
         let held = taken(&held, &both, new);

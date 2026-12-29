@@ -25,6 +25,7 @@ use crate::ascent::pick;
 use crate::ascent::Question;
 use crate::brain::mixing::turn::{self, Depth};
 use crate::clock;
+use crate::screens::asking::Question as Scenes;
 
 /// What ZenJ needs to reach Zen.
 #[derive(Debug, Clone, Deserialize)]
@@ -208,6 +209,16 @@ impl Zen {
         };
         self.turn(&talk, within, |on| turn::body(on, q, depth))
             .await
+    }
+
+    /// Zen's scenes for the song `q`, or why there are none `within` the time
+    /// it has, on a conversation of its own, as a mix is.
+    pub async fn scenes(&self, q: &Scenes, within: Duration) -> Result<String, String> {
+        let talk = Talk {
+            about: Some(format!("scenes-{}", Local::now().timestamp_millis())),
+            left: AtomicU32::new(0),
+        };
+        self.turn(&talk, within, |on| q.body(on)).await
     }
 
     /// The answer to the turn `body` makes of `talk`, whole

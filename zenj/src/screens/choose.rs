@@ -11,7 +11,9 @@
 //!   colours the house's lights take from it: the key's own, its neighbour
 //!   where the track rests, and its contrast too on a chorus, so a song has
 //!   its colours and is not all one;
-//! - **its pulse**, in a build or a chorus, which are felt beat by beat;
+//! - **how it goes with the beat** at the song's own tempo
+//!   ([`super::dance`]), the most in a build or a chorus, which are felt beat
+//!   by beat, and **how smoothly it goes** in what is not;
 //! - **its family**, the pack's own word for its look, against the section and
 //!   the genre;
 //! - **whether it draws a thing** — a dancer, a skull, a shoal of fish
@@ -36,8 +38,12 @@ const LIVELY: f32 = 4.0;
 const COLOUR: f32 = 0.8;
 /// A scene this much of one colour is wholly of it: few are more.
 const ONE_COLOUR: f32 = 0.3;
-/// What a scene that strikes on the beat gains where that is felt.
-const PULSE: f32 = 0.4;
+/// What a scene that goes wholly with the beat gains where that is felt, and
+/// what in a verse.
+const BEAT: f32 = 1.5;
+const VERSE_BEAT: f32 = 0.7;
+/// What a scene that glides gains where the beat rests.
+const GLIDE: f32 = 0.5;
 /// What a family gains by suiting the section, and by suiting the genre.
 const FAMILY: f32 = 0.25;
 /// What a scene that draws a thing gains: more than chance gives any, so of
@@ -103,12 +109,16 @@ pub fn suits(scene: &Scene, m: &Moment) -> f32 {
     let colour = m.palette.map_or(0.0, |p| {
         in_key(&p, m.kind, look.hue) * (look.colour / ONE_COLOUR).min(1.0)
     });
-    let beaten = matches!(m.kind, PhraseKind::Up | PhraseKind::Chorus);
-    let pulse = if beaten { look.pulse.min(1.0) } else { 0.0 };
+    let beat = scene.dance.with_the_beat(f64::from(m.bpm));
+    let moves = match m.kind {
+        PhraseKind::Up | PhraseKind::Chorus => BEAT * beat,
+        PhraseKind::Bridge => VERSE_BEAT * beat,
+        PhraseKind::Intro | PhraseKind::Outro | PhraseKind::Down => GLIDE * scene.dance.glides(),
+    };
     let has = |families: &[&str]| f32::from(u8::from(families.contains(&scene.family.as_str())));
     let family = has(of_section(m.kind)) + m.genre.map_or(0.0, |g| has(of_genre(g)));
     let figure = f32::from(u8::from(scene.figure));
-    COLOUR * colour + PULSE * pulse + FAMILY * family + FIGURE * figure
+    COLOUR * colour + moves + FAMILY * family + FIGURE * figure
         - LIVELY * (scene.lively - m.shown()).abs()
         - if fierce(scene) && !m.fierce() {
             OUT_OF_PLACE
@@ -126,13 +136,17 @@ fn chance(seed: &str, i: usize) -> f32 {
     f32::from(u16::from_le_bytes([d[0], d[1]])) / 65_536.0
 }
 
+/// How well scene `i` of `scenes` suits `m` in the draw `seed`.
+pub fn score(scenes: &[Scene], i: usize, m: &Moment, seed: &str) -> f32 {
+    suits(&scenes[i], m) + CHANCE * chance(seed, i)
+}
+
 /// The scene of `scenes` for `m` in the draw `seed`, none of `not`; none when
 /// that leaves none.
 pub fn choose(scenes: &[Scene], m: &Moment, seed: &str, not: &BTreeSet<usize>) -> Option<usize> {
-    let score = |i: usize| suits(&scenes[i], m) + CHANCE * chance(seed, i);
     (0..scenes.len())
         .filter(|i| !not.contains(i))
-        .map(|i| (i, score(i)))
+        .map(|i| (i, score(scenes, i, m, seed)))
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(i, _)| i)
 }
@@ -140,11 +154,17 @@ pub fn choose(scenes: &[Scene], m: &Moment, seed: &str, not: &BTreeSet<usize>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::dance::Dance;
     use crate::screens::look::Look;
 
     fn scene(family: &str, lively: f32, hue: f32, colour: f32) -> Scene {
         Scene {
             path: "a.milk".into(),
+            name: "a.milk".into(),
+            dance: Dance {
+                jumps: 1.0,
+                ..Dance::default()
+            },
             family: family.into(),
             look: Look {
                 ms: 2.0,
@@ -176,6 +196,8 @@ mod tests {
                 c: 250.0,
             }),
             genre: Some(Genre::House),
+            bpm: 120.0,
+            picked: None,
         }
     }
 
@@ -254,13 +276,20 @@ mod tests {
         assert_ne!(of(&all, "a"), Some(40));
     }
 
-    /// **A beat-struck scene is for builds and choruses.**
+    /// **A scene that goes with the beat is for builds and choruses, one that
+    /// glides for where the beat rests.**
     #[test]
-    fn a_pulse_is_for_what_is_felt_beat_by_beat() {
+    fn the_beat_is_for_what_is_felt_beat_by_beat() {
         let mut s = scene("Other", 0.275, 0.0, 0.0);
-        s.look.pulse = 1.5;
-        assert_eq!(suits(&s, &at(PhraseKind::Up, 0.5)), 0.4);
-        assert_eq!(suits(&s, &at(PhraseKind::Bridge, 0.5)), 0.0);
+        let of = |s: &Scene, kind| suits(s, &at(kind, 0.5));
+        s.dance.quick = 1.0;
+        assert_eq!(of(&s, PhraseKind::Up), 1.5);
+        assert_eq!(of(&s, PhraseKind::Bridge), 0.7);
+        assert_eq!(of(&s, PhraseKind::Down), 0.0);
+        s.dance.late = 250.0;
+        assert!(of(&s, PhraseKind::Up) < 1e-6, "between the beats");
+        s.dance.jumps = 0.0;
+        assert_eq!(of(&s, PhraseKind::Down), 0.5);
     }
 
     /// **The draw is the same each time, and another by another seed**; one

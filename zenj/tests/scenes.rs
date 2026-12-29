@@ -10,6 +10,8 @@
 //! What is measured is kept as it goes in that folder's `measured.tsv`, so a
 //! run stopped goes on from where it was.
 
+mod drawn;
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -17,26 +19,24 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use lactea::{Engine, EngineConfig, FrameClock, Transition};
-use wgpu::{
-    Buffer, BufferDescriptor, BufferUsages, CommandEncoderDescriptor, Device, DeviceDescriptor,
-    Extent3d, Instance, InstanceDescriptor, MapMode, PollType, PowerPreference, Queue,
-    RequestAdapterOptions, TexelCopyBufferInfo, TexelCopyBufferLayout, Texture, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
-};
+use drawn::{Clock, Gpu};
+use lactea::Transition;
 use zenj::music::sound::Bands;
 use zenj::screens::catalogue::{named, presets, written};
 use zenj::screens::look::Look;
 use zenj::screens::pictures::Pictures;
-use zenj::visual::tone::Tone;
 
 /// What a scene is timed at: BlackWorld's screen, half its monitor.
 const FULL: (u32, u32) = (2560, 1380);
 /// What it is looked at at: a quarter of that.
 const SMALL: (u32, u32) = (1280, 690);
-const RATE: u32 = 48_000;
 /// Thirty frames a beat, at 60 a second.
 const BPM: f64 = 120.0;
+const BANDS: Bands = Bands {
+    low: 0.8,
+    mid: 0.6,
+    high: 0.5,
+};
 /// The frames a scene is given to come up, and those it is looked at over:
 /// three beats.
 const SETTLE: u32 = 30;
@@ -55,62 +55,6 @@ const STRIDE: usize = 7919;
 const WRITTEN: usize = 200;
 /// One pixel in this many each way is looked at.
 const APART: usize = 16;
-
-struct Gpu {
-    device: Device,
-    queue: Queue,
-}
-
-impl Gpu {
-    fn target(&self, (width, height): (u32, u32)) -> Texture {
-        self.device.create_texture(&TextureDescriptor {
-            label: None,
-            size: Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Bgra8UnormSrgb,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-            view_formats: &[],
-        })
-    }
-
-    /// Some of the pixels of `t`, a [`SMALL`] target, by way of `buffer`.
-    fn seen(&self, t: &Texture, buffer: &Buffer, row: u32) -> Vec<[u8; 3]> {
-        let mut enc = self
-            .device
-            .create_command_encoder(&CommandEncoderDescriptor::default());
-        enc.copy_texture_to_buffer(
-            t.as_image_copy(),
-            TexelCopyBufferInfo {
-                buffer,
-                layout: TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
-            },
-            t.size(),
-        );
-        self.queue.submit(Some(enc.finish()));
-        buffer.slice(..).map_async(MapMode::Read, |r| r.unwrap());
-        self.device.poll(PollType::wait_indefinitely()).unwrap();
-        let mut out = Vec::new();
-        {
-            let bytes = buffer.slice(..).get_mapped_range().unwrap();
-            for line in bytes.chunks(row as usize).step_by(APART) {
-                let pixels = line[..SMALL.0 as usize * 4].chunks(4).step_by(APART);
-                out.extend(pixels.map(|p| [p[2], p[1], p[0]]));
-            }
-        }
-        buffer.unmap();
-        out
-    }
-}
 
 /// The scenes measured by a run before, by name; one that did not load has no
 /// look.
@@ -138,65 +82,11 @@ fn every_scene_is_measured() {
         .open(&kept)
         .unwrap();
 
-    let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
-        power_preference: PowerPreference::HighPerformance,
-        ..Default::default()
-    }))
-    .unwrap();
-    println!("on {}", adapter.get_info().name);
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&DeviceDescriptor::default())).unwrap();
-    let gpu = Gpu { device, queue };
+    let gpu = Gpu::open(SMALL);
     let (small, full) = (gpu.target(SMALL), gpu.target(FULL));
-    let row = (SMALL.0 * 4).div_ceil(256) * 256;
-    let buffer = gpu.device.create_buffer(&BufferDescriptor {
-        label: None,
-        size: u64::from(row * SMALL.1),
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut engine = Engine::new(
-        &gpu.device,
-        &gpu.queue,
-        EngineConfig {
-            width: SMALL.0,
-            height: SMALL.1,
-            output_format: TextureFormat::Bgra8UnormSrgb,
-            sample_rate: RATE,
-            ..EngineConfig::default()
-        },
-    )
-    .unwrap();
+    let mut engine = gpu.engine();
     engine.set_texture_provider(Box::new(pictures));
-    let bands = Bands {
-        low: 0.8,
-        mid: 0.6,
-        high: 0.5,
-    };
-    let (mut tone, mut pcm, mut frame) = (Tone::default(), Vec::new(), 0u32);
-    // One more frame of the scene, onto `target`.
-    let mut draw = |engine: &mut Engine, target: &Texture| {
-        let time = f64::from(frame) / 60.0;
-        pcm.clear();
-        tone.sound(
-            (time * BPM / 60.0, BPM),
-            RATE,
-            RATE as usize / 60,
-            |_| bands,
-            &mut pcm,
-        );
-        engine.push_pcm_f32(&pcm, 1);
-        let view = target.create_view(&TextureViewDescriptor::default());
-        let mut enc = gpu
-            .device
-            .create_command_encoder(&CommandEncoderDescriptor::default());
-        engine.render(&mut enc, &view, FrameClock { time, frame });
-        gpu.queue.submit(Some(enc.finish()));
-        frame += 1;
-    };
-    // The milliseconds a frame takes, of `TIMED` drawn on end.
-    let done = || gpu.device.poll(PollType::wait_indefinitely()).unwrap();
+    let mut clock = Clock::default();
     let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("kb/nye/scenes.tsv");
     let write = |measured: &BTreeMap<String, Option<Look>>| {
         let fit: BTreeMap<String, Look> = measured
@@ -218,23 +108,25 @@ fn every_scene_is_measured() {
             .load_preset(&bytes, &name, Transition::Cut)
             .ok()
             .map(|_| {
-                (0..SETTLE).for_each(|_| {
-                    draw(&mut engine, &small);
-                });
+                for _ in 0..SETTLE {
+                    clock.draw(&gpu, &mut engine, &small, BPM, BANDS);
+                }
                 let mut seen = Vec::new();
                 for k in 0..LOOKED {
-                    draw(&mut engine, &small);
+                    clock.draw(&gpu, &mut engine, &small, BPM, BANDS);
                     if k % EVERY == EVERY - 1 {
-                        seen.push(gpu.seen(&small, &buffer, row));
+                        seen.push(gpu.seen(&small, APART));
                     }
                 }
                 engine.resize(FULL.0, FULL.1).unwrap();
                 let mut ms = 0.0;
                 for _ in 0..2 {
-                    done();
+                    gpu.done();
                     let started = Instant::now();
-                    (0..TIMED).for_each(|_| draw(&mut engine, &full));
-                    done();
+                    for _ in 0..TIMED {
+                        clock.draw(&gpu, &mut engine, &full, BPM, BANDS);
+                    }
+                    gpu.done();
                     ms = started.elapsed().as_secs_f32() * 1000.0 / TIMED as f32;
                 }
                 engine.resize(SMALL.0, SMALL.1).unwrap();

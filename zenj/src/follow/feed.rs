@@ -36,7 +36,6 @@ use crate::deck::Snapshot;
 use crate::lights::house::House;
 use crate::live::Live;
 use crate::mixer::Mixer;
-use crate::music::TrackId;
 use crate::rgb::glow::Glow;
 use crate::visual::playing::Playing;
 
@@ -97,10 +96,12 @@ impl Feed {
         self.house.glow(now_ms())
     }
 
-    /// The frame now, for one told of the tracks `had`.
-    fn frame(&self, told_as: &Told, had: &[TrackId]) -> Frame {
-        let (playing, new) = told(had, &self.playing.load());
-        Frame {
+    /// The frame now, for one told of the tracks `had`, and the tracks it is
+    /// then told of.
+    fn frame(&self, told_as: &Told, had: &[Arc<Playing>]) -> (Frame, Arc<Vec<Arc<Playing>>>) {
+        let now = self.playing.load_full();
+        let (playing, new) = told(had, &now);
+        let frame = Frame {
             run: told_as.run,
             n: self.n(),
             pulses: told_as.pulses,
@@ -112,7 +113,8 @@ impl Feed {
             said: Said::of(&self.live.load()),
             playing,
             new,
-        }
+        };
+        (frame, now)
     }
 }
 
@@ -136,13 +138,13 @@ async fn follow(State(feed): State<Arc<Feed>>, headers: HeaderMap) -> Response {
     let mut tick = interval(EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let lines = unfold(
-        (told_as, tick, Vec::new()),
-        |(told_as, mut tick, had)| async move {
+        (told_as, tick, Arc::default()),
+        |(told_as, mut tick, had): (Told, _, Arc<Vec<_>>)| async move {
             tick.tick().await;
-            let f = told_as.feed.frame(&told_as, &had);
+            let (f, had) = told_as.feed.frame(&told_as, &had);
             let mut line = serde_json::to_string(&f).unwrap_or_default();
             line.push('\n');
-            Some((Ok::<_, Infallible>(line), (told_as, tick, f.playing)))
+            Some((Ok::<_, Infallible>(line), (told_as, tick, had)))
         },
     );
     (

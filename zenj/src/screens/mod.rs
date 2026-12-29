@@ -5,13 +5,16 @@
 //! nothing plays ([`idle`]), when they are opened again after a fault
 //! ([`again`]), where each window stands ([`place`]), ZenJ's layer over it ([`overlay`]) with midnight's own
 //! picture ([`midnight`], its words by [`glyphs`]), the black before a drop
-//! ([`dark`]), and the windows that draw
+//! ([`dark`]), how a scene moves to a beat ([`dance`]), Zen asked for a song's
+//! scenes ([`asking`], [`picking`]) in words ([`told`]), and the windows that draw
 //! them ([`window`]).
 
 pub mod again;
 pub mod ahead;
+pub mod asking;
 pub mod catalogue;
 pub mod choose;
+pub mod dance;
 pub mod dark;
 pub mod figure;
 pub mod glyphs;
@@ -19,9 +22,11 @@ pub mod idle;
 pub mod look;
 pub mod midnight;
 pub mod overlay;
+pub mod picking;
 pub mod pictures;
 pub mod place;
 pub mod scene;
+pub mod told;
 pub mod window;
 
 pub use window::{Screens, Shared};

@@ -25,6 +25,7 @@ pub const KIT_PATH: &str = "/v1/zenj/kit";
 const ABOUT: &str = "kit.json";
 const LIST: &str = "scenes.tsv";
 const FIGURES: &str = "figures.txt";
+const DANCES: &str = "dances.tsv";
 const PRESETS: &str = "presets";
 const TEXTURES: &str = "textures";
 /// Which kit a folder holds, written when the whole of it is there.
@@ -79,6 +80,7 @@ pub fn pack(cfg: &ScreensCfg, midnight: NaiveDateTime) -> Result<Packed, String>
             serde_json::to_vec(&about).map_err(|e| e.to_string())?,
         ),
         (FIGURES.to_string(), read(&cfg.figures)?),
+        (DANCES.to_string(), read(&cfg.dances)?),
     ];
     let listed = String::from_utf8_lossy(&list).into_owned();
     let names = listed.lines().filter_map(|l| l.split_once('\t'));
@@ -188,6 +190,7 @@ impl Kit {
             presets: self.dir.join(PRESETS),
             list: self.dir.join(LIST),
             figures: self.dir.join(FIGURES),
+            dances: self.dir.join(DANCES),
             textures: self.dir.join(TEXTURES),
             idle: about.idle,
             outputs,
@@ -209,11 +212,13 @@ pub mod fixture {
         fs::write(presets.join("a/two.milk"), "two").unwrap();
         fs::write(dir.join("list"), "a/one.milk\t1\na/gone.milk\t1\n").unwrap();
         fs::write(dir.join("figures"), "a/one.milk\n").unwrap();
+        fs::write(dir.join("dances"), "").unwrap();
         fs::write(dir.join("pictures/clouds.png"), "png").unwrap();
         ScreensCfg {
             presets,
             list: dir.join("list"),
             figures: dir.join("figures"),
+            dances: dir.join("dances"),
             textures: dir.join("pictures"),
             idle: Some("one".into()),
             outputs: Vec::new(),
@@ -245,6 +250,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "dances.tsv",
                 "figures.txt",
                 "kit.json",
                 "mark",

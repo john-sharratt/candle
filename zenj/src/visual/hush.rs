@@ -84,7 +84,8 @@ pub fn hush(feel: &Feel, sound: &Sound) -> Option<Hush> {
 
 /// How dark the screens are at `beat` of the track on air, `0..=1`: not at all
 /// while the deck loops, for the pause would come round again, nor while the
-/// room hears another deck, whose beat goes on.
+/// room hears another deck, whose beat goes on, nor where what is picked for
+/// the song says not to be.
 pub fn dark(snap: &Snapshot, mixer: &Mixer, playing: &[Arc<Playing>], beat: f64) -> f32 {
     on_air(snap, mixer, playing).map_or(0.0, |h| h.dark(beat))
 }
@@ -97,6 +98,9 @@ fn on_air(snap: &Snapshot, mixer: &Mixer, playing: &[Arc<Playing>]) -> Option<Hu
         return None;
     }
     let track = playing.iter().find(|p| Some(&p.track) == air.track.as_ref())?;
+    if track.picked.as_ref().is_some_and(|p| !p.black) {
+        return None;
+    }
     hush(&track.feel, &track.sound)
 }
 
@@ -107,6 +111,7 @@ mod tests {
     use crate::deck::{Deck, Looping};
     use crate::music::sound::BeatSound;
     use crate::music::track::fixture::club;
+    use crate::visual::picked::Picked;
 
     /// A club track of 256 beats, its choruses on 64 and 160, with no bass in
     /// the `still` beats before each.
@@ -184,5 +189,13 @@ mod tests {
             for_ms: 0.0,
         });
         assert_eq!(at(&snap(looping, false)), [0.0; 3]);
+        let mut no = track(1.0, 8);
+        no.picked = Some(Picked {
+            scenes: [].into(),
+            black: false,
+            why: String::new(),
+        });
+        let alone = snap(deck(1, true), false);
+        assert_eq!(dark(&alone, &mixer, &[Arc::new(no)], 63.0), 0.0);
     }
 }

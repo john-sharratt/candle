@@ -10,6 +10,7 @@
 //! | [`mix`] | what the room hears of them, through the mixer |
 //! | [`hush`] | the black before a drop with no beat before it |
 //! | [`moment`] | the section the music is in, how hard it hits, its key's colour and its genre |
+//! | [`picked`] | the scenes picked for a song, by its parts |
 //! | [`tone`] | the bands made into the samples the scenes read |
 //!
 //! The house's lights read the same things: each section of the map they are
@@ -20,5 +21,6 @@
 pub mod hush;
 pub mod mix;
 pub mod moment;
+pub mod picked;
 pub mod playing;
 pub mod tone;

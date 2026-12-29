@@ -51,6 +51,7 @@ use effector_bridge::show::stage::now_ms;
 use mcp_server::SealedStore;
 use rtrb::RingBuffer;
 use tokio::net::TcpListener;
+use tokio::task::spawn_blocking;
 use tokio::sync::OnceCell;
 use tokio::time::sleep;
 use tracing_subscriber::layer::SubscriberExt;
@@ -157,6 +158,8 @@ use zenj::rgb::keeper::light;
 use zenj::rgb::rehearse::rehearse;
 use zenj::room::capture::{self, Capture};
 use zenj::room::{Analyser, Listener, Room, BLOCK};
+use zenj::screens::catalogue::library as library_of;
+use zenj::screens::picking::pick;
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::api::Track;
 use zenj::spotify::export::read_dir as read_export;
@@ -166,6 +169,7 @@ use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
 use zenj::tidal::Tidal;
 use zenj::tools::{screen, Dj};
+use zenj::visual::picked::Picks;
 use zenj::visual::playing::{follow, Playing};
 use zenj::zen::Zen;
 
@@ -2383,22 +2387,30 @@ fn night(config: Config) -> anyhow::Result<()> {
     let (seen, mixing) = (known.clone(), mixer.clone());
     // The decks' tracks, looked up for the screens and the page.
     let playing = Arc::new(ArcSwap::from_pointee(Vec::new()));
+    // The scenes Zen picked for the ranking's songs ahead of the night.
+    let picks = Picks::load(Path::new(&config.kb), &config.kb).unwrap_or_else(|e| {
+        events.push(Kind::Fault, format!("no song's scenes are picked: {e}"));
+        Picks::default()
+    });
+    let picks = Arc::new(picks);
     {
         let (snapshot, playing, stop) = (snapshot.clone(), playing.clone(), stop.clone());
+        let picks = picks.clone();
         thread::Builder::new()
             .name("zenj-visual".into())
-            .spawn(move || follow(|| snapshot.load_full(), &seen, &playing, &stop))?;
+            .spawn(move || follow(|| snapshot.load_full(), &seen, &picks, &playing, &stop))?;
     }
     // The brain, the tools and the cluster, on their runtime.
     let live = Arc::new(ArcSwap::from_pointee(Live::default()));
     let midnight = config.midnight().map_err(|e| anyhow!(e))?;
     {
-        let (config, live, events, snapshot, playing) = (
+        let (config, live, events, snapshot, playing, picks) = (
             config.clone(),
             live.clone(),
             events.clone(),
             snapshot.clone(),
             playing.clone(),
+            picks.clone(),
         );
         thread::Builder::new()
             .name("zenj-runtime".into())
@@ -2419,6 +2431,7 @@ fn night(config: Config) -> anyhow::Result<()> {
                     events,
                     snapshot,
                     playing,
+                    picks,
                     conductor_state,
                     cmd_tx,
                     landing,
@@ -2480,6 +2493,7 @@ async fn serve(
     events: Arc<Events>,
     snapshot: Arc<ArcSwap<Snapshot>>,
     playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
+    picks: Arc<Picks>,
     conductor: Arc<ArcSwap<ConductorState>>,
     commands: mpsc::Sender<Command>,
     landing: Arc<AtomicU32>,
@@ -2559,6 +2573,17 @@ async fn serve(
             None
         }
     };
+    // The scenes of a song the ranking has not, asked of Zen as it is loaded.
+    if let Some(zen) = zen.clone().filter(|_| !config.screens.outputs.is_empty()) {
+        let (known, playing) = (known.clone(), playing.clone());
+        let screens = config.screens.clone();
+        tokio::spawn(async move {
+            match spawn_blocking(move || library_of(&screens)).await {
+                Ok(scenes) => pick(zen, known, picks, playing, scenes).await,
+                Err(e) => tracing::warn!("screens: no scenes to pick from: {e}"),
+            }
+        });
+    }
     // NYE Next, on the first person's Spotify and on ZenJ's TIDAL.
     let spotify_next = config
         .people

@@ -12,6 +12,7 @@ use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
 
 use super::moment::Feel;
+use super::picked::{Picked, Picks};
 use crate::deck::{Known, Snapshot};
 use crate::music::sound::Sound;
 use crate::music::{Profile, TrackId};
@@ -25,6 +26,8 @@ pub struct Playing {
     pub track: TrackId,
     pub sound: Sound,
     pub feel: Feel,
+    /// The scenes picked for it; none while nobody has.
+    pub picked: Option<Picked>,
 }
 
 impl Playing {
@@ -33,6 +36,16 @@ impl Playing {
             feel: Feel::of(&p),
             track: p.id,
             sound: p.sound,
+            picked: None,
+        }
+    }
+
+    /// `p` with what `picks` has for it.
+    pub fn with(p: Profile, picks: &Picks) -> Playing {
+        let picked = picks.of(&p);
+        Playing {
+            picked,
+            ..Playing::of(p)
         }
     }
 }
@@ -49,26 +62,28 @@ pub fn on_decks(snap: &Snapshot) -> Vec<TrackId> {
 }
 
 /// What `held` becomes with `now` on the decks: a track still there as it was,
-/// a new one from its `profile`, one with none left out.
+/// a new one as it is `known`, one that is not left out.
 pub fn turned(
     held: &[Arc<Playing>],
     now: &[TrackId],
-    profile: impl Fn(&TrackId) -> Option<Profile>,
+    known: impl Fn(&TrackId) -> Option<Playing>,
 ) -> Vec<Arc<Playing>> {
     now.iter()
         .filter_map(|track| {
             if let Some(h) = held.iter().find(|h| h.track == *track) {
                 return Some(h.clone());
             }
-            profile(track).map(|p| Arc::new(Playing::of(p)))
+            known(track).map(Arc::new)
         })
         .collect()
 }
 
-/// `playing` kept the decks' tracks until `stop`.
+/// `playing` kept the decks' tracks, with what `picks` has for each, until
+/// `stop`.
 pub fn follow(
     snapshot: impl Fn() -> Arc<Snapshot>,
     known: &Known,
+    picks: &Picks,
     playing: &ArcSwap<Vec<Arc<Playing>>>,
     stop: &AtomicBool,
 ) {
@@ -77,8 +92,14 @@ pub fn follow(
         let now = on_decks(&snapshot());
         // A track nobody knows is asked after once, not at every look.
         if now != last {
-            let profile = |id: &TrackId| known.profile(id);
-            playing.store(Arc::new(turned(&playing.load(), &now, profile)));
+            let look = |id: &TrackId| Some(Playing::with(known.profile(id)?, picks));
+            // Looked up before the turn, which another's change may take again.
+            let new = turned(&playing.load(), &now, look);
+            let found = |id: &TrackId| {
+                let p = new.iter().find(|p| p.track == *id);
+                p.map(|p| Playing::clone(p))
+            };
+            playing.rcu(|held| turned(held, &now, found));
             last = now;
         }
         thread::sleep(LOOK);
@@ -102,7 +123,7 @@ mod tests {
             (id.0 != "none").then(|| {
                 let mut p = club("x", 128.0, "8A", 0.8);
                 p.id = id.clone();
-                p
+                Playing::of(p)
             })
         };
         let id = |s: &str| TrackId(s.into());

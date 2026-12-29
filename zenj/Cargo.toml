@@ -135,6 +135,8 @@ windows-bindgen = "=0.100.0"
 static_vcruntime = "3"
 
 [dev-dependencies]
+# How a scene hears what it is given.
+lactea-audio = "0.2.2"
 tempfile     = "3"
 
 # What ZenJ is built on that is not ours is compiled once, as for release;

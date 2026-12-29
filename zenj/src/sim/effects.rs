@@ -43,6 +43,7 @@ use crate::rekordbox::scenario::midi_hands::{Surveyed, ABSENT};
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::target::{pick, Target, Wanted};
 use crate::rekordbox::screen::drive::yielding::{free, Theirs};
+use crate::screens::asking::Question as Scenes;
 use crate::zen::Zen;
 
 /// The real Zen, asked from a simulated night on a runtime of its own.
@@ -58,6 +59,11 @@ impl SimZen {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(SimZen { zen, runtime })
+    }
+
+    /// Zen's scenes for the song `q`, waited for.
+    pub fn scenes(&self, q: &Scenes, within: Duration) -> Result<String, String> {
+        self.runtime.block_on(self.zen.scenes(q, within))
     }
 
     /// Zen's choice for the mix `q`, waited for.

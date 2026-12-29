@@ -140,6 +140,8 @@ screens:
   list: zenj/kb/nye/scenes.tsv
   # Those that draw a thing one could name, listed by tests/figures.rs: leaned to.
   figures: zenj/kb/nye/figures.txt
+  # How each moves to a beat, measured by tests/dances.rs.
+  dances: zenj/kb/nye/dances.tsv
   outputs:
     # rekordbox is stood in its left half and the scenes are drawn in its right.
     - {monitor: 0, beside_decks: true}

@@ -123,6 +123,9 @@ pub struct ScreensCfg {
     /// The names of those that draw a thing one could name,
     /// `zenj/kb/nye/figures.txt`: the screens lean to them.
     pub figures: PathBuf,
+    /// How each of the list moves to a beat, `zenj/kb/nye/dances.tsv`: one not
+    /// in it is not shown.
+    pub dances: PathBuf,
     /// The pictures some of them draw with, by name.
     pub textures: PathBuf,
     /// The scene shown while nothing plays, by its file's name; left out, the
