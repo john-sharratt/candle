@@ -1,171 +1,222 @@
-//! Whether a member's own events stopped being receipted (§6.3): events in
-//! flight that no `RECEIPT` covers for a long while are a gateway that stopped
-//! taking them in, or a lane that never drains — the replication status shows
-//! the count, but nothing said when it began. Watched once a second; a stall
-//! is logged once it has lasted [`STALL`], again every [`REPEAT`] while it
-//! lasts, and its end once the count falls.
+//! Whether a member's own events stopped being receipted (§6.3). Looked at
+//! once a second, the watch follows **one event**: the oldest queued or in
+//! flight. Each time that one is receipted, or its socket drops, it takes the
+//! oldest then. An event it has followed for [`STALL`] is stuck, whatever goes
+//! out and is receipted around it: how many are in flight says nothing, since
+//! a few stuck ones stand under a count that rises and falls with the traffic.
 //!
-//! **A stall closes the session it is stuck on** ([`stalled_socket`]). A
-//! socket whose gateway stops receipting can stay alive — its pings answered,
-//! its other frames carried — so nothing on either end ever drops it, and its
-//! events stay in flight for good: an internet outage left 53 of them so for
-//! as long as the member ran, and every reading waiting on them with them.
-//! Closed, the socket's events go back to unsent and the dial loop admits a
-//! fresh session that sends them again.
+//! **A stall sends the socket's events again, on the socket they are on.** The
+//! session carries every reply streaming over it as well, and closing it ends
+//! them all — thirty-two at once on BlackWorld (2026-12-29), over events that
+//! had only been lost between being taken for the socket and being written to
+//! it. Sent again they are receipted within a round trip.
+//!
+//! **Stuck a [`STALL`] longer, the session is closed.** A socket whose gateway
+//! stops taking events in can stay alive — its pings answered, its other
+//! frames carried — so nothing on either end ever drops it: an internet outage
+//! left 53 events so for as long as the member ran, and every reading waiting
+//! on them with them. Closed, its events go back to unsent and the dial loop
+//! admits a fresh session that sends them.
 
 use std::time::{Duration, Instant};
 
-use crate::delivery::SocketId;
+use crate::delivery::{EventState, Outbox, SocketId};
 
-/// How long the in-flight count may stand without falling before it is a stall.
+/// How long one event may go without a receipt before it is stuck, and how
+/// long after each step taken for it before the next.
 pub const STALL: Duration = Duration::from_secs(60);
 
-/// How often a stall that goes on is logged again.
-pub const REPEAT: Duration = Duration::from_secs(600);
+/// What a stall asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Remedy {
+    /// Send everything on the socket again.
+    SendAgain,
+    /// That was done, and the event is stuck still: close the session.
+    Close,
+}
 
-/// What one look at the in-flight count says.
+/// The event a stall is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stuck {
+    pub oseq: u64,
+    pub socket: SocketId,
+    pub secs: u64,
+}
+
+/// What one look says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seen {
     /// Nothing worth a line.
     Quiet,
-    /// The count has not fallen for `secs`, standing at `in_flight`.
-    Stalled { in_flight: usize, secs: u64 },
-    /// It fell again after a stall that lasted `secs`.
-    Resumed { in_flight: usize, secs: u64 },
+    Stalled(Stuck, Remedy),
+    /// An event that was stuck was receipted, or its socket dropped.
+    Resumed(Stuck),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Followed {
+    oseq: u64,
+    socket: SocketId,
+    since: Instant,
+    /// How many steps were taken for it.
+    steps: u32,
+}
+
+impl Followed {
+    fn stuck(&self, now: Instant) -> Stuck {
+        Stuck {
+            oseq: self.oseq,
+            socket: self.socket,
+            secs: now.duration_since(self.since).as_secs(),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct ReceiptWatch {
-    /// Since when the count has not fallen, and what it stood at last.
-    since: Option<(Instant, usize)>,
-    /// When the stall was last logged.
-    logged: Option<Instant>,
+    followed: Option<Followed>,
 }
 
 impl ReceiptWatch {
-    /// The count `in_flight` at `now`. Any fall is progress: a receipt, or a
-    /// socket that dropped and owes its events again.
-    pub fn observe(&mut self, in_flight: usize, now: Instant) -> Seen {
-        let progressed = match self.since {
-            None => in_flight == 0,
-            Some((_, last)) => in_flight < last || in_flight == 0,
+    /// `outbox` as it stands at `now`.
+    pub fn observe(&mut self, outbox: &Outbox, now: Instant) -> Seen {
+        let Some(f) = self.followed.as_mut() else {
+            self.follow_oldest(outbox, now);
+            return Seen::Quiet;
         };
-        if progressed {
-            let seen = match (self.logged, self.since) {
-                (Some(_), Some((at, _))) => Seen::Resumed {
-                    in_flight,
-                    secs: now.duration_since(at).as_secs(),
-                },
-                _ => Seen::Quiet,
-            };
-            self.logged = None;
-            self.since = (in_flight > 0).then_some((now, in_flight));
-            return seen;
-        }
-        let at = match self.since {
-            Some((at, _)) => at,
-            None => now,
+        let stands = match outbox.state(f.oseq) {
+            EventState::Queued { socket } | EventState::InFlight { socket, .. } => {
+                socket == f.socket
+            }
+            EventState::Unsent | EventState::Received => false,
         };
-        self.since = Some((at, in_flight));
-        let stalled = now.duration_since(at) >= STALL;
-        let due = self
-            .logged
-            .is_none_or(|logged| now.duration_since(logged) >= REPEAT);
-        if stalled && due {
-            self.logged = Some(now);
-            return Seen::Stalled {
-                in_flight,
-                secs: now.duration_since(at).as_secs(),
+        if stands {
+            if now.duration_since(f.since) < STALL * (f.steps + 1) {
+                return Seen::Quiet;
+            }
+            f.steps += 1;
+            let remedy = if f.steps == 1 {
+                Remedy::SendAgain
+            } else {
+                Remedy::Close
             };
+            return Seen::Stalled(f.stuck(now), remedy);
         }
-        Seen::Quiet
+        let seen = if f.steps > 0 {
+            Seen::Resumed(f.stuck(now))
+        } else {
+            Seen::Quiet
+        };
+        self.follow_oldest(outbox, now);
+        seen
     }
-}
 
-/// The cluster whose session a stall is stuck on: the one whose current
-/// session `oldest`, the oldest event in flight, went out on — `None` when
-/// that session is already gone, whose events went back to unsent with it.
-/// `sessions[c]` is cluster `c`'s current session id, `None` while it has
-/// no socket.
-pub fn stalled_socket(
-    oldest: Option<(u64, SocketId)>,
-    sessions: &[Option<SocketId>],
-) -> Option<usize> {
-    let (_, on) = oldest?;
-    sessions.iter().position(|s| *s == Some(on))
+    fn follow_oldest(&mut self, outbox: &Outbox, now: Instant) {
+        self.followed = outbox.oldest_in_flight().map(|(oseq, socket)| Followed {
+            oseq,
+            socket,
+            since: now,
+            steps: 0,
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// **A stall names the cluster its oldest event is stuck on**, and none
-    /// when that session has already ended or nothing is in flight.
-    #[test]
-    fn a_stall_names_the_session_its_oldest_event_is_on() {
-        let sessions = [Some(4), None, Some(7)];
-        assert_eq!(stalled_socket(Some((19_522_730, 7)), &sessions), Some(2));
-        assert_eq!(stalled_socket(Some((19_522_730, 4)), &sessions), Some(0));
-        assert_eq!(
-            stalled_socket(Some((19_522_730, 3)), &sessions),
-            None,
-            "an ended session"
-        );
-        assert_eq!(stalled_socket(None, &sessions), None);
+    fn on_socket(oseqs: &[u64], socket: SocketId) -> Outbox {
+        let mut o = Outbox::new();
+        o.opened(socket);
+        for &oseq in oseqs {
+            o.written(oseq);
+            o.queue(oseq, socket);
+        }
+        o
     }
 
-    /// **A count that stands is a stall at a minute, logged again every ten
-    /// while it lasts, and its end is logged once it falls.** Growing is no
-    /// progress; nothing in flight is never a stall.
+    fn stuck(oseq: u64, secs: u64) -> Stuck {
+        Stuck {
+            oseq,
+            socket: 7,
+            secs,
+        }
+    }
+
+    /// **A stuck event is sent again at a minute and its session closed at
+    /// two**, though others go out and are receipted all the while; its end is
+    /// told once the socket drops.
     #[test]
-    fn a_standing_count_is_a_stall_and_its_fall_ends_it() {
+    fn a_stuck_event_is_sent_again_and_then_its_session_closed() {
         let t0 = Instant::now();
-        let s = |n: u64| t0 + Duration::from_secs(n);
+        let mut o = on_socket(&[5], 7);
         let mut w = ReceiptWatch::default();
-        assert_eq!(w.observe(0, s(0)), Seen::Quiet);
-        assert_eq!(w.observe(56, s(1)), Seen::Quiet);
-        assert_eq!(w.observe(60, s(30)), Seen::Quiet, "growing is no progress");
+        for i in 0..=130u64 {
+            let oseq = 100 + i;
+            o.written(oseq);
+            o.queue(oseq, 7);
+            o.sent(oseq, 7, i + 1);
+            let expected = match i {
+                60 => Seen::Stalled(stuck(5, 60), Remedy::SendAgain),
+                120 => Seen::Stalled(stuck(5, 120), Remedy::Close),
+                _ => Seen::Quiet,
+            };
+            assert_eq!(
+                w.observe(&o, t0 + Duration::from_secs(i)),
+                expected,
+                "at {i} s"
+            );
+            o.receipt(7, i + 1);
+        }
+        o.dropped(7);
         assert_eq!(
-            w.observe(60, s(61)),
-            Seen::Stalled {
-                in_flight: 60,
-                secs: 60
-            }
+            w.observe(&o, t0 + Duration::from_secs(131)),
+            Seen::Resumed(stuck(5, 131))
         );
-        assert_eq!(w.observe(60, s(62)), Seen::Quiet, "logged once");
-        assert_eq!(
-            w.observe(60, s(661)),
-            Seen::Stalled {
-                in_flight: 60,
-                secs: 660
-            },
-            "again ten minutes on"
-        );
-        assert_eq!(
-            w.observe(12, s(700)),
-            Seen::Resumed {
-                in_flight: 12,
-                secs: 699
-            }
-        );
-        assert_eq!(w.observe(12, s(759)), Seen::Quiet, "a fresh minute");
-        assert_eq!(w.observe(5, s(800)), Seen::Quiet, "falling, never stalled");
-        assert_eq!(w.observe(0, s(900)), Seen::Quiet);
     }
 
-    /// A count that keeps falling while events keep going out is never a
-    /// stall, however long something stays in flight.
+    /// Sent again and receipted, the stall is over: the session stays, and the
+    /// next event has a minute of its own.
     #[test]
-    fn a_count_that_keeps_falling_is_no_stall() {
+    fn an_event_receipted_once_sent_again_keeps_its_session() {
         let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let mut o = on_socket(&[5, 6], 7);
+        let mut w = ReceiptWatch::default();
+        assert_eq!(w.observe(&o, at(0)), Seen::Quiet);
+        assert_eq!(
+            w.observe(&o, at(60)),
+            Seen::Stalled(stuck(5, 60), Remedy::SendAgain)
+        );
+        o.sent(5, 7, 1);
+        o.receipt(7, 1);
+        assert_eq!(w.observe(&o, at(61)), Seen::Resumed(stuck(5, 61)));
+        assert_eq!(w.observe(&o, at(120)), Seen::Quiet, "event 6, 59 s");
+        assert_eq!(
+            w.observe(&o, at(121)),
+            Seen::Stalled(stuck(6, 60), Remedy::SendAgain)
+        );
+    }
+
+    /// **Events that wait their turn are no stall**, however many stand in
+    /// flight and however long the backlog lasts: the count never falls here.
+    #[test]
+    fn a_growing_backlog_that_is_receipted_is_no_stall() {
+        let t0 = Instant::now();
+        let mut o = on_socket(&[1, 2, 3], 7);
         let mut w = ReceiptWatch::default();
         for i in 0..200u64 {
-            let n = if i % 2 == 0 { 40 } else { 30 };
             assert_eq!(
-                w.observe(n, t0 + Duration::from_secs(i)),
+                w.observe(&o, t0 + Duration::from_secs(i)),
                 Seen::Quiet,
                 "at {i} s"
             );
+            o.sent(i + 1, 7, i + 1);
+            o.receipt(7, i + 1);
+            for oseq in [4 + 2 * i, 5 + 2 * i] {
+                o.written(oseq);
+                o.queue(oseq, 7);
+            }
         }
     }
 }

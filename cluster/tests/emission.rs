@@ -4,8 +4,10 @@
 
 mod support;
 
+use std::future::{poll_fn, Future};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use cluster::consensus::votes::MemoryVotes;
@@ -51,6 +53,45 @@ async fn a_requests_events_leave_on_its_socket() {
     // asks A directly.
     until("the lost last event found", WITHIN + GAP_WAIT, || {
         on_g0.store.value(b"k").is_some()
+    })
+    .await;
+}
+
+/// **A request that goes away mid-flush strands none of its events.** Its
+/// client hangs up while the flush is reading them from the store, so the
+/// response's future is dropped there: every event still goes out, is
+/// receipted, and reaches the other member.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flush_dropped_midway_still_sends_its_events() {
+    const REQUESTS: u32 = 20;
+    let gw = gateway("gw");
+    let a = member(&[&gw], 1, store(1), MemoryVotes::new(), true);
+    let b = member(&[&gw], 2, store(2), MemoryVotes::new(), true);
+    until("ready", WITHIN, || a.ready() && b.ready()).await;
+    let replicator = a.app.replicator().unwrap();
+
+    for k in 0..REQUESTS {
+        a.store.write(format!("cut/{k}").as_bytes(), b"v");
+        let mut flush = Box::pin(replicator.flush(0));
+        // To its wait for the store's writer, then to its read of the events
+        // it has just taken for the socket; and there it is dropped.
+        for _ in 0..2 {
+            poll_fn(|cx| {
+                let _ = flush.as_mut().poll(cx);
+                Poll::Ready(())
+            })
+            .await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        drop(flush);
+    }
+    until("every event receipted", Duration::from_secs(5), || {
+        let view = replicator.view();
+        (view.unsent, view.in_flight) == (0, 0)
+    })
+    .await;
+    until("every event relayed", WITHIN, || {
+        (0..REQUESTS).all(|k| b.store.value(format!("cut/{k}").as_bytes()).is_some())
     })
     .await;
 }

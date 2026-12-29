@@ -20,6 +20,12 @@ use std::time::{Duration, Instant};
 use tokio::time::{sleep, timeout_at};
 
 use super::replicator::{Phase, Replicator};
+use crate::delivery::SocketId;
+use crate::session::SessionHandle;
+
+/// An own event taken for a socket: its `oseq`, the session, and the session's
+/// writer.
+type Pick = (u64, SocketId, SessionHandle);
 
 /// How long a fresh event waits for the request that wrote it to take it
 /// onto its own socket before the round robin sends it.
@@ -107,17 +113,54 @@ impl Replicator {
         if taken == 0 {
             return 0;
         }
+        // A task of its own: the caller may be a response whose client hangs
+        // up, dropped at this wait, and events queued but never handed over
+        // would stay so for as long as the session lives.
+        let _ = tokio::spawn(self.clone().hand_over(picks)).await;
+        taken
+    }
+
+    /// Everything queued or in flight on `socket`, handed to its writer
+    /// `handle` once more: what a stall of its receipts does first
+    /// (`receipt_watch`). A receiver skips the ones it already holds.
+    pub(super) fn send_again(self: &Arc<Self>, socket: SocketId, handle: SessionHandle) {
+        let picks: Vec<Pick> = {
+            let mut s = self.state();
+            let on = s.outbox.on_socket(socket);
+            s.stats.resent += on.len() as u64;
+            on.into_iter()
+                .map(|oseq| (oseq, socket, handle.clone()))
+                .collect()
+        };
+        tokio::spawn(self.clone().hand_over(picks));
+    }
+
+    /// Read `picks`' events from the store and hand each to its socket's
+    /// writer.
+    async fn hand_over(self: Arc<Self>, picks: Vec<Pick>) {
+        let queued: Vec<(u64, SocketId)> = picks.iter().map(|(o, id, _)| (*o, *id)).collect();
         let store = self.store.clone();
         let node = self.node;
-        let Ok(read) = tokio::task::spawn_blocking(move || {
+        let read = tokio::task::spawn_blocking(move || {
             picks
                 .into_iter()
                 .map(|(oseq, id, h)| (oseq, id, h, store.read(node, oseq)))
                 .collect::<Vec<_>>()
         })
-        .await
-        else {
-            return 0;
+        .await;
+        let read = match read {
+            Ok(read) => read,
+            Err(e) => {
+                tracing::error!(
+                    events = queued.len(),
+                    "reading own events to send failed: they are owed again: {e}"
+                );
+                let mut s = self.state();
+                for (oseq, id) in queued {
+                    s.outbox.unqueue(oseq, id);
+                }
+                return;
+            }
         };
         for (oseq, id, handle, bytes) in read {
             let Some(bytes) = bytes else {
@@ -147,7 +190,6 @@ impl Replicator {
                 Err(_) => self.state().outbox.unqueue(oseq, id),
             }
         }
-        taken
     }
 
     /// Before the response to a request served off socket `c` ends: every

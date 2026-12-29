@@ -167,6 +167,17 @@ events is in one of three states:
 - The gateway repeats no `RECEIPT`, and one may arrive before the member has recorded
   which frame its event was. Each open socket keeps the last frame receipted on it, and
   an event recorded at or under that frame is received at once.
+- **An event taken for a socket is handed to it, whoever asked.** A request's flush
+  (§6.4) runs inside the response, and a client that hangs up drops the response at
+  whatever it waits for. The events it has taken go out in a task of their own
+  (`replicate/send.rs`): dropped with the response, they stood queued on a socket that
+  never carried them, for as long as the session lived.
+- **An event with no receipt for a minute is sent again, on the same socket; a minute
+  later still, the session is closed** (`replicate/receipt_watch.rs`). The watch follows
+  one event at a time, the oldest in flight, since a few stuck ones do not show in a
+  count that moves with the traffic. Closing comes second because the session carries
+  every reply streaming over it too: closed at the first sign, it ended 32 chats at once
+  on BlackWorld (2026-12-29) over events that needed only to be sent.
 
 A request-bound event whose socket dropped is re-sent like any other. Its request has
 already failed (§5.6).

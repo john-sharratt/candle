@@ -123,6 +123,21 @@ impl Outbox {
     pub fn forget(&mut self, oseq: u64) {
         self.unsent.remove(&oseq);
         self.queued.remove(&oseq);
+        if let Some((s, f)) = self.in_flight.remove(&oseq) {
+            self.forget_frame(s, f, oseq);
+        }
+    }
+
+    /// Every event queued or in flight on `socket`, in `oseq` order.
+    pub fn on_socket(&self, socket: SocketId) -> Vec<u64> {
+        let queued = self.queued.iter().filter(|(_, s)| **s == socket);
+        let in_flight = self.in_flight.iter().filter(|(_, (s, _))| *s == socket);
+        let mut on: Vec<u64> = queued
+            .map(|(o, _)| *o)
+            .chain(in_flight.map(|(o, _)| *o))
+            .collect();
+        on.sort_unstable();
+        on
     }
 
     /// `oseq` went out on `socket`, its last fragment as frame `frame`. A
@@ -287,6 +302,33 @@ mod tests {
             }
         );
         assert_eq!(o.counts(), (3, 1));
+    }
+
+    /// A socket's own events, queued and in flight, are what a stall sends on
+    /// it again. One sent again is in flight under its new frame; one no
+    /// longer held is owed nowhere.
+    #[test]
+    fn what_is_on_a_socket_can_go_again_on_it() {
+        let mut o = Outbox::new();
+        o.opened(0);
+        o.opened(1);
+        for oseq in 1..=5 {
+            o.written(oseq);
+            o.queue(oseq, if oseq == 3 { 1 } else { 0 });
+        }
+        o.sent(4, 0, 9);
+        o.sent(5, 0, 10);
+        assert_eq!(o.on_socket(0), vec![1, 2, 4, 5]);
+        assert_eq!(o.on_socket(1), vec![3]);
+        o.sent(1, 0, 11);
+        o.sent(4, 0, 12);
+        o.forget(2);
+        o.forget(5);
+        assert_eq!(o.on_socket(0), vec![1, 4]);
+        o.receipt(0, 11);
+        assert_eq!(o.on_socket(0), vec![4]);
+        o.receipt(0, 12);
+        assert_eq!(o.counts(), (0, 1), "socket 1's alone");
     }
 
     /// **A receipt ahead of its event's frame number still covers it.** The
