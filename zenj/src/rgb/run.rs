@@ -185,7 +185,7 @@ mod tests {
         Glow {
             calm: false,
             lights: vec![colour],
-            trial: None,
+            header: None,
         }
     }
 

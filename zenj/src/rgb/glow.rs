@@ -12,29 +12,10 @@ pub struct Glow {
     pub calm: bool,
     /// Each light's colour; none while the house is not heard.
     pub lights: Vec<Rgb>,
-    /// How a motherboard is to be told it, when a person tries that out.
+    /// The one zone of a newer MSI board ([`super::mystic_ports`]) to be lit,
+    /// from 0, when a person tries that out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trial: Option<Trial>,
-}
-
-/// A motherboard's headers tried out: all a person may say of how it is told.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Trial {
-    /// The one header or zone lit, from 0; every one when not said.
     pub header: Option<u8>,
-    pub way: Way,
-}
-
-/// How a newer MSI board ([`super::mystic_ports`]) is told its colours.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Way {
-    /// Each header's LEDs, a report a header.
-    Leds,
-    /// A colour for each header, all in the one report of its setup.
-    Setup,
-    /// The same, at the brightness the setup is otherwise sent with.
-    SetupLow,
 }
 
 impl Glow {
@@ -72,7 +53,7 @@ mod tests {
         let g = Glow {
             calm: false,
             lights: vec![[255, 0, 0], [0, 0, 0], [0, 0, 255]],
-            trial: None,
+            header: None,
         };
         assert_eq!(g.row(4), [[255, 0, 0], [0, 0, 0], [0, 0, 255], [255, 0, 0]]);
     }
@@ -86,7 +67,7 @@ mod tests {
         let g = Glow {
             calm: true,
             lights,
-            trial: None,
+            header: None,
         };
         assert_eq!(g.row(2), [[20, 10, 5]; 2]);
         assert_eq!(Glow::default().row(2), [[0, 0, 0]; 2]);

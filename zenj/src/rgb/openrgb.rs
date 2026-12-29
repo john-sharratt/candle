@@ -309,7 +309,7 @@ mod tests {
         let g = Glow {
             calm: false,
             lights: vec![[1, 2, 3], [4, 5, 6]],
-            trial: None,
+            header: None,
         };
         let mut want = b"ORGB".to_vec();
         want.extend([3, 0, 0, 0, 0x1A, 4, 0, 0, 14, 0, 0, 0]);
@@ -347,7 +347,7 @@ mod tests {
         let g = Glow {
             calm: true,
             lights: vec![[9, 9, 9]],
-            trial: None,
+            header: None,
         };
         found[0].show(&g).unwrap();
         assert_eq!(server.join().unwrap(), leds(0, 2, &g));

@@ -205,7 +205,7 @@ impl House {
             // show to join.
             calm: h.lights == Lights::Off || !cells.iter().any(|c| matches!(c, Cell::Glow(_))),
             lights: round.filter_map(shown).collect(),
-            trial: None,
+            header: None,
         }
     }
 

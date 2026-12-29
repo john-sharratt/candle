@@ -351,7 +351,7 @@ mod tests {
             let red = Glow {
                 calm: false,
                 lights: vec![[n as u8, 0, 0]],
-                trial: None,
+                header: None,
             };
             Pulse::of(run, n, &snapshot("a", beat, true), &Mixer::default(), red)
         };

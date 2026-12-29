@@ -184,7 +184,7 @@ mod tests {
         let glow = Glow {
             calm: false,
             lights: vec![[255, 255, 255]; 22],
-            trial: None,
+            header: None,
         };
         let p = Pulse::of(u64::MAX, u64::MAX, &snap, &mixer, glow);
         let bytes = serde_json::to_vec(&p).unwrap();

@@ -1720,6 +1720,9 @@ row of LEDs, so a lap of the house is a lap of the ring. They are found, not con
 - **Only a board known to take a report is sent it**, and only once it has answered with one of the right size: a wrong
   write has ruined such controllers. Nothing is ever saved to a device.
 - Each device has a thread of its own, so a slow one holds up no other.
+- **A newer MSI board is told a colour for each header, not for each LED.** Its controller takes eight bytes a
+  millisecond (measured on an X870E, 2026-12-29): every LED of its four headers is 373 ms a change, a colour
+  for each header 39. A fan on a case's own controller is not the motherboard's to light.
 - `zenj rgb show` takes them through under a minute of a made-up set, with nothing playing: each primary, a
   verse, a groove, a build, a drop; and puts them back.
 
@@ -1893,7 +1896,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_said` | a line the room said, which Zen hears at the next choice |
 | `zenj_midnight` | the midnight track, whose drop lands on 00:00:00 |
 | `zenj_energy` | more or less energy for a while: the curve's target moved from now |
-| `zenj_lights` | the computers' own lights (§9.3) tried with a colour for up to 30 s, on every machine ZenJ feeds; one motherboard header alone, or another of the listed ways of telling the board. Nothing a caller writes reaches a device as written, and it is refused while music plays |
+| `zenj_lights` | the computers' own lights (§9.3) tried with a colour for up to 30 s, on every machine ZenJ feeds, or one motherboard header alone. Nothing a caller writes reaches a device as written, and it is refused while music plays |
 | `zenj_mix` | mix the track waiting on the other deck into the one on air, now: the planned transition (§5.3), ZenJ holding the decks until a touch |
 | `zenj_look` | a picture of rekordbox's window as it is now, as a PNG image block after the text (`rekordbox::shot`): the window draws itself with `PrintWindow`'s full content, so it is pictured whole behind other windows; over the 30 ms rule, as it draws a window |
 | `zenj_screen` | rekordbox's screen read and worked (§6.4): `read` its words with their boxes, `look` at a region at full size, `click` a point or the words named, `wheel`, `type`, `key`; posted to its window, the pointer unmoved; over the 30 ms rule, as it draws and reads windows |

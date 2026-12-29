@@ -99,7 +99,7 @@ fn at(seconds: f64) -> Option<(&'static str, Glow)> {
             let glow = Glow {
                 calm: false,
                 lights: (0..LIGHTS).map(light).collect(),
-                trial: None,
+                header: None,
             };
             return Some((p.name, glow));
         }

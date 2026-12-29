@@ -1351,7 +1351,7 @@ fn light_up(colour: Option<&str>) -> anyhow::Result<()> {
     let glow = Glow {
         calm: true,
         lights: vec![[r, g, b]],
-        trial: None,
+        header: None,
     };
     for d in &mut found {
         let began = Instant::now();
