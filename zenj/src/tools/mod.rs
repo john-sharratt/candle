@@ -16,6 +16,7 @@
 //! | [`said`] | `zenj_said` — a line of the room's conversation, for Zen's next choice |
 //! | [`midnight`] | `zenj_midnight` — the track whose drop lands on midnight |
 //! | [`energy`] | `zenj_energy` — more or less energy for a while |
+//! | [`lights`] | `zenj_lights` — the computers' own lights tried with a colour |
 //! | [`look`] | `zenj_look` — a picture of rekordbox's window as it is now |
 //! | [`mix`] | `zenj_mix` — mix the track waiting on the other deck in, now |
 //! | [`screen`] | `zenj_screen` — rekordbox's screen read, and clicked and typed into |
@@ -33,6 +34,7 @@ pub mod energy;
 pub mod events;
 pub mod hands;
 pub mod inventory;
+pub mod lights;
 pub mod load;
 pub mod look;
 pub mod midnight;
@@ -218,6 +220,7 @@ pub fn definitions() -> Value {
         said::Said::definition(),
         midnight::Midnight::definition(),
         energy::Energy::definition(),
+        lights::LightsTool::definition(),
         look::Look::definition(),
         mix::MixTool::definition(),
         screen::ScreenTool::definition(),
@@ -242,6 +245,7 @@ pub async fn call(dj: &Dj, who: &Person, name: &str, args: &Value) -> Answer {
         said::Said::NAME => said::call(dj, &by, args).await,
         midnight::Midnight::NAME => midnight::call(dj, args).await,
         energy::Energy::NAME => energy::call(dj, args).await,
+        lights::LightsTool::NAME => lights::call(dj, args),
         look::Look::NAME => look::call(dj, args).await,
         mix::MixTool::NAME => mix::call(dj).await,
         screen::ScreenTool::NAME => screen::call(dj, args).await,
@@ -446,6 +450,7 @@ mod tests {
                 "zenj_said",
                 "zenj_midnight",
                 "zenj_energy",
+                "zenj_lights",
                 "zenj_look",
                 "zenj_mix",
                 "zenj_screen",

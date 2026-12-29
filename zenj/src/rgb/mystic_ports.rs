@@ -8,7 +8,7 @@
 
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 
-use super::glow::Glow;
+use super::glow::{Glow, Rgb, Trial, Way};
 use super::Device;
 
 /// What the USB device calls itself on every one of them.
@@ -72,6 +72,22 @@ pub fn setup() -> [u8; SETUP_LEN] {
     r
 }
 
+/// How bright a header lit by its setup is.
+const BRIGHT: u8 = 0x29;
+const LOW: u8 = 0x03;
+
+/// Each header lit one colour, by the setup alone.
+fn whole(each: [Rgb; PORTS.len()], brightness: u8) -> [u8; SETUP_LEN] {
+    let mut r = setup();
+    for (row, c) in r[1..].as_chunks_mut::<ROW>().0.iter_mut().zip(each) {
+        row[0] = 1;
+        row[1..13].as_chunks_mut::<3>().0.fill(c);
+        row[13] = brightness;
+        row[14] = 0x95;
+    }
+    r
+}
+
 /// The LEDs on header `port`.
 fn colours(port: [u8; 2], glow: &Glow) -> [u8; COLOURS_LEN] {
     let mut r = [0; COLOURS_LEN];
@@ -104,6 +120,8 @@ struct Board {
     name: String,
     /// How it was lit, for it to be again.
     before: [u8; SETUP_LEN],
+    /// Whether the last it was told was by its setup alone.
+    whole: bool,
 }
 
 /// How `device` is lit.
@@ -159,11 +177,30 @@ impl Device for Board {
     }
 
     fn show(&mut self, glow: &Glow) -> Result<(), String> {
-        PORTS.iter().try_for_each(|p| {
-            self.device
-                .send_feature_report(&colours(*p, glow))
-                .map_err(|e| e.to_string())
-        })
+        let tell = |r: &[u8]| self.device.send_feature_report(r).map_err(|e| e.to_string());
+        let Trial { header, way } = glow.trial.unwrap_or(Trial {
+            header: None,
+            way: Way::Leds,
+        });
+        let lit = |i: usize| header.is_none_or(|h| usize::from(h) == i);
+        let brightness = match way {
+            Way::Leds => {
+                if self.whole {
+                    tell(&setup())?;
+                    self.whole = false;
+                }
+                let dark = Glow::default();
+                return PORTS.iter().enumerate().try_for_each(|(i, p)| {
+                    tell(&colours(*p, if lit(i) { glow } else { &dark }))
+                });
+            }
+            Way::Setup => BRIGHT,
+            Way::SetupLow => LOW,
+        };
+        let each = std::array::from_fn(|i| if lit(i) { glow.led(i) } else { [0; 3] });
+        tell(&whole(each, brightness))?;
+        self.whole = true;
+        Ok(())
     }
 
     fn restore(&mut self) -> Result<(), String> {
@@ -201,6 +238,7 @@ fn open(api: &HidApi, d: &DeviceInfo) -> Option<Board> {
         let b = Board {
             before: now(&device)?,
             device,
+            whole: false,
             name: format!("MSI motherboard {number}"),
         };
         b.begin().map(|()| b)
@@ -267,6 +305,7 @@ mod tests {
         let of = |c| Glow {
             calm: true,
             lights: vec![c],
+            trial: None,
         };
         for port in PORTS {
             for c in [[255, 0, 0], [0, 255, 0], [0, 0, 255]] {
@@ -292,48 +331,6 @@ mod tests {
         b.restore().unwrap();
     }
 
-    /// For a person watching this computer's board: each header white by
-    /// itself in turn, then every header one colour by the setup alone, a
-    /// report an eighth of a change's length, at the brightness the older
-    /// boards write and at the one [`setup`] does.
-    #[test]
-    #[ignore = "drives this computer's own lights, for a person watching them"]
-    fn this_board_is_seen() {
-        const EACH: Duration = Duration::from_secs(5);
-        let api = HidApi::new().unwrap();
-        let mut b = boards(&api).next().expect("a board of BOARDS");
-        let of = |c| Glow {
-            calm: true,
-            lights: vec![c],
-        };
-        for lit in 0..PORTS.len() {
-            println!("header {} of 4 white, the others dark", lit + 1);
-            for (i, port) in PORTS.into_iter().enumerate() {
-                let c = if i == lit { [255; 3] } else { [0; 3] };
-                b.device
-                    .send_feature_report(&colours(port, &of(c)))
-                    .unwrap();
-            }
-            sleep(EACH);
-        }
-        for (name, c) in [("red", [255, 0, 0]), ("blue", [0, 0, 255])] {
-            for brightness in [0x29, 0x03] {
-                println!("all {name} by the setup alone, brightness {brightness:02X}");
-                let mut r = setup();
-                for row in r[1..].as_chunks_mut::<ROW>().0.iter_mut().take(PORTS.len()) {
-                    row[0] = 1;
-                    row[1..13].as_chunks_mut::<3>().0.fill(c);
-                    row[13] = brightness;
-                    row[14] = 0x95;
-                }
-                b.device.send_feature_report(&r).unwrap();
-                sleep(EACH);
-            }
-        }
-        b.restore().unwrap();
-        println!("put back");
-    }
-
     /// **Lights switched off are known by the controller's own answer**, and
     /// no other answer is taken for it.
     #[test]
@@ -346,11 +343,27 @@ mod tests {
         assert!(!is_off(&a));
     }
 
+    /// **The setup alone carries a colour for each header**, the rows for
+    /// headers it does not have as they are, and nothing saved.
+    #[test]
+    fn the_setup_carries_a_colour_for_each_header() {
+        let r = whole([[1, 2, 3], [4, 5, 6], [0; 3], [7, 8, 9]], BRIGHT);
+        assert_eq!(
+            r[1..17],
+            [1, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 0x29, 0x95, 120]
+        );
+        assert_eq!(r[17..21], [1, 4, 5, 6]);
+        assert_eq!(r[33..37], [1, 0, 0, 0]);
+        assert_eq!(r[49..53], [1, 7, 8, 9]);
+        assert_eq!(r[65..], setup()[65..]);
+    }
+
     #[test]
     fn a_header_is_told_its_leds() {
         let g = Glow {
             calm: false,
             lights: vec![[1, 2, 3], [4, 5, 6]],
+            trial: None,
         };
         let r = colours([4, 1], &g);
         assert_eq!(r.len(), 727);

@@ -49,6 +49,8 @@ pub struct House {
     want: Mutex<Option<(Lights, Instant)>>,
     /// What a person last switched them to.
     by_hand: Mutex<Option<Lights>>,
+    /// What the computers' own lights are tried with, and until when.
+    trying: Mutex<Option<(Seen, Instant)>>,
     came: Notify,
 }
 
@@ -178,9 +180,20 @@ impl House {
         Some(held(&self.heard).as_ref()?.drawn.as_ref()?.floor.clone())
     }
 
+    /// Have the computers' own lights show `what` until `until`, whatever the
+    /// house's do.
+    pub fn try_out(&self, what: Seen, until: Instant) {
+        *held(&self.trying) = Some((what, until));
+    }
+
     /// What the lights show at `unix_ms` round the house, for a computer's own
-    /// (`crate::rgb`).
+    /// (`crate::rgb`); or what those are tried with.
     pub fn glow(&self, unix_ms: f64) -> Seen {
+        if let Some((what, until)) = &*held(&self.trying) {
+            if Instant::now() < *until {
+                return what.clone();
+            }
+        }
         let heard = held(&self.heard);
         let Some((h, d)) = heard.as_ref().and_then(|h| Some((h, h.drawn.as_ref()?))) else {
             return Seen::default();
@@ -192,6 +205,7 @@ impl House {
             // show to join.
             calm: h.lights == Lights::Off || !cells.iter().any(|c| matches!(c, Cell::Glow(_))),
             lights: round.filter_map(shown).collect(),
+            trial: None,
         }
     }
 
@@ -253,6 +267,21 @@ mod tests {
             lights,
             timeline,
         }
+    }
+
+    /// **What the computers' lights are tried with is all they show until its
+    /// time is up**, and the house's again after.
+    #[test]
+    fn a_trial_ends_by_itself() {
+        let h = House::default();
+        let red = Seen {
+            lights: vec![[255, 0, 0]],
+            ..Seen::default()
+        };
+        h.try_out(red.clone(), Instant::now() + Duration::from_secs(60));
+        assert_eq!(h.glow(0.0), red);
+        h.try_out(red, Instant::now());
+        assert_eq!(h.glow(0.0), Seen::default());
     }
 
     /// **The page is told each light's colour in the floor's order**, a light

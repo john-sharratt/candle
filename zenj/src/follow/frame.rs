@@ -151,6 +151,7 @@ pub mod fixture {
             glow: Glow {
                 calm: false,
                 lights: vec![[255, 0, 0], [0, 0, 255]],
+                trial: None,
             },
             said: Said {
                 banner: Some("one for Yen's mum".into()),

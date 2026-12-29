@@ -138,6 +138,7 @@ mod tests {
         let of = |calm, lights: &[[u8; 3]]| Glow {
             calm,
             lights: lights.to_vec(),
+            trial: None,
         };
         assert!(joins(false, &of(false, &[[0, 0, 0]])), "a dark bar of it");
         assert!(!joins(false, &of(true, &[[255, 200, 100]])));
@@ -152,6 +153,7 @@ mod tests {
         let red = || Glow {
             calm: false,
             lights: vec![[255, 0, 0]],
+            trial: None,
         };
         let mut t = Telling::default();
         assert_eq!(t.line(true, red()), None);

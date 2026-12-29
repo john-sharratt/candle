@@ -238,6 +238,7 @@ mod tests {
         let red = Glow {
             calm: true,
             lights: vec![[255, 0, 0]],
+            trial: None,
         };
         b.show(&red).unwrap();
         let asked = |b: &Board| {
@@ -262,6 +263,7 @@ mod tests {
         let r = colours(&Glow {
             calm: false,
             lights: vec![[1, 2, 3], [4, 5, 6]],
+            trial: None,
         });
         assert_eq!(r.len(), 725);
         assert_eq!(r[..14], [0x53, 0x25, 6, 0, 0, 1, 2, 3, 4, 5, 6, 1, 2, 3]);

@@ -137,6 +137,7 @@ pub const TOOLS: &[(&str, Access)] = &[
     ("zenj_said", Write),
     ("zenj_midnight", Write),
     ("zenj_energy", Write),
+    ("zenj_lights", Write),
     ("zenj_mix", Write),
     ("zenj_screen", Write),
     ("zenj_inventory", Read),
