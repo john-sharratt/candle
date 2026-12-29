@@ -1,42 +1,40 @@
-//! The lock-free refcount table of one arena.
+//! The lock-free slot table of one arena.
 //!
-//! A slot's word is its refcount while it is occupied and its free-list link
-//! while it is free, and a separate occupancy bit says which. Claims are gated to
-//! a single popper, which keeps the recycle stack ABA-free, while drops only push
-//! and never wait. A reader that sees a slot free never sees a stale count, and a
-//! creation window keeps a tombstoner off an arena whose creator has not yet
-//! claimed.
+//! A slot's word is the piece that stands in it while it is occupied and its
+//! free-list link while it is free, and a separate occupancy bit says which. The
+//! references are counted by the piece (`piece`). Claims are gated to a single
+//! popper, which keeps the recycle stack ABA-free, while frees only push and never
+//! wait. A reader that sees a slot free never sees a stale piece, and a creation
+//! window keeps a tombstoner off an arena whose creator has not yet claimed.
 
 use super::*;
 
-/// Per-arena refcount table. Lives behind an `Arc` shared by every
-/// `ChunkGid` allocated from this arena. Lock-free: all mutation is via
-/// atomics on `counts[chunk_idx]`, `occupancy`, and `recycle_head`/`hwm`.
+/// Per-arena slot table. Lives behind an `Arc` shared by every piece that stands
+/// in this arena. Lock-free: all mutation is via atomics on `words[chunk_idx]`,
+/// `occupancy`, and `recycle_head`/`hwm`.
 #[derive(Debug)]
 pub struct ArenaRefcounts {
     /// Dual-purpose per-slot word, disambiguated by the `occupancy` bit:
-    ///   * **occupied** (`occupancy` bit set) → the slot's **refcount**
-    ///     (`≥ 1`); `compare_exchange`/`fetch_add`/`fetch_sub` against it are
-    ///     the real COW-share bookkeeping.
+    ///   * **occupied** (`occupancy` bit set) → the **piece** that stands in the
+    ///     slot, or [`NO_PIECE`] between its claim and its naming.
     ///   * **free** (`occupancy` bit clear) → the intrusive recycle-stack
     ///     **link**: the index of the next free slot, or `arena_chunks` for the
-    ///     bottom of the stack. A free slot has no live `ChunkGid`, so nothing
-    ///     ever reads it as a refcount — the two uses never overlap in time.
+    ///     bottom of the stack.
     ///
-    /// `u16` holds either (arena chunk counts and indices are both far below
-    /// 65536), so the free list needs no separate links array.
-    pub(super) counts: Vec<AtomicU16>,
-    /// Occupancy: one BIT per slot, `set ⟺ slot is allocated`. With `counts`
-    /// overlapped (refcount xor link) this is now the **authoritative** free/
-    /// occupied discriminator (not just a scan hint): set on claim, cleared on
-    /// the `1→0` last drop, `fetch_or`/`fetch_and` so different bits of a word
+    /// A walk that reads the bit and then the word can be passed by a free in
+    /// between and read a link for a piece, so whoever takes a piece from here
+    /// checks that it stands where it was found (`piece::stand_at`).
+    pub(super) words: Vec<AtomicU32>,
+    /// Occupancy: one BIT per slot, `set ⟺ slot is allocated`: the
+    /// **authoritative** free/occupied discriminator, set on claim, cleared when
+    /// the slot is freed, `fetch_or`/`fetch_and` so different bits of a word
     /// compose. Read by [`ArenaRefcounts::occupied_slots`] to enumerate live
     /// slots for a compaction census.
     pub(super) occupancy: Vec<AtomicU64>,
     /// Lock-free intrusive recycle stack of freed slots (Treiber). Links live
-    /// in `counts` (a free slot's word = next-free index, or `arena_chunks` =
+    /// in `words` (a free slot's word = next-free index, or `arena_chunks` =
     /// bottom). Packed head: low 32 bits = top slot index (`arena_chunks` ⇒
-    /// empty), high 32 bits = ABA version tag. `dec` pushes a freed slot; alloc
+    /// empty), high 32 bits = ABA version tag. A free pushes its slot; alloc
     /// pops — both O(1), no scan, fragmentation-immune. Allocs are gated
     /// (single popper), so ABA can't actually arise; the tag is belt-and-braces.
     pub(super) recycle_head: AtomicU64,
@@ -45,8 +43,8 @@ pub struct ArenaRefcounts {
     /// the "one range `[0, A)`"); only *freed* slots ride `recycle_head`.
     /// Written only by the gated allocator, so plain relaxed load/store.
     pub(super) hwm: AtomicU32,
-    /// Number of currently-allocated slots in this arena (slots with
-    /// `counts[i] > 0`). Maintained on each successful alloc/drop
+    /// Number of currently-allocated slots in this arena. Maintained on each
+    /// successful alloc/drop
     /// transition. Used by `try_tombstone` (arena is tombstoneable
     /// when `live == 0`) and diagnostics.
     pub(super) live: AtomicUsize,
@@ -59,10 +57,8 @@ pub struct ArenaRefcounts {
     /// Total chunk capacity of this arena (constant for the arena's
     /// lifetime, set at `register_arena` time).
     pub(super) arena_chunks: usize,
-    /// Global arena index — encoded into every gid as the upper bits.
-    pub(super) arena_idx: usize,
-    /// Format key this arena was registered with. Inlined here so
-    /// `ChunkGid::route_key` is a single pointer-deref away.
+    /// Format key this arena was registered with, which `ChunkGid::route_key`
+    /// answers with.
     pub(super) key: ArenaKey,
     /// Shared pool arena-capacity bitmap. `dec` sets this arena's bit on a
     /// full → non-full transition so the pool's `allocate_any` can find it via
@@ -99,19 +95,15 @@ impl ArenaRefcounts {
         pool_total_live: Arc<AtomicUsize>,
         capacity: Arc<CapacityBitmap>,
     ) -> Self {
-        let mut counts = Vec::with_capacity(arena_chunks);
-        for _ in 0..arena_chunks {
-            counts.push(AtomicU16::new(0));
-        }
-        // One bit per slot, 64 per word, rounded up. All zero ⇒ all free,
-        // matching the all-zero `counts` initial state.
+        let words = (0..arena_chunks).map(|_| AtomicU32::new(0)).collect();
+        // One bit per slot, 64 per word, rounded up. All zero ⇒ all free.
         let n_words = arena_chunks.div_ceil(64);
         let mut occupancy = Vec::with_capacity(n_words);
         for _ in 0..n_words {
             occupancy.push(AtomicU64::new(0));
         }
         Self {
-            counts,
+            words,
             occupancy,
             // Empty stack: low 32 bits = `arena_chunks` sentinel, version 0.
             recycle_head: AtomicU64::new(arena_chunks as u64),
@@ -119,7 +111,6 @@ impl ArenaRefcounts {
             live: AtomicUsize::new(0),
             pool_total_live,
             arena_chunks,
-            arena_idx,
             key,
             capacity,
             place: AtomicUsize::new(unranked_place(arena_idx)),
@@ -234,21 +225,20 @@ impl ArenaRefcounts {
     /// Mark slot `i` free in the occupancy discriminator (clear its bit).
     ///
     /// Atomic `fetch_and` so it composes with a concurrent `set_occupied`.
-    /// **Release**: `dec` calls this before overwriting `counts[i]` with the
-    /// recycle-stack link, so a reader that Acquire-observes the cleared bit
-    /// (slot free) never still sees the stale refcount in the word.
+    /// **Release**: [`Self::free_slot`] calls this before overwriting `words[i]`
+    /// with the recycle-stack link, so a reader that Acquire-observes the cleared
+    /// bit (slot free) never takes the link for a piece.
     #[inline]
     pub(super) fn set_free(&self, i: usize) {
         self.occupancy[i / 64].fetch_and(!(1u64 << (i % 64)), Ordering::Release);
     }
 
-    /// Finish claiming slot `i`: overwrite its `counts` word (was a free-list
-    /// link) with refcount 1, mark it occupied, and bump the live counters.
-    /// Runs under `alloc_gate`, and no `ChunkGid` for `i` exists yet, so no one
-    /// races these writes.
+    /// Finish claiming slot `i`: overwrite its word (was a free-list link) with
+    /// [`NO_PIECE`], mark it occupied, and bump the live counters. Runs under
+    /// `alloc_gate`, and no piece stands in `i` yet, so no one races these writes.
     #[inline]
     pub(super) fn occupy(&self, i: usize) {
-        self.counts[i].store(1, Ordering::Relaxed);
+        self.words[i].store(NO_PIECE, Ordering::Relaxed);
         self.set_occupied(i);
         self.live.fetch_add(1, Ordering::Relaxed);
         self.pool_total_live.fetch_add(1, Ordering::Relaxed);
@@ -272,10 +262,10 @@ impl ArenaRefcounts {
             if top == self.arena_chunks {
                 break; // empty — fall through to the high-water mark.
             }
-            // The next-link lives in the free slot's `counts` word. Reading it as
-            // a link is sound: `top` is on the stack, so the pushing `dec`'s
-            // `Release` link store happens-before this `Acquire` head load.
-            let next = self.counts[top].load(Ordering::Acquire) as usize;
+            // The next-link lives in the free slot's word. Reading it as a link is
+            // sound: `top` is on the stack, so the pushing free's `Release` link
+            // store happens-before this `Acquire` head load.
+            let next = self.words[top].load(Ordering::Acquire) as usize;
             let new_head = Self::head_pack(next, version.wrapping_add(1));
             if self
                 .recycle_head
@@ -322,75 +312,65 @@ impl ArenaRefcounts {
         (self.hwm.load(Ordering::Relaxed) as usize) + len <= self.arena_chunks
     }
 
-    /// Increment a slot's refcount — called by `ChunkGid::clone`. The
-    /// slot must already be allocated (count ≥ 1); we never need
-    /// Acquire semantics because the data is already visible.
+    /// `name` stands in slot `i`, which its claimer holds.
     #[inline]
-    pub(super) fn inc(&self, chunk_idx: usize) {
-        self.counts[chunk_idx].fetch_add(1, Ordering::Relaxed);
+    pub(super) fn set_piece(&self, i: usize, name: u32) {
+        self.words[i].store(name, Ordering::Release);
     }
 
-    /// Decrement a slot's refcount — called by `ChunkGid::drop`. On the `1→0`
-    /// last drop, free the slot: clear its occupancy bit, push it onto the
-    /// recycle stack (its `counts` word becomes the next-free link), and
-    /// decrement the live counters (per-arena and pool-wide).
+    /// The piece that stands in slot `i`, `None` for a free slot or one claimed and
+    /// not yet named. See [`Self::words`] for what a free racing this can answer.
     #[inline]
-    pub(super) fn dec(&self, chunk_idx: usize) {
-        let prev = self.counts[chunk_idx].fetch_sub(1, Ordering::AcqRel);
-        if prev == 1 {
-            #[cfg(feature = "tensor-assert")]
-            super::super::release_watch::on_release(
-                (self.arena_idx * GID_STRIDE + chunk_idx) as i64,
-            );
-            let prev_live = self.live.fetch_sub(1, Ordering::Relaxed);
-            self.pool_total_live.fetch_sub(1, Ordering::Relaxed);
-            // Mark the slot free in the occupancy discriminator FIRST, so a
-            // reader never sees it "occupied" while `counts` already holds a
-            // link, nor "free" while `counts` still holds the stale refcount.
-            self.set_free(chunk_idx);
-            // Push the freed slot onto the recycle stack. Its next-link lives in
-            // its own (now-free) `counts` word; the `Release` head CAS publishes
-            // that link store to whichever claimer later pops it. Only pushes are
-            // concurrent here (drops are ungated); the single gated popper means
-            // the popped slot's link can't change under a claimer, so no ABA.
-            loop {
-                let head = self.recycle_head.load(Ordering::Acquire);
-                let (top, version) = Self::head_parts(head);
-                self.counts[chunk_idx].store(top as u16, Ordering::Release);
-                let new_head = Self::head_pack(chunk_idx, version.wrapping_add(1));
-                if self
-                    .recycle_head
-                    .compare_exchange_weak(head, new_head, Ordering::AcqRel, Ordering::Acquire)
-                    .is_ok()
-                {
-                    break;
-                }
+    pub(super) fn piece_in(&self, i: usize) -> Option<u32> {
+        let occupied = self.occupancy[i / 64].load(Ordering::Acquire) >> (i % 64) & 1 == 1;
+        occupied
+            .then(|| self.words[i].load(Ordering::Acquire))
+            .filter(|&name| name != NO_PIECE)
+    }
+
+    /// Free an occupied slot nothing stands in any more: clear its occupancy bit,
+    /// push it onto the recycle stack (its word becomes the next-free link), and
+    /// decrement the live counters (per-arena and pool-wide). Called once per claim:
+    /// by the drop of its piece's last reference, by the move that stands the piece
+    /// elsewhere, or by a claimer that names nothing.
+    ///
+    /// `place` is the slot's `arena * GID_STRIDE + slot`, in this arena.
+    pub(super) fn free_slot(&self, place: i64) {
+        #[cfg(feature = "tensor-assert")]
+        super::super::release_watch::on_release(place);
+        let chunk_idx = place as usize % GID_STRIDE;
+        let prev_live = self.live.fetch_sub(1, Ordering::Relaxed);
+        self.pool_total_live.fetch_sub(1, Ordering::Relaxed);
+        // Mark the slot free in the occupancy discriminator FIRST, so a reader
+        // never sees it "occupied" while its word already holds a link.
+        self.set_free(chunk_idx);
+        // Push the freed slot onto the recycle stack. Its next-link lives in its
+        // own (now-free) word; the `Release` head CAS publishes that link store to
+        // whichever claimer later pops it. Only pushes are concurrent here (frees
+        // are ungated); the single gated popper means the popped slot's link can't
+        // change under a claimer, so no ABA.
+        loop {
+            let head = self.recycle_head.load(Ordering::Acquire);
+            let (top, version) = Self::head_parts(head);
+            self.words[chunk_idx].store(top as u32, Ordering::Release);
+            let new_head = Self::head_pack(chunk_idx, version.wrapping_add(1));
+            if self
+                .recycle_head
+                .compare_exchange_weak(head, new_head, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                break;
             }
-            // Publish capacity to the pool bitmap AFTER the push (the slot is now
-            // poppable). Only the drop that takes the arena full → non-full sets
-            // it (`prev_live` was the full count), at most once per fill/empty
-            // cycle. A wrongly-cleared bit (this racing an alloc's fill-clear)
-            // can only *hide* capacity, which `allocate_any`'s fallback resync
-            // recovers — it can never leak a slot permanently.
-            if prev_live == self.arena_chunks {
-                self.capacity.set(self.place());
-            }
-        } else if prev == 0 {
-            // Underflow: someone over-decremented. Panic loudly — this
-            // is a logic bug (mismatched Clone/Drop), not something the
-            // pool can recover from.
-            panic!(
-                "ArenaRefcounts::dec: refcount underflow at arena {} chunk {}",
-                self.arena_idx, chunk_idx
-            );
         }
-    }
-
-    /// Read a slot's current refcount. Used by [`ChunkGid::strong_count`]
-    /// and consumers that need COW detection.
-    #[inline]
-    pub(super) fn load(&self, chunk_idx: usize) -> u16 {
-        self.counts[chunk_idx].load(Ordering::Relaxed)
+        // Publish capacity to the pool bitmap AFTER the push (the slot is now
+        // poppable). Only the free that takes the arena full → non-full sets it
+        // (`prev_live` was the full count), at most once per fill/empty cycle. A
+        // wrongly-cleared bit (this racing an alloc's fill-clear) can only *hide*
+        // capacity, which `allocate_any`'s fallback resync recovers — it can never
+        // leak a slot permanently.
+        if prev_live == self.arena_chunks {
+            self.capacity.set(self.place());
+        }
     }
 
     /// Number of currently-allocated slots in this arena.

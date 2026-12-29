@@ -870,6 +870,9 @@ impl Scheduler {
                 self.model.reclaim_spare_ground();
                 tracing::debug!(
                     target: "candle_conversation::scheduler::vram_relief",
+                    // Arenas moved whole by their base address, and what that took.
+                    arenas_moved = report.arenas_moved,
+                    whole_us = report.timings.whole.as_micros(),
                     moves = report.moves,
                     allocations = report.allocations_rewritten,
                     // Fresh records for the relocated chunks, one batched launch. Lower

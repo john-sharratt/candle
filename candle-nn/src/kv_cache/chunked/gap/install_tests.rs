@@ -39,7 +39,8 @@ pub(super) struct Live {
     /// Today's seal of identical K/V on separate backings, band by band in
     /// table order.
     pub want: Vec<Band>,
-    _reference: Vec<ChunkedKvBacking>,
+    /// Those backings, whose arenas stand below the live ones.
+    pub reference: Vec<ChunkedKvBacking>,
     pub cuda: CudaDevice,
     pub device: Device,
     _gpu: GpuGuard,
@@ -69,7 +70,7 @@ pub(super) fn live(policy: &CompressionPolicy) -> Option<Live> {
         layers,
         slot: slots[0],
         want,
-        _reference: reference,
+        reference,
         cuda,
         device,
         _gpu: gpu,

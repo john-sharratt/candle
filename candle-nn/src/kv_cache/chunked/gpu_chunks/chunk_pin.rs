@@ -44,6 +44,18 @@ impl ChunkPin {
         self.meta.as_ref().map(MetaGid::raw)
     }
 
+    /// Whether the header names a band of one of `arenas` by its raw address: a chunk
+    /// with no record, whose heads are serialised inline.
+    #[cfg(feature = "cuda")]
+    pub(crate) fn inline_in(&self, arenas: &std::collections::HashSet<usize>) -> bool {
+        self.meta.is_none()
+            && self
+                .gids
+                .as_slice()
+                .iter()
+                .any(|g| arenas.contains(&g.arena_idx()))
+    }
+
     /// Whether this pin already holds exactly what `chunk`'s header will name — its band
     /// allocation and its record slot — the cheap check `update_chunk` uses before
     /// replacing a pin.

@@ -265,6 +265,17 @@ impl Drop for HeldChunks {
     }
 }
 
+/// The arenas a migrate holds a slot of ([`HeldChunks`]): its group keeps the
+/// addresses it gathered, so none of them may move under it.
+#[cfg(feature = "cuda")]
+pub(crate) fn held_arenas() -> std::collections::HashSet<usize> {
+    let map = held().lock().unwrap_or_else(|e| e.into_inner());
+    map.keys()
+        .filter(|&&raw| raw >= 0)
+        .map(|&raw| raw as usize / super::size_class::GID_STRIDE)
+        .collect()
+}
+
 /// Keep the items of `items` whose slot (`raw_of`) no migrate holds
 /// ([`HeldChunks`]), in order, and answer how many were dropped. One lock for
 /// the whole list.

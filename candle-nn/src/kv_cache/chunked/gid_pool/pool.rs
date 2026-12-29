@@ -75,6 +75,41 @@ pub(super) fn preallocated_pool_table() -> AHashMap<ArenaKey, ArenaPool> {
     pools
 }
 
+/// The gids of `len` slots `table`'s arena has claimed from `first` on.
+fn named(table: &Arc<ArenaRefcounts>, first: i64, len: usize) -> Vec<ChunkGid> {
+    let places: Vec<i64> = (first..first + len as i64).collect();
+    name_all(table, &places)
+        .into_iter()
+        .map(ChunkGid::named)
+        .collect()
+}
+
+/// A slot claimed for a piece to move to, which nothing stands in yet. Dropped
+/// unused, it is free again.
+#[derive(Debug)]
+pub struct ClaimedSlot {
+    table: Arc<ArenaRefcounts>,
+    place: i64,
+    /// A piece stood in it, whose last drop frees it. Kept rather than read from
+    /// the slot, which that drop may have freed by the time this one is dropped.
+    taken: bool,
+}
+
+impl ClaimedSlot {
+    /// `arena * GID_STRIDE + slot`.
+    pub fn raw(&self) -> i64 {
+        self.place
+    }
+}
+
+impl Drop for ClaimedSlot {
+    fn drop(&mut self) {
+        if !self.taken {
+            self.table.free_slot(self.place);
+        }
+    }
+}
+
 /// Pool for allocating and recycling gids, partitioned by ArenaKey.
 pub struct ChunkGidPool {
     pub(super) inner: Arc<GidPoolInner>,
@@ -232,11 +267,8 @@ impl ChunkGidPool {
     /// should `register_arena` and retry.
     pub fn allocate_for(&self, key: ArenaKey) -> Option<ChunkGid> {
         let pool = self.inner.pools.get(&key)?;
-        let (id, table) = pool.allocate_any()?;
-        Some(ChunkGid {
-            id,
-            backing: GidBacking::Pooled(table),
-        })
+        let (place, table) = pool.allocate_any()?;
+        named(&table, place, 1).pop()
     }
 
     /// Allocate `len` CONSECUTIVE slots in one arena of `key`'s pool. `None`
@@ -245,14 +277,7 @@ impl ChunkGidPool {
     pub fn allocate_run_for(&self, key: ArenaKey, len: usize) -> Option<Vec<ChunkGid>> {
         let pool = self.inner.pools.get(&key)?;
         let (first, table) = pool.allocate_run(len)?;
-        Some(
-            (0..len as i64)
-                .map(|i| ChunkGid {
-                    id: first + i,
-                    backing: GidBacking::Pooled(Arc::clone(&table)),
-                })
-                .collect(),
-        )
+        Some(named(&table, first, len))
     }
 
     /// The arena a run claim of `len` slots in `key`'s pool starts its walk at.
@@ -295,14 +320,7 @@ impl ChunkGidPool {
     ) -> Option<Vec<ChunkGid>> {
         let pool = self.inner.pools.get(&key)?;
         let (first, table) = pool.allocate_run_in(arena_idx, len)?;
-        Some(
-            (0..len as i64)
-                .map(|i| ChunkGid {
-                    id: first + i,
-                    backing: GidBacking::Pooled(Arc::clone(&table)),
-                })
-                .collect(),
-        )
+        Some(named(&table, first, len))
     }
 
     /// Bulk variant of [`Self::allocate_for`] — returns up to `n` gids.
@@ -315,12 +333,14 @@ impl ChunkGidPool {
         let Some(pool) = self.inner.pools.get(&key) else {
             return Vec::new();
         };
+        // One arena's slots at a time: the claims come arena by arena.
         pool.allocate_n(n)
-            .into_iter()
-            .map(|(id, table)| ChunkGid {
-                id,
-                backing: GidBacking::Pooled(table),
+            .chunk_by(|(_, a), (_, b)| Arc::ptr_eq(a, b))
+            .flat_map(|of_one| {
+                let places: Vec<i64> = of_one.iter().map(|&(place, _)| place).collect();
+                name_all(&of_one[0].1, &places)
             })
+            .map(ChunkGid::named)
             .collect()
     }
 
@@ -329,11 +349,38 @@ impl ChunkGidPool {
     /// that arena is full or not registered.
     pub fn allocate_from_arena(&self, key: ArenaKey, target_arena: usize) -> Option<ChunkGid> {
         let pool = self.inner.pools.get(&key)?;
-        let (id, table) = pool.allocate_from_arena(target_arena)?;
-        Some(ChunkGid {
-            id,
-            backing: GidBacking::Pooled(table),
+        let (place, table) = pool.allocate_from_arena(target_arena)?;
+        named(&table, place, 1).pop()
+    }
+
+    /// Claim a slot of `target_arena` for a piece to move to. `None` when that arena
+    /// is full or not registered.
+    pub fn claim_slot_in(&self, key: ArenaKey, target_arena: usize) -> Option<ClaimedSlot> {
+        let pool = self.inner.pools.get(&key)?;
+        let (place, table) = pool.allocate_from_arena(target_arena)?;
+        Some(ClaimedSlot {
+            table,
+            place,
+            taken: false,
         })
+    }
+
+    /// Stand the piece at `from` in `slot`, for every gid that names it, and free
+    /// the slot it left ([`stand_at`]). `false` when nothing stands at `from` any
+    /// more; `slot` is then free again.
+    pub fn move_piece(&self, key: ArenaKey, from: i64, mut slot: ClaimedSlot) -> bool {
+        let Some(pool) = self.inner.pools.get(&key) else {
+            return false;
+        };
+        let (arena, at) = (from as usize / GID_STRIDE, from as usize % GID_STRIDE);
+        let found = pool
+            .tables
+            .read()
+            .unwrap()
+            .get(&arena)
+            .and_then(|t| t.piece_in(at));
+        slot.taken = found.is_some_and(|name| stand_at(name, from, &slot.table, slot.place));
+        slot.taken
     }
 
     /// Per-arena occupancy for one pool — the gid-pool half of a compaction

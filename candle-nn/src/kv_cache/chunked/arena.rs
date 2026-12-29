@@ -444,6 +444,17 @@ impl Arena {
         self
     }
 
+    /// Stand on `region` instead, `data` its slab, and answer the region left.
+    ///
+    /// The slots keep their indices, so every gid that names one still does. The
+    /// caller has copied the bytes and followed whatever holds a raw address.
+    #[cfg(feature = "cuda")]
+    fn stand_on(&mut self, region: RegionHandle, data: Tensor) -> Option<RegionHandle> {
+        debug_assert_eq!(data.dims(), self.data.dims(), "the same slots, elsewhere");
+        self.data = data;
+        self.region.replace(region)
+    }
+
     /// This arena's size class.
     pub fn class(&self) -> SizeClass {
         self.class
@@ -1001,6 +1012,19 @@ impl ArenaStorageState {
     pub(super) fn push_arena(&mut self, arena: Arena, arena_idx: usize) {
         self.resolved.take();
         self.arenas.insert(arena_idx, arena);
+    }
+
+    /// Stand `arena_idx` on `region` ([`Arena::stand_on`]) and answer the region it
+    /// left, `None` for an arena that is not here or stood on none.
+    #[cfg(feature = "cuda")]
+    pub(super) fn move_arena(
+        &mut self,
+        arena_idx: usize,
+        region: RegionHandle,
+        data: Tensor,
+    ) -> Option<RegionHandle> {
+        self.resolved.take();
+        self.arenas.get_mut(&arena_idx)?.stand_on(region, data)
     }
 
     /// Release an empty arena, removing it from storage and freeing its GPU tensors.

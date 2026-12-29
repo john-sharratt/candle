@@ -367,12 +367,16 @@ footprint qualifier built on `pool_reserved`/`used` (evict near C, defrag when a
 whole arena is reclaimable, `reclaim_footprint`) went with the reservation: KV comes
 from regions claimed at startup, so no driver reading enters the question.
 - **Load** (prefill upload, section/scope ingest, warm→hot elevation — bringing KV
-  into VRAM *before* attention): `LOAD_TARGET = FreeRegionTarget::new(8, 24, 8)` —
-  span/8, at least 24 regions, relief frees 8 past it. A wide ragged forward claims
+  into VRAM *before* attention): `LOAD_TARGET = FreeRegionTarget::new(8, 24, 128, 8)` —
+  span/8, at least 24 regions and at most 128 (2 GiB), relief frees 8 past it. The
+  share alone grew with the card: 5.8 GiB kept empty on BlackWorld under 32 replies,
+  which claimed about 0.27 GiB a second, while the weight side went without it.
+  Relief stops packing once that many regions are free. A wide ragged forward claims
   regions fast, so the setpoint is wide enough that a seal never finds the free
   list empty.
 - **Decode** (stable working set, ~1 chunk per sequence per 32 steps):
-  `DECODE_TARGET = FreeRegionTarget::new(16, 8, 8)` — span/16, at least 8 regions.
+  `DECODE_TARGET = FreeRegionTarget::new(16, 8, 64, 8)` — span/16, at least 8 regions
+  and at most 64.
   A thin setpoint keeps the maximum KV resident (the point of unbounded context).
 
 The weight side is told the load target (`set_kv_free_target`) so its growth leaves

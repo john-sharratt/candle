@@ -134,29 +134,39 @@ pub struct FreeRegionTarget {
     pub divisor: usize,
     /// …but never fewer than this many regions.
     pub floor: usize,
+    /// …nor more than this many. What the free regions absorb is what the KV
+    /// side claims between two relief passes, which is the work's rate and not
+    /// the card's size: a share alone kept 374 regions empty, 5.8 GiB, out of
+    /// the weight side's reach while 32 replies pushed experts off the card
+    /// (BlackWorld, 2026-12-29).
+    pub ceiling: usize,
     /// Regions relief frees past the setpoint, so a pass that just clears
     /// pressure does not re-trip on the next wave.
     pub overshoot: usize,
 }
 
 impl FreeRegionTarget {
-    pub const fn new(divisor: usize, floor: usize, overshoot: usize) -> Self {
+    pub const fn new(divisor: usize, floor: usize, ceiling: usize, overshoot: usize) -> Self {
         Self {
             divisor,
             floor,
+            ceiling,
             overshoot,
         }
     }
 
     /// Free regions below which a KV side of `total` regions is under pressure:
-    /// `total / divisor`, at least `floor`, and never more than half the span —
-    /// on a card too small for the floor, demanding it would be permanent
-    /// pressure that no relief pass could ever clear.
+    /// `total / divisor`, at least `floor`, at most `ceiling`, and never more
+    /// than half the span — on a card too small for the floor, demanding it
+    /// would be permanent pressure that no relief pass could ever clear.
     pub fn setpoint(&self, total: usize) -> usize {
         if self.divisor == 0 {
             return 0;
         }
-        (total / self.divisor).max(self.floor).min(total / 2)
+        (total / self.divisor)
+            .max(self.floor)
+            .min(self.ceiling)
+            .min(total / 2)
     }
 
     /// The free regions relief frees to — the setpoint plus the overshoot — and
@@ -474,7 +484,7 @@ mod tests {
 
     /// The relief target the scheduler defends at load: span/8, at least 24
     /// regions, freed 8 past.
-    const LOAD: FreeRegionTarget = FreeRegionTarget::new(8, 24, 8);
+    const LOAD: FreeRegionTarget = FreeRegionTarget::new(8, 24, 128, 8);
 
     #[test]
     fn the_setpoint_scales_with_the_span_floors_and_clamps_to_half() {

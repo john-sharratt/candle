@@ -128,9 +128,9 @@ pub(super) struct RecordMint {
     /// resolving per claim is what made a 4,096-record cold load pay 4,096 lock
     /// round-trips before `build_meta_records` was batched.
     info: AHashMap<usize, RecordExtent>,
-    /// `HeadGids::alloc_id` of a replacement → the record minted for it, so holders
-    /// sharing an allocation share one record.
-    minted: AHashMap<usize, MetaGid>,
+    /// `HeadGids::alloc_id` of a replacement → its place in [`Self::handles`] and
+    /// [`Self::queued`], so holders sharing an allocation share one record.
+    minted: AHashMap<usize, usize>,
     /// One entry per minted record, parallel to [`Self::handles`].
     queued: Vec<Queued>,
     handles: Vec<MetaGid>,
@@ -195,6 +195,7 @@ impl RecordMint {
         self.placement = RecordPlacement {
             order: backing.arenas_by_rank(self.layout.key),
             avoid: planned_sources,
+            ..RecordPlacement::default()
         };
         Ok(())
     }
@@ -226,7 +227,7 @@ impl RecordMint {
         src: RecordInputs<'_>,
     ) -> Result<Option<MetaGid>> {
         let id = next.alloc_id();
-        if let Some(done) = self.minted.get(&id) {
+        if let Some(&done) = self.minted.get(&id) {
             // **The second holder's own inputs are discarded, so assert they agree.**
             //
             // Holders sharing a `HeadGids` allocation are the same chunk, so their palette
@@ -238,20 +239,17 @@ impl RecordMint {
             // holders sharing a record describe the same chunk and therefore hold identical
             // gids" — was wrong, and the fix there was to stop assuming silently.
             debug_assert!(
-                self.queued
-                    .iter()
-                    .find(|q| q.gids.alloc_id() == id)
-                    .is_none_or(|q| q.matches(&src)),
+                self.queued[done].matches(&src),
                 "two holders of one gid allocation disagree about their record inputs, so \
                  the second would be handed a record describing the first's palettes, \
                  scales and format tags",
             );
-            return Ok(Some(done.clone()));
+            return Ok(Some(self.handles[done].clone()));
         }
         // **Non-creating, and the caller keeps its old record if the pool is out.** See
         // `try_alloc_record_slot`: creating an arena here would re-tenant an `arena_idx`
         // that holders this sweep has not reached are still naming.
-        let Some(gid) = backing.try_alloc_record_slot(self.layout.key, &self.placement) else {
+        let Some(gid) = backing.try_alloc_record_slot(self.layout.key, &mut self.placement) else {
             self.declined += 1;
             return Ok(None);
         };
@@ -270,7 +268,7 @@ impl RecordMint {
             k_fmt: Arc::clone(src.k_fmt),
             v_fmt: Arc::clone(src.v_fmt),
         });
-        self.minted.insert(id, handle.clone());
+        self.minted.insert(id, self.handles.len() - 1);
         Ok(Some(handle))
     }
 
@@ -335,7 +333,11 @@ impl RecordMint {
     /// visible to every other stream, and before `release_empty_arenas` hands any region
     /// back. Nothing reads a minted record until then: the pass holds the arena window,
     /// so no forward is in flight.
+    ///
+    /// The slots the claims passed over go back to the pool here: no mint follows, and
+    /// held any longer they would keep their arenas from being released.
     pub(super) fn flush(&mut self, backing: &ChunkedKvBacking) -> Result<usize> {
+        self.placement.passed_over.clear();
         if self.handles.is_empty() {
             return Ok(0);
         }

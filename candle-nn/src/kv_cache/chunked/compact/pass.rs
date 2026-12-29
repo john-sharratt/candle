@@ -7,6 +7,8 @@
 //! is fenced before any emptied arena is released. A sweep that fails part way
 //! still fills, invalidates and fences what it published, but releases nothing.
 
+#[cfg(feature = "cuda")]
+use super::whole::moves_whole;
 use super::*;
 
 /// A quiesce at least this long logs whose work it waited on.
@@ -157,7 +159,7 @@ pub fn compact_backings(
             // Bumped only for a pass that actually moved something: a pass that
             // relocated nothing invalidates nobody's captured gids, and a counter
             // that ticked anyway would make every holder's snapshot look stale.
-            if r.moves > 0 {
+            if r.moves > 0 || r.arenas_moved > 0 {
                 EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             }
             note(5, r.moves as u64);
@@ -259,6 +261,7 @@ impl super::super::backing::ChunkedKvBacking {
             );
             return Err(CompactionRefused::BarrierFailed);
         }
+        let quiesced = quiesce.elapsed();
 
         // **The budget starts after the wait, which is why this is taken here and
         // not by the caller.** Every deadline below is the pass's own work — the
@@ -268,20 +271,29 @@ impl super::super::backing::ChunkedKvBacking {
         // planning deadline in the past before the first pool was censused, so every
         // pass would clip having moved nothing, and the harder the device was working
         // the more completely compaction would stop.
+        let frontier_before = self.frontier_regions().ok_or(CompactionRefused::NoDevice)?;
+        // Mostly full arenas first, by their base address (`whole`): what is left for
+        // the slot moves below is the sparse ones.
+        let whole = Instant::now();
+        let arenas_moved = self
+            .move_whole_arenas(backings, moves_whole)
+            .map_err(|e| CompactionRefused::Fault(e.to_string()))?;
+        let whole = whole.elapsed();
+
         let started = Instant::now();
         // From the census to the end of the sweep: a slot freed on another thread
         // inside this window is what the report's gaps are made of.
         #[cfg(feature = "tensor-assert")]
         let window = super::super::release_watch::PassWindow::open();
 
-        let frontier_before = self.frontier_regions().ok_or(CompactionRefused::NoDevice)?;
-
         // ── Plan every pool, and claim + copy within the budget ──────────────
         let mut map = CompactionMap::new();
         let mut report = CompactionReport {
             frontier_before,
+            arenas_moved,
             timings: CompactionTimings {
-                quiesce: quiesce.elapsed(),
+                quiesce: quiesced,
+                whole,
                 ..Default::default()
             },
             ..Default::default()
@@ -382,6 +394,14 @@ impl super::super::backing::ChunkedKvBacking {
         report.plan_capped = plans.iter().any(|p| p.clipped);
         let mut ranked = by_source_rank(&plans, |idx| rank_of.get(&idx).copied().unwrap_or(0));
         if ranked.is_empty() {
+            // Nothing left to pack slot by slot, and the arenas moved whole are the
+            // pass: done, and fenced.
+            if arenas_moved > 0 {
+                report.fresh_arenas = fresh.created();
+                report.arenas_released = fresh.finish();
+                report.frontier_after = self.frontier_regions().unwrap_or(frontier_before);
+                return Ok(report);
+            }
             return Err(CompactionRefused::AlreadyPacked);
         }
         // **Step around what a migrate group holds** — see `HeldChunks`. Its handles
