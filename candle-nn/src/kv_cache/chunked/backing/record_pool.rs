@@ -60,8 +60,14 @@ impl ChunkedKvBacking {
     pub(in super::super) fn try_alloc_record_slot(
         &self,
         key: ArenaKey,
-        placement: &RecordPlacement,
+        placement: &mut RecordPlacement,
     ) -> Option<ChunkGid> {
+        let RecordPlacement {
+            order,
+            avoid,
+            used_up,
+            passed_over,
+        } = placement;
         // **Held, not dropped, until a materialised one is found.** The pool can hold a
         // registration whose storage was never materialised, and a record in one has no
         // address — but dropping such a gid returns the slot to the head of the same free
@@ -70,44 +76,39 @@ impl ChunkedKvBacking {
         // the reservation reported success, because `reserve_record_slots` counts that
         // arena's capacity as available.
         //
-        // Holding the rejects keeps them out of the way for this claim and releases them
-        // on return, which is the right lifetime: the pass is inside the arena window, so
-        // nothing else is claiming, and a registration that is unmaterialised now will
-        // still be unmaterialised on the next mint.
+        // Holding the rejects keeps them out of the way of this claim and every later one
+        // (`RecordPlacement::passed_over`), until the pass has minted its last: it is
+        // inside the arena window, so nothing else is claiming, and a registration that is
+        // unmaterialised now will still be unmaterialised on the next mint.
         //
         // A planned source is held the same way, for the same reason: dropped, it would be
         // popped again by the next claim.
         let usable = |gid: &ChunkGid| {
-            !placement
-                .avoid
-                .contains(&(gid.arena_idx(), gid.chunk_idx() as u32))
+            !avoid.contains(&(gid.arena_idx(), gid.chunk_idx() as u32))
                 && self
                     .inner
                     .storage
                     .read(|s| s.has_arena(gid.arena_idx()))
                     .unwrap_or(false)
         };
-        let mut rejected: Vec<ChunkGid> = Vec::new();
-        for &arena in &placement.order {
+        while let Some(&arena) = order.get(*used_up) {
             while let Some(gid) = self.inner.pool.allocate_from_arena(key, arena) {
                 if usable(&gid) {
                     return Some(gid);
                 }
-                rejected.push(gid);
+                passed_over.push(gid);
             }
+            *used_up += 1;
         }
-        // Arenas the order does not know of: any the pool registered after it was taken.
-        let found = loop {
-            let Some(gid) = self.inner.pool.allocate_for(key) else {
-                break None;
-            };
+        // Arenas the order does not know of, any the pool registered after it was taken,
+        // and what was freed since in the ones it does.
+        while let Some(gid) = self.inner.pool.allocate_for(key) {
             if usable(&gid) {
-                break Some(gid);
+                return Some(gid);
             }
-            rejected.push(gid);
-        };
-        drop(rejected);
-        found
+            passed_over.push(gid);
+        }
+        None
     }
 
     /// The pool's arena indices, lowest in the span first — the order a mint fills them

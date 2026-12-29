@@ -37,6 +37,8 @@ fn k_gid_snapshot(backing: &ChunkedKvBacking) -> Vec<Vec<i64>> {
 mod deferred_arena_tests {
     use crate::kv_cache::arena_table::ArenaLocation;
     use crate::kv_cache::chunked::arena::ArenaKey;
+    use crate::kv_cache::chunked::backing::RecordPlacement;
+    use crate::kv_cache::chunked::gid_pool::ChunkGid;
     use crate::kv_cache::chunked::gpu_test_lock::gpu_serial;
     use crate::kv_cache::chunked::size_class::SizeClass;
     use crate::kv_cache::chunked::{
@@ -44,6 +46,45 @@ mod deferred_arena_tests {
     };
     use crate::kv_cache::LayerPhase;
     use candle::{DType, Device, Result};
+
+    /// **A slot a mint may not take is passed over once, not once a mint.** Twenty
+    /// sources to avoid stand freed on top of the pool's free list: the first claim
+    /// pops them all and holds them, the next nine find none, no claim is ever one of
+    /// them, and they are the pool's again when the placement lets go.
+    #[test]
+    fn a_mint_passes_over_each_planned_source_once() -> Result<()> {
+        let _serial = gpu_serial();
+        let Ok(device @ Device::Cuda(_)) = Device::new_cuda(0) else {
+            return Ok(());
+        };
+        let backing = ChunkedKvBacking::new(2, 4, 32, DType::BF16, &device, 256)?;
+        let key = ArenaKey::for_records(ArenaLocation::Gpu, 1344);
+        let mut live = (0..40)
+            .map(|_| backing.alloc_chunk_for_key(key))
+            .collect::<Result<Vec<_>>>()?;
+        let place = |g: &ChunkGid| (g.arena_idx(), g.chunk_idx() as u32);
+        let mut placement = RecordPlacement {
+            order: backing.arenas_by_rank(key),
+            avoid: live[..20].iter().map(place).collect(),
+            ..RecordPlacement::default()
+        };
+        live.drain(..20);
+
+        let mut minted = Vec::new();
+        for _ in 0..10 {
+            let gid = backing
+                .try_alloc_record_slot(key, &mut placement)
+                .expect("the arena has room");
+            assert!(!placement.avoid.contains(&place(&gid)));
+            assert_eq!(placement.passed_over.len(), 20);
+            minted.push(gid);
+        }
+        let avoided = std::mem::take(&mut placement.avoid);
+        placement.passed_over.clear();
+        let again = backing.alloc_chunk_for_key(key)?;
+        assert!(avoided.contains(&place(&again)), "let go of, it is free");
+        Ok(())
+    }
 
     #[test]
     fn a_refused_arena_is_remembered_and_made_in_the_gap() -> Result<()> {
