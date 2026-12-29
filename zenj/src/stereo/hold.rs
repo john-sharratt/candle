@@ -208,10 +208,12 @@ impl Hold {
         self.before.back(s)
     }
 
-    /// The hold with what the stereo was before being `was`: one taken again
-    /// by a `zenj` begun again in the middle of a set.
-    pub fn since_before(mut self, was: Before) -> Hold {
-        self.before = was;
+    /// The hold with what the stereo was before being `was`, when a hold
+    /// before this one is known to have found it so: one taken again in the
+    /// middle of a set. With none, this one is the first, and what it found
+    /// stands.
+    pub fn since_before(mut self, was: Option<Before>) -> Hold {
+        self.before = was.unwrap_or(self.before);
         self
     }
 
@@ -272,6 +274,30 @@ mod tests {
             h.check(at(1, 0, 0), &s, true),
             Check::Keep(vec![Move::Volume(Level::of_db(-20.0))])
         );
+    }
+
+    /// **A set's first hold remembers what it found**, and one taken again in
+    /// the middle of it what the first did: let go, either puts the stereo
+    /// back in standby on its own source.
+    #[test]
+    fn a_hold_remembers_what_the_first_found() {
+        let doors = at(31, 20, 0);
+        let found = stereo(false, "TV", -45.0);
+        let ours = stereo(true, "CD", -30.0);
+        let first = take(doors, &found).0.since_before(None);
+        assert_eq!(first.before(), &Before::of(&found));
+        let again = take(doors, &ours).0;
+        let again = again.since_before(Some(first.before().clone()));
+        for hold in [first, again] {
+            assert_eq!(
+                hold.release(&ours),
+                vec![
+                    Move::Volume(Level::of_db(-45.0)),
+                    Move::Input("12".into()),
+                    Move::PowerOff
+                ]
+            );
+        }
     }
 
     /// **Taking the stereo remembers it and puts it on CD at −30**: on from

@@ -264,9 +264,7 @@ impl Stereo {
                 .aloud(Local::now(), left.unwrap_or(self.cfg.start_db), rehearsal)
         };
         let taken = self.take(&mut held, plan).await;
-        if let (Some(was), Some(hold)) = (was, held.hold.take()) {
-            held.hold = Some(hold.since_before(was));
-        }
+        held.hold = held.hold.take().map(|h| h.since_before(was));
         taken
     }
 
