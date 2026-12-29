@@ -8,6 +8,7 @@
 //! |---|---|
 //! | [`playing`] | the decks' tracks, looked up off the render thread |
 //! | [`mix`] | what the room hears of them, through the mixer |
+//! | [`hush`] | the black before a drop with no beat before it |
 //! | [`moment`] | the section the music is in, how hard it hits, its key's colour and its genre |
 //! | [`tone`] | the bands made into the samples the scenes read |
 //!
@@ -16,6 +17,7 @@
 //! is the same, and their reactions are the same mixer's moves
 //! ([`crate::lights::react`]).
 
+pub mod hush;
 pub mod mix;
 pub mod moment;
 pub mod playing;

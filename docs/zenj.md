@@ -1606,6 +1606,12 @@ has it where they put it (`rekordbox/screen/stand.rs`).
   mids held. With no named track playing, the captured audio (§4.4) moves the scenes. The lights read the same:
   a section's energy is half its kind and half how loud its beats are (`music/feel.rs`), and their
   reactions are the same mixer's moves, ZenJ's as well as a hand's.
+- **It goes black in the pause before a big drop** (`visual/hush.rs`, `screens/dark.rs`). Where a
+  driving track's bass is under 0.35 of its fullest for two bars or more and a chorus lands with 0.6 of
+  it, the picture and its words fade over two beats and are black for two, and the drop's first beat
+  has it all back, on a new scene. It is for the pause a room holds its breath in, so only the hardest
+  such drop of a track has it; none while the deck loops or the room hears another deck, and none
+  under midnight's own picture. The house's lights keep their own show through it.
 - **The layer we own**: now playing and next, a request arriving ("Yen's request is up next"), Zen's
   one-line reasons, who has the decks (§6.3), and the midnight countdown, which takes over every
   screen from 23:59:00.

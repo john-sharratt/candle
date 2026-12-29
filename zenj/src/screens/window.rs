@@ -39,6 +39,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use super::again::Again;
 use super::ahead::{LoadTime, Prefetch};
 use super::catalogue::{scenes, Scene};
+use super::dark::Dark;
 use super::idle::{named, Rest, Turn, COMES_S};
 use super::midnight::Midnight;
 use super::overlay::{overlay, Overlay};
@@ -54,6 +55,7 @@ use crate::live::Live;
 use crate::mixer::Mixer;
 use crate::rekordbox::screen::stand::keep;
 use crate::rekordbox::screen::Rect;
+use crate::visual::hush::dark;
 use crate::visual::mix;
 use crate::visual::moment::{moment, Moment};
 use crate::visual::playing::Playing;
@@ -127,6 +129,7 @@ struct Screen {
     viewport: Viewport,
     corner: Buffer,
     midnight: Midnight,
+    black: Dark,
     frame: u32,
     // Dropped last: the surface borrows it.
     window: Arc<Window>,
@@ -536,6 +539,7 @@ impl Screens {
             let mut corner = Buffer::new(&mut self.fonts, Metrics::new(34.0, 44.0));
             corner.set_size(Some(config.width as f32 - 80.0), Some(config.height as f32));
             let midnight = Midnight::new(&gpu.device, format);
+            let black = Dark::new(&gpu.device, format);
             let pcm = self.pcm.get_mut(n).and_then(Option::take);
             let Some(pcm) = pcm else {
                 tracing::warn!(screen = n, "screens: no audio for this screen");
@@ -567,6 +571,7 @@ impl Screens {
                     viewport,
                     corner,
                     midnight,
+                    black,
                     frame: 0,
                     window,
                 },
@@ -623,6 +628,13 @@ impl Screens {
                 e.push_pcm_f32(&s.pcm_buf, 1);
             }
         }
+        // To black before a drop, but not under midnight's own picture.
+        let down = beat
+            .filter(|_| !matches!(ov, Overlay::Midnight { .. }))
+            .map_or(0.0, |(b, bpm)| {
+                let seen = b + s.latency_ms * bpm / 60_000.0;
+                dark(&snap, &mixer, &playing, seen)
+            });
         // The change begins early by the screen's lag and by how long its
         // loads take, so the new scene is up when the section is.
         let lead_ms = s.latency_ms + s.load_time.lead_ms();
@@ -804,6 +816,7 @@ impl Screens {
             if let Err(e) = s.text.render(&s.atlas, &s.viewport, &mut pass) {
                 tracing::debug!("screens: text: {e}");
             }
+            s.black.render(&mut pass, down);
         }
         gpu.queue.submit(Some(enc.finish()));
         gpu.queue.present(frame);

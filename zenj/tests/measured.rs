@@ -21,6 +21,8 @@ use zenj::control::{Band, Knob};
 use zenj::music::{Profile, TrackId};
 use zenj::plan::{Move, Plan, Style};
 use zenj::sim::night::Outcome;
+use zenj::visual::hush::hush;
+use zenj::visual::playing::Playing;
 
 /// The plan from `a` into `b`, armed as `a` begins.
 fn mix(a: &Profile, b: &Profile) -> Plan {
@@ -475,4 +477,23 @@ fn no_song_is_let_in_too_late_to_be_heard() {
             }
         }
     }
+}
+
+/// **The black before a drop comes now and again**: some of the songs that
+/// drive have a pause for it, and most have none.
+#[test]
+fn the_black_before_a_drop_comes_now_and_again() {
+    let lib = measured_tracks();
+    let mut found = Vec::new();
+    for t in &lib {
+        let p = Playing::of(t.clone());
+        if let Some(h) = hush(&p.feel, &p.sound) {
+            let s = t.grid.ms_at(h.drop) / 1_000.0;
+            println!("{:>4}:{:02}  {}", s as u32 / 60, s as u32 % 60, t.title);
+            found.push(t.title.clone());
+        }
+    }
+    println!("{} of {}", found.len(), lib.len());
+    let n = found.len();
+    assert!(n >= 10 && n * 3 <= lib.len(), "{n} of {}", lib.len());
 }

@@ -38,14 +38,6 @@ fn drives(genre: Genre) -> bool {
     )
 }
 
-/// How hard a track that feels like `feel` drives, `0..=1`.
-fn drive(feel: &Feel) -> f32 {
-    match feel.genre.is_some_and(drives) {
-        true => 1.0,
-        false => ((feel.energy - GENTLE) / (DRIVING - GENTLE)).clamp(0.0, 1.0),
-    }
-}
-
 /// How much drive a track needs for its high point to be shown as one: a soft
 /// song's chorus is its own height, and no drop.
 const DROPS: f32 = 0.75;
@@ -93,6 +85,14 @@ impl Feel {
             palette: p.key.map(|k| of_track(Some(&k.to_string()), of)),
             genre: of,
             energy: p.energy.clamp(0.0, 1.0),
+        }
+    }
+
+    /// How hard the track drives, `0..=1`.
+    pub fn drive(&self) -> f32 {
+        match self.genre.is_some_and(drives) {
+            true => 1.0,
+            false => ((self.energy - GENTLE) / (DRIVING - GENTLE)).clamp(0.0, 1.0),
         }
     }
 }
@@ -149,7 +149,7 @@ pub fn moment(playing: Option<&Playing>, beat: f64) -> Moment {
         kind,
         strength,
         high: false,
-        drive: playing.map_or(UNKNOWN, |p| drive(&p.feel)),
+        drive: playing.map_or(UNKNOWN, |p| p.feel.drive()),
         into: beat.max(0.0),
         left: f64::INFINITY,
         palette: None,
@@ -284,11 +284,12 @@ mod tests {
     #[test]
     fn dance_music_always_drives() {
         let of = |genre, energy| {
-            drive(&Feel {
+            let feel = Feel {
                 genre,
                 energy,
                 ..Feel::default()
-            })
+            };
+            feel.drive()
         };
         assert_eq!(of(Some(Genre::House), 0.5), 1.0);
         assert_eq!(of(Some(Genre::Trance), 0.6), 1.0);

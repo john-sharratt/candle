@@ -4,13 +4,15 @@
 //! ahead of a change so it lands on the phrase ([`ahead`]), the one shown while
 //! nothing plays ([`idle`]), when they are opened again after a fault
 //! ([`again`]), where each window stands ([`place`]), ZenJ's layer over it ([`overlay`]) with midnight's own
-//! picture ([`midnight`], its words by [`glyphs`]), and the windows that draw
+//! picture ([`midnight`], its words by [`glyphs`]), the black before a drop
+//! ([`dark`]), and the windows that draw
 //! them ([`window`]).
 
 pub mod again;
 pub mod ahead;
 pub mod catalogue;
 pub mod choose;
+pub mod dark;
 pub mod figure;
 pub mod glyphs;
 pub mod idle;
