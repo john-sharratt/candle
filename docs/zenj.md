@@ -1821,7 +1821,8 @@ as rekordbox's asks are:
 **Through a set the stereo is kept on** (`stereo::wake`). A receiver puts itself in standby after its
 hours, which on 28 December 2026 came in the middle of a set. While ZenJ has the decks and music
 plays, held or not, it is read every second, and one that has gone off is switched back on, no louder
-than it was. One that was off from the start is left off, so a silent rehearsal stays silent. One that
+than it was. Asked this often the receiver hangs up on some of the asking before it has said its power, and it
+is asked again at once. One that was off from the start is left off, so a silent rehearsal stays silent. One that
 goes off again after three wakings in ten minutes is left off too, since it may be protecting itself
 from the heat; to have it off during a set, stop the set.
 

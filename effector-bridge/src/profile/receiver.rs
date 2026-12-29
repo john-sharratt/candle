@@ -15,12 +15,17 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tokio::time::sleep;
 
 use crate::proto::eiscp::{self, PORT};
 use crate::scope::{in_house, LocalNet};
 
 /// How long to wait for a status the receiver confirms (power, volume, input).
 const ANSWER: Duration = Duration::from_secs(4);
+/// How often a status is asked for when the receiver hangs up before it has
+/// answered, as it does to some of many connections, and how long between.
+const TRIES: usize = 4;
+const AGAIN: Duration = Duration::from_millis(150);
 /// How long to gather the chatter after a command the receiver does not confirm
 /// with a known reply (transport, dimmer, a raw command).
 const GRACE: Duration = Duration::from_millis(900);
@@ -28,12 +33,32 @@ const GRACE: Duration = Duration::from_millis(900);
 /// What a status read asks: power, volume, mute, input, listening mode.
 const STATUS: [&str; 5] = ["PWRQSTN", "MVLQSTN", "AMTQSTN", "SLIQSTN", "LMDQSTN"];
 
-/// Whether a status read has its answer in `got`: the listening mode, the
-/// last thing asked; or, in standby, the mute — a receiver in standby answers
-/// power, volume and mute, and leaves the input and mode unanswered.
+/// Whether a status read has its answer in `got`: the power, the first thing
+/// asked, and the listening mode, the last; or, in standby, the mute — a
+/// receiver in standby answers power, volume and mute, and may leave the input
+/// and mode unanswered. It tells every connection what any of them asked, so
+/// the end of another's answer can come before the start of this one.
 fn answered(got: &[String]) -> bool {
     let heard = |code: &str| got.iter().any(|m| m.starts_with(code));
-    heard("LMD") || (got.iter().any(|m| parse_power(m) == Some(false)) && heard("AMT"))
+    match got.iter().rev().find_map(|m| parse_power(m)) {
+        Some(true) => heard("LMD"),
+        Some(false) => heard("LMD") || heard("AMT"),
+        None => false,
+    }
+}
+
+/// What the receiver at `address` says of itself, asked again when it hangs up
+/// before the answer is whole; after [`TRIES`], as much as it said.
+async fn read_status(address: Ipv4Addr, port: u16) -> Result<Status> {
+    let mut got = eiscp::exchange(address, port, &STATUS, answered, ANSWER).await?;
+    for _ in 1..TRIES {
+        if answered(&got) {
+            break;
+        }
+        sleep(AGAIN).await;
+        got = eiscp::exchange(address, port, &STATUS, answered, ANSWER).await?;
+    }
+    Ok(Status::of(&got))
 }
 
 /// Input selector: a friendly name to its `SLI` code. Several names may share a
@@ -462,8 +487,7 @@ impl Receiver {
     }
 
     pub async fn status(&self) -> Result<Status> {
-        let msgs = eiscp::exchange(self.address, PORT, &STATUS, answered, ANSWER).await?;
-        Ok(Status::of(&msgs))
+        read_status(self.address, PORT).await
     }
     pub async fn power_on(&self) -> Result<Status> {
         self.exchange(&["PWR01", "PWRQSTN"], "PWR").await
@@ -650,6 +674,8 @@ pub async fn work(
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     use super::*;
 
@@ -793,6 +819,13 @@ mod tests {
         let got = |m: &[&str]| m.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert!(answered(&got(&["PWR00", "MVL4D", "AMT00"])));
         assert!(
+            !answered(&got(&["SLI11", "LMD0C"])),
+            "the end of another connection's answer"
+        );
+        assert!(answered(&got(&[
+            "SLI11", "LMD0C", "PWR00", "MVL58", "AMT00"
+        ])));
+        assert!(
             !answered(&got(&["PWR00", "MVL4D"])),
             "the mute still to come"
         );
@@ -803,6 +836,28 @@ mod tests {
         assert!(answered(&got(&[
             "PWR01", "MVL28", "AMT00", "SLI23", "LMD00"
         ])));
+    }
+
+    /// **Hung up on, it asks again**: the receiver closes some of many
+    /// connections before it has said its power, and the next is answered.
+    #[tokio::test]
+    async fn a_status_cut_off_is_asked_for_again() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let receiver = tokio::spawn(async move {
+            for answer in [&["SLI11"][..], &["PWR00", "MVL58", "AMT00"][..]] {
+                let (mut c, _) = listener.accept().await.unwrap();
+                let asked: usize = STATUS.iter().map(|q| eiscp::pack(q).len()).sum();
+                c.read_exact(&mut vec![0; asked]).await.unwrap();
+                for said in answer {
+                    c.write_all(&eiscp::pack(said)).await.unwrap();
+                }
+            }
+        });
+        let s = read_status(Ipv4Addr::LOCALHOST, port).await.unwrap();
+        assert_eq!(s.on, Some(false));
+        assert_eq!(s.volume.map(|v| v.db()), Some(-38.0));
+        receiver.await.unwrap();
     }
 
     #[test]
