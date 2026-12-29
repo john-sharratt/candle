@@ -1,10 +1,12 @@
 //! The television kept on the picture that goes with the stereo's source
 //! (`docs/house_modes.md` §3.3), and whether it is being watched. The table's
-//! `screens` says which input of the television each source is on, and which
-//! sources are something watched.
+//! `screens` says which input of the television each source is on, which
+//! sources are something watched, and what it shows once the stereo is off.
 //!
 //! - **The input is changed once**, when the source changes or the television
 //!   comes on: whoever then picks another picture with its remote keeps it.
+//! - **The stereo going off changes it once too**, a television then on: one
+//!   turned on while the stereo is off is somebody's, and is left alone.
 //! - **How the house is found is left alone**: a daemon starting takes the
 //!   source and the picture as they stand.
 //! - **A reading missed is no news**: a stereo that did not answer changes
@@ -16,6 +18,14 @@ use std::collections::BTreeMap;
 use std::mem::replace;
 
 use effector_bridge::profile::webos::Standing;
+
+/// The table's name for the stereo off: what the television shows then.
+pub const STANDBY: &str = "standby";
+
+/// What the table calls the stereo's `source`, `None` being standby.
+pub fn named(source: Option<&str>) -> &str {
+    source.unwrap_or(STANDBY)
+}
 
 /// How many readings in a row find the television off before it is.
 pub const GONE: u8 = 3;
@@ -48,28 +58,53 @@ pub struct Screens {
     /// The source the television was last put right for; `None` once it is
     /// off, or before the first reading.
     settled: Option<Option<String>>,
+    /// What `settled` was before the last look: put back when the television
+    /// refuses the change that look asked.
+    before: Option<Option<String>>,
     /// Readings in a row that found the television off.
     off: u8,
 }
 
 impl Screens {
     /// The stereo's source is `source` — `None` in standby — and the
-    /// television, read only for a source `table` names, stands as `tv`.
+    /// television, read only for a source, or a standby, `table` names,
+    /// stands as `tv`.
     pub fn step(
         &mut self,
         table: &BTreeMap<String, Screen>,
         source: Option<&str>,
         tv: Option<&Standing>,
     ) -> Step {
+        let screen = table.get(named(source));
         let source = source.map(str::to_string);
-        let screen = source.as_ref().and_then(|s| table.get(s));
         let first = !replace(&mut self.begun, true);
+        self.before = self.settled.clone();
         let (Some(screen), Some(tv)) = (screen, tv) else {
             self.watched = false;
             self.off = 0;
             self.settled = Some(source);
             return Step::default();
         };
+        if source.is_none() {
+            // It goes once, from a source it was put right for to the stereo
+            // off; however it stands or comes on after is somebody's choice.
+            self.watched = false;
+            let leaving = matches!(self.settled, Some(Some(_)));
+            if leaving && !tv.on {
+                self.off = self.off.saturating_add(1);
+                if self.off < GONE {
+                    return Step::default();
+                }
+            }
+            self.off = 0;
+            self.settled = Some(None);
+            let went = tv.on && leaving;
+            let wrong = tv.showing.as_deref() != Some(screen.input.as_str());
+            return Step {
+                watched: false,
+                input: (went && wrong).then(|| screen.input.clone()),
+            };
+        }
         if !tv.on {
             self.off = self.off.saturating_add(1);
             if first || self.off >= GONE {
@@ -96,7 +131,7 @@ impl Screens {
     /// The television did not take the change: it is asked again at the next
     /// look.
     pub fn refused(&mut self) {
-        self.settled = None;
+        self.settled = self.before.take();
     }
 }
 
@@ -196,6 +231,52 @@ mod tests {
         assert_eq!(
             s.step(&t, stream, Some(&on("youtube"))),
             step(true, Some("hdmi1"))
+        );
+    }
+
+    /// **The stereo going off puts a television that is on to what the table
+    /// says, once**: one that would not take it is asked again, one changed
+    /// by hand after is kept, one turned on later is left alone, and the
+    /// stereo back on brings its own picture back.
+    #[test]
+    fn the_stereo_going_off_changes_the_picture_once() {
+        let mut t = table();
+        t.insert(
+            STANDBY.into(),
+            Screen {
+                input: "hdmi2".into(),
+                watching: false,
+            },
+        );
+        let (stream, off) = (Some("Stream Box"), Standing::default());
+        let mut s = Screens::default();
+        s.step(&t, stream, Some(&on("hdmi1")));
+        let idle = step(false, Some("hdmi2"));
+        assert_eq!(s.step(&t, None, Some(&on("hdmi1"))), idle);
+        s.refused();
+        assert_eq!(s.step(&t, None, Some(&on("hdmi1"))), idle, "asked again");
+        assert_eq!(s.step(&t, None, Some(&on("youtube"))), step(false, None));
+        assert_eq!(
+            s.step(&t, stream, Some(&on("hdmi2"))),
+            step(true, Some("hdmi1"))
+        );
+        assert_eq!(s.step(&t, None, Some(&off)), step(false, None), "missed");
+        assert_eq!(s.step(&t, None, Some(&on("hdmi1"))), idle);
+        s.step(&t, stream, Some(&on("hdmi2")));
+        for _ in 0..GONE {
+            s.step(&t, stream, Some(&off));
+        }
+        assert_eq!(s.step(&t, None, Some(&off)), step(false, None));
+        assert_eq!(
+            s.step(&t, None, Some(&on("hdmi1"))),
+            step(false, None),
+            "turned on with the stereo off"
+        );
+        let mut found = Screens::default();
+        assert_eq!(
+            found.step(&t, None, Some(&on("hdmi1"))),
+            step(false, None),
+            "found that way"
         );
     }
 

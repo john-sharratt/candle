@@ -5,7 +5,9 @@
 //! [`crate::house::screens`]'; this reads and works the two devices.
 //!
 //! Neither is ever turned on or off from here. The television is read only
-//! while the stereo is on a source the house's table names.
+//! while the stereo is on a source the house's table names, or off where it
+//! names `standby`. The watching mode turns the stereo off itself to watch the
+//! television alone, so in it the stereo off changes nothing.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,7 +20,8 @@ use tokio::time::{interval, MissedTickBehavior};
 
 use crate::bridge::finding::RECEIVER;
 use crate::engine::runtime::Runtime;
-use crate::house::screens::Screens;
+use crate::house::screens::{named, Screens};
+use crate::house::Mode;
 use crate::world::Hosted;
 
 /// How often the two are looked at.
@@ -71,7 +74,8 @@ impl Runtime {
         let Some(source) = stereo.and_then(|(ok, line)| ok.then(|| source_said(&line))?) else {
             return;
         };
-        let tv = match source.as_ref().is_some_and(|s| table.contains_key(s)) {
+        let alone = source.is_none() && hosted.sim(|s| s.house.mode() == Some(Mode::Watching));
+        let tv = match !alone && table.contains_key(named(source.as_deref())) {
             true => self
                 .on_tv(hosted, "status".into(), Map::new())
                 .await

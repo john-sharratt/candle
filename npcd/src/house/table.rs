@@ -13,6 +13,7 @@
 //! screens:
 //!   stream-box: {input: hdmi1, watching: true}
 //!   cd: {input: hdmi2}
+//!   standby: {input: hdmi2}
 //! ```
 //!
 //! Each step is one act of the device's bridge, as a part linked to it offers
@@ -23,7 +24,8 @@
 //! step for every WiZ bulb is refused. A mode the file does not list has no
 //! device steps: it still opens or closes the decks. `screens` says which
 //! input of the television goes with each source of the stereo, and whether
-//! that is something watched ([`super::screens`]). The file is refused
+//! that is something watched, and under `standby` what it shows once the
+//! stereo is off ([`super::screens`]). The file is refused
 //! whole when one thing in it is wrong.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +36,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::mode::Mode;
-use super::screens::Screen;
+use super::screens::{Screen, STANDBY};
 use crate::mind::files::MindFiles;
 
 /// The kind of device the house's lights are: never the table's to work.
@@ -81,7 +83,7 @@ pub struct Table {
     pub room: String,
     pub modes: BTreeMap<Mode, Vec<Step>>,
     /// What goes with each source of the stereo, by the name its status
-    /// shows: `Stream Box`.
+    /// shows: `Stream Box`; and, under `standby`, with the stereo off.
     pub screens: BTreeMap<String, Screen>,
 }
 
@@ -176,8 +178,14 @@ pub fn parse(file: &str, yaml: &str) -> Result<Table, String> {
     }
     let mut screens = BTreeMap::new();
     for (source, s) in f.screens {
-        let shown = input_name(&source)
-            .ok_or_else(|| format!("{file}: the stereo has no source `{source}`"))?;
+        let shown = match source.as_str() {
+            STANDBY if s.watching => {
+                return Err(format!("{file}: nothing is watched on `{STANDBY}`"));
+            }
+            STANDBY => STANDBY.to_string(),
+            _ => input_name(&source)
+                .ok_or_else(|| format!("{file}: the stereo has no source `{source}`"))?,
+        };
         if !INPUTS.contains(&s.input.as_str()) {
             return Err(format!(
                 "{file}: `{}` is no input of the television: one of {}",
@@ -263,6 +271,12 @@ modes:
                 ("CD".to_string(), screen("hdmi2", false)),
                 ("Stream Box".to_string(), screen("hdmi1", true)),
             ])
+        );
+        let t = of("standby: {input: hdmi2}").unwrap();
+        assert_eq!(t.screens["standby"], screen("hdmi2", false));
+        assert_eq!(
+            of("standby: {input: hdmi2, watching: true}").unwrap_err(),
+            "f: nothing is watched on `standby`"
         );
         assert!(parse("f", TABLE).unwrap().screens.is_empty());
         assert_eq!(

@@ -121,6 +121,7 @@ source is something watched:
 screens:
   stream-box: {input: hdmi1, watching: true}   # the Google TV
   cd: {input: hdmi2}                           # the decks, and their visuals
+  standby: {input: hdmi2}                      # the stereo off: the visuals' idle screen
 ```
 
 The world's leaseholder reads the stereo every four seconds, and the television while the source is
@@ -129,6 +130,10 @@ one the table names (`npcd/src/authority/house_screens.rs`, decided in `npcd/src
 - **The input is changed once**, when the source changes or the television comes on. A picture then
   picked with the remote is kept until the source changes. A change the television did not take is
   asked again.
+- **The stereo going off** puts a television that is on to the `standby` input, once (decided
+  2026-12-29): the visuals' idle screen in place of a picture with no sound. One turned on while the
+  stereo is off is left alone, and so is one in the watching mode, which turns the stereo off itself.
+  The stereo back on brings its source's picture back.
 - **Neither device is turned on or off.** A daemon starting leaves the house as it finds it.
 - **The television is watched** while it is on and the source is a `watching` one. It is kept with the
   world beside the mode, which it does not move, and the lights round the screen are dimmed for it
