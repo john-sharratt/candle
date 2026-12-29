@@ -1,41 +1,45 @@
-//! The typed chunk identifier that holds one reference to a slot in a pool.
+//! The typed chunk identifier that holds one reference to a piece in a pool.
 //!
-//! A pooled gid counts its references in its arena's shared table, so cloning
-//! and dropping are single atomic operations with no allocation per gid. Dropping
-//! the last reference returns the slot to its pool. A detached gid carries its own
-//! count and never touches a pool, so sentinel handles and test fixtures clone
-//! like any other.
+//! A pooled gid names a piece's permanent entry (`piece`), which counts its
+//! references and says where it stands, so cloning and dropping are single atomic
+//! operations with no allocation per gid, and a piece that moves has moved for
+//! every gid that names it. Dropping the last reference returns the slot to its
+//! pool. A detached gid carries its own count and never touches a pool, so sentinel
+//! handles and test fixtures clone like any other.
 
+use super::piece::{drop_one, piece};
 use super::*;
 
-/// Refcount backing for a [`ChunkGid`].
-///
-/// - `Pooled`: real arena gid — refcount lives in the arena's shared
-///   [`ArenaRefcounts`] table (no per-gid heap allocation).
-/// - `Detached`: sentinel / test gid not backed by any production pool
-///   — refcount is per-gid, in a dedicated `Arc<AtomicU16>`. This
-///   variant *does* heap-allocate per `::detached()` call, but those
-///   calls are rare (error paths, resume codecs, test fixtures).
+/// What a [`ChunkGid`] names.
 #[derive(Debug)]
 pub(super) enum GidBacking {
-    Pooled(Arc<ArenaRefcounts>),
-    Detached(Arc<AtomicU16>),
+    /// A piece in a real arena, by its entry.
+    Pooled(u32),
+    /// Sentinel or test gid no pool backs: its raw id and a count of its own. This
+    /// does heap-allocate per `::detached()` call, but those calls are rare (error
+    /// paths, resume codecs, test fixtures).
+    Detached(i64, Arc<AtomicU16>),
 }
 
 /// Strongly-typed chunk global identifier with automatic pooling.
 ///
-/// Holds an `Arc<ArenaRefcounts>` pointing to its arena's refcount
-/// table (for pooled gids) or a per-gid `Arc<AtomicU16>` (for
-/// detached/sentinel gids). `Clone` increments the slot's refcount;
-/// `Drop` decrements and recycles when the count reaches zero. No
-/// per-gid heap allocation for pooled gids — the `Arc` is shared with
-/// every other `ChunkGid` allocated from the same arena.
+/// `Clone` takes a reference; `Drop` lets one go and recycles the slot when it was
+/// the last. **Its place is read at each use**: [`Self::raw`], [`Self::arena_idx`]
+/// and [`Self::chunk_idx`] answer where the piece stands now, and a compaction may
+/// stand it elsewhere between two of them unless its locations are held
+/// (`migrate_flight`). Two of them from one place are taken with one [`Self::raw`].
 pub struct ChunkGid {
-    pub(super) id: i64,
     pub(super) backing: GidBacking,
 }
 
 impl ChunkGid {
+    /// The gid that holds the one reference `name` was made with.
+    pub(super) fn named(name: u32) -> Self {
+        Self {
+            backing: GidBacking::Pooled(name),
+        }
+    }
+
     /// Create a detached Gid not backed by any live allocation pool.
     ///
     /// Used for sentinel handles (e.g. `id = -1`) in error paths,
@@ -44,8 +48,7 @@ impl ChunkGid {
     /// still work — but `Drop` doesn't touch any production pool.
     pub fn detached(id: i64) -> Self {
         Self {
-            id,
-            backing: GidBacking::Detached(Arc::new(AtomicU16::new(1))),
+            backing: GidBacking::Detached(id, Arc::new(AtomicU16::new(1))),
         }
     }
 
@@ -56,11 +59,8 @@ impl ChunkGid {
     /// also holds a clone).
     pub fn strong_count(&self) -> usize {
         match &self.backing {
-            GidBacking::Pooled(t) => {
-                let chunk_idx = (self.id as usize) % GID_STRIDE;
-                t.load(chunk_idx) as usize
-            }
-            GidBacking::Detached(c) => c.load(Ordering::Relaxed) as usize,
+            GidBacking::Pooled(name) => piece(*name).refs(),
+            GidBacking::Detached(_, c) => c.load(Ordering::Relaxed) as usize,
         }
     }
 
@@ -74,74 +74,66 @@ impl ChunkGid {
         self.strong_count() == 1
     }
 
-    /// Extract the raw i64 value.
+    /// Where the piece stands, `arena * GID_STRIDE + slot`.
     #[inline]
     pub fn raw(&self) -> i64 {
-        self.id
+        match &self.backing {
+            GidBacking::Pooled(name) => piece(*name).place(),
+            GidBacking::Detached(id, _) => *id,
+        }
     }
 
     /// `true` when this is the empty/sentinel slot (raw id == -1).
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.id == -1
+        matches!(self.backing, GidBacking::Detached(-1, _))
     }
 
-    /// Arena index this gid belongs to.
+    /// Arena index this gid's piece stands in.
     #[inline]
     pub fn arena_idx(&self) -> usize {
-        self.id as usize / GID_STRIDE
+        self.raw() as usize / GID_STRIDE
     }
 
     /// Chunk offset within its arena.
     #[inline]
     pub fn chunk_idx(&self) -> usize {
-        self.id as usize % GID_STRIDE
+        self.raw() as usize % GID_STRIDE
     }
 
     /// Arena routing key (format + location) this gid was allocated
     /// from. Returns `None` for detached/sentinel gids.
-    pub fn route_key(&self) -> Option<&ArenaKey> {
+    pub fn route_key(&self) -> Option<ArenaKey> {
         match &self.backing {
-            GidBacking::Pooled(t) => Some(&t.key),
-            GidBacking::Detached(_) => None,
+            GidBacking::Pooled(name) => piece(*name).key(),
+            GidBacking::Detached(..) => None,
         }
     }
 }
 
 impl Clone for ChunkGid {
     fn clone(&self) -> Self {
-        match &self.backing {
-            GidBacking::Pooled(t) => {
-                let chunk_idx = (self.id as usize) % GID_STRIDE;
-                t.inc(chunk_idx);
-                Self {
-                    id: self.id,
-                    backing: GidBacking::Pooled(Arc::clone(t)),
-                }
+        let backing = match &self.backing {
+            GidBacking::Pooled(name) => {
+                piece(*name).add();
+                GidBacking::Pooled(*name)
             }
-            GidBacking::Detached(c) => {
+            GidBacking::Detached(id, c) => {
                 c.fetch_add(1, Ordering::Relaxed);
-                Self {
-                    id: self.id,
-                    backing: GidBacking::Detached(Arc::clone(c)),
-                }
+                GidBacking::Detached(*id, Arc::clone(c))
             }
-        }
+        };
+        Self { backing }
     }
 }
 
 impl Drop for ChunkGid {
     fn drop(&mut self) {
         match &self.backing {
-            GidBacking::Pooled(t) => {
-                let chunk_idx = (self.id as usize) % GID_STRIDE;
-                t.dec(chunk_idx);
-            }
-            GidBacking::Detached(c) => {
-                // Per-gid refcount; we never recycle into a pool, so
-                // the only side-effect is the decrement itself (the
-                // `Arc<AtomicU16>` is dropped naturally when its last
-                // reference goes).
+            GidBacking::Pooled(name) => drop_one(*name),
+            // Per-gid refcount; we never recycle into a pool, so the only
+            // side-effect is the decrement itself.
+            GidBacking::Detached(_, c) => {
                 c.fetch_sub(1, Ordering::AcqRel);
             }
         }
@@ -150,13 +142,17 @@ impl Drop for ChunkGid {
 
 impl fmt::Debug for ChunkGid {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ChunkGid").field("id", &self.id).finish()
+        f.debug_struct("ChunkGid").field("id", &self.raw()).finish()
     }
 }
 
+/// The same piece, or detached gids of one raw id.
 impl PartialEq for ChunkGid {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
+        match (&self.backing, &other.backing) {
+            (GidBacking::Pooled(a), GidBacking::Pooled(b)) => a == b,
+            _ => self.raw() == other.raw(),
+        }
     }
 }
 

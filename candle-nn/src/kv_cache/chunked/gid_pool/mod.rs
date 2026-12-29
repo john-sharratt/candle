@@ -1,18 +1,21 @@
 //! Chunk slot allocation from per-format arena pools, with reference-counted gids.
 //!
-//! Each gid holds one reference to one slot, and an allocation takes the
-//! lowest-placed arena with room, so the reservation fills from its low end.
-//! Placement follows the region rank rather than the arena index, because a
-//! recycled index says nothing about where its arena sits.
+//! Each gid holds one reference to one piece, whose entry says which slot it
+//! stands in (`docs/kv_fixed_names.md`), and an allocation takes the lowest-placed
+//! arena with room, so the reservation fills from its low end. Placement follows
+//! the region rank rather than the arena index, because a recycled index says
+//! nothing about where its arena sits.
 //!
 //! - `arena_pool`: per-format arenas in placement order, with their capacity bitmap.
-//! - `gid`: the typed reference that owns one slot.
+//! - `gid`: the typed reference to one piece.
+//! - `piece`: the permanent entry of each piece: its place and its references.
 //! - `pool`: the pool of slots by key, with index recycling.
-//! - `refcount`: the lock-free refcount table of one arena.
+//! - `refcount`: the lock-free slot table of one arena.
 //! - `stats`: occupancy counts by arena and size class.
 //! - `tests_claim`: where a claim lands.
 //! - `tests_gid`: gid lifetimes and concurrent allocation.
 //! - `tests_lifecycle`: when storage may be released.
+//! - `tests_piece`: a move seen by every holder, and the drops that race it.
 //! - `tests_reserve`: the reserve each class keeps.
 //! - `tests_stats`: the per-class occupancy report.
 //! - `tests_support`: shared pool fixtures.
@@ -48,6 +51,7 @@ const TEST_CLASS: SizeClass = SizeClass::at(5);
 
 mod arena_pool;
 mod gid;
+mod piece;
 mod pool;
 mod refcount;
 mod stats;
@@ -63,8 +67,11 @@ mod tests_reserve;
 mod tests_stats;
 #[cfg(test)]
 mod tests_support;
+#[cfg(test)]
+mod tests_piece;
 
 use arena_pool::*;
+use piece::{name_all, stand_at, NO_PIECE};
 pub use gid::*;
 pub use pool::*;
 pub use refcount::*;
