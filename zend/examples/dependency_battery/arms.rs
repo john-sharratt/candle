@@ -223,14 +223,9 @@ impl Arm {
     pub fn dials(self) -> Value {
         let reprojection = match self {
             Arm::S1 | Arm::M1 | Arm::U1 | Arm::S2 | Arm::Q1 => None,
-            Arm::A0
-            | Arm::A1
-            | Arm::R1
-            | Arm::R2
-            | Arm::P1
-            | Arm::T1
-            | Arm::D1
-            | Arm::L1 => Some("opening"),
+            Arm::A0 | Arm::A1 | Arm::R1 | Arm::R2 | Arm::P1 | Arm::T1 | Arm::D1 | Arm::L1 => {
+                Some("opening")
+            }
             Arm::B0 | Arm::B1 => Some("held"),
             Arm::C0 | Arm::C1 | Arm::CT1 | Arm::E1 | Arm::K1 => Some("full"),
         };

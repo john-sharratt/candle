@@ -33,11 +33,7 @@ pub(super) struct Window {
 }
 
 /// Search for every window of `batch` and hand each its answer.
-pub(super) fn widen_together(
-    batch: Vec<Window>,
-    params: &SigParams,
-    launches: &RemotePhases<'_>,
-) {
+pub(super) fn widen_together(batch: Vec<Window>, params: &SigParams, launches: &RemotePhases<'_>) {
     let together = batch.len();
     let widened = by_substrate(
         &batch,
@@ -188,7 +184,9 @@ mod tests {
         assert!(ended.is_err());
         assert_eq!(Arc::strong_count(&waits), 1, "both were let go");
 
-        let runner = batches.push(Arc::clone(&waits)).expect("another is started");
+        let runner = batches
+            .push(Arc::clone(&waits))
+            .expect("another is started");
         drop(runner);
         assert_eq!(Arc::strong_count(&waits), 1);
         assert!(batches.push(Arc::clone(&waits)).is_some());

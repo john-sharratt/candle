@@ -167,7 +167,9 @@ pub(super) fn drop_one(name: u32) {
     {
         let mut stands = lock(&p.table);
         let place = p.place.swap(NOWHERE, Ordering::AcqRel);
-        let table = stands.take().expect("a piece that is held stands somewhere");
+        let table = stands
+            .take()
+            .expect("a piece that is held stands somewhere");
         table.free_slot(place);
     }
     lock(&FREE).returned.push(name);

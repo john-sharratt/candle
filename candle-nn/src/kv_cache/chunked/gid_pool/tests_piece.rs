@@ -75,7 +75,10 @@ mod tests {
             let slot = pool.claim_slot_in(key, b).unwrap();
             pool.move_piece(gid, slot, to);
         }
-        assert_eq!((record.record_address(), clone.record_address()), (0x2000, 0x2000));
+        assert_eq!(
+            (record.record_address(), clone.record_address()),
+            (0x2000, 0x2000)
+        );
         assert_eq!(band.record_address(), 0);
         // The entry's next piece is no record until it is said to be one.
         drop((record, clone, band));

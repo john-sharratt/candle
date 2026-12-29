@@ -176,6 +176,9 @@ pub fn maintain_check(substrate_dir: &Path) -> Result<()> {
     }
     println!("markers written again without their reason: {rewritten:?}");
     println!("{changed} value(s) or record(s) not kept as they were");
-    anyhow::ensure!(changed == 0, "maintenance lost or changed what it must keep");
+    anyhow::ensure!(
+        changed == 0,
+        "maintenance lost or changed what it must keep"
+    );
     Ok(())
 }

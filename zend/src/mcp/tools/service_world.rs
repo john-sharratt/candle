@@ -90,9 +90,7 @@ fn command_of(args: &Value) -> Result<Vec<String>, String> {
 
 /// The job that does it, as `repo_job_start` takes one.
 fn job_of(args: &Value) -> Result<Value, String> {
-    let mut words: Vec<String> = ["run", "-p", PACKAGE, "--"]
-        .map(str::to_string)
-        .into();
+    let mut words: Vec<String> = ["run", "-p", PACKAGE, "--"].map(str::to_string).into();
     words.extend(command_of(args)?);
     Ok(json!({
         "repo": REPO,

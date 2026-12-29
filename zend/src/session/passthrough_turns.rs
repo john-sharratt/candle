@@ -79,7 +79,10 @@ async fn forget(state: Arc<InferenceState>, key: String, timeline: TimelineId) {
     match forgot {
         Ok(Ok(())) => {}
         Ok(Err(e)) => tracing::warn!(key, "passthrough: an ended conversation is still held: {e}"),
-        Err(e) => tracing::warn!(key, "passthrough: letting go of a conversation panicked: {e}"),
+        Err(e) => tracing::warn!(
+            key,
+            "passthrough: letting go of a conversation panicked: {e}"
+        ),
     }
 }
 

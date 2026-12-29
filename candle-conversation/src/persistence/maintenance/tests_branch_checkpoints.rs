@@ -43,9 +43,8 @@ pub(super) mod tests {
     }
 
     fn checkpoint(sp: &mut SubstratePersistence, substrate: &mut Substrate, i: u64) -> RecordLoc {
-        let Stamped { value: loc, id } = sp
-            .write_branch_checkpoint(branch(i), &[&state(i)])
-            .unwrap();
+        let Stamped { value: loc, id } =
+            sp.write_branch_checkpoint(branch(i), &[&state(i)]).unwrap();
         substrate.apply_branch_checkpoint_loc(branch(i), loc, id);
         loc
     }
@@ -152,7 +151,10 @@ pub(super) mod tests {
         let (mut substrate, mut sp) = open(&dir);
         let state_before = all_but_checkpoints(&substrate);
         assert_eq!(held(&substrate).len() as u64, n);
-        let size = substrate.branch_checkpoint_loc(branch(1)).unwrap().record_size;
+        let size = substrate
+            .branch_checkpoint_loc(branch(1))
+            .unwrap()
+            .record_size;
 
         // Counted: the segment's own records less the three shed.
         let live = sp.segment_liveness(&substrate)[&SegmentId(1)];

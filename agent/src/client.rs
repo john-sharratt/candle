@@ -129,7 +129,9 @@ fn workspace_of(args: &[String]) -> Option<&str> {
     let after = at.and_then(|i| args.get(i + 1)).map(String::as_str);
     let joined = || args.iter().find_map(|a| a.strip_prefix("--manifest-path="));
     let folder = after.or_else(joined)?.strip_suffix("Cargo.toml")?;
-    let folder = folder.trim_start_matches("./").trim_end_matches(['/', '\\']);
+    let folder = folder
+        .trim_start_matches("./")
+        .trim_end_matches(['/', '\\']);
     (!folder.is_empty()).then_some(folder)
 }
 

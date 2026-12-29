@@ -202,43 +202,43 @@ impl Scheduler {
         let t = Instant::now();
         let substrate = conversation.clone();
         let finish: Finish = Box::new(move |widened, together| {
-                // Held to the end of the window's work, and dropped with the
-                // closure where nothing runs it.
-                let _running = running;
-                match widened {
-                    Ok(w) => {
-                        // What the window ranked, pending on the slot until the
-                        // turn's seal (`experience_pending`).
-                        let capture = own
-                            .as_ref()
-                            .and_then(|own| keep_window(&conversation, target, own));
-                        experience.push_in(
-                            turn,
-                            ExperienceRecord::pending(span, &w.choice.ranked, &reading)
-                                .standing_on(&standing, capture),
-                        );
-                        tracing::info!(
-                            target: "candle_conversation::provenance",
-                            decoded,
-                            together,
-                            files = w.choice.files.len(),
-                            joined = w.joined.len(),
-                            ms = t.elapsed().as_millis() as u64,
-                            lock_ms = w.choice.timings.lock_ms as u64,
-                            reverse_ms = w.choice.timings.reverse_ms as u64,
-                            index_ms = w.choice.timings.index_ms as u64,
-                            placed = %w.choice.files.join(" "),
-                            "a reasoning window widened the knowledge base by the three phases"
-                        )
-                    }
-                    Err(e) => tracing::warn!(
+            // Held to the end of the window's work, and dropped with the
+            // closure where nothing runs it.
+            let _running = running;
+            match widened {
+                Ok(w) => {
+                    // What the window ranked, pending on the slot until the
+                    // turn's seal (`experience_pending`).
+                    let capture = own
+                        .as_ref()
+                        .and_then(|own| keep_window(&conversation, target, own));
+                    experience.push_in(
+                        turn,
+                        ExperienceRecord::pending(span, &w.choice.ranked, &reading)
+                            .standing_on(&standing, capture),
+                    );
+                    tracing::info!(
                         target: "candle_conversation::provenance",
                         decoded,
-                        error = %e,
-                        "a reasoning window could not widen the knowledge base"
-                    ),
+                        together,
+                        files = w.choice.files.len(),
+                        joined = w.joined.len(),
+                        ms = t.elapsed().as_millis() as u64,
+                        lock_ms = w.choice.timings.lock_ms as u64,
+                        reverse_ms = w.choice.timings.reverse_ms as u64,
+                        index_ms = w.choice.timings.index_ms as u64,
+                        placed = %w.choice.files.join(" "),
+                        "a reasoning window widened the knowledge base by the three phases"
+                    )
                 }
-            });
+                Err(e) => tracing::warn!(
+                    target: "candle_conversation::provenance",
+                    decoded,
+                    error = %e,
+                    "a reasoning window could not widen the knowledge base"
+                ),
+            }
+        });
         let Some(runner) = self.widenings.push(Window {
             conversation: substrate,
             projection: Arc::clone(&policy.projection),

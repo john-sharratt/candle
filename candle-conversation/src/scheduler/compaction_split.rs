@@ -10,14 +10,7 @@ use std::time::Duration;
 /// The stages a KV pass times itself by (`CompactionReport::timings`), in the
 /// order [`CompactionSplit::kv_stage`] takes them.
 pub(super) const KV_STAGES: [&str; 8] = [
-    "quiesce",
-    "plan",
-    "claim",
-    "copy",
-    "barrier",
-    "publish",
-    "mark",
-    "release",
+    "quiesce", "plan", "claim", "copy", "barrier", "publish", "mark", "release",
 ];
 
 /// The parts a span tenants' pass is timed by, in the order it runs them: each

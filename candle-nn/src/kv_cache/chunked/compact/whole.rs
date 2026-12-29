@@ -81,7 +81,8 @@ impl ChunkedKvBacking {
         // A migrate group keeps the addresses it gathered: its arenas stay put.
         let pinned = held_arenas();
         let info = self.resolve_arena_info()?;
-        let stream = cuda.cuda_stream();        let mut moves: Vec<Move> = Vec::new();
+        let stream = cuda.cuda_stream();
+        let mut moves: Vec<Move> = Vec::new();
         for rank in relocate {
             if moves.len() == MOST {
                 break;

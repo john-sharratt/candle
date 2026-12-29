@@ -279,12 +279,7 @@ pub fn parse(file: &str, yaml: &str) -> Result<Looks, String> {
     FADE_CHANGE
         .check(fade_change)
         .map_err(|e| format!("{file}: {e}"))?;
-    if let Some(w) = f
-        .day
-        .windows
-        .iter()
-        .find(|w| !(0.0..360.0).contains(*w))
-    {
+    if let Some(w) = f.day.windows.iter().find(|w| !(0.0..360.0).contains(*w)) {
         return Err(format!(
             "{file}: the day's window {w} faces no way: degrees from true north, 0 to 360"
         ));

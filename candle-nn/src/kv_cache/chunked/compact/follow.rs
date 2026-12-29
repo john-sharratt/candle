@@ -180,7 +180,11 @@ mod tests {
     #[test]
     fn the_kernel_follows_single_slots() {
         follows(
-            &[(0x8_0440, 0x1_0000), (0x8_0000, 0x9_0880), (0x8_0CC0, 0x1_0440)],
+            &[
+                (0x8_0440, 0x1_0000),
+                (0x8_0000, 0x9_0880),
+                (0x8_0CC0, 0x1_0440),
+            ],
             SLOT_EXTENT,
             &[
                 (0x8_0000, 0x9_0880),

@@ -64,18 +64,18 @@ mod tests_gid;
 #[cfg(test)]
 mod tests_lifecycle;
 #[cfg(test)]
+mod tests_piece;
+#[cfg(test)]
 mod tests_reserve;
 #[cfg(test)]
 mod tests_stats;
 #[cfg(test)]
 mod tests_support;
-#[cfg(test)]
-mod tests_piece;
 
 use arena_pool::*;
-use piece::{hold_at, name_all, stand_at, NO_PIECE};
 pub use gid::*;
 pub use moved::*;
+use piece::{hold_at, name_all, stand_at, NO_PIECE};
 pub use pool::*;
 pub use refcount::*;
 pub use stats::*;

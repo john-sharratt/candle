@@ -361,12 +361,8 @@ impl ChunkedKvBacking {
         // exactly as they are. Behind `tensor-assert` because it reads megabytes back a
         // pass, and an instrument that fences suppresses the race it hunts.
         #[cfg(feature = "tensor-assert")]
-        let entering = super::super::kv_integrity::report_boundary(
-            backings,
-            "entering a compaction",
-            0,
-            None,
-        );
+        let entering =
+            super::super::kv_integrity::report_boundary(backings, "entering a compaction", 0, None);
 
         report.timings.claim = phase.elapsed();
         phase = Instant::now();

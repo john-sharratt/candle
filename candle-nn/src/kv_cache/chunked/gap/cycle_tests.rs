@@ -273,7 +273,11 @@ fn names_and_addresses(l: &Live) -> Vec<(i64, u64)> {
         for blk in 0..3 {
             let c = &seq.chunks_slice()[blk];
             let mut record = vec![0u8; N_KV_HEAD * head_sz];
-            let at = c.meta.as_ref().expect("a sealed block's record").device_addr();
+            let at = c
+                .meta
+                .as_ref()
+                .expect("a sealed block's record")
+                .device_addr();
             // SAFETY: a live record of this geometry.
             unsafe { l.cuda.read_raw(at, &mut record).unwrap() };
             for (i, gid) in c.gids.as_slice().iter().enumerate() {
@@ -398,7 +402,10 @@ fn a_slot_moved_alone_is_followed_by_holders_no_pass_is_told_of() {
     l.layers[0].release_empty_arenas().unwrap();
 
     let report = pass(&l, &cycle).unwrap();
-    assert_eq!(report.arenas_moved, 0, "sparse arenas are emptied: {report:?}");
+    assert_eq!(
+        report.arenas_moved, 0,
+        "sparse arenas are emptied: {report:?}"
+    );
     assert!(report.moves > 0 && report.records_moved > 0, "{report:?}");
     // Whatever the pass left is claimed and zeroed, as the next tenants would.
     let next: Vec<ChunkGid> = untold
@@ -424,7 +431,11 @@ fn a_slot_moved_alone_is_followed_by_holders_no_pass_is_told_of() {
         untold.iter().map(ChunkGid::raw).collect::<Vec<_>>(),
         "a holder the pass was not told of names the same slots"
     );
-    assert_eq!(addresses(&after), stands(&l, &untold), "and so do the records");
+    assert_eq!(
+        addresses(&after),
+        stands(&l, &untold),
+        "and so do the records"
+    );
     assert!(ground.iter().all(|a| !addresses(&after).contains(a)));
     assert_eq!(live_bands(&l, 0..3), l.want, "the bytes came along");
 }

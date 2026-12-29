@@ -48,8 +48,7 @@ pub enum ProvenanceDial {
 impl ProvenanceDial {
     /// The dial's settings, in the order a composer shows them: a setting's
     /// level is its index.
-    pub const ALL: [ProvenanceDial; 4] =
-        [Self::Off, Self::Memory, Self::Balanced, Self::Extensive];
+    pub const ALL: [ProvenanceDial; 4] = [Self::Off, Self::Memory, Self::Balanced, Self::Extensive];
 
     /// What a turn that names no dial runs at, by whether it has `tools`.
     pub const fn for_tools(tools: bool) -> Self {
