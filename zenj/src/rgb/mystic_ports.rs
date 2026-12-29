@@ -6,7 +6,7 @@
 //! older ones ([`super::mystic`]), and the byte that would save to the
 //! controller's memory is never set.
 
-use hidapi::{HidApi, HidDevice};
+use hidapi::{DeviceInfo, HidApi, HidDevice};
 
 use super::glow::Glow;
 use super::Device;
@@ -182,35 +182,42 @@ fn board(serial: &str) -> Option<&str> {
 /// This computer's board, when it is one of them. It is there more than once,
 /// each with some of its reports: the first that takes them all is it.
 pub fn find(api: &HidApi) -> Vec<Box<dyn Device>> {
-    for d in api.device_list() {
-        if (d.vendor_id(), d.product_id()) != ID {
-            continue;
-        }
-        let Some(number) = d.serial_number().and_then(board) else {
-            continue;
-        };
-        let opened = d.open_device(api).map_err(|e| e.to_string());
-        let begun = opened.and_then(|device| {
-            let b = Board {
-                before: now(&device)?,
-                device,
-                name: format!("MSI motherboard {number}"),
-            };
-            b.begin().map(|()| b)
-        });
-        match begun {
-            Ok(b) => return vec![Box::new(b)],
-            Err(e) => {
-                let page = d.usage_page();
-                tracing::warn!("rgb: MSI motherboard {number}, {page:04X}: {e}");
-            }
-        }
+    let found = boards(api).next();
+    found.map(|b| Box::new(b) as Box<dyn Device>).into_iter().collect()
+}
+
+fn boards(api: &HidApi) -> impl Iterator<Item = Board> + '_ {
+    api.device_list().filter_map(|d| open(api, d))
+}
+
+/// `d` taken hold of, when it is one of [`BOARDS`] and takes its reports.
+fn open(api: &HidApi, d: &DeviceInfo) -> Option<Board> {
+    if (d.vendor_id(), d.product_id()) != ID {
+        return None;
     }
-    Vec::new()
+    let number = d.serial_number().and_then(board)?;
+    let opened = d.open_device(api).map_err(|e| e.to_string());
+    let begun = opened.and_then(|device| {
+        let b = Board {
+            before: now(&device)?,
+            device,
+            name: format!("MSI motherboard {number}"),
+        };
+        b.begin().map(|()| b)
+    });
+    begun
+        .inspect_err(|e| {
+            let page = d.usage_page();
+            tracing::warn!("rgb: MSI motherboard {number}, {page:04X}: {e}");
+        })
+        .ok()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
+
     use super::*;
 
     /// **The four headers are lit LED by LED, the rest dark, and nothing is
@@ -229,6 +236,60 @@ mod tests {
         assert_eq!(r[257..273], dark);
         assert_eq!(r[273..287], port);
         assert_eq!(r[287..], [0x95, 30, 0]);
+    }
+
+    /// How long this computer's board takes over each report, and whether what
+    /// it was told is still how it is lit while it is being told: another
+    /// program that lights it shows as its setup changed.
+    #[test]
+    #[ignore = "drives this computer's own lights"]
+    fn this_board_is_timed() {
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        let api = HidApi::new().unwrap();
+        let mut b = boards(&api).next().expect("a board of BOARDS");
+        println!("before {:02X?}", b.before);
+        let differs = |b: &Board, when: &str| {
+            let t = Instant::now();
+            let is = now(&b.device).unwrap();
+            let read = ms(t);
+            let at: Vec<_> = (0..SETUP_LEN)
+                .filter(|i| is[*i] != setup()[*i])
+                .map(|i| format!("{i}:{:02X}/{:02X}", is[i], setup()[i]))
+                .collect();
+            println!("{when}: read in {read:.1} ms, not as told {at:?}");
+        };
+        differs(&b, "once begun");
+        for k in 0..5 {
+            let t = Instant::now();
+            b.device.send_feature_report(&setup()).unwrap();
+            println!("setup {k}: {:.1} ms", ms(t));
+        }
+        let of = |c| Glow {
+            calm: true,
+            lights: vec![c],
+        };
+        for port in PORTS {
+            for c in [[255, 0, 0], [0, 255, 0], [0, 0, 255]] {
+                let t = Instant::now();
+                b.device
+                    .send_feature_report(&colours(port, &of(c)))
+                    .unwrap();
+                println!("port {port:?} {c:?}: {:.1} ms", ms(t));
+                sleep(Duration::from_millis(400));
+            }
+        }
+        differs(&b, "after each port alone");
+        for k in 0..20u8 {
+            let t = Instant::now();
+            b.show(&of([if k % 2 == 0 { 255 } else { 0 }, 0, 255])).unwrap();
+            println!("change {k}: {:.1} ms", ms(t));
+            if k % 5 == 4 {
+                differs(&b, "as it changes");
+            }
+        }
+        sleep(Duration::from_secs(3));
+        differs(&b, "left alone for 3 s");
+        b.restore().unwrap();
     }
 
     /// **Lights switched off are known by the controller's own answer**, and
