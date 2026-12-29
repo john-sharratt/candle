@@ -215,6 +215,7 @@ pub(super) mod tests {
             stencil: None,
             pending_mask: None,
             recorded_reply: None,
+            laid_out_at: None,
         };
         (state, rx)
     }

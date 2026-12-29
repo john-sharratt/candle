@@ -270,6 +270,9 @@ pub(super) struct DecodeState {
     /// the page cuts, the reasoning boundary, the reprojections — which is what
     /// makes the sealed turn the recorded one. `None` = a sampled decode.
     pub(super) recorded_reply: Option<Replay>,
+    /// The tokens this decode had written when it was last reprojected or laid
+    /// out again, which the next is paced from (`tuning::projection::paced`).
+    pub(super) laid_out_at: Option<usize>,
 }
 
 impl DecodeState {

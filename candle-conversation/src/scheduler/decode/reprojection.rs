@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::scheduler::prefill::is_background;
 use crate::scheduler::{ReprojectFront, ReprojectInFlight};
-use crate::tuning::projection::{cooloff_of, crowd_wait, layout_rest, COOLOFF_PCT};
+use crate::tuning::projection::{cooloff_of, crowd_wait, layout_rest, paced, COOLOFF_PCT};
 
 impl Scheduler {
     /// Log the expert-pipeline cost of one gap-fill wave as a before/after
@@ -148,6 +148,18 @@ impl Scheduler {
         due
     }
 
+    /// Of `views`, the ones that are due and the ones still writing the tokens
+    /// that stand between one layout and the next ([`paced`]). Only a live
+    /// decode is paced: a played-back turn's fall where its recording's did.
+    fn keeping_pace(&self, views: Vec<SequenceId>) -> (Vec<SequenceId>, Vec<SequenceId>) {
+        views.into_iter().partition(|v| {
+            self.active_decodes
+                .get(v)
+                .filter(|d| !d.finished && d.recorded_reply.is_none())
+                .is_none_or(|d| paced(d.laid_out_at, d.generated_tokens.len()))
+        })
+    }
+
     /// Drain the queue of views whose decoded count crossed an
     /// `every_n_tokens` boundary, as one batch (`reproject_batch`).
     ///
@@ -185,8 +197,21 @@ impl Scheduler {
             .into_iter()
             .filter(|v| !pending.contains(v))
             .collect();
-        // A re-layout rests a while from the last.
+        // Both keep the turn's pace, and a re-layout rests a while from the last.
+        let (pending, waiting) = self.keeping_pace(pending);
+        for view in waiting {
+            Self::queue_reprojection(&mut self.pending_reprojections, view);
+        }
+        let (relayouts, waiting) = self.keeping_pace(relayouts);
+        for view in waiting {
+            Self::queue_reprojection(&mut self.pending_relayouts, view);
+        }
         let relayouts = self.rested(relayouts);
+        for view in pending.iter().chain(&relayouts) {
+            if let Some(d) = self.active_decodes.get_mut(view) {
+                d.laid_out_at = Some(d.generated_tokens.len());
+            }
+        }
 
         // Phase 1 — prepare each view: provenance scan + projection + tier elevate +
         // inject the sealed prefix + build the gap-fill descriptor. Removes the

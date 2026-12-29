@@ -69,6 +69,37 @@ pub static LAYOUT_REST_MS: Tunable = Tunable::new(
     10_000.0,
 );
 
+/// The tokens a decoding turn writes between one reprojection or re-layout of
+/// it and the next. Counted in tokens, a turn's memory follows what it writes
+/// at one pace however many write beside it: by time alone, a turn beside
+/// thirty-one others, writing seven tokens a second, had its range laid out
+/// twice as often for each token as one writing by itself (BlackWorld,
+/// 2026-12-29).
+///
+/// 128 costs nothing in what is answered: over a hundred questions twice each,
+/// 32 at a time, 41.2% of what they ask for was named with it and without it,
+/// in 120 s a question at the median and 148; at 256, 2.5 ± 4.8 points less.
+pub static PACE_TOKENS: Tunable = Tunable::new(
+    "projection.pace_tokens",
+    "tokens a decoding turn writes between one reprojection or re-layout and the next",
+    128.0,
+    0.0,
+    4_096.0,
+);
+
+/// The share of its room each kind of memory has at the light level
+/// (`ProjectionLevel::Light`). Chosen once at the opening, half the room answers
+/// as the whole of it does (40.3% against 40.2%, 73 s a question against 127);
+/// a quarter answers 7.1 ± 3.9 points worse than production (BlackWorld,
+/// 2026-12-29).
+pub static LIGHT_SHARE: Tunable = Tunable::new(
+    "projection.light_share",
+    "share of its room each kind of memory takes on a turn at the light level",
+    0.5,
+    0.05,
+    1.0,
+);
+
 /// How much longer a decoding turn's reprojection and re-layout wait for each
 /// other turn that decodes beside it, ms. Every turn's stop the wave they all
 /// decode on, and what comes due together is read in one: eight chats at once
@@ -97,6 +128,18 @@ pub fn layout_rest() -> Duration {
     Duration::from_secs_f64(LAYOUT_REST_MS.get().max(0.0) / 1000.0)
 }
 
+/// Whether a turn that has written `written` tokens, `at` of them when it was
+/// last reprojected or laid out again, is due another ([`PACE_TOKENS`]): its
+/// first at once.
+pub fn paced(at: Option<usize>, written: usize) -> bool {
+    at.is_none_or(|at| written.saturating_sub(at) >= PACE_TOKENS.get() as usize)
+}
+
+/// What a kind has of its `room` at the light level ([`LIGHT_SHARE`]).
+pub fn light_room(room: usize) -> usize {
+    (room as f64 * LIGHT_SHARE.get()) as usize
+}
+
 /// The cool-off of `band`, as a duration.
 pub fn cooloff_of(band: DecodePriority) -> Duration {
     let t = match band {
@@ -109,13 +152,15 @@ pub fn cooloff_of(band: DecodePriority) -> Duration {
 }
 
 /// Every projection tunable, for the tuning API's listing.
-pub static PROJECTION: [&Tunable; 7] = [
+pub static PROJECTION: [&Tunable; 9] = [
     &COOLOFF_PCT,
     &COOLOFF_LOW_MS,
     &COOLOFF_NORMAL_MS,
     &COOLOFF_HIGH_MS,
     &COOLOFF_URGENT_MS,
     &LAYOUT_REST_MS,
+    &PACE_TOKENS,
+    &LIGHT_SHARE,
     &CROWD_MS,
 ];
 
@@ -130,6 +175,23 @@ mod tests {
         assert_eq!(crowd_wait(0), Duration::ZERO);
         assert_eq!(crowd_wait(7), Duration::from_millis(1400));
         assert_eq!(crowd_wait(64), Duration::from_secs(3));
+    }
+
+    /// **A turn's next layout is due by what it has written**: its first at
+    /// once, the next 128 tokens on.
+    #[test]
+    fn a_turns_next_layout_is_due_by_what_it_has_written() {
+        assert!(paced(None, 0));
+        assert_eq!(
+            [100, 227, 228].map(|written| paced(Some(100), written)),
+            [false, false, true]
+        );
+    }
+
+    /// A kind has half its room at the light level.
+    #[test]
+    fn a_kind_has_a_share_of_its_room_at_the_light_level() {
+        assert_eq!([0, 3, 8_000].map(light_room), [0, 1, 4_000]);
     }
 
     /// **Each band reads its own cool-off**: 1000, 500, 250 and 0 ms.

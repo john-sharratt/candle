@@ -61,9 +61,7 @@ pub(super) fn dials_metadata(
         (DIAL_TOOLS_KEY.to_string(), tools_mode.id().to_string()),
         (
             DIAL_PROVENANCE_KEY.to_string(),
-            ProvenanceDial::of(selection)
-                .map_or("", ProvenanceDial::id)
-                .to_string(),
+            ProvenanceDial::of(selection).id().to_string(),
         ),
     ])
 }
@@ -192,7 +190,7 @@ impl ZendSession {
                 verbosity: verbosity.unwrap_or(2),
                 think: think.unwrap_or(true),
                 tools: tools.unwrap_or(ToolMode::Comprehensive.level()),
-                provenance: provenance.unwrap_or(ProvenanceDial::Extensive.level()),
+                provenance: provenance.unwrap_or(ProvenanceDial::Balanced.level()),
             })
         };
         state.engine.conversation_metadata_with(timeline, dials)?

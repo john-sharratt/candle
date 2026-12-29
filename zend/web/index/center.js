@@ -781,7 +781,7 @@
     // turns the level asked for into the one a turn will use (GET /v1/me).
     tools: { label: 'Tools', names: ['None', 'Restricted', 'Comprehensive'], subs: ['no tools', 'files and git reads', 'every tool'], key: 'toolsLevel', pref: 'zend.tools', ticksGrow: false, icon: HAMMER_SVG, glyph: HAMMER_SVG, zeroable: true, allowed: toolsAllowed, clamp: clampTools },
     // `opensLeft`: the last dial of a phone's row, whose menu would run off its edge.
-    provenance: { opensLeft: true, label: 'Provenance', names: ['Off', 'Light', 'Extensive'], subs: ['no files or journals', 'a few, chosen once', 'many, kept up to date'], key: 'provenanceLevel', pref: 'zend.provenance', ticksGrow: false, glyph: GLYPH_BOOK, zeroable: true },
+    provenance: { opensLeft: true, label: 'Provenance', names: ['Off', 'Memory', 'Balanced', 'Extensive'], subs: ['this conversation only', 'and your journals', 'memory + key files', 'the most files, kept fresh'], key: 'provenanceLevel', pref: 'zend.provenanceLevel', ticksGrow: false, glyph: GLYPH_BOOK, zeroable: true },
   };
   function buildDial(which) {
     const d = DIALS[which];

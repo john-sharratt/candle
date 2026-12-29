@@ -268,8 +268,9 @@ mod tests {
         assert_eq!(battery.categories, want);
         let v = violations(&battery, &repo());
         assert!(v.is_empty(), "{}", v.join("\n"));
-        // Every question is asked: none is retired.
-        assert!(battery.questions.iter().all(|q| q.retired.is_none()));
+        // Every question is asked but the one whose function is gone.
+        let retired = battery.questions.iter().filter(|q| q.retired.is_some());
+        assert_eq!(retired.map(|q| q.id.as_str()).collect::<Vec<_>>(), ["d13"]);
     }
 
     /// **An item is named by its own name and not by a name that contains

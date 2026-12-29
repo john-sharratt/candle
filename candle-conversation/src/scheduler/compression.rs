@@ -264,6 +264,7 @@ impl Scheduler {
             stencil: None,
             pending_mask: None,
             recorded_reply: None,
+            laid_out_at: None,
         };
         // The turn's first token always opens a page — the prefill/decode
         // boundary — so the reasoning starts one.

@@ -306,8 +306,9 @@ it sits 24 hours untouched (`docs/mcp_guides.md` §3).
   configured seed files) and `reprojection` — `full`, `held` (not inside the
   think block) or `opening` (selected once, at the turn's opening). The
   composer's **provenance** dial, a chat request's `provenance`, sets the three
-  together: `off` (minimal, no seeds, opening), `light` (every kind in a quarter
-  of its room, opening) or `extensive` (the default). They are
+  together: `off` (minimal, no seeds, opening), `memory` (limited, no seeds,
+  opening), `balanced` (every kind in half its room, opening; where the composer
+  starts) or `extensive` (what a request that names no dial runs at). They are
   kept on the worker's record and set on every turn it runs, as selectors of
   the turn (`projection::turn_dials`); a lower level keeps a task to what it
   is given. On a web UI conversation (`docs/zen_chat.md` §6) they go on the

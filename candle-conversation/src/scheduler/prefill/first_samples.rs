@@ -641,6 +641,7 @@ impl Scheduler {
                     stencil: None,
                     pending_mask: None,
                     recorded_reply: work.recorded_reply.map(Replay::from),
+                    laid_out_at: None,
                 };
                 if replies {
                     // The turn's first token opens a page at the prefill/decode
@@ -772,6 +773,7 @@ impl Scheduler {
             stencil,
             pending_mask: None,
             recorded_reply: work.recorded_reply.map(Replay::from),
+            laid_out_at: None,
         };
         // The turn's first token opens a page at the prefill/decode boundary, so
         // the reasoning starts one of its own.

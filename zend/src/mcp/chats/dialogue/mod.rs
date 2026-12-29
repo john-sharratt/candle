@@ -349,7 +349,7 @@ mod tests {
             verbosity: 3,
             think: true,
             tools: 2,
-            provenance: 1,
+            provenance: 2,
         };
         let none = RetrievalDials::default();
         assert_eq!(
@@ -358,7 +358,7 @@ mod tests {
                 "model": "zen-code", "stream": true, "conv_id": "c-1",
                 "messages": [{"role": "user", "content": "fix it"}],
                 "effort": 2, "verbosity": 3, "think": true, "tools": "comprehensive",
-                "provenance": "light",
+                "provenance": "balanced",
             })
         );
         let deep = request(

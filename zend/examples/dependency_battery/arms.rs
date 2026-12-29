@@ -54,7 +54,12 @@ pub enum Arm {
     Q1,
     E1,
     K1,
+    L1,
 }
+
+/// D1 in a share of its room: the composer's balanced provenance. Asked only when
+/// `--arms` names it.
+pub const LIGHT: [Arm; 1] = [Arm::L1];
 
 /// The probe arms: asked only when `--arms` names them.
 pub const PROBES: [Arm; 5] = [Arm::S1, Arm::M1, Arm::U1, Arm::S2, Arm::Q1];
@@ -159,6 +164,7 @@ impl Arm {
             Arm::Q1 => "q1",
             Arm::E1 => "e1",
             Arm::K1 => "k1",
+            Arm::L1 => "l1",
         }
     }
 
@@ -167,6 +173,7 @@ impl Arm {
             .chain(PROBES)
             .chain(HELD)
             .chain(ANCHORED)
+            .chain(LIGHT)
             .find(|a| a.id() == id)
     }
 
@@ -179,7 +186,7 @@ impl Arm {
     pub fn seed(self) -> bool {
         matches!(
             self,
-            Arm::A1 | Arm::D1 | Arm::B1 | Arm::C1 | Arm::CT1 | Arm::E1 | Arm::K1
+            Arm::A1 | Arm::D1 | Arm::B1 | Arm::C1 | Arm::CT1 | Arm::E1 | Arm::K1 | Arm::L1
         )
     }
 
@@ -216,13 +223,24 @@ impl Arm {
     pub fn dials(self) -> Value {
         let reprojection = match self {
             Arm::S1 | Arm::M1 | Arm::U1 | Arm::S2 | Arm::Q1 => None,
-            Arm::A0 | Arm::A1 | Arm::R1 | Arm::R2 | Arm::P1 | Arm::T1 | Arm::D1 => Some("opening"),
+            Arm::A0
+            | Arm::A1
+            | Arm::R1
+            | Arm::R2
+            | Arm::P1
+            | Arm::T1
+            | Arm::D1
+            | Arm::L1 => Some("opening"),
             Arm::B0 | Arm::B1 => Some("held"),
             Arm::C0 | Arm::C1 | Arm::CT1 | Arm::E1 | Arm::K1 => Some("full"),
         };
         let mut d = json!({
             "seed": self.seed(),
-            "projection": if self.projects() { "full" } else { "minimal" },
+            "projection": match self {
+                Arm::L1 => "light",
+                _ if self.projects() => "full",
+                _ => "minimal",
+            },
         });
         if let Some(r) = reprojection {
             d["reprojection"] = json!(r);
@@ -315,6 +333,11 @@ mod tests {
         assert_eq!(Arm::E1.dials(), Arm::C1.dials());
         assert_eq!(Arm::of("k1"), Some(Arm::K1));
         assert_eq!(Arm::K1.dials(), Arm::C1.dials());
+        assert_eq!(Arm::of("l1"), Some(Arm::L1));
+        assert_eq!(
+            Arm::L1.dials(),
+            json!({"seed": true, "projection": "light", "reprojection": "opening"})
+        );
         assert!(!Arm::R1.projects() && !Arm::P1.projects() && !Arm::T1.projects());
         assert!(!Arm::R2.projects());
     }

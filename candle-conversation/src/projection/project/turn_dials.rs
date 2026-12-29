@@ -23,6 +23,7 @@
 
 use super::section_tree::{OptionalState, SelectionState, TOOLS_ENABLED_SELECTOR};
 use crate::projection::fill::Kind;
+use crate::tuning::projection::light_room;
 
 /// Selector for [`ProjectionLevel`].
 pub const PROJECTION_SELECTOR: &str = "projection";
@@ -32,16 +33,13 @@ pub const SEED_SELECTOR: &str = "seed";
 /// Selector for [`ReprojectionMode`].
 pub const REPROJECTION_SELECTOR: &str = "reprojection";
 
-/// What a kind's room is divided by at [`ProjectionLevel::Light`].
-const LIGHT_PART: usize = 4;
-
 /// How much of the retrieved memory a turn's slot takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProjectionLevel {
     /// Every kind provenance selects from.
     #[default]
     Full,
-    /// Every kind, each in one part of [`LIGHT_PART`] of its room.
+    /// Every kind, each in a share of its room ([`light_room`]).
     Light,
     /// The journals alone.
     Limited,
@@ -88,7 +86,7 @@ impl ProjectionLevel {
     pub fn cap(self, kind: Kind, room: usize) -> usize {
         match self {
             _ if !self.places(kind) => 0,
-            ProjectionLevel::Light if kind != Kind::Dialogue => room / LIGHT_PART,
+            ProjectionLevel::Light if kind != Kind::Dialogue => light_room(room),
             _ => room,
         }
     }
@@ -263,7 +261,7 @@ mod tests {
         assert!(!ProjectionLevel::Minimal.places_lineage());
     }
 
-    /// **Light gives every retrieved kind a quarter of its room and the
+    /// **Light gives every retrieved kind half its room and the
     /// conversation all of its own**; the other levels give a kind all of it
     /// or none.
     #[test]
@@ -272,7 +270,7 @@ mod tests {
             [Kind::Reading, Kind::Journal, Kind::Dialogue].map(|k| l.cap(k, 8_000))
         };
         assert_eq!(caps(ProjectionLevel::Full), [8_000, 8_000, 8_000]);
-        assert_eq!(caps(ProjectionLevel::Light), [2_000, 2_000, 8_000]);
+        assert_eq!(caps(ProjectionLevel::Light), [4_000, 4_000, 8_000]);
         assert_eq!(caps(ProjectionLevel::Limited), [0, 8_000, 8_000]);
         assert_eq!(caps(ProjectionLevel::Minimal), [0, 0, 8_000]);
     }

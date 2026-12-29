@@ -325,7 +325,7 @@ test.describe('1.5b dials follow the conversation', () => {
   const dialNames = (page) => page.evaluate(() => {
     const names = ['Off', 'Quick', 'Balanced', 'Deep', 'Exhaustive']
       .concat(['Terse', 'Concise', 'Standard', 'Detailed', 'Comprehensive'])
-      .concat(['None', 'Restricted', 'Light', 'Extensive']);
+      .concat(['None', 'Restricted', 'Memory', 'Extensive']);
     return [...document.querySelectorAll('button')]
       .map((b) => b.textContent.trim())
       .filter((t) => names.includes(t));
@@ -337,15 +337,15 @@ test.describe('1.5b dials follow the conversation', () => {
     await expect(page.locator('.zmd').first()).toBeVisible();
     // The mock reports effort 3 / verbosity 1 / tools 1 / provenance 1 for every
     // conversation.
-    await expect.poll(() => dialNames(page)).toEqual(['Deep', 'Concise', 'Restricted', 'Light']);
+    await expect.poll(() => dialNames(page)).toEqual(['Deep', 'Concise', 'Restricted', 'Memory']);
   });
 
   test('a new conversation returns to the composer defaults', async ({ page }) => {
     await boot(page);
     await page.getByText('Why is decode latency spiking under load?').click();
-    await expect.poll(() => dialNames(page)).toEqual(['Deep', 'Concise', 'Restricted', 'Light']);
+    await expect.poll(() => dialNames(page)).toEqual(['Deep', 'Concise', 'Restricted', 'Memory']);
     await page.getByTitle('New conversation').first().click();
-    await expect.poll(() => dialNames(page)).toEqual(['Balanced', 'Standard', 'Comprehensive', 'Extensive']);
+    await expect.poll(() => dialNames(page)).toEqual(['Balanced', 'Standard', 'Comprehensive', 'Balanced']);
   });
 });
 

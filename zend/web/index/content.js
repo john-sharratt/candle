@@ -95,10 +95,10 @@
   function clampTools(level) { return (typeof level === 'number' && toolsAllowed(level)) ? level : toolsDefaultLevel(); }
   function toolsPref() { return dialPref('zend.tools', null); }
   // The provenance settings, by wire id, in dial order — a setting's level is
-  // its index. A new user starts at the last, the daemon's own default.
-  const PROVENANCE_IDS = ['off', 'light', 'extensive'];
-  function clampProvenance(level) { return PROVENANCE_IDS[level] ? level : PROVENANCE_IDS.length - 1; }
-  function provenancePref() { return clampProvenance(dialPref('zend.provenance', null)); }
+  // its index. A new user starts at balanced.
+  const PROVENANCE_IDS = ['off', 'memory', 'balanced', 'extensive'];
+  function clampProvenance(level) { return PROVENANCE_IDS[level] ? level : PROVENANCE_IDS.indexOf('balanced'); }
+  function provenancePref() { return clampProvenance(dialPref('zend.provenanceLevel', null)); }
   // The dials a conversation was last run at, adopted when it opens so the
   // composer shows what its next turn will actually use. Deliberately NOT
   // written to localStorage: that preference is the starting point for NEW

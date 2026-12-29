@@ -173,6 +173,9 @@ questions:
       - candle-conversation/src/substrate/residence.rs
       - candle-conversation/src/scheduler/prefill/pack_pools.rs
     names_file: false
+    retired: >-
+      The function was removed on 2026-12-29: a compaction moves a K/V piece by
+      writing where it stands, and rewrites no holder.
 
   - id: d14
     category: direct
