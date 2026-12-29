@@ -125,6 +125,10 @@ screen: tv             # the plan's item the watchers watch (§4.4)
 brightness: 1.0        # optional, 0.2–2: every look's brightness, scaled
 warmth: 0              # optional, −2000–2000: kelvin taken off every white
 fades: {day: 60, change: 4}   # optional, seconds (1–600, 0–60)
+day:                   # optional: what the day takes from the house (§4.2)
+  windows: [<bearing>, …]     # the way each window the sun shines in through faces, from true north
+  keep:                       # lights held at a white of their own all day
+    kitchen: {white: 4000, level: 0.2}
 looks:
   evening:
     desk: {white: 4000, level: 0.35}
@@ -162,27 +166,43 @@ when the mode changed or it first takes the room, and over ten seconds when the 
 
 ### 4.2 Day: the glass first
 
-The room faces the sun across the balcony, so by day it is brightest by the glass and darkest at
-its far side — the dining end, the pillar, the walkway to the corridor. The day look **fills the
-gradient the daylight leaves**:
+By day the house does not need all its lights (decided 2026-12-29). The room is brightest by the
+glass and darkest at its far side — the dining end, the pillar, the walkway to the corridor. The day
+look **fills what the daylight leaves**, gently:
 
-- a light's brightness rises with its distance from the glass, and with how low the sun is;
+- a light's brightness rises with its distance from the glass, with how low the sun is and with how
+  much cloud there is;
 - the lights by the glass stay off while the sun is up;
+- while the sun itself shines in through a window under a clear sky, the fill is out;
+- the lights the house writes as kept (`day.keep`: the kitchen) hold their own low white all day;
 - the white follows the daylight's: cooler at midday, warmer toward evening, so the filled side
   never looks a different colour from the side the window lights.
 
 As built (`looks/day.rs`): a light nearer the glass than a quarter of the room's depth is off
-while the sun is up; beyond it, the fill is `reach × (0.25 + 0.45 × (1 − h))`, where `reach` runs
-0 → 1 from there to the far side and `h` is the sun's height as a share of 50°; its white runs from
-2700 K with the sun on the horizon to 5000 K at 50° and above.
+while the sun is up; beyond it, the fill is `reach × (0.10 + 0.40 × (1 − d)) × (1 − s)`, and under a
+tenth it is off. `reach` runs 0 → 1 from there to the far side. `d` is the daylight: the sun's height
+as a share of 50°, less up to six tenths of it for cloud. `s` is the sun shining in: while it stands
+within 60° of the way a window faces and under 65° high (`day.windows`), 1 with under three tenths of
+cloud, falling to 0 at seven. The white runs from 2700 K with the sun on the horizon to 5000 K at 50°
+and above. The day's levels are the daylight's to set, so the settings' `brightness` does not scale
+them; `warmth` shifts them as any look's.
 
-How bright the day is comes from the **sun's elevation**, computed from the house's latitude,
-longitude and the clock — no sensor and no network call. Where the house is is the mind's
-(`house/looks.yaml` `place: {lat, lon, tz}`), never this repository's. The house is south of the
-equator and its glass faces north, so the sun stands in the glass all day: the fill is lowest at
-noon, and the summer's long evenings start the evening look late. A dull day is the one thing elevation
-cannot see; Zen (or anyone, through the terminal) can say "it's dark today" (`lights_day
-{brighter|normal}`), which lifts the fill by a quarter until the next sunset, kept with the world.
+**Where the sun stands** — its height and its bearing — is computed from the house's latitude,
+longitude and the clock. Where the house is and the way its windows face are the mind's
+(`house/looks.yaml`), never this repository's.
+
+**The cloud** is read from [Open-Meteo](https://open-meteo.com/)'s forecast, free and without an
+account (`looks/cloud.rs`, `authority/cloud.rs`), by the world's leaseholder alone, for a house whose
+day names a window. The service is asked gently: once a quarter of an hour, its own step, and only
+while the sun is up and no show has the room; after a refusal or a silence the wait doubles from half
+an hour to six hours, or is as long as the refusal asks. When the next reading is due is kept with the
+world and written before one is asked for, so a restart asks no sooner. It is told the place to a
+tenth of a degree and nothing else. A reading holds for two hours; with none, the sky is taken as half
+clouded. `lights_settings`, given nothing, says the sky the day is drawn under.
+
+Zen (or anyone, through the terminal) can still say "it's dark today" (`lights_day
+{brighter|normal}`): the day is then drawn overcast and a quarter brighter until the next sunset, kept
+with the world.
 
 ### 4.3 Evening and night
 
@@ -310,7 +330,7 @@ second, hard-coded day for home.
 
 | Setting | Range | |
 |---|---|---|
-| `brightness` | 0.2–2 | every look's brightness scaled — a light on never scaled off |
+| `brightness` | 0.2–2 | every look's brightness but the day's (§4.2) scaled — a light on never scaled off |
 | `warmth` | −2000–2000 K | taken off every white: more is warmer |
 | `fade_day` | 1–600 s | a look's fade as the day or the schedule moves it |
 | `fade_change` | 0–60 s | a look's fade when the mode changes or it first takes the room, and a scheduled script's in and out |
@@ -741,8 +761,9 @@ zenj/src/room/listen.rs   live music's mood as heard (built)
 
 npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn as a timeline (built)
   table.rs                house/looks.yaml, refused whole for one fault
-  sun.rs                  the sun's elevation from latitude, longitude, clock; a day's sunrise
-                          and sunset; the next sunset
+  sun.rs                  the sun's height and bearing from latitude, longitude, clock; a day's
+                          sunrise and sunset; the next sunset
+  cloud.rs                the cloud over the house: its readings, and when the next is due
   target.rs               one light's white and brightness, and when a change is worth sending
   roles.rs                what a look's role names in the room's plan
   glare.rs                a beam across the screen
@@ -751,6 +772,7 @@ npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn 
                           the look in force, the script playing, what fires next (§4.7)
   settings.rs             the world's settings over the file's defaults (§4.7)
   draw.rs                 the mode's look over the schedule's, tuned, drawn on the room, as a score
+npcd/src/authority/cloud.rs the cloud read, off the lights' keeping (built)
 npcd/src/authority/looks.rs the look and the scheduled scripts kept on the timeline, never over a
                           show; the schedule begun from the file; lights_day (built)
 npcd/src/authority/light_schedule.rs lights_schedule, lights_schedule_set,

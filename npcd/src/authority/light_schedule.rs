@@ -10,6 +10,7 @@ use super::light_show::unix_ms;
 use super::looks::Ctx;
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
+use crate::house::looks::day::Sky;
 use crate::house::looks::follows_schedule;
 use crate::house::looks::schedule::{Clock, Entry};
 use crate::house::looks::settings::NAMES;
@@ -122,6 +123,17 @@ fn id_of(args: &Map<String, Value>) -> Option<String> {
     (!s.is_empty()).then(|| s.to_ascii_lowercase())
 }
 
+/// The sky the day's look is drawn under, a line; the day's brightness being
+/// the daylight's to set.
+fn sky_line(sky: Sky) -> String {
+    let seen = match (sky.brighter, sky.cloud) {
+        (true, _) => "said to be dull until sunset".to_string(),
+        (false, Some(c)) => format!("{:.0}% cloud", c * 100.0),
+        (false, None) => "its cloud not read".to_string(),
+    };
+    format!("The day look follows the sun and the sky ({seen}), not the brightness above.")
+}
+
 impl Runtime {
     /// One of the schedule's or the settings' verbs, on the lights terminal.
     pub(super) async fn light_schedule(&self, hosted: &Hosted, act: &Act) -> (bool, String) {
@@ -170,8 +182,9 @@ impl Runtime {
                     return (
                         true,
                         format!(
-                            "The lights' settings:\n{}",
-                            ctx.settings.describe(&ctx.looks)
+                            "The lights' settings:\n{}\n{}",
+                            ctx.settings.describe(&ctx.looks),
+                            sky_line(ctx.sky)
                         ),
                     );
                 }
@@ -217,9 +230,21 @@ mod tests {
             settings,
             tuned,
             mode,
-            brighter: false,
+            sky: Sky::default(),
             fired: None,
         }
+    }
+
+    /// **The settings say the sky the day is drawn under.**
+    #[test]
+    fn the_sky_is_said() {
+        let said = |cloud, brighter| sky_line(Sky { cloud, brighter });
+        assert_eq!(
+            said(Some(0.11), false),
+            "The day look follows the sun and the sky (11% cloud), not the brightness above."
+        );
+        assert!(said(None, false).contains("(its cloud not read)"));
+        assert!(said(Some(0.0), true).contains("(said to be dull until sunset)"));
     }
 
     fn entry(v: Value) -> Entry {

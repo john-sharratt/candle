@@ -7,9 +7,18 @@
 /// the horizon, refraction counted.
 pub const SET: f64 = -0.833;
 
-/// The sun's elevation over the horizon at `lat`, `lon` (degrees, north and
-/// east positive) at `unix_ms`, in degrees.
-pub fn elevation(lat: f64, lon: f64, unix_ms: f64) -> f64 {
+/// Where the sun stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sun {
+    /// Degrees over the horizon.
+    pub elevation: f64,
+    /// Degrees clockwise from true north, 0 to 360.
+    pub bearing: f64,
+}
+
+/// Where the sun stands at `lat`, `lon` (degrees, north and east positive)
+/// at `unix_ms`.
+pub fn sun(lat: f64, lon: f64, unix_ms: f64) -> Sun {
     let n = unix_ms / 86_400_000.0 + 2_440_587.5 - 2_451_545.0;
     let l = (280.460 + 0.985_647_4 * n).rem_euclid(360.0);
     let g = (357.528 + 0.985_600_3 * n).rem_euclid(360.0).to_radians();
@@ -20,9 +29,19 @@ pub fn elevation(lat: f64, lon: f64, unix_ms: f64) -> f64 {
     let gmst = (18.697_374_558 + 24.065_709_824_419_08 * n).rem_euclid(24.0);
     let hour_angle = (gmst * 15.0 + lon).to_radians() - ra;
     let lat = lat.to_radians();
-    (lat.sin() * dec.sin() + lat.cos() * dec.cos() * hour_angle.cos())
-        .asin()
-        .to_degrees()
+    let up = lat.sin() * dec.sin() + lat.cos() * dec.cos() * hour_angle.cos();
+    let east = -dec.cos() * hour_angle.sin();
+    let north = lat.cos() * dec.sin() - lat.sin() * dec.cos() * hour_angle.cos();
+    Sun {
+        elevation: up.asin().to_degrees(),
+        bearing: east.atan2(north).to_degrees().rem_euclid(360.0),
+    }
+}
+
+/// The sun's elevation over the horizon at `lat`, `lon` at `unix_ms`, in
+/// degrees.
+pub fn elevation(lat: f64, lon: f64, unix_ms: f64) -> f64 {
+    sun(lat, lon, unix_ms).elevation
 }
 
 /// Whether the sun is up at `lat`, `lon` at `unix_ms`.
@@ -98,6 +117,22 @@ mod tests {
             0.1,
         );
         assert!(elevation(-34.0, 150.0, utc(2024, 12, 21, 14, 0)) < -20.0);
+    }
+
+    /// **The sun goes round by its bearing**: at 34° south in midsummer it
+    /// rises south of east, crosses north at noon and sets south of west.
+    #[test]
+    fn the_sun_goes_round() {
+        let at = |h, m| sun(-34.0, 150.0, utc(2024, 12, 21, h, m)).bearing;
+        near(at(8, 50), 242.0, 3.0);
+        near(at(5, 0), 270.0, 8.0);
+        let noon = at(1, 58);
+        assert!(!(3.0..=357.0).contains(&noon), "{noon} is not north");
+        near(
+            sun(-34.0, 150.0, utc(2024, 12, 20, 19, 0)).bearing,
+            118.0,
+            3.0,
+        );
     }
 
     /// **The next sunset is found to the minute**, and none where the sun

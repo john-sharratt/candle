@@ -1,8 +1,8 @@
 //! The lights' settings, the world's (`docs/house_lights.md` §4.7): what a
 //! mind or a person sets through the lights terminal (`lights_settings`)
 //! over the defaults the mind's `house/looks.yaml` writes — every look's
-//! brightness scaled, every white shifted warmer or cooler, the fades, and
-//! the hour the night begins. A setting not set is the file's.
+//! brightness scaled but the day's, which the daylight sets, every white
+//! shifted warmer or cooler, the fades, and the hour the night begins. A setting not set is the file's.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -31,7 +31,7 @@ impl Range {
     }
 }
 
-/// Every look's brightness, scaled.
+/// Every look's brightness but the day's, scaled.
 pub const BRIGHTNESS: Range = Range {
     name: "brightness",
     lo: 0.2,

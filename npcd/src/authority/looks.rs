@@ -4,7 +4,8 @@
 //! has moved enough to see, asks it on the world's timeline — the same
 //! timeline a show plays on, sent to the same one agent that owns the lights;
 //! begins a scheduled script when one fires and hands the room back to the
-//! look when its minutes run out. And `lights_day`, which lifts the day's
+//! look when its minutes run out; and has the cloud over the house read for
+//! the day's look ([`super::cloud`]). And `lights_day`, which lifts the day's
 //! fill for a dull day.
 //!
 //! **The look never fights the show.** While a show plays — the music
@@ -23,6 +24,8 @@
 //! fade when the mode changes or the look first takes the room, ten seconds
 //! when the day is said to be dull.
 
+use std::sync::Arc;
+
 use chrono::DateTime;
 use effector_bridge::show::arrange::Planned;
 use effector_bridge::show::conductor::When;
@@ -32,9 +35,11 @@ use effector_bridge::show::plan::Room as PlanRoom;
 use effector_bridge::show::transition::Transition;
 use serde_json::{Map, Value};
 
+use super::cloud::keep_cloud;
 use super::light_show::{hand_back, unix_ms, Lit};
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
+use crate::house::looks::day::Sky;
 use crate::house::looks::schedule::{seed, Clock, Does, Entry};
 use crate::house::looks::settings::{Settings, Tuned};
 use crate::house::looks::sun::next_set;
@@ -168,7 +173,7 @@ pub(super) struct Ctx {
     pub(super) settings: Settings,
     pub(super) tuned: Tuned,
     pub(super) mode: Option<Mode>,
-    pub(super) brighter: bool,
+    pub(super) sky: Sky,
     pub(super) fired: Option<Fired>,
 }
 
@@ -202,10 +207,13 @@ impl Runtime {
         let room =
             house_room(&mind).map_err(|e| format!("The house's rooms cannot be read: {e}"))?;
         let entries = hosted.with_sim(|s| s.lights.schedule.get_or_insert_with(seed).clone());
-        let (mode, brighter_until, settings, fired) = hosted.sim(|s| {
+        let (mode, sky, settings, fired) = hosted.sim(|s| {
             (
                 s.house.lit_mode(),
-                s.lights.brighter_until,
+                Sky {
+                    cloud: s.lights.cloud.now(now as u64),
+                    brighter: s.lights.brighter_until.is_some_and(|u| (u as f64) > now),
+                },
                 s.lights.settings.clone(),
                 s.lights.fired.clone(),
             )
@@ -218,7 +226,7 @@ impl Runtime {
             settings,
             tuned,
             mode,
-            brighter: brighter_until.is_some_and(|u| (u as f64) > now),
+            sky,
             fired,
         }))
     }
@@ -238,7 +246,7 @@ impl Runtime {
                 reached: &reached,
             },
             now,
-            ctx.brighter,
+            ctx.sky,
         );
         let mut missing = drawn.unreached.clone();
         missing.extend(ctx.room.unlit.iter().map(|s| format!("spot {s} (no bulb)")));
@@ -356,7 +364,7 @@ impl Runtime {
     /// Keep world `hosted`'s look: its scheduled scripts begun and ended, and
     /// the look drawn afresh and put on its lights when it has moved enough
     /// to see — never over a show.
-    pub(super) async fn keep_look(&self, hosted: &Hosted) {
+    pub(super) async fn keep_look(&self, hosted: &Arc<Hosted>) {
         if hosted.sim(|s| s.house.table().is_none()) {
             return;
         }
@@ -373,6 +381,7 @@ impl Runtime {
                 return;
             }
         };
+        keep_cloud(hosted, &ctx.looks, now);
         let lit = match self.placed(hosted) {
             Ok(l) => l,
             Err(why) => {
@@ -483,7 +492,10 @@ impl Runtime {
             Err(why) => return (true, format!("{first} {why}")),
         };
         let ctx = Ctx {
-            brighter: until.is_some(),
+            sky: Sky {
+                brighter: until.is_some(),
+                ..ctx.sky
+            },
             ..ctx
         };
         let e = Self::evaluate(&ctx, &lit, now);

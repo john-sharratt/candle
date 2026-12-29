@@ -11,8 +11,9 @@
 //! | watching | watching |
 //! | party | evening — the show takes the room while the music plays |
 //!
-//! Three rules hold in every look: the world's settings tune it (brightness
-//! scaled, white shifted), a light that falls on a face is never warmer than
+//! Three rules hold in every look: the world's settings tune it (white
+//! shifted and brightness scaled, but the day's, which the daylight sets), a
+//! light that falls on a face is never warmer than
 //! neutral, and in the watching look a light aimed across the screen is off.
 //! A light the house cannot reach is left out and said.
 
@@ -20,11 +21,11 @@ use std::collections::BTreeMap;
 
 use effector_bridge::show::plan::{Fixture, Rect};
 
-use super::day::fill;
+use super::day::{fill, Sky};
 use super::glare::crosses;
 use super::roles::{any, pick};
 use super::settings::Tuned;
-use super::sun::elevation;
+use super::sun::sun;
 use super::table::Looks;
 use super::target::{Target, NEUTRAL};
 use crate::house::Mode;
@@ -139,18 +140,25 @@ pub struct Drawn {
     pub unreached: Vec<String>,
 }
 
-/// `chosen` drawn on `room` at `now_ms`, tuned by `tuned`; the day lifted
-/// when `brighter`.
+/// `chosen` drawn on `room` at `now_ms`, tuned by `tuned`; the day drawn
+/// under `sky`.
 pub fn draw(
     chosen: &Chosen,
     looks: &Looks,
     tuned: &Tuned,
     room: &Room,
     now_ms: f64,
-    brighter: bool,
+    sky: Sky,
 ) -> Drawn {
     let p = &looks.place;
-    let sun = elevation(p.lat, p.lon, now_ms);
+    let sun = sun(p.lat, p.lon, now_ms);
+    let tuned = match chosen.look {
+        Look::Day => Tuned {
+            brightness: 1.0,
+            ..*tuned
+        },
+        _ => *tuned,
+    };
     let screen = looks.screen.as_ref().and_then(|s| room.items.get(s));
     let dimmed = looks.looks.get("watching");
     let mut targets = BTreeMap::new();
@@ -161,7 +169,9 @@ pub fn draw(
             continue;
         }
         let mut t = match &chosen.look {
-            Look::Day => fill(f.light.depth, sun, brighter),
+            Look::Day => pick(f, &looks.day.keep)
+                .copied()
+                .unwrap_or_else(|| fill(f.light.depth, sun, &looks.day.windows, sky)),
             Look::Off => Target::OFF,
 
             Look::Written(name) => looks
@@ -256,7 +266,17 @@ pub mod tests {
     }
 
     fn drawn_with(name: &str, touch: Touch, at: f64, settings: &Settings) -> Drawn {
-        let l = looks();
+        drawn_from(&looks(), name, touch, at, settings, Sky::default())
+    }
+
+    fn drawn_from(
+        l: &Looks,
+        name: &str,
+        touch: Touch,
+        at: f64,
+        settings: &Settings,
+        sky: Sky,
+    ) -> Drawn {
         let (f, i, r) = (fixtures(), items(), reached());
         let room = Room {
             fixtures: &f,
@@ -267,7 +287,7 @@ pub mod tests {
             look: Look::named(name),
             touch,
         };
-        draw(&chosen, &l, &settings.tuned(&l), &room, at, false)
+        draw(&chosen, l, &settings.tuned(l), &room, at, sky)
     }
 
     fn drawn(name: &str, touch: Touch, at: f64) -> Drawn {
@@ -392,6 +412,35 @@ pub mod tests {
         assert_eq!(d.targets["wiz_5"].level, 0, "by the glass");
         assert!(d.targets["wiz_4"].level > d.targets["wiz_12"].level);
         assert!(d.targets["wiz_12"].level > 0);
+    }
+
+    /// **On a clear late afternoon the sun through the west window puts the
+    /// day's lights out but the kept**; the settings' brightness scales
+    /// neither the fill nor the kept.
+    #[test]
+    fn the_sun_in_the_window_leaves_the_kept_alone() {
+        let mut l = looks();
+        l.day.windows = vec![270.0];
+        l.day.keep = BTreeMap::from([("kitchen".to_string(), t(4000, 20))]);
+        let bright = Settings {
+            brightness: Some(2.0),
+            ..Settings::default()
+        };
+        let at = |h, cloud| {
+            let sky = Sky {
+                cloud: Some(cloud),
+                brighter: false,
+            };
+            let when = darwin(0, h, 0);
+            drawn_from(&l, "day", Touch::Plain, when, &bright, sky).targets
+        };
+        let clear = at(17, 0.1);
+        assert_eq!(clear["wiz_4"].level, 0);
+        assert_eq!(clear["wiz_12"], t(4000, 20));
+        let morning = at(8, 0.1);
+        assert!((20..=45).contains(&morning["wiz_4"].level), "{morning:?}");
+        assert_eq!(morning["wiz_12"], t(4000, 20));
+        assert!(at(17, 0.9)["wiz_4"].level > 20);
     }
 
     /// **A look is a score of whites, a light each, held**: the show's

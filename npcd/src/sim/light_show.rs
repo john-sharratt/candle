@@ -19,6 +19,7 @@ use effector_bridge::show::timeline::Timeline;
 use effector_bridge::show::transition::Transition;
 use serde::{Deserialize, Serialize};
 
+use crate::house::looks::cloud::Cloud;
 use crate::house::looks::schedule::Entry;
 use crate::house::looks::settings::Settings;
 use crate::house::looks::Target;
@@ -114,6 +115,9 @@ pub struct LightShow {
     /// next sunset after `lights_day brighter` was said.
     #[serde(default)]
     pub brighter_until: Option<u64>,
+    /// The cloud over the house, as last read.
+    #[serde(default)]
+    pub cloud: Cloud,
     /// The lights' schedule; `None` until it is first begun from the file.
     #[serde(default)]
     pub schedule: Option<Vec<Entry>>,

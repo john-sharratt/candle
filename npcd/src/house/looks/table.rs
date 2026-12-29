@@ -10,6 +10,10 @@
 //! brightness: 1.0          # optional: every look's brightness, scaled
 //! warmth: 0                # optional: kelvin taken off every white
 //! fades: {day: 60, change: 4}   # optional: seconds
+//! day:                     # optional
+//!   windows: [45, 135]
+//!   keep:
+//!     kitchen: {white: 4000, level: 0.2}
 //! looks:
 //!   evening:
 //!     desk: {white: 4000, level: 0.35}
@@ -32,6 +36,11 @@
 //!   a light aimed across it is off.
 //! - **`brightness`**, **`warmth`** and **`fades`** are the defaults the
 //!   world's settings override (`settings.rs`).
+//! - **`day`** is what the day's look, drawn from the sun, takes from the
+//!   house: `windows`, the way each window the sun can shine in through
+//!   faces, in degrees clockwise from true north — a house that names one has
+//!   the cloud over it read (`cloud.rs`) — and `keep`, the lights held at a
+//!   white of their own all day, by role.
 //! - **`looks`** names the looks written by hand, each a white and a
 //!   brightness per role. A role is what the room's plan calls a light: its
 //!   bulb, its spot's id, the item it is aimed at, or its track
@@ -86,6 +95,16 @@ impl Place {
     }
 }
 
+/// What the day's look takes from the house.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Day {
+    /// The way each window the sun can shine in through faces, in degrees
+    /// clockwise from true north.
+    pub windows: Vec<f64>,
+    /// The lights held at a white of their own all day, by role.
+    pub keep: BTreeMap<String, Target>,
+}
+
 /// The house's looks, as the mind writes them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Looks {
@@ -102,6 +121,7 @@ pub struct Looks {
     pub fade_day: f64,
     /// Seconds a look fades when the mode or the schedule changes it.
     pub fade_change: f64,
+    pub day: Day,
     /// Each look written by hand, by name: each light's white by role.
     pub looks: BTreeMap<String, BTreeMap<String, Target>>,
 }
@@ -139,6 +159,8 @@ struct File {
     #[serde(default)]
     fades: Option<FadesFile>,
     #[serde(default)]
+    day: DayFile,
+    #[serde(default)]
     looks: BTreeMap<String, BTreeMap<String, TargetFile>>,
 }
 
@@ -157,6 +179,15 @@ struct FadesFile {
     day: Option<f64>,
     #[serde(default)]
     change: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DayFile {
+    #[serde(default)]
+    windows: Vec<f64>,
+    #[serde(default)]
+    keep: BTreeMap<String, TargetFile>,
 }
 
 #[derive(Deserialize)]
@@ -185,6 +216,39 @@ pub fn is_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Look `name`'s whites by role, checked; one that falls on `faces` is
+/// refused warmer than neutral.
+fn whites(
+    file: &str,
+    name: &str,
+    roles: BTreeMap<String, TargetFile>,
+    faces: &[String],
+) -> Result<BTreeMap<String, Target>, String> {
+    let mut out = BTreeMap::new();
+    for (role, t) in roles {
+        if !(2200.0..=6500.0).contains(&t.white) {
+            return Err(format!(
+                "{file}: {name}'s `{role}` is no white: kelvin from 2200 to 6500"
+            ));
+        }
+        if !(0.0..=1.0).contains(&t.level) {
+            return Err(format!(
+                "{file}: {name}'s `{role}` is no brightness: a number from 0 to 1"
+            ));
+        }
+        let target = Target::new(t.white, t.level);
+        if faces.contains(&role) && target.kelvin < NEUTRAL && !target.is_off() {
+            return Err(format!(
+                "{file}: {name}'s `{role}` falls on faces, and {} K is warmer than the \
+                 {NEUTRAL} K a face is lit at",
+                target.kelvin
+            ));
+        }
+        out.insert(role, target);
+    }
+    Ok(out)
 }
 
 /// Parse and check the looks, whole.
@@ -221,6 +285,20 @@ pub fn parse(file: &str, yaml: &str) -> Result<Looks, String> {
     FADE_CHANGE
         .check(fade_change)
         .map_err(|e| format!("{file}: {e}"))?;
+    if let Some(w) = f
+        .day
+        .windows
+        .iter()
+        .find(|w| !(0.0..360.0).contains(*w))
+    {
+        return Err(format!(
+            "{file}: the day's window {w} faces no way: degrees from true north, 0 to 360"
+        ));
+    }
+    let day = Day {
+        windows: f.day.windows,
+        keep: whites(file, "day", f.day.keep, &f.faces)?,
+    };
     let mut looks = BTreeMap::new();
     for (name, roles) in f.looks {
         if DRAWN.contains(&name.as_str()) {
@@ -234,29 +312,8 @@ pub fn parse(file: &str, yaml: &str) -> Result<Looks, String> {
                 "{file}: `{name}` is no look's name: lower case letters, digits and dashes"
             ));
         }
-        let mut out = BTreeMap::new();
-        for (role, t) in roles {
-            if !(2200.0..=6500.0).contains(&t.white) {
-                return Err(format!(
-                    "{file}: {name}'s `{role}` is no white: kelvin from 2200 to 6500"
-                ));
-            }
-            if !(0.0..=1.0).contains(&t.level) {
-                return Err(format!(
-                    "{file}: {name}'s `{role}` is no brightness: a number from 0 to 1"
-                ));
-            }
-            let target = Target::new(t.white, t.level);
-            if f.faces.contains(&role) && target.kelvin < NEUTRAL && !target.is_off() {
-                return Err(format!(
-                    "{file}: {name}'s `{role}` falls on faces, and {} K is warmer than the \
-                     {NEUTRAL} K a face is lit at",
-                    target.kelvin
-                ));
-            }
-            out.insert(role, target);
-        }
-        looks.insert(name, out);
+        let roles = whites(file, &name, roles, &f.faces)?;
+        looks.insert(name, roles);
     }
     if let Some(missing) = NEEDED.into_iter().find(|w| !looks.contains_key(*w)) {
         return Err(format!(
@@ -273,6 +330,7 @@ pub fn parse(file: &str, yaml: &str) -> Result<Looks, String> {
         warmth,
         fade_day,
         fade_change,
+        day,
         looks,
     })
 }
@@ -354,6 +412,32 @@ looks:
                 tuned.fade_change
             ),
             (0.8, 200, 90.0, 4.0)
+        );
+    }
+
+    /// **The day's windows and kept lights read**, and are refused for a
+    /// window that faces no way or a face kept warm.
+    #[test]
+    fn the_days_part_reads() {
+        assert_eq!(parse("f", LOOKS).unwrap().day, Day::default());
+        let with = |day: &str| parse("f", &format!("{LOOKS}day: {day}\n"));
+        let l = with("{windows: [45, 135], keep: {kitchen: {white: 4000, level: 0.2}}}").unwrap();
+        assert_eq!(l.day.windows, [45.0, 135.0]);
+        assert_eq!(
+            l.day.keep["kitchen"],
+            Target {
+                kelvin: 4000,
+                level: 20
+            }
+        );
+        assert_eq!(
+            with("{windows: [400]}").unwrap_err(),
+            "f: the day's window 400 faces no way: degrees from true north, 0 to 360"
+        );
+        assert_eq!(
+            with("{keep: {desk: {white: 2700, level: 0.2}}}").unwrap_err(),
+            "f: day's `desk` falls on faces, and 2700 K is warmer than the 4000 K a face is \
+             lit at"
         );
     }
 
