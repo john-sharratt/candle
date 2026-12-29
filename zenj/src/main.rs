@@ -153,6 +153,7 @@ use zenj::rekordbox::study::{self, Streams};
 use zenj::rgb;
 use zenj::rgb::glow::Glow;
 use zenj::rgb::keeper::light;
+use zenj::rgb::rehearse::rehearse;
 use zenj::room::capture::{self, Capture};
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
@@ -215,7 +216,7 @@ enum Cmd {
         screens: bool,
     },
     /// This computer's own lights, each named, and lit `colour` (`ff8000`)
-    /// until Enter is pressed.
+    /// until Enter is pressed; or taken through a made-up set (`show`).
     Rgb {
         colour: Option<String>,
         /// The lights' process, as ZenJ starts it.
@@ -565,7 +566,10 @@ fn main() -> anyhow::Result<()> {
         }
         Some(Cmd::Rgb { colour, .. }) => {
             to_stderr();
-            return light_up(colour.as_deref());
+            return match colour.as_deref() {
+                Some("show") => Ok(rehearse()?),
+                c => light_up(c),
+            };
         }
         _ => {}
     }

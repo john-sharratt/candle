@@ -13,6 +13,7 @@
 //! | [`openrgb`] | everything OpenRGB drives, on a machine where it runs |
 //! | [`run`] | the lights found, kept to the house's, and put back |
 //! | [`keeper`] | the process of its own that does it, and what feeds it |
+//! | [`rehearse`] | a made-up set, to try them with nothing playing |
 //!
 //! Nothing here is written to a device's permanent memory: a computer begun
 //! again has the lights it had.
@@ -23,6 +24,7 @@ pub mod keeper;
 pub mod mystic;
 pub mod mystic_ports;
 pub mod openrgb;
+pub mod rehearse;
 pub mod run;
 
 use glow::Glow;

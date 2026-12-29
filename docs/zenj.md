@@ -1718,6 +1718,8 @@ row of LEDs, so a lap of the house is a lap of the ring. They are found, not con
 - **Only a board known to take a report is sent it**, and only once it has answered with one of the right size: a wrong
   write has ruined such controllers. Nothing is ever saved to a device.
 - Each device has a thread of its own, so a slow one holds up no other.
+- `zenj rgb show` takes them through under a minute of a made-up set, with nothing playing: each primary, a
+  verse, a groove, a build, a drop; and puts them back.
 
 ## 10. Models
 
