@@ -14,7 +14,8 @@ use super::Device;
 /// What the USB device calls itself on every one of them.
 pub const ID: (u16, u16) = (0x0DB0, 0x0076);
 
-/// The boards, by the number in the product's name: `(MS-7E84)`.
+/// The boards, by the number at the head of the controller's serial, as the
+/// older boards that go by [`ID`] have theirs.
 const BOARDS: &[&str] = &[
     "7E20", "7E32", "7E34", "7E41", "7E47", "7E49", "7E50", "7E51", "7E53", "7E56", "7E57", "7E59",
     "7E61", "7E62", "7E66", "7E70", "7E71", "7E75", "7E76", "7E78", "7E79", "7E80", "7E81", "7E82",
@@ -172,32 +173,37 @@ impl Device for Board {
     }
 }
 
-/// Whether a product so named is one of [`BOARDS`].
-fn known(product: &str) -> bool {
-    let number = product.split("(MS-").nth(1).and_then(|n| n.get(..4));
-    number.is_some_and(|n| BOARDS.contains(&n))
+/// The number of the board whose controller has `serial`, when it is one of
+/// [`BOARDS`].
+fn board(serial: &str) -> Option<&str> {
+    serial.get(..4).filter(|n| BOARDS.contains(n))
 }
 
 /// This computer's board, when it is one of them. It is there more than once,
 /// each with some of its reports: the first that takes them all is it.
 pub fn find(api: &HidApi) -> Vec<Box<dyn Device>> {
     for d in api.device_list() {
-        let product = d.product_string().unwrap_or_default();
-        if (d.vendor_id(), d.product_id()) != ID || !known(product) {
+        if (d.vendor_id(), d.product_id()) != ID {
             continue;
         }
+        let Some(number) = d.serial_number().and_then(board) else {
+            continue;
+        };
         let opened = d.open_device(api).map_err(|e| e.to_string());
         let begun = opened.and_then(|device| {
             let b = Board {
                 before: now(&device)?,
                 device,
-                name: format!("MSI {product}"),
+                name: format!("MSI motherboard {number}"),
             };
             b.begin().map(|()| b)
         });
         match begun {
             Ok(b) => return vec![Box::new(b)],
-            Err(e) => tracing::debug!("rgb: {product}, {:04X}: {e}", d.usage_page()),
+            Err(e) => {
+                let page = d.usage_page();
+                tracing::warn!("rgb: MSI motherboard {number}, {page:04X}: {e}");
+            }
         }
     }
     Vec::new()
@@ -251,8 +257,8 @@ mod tests {
 
     #[test]
     fn only_a_known_board_is_driven() {
-        assert!(known("MAG X870E TOMAHAWK MAX WIFI PZ (MS-7E84)"));
-        assert!(!known("MEG X870E ACE MAX (MS-7E85)"));
-        assert!(!known("USB Audio"));
+        assert_eq!(board("7E8425040201"), Some("7E84"));
+        assert_eq!(board("7E8525040201"), None);
+        assert_eq!(board("7E"), None);
     }
 }
