@@ -159,16 +159,13 @@ impl LiveIndexes {
                 snapshots.push((sid, loc));
             }
         }
-        // Branch checkpoints relocate too — maintenance moves records out of a
-        // segment it is about to drop, and a checkpoint left behind would leave
-        // the index pointing at bytes that are gone. The compaction *cap* is a
-        // separate concern: this pass preserves, `collect_live_records` bounds.
-        let mut branch_checkpoints: Vec<(StreamId, RecordLoc)> = Vec::new();
-        for (sid, loc) in substrate.branch_checkpoint_entries() {
-            if in_target(loc.segment) {
-                branch_checkpoints.push((sid, loc));
-            }
-        }
+        // The branch checkpoints kept relocate too; the ones past the cap are
+        // left to go with the segment ([`Self::shed_branch_checkpoints`]).
+        let (kept, _) = partition_branch_checkpoints(substrate);
+        let branch_checkpoints: Vec<(StreamId, RecordLoc)> = kept
+            .into_iter()
+            .filter(|(_, loc)| in_target(loc.segment))
+            .collect();
         let mut singletons: Vec<(RecordType, RecordLoc)> = Vec::new();
         for (rt, loc) in [
             (RecordType::ModelKey, self.manifest.model_key),
@@ -182,6 +179,22 @@ impl LiveIndexes {
             }
         }
         (chunks, tokens, snapshots, branch_checkpoints, singletons)
+    }
+
+    /// The prompt branch checkpoints physically inside a target segment that
+    /// are past the cap: not carried, and taken out of the index by the op's
+    /// apply, before their segment goes. Read off the same `substrate` as
+    /// [`Self::gather_relocations`], so every checkpoint in a target is on
+    /// exactly one of the two lists.
+    pub(in super::super) fn shed_branch_checkpoints(
+        &self,
+        substrate: &Substrate,
+        targets: &[SegmentId],
+    ) -> Vec<(StreamId, RecordLoc)> {
+        let (_, shed) = partition_branch_checkpoints(substrate);
+        shed.into_iter()
+            .filter(|(_, loc)| targets.contains(&loc.segment))
+            .collect()
     }
 
     /// Located per-stream records — QSA index pages, signature windows and
@@ -458,12 +471,14 @@ impl LiveIndexes {
         for (_sid, loc) in substrate.recurrent_snapshot_entries() {
             visit(CountedRecord::at(RecordType::Snapshot, &loc));
         }
-        // Prompt-branch checkpoints, by the same rule: one live record per
-        // branch, tracked in the substrate index, and carried forward by
-        // `gather_relocations`. Each is a whole recurrent state — ~112 MiB on
-        // Flash-Next — so leaving them uncounted read every segment holding one
-        // as that much dead, and carried them forward again on every pass.
-        for (_sid, loc) in substrate.branch_checkpoint_entries() {
+        // The prompt-branch checkpoints kept, exactly the ones
+        // `gather_relocations` carries forward. Each is a whole recurrent state —
+        // ~112 MiB on Flash-Next — so leaving a carried one uncounted read every
+        // segment holding it as that much dead and carried it again on every
+        // pass, and counting one past the cap keeps its segment full of a cache
+        // nothing reclaims.
+        let (kept, _) = partition_branch_checkpoints(substrate);
+        for (_sid, loc) in kept {
             visit(CountedRecord::at(RecordType::BranchCheckpoint, &loc));
         }
         // Characters. Tracked persistence-side rather than on the substrate

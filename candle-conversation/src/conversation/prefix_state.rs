@@ -390,6 +390,77 @@ mod tests {
         }
     }
 
+    /// **Members of every size run on from the one state kept for their
+    /// prompt**: the prompt is read from zero once, and each member's own hole
+    /// and lead is read from its state. Only a state read from zero is stored
+    /// ([`checkpoint`]), so three members leave one checkpoint, not three.
+    #[test]
+    fn members_of_every_size_run_on_from_one_stored_state() {
+        let conversation = Conversation::new();
+        let ids = [SectionId::new(700), SectionId::new(701)];
+        // Tokens no other test's prompt opens on: held states are the process's.
+        for (id, t) in ids.iter().zip([[7_001u32, 7_002], [7_003, 7_004]]) {
+            conversation.update(|s| {
+                s.restore_section(
+                    *id,
+                    StreamId(u64::from(id.raw())),
+                    t.len(),
+                    Vec::new(),
+                    Vec::new(),
+                    Arc::new(t.to_vec()),
+                )
+            });
+        }
+        let (engine, requests) = flume::unbounded();
+        let scheduler = std::thread::spawn(move || {
+            let mut passes = Vec::new();
+            for request in requests {
+                let SchedulerRequest::BranchCheckpointPass {
+                    start,
+                    runs,
+                    response_tx,
+                } = request
+                else {
+                    panic!("only a state is asked for");
+                };
+                let read: Vec<(usize, Vec<u32>)> =
+                    runs.into_iter().map(|r| (r.hole, r.tokens)).collect();
+                passes.push((start.is_some(), read));
+                let state = ExportedState {
+                    schedule_hash: 7,
+                    layers: Vec::new(),
+                    aux: Vec::new(),
+                };
+                response_tx.send(Ok(Some(state))).unwrap();
+            }
+            passes
+        });
+        let [prompt, lead] = ids.map(PrefixItem::Section);
+        for hole in [550, 830, 64] {
+            let at_prompt = state_after(&engine, &conversation, &[prompt]).unwrap();
+            let past = [PrefixItem::Hole(hole), lead];
+            continue_state(&engine, &conversation, at_prompt, &past)
+                .unwrap()
+                .expect("a state");
+        }
+        // A hole no token follows leaves the state as it was: nothing is run.
+        let at_prompt = state_after(&engine, &conversation, &[prompt]).unwrap();
+        continue_state(&engine, &conversation, at_prompt, &[PrefixItem::Hole(9)])
+            .unwrap()
+            .expect("the prompt's own");
+        drop(engine);
+        let read = |hole| (true, vec![(hole, vec![7_003, 7_004])]);
+        assert_eq!(
+            scheduler.join().unwrap(),
+            vec![
+                (false, vec![(0, vec![7_001, 7_002])]),
+                read(550),
+                read(830),
+                read(64),
+            ]
+        );
+    }
+
     /// A state held for an engine that is gone is never served, and holds no
     /// channel open.
     #[test]

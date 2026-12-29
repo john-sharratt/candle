@@ -37,6 +37,7 @@ impl SubstratePersistence {
             located_relocs: ix.gather_located_relocs(substrate, &op.targets()),
             snapshot_relocs,
             branch_checkpoint_relocs,
+            branch_checkpoints_shed: ix.shed_branch_checkpoints(substrate, &op.targets()),
             singleton_relocs,
             npc_relocs: ix.npc_relocations(&op.targets()),
             vfs_relocs: ix.vfs_relocations(substrate, &op.targets()),

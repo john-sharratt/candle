@@ -31,6 +31,9 @@
 //!                         (directory target)
 //!   retire-faces          WRITES: tombstone every face and run maintenance to
 //!                         reclaim them (directory target, daemon stopped)
+//!   maintain-check        WRITES: run maintenance over a COPY until it has
+//!                         nothing to do and report whatever it did not keep
+//!                         (directory target)
 //!   export-kept --daemon <zend|npcd> --out <file>
 //!                         the kept custom objects as the daemon's export,
 //!                         read-only under no model (directory target)
@@ -72,6 +75,8 @@ mod index_q8;
 mod kept;
 #[path = "../substrate_inspect/liveness.rs"]
 mod liveness;
+#[path = "../substrate_inspect/maintain_check.rs"]
+mod maintain_check;
 #[path = "../substrate_inspect/members.rs"]
 mod members;
 
@@ -147,6 +152,10 @@ enum Cmd {
     /// or locating chunks of, with its identities. **Rewrites the store**: run
     /// it on a copy. Directory target only.
     CompactCheck,
+    /// Run background maintenance until it has nothing to do and report every
+    /// value or record it did not keep as it was, prompt branch checkpoints
+    /// apart. **Rewrites the store**: run it on a copy. Directory target only.
+    MaintainCheck,
     /// Which turns hold every record they declare — tokens and every chunk on
     /// every K/V layer — grouped by the member that wrote them. A writer's own
     /// turns short of chunks were never written to its log, and are a gap no
@@ -442,6 +451,9 @@ fn main() -> Result<()> {
         if matches!(cli.cmd, Cmd::CompactCheck) {
             return compact_check::compact_check(&target);
         }
+        if matches!(cli.cmd, Cmd::MaintainCheck) {
+            return maintain_check::maintain_check(&target);
+        }
         if let Cmd::Completeness { kv_layers } = &cli.cmd {
             return completeness::completeness(&target, *kv_layers);
         }
@@ -537,6 +549,9 @@ fn main() -> Result<()> {
         }
         Cmd::CompactCheck => {
             anyhow::bail!("compact-check requires the segmented `substrate` DIRECTORY target")
+        }
+        Cmd::MaintainCheck => {
+            anyhow::bail!("maintain-check requires the segmented `substrate` DIRECTORY target")
         }
         Cmd::Completeness { .. } => {
             anyhow::bail!("completeness requires the segmented `substrate` DIRECTORY target")

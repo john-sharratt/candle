@@ -111,6 +111,12 @@ fn in_birth_prefix(
 pub struct MembersPrefix {
     /// The prompt before the collection, holes of earlier ranges included.
     pub prefix: Vec<PrefixItem>,
+    /// What stands straight after the prompt for this seal alone — sections
+    /// and holes a trial places there — ahead of the range's hole. Named by a
+    /// member's address and read by its state as the prompt is, but no state
+    /// after any of it is kept: only `prefix`'s is, which every seal behind the
+    /// prompt shares ([`Self::named`]). Empty for a collection's own seal.
+    pub past: Vec<PrefixItem>,
     /// The collection's range in positions, when it has one: a run of
     /// members is sealed at its top.
     pub range: Option<usize>,
@@ -140,10 +146,11 @@ impl MembersPrefix {
 
     /// What a member is sealed behind when its run's members up to and
     /// including it take `through` positions and `earlier` of them precede
-    /// it: the prompt, the part of the range above the lead and the run left
-    /// empty, the lead, then the earlier members.
+    /// it: the prompt and what stands past it, the part of the range above the
+    /// lead and the run left empty, the lead, then the earlier members.
     pub fn behind(&self, through: usize, earlier: &[SectionId]) -> Vec<PrefixItem> {
         let mut out = self.prefix.clone();
+        out.extend(self.past.iter().copied());
         if let Some(range) = self.range {
             let hole = range.saturating_sub(through + self.lead_tokens);
             if hole > 0 {
@@ -155,8 +162,27 @@ impl MembersPrefix {
         out
     }
 
-    /// What a member is read behind past the prompt: the hole, the lead and the
-    /// earlier members — [`Self::behind`] less the prompt. A member's recurrent
+    /// The prefix that puts exactly [`Self::behind`]`(through, earlier)` ahead of
+    /// a member and names all of it in the member's address, the lead and the
+    /// hole included, so nothing stored behind anything else is restored in its
+    /// place. The prompt stays the prompt: a trial that seals a thousand
+    /// sections this way keeps the one state they all run on from, where the
+    /// whole of it given as `prefix` kept a checkpoint for each.
+    pub fn named(&self, through: usize, earlier: &[SectionId]) -> Self {
+        Self {
+            prefix: self.prefix.clone(),
+            past: self.past_prompt(through, earlier),
+            range: None,
+            level: self.level,
+            lead: Vec::new(),
+            lead_tokens: 0,
+            frame: None,
+        }
+    }
+
+    /// What a member is read behind past the prompt: what stands there, the
+    /// hole, the lead and the earlier members — [`Self::behind`] less the
+    /// prompt. A member's recurrent
     /// state is the prompt's, kept once for every member of the collection, run
     /// on over these: keyed with the hole, whose size is each member's own, the
     /// prompt's state was computed afresh for every file and stored as a
@@ -249,6 +275,7 @@ impl Sequence {
             let frame = Some(self.members_frame(collection, &prefix));
             return Ok(MembersPrefix {
                 prefix,
+                past: Vec::new(),
                 range: range.sealed_at_top(),
                 level,
                 lead,
@@ -271,6 +298,7 @@ impl Sequence {
         let frame = Some(self.members_frame(collection, &prefix));
         Ok(MembersPrefix {
             prefix,
+            past: Vec::new(),
             range: None,
             level,
             lead,
@@ -558,6 +586,7 @@ mod tests {
         let prompt = sections_prefix(&ids(&[1, 2]));
         let ranged = MembersPrefix {
             prefix: prompt.clone(),
+            past: Vec::new(),
             range: Some(1_000),
             level: MEMBER_KV_LEVEL,
             lead: Vec::new(),
@@ -575,6 +604,7 @@ mod tests {
         // Without a range, the prompt and the earlier members alone.
         let plain = MembersPrefix {
             prefix: prompt.clone(),
+            past: Vec::new(),
             range: None,
             level: MEMBER_KV_LEVEL,
             lead: Vec::new(),
@@ -584,6 +614,53 @@ mod tests {
         let mut bare = prompt;
         bare.extend(sections_prefix(&ids(&[10])));
         assert_eq!(plain.behind(400, &ids(&[10])), bare);
+    }
+
+    /// **A named prefix puts the same things ahead of a member and keeps the
+    /// prompt apart**: what every trial section shares is the prompt alone, so
+    /// one state is kept for them all, and what is each one's own — its hole,
+    /// the lead, what a trial stood there, its earlier members — is run on over
+    /// from it. The address names all of it, the lead included.
+    #[test]
+    fn a_named_prefix_keeps_the_prompt_apart_from_what_is_each_members_own() {
+        let prompt = sections_prefix(&ids(&[1, 2]));
+        let led = MembersPrefix {
+            prefix: prompt.clone(),
+            past: Vec::new(),
+            range: Some(1_000),
+            level: MEMBER_KV_LEVEL,
+            lead: ids(&[20]),
+            lead_tokens: 50,
+            frame: Some(ContentHash::ZERO),
+        };
+        // Two members of different sizes: the same prompt, another hole each.
+        for (through, hole) in [(400, 550), (120, 830)] {
+            let named = led.named(through, &[]);
+            assert_eq!(named.prefix, prompt);
+            let mut past = vec![PrefixItem::Hole(hole)];
+            past.extend(sections_prefix(&ids(&[20])));
+            assert_eq!(named.past, past);
+            assert_eq!(named.behind(through, &[]), led.behind(through, &[]));
+            assert_eq!(named.addressed_past_prompt(through, &[]), past);
+            assert_eq!(named.frame, None, "addressed by the prompt itself");
+        }
+        // Named again after a section and a gap stood at its end, and behind an
+        // earlier member: still the one prompt.
+        let mut stood = led.named(400, &[]);
+        stood.past.push(PrefixItem::Section(SectionId::new(30)));
+        stood.past.push(PrefixItem::Hole(64));
+        let again = stood.named(10, &ids(&[10]));
+        assert_eq!(again.prefix, prompt);
+        assert_eq!(
+            again.past,
+            vec![
+                PrefixItem::Hole(550),
+                PrefixItem::Section(SectionId::new(20)),
+                PrefixItem::Section(SectionId::new(30)),
+                PrefixItem::Hole(64),
+                PrefixItem::Section(SectionId::new(10)),
+            ]
+        );
     }
 
     /// **A led chain is sealed behind its lead, just ahead of its first
@@ -596,6 +673,7 @@ mod tests {
         let prompt = sections_prefix(&ids(&[1, 2]));
         let led = MembersPrefix {
             prefix: prompt.clone(),
+            past: Vec::new(),
             range: Some(1_000),
             level: MEMBER_KV_LEVEL,
             lead: Vec::new(),
@@ -616,6 +694,7 @@ mod tests {
         // listing after it: 400 + 25 + 50 leave 525.
         let both = MembersPrefix {
             prefix: prompt.clone(),
+            past: Vec::new(),
             range: Some(1_000),
             level: MEMBER_KV_LEVEL,
             lead: ids(&[30]),

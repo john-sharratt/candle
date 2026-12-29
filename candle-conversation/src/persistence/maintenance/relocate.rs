@@ -886,6 +886,13 @@ impl SubstratePersistence {
         // segment names bytes that are gone.
         self.resident_locs
             .retain(|_, loc| !targets.contains(&loc.segment));
+        // The branch checkpoints the op shed: one computed again since is
+        // located elsewhere, and keeps its entry.
+        for (sid, old) in &plan.branch_checkpoints_shed {
+            if targets.contains(&old.segment) && self.snapshot_locs.get(&sid.0) == Some(old) {
+                self.snapshot_locs.remove(&sid.0);
+            }
+        }
         // And for a record found by its identity: one still located in a
         // dropped segment was not carried forward, so this member no longer
         // holds it.

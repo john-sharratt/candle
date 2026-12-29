@@ -600,22 +600,15 @@ fn scaffolded(
     for (head, width) in &stands {
         taken += width_of(base, head)? + width;
     }
-    let mut whole = MembersPrefix {
-        prefix: behind.behind(taken, &[]),
-        range: None,
-        level: behind.level,
-        lead: Vec::new(),
-        lead_tokens: 0,
-        frame: None,
-    };
+    let mut whole = behind.named(taken, &[]);
     for (i, (content, width)) in stands.into_iter().enumerate() {
         let spec = MemberSpec {
             name: name(i),
             content,
         };
         let sealed = seal_one(base, &whole, &[], &spec)?;
-        whole.prefix.push(PrefixItem::Section(sealed.section));
-        whole.prefix.push(PrefixItem::Hole(width));
+        whole.past.push(PrefixItem::Section(sealed.section));
+        whole.past.push(PrefixItem::Hole(width));
     }
     Ok(whole)
 }
@@ -638,14 +631,7 @@ fn seal_one(
     let tokens = width_of(base, &spec.content)?;
     let earlier: Vec<SectionId> = before.iter().map(|m| m.section).collect();
     let through = before.iter().map(|m| m.tokens).sum::<usize>() + tokens;
-    let whole = MembersPrefix {
-        prefix: behind.behind(through, &earlier),
-        range: None,
-        level: behind.level,
-        lead: Vec::new(),
-        lead_tokens: 0,
-        frame: None,
-    };
+    let whole = behind.named(through, &earlier);
     base.seal_members_behind(&whole, slice::from_ref(spec), SealAs::Member)
         .map_err(|e| anyhow::anyhow!("sealing {}: {e}", spec.name))?
         .pop()

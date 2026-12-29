@@ -129,9 +129,11 @@ pub fn reseal_behind(
     let blob = probe_blob_as(&record.blob, kind);
     let specs = probe_specs(record, &blob, &texts);
     // The prompt as placed already holds the hole ahead of the file, so the
-    // members are sealed straight after it, as they were placed.
+    // members are sealed straight after it, as they were placed. That prompt is
+    // this one question's, so no state after it is kept.
     let behind = MembersPrefix {
-        prefix: prefix.to_vec(),
+        prefix: Vec::new(),
+        past: prefix.to_vec(),
         range: None,
         level: base.collection_kv_level(FILES_COLLECTION),
         lead: Vec::new(),
@@ -160,8 +162,8 @@ pub struct LedReseal {
 /// Each member is sealed behind exactly what [`MembersPrefix::behind`] puts
 /// ahead of it in the ingest's seal — the collection's prefix, its range's
 /// hole, the collection's lead, the file's listings and the members before it
-/// — given as the member's prefix, so its address names all of it and no
-/// stored stream is restored in its place.
+/// — named in the member's address ([`MembersPrefix::named`]), so no stored
+/// stream is restored in its place.
 pub fn reseal_led(
     conversation: &Conversation,
     base: &Sequence,
@@ -187,14 +189,7 @@ pub fn reseal_led(
             .len();
         let earlier: Vec<SectionId> = sealed.iter().map(|m| m.section).collect();
         let through = sealed.iter().map(|m| m.tokens).sum::<usize>() + tokens;
-        let behind = MembersPrefix {
-            prefix: ingest.behind(through, &earlier),
-            range: None,
-            level: ingest.level,
-            lead: Vec::new(),
-            lead_tokens: 0,
-            frame: None,
-        };
+        let behind = ingest.named(through, &earlier);
         sealed.extend(
             base.seal_members_behind(&behind, slice::from_ref(spec), kind)
                 .map_err(|e| anyhow::anyhow!("sealing the probe's {}: {e}", spec.name))?,

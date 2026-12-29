@@ -268,9 +268,18 @@ impl ForkSource {
                 fork_conv.model_core.carries_recurrent_state,
                 turn_count,
             ) {
-                let (prefix, _tokens) =
-                    fork_conv.prompt_branch(&fork_conv.birth_prefix, &fork_conv.branch_spans);
-                if let Err(e) = fork_conv.restore_branch_checkpoint(prefix, None) {
+                // Read where it is stored, computed again where it is not:
+                // maintenance keeps the newest checkpoints alone, so a prompt
+                // in use for days may find its own gone.
+                let installed = fork_conv
+                    .build_branch_checkpoint(&fork_conv.birth_prefix, &fork_conv.branch_spans)
+                    .and_then(|built| match built {
+                        Some((prefix, payload)) => {
+                            fork_conv.restore_branch_checkpoint(prefix, payload)
+                        }
+                        None => Ok(()),
+                    });
+                if let Err(e) = installed {
                     tracing::warn!(
                         "fork onto a fresh timeline: branch checkpoint install failed ({e}) — \
                          the fork starts with zero recurrent state, exactly as it did before \

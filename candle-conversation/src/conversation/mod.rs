@@ -101,7 +101,7 @@ pub use member_restore::{RecordedChain, RecordedMember};
 pub use member_seal::{MemberSpec, MembersPrefix, SealAs, SealedMember};
 pub use members_frame::members_frame_of;
 pub(crate) use prefix_state::run_state;
-use prefix_state::{chain_of, checkpoint, shared_held, state_after};
+use prefix_state::{chain_of, checkpoint, continue_state, shared_held, state_after};
 pub use prompt_dump::{PieceKind, PromptDump, PromptPiece};
 pub use sharing::{is_shared_stream_name, shared_stream_name, Sharing, SHARED_SECTION_NAME_PREFIX};
 use submitted_sections::SubmittedSections;

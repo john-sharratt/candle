@@ -93,6 +93,12 @@ impl MaintenanceResult {
                 substrate.apply_branch_checkpoint_loc(*sid, *new, id);
             }
         }
+        // A checkpoint past the cap leaves the index before its segment goes, so
+        // a conversation on that prompt finds none and computes it. One
+        // computed again since the plan is another record, and stays.
+        for (sid, old) in &plan.branch_checkpoints_shed {
+            substrate.drop_branch_checkpoint_at(*sid, *old);
+        }
         substrate.refresh_cold_refs_of(&moved);
         plan.stranded_in(substrate)
     }

@@ -287,6 +287,17 @@ impl Substrate {
         }
     }
 
+    /// Forget a prompt branch's checkpoint while its record is the one at `at`;
+    /// one written since stands. Its record's segment is about to go, and the
+    /// checkpoint is a cache: the next conversation on the prompt finds none
+    /// and computes it.
+    pub fn drop_branch_checkpoint_at(&mut self, stream_id: StreamId, at: RecordLoc) {
+        if self.branch_checkpoint_loc(stream_id) == Some(at) {
+            self.branch_checkpoints.remove(&stream_id);
+            self.branch_checkpoint_ids.remove(&stream_id);
+        }
+    }
+
     /// The record behind a prompt branch's checkpoint.
     pub fn branch_checkpoint_id(&self, stream_id: StreamId) -> RecordIdentity {
         self.branch_checkpoint_ids

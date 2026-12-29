@@ -17,6 +17,7 @@
 //! - `result`: applying relocated locations to the index.
 //! - `apply`: running one op inline under a held lock.
 //! - `tests_batches`: batched ops keep the newest write between batches.
+//! - `tests_branch_checkpoints`: checkpoints past the cap go, all else stays.
 //! - `tests_compaction`: single-segment compaction, and its benchmark.
 //! - `tests_policy`: the pure op policy.
 //! - `tests_resident`: which resident records a sweep re-emits.
@@ -31,6 +32,7 @@ use std::time::{Instant, SystemTime};
 
 use super::appended::Appended;
 use super::blob::BlobKey;
+use super::compaction::partition_branch_checkpoints;
 use super::identity::{MarkerIds, RecordIdentity};
 use super::live_indexes::{LiveIndexes, SegmentSizes};
 use super::liveness_audit::{keyed_by_payload, resident_key};
@@ -97,6 +99,8 @@ mod result;
 mod shed;
 #[cfg(test)]
 mod tests_batches;
+#[cfg(test)]
+mod tests_branch_checkpoints;
 #[cfg(test)]
 mod tests_compaction;
 #[cfg(test)]

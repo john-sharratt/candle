@@ -558,6 +558,7 @@ pub(super) mod tests {
             located_relocs: Vec::new(),
             snapshot_relocs: Vec::new(),
             branch_checkpoint_relocs: Vec::new(),
+            branch_checkpoints_shed: Vec::new(),
             singleton_relocs: Vec::new(),
             npc_relocs: Vec::new(),
             vfs_relocs: Vec::new(),

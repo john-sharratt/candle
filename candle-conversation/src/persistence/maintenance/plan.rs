@@ -44,6 +44,11 @@ pub struct MaintenancePlan {
     pub(super) snapshot_relocs: Vec<(StreamId, RecordLoc)>,
     /// `(branch stream, source_loc)` prompt branch checkpoints to relocate.
     pub(super) branch_checkpoint_relocs: Vec<(StreamId, RecordLoc)>,
+    /// `(branch stream, source_loc)` prompt branch checkpoints in a target that
+    /// are past the cap: the apply takes them out of the index and they go with
+    /// their segment. The next conversation on such a prompt computes its state
+    /// again.
+    pub(super) branch_checkpoints_shed: Vec<(StreamId, RecordLoc)>,
     /// `(npc stream, source_loc)` character records to relocate.
     ///
     /// **Relocated, never re-emitted.** An NPC's payload is not in this
@@ -140,10 +145,16 @@ impl MaintenancePlan {
             .snapshot_relocs
             .iter()
             .map(|(sid, old)| record(StrandedKind::Snapshot, *sid, 0, 0, old.segment, old.offset));
-        let branches = self.branch_checkpoint_relocs.iter().map(|(sid, old)| {
-            let (seg, off) = (old.segment, old.offset);
-            record(StrandedKind::BranchCheckpoint, *sid, 0, 0, seg, off)
-        });
+        // The shed ones too: one the apply did not take out of the index keeps
+        // its segment as any other record would.
+        let branches = self
+            .branch_checkpoint_relocs
+            .iter()
+            .chain(&self.branch_checkpoints_shed)
+            .map(|(sid, old)| {
+                let (seg, off) = (old.segment, old.offset);
+                record(StrandedKind::BranchCheckpoint, *sid, 0, 0, seg, off)
+            });
         let mut out = Stranded::default();
         for r in chunks
             .chain(tokens)
@@ -293,6 +304,7 @@ impl LiveIndexes {
             branch_checkpoint_relocs,
             singleton_relocs,
         ) = self.gather_relocations(substrate, &op.targets());
+        let branch_checkpoints_shed = self.shed_branch_checkpoints(substrate, &op.targets());
         let npc_relocs = self.npc_relocations(&op.targets());
         let vfs_relocs = self.vfs_relocations(substrate, &op.targets());
         let blob_relocs = self.blob_relocations(&op.targets());
@@ -337,6 +349,7 @@ impl LiveIndexes {
             tokens = token_relocs.len(),
             snapshots = snapshot_relocs.len(),
             branches = branch_checkpoint_relocs.len(),
+            branches_shed = branch_checkpoints_shed.len(),
             singletons = singleton_relocs.len(),
             npcs = npc_relocs.len(),
             vfs = vfs_relocs.len(),
@@ -357,6 +370,7 @@ impl LiveIndexes {
             located_relocs,
             snapshot_relocs,
             branch_checkpoint_relocs,
+            branch_checkpoints_shed,
             singleton_relocs,
             npc_relocs,
             vfs_relocs,

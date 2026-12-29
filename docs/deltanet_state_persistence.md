@@ -3068,7 +3068,14 @@ before the collection leaves (`conversation/prefix_state.rs`):
   sections before it, computed by `BranchCheckpointPass` and kept in the same
   store under its content prefix — one per collection prefix, shared by every
   conversation on the prompt. A schema collection's batch (the tool catalog, a
-  tree's embedded collection) computes it once for all its members.
+  tree's embedded collection) computes it once for all its members. **The key
+  names the prompt alone.** What is each member's own — the hole ahead of it in
+  a range, whose size is the member's, the lead, what a trial stands there — is
+  run on over from that state and not kept (`continue_state`,
+  `MembersPrefix::past`). Named in the key, the hole made every member's
+  checkpoint its own: ~470 GB on the files collection (fixed 2026-11-28), and
+  the same again from the scaffold trial, which gave the hole as part of the
+  prompt (2026-12-25).
 - Members do not continue one another: a projection picks among them.
 - A conversation's own **chained** sections — a journal's entries — continue
   the ones before them: sealed against them (attention) and from the state they
@@ -3485,15 +3492,26 @@ of a prompt still on disk, so losing it costs one prefill, where losing a
 conversation snapshot loses history nothing can recompute. That distinction now
 lives in the type — `RecordType::BranchCheckpoint = 21`, its own substrate index
 — because the compactor reads headers, never payloads, and had no way to tell
-them apart. Compaction keeps the newest `MAX_BRANCH_CHECKPOINTS`; maintenance
-relocates them under their own type so a cache is never re-typed as durable
-state.
+them apart. Every rewrite keeps the newest `MAX_BRANCH_CHECKPOINTS`, newest by
+the record's version stamp, by one rule (`partition_branch_checkpoints`): a full
+compaction, a segment's liveness and a maintenance op's worklist. The kept ones
+are relocated under their own type, so a cache is never re-typed as durable
+state. One past the cap counts dead; the op that takes its segment drops it from
+the index in the same edit that repoints what it carried, before the segment is
+unlinked, and one computed again meanwhile is another record and stays. Applied
+by the full compaction alone, which a live store never runs, the cap bounded
+nothing.
+
+A reader that finds none computes it. That holds for a fork onto a fresh
+timeline as well, which reads its prompt's checkpoint long after it was written.
+Checkpoints are local to a member and never travel, so each sheds its own and no
+peer sends one back.
 
 **3. §10 decision 4's branch-checkpoint half is revised, not implemented.** It
 says branch checkpoints store bf16, on the reasoning that *"the cost is fixed and
 paid up front rather than growing with use"* — 96 leaves ≈ 6 GB. Two things
 since: the pass computes one branch per conversation rather than the
-cross-product (§11a.11), and compaction now caps them. The worst case is
+cross-product (§11a.11), and every rewrite of the log caps them. The worst case is
 `MAX_BRANCH_CHECKPOINTS × 63 MiB`, bounded and small, so the premise for
 measuring bf16 *before* landing is gone.
 

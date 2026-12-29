@@ -288,6 +288,7 @@ impl Sequence {
         // Without a range, behind the prefix and the lead alone.
         let behind = MembersPrefix {
             prefix: prefix.to_vec(),
+            past: Vec::new(),
             range,
             level: seal.policy().compression_level,
             lead: lead.to_vec(),
@@ -427,23 +428,37 @@ impl Sequence {
         // attend to one another, and do not continue one another's state: a
         // projection picks among them.
         //
-        // In a range every member is read across a hole of its own, so the
-        // state it starts from is computed behind that hole; the holes do not
-        // change what the recurrence reads, only where the attention it feeds
-        // reads it from.
+        // In a range every member is read across a hole of its own, so its state
+        // is the prompt's run on over that hole and the lead, and not kept:
+        // kept under a key naming the hole, every size of member left a
+        // checkpoint of the whole prompt's state of its own. The slot rebuilds
+        // its index over the prefix it is laid (`prepare_section_ingest`), so
+        // a hole no token follows leaves the state as it was.
         let start_of = |tokens: usize| -> crate::Result<Option<SharedState>> {
             if !seal.is_member() {
                 return Ok(None);
             }
             let system = &self.projection.schema().system_prompt;
-            let prompt: Vec<PrefixItem> = member_prefix(tokens)
-                .into_iter()
-                .filter(|item| {
-                    item.section()
-                        .is_none_or(|id| !system.is_collection_member(id))
-                })
-                .collect();
-            state_after(&self.scheduler_tx, &self.substrate, &prompt)
+            let read = |items: Vec<PrefixItem>| -> Vec<PrefixItem> {
+                items
+                    .into_iter()
+                    .filter(|item| {
+                        item.section()
+                            .is_none_or(|id| !system.is_collection_member(id))
+                    })
+                    .collect()
+            };
+            let at_prompt = state_after(
+                &self.scheduler_tx,
+                &self.substrate,
+                &read(behind.prefix.clone()),
+            )?;
+            continue_state(
+                &self.scheduler_tx,
+                &self.substrate,
+                at_prompt,
+                &read(behind.past_prompt(tokens, &[])),
+            )
         };
         let band = self.band();
         let mut slot_ids: Vec<SequenceId> = Vec::with_capacity(to_ingest.len());

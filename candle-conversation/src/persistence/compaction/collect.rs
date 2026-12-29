@@ -264,11 +264,11 @@ pub fn collect_live_records(
     // branch, and no timeline tombstone names them. Without this the log grows
     // by one orphan per prompt edit, forever.
     //
-    // Newest-first by write position, which is the closest thing to
-    // recently-used the compactor can see. A workspace exercises few branches at
-    // a time, so the cap is generous relative to real use and still bounds the
-    // worst case (the live schema's tree has 200) at a fixed size.
-    let kept = branch_checkpoints_to_keep(substrate);
+    // The newest are kept, by the one rule maintenance reads as well. A
+    // workspace exercises few branches at a time, so the cap is generous
+    // relative to real use and still bounds the worst case (the live schema's
+    // tree has 200) at a fixed size.
+    let (kept, _) = partition_branch_checkpoints(substrate);
     for (stream_id, loc) in kept {
         out.push(CompactItem::raw(
             RecordHeader {
