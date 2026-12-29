@@ -65,12 +65,10 @@ pub fn now() -> DateTime<Local> {
 
 /// Ask now and every [`EVERY`] from now on.
 pub fn keep() {
-    let spawned = thread::Builder::new()
-        .name("ntp".into())
-        .spawn(|| loop {
-            ask_all();
-            thread::sleep(EVERY);
-        });
+    let spawned = thread::Builder::new().name("ntp".into()).spawn(|| loop {
+        ask_all();
+        thread::sleep(EVERY);
+    });
     if let Err(e) = spawned {
         tracing::warn!("the system's clock is kept: no thread to ask the time on: {e}");
     }
@@ -98,16 +96,16 @@ fn ask_all() {
                 -off.num_milliseconds()
             );
         }
-        None => tracing::warn!("no two time servers agree: the time is as it was last told, or the system's"),
+        None => tracing::warn!(
+            "no two time servers agree: the time is as it was last told, or the system's"
+        ),
     }
 }
 
 /// How far the true time is ahead of the system's, `offs` being what each
 /// server says: the middle of those another agrees with.
 fn agreed(offs: Vec<TimeDelta>) -> Option<TimeDelta> {
-    let near = |i: usize| {
-        (0..offs.len()).any(|j| j != i && (offs[i] - offs[j]).abs() <= AGREE)
-    };
+    let near = |i: usize| (0..offs.len()).any(|j| j != i && (offs[i] - offs[j]).abs() <= AGREE);
     let mut good: Vec<TimeDelta> = (0..offs.len())
         .filter(|&i| near(i) && offs[i].abs() <= FURTHEST)
         .map(|i| offs[i])
@@ -223,7 +221,10 @@ mod tests {
         let mut lost = good;
         lost[0] |= 0xC0;
         assert!(offset(&lost, sent, back).is_err(), "not told itself");
-        assert!(offset(&good, utc(NEW_YEAR, 1_000), back).is_err(), "another's");
+        assert!(
+            offset(&good, utc(NEW_YEAR, 1_000), back).is_err(),
+            "another's"
+        );
         assert!(offset(&good[..40], sent, back).is_err());
     }
 

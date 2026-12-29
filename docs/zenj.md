@@ -496,7 +496,7 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   (`pace::due`): the first song up to 14:00, the end of the hip hop at 20:00, midnight's rank at
   midnight, and home by 3:00, evenly between. So music begun early, late or again after a long stop
   goes on from the hour it is. Begun in the morning, the R&B and hip hop last until the evening at a
-  song every four minutes, the pop after them, and house or later only when nothing else is left, and a song heard 12 hours before may be played again
+  song every four minutes, the pop after them, and house or later only when nothing else is left, and a song heard 12 hours before may be played again, or 8 in the last hour, so that the night has its R&B to end in
   (`night::FORGOTTEN`).
 - **How long a song stays** (`brain/stay.rs`): two minutes at the least and three and a half as a
   rule at the night's height; half as long again where the curve is at 0.5 or under, and evenly

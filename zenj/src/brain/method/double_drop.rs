@@ -5,8 +5,7 @@
 use super::traits::{both_sing, chorus_len, choruses, first_drop, on_phrase, punch};
 use super::Offer;
 use crate::brain::transition::{
-    at, drops_from, keys_together, played, ramp, set, Enter, Lay, Pair, HIGH_OUT, LEAD,
-    MID_OUT,
+    at, drops_from, keys_together, played, ramp, set, Enter, Lay, Pair, HIGH_OUT, LEAD, MID_OUT,
 };
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};

@@ -71,7 +71,9 @@ fn play(n: &mut Night, r: &Ranking, from: DateTime<Local>, until: DateTime<Local
     while now < until {
         n.choose_midnight(now);
         let list = n.shortlist(now, ends, 0.5);
-        let best = list.first().unwrap_or_else(|| panic!("nothing to play at {now}"));
+        let best = list
+            .first()
+            .unwrap_or_else(|| panic!("nothing to play at {now}"));
         let id = best.id.clone();
         let s = on(n, &id);
         n.see(&s, now);
@@ -79,7 +81,10 @@ fn play(n: &mut Night, r: &Ranking, from: DateTime<Local>, until: DateTime<Local
         ends = n.ends_at(&s, now).unwrap();
         out.push(Played {
             at: now,
-            song: r.get(r.rank_of(n.library.get(&id).unwrap()).unwrap()).unwrap().clone(),
+            song: r
+                .get(r.rank_of(n.library.get(&id).unwrap()).unwrap())
+                .unwrap()
+                .clone(),
             minutes: (next - now).num_seconds() as f64 / 60.0,
         });
         now = next;
@@ -116,12 +121,12 @@ fn the_day_is_filled_until_the_doors() {
     let all = play(&mut night(), &r, at(14, 0, 0), at(2, 56, 0));
     let line = listed(&all);
     println!("{line}");
-    let within = |from, to| -> Vec<&Played> {
-        all.iter().filter(|p| (from..to).contains(&p.at)).collect()
-    };
+    let within =
+        |from, to| -> Vec<&Played> { all.iter().filter(|p| (from..to).contains(&p.at)).collect() };
     let day = within(at(14, 0, 0), at(20, 0, 0));
     let evening = within(at(20, 0, 0), at(22, 0, 0));
-    let height = within(at(23, 15, 0), at(1, 0, 0));
+    // Up to midnight: the song kept for it plays out, and here is not dropped.
+    let height = within(at(23, 0, 0), at(0, 0, 0));
     let slow = day.iter().filter(|p| p.song.ballad()).count();
     println!(
         "the day: {} songs of {:.1} min, {slow} ballads; the evening {:.1} min; the height {:.1} min",
@@ -133,17 +138,56 @@ fn the_day_is_filled_until_the_doors() {
     assert!((70..=110).contains(&day.len()), "{line}");
     assert!((6..=12).contains(&slow), "{slow}:\n{line}");
     let places: Vec<usize> = (0..all.len()).filter(|i| all[*i].song.ballad()).collect();
-    assert!(places.windows(2).all(|w| w[1] - w[0] > 7), "{places:?}:\n{line}");
+    assert!(
+        places.windows(2).all(|w| w[1] - w[0] > 7),
+        "{places:?}:\n{line}"
+    );
     let party = within(at(20, 0, 0), at(2, 0, 0));
     assert!(!party.iter().any(|p| p.song.ballad()), "{line}");
     let club = |p: &&&Played| Colour::of(&p.song) == Colour::Club;
     assert_eq!(day.iter().filter(club).count(), 0, "{line}");
-    assert!(mean(&day) > mean(&evening) && mean(&evening) > mean(&height), "{line}");
+    assert!(
+        mean(&day) > mean(&evening) && mean(&evening) > mean(&height),
+        "{line}"
+    );
     let shape = r.shape();
     let midnight = all.iter().rfind(|p| p.at <= at(0, 0, 0)).unwrap();
     assert!(midnight.song.rank >= shape.peak_lo, "{line}");
     let home = &all.last().unwrap().song;
     assert!(home.rank <= shape.doors + 10, "{line}");
+}
+
+/// **Whenever in the afternoon it begins, the night ends in the R&B and hip
+/// hop**: no club music in its last quarter of an hour.
+#[test]
+fn the_night_ends_at_home_whenever_it_begins() {
+    let r = ranking();
+    for (h, m) in [(13, 0), (14, 30), (15, 0), (16, 0), (17, 30)] {
+        let all = play(&mut night(), &r, at(h, m, 0), at(2, 56, 0));
+        let last = all.iter().filter(|p| p.at >= at(2, 45, 0));
+        let club = last.filter(|p| Colour::of(&p.song) == Colour::Club);
+        assert_eq!(club.count(), 0, "{h}:{m:02}:\n{}", listed(&all));
+    }
+}
+
+/// **A first song put on by hand leads into the day all the same**, one few
+/// others follow well: what comes after it is R&B and hip hop.
+#[test]
+fn an_awkward_first_song_leads_into_the_day() {
+    let r = ranking();
+    let mut n = night();
+    let first = n.library.playable();
+    let first = first.iter().find(|p| r.rank_of(p) == Some(1)).unwrap();
+    let from = at(14, 0, 0);
+    let s = on(&n, &first.id);
+    n.see(&s, from);
+    let from = n.leaves_at(&s, from).unwrap();
+    let all = play(&mut n, &r, from, at(16, 0, 0));
+    let line = listed(&all);
+    assert!(
+        !all.iter().any(|p| Colour::of(&p.song) == Colour::Club),
+        "{line}"
+    );
 }
 
 /// **Begun late, the music begins where the clock says**, and is at the
@@ -156,7 +200,10 @@ fn music_begun_late_begins_where_the_clock_says() {
     let line = listed(&all);
     println!("{line}");
     let first = &all[0].song;
-    assert!((shape.doors / 2..=shape.doors).contains(&first.rank), "{line}");
+    assert!(
+        (shape.doors / 2..=shape.doors).contains(&first.rank),
+        "{line}"
+    );
     assert!(all.last().unwrap().song.rank >= shape.peak_lo, "{line}");
 }
 
@@ -174,12 +221,15 @@ fn a_long_stop_is_made_up_for() {
     assert!(after[2].song.rank > r.shape().doors + 40, "{line}");
     let heard = |p: &Played| before.iter().any(|b| b.song.rank == p.song.rank);
     assert!(!after.iter().any(heard), "{line}");
-    assert!(after.last().unwrap().song.rank >= r.shape().peak_lo, "{line}");
+    assert!(
+        after.last().unwrap().song.rank >= r.shape().peak_lo,
+        "{line}"
+    );
 }
 
 /// **Begun in the morning there is music enough**: from 9:00 hardly any club
 /// music before 18:00, a song only where nothing else can follow, no song again
-/// within twelve hours, and home at the end.
+/// within twelve hours, or eight in the last hour, and home at the end.
 #[test]
 fn music_begun_in_the_morning_lasts() {
     let r = ranking();
@@ -192,8 +242,14 @@ fn music_begun_in_the_morning_lasts() {
     assert!(club.count() <= 2, "{line}");
     for (i, p) in all.iter().enumerate() {
         let last = all[..i].iter().rfind(|q| q.song.rank == p.song.rank);
-        let rested = last.is_none_or(|q| p.at - q.at >= Duration::hours(12));
+        let rest = if p.at >= at(2, 0, 0) { 8 } else { 12 };
+        // The next is chosen a few minutes before it comes in.
+        let rest = Duration::hours(rest) - Duration::minutes(5);
+        let rested = last.is_none_or(|q| p.at - q.at >= rest);
         assert!(rested, "{} again:\n{line}", p.song.song);
     }
-    assert!(all.last().unwrap().song.rank <= r.shape().doors + 10, "{line}");
+    assert!(
+        all.last().unwrap().song.rank <= r.shape().doors + 10,
+        "{line}"
+    );
 }

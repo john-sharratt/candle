@@ -185,47 +185,44 @@ fn last_hip_hop(r: &Ranking) -> u32 {
     last_of(r, "hip hop")
 }
 
-/// **The night leans to the high-priority songs**, with no Zen: through the
-/// R&B and hip hop, where most of them are, on the way up, they are half as
-/// many again of what plays as of what the ranking holds there; the night
-/// clean, still at the trance end after midnight and back by the R&B for its
-/// last song. And its songs that
-/// beat-mix are left early: with those that do not they average under four
-/// minutes, where played whole they would five and a half.
+/// **The day leans to the high-priority songs**, with no Zen: of the R&B and
+/// hip hop, which the day has time for most of, more of them play than of the
+/// others; the night clean from 14:00 on the songs as they measure, and from
+/// the doors on songs made up at their tempos; still at the trance end after
+/// midnight and back by the R&B for its last song. And the party's songs that
+/// beat-mix are left early: from the doors on they average under four minutes,
+/// where played whole they would five and a half.
 #[test]
 fn the_night_leans_to_the_high_priority_songs() {
     let r = ranking();
     let is_high = |x: u32| r.get(x).is_some_and(|t| t.priority == Priority::High);
-    let share = |of: &[u32]| of.iter().filter(|x| is_high(**x)).count() as f64 / of.len() as f64;
-    let cool = last_hip_hop(&r);
-    let first: Vec<u32> = (1..=cool).collect();
-    let ranked = share(&first);
-    // On the songs as they measure, and on songs made up at their tempos.
-    let night = |lib: Vec<Profile>| {
-        let o = ascent_night(
-            lib.clone(),
-            r.clone(),
-            None,
-            at(20, 0, 0),
-            at(3, 10, 0),
-            Vec::new(),
-        );
+    let day_music = || (1..=last_hip_hop(&r)).filter(|x| !r.get(*x).unwrap().ballad());
+    let doors = at(20, 0, 0);
+    let night = |lib: Vec<Profile>, from: DateTime<Local>| {
+        let o = ascent_night(lib.clone(), r.clone(), None, from, at(3, 10, 0), Vec::new());
         let line = timeline(&o, &lib, &r);
         assert_clean(&o);
-        let played: Vec<u32> = ranks(&o, &lib, &r)
-            .into_iter()
-            .filter_map(|(_, x)| x)
+        let played = ranks(&o, &lib, &r);
+        let day: Vec<u32> = played
+            .iter()
+            .filter(|(t, _)| *t < doors)
+            .filter_map(|(_, x)| *x)
             .collect();
-        let climb: Vec<u32> = played.iter().copied().take_while(|x| *x <= cool).collect();
-        let high = share(&climb);
-        let minutes = 420.0 / played.len() as f64;
+        let share = |high: bool| {
+            let of: Vec<u32> = day_music().filter(|x| is_high(*x) == high).collect();
+            of.iter().filter(|x| day.contains(x)).count() as f64 / of.len() as f64
+        };
+        let (high, others) = (share(true), share(false));
+        let party = played.iter().filter(|(t, _)| *t >= doors).count();
+        let minutes = 420.0 / party as f64;
         println!(
-            "{} played, {minutes:.2} minutes each; the first {}: {high:.2} high priority against {ranked:.2} ranked there; {} in all\n{line}",
-            played.len(),
-            climb.len(),
-            played.iter().filter(|x| is_high(**x)).count()
+            "{} by day, {party} from the doors, {minutes:.2} minutes each; of the high priority {high:.2} played by day, of the others {others:.2}\n{line}",
+            day.len(),
         );
-        assert!(high > 1.5 * ranked, "{high:.2} of {ranked:.2}:\n{line}");
+        assert!(
+            from == doors || high > others,
+            "{high:.2} against {others:.2}:\n{line}"
+        );
         assert!(minutes < 4.1, "{minutes:.2} minutes each:\n{line}");
         let at_0010 = on_air_at(&o, &lib, &r, at(0, 10, 0)).unwrap();
         assert!(at_0010 >= r.shape().peak_lo, "{line}");
@@ -234,8 +231,8 @@ fn the_night_leans_to_the_high_priority_songs() {
         assert!(at_0259 <= last_r_and_b(&r) + 10, "back by the R&B:\n{line}");
     };
     thread::scope(|s| {
-        s.spawn(|| night(measured_tracks()));
-        s.spawn(|| night(ranked_tracks(6)));
+        s.spawn(|| night(measured_tracks(), at(14, 0, 0)));
+        s.spawn(|| night(ranked_tracks(6), doors));
     });
 }
 

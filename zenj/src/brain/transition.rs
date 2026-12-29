@@ -1230,8 +1230,16 @@ mod tests {
         ];
         let long = track("long", 120.0, "8A", 0.6, 600, &phrases);
         assert_eq!(early_out(&long, 0.0, 0, Stay::HEIGHT), Some(320));
-        assert_eq!(early_out(&long, 330.0, 0, Stay::HEIGHT), Some(384), "a chorus unsung");
-        assert_eq!(early_out(&long, 390.0, 0, Stay::HEIGHT), Some(520), "no phrase left");
+        assert_eq!(
+            early_out(&long, 330.0, 0, Stay::HEIGHT),
+            Some(384),
+            "a chorus unsung"
+        );
+        assert_eq!(
+            early_out(&long, 390.0, 0, Stay::HEIGHT),
+            Some(520),
+            "no phrase left"
+        );
         let sound = long
             .sound
             .clone()

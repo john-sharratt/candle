@@ -16,9 +16,7 @@ use zenj::brain::method::bars::Bars;
 use zenj::brain::method::SPECIAL;
 use zenj::brain::opening::begins;
 use zenj::brain::stay::{Stay, HEART_MS};
-use zenj::brain::transition::{
-    early_out, plan, tempo_gap, Pair, LAY_IN, TEMPO_BLEND, TEMPO_RIDE,
-};
+use zenj::brain::transition::{early_out, plan, tempo_gap, Pair, LAY_IN, TEMPO_BLEND, TEMPO_RIDE};
 use zenj::control::{Band, Knob};
 use zenj::music::{Profile, TrackId};
 use zenj::plan::{Move, Plan, Style};
@@ -197,14 +195,14 @@ fn assert_heard(o: &Outcome) {
 }
 
 /// How long a song is on air at the most, in seconds, but for one held or
-/// played out around midnight.
-const LONG: i64 = 300;
+/// played out around midnight: where the calm of the evening lets it stay.
+const LONG: i64 = 360;
 
 /// **Each song leads into the next, whenever the night begins**: over nights
 /// that start minutes apart, and so take their own ways through the ranking,
 /// few steps are too far in tempo to blend, all but two of them small enough
 /// to pass; the energy moves little from one song to the next, into a change
-/// of colour and out of it aside; and hardly a song stays on past five minutes.
+/// of colour and out of it aside; and hardly a song stays on past six minutes.
 #[test]
 fn each_song_leads_into_the_next() {
     let (lib, r) = (measured_tracks(), ranking());

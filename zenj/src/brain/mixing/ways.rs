@@ -14,8 +14,7 @@ use crate::brain::heart::heart;
 use crate::brain::method::traits::{bass, first_drop, four_bars};
 use crate::brain::method::Offer;
 use crate::brain::transition::{
-    begins_from, hush, keys_together, leaves_from, played, tempo_gap, Enter, Lay, Pair,
-    TEMPO_RIDE,
+    begins_from, hush, keys_together, leaves_from, played, tempo_gap, Enter, Lay, Pair, TEMPO_RIDE,
 };
 use crate::music::{PhraseKind, Profile};
 use crate::plan::Style;

@@ -42,6 +42,18 @@ fn begins(p: &Plan) -> f64 {
     p.steps.iter().map(|s| s.at).fold(p.start, f64::min)
 }
 
+/// How many characters of an answer that names no mix are told.
+const TOLD: usize = 100;
+
+/// The start of `text`, on one line: an answer that thinks aloud runs to pages.
+fn start(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(TOLD) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
 /// What a plan of Zen's is said to be, by how it was chosen.
 fn said(depth: Depth) -> &'static str {
     match depth {
@@ -131,7 +143,7 @@ impl Brain {
                 })?;
         let (depth, _) = p.answers.remove(at);
         let chosen = answer.and_then(|text| {
-            read(&text, p.plans.len()).ok_or_else(|| format!("Zen named no mix: {text}"))
+            read(&text, p.plans.len()).ok_or_else(|| format!("Zen named no mix: {}", start(&text)))
         });
         let plan = match chosen {
             // The considered answer is in: the quick one is no longer wanted.
@@ -159,5 +171,18 @@ impl Brain {
             *planning = None;
         }
         plan
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **An answer that names no mix is told by its start**, on one line.
+    #[test]
+    fn an_answer_is_told_by_its_start() {
+        assert_eq!(start("Wait —\n\nlet me see."), "Wait — let me see.");
+        let long = start(&"một ".repeat(400));
+        assert_eq!(long, format!("{}…", "một ".repeat(25)));
     }
 }

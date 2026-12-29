@@ -127,7 +127,10 @@ pub fn rehearse() -> io::Result<()> {
     if serving.join().is_err() {
         return Err(io::Error::other("the lights' thread fell over"));
     }
-    println!("Done after {:.0?}.", Duration::from_secs(began.elapsed().as_secs()));
+    println!(
+        "Done after {:.0?}.",
+        Duration::from_secs(began.elapsed().as_secs())
+    );
     Ok(())
 }
 

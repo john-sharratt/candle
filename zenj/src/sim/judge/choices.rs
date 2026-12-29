@@ -19,7 +19,9 @@ use super::failure::{Failure, Rule};
 use super::moment::Moment;
 use super::phase::Phase;
 use super::Check;
+use crate::ascent::spice::Colour;
 use crate::ascent::{stands, Ranking};
+use crate::brain::night::{FORGOTTEN, FORGOTTEN_HOME};
 use crate::brain::transition::tempo_gap;
 use crate::library::matching::same_song;
 use crate::music::Profile;
@@ -75,6 +77,18 @@ impl Choices {
         self.walked.as_ref()?.ranking.rank_of(p)
     }
 
+    /// Whether `p` is too much for before the doors: club music, where a
+    /// ranking says what the day plays; above [`PEAK`] where none does.
+    fn early(&self, p: &Profile) -> bool {
+        match &self.walked {
+            Some(w) => {
+                let song = w.ranking.rank_of(p).and_then(|x| w.ranking.get(x));
+                song.is_some_and(|t| Colour::of(t) == Colour::Club)
+            }
+            None => p.energy > PEAK,
+        }
+    }
+
     /// The step the night takes along its ranking into a song at `rank`, from
     /// where what has played leaves it; none when it is a change of colour.
     fn step(&self, rank: Option<u32>) -> Option<(u32, u32)> {
@@ -92,10 +106,13 @@ impl Choices {
 
     /// How far the step from rank `from` to `to` at `at` goes against the
     /// night's way, in ranks. It has none in the [`RUN_UP`], when a song is
-    /// taken for the time it lasts.
-    fn wrong_way(&self, from: u32, to: u32, at: DateTime<Local>) -> u32 {
+    /// taken for the time it lasts, nor by `day` among the day's own songs,
+    /// most of which it plays, in the order they mix in.
+    fn wrong_way(&self, from: u32, to: u32, at: DateTime<Local>, day: bool) -> u32 {
         let Some(w) = &self.walked else { return 0 };
-        if at < w.midnight - RUN_UP {
+        if day && from.max(to) <= w.ranking.shape().doors {
+            0
+        } else if at < w.midnight - RUN_UP {
             from.saturating_sub(to)
         } else if at < w.midnight + Duration::hours(1) {
             0
@@ -120,15 +137,20 @@ impl Check for Choices {
                 })
             };
             let t = &p.title;
-            if let Some((_, when)) = self.played.iter().find(|(q, _)| q.id == p.id) {
+            // One heard long before may come again.
+            let since = m.at
+                - match m.phase {
+                    Phase::WindDown => FORGOTTEN_HOME,
+                    _ => FORGOTTEN,
+                };
+            let mut lately = self.played.iter().filter(|(_, at)| *at > since);
+            if let Some((_, when)) = lately.clone().find(|(q, _)| q.id == p.id) {
                 fail(
                     Rule::Repeat,
                     format!("{t} again, first heard at {}", when.format("%H:%M")),
                 );
-            } else if let Some((q, _)) = self
-                .played
-                .iter()
-                .find(|(q, _)| same_song(&q.title, &q.artist_line(), &p.title, &p.artists))
+            } else if let Some((q, _)) =
+                lately.find(|(q, _)| same_song(&q.title, &q.artist_line(), &p.title, &p.artists))
             {
                 fail(
                     Rule::SameSong,
@@ -158,7 +180,7 @@ impl Check for Choices {
                     ),
                 );
             }
-            if m.phase == Phase::BeforeParty && p.energy > PEAK {
+            if m.phase == Phase::BeforeParty && self.early(p) {
                 fail(
                     Rule::EarlyPeak,
                     format!("{t} at energy {:.2} before the doors", p.energy),
@@ -189,7 +211,7 @@ impl Check for Choices {
                 // A change of colour is no step along the ranking: the walk
                 // goes on from where it stood.
                 if let Some((from, to)) = self.step(rank) {
-                    let back = self.wrong_way(from, to, m.at);
+                    let back = self.wrong_way(from, to, m.at, m.phase == Phase::BeforeParty);
                     if back > WRONG_WAY {
                         fail(
                             Rule::WrongWay,
@@ -216,9 +238,9 @@ impl Check for Choices {
 
 #[cfg(test)]
 mod tests {
-    use super::super::failure::Rule;
+    use super::*;
+    use crate::ascent::ranking::fixture::nye;
     use crate::music::track::fixture::club;
-    use crate::music::Profile;
     use crate::sim::judge::tests::{at, Rig};
 
     fn told(r: Rig) -> Vec<String> {
@@ -300,6 +322,63 @@ mod tests {
                 "22:00:40.005 [the party] tempo leap: 120.0 to 135.0 BPM into Three",
             ]
         );
+    }
+
+    /// **A song heard before the party may come again as the night ends**,
+    /// eight hours after, and no sooner.
+    #[test]
+    fn a_song_of_the_afternoon_may_come_again() {
+        let again = |hour, minute| {
+            let mut r = Rig::new(
+                vec![
+                    by(club("a", 120.0, "8A", 0.5), "One", "Ana"),
+                    by(club("b", 120.0, "8A", 0.5), "Two", "Ben"),
+                    by(club("c", 120.0, "8A", 0.5), "Three", "Cy"),
+                ],
+                at(18, 0),
+            );
+            set(&mut r, &["a", "b", "c"]);
+            r.at = at(hour, minute);
+            set(&mut r, &["a"]);
+            told(r).iter().filter(|f| f.contains("repeat")).count()
+        };
+        assert_eq!([again(1, 50), again(2, 10)], [1, 0]);
+    }
+
+    /// **By day the day's own songs come in any order**; past them, and from
+    /// the doors on, the climb has its way.
+    #[test]
+    fn the_day_plays_its_songs_in_any_order() {
+        let ranking = Arc::new(nye());
+        let doors = ranking.shape().doors;
+        let c = Choices::new(Some(Walked {
+            ranking,
+            midnight: at(0, 0),
+        }));
+        assert_eq!(c.wrong_way(66, 40, at(18, 0), true), 0);
+        assert_eq!(c.wrong_way(doors + 30, 40, at(18, 0), true), doors - 10);
+        assert_eq!(c.wrong_way(66, 40, at(20, 30), false), 26);
+    }
+
+    /// **Walking a ranking, the day is spoiled by club music**, not by an R&B
+    /// song with some life in it.
+    #[test]
+    fn the_days_ranking_may_be_lively() {
+        let ranking = Arc::new(nye());
+        let of = |stage: &str| {
+            let t = ranking.tracks().iter().find(|t| t.stage == stage).unwrap();
+            let (artist, title) = t.song.split_once(" – ").unwrap();
+            by(club("x", 120.0, "8A", 0.8), title, artist)
+        };
+        let (rnb, house) = (of("r&b / soul"), of("house"));
+        let walked = Walked {
+            ranking: ranking.clone(),
+            midnight: at(0, 0),
+        };
+        let c = Choices::new(Some(walked));
+        assert!(ranking.rank_of(&rnb).is_some() && ranking.rank_of(&house).is_some());
+        assert_eq!([c.early(&rnb), c.early(&house)], [false, true]);
+        assert!(Choices::new(None).early(&rnb));
     }
 
     /// **A peak-time track before the doors, the energy rising in the

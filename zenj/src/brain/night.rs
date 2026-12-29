@@ -96,8 +96,14 @@ const SPICE_STOPS: Duration = Duration::minutes(15);
 /// begins where the clock says, not where the night was left.
 const LONG_STOP: Duration = Duration::minutes(30);
 /// How long after it was heard a song may be played again: a day of music
-/// begun in the morning is longer than the songs before the doors last.
-const FORGOTTEN: Duration = Duration::hours(12);
+/// plays nearly all the R&B and hip hop there is, and the night ends in it.
+pub const FORGOTTEN: Duration = Duration::hours(12);
+/// The same while the night winds down ([`WINDING_DOWN`]): what was heard
+/// before the party is what there is to go home to.
+pub const FORGOTTEN_HOME: Duration = Duration::hours(8);
+/// A song on air again within this of coming on is still the same playing of
+/// it: a hand on the faders takes the air from a song and gives it back.
+const ONE_PLAYING: Duration = Duration::hours(1);
 /// How long before the night's end ballads are let in again.
 const WINDING_DOWN: Duration = Duration::minutes(60);
 /// How long before its end it takes none: a change holds the walk where it
@@ -341,7 +347,8 @@ impl Night {
             return None;
         }
         self.on_air = Some((d.number, track.clone()));
-        if !self.recent(now).any(|t| *t == track) {
+        let same = |(t, at): &(TrackId, DateTime<Local>)| *t == track && now - *at < ONE_PLAYING;
+        if !self.played.iter().any(same) {
             self.played_set.insert(track.clone());
             self.played.push((track.clone(), now));
             let requested = self.requested_ids.contains(&track);
@@ -523,14 +530,19 @@ impl Night {
     }
 
     /// The tracks a song may not be played again at `when` for: those heard
-    /// less than [`FORGOTTEN`] before.
+    /// too short a while before ([`Self::recent`]).
     fn lately(&self, when: DateTime<Local>) -> HashSet<TrackId> {
         self.recent(when).cloned().collect()
     }
 
-    /// What has played in the [`FORGOTTEN`] before `when`, in order.
+    /// What has played in the [`FORGOTTEN`] before `when`, or the
+    /// [`FORGOTTEN_HOME`] as the night winds down, in order.
     pub fn recent(&self, when: DateTime<Local>) -> impl Iterator<Item = &TrackId> {
-        let since = when - FORGOTTEN;
+        let since = when
+            - match when >= self.end - WINDING_DOWN {
+                true => FORGOTTEN_HOME,
+                false => FORGOTTEN,
+            };
         self.played
             .iter()
             .filter(move |(_, at)| *at > since)
@@ -1226,9 +1238,15 @@ mod tests {
         };
         assert_eq!(heard(&n, at(23, 30)), [true, true]);
         assert_eq!(heard(&n, at(0, 30)), [false, true]);
+        assert_eq!(heard(&n, n.end - WINDING_DOWN), [false, true]);
+        assert_eq!(heard(&n, at(20, 0) + FORGOTTEN_HOME), [false, false]);
         n.see(&on("a", 0.0), at(0, 40));
         assert_eq!(n.played.len(), 3);
         assert_eq!(heard(&n, at(1, 0)), [true, true]);
+        // Back sooner than it may be chosen, it is counted all the same.
+        n.see(&on("b", 0.0), at(1, 50));
+        assert_eq!(n.played.len(), 4);
+        assert_eq!(heard(&n, at(2, 30)), [true, true]);
     }
 
     /// **A song heard tonight is not offered again under another id**: c's

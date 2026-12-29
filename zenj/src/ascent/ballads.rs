@@ -59,7 +59,10 @@ mod tests {
             Ballads::after(&r, &played)
         };
         assert_eq!(after(0).since, 0);
-        assert_eq!([6, 7, 8, 9].map(|n| after(n).welcome()), [0.0, 0.6, 0.8, 1.0]);
+        assert_eq!(
+            [6, 7, 8, 9].map(|n| after(n).welcome()),
+            [0.0, 0.6, 0.8, 1.0]
+        );
         assert_eq!([9, 10].map(|n| after(n).overdue()), [false, true]);
         assert_eq!(Ballads::after(&r, &others[..3]).since, 3, "none yet");
     }

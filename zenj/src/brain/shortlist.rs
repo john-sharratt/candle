@@ -365,6 +365,12 @@ fn tempo_fit(gap: f32) -> f32 {
     -((gap - TEMPO_MAX) / (TEMPO_FAR - TEMPO_MAX)).min(1.0)
 }
 
+/// Whether `c` is club music before the doors that nobody asked for.
+fn early(c: &Profile, m: &Moment<'_>) -> bool {
+    let club = |t: &Ranked| Colour::of(t) == Colour::Club;
+    m.day && !m.requests.contains_key(&c.id) && m.pace.and_then(|p| p.ranked(c)).is_some_and(club)
+}
+
 /// `c`'s score now; `None` when a hard rule puts it out.
 pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
     if out(c, m).is_some() {
@@ -439,8 +445,6 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         .pace
         .and_then(|p| p.ranking.get(p.ranking.rank_of(c)?))
         .map_or(0.0, |t| t.sets.min(ANTHEM_SETS) as f32 / ANTHEM_SETS as f32);
-    let club = |t: &Ranked| Colour::of(t) == Colour::Club;
-    let early = m.day && !asked && m.pace.and_then(|p| p.ranked(c)).is_some_and(club);
     let score = W_TEMPO * tempo
         + W_KEY * key
         + w_mood
@@ -450,7 +454,7 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         + W_LIKE_NOW * like_now
         + W_SPICE * spice
         + (W_WANTED * wanted).max(W_KNOWN * known)
-        - if early { TOO_EARLY } else { 0.0 };
+        - if early(c, m) { TOO_EARLY } else { 0.0 };
     Some(Scored {
         id: c.id.clone(),
         score,
@@ -531,7 +535,10 @@ fn listed(candidates: &[Profile], m: &Moment<'_>, n: usize) -> (Vec<Scored>, boo
     let on: Vec<Scored> = scored
         .iter()
         .filter(|s| {
-            let on = by_id.get(&s.id).is_some_and(|c| leads_on(c, &followers, m));
+            // By day club music is no way on, however much could follow it.
+            let on = by_id
+                .get(&s.id)
+                .is_some_and(|c| !early(c, m) && leads_on(c, &followers, m));
             // A song too far in tempo to blend is no way on while the rules
             // can still give way to one that is.
             found |= on && (m.cut || m.pace.is_none() || s.tempo > 0.0);

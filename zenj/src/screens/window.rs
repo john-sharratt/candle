@@ -344,9 +344,7 @@ impl Screens {
         let wait = self.again.fault(Instant::now());
         tracing::error!(?wait, "screens: {why}; opened again in a while");
         for (_, s) in self.screens.drain(..) {
-            let Screen {
-                output, pcm, ..
-            } = s;
+            let Screen { output, pcm, .. } = s;
             self.pcm[output] = Some(pcm);
         }
         self.gpu = None;
@@ -884,7 +882,12 @@ mod tests {
         fn about_to_wait(&mut self, el: &ActiveEventLoop) {
             self.screens.about_to_wait(el);
             assert!(self.began.elapsed().as_secs() < 120, "never drawn again");
-            if self.screens.screens.first().is_none_or(|(_, s)| s.frame < 20) {
+            if self
+                .screens
+                .screens
+                .first()
+                .is_none_or(|(_, s)| s.frame < 20)
+            {
                 return;
             }
             match self.done {

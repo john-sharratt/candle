@@ -31,8 +31,9 @@ pub struct Idle {
     thin: [Episode; 4],
     end: DateTime<Local>,
     was_heard: [bool; 4],
-    /// Every track heard.
-    heard: HashSet<TrackId>,
+    /// Each deck's latest load heard: a track played before and loaded again
+    /// is ready like any other.
+    heard: [Option<u32>; 4],
     /// The tracks on air that were told as not followed.
     unready: HashSet<TrackId>,
     looping: [Episode; 4],
@@ -45,7 +46,7 @@ impl Idle {
             thin: Default::default(),
             end,
             was_heard: [false; 4],
-            heard: HashSet::new(),
+            heard: [None; 4],
             unready: HashSet::new(),
             looping: Default::default(),
             told_ringing: false,
@@ -70,9 +71,7 @@ impl Check for Idle {
             }
             self.was_heard[i] = d.heard();
             if d.heard() {
-                if let Some(t) = &d.track {
-                    self.heard.insert(t.clone());
-                }
+                self.heard[i] = Some(d.loads);
             }
             let bar_ms = 4.0 * d.ms_per_beat();
             if let Some(s) = self.looping[i].step(
@@ -106,14 +105,14 @@ impl Check for Idle {
         }
 
         // Nothing ready: the deck on air inside its last bars, its end
-        // before the set's, and no other deck playing or holding a track not
+        // before the set's, and no other deck playing or holding a load not
         // yet heard.
         if let Some(d) = m.loudest().filter(|_| m.phase != Phase::End) {
             let left_bars = d.left_ms() / d.ms_per_beat() / 4.0;
             let ends = m.at + Duration::milliseconds(d.left_ms() as i64);
-            let ready = m.decks.iter().any(|o| {
+            let ready = m.decks.iter().enumerate().any(|(i, o)| {
                 o.number != d.number
-                    && (o.playing || o.track.as_ref().is_some_and(|t| !self.heard.contains(t)))
+                    && (o.playing || o.track.is_some() && self.heard[i] != Some(o.loads))
             });
             if let Some(t) = &d.track {
                 if left_bars < READY_BARS

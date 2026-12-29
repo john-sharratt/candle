@@ -4,9 +4,7 @@
 
 use super::traits::{bass, chorus_len, choruses, four_bars};
 use super::{Offer, UNHEARD};
-use crate::brain::transition::{
-    at, played, set, tempo_gap, Enter, Lay, Pair, LEAD, TEMPO_BLEND,
-};
+use crate::brain::transition::{at, played, set, tempo_gap, Enter, Lay, Pair, LEAD, TEMPO_BLEND};
 use crate::control::{Band, Knob};
 use crate::plan::{Move, Step, Style};
 
