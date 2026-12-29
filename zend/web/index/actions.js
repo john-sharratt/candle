@@ -188,7 +188,7 @@
   function newConv() {
     // A new conversation starts at the user's own defaults, not at whatever the
     // conversation they just closed was held at.
-    S.effortLevel = dialPref('zend.effort', 2);
+    S.effortLevel = effortPref();
     S.verbosityLevel = dialPref('zend.verbosity', 2);
     S.toolsLevel = toolsPref();
     S.provenanceLevel = provenancePref();
@@ -396,7 +396,7 @@
     let journalRead = false;
     const own = (fn) => (...args) => { if (!ended && streamToken === token) fn(...args); };
     const conv = S.conversations.find((c) => c.id === convId);
-    const opts = { think: S.effortLevel !== 0, effort: S.effortLevel, verbosity: S.verbosityLevel, tools: TOOL_MODE_IDS[clampTools(S.toolsLevel)], provenance: PROVENANCE_IDS[S.provenanceLevel] };
+    const opts = { think: S.effortLevel !== 0, effort: S.effortLevel, verbosity: S.verbosityLevel, tools: TOOL_MODE_IDS[clampTools(S.toolsLevel)], provenance: PROVENANCE_IDS[clampProvenance(S.provenanceLevel)] };
     const handlers = ownHandlers(own, {
       // Following a reply that finished before the follow reached the daemon:
       // the stored conversation now holds all of it.

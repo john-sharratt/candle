@@ -193,7 +193,8 @@ pub async fn completions(
     // projection emits the matching thinking-effort / response-length directive
     // sections (and the `/no_think` node) on this and every subsequent turn until
     // the dials change.
-    let mut selection = dial_selection(req.effort, req.verbosity, think);
+    let effort = req.effort.unwrap_or(DEFAULT_EFFORT);
+    let mut selection = dial_selection(Some(effort), req.verbosity, think);
     // Gate the WHOLE tool block (overview, `<tools>`, catalog + glue, `</tools>`)
     // on the tools dial via the `tools_enabled` optional_group: `None` omits the
     // entire block (markers included), the other modes show it. Which *members*
@@ -447,6 +448,10 @@ type TokenStream = Pin<Box<dyn Stream<Item = anyhow::Result<StreamItem>> + Send 
 
 /// The `thinking_effort` option each effort level selects, in level order.
 pub const EFFORT_OPTIONS: [&str; 5] = ["off", "quick", "balanced", "deep", "exhaustive"];
+
+/// The effort level a chat request that names none thinks at: `deep`. A request
+/// with `think` off does not think, whatever its level.
+const DEFAULT_EFFORT: u8 = 3;
 
 /// The `response_length` option each verbosity level selects, in level order.
 pub const RESPONSE_LENGTH_OPTIONS: [&str; 5] =
@@ -1073,6 +1078,21 @@ mod dial_tests {
         let sel = dial_selection(Some(4), Some(4), Some(true));
         assert_eq!(sel.get("thinking_effort"), Some("exhaustive"));
         assert_eq!(sel.get("response_length"), Some("comprehensive"));
+    }
+
+    /// **A request that names no effort thinks at deep**, and one whose thinking
+    /// is off does not think.
+    #[test]
+    fn the_default_effort_is_deep_and_yields_to_think_off() {
+        let sel = dial_selection(Some(DEFAULT_EFFORT), None, None);
+        assert_eq!(sel.get("thinking_effort"), Some("deep"));
+        assert_eq!(sel.optional(NO_THINK_SELECTOR), Some(OptionalState::Absent));
+        let off = dial_selection(Some(DEFAULT_EFFORT), None, Some(false));
+        assert_eq!(off.get("thinking_effort"), Some("off"));
+        assert_eq!(
+            off.optional(NO_THINK_SELECTOR),
+            Some(OptionalState::Present)
+        );
     }
 
     #[test]

@@ -3,13 +3,15 @@
 //! MCP tools that start a turn — and their mapping onto the turn's selection
 //! (`candle_conversation::projection` turn dials).
 //!
-//! Every dial is optional. A turn that names none runs at balanced provenance,
-//! whoever sent it: every kind in half its room, seeds on, chosen once at the
-//! opening. An absent one of the three is what the provenance dial makes it.
+//! Every dial is optional. A turn that names none runs at the provenance its
+//! tools call for ([`ProvenanceDial::for_tools`]), whoever sent it: memory where
+//! it has tools and can read a file it wants, balanced where it has none and
+//! knows only what it is shown. An absent one of the three is what the provenance
+//! dial makes it.
 //!
 //! **`provenance` is the one a person turns** — off, memory, balanced or
 //! extensive, beside the thinking, answer and tools dials of the composer, which
-//! starts at balanced — and sets the three together. A chat request that names
+//! starts by the same rule — and sets the three together. A chat request that names
 //! one of them as well has that one. The conversation's own turns are placed at
 //! every setting, off included.
 //!
@@ -19,7 +21,9 @@
 //! re-choosing as they went ran at 7.2 and no memory at all at 18.9. On the
 //! battery's 127 questions, twice each, balanced named 41.9% of what they ask for
 //! at 84 s a question at the median and extensive 47.6% at 152 (BlackWorld,
-//! 2026-12-29).
+//! 2026-12-29). Those had no tools. With them, eight tours of the workspace read
+//! by hand the same night: four of the six shown files took one repository's
+//! rules or links for another's, neither of the two shown none did.
 
 use candle_conversation::{ProjectionLevel, ReprojectionMode, SelectionState};
 use serde::{Deserialize, Serialize};
@@ -27,7 +31,7 @@ use serde_json::Value;
 
 /// `provenance`: how much of the memory a turn is shown and how often that is
 /// chosen again, as one setting.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProvenanceDial {
     /// The conversation alone, and no seeds.
@@ -35,9 +39,7 @@ pub enum ProvenanceDial {
     /// The conversation and the journals, chosen once at the turn's opening, and
     /// no seeds.
     Memory,
-    /// Every kind in a part of its room, chosen once at the turn's opening: what a
-    /// turn that names no dial runs at.
-    #[default]
+    /// Every kind in a part of its room, chosen once at the turn's opening.
     Balanced,
     /// Everything, chosen again as the turn goes.
     Extensive,
@@ -48,6 +50,14 @@ impl ProvenanceDial {
     /// level is its index.
     pub const ALL: [ProvenanceDial; 4] =
         [Self::Off, Self::Memory, Self::Balanced, Self::Extensive];
+
+    /// What a turn that names no dial runs at, by whether it has `tools`.
+    pub const fn for_tools(tools: bool) -> Self {
+        match tools {
+            true => Self::Memory,
+            false => Self::Balanced,
+        }
+    }
 
     /// The id a request names it by, and a conversation's record keeps.
     pub const fn id(self) -> &'static str {
@@ -152,10 +162,13 @@ impl ReprojectionDial {
 }
 
 impl RetrievalDials {
-    /// Set the turn's dials on `selection`: the provenance dial's three, balanced
-    /// where it is not named, then each of the three this names.
+    /// Set the turn's dials on `selection`, which has its tools dial: the
+    /// provenance dial's three, the one its tools call for where none is named,
+    /// then each of the three this names.
     pub fn apply(&self, selection: &mut SelectionState) {
-        self.provenance.unwrap_or_default().apply(selection);
+        self.provenance
+            .unwrap_or_else(|| ProvenanceDial::for_tools(selection.tools()))
+            .apply(selection);
         if let Some(p) = self.projection {
             selection.set_projection_level(p.level());
         }
@@ -216,14 +229,14 @@ impl RetrievalDials {
                 serde_json::json!({
                     "type": "string",
                     "enum": ["full", "limited", "minimal"],
-                    "description": "How much of the memory the turn is shown: `full` everything provenance selects, `limited` the journals alone, `minimal` none of it — the tool catalog only, so nothing with tools off. Unnamed, everything in half its room. Use a lower level to keep a task to what it is given."
+                    "description": "How much of the memory the turn is shown: `full` everything provenance selects, `limited` the journals alone, `minimal` none of it — the tool catalog only, so nothing with tools off. Unnamed, the journals alone for a turn with tools. Use a lower level to keep a task to what it is given."
                 }),
             ),
             (
                 "seed",
                 serde_json::json!({
                     "type": "boolean",
-                    "description": "Whether the knowledge base holds the repositories' root listings and anchor documents — README, ARCHITECTURE, AGENTS, CLAUDE — on every turn (default true)."
+                    "description": "Whether the knowledge base holds the repositories' root listings and anchor documents — README, ARCHITECTURE, AGENTS, CLAUDE — on every turn. Unnamed, only for a turn with no tools."
                 }),
             ),
             (
@@ -241,17 +254,25 @@ impl RetrievalDials {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use candle_conversation::projection::TOOLS_ENABLED_SELECTOR;
+    use candle_conversation::OptionalState;
     use serde_json::json;
 
-    /// **A turn that names no dial runs at balanced**, and one that names one of
-    /// the three at balanced but for that one.
+    /// **A turn that names no dial runs at memory with tools and at balanced
+    /// without**, and one that names one of the three at that but for that one.
     #[test]
-    fn a_turn_that_names_no_dial_is_balanced() {
-        let mut s = SelectionState::new();
-        RetrievalDials::default().apply(&mut s);
-        assert_eq!(ProvenanceDial::of(&s), ProvenanceDial::Balanced);
+    fn a_turn_that_names_no_dial_runs_at_what_its_tools_call_for() {
         let opening = Some(ReprojectionMode::Opening);
-        assert_eq!((s.seeds(), s.reprojection_mode()), (true, opening));
+        for (tools, dial, seeds) in [
+            (OptionalState::Present, ProvenanceDial::Memory, false),
+            (OptionalState::Absent, ProvenanceDial::Balanced, true),
+        ] {
+            let mut s = SelectionState::new();
+            s.set_optional(TOOLS_ENABLED_SELECTOR, tools);
+            RetrievalDials::default().apply(&mut s);
+            assert_eq!(ProvenanceDial::of(&s), dial);
+            assert_eq!((s.seeds(), s.reprojection_mode()), (seeds, opening));
+        }
         let mut s = SelectionState::new();
         RetrievalDials {
             projection: Some(ProjectionDial::Full),
@@ -265,7 +286,7 @@ mod tests {
     /// **The provenance dial sets the three together**: off takes nothing and
     /// seeds nothing, memory the journals, balanced a part of everything chosen
     /// once, extensive all of it as the daemon is configured. The setting reads
-    /// back off the selection, and no dial is balanced.
+    /// back off the selection.
     #[test]
     fn the_provenance_dial_sets_the_three() {
         let ran = |provenance| {
@@ -289,7 +310,6 @@ mod tests {
                 (ProjectionLevel::Full, true, None, extensive),
             ]
         );
-        assert_eq!(ran(None), ran(Some(balanced)));
         assert_eq!(ProvenanceDial::ALL.map(ProvenanceDial::level), [0, 1, 2, 3]);
         for d in ProvenanceDial::ALL {
             assert_eq!(serde_json::to_value(d).unwrap(), json!(d.id()));

@@ -298,7 +298,8 @@ it sits 24 hours untouched (`docs/mcp_guides.md` §3).
   with under 3K tokens of thinking extracted the facts and missed that two of
   its own findings contradicted each other. Effort is how hard a turn thinks;
   priority, below, is only how soon it decodes.
-- **Retrieval dials, balanced provenance where none is named** (`retrieval_dials.rs`).
+- **Retrieval dials; where none is named, memory provenance with tools and
+  balanced without** (`retrieval_dials.rs`).
   `repo_task_start` and `zen_chat_send` take `projection` — `full` (every
   layer provenance selects from), `limited` (the journals and the
   conversation's own turns alone) or `minimal` (the tool catalog alone, so
@@ -307,9 +308,10 @@ it sits 24 hours untouched (`docs/mcp_guides.md` §3).
   think block) or `opening` (selected once, at the turn's opening). The
   composer's **provenance** dial, a chat request's `provenance`, sets the three
   together: `off` (minimal, no seeds, opening), `memory` (limited, no seeds,
-  opening), `balanced` (every kind in half its room, opening; where the composer
-  starts, and what a turn that names no dial runs at) or `extensive` (full, seeds,
-  chosen again as the turn goes). They are
+  opening), `balanced` (every kind in half its room, seeds, opening) or
+  `extensive` (full, seeds, chosen again as the turn goes). The composer starts
+  by the same rule: a turn with tools reads the files it wants, one without
+  knows only what it is shown. They are
   kept on the worker's record and set on every turn it runs, as selectors of
   the turn (`projection::turn_dials`); a lower level keeps a task to what it
   is given. On a web UI conversation (`docs/zen_chat.md` §6) they go on the

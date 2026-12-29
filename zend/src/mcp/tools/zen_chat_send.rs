@@ -38,7 +38,7 @@ pub fn definition() -> Value {
                 "text": {"type": "string", "description": "The message."},
                 "images": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Pictures for Zen to look at with the message: each the id (`<hash>.jpg`) or the link that `image_upload` answered once the user's picture was sent, or that `image_generate` or `image_edit` answered. Zen reads them and answers about them."},
                 "chat": {"type": "string", "description": "The chat to send on: the id an earlier `zen_chat_send` answered with, or a web UI conversation's id when the user asked you to speak in it. Leave it out to open a new chat."},
-                "effort": {"type": "string", "enum": ["balanced", "deep", "exhaustive"], "description": "How hard Zen thinks about its answer: on a chat `balanced` by default, which answers soonest; on a conversation, its own dial unless named. `deep` or `exhaustive` for a question that must weigh evidence."},
+                "effort": {"type": "string", "enum": ["balanced", "deep", "exhaustive"], "description": "How hard Zen thinks about its answer: on a chat `deep` by default; on a conversation, its own dial unless named. `balanced` answers soonest, `exhaustive` is for a question that must weigh evidence."},
                 "wait_s": {"type": "integer", "minimum": 0, "description": "How long to wait for the answer (45 by default)."}
             },
             "required": ["text"],
@@ -152,8 +152,7 @@ pub async fn call(ctx: &Ctx, args: &Value) -> Answer {
         Ok(kept) => kept,
         Err(e) => return Answer::error(e),
     };
-    // A chat's answer is wanted soon.
-    let effort = effort.unwrap_or(Effort::Balanced);
+    let effort = effort.unwrap_or_default();
     let sent = match talk::send(
         &ctx.session,
         &ctx.caller,

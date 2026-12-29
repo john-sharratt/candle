@@ -775,13 +775,13 @@
   const GLYPH_LINES = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M4 6h16M4 12h16M4 18h10"/></svg>';
   const GLYPH_BOOK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="width:16px;height:16px;"><path d="M12 6.5C10 5 7 4.5 3.5 5v13.5c3.500-.5 6.500 0 8.500 1.500 2-1.500 5-2 8.500-1.500V5C17 4.500 14 5 12 6.500Z"/><path d="M12 6.500V20"/></svg>';
   const DIALS = {
-    effort: { label: 'Thinking effort', names: ['Off', 'Quick', 'Balanced', 'Deep', 'Exhaustive'], subs: ['no thinking', 'a moment', 'default pace', 'careful reasoning', 'leave nothing out'], key: 'effortLevel', pref: 'zend.effort', ticksGrow: true, glyph: GLYPH_BRAIN },
+    effort: { label: 'Thinking effort', names: ['Off', 'Quick', 'Balanced', 'Deep', 'Exhaustive'], subs: ['no thinking', 'a moment', 'a quicker answer', 'careful reasoning', 'leave nothing out'], key: 'effortLevel', pref: 'zend.effort', ticksGrow: true, glyph: GLYPH_BRAIN },
     verbosity: { label: 'Response length', names: ['Terse', 'Concise', 'Standard', 'Detailed', 'Comprehensive'], subs: ['a line or two', 'just essentials', 'balanced detail', 'full explanation', 'exhaustive depth'], key: 'verbosityLevel', pref: 'zend.verbosity', ticksGrow: false, glyph: GLYPH_LINES },
     // `allowed` limits the menu to the levels this caller may use, and `clamp`
     // turns the level asked for into the one a turn will use (GET /v1/me).
     tools: { label: 'Tools', names: ['None', 'Restricted', 'Comprehensive'], subs: ['no tools', 'files and git reads', 'every tool'], key: 'toolsLevel', pref: 'zend.tools', ticksGrow: false, icon: HAMMER_SVG, glyph: HAMMER_SVG, zeroable: true, allowed: toolsAllowed, clamp: clampTools },
     // `opensLeft`: the last dial of a phone's row, whose menu would run off its edge.
-    provenance: { opensLeft: true, label: 'Provenance', names: ['Off', 'Memory', 'Balanced', 'Extensive'], subs: ['this conversation only', 'and your journals', 'memory + key files', 'the most files, kept fresh'], key: 'provenanceLevel', pref: 'zend.provenanceLevel', ticksGrow: false, glyph: GLYPH_BOOK, zeroable: true },
+    provenance: { opensLeft: true, label: 'Provenance', names: ['Off', 'Memory', 'Balanced', 'Extensive'], subs: ['this conversation only', 'and your journals', 'memory + key files', 'the most files, kept fresh'], key: 'provenanceLevel', pref: 'zend.provenanceLevel', ticksGrow: false, glyph: GLYPH_BOOK, zeroable: true, clamp: clampProvenance },
   };
   function buildDial(which) {
     const d = DIALS[which];
