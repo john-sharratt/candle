@@ -182,13 +182,15 @@ impl House {
     /// (`crate::rgb`).
     pub fn glow(&self, unix_ms: f64) -> Seen {
         let heard = held(&self.heard);
-        let Some(d) = heard.as_ref().and_then(|h| h.drawn.as_ref()) else {
+        let Some((h, d)) = heard.as_ref().and_then(|h| Some((h, h.drawn.as_ref()?))) else {
             return Seen::default();
         };
         let cells = d.show.frame(unix_ms).map(|s| s.cells).unwrap_or_default();
         let round = d.round.iter().filter_map(|i| cells.get(*i).copied());
         Seen {
-            calm: !cells.iter().any(|c| matches!(c, Cell::Glow(_))),
+            // The lights switched off are a dark show to the house, and no
+            // show to join.
+            calm: h.lights == Lights::Off || !cells.iter().any(|c| matches!(c, Cell::Glow(_))),
             lights: round.filter_map(shown).collect(),
         }
     }
@@ -265,6 +267,11 @@ mod tests {
         assert_eq!(h.colours(500.0), vec![None, None, None], "before it began");
         let glow = h.glow(1_500.0);
         assert_eq!((glow.calm, glow.lights), (false, vec![[255, 0, 0]; 2]));
+        h.hear(Lights::Off, Some(staged()), None, Instant::now());
+        assert!(h.glow(1_500.0).calm, "switched off is no show to join");
+        h.hear(Lights::House, Some(staged()), None, Instant::now());
+        assert!(!h.glow(1_500.0).calm, "one played by hand is");
+        h.hear(Lights::On, Some(staged()), None, Instant::now());
         assert_eq!(h.glow(500.0).lights, Vec::<[u8; 3]>::new());
         let now = Instant::now();
         assert_eq!(

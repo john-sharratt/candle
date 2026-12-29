@@ -1711,8 +1711,9 @@ row of LEDs, so a lap of the house is a lap of the ring. They are found, not con
 | Anything OpenRGB drives, on a computer where it runs with its server on | `rgb/openrgb.rs`, in place of the others |
 
 - **They are borrowed.** A device is asked how it is lit as it is taken, and lit so again when it is let
-  go. They are the show's while a deck plays, and let go five seconds after the music stops, as the screens' idle
-  scene comes up (§14.2). A mat cannot say how it was lit, and is left dark. One of the newer MSI boards
+  go. They are the show's while a deck plays or the house's lights play a show by themselves, and let go five
+  seconds after it ends, as the screens' idle scene comes up (§14.2). The house's everyday look is none of
+  theirs, and nor is its lights being switched off. A mat cannot say how it was lit, and is left dark. One of the newer MSI boards
   whose lights are switched off is not taken at all.
 - **They are put back however ZenJ ends** (`rgb/keeper.rs`): a process of their own, `zenj-lights`, drives
   them, and puts them back when what feeds it is gone, killed or fallen over too.

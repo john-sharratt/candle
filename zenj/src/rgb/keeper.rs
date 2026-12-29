@@ -84,9 +84,15 @@ impl Telling {
     }
 }
 
-/// Keep this computer's lights to what `glow` says for as long as the decks
-/// play, by the rule the screens rest by ([`crate::screens::idle`]), and leave
-/// them as they were otherwise.
+/// Whether there is a show to join: a deck `on_air`, or one the house's lights
+/// play by themselves.
+fn joins(on_air: bool, glow: &Glow) -> bool {
+    on_air || (!glow.calm && !glow.lights.is_empty())
+}
+
+/// Keep this computer's lights to what `glow` says for as long as there is a
+/// show to join ([`joins`]), let go by the rule the screens rest by
+/// ([`crate::screens::idle`]), and leave them as they were otherwise.
 pub fn light(decks: Arc<ArcSwap<Snapshot>>, glow: impl Fn() -> Glow + Send + 'static) {
     thread::spawn(move || {
         let began = Instant::now();
@@ -103,9 +109,10 @@ pub fn light(decks: Arc<ArcSwap<Snapshot>>, glow: impl Fn() -> Glow + Send + 'st
             let mut says = child.stdin.take();
             let mut telling = Telling::default();
             while let Some(to) = says.as_mut() {
-                let on_air = decks.load().on_air().is_some();
-                let rests = rest.rests(on_air, began.elapsed().as_secs_f64());
-                let said = match telling.line(rests, glow()) {
+                let now = glow();
+                let show = joins(decks.load().on_air().is_some(), &now);
+                let rests = rest.rests(show, began.elapsed().as_secs_f64());
+                let said = match telling.line(rests, now) {
                     Some(line) => writeln!(to, "{line}").is_ok(),
                     None => matches!(child.try_wait(), Ok(None)),
                 };
@@ -123,6 +130,20 @@ pub fn light(decks: Arc<ArcSwap<Snapshot>>, glow: impl Fn() -> Glow + Send + 'st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A show the house plays is joined with nothing on the decks**; its own
+    /// look, or a house not heard, is not.
+    #[test]
+    fn a_show_of_the_houses_is_joined() {
+        let of = |calm, lights: &[[u8; 3]]| Glow {
+            calm,
+            lights: lights.to_vec(),
+        };
+        assert!(joins(false, &of(false, &[[0, 0, 0]])), "a dark bar of it");
+        assert!(!joins(false, &of(true, &[[255, 200, 100]])));
+        assert!(!joins(false, &Glow::default()));
+        assert!(joins(true, &of(true, &[[255, 200, 100]])));
+    }
 
     /// **The lights are the computer's own until the music plays and again
     /// once it rests**, and what has not changed is not said.
