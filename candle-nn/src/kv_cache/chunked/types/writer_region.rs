@@ -1,18 +1,16 @@
-//! The writer boundary of a sequence, and the compaction rewrite that relocates
-//! its blocks without leaving the cached decode buffer stale.
+//! The writer boundary of a sequence, and the marks a compaction leaves on its
+//! cached decode buffer.
 //!
 //! Chunks below the boundary are shared prefix history and are never extended.
-//! Chunks at or above it are written by the decode kernel. Compaction rewrites
-//! the gids and invalidates the cached buffer inside the same method, because a
-//! count-preserving move would otherwise hand the next forward addresses that
-//! now hold other data. A writer-owned chunk that carries a record is skipped
-//! rather than rewritten, and it is reported so that a path breaking the
-//! invariant announces itself. A sealed partial that the paged stores cannot
-//! write moves the boundary past it.
+//! Chunks at or above it are written by the decode kernel. A compaction moves
+//! pieces of either: the gids follow by themselves, and the buffer's entries that
+//! hold an address that moved are marked, because a count-preserving move would
+//! otherwise hand the next forward addresses that now hold other data. A sealed
+//! partial that the paged stores cannot write moves the boundary past it.
 
 use super::*;
 #[cfg(feature = "cuda")]
-use crate::kv_cache::chunked::compact_map::{CompactionMap, Sweep};
+use crate::kv_cache::chunked::gid_pool::MovedPieces;
 
 impl SequenceState {
     #[inline]
@@ -67,127 +65,41 @@ impl SequenceState {
         }
     }
 
-    /// The places of this slot's blocks a pass that moved `map` has anything to say
-    /// to, ascending: those naming a band or a record that moved, and the writer's
-    /// own that carry a record ([`Self::rewrite_for_compaction`] reports them).
+    /// The places of this slot's blocks whose entry in the cached decode buffer names a
+    /// piece of `moved` by its address, ascending: a block with a record, whose header
+    /// holds the record's, when that moved; and a block without one, whose heads stand
+    /// inline, when any band of it did. A block whose bands moved under a record that
+    /// stayed is none of them: the card rewrote the record.
     ///
-    /// **Reads only, so every slot is searched at once.** A slot's table names every
-    /// block it attends, the shared knowledge base's among them, so 32 conversations
-    /// name the same blocks 32 times over: 2.2 million of them on BlackWorld
-    /// (2026-12-28), 150 ms of every pass on one thread, to find a few hundred moved.
+    /// Reads only, so every slot can be searched at once.
     #[cfg(feature = "cuda")]
-    pub(in super::super) fn compaction_places(&self, map: &CompactionMap) -> Vec<usize> {
-        let writer_start = self.writer_start_idx;
+    pub(in super::super) fn moved_places(&self, moved: &MovedPieces) -> Vec<usize> {
+        if !self.has_decode_gpu_chunks() {
+            return Vec::new();
+        }
         self.chunks
             .iter()
             .enumerate()
-            .filter(|(idx, cw)| {
-                (*idx >= writer_start && cw.meta.is_some())
-                    || map.moved_record(&cw.meta)
-                    || map.names_moved(cw.gids.as_slice())
+            .filter(|(_, cw)| match &cw.meta {
+                Some(record) => moved.contains(record.gid()),
+                None => cw.gids.as_slice().iter().any(|g| moved.contains(g)),
             })
             .map(|(idx, _)| idx)
             .collect()
     }
 
-    /// Rewrite the gids of the blocks at `places` ([`Self::compaction_places`]) through a
-    /// compaction sweep, marking the entry of each block that moved in the cached decode
-    /// buffer.
+    /// Have the next sync serialise the blocks at `places` ([`Self::moved_places`])
+    /// again.
     ///
-    /// Returns whether this slot held anything the pass relocated.
-    ///
-    /// **The marks are made here, as each block moves, on purpose.** The cached
-    /// buffer is reused whenever the chunk COUNT agrees and nothing is marked
-    /// (`sync_decode_gpu_chunks`), and a compaction changes gids without ever
-    /// changing a count — so a block moved and left unmarked would hand the next
-    /// forward its pre-compaction band addresses. That does not fault, because
-    /// every address in the reservation is mapped; it reads whatever now occupies
-    /// the vacated slot. A move leaves the block's span, and so every other
-    /// entry, as it was: the next sync re-serialises the moved entries alone,
-    /// where clearing the buffer re-serialised the slot's whole depth on every
-    /// layer. The moved entries' pins are taken onto the new ground at once
-    /// (`GpuChunks::mark_entry_stale`), so the pass can reclaim the old.
-    ///
-    /// **A record is replaced, never rewritten, and a WRITER-owned chunk that has one is
-    /// skipped entirely.**
-    ///
-    /// The pass rewrites gids and never rewrites a record's bytes. A chunk whose gids moved
-    /// is given a freshly minted record; a chunk whose record was copied lower is moved
-    /// onto the copy (`Sweep::follow_record`). A record holds a clone of the gids it was
-    /// serialized from, so whichever record a chunk ends up holding keeps the bands it
-    /// names alive, and reading through it stays correct. See `compact_backings`.
-    ///
-    /// That argument needs the chunk to be *immutable*, which is what
-    /// [`Self::writer_start_idx`] decides: chunks below it are Arc-shared prefix history
-    /// and must not be extended, chunks at or above it are the writer's and are written
-    /// by the decode kernel. A writer-owned chunk writes through its **gids** (the
-    /// destination) while anything resolving its record would read the **source**, so the
-    /// two would diverge on the next token. Every path that gives a `ChunkWindow` a
-    /// record gives it to sealed prefix history, and `set_block_gids` clears `meta` on any
-    /// gid mutation — so this combination should not arise. It is skipped rather than
-    /// asserted because skipping is safe under every circumstance: the chunk keeps naming
-    /// its source, which its record also names, and the pass simply reclaims nothing for
-    /// it. The chunks it skipped come back in [`CompactionRewrite::stranded`], which the
-    /// caller reports once per slot — that report is how a new path that breaks the
-    /// invariant announces itself.
-    ///
-    /// Only the compaction pass sweeps, and there is no host compaction.
+    /// The cached buffer is reused whenever the chunk COUNT agrees and nothing is marked
+    /// (`sync_decode_gpu_chunks`), and a move changes no count, so an entry left unmarked
+    /// would hand the next forward the address its block has left. That does not fault:
+    /// every address in the reservation is mapped, and it reads whatever stands there
+    /// now. A move leaves the block's span, and so every other entry, as it was.
     #[cfg(feature = "cuda")]
-    pub(in super::super) fn rewrite_for_compaction(
-        &mut self,
-        places: &[usize],
-        sweep: &mut Sweep<'_>,
-    ) -> candle::Result<CompactionRewrite> {
-        let mut moved = false;
-        let mut stranded: Option<StrandedRecords> = None;
-        let writer_start = self.writer_start_idx;
+    pub(in super::super) fn mark_moved(&mut self, places: &[usize]) {
         for &idx in places {
-            let cw = &mut self.chunks[idx];
-            if idx >= writer_start && cw.meta.is_some() {
-                let s = stranded.get_or_insert(StrandedRecords {
-                    first: idx,
-                    last: idx,
-                    count: 0,
-                    writer_start,
-                });
-                s.last = idx;
-                s.count += 1;
-                continue;
-            }
-            let mut this_moved = false;
-            if let Some(next) = sweep.rewrite_gids(&cw.gids)? {
-                // A fresh record for the new bands, and only for a chunk that had one —
-                // prefix history, by the check above. Installing it retires the old
-                // record, which is what releases the source once the sweep ends. A
-                // chunk that cannot have a fresh one stays whole on its source.
-                let movable = sweep.remint(
-                    &next,
-                    &mut cw.meta,
-                    RecordInputs {
-                        k_pal: &cw.k_pal,
-                        v_pal: &cw.v_pal,
-                        k_scale: &cw.k_scale,
-                        v_scale: &cw.v_scale,
-                        k_fmt: &cw.k_fmt,
-                        v_fmt: &cw.v_fmt,
-                    },
-                )?;
-                if movable {
-                    sweep.witness(&next);
-                    cw.gids = next;
-                    this_moved = true;
-                }
-            }
-            // A relocated record moves the address this slot's cached decode buffer
-            // holds as `kvheads_ptr`, so it counts as a move.
-            if sweep.follow_record(&mut cw.meta) {
-                this_moved = true;
-            }
-            if this_moved {
-                self.gpu_chunks.mark_entry_stale(idx, cw);
-                moved = true;
-            }
+            self.gpu_chunks.mark_entry_stale(idx, &self.chunks[idx]);
         }
-        Ok(CompactionRewrite { moved, stranded })
     }
 }

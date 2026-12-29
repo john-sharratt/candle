@@ -46,13 +46,10 @@ impl BatchedInferenceSession {
 
     /// Pack the KV pools toward the lowest addresses so the arena frontier falls.
     ///
-    /// Passes **every** backing, because the pool is shared but the block tables are
-    /// per-layer: a pass that rewrote one layer's view of a relocated chunk and not
-    /// the rest would be wrong attention on every other layer.
-    ///
-    /// `sweep` is where a caller with its own gid holders — a substrate residence, a
-    /// projection cache — applies the same relocation map. A caller whose only block
-    /// tables are these backings' passes a closure that does nothing.
+    /// Passes **every** backing, because the pool is shared but the live slots' decode
+    /// buffers are per-layer: a pass that marked one layer's and not the rest would be
+    /// wrong attention on every other layer. Whatever holds a gid needs no telling
+    /// (`docs/kv_fixed_names.md`).
     ///
     /// Only legal between forwards, and with no gap quantize outstanding
     /// ([`Self::gap_wait`], then [`Self::gap_catch_up`]); refuses otherwise.
@@ -60,12 +57,11 @@ impl BatchedInferenceSession {
     pub fn compact_kv(
         &self,
         budget: std::time::Duration,
-        sweep: &mut dyn FnMut(&mut candle_nn::kv_cache::Sweep<'_>) -> Result<()>,
     ) -> std::result::Result<
         candle_nn::kv_cache::CompactionReport,
         candle_nn::kv_cache::CompactionRefused,
     > {
-        candle_nn::kv_cache::compact_backings(&self.backings, self.gap.as_ref(), budget, sweep)
+        candle_nn::kv_cache::compact_backings(&self.backings, self.gap.as_ref(), budget)
     }
 
     /// Create the arenas that mid-wave refusals recorded, and answer with how

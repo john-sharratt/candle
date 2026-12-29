@@ -104,9 +104,9 @@ fn locate(chunks: &[ChunkWindow], job: &GapJob) -> Option<usize> {
 
 /// The bands of the native chunk now at `job`'s index, when it is a native
 /// block of the job's own window behind its sequence's cursor that no gap will
-/// take again: what a compaction leaves when it relocates a block's bands while
-/// a gap reads the old ones, and what a deferred block is re-read as when it
-/// leads a later table. The window is the job's — a full block for a gap's, a
+/// take again: what stands there when a block was given other bands while a gap
+/// read the old ones, and what a deferred block is re-read as when it leads a
+/// later table. The window is the job's — a full block for a gap's, a
 /// seal's partial or writer chunk at its valid tokens — so a chunk written
 /// since, or another chunk at that index, is not the job's block. A chunk past
 /// the cursor is the next gap's anyway; a quantized one is no block to

@@ -51,10 +51,9 @@ pub(super) const CAP_BUDGET: Duration = Duration::from_millis(80);
 /// `budget / CAP_BUDGET`, or one whole arena of the pool when that is more.
 ///
 /// **Scaled with the budget, so one long pass does the work of several short
-/// ones.** What a pass's holders cost to sweep does not depend on what it moved —
-/// the substrate walks every residence whatever the map holds — so a caller that
-/// would otherwise run passes back to back buys the same moves for one sweep by
-/// running one pass of their combined budget.
+/// ones.** What a pass waits for and what it marks do not depend on what it moved, so
+/// a caller that would otherwise run passes back to back buys the same moves for one
+/// drain and one walk of the live slots by running one pass of their combined budget.
 ///
 /// **A pass must be able to empty the arena holding the frontier, not just drain
 /// it.** Allocation is leftmost by address, so once a pass has packed every lower
@@ -74,16 +73,16 @@ pub(super) fn planned_moves_cap(key: ArenaKey, budget: Duration) -> usize {
 /// The copy plan, as the migration kernel wants it: one entry per relocated slot,
 /// in three parallel arrays.
 ///
-/// Built entirely on the host by [`ChunkedKvBacking::claim_moves`] and issued in a
-/// single launch, so the whole pass costs two kernel calls — this copy and the
-/// band-pointer patch — however many chunks it relocates.
+/// Built entirely on the host by [`SlotMoves::claim`](super::moves::SlotMoves::claim)
+/// and issued in a single launch, so the whole pass costs two kernel calls — this copy
+/// and the records' rewrite — however many chunks it moves.
 #[derive(Default)]
 pub(super) struct CopyRecords {
     pub(super) srcs: Vec<i64>,
     pub(super) dsts: Vec<i64>,
     pub(super) lens: Vec<i64>,
     /// Moves dropped because the slot claimed for them was one this pass had already
-    /// planned to read — see the note in [`ChunkedKvBacking::claim_moves`].
+    /// planned to read — see the note in [`SlotMoves::claim`](super::moves::SlotMoves::claim).
     ///
     /// Carried here rather than counted only in the global tally so a single pass's
     /// line says whether the collision it declined was real. Without that the

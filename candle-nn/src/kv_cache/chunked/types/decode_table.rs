@@ -27,9 +27,20 @@
 //! for chunk, in everything a serialisation reads up to some index give the
 //! same bytes for every entry below it but the writer's, and the extend
 //! rewrites from the old writer at the latest. Agreement is decided on the
-//! chunks themselves, never on what a caller says it kept.
+//! chunks themselves, never on what a caller says it kept. And an entry holds an
+//! address, which a compaction can change under a chunk that stays what it was, so
+//! a table that stood parked through one has its headers checked.
 
 use super::*;
+#[cfg(feature = "cuda")]
+use crate::kv_cache::chunked::compact::compaction_epoch;
+use crate::kv_cache::chunked::meta_pool::same_record;
+
+/// No compaction runs without a device.
+#[cfg(not(feature = "cuda"))]
+fn compaction_epoch() -> u64 {
+    0
+}
 
 /// A sequence's decode slot buffer taken off it with the chunk list it was
 /// serialised from, for another sequence of the same layer to take up.
@@ -46,9 +57,34 @@ pub struct DecodeTable {
     /// writer mark ([`SequenceState::mark_decode_writer_stale`]) or the fill
     /// a commit noted before marking it.
     pending_from: Option<usize>,
+    /// The compaction epoch it was parked at: a pass marks the live slots, and does not
+    /// know of this buffer ([`Self::mark_moved_since`]).
+    epoch: u64,
 }
 
 impl DecodeTable {
+    /// Mark every entry whose header may name an address its chunk has left, when a
+    /// compaction moved something since the table was parked.
+    ///
+    /// The chunks say nothing of it: a piece that moved is the same piece, so an entry
+    /// that names where it stood still serialises like the adopting list's by every
+    /// handle they share ([`serialise_alike`]).
+    fn mark_moved_since(&mut self) {
+        if self.epoch == compaction_epoch() {
+            return;
+        }
+        for (i, chunk) in self
+            .chunks
+            .iter()
+            .enumerate()
+            .take(self.gpu_chunks.n_chunks())
+        {
+            if !self.gpu_chunks.names_ground_of(i, chunk) {
+                self.gpu_chunks.mark_entry_stale(i, chunk);
+            }
+        }
+    }
+
     /// Let go of every window only this table holds, and the pin on it,
     /// handing them back to drop: each entry keeps its span, so the list
     /// still walks by position, but names nothing, so it never serialises
@@ -117,7 +153,7 @@ fn entries_match<const BY_POINTER: bool>(a: &ChunkWindow, b: &ChunkWindow) -> bo
         && a.usage == b.usage
         && a.lead == b.lead
         && a.offset == b.offset
-        && a.meta.as_ref().map(MetaGid::raw) == b.meta.as_ref().map(MetaGid::raw)
+        && same_record(&a.meta, &b.meta)
         && same::<_, BY_POINTER>(&a.k_pal, &b.k_pal)
         && same::<_, BY_POINTER>(&a.v_pal, &b.v_pal)
         && same::<_, BY_POINTER>(&a.k_scale, &b.k_scale)
@@ -258,6 +294,7 @@ impl SequenceState {
             chunks: self.chunks,
             base_pos: self.base_pos,
             pending_from,
+            epoch: compaction_epoch(),
         };
         (Some(table), DetachedChunks::none())
     }
@@ -288,16 +325,18 @@ impl SequenceState {
         table: Option<DecodeTable>,
     ) -> DetachedChunks {
         let clones = |b: &[&ChunkWindow]| b.iter().map(|&c| c.clone()).collect::<Vec<_>>();
-        let Some(table) = table else {
+        let Some(mut table) = table else {
             self.replace_chunks(clones(borrowed));
             self.set_writer_start_idx(borrowed.len());
             return DetachedChunks::none();
         };
+        table.mark_moved_since();
         let DecodeTable {
             gpu_chunks,
             chunks,
             base_pos,
             pending_from,
+            epoch: _,
         } = table;
         if self.has_decode_gpu_chunks() {
             self.replace_chunks(clones(borrowed));

@@ -30,10 +30,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use arc_swap::ArcSwapOption;
-use candle_nn::kv_cache::{rewrite_sealed, ArenaLocation, ArenaSet, SealedSequence, Sweep};
+use candle_nn::kv_cache::SealedSequence;
 use crossbeam::queue::SegQueue;
 use serde::Serialize;
 
@@ -144,108 +144,25 @@ pub fn drain_reclaimed() -> usize {
     n
 }
 
-/// Rewrite every payload waiting in the reclaim queue through a KV compaction's
-/// sweep, on the thread that compacts. Returns how many payloads were rewritten.
-///
-/// A queued payload is a holder: its chunks stay allocated until the next
-/// drain. A hot copy dropped off this thread while a pass relocates lands here
-/// after its residence stopped naming it, so a sweep that visits only the
-/// residences leaves the pass's copies of its moved slots named by nothing —
-/// claims spent on ground no holder takes up. Called after every residence has
-/// been visited: a copy dropped before its residence was visited is found here,
-/// and one dropped after is already the rewritten copy.
-pub fn rewrite_reclaimed(sweep: &mut Sweep<'_>) -> candle::Result<usize> {
-    debug_assert!(
-        OWNS_DEVICE_FREES.with(Cell::get),
-        "reclaimed device memory rewritten off the device's own thread"
-    );
-    rewrite_queue(&RECLAIM, sweep)
-}
-
-/// [`rewrite_reclaimed`] over `queue`. Every payload taken out goes back — its
-/// replacement when it moved, itself otherwise or once a rewrite has failed —
-/// so a failed sweep loses nothing a drain would have freed.
-fn rewrite_queue(
-    queue: &SegQueue<Vec<SealedSequence>>,
-    sweep: &mut Sweep<'_>,
-) -> candle::Result<usize> {
-    let mut queued = Vec::with_capacity(queue.len());
-    while let Some(payload) = queue.pop() {
-        queued.push(payload);
-    }
-    let mut rewritten = 0usize;
-    let mut failed = None;
-    for payload in queued {
-        if failed.is_none() {
-            match rewrite_sealed(&payload, sweep) {
-                Ok(Some(next)) => {
-                    rewritten += 1;
-                    queue.push(next);
-                    continue;
-                }
-                Ok(None) => {}
-                Err(e) => failed = Some(e),
-            }
-        }
-        queue.push(payload);
-    }
-    match failed {
-        Some(e) => Err(e),
-        None => Ok(rewritten),
-    }
-}
-
 /// Hot payloads waiting for [`drain_reclaimed`].
 pub fn reclaim_pending() -> usize {
     RECLAIM.len()
 }
 
-/// Lineages handed out so far — see [`HotKv::lineage`].
-static LINEAGES: AtomicU64 = AtomicU64::new(0);
-
 /// A residence's VRAM-resident sealed chunks. Dropped off the device's own
 /// thread, the chunks are handed to the reclaim queue instead of freed there.
+///
+/// **One value is one content.** Its chunks name pieces, which a KV compaction
+/// moves without touching it, and every copy made from different bytes — a
+/// quantize, a lift, a fresh seal — is another value. So a migrate or a quantize
+/// that read one installs over that one, and over nothing else.
 pub struct HotKv {
     seqs: Vec<SealedSequence>,
-    lineage: u64,
-    /// The arenas its chunks and records are in, taken at its first sweep — it
-    /// never changes, so neither do they ([`ArenaSet`]).
-    arenas: OnceLock<ArenaSet>,
 }
 
 impl HotKv {
-    /// New content: a lineage of its own.
     pub fn new(seqs: Vec<SealedSequence>) -> Self {
-        Self {
-            seqs,
-            lineage: LINEAGES.fetch_add(1, Ordering::Relaxed),
-            arenas: OnceLock::new(),
-        }
-    }
-
-    /// `from`'s content at new addresses — a KV compaction's rewrite — so it
-    /// keeps `from`'s lineage.
-    pub fn relocated(seqs: Vec<SealedSequence>, from: &HotKv) -> Self {
-        Self {
-            seqs,
-            lineage: from.lineage,
-            arenas: OnceLock::new(),
-        }
-    }
-
-    /// The arenas its chunks and records are in — what a compaction's sweep
-    /// asks before reading a chunk of it ([`Sweep::may_touch`]).
-    pub fn arenas(&self) -> &ArenaSet {
-        self.arenas.get_or_init(|| ArenaSet::of(&self.seqs))
-    }
-
-    /// **Which content this is, wherever it sits.** Two copies of one lineage
-    /// hold the same bytes: a compaction relocates chunks and keeps the
-    /// lineage, while every copy made from different bytes — a quantize, a
-    /// lift, a fresh seal — starts one. So a migrate or a quantize that read one
-    /// copy may install over another of the same lineage, and over nothing else.
-    pub fn lineage(&self) -> u64 {
-        self.lineage
+        Self { seqs }
     }
 
     /// The sequences, cloned — chunk handles, not bytes.
@@ -423,12 +340,6 @@ impl Residence {
     }
 }
 
-/// Whether any of `seqs` is located on the device — what a KV compaction's
-/// sweep can have moved anything of.
-fn any_on_device(seqs: &[SealedSequence]) -> bool {
-    seqs.iter().any(|s| s.location == ArenaLocation::Gpu)
-}
-
 /// What [`ResidenceSlab::gauge`] counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct ResidenceGauge {
@@ -446,10 +357,6 @@ pub struct ResidenceSlab {
     slots: boxcar::Vec<Residence>,
     hot: papaya::HashSet<usize>,
     warm: papaya::HashSet<usize>,
-    /// The residences whose warm copy holds a sequence located on the device —
-    /// the only warm copies a KV compaction can have moved anything of
-    /// ([`Self::compaction_members`]). Kept at every write of a warm cell.
-    warm_gpu: papaya::HashSet<usize>,
     /// The idle demote's clock: one tick per persistence pass.
     wave_epoch: AtomicU64,
     /// Recency clock behind [`Residence::touched`].
@@ -474,7 +381,6 @@ impl Default for ResidenceSlab {
             slots: boxcar::Vec::new(),
             hot: papaya::HashSet::new(),
             warm: papaya::HashSet::new(),
-            warm_gpu: papaya::HashSet::new(),
             wave_epoch: AtomicU64::new(0),
             clock: AtomicU64::new(0),
             published: papaya::HashMap::new(),
@@ -632,56 +538,20 @@ impl ResidenceSlab {
     /// quantize or a migrate installing the copy it produced from that one.
     /// Returns whether it was replaced; a residence whose hot copy changed or
     /// went keeps what it has, and `seqs` is dropped.
-    ///
-    /// **Compared by lineage, not by pointer** ([`HotKv::lineage`]): a KV
-    /// compaction that relocated the copy while the migrate was reading it
-    /// leaves the same bytes at other addresses, and the migrate's result is as
-    /// good over those as over the original.
     pub fn replace_hot(
         &self,
         idx: ResidenceIndex,
         expected: &Arc<HotKv>,
         seqs: Vec<SealedSequence>,
     ) -> bool {
-        self.swap_hot_if_lineage(idx, expected, Arc::new(HotKv::new(seqs)))
-    }
-
-    /// Replace `idx`'s hot copy with `seqs`, `expected`'s content relocated by a
-    /// KV compaction — only while it still holds that content. Keeps the
-    /// lineage, so a migrate reading `expected` installs over the result.
-    pub fn relocate_hot(
-        &self,
-        idx: ResidenceIndex,
-        expected: &Arc<HotKv>,
-        seqs: Vec<SealedSequence>,
-    ) -> bool {
-        self.swap_hot_if_lineage(idx, expected, Arc::new(HotKv::relocated(seqs, expected)))
-    }
-
-    /// Swap `fresh` into `idx`'s hot cell while the cell holds `expected`'s
-    /// lineage. Retried against the copy the cell holds now when a relocation of
-    /// the same lineage lands between the read and the swap.
-    fn swap_hot_if_lineage(
-        &self,
-        idx: ResidenceIndex,
-        expected: &Arc<HotKv>,
-        fresh: Arc<HotKv>,
-    ) -> bool {
         let r = self.get(idx);
         if r.is_dead() {
             return false;
         }
-        loop {
-            let Some(now) = r.hot() else {
-                return false;
-            };
-            if now.lineage() != expected.lineage() {
-                return false;
-            }
-            let prev = r.hot.compare_and_swap(&now, Some(fresh.clone()));
-            if prev.as_ref().is_some_and(|p| Arc::ptr_eq(p, &now)) {
-                break;
-            }
+        let fresh = Some(Arc::new(HotKv::new(seqs)));
+        let prev = r.hot.compare_and_swap(expected, fresh);
+        if !prev.as_ref().is_some_and(|p| Arc::ptr_eq(p, expected)) {
+            return false;
         }
         if r.is_dead() {
             self.take_hot(idx);
@@ -726,68 +596,11 @@ impl ResidenceSlab {
         r.warm.store(Some(Arc::new(seqs)));
         self.touch(r);
         self.warm.pin().insert(idx.0);
-        self.note_warm_location(idx);
         if r.is_dead() && r.has_flag(NO_COLD_PERSIST) {
             self.take_warm(idx);
             return false;
         }
         true
-    }
-
-    /// Replace `idx`'s warm copy only if it is still `expected` — a compaction
-    /// installing the copy it rewrote from that one. Returns whether it was
-    /// replaced.
-    pub fn replace_warm(
-        &self,
-        idx: ResidenceIndex,
-        expected: &Arc<Vec<SealedSequence>>,
-        seqs: Vec<SealedSequence>,
-    ) -> bool {
-        let r = self.get(idx);
-        let prev = r.warm.compare_and_swap(expected, Some(Arc::new(seqs)));
-        let replaced = prev.as_ref().is_some_and(|p| Arc::ptr_eq(p, expected));
-        if replaced {
-            self.note_warm_location(idx);
-        }
-        replaced
-    }
-
-    /// Keep `idx` in [`Self::warm_gpu`] while its warm cell holds a
-    /// device-located sequence — read after the write that calls this, so of
-    /// two racing writes the one that reads last sets what the cell holds then.
-    fn note_warm_location(&self, idx: ResidenceIndex) {
-        let set = self.warm_gpu.pin();
-        let now = self
-            .get(idx)
-            .warm
-            .load()
-            .as_ref()
-            .is_some_and(|w| any_on_device(w));
-        if now {
-            set.insert(idx.0);
-        } else {
-            set.remove(&idx.0);
-        }
-    }
-
-    /// The residences a KV compaction's sweep must visit: every one whose hot
-    /// cell may hold a payload, and every one whose warm copy holds a sequence
-    /// on the device. A warm copy on the host names no chunk a compaction can
-    /// move (`candle_nn::kv_cache::rewrite_sealed` passes it by), so the rest of
-    /// the slab — most of it, on a long-lived substrate — has nothing for the
-    /// sweep. A superset, like [`Self::hot_members`]; the caller reads the
-    /// cells.
-    pub fn compaction_members(&self) -> Vec<ResidenceIndex> {
-        let hot = self.hot.pin();
-        let warm_gpu = self.warm_gpu.pin();
-        let mut out: Vec<ResidenceIndex> = hot.iter().map(|&i| ResidenceIndex(i)).collect();
-        out.extend(
-            warm_gpu
-                .iter()
-                .filter(|i| !hot.contains(*i))
-                .map(|&i| ResidenceIndex(i)),
-        );
-        out
     }
 
     /// Take `idx`'s warm copy, leaving none.
@@ -800,7 +613,6 @@ impl ResidenceSlab {
             if r.has_warm() {
                 set.insert(idx.0);
             }
-            self.note_warm_location(idx);
         }
         old
     }
@@ -934,9 +746,7 @@ impl ResidenceSlab {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use candle_nn::kv_cache::{
-        ArenaLocation, ChunkGid, CompactionMap, HeadGids, SealedChunk, GID_STRIDE,
-    };
+    use candle_nn::kv_cache::ArenaLocation;
 
     /// A sealed sequence with no chunks — the protocol under test is the cell,
     /// not the bytes in it.
@@ -949,105 +759,12 @@ mod tests {
         }
     }
 
-    /// A one-layer sequence of one chunk at raw gid `raw`.
-    fn seq_at(raw: i64) -> SealedSequence {
-        SealedSequence {
-            chunks: vec![SealedChunk {
-                gids: HeadGids::uniform(ChunkGid::detached(raw), 1),
-                offset: 0,
-                token_count: 32,
-                k_pal: Arc::new(Vec::new()),
-                v_pal: Arc::new(Vec::new()),
-                k_scale: Arc::new(Vec::new()),
-                v_scale: Arc::new(Vec::new()),
-                k_fmt: Arc::new(Vec::new()),
-                v_fmt: Arc::new(Vec::new()),
-                byte_size: 0,
-                meta: None,
-                sig_parts: None,
-            }],
-            token_count: 32,
-            chunk_size: 32,
-            location: ArenaLocation::Gpu,
-        }
-    }
-
-    /// The raw gid of each queued payload's one chunk, in queue order.
-    fn queued_raws(queue: &SegQueue<Vec<SealedSequence>>) -> Vec<i64> {
-        let mut raws = Vec::new();
-        let mut kept = Vec::new();
-        while let Some(p) = queue.pop() {
-            raws.push(p[0].chunks[0].gids.as_slice()[0].raw());
-            kept.push(p);
-        }
-        for p in kept {
-            queue.push(p);
-        }
-        raws
-    }
-
-    /// **A payload waiting to be freed is a holder the sweep reaches.** One that
-    /// moved comes back as its replacement, naming the destination; one that did
-    /// not stays as it was; and nothing taken out of the queue is lost.
-    #[test]
-    fn a_queued_payload_is_rewritten_by_the_sweep() {
-        let src = (5 * GID_STRIDE + 2) as i64;
-        let dst = (GID_STRIDE + 1) as i64;
-        let still = (7 * GID_STRIDE + 7) as i64;
-        let queue = SegQueue::new();
-        queue.push(vec![seq_at(src)]);
-        queue.push(vec![seq_at(still)]);
-
-        let mut map = CompactionMap::new();
-        map.insert(src, ChunkGid::detached(dst), 0x4000);
-        let mut sweep = Sweep::new(&map);
-
-        assert_eq!(rewrite_queue(&queue, &mut sweep).unwrap(), 1);
-        assert_eq!(queued_raws(&queue), [dst, still]);
-        assert_eq!(sweep.allocations_rewritten(), 1);
-    }
-
     fn slab_with(n: usize) -> (ResidenceSlab, Vec<ResidenceIndex>) {
         let slab = ResidenceSlab::default();
         let idx = (0..n)
             .map(|i| slab.alloc(StreamId(i as u64 + 1), None, 0))
             .collect();
         (slab, idx)
-    }
-
-    /// **A compaction visits the residences with a hot copy or a warm one on
-    /// the device, and no other**: a warm copy on the host, a cold-only and an
-    /// empty residence are left out, and a warm copy that leaves the device —
-    /// replaced, or taken — takes its residence out with it.
-    #[test]
-    fn a_compaction_visits_hot_and_device_warm_residences_alone() {
-        let (slab, idx) = slab_with(5);
-        let on_host = || SealedSequence {
-            location: ArenaLocation::Cpu,
-            ..seq()
-        };
-        assert!(slab.install_hot(idx[0], vec![seq()]));
-        assert!(slab.install_warm(idx[1], vec![on_host(), seq()]));
-        assert!(slab.install_warm(idx[2], vec![on_host()]));
-        slab.install_cold(idx[3], Vec::new());
-        let members = |slab: &ResidenceSlab| {
-            let mut m: Vec<usize> = slab.compaction_members().iter().map(|i| i.0).collect();
-            m.sort_unstable();
-            m
-        };
-        assert_eq!(members(&slab), [idx[0].0, idx[1].0]);
-        // Hot and warm on the device: visited once.
-        assert!(slab.install_hot(idx[1], vec![seq()]));
-        assert_eq!(members(&slab), [idx[0].0, idx[1].0]);
-        let _ = slab.take_hot(idx[1]);
-        let warm = slab.get(idx[1]).warm().expect("a warm copy");
-        assert!(slab.replace_warm(idx[1], &warm, vec![on_host()]));
-        assert_eq!(members(&slab), [idx[0].0]);
-        let warm = slab.get(idx[2]).warm().expect("a warm copy");
-        assert!(slab.replace_warm(idx[2], &warm, vec![seq()]));
-        assert_eq!(members(&slab), [idx[0].0, idx[2].0]);
-        let _ = slab.take_warm(idx[2]);
-        assert_eq!(members(&slab), [idx[0].0]);
     }
 
     /// **The gauge counts every slot ever allocated, and the dead among
@@ -1112,39 +829,6 @@ mod tests {
         assert!(!slab.replace_hot(idx[0], &seen, vec![seq()]));
         let now = slab.get(idx[0]).hot().unwrap();
         assert!(slab.replace_hot(idx[0], &now, vec![seq()]));
-    }
-
-    /// **A copy a compaction relocated is still the copy a migrate read**: the
-    /// migrate's install lands over the relocation, and over nothing made from
-    /// other bytes since.
-    #[test]
-    fn a_replace_lands_over_a_relocation_of_the_copy_it_read() {
-        let (slab, idx) = slab_with(1);
-        slab.install_hot(idx[0], vec![seq()]);
-        let read = slab.get(idx[0]).hot().unwrap();
-        assert!(slab.relocate_hot(idx[0], &read, vec![seq()]));
-        let relocated = slab.get(idx[0]).hot().unwrap();
-        assert!(!Arc::ptr_eq(&relocated, &read));
-        assert_eq!(relocated.lineage(), read.lineage());
-        assert!(
-            slab.replace_hot(idx[0], &read, vec![seq()]),
-            "the migrate's result lands over the relocated copy"
-        );
-
-        let installed = slab.get(idx[0]).hot().unwrap();
-        assert_ne!(
-            installed.lineage(),
-            read.lineage(),
-            "an install is new content"
-        );
-        assert!(
-            !slab.relocate_hot(idx[0], &read, vec![seq()]),
-            "a relocation of superseded content does not land"
-        );
-        assert!(
-            !slab.replace_hot(idx[0], &read, vec![seq()]),
-            "nor does a second install made from it"
-        );
     }
 
     /// Membership follows the cell through take and re-install.

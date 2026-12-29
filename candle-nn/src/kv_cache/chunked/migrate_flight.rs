@@ -42,11 +42,11 @@
 //! ([`MigrateFlight::settle`]) once the writes are fenced.
 //!
 //! The rest of the group — the DtoH to warm, which is nine tenths of it, and the
-//! install — only **reads** slots it holds by its own handles. A pass may run
-//! beside that: nothing frees a slot anyone still names, so a holder the pass
-//! does not reach costs only the reclaim, never a byte. The pass steps around
-//! the group's chunks instead ([`HeldChunks`]), because moving them would
-//! claim destinations no holder it can reach would take up.
+//! install — only **reads**, by addresses it took from the gids it holds. A gid
+//! names a piece wherever it stands and does not hold it still
+//! (`docs/kv_fixed_names.md` §3): once a pass has moved the piece, its old slot is
+//! free and the next claim writes there. So the group registers its chunks
+//! ([`HeldChunks`]) and a pass that runs beside it steps around them.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -73,8 +73,8 @@ const FROZEN: usize = 1 << (usize::BITS - 1);
 /// process lifetime. What came back is finer-grained. A pass plans from an
 /// occupancy census and copies each source slot as it stands at the copy, so a
 /// slot whose bytes are still being written — a migrate's quantize destination
-/// before its convert lands — is copied unfinished, and the holder the sweep
-/// rewrites to that copy reads it as its KV. It does not fault, and the wrong
+/// before its convert lands — is copied unfinished, and whoever names it then
+/// reads the copy as its KV. It does not fault, and the wrong
 /// bytes surface later as a sequence answering from another sequence's KV.
 ///
 /// Measured while the hold spanned the whole group: with compaction gated on a 2 s
@@ -195,12 +195,13 @@ fn held() -> &'static Mutex<AHashMap<i64, u32>> {
 /// **The chunks a migrate group holds, which a compaction steps around** —
 /// every band and record slot of the sequences it registered, until it drops.
 ///
-/// The group's sequences live on the persistence thread's stack, where no sweep
-/// can reach them. A pass that moved one would copy it, rewrite the holders it
-/// can reach, and leave the group's handle keeping the source alive: claims
-/// spent on ground nothing it reached takes up, reported `unwitnessed`, with the
-/// source not reclaimed either. So a pass skips them
-/// ([`retain_unheld`]), and the group's arenas pack once it has installed.
+/// **What keeps the group's copy reading its own bytes.** The group has turned its
+/// gids into addresses, and its references do not hold the pieces where those
+/// addresses are: a pass that moved one would free the slot under the copy, and the
+/// warm tier would keep whatever was written there next. So a pass skips them
+/// ([`retain_unheld`], [`held_arenas`]), and the group's arenas pack once it has
+/// installed. The places registered stay right for as long as they are registered,
+/// for the same reason.
 ///
 /// Registered while the migrate still holds chunk locations — before
 /// [`MigrateFlight::settle`] — so no pass can start between the two and miss
@@ -301,25 +302,21 @@ pub struct LocationHold {
 /// the one that compacts, or `None` while a compaction holds — or is waiting for —
 /// them.
 ///
-/// **Freeing a chunk under a pass breaks the pass as surely as moving one does.** A
-/// pass plans from an occupancy census, then claims, copies and sweeps. A slot freed
-/// on another thread inside that window leaves its planned copy named by no holder
-/// (counted as `unwitnessed`), and puts the slot back on the free list, where the
-/// pass's own claims are handed it as a destination it had planned to read — a move
-/// declined (`source_collisions`). Neither reads a wrong byte; both leave the pass
+/// **Freeing a chunk under a pass spoils the pass.** It plans from an occupancy
+/// census, then claims and copies. A slot freed on another thread before it is claimed
+/// goes back on the free list, where the pass's own claims are handed it as a
+/// destination it had planned to read — a move declined (`source_collisions`); freed
+/// after, its copy was for nothing. Neither reads a wrong byte; both leave the pass
 /// unable to finish packing, and the frontier stays where it was. Measured on the
 /// Qwen3-30B engine probe through a mass retirement: 58,745 slots freed on the
 /// persistence and cold-writer threads inside one pass, 15,252 of its moves wasted,
 /// and the VRAM-efficiency gate failing on the samples that followed.
 ///
-/// **Holding a snapshot of them across a pass breaks it the same way.** A pass sweeps
-/// the holders it can reach, and another thread's locals are not among them: a clone of
-/// a residence's chunks keeps the source slots alive after the residence has moved on,
-/// so every later pass finds them live, plans them again, and reports the copy
-/// `unwitnessed` for as long as the clone lives. A thread that reads device chunks
-/// therefore snapshots and gathers them under this hold and drops the snapshot before
-/// it goes back — the persistence thread's section persist, ~180,000 slots a pass on
-/// the Qwen3-30B while the tool catalog reached the log.
+/// **Reading chunks by address under a pass reads another chunk's bytes.** A gid held
+/// across a pass is right and an address taken from it before is not
+/// (`docs/kv_fixed_names.md` §3). So a thread that reads device chunks takes its
+/// addresses and gathers under this hold — the persistence thread's section persist —
+/// or registers what it reads ([`HeldChunks`]).
 ///
 /// The same word and the same rule as [`try_migrate_flight`] — shared, never
 /// waits, defers to a waiting pass — without the in-flight count, which is a

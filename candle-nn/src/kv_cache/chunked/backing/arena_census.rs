@@ -64,26 +64,6 @@ impl ChunkedKvBacking {
         self.inner.pool.pool_occupancy(key, None)
     }
 
-    /// Whether any region below the arena frontier is free — so whether a fresh arena
-    /// would land *under* the frontier rather than raise it.
-    ///
-    /// The region free list is lowest-index-first, so a claim takes the lowest hole when
-    /// one exists. Gates every arena a compaction creates ahead of demand — the per-pool
-    /// low arenas and the record reservation.
-    #[cfg(feature = "cuda")]
-    pub(in super::super) fn has_region_hole(&self) -> bool {
-        let candle::DeviceLocation::Cuda { gpu_id } = self.device().location() else {
-            return false;
-        };
-        super::super::region_pool::region_stats(gpu_id).is_some_and(|s| s.live_watermark > s.live)
-    }
-
-    /// Without a device there is no region pool and so no hole to find.
-    #[cfg(not(feature = "cuda"))]
-    pub(in super::super) fn has_region_hole(&self) -> bool {
-        false
-    }
-
     /// Of the regions `held` names, those holding the frontier that a fresh low arena
     /// could empty, highest first — see `region_pool::frontier_relocations`.
     #[cfg(feature = "cuda")]

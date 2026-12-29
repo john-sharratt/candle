@@ -4,8 +4,8 @@
 //! A pass that never gets the window looks the same as a pass nobody asked for,
 //! so each refusal is counted by its cause, and each cause calls for a different
 //! fix. A refusal is always the safe outcome, since nothing has been copied,
-//! rewritten or freed. The epoch counter lets a holder that captured gids tell
-//! whether they are still current.
+//! rewritten or freed. The epoch counter lets whoever keeps addresses tell whether
+//! they are still current.
 
 /// Cumulative outcomes of every compaction pass attempted since boot.
 ///
@@ -27,8 +27,7 @@ pub struct CompactionTally {
     pub migrate_in_flight: u64,
     /// Refused because no pool had an arena a pack could empty — the expected refusal.
     pub already_packed: u64,
-    /// Refused because a step of the pass failed: claims, copy, barrier, or either
-    /// side of the rewrite — or because a caller compacted with a gap outstanding.
+    /// Refused because a step of the pass failed: claims, copy or barrier — or because a caller compacted with a gap outstanding.
     /// Any non-zero reading is a defect, and the `tracing` error beside it names
     /// which.
     pub step_failed: u64,
@@ -61,26 +60,22 @@ pub(super) fn note(idx: usize, add: u64) {
     TALLY[idx].fetch_add(add, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Monotonic count of passes that relocated something, for a holder to tell
-/// whether the gids it captured are still current.
-pub(super) static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How many times slots or whole arenas have been moved.
+static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// How many compactions have published a relocation since boot.
+/// Something moved: every address taken before this may be another piece's now.
+pub(in super::super) fn advance_epoch() {
+    EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+/// How many times a compaction has moved something since boot.
 ///
-/// **For a holder that captures gids and installs them later.** The persistence
-/// thread's hot→warm batch is the one that does: it snapshots a turn's sealed
-/// sequences under the migrate guard, releases the guard per group so a compaction
-/// is free to run, and then installs what it built — which, for the chunks it
-/// carried through rather than requantised, means writing pre-compaction gids back
-/// over a residence a compaction has since rewritten. The holder and the device
-/// record then disagree about where the chunk is, and the reader that resolves
-/// through the record gets bytes the selection never chose.
-///
-/// Comparing this across the capture tells a caller its snapshot is stale. A
-/// monotonic count and not the geometry, for the reason
-/// `expert_lre::zone_geometry` records about the weight zone: capacity and frontier
-/// both come back, and a count that only increases cannot be undone by a pass that
-/// happens to restore the shape.
+/// **For whoever keeps addresses where no pass can mark them.** A gid stays right
+/// through a move and an address does not, so a decode buffer parked off its sequence
+/// compares this across the time it stood and checks its headers when it differs
+/// (`types::decode_table`). A count and not the geometry: capacity and frontier both
+/// come back, and a count that only increases cannot be undone by a pass that happens
+/// to restore the shape.
 pub fn compaction_epoch() -> u64 {
     EPOCH.load(std::sync::atomic::Ordering::Acquire)
 }
@@ -136,27 +131,11 @@ pub enum CompactionRefused {
     /// believed free can genuinely have gone — but *every* claim losing means the
     /// census and the allocator disagree about the pool.
     ClaimsLost,
-    /// The copy launch failed. Nothing is rewritten, so every holder still names its
-    /// source slot and the claimed destinations are merely wasted.
+    /// A launch failed, the copy's or the records', before anything was published: every
+    /// piece stands where it did and the claimed destinations go back.
     CopyFailed,
-    /// The pre-rewrite barrier failed, with the same consequence as
-    /// [`Self::CopyFailed`].
+    /// The device could not be drained before the pass planned anything.
     BarrierFailed,
-    /// The holder sweep failed part-way — either a backing's own block tables or the
-    /// caller's residences.
-    ///
-    /// **Partially applied, fully published, nothing released.** The sweep installs in
-    /// place, so everything it reached before the error holds its new gids and its new
-    /// record; the pass therefore fills those records, invalidates the cached decode
-    /// buffers and fences before returning this, and skips only the release of emptied
-    /// arenas. What is left is sound for the same reason an unreached holder is — each
-    /// side names ground it keeps alive — and what is lost is the reclaim.
-    ///
-    /// One variant for both halves because they now have identical consequences; it was
-    /// two while a refusal here could still claim "nothing published", which stopped being
-    /// true when the sweep started minting records. Carries the message because a caller
-    /// reports this rather than logging it.
-    SweepFailed(String),
     /// **Not a refusal — a partition invariant broke while planning.** The pass is
     /// abandoned at the same safe point a refusal abandons it (claims are host-only
     /// and the copy has not launched, so nothing is copied, rewritten or freed), but
@@ -173,8 +152,8 @@ pub enum CompactionRefused {
     /// Carries the message because the caller reports it rather than logging it: a
     /// refusal is a `debug` line, and this must not share that fate.
     Fault(String),
-    /// A gap quantize was outstanding. Its lease and its jobs hold slots no holder
-    /// the sweep reaches, so the pass did not start; the caller catches the gap up
+    /// A gap quantize was outstanding. Its launches hold the addresses of the slots
+    /// they read and write, so the pass did not start; the caller catches the gap up
     /// before it compacts (`docs/kv_quantize_in_the_gap.md` §3.2). Counted with the
     /// failed steps, because a caller that met it skipped that catch-up.
     GapOutstanding,

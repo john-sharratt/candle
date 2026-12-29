@@ -52,6 +52,43 @@ impl ChunkGid {
         }
     }
 
+    /// The piece's entry, the same for as long as anything holds it and wherever it
+    /// stands. `None` for a detached gid.
+    #[inline]
+    pub(super) fn name(&self) -> Option<u32> {
+        match self.backing {
+            GidBacking::Pooled(name) => Some(name),
+            GidBacking::Detached(..) => None,
+        }
+    }
+
+    /// Whether both name one piece. Reads neither's place.
+    #[inline]
+    pub fn is_same_piece(&self, other: &Self) -> bool {
+        match (&self.backing, &other.backing) {
+            (GidBacking::Pooled(a), GidBacking::Pooled(b)) => a == b,
+            (GidBacking::Detached(a, _), GidBacking::Detached(b, _)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// The device address of the `KvHead` record this gid names, which a move of it
+    /// keeps right; 0 for any other piece and for a detached gid.
+    #[inline]
+    pub fn record_address(&self) -> u64 {
+        self.name().map_or(0, |name| piece(name).address())
+    }
+
+    /// Say the piece is a `KvHead` record that stands at `address`. `false` for a
+    /// detached gid, which has no piece to keep it.
+    pub(in super::super) fn set_record_address(&self, address: u64) -> bool {
+        let Some(name) = self.name() else {
+            return false;
+        };
+        piece(name).set_address(address);
+        true
+    }
+
     /// Refcount of this gid (logical, not Arc-related).
     ///
     /// Used for COW detection: a count of 1 means exclusively owned;

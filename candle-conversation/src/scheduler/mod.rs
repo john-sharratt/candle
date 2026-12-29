@@ -720,11 +720,9 @@ pub(crate) struct Scheduler {
     persist_triggers: PersistenceTriggers,
 
     /// Every substrate attached to this engine core, slot or no slot: the
-    /// holders a compaction sweep and a relief pass must visit. A substrate
-    /// with no live slot still holds resident KV in its residences — on a
-    /// shared engine, the tenant that is between conversations — and a pass
-    /// that walked only [`Self::slot_conversations`] relocated the chunks they
-    /// name without rewriting them: the sweep's `unwitnessed` count.
+    /// holders a relief pass must visit. A substrate with no live slot still
+    /// holds resident KV in its residences — on a shared engine, the tenant that
+    /// is between conversations.
     attached_substrates: Vec<Conversation>,
 
     /// Trigger handle for the async summariser thread.  Fired after

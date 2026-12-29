@@ -31,11 +31,6 @@ impl SubstrateRef {
     pub(crate) fn is_gone(&self) -> bool {
         self.0.strong_count() == 0
     }
-
-    /// The substrate, while any handle keeps it alive.
-    pub(crate) fn upgrade(&self) -> Option<Arc<SubstrateLock>> {
-        self.0.upgrade()
-    }
 }
 
 impl Conversation {

@@ -29,7 +29,6 @@
 // Submodules
 mod alloc;
 mod arena;
-mod arena_set;
 mod arena_slots;
 /// Device work between forwards, on a bump of held ground.
 #[cfg(feature = "cuda")]
@@ -50,12 +49,7 @@ mod cold_keys;
 // form of it. Gated whole rather than shot through with per-item cfgs.
 #[cfg(feature = "cuda")]
 pub mod compact;
-pub mod compact_map;
 pub mod compact_plan;
-// Minting a fresh `KvHead` record for each chunk a compaction relocated. CUDA only for
-// the same reason `compact` is: there are no device records without a device.
-#[cfg(feature = "cuda")]
-mod compact_mint;
 #[cfg(feature = "cuda")]
 mod compress;
 mod compression_policy;
@@ -166,7 +160,6 @@ mod write_placement;
 mod tests;
 
 // Re-export public types
-pub use arena_set::ArenaSet;
 pub use backing::{global_arena_gpu_bytes, global_arena_memory_report, global_print_arena_table};
 pub use backing::{
     is_arena_exhausted, is_device_oom, is_ground_refusal_message, is_span_full, is_tier_refusal,
@@ -182,7 +175,6 @@ pub use compact::{
     compact_backings, compaction_epoch, compaction_tally, CompactionRefused, CompactionReport,
     CompactionTally, TopArena,
 };
-pub use compact_map::{rewrite_sealed, CompactionMap, Sweep};
 pub use compact_plan::{
     fragmentation, plan_pool, ArenaSlots, ChunkMove, CompactPlan, Fragmentation, GroundLost,
 };

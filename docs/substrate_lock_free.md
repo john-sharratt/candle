@@ -237,28 +237,10 @@ being freed there. The scheduler thread marks itself the device's owner
 compaction plans (`drain_reclaimed`), so a pass never runs with frees pending
 from an earlier wave, and no chunk is freed under a pass (R3).
 
-A payload in the queue is still a holder: its chunks stay allocated until the
-next drain. A hot copy dropped off-thread while a pass runs lands in the queue
-after its residence stopped naming it, so the pass's sweep visits the queue as
-well, after every residence (`rewrite_reclaimed`). A copy dropped before its
-residence was visited is rewritten there; one dropped after is already the
-rewritten copy. Without it, the pass's copies of those slots are named by no
-holder it reached: measured as 160 of 57,985 relocated slots in one pass on the
-local zend run, reported by the pass's `unwitnessed` count.
-
-A detached tenant's substrate is a holder in the same way. A detach takes it out
-of the scheduler's attached set, but its residences keep their resident copies
-until its last handle goes — a tenant's shutdown drops those handles after the
-detach, not at it. So the sweep visits every detached substrate still alive,
-before the reclaim queue; one that has gone holds nothing, its dropped copies
-being in the queue. Each is upgraded from the weak reference the scheduler
-already keeps of it once, before the pass (`Detached::alive`), and let go after
-the pass returns: upgraded inside the pass, a tenant dropping its last handle
-meanwhile would leave the pass's upgrade as the last, and the substrate would
-free its chunks into the pool mid-relocation. Without it, a pass that ran in
-that window found most of the arena unnamed: measured on WhiteWorld at a member
-shutdown, 39,321 of 94,936 and then 55,981 of 137,287 relocated slots, in the
-two passes that ran between npcd's detach and the engine's shutdown.
+A payload in the queue keeps its chunks allocated until the next drain, and so do
+the residences of a detached tenant's substrate until its last handle goes. A
+compaction that moves those chunks tells neither: their gids name the pieces
+wherever they stand (`kv_fixed_names.md`).
 
 ### 5.5 Recency without lists
 

@@ -1830,13 +1830,10 @@ one, never a half-updated state.
 *(Replaced design: the pass was first written as `relocate.rs`, with
 `compact_arenas_down` driving `relocate_arena`, and a fresh `MetaGid` per chunk.
 At HEAD it is `compact_backings` (`chunked/compact/pass.rs`) over
-`compact_plan.rs`, `compact_map/` and `compact_mint.rs`: a pass plans, claims and
-copies its moves within a time budget, rewrites every holder it can reach — the
-backing's block tables, the caller's residences and the device records — publishes
-nothing until they are rewritten, and fences the device before any emptied arena
-is released. `compact_mint.rs` mints a new `KvHead` record for each relocated
-chunk, so the source slots stay pinned by the old record only for the holders
-that still hold it, and free with the last of them.)*
+`compact_plan.rs`: a pass plans, claims and copies its moves within a time budget,
+has the card rewrite the addresses the `KvHead` records hold, and fences the
+device. Only then does it write each piece's new place, which every holder reads
+(`docs/kv_fixed_names.md`).)*
 
 Three attempts that did *not* work are worth recording, because each looked
 sufficient: deferred slot reclamation (a grace period before a vacated slot may

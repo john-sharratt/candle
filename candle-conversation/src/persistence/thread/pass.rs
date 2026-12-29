@@ -417,15 +417,9 @@ pub(super) fn run_pass(
     //
     // **Gathered a bounded group at a time under a chunk-location hold, and no clone
     // of a section's hot form outlives it** — the rule Phase 1 follows, for the same
-    // reason. A section's hot bytes are device chunks a KV compaction relocates, and
-    // this thread's locals are not among the holders a compaction sweeps. Snapshotted
-    // up front and held across every section's gather and redo-log write, the clones
-    // kept each relocated section's source slots alive after its residence had moved
-    // on, so pass after pass planned them again and found nobody to move onto the copy:
-    // ~180,000 of ~190,000 relocated slots `unwitnessed` per pass on the Qwen3-30B,
-    // for the seconds the 109-section tool catalog took to reach the log after a base
-    // conversation was built. Under the hold a group's gather reads exactly what the
-    // residences name; the write that follows carries host bytes only.
+    // reason. A section's hot bytes are device chunks a KV compaction moves, and the
+    // gather reads them by address. Under the hold it reads exactly what the residences
+    // name; the write that follows carries host bytes only.
     const MAX_GROUP_SECTIONS: usize = 8;
     let mut section_to_cold_bytes: u64 = 0;
     let mut section_to_cold_count: usize = 0;

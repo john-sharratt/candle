@@ -71,7 +71,7 @@ mod user_half;
 use std::sync::OnceLock;
 
 use ahash::{AHashMap, AHashSet};
-use candle_nn::kv_cache::{rewrite_sealed, FormatCensus, QuantFormat, SealedSequence, Sweep};
+use candle_nn::kv_cache::{FormatCensus, QuantFormat, SealedSequence};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};

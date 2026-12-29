@@ -60,7 +60,7 @@ pub(super) mod tests {
         let same = |r: ResidenceIndex, from: &Arc<HotKv>| {
             sub.residence(r)
                 .hot()
-                .is_some_and(|h| h.lineage() == from.lineage())
+                .is_some_and(|h| Arc::ptr_eq(&h, from))
         };
 
         assert!(

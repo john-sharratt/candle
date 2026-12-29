@@ -3,13 +3,10 @@
 //!
 //! A sequence can stand edited and unsynced for as long as another decodes in
 //! its place. A dropped chunk that only the buffer's pin holds is then live
-//! ground no compaction can find a holder for, which every pass copies and none
-//! reclaims. The buffer here has no device, so its host copy is serialised and
+//! ground nothing will read, which no compaction can reclaim. The buffer here has no device, so its host copy is serialised and
 //! nothing is uploaded: the tests open no card.
 
 use super::*;
-
-use crate::kv_cache::chunked::compact_map::{CompactionMap, Sweep};
 
 const N_KV_HEAD: usize = 1;
 const HEAD_DIM: usize = 32;
@@ -125,34 +122,4 @@ fn a_dropped_chunk_is_freed_at_the_edit() {
         assert_eq!(freed(&bands), dropped, "{name}: bands, after the sync");
         assert_eq!(s.gpu_chunk_pins().len(), 4, "{name}: a pin an entry");
     }
-}
-
-/// **A compaction over a sequence edited and not yet synced names every slot it
-/// moves.** The pass plans from which slots are live: the four the list holds,
-/// and none of the two the splice dropped. Were a pin still holding those, they
-/// would be planned, copied, and named by no holder the sweep reaches.
-#[test]
-fn a_pass_over_an_unsynced_edit_leaves_nothing_unwitnessed() {
-    let (mut s, bands, _records) = synced(6);
-    s.splice_sealed_chunks(2, 4, Vec::new()).unwrap();
-
-    // The census and the claims: every slot something else holds, moved to
-    // the same slot of arena 0.
-    let mut map = CompactionMap::new();
-    for band in bands.iter().filter(|b| b.strong_count() > 1) {
-        let to = ChunkGid::detached(raw(0, band.chunk_idx()));
-        map.insert(band.raw(), to, 0x4000);
-    }
-    let mut sweep = Sweep::new(&map);
-    let places = s.compaction_places(&map);
-    assert_eq!(places, [0, 1, 2, 3]);
-    assert!(s.rewrite_for_compaction(&places, &mut sweep).unwrap().moved);
-    assert_eq!(sweep.unwitnessed(&map), Vec::<i64>::new());
-    assert_eq!(map.len(), 4, "only what the list holds was live to move");
-    let now: Vec<i64> = s
-        .chunks_slice()
-        .iter()
-        .map(|c| c.gids.as_slice()[0].raw())
-        .collect();
-    assert_eq!(now, [raw(0, 0), raw(0, 1), raw(0, 4), raw(0, 5)]);
 }

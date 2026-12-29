@@ -1,14 +1,11 @@
 //! Drain a work list a bounded group at a time, each group's capture done under a
 //! hold that is released before the group's slow half runs.
 //!
-//! The persistence thread reads device K/V that a KV compaction may relocate. A
-//! compaction sweeps the holders it can reach — block tables, residences, projection
-//! caches — and this thread's locals are not among them. A clone of a residence's
-//! `SealedSequence`s held here across a pass keeps the slots it names alive after the
-//! residence itself has moved on, so the next pass finds them live, plans them again,
-//! and finds no holder to move onto the copy: every one of them is reported
-//! `unwitnessed`, its claim wasted and its source never reclaimed, for as long as the
-//! clone lives. Holding the clones across a redo-log write made that seconds.
+//! The persistence thread reads device K/V that a KV compaction may move. Its clones
+//! of a residence's `SealedSequence`s name the pieces wherever they stand, but the
+//! gather reads them by addresses it takes from the clones, and an address is right
+//! only while its piece stands still. A clone held across a redo-log write also keeps
+//! its K/V on the card for that long after the residence has let it go.
 //!
 //! So a group is snapshotted and gathered while the hold keeps compaction out, every
 //! snapshot is dropped before the hold goes back, and only the gathered host bytes

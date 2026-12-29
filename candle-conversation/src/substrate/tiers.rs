@@ -239,8 +239,7 @@ impl Substrate {
     /// **Only over the content it was made from.** When the residence no
     /// longer holds `copied`'s content — killed, or taken or replaced since,
     /// a gap's quantize among them — nothing is installed, and `false` says
-    /// so. A KV compaction that relocated the copy meanwhile has not moved the
-    /// content on ([`HotKv::lineage`]), so the install lands over it.
+    /// so.
     pub fn install_copied(
         &self,
         residence: ResidenceIndex,
@@ -248,7 +247,7 @@ impl Substrate {
         warm: Vec<SealedSequence>,
     ) -> bool {
         let r = self.residences.get(residence);
-        if r.hot().is_none_or(|now| now.lineage() != copied.lineage()) {
+        if r.hot().is_none_or(|now| !Arc::ptr_eq(&now, copied)) {
             return false;
         }
         if r.has_flag(EVICT_WHEN_COLD) && !r.is_pinned() {
@@ -434,65 +433,6 @@ impl Substrate {
             shed += 1;
         }
         shed
-    }
-
-    /// Rewrite every resident sequence's gids through a KV compaction's map.
-    ///
-    /// The substrate's half of a compaction sweep. A chunk's gid *is* its physical
-    /// location, so a pass that relocates one must rewrite every holder of that
-    /// identity inside the same window — and the residences are the largest holder
-    /// outside the backing itself, invisible to any walk of the block tables.
-    ///
-    /// Both tiers are visited. `warm` gids are in the same `arena_idx` namespace as
-    /// hot ones (the pool is one index space; `ArenaKey` only selects which pool the
-    /// refcount table lives in), so leaving them out would be leaving real holders
-    /// stale — and the map's own two-level lookup rejects anything from an untouched
-    /// arena, so a host chunk simply misses.
-    ///
-    /// Each copy is replaced against the one it was rewritten from, and
-    /// rewritten again from the newer one when an install landed in between, so
-    /// no copy installed during the sweep keeps a stale gid.
-    ///
-    /// Returns how many residences were rewritten, for the pass's log line.
-    pub fn rewrite_for_compaction(&self, sweep: &mut Sweep<'_>) -> candle::Result<usize> {
-        let mut rewritten = 0usize;
-        // The residences a sweep can find anything in — those with a hot copy
-        // or a warm one on the device ([`ResidenceSlab::compaction_members`]);
-        // walking every slot visited each warm-only and cold-only residence of
-        // the corpus to find nothing, ~30 ms of every pass on BlackWorld.
-        for idx in self.residences.compaction_members() {
-            let Some(r) = self.residences.try_get(idx) else {
-                continue;
-            };
-            let mut any = false;
-            while let Some(hot) = r.hot() {
-                // A copy in arenas this pass touched nothing of is passed by
-                // without a chunk read: `rewrite_sealed` would find nothing.
-                if !sweep.may_touch(hot.arenas()) {
-                    break;
-                }
-                let Some(next) = rewrite_sealed(&hot, sweep)? else {
-                    break;
-                };
-                if self.residences.relocate_hot(idx, &hot, next) || r.is_dead() {
-                    any = true;
-                    break;
-                }
-            }
-            while let Some(warm) = r.warm() {
-                let Some(next) = rewrite_sealed(&warm, sweep)? else {
-                    break;
-                };
-                if self.residences.replace_warm(idx, &warm, next) {
-                    any = true;
-                    break;
-                }
-            }
-            if any {
-                rewritten += 1;
-            }
-        }
-        Ok(rewritten)
     }
 
     /// Flag every turn residence of `timeline` for full eviction the moment its

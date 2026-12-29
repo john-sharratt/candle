@@ -332,13 +332,11 @@ holder the sweep rewrites to that copy reads unfinished bytes as its KV.
    `settle`. So any pass overlapping the DtoH and install sees all of them.
    `compact_with` drops every planned move whose source is registered
    (`retain_unheld`) and reports the count as `held`. A plan that is all held
-   refuses `MigrateInFlight`. Without this the pass would spend claims on chunks
-   the group's handles keep alive, which the sweep reports as `unwitnessed`.
-3. **The install lands over a relocated copy.** A pass that relocates a
-   residence's hot copy replaces its `Arc<HotKv>`, so the install's `Arc::ptr_eq`
-   would refuse the group. `HotKv` now carries a lineage: a compaction rewrite
-   keeps it (`relocate_hot`), and every other copy starts its own. The install
-   and the section quantize compare lineages (`replace_hot`).
+   refuses `MigrateInFlight`. Without this the pass would free the slots under the
+   group's copy, which reads them by address (`kv_fixed_names.md` §3).
+3. **The install lands over a copy a pass moved.** A pass moves the pieces a hot
+   copy names and leaves the residence's `Arc<HotKv>` as it is, so the install and
+   the section quantize compare the pointer (`replace_hot`).
 4. **Every device handle the group drops goes through the reclaim queue.** The
    group's clones are dropped before the `HotKv`s they share chunks with. Refused
    installs, the evict-when-cold path and a failed group's quantized copies are

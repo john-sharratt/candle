@@ -21,7 +21,7 @@
 //! - `tests_upload`: tests for upload ranges and staging choice.
 
 use super::head_gids::HeadGids;
-use super::meta_pool::MetaGid;
+use super::meta_pool::{same_record, MetaGid};
 use super::slot_state_arena::{self, SlotStateSlot};
 use super::slot_upload_batch;
 use super::types::{ChunkWindow, KeptRun};

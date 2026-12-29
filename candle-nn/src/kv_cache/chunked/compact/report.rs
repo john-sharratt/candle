@@ -3,9 +3,7 @@
 //!
 //! The frontier before and after is the figure a pass is judged by, not the
 //! number of moves. Refused collisions are counted because each one is a
-//! corruption prevented. Relocated slots that no holder this sweep reached names
-//! are counted as well, since they are the one completeness gap, and zero is the
-//! healthy reading. Timings are reported here rather than recorded, because this
+//! corruption prevented. Timings are reported here rather than recorded, because this
 //! crate sits below the profiler.
 
 use super::*;
@@ -31,65 +29,22 @@ pub struct CompactionReport {
     /// first. When the census reached the top-ranked pool this is the arena holding
     /// the frontier; `None` when nothing was planned.
     pub first_source_rank: Option<usize>,
-    /// `HeadGids` allocations rewritten. Lower than `moves` whenever holders share.
-    pub allocations_rewritten: usize,
     /// Moves this pass declined because the slot claimed for them was one it had
     /// already planned to read.
     ///
     /// **Non-zero is the guard working, not a fault.** It counts a read/write
     /// collision refused before the launch; suffering one corrupts a chunk silently.
     pub source_collisions: usize,
-    /// Relocated slots **no holder this sweep reached names** — the pass's
-    /// completeness gap, and the one figure here that is a defect rather than a
-    /// measurement.
-    ///
-    /// The pass claimed those slots and copied into them, and nothing it could see
-    /// points at the result: the claim is wasted and the source's holder will never
-    /// be corrected. It was 129 of 6767 on one measured pass, which is how the
-    /// projection caches were found to be holders nobody swept.
-    pub unwitnessed: usize,
-    /// Fresh `KvHead` records minted for relocated chunks — one per rewritten gid
-    /// allocation that had a record, written by one batched launch.
-    ///
-    /// Lower than [`Self::allocations_rewritten`] by however many relocated chunks
-    /// carried no record: a live writer window is addressed from its gids and is given
-    /// none. Zero with a non-zero `moves` means the pass relocated only writer windows.
-    pub records_minted: usize,
-    /// Time the sweep spent minting those records — claiming each slot and computing
-    /// its address, host-side, inside the sweep. Microseconds; part of
-    /// `timings.sweep`.
-    pub mint_us: u64,
-    /// Relocated chunks that wanted a fresh record and could not have one, because the
-    /// pre-provisioned record slots ran out mid-sweep.
-    ///
-    /// Correct but degraded: each keeps the record it has, which still names its source
-    /// and still holds it alive, so nothing is reclaimed for that chunk. A standing
-    /// non-zero reading means the reservation is under-provisioning.
-    pub records_declined: usize,
-    /// Record arenas the pass created up front so the sweep would not have to.
-    pub record_arenas_reserved: usize,
-    /// Every arena the pass created ahead of demand — the per-pool low destinations and
-    /// the record reservation. Whichever of them received nothing the pass releases itself,
-    /// and those are counted in `arenas_released`.
+    /// Every arena the pass created ahead of demand, the per-pool low destinations.
+    /// Whichever of them received nothing the pass releases itself, and those are
+    /// counted in `arenas_released`.
     pub fresh_arenas: usize,
     /// `KvHead` records copied to a lower slot, in the same launch as the bands. Counted
     /// in [`Self::moves`] as well, which is every slot the pass copied.
     pub records_moved: usize,
-    /// Relocated records no visited holder was moved onto. Expected non-zero: a chunk
-    /// whose bands also moved this pass is given a freshly minted record instead, and
-    /// its record's copy goes unused. A reading near `records_moved` on passes that
-    /// minted little means a record holder the sweep does not reach.
-    pub records_unfollowed: usize,
-    /// Cached decode buffers that still named ground the sweep replaced after the holder
-    /// rewrite had run — decided from each buffer's own pins, so a buffer naming nothing
-    /// replaced is neither cleared nor counted.
-    ///
-    /// **Zero is the healthy reading.** A slot whose chunks moved has its buffer cleared by
-    /// its own rewrite, so a buffer left naming replaced ground belongs to a holder the
-    /// sweep does not reach. The pins keep that ground alive, so it is not a wrong read,
-    /// but it is ground the pass cannot reclaim until the buffer goes; the warning beside
-    /// it names the slots.
-    pub decode_buffers_cleared: usize,
+    /// Live slots, each layer's counted, with an entry marked for its next sync to
+    /// serialise again: its record moved, or a band of a live window's did.
+    pub decode_slots_marked: usize,
     /// Arenas released afterwards, and so regions handed back.
     pub arenas_released: usize,
     /// The frontier before and after, in regions — the figure the pass exists to
@@ -160,22 +115,17 @@ pub struct CompactionTimings {
     pub walk: Duration,
     /// The host walk that claims each destination slot and computes both addresses.
     pub claim: Duration,
-    /// Uploading the three record arrays and launching the batched copy.
+    /// Uploading and launching the batched copy, and the records' rewrite behind it.
     pub copy: Duration,
-    /// The barrier between the copies and the records that will name their
-    /// destinations.
+    /// The device-wide wait for both to land.
     pub barrier: Duration,
-    /// Rewriting every holder's gids — this crate's block tables, then the caller's —
-    /// and claiming a record slot for each rewritten chunk that had one.
-    pub sweep: Duration,
-    /// The one launch that writes every minted record's bytes.
-    pub mint: Duration,
-    /// Checking every slot's cached decode buffer against what the sweep replaced, and
-    /// dropping the ones that name it. A lock and a host walk per backing, timed apart
-    /// from [`Self::mint`] so a slow check does not read as a slow kernel.
-    pub invalidate: Duration,
-    /// The device-wide sync, and releasing the arenas the pass emptied.
+    /// Writing each moved piece's new place into its entry.
     pub publish: Duration,
+    /// Marking the entries of every live slot's decode buffer whose address moved: a
+    /// lock and a host walk per backing.
+    pub mark: Duration,
+    /// Releasing the arenas the pass emptied.
+    pub release: Duration,
 }
 
 impl CompactionReport {

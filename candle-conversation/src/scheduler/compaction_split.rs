@@ -9,16 +9,15 @@ use std::time::Duration;
 
 /// The stages a KV pass times itself by (`CompactionReport::timings`), in the
 /// order [`CompactionSplit::kv_stage`] takes them.
-pub(super) const KV_STAGES: [&str; 9] = [
+pub(super) const KV_STAGES: [&str; 8] = [
     "quiesce",
     "plan",
     "claim",
     "copy",
     "barrier",
-    "sweep",
-    "mint",
-    "invalidate",
     "publish",
+    "mark",
+    "release",
 ];
 
 /// The parts a span tenants' pass is timed by, in the order it runs them: each
@@ -180,12 +179,12 @@ mod tests {
     fn a_kv_passs_stages_sum_and_read_back_by_name() {
         let ms = Duration::from_millis;
         let mut s = CompactionSplit::default();
-        s.kv_stage([30, 9, 2, 1, 4, 3, 0, 1, 2].map(ms), 120);
-        s.kv_stage([10, 1, 0, 1, 0, 1, 1, 0, 0].map(ms), 30);
+        s.kv_stage([30, 9, 2, 1, 4, 3, 1, 2].map(ms), 120);
+        s.kv_stage([10, 1, 0, 1, 0, 1, 0, 0].map(ms), 30);
         assert_eq!(s.kv_moves, 150);
         assert_eq!(
             s.kv_stages_ms(),
-            "quiesce=40 plan=10 claim=2 copy=2 barrier=4 sweep=4 mint=1 invalidate=1 publish=2"
+            "quiesce=40 plan=10 claim=2 copy=2 barrier=4 publish=4 mark=1 release=2"
         );
     }
 }

@@ -8,10 +8,10 @@
 //! **An entry's memory is never given back**, only its use: entries stand in
 //! segments that live as long as the process, and one let go of is handed to the
 //! next piece. So a walk that finds a slot's piece while another thread drops the
-//! last reference to it reads an entry and never freed memory, and [`stand_at`]
-//! asks the entry where it stands before it moves it.
+//! last reference to it reads an entry and never freed memory, and [`hold_at`]
+//! asks the entry whether it still stands there.
 
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use super::{ArenaKey, ArenaRefcounts, GID_STRIDE};
@@ -35,6 +35,9 @@ pub(super) struct Piece {
     place: AtomicI64,
     /// References held; 0 for a free entry.
     refs: AtomicU32,
+    /// The device address of the place, kept for a `KvHead` record alone, whose
+    /// address every slice header holds; 0 for any other piece.
+    address: AtomicU64,
     /// The table of the arena it stands in. Locked by a move and by the last
     /// reference's drop, so whichever comes second finds what the first left.
     table: Mutex<Option<Arc<ArenaRefcounts>>>,
@@ -45,8 +48,30 @@ impl Piece {
         Self {
             place: AtomicI64::new(NOWHERE),
             refs: AtomicU32::new(0),
+            address: AtomicU64::new(0),
             table: Mutex::new(None),
         }
+    }
+
+    /// The record's device address, 0 for a piece that is none.
+    #[inline]
+    pub(super) fn address(&self) -> u64 {
+        self.address.load(Ordering::Acquire)
+    }
+
+    /// Keep `address` as where this record stands.
+    pub(super) fn set_address(&self, address: u64) {
+        self.address.store(address, Ordering::Release);
+    }
+
+    /// One more reference, by someone who may hold none: `false` when there is none
+    /// left to add to.
+    fn add_if_held(&self) -> bool {
+        self.refs
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n > 0).then(|| n + 1)
+            })
+            .is_ok()
     }
 
     /// Where it stands now.
@@ -123,6 +148,7 @@ pub(super) fn name_all(table: &Arc<ArenaRefcounts>, places: &[i64]) -> Vec<u32> 
         let p = piece(name);
         *lock(&p.table) = Some(Arc::clone(table));
         p.place.store(place, Ordering::Release);
+        p.set_address(0);
         p.refs.store(1, Ordering::Release);
         table.set_piece(place as usize % GID_STRIDE, name);
     }
@@ -147,25 +173,38 @@ pub(super) fn drop_one(name: u32) {
     lock(&FREE).returned.push(name);
 }
 
-/// Stand `name`, found at `from`, at `to` in `table`'s arena, whose slot the caller
-/// has claimed; and free the slot it left. `false`, with nothing changed, when it no
-/// longer stands at `from`: its last reference went first, and the slot claimed is
-/// the caller's to free.
+/// Take a reference to `name`, read from the slot at `place`. `false` when it does
+/// not stand there: its last reference went between the two.
+pub(super) fn hold_at(name: u32, place: i64) -> bool {
+    let p = piece(name);
+    if !p.add_if_held() {
+        return false;
+    }
+    if p.place() == place {
+        return true;
+    }
+    drop_one(name);
+    false
+}
+
+/// Stand `name`, which the caller holds, at `to` in `table`'s arena, whose slot the
+/// caller has claimed; and free the slot it left. `address` is `to`'s, kept for a
+/// record ([`Piece::address`]).
 ///
 /// Every holder names the new place from the store on. The caller has the bytes in
 /// both places, the device drained and the chunk locations frozen
 /// (`migrate_flight`).
-pub(super) fn stand_at(name: u32, from: i64, table: &Arc<ArenaRefcounts>, to: i64) -> bool {
+pub(super) fn stand_at(name: u32, table: &Arc<ArenaRefcounts>, to: i64, address: u64) {
     let p = piece(name);
     let mut stands = lock(&p.table);
-    if p.place.load(Ordering::Acquire) != from {
-        return false;
-    }
     let Some(left) = stands.replace(Arc::clone(table)) else {
-        panic!("piece {name} stands at {from} in no arena");
+        panic!("piece {name} is held and stands in no arena");
     };
+    let from = p.place();
     table.set_piece(to as usize % GID_STRIDE, name);
+    if p.address() != 0 {
+        p.set_address(address);
+    }
     p.place.store(to, Ordering::Release);
     left.free_slot(from);
-    true
 }

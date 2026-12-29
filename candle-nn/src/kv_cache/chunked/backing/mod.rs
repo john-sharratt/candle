@@ -29,10 +29,7 @@ use candle::quantized::pinned_staging::{Generation, PinnedStager};
 // `DType`, or the crate's own `Result` anywhere in this file.)
 use candle::{DType, Device, Result};
 
-#[cfg(feature = "cuda")]
-use super::compact_map::Replaced;
 use super::compact_plan::{ArenaLoad, ArenaSlots};
-use super::fresh_arenas::FreshArenas;
 use super::gap::LayerShape;
 use super::head_gids::ChunkBands;
 use super::size_class::{class_for_payload, payload_bytes_for_tag, SizeClass};
@@ -69,23 +66,6 @@ pub struct ChunkedKvBacking {
     pub(crate) layer_idx: usize,
     /// Per-layer block table state (sequences, max_blocks).
     pub(crate) state: Arc<RwLock<BlockTableState>>,
-}
-
-/// Where a compaction's mints may land — see [`ChunkedKvBacking::try_alloc_record_slot`].
-#[derive(Default)]
-pub(super) struct RecordPlacement {
-    /// Record arenas to fill first, lowest in the span first.
-    pub order: Vec<usize>,
-    /// `(arena, slot)` the pass has planned to read as record sources.
-    pub avoid: HashSet<(usize, u32)>,
-    /// How many of `order` are used up. An arena the claims have emptied is not asked
-    /// again: what a dying record frees in it meanwhile is a source to avoid.
-    pub used_up: usize,
-    /// Slots claimed and not usable, held to the pass's end. Returned to the free list
-    /// they came off, each next claim would pop every one of them again, and they grow
-    /// with every record the sweep retires: a pass of 69,000 mints spent 42 µs on each
-    /// (BlackWorld, 2026-12-29).
-    pub passed_over: Vec<ChunkGid>,
 }
 
 /// Where one backing's `KvHead` records live and how big they are — see

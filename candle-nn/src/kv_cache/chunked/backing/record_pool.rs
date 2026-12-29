@@ -1,13 +1,10 @@
 //! Allocates and fills the device-resident KvHead records that paged attention
 //! reads.
 //!
-//! A chunk's record holds the band pointers attention dereferences, so its address
-//! must stay fixed for the life of its handle and must come from the arena the
-//! record is actually in. Records are filled on the device in one launch from a
-//! descriptor table, with no host serialization, and tests hold that fill against
-//! the host serializer byte for byte. A compaction reserves record arenas before
-//! its sweep, because creating one mid-sweep can re-tenant an index that a holder
-//! still names.
+//! A chunk's record holds the band pointers attention dereferences, and its address
+//! must come from the arena the record is actually in. Records are filled on the
+//! device in one launch from a descriptor table, with no host serialization, and
+//! tests hold that fill against the host serializer byte for byte.
 
 use super::*;
 
@@ -23,238 +20,6 @@ impl ChunkedKvBacking {
     /// anything to build or mint at all.
     pub(in super::super) fn records_are_resident(&self) -> bool {
         self.inner.meta_pool.is_device_resident()
-    }
-
-    /// Claim one record slot **from an arena that already exists**, or `None`.
-    ///
-    /// Host-only and, crucially, **non-creating**: a free-list pop and nothing else.
-    ///
-    /// # Why a compaction may not use the promoting claim
-    ///
-    /// [`Self::alloc_chunk_for_key`] widens to `claim_slot_promoting`, which on a miss
-    /// calls `release_empty_arenas()` and stamps a fresh region. Both are safe at a seal
-    /// boundary and **not** safe inside a compaction's holder sweep: releasing an arena
-    /// frees its `arena_idx`, and the next registration re-tenants that index for a
-    /// different key — `ChunkGidPool::register_arena` calls it out as the
-    /// index-re-tenancy signature. Half-way through a sweep, gids naming the old arena at
-    /// that index are still installed in holders the pass has not reached, so they resolve
-    /// against whatever now sits there. When that is a *record* arena the stride is wrong,
-    /// which surfaces as `arena slot: 2176 B requested from a 1152 B slot` out of the
-    /// hot→warm migrate — 198 of them on the run that answered 1/8, and none on the runs
-    /// that answered 8/8.
-    ///
-    /// So the pass provisions the pool up front ([`Self::reserve_record_slots`]) and takes
-    /// only what already exists while it is sweeping.
-    ///
-    /// # Where the slot comes from
-    ///
-    /// `placement.order` is tried first, arena by arena — the pool's arenas lowest in the
-    /// span first — so a mint lands as low as the pool allows rather than wherever the
-    /// lowest arena *index* is, which is unrelated to address. A mint left to index order
-    /// can land in the very arena the same pass is draining, and keep it alive.
-    ///
-    /// No slot in `placement.avoid` is ever returned: those are this pass's planned record
-    /// sources. One is on the free list only if its record died after the census, and a
-    /// mint written there would land in ground the pass has declared it is reading.
-    #[allow(dead_code)] // the only caller is `compact_mint`, which is cuda-gated
-    pub(in super::super) fn try_alloc_record_slot(
-        &self,
-        key: ArenaKey,
-        placement: &mut RecordPlacement,
-    ) -> Option<ChunkGid> {
-        let RecordPlacement {
-            order,
-            avoid,
-            used_up,
-            passed_over,
-        } = placement;
-        // **Held, not dropped, until a materialised one is found.** The pool can hold a
-        // registration whose storage was never materialised, and a record in one has no
-        // address — but dropping such a gid returns the slot to the head of the same free
-        // list, so the next call pops it again and declines again. One unmaterialised
-        // registration would turn *every* remaining mint in the pass into a decline while
-        // the reservation reported success, because `reserve_record_slots` counts that
-        // arena's capacity as available.
-        //
-        // Holding the rejects keeps them out of the way of this claim and every later one
-        // (`RecordPlacement::passed_over`), until the pass has minted its last: it is
-        // inside the arena window, so nothing else is claiming, and a registration that is
-        // unmaterialised now will still be unmaterialised on the next mint.
-        //
-        // A planned source is held the same way, for the same reason: dropped, it would be
-        // popped again by the next claim.
-        let usable = |gid: &ChunkGid| {
-            !avoid.contains(&(gid.arena_idx(), gid.chunk_idx() as u32))
-                && self
-                    .inner
-                    .storage
-                    .read(|s| s.has_arena(gid.arena_idx()))
-                    .unwrap_or(false)
-        };
-        while let Some(&arena) = order.get(*used_up) {
-            while let Some(gid) = self.inner.pool.allocate_from_arena(key, arena) {
-                if usable(&gid) {
-                    return Some(gid);
-                }
-                passed_over.push(gid);
-            }
-            *used_up += 1;
-        }
-        // Arenas the order does not know of, any the pool registered after it was taken,
-        // and what was freed since in the ones it does.
-        while let Some(gid) = self.inner.pool.allocate_for(key) {
-            if usable(&gid) {
-                return Some(gid);
-            }
-            passed_over.push(gid);
-        }
-        None
-    }
-
-    /// The pool's arena indices, lowest in the span first — the order a mint fills them
-    /// in. Arenas with no region (host arenas) have no position and are left out.
-    #[allow(dead_code)] // the only caller is `compact_mint`, which is cuda-gated
-    pub(in super::super) fn arenas_by_rank(&self, key: ArenaKey) -> Vec<usize> {
-        let load = self.inner.pool.pool_arena_load(key);
-        let mut ranked: Vec<(usize, usize)> = self
-            .inner
-            .storage
-            .read(|s| {
-                let arenas = s.arenas();
-                load.iter()
-                    .filter_map(|(idx, _, _)| {
-                        arenas
-                            .get(idx)
-                            .and_then(|a| a.region_rank())
-                            .map(|r| (r, *idx))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        ranked.sort_unstable();
-        ranked.into_iter().map(|(_, idx)| idx).collect()
-    }
-
-    /// Make sure the record pool for `key` can satisfy `want` claims without creating an
-    /// arena, and answer how many arenas that took.
-    ///
-    /// **Called before the sweep, which is the only safe place to create one.** See
-    /// [`Self::try_alloc_record_slot`] for what goes wrong if an arena is created or
-    /// released while holders are half-rewritten.
-    ///
-    /// Every arena it creates is noted in `fresh`, which keeps the empty sweep off it
-    /// until the pass ends and then releases any the mints never reached. See
-    /// [`FreshArenas`].
-    #[allow(dead_code)] // the only caller is `compact_mint`, which is cuda-gated
-    pub(in super::super) fn reserve_record_slots(
-        &self,
-        key: ArenaKey,
-        want: usize,
-        fresh: &mut FreshArenas<'_>,
-    ) -> Result<usize> {
-        let free = |b: &Self| -> usize {
-            b.inner
-                .pool
-                .pool_arena_load(key)
-                .iter()
-                .map(|&(_, capacity, live)| capacity.saturating_sub(live))
-                .sum()
-        };
-        let mut created = 0usize;
-        // Each turn either adds an arena's worth of free slots or gives up, so this
-        // terminates on the free count alone. A refused region is not an error: it says
-        // the KV side is full, and the caller then mints fewer records — recorded as
-        // `records_declined` — rather than failing a pass that has published nothing.
-        //
-        // **And a claim is only taken while a hole exists below the frontier.** The region
-        // free list is lowest-index-first, so with holes a fresh arena lands *under* the
-        // frontier and costs nothing; with none it lands above and raises the very number
-        // the pass exists to lower. `provision_low_arenas` stops for the same reason,
-        // and this is the same trade: declining a mint costs one chunk's reclaim, raising
-        // the frontier costs the weight side a region.
-        while free(self) < want && self.has_region_hole() {
-            if fresh.claim(&self.inner, key).is_err() {
-                break;
-            }
-            created += 1;
-        }
-        Ok(created)
-    }
-
-    /// Write a batch of already-claimed records' bytes with one launch.
-    ///
-    /// The seal path reaches the same kernel through [`Self::build_meta_records`], which
-    /// claims the slots itself; a compaction has already claimed them during its holder
-    /// sweep and only needs the fill.
-    #[allow(dead_code)] // the only caller is `compact_mint`, which is cuda-gated
-    pub(in super::super) fn fill_record_batch(
-        &self,
-        handles: &[super::super::meta_pool::MetaGid],
-        srcs: &[super::super::meta_pool::ChunkRecordSrc<'_>],
-        arena_info: &[ResolvedArenaInfo],
-        layout: RecordLayout,
-    ) -> Result<()> {
-        self.fill_records_on_device(
-            handles,
-            srcs,
-            arena_info,
-            layout.n_kv_head,
-            layout.head_dim,
-            layout.n_palette,
-        )
-    }
-
-    /// Read every freshly filled record back and compare it against what
-    /// [`serialize_kv_heads`](super::meta_pool::serialize_kv_heads) would have written.
-    ///
-    /// The fill kernel is held against that serializer byte-for-byte by unit test over six
-    /// geometries; this asserts the same thing for a compaction's batch, against the live
-    /// arena table and real relocated chunks. It exists to tell a **wrong record** apart
-    /// from a **wrong reader of a right record**, which no other check here can do.
-    ///
-    /// One synchronous readback per record, so it is behind the harness and never in a
-    /// production pass.
-    #[cfg(all(feature = "cuda", feature = "tensor-assert"))]
-    pub(in super::super) fn verify_minted_records(
-        &self,
-        handles: &[super::super::meta_pool::MetaGid],
-        srcs: &[super::super::meta_pool::ChunkRecordSrc<'_>],
-        arena_info: &[ResolvedArenaInfo],
-        layout: RecordLayout,
-    ) -> Result<()> {
-        let mut want = vec![0u8; layout.record_bytes];
-        for (i, (h, src)) in handles.iter().zip(srcs).enumerate() {
-            if h.device_addr() == 0 {
-                continue;
-            }
-            want.fill(0);
-            super::super::meta_pool::serialize_kv_heads(
-                &mut want,
-                src,
-                layout.n_kv_head,
-                layout.head_dim,
-                layout.n_palette,
-                arena_info,
-            );
-            let Some(got) = self.read_record(h.device_addr(), layout.record_bytes) else {
-                continue;
-            };
-            if got != want {
-                let at = got.iter().zip(&want).position(|(a, b)| a != b).unwrap_or(0);
-                candle::bail!(
-                    "compaction minted record {i} of {} at {:#x} and the device bytes \
-                     differ from the serializer's at byte {at} (device {:#04x}, expected \
-                     {:#04x}). Every kernel reaches this chunk's K/V through these words, \
-                     so a wrong one reads another chunk's bands — finite, plausibly shaped \
-                     and wrong, with nothing to fault.",
-                    handles.len(),
-                    h.device_addr(),
-                    got[at],
-                    want[at],
-                )
-            }
-        }
-        Ok(())
     }
 
     /// The record arena key and geometry this backing's records are built at, with the
@@ -274,8 +39,8 @@ impl ChunkedKvBacking {
     /// unrelated failures everywhere.
     ///
     /// One function because both the seal path ([`Self::build_meta_records`]) and a
-    /// compaction's mint ([`super::compact_mint::RecordMint`]) ask the same question, and
-    /// two copies of these guards would be two opinions about what a record is.
+    /// compaction's rewrite of the addresses records hold ask the same question, and two
+    /// copies of these guards would be two opinions about what a record is.
     pub(in super::super) fn record_layout(&self) -> Result<RecordLayout> {
         let n_kv_head = self.inner.n_kv_head;
         let head_dim = self.inner.head_dim;
@@ -330,10 +95,6 @@ impl ChunkedKvBacking {
     /// chunks). Each handle is stored on the `SealedChunk`/`ChunkWindow` and
     /// shared by every slot that references the chunk, and each holds a clone of the
     /// gids its pointer words name — see [`MetaGid`](super::meta_pool::MetaGid).
-    ///
-    /// A compaction does not come through here: it mints a record for an *existing*
-    /// chunk whose slots it has already claimed, which is
-    /// [`super::compact_mint::RecordMint`].
     #[allow(dead_code)] // callers are cuda-gated; a pure-CPU build sees none
     pub(crate) fn build_meta_records(
         &self,
@@ -381,17 +142,12 @@ impl ChunkedKvBacking {
         // serialization and no record bytes over the bus. See §8 of
         // `docs/vram_span_partition.md` and `fill_records_on_device`.
         self.fill_records_on_device(&handles, chunks, arena_info, n_kv_head, head_dim, n_palette)?;
-        // **A filled record is write-once, and that is enforced by nothing having a
-        // reason to write one** — not by `readonly_regions`, which was tried here and
-        // does not fit. Its only release is `release_below(base)`, a whole-span clear at
-        // the weight boundary; a record slot frees and is reissued constantly, so a
-        // per-record declaration would go stale on the first free and then name the
-        // slot's next legitimate tenant as a violator. That is the harness's own second
-        // danger — a stale declaration blames an innocent allocation — and a guard that
-        // cries wolf is worse here than no guard, because this is the instrument the
-        // compaction work is validated with. What stands in its place is that the only
-        // code that ever rewrote a record has been deleted, and the design note on
-        // `compact_backings` says why nothing should write one again.
+        // **A filled record is written again by one thing only**: a compaction that moves
+        // a band it names (`compact::follow`), with the device drained. `readonly_regions`
+        // does not fit to hold that: its only release is `release_below(base)`, a
+        // whole-span clear at the weight boundary, and a record slot frees and is reissued
+        // constantly, so a per-record declaration would go stale on the first free and
+        // then name the slot's next legitimate tenant as a violator.
         Ok(handles.into_iter().map(Some).collect())
     }
 
@@ -616,10 +372,10 @@ impl ChunkedKvBacking {
 
     /// Absolute device address of the record slot `gid` names.
     ///
-    /// **Stable for the handle's life**, which every paged kernel depends on: this
-    /// value is written raw into each slice header's `kvheads_ptr` word and
-    /// dereferenced by `reinterpret_cast` with no indirection. Resolved once, at
-    /// allocation, and cached on the handle — nothing may relocate a held record.
+    /// This value is written raw into each slice header's `kvheads_ptr` word and
+    /// dereferenced by `reinterpret_cast` with no indirection. Resolved at allocation and
+    /// kept by the record's piece, which a compaction that moves the record writes anew
+    /// ([`MetaGid::device_addr`](super::super::meta_pool::MetaGid::device_addr)).
     /// **The stride comes from the arena the slot is actually in, never from the key the
     /// caller asked for.** `alloc_chunk_for_key` may promote: when no region can be
     /// claimed, `stamp_region_promoting` walks the size-class ladder building *band*

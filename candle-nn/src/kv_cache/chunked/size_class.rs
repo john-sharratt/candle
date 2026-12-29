@@ -392,20 +392,17 @@ mod tests {
         }
     }
 
-    /// **The u16 recycle-link invariant.** `ArenaRefcounts.counts` is
-    /// `Vec<AtomicU16>`, and a free slot's word holds the recycle-stack link —
-    /// which may be the empty-stack sentinel `chunks_per_region` itself. So the
-    /// bound is `<= 65_535`, not `< 65_536`: `Q0_M4` at exactly 65,536 chunks
-    /// made the sentinel wrap to 0 and alias slot 0. The 320 B minimum caps every class at 52,428.
+    /// **Every slot of a region has a place of its own**: a place is
+    /// `arena * GID_STRIDE + slot`, so a class of more slots than the stride would
+    /// name the next arena's. The 320 B minimum caps every class at 52,428.
     #[test]
-    fn every_class_fits_u16_recycle_links() {
+    fn every_classes_slots_fit_the_gid_stride() {
         for class in SizeClass::all() {
             let chunks = class.chunks_per_region();
             assert!(
-                chunks <= u16::MAX as usize,
-                "class {} B yields {chunks} chunks/region, past the u16 link bound {}",
+                chunks <= GID_STRIDE,
+                "class {} B yields {chunks} chunks/region, past the stride {GID_STRIDE}",
                 class.bytes(),
-                u16::MAX
             );
         }
     }

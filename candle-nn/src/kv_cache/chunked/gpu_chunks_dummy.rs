@@ -86,6 +86,11 @@ impl GpuChunks {
         false
     }
 
+    /// The stub holds no header.
+    pub(crate) fn names_ground_of(&self, _idx: usize, _chunk: &ChunkWindow) -> bool {
+        false
+    }
+
     /// The stub holds no pins.
     pub(crate) fn pins_alloc(&self, _idx: usize, _gids: &HeadGids) -> bool {
         false

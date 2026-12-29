@@ -648,114 +648,22 @@ impl Scheduler {
         let Some((shape, FrontierPass::Kv)) = goal.pass(self) else {
             return Some(PackPass::default());
         };
-        // Free first what other threads let go of: a chunk freed while the pass
-        // relocates would leave its slot neither where the pass found it nor
-        // where it put it.
+        // Free first what other threads let go of, so the pass moves none of it.
         drain_reclaimed();
-        // **The outstanding gap is a holder the sweep does not reach**, so it
-        // is caught up first, and the pass refuses while one stands
-        // (`compact_backings`, `docs/kv_quantize_in_the_gap.md` §3.2). Its
-        // lease owns slots no other holder names, and its jobs name native
-        // bands by gid: a pass that relocated them would leave the lease
-        // holding the old slots and the copies named by nobody — on WhiteWorld
-        // (2026-11-28, tight pools, `retried=120`) 218 of 401 relocated slots
-        // came back unwitnessed. The pass synchronises the device anyway, so
-        // waiting out a gap of a few milliseconds costs it next to nothing,
-        // and the lease is back in the pools before the census counts them.
-        // The deferred blocks the catch-up keeps hold no band.
+        // **The outstanding gap was launched with addresses**, so it is caught up
+        // first, and the pass refuses while one stands (`compact_backings`,
+        // `docs/kv_quantize_in_the_gap.md` §3.2). The pass synchronises the device
+        // anyway, so waiting out a gap of a few milliseconds costs it next to
+        // nothing, and the lease is back in the pools before the census counts them.
         self.catch_up_outstanding_gap();
 
-        // **Every registered conversation, not one.** Conversations in a workspace
-        // share a substrate, so sweeping one sweeps all its residences — but the
-        // scheduler can host conversations on more than one substrate, and a
-        // workspace left out keeps residences naming vacated slots. Sweeping them all
-        // is safe because a pass is idempotent under one `Sweep`: after a rewrite the
-        // residence holds NEW gids and the map is keyed on the old ones, so a second
-        // visit matches nothing.
-        let substrates = self.distinct_substrates();
-        let mut swept = 0usize;
-        // **The projection caches are holders too.** Taken out for the duration so
-        // the closure can rewrite them while `self.session` is borrowed — two
-        // disjoint fields of `self`, which the borrow checker cannot split across a
-        // method call on one of them — and put back below whatever the pass returns.
-        //
-        // Without this they kept naming the slots a pass had vacated: a cached glue
-        // island or a pending user part is Arc-injected into a slot by a later
-        // projection instead of being recomputed, so the stale K/V is read as if it
-        // were the span's own. That is the incomplete holder set the pass's
-        // completeness check found — 129 of 6767 relocated slots named by nobody it
-        // reached — and the reason a compaction could poison a sequence that was not
-        // even resident when it ran.
-        let mut projections = std::mem::take(&mut self.slot_projection_state);
-        // **So are the described slots' captures**, held past their seals for
-        // transplants (`transplant.rs`) — taken out and put back the same way.
-        let mut captures = std::mem::take(&mut self.captures);
-        // And the heads placed sections are read under (`section_heads`).
-        let mut heads = std::mem::take(&mut self.section_heads);
-        // A detached tenant's substrate, out of the attached set but still
-        // holding its resident KV until its last handle goes — held alive for
-        // the pass and let go after it (`Detached::alive`).
-        let detached = self.detached.alive();
-        // The closure receives the pass's OWN `Sweep`, already carrying whatever the
-        // backings rewrote. Sharing it is what makes an allocation held by both a
-        // block table and a residence come back as one replacement.
-        // The substrates no live slot is bound to — on a shared engine, the tenant
-        // between conversations — timed apart, so the cost of walking them reads
-        // beside the pass it is part of.
-        let idle: Vec<bool> = substrates
-            .iter()
-            .map(|s| {
-                !self
-                    .slot_conversations
-                    .values()
-                    .any(|c| c.same_substrate(s))
-            })
-            .collect();
-        let mut idle_us = 0u128;
-        // The sweep's holders by kind, so a slow sweep names the one it was
-        // spent on; the backings' own block tables are the rest of `sweep_us`.
-        let (mut substrates_us, mut projections_us, mut detached_us, mut reclaimed_us) =
-            (0u128, 0u128, 0u128, 0u128);
+        // Whatever else holds a gid — the residences, the projection caches, the
+        // captures, a detached tenant — names pieces, and follows by itself
+        // (`docs/kv_fixed_names.md`).
         let outcome = {
             let _g = super::super::profile::span("compact:kv");
-            self.session.compact_kv(goal.budget(), &mut |sweep| {
-                for (s, idle) in substrates.iter().zip(&idle) {
-                    let t = std::time::Instant::now();
-                    swept += s.rewrite_for_compaction(sweep)?;
-                    let us = t.elapsed().as_micros();
-                    substrates_us += us;
-                    if *idle {
-                        idle_us += us;
-                    }
-                }
-                let t = std::time::Instant::now();
-                for state in projections.values_mut() {
-                    swept += state.rewrite_for_compaction(sweep)?;
-                }
-                for capture in captures.values_mut() {
-                    swept += capture.rewrite_for_compaction(sweep)?;
-                }
-                swept += heads.rewrite_for_compaction(sweep)?;
-                projections_us += t.elapsed().as_micros();
-                let t = std::time::Instant::now();
-                for substrate in &detached {
-                    swept += substrate.rewrite_for_compaction(sweep)?;
-                }
-                detached_us += t.elapsed().as_micros();
-                // Last, so a hot copy any thread let go of while the residences
-                // were walked is still named by the sweep.
-                let t = std::time::Instant::now();
-                swept += rewrite_reclaimed(sweep)?;
-                reclaimed_us += t.elapsed().as_micros();
-                Ok(())
-            })
+            self.session.compact_kv(goal.budget())
         };
-        // The pass is over: a detached substrate whose last handle went while it
-        // ran is freed here, outside it.
-        drop(detached);
-        self.slot_projection_state = projections;
-        self.captures = captures;
-        self.section_heads = heads;
         // **The interval is stamped by a pass that ran, never by one that was
         // refused.** `MIN_INTERVAL` exists to bound the census, and a contended pass
         // pays no census — it refuses on a `try_` acquisition and returns. Stamping
@@ -793,55 +701,46 @@ impl Scheduler {
                 },
             );
             let t = report.timings;
-            // A sweep long enough to be felt, by holder — one short line, so a
-            // log reader shows it whole.
-            if t.sweep >= SLOW_SWEEP {
-                let ms = |us: u128| us / 1000;
+            let stages = [
+                t.quiesce, t.plan, t.claim, t.copy, t.barrier, t.publish, t.mark, t.release,
+            ];
+            // A pass long enough to be felt, by stage — one short line, so a log
+            // reader shows it whole. Without the quiesce, which is other work's.
+            let took: Duration = t.whole + stages[1..].iter().sum::<Duration>();
+            if took >= SLOW_PASS {
                 tracing::info!(
                     target: "candle_conversation::scheduler::compaction",
-                    "compaction sweep split sweep_ms={} substrates_ms={} projections_ms={} \
-                     detached_ms={} reclaimed_ms={} backings_ms={} mint_ms={} minted={} \
-                     moves={} allocations={} residences={swept}",
-                    t.sweep.as_millis(),
-                    ms(substrates_us),
-                    ms(projections_us),
-                    ms(detached_us),
-                    ms(reclaimed_us),
-                    ms(t.sweep.as_micros().saturating_sub(
-                        substrates_us + projections_us + detached_us + reclaimed_us
-                    )),
-                    report.mint_us / 1000,
-                    report.records_minted,
+                    "slow compaction pass took_ms={} whole_ms={} plan_ms={} claim_ms={} \
+                     copy_ms={} barrier_ms={} publish_ms={} mark_ms={} release_ms={} moves={} \
+                     records={} arenas={}",
+                    took.as_millis(),
+                    t.whole.as_millis(),
+                    t.plan.as_millis(),
+                    t.claim.as_millis(),
+                    t.copy.as_millis(),
+                    t.barrier.as_millis(),
+                    t.publish.as_millis(),
+                    t.mark.as_millis(),
+                    t.release.as_millis(),
                     report.moves,
-                    report.allocations_rewritten,
+                    report.records_moved,
+                    report.arenas_moved,
                 );
             }
             self.wave_stats
                 .compaction_split
                 .kv_lowered(report.frontier_before, report.frontier_after);
-            self.wave_stats.compaction_split.kv_stage(
-                [
-                    t.quiesce,
-                    t.plan,
-                    t.claim,
-                    t.copy,
-                    t.barrier,
-                    t.sweep,
-                    t.mint,
-                    t.invalidate,
-                    t.publish,
-                ],
-                report.moves,
-            );
+            self.wave_stats
+                .compaction_split
+                .kv_stage(stages, report.moves);
             super::super::profile::record("compact:quiesce", t.quiesce);
             super::super::profile::record("compact:plan", t.plan);
             super::super::profile::record("compact:claim", t.claim);
             super::super::profile::record("compact:copy", t.copy);
             super::super::profile::record("compact:barrier", t.barrier);
-            super::super::profile::record("compact:sweep", t.sweep);
-            super::super::profile::record("compact:mint", t.mint);
-            super::super::profile::record("compact:invalidate", t.invalidate);
             super::super::profile::record("compact:publish", t.publish);
+            super::super::profile::record("compact:mark", t.mark);
+            super::super::profile::record("compact:release", t.release);
         }
         let pass = match &outcome {
             Ok(r) => {
@@ -874,25 +773,14 @@ impl Scheduler {
                     arenas_moved = report.arenas_moved,
                     whole_us = report.timings.whole.as_micros(),
                     moves = report.moves,
-                    allocations = report.allocations_rewritten,
-                    // Fresh records for the relocated chunks, one batched launch. Lower
-                    // than `allocations` by however many were writer windows, which carry
-                    // no record and are addressed from their gids.
-                    minted = report.records_minted,
-                    // Non-zero means the up-front reservation under-provisioned and those
-                    // chunks' sources were not reclaimed. Correct, but degrading.
-                    records_declined = report.records_declined,
-                    record_arenas_reserved = report.record_arenas_reserved,
                     // Arenas created ahead of demand; the unused ones, which the pass
                     // hands back itself, are among `arenas_released`.
                     fresh_arenas = report.fresh_arenas,
-                    // `KvHead` records copied lower (included in `moves`), and the
-                    // copies no holder took — expected where the chunk was minted anew.
+                    // `KvHead` records copied lower (included in `moves`).
                     records_moved = report.records_moved,
-                    records_unfollowed = report.records_unfollowed,
-                    // The pass's downstream cost: each cleared buffer is a host
-                    // re-serialisation and an upload on its slot's next sync.
-                    buffers_cleared = report.decode_buffers_cleared,
+                    // The pass's downstream cost: each marked slot serialises its
+                    // marked entries again at its next sync.
+                    slots_marked = report.decode_slots_marked,
                     arenas_released = report.arenas_released,
                     frontier_before = report.frontier_before,
                     frontier_after = report.frontier_after,
@@ -901,7 +789,6 @@ impl Scheduler {
                     top_arena = ?report.top_arena,
                     reclaimed_mib =
                         report.regions_reclaimed() * (candle_nn::kv_cache::REGION_BYTES >> 20),
-                    substrate_sequences = swept,
                     clipped = report.clipped,
                     plan_capped = report.plan_capped,
                     // **What the pass waited for, beside what it did.** The pre-plan
@@ -928,25 +815,14 @@ impl Scheduler {
                     pools_ranked = report.pools_ranked,
                     first_source_rank = ?report.first_source_rank,
                     claim_us = report.timings.claim.as_micros(),
-                    // The host walk over every slot's decode-buffer pins, outside the
-                    // budget like the quiesce. Named because it scales with slots ×
-                    // chunks × layers, not with what the pass moved.
-                    invalidate_us = report.timings.invalidate.as_micros(),
-                    // Rewriting every holder, and of that the substrates no live
-                    // slot is bound to.
-                    sweep_us = report.timings.sweep.as_micros(),
-                    idle_substrates_us = idle_us,
-                    substrates_us,
-                    projections_us,
-                    detached_us,
-                    reclaimed_us,
-                    // **The figure that says whether the pass was complete.** A relocated
-                    // slot no holder the sweep reached names: its claim is wasted, its
-                    // source is not reclaimed, and because nothing names it the census
-                    // will plan it again next pass. Not a correctness problem — every
-                    // party naming a slot keeps it alive — but the holder list is
-                    // maintained by hand and this is how a missing one shows up.
-                    unwitnessed = report.unwitnessed,
+                    // The copies and the records' rewrite, launched and waited for.
+                    copy_us = report.timings.copy.as_micros(),
+                    barrier_us = report.timings.barrier.as_micros(),
+                    publish_us = report.timings.publish.as_micros(),
+                    // The host walk over every slot's blocks, outside the budget like the
+                    // quiesce. Named because it scales with slots × chunks × layers, not
+                    // with what the pass moved.
+                    mark_us = report.timings.mark.as_micros(),
                     // Read/write collisions declined before the launch. Non-zero is
                     // the guard working: a collision suffered corrupts a chunk
                     // silently, and this is the only line that says it was there.

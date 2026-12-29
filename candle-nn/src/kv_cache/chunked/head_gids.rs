@@ -106,28 +106,13 @@ impl HeadGids {
         &self.0
     }
 
-    /// Identity of the underlying allocation, for memoising a rewrite.
-    ///
-    /// A compaction rewrites gids across every holder in the process, and holders
-    /// share these allocations rather than cloning the gids inside them — a
-    /// `HeadGids::clone` is one `Arc` bump. So a sweep keyed on this rewrites each
-    /// allocation **once** and installs the same replacement everywhere it was
-    /// held, which is both O(allocations) rather than O(holders) and the only way
-    /// to guarantee two holders of one allocation cannot end up disagreeing.
-    ///
-    /// Stable only while the `Arc` is alive, which is exactly the life of the
-    /// sweep that uses it. Never persist it.
-    #[inline]
-    pub fn alloc_id(&self) -> usize {
-        Arc::as_ptr(&self.0) as usize
-    }
-
     /// Whether both handles name the same allocation — the same gids, not
     /// merely equal ones.
     ///
     /// A holder that pins a chunk's gids to keep its arena alive asks this to
     /// find out whether a chunk it already pinned has been re-gid'd, which is
-    /// a pointer compare rather than a walk of the slots.
+    /// a pointer compare rather than a walk of the slots. It says nothing of where
+    /// they stand: a compaction moves what they name and leaves them as they are.
     #[inline]
     pub fn is_same_alloc(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)

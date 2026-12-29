@@ -349,7 +349,7 @@ low, and `weight_floor` can sit as far left as possible — **making the weight 
 and so expert residency, as large as it can be.**
 
 The code is `candle-nn/src/kv_cache/chunked/compact_plan.rs` (what to move),
-`compact_map/` (who holds the old identities), `compact/pass.rs` (the pass), and
+`gid_pool/piece.rs` (where each piece stands), `compact/pass.rs` (the pass), and
 `scheduler/prefill/pack_pools.rs::compact_kv_if_fragmented` (when). The harness that specified
 it, and still gates it, is `candle-conversation/examples/kv_fragmentation.rs`.
 
@@ -508,68 +508,32 @@ it, and still gates it, is `candle-conversation/examples/kv_fragmentation.rs`.
   trait's no-op, Flash-Next's zone could regrow only at the head of its next forward,
   and from one 128K Strata run to the next it stayed down at 24,914 → 23,430 → 21,953
   slots.
-- **Every holder of a relocated identity is rewritten, structurally.** A chunk's gid
-  *is* its location, so moving bytes changes identity. The holders span three crates
-  — the backings' block tables, the substrate's residences, the projection caches —
-  and `compact/pass.rs` enumerates them and refuses the pass if any sweep fails. It does
-  not try to *discover* holders from a gid: there is no reverse index, and the
-  refcount cannot stand in for one, because `HeadGids` is `Arc<Vec<ChunkGid>>` with a
-  derived `Clone` and every sharing path shares the allocation. A prior branch tried
-  that and corrupted conversations.
-- **The device records are NOT rewritten, and a record owns the bands it names.** A
-  chunk's location is recorded twice — in the gid, which refcounts the slot, and in the
-  `KvHead` record's band-pointer word, which is what the kernels dereference. The pass
-  rewrites only the first. A record holds a clone of the `HeadGids` its words were
-  serialized from (§8), so it cannot outlive the slots it addresses: they keep a
-  refcount for as long as it lives, still hold the bytes the copy read out of them, and
-  are read correctly through it. A sealed chunk is read through its record and never
-  written; a live writer window has no record and is addressed from its own gids, with
-  its decode buffer invalidated — so the two cannot diverge.
+- **A gid names a piece, not its place, so no holder is rewritten**
+  (`docs/kv_fixed_names.md`). The piece's entry says where it stands (`gid_pool/piece.rs`);
+  a pass writes the entry, and the block tables, the substrate's residences, the caches
+  and every clone on any thread name the new slot from that store on. There is no list of
+  holders to complete and none to miss.
+- **The device records are rewritten in place, on the card** (`compact/follow.rs`,
+  `kv_record_rebase.cu`). A `KvHead` record holds its bands' addresses, and one record is
+  shared by all of a chunk's holders. They name one piece, so one address is right for all
+  of them. One launch walks the record arenas and looks each address up in the sorted table
+  of what moved.
 
-  **It used to rewrite them, and that is what corrupted K/V.** A chunk has exactly one
-  record, shared by every holder of that chunk, so a pass that rewrote some of a chunk's
-  holders and missed others had no correct value for that word: whichever slot it named
-  was kept alive only by the holders naming the same slot, and when those went the rest
-  were still reading through it into re-tenanted ground. Patching to the destination,
-  patching to the source and leaving it alone were all wrong — leaving it alone became
-  right only once the record started holding a refcount. `unwitnessed` is the proof the
-  holder list is incomplete (53–1,240 on two passes of every Flash-Next run), and the
-  `tensor-assert` boundary named the side: zero orphaned gids against 148 orphaned
-  records already present when a pass *began*. A record-arena walk keyed on the address
-  each record held was built and measured — the Flash-Next probe answered 8/8, 5/8, 8/8,
-  5/8 against 8/8 twice with the pass off — and then deleted, because the domain was
-  never the problem.
-- **A relocated chunk is given a freshly MINTED record, and that is what reclaims the
-  ground.** `compact_mint.rs`: one record per rewritten `HeadGids` allocation that had a
-  record, claimed during the sweep (host-only, so the holder installs it in the same visit
-  and the sweep stays one traversal) and written by **one** batched device launch at the
-  end of the pass. Installing it drops the old record; when that was the chunk's last
-  holder, the old record's slot frees and with it the clone of the *old* gids it was
-  holding — the last reference to the source bands — so the source frees and
-  `release_empty_arenas` hands the region back.
+  **The same patching corrupted K/V until 28 September 2026**, when a gid *was* its place:
+  a pass rewrote the holders it knew of, and one it missed went on naming the old slot, so
+  no single value of the record's word was right for both. The Flash-Next probe answered
+  8/8, 5/8, 8/8, 5/8. The defect was never where the record was patched.
+- **What keeps an address of its own is marked.** A slice header holds its record's address
+  as a bare `kvheads_ptr`, and a live writer window's heads stand inline in the slot's
+  decode buffer, which is reused whenever the chunk *count* agrees. So a pass marks, in
+  every live slot, the entries whose record moved or whose inline band did
+  (`SequenceState::mark_moved`), and the next sync serialises those again. A buffer parked
+  between two sequences is known to no pass: it compares the compaction epoch when it is
+  taken up, and checks its headers when that has moved on (`types/decode_table.rs`).
 
-  Leaving the records alone instead is safe but reclaims nothing: measured on the
-  Flash-Next probe, 1.5–1.8 M relocations for 3–11 regions, because a source pinned only by
-  its record is still *occupied*, so the census re-plans it every pass and no holder names
-  the destination. With minting: 566 k moves, 79 regions, efficiency 92%.
-- **Minting moves a RECORD's address, and every cached copy of one must be dropped.** This
-  is the second half of the fix and it is not optional. A band's address is owned — by the
-  record — but a record's own address is cached as a bare `kvheads_ptr` word in every
-  `TokenSlice` header of every slot's decode buffer, and that buffer is reused whenever the
-  chunk *count* agrees, which a compaction never changes. `rewrite_for_compaction` clears
-  the buffer of each slot whose own chunks moved or whose record was followed to a copy.
-  After the holder sweep, every other slot's buffer is checked against what the sweep
-  replaced, using the `ChunkPin`s the buffer holds for each chunk it serialised — one per
-  header, naming its bands and its record — and any buffer naming replaced ground is
-  dropped (`invalidate_decode_buffers_naming`). A buffer naming nothing replaced is exact
-  and is kept. Zero is the expected count: a non-zero one names a slot whose buffer
-  reaches a chunk through something the sweep does not rewrite. The pins keep that ground
-  alive, so it is not a wrong read — the pin must name the record the header names, which
-  is why `update_chunk` replaces a pin when either the bands or the record changed.
-
-  Without it the probe answered 7/8, 5/8, 3/8, 2/8 — a stale `kvheads_ptr` dereferencing a
-  record slot the pool had reissued, which reads another chunk's band pointers and does not
-  fault. With it, 8/8. **And `kv_integrity::report_boundary` could not see any of it**: zero
+  With the headers left stale the probe answered 7/8, 5/8, 3/8, 2/8 — a `kvheads_ptr`
+  dereferencing a record slot the pool had reissued, which reads another chunk's band
+  pointers and does not fault. **And `kv_integrity::report_boundary` could not see any of it**: zero
   orphans and zero content changes on a run that answered 2/8, because nothing was orphaned
   (every reference named a live slot) and the content hash covers only bands that live
   slots' block tables name. The engine probe's story gate is what caught it.
@@ -796,34 +760,14 @@ exactly as a sparse band arena does. The pass ranks the record pool beside the b
 pools, gives it a fresh low arena the same way, plans it with `plan_pool`, and copies
 its moves in the same batched launch as the bands.
 
-What differs is how a holder follows the move, and it is the minting argument again:
+A record is a piece like a band is, so its holders follow it the same way. What is its own:
 
 - **A copy is a correct record.** A record's bytes are band *addresses*, never its own
-  slot, so the bytes at the new slot describe exactly what the old ones did. No fill
-  kernel runs; the copy is byte-exact.
-- **Holders get a new handle; the old one is never touched.** The sweep looks up each
-  holder's `meta` by its slot's raw id and installs a `MetaGid` for the copy carrying the
-  same `bands` clone. A holder the sweep does not reach keeps the old handle, whose slot
-  stays occupied — and whose address stays valid — for as long as it does. Nothing is ever
-  relocated under a handle.
-- **Bands first, then the record.** A chunk whose bands moved in the same pass is given a
-  freshly minted record, and its record's copy is left unused: the copy names the
-  *source* bands. `Sweep::follow_record` skips anything the sweep minted.
-- **Every retired record is held until the sweep ends.** Records are followed by raw id,
-  and a record whose last holder was replaced frees its slot — which a mint in the same
-  sweep can then be handed. A second visit to a holder of that mint would find its raw id
-  in the record map and be given a copy of the old chunk's record. Holding the retired
-  records keeps every raw id the sweep resolves meaning one thing, which is the same fix
-  `Sweep::originals` makes for band gids.
-- **The cached `kvheads_ptr` words are dropped.** A followed record moves the address a
-  slot's decode buffer holds, so the slot counts as moved and its buffer is thrown away;
-  any other buffer still naming a record the sweep retired is caught by the pin check
-  (§6).
-- **Mints land low, and never on a record source.** A mint takes a slot from the record
-  arenas lowest in the span first, rather than by arena index — which is unrelated to
-  address, and would put fresh mints in the very arena the pass is draining. It never
-  takes one of the pass's planned record sources, whose record may have died after the
-  census: that slot is ground the pass has declared it is reading.
+  slot, so the bytes at the new slot describe exactly what the old ones did. When its bands
+  moved in the same pass, the rewrite behind the copy reaches both of its ends.
+- **Its address moves with it.** The piece's entry keeps the record's device address, and
+  the move writes it (`MetaGid::device_addr`).
+- **The cached `kvheads_ptr` words are marked** in every live slot (§6).
 
 ## 9. Tenant arenas: the third arena kind
 

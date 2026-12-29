@@ -46,20 +46,6 @@ impl Conversation {
         self.read().timeline_hot_residences(timeline)
     }
 
-    /// Rewrite every residence's gids through a KV compaction's map — the
-    /// substrate's half of the sweep. See
-    /// [`crate::substrate::Substrate::rewrite_for_compaction`].
-    ///
-    /// Run by the thread compacting the device's KV, inside the window the
-    /// compaction holds chunk locations frozen: a reader on another thread that
-    /// resolves gids to device addresses holds them first
-    /// (`candle_nn::kv_cache::try_hold_chunk_locations`), so it sees every old
-    /// gid or every new one, never a mixture — a mixture is one turn's KV read
-    /// through another turn's addresses.
-    pub fn rewrite_for_compaction(&self, sweep: &mut Sweep<'_>) -> candle::Result<usize> {
-        self.read().rewrite_for_compaction(sweep)
-    }
-
     /// Set one `(timeline, turn)` summary-tree node — in RAM and as a
     /// `TreeMetadata` record, under one identity. Called by the summariser
     /// thread after every atomic tree mutation (§7.2).

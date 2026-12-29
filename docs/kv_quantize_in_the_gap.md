@@ -220,10 +220,9 @@ chooses among them.**
   3 MB for an 8K prompt's prefill gap, a few KB for a decode gap — against the
   hundreds of bytes per band the convert moves. At the next catch-up every slot
   the gap did not install goes back to its pool, so no lease stands between
-  gaps. **No compaction pass runs while a gap is outstanding**: the lease owns
-  slots no other holder names and the gap's jobs hold the native bands they
-  convert, so a pass run under it relocated slots no holder it swept could
-  rewrite (WhiteWorld, 2026-11-28: 218 of 401 unwitnessed). `compact_backings`
+  gaps. **No compaction pass runs while a gap is outstanding**: its launches hold
+  the addresses of the slots they read and write, and a pass moves what stands
+  there (`docs/kv_fixed_names.md` §3). `compact_backings`
   takes the backings' `GapCycle` and refuses with `GapOutstanding` while one
   stands, and every caller waits the gap out and catches it up first — the
   scheduler in `pack_kv_pools` (`catch_up_outstanding_gap`), which every pass
@@ -232,8 +231,8 @@ chooses among them.**
   pass synchronises the device anyway, so the wait is next to free. Between
   gaps the cycle holds no slot at all: a deferred block is kept by where it
   stands — layer, sequence, index, valid window — and its bands are read again
-  from its block table when it leads the next table (`gap/deferred.rs`), so a
-  pass relocates them through the one holder that names them, and a deferred
+  from its block table when it leads the next table (`gap/deferred.rs`), so no
+  address of theirs outlives a pass, and a deferred
   block whose sequence was freed goes with the sequence and is dropped at the
   next gap. Compaction and the empty sweep then
   see every free slot, the next lease is

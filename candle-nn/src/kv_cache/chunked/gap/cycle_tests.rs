@@ -7,12 +7,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use candle::cuda_backend::cudarc::driver::result::memcpy_dtod_async;
+use candle::cuda_backend::cudarc::driver::result::{memcpy_dtod_async, memcpy_htod_async};
 use candle::DType;
 
 use super::super::bump_arena::enter_arena_window;
 use super::super::compress::band_ptr;
 use super::super::compression_policy::CompressionPolicy;
+use super::super::gid_pool::ChunkGid;
 use super::super::head_gids::HeadGids;
 use super::cycle::{GapCycle, GapSeq};
 use super::demand::GapKind;
@@ -152,8 +153,7 @@ fn nothing_is_taken_while_a_gap_is_outstanding() {
     assert_eq!(cursor, 1, "only the first gap's block was taken");
 }
 
-/// A block whose native bands are relocated while its gap runs — what a
-/// compaction does — is not installed from the bytes the gap read: it is
+/// A block given other native bands while its gap runs is not installed from the bytes the gap read: it is
 /// re-queued with the bands it holds now and quantized by the next gap.
 #[test]
 fn a_block_relocated_under_its_gap_is_quantized_afresh() {
@@ -353,29 +353,96 @@ fn an_arena_moved_whole_keeps_its_gids_and_its_records_follow() {
     );
 }
 
-/// A pass over `l`'s pools, its holders these backings alone, and what it
-/// answered.
-fn pass(l: &Live, cycle: &GapCycle) -> Result<CompactionReport, CompactionRefused> {
-    compact_backings(
-        &l.layers,
-        Some(cycle),
-        Duration::from_millis(80),
-        &mut |_| Ok(()),
-    )
+/// Where each of `gids` stands on the device.
+fn stands(l: &Live, gids: &[ChunkGid]) -> Vec<u64> {
+    l.layers[0]
+        .inner
+        .storage
+        .read(|s| {
+            gids.iter()
+                .map(|g| band_ptr(s, g, "test").unwrap())
+                .collect()
+        })
+        .unwrap()
 }
 
-/// A pass that ran relocated nothing it could not name; a refusal is not the
-/// gap's.
-fn assert_witnessed(outcome: Result<CompactionReport, CompactionRefused>) {
-    match outcome {
-        Ok(report) => assert_eq!(report.unwitnessed, 0, "{report:?}"),
-        Err(e) => assert_ne!(e, CompactionRefused::GapOutstanding),
+/// **Slots moved one by one are followed by every holder, told or not, and by every
+/// record.** This is the corruption of September 2026 as a test: a clone of each band
+/// is held where no pass is told of it, the sequence's slots are packed into the ground
+/// another backing left, and everything the pass vacated is claimed again and zeroed.
+/// The clones, the block tables and the records must all name one place, and the bytes
+/// there must be today's. With the records patched in place and each gid its own slot,
+/// a clone went on naming ground that was then another chunk's.
+#[test]
+fn a_slot_moved_alone_is_followed_by_holders_no_pass_is_told_of() {
+    let policy = CompressionPolicy::new(5);
+    let Some(mut l) = live(&policy) else {
+        return;
+    };
+    let mut cycle = GapCycle::new(&l.layers, 1024, None).unwrap();
+    run_until_quiet(&mut cycle, &l, &policy);
+    l.device.synchronize().unwrap();
+    let untold: Vec<ChunkGid> = l
+        .layers
+        .iter()
+        .flat_map(|b| {
+            let state = b.state.read().unwrap();
+            let seq = state.sequences[l.slot].as_ref().unwrap();
+            (0..3)
+                .flat_map(|blk| seq.chunks_slice()[blk].gids.as_slice().to_vec())
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let before = names_and_addresses(&l);
+    l.reference.clear();
+    l.layers[0].release_empty_arenas().unwrap();
+
+    let report = pass(&l, &cycle).unwrap();
+    assert_eq!(report.arenas_moved, 0, "sparse arenas are emptied: {report:?}");
+    assert!(report.moves > 0 && report.records_moved > 0, "{report:?}");
+    // Whatever the pass left is claimed and zeroed, as the next tenants would.
+    let next: Vec<ChunkGid> = untold
+        .iter()
+        .flat_map(|g| [g.route_key().unwrap(); 4])
+        .map(|key| l.layers[0].alloc_chunk_for_key(key).unwrap())
+        .collect();
+    let ground = stands(&l, &next);
+    let bytes = vec![0u8; 256];
+    for &at in &ground {
+        // SAFETY: a band slot just claimed, of 320 bytes or more; `bytes` outlives the
+        // copies, which have retired by the wait below.
+        unsafe { memcpy_htod_async(at, &bytes, l.cuda.cuda_stream().cu_stream()).unwrap() };
+    }
+    l.device.synchronize().unwrap();
+
+    let after = names_and_addresses(&l);
+    let names = |v: &[(i64, u64)]| v.iter().map(|&(g, _)| g).collect::<Vec<_>>();
+    let addresses = |v: &[(i64, u64)]| v.iter().map(|&(_, a)| a).collect::<Vec<_>>();
+    assert_ne!(addresses(&before), addresses(&after), "bands moved");
+    assert_eq!(
+        names(&after),
+        untold.iter().map(ChunkGid::raw).collect::<Vec<_>>(),
+        "a holder the pass was not told of names the same slots"
+    );
+    assert_eq!(addresses(&after), stands(&l, &untold), "and so do the records");
+    assert!(ground.iter().all(|a| !addresses(&after).contains(a)));
+    assert_eq!(live_bands(&l, 0..3), l.want, "the bytes came along");
+}
+
+/// A pass over `l`'s pools, and what it answered.
+fn pass(l: &Live, cycle: &GapCycle) -> Result<CompactionReport, CompactionRefused> {
+    compact_backings(&l.layers, Some(cycle), Duration::from_millis(80))
+}
+
+/// A pass ran, or was refused for something other than the gap.
+fn assert_not_the_gaps(outcome: Result<CompactionReport, CompactionRefused>) {
+    if let Err(e) = outcome {
+        assert_ne!(e, CompactionRefused::GapOutstanding);
     }
 }
 
-/// A pass refuses while a gap is outstanding — its lease and its jobs hold
-/// slots no block table names — and runs once the gap is caught up, with
-/// every slot it relocates named by a holder it swept.
+/// A pass refuses while a gap is outstanding — its launches hold the addresses of
+/// the slots they read and write — and runs once the gap is caught up.
 #[test]
 fn a_pass_refuses_while_a_gap_is_outstanding() {
     let policy = CompressionPolicy::new(5);
@@ -396,7 +463,7 @@ fn a_pass_refuses_while_a_gap_is_outstanding() {
     let done = cycle.catch_up(&l.layers).unwrap();
     assert_eq!(done.installed, 3 * LAYERS);
     assert!(!cycle.is_outstanding());
-    assert_witnessed(pass(&l, &cycle));
+    assert_not_the_gaps(pass(&l, &cycle));
 }
 
 /// A deferred block is kept by where it stands and holds none of its bands:
@@ -419,7 +486,7 @@ fn a_deferred_block_holds_no_band_between_gaps() {
             "the block table alone holds the deferred block's bands"
         );
     }
-    assert_witnessed(pass(&l, &cycle));
+    assert_not_the_gaps(pass(&l, &cycle));
 }
 
 /// A deferred block whose sequence is freed before its next gap goes with
@@ -449,7 +516,7 @@ fn a_deferred_block_of_a_freed_sequence_lets_its_slots_go() {
         "this clone alone: the cycle holds none"
     );
     drop(band);
-    assert_witnessed(pass(&l, &cycle));
+    assert_not_the_gaps(pass(&l, &cycle));
     let q = cycle.quantize(&l.layers, &[], GapKind::Prefill).unwrap();
     assert_eq!((q.jobs, q.retried), (0, 0), "the stale retry is dropped");
     assert!(cycle.deferred_at().is_empty());

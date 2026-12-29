@@ -6,8 +6,8 @@
 //! the work would be attributed to the next occupant. A parked fork whose
 //! requester has gone takes no slot. Detaching a substrate frees its slots and only
 //! its slots, and drops its persistence trigger, while an attached substrate with
-//! no live slot is still walked by compaction and eviction so that its resident
-//! K/V is never moved unwitnessed. A new slot starts from its timeline's recurrent
+//! no live slot is still walked by eviction, since its residences hold K/V. A new
+//! slot starts from its timeline's recurrent
 //! state and carried belief, and a resumed one rebuilds its belief from the
 //! selections it recovered, folded in turn order.
 
@@ -259,15 +259,12 @@ impl Scheduler {
     /// any other a live slot is bound to.
     ///
     /// **Attached, not only slotted.** A substrate with no live slot still holds
-    /// resident KV in its residences, and a compaction sweep that skips it moves the
-    /// chunks they name without rewriting them — on a shared engine, every pass run
-    /// while one tenant was between conversations (`unwitnessed` in the sweep's
-    /// report). Visiting it costs one walk of its residences per pass, the cost it
-    /// already pays on any pass where it has a slot open.
+    /// resident KV in its residences: on a shared engine, the tenant between
+    /// conversations.
     ///
     /// Every slot of a workspace registers its own handle on the same substrate, so
     /// a walk over [`Self::slot_conversations`] visits that substrate once per slot.
-    /// A pass over residences — a compaction sweep, a relief eviction — finds nothing
+    /// A pass over residences — a relief eviction — finds nothing
     /// left to do on a second visit, and pays a full walk of every residence to learn
     /// it.
     pub(in super::super) fn distinct_substrates(&self) -> Vec<Conversation> {

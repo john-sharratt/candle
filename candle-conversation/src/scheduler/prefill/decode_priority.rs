@@ -75,8 +75,9 @@ pub(super) fn owes_decode(
 /// it stands in a placed turn's way (`LearnedRates::high_backlog_tokens`).
 pub(super) const STALLED_PROMPT: Duration = Duration::from_secs(30);
 
-/// A compaction sweep this long is logged by holder (`compaction sweep split`).
-pub(super) const SLOW_SWEEP: Duration = Duration::from_millis(50);
+/// A compaction pass whose own work took this long is logged by stage
+/// (`slow compaction pass`).
+pub(super) const SLOW_PASS: Duration = Duration::from_millis(100);
 
 /// `R` for a `High` creep beside a `High` decode — see [`throttle_ratio`]
 /// ([`HIGH_BESIDE_HIGH`]).

@@ -8,6 +8,7 @@
 //!
 //! - `arena_pool`: per-format arenas in placement order, with their capacity bitmap.
 //! - `gid`: the typed reference to one piece.
+//! - `moved`: the pieces a compaction moved, as a set.
 //! - `piece`: the permanent entry of each piece: its place and its references.
 //! - `pool`: the pool of slots by key, with index recycling.
 //! - `refcount`: the lock-free slot table of one arena.
@@ -51,6 +52,7 @@ const TEST_CLASS: SizeClass = SizeClass::at(5);
 
 mod arena_pool;
 mod gid;
+mod moved;
 mod piece;
 mod pool;
 mod refcount;
@@ -71,8 +73,9 @@ mod tests_support;
 mod tests_piece;
 
 use arena_pool::*;
-use piece::{name_all, stand_at, NO_PIECE};
+use piece::{hold_at, name_all, stand_at, NO_PIECE};
 pub use gid::*;
+pub use moved::*;
 pub use pool::*;
 pub use refcount::*;
 pub use stats::*;

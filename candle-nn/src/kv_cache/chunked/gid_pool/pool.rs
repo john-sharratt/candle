@@ -64,9 +64,8 @@ pub(super) fn preallocated_pool_table() -> AHashMap<ArenaKey, ArenaPool> {
     // because a record's slot count comes from its stride
     // (`docs/vram_span_partition.md` §8).
     //
-    // Not per location: records are allocated `Gpu` only, and a record cannot migrate
-    // tiers because its device address is fixed for the handle's life — every slice
-    // header holds it raw. A per-location loop minted twelve CPU pools that nothing
+    // Not per location: records are allocated `Gpu` only, since every slice header
+    // holds one's device address. A per-location loop minted twelve CPU pools that nothing
     // could ever allocate from.
     for stride in RECORD_STRIDES {
         let key = ArenaKey::for_record_stride(ArenaLocation::Gpu, stride);
@@ -365,22 +364,23 @@ impl ChunkGidPool {
         })
     }
 
-    /// Stand the piece at `from` in `slot`, for every gid that names it, and free
-    /// the slot it left ([`stand_at`]). `false` when nothing stands at `from` any
-    /// more; `slot` is then free again.
-    pub fn move_piece(&self, key: ArenaKey, from: i64, mut slot: ClaimedSlot) -> bool {
-        let Some(pool) = self.inner.pools.get(&key) else {
-            return false;
+    /// A reference to the piece that stands at `place` in `key`'s pool, which keeps
+    /// it there until a move of its own. `None` when nothing does.
+    pub fn piece_at(&self, key: ArenaKey, place: i64) -> Option<ChunkGid> {
+        let pool = self.inner.pools.get(&key)?;
+        let (arena, slot) = (place as usize / GID_STRIDE, place as usize % GID_STRIDE);
+        let name = pool.tables.read().unwrap().get(&arena)?.piece_in(slot)?;
+        hold_at(name, place).then(|| ChunkGid::named(name))
+    }
+
+    /// Stand `piece` in `slot`, for every gid that names it, and free the slot it
+    /// left ([`stand_at`]). `address` is `slot`'s on the device.
+    pub fn move_piece(&self, piece: &ChunkGid, mut slot: ClaimedSlot, address: u64) {
+        let Some(name) = piece.name() else {
+            return;
         };
-        let (arena, at) = (from as usize / GID_STRIDE, from as usize % GID_STRIDE);
-        let found = pool
-            .tables
-            .read()
-            .unwrap()
-            .get(&arena)
-            .and_then(|t| t.piece_in(at));
-        slot.taken = found.is_some_and(|name| stand_at(name, from, &slot.table, slot.place));
-        slot.taken
+        slot.taken = true;
+        stand_at(name, &slot.table, slot.place, address);
     }
 
     /// Per-arena occupancy for one pool — the gid-pool half of a compaction

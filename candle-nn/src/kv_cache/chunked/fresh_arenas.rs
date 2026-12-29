@@ -6,22 +6,17 @@
 //! `ChunkGidPool::finish_creation`), or as soon as it is built
 //! (`BackingInner::claim_fresh_region_then`) — so an arena nothing used is reclaimable.
 //! A compaction pass is the one creator that needs an *empty* arena to survive: the low
-//! arenas it provisions for each pool and the record arenas it reserves for minting are
-//! made before anything lands in them, and a sweep that took one before the pass was done
-//! would free an `arena_idx` the pass's plan names as a destination — or, mid-holder-sweep,
-//! one that holders the sweep has not reached could come to resolve against once it is
-//! re-tenanted.
+//! arenas it provisions for each pool are made before anything lands in them, and an
+//! empty sweep that took one before the pass was done would free an `arena_idx` the
+//! pass's plan names as a destination.
 //!
 //! [`FreshArenas`] protects every arena the pass creates (`ChunkGidPool::protect_arena`,
 //! the same exclusion the writer arenas carry) and releases the ones left empty itself,
 //! at two points:
 //!
 //! - **After the claims** ([`FreshArenas::release_unused`]). A low arena the plan put
-//!   nothing in is known to be unused once the destinations are claimed, and before the
-//!   holder sweep nothing names an empty arena, so it goes back at once. That returns its
-//!   hole in time for the record reservation, which provisions only while a hole exists
-//!   below the frontier — without it the per-pool arenas could use every hole and leave
-//!   the mints nowhere to land.
+//!   nothing in is known to be unused once the destinations are claimed, so it goes back
+//!   at once.
 //! - **When the pass ends**, on every exit — [`FreshArenas::finish`] on success, which
 //!   also reports the count, and `Drop` on a refusal or fault. Whatever the pass created
 //!   and left empty is released then, and every protection it added is lifted. A pass
@@ -36,7 +31,7 @@
 //! to recreate — and until it is handed back it is ground the wave transient tier cannot
 //! stand on.
 
-// The creators are the compaction pass and the record reservation, both CUDA-only.
+// The creator is the compaction pass, which is CUDA-only.
 #![cfg_attr(not(feature = "cuda"), allow(dead_code))]
 
 use candle::Result;
@@ -101,9 +96,8 @@ impl<'p> FreshArenas<'p> {
     /// Release every held arena nothing has landed in, and stop holding it; the count
     /// released.
     ///
-    /// **Only before the holder sweep begins.** Until then no holder has been rewritten,
-    /// so nothing can name an empty arena and releasing one re-tenants nothing anyone is
-    /// using. The arenas that took a claim stay held.
+    /// **Only once the claims are in.** The plan names no empty arena then. The arenas
+    /// that took a claim stay held.
     ///
     /// **Every arena is looked at, even after one fails.** An arena whose release errors
     /// stays held — and so is unprotected when this drops — rather than being forgotten
