@@ -195,6 +195,16 @@ impl Scheduler {
         !self.head_runs.ride.jobs.is_empty()
     }
 
+    /// The live tokens of heads the last step carried.
+    pub(in super::super) fn heads_carried(&self) -> usize {
+        let ride = &self.head_runs.ride;
+        if !ride.rode {
+            return 0;
+        }
+        let laid = ride.jobs.iter().filter_map(|j| j.laid.as_ref());
+        laid.map(|l| l.ids.len()).sum()
+    }
+
     /// Whether `pending` is not to be admitted yet: its range's heads were not asked for,
     /// or are being read.
     pub(in super::super) fn submit_waits(&self, pending: &submit_admit::PendingSubmit) -> bool {

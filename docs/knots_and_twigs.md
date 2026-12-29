@@ -130,6 +130,13 @@ wave takes the next sections of the jobs that wait as full-depth members, as it 
 glue: 1,024 tokens beside decodes, a prefill's pass where nothing decodes, several
 conversations' together. So nobody's decode waits for a range to open.
 
+**Beside replies the cost is the tokens', not the step's.** Gathering heads for one wide
+step gains nothing: 32 replies decoding, steps carrying about 950, 1,850, 3,700 and 5,300
+head tokens each took roughly 0.15 ms a token over a step without any while the experts
+stood on the card, and up to twice that or more late in a run when they did not, whatever
+the width (BlackWorld, 2026-12-29, dev build). Fewer head tokens, or cheaper ones, is what
+makes it faster.
+
 - **A question waits for its range, a reply does not.** A submitted turn is admitted once
   its job is done. What enters while a turn decodes is placed as it was sealed, and laid
   out again under its live rows when they are made.

@@ -271,6 +271,7 @@ impl Scheduler {
                     ),
                     step,
                 );
+                self.step_census.heads(self.heads_carried(), step);
                 self.creep_owed = next_creep_owed(
                     self.creep_owed,
                     step,

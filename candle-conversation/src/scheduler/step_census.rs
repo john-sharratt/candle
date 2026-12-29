@@ -263,6 +263,8 @@ pub(super) struct StepCensus {
     after: [(u64, Duration); AFTER_LAYOUT],
     /// Steps since the last layout.
     since_layout: usize,
+    /// The steps that carried sections' heads: how many, the heads' tokens, their wall.
+    heads: (u64, usize, Duration),
 }
 
 impl Default for StepCensus {
@@ -282,6 +284,16 @@ impl StepCensus {
             host: [Duration::ZERO; HOST_PARTS.len()],
             after: [(0, Duration::ZERO); AFTER_LAYOUT],
             since_layout: AFTER_LAYOUT,
+            heads: (0, 0, Duration::ZERO),
+        }
+    }
+
+    /// A step of `took` wall carried `tokens` live tokens of sections' heads.
+    pub(super) fn heads(&mut self, tokens: usize, took: Duration) {
+        if tokens > 0 {
+            self.heads.0 += 1;
+            self.heads.1 += tokens;
+            self.heads.2 += took;
         }
     }
 
@@ -339,6 +351,10 @@ impl StepCensus {
                 )
             })
             .collect();
+        if self.heads.0 > 0 {
+            let (steps, tokens, wall) = self.heads;
+            parts.push(format!("heads={steps}/{tokens}tok/{}ms", wall.as_millis()));
+        }
         if self.after[0].0 > 0 {
             let after: Vec<String> = self
                 .after
@@ -554,6 +570,25 @@ mod tests {
         // The second step after the last layout falls in the next minute.
         c.record(StepShape::DecodeAlone, ms(25));
         assert!(!c.take(t0 + ms(2_000)).contains("after_layout"));
+    }
+
+    /// The steps that carried sections' heads are told with the heads' tokens; one that
+    /// carried none is not among them.
+    #[test]
+    fn the_census_tells_the_steps_that_carried_heads() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut c = StepCensus::starting(t0);
+        for (tokens, took) in [(4096, ms(400)), (0, ms(120)), (1024, ms(250))] {
+            c.record(StepShape::GlueOnly, took);
+            c.heads(tokens, took);
+        }
+        let line = c.take(t0 + ms(1_000));
+        assert!(
+            line.starts_with("glue=3/770ms heads=2/5120tok/650ms "),
+            "{line}"
+        );
+        assert!(!c.take(t0 + ms(2_000)).contains("heads"));
     }
 
     /// The host's work is named by part, and `host` is what no part covered.
