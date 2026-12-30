@@ -5,6 +5,7 @@
 //! resume: the flat layout, its demux back into the grid, and the token codec. Gathering the bytes off the GPU and
 //! scattering them back is done in a separate transfer module, since this crate is CUDA-only.
 //!
+//! - `ahead`: turns recovered many at once, off the log's owner, ahead of the replay that restores them.
 //! - `encoded`: a turn's chunks encoded and checked off the log's owner.
 //! - `persist`: writes a turn's chunk, token and commit records.
 //! - `recover`: reads a turn's metadata, grid and cold references back.
@@ -159,6 +160,7 @@ pub fn decode_token_ids(bytes: &[u8]) -> Result<Vec<u32>> {
         .collect())
 }
 
+mod ahead;
 mod encoded;
 mod grid_cover;
 mod persist;
@@ -166,6 +168,7 @@ mod recover;
 #[cfg(test)]
 mod tests_resume;
 
+pub use ahead::{recover_ahead, Recovered, WINDOW};
 pub use encoded::{EncodedChunk, EncodedTurnChunks};
 pub use grid_cover::grid_gap;
 pub use persist::*;

@@ -26,6 +26,10 @@
 //!   tree                  per-timeline summary forest from TreeMetadata records
 //!   liveness              maintenance's live/dead count against what it carries,
 //!                         by record type and segment (directory target)
+//!   reload-check --every N
+//!                         every turn recovered as a restart does, timed, and
+//!                         one in N compared with itself recovered alone
+//!                         (directory target)
 //!   completeness --kv-layers N
 //!                         turns holding every record they declare, by writer
 //!                         (directory target)
@@ -79,6 +83,8 @@ mod liveness;
 mod maintain_check;
 #[path = "../substrate_inspect/members.rs"]
 mod members;
+#[path = "../substrate_inspect/reload_check.rs"]
+mod reload_check;
 
 use std::path::PathBuf;
 
@@ -148,6 +154,13 @@ enum Cmd {
     /// churn; "counted, not carried" is lost when its segment is dropped.
     /// Directory target only.
     Liveness,
+    /// Recover every turn as a restart does, timed, and compare one in `every`
+    /// with the same turn recovered by itself. Directory target only.
+    ReloadCheck {
+        /// One turn in so many is compared.
+        #[arg(long, default_value_t = 50)]
+        every: usize,
+    },
     /// Compact the store and report every stream the substrate stopped holding
     /// or locating chunks of, with its identities. **Rewrites the store**: run
     /// it on a copy. Directory target only.
@@ -448,6 +461,9 @@ fn main() -> Result<()> {
         if matches!(cli.cmd, Cmd::Liveness) {
             return liveness::liveness(&target);
         }
+        if let Cmd::ReloadCheck { every } = &cli.cmd {
+            return reload_check::reload_check(&target, *every);
+        }
         if matches!(cli.cmd, Cmd::CompactCheck) {
             return compact_check::compact_check(&target);
         }
@@ -546,6 +562,9 @@ fn main() -> Result<()> {
         }
         Cmd::Liveness => {
             anyhow::bail!("liveness requires the segmented `substrate` DIRECTORY target")
+        }
+        Cmd::ReloadCheck { .. } => {
+            anyhow::bail!("reload-check requires the segmented `substrate` DIRECTORY target")
         }
         Cmd::CompactCheck => {
             anyhow::bail!("compact-check requires the segmented `substrate` DIRECTORY target")
