@@ -74,9 +74,10 @@ pub struct RekordboxCfg {
     pub decks: usize,
     /// `%APPDATA%/Pioneer/rekordbox`: `master.db` and `share/` are in it.
     pub dir: PathBuf,
-    /// Its executable, started to open it for the house; the release it is
-    /// picks the reader's offsets (`offsets/rekordbox.txt`).
-    pub program: PathBuf,
+    /// Where its installer puts releases, each in a folder of its own. The
+    /// newest is opened for the house, and picks the reader's offsets
+    /// (`rekordbox::installed`, `offsets/rekordbox.txt`).
+    pub programs: PathBuf,
     /// The service the decks play from when ZenJ starts: `spotify` (the
     /// default) or `tidal`. ZenJ keeps the playlist on both.
     #[serde(default)]
@@ -309,11 +310,9 @@ mod tests {
             ("20:00".to_string(), vec!["r&b".to_string()], 0.4)
         );
         assert!(
-            c.rekordbox
-                .program
-                .ends_with("rekordbox 7.2.20/rekordbox.exe"),
-            "the release the offsets are for: {}",
-            c.rekordbox.program.display()
+            c.rekordbox.programs.ends_with("Program Files/rekordbox"),
+            "where releases are installed: {}",
+            c.rekordbox.programs.display()
         );
         assert_eq!(
             c.spotify.provider.redirect,

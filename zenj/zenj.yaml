@@ -77,9 +77,10 @@ tidal:
 rekordbox:
   decks: 2
   dir: C:/Users/johna/AppData/Roaming/Pioneer/rekordbox
-  # Where its installer puts the release: what the house's Party mode starts,
-  # and whose release the deck reader's offsets are for (`rekordbox::binary`).
-  program: "C:/Program Files/rekordbox/rekordbox 7.2.20/rekordbox.exe"
+  # Where its installer puts releases: the newest is what the house's Party
+  # mode starts, and what the deck reader's offsets are for
+  # (`rekordbox::installed`, `rekordbox::binary`).
+  programs: "C:/Program Files/rekordbox"
 
 midi:
   lead_ms: 8

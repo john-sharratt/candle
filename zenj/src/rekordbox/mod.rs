@@ -20,6 +20,7 @@ pub mod binary;
 pub mod collection;
 pub mod control;
 pub mod hands_lock;
+pub mod installed;
 pub mod mapping;
 pub mod masterdb;
 pub mod mirror;

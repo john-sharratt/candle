@@ -138,6 +138,7 @@ use zenj::rekordbox::binary::classes::classes;
 use zenj::rekordbox::binary::explain::explain;
 use zenj::rekordbox::binary::sign::sign_block;
 use zenj::rekordbox::binary::{offsets_for, Pe};
+use zenj::rekordbox::installed::newest;
 use zenj::rekordbox::collection::Collection;
 use zenj::rekordbox::control::{put_in, Rekordbox};
 use zenj::rekordbox::hands_lock;
@@ -1087,14 +1088,14 @@ fn anlz_sections(files: &[PathBuf]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// rekordbox's executable, as the config names it.
+/// The executable of the newest rekordbox installed.
 fn executable(config: &Config) -> anyhow::Result<Pe> {
-    let path = &config.rekordbox.program;
-    let file = fs::read(path).with_context(|| path.display().to_string())?;
+    let path = newest(&config.rekordbox.programs, EXE).map_err(|e| anyhow!(e))?;
+    let file = fs::read(&path).with_context(|| path.display().to_string())?;
     Pe::parse(&file).map_err(|e| anyhow!("{}: {e}", path.display()))
 }
 
-/// The deck reader's chains for the rekordbox the config names.
+/// The deck reader's chains for the newest rekordbox installed.
 fn offsets_of(config: &Config) -> anyhow::Result<Offsets> {
     let all = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
     offsets_for(&all, &executable(config)?).map_err(|e| anyhow!(e))
@@ -2733,7 +2734,7 @@ async fn serve(
         put_in(&mapping, &events);
     }
     let rekordbox = Arc::new(Rekordbox::new(
-        config.rekordbox.program.clone(),
+        config.rekordbox.programs.clone(),
         EXE,
         live.clone(),
         events.clone(),

@@ -372,7 +372,8 @@ read.
 
 **The offsets follow the code that uses them** (`rekordbox::binary`, built 2026-12-01). Each chain
 starts from a global — a static pointer in rekordbox's executable — and the release is read from the
-executable `rekordbox.program` names (its version resource), not from the config. A release with its
+executable (its version resource): the newest release in the folder `rekordbox.programs` names, each
+in a folder of its own (`rekordbox::installed`), so an update needs no change to the config. A release with its
 own block in `offsets/rekordbox.txt` reads that block. A block carries `#sig` lines: byte signatures
 of the instructions that load each global, written by `zenj offsets sign` from a release that reads,
 with every address, 32-bit struct offset, constant and branch offset left open and grown an

@@ -14,6 +14,7 @@ use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
 use tokio::time::{interval, MissedTickBehavior};
 
+use super::installed::newest;
 use super::mapping::Mapping;
 use super::process::{close, finish, open, refuse_close, running};
 use super::settings::{beside, put, WANTED};
@@ -79,8 +80,8 @@ impl Gone {
 
 /// rekordbox, as the house asks for it.
 pub struct Rekordbox {
-    /// Its executable, started to open it.
-    pub program: PathBuf,
+    /// Where its releases are installed: the newest is started to open it.
+    pub programs: PathBuf,
     /// Its process's executable name, looked for to know it runs.
     pub exe: String,
     pub live: Arc<ArcSwap<Live>>,
@@ -99,7 +100,7 @@ pub struct Rekordbox {
 
 impl Rekordbox {
     pub fn new(
-        program: PathBuf,
+        programs: PathBuf,
         exe: impl Into<String>,
         live: Arc<ArcSwap<Live>>,
         events: Arc<Events>,
@@ -107,7 +108,7 @@ impl Rekordbox {
         mapping: Option<Mapping>,
     ) -> Rekordbox {
         Rekordbox {
-            program,
+            programs,
             exe: exe.into(),
             live,
             events,
@@ -158,8 +159,8 @@ impl Rekordbox {
             }
         }
         self.closed.store(act != Act::Open, Ordering::Relaxed);
-        let (program, exe, mapping) =
-            (self.program.clone(), self.exe.clone(), self.mapping.clone());
+        let (programs, exe, mapping) =
+            (self.programs.clone(), self.exe.clone(), self.mapping.clone());
         let events = self.events.clone();
         let done = spawn_blocking(move || match act {
             Act::Open => {
@@ -169,7 +170,7 @@ impl Rekordbox {
                 if let Some(m) = mapping.filter(|_| !running(&exe)) {
                     put_in(&m, &events);
                 }
-                open(&program, &exe)
+                open(&newest(&programs, &exe)?, &exe)
             }
             Act::Close { .. } => close(&exe),
         })
@@ -238,7 +239,7 @@ mod tests {
             ..Live::default()
         };
         Rekordbox::new(
-            Path::new("Z:/no/such/rekordbox.exe").into(),
+            Path::new("Z:/no/such/releases").into(),
             "zenj-no-such-process.exe",
             Arc::new(ArcSwap::from_pointee(live)),
             Arc::new(Events::new()),
