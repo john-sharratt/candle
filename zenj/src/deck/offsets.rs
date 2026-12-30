@@ -282,7 +282,7 @@ mod tests {
     const SHIPPED: &str = include_str!("../../offsets/rekordbox.txt");
 
     /// **The shipped offsets read**: 7.2.19's master chain and its decks
-    /// exactly, each with its uuid; 7.2.2's with none; the last block read
+    /// exactly, each with its uuid; 7.3.0's; 7.2.2's with none; the last block read
     /// though the file ends without two blank lines.
     #[test]
     fn the_shipped_offsets_read() {
@@ -310,6 +310,9 @@ mod tests {
                 last: 0
             })
         );
+        assert_eq!(all["7.3.0"].master.hops[0], 0x0614_9170);
+        assert_eq!(all["7.3.0"].decks.len(), 4);
+        assert_eq!(all["7.3.0"].decks[3].samples.hops, [0x0603_5020, 0x18, 0x2C0]);
         assert_eq!(all["7.2.2"].decks.len(), 4);
         assert!(all["7.2.2"].decks.iter().all(|d| d.uuid.is_none()));
     }
