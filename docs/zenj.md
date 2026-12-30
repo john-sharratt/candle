@@ -437,8 +437,10 @@ capture. If it captures nothing in practice, the fallback is physical: the FLX4'
 USB audio input (spike 2). **What is captured is a second copy of the
 master** (2026-12-31): rekordbox opens the FLX4 in Windows' exclusive mode, so nothing else hears it
 while rekordbox is open, and a ZenJ that had it first loses it. rekordbox's *PC MASTER OUT*
-(Preferences, Audio) plays the master on the PC's own output as well, and `audio_device` names that
-one, `R45w-30`. The FLX4's own path is as it was. The other sounds of that PC are on the copy too, so
+(Preferences, Audio) plays the master on an output of the PC's own as well, chosen under *Master
+Output*, and `audio_device` names that one: the optical socket, `Digital Output (Realtek USB2.0 Audio)`,
+which has nothing plugged into it. It is left unmuted and at full level. The monitor's output was tried
+first, muted so as not to be heard, and a set was recorded as silence. The FLX4's own path is as it was. The other sounds of that PC are on the copy too, so
 they are off for a set. The capture is kept (`capture::keep`): a device that is refused, as it was to
 a ZenJ begun again beside an open rekordbox on 28 December 2026, is tried every five seconds, and one
 that breaks off is opened again.
