@@ -34,12 +34,15 @@ midnight: 2027-01-01T00:00:00
 # The set's end: no track starts after it, the last one rings out.
 end: 2027-01-01T03:00:00
 # The day (§5.1): whenever the music begins, until the doors it is R&B and
-# hip hop for the room to talk over, every track brought in at background
-# level. The tags are for a night with no ranking to say what plays.
+# hip hop for the room to talk over. How loud the room is, is the stereo's
+# plan (`stereo.volume`) and whoever turns it: the decks' faders are at `level`,
+# all the way up, so no song is quieter than the one before it, and none is
+# suddenly louder at the doors. The tags are for a night with no ranking to
+# say what plays.
 ambience:
   until: 2026-12-31T20:00:00
   tags: [r&b]
-  level: 0.4
+  level: 1.0
 # The energy curve (§5.1): the afternoon, warm-up, build, peak, the
 # midnight moment, wind-down. Times run on through midnight.
 curve:

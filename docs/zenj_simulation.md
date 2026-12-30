@@ -86,7 +86,7 @@ from the seed. A night given a live Zen (`Setup::zen`, a `SimZen` over the real 
 every pick through the gateway, blocking the step for the call and delivering the answer after its
 wall time; `Outcome::zen` holds each call — when, how long, the question, the answer.
 
-**The afternoon.** From 14:00 until the doors at 20:00 the night is R&B at background level
+**The afternoon.** From 14:00 until the doors at 20:00 the night is R&B at the ambience's level
 (`ambience` in `zenj.yaml`: the tags, the level 0.4, until when). The brain's shortlist keeps to the
 tags; each incoming comes in at the level of the hour it comes in at, so the blend that opens the party
 brings it in at full while the afternoon's last track plays out under it.

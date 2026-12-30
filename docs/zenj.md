@@ -487,9 +487,11 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   the minutes (1.5 to 2 s in a rehearsal on the decks). At midnight the events say how far off it the
   drop landed. With no phrase of the playing track left to start on, the plan is the
   pair's own and says the drop cannot land.
-- **The day.** Until the doors, 20:00, the night is in the background (`ambience` in `zenj.yaml`,
-  fader 0.4): each incoming comes in at the level of the hour its blend starts in, so the blend that
-  opens the party brings it in at full. It walks the ranking as the party does, from the first R&B to
+- **The day.** Until the doors, 20:00, the night is in the background (`ambience` in `zenj.yaml`), by
+  the stereo's volume and not by the decks': each incoming comes in at the `level` of the hour its
+  blend starts in, which is 1.0 by day too. At 0.4 the second song of a set was all but silent after
+  the first, which starts with its fader up, and the room was to be more than twice as loud at once at
+  the doors (2026-12-30). It walks the ranking as the party does, from the first R&B to
   the last hip hop at the doors (`Shape::doors`), Zen asked for every pick, and its songs play to
   their outros. The ambience's tags say what a night with no ranking plays then.
 - **No start.** The night has no time it begins at. When nothing has played, or no song has come on
