@@ -1,8 +1,9 @@
 //! Music turned into asks of the conductor (`docs/house_lights.md` §6.9).
 //!
 //! - **A DJ track** is known ahead: its tempo, the instant of its first
-//!   beat, its key and genre, and its phrase map. Each section gets a steady
-//!   look for its kind, scheduled `at` the section's first beat and faded in,
+//!   beat, its key and genre, and its phrase map. A quiet
+//!   phase holds the house in one colour and a loud one plays patterns, each
+//!   scheduled `at` its first beat and faded in,
 //!   or handed to by the transition the feed gives for that section or kind.
 //!   Which drop is struck is `super::chain`'s.
 //! - **Live music** is known only by its mood now. A mood plays one
@@ -16,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::chain::{drops, struck, Link, Place, BAR};
 use super::conductor::When;
-use super::library::{pick, Entry, Genre, Section};
+use super::library::{hold, pattern, Entry, Genre, Section};
 use super::palette::of_track;
 use super::transition::Transition;
 
@@ -86,14 +87,36 @@ pub fn transition_into(kind: Section) -> Transition {
         | Section::Vocal
         | Section::Verse
         | Section::Bridge
-        | Section::Acapella => Transition::Fade(4.0),
+        | Section::Acapella => Transition::Fade(2.0),
         Section::Intro
         | Section::Breakdown
         | Section::Outro
         | Section::Ambient
-        | Section::Still => Transition::Fade(8.0),
+        | Section::Still => Transition::Fade(4.0),
     }
 }
+
+/// Whether a section of `kind` is a phase of patterns; in any other the house
+/// holds one colour.
+fn is_loud(kind: Section) -> bool {
+    matches!(
+        kind,
+        Section::Chorus | Section::Drop | Section::Dark | Section::Peak
+    )
+}
+
+/// How many beats a pattern (`moving`) or a hold lasts in a phase that goes
+/// on: a loud one is mostly patterns, a quiet one mostly held.
+fn lasts(loud: bool, moving: bool) -> f64 {
+    match (loud, moving) {
+        (true, true) => 64.0,
+        (false, false) => 128.0,
+        (true, false) | (false, true) => 32.0,
+    }
+}
+
+/// The most looks one section is given: a loop held is a section with no end.
+const LOOKS: usize = 32;
 
 fn seed_of(track: Option<&str>, i: usize) -> u64 {
     let mut h = DefaultHasher::new();
@@ -138,8 +161,9 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
     };
     let mut out: Vec<Planned> = Vec::new();
     let mut played: Vec<&'static str> = Vec::new();
-    // The look playing, which goes on through every section it suits.
-    let mut on: Option<&'static Entry> = None;
+    // What the house is doing: whether the music is loud, whether a pattern
+    // plays or the house holds, and since which beat.
+    let mut on: Option<(bool, bool, f64)> = None;
     // Every other look goes the other way.
     let mut looks = 0;
     for (i, s) in sections.iter().enumerate() {
@@ -151,6 +175,7 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
         } = links[i];
         let (of, hard) = match places[i] {
             Some(Place { peak: true, .. }) => (Section::Peak, 1.0),
+            Some(_) => (Section::Drop, energy),
             _ => (kind, energy),
         };
         let given = s.transition.or_else(|| {
@@ -159,12 +184,14 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
                 .find(|(k, _)| Section::parse(k) == Some(kind))
                 .map(|(_, t)| *t)
         });
-        if given.is_none() && on.is_some_and(|e| e.sections.contains(&of)) {
-            continue;
-        }
+        let loud = is_loud(of);
+        let goes_on = given.is_none() && on.is_some_and(|(was, ..)| was == loud);
+        // A pattern while `moving`, and the house held when not.
+        let look = |moving: bool, seed: u64, played: &[&'static str]| match moving {
+            true => pattern(of, hard, genre, seed, played).or_else(|| hold(of, seed, played)),
+            false => hold(of, seed, played),
+        };
         let seed = seed_of(map.track.as_deref(), i);
-        let entry = pick(of, hard, genre, seed, &played)
-            .ok_or_else(|| format!("the library has nothing for a {} section", s.kind))?;
         let start = map.first_beat_ms + s.beat * ms_a_beat;
         let mut planned = |e: &Entry, at: f64, transition: Transition| {
             if e.repeat {
@@ -172,28 +199,45 @@ pub fn arrange(map: &SongMap) -> Result<Vec<Planned>, String> {
             }
             Planned {
                 name: e.name.to_string(),
-                score: match e.repeat && looks % 2 == 0 {
-                    true => e.score_turned(map.bpm, palette),
-                    false => e.score(map.bpm, palette),
-                },
+                score: e.score_lit(map.bpm, palette, e.repeat && looks % 2 == 0),
                 when: When::At { ms: at },
                 repeat: e.repeat,
                 transition,
             }
         };
-        let strikes = places[i].is_some_and(|p| p.peak && p.into == 0.0) && beats >= 2.0 * BAR;
-        let impact = strikes
-            .then(|| pick(Section::Impact, 1.0, genre, seed, &played))
-            .flatten();
-        match impact {
-            Some(impact) => {
-                out.push(planned(impact, start, given.unwrap_or(Transition::Cut)));
-                out.push(planned(entry, start + BAR * ms_a_beat, Transition::Cut));
+        if !goes_on {
+            let entry = look(loud, seed, &played)
+                .ok_or_else(|| format!("the library has nothing for a {} section", s.kind))?;
+            let strikes = places[i].is_some_and(|p| p.peak && p.into == 0.0) && beats >= 2.0 * BAR;
+            let impact = strikes
+                .then(|| hold(Section::Impact, seed, &played))
+                .flatten();
+            match impact {
+                Some(impact) => {
+                    out.push(planned(impact, start, given.unwrap_or(Transition::Cut)));
+                    out.push(planned(entry, start + BAR * ms_a_beat, Transition::Cut));
+                }
+                None => out.push(planned(entry, start, given.unwrap_or(transition_into(kind)))),
             }
-            None => out.push(planned(entry, start, given.unwrap_or(transition_into(kind)))),
+            played.push(entry.name);
+            on = Some((loud, loud, s.beat));
         }
-        played.push(entry.name);
-        on = Some(entry);
+        // A phase that goes on: a pattern gives way to the house held, and
+        // the house held to a pattern, while there is half a phrase to run.
+        for _ in 0..LOOKS {
+            let Some((_, moving, since)) = on else { break };
+            let at = (since + lasts(loud, moving)).max(s.beat);
+            if at + 16.0 > s.beat + beats {
+                break;
+            }
+            let Some(next) = look(!moving, seed ^ at.to_bits(), &played) else {
+                break;
+            };
+            let ms = map.first_beat_ms + at * ms_a_beat;
+            out.push(planned(next, ms, transition_into(kind)));
+            played.push(next.name);
+            on = Some((loud, !moving, at));
+        }
     }
     Ok(out)
 }
@@ -271,11 +315,14 @@ pub fn for_mood(m: &Mood, seed: u64) -> Result<Planned, String> {
         .filter(|b| b.is_finite() && *b > 0.0)
         .unwrap_or_else(|| genre.map_or(110.0, Genre::tempo))
         .clamp(40.0, 200.0);
-    let entry = pick(kind, energy, genre, seed, &[])
+    let entry = match is_loud(kind) {
+        true => pattern(kind, energy, genre, seed, &[]),
+        false => hold(kind, seed, &[]),
+    }
         .ok_or("the library has nothing to play to it")?;
     Ok(Planned {
         name: entry.name.to_string(),
-        score: entry.score(tempo, of_track(m.key.as_deref(), genre)),
+        score: entry.score_lit(tempo, of_track(m.key.as_deref(), genre), false),
         when: When::Interrupt,
         repeat: true,
         transition: Transition::Fade(4.0),
@@ -288,11 +335,11 @@ mod tests {
     use crate::show::library::named;
     use crate::show::score::parse;
 
-    /// **A look goes on through every section it suits**: a drop cut into
-    /// moments by a voice and the bass going is one look, however long, and a
-    /// verse after a build another's only when the room gets louder.
+    /// **The house holds one colour until the song changes phase**, then a
+    /// pattern plays: a verse, a voice and a build are one hold, two choruses
+    /// one pattern.
     #[test]
-    fn a_look_goes_on_through_what_it_suits() {
+    fn the_house_holds_until_the_phase_changes() {
         let at = |kind: &str, beat: f64| SectionMap {
             kind: kind.into(),
             beat,
@@ -319,6 +366,30 @@ mod tests {
             [0.0, 22_500.0, 37_500.0].map(|ms| When::At { ms }),
             "verse, chorus, verse"
         );
+        let held: Vec<bool> = plan.iter().map(|p| p.name.starts_with("hold-")).collect();
+        assert_eq!(held, [true, false, true]);
+    }
+
+    /// **A long drop has its stable stretches**, and a loop held for ever is
+    /// given only so many looks.
+    #[test]
+    fn a_long_drop_holds_between_patterns() {
+        let drop = |beats| SongMap {
+            sections: vec![SectionMap {
+                kind: "chorus".into(),
+                beat: 0.0,
+                beats: Some(beats),
+                energy: None,
+                transition: None,
+            }],
+            first_beat_ms: 0.0,
+            ..house()
+        };
+        let long = arrange(&drop(160.0)).unwrap();
+        let begins: Vec<When> = long.iter().map(|p| p.when).collect();
+        assert_eq!(begins, [0.0, 30_000.0, 45_000.0].map(|ms| When::At { ms }));
+        assert!(long[1].name.starts_with("hold-"));
+        assert!(arrange(&drop(1e6)).unwrap().len() <= LOOKS + 1);
     }
 
     fn section_of(p: &Planned) -> Vec<Section> {
@@ -340,8 +411,8 @@ mod tests {
         assert_eq!(at(104.0).transition, Transition::Cut);
         assert_eq!(section_of(at(104.0)), [Section::Impact]);
         assert_eq!(section_of(at(105.0)), [Section::Peak]);
-        assert_eq!(plan.len(), 8, "a look a section, and the burst");
-        let bursts = plan.iter().filter(|p| p.score.contains("white"));
+        assert_eq!(plan.len(), 12, "the phases, their stretches, and the burst");
+        let bursts = plan.iter().filter(|p| p.name == "one-burst");
         assert_eq!(bursts.count(), 1, "white is kept for one moment");
         let turned: Vec<bool> = plan
             .iter()
@@ -413,11 +484,14 @@ mod tests {
             .iter()
             .map(|p| (start(p) - 1_000_000.0) / (4.0 * 468.75))
             .collect();
-        for section in [0.0, 32.0, 48.0, 80.0, 96.0, 104.0, 136.0] {
-            assert!(bars.contains(&section), "{bars:?}");
-        }
+        // A pattern after thirty-two bars held; each drop, a stretch held in
+        // it; the breakdown and the build after it one hold.
+        assert_eq!(
+            bars,
+            [0.0, 32.0, 40.0, 48.0, 64.0, 72.0, 80.0, 104.0, 105.0, 120.0, 128.0, 136.0]
+        );
         assert_eq!(start(&plan[0]), 1_000_000.0);
-        assert_eq!(plan[0].transition, Transition::Fade(8.0));
+        assert_eq!(plan[0].transition, Transition::Fade(4.0));
         for p in &plan {
             assert!(p.score.starts_with("tempo 128\n"), "{}", p.name);
             assert!(parse(&p.score).is_ok(), "{}", p.name);

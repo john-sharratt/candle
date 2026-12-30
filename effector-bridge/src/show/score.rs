@@ -50,7 +50,7 @@
 //! or falling across the phrase — `kick K`, full on each beat's first
 //! sixteenth and `K` of it for the rest, `snare K`, the same on the second and
 //! fourth beats alone, `hat K`, on the half beats, `on <track or light>`, to draw
-//! only there, and `zone N`, to draw only on the room's `N`th track, counted
+//! only there (`where <track>` the same, and nothing in a room without it), and `zone N`, to draw only on the room's `N`th track, counted
 //! round again in a room with fewer: how a script written for no one room gives
 //! each part of it something of its own, and leaves the rest dark. **A colour** is a name (`red orange amber yellow lime green
 //! cyan blue violet purple magenta pink white black`), `#rrggbb` or
@@ -246,6 +246,9 @@ pub struct Layer {
     pub hit: Option<(Hit, f64)>,
     /// The track or the light it alone draws on.
     pub on: Option<String>,
+    /// Whether a room without that track or light is drawn without it,
+    /// rather than refused.
+    pub spare: bool,
     /// The track it alone draws on, by its place among the room's, from 1.
     pub zone: Option<usize>,
 }
@@ -340,6 +343,7 @@ fn layer(text: &str) -> Result<Layer, String> {
         level: Across::steady(1.0),
         hit: None,
         on: None,
+        spare: false,
         zone: None,
     };
     let mut colours = Vec::new();
@@ -349,7 +353,11 @@ fn layer(text: &str) -> Result<Layer, String> {
     while let Some(w) = it.next() {
         match w {
             _ if w.starts_with('@') => l.level = across(&w[1..], level)?,
-            "on" => l.on = Some(it.next().ok_or("`on` names no track or light")?.to_string()),
+            "on" | "where" => {
+                let named = it.next();
+                l.on = Some(named.ok_or_else(|| format!("`{w}` names no track or light"))?.to_string());
+                l.spare = w == "where";
+            }
             "zone" => {
                 let n = it.next().and_then(|n| n.parse().ok()).filter(|n| *n > 0);
                 l.zone = Some(n.ok_or("`zone` is followed by no number from 1")?);

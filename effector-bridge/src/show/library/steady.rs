@@ -1,22 +1,33 @@
-//! The looks the lights follow music with (`docs/house_lights.md` §6.9).
+//! What the lights hold between patterns while they follow music, and the
+//! light that lies under both (`docs/house_lights.md` §6.9).
 //!
-//! **One colour, always lit, moving round the house.** Each look is the
-//! track's own colour over every light, bright enough to see by, with a
-//! brighter part of the same colour travelling through it. No second colour,
-//! no strobe, no kick, no dark beat, and nothing that swells and fades the
-//! whole house. A louder section is a brighter one that travels sooner.
+//! **Holds**: the whole house in the song's one colour, steady or pulsing
+//! gently on the kick. The house holds until the song changes phase, and then
+//! a pattern of the catalog's plays.
 //!
-//! **One flash a song.** `one-burst` is a single white burst that falls into
-//! the colour, on the first bar of the track's biggest drop.
+//! **Under everything** ([`under`]) lie the song's colour and white, so no
+//! light is ever low whatever a pattern leaves dark. **The kitchen is worked
+//! in**: white lies so bright there that a pattern only tints it.
 
 use super::Entry;
 use super::Section::{self, *};
 
-const QUIET: &[Section] = &[Intro, Ambient, Outro, Breakdown, Still, Acapella];
-const MIDDLE: &[Section] = &[Verse, Pre, Build, Bridge, Vocal];
-const LOUD: &[Section] = &[Chorus, Drop, Dark];
+/// The light under every look the music plays.
+const UNDER: &str = " + wash {a} @.3 + wash white @.3 + wash white @.6 where kitchen";
 
-const fn look(
+/// `text` with the light that lies under every look, on each of its phrases.
+pub fn under(text: &str) -> String {
+    let lines: Vec<String> = text.lines().map(|l| format!("{l}{UNDER}")).collect();
+    lines.join("\n")
+}
+
+const CALM: &[Section] = &[
+    Intro, Ambient, Outro, Breakdown, Still, Acapella, Verse, Bridge, Vocal, Chorus, Drop, Dark,
+    Peak,
+];
+const MOVING: &[Section] = &[Verse, Pre, Build, Bridge, Vocal, Chorus, Drop, Dark, Peak];
+
+const fn hold(
     name: &'static str,
     about: &'static str,
     sections: &'static [Section],
@@ -33,55 +44,19 @@ const fn look(
     }
 }
 
-/// Every look, two for each section, so one can take over from another.
+/// Every hold, and the one burst a song has.
 pub const STEADY: &[Entry] = &[
-    look(
-        "warm-wander",
-        "the house lit in the song's colour, a wide soft beam wandering round it",
-        QUIET,
-        "8 bars: wash {a} @.55 + beam {a} @.35 width 90 turn 32",
+    hold(
+        "hold-still",
+        "the whole house steady in the song's colour",
+        CALM,
+        "8 bars: wash {a} @.7",
     ),
-    look(
-        "warm-lap",
-        "the house lit in the song's colour, a long soft comet lapping it slowly",
-        QUIET,
-        "8 bars: wash {a} @.55 + orbit {a} @.35 turn 32 width .5",
-    ),
-    look(
-        "slow-turn",
-        "the house brighter, a wide beam going round it once in four bars",
-        MIDDLE,
-        "8 bars: wash {a} @.6 + beam {a} @.4 width 90 turn 16",
-    ),
-    look(
-        "slow-lap",
-        "the house brighter, a long comet lapping it once in four bars",
-        MIDDLE,
-        "8 bars: wash {a} @.6 + orbit {a} @.4 turn 16 width .5",
-    ),
-    look(
-        "open-turn",
-        "the house bright, a wide beam going round it once in two bars",
-        LOUD,
-        "8 bars: wash {a} @.7 + beam {a} @.3 width 90 turn 8",
-    ),
-    look(
-        "open-lap",
-        "the house bright, a long comet lapping it once in two bars",
-        LOUD,
-        "8 bars: wash {a} @.7 + orbit {a} @.3 turn 8 width .5",
-    ),
-    look(
-        "full-turn",
-        "the biggest drop: the house full, a wide beam going round it once in two bars",
-        &[Peak],
-        "8 bars: wash {a} @.8 + beam {a} @.2 width 90 turn 8",
-    ),
-    look(
-        "full-lap",
-        "the biggest drop: the house full, a long comet lapping it once in two bars",
-        &[Peak],
-        "8 bars: wash {a} @.8 + orbit {a} @.2 turn 8 width .5",
+    hold(
+        "hold-pulse",
+        "the whole house in the song's colour, pulsing gently on the kick",
+        MOVING,
+        "8 bars: wash {a} @.7 kick .65",
     ),
     Entry {
         name: "one-burst",

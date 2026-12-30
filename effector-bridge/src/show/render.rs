@@ -390,12 +390,13 @@ pub fn render(score: &Score, lights: &[Light]) -> Result<Vec<Frame>, String> {
 }
 
 /// `score` drawn on `lights` as glows, a step every sixteenth to its end.
-/// Refused when a layer is put `on` a track or light the room does not have.
+/// Refused when a layer is put `on` a track or light the room does not have;
+/// one put `where` such a track is draws nothing.
 pub fn steps(score: &Score, lights: &[Light]) -> Result<Vec<Step>, String> {
     for p in &score.phrases {
         for l in &p.layers {
             if let Some(on) = &l.on {
-                if !lights.iter().any(|x| reaches(l, x, lights)) {
+                if !l.spare && !lights.iter().any(|x| reaches(l, x, lights)) {
                     return Err(format!("there is no track or light `{on}` in the room"));
                 }
             }
@@ -525,6 +526,8 @@ mod tests {
             render(&parse("1 beat: wash red on kitchen").unwrap(), &square()),
             Err("there is no track or light `kitchen` in the room".into())
         );
+        let f = frames("1 beat: wash red where kitchen + wash #0000ff");
+        assert_eq!(f[0].lights, [blue; 4]);
     }
 
     /// **Brightness and colour run across the phrase**, and a kick leaves

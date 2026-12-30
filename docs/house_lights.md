@@ -499,7 +499,7 @@ what is loaded but not yet up.
 |---|---|
 | Brings a deck up across a blend | The incoming deck's colour (its key, within its genre's part of the wheel, as its own show has it) rises on its side with its air, a tenth at a time, over the outgoing track's show; when the incoming deck is the one on air, the room is the new track's |
 | Loads the next track | Its colour appears faintly (15%) on its deck's side — a hint of the key to come — until the deck plays |
-| Engages a loop | The room steady in the track's colour, a wide beam of it going round, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
+| Engages a loop | The room held in the track's colour, pulsing gently, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
 | Lets the loop go | The track's own show from where it is, faded in over a bar: ZenJ loops and swaps the bass in every mix, so neither is ever a flash |
 | Kills the bass on the deck on air | The room eases down to the breakdown's look over a bar, and what the track had scheduled is let go |
 | Brings the bass back | The track's own show from where it is, faded in over a bar |
@@ -640,17 +640,19 @@ key. The rules it is written to, from how lighting designers light a set:
   ball and lit floor, techno's red and white in a mostly dark house, trance's long slow breakdown and
   its opening, dance's build, dark and burst, R&B's warm wide rooms.
 
-**Following music, the house plays the steady looks** (`library::steady`; decided 2026-12-30, after a
-live set whose looks flashed and changed too much to be in the room with). They are the only ones
-`library::pick` gives; the rest of the library is asked for by name, and the rules above are its own.
+**Following music, the house holds, and then moves** (decided 2026-12-30, after a live set whose looks
+flashed and changed colour without a rest, and one held to a single colour that had no life). The rules
+above are the library's own; the arrangement plays it so:
 
-- **One colour a song, moving.** The song's colour over every light, with a brighter part of the same
-  colour going round the house. No second colour, no strobe, no kick, no dark beat, no swelling and
-  fading of the whole house.
-- **Bright.** No light goes under four tenths, and the louder the section the brighter the house.
-- **A look goes on through every section it suits** — intro, breakdown and outro one kind; verse, build
-  and voice another; chorus and drop the third — so it changes only when the music truly does, by a
-  fade of two to eight beats.
+- **A quiet phase is held** (`library::hold`): intro, verse, voice, build, breakdown and outro are one
+  colour over the whole house, steady or pulsing gently on the kick, until the song changes phase.
+- **A loud phase is a pattern** (`library::pattern`): a chorus or a drop plays one of the library's for
+  sixteen bars, holds for eight, and plays another. A quiet phase longer than thirty-two bars has eight
+  bars of a pattern.
+- **Only patterns that ease**: none that strobes, blacks the house out, runs the whole colour wheel or
+  changes on the sixteenths.
+- **Bright** (`library::steady::under`): the song's colour and white lie under everything, so no light
+  goes under half. In the kitchen, where people work, white lies so bright that a pattern only tints it.
 - **One flash a song**: a white burst on the first beat of its biggest drop.
 
 **A track's looks are chained** (`show::chain`), so its big moments are bigger than the rest:
@@ -658,8 +660,7 @@ live set whose looks flashed and changed too much to be in the room with). They 
 - **One drop is the biggest.** With more than one, the first is held back unless it is hardest by a
   margin; of the rest as hard as each other the earliest is the big one, so a track mixed out early
   has still had it. A voice over a few bars of a drop does not end it.
-- **It is struck**: one bar of `impact`, a white burst falling into the colour, then its `peak` look to
-  its end. Nothing else in the track is white.
+- **It is struck**: one bar of `impact`, a white burst falling into the colour, then its `peak` looks. Nothing else in the track is white.
 - **Every look goes the other way from the one before it**, so a direction holds for a phrase and
   changes with it.
 - **R&B is never struck**: no burst, no peak.
@@ -691,7 +692,7 @@ out the room is put back as it was before the first script, bulb by bulb.
 - **The DJ set** gives the track ahead of time — its tempo, the instant of its first beat and its
   phrase map from rekordbox (each section's kind, first beat and energy, the energy half its kind's
   and half how loud the waveform finds its beats) — and the arrangement
-  schedules a steady look `at` each boundary where the kind of section changes, faded in (the biggest
+  schedules a hold or a pattern `at` each boundary where the phase changes, faded in (the biggest
   drop's burst alone is cut to). A new track,
   a loop or a jump replaces what is scheduled from that point.
 - **Live music**, heard rather than known (the room's microphone), gives only its mood now —

@@ -29,7 +29,8 @@ use serde::{Deserialize, Serialize};
 
 use super::arrange::{arrange, Planned, SongMap};
 use super::conductor::When;
-use super::library::{pick, Genre, Section};
+use super::library::steady::under;
+use super::library::{hold, Genre, Section};
 use super::light::Light;
 use super::palette::{of_track, Palette};
 use super::score::MAX_TEMPO;
@@ -240,15 +241,14 @@ fn act(
     let (bpm, colours) = (tempo(song), palette(song));
     match a {
         Act::BassOut { .. } => {
-            let genre = song.and_then(|s| s.genre.as_deref()).and_then(Genre::parse);
-            let entry = pick(Section::Breakdown, 0.2, genre, seed(song), &[])
+            let entry = hold(Section::Breakdown, seed(song), &[])
                 .ok_or("the library has no breakdown")?;
             t.clear_from(at);
             t.ask(
                 now,
                 &Planned {
                     name: entry.name.to_string(),
-                    score: entry.score(bpm, colours),
+                    score: entry.score_lit(bpm, colours, false),
                     when: When::At { ms: at },
                     repeat: true,
                     transition: EASED,
@@ -268,7 +268,7 @@ fn act(
         Act::Loop { beats, .. } => {
             let beats = beats.clamp(0.25, 64.0);
             let level = loop_level(beats);
-            let text = format!("8 bars: wash {{a}} @{level} + beam {{a}} @.2 width 90 turn 16");
+            let text = under(&format!("8 bars: wash {{a}} @{level} kick .75"));
             let p = piece("loop", bpm, colours, &text, lights)?;
             t.clear_from(at);
             t.ask(
@@ -491,7 +491,7 @@ mod tests {
         let four = t.cues()[t.current(2_000.0).unwrap()].piece.clone().unwrap();
         assert_eq!(
             four.score,
-            "tempo 120\n8 bars: wash hue:294 @0.75 + beam hue:294 @.2 width 90 turn 16"
+            "tempo 120\n8 bars: wash hue:294 @0.75 kick .75 + wash hue:294 @.3 + wash white @.3 + wash white @.6 where kitchen"
         );
         go(&mut t, Some(&s), 4_000.0, looped(2.0), 4_000.0).unwrap();
         let two = t.cues()[t.current(4_000.0).unwrap()].piece.clone().unwrap();
