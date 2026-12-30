@@ -20,6 +20,7 @@ use serde::Serialize;
 use super::ambience::tagged;
 use super::budget::Budget;
 use super::transition::{tempo_gap, NUDGED};
+use super::votes::{Vote, Votes};
 use crate::ascent::spice::Colour;
 use crate::ascent::{Ballads, Priority, Ranked, Ranking, Spice};
 use crate::music::{Profile, TrackId};
@@ -82,6 +83,9 @@ const W_LIKE_NOW: f32 = 0.10;
 /// be taken over its neighbours that mix as well, never over a request, nor
 /// over one that mixes when it does not.
 const W_WANTED: f32 = 0.24;
+/// What a thumbs up is worth, in high priorities: the room has said it wants
+/// the song, which is more than the list's own mark.
+const LIKED: f32 = 1.5;
 /// What being an anthem is worth, at [`ANTHEM_SETS`] while the night walks
 /// its ranking: six ranks of the pace, so of the songs about the pace that
 /// mix alike the one DJs play is taken. It and [`W_WANTED`] do not add up:
@@ -126,6 +130,8 @@ pub struct Moment<'a> {
     /// The ranking whose songs' priorities count, all day: before the doors
     /// too, when the night does not walk it.
     pub wishes: Option<&'a Ranking>,
+    /// The votes on songs: one voted up is wanted ([`LIKED`]).
+    pub votes: &'a Votes,
     /// The ranking the night walks now, and the rank its pace wants; none
     /// while the night follows the curve.
     pub pace: Option<Paced<'a>>,
@@ -231,7 +237,7 @@ pub struct Scored {
     pub request: f32,
     pub owed: f32,
     pub like_now: f32,
-    /// Its priority: 1 when it is high.
+    /// How much it is wanted: 1 for a high priority, [`LIKED`] for a thumbs up.
     pub wanted: f32,
     /// How well known it is, `0..=1`, while the night walks its ranking.
     pub known: f32,
@@ -437,9 +443,10 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         .wishes
         .and_then(|r| r.get(r.rank_of(c)?))
         .map_or(Priority::Normal, |t| t.priority);
-    let wanted = match priority {
-        Priority::High => 1.0,
-        Priority::Normal => 0.0,
+    let wanted = match (m.votes.of(c), priority) {
+        (Some(Vote::Up), _) => LIKED,
+        (_, Priority::High) => 1.0,
+        _ => 0.0,
     };
     let known = m
         .pace
@@ -557,6 +564,7 @@ fn listed(candidates: &[Profile], m: &Moment<'_>, n: usize) -> (Vec<Scored>, boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brain::votes::Voted;
     use crate::music::track::fixture::club;
     use crate::music::Liked;
 
@@ -583,6 +591,7 @@ mod tests {
         recent: Vec<String>,
         requests: HashMap<TrackId, f32>,
         budget: Budget,
+        votes: Votes,
     }
 
     impl World {
@@ -592,6 +601,7 @@ mod tests {
                 recent: Vec::new(),
                 requests: HashMap::new(),
                 budget: budget(),
+                votes: Votes::default(),
             }
         }
 
@@ -607,6 +617,7 @@ mod tests {
                 budget: &self.budget,
                 landing: 0.5,
                 wishes: None,
+                votes: &self.votes,
                 pace: None,
                 spice: None,
                 ballads: None,
@@ -755,6 +766,24 @@ mod tests {
             ..after(None)
         };
         assert_eq!(out(&ballad, &m), None, "asked for");
+    }
+
+    /// **A thumbs up is worth one and a half high priorities.**
+    #[test]
+    fn a_thumbs_up_is_wanted() {
+        let mut w = World::new();
+        let (now, a) = (club("n", 128.0, "8A", 0.7), club("a", 128.0, "8A", 0.7));
+        let before = score(&a, &w.moment(&now, 0.7)).unwrap();
+        w.votes.give(Voted {
+            track: a.id.clone(),
+            title: a.title.clone(),
+            artist: a.artist_line(),
+            vote: Vote::Up,
+            by: "Yen".into(),
+        });
+        let after = score(&a, &w.moment(&now, 0.7)).unwrap();
+        assert_eq!((before.wanted, after.wanted), (0.0, 1.5));
+        assert!((after.score - before.score - 1.5 * W_WANTED).abs() < 1e-6);
     }
 
     /// **A high-priority song leads its neighbours, but not the walk**: it

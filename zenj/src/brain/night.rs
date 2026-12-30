@@ -29,6 +29,7 @@ use super::shortlist::{
 };
 use super::stay::Stay;
 use super::transition::{early_out, tempo_gap, Pair, LAY_IN, LEAD};
+use super::votes::{Vote, Votes};
 use crate::ascent::pace::minutes;
 use crate::ascent::saved::saved;
 use crate::ascent::{due, pace, stands, Ballads, Ranked, Ranking, Spice};
@@ -187,6 +188,8 @@ pub struct Night {
     /// Tracks given up on: a next that was not on its deck in time (§7.3),
     /// never offered again.
     refused: HashSet<TrackId>,
+    /// What people have voted on songs: one voted down is never offered.
+    pub votes: Votes,
     requested_ids: HashSet<TrackId>,
     /// The semitones each track was brought in off its own key by the last
     /// plan armed for it.
@@ -232,6 +235,7 @@ impl Night {
             played: Vec::new(),
             played_set: HashSet::new(),
             refused: HashSet::new(),
+            votes: Votes::default(),
             requested_ids: HashSet::new(),
             nudged: HashMap::new(),
             entered: HashMap::new(),
@@ -606,6 +610,7 @@ impl Night {
             .into_iter()
             .filter(|c| {
                 !self.refused.contains(&c.id)
+                    && self.votes.of(c) != Some(Vote::Down)
                     && !(when < self.midnight && self.midnight_track.as_ref() == Some(&c.id))
                     && !sung(c)
                     && !is_kept(c)
@@ -647,6 +652,7 @@ impl Night {
             budget: &self.budget,
             landing,
             wishes: self.ranking.as_deref(),
+            votes: &self.votes,
             pace: self
                 .ranking
                 .as_deref()
@@ -839,6 +845,7 @@ impl Night {
                 !self.played_set.contains(&c.id)
                     && !sung(c)
                     && !self.refused.contains(&c.id)
+                    && self.votes.of(c) != Some(Vote::Down)
                     && c.id != after.id
                     && Some(&c.id) != next
                     && c.phrase_from(PhraseKind::Chorus, 0).is_some()
@@ -1109,6 +1116,7 @@ impl Night {
 
 #[cfg(test)]
 mod tests {
+    use crate::brain::votes::Voted;
     use chrono::{NaiveDate, TimeZone};
 
     use super::*;
@@ -1323,6 +1331,33 @@ mod tests {
         let e = n.library.get(&TrackId("e".into())).unwrap().clone();
         assert_eq!(n.entered_at(&e), 64);
         assert_eq!(n.used.rested(Style::DoubleDrop, at(23, 10)), 0.0);
+    }
+
+    /// **A song voted down is not mixed again**, though the night is started
+    /// over, until the vote is taken back.
+    #[test]
+    fn a_song_voted_down_is_not_mixed_again() {
+        let mut n = night();
+        n.see(&on("a", 0.0), at(22, 0));
+        let offered = |n: &Night| {
+            let list = n.shortlist(at(22, 2), at(22, 2), 0.5);
+            list.iter().any(|s| s.id.0 == "c")
+        };
+        assert!(offered(&n));
+        let c = n.library.get(&TrackId("c".into())).unwrap().clone();
+        n.votes.give(Voted {
+            track: c.id.clone(),
+            title: c.title.clone(),
+            artist: c.artist_line(),
+            vote: Vote::Down,
+            by: "John".into(),
+        });
+        assert!(!offered(&n));
+        n.start_over();
+        n.see(&on("a", 0.0), at(22, 0));
+        assert!(!offered(&n));
+        n.votes.take_back(&c.id);
+        assert!(offered(&n));
     }
 
     /// **A night started over has played nothing**: a song heard before is

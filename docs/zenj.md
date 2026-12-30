@@ -2040,7 +2040,7 @@ list longer than the window runs past it.
 |---|---|---|
 | viewer | whoever signs in | look: where the lights hang, not the walls and furniture of the home they hang in |
 | contributor | whom an admin lets | ask for songs, three waiting at most, and let their own go |
-| admin | `zenj.yaml` `page.admins` | work the set, turn the lights on or off, set the stereo's volume, let any request go, say who contributes |
+| admin | `zenj.yaml` `page.admins` | work the set, vote on songs, set the lights' mode, set the stereo's volume, let any request go, say who contributes |
 
 The people are kept in `people.yaml` and the requests in `requests.json`, in `page/` under
 ZenJ's state folder, each written beside itself and renamed. A file that does not read is a fault
@@ -2060,14 +2060,20 @@ night has a use for it:
 | Start | the set for the whole house (§14.2), from the service chosen; rekordbox is opened when it is closed |
 | Rehearse | the same, with the night's clock set to a time of the night (§5.6) |
 | Pause, Play on | the decks stopped where they are and the lights the house's own; and gone on with |
-| Skip to next | the next mixed in from the next two bars of the song's phrase it can be ready by, some four to nine seconds on, however little of the song has played, and the song gone four bars later; pressed again, it is not put off. The page counts it down |
+| Skip to next | the next in at once (`brain/skip.rs`): sought to where its opening ends, started on the first beat it is ready by, a second or two on, and the song gone two beats later. Pressed while the next is coming in, the mix is finished there and then; pressed before the next is on its deck, it is carried out the moment it is, within 90 s and while the same song plays |
 | Pick another next | the next let go of for tonight, a request for it with it, and another chosen |
 | Take over, Give back | the decks lent (§6.3), and ZenJ's again at once |
 | Restart set | nothing has played yet, and a rehearsal is back at the time it began from; the song on air plays on into the set's first |
 | Stop | both decks stopped at once, a rehearsal over, and the house put back as it was |
 
-A next is neither skipped to nor passed over while it is coming in, nor when it is the midnight
-track, nor in a playlist played through.
+A next is not passed over while it is coming in, and neither skipped to nor passed over when it is
+the midnight track, nor in a playlist played through.
+
+**A vote** is an admin's thumbs up or down on the song on air (`brain/votes.rs`, `page/votes.rs`),
+kept in `votes.json` beside the requests; the same thumb pressed again takes it back. A song voted
+down is never offered again, on this night or another, whatever service it comes from. One voted up
+is worth one and a half high priorities to the shortlist: a great mix still comes first. The song
+voted on plays on.
 
 **What the page is told** is one stream of server-sent events, twice a second (`page/feed.rs`):
 the decks and the mixer, and the music as the screens read it (§8) — the beat, the section and
@@ -2078,7 +2084,7 @@ one address, so a page never polls.
 
 **The lights** are the house's (§9): `zenj` drives none. The world's leaseholder keeps an ask open
 on the bus's `dj/lights` (`npcd::authority::light_wish`), saying whether the lights follow the
-music, are dark, or are the house's own, with the floor, the lights and the timeline they play
+music, are held dark, dim (2700 K at a fifth) or bright (4000 K, full), or are the house's own, with the floor, the lights and the timeline they play
 (`effector_bridge::show::floor`). `zenj` holds it up to two seconds, or until an admin wants the
 lights otherwise, and answers `{"set": "on"}` or `{"set": "off"}` (`zenj::lights::house`). On
 follows the music; off is a dark set kept until on is asked for. `zenj` draws the same timeline on

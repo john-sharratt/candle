@@ -113,6 +113,8 @@ main.home > .stage {
 .song { display: flex; align-items: center; justify-content: center; gap: 18px; margin: 8px 0 12px; }
 .song h1 { font-size: clamp(1.3rem, min(5vw, 4.5dvh), 2.5rem); }
 .song > div { min-width: 0; }
+.thumbs { display: flex; flex: none; gap: 8px; }
+.thumbs button { padding: 6px 12px; font-size: 1.15rem; }
 .progress { height: 4px; border-radius: 4px; background: rgba(255, 255, 255, .12); overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent); transition: width .5s linear; }
 .times { display: flex; justify-content: space-between; margin-top: 6px; font-size: .82rem; color: var(--faint); font-variant-numeric: tabular-nums; }

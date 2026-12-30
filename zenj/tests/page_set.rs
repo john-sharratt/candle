@@ -41,23 +41,23 @@ fn pressed(press: Press, when: DateTime<Local>) -> Outcome {
 
 /// Nothing went wrong in `o`, `press` made at `when`, but a browser overtaken
 /// on its way to a song; a set begun again may play a song again, or its
-/// artist, whatever was heard before; and a song skipped is left on the next
-/// two bars, be they half way through a phrase.
+/// artist, whatever was heard before; and a song skipped is left at once,
+/// wherever in a bar or a phrase it is.
 fn clean(o: &Outcome, press: Press, when: DateTime<Local>) {
     let expected = |f: &str| {
         let again = f.contains("repeat:") || f.contains("same artist:");
-        let half = f.contains("off the phrase:") && f.contains(", 8.0 beats from a phrase");
+        let at_once = f.contains("off the phrase:") || f.contains("off the bar:");
         f.contains("is not ready to load")
             || press == Press::Again && again
-            || press == Press::Skip && half
+            || press == Press::Skip && at_once
     };
     let heard = |f: &&Failure| !expected(&f.to_string());
     let failed = o.verdict.failures.iter().find(heard);
     assert!(failed.is_none(), "{when}\n{}\n{}", o.verdict, set(o));
 }
 
-/// **A song skipped gives way to the one that was next**, mixed in cleanly
-/// and sooner than it would have been; **one passed over is not heard**, and
+/// **A song skipped gives way to the one that was next within seconds**;
+/// **one passed over is not heard**, and
 /// another follows as cleanly; **a set begun again plays on**.
 #[test]
 fn the_set_is_worked_from_the_page() {
@@ -74,12 +74,8 @@ fn the_set_is_worked_from_the_page() {
     let o = pressed(Press::Skip, when);
     let next = &o.played[on + 1];
     assert_eq!(next.track, second.track, "{}", set(&o));
-    assert!(
-        next.at < second.at - whole / 4,
-        "{} no sooner than {}",
-        next.at,
-        second.at
-    );
+    let took = next.at - when;
+    assert!(took < TimeDelta::seconds(4), "{took}\n{}", set(&o));
     clean(&o, Press::Skip, when);
 
     for s in [50, 60, whole.num_seconds() - 60] {

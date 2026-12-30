@@ -97,7 +97,7 @@ const SWEEP_IN: f64 = 8.0;
 pub const NUDGED: f32 = 0.7;
 /// The least tempo gap a blend rides out: under a BPM, the sync alone is
 /// not heard.
-const RIDE_MIN: f32 = 1.0;
+pub const RIDE_MIN: f32 = 1.0;
 /// How slowly a tempo is ridden, in beats per BPM: one BPM every eight bars
 /// goes unnoticed on a dancefloor.
 const RIDE_BEATS_PER_BPM: f64 = 32.0;
@@ -664,79 +664,6 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
     laid(pair, style, why, lay)
 }
 
-/// The plan for `pair` by the best of the ordinary methods for a person who
-/// has heard enough of the playing track: it is left at the soonest two bars
-/// the next can be made ready by, however little of it has played, and gone
-/// four bars on.
-pub fn plan_soonest(pair: &Pair<'_>) -> Plan {
-    let (style, _, why) = best(pair);
-    let by = |lead: f64| {
-        let start = soonest(pair.from, pair.now + lead);
-        let why = format!("skipped: {why}");
-        laid(pair, style, why, Lay::even(start, BLEND_MIN))
-    };
-    let first = by(READY);
-    let enters = first.steps.iter().find_map(|s| match s.act {
-        Move::Seek { beat, .. } => Some(beat),
-        _ => None,
-    });
-    let lead = 1.0 + sought_in(enters.unwrap_or(0), pair.from.grid.bpm) + READY;
-    let p = match first.start - pair.now >= lead {
-        true => first,
-        false => by(lead),
-    };
-    hurried(p, pair.now)
-}
-
-/// How long before a next skipped to starts it is looped, synced and
-/// silenced, in beats.
-const READY: f64 = 4.0;
-
-/// The beats of a track at `bpm` a seek to beat `from` is over in, a deck
-/// jumping five times a second at least.
-fn sought_in(from: u32, bpm: f32) -> f64 {
-    let jumps = from / 16 + from % 16 / 4 + from % 4 + 1;
-    (f64::from(jumps) * 0.2 * f64::from(bpm) / 60.0).ceil()
-}
-
-/// `p`, armed at `now`, with what is done before its start done as late as it
-/// can be: the next sought a beat from now, and the rest [`READY`] beats before
-/// the start. A sweep then takes those beats.
-fn hurried(mut p: Plan, now: f64) -> Plan {
-    let ready = p.start - READY;
-    for s in &mut p.steps {
-        match &mut s.act {
-            Move::Seek { .. } => s.at = now + 1.0,
-            Move::Ride { .. } => {}
-            act if s.at < ready => {
-                if let Move::Ramp { beats, .. } = act {
-                    *beats = (*beats - (ready - s.at)).max(1.0);
-                }
-                s.at = ready;
-            }
-            _ => {}
-        }
-    }
-    p.steps.sort_by(|x, y| x.at.total_cmp(&y.at));
-    p
-}
-
-/// The first two bars of `track`, counted from the start of the phrase they
-/// are in, to begin at `earliest` or after; near its end, where its last
-/// blend would start.
-fn soonest(track: &Profile, earliest: f64) -> u32 {
-    let e = earliest.ceil().max(0.0) as u32;
-    let starts = || track.phrases.iter().map(|p| p.start);
-    let phrase = starts().rev().find(|&s| s <= e).unwrap_or(0);
-    let mark = phrase + (e - phrase).div_ceil(CLEAR) * CLEAR;
-    let next = starts().find(|&s| s >= e).unwrap_or(mark);
-    let start = mark.min(next);
-    match left_after(track, start) >= BLEND_MIN {
-        true => start,
-        false => out_point(track, earliest, BLEND_MIN),
-    }
-}
-
 /// The plan for `pair` mixed in `style` for `why`, lying as `lay` says, with
 /// the tempo rides it needs.
 fn laid(pair: &Pair<'_>, style: Style, why: String, lay: Lay) -> Plan {
@@ -1200,52 +1127,6 @@ mod tests {
         );
         assert_eq!(plan(&early(230.0)).start, 320.0);
         assert_eq!(plan(&pair(&a, &b, 0.0)).start, 320.0, "may not be left");
-    }
-
-    /// **A song skipped is left at the next two bars of its phrase** the next
-    /// can be ready by, however little of it has played, and gone four bars
-    /// on; with too little of it left for that, at its last.
-    #[test]
-    fn a_song_skipped_is_left_at_the_soonest_phrase() {
-        let (a, b) = (song(), club("b", 126.0, "8A", 0.6));
-        let from = |now| {
-            let p = plan_soonest(&pair(&a, &b, now));
-            (p.style, p.start, p.end)
-        };
-        assert_eq!(from(0.0), (Style::Blend, 8.0, 24.0));
-        assert_eq!(from(1.0), (Style::Blend, 8.0, 24.0));
-        assert_eq!(from(3.0), (Style::Blend, 16.0, 32.0));
-        assert_eq!(from(150.0), (Style::Blend, 160.0, 176.0));
-        assert_eq!(from(400.0), (Style::Blend, 408.0, 424.0));
-        assert_eq!(
-            plan_soonest(&pair(&a, &b, 0.0)).why,
-            "skipped: outro over intro (same keys)"
-        );
-    }
-
-    /// **All that makes a next skipped to ready is still to come when it is
-    /// armed**: none before is run. It is sought first, over by the time it is
-    /// looped and synced, and that before it starts.
-    #[test]
-    fn a_next_skipped_to_is_made_ready_in_time() {
-        let (a, b) = (song(), club("b", 126.0, "8A", 0.6));
-        for now in [0.0, 1.0, 3.0, 150.0, 153.5, 400.0] {
-            let p = plan_soonest(&pair(&a, &b, now));
-            assert!(p.steps.iter().all(|s| s.at > now), "at {now}");
-            let when = |want: fn(&Move) -> bool| {
-                let found = p.steps.iter().find(|s| want(&s.act));
-                found.map(|s| s.at).unwrap()
-            };
-            let seek = when(|m| matches!(m, Move::Seek { .. }));
-            let sync = when(|m| matches!(m, Move::Match { .. }));
-            let start = when(|m| matches!(m, Move::Start { .. }));
-            assert_eq!((seek, sync, start), (now + 1.0, p.start - 4.0, p.start));
-            assert!(sync - seek >= sought_in(0, 128.0), "at {now}");
-        }
-        assert_eq!(
-            [0, 64, 87].map(|from| sought_in(from, 120.0)),
-            [1.0, 2.0, 4.0]
-        );
     }
 
     /// **A song the next cannot be beat-mixed with plays to its outro**: a

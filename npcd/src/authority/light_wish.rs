@@ -6,10 +6,11 @@
 //!
 //! **On** is the lights following the music (`docs/house_lights.md` §6.9):
 //! the house's look between tracks, the show while one plays. **House** is
-//! the look alone, whatever show had the room ended. **Off** is
-//! every light of the house's rooms dark, the music no longer followed. The
-//! dark is a script on the show's own timeline, so it is kept as any show is
-//! — the house's look waits behind it — and `lights_stop` ends it too.
+//! the look alone, whatever show had the room ended. **Off**, **dim** and
+//! **bright** hold every light of the house's rooms dark, low and warm, or
+//! full white, the music no longer followed. What is held is a script on the
+//! show's own timeline, so it is kept as any show is — the house's look waits
+//! behind it — and `lights_stop` ends it too.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,24 +46,31 @@ const MARGIN: Duration = Duration::from_secs(2);
 /// member holds no house.
 const IDLE: Duration = Duration::from_secs(5);
 
-/// How long the room takes to go dark, or to come back, in beats at
-/// [`DARK_SCORE`]'s tempo of one a second.
-const FADE: f64 = 2.0;
+/// How long the room takes to come to what is held, or to come back, in beats
+/// at [`HELD`]'s tempo of one a second.
+const FADE: f64 = 1.0;
 
-/// What the dark is called on the timeline.
-const DARK: &str = "lights off";
+/// What the room may be held at, whatever plays: its name on the timeline and
+/// its score, over and over.
+const HELD: [(Lights, &str, &str); 3] = [
+    (Lights::Off, "lights off", "tempo 60\n8 bars: black"),
+    (Lights::Dim, "lights dim", "tempo 60\n8 bars: white 2700 @.2"),
+    (Lights::Bright, "lights bright", "tempo 60\n8 bars: white 4000 @1"),
+];
 
-/// The dark: nothing lit, over and over.
-const DARK_SCORE: &str = "tempo 60\n8 bars: black";
+/// What `show` holds the room at, at `now`; `None` when it holds it at
+/// nothing.
+fn held(show: &LightShow, now: f64) -> Option<Lights> {
+    let on = show.playing.as_ref()?.timeline.playing(now)?;
+    HELD.iter().find(|h| h.1 == on).map(|h| h.0)
+}
 
 /// How `show` stands at `now`.
 pub fn stands(show: &LightShow, now: f64) -> Lights {
-    let on = show.playing.as_ref().and_then(|p| p.timeline.playing(now));
-    match (on, show.following) {
-        (Some(DARK), _) => Lights::Off,
-        (_, true) => Lights::On,
-        _ => Lights::House,
-    }
+    held(show, now).unwrap_or(match show.following {
+        true => Lights::On,
+        false => Lights::House,
+    })
 }
 
 /// What an answer on [`LIGHTS_TOPIC`] wants of the lights; `None` for one
@@ -71,21 +79,29 @@ pub fn wanted(answer: &Value) -> Option<Lights> {
     serde_json::from_value(answer.get("set")?.clone()).ok()
 }
 
-/// The room dark from `now`, everything scheduled let go. Whether it was not
-/// already.
-pub fn darken(show: &mut LightShow, now: f64, lights: &[Light]) -> Result<bool, String> {
-    if stands(show, now) == Lights::Off {
+/// The room held at `want` from `now`, everything scheduled let go. Whether it
+/// was not already; `false` for what is not held.
+pub fn hold(
+    show: &mut LightShow,
+    now: f64,
+    lights: &[Light],
+    want: Lights,
+) -> Result<bool, String> {
+    let Some((_, name, score)) = HELD.iter().find(|h| h.0 == want) else {
+        return Ok(false);
+    };
+    if stands(show, now) == want {
         return Ok(false);
     }
-    let dark = Planned {
-        name: DARK.into(),
-        score: DARK_SCORE.into(),
+    let still = Planned {
+        name: (*name).into(),
+        score: (*score).into(),
         when: When::Interrupt,
         repeat: true,
         transition: Transition::Fade(FADE),
     };
     let p = show.playing_mut();
-    p.timeline.ask(now, &dark, lights)?;
+    p.timeline.ask(now, &still, lights)?;
     p.song = None;
     p.mood = None;
     Ok(true)
@@ -100,10 +116,10 @@ pub fn go_home(show: &mut LightShow, now: f64, lights: &[Light]) -> Result<bool,
     hand_back(show, now, Transition::Fade(FADE), lights).map(|()| true)
 }
 
-/// The dark ended at `now`: the room handed back to the house. Whether it was
-/// dark.
-pub fn relight(show: &mut LightShow, now: f64, lights: &[Light]) -> Result<bool, String> {
-    if stands(show, now) != Lights::Off {
+/// What held the room let go at `now`: the room handed back to the house.
+/// Whether anything held it.
+pub fn let_go(show: &mut LightShow, now: f64, lights: &[Light]) -> Result<bool, String> {
+    if held(show, now).is_none() {
         return Ok(false);
     }
     hand_back(show, now, Transition::Fade(FADE), lights).map(|()| true)
@@ -142,14 +158,16 @@ impl Runtime {
     /// Switch world `hosted`'s lights as `want` says.
     async fn switch_lights(&self, hosted: &Hosted, want: Lights) -> (bool, String) {
         match want {
-            Lights::Off => {
+            Lights::Off | Lights::Dim | Lights::Bright => {
                 hosted.with_sim(|s| s.lights.following = false);
-                self.change_show(hosted, "The lights are off already.", darken)
-                    .await
+                self.change_show(hosted, "The lights are so already.", |s, now, lights| {
+                    hold(s, now, lights, want)
+                })
+                .await
             }
             Lights::On => {
                 hosted.with_sim(|s| s.lights.following = true);
-                self.change_show(hosted, "The lights were not off.", relight)
+                self.change_show(hosted, "Nothing held the lights.", let_go)
                     .await
             }
             Lights::House => {
@@ -204,7 +222,7 @@ pub async fn wishes(rt: Arc<Runtime>, member: Arc<AppMember>) {
         for hosted in &houses {
             let (ok, line) = rt.switch_lights(hosted, want).await;
             tracing::info!(ok, ?want, "lights: switched for the DJ: {line}");
-            if want == Lights::On {
+            if want != Lights::Off {
                 // Beside the next ask, which says how the lights stand while
                 // the missing are looked for.
                 let (rt, hosted) = (rt.clone(), hosted.clone());
@@ -249,16 +267,44 @@ mod tests {
             ..LightShow::default()
         };
         assert_eq!(stands(&show, 0.0), Lights::House);
-        assert_eq!(darken(&mut show, 1_000.0, &room()), Ok(true));
+        let hold = |s: &mut LightShow, now, want| hold(s, now, &room(), want);
+        assert_eq!(hold(&mut show, 1_000.0, Lights::Off), Ok(true));
         assert_eq!(stands(&show, 90_000_000.0), Lights::Off, "a day on");
-        assert_eq!(darken(&mut show, 2_000.0, &room()), Ok(false));
-        assert_eq!(relight(&mut show, 3_000.0, &room()), Ok(true));
+        assert_eq!(hold(&mut show, 2_000.0, Lights::Off), Ok(false));
+        assert_eq!(let_go(&mut show, 3_000.0, &room()), Ok(true));
         assert_eq!(stands(&show, 3_000.0), Lights::House);
         let playing = show.playing.as_ref().unwrap();
         assert_eq!(playing.timeline.playing(3_000.0), Some("look: evening"));
-        assert_eq!(relight(&mut show, 4_000.0, &room()), Ok(false));
+        assert_eq!(let_go(&mut show, 4_000.0, &room()), Ok(false));
+        assert_eq!(hold(&mut show, 4_000.0, Lights::On), Ok(false));
         show.following = true;
         assert_eq!(stands(&show, 4_000.0), Lights::On);
+    }
+
+    /// **Dim is low and warm and bright is full white**, one after the other
+    /// or the dark, and each stays until the room is let go.
+    #[test]
+    fn dim_and_bright_are_held() {
+        let mut show = LightShow::default();
+        let lit = |show: &LightShow, now: f64| {
+            let t = &show.playing.as_ref().unwrap().timeline;
+            let drawn = Conductor::draw(t, &room(), &mut Drawings::default()).unwrap();
+            drawn.frame(now).unwrap().cells[0]
+        };
+        let white = |kelvin, level| Cell::White { kelvin, level };
+        for (at, want, cell) in [
+            (0.0, Lights::Off, None),
+            (10_000.0, Lights::Dim, Some(white(2700.0, 0.2))),
+            (20_000.0, Lights::Bright, Some(white(4000.0, 1.0))),
+        ] {
+            assert_eq!(hold(&mut show, at, &room(), want), Ok(true));
+            assert_eq!(stands(&show, at + 9_000.0), want);
+            if let Some(cell) = cell {
+                assert_eq!(lit(&show, at + 9_000.0), cell);
+            }
+        }
+        assert_eq!(let_go(&mut show, 30_000.0, &room()), Ok(true));
+        assert_eq!(stands(&show, 32_000.0), Lights::House);
     }
 
     /// **Given back to the house, a show ends with all that rode on it**: the
@@ -302,7 +348,9 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_wants_on_off_or_nothing() {
+    fn an_answer_wants_a_mode_or_nothing() {
+        assert_eq!(wanted(&json!({"set": "dim"})), Some(Lights::Dim));
+        assert_eq!(wanted(&json!({"set": "bright"})), Some(Lights::Bright));
         assert_eq!(wanted(&json!({"set": "on"})), Some(Lights::On));
         assert_eq!(wanted(&json!({"set": "off"})), Some(Lights::Off));
         assert_eq!(wanted(&json!({})), None);

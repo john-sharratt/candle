@@ -1,7 +1,7 @@
 // Home: Zen's globe on the beat, what plays, what is next, and the count to
 // midnight.
 
-import { artwork, clock, el, fit, safeArt, text } from '/files/dom.js';
+import { artwork, ask, clock, el, fit, safeArt, say, text } from '/files/dom.js';
 import { controls } from '/files/set.js';
 
 const HANDS = { zenj: 'ZenJ is mixing', assist: 'ZenJ is helping', human: 'A human is mixing' };
@@ -18,6 +18,17 @@ function toMidnight(s) {
   if (h >= 24) return `${Math.floor(h / 24)} days ${h % 24} h to midnight`;
   if (h > 0) return `${h} h ${m} min to midnight`;
   return `${m}:${String(s % 60).padStart(2, '0')} to midnight`;
+}
+
+const SAID = { up: 'more likely from now on.', down: 'not mixed again.' };
+
+// A thumb pressed: the vote on the song on air, or taken back when it is the
+// one it has.
+async function vote(thumb) {
+  const { song, given } = at.vote;
+  const to = given === thumb ? null : thumb;
+  const came = await ask('votes', 'POST', { song, vote: to });
+  if (came) say(`${came.title}: ${to ? SAID[to] : 'no vote.'}`);
 }
 
 export const home = {
@@ -40,12 +51,18 @@ export const home = {
     };
     at.next = el('section', { class: 'card next' },
       el('p', { class: 'eyebrow' }, 'Up next'), at.nextTitle, at.nextArtist, at.nextWhy);
+    at.vote = {};
+    at.thumbs = n.you.role === 'admin' ? {
+      up: el('button', { 'aria-label': 'Thumbs up: play it more', onclick: () => vote('up') }, '👍'),
+      down: el('button', { 'aria-label': 'Thumbs down: never mix it again', onclick: () => vote('down') }, '👎'),
+    } : {};
     at.controls = n.you.role === 'admin' ? controls.show() : null;
     root.append(...[
       el('div', { class: 'stage' }, at.rings, at.globe),
       el('section', { class: 'on-air' },
         at.hands,
-        el('div', { class: 'song' }, at.art, el('div', {}, at.title, at.artist)),
+        el('div', { class: 'song' }, at.art, el('div', {}, at.title, at.artist),
+          el('div', { class: 'thumbs' }, ...Object.values(at.thumbs))),
         el('div', { class: 'progress' }, at.done),
         el('div', { class: 'times' }, at.time, at.left)),
       at.controls,
@@ -62,6 +79,12 @@ export const home = {
     text(at.artist, d ? d.artist : '');
     const art = safeArt(d && d.artwork);
     if (at.art.getAttribute('src') !== art) at.art.setAttribute('src', art);
+    const song = d ? d.song : null;
+    at.vote = { song, given: (n.votes || {})[song] || null };
+    for (const [thumb, b] of Object.entries(at.thumbs)) {
+      b.hidden = song === null;
+      b.setAttribute('aria-pressed', String(at.vote.given === thumb));
+    }
     const long = d && d.length_ms;
     at.done.style.width = long ? `${Math.min(100, (100 * d.position_ms) / long)}%` : '0';
     text(at.time, d ? clock(d.position_ms) : '');

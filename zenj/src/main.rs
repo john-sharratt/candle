@@ -2719,6 +2719,7 @@ async fn serve(
         service: Service::of(config.rekordbox.source),
         through: Arc::new(Mutex::new(None)),
         mixing: None,
+        skipping: None,
         afresh: false,
     };
     // Another service than the library's own: its songs taken up at the start.

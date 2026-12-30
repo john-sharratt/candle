@@ -249,6 +249,7 @@ pub fn run(setup: Setup) -> Outcome {
         through: Arc::new(Mutex::new(None)),
         mixing: None,
         afresh: false,
+        skipping: None,
     };
 
     // The night opened as a person opens it: the track nearest the curve's

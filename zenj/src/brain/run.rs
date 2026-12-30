@@ -33,10 +33,12 @@ use super::outage::{Miss, Outage};
 use super::planning::Planning;
 use super::play_through::{Deck, PlayThrough, Step, View};
 use super::serving::{Reply, Service};
+use super::set::Skipping;
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
 use super::studying::{Of, Studied};
 use super::transition::{plan, Pair};
+use super::votes::Votes;
 use crate::ascent::ranking::PLAYLIST as RANKED;
 use crate::ascent::Priority;
 use crate::clock;
@@ -44,7 +46,7 @@ use crate::conductor::loader::Meant;
 use crate::conductor::{Command, Quant, State as ConductorState};
 use crate::control::Button;
 use crate::deck::browser::Browser;
-use crate::deck::{Known, Snapshot};
+use crate::deck::{Deck as OnDeck, Known, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::Holder;
 use crate::live::{DeckView, Live, LoopView, NextView};
@@ -117,6 +119,11 @@ pub enum Ask {
     Suggest {
         query: String,
         reply: oneshot::Sender<Vec<Hit>>,
+    },
+    /// The votes on songs as they stand now.
+    Votes {
+        votes: Votes,
+        reply: oneshot::Sender<()>,
     },
     /// The request for `track` let go. Whether one was waiting.
     Withdraw {
@@ -304,6 +311,8 @@ pub struct Brain {
     /// Whether a person had the next, or the whole set, chosen afresh, until
     /// the next look.
     pub afresh: bool,
+    /// The skip waiting for the next to be on its deck, when one is.
+    pub skipping: Option<Skipping>,
 }
 
 /// The browser taken, `busy` set, for work asked of it — loading `deck` of
@@ -439,6 +448,10 @@ impl Brain {
                 });
                 let _ = reply.send(hits.collect());
             }
+            Ask::Votes { votes, reply } => {
+                self.night.votes = votes;
+                let _ = reply.send(());
+            }
             Ask::Withdraw { track, reply } => {
                 let _ = reply.send(self.night.withdraw(&track));
             }
@@ -548,7 +561,7 @@ impl Brain {
                 ));
             }
             Ask::Mix { reply } => {
-                let said = match self.mix_now(plan) {
+                let said = match self.mix_now(|p, _| plan(p)) {
                     Ok((line, plan)) => {
                         self.mixed(line.clone(), plan, now);
                         line
@@ -757,7 +770,7 @@ impl Brain {
                 );
             }
             Step::Mix { .. } => {
-                let (kind, line) = match self.mix_now(plan) {
+                let (kind, line) = match self.mix_now(|p, _| plan(p)) {
                     Ok((line, _)) => (Kind::Transition, line),
                     Err(why) => (
                         Kind::Fault,
@@ -870,7 +883,10 @@ impl Brain {
     /// Mix the track waiting on the other deck into the one on air: the plan
     /// `how` makes for the pair as rekordbox knows them, armed, and the decks
     /// ZenJ's. What it is in one line, and the plan.
-    pub(super) fn mix_now(&self, how: fn(&Pair<'_>) -> Plan) -> Result<(String, Plan), String> {
+    pub(super) fn mix_now(
+        &self,
+        how: impl Fn(&Pair<'_>, &OnDeck) -> Plan,
+    ) -> Result<(String, Plan), String> {
         let read = self.snapshot.load_full();
         let snap = self.mixer.load().led(&read);
         if let Some(why) = &snap.blind {
@@ -891,7 +907,7 @@ impl Brain {
         let from = profile(&air.track).ok_or("the track on air is not known")?;
         let from = self.night.keyed(from);
         let to = profile(&next.track).ok_or("the waiting track is not known")?;
-        let p = how(&Pair {
+        let pair = Pair {
             from: &from,
             from_deck: air.number,
             to: &to,
@@ -902,7 +918,8 @@ impl Brain {
             early: true,
             entered: 0,
             urban: false,
-        });
+        };
+        let p = how(&pair, next);
         let line = format!(
             "{} → {}: {} from beat {:.0} to {:.0}, in {:.0} s — {}",
             from.title,
@@ -1779,6 +1796,7 @@ impl Brain {
             }
             self.publish(&snap, &cond, now, banner);
         }
+        self.skip_on(now);
     }
 }
 

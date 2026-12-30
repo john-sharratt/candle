@@ -14,7 +14,8 @@
 //! | `POST /api/requests` | a contributor | ask for one, by its id |
 //! | `DELETE /api/requests/:id` | whoever asked, or an admin | let one go |
 //! | `POST /api/set` | an admin | the set worked (`page::set`) |
-//! | `POST /api/lights` | an admin | the lights on, following the music, or off |
+//! | `POST /api/votes` | an admin | a thumbs up or down on a song on a deck, or neither |
+//! | `POST /api/lights` | an admin | the lights off, dim, bright, or following the music |
 //! | `POST /api/stereo` | an admin | the stereo's volume |
 //! | `GET`, `POST /api/people` | an admin | who has signed in, and who contributes |
 //!
@@ -50,6 +51,7 @@ use super::set::Set;
 use super::{feed, files, held, Page};
 use super::{PAGE_FILES, PAGE_PATH};
 use crate::brain::run::{Ask, Hit};
+use crate::brain::votes::{Vote, Voted, Votes};
 use crate::clock;
 use crate::control::Knob;
 use crate::music::TrackId;
@@ -139,6 +141,12 @@ impl Page {
                 "mine": r.account == account,
             })
         });
+        let votes: HashMap<String, Vote> = {
+            let kept = held(&self.votes);
+            let on = snap.decks.iter().filter_map(|d| d.track.as_ref());
+            on.filter_map(|t| Some((feed::seed(t).to_string(), kept.all().on(t)?)))
+                .collect()
+        };
         let stereo = self.stereo.as_ref().and_then(|s| {
             let sound = s.sound()?;
             Some(json!({"on": sound.on, "db": sound.db, "input": sound.input, "loudest": s.loudest()}))
@@ -156,6 +164,7 @@ impl Page {
             "banner": live.banner,
             "decks": feed::decks(&live, &snap, &mixer),
             "crossfader": mixer.knob(Knob::Crossfader).unwrap_or(0.5),
+            "votes": votes,
             "next": live.next,
             "mix": live.mix,
             "requests": requests.collect::<Vec<Value>>(),
@@ -174,6 +183,13 @@ impl Page {
         let gone = || No(StatusCode::SERVICE_UNAVAILABLE, "ZenJ is starting.".into());
         self.dj.asks.send(make(tx)).await.map_err(|_| gone())?;
         rx.await.map_err(|_| gone())
+    }
+
+    /// The brain told the votes.
+    pub(super) async fn tell_votes(&self, votes: Votes) {
+        if let Err(No(_, why)) = self.brain(|reply| Ask::Votes { votes, reply }).await {
+            tracing::warn!("page: the votes were not told: {why}");
+        }
     }
 
     async fn suggest(&self, query: String) -> Result<Vec<Hit>, No> {
@@ -322,18 +338,51 @@ async fn set(State(page): State<Arc<Page>>, headers: HeaderMap, Json(s): Json<Se
     Ok(Json(json!({"said": said})))
 }
 
+/// A vote on the song numbered `song`, as the decks are told ([`feed::seed`]);
+/// none takes back what was given.
+#[derive(Deserialize)]
+struct Given {
+    song: u32,
+    vote: Option<Vote>,
+}
+
+async fn vote(State(page): State<Arc<Page>>, headers: HeaderMap, Json(g): Json<Given>) -> Said {
+    let (p, _) = page.caller(&headers, Role::Admin)?;
+    let (snap, live) = (page.snapshot.load(), page.dj.live.load());
+    let on = snap.decks.iter().find_map(|d| {
+        let track = d.track.as_ref().filter(|t| feed::seed(t) == g.song)?;
+        let shown = live.decks.iter().find(|v| v.number == d.number)?;
+        Some((track.clone(), shown.title.clone(), shown.artist.clone()))
+    });
+    let (track, title, artist) = on.ok_or_else(|| refused("That song is on no deck now."))?;
+    let votes = {
+        let mut kept = held(&page.votes);
+        let mut votes = kept.all().clone();
+        match g.vote {
+            Some(vote) => votes.give(Voted {
+                track,
+                title: title.clone(),
+                artist,
+                vote,
+                by: first_name(&p.name),
+            }),
+            None => votes.take_back(&track),
+        }
+        kept.keep(votes.clone()).map_err(not_kept)?;
+        votes
+    };
+    page.tell_votes(votes).await;
+    Ok(Json(json!({"title": title})))
+}
+
 #[derive(Deserialize)]
 struct Switch {
-    on: bool,
+    to: Lights,
 }
 
 async fn lights(State(page): State<Arc<Page>>, headers: HeaderMap, Json(s): Json<Switch>) -> Said {
     page.caller(&headers, Role::Admin)?;
-    let want = match s.on {
-        true => Lights::On,
-        false => Lights::Off,
-    };
-    page.dj.house.wish(want, Instant::now()).map_err(refused)?;
+    page.dj.house.wish(s.to, Instant::now()).map_err(refused)?;
     Ok(Json(json!({})))
 }
 
@@ -389,6 +438,7 @@ pub fn router(page: Arc<Page>) -> Router {
         .route("/api/requests", post(request))
         .route("/api/requests/:id", delete(withdraw))
         .route("/api/set", post(set))
+        .route("/api/votes", post(vote))
         .route("/api/stereo", post(stereo))
         .route("/api/people", get(people).post(promote))
         .with_state(page)
@@ -479,7 +529,8 @@ pub(super) mod tests {
             held(&page.people).arrive(&p, Local::now()).unwrap();
         }
         held(&page.people).promote("google:yen", true).unwrap();
-        let on = json!({"on": true});
+        let dim = json!({"to": "dim"});
+        let up = json!({"song": 1, "vote": "up"});
         let promote = json!({"id": "google:guest", "contributor": true});
         // Signed out, a viewer, a contributor, an admin.
         let table = [
@@ -494,7 +545,8 @@ pub(super) mod tests {
                 [401, 403, 409, 409],
             ),
             ("DELETE", "/api/requests/9", json!({}), [401, 403, 409, 409]),
-            ("POST", "/api/lights", on, [401, 403, 403, 409]),
+            ("POST", "/api/lights", dim, [401, 403, 403, 409]),
+            ("POST", "/api/votes", up, [401, 403, 403, 409]),
             (
                 "POST",
                 "/api/set",

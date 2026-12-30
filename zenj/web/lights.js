@@ -1,10 +1,13 @@
 // The lights over the house's floor, each in the colour its bulb is told this
-// instant, and, for an admin, the switch and the stereo's volume.
+// instant, and, for an admin, the modes and the stereo's volume.
 
 import { ask, el, fit, say, text } from '/files/dom.js';
 import { may } from '/files/app.js';
 
-const STANDS = { on: 'Following the music', off: 'Off', house: 'The house’s own' };
+const STANDS = {
+  on: 'Following the music', off: 'Off', dim: 'Dim', bright: 'Bright', house: 'The house’s own',
+};
+const MODES = { off: 'Off', dim: 'Dim', bright: 'Bright', on: 'Party' };
 
 let at = {};
 let floor = null;
@@ -38,8 +41,26 @@ function outline(g, o) {
   else g.arc(o.circle[0], o.circle[1], o.circle[2], 0, Math.PI * 2);
 }
 
-async function set(on) {
-  if ((await ask('lights', 'POST', { on })) !== undefined) say(on ? 'Lights on their way.' : 'Going dark.');
+async function set(to) {
+  if ((await ask('lights', 'POST', { to })) !== undefined) say(`Lights: ${MODES[to].toLowerCase()}.`);
+}
+
+// The stereo follows the slider as it is dragged: one ask at a time, each for
+// where the slider is by then, so it is never sent through a queue of places
+// the slider has left.
+let turning = false;
+let wanted = null;
+async function turn(db) {
+  wanted = db;
+  if (turning) return;
+  turning = true;
+  while (wanted !== null) {
+    const to = wanted;
+    wanted = null;
+    at.held = Date.now();
+    await ask('stereo', 'POST', { db: to });
+  }
+  turning = false;
 }
 
 export const lights = {
@@ -53,9 +74,9 @@ export const lights = {
     const side = el('aside', { class: 'side' });
     const card = el('section', { class: 'card' }, el('p', { class: 'eyebrow' }, 'Lights'), at.stands);
     if (may(n, 'admin')) {
-      at.on = el('button', { onclick: () => set(true) }, 'On');
-      at.off = el('button', { onclick: () => set(false) }, 'Off');
-      card.append(el('div', { class: 'switch' }, at.on, at.off));
+      at.modes = Object.fromEntries(Object.entries(MODES).map(
+        ([to, name]) => [to, el('button', { onclick: () => set(to) }, name)]));
+      card.append(el('div', { class: 'switch' }, ...Object.values(at.modes)));
     }
     side.append(card);
     at.sound = el('p', { class: 'why' });
@@ -64,10 +85,10 @@ export const lights = {
       at.db = el('output', { class: 'big' });
       at.volume = el('input', {
         type: 'range', min: '-80', step: '0.5', 'aria-label': 'Volume in decibels',
-        oninput: () => { at.held = Date.now(); text(at.db, `${at.volume.value} dB`); },
-        onchange: async () => {
+        oninput: () => {
           at.held = Date.now();
-          await ask('stereo', 'POST', { db: Number(at.volume.value) });
+          text(at.db, `${at.volume.value} dB`);
+          turn(Number(at.volume.value));
         },
       });
       stereo.append(at.db, at.volume);
@@ -86,10 +107,9 @@ export const lights = {
 
   hear(n) {
     text(at.stands, n.lights ? STANDS[n.lights] : 'Not listening');
-    if (at.on) {
-      at.on.disabled = at.off.disabled = !n.lights;
-      at.on.setAttribute('aria-pressed', String(n.lights === 'on'));
-      at.off.setAttribute('aria-pressed', String(n.lights === 'off'));
+    for (const [to, b] of Object.entries(at.modes || {})) {
+      b.disabled = !n.lights;
+      b.setAttribute('aria-pressed', String(n.lights === to));
     }
     const s = n.stereo;
     text(at.sound, !s ? 'Not answering' : s.on ? `On${s.input ? `, playing ${s.input}` : ''}${s.db === null ? '' : ` at ${s.db} dB`}` : 'In standby');

@@ -10,6 +10,7 @@ let night = null;
 async function press(body) {
   if (waiting) return;
   waiting = true;
+  if (body.do === 'skip') say('Skipping…');
   draw();
   const came = await ask('set', 'POST', body);
   if (came) say(came.said);

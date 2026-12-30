@@ -20,6 +20,10 @@ pub enum Lights {
     On,
     /// Dark.
     Off,
+    /// Low and warm, whatever plays.
+    Dim,
+    /// Full white, whatever plays.
+    Bright,
     /// The house's own: neither.
     House,
 }

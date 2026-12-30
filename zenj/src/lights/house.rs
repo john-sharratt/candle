@@ -113,6 +113,8 @@ impl House {
             None => return "The house's lights are not listening.".into(),
             Some(Lights::On) => "follow the music",
             Some(Lights::Off) => "are off",
+            Some(Lights::Dim) => "are held dim",
+            Some(Lights::Bright) => "are held bright",
             Some(Lights::House) => "are the house's own",
         };
         let colours = self.colours(unix_ms);

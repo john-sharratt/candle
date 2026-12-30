@@ -7,6 +7,7 @@
 //! |---|---|
 //! | [`people`] | who may do what, and `people.yaml` |
 //! | [`asked`] | the songs asked for, and `requests.json` |
+//! | [`votes`] | the votes on songs, and `votes.json` |
 //! | [`kept`] | a file written whole |
 //! | [`feed`] | the decks and the music, as the pages are drawn from them |
 //! | [`api`] | the routes and who each is for |
@@ -15,7 +16,7 @@
 //!
 //! **Anyone may load the page; nothing is told to somebody who has not
 //! signed in.** Everyone who has may look. A contributor asks for songs. An
-//! admin works the set, the lights and the stereo's volume and says who contributes,
+//! admin works the set, the lights and the stereo's volume, votes on songs and says who contributes,
 //! and each of those is checked here, on every request.
 
 pub mod api;
@@ -25,6 +26,7 @@ pub mod files;
 pub mod kept;
 pub mod people;
 mod set;
+pub mod votes;
 #[cfg(test)]
 mod shown_tests;
 
@@ -44,6 +46,7 @@ use crate::tools::Dj;
 use crate::visual::playing::Playing;
 use asked::Requests;
 use people::People;
+use votes::KeptVotes;
 
 /// Where the page is, and all it asks ZenJ for, as the gateway is told. The
 /// gateway serves the site switcher and the estate's marks itself.
@@ -70,6 +73,7 @@ pub struct Page {
     pub stereo: Option<Arc<Stereo>>,
     people: Mutex<People>,
     requests: Mutex<Requests>,
+    votes: Mutex<KeptVotes>,
 }
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -90,6 +94,7 @@ impl Page {
     pub fn open(cfg: &PageCfg, folder: &Path, parts: Parts) -> Result<Page, String> {
         let people = People::open(folder.join("people.yaml"), cfg.admins.clone())?;
         let requests = Requests::open(folder.join("requests.json"))?;
+        let votes = KeptVotes::open(folder.join("votes.json"))?;
         Ok(Page {
             dj: parts.dj,
             snapshot: parts.snapshot,
@@ -98,12 +103,16 @@ impl Page {
             stereo: parts.stereo,
             people: Mutex::new(people),
             requests: Mutex::new(requests),
+            votes: Mutex::new(votes),
         })
     }
 
-    /// Ask the brain again for the songs still waiting from before `zenj`
-    /// started, then mark each request as it plays, until the process ends.
+    /// Tell the brain the votes and ask it again for the songs still waiting
+    /// from before `zenj` started, then mark each request as it plays, until
+    /// the process ends.
     pub async fn tend(self: Arc<Self>) {
+        let votes = held(&self.votes).all().clone();
+        self.tell_votes(votes).await;
         let waiting = held(&self.requests).waiting(Local::now());
         for r in waiting {
             self.place(&r.track, &r.by, "").await;
