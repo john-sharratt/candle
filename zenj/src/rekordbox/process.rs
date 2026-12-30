@@ -8,10 +8,15 @@
 //! longest the gateway's bus holds an ask open (30 s), so the house's mode
 //! switch hears how it went rather than a timeout.
 
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+use windows_sys::Win32::System::Threading::HIGH_PRIORITY_CLASS;
 
 /// How long an opened rekordbox has to appear as a process.
 pub const OPEN_WITHIN: Duration = Duration::from_secs(8);
@@ -69,6 +74,7 @@ pub fn open(program: &Path, exe: &str) -> Result<String, String> {
     if let Some(dir) = program.parent() {
         cmd.current_dir(dir);
     }
+    goes_first(&mut cmd);
     cmd.spawn().map_err(|e| {
         format!(
             "rekordbox could not be started from {}: {e}",
@@ -83,6 +89,16 @@ pub fn open(program: &Path, exe: &str) -> Result<String, String> {
         )),
     }
 }
+
+/// Has `cmd` start its program at high priority: the music plays in it, and
+/// builds and a model run beside it on the same machine.
+#[cfg(windows)]
+fn goes_first(cmd: &mut Command) {
+    cmd.creation_flags(HIGH_PRIORITY_CLASS);
+}
+
+#[cfg(not(windows))]
+fn goes_first(_cmd: &mut Command) {}
 
 /// The release `program` is, by the folder it is installed in — each release
 /// has its own, `rekordbox 7.2.20` — so what was opened is on the record.
@@ -323,6 +339,26 @@ mod tests {
         let start = Instant::now();
         assert!(!until(|| false, Duration::from_millis(300)));
         assert!(start.elapsed() >= Duration::from_millis(300));
+    }
+
+    /// **What is opened runs at high priority from its start**: `cmd` stands in
+    /// for rekordbox, waiting for a word on its input that never comes.
+    #[cfg(windows)]
+    #[test]
+    fn what_is_opened_goes_before_the_builds_beside_it() {
+        use std::os::windows::io::AsRawHandle;
+        use std::process::Stdio;
+        use windows_sys::Win32::System::Threading::GetPriorityClass;
+
+        let mut cmd = Command::new("cmd.exe");
+        cmd.arg("/k").stdin(Stdio::piped()).stdout(Stdio::null());
+        goes_first(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        // SAFETY: the child's handle is open for as long as `child` lives.
+        let class = unsafe { GetPriorityClass(child.as_raw_handle()) };
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(class, HIGH_PRIORITY_CLASS);
     }
 
     /// **What was opened is named by its release**: two are installed side by
