@@ -73,14 +73,17 @@ impl Conversation {
         let mut integrity_dropped: HashSet<TimelineId> = HashSet::new();
         // Each window of turns is recovered by many threads before the loop comes to it
         // (`persistence::resume::ahead`); what is missing there the loop recovers itself.
+        let mut waiting = decls.into_iter();
+        let mut window: IntoIter<TurnDecl> = Vec::new().into_iter();
         let mut ahead: IntoIter<Option<Recovered>> = Vec::new().into_iter();
         for i in 0..total {
             if i % WINDOW == 0 {
-                let window = &decls[i..total.min(i + WINDOW)];
-                ahead = recover_ahead(&self.sealed, &self.read(), window, n_layers).into_iter();
+                let taken: Vec<TurnDecl> = waiting.by_ref().take(WINDOW).collect();
+                ahead = recover_ahead(&self.sealed, &self.read(), &taken, n_layers).into_iter();
+                window = taken.into_iter();
             }
             let ready = ahead.next().flatten();
-            let mut decl = decls[i].clone();
+            let mut decl = window.next().expect("a window holds each of its turns");
             // Report turns processed so far (restored + skipped) so the daemon's
             // loading bar advances steadily even across corrupt-turn skips.
             if let Some(p) = progress {
@@ -145,20 +148,21 @@ impl Conversation {
             // corrupt turn's timeline so the next reload doesn't
             // re-encounter it.
             let substrate_read = self.read();
+            // **A distilled timeline's shed records are absent, not
+            // corrupt.** Its K/V was declared disposable when it was marked,
+            // and the compactor drops the chunks — and, provenance-only, the
+            // tokens — while the insert-only stream index keeps naming them.
+            // Replay at open finds those records gone; a runtime reload must
+            // read them the same way. Restored with the cold references they
+            // name, the turns were chosen by every projection, failed
+            // `cold-load found no chunks`, and were withdrawn — 18,724 times
+            // in 53 minutes on `.5` after one reload (2026-10-18). The live
+            // path clears the same references when it marks the timeline
+            // (`Substrate::release_distilled_kv`). Asked here, as the turn is
+            // restored: one marked since its window was recovered holds none.
+            let distilled = TimelineId::from_raw(decl.timeline_id)
+                .is_some_and(|tl| substrate_read.distill_mode(tl).is_some());
             let recover_itself = |p: &mut SubstratePersistence| {
-                // **A distilled timeline's shed records are absent, not
-                // corrupt.** Its K/V was declared disposable when it was marked,
-                // and the compactor drops the chunks — and, provenance-only, the
-                // tokens — while the insert-only stream index keeps naming them.
-                // Replay at open finds those records gone; a runtime reload must
-                // read them the same way. Restored with the cold references they
-                // name, the turns were chosen by every projection, failed
-                // `cold-load found no chunks`, and were withdrawn — 18,724 times
-                // in 53 minutes on `.5` after one reload (2026-10-18). The live
-                // path clears the same references when it marks the timeline
-                // (`Substrate::release_distilled_kv`).
-                let distilled = TimelineId::from_raw(decl.timeline_id)
-                    .is_some_and(|tl| substrate_read.distill_mode(tl).is_some());
                 // Metadata only — token ids, signatures, and the chunk-index
                 // token count. The turn's KV payload bytes stay on disk; a
                 // later projection reads them via the cold→hot elevation
@@ -188,7 +192,7 @@ impl Conversation {
                 r.and_then(|recovered| cr.map(|cold_refs| (recovered, cold_refs)))
             };
             let recover_result = match ready {
-                Some(turn) => Ok(turn),
+                Some((meta, cold)) => Ok((meta, cold.filter(|_| !distilled))),
                 None => self.persistence.call(recover_itself),
             };
             drop(substrate_read);
