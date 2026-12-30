@@ -1,10 +1,14 @@
 //! What one song is lit with: chosen once, from its genre, its sound and its
 //! name, and kept to its end, so a phase that comes back looks as it did.
+//!
+//! **A song has two colours at most**, beside white and the dark: a pair John
+//! matched by eye (`pulse`). Its pulse trades the two, and its waves and its
+//! flood are each one of them, or white.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::look::Look;
-use super::phases::Part;
+use super::phases::{Part, Phase};
 use super::pulse::{Pair, ANGER, GENERAL, INTENSE};
 use super::speed::{crossing, step};
 use crate::show::library::Genre;
@@ -20,7 +24,7 @@ pub struct Cast {
     bpm: f64,
     genre: Option<Genre>,
     seed: u64,
-    /// Its pulse's two colours.
+    /// Its two colours.
     pair: Pair,
 }
 
@@ -34,16 +38,43 @@ fn spots(busy: Option<f32>) -> usize {
     }
 }
 
+/// Whether `p` is all but its bass alone.
+fn is_dark(p: &Part) -> bool {
+    p.dark >= DARK * p.beats
+}
+
 impl Cast {
+    /// The cast of a song of these `parts`: anger's two colours where its
+    /// biggest drop is a dark one, the intense two where it is the hardest of
+    /// music, else as [`Cast::of`] has it.
+    pub fn of_song(track: Option<&str>, genre: Option<Genre>, bpm: f64, parts: &[Part]) -> Cast {
+        let mut cast = Cast::of(track, genre, bpm);
+        let hard = matches!(
+            genre,
+            Some(Genre::Techno | Genre::Dubstep | Genre::DrumAndBass)
+        );
+        match parts.iter().find(|p| p.peak && p.phase == Phase::Drop) {
+            Some(p) if is_dark(p) => cast.pair = ANGER,
+            Some(p) if hard && p.energy >= HARD => cast.pair = INTENSE,
+            _ => {}
+        }
+        cast
+    }
+
     pub fn of(track: Option<&str>, genre: Option<Genre>, bpm: f64) -> Cast {
         let mut h = DefaultHasher::new();
         track.unwrap_or("").hash(&mut h);
         let seed = h.finish();
+        // Trance is mystical where it is bare, which is pink.
+        let fits: Vec<Pair> = GENERAL
+            .into_iter()
+            .filter(|p| genre != Some(Genre::Trance) || p.has("pink"))
+            .collect();
         Cast {
             bpm,
             genre,
             seed,
-            pair: GENERAL[(seed % GENERAL.len() as u64) as usize],
+            pair: fits[(seed % fits.len() as u64) as usize],
         }
     }
 
@@ -52,9 +83,29 @@ impl Cast {
         self.genre == Some(Genre::Rnb)
     }
 
-    /// Whether it is music that floats: long, wide and mystical when bare.
-    fn floats(&self) -> bool {
-        self.genre == Some(Genre::Trance)
+    /// Its first of `colours`, else white.
+    fn first_of(&self, colours: &[&'static str]) -> &'static str {
+        let has = |c: &&&'static str| self.pair.has(c);
+        colours.iter().find(has).copied().unwrap_or("white")
+    }
+
+    /// What a build comes in.
+    pub fn rising(&self) -> &'static str {
+        self.first_of(&["cyan", "blue"])
+    }
+
+    /// Whether red is one of its colours.
+    pub fn is_red(&self) -> bool {
+        self.pair.has("red")
+    }
+
+    /// A gentle section: the rolling wave where orange is one of its colours,
+    /// else the slowest white.
+    fn gentle(&self) -> Look {
+        match self.pair.has("orange") {
+            true => Look::Rolling { over: 8.0 },
+            false => self.bounce("white", 8.0),
+        }
     }
 
     pub fn bounce(&self, colour: &'static str, over: f64) -> Look {
@@ -67,7 +118,7 @@ impl Cast {
     /// A quiet phase with a beat, on the way up.
     pub fn calm(&self) -> Look {
         match self.is_slow() {
-            true => Look::Rolling { over: 8.0 },
+            true => self.gentle(),
             false => self.bounce("white", 8.0),
         }
     }
@@ -81,7 +132,7 @@ impl Cast {
     /// the bar flash at its slow step.
     pub fn groove(&self, p: &Part) -> Look {
         match (self.is_slow(), self.seed / 7 % 3) {
-            (true, _) => Look::Rolling { over: 8.0 },
+            (true, _) => self.gentle(),
             (_, 0) => self.flash(3, 4.0),
             (_, 1) => self.flash(2, 4.0),
             _ => self.spotlight(p),
@@ -115,11 +166,12 @@ impl Cast {
         self.bounce("white", 2.0)
     }
 
-    /// A phase with no beat that is not dark.
+    /// A phase with no beat that is not dark: pink, the mystical colour, where
+    /// it is one of the song's.
     pub fn bare(&self) -> Look {
-        match self.floats() {
+        match self.pair.has("pink") {
             true => self.bounce("pink", 8.0),
-            false => Look::Rolling { over: 8.0 },
+            false => self.gentle(),
         }
     }
 
@@ -140,7 +192,7 @@ impl Cast {
     /// music that is all beat, unless its grooves are bar flashes already;
     /// else the pulse.
     pub fn drop(&self, p: &Part) -> Look {
-        if p.dark >= DARK * p.beats {
+        if is_dark(p) && self.is_red() {
             return self.bounce("red", 2.0);
         }
         let slow = matches!(self.groove(p), Look::BarFlash { .. });
@@ -150,15 +202,12 @@ impl Cast {
         }
     }
 
-    /// What the biggest drop turns into, once it has fallen.
-    pub fn peak(&self, p: &Part) -> Look {
-        if p.dark >= DARK * p.beats {
-            return Look::Pulse(ANGER);
-        }
-        match self.genre {
-            Some(Genre::Trance | Genre::Pop | Genre::Dance) | None => self.bounce("blue", 2.0),
-            _ if p.energy >= HARD => Look::Pulse(INTENSE),
-            _ => self.chorus(),
+    /// What the biggest drop turns into, once it has fallen: red with its
+    /// other colour, else a wave in the colour that has arrived.
+    pub fn peak(&self) -> Look {
+        match self.is_red() {
+            true => self.chorus(),
+            false => self.bounce(self.first_of(&["blue", "cyan"]), 2.0),
         }
     }
 }

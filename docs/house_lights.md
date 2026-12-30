@@ -496,12 +496,12 @@ what is loaded but not yet up.
 
 | The DJ does | The room does |
 |---|---|
-| Engages a loop | The room held in the base look's amber, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
+| Engages a loop | The room held in warm white, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
 | Lets the loop go | The track's own show from where it is, faded in over a bar: ZenJ loops and swaps the bass in every mix, so neither is ever a flash |
-| Kills the bass on the deck on air | The room eases down to the rolling wave over a bar, and what the track had scheduled is let go |
+| Kills the bass on the deck on air | The room eases down to the slowest wave, in white, over a bar, and what the track had scheduled is let go |
 | Brings the bass back | The track's own show from where it is, faded in over a bar |
 | Sweeps the filter | The room is trimmed: a low-pass takes up to 40% of the brightness away, a high-pass draws every light up to 85% of the way to white at its own brightness |
-| Fires a hot cue | An accent of the track's colour on that deck's side, falling away over two beats |
+| Fires a hot cue | An accent of white on that deck's side, falling away over two beats |
 | Stops a deck on air | The room follows the deck on air now at once, or, none left playing, is handed back |
 
 A blend itself puts nothing on the room: the outgoing track's look plays until the incoming one is on
@@ -654,7 +654,17 @@ the bar flash, the strobe, the pulse, the spotlight, the dark, the drop and the 
    before something loud. Only the last bars before something loud are a build: sixteen at most, eight in
    pop, and none in R&B, hip hop, disco, afro and latin, where a verse runs into its chorus as it is.
 2. **The song is given its looks** (`looks::cast`), from its genre, its sound and its name, and keeps them,
-   so its chorus looks the same each time it comes.
+   so its chorus looks the same each time it comes. **It has two colours at most, beside white and the
+   dark** (John, 2026-12-31): one of the pairs he matched by eye for the pulse. Every wave and flood is one
+   of the two, or white; what the decks do in a mix is answered in white.
+
+   | The song | Its two colours |
+   |---|---|
+   | most | blue and pink, cyan and pink, blue and orange, or white and blue, by its name |
+   | trance | blue and pink, or cyan and pink |
+   | its biggest drop is bass alone | red and blue |
+   | techno, dubstep, drum and bass at their hardest | red and purple |
+
 3. **Each phase is laid out in slices** (`looks::slices`), one after another with no gap, each cut on a
    phrase line of the song. A look lasts about sixteen bars; between two stretches of movement the room
    rests in the base look for eight. A long build floods, full on its last beat; a shorter one climbs by
@@ -665,20 +675,20 @@ the bar flash, the strobe, the pulse, the spotlight, the dark, the drop and the 
 
 | Phase | Look |
 |---|---|
-| the way in, the way out, a rest | base |
-| calm | bouncing wave, white, 8 beats each way; R&B the rolling wave |
-| verse | bouncing wave, white, 4 beats each way (R&B 8); short between two loud parts, the pulse in purple and cyan |
-| the beat alone | bar flash at its slow step or the spotlight, one to a song; R&B the rolling wave |
-| no beat | rolling wave, in trance the bouncing wave in pink; dark for its last bars where it leads into something loud |
-| build | bouncing wave in cyan, or the flood |
+| the way in, the way out, a rest | rest: the base in warm white |
+| calm | bouncing wave, white, 8 beats each way; R&B with orange the rolling wave |
+| verse | bouncing wave, white, 4 beats each way (R&B 8) |
+| the beat alone | bar flash at its slow step or the spotlight, one to a song; R&B as when calm |
+| no beat | bouncing wave in pink, the rolling wave in orange, else white, 8 beats each way; dark for its last bars where it leads into something loud |
+| build | bouncing wave, or the flood, in cyan, else blue, else white |
 | chorus | the pulse in the song's two colours |
-| drop | the pulse or the bar flash; red where it is bass alone; it falls as the biggest does when it comes out of the dark |
+| drop | the pulse or the bar flash; the wave in red in a song of red and blue; it falls as the biggest does when it comes out of the dark |
 
 **A track's biggest drop is bigger than the rest** (`show::chain`). With more than one, the first is held
 back unless it is hardest by a margin; of the rest as hard as each other the earliest is the big one, so
 a track mixed out early has still had it. Before it comes the strobe, two or four bars, or the dark where the
-music falls silent, never both; on its first beat the drop falls from warm white to red, and the peak
-follows. **Music with no builds is never struck**: it has neither drop nor strobe, and in R&B nothing
+music falls silent, never both; on its first beat the drop falls from warm white to a low glow, red in
+a song that has it, and the peak follows: the wave in blue, else cyan, or a red song's pulse. **Music with no builds is never struck**: it has neither drop nor strobe, and in R&B nothing
 flashes at all.
 
 `zenj library lights <words of its name>` prints a song's plan, from the metadata ZenJ holds.

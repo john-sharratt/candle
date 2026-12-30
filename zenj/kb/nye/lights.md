@@ -200,6 +200,12 @@ Full, it holds:
 
 ## Colour
 
+**A song has two colours at most, beside white and the dark.** John, on 31
+December: every song had too many. Take one pair of the pulse's, below, for the
+whole song, and draw every wave and flood in one of its two, or in white. Within
+a song the base is a steady warm white in place of amber, and the drop falls to
+a low warm glow unless red is one of the two.
+
 **A wave is always one colour, never two, and so is a flood.** The colour says
 what the section feels like:
 

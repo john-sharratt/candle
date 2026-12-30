@@ -1,6 +1,6 @@
 //! A look with its settings, and the score it is drawn from
-//! (`zenj/kb/nye/lights.md`, *The looks*): ten of them, chosen by John by
-//! eye, and no others. Every look begins on its first beat at its fullest or
+//! (`zenj/kb/nye/lights.md`, *The looks*): the ten John chose by eye, and the
+//! rest, which is the base in white. Every look begins on its first beat at its fullest or
 //! at the glass, so one that starts on a downbeat stays on the bar.
 
 use std::fmt;
@@ -16,9 +16,11 @@ use super::strobe;
 /// A look, with every setting it is played with. Beats are the song's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Look {
-    /// Steady amber: what the room rests on.
+    /// Steady amber: what the room rests on with no song planned.
     Base,
-    /// A wide band of orange crossing from the glass, over dim amber.
+    /// Steady warm white: what the room rests on within a song.
+    Rest,
+    /// A wide band of orange crossing from the glass, over a dim one.
     Rolling { over: f64 },
     /// A narrow band on black, there and back, `over` beats each way.
     Bounce { colour: &'static str, over: f64 },
@@ -32,8 +34,9 @@ pub enum Look {
     Spotlight { count: usize, step: f64, seed: u64 },
     /// Every light off but a low kitchen.
     Dark,
-    /// The whole house at full warm white, falling to red over `over` beats.
-    Drop { over: f64 },
+    /// The whole house at full warm white, falling over `over` beats to its
+    /// last glow: red in a song whose colours have it, else a low white.
+    Drop { over: f64, red: bool },
     /// The house filling with a colour from the glass, `each` beats a light.
     Flood { colour: &'static str, each: f64 },
 }
@@ -42,6 +45,7 @@ impl Look {
     pub fn name(self) -> &'static str {
         match self {
             Look::Base => "base",
+            Look::Rest => "rest",
             Look::Rolling { .. } => "rolling wave",
             Look::Bounce { .. } => "bouncing wave",
             Look::BarFlash { .. } => "bar flash",
@@ -78,12 +82,20 @@ impl Look {
                     kitchen(1.0)
                 ),
             ),
+            Look::Rest => (
+                bpm,
+                format!(
+                    "8 bars: {} + {}",
+                    on("white 2700 @.9", &MOVING),
+                    kitchen(1.0)
+                ),
+            ),
             Look::Rolling { over } => (
                 bpm,
                 format!(
                     "{} beats: {} + {} + {}",
                     over * 4.0,
-                    on("wash amber @.4", &MOVING),
+                    on("wash orange @.4", &MOVING),
                     on(
                         &format!("wave orange from 180 width .4 over {over}"),
                         &MOVING
@@ -105,10 +117,7 @@ impl Look {
             Look::Pulse(pair) => (bpm * 2.0 / swell(bpm), pulse::text(pair)),
             Look::Spotlight { count, step, seed } => (bpm, spotlight::text(count, step, seed)),
             Look::Dark => (bpm, format!("8 bars: {} + {}", off(), kitchen(0.33))),
-            Look::Drop { over } => {
-                let (tempo, text) = falling::text(seconds(over, bpm));
-                (tempo, text.to_string())
-            }
+            Look::Drop { over, red } => falling::text(seconds(over, bpm), red),
             Look::Flood { colour, each } => (bpm, flood::text(colour, each)),
         };
         format!("tempo {tempo}\n{text}")
@@ -119,6 +128,7 @@ impl Look {
         let s = |beats: f64| format!("{:.2} s", seconds(beats, bpm));
         match self {
             Look::Base => "amber, still".into(),
+            Look::Rest => "warm white, still".into(),
             Look::Rolling { over } => format!("orange, a crossing in {over} beats ({})", s(over)),
             Look::Bounce { colour, over } => {
                 format!("{colour}, {over} beats each way ({})", s(over))
@@ -144,7 +154,10 @@ impl Look {
                 format!("{count} at a time, new every {step} beats ({})", s(step))
             }
             Look::Dark => "all off, the kitchen low".into(),
-            Look::Drop { over } => format!("warm white to red over {over} beats ({})", s(over)),
+            Look::Drop { over, red } => {
+                let to = if red { "red" } else { "a low glow" };
+                format!("warm white to {to} over {over} beats ({})", s(over))
+            }
             Look::Flood { colour, each } => {
                 let all = each * flood::ORDER.len() as f64;
                 format!(
@@ -187,7 +200,7 @@ fn bar_flash(bars: u8, step: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::house::{DESK, ENTRANCE, KITCHEN, LOUNGE};
-    use super::super::pulse::{ANGER, FILLER, GENERAL, INTENSE};
+    use super::super::pulse::{ANGER, GENERAL, INTENSE};
     use super::*;
     use crate::proto::wiz::Pilot;
     use crate::show::light::Light;
@@ -230,6 +243,7 @@ mod tests {
     fn all() -> Vec<Look> {
         let mut out = vec![
             Look::Base,
+            Look::Rest,
             Look::Rolling { over: 8.0 },
             Look::Bounce {
                 colour: "white",
@@ -248,15 +262,29 @@ mod tests {
                 seed: 1,
             },
             Look::Dark,
-            Look::Drop { over: 4.0 },
-            Look::Drop { over: 8.0 },
+            Look::Drop {
+                over: 4.0,
+                red: true,
+            },
+            Look::Drop {
+                over: 8.0,
+                red: true,
+            },
+            Look::Drop {
+                over: 4.0,
+                red: false,
+            },
+            Look::Drop {
+                over: 8.0,
+                red: false,
+            },
             Look::Flood {
                 colour: "cyan",
                 each: 4.0,
             },
         ];
         out.extend(GENERAL.map(Look::Pulse));
-        out.extend([FILLER, INTENSE, ANGER].map(Look::Pulse));
+        out.extend([INTENSE, ANGER].map(Look::Pulse));
         out
     }
 
@@ -362,23 +390,31 @@ mod tests {
         );
     }
 
-    /// **The drop is every light at full at once, and ends on red.**
+    /// **The drop is every light at full at once, and ends on red**, or on a
+    /// white as low in a song without it.
     #[test]
-    fn the_drop_falls_from_full_to_red() {
-        for over in [4.0, 8.0] {
-            let f = drawn(Look::Drop { over }, 128.0);
+    fn the_drop_falls_from_full_to_its_glow() {
+        let red = Pilot::Colour {
+            r: 255,
+            g: 0,
+            b: 0,
+            dimming: 10,
+        };
+        let low = Pilot::White {
+            kelvin: 2200,
+            dimming: 10,
+        };
+        for (over, is_red) in [(4.0, true), (8.0, true), (4.0, false), (8.0, false)] {
+            let f = drawn(Look::Drop { over, red: is_red }, 128.0);
             let full = Some(Pilot::White {
                 kelvin: 2700,
                 dimming: 100,
             });
             assert!(f[0].lights.iter().all(|l| *l == full));
-            let red = Some(Pilot::Colour {
-                r: 255,
-                g: 0,
-                b: 0,
-                dimming: 10,
-            });
-            assert!(f.last().unwrap().lights.iter().all(|l| *l == red));
+            let last = Some(if is_red { red } else { low });
+            assert!(f.last().unwrap().lights.iter().all(|l| *l == last));
+            let at = drawn(Look::Drop { over, red: true }, 128.0).len();
+            assert_eq!(f.len(), at, "as long either way");
         }
     }
 }

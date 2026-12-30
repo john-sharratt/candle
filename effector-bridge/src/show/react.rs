@@ -6,13 +6,16 @@
 //!
 //! | The DJ does | The room does |
 //! |---|---|
-//! | kills the bass on the deck on air | the rolling wave: the room eased down |
+//! | kills the bass on the deck on air | the slowest wave, in white: the room eased down |
 //! | brings the bass back | the track's own show from where it is, faded in |
-//! | loops | the room steady in amber, brighter each time the loop halves |
+//! | loops | the room steady in warm white, brighter each time the loop halves |
 //! | lets the loop go | the track's own show from where it is, faded in |
 //! | sweeps the filter | a low-pass takes some of the room's brightness, a high-pass whitens it |
-//! | fires a hot cue | an accent of the track's colour on that deck's side |
+//! | fires a hot cue | an accent of white on that deck's side |
 //! | sees the new year in | every light out at the stroke, and slowly back |
+//!
+//! **None of it brings a colour**: ZenJ kills the bass and loops in every mix,
+//! and a song has two colours at most (`super::looks::cast`).
 //!
 //! A deck's **side** is one of the room's tracks: decks 1 and 3 the first
 //! by name, 2 and 4 the second — as the crossfader puts them left and right.
@@ -26,11 +29,10 @@ use serde::{Deserialize, Serialize};
 
 use super::arrange::{arrange, Planned, SongMap};
 use super::conductor::When;
-use super::library::Genre;
 use super::light::Light;
 use super::looks::house::{kitchen, on, MOVING};
 use super::looks::look::Look;
-use super::palette::{of_track, Palette};
+use super::looks::speed::crossing;
 use super::score::MAX_TEMPO;
 use super::timeline::{Piece, Timeline};
 use super::transition::Transition;
@@ -115,27 +117,9 @@ fn tempo(song: Option<&SongMap>) -> f64 {
     song.map_or(120.0, |s| s.bpm).clamp(40.0, MAX_TEMPO)
 }
 
-fn palette(song: Option<&SongMap>) -> Palette {
-    of_track(
-        song.and_then(|s| s.key.as_deref()),
-        song.and_then(|s| s.genre.as_deref()).and_then(Genre::parse),
-    )
-}
-
-/// A piece of `text` at `tempo` in `palette`'s colours, called `name`,
-/// checked on `lights`.
-fn piece(
-    name: &str,
-    tempo: f64,
-    palette: Palette,
-    text: &str,
-    lights: &[Light],
-) -> Result<Piece, String> {
-    Piece::of(
-        name,
-        &format!("tempo {tempo}\n{}", palette.fill(text)),
-        lights,
-    )
+/// A piece of `text` at `tempo`, called `name`, checked on `lights`.
+fn piece(name: &str, tempo: f64, text: &str, lights: &[Light]) -> Result<Piece, String> {
+    Piece::of(name, &format!("tempo {tempo}\n{text}"), lights)
 }
 
 /// Light `song` again from `from`: the section playing then begins at
@@ -194,11 +178,14 @@ fn act(
     now: f64,
     lights: &[Light],
 ) -> Result<String, String> {
-    let (bpm, colours) = (tempo(song), palette(song));
+    let bpm = tempo(song);
     match a {
         Act::BassOut { .. } => {
             t.clear_from(at);
-            let look = Look::Rolling { over: 8.0 };
+            let look = Look::Bounce {
+                colour: "white",
+                over: crossing(8.0, bpm),
+            };
             t.ask(
                 now,
                 &Planned::of(look, bpm, When::At { ms: at }, EASED),
@@ -217,9 +204,9 @@ fn act(
         Act::Loop { beats, .. } => {
             let beats = beats.clamp(0.25, 64.0);
             let level = loop_level(beats);
-            let amber = on(&format!("wash amber @{level}"), &MOVING);
-            let text = format!("8 bars: {amber} + {}", kitchen(1.0));
-            let p = piece("loop", bpm, colours, &text, lights)?;
+            let steady = on(&format!("white 2700 @{level}"), &MOVING);
+            let text = format!("8 bars: {steady} + {}", kitchen(1.0));
+            let p = piece("loop", bpm, &text, lights)?;
             t.clear_from(at);
             t.ask(
                 now,
@@ -251,8 +238,8 @@ fn act(
             ))
         }
         Act::HotCue { deck } => {
-            let text = format!("2 beats: wash {{a}} @.5>0{}", side(lights, *deck));
-            let p = piece("hot cue", bpm, colours, &text, lights)?;
+            let text = format!("2 beats: wash white @.5>0{}", side(lights, *deck));
+            let p = piece("hot cue", bpm, &text, lights)?;
             t.overlay(now, at, &cue_slot(*deck), Some(p), false);
             Ok(format!("a hot cue on deck {deck}: an accent on its side"))
         }
@@ -370,7 +357,7 @@ mod tests {
             t.queued(9_200.0).is_empty(),
             "the drop and the outro let go"
         );
-        assert_eq!(t.playing(9_200.0), Some("rolling wave"));
+        assert_eq!(t.playing(9_200.0), Some("bouncing wave"));
         let bass_in = Act::BassIn { deck: 1 };
         go(&mut t, Some(&s), 12_000.0, bass_in, 11_950.0).unwrap();
         let back = &t.cues()[t.current(12_000.0).unwrap()];
@@ -391,7 +378,7 @@ mod tests {
         let four = t.cues()[t.current(2_000.0).unwrap()].piece.clone().unwrap();
         assert_eq!(
             four.score,
-            "tempo 120\n8 bars: wash amber @0.75 where desk + wash amber @0.75 where lounge + wash amber @0.75 where entrance + white 4000 @1 where kitchen"
+            "tempo 120\n8 bars: white 2700 @0.75 where desk + white 2700 @0.75 where lounge + white 2700 @0.75 where entrance + white 4000 @1 where kitchen"
         );
         go(&mut t, Some(&s), 4_000.0, looped(2.0), 4_000.0).unwrap();
         let two = t.cues()[t.current(4_000.0).unwrap()].piece.clone().unwrap();

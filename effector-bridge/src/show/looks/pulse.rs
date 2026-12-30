@@ -12,6 +12,12 @@ pub struct Pair {
     pub dip: Option<&'static str>,
 }
 
+impl Pair {
+    pub fn has(&self, colour: &str) -> bool {
+        self.a == colour || self.b == colour
+    }
+}
+
 const fn pair(a: &'static str, b: &'static str, dip: Option<&'static str>) -> Pair {
     Pair { a, b, dip }
 }
@@ -23,8 +29,6 @@ pub const GENERAL: [Pair; 4] = [
     pair("blue", "orange", Some("pink")),
     pair("white", "blue", None),
 ];
-/// Between stronger sections.
-pub const FILLER: Pair = pair("purple", "cyan", Some("blue"));
 /// The more intense parts.
 pub const INTENSE: Pair = pair("red", "purple", Some("pink"));
 /// Anger.

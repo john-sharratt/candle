@@ -233,20 +233,21 @@ mod tests {
         assert_eq!(
             of,
             [
-                (0.0, "base"),
+                (0.0, "rest"),
                 (32.0, "bouncing wave"),
                 (38.0, "flood"),
                 (64.0, "bouncing wave"),
-                (80.0, "base"),
+                (80.0, "rest"),
                 (88.0, "bouncing wave"),
                 (96.0, "bouncing wave"),
                 (98.0, "bouncing wave"),
                 (100.0, "strobe"),
                 (104.0, "the drop"),
-                (136.0, "base"),
+                (105.0, "bouncing wave"),
+                (136.0, "rest"),
             ]
         );
-        assert_eq!(planned.len(), 14, "and the drops' own looks");
+        assert_eq!(planned.len(), 14, "and the first drop's own looks");
         for p in &planned {
             assert!(parse(&p.score).is_ok(), "{}", p.name);
         }
@@ -278,6 +279,38 @@ mod tests {
         slow.genre = Some("R&B".into());
         assert!(plan(&slow).unwrap().iter().all(|s| !s.look.flashes()));
         assert_eq!(count(&slow, "the drop"), 0);
+    }
+
+    /// **A song has two colours at most, beside white and the dark**, a pair
+    /// matched by eye, whatever its genre, its name and how dark its drop is.
+    #[test]
+    fn a_song_has_two_colours_at_most() {
+        const COLOURS: [&str; 7] = ["orange", "cyan", "blue", "pink", "red", "purple", "amber"];
+        let genres = [
+            "Tech House", "techno", "trance", "R&B", "hip hop", "pop", "dance", "disco",
+        ];
+        for genre in genres {
+            for n in 0..24 {
+                for bass_alone in [false, true] {
+                    let mut map = house();
+                    map.genre = Some(genre.into());
+                    map.track = Some(format!("track-{n}"));
+                    if bass_alone {
+                        for s in &mut map.sections {
+                            (s.bass, s.busy) = (Some(1.0), Some(0.1));
+                        }
+                    }
+                    let mut has: Vec<&str> = Vec::new();
+                    for s in plan(&map).unwrap() {
+                        let said = s.look.settings(map.bpm);
+                        has.extend(COLOURS.iter().filter(|c| said.contains(**c)));
+                    }
+                    has.sort_unstable();
+                    has.dedup();
+                    assert!(has.len() <= 2, "{genre} {n}: {has:?}");
+                }
+            }
+        }
     }
 
     /// **A near silence before the drop is dark, and takes the strobe's

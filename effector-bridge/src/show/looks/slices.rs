@@ -15,7 +15,6 @@ use super::cast::Cast;
 use super::flood::ORDER;
 use super::look::Look;
 use super::phases::{leads_up, phases, Part, Phase};
-use super::pulse::FILLER;
 use super::speed::{crossing, fall, fill};
 use crate::show::arrange::{SectionMap, SongMap};
 use crate::show::chain::rise;
@@ -54,7 +53,7 @@ pub struct Slice {
 /// the beat; what eases is faded to.
 fn into(look: Look) -> Transition {
     match look {
-        Look::Base | Look::Rolling { .. } => Transition::Fade(4.0),
+        Look::Base | Look::Rest | Look::Rolling { .. } => Transition::Fade(4.0),
         Look::Bounce { over, .. } if over >= 4.0 => Transition::Fade(2.0),
         Look::Dark | Look::Flood { .. } => Transition::Fade(2.0),
         _ => Transition::Cut,
@@ -159,8 +158,8 @@ fn cut(at: f64, end: f64, wanted: f64, lines: &[f64]) -> f64 {
 pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
     let genre = map.genre.as_deref().and_then(Genre::parse);
     let bpm = map.bpm;
-    let cast = Cast::of(map.track.as_deref(), genre, bpm);
     let parts = phases(sections, rise(genre));
+    let cast = Cast::of_song(map.track.as_deref(), genre, bpm, &parts);
     let lines: Vec<f64> = sections.iter().map(|(_, s)| s.beat).collect();
     let dark = darks(&parts);
     let mut gone_dark = dark.len();
@@ -187,7 +186,7 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
             while l.at < end {
                 let to = cut(l.at, end, if resting { RESTS } else { LASTS }, &lines);
                 match resting {
-                    true => l.put(Look::Base, to - l.at, "a rest: nothing moving"),
+                    true => l.put(Look::Rest, to - l.at, "a rest: nothing moving"),
                     false => l.put(look, to - l.at, why),
                 }
                 resting = !resting;
@@ -198,7 +197,7 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
         let goes_on = |l: &mut Laid, why| {
             let turns = [
                 (cast.relief(), LASTS),
-                (Look::Base, RESTS),
+                (Look::Rest, RESTS),
                 (cast.chorus(), LASTS),
             ];
             for (look, wanted) in turns.into_iter().cycle() {
@@ -218,8 +217,8 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
                 .any(|&d| d < i && parts[d + 1..i].iter().all(|p| !p.phase.is_loud()))
         };
         match p.phase {
-            Phase::Open => l.put(Look::Base, left, "the way in: the room at rest"),
-            Phase::Close => l.put(Look::Base, left, "the way out: back to rest"),
+            Phase::Open => l.put(Look::Rest, left, "the way in: the room at rest"),
+            Phase::Close => l.put(Look::Rest, left, "the way out: back to rest"),
             Phase::Bare => {
                 let low = match dark.contains(&i) {
                     true if left <= DARK + SCRAP => left,
@@ -242,9 +241,9 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
                 if after_loud && to_loud && left <= LASTS && !cast.is_slow() =>
             {
                 l.put(
-                    Look::Pulse(FILLER),
+                    cast.verse(),
                     left,
-                    "between two loud parts: the filler pair",
+                    "between two loud parts: white, going along",
                 )
             }
             Phase::Calm | Phase::Verse | Phase::Groove => {
@@ -259,9 +258,13 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
             Phase::Build => match fill(ORDER.len(), left, bpm).filter(|_| left >= LONG) {
                 Some(each) => {
                     let floods = each * ORDER.len() as f64;
-                    l.put(cast.bounce("cyan", 4.0), left - floods, "the build begins");
+                    l.put(
+                        cast.bounce(cast.rising(), 4.0),
+                        left - floods,
+                        "the build begins",
+                    );
                     let flood = Look::Flood {
-                        colour: "cyan",
+                        colour: cast.rising(),
                         each,
                     };
                     l.put(flood, floods, "a long build: full on its last beat");
@@ -269,7 +272,7 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
                 None => {
                     for (over, beats) in rising(left, bpm) {
                         l.put(
-                            cast.bounce("cyan", over),
+                            cast.bounce(cast.rising(), over),
                             beats,
                             "the build climbs, faster as it goes",
                         );
@@ -280,15 +283,18 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
                 // Out of the dark it is let ring; off the strobe it is quick.
                 let dim = l.out.last().is_some_and(|s| s.look == Look::Dark);
                 let over = fall(if dim { 8.0 } else { 4.0 }, bpm);
-                l.put(Look::Drop { over }, over, "the biggest drop lands");
+                let red = cast.is_red();
+                l.put(Look::Drop { over, red }, over, "the biggest drop lands");
                 let to = cut(l.at, until, LASTS, &lines);
-                l.put(cast.peak(p), to - l.at, "the peak of the song");
-                let to = cut(l.at, until, LASTS, &lines);
-                l.put(
-                    cast.chorus(),
-                    to - l.at,
-                    "the peak goes on: this song's two colours",
-                );
+                l.put(cast.peak(), to - l.at, "the peak of the song");
+                if !l.shows(cast.chorus()) {
+                    let to = cut(l.at, until, LASTS, &lines);
+                    l.put(
+                        cast.chorus(),
+                        to - l.at,
+                        "the peak goes on: this song's two colours",
+                    );
+                }
                 goes_on(&mut l, "the peak goes on");
             }
             Phase::Chorus | Phase::Drop => {
@@ -298,7 +304,12 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
                 };
                 if p.phase == Phase::Drop && rise(genre) > 0.0 && rises_from_dark(i) {
                     let over = fall(8.0, bpm);
-                    l.put(Look::Drop { over }, over, "out of the dark, a drop lands");
+                    let red = cast.is_red();
+                    l.put(
+                        Look::Drop { over, red },
+                        over,
+                        "out of the dark, a drop lands",
+                    );
                 }
                 if !l.shows(look) {
                     let to = cut(l.at, until, LASTS, &lines);
