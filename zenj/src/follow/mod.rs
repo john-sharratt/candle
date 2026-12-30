@@ -5,12 +5,15 @@
 //! what its own scenes are drawn from ([`frame`]) many times a second
 //! ([`feed`]), its beat, its mixer and the house's lights by datagram
 //! ([`pulse`]), and the follower draws them itself ([`run`]), on the monitors
-//! its file says ([`cfg`]). It has no decks, no stereo and no say in the night.
+//! its file says ([`cfg`]). A machine that shows something else while the
+//! scenes are not up keeps that running under them ([`behind`]). It has no
+//! decks, no stereo and no say in the night.
 //!
 //! **Anyone in the house may follow and nobody outside it**: there is nothing
 //! to be done to the night here, only seen, and what serves it answers the
 //! house's own addresses alone and is no part of what the gateway reaches.
 
+pub mod behind;
 pub mod cfg;
 pub mod feed;
 pub mod frame;

@@ -111,6 +111,9 @@ pub struct ScreenCfg {
     /// half and the scenes its right. Not said, and they have the whole of it.
     #[serde(default)]
     pub beside_decks: bool,
+    /// Whether it stays above every other program's window.
+    #[serde(default)]
+    pub on_top: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

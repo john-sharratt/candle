@@ -1696,6 +1696,15 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
   through, the frames carry the same.
 - **A gap is not seen** (`follow/run.rs`): the beat runs on by itself for up to 90 seconds, and the
   connection is made again every two. After that the scenes go on with no music until ZenJ is back.
+- **Something else is on the television while the scenes are not up** (`follow/behind.rs`, the file's
+  `behind`): a program the follower keeps running underneath, and the hours of the night the scenes are
+  over it, by ZenJ's clock, a rehearsal's too. The scenes' window is then above every other (`on_top`),
+  so what is behind cannot come in front of it, and it is there at once when they close. On the party's
+  machine it is Battle Cities spectating by itself (`battle-cities --tv`,
+  `battle-cities/docs/gameplay/spectate.md` §5): the day's battles until eight in the evening, then the
+  scenes with their countdown and new year, and from 00:02:40 the game again, where Zen rises at 00:03
+  and destroys the world until morning. The program is looked for every five seconds by its name and
+  begun when it is not there.
 - **A television off or unplugged is no fault**: every two seconds the window is put back over its
   monitor where it is not (`Screens::fit`), and the machine's display is kept from sleeping.
 - **A display that changes mode does not stop the picture.** A frame the driver calls less than ideal is

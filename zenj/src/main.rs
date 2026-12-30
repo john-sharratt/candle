@@ -1377,6 +1377,11 @@ fn light_up(colour: Option<&str>) -> anyhow::Result<()> {
 /// lights do not see.
 fn follow_master(file: Option<PathBuf>) -> anyhow::Result<()> {
     eprintln!("ZenJ: joining the house. Close this window to leave.");
+    let cfg = file.as_deref();
+    let cfg = cfg.map_or_else(|| Ok(FollowCfg::default()), FollowCfg::load);
+    if let Some(behind) = cfg.map_err(|e| anyhow!(e))?.behind {
+        behind.keep();
+    }
     let heard = Heard::default();
     let rt = runtime()?;
     rt.spawn(heard.clone().follow(FOLLOW_PORT));
@@ -1434,19 +1439,20 @@ fn follow_screens(file: Option<&Path>) -> anyhow::Result<()> {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
         exit(0);
     });
+    let hours = cfg.behind.map(|b| b.scenes);
     let heard = Heard::default();
     let rt = runtime()?;
     rt.spawn(heard.clone().follow(FOLLOW_PORT));
     let (screens, midnight) = rt.block_on(same_scenes(&heard, cfg.outputs));
     let midnight = local(midnight).map_err(|e| anyhow!(e))?;
-    heard.wait(true);
+    heard.wait(true, hours);
     stay_awake();
     // Closed with the set: another is started, which waits for the next one
     // and draws nothing until it.
     let until = heard.clone();
     thread::spawn(move || {
-        until.wait(false);
-        tracing::info!("follow: the set is over");
+        until.wait(false, hours);
+        tracing::info!("follow: the set is over, or the scenes' hours are");
         exit(0);
     });
     // The room is the master's to hear: a follower's scenes are given no

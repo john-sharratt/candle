@@ -33,7 +33,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{Fullscreen, Window, WindowId, WindowLevel};
 
 use super::again::Again;
 use super::ahead::{LoadTime, Prefetch};
@@ -416,6 +416,10 @@ impl Screens {
                     .with_position(PhysicalPosition::new(p.x, p.y))
                     .with_inner_size(PhysicalSize::new(p.w, p.h)),
                 None => attrs.with_fullscreen(Some(Fullscreen::Borderless(Some(monitor)))),
+            };
+            let attrs = match out.on_top {
+                true => attrs.with_window_level(WindowLevel::AlwaysOnTop),
+                false => attrs,
             };
             let window = match el.create_window(attrs) {
                 Ok(w) => Arc::new(w),
@@ -927,6 +931,7 @@ mod tests {
                 monitor: 0,
                 latency_ms: 0.0,
                 beside_decks: false,
+                on_top: false,
             }],
         };
         let shared = Shared {

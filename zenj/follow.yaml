@@ -2,5 +2,14 @@
 # run from the repository's root: `zenj follow zenj/follow.yaml`. A follower
 # without a file draws on its machine's first monitor.
 outputs:
-  # The television, over an HDMI extender: its scenes lead by its lag.
-  - {monitor: 0, latency_ms: 80}
+  # The television, over an HDMI extender: its scenes lead by its lag, and
+  # they are over whatever else is on it.
+  - {monitor: 0, latency_ms: 80, on_top: true}
+# Battle Cities, spectating by itself, for the hours the scenes are not over it:
+# the day's battles until eight, and Zen from its rising, three minutes after
+# the new year, until the morning. The scenes go twenty seconds before Zen comes,
+# once their own midnight is over.
+behind:
+  exe: D:/battle-cities-tv/battle-cities.exe
+  args: [--tv]
+  scenes: {from: "20:00:00", until: "00:02:40"}
