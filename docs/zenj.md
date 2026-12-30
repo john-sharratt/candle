@@ -247,7 +247,8 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    is kept in `mirror.json` beside the library, so asked again it goes on where it was, save for the `songs` it names, which are matched afresh — or, for one TIDAL lacks or has wrong, taken as the track its `instead` names (`versions::asked_for`), which then stands. At the end
    the playlist is read back, and what is not in it is added once more.
    TIDAL may list no playlists in rekordbox, and grey its menu, while its search and its songs are as
-   ever (BlackWorld, 2026-12-25: `Playlists` empty, a refresh a "Network Error"). The songs are matched
+   ever (BlackWorld, 2026-12-25: `Playlists` empty, a refresh a "Network Error"), and rekordbox 7.3.0's
+   tree is not found in its memory, so its rows are not read (2026-12-31). The songs are matched
    and analysed all the same then, each chosen in its search, and added by the mirroring that finds
    the playlist showing.
    TIDAL's copies have analyses of their own — a longer cut has other phrases, and the same recording

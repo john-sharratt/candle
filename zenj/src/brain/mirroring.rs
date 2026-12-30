@@ -111,14 +111,15 @@ impl Ground for MirrorDesk {
             // A rekordbox just opened reads its services first.
             let mut screen = self.screen();
             screen.dismiss().map_err(|f| f.to_string())?;
-            match screen.open_playlist(source, &self.playlist) {
+            let rows = (screen.open_playlist(source, &self.playlist))
+                .and_then(|_| h.every_row(source, &self.playlist));
+            match rows {
                 // TIDAL may list no playlists while its search and its songs
-                // are as ever (BlackWorld, 2026-12-25).
+                // are as ever (BlackWorld, 2026-12-25), and rekordbox 7.3.0
+                // holds no tree to enter one from (2026-12-31).
                 Err(f @ Fault::NotFound(_)) => Ok(Err(f.to_string())),
                 Err(f) => Err(f.to_string()),
-                Ok(_) => (h.every_row(source, &self.playlist))
-                    .map(Ok)
-                    .map_err(|f| f.to_string()),
+                Ok(rows) => Ok(Ok(rows)),
             }
         })?;
         Ok(match rows {
