@@ -23,6 +23,8 @@ pub struct Shown {
 
 /// The main window's title.
 pub const MAIN: &str = "rekordbox";
+/// The title of the help bubble by a control the pointer rests on.
+const BUBBLE: &str = "tooltip";
 /// A window this small, untitled, is a tooltip or a drop shadow.
 const TOOLTIP: i32 = 200;
 
@@ -35,13 +37,21 @@ pub fn main_of(windows: &[Shown]) -> Option<&Shown> {
     })
 }
 
-/// The dialogs among `windows`: each but the main one and the tooltips.
+/// Whether it is one of the strips that draw a shadow round a bubble or a menu: untitled, no
+/// cross, and thin one way however long it is the other.
+fn is_shadow(w: &Shown) -> bool {
+    w.title.is_empty() && !w.cross && w.at.w.min(w.at.h) < TOOLTIP
+}
+
+/// The dialogs among `windows`: each but the main one, the tooltips and their shadows.
 pub fn dialogs(windows: &[Shown]) -> Vec<&Shown> {
     let main = main_of(windows);
     windows
         .iter()
         .filter(|w| Some(*w) != main)
+        .filter(|w| w.title != BUBBLE)
         .filter(|w| !(w.title.is_empty() && w.at.w < TOOLTIP * 2 && w.at.h < TOOLTIP))
+        .filter(|w| !is_shadow(w))
         .collect()
 }
 
@@ -124,6 +134,23 @@ mod tests {
         let d = dialogs(&all);
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].title, "Error");
+    }
+
+    /// **A wide help bubble and its shadows are no dialog**: as on BlackWorld
+    /// with the pointer left on CUE, 2026-12-30.
+    #[test]
+    fn a_wide_help_bubble_and_its_shadows_are_no_dialog() {
+        let strip = |at| Shown {
+            cross: false,
+            ..w("", at)
+        };
+        let all = [
+            w("rekordbox", Rect::new(0, 0, 2575, 1388)),
+            w("tooltip", Rect::new(1386, 471, 882, 165)),
+            strip(Rect::new(1386, 459, 882, 12)),
+            strip(Rect::new(1374, 459, 12, 189)),
+        ];
+        assert!(dialogs(&all).is_empty());
     }
 
     /// **With no window titled rekordbox, the largest is the main one**: the
