@@ -82,8 +82,8 @@ pub const ALL: &[Scenario] = &[
     },
     Scenario {
         name: "big-drop",
-        about: "one whole big moment in dance music: build, one white burst, then the peak and the come-down",
-        watch: "the one burst on the drop, and whether the house after it stays bright and easy on the eye",
+        about: "one whole big moment in dance music: build, the drop, then the peak and the come-down",
+        watch: "the drop landing on its beat, and whether the house after it stays bright and easy on the eye",
         parts: &[part(128.0, "dance", "8A", Track(&[("up", 32.0, 0.8), ("drop", 96.0, 1.0), ("down", 32.0, 0.2)]))],
     },
     Scenario {
@@ -214,6 +214,7 @@ impl Part {
                             beats: Some(*beats),
                             energy: Some(*energy),
                             transition: None,
+                            ..SectionMap::default()
                         };
                         beat += beats;
                         s
@@ -229,9 +230,9 @@ impl Part {
 mod tests {
     use super::*;
     use crate::show::library::Entry;
+    use crate::show::light::tests::house;
     use crate::show::palette::DEFAULT;
     use crate::show::score::parse;
-    use crate::show::light::tests::house;
     use crate::show::timeline::Timeline;
 
     /// How many beats a library script lasts, once through.
@@ -278,13 +279,13 @@ mod tests {
         }
     }
 
-    /// **The big drop bursts white once, on its first beat.**
+    /// **The big drop falls once, from its first beat.**
     #[test]
     fn the_big_drop_bursts_once() {
         let (asks, _) = scenario("big-drop").unwrap().plan(0.0).unwrap();
         let hits: Vec<When> = asks
             .iter()
-            .filter(|a| a.name == "one-burst")
+            .filter(|a| a.name == "the drop")
             .map(|a| a.when)
             .collect();
         assert_eq!(hits, [When::At { ms: 15_000.0 }]);

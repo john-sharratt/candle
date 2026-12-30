@@ -93,7 +93,10 @@ pub async fn pick(
                 picks.put(p.track.clone(), picked);
             }
             Err(e) => {
-                tracing::info!(song = song.title, "screens: they choose for themselves: {e}");
+                tracing::info!(
+                    song = song.title,
+                    "screens: they choose for themselves: {e}"
+                );
             }
         }
     }

@@ -40,11 +40,24 @@ fn kind(phrase: PhraseKind, energy: f32) -> &'static str {
     }
 }
 
+/// The bass under `start..end` of `p`, of its fullest, and the share of it
+/// that is sung; none when it was never read.
+fn heard_in(p: &Profile, start: u32, end: u32) -> Option<(f32, f32)> {
+    let n = end.saturating_sub(start).max(1) as f32;
+    let bass = |b: u32| p.sound.bands(f64::from(b)).low;
+    let sung = (start..end).filter(|b| p.sound.sings(*b)).count() as f32;
+    (!p.sound.is_empty()).then(|| ((start..end).map(bass).sum::<f32>() / n, sung / n))
+}
+
 /// The map of `profile` as `deck` plays it, at `now_ms` on the house's
 /// clock (Unix ms).
 pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
     let bpm = f64::from(deck.bpm.max(1.0));
-    let first_beat_ms = now_ms - beat * 60_000.0 / bpm;
+    map(profile, bpm, now_ms - beat * 60_000.0 / bpm)
+}
+
+/// The map of `profile` at `bpm`, its first beat at `first_beat_ms`.
+pub fn map(profile: &Profile, bpm: f64, first_beat_ms: f64) -> SongMap {
     let energy = profile.energy.clamp(0.0, 1.0);
     let mut sections: Vec<SectionMap> = profile
         .phrases
@@ -70,6 +83,10 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
                     beats: Some(f64::from(part.beats().max(1))),
                     energy: Some(strength(profile, &part)),
                     transition: None,
+                    busy: profile.sound.carried(start, end),
+                    bass: heard_in(profile, start, end).map(|h| h.0),
+                    sung: heard_in(profile, start, end).map(|h| h.1),
+                    hush: Some(f64::from(profile.sound.hush(start, end))),
                 }
             },
         )
@@ -88,6 +105,7 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
             beats: Some(f64::from(profile.beats().max(1))),
             energy: Some(energy),
             transition: None,
+            ..SectionMap::default()
         });
     }
     SongMap {
@@ -127,6 +145,8 @@ pub fn held(deck: &Deck, profile: &Profile, beat: f64, l: Looping, now_ms: f64) 
             beats: Some(HELD),
             energy: Some(looped),
             transition: None,
+            busy: around.and_then(|p| profile.sound.carried(p.start, p.end)),
+            ..SectionMap::default()
         }],
     }
 }

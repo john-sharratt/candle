@@ -75,8 +75,9 @@ Every bulb in the house, the kitchen's too, pulses on its
 own: it swells to full white in three steps, is cut, and stays off for longer
 than it was lit. Each starts 75 milliseconds after the one before, and the
 next is always across the room, so the light is everywhere and never in one
-place. Always white. Use it exactly as written, `tempo 200` and all: its speed
-is its own, not the song's. `white 4000 @0` under each phrase is what puts the
+place. Always white. Written by hand, use it exactly as below, `tempo 200` and all.
+The house's own planner fits it to the song: a whole number of rounds a bar, so
+it starts again on every bar, and never a round in under 0.6 seconds. `white 4000 @0` under each phrase is what puts the
 other bulbs out.
 
     tempo 200
@@ -255,8 +256,8 @@ bars or 3; half a second was too fast. So it steps every beat only up to 100
 BPM, and every 2 beats in anything quicker: most of the dance music. For less
 energy step every 4.
 
-**The strobe has one speed**: each bulb once every 0.6 seconds. John took it
-faster step by step and stopped there.
+**The strobe is never faster than each bulb once every 0.6 seconds.** John took
+it faster step by step and stopped there.
 
 **The pulse swells on the beat**, and never more often than every 0.6 seconds:
 0.3 down and 0.3 up is the fastest John accepts. Above 100 BPM it sinks for one

@@ -6,14 +6,12 @@
 //!
 //! | The DJ does | The room does |
 //! |---|---|
-//! | kills the bass on the deck on air | the breakdown's look: the room eased down |
+//! | kills the bass on the deck on air | the rolling wave: the room eased down |
 //! | brings the bass back | the track's own show from where it is, faded in |
-//! | loops | the room steady in the track's colour, brighter each time the loop halves |
+//! | loops | the room steady in amber, brighter each time the loop halves |
 //! | lets the loop go | the track's own show from where it is, faded in |
 //! | sweeps the filter | a low-pass takes some of the room's brightness, a high-pass whitens it |
 //! | fires a hot cue | an accent of the track's colour on that deck's side |
-//! | brings a deck up across a blend | the incoming track's colour rises on its side with its fader |
-//! | loads the next track | its colour, faint, on its deck's side |
 //! | sees the new year in | every light out at the stroke, and slowly back |
 //!
 //! A deck's **side** is one of the room's tracks: decks 1 and 3 the first
@@ -23,15 +21,15 @@
 //! Pure: a timeline, the track on air and a reaction in; the timeline changed.
 
 use std::collections::BTreeSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
 use super::arrange::{arrange, Planned, SongMap};
 use super::conductor::When;
-use super::library::steady::under;
-use super::library::{hold, Genre, Section};
+use super::library::Genre;
 use super::light::Light;
+use super::looks::house::{kitchen, on, MOVING};
+use super::looks::look::Look;
 use super::palette::{of_track, Palette};
 use super::score::MAX_TEMPO;
 use super::timeline::{Piece, Timeline};
@@ -40,9 +38,6 @@ use super::transition::Transition;
 /// How the room moves to what the hands call for: ZenJ swaps the bass and
 /// lets a loop go in every mix, so neither is ever a flash.
 const EASED: Transition = Transition::Fade(4.0);
-
-/// The slot a blend's incoming colour rides in.
-pub const BLEND: &str = "blend";
 
 /// What the DJ did, and the instant the room answers it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -70,39 +65,13 @@ pub enum Act {
     Filter { deck: u8, amount: f64 },
     /// A hot cue fired.
     HotCue { deck: u8 },
-    /// How much of `deck`, coming in across a blend, the room hears, `0..=1`,
-    /// in the colour of its track's `key` and `genre`; 0 ends the blend.
-    Blend {
-        deck: u8,
-        air: f64,
-        #[serde(default)]
-        key: Option<String>,
-        #[serde(default)]
-        genre: Option<String>,
-    },
     /// Midnight: the room out at the stroke and back over `over_ms`.
     Midnight { over_ms: f64 },
-    /// A track loaded on `deck` and not yet up, in the colour of its `key`
-    /// and `genre`; `loaded:
-    /// false` when it is up or gone.
-    Hint {
-        deck: u8,
-        loaded: bool,
-        #[serde(default)]
-        key: Option<String>,
-        #[serde(default)]
-        genre: Option<String>,
-    },
 }
 
 /// The slot a hot cue's accent on `deck` rides in.
 pub fn cue_slot(deck: u8) -> String {
     format!("cue{deck}")
-}
-
-/// The slot the hint of what `deck` has loaded rides in.
-pub fn hint_slot(deck: u8) -> String {
-    format!("hint{deck}")
 }
 
 /// `deck`'s side of the room: ` on <track>`, or nothing in a room of one
@@ -146,24 +115,11 @@ fn tempo(song: Option<&SongMap>) -> f64 {
     song.map_or(120.0, |s| s.bpm).clamp(40.0, MAX_TEMPO)
 }
 
-/// The colours of a track in `key`, its genre as its map names it.
-fn of_named(key: Option<&str>, genre: Option<&str>) -> Palette {
-    of_track(key, genre.and_then(Genre::parse))
-}
-
 fn palette(song: Option<&SongMap>) -> Palette {
-    of_named(
+    of_track(
         song.and_then(|s| s.key.as_deref()),
-        song.and_then(|s| s.genre.as_deref()),
+        song.and_then(|s| s.genre.as_deref()).and_then(Genre::parse),
     )
-}
-
-fn seed(song: Option<&SongMap>) -> u64 {
-    let mut h = DefaultHasher::new();
-    song.and_then(|s| s.track.as_deref())
-        .unwrap_or("")
-        .hash(&mut h);
-    h.finish()
 }
 
 /// A piece of `text` at `tempo` in `palette`'s colours, called `name`,
@@ -241,21 +197,14 @@ fn act(
     let (bpm, colours) = (tempo(song), palette(song));
     match a {
         Act::BassOut { .. } => {
-            let entry = hold(Section::Breakdown, seed(song), &[])
-                .ok_or("the library has no breakdown")?;
             t.clear_from(at);
+            let look = Look::Rolling { over: 8.0 };
             t.ask(
                 now,
-                &Planned {
-                    name: entry.name.to_string(),
-                    score: entry.score_lit(bpm, colours, false),
-                    when: When::At { ms: at },
-                    repeat: true,
-                    transition: EASED,
-                },
+                &Planned::of(look, bpm, When::At { ms: at }, EASED),
                 lights,
             )?;
-            Ok(format!("the bass is out: the breakdown ({})", entry.name))
+            Ok(format!("the bass is out: the {look}"))
         }
         Act::BassIn { .. } | Act::LoopOut { .. } => {
             let song = song.ok_or("no track is on air to light from")?;
@@ -268,7 +217,8 @@ fn act(
         Act::Loop { beats, .. } => {
             let beats = beats.clamp(0.25, 64.0);
             let level = loop_level(beats);
-            let text = under(&format!("8 bars: wash {{a}} @{level} kick .75"));
+            let amber = on(&format!("wash amber @{level}"), &MOVING);
+            let text = format!("8 bars: {amber} + {}", kitchen(1.0));
             let p = piece("loop", bpm, colours, &text, lights)?;
             t.clear_from(at);
             t.ask(
@@ -282,7 +232,9 @@ fn act(
                 },
                 lights,
             )?;
-            Ok(format!("a loop of {beats} beats: the room steady at {level}"))
+            Ok(format!(
+                "a loop of {beats} beats: the room steady at {level}"
+            ))
         }
         Act::Filter { amount, .. } => {
             let (level, white) = filter_trim(*amount);
@@ -304,54 +256,6 @@ fn act(
             t.overlay(now, at, &cue_slot(*deck), Some(p), false);
             Ok(format!("a hot cue on deck {deck}: an accent on its side"))
         }
-        Act::Blend {
-            deck,
-            air,
-            key,
-            genre,
-        } => {
-            if *air < 0.1 {
-                t.overlay(now, at, BLEND, None, false);
-                return Ok(format!("deck {deck}'s blend is over"));
-            }
-            let level = (air.clamp(0.0, 1.0) * 0.7 * 100.0).round() / 100.0;
-            let text = format!("1 bar: wash {{a}} @{level}{}", side(lights, *deck));
-            let p = piece(
-                "blend",
-                bpm,
-                of_named(key.as_deref(), genre.as_deref()),
-                &text,
-                lights,
-            )?;
-            t.overlay(now, at, BLEND, Some(p), true);
-            t.overlay(now, at, &hint_slot(*deck), None, false);
-            Ok(format!(
-                "deck {deck} comes in: its colour at {level} on its side"
-            ))
-        }
-        Act::Hint {
-            deck,
-            loaded,
-            key,
-            genre,
-        } => {
-            if !loaded {
-                t.overlay(now, at, &hint_slot(*deck), None, false);
-                return Ok(format!("deck {deck} has nothing waiting"));
-            }
-            let text = format!("1 bar: wash {{a}} @.15{}", side(lights, *deck));
-            let p = piece(
-                "hint",
-                bpm,
-                of_named(key.as_deref(), genre.as_deref()),
-                &text,
-                lights,
-            )?;
-            t.overlay(now, at, &hint_slot(*deck), Some(p), true);
-            Ok(format!(
-                "deck {deck} has a track waiting: its colour, faint, on its side"
-            ))
-        }
     }
 }
 
@@ -363,7 +267,6 @@ mod tests {
     use crate::show::arrange::SectionMap;
     use crate::show::colour::Glow;
     use crate::show::conductor::{Conductor, Drawings};
-    use crate::show::library::named;
     use crate::show::light::tests::square;
     use crate::show::render::Cell;
 
@@ -376,6 +279,7 @@ mod tests {
             beats: Some(beats),
             energy: None,
             transition: None,
+            ..SectionMap::default()
         };
         SongMap {
             bpm: 120.0,
@@ -438,17 +342,15 @@ mod tests {
     fn a_reaction_is_its_json() {
         let x = Reaction {
             at_ms: 1_000.0,
-            act: Act::Blend {
+            act: Act::Loop {
                 deck: 2,
-                air: 0.5,
-                key: Some("8A".into()),
-                genre: Some("trance".into()),
+                beats: 4.0,
             },
         };
         let json = serde_json::to_string(&x).unwrap();
         assert_eq!(
             json,
-            r#"{"at_ms":1000.0,"act":"blend","deck":2,"air":0.5,"key":"8A","genre":"trance"}"#
+            r#"{"at_ms":1000.0,"act":"loop","deck":2,"beats":4.0}"#
         );
         assert_eq!(serde_json::from_str::<Reaction>(&json).unwrap(), x);
         let k: Reaction = serde_json::from_str(r#"{"at_ms":5,"act":"bass_out","deck":1}"#).unwrap();
@@ -468,9 +370,7 @@ mod tests {
             t.queued(9_200.0).is_empty(),
             "the drop and the outro let go"
         );
-        let breakdown = t.playing(9_200.0).unwrap().to_string();
-        let look = named(&breakdown).unwrap();
-        assert!(look.sections.contains(&Section::Breakdown), "{breakdown}");
+        assert_eq!(t.playing(9_200.0), Some("rolling wave"));
         let bass_in = Act::BassIn { deck: 1 };
         go(&mut t, Some(&s), 12_000.0, bass_in, 11_950.0).unwrap();
         let back = &t.cues()[t.current(12_000.0).unwrap()];
@@ -491,7 +391,7 @@ mod tests {
         let four = t.cues()[t.current(2_000.0).unwrap()].piece.clone().unwrap();
         assert_eq!(
             four.score,
-            "tempo 120\n8 bars: wash hue:294 @0.75 kick .75 + wash hue:294 @.3 + wash white @.3 + wash white @.6 where kitchen"
+            "tempo 120\n8 bars: wash amber @0.75 where desk + wash amber @0.75 where lounge + wash amber @0.75 where entrance + white 4000 @1 where kitchen"
         );
         go(&mut t, Some(&s), 4_000.0, looped(2.0), 4_000.0).unwrap();
         let two = t.cues()[t.current(4_000.0).unwrap()].piece.clone().unwrap();
@@ -538,10 +438,9 @@ mod tests {
         assert_eq!(side(&square()[..2], 2), "");
     }
 
-    /// **A hot cue is an accent on its side, once; a blend's colour
-    /// rides its side with the fader and takes the hint's place.**
+    /// **A hot cue is an accent on its side, once.**
     #[test]
-    fn accents_and_blends_ride_on_the_script() {
+    fn an_accent_rides_on_the_script() {
         let mut t = Timeline::default();
         t.ask(0.0, &wash("dark", "black"), &square()).unwrap();
         // square(): lights 0 and 1 on the lounge track, 2 and 3 on the desk.
@@ -550,64 +449,6 @@ mod tests {
         assert_eq!(glow(f[0]), Glow::DARK);
         assert!((glow(f[2]).level() - 0.5).abs() < 1e-9);
         assert_eq!(glow(frame(&t, 2_000.0)[2]), Glow::DARK, "two beats, once");
-        let hint = Act::Hint {
-            deck: 2,
-            loaded: true,
-            key: Some("8A".into()),
-            genre: Some("trance".into()),
-        };
-        go(&mut t, None, 2_000.0, hint, 2_000.0).unwrap();
-        assert!((glow(frame(&t, 2_000.0)[0]).level() - 0.15).abs() < 1e-9);
-        let blend = |air: f64| Act::Blend {
-            deck: 2,
-            air,
-            key: Some("8A".into()),
-            genre: Some("trance".into()),
-        };
-        go(&mut t, None, 3_000.0, blend(1.0), 3_000.0).unwrap();
-        let b = glow(frame(&t, 3_000.0)[0]);
-        assert!(
-            (b.level() - 0.7).abs() < 1e-9,
-            "the blend alone, the hint gone"
-        );
-        assert_eq!(
-            glow(frame(&t, 3_000.0)[2]),
-            Glow::DARK,
-            "the other side untouched"
-        );
-        go(&mut t, None, 4_000.0, blend(0.0), 4_000.0).unwrap();
-        assert_eq!(glow(frame(&t, 4_000.0)[0]), Glow::DARK);
-    }
-
-    /// **A track is one colour from the deck it waits on to its own show**:
-    /// the hint and the blend take its genre's part of the wheel, as its
-    /// arrangement does.
-    #[test]
-    fn a_track_coming_in_is_its_own_colour() {
-        let trance = Glow::hue(of_track(Some("3B"), Some(Genre::Trance)).a.round());
-        assert_ne!(trance, Glow::hue(of_track(Some("3B"), None).a.round()));
-        let (key, genre) = (Some("3B".to_string()), Some("trance".to_string()));
-        let hint = Act::Hint {
-            deck: 2,
-            loaded: true,
-            key: key.clone(),
-            genre: genre.clone(),
-        };
-        let blend = Act::Blend {
-            deck: 2,
-            air: 1.0,
-            key,
-            genre,
-        };
-        for (act, level) in [(hint, 0.15), (blend, 0.7)] {
-            let mut t = Timeline::default();
-            t.ask(0.0, &wash("dark", "black"), &square()).unwrap();
-            go(&mut t, None, 1_000.0, act, 1_000.0).unwrap();
-            let (got, want) = (glow(frame(&t, 1_000.0)[0]).0, trance.0);
-            for (g, w) in got.iter().zip(want) {
-                assert!((g - w * level).abs() < 1e-9, "{got:?} of {want:?}");
-            }
-        }
     }
 
     /// **A reaction that needs a track and has none changes nothing.**

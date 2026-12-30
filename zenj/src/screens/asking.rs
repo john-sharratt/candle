@@ -156,7 +156,10 @@ impl Question {
     pub fn body(&self, conversation: &str) -> Value {
         // The idea is said first, and the picks are made to it.
         let mut properties = Map::new();
-        properties.insert("why".into(), json!({"type": "string", "maxLength": WHY_MOST}));
+        properties.insert(
+            "why".into(),
+            json!({"type": "string", "maxLength": WHY_MOST}),
+        );
         for (part, names) in &self.offers {
             properties.insert(
                 part.name().into(),
@@ -269,7 +272,10 @@ mod tests {
         assert!(q.user.contains("\nhigh (at 0:30; "), "{}", q.user);
         let b = q.body("c");
         let high = &b["response_format"]["json_schema"]["schema"]["properties"]["high"];
-        assert_eq!(*high, json!({"type": "integer", "minimum": 1, "maximum": 7}));
+        assert_eq!(
+            *high,
+            json!({"type": "integer", "minimum": 1, "maximum": 7})
+        );
     }
 
     /// **An answer is each part's scene**, and one with a number not in a

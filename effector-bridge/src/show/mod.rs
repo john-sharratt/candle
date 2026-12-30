@@ -7,6 +7,7 @@
 //! |---|---|
 //! | [`score`] | the dialect: a phrase a line, its layers and their words |
 //! | [`light`] | a light as a show places it: bearing, depth, track |
+//! | [`looks`] | the looks John chose, and a song planned in them |
 //! | [`plan`] | the room's plan read for its lights |
 //! | [`colour`] | a light's glow, and what a bulb is told for it |
 //! | [`pattern`] | rotation, counter-rotation, tide, call and response, spectrum |
@@ -20,7 +21,7 @@
 //! | [`palette`] | a track's key as its colours |
 //! | [`library`] | the scripts for every section, energy and genre |
 //! | [`arrange`] | a DJ track's map, or live music's mood, as asks |
-//! | [`chain`] | how its looks are chained: the big drop, the fills, which way each goes |
+//! | [`chain`] | which of its drops is the big one |
 //! | [`scenario`] | short shows that try one idea each, for a person to judge |
 //! | [`floor`] | a room with its show, as a page draws it |
 //! | [`follow`] | a track's arrangement put on the timeline as it plays |
@@ -37,6 +38,7 @@ pub mod follow;
 mod harness_tests;
 pub mod library;
 pub mod light;
+pub mod looks;
 pub mod overlay;
 pub mod palette;
 pub mod pattern;

@@ -54,8 +54,16 @@ const FADE: f64 = 1.0;
 /// its score, over and over.
 const HELD: [(Lights, &str, &str); 3] = [
     (Lights::Off, "lights off", "tempo 60\n8 bars: black"),
-    (Lights::Dim, "lights dim", "tempo 60\n8 bars: white 2700 @.2"),
-    (Lights::Bright, "lights bright", "tempo 60\n8 bars: white 4000 @1"),
+    (
+        Lights::Dim,
+        "lights dim",
+        "tempo 60\n8 bars: white 2700 @.2",
+    ),
+    (
+        Lights::Bright,
+        "lights bright",
+        "tempo 60\n8 bars: white 4000 @1",
+    ),
 ];
 
 /// What `show` holds the room at, at `now`; `None` when it holds it at

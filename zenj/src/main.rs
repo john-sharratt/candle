@@ -52,8 +52,8 @@ use effector_bridge::show::stage::now_ms;
 use mcp_server::SealedStore;
 use rtrb::RingBuffer;
 use tokio::net::TcpListener;
-use tokio::task::spawn_blocking;
 use tokio::sync::OnceCell;
+use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -111,6 +111,7 @@ use zenj::library::{spotify_crates, tags, Library};
 use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
 use zenj::lights::house::House;
+use zenj::lights::planned::planned;
 use zenj::lights::reactions::Reactions;
 use zenj::lights::watch::watch_hands;
 use zenj::link::{self, LinkView};
@@ -139,10 +140,10 @@ use zenj::rekordbox::binary::classes::classes;
 use zenj::rekordbox::binary::explain::explain;
 use zenj::rekordbox::binary::sign::sign_block;
 use zenj::rekordbox::binary::{offsets_for, Pe};
-use zenj::rekordbox::installed::newest;
 use zenj::rekordbox::collection::Collection;
 use zenj::rekordbox::control::{put_in, Rekordbox};
 use zenj::rekordbox::hands_lock;
+use zenj::rekordbox::installed::newest;
 use zenj::rekordbox::mapping::{self, Mapping};
 use zenj::rekordbox::masterdb::{contents, decrypt_to, Content};
 use zenj::rekordbox::process::running;
@@ -429,6 +430,12 @@ enum LibraryCmd {
     /// song's timed words, and the songs they disagree on (`ascent::agree`);
     /// run from the repository's root.
     Voices,
+    /// What the house's lights will do for each ranked song whose name has
+    /// all of `words`, slice by slice (`lights::planned`); run from the
+    /// repository's root.
+    Lights {
+        words: Vec<String>,
+    },
     /// Each ranked song rekordbox's list did not show when it was last read
     /// (`studied`), and whether Spotify plays it where `person` is; run from
     /// the repository's root.
@@ -606,6 +613,7 @@ fn main() -> anyhow::Result<()> {
         | Some(Cmd::Library(LibraryCmd::LyricsWords { .. }))
         | Some(Cmd::Library(LibraryCmd::Unlisted { .. }))
         | Some(Cmd::Library(LibraryCmd::Voices))
+        | Some(Cmd::Library(LibraryCmd::Lights { .. }))
         | Some(Cmd::Library(LibraryCmd::Search { .. }))
         | Some(Cmd::Library(LibraryCmd::Studied)) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
@@ -685,6 +693,13 @@ fn main() -> anyhow::Result<()> {
             let (_, _, all) = ranked_songs(&config)?;
             for line in agree::said(&all) {
                 println!("{line}");
+            }
+            Ok(())
+        }
+        Some(Cmd::Library(LibraryCmd::Lights { words })) => {
+            let (_, ranking, all) = ranked_songs(&config)?;
+            for song in planned(&ranking, &all, &words) {
+                println!("{song}\n");
             }
             Ok(())
         }

@@ -94,10 +94,15 @@ pub fn dark(snap: &Snapshot, mixer: &Mixer, playing: &[Arc<Playing>], beat: f64)
 fn on_air(snap: &Snapshot, mixer: &Mixer, playing: &[Arc<Playing>]) -> Option<Hush> {
     let air = snap.on_air().filter(|d| d.looping.is_none())?;
     let others = snap.decks.iter().filter(|d| d.number != air.number);
-    if others.filter(|d| d.playing).any(|d| mixer.air(d.number) > HEARD) {
+    if others
+        .filter(|d| d.playing)
+        .any(|d| mixer.air(d.number) > HEARD)
+    {
         return None;
     }
-    let track = playing.iter().find(|p| Some(&p.track) == air.track.as_ref())?;
+    let track = playing
+        .iter()
+        .find(|p| Some(&p.track) == air.track.as_ref())?;
     if track.picked.as_ref().is_some_and(|p| !p.black) {
         return None;
     }

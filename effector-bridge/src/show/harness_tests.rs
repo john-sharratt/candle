@@ -84,6 +84,7 @@ fn section(kind: &str, beat: f64, beats: f64) -> SectionMap {
         beats: Some(beats),
         energy: None,
         transition: None,
+        ..SectionMap::default()
     }
 }
 
@@ -108,8 +109,8 @@ fn a_djs_track_plays_with_its_drop_on_the_beat() {
         sections: vec![
             section("intro", 0.0, 8.0),
             section("up", 8.0, 8.0),
-            section("drop", 16.0, 8.0),
-            section("outro", 24.0, 8.0),
+            section("drop", 16.0, 32.0),
+            section("outro", 48.0, 8.0),
         ],
     };
     let mut t = Timeline::default();
@@ -136,7 +137,9 @@ fn a_djs_track_plays_with_its_drop_on_the_beat() {
         .shown()
         .into_iter()
         .find(|s| {
-            s.light.rgb == Some((255, 255, 255)) && s.at >= drop_at - Duration::from_millis(250)
+            s.light.kelvin == Some(2700)
+                && s.light.dimming == 100
+                && s.at >= drop_at - Duration::from_millis(250)
         })
         .expect("the drop's hit");
     let off_by = if white.at > drop_at {
@@ -190,8 +193,7 @@ fn live_music_plays_its_mood_and_moves() {
             key: Some("5B".into()),
         },
         1,
-    )
-    .unwrap();
+    );
     let mut t = Timeline::default();
     t.ask(now_ms(), &calm, &ls).unwrap();
     stage
@@ -205,7 +207,7 @@ fn live_music_plays_its_mood_and_moves() {
         )
         .unwrap();
     thread::sleep(Duration::from_millis(2_500));
-    let calm_seen = sims[2].light();
+    let calm_seen = sims[1].light();
     assert!(calm_seen.rgb.is_some(), "the calm look plays");
     assert!(
         calm_seen.dimming >= 50,
@@ -220,8 +222,7 @@ fn live_music_plays_its_mood_and_moves() {
             key: Some("5B".into()),
         },
         2,
-    )
-    .unwrap();
+    );
     t.ask(now_ms(), &peak, &ls).unwrap();
     stage
         .take_on(show(2, &placed, &t), Key::Kept, bulbs(&placed), |_| {})

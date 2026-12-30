@@ -950,11 +950,7 @@ impl Brain {
     }
 
     /// Start asking Zen to choose from `list`, or say why it is not asked.
-    fn ask_zen(
-        &self,
-        list: Vec<Scored>,
-        now: DateTime<Local>,
-    ) -> Result<Asking, String> {
+    fn ask_zen(&self, list: Vec<Scored>, now: DateTime<Local>) -> Result<Asking, String> {
         let q = question(&self.night, &list, now)?;
         let (tx, rx) = oneshot::channel();
         self.effects.ask(

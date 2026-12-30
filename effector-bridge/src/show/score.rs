@@ -355,7 +355,11 @@ fn layer(text: &str) -> Result<Layer, String> {
             _ if w.starts_with('@') => l.level = across(&w[1..], level)?,
             "on" | "where" => {
                 let named = it.next();
-                l.on = Some(named.ok_or_else(|| format!("`{w}` names no track or light"))?.to_string());
+                l.on = Some(
+                    named
+                        .ok_or_else(|| format!("`{w}` names no track or light"))?
+                        .to_string(),
+                );
                 l.spare = w == "where";
             }
             "zone" => {

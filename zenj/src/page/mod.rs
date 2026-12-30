@@ -26,9 +26,9 @@ pub mod files;
 pub mod kept;
 pub mod people;
 mod set;
-pub mod votes;
 #[cfg(test)]
 mod shown_tests;
+pub mod votes;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};

@@ -162,9 +162,7 @@ fn every_scene_is_danced() {
             println!("{} of {} danced, {s} s", danced.len(), all.len());
         }
     }
-    let dances = danced
-        .iter()
-        .map(|(n, d)| format!("{n}\t{}\n", d.1.line()));
+    let dances = danced.iter().map(|(n, d)| format!("{n}\t{}\n", d.1.line()));
     fs::write(kb.join("dances.tsv"), dances.collect::<String>()).unwrap();
     looks.extend(danced.iter().map(|(n, d)| (n.clone(), d.0)));
     looks.retain(|_, l| l.fit());

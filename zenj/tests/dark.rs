@@ -90,6 +90,10 @@ fn the_picture_goes_down_to_black() {
     // Half the light is 188 of 255 as sRGB writes it.
     for (down, is) in [(0.0, 255), (0.5, 188), (1.0, 0)] {
         let got = seen(down);
-        assert!(got.iter().all(|p| *p == [is, is, is, 255]), "{down}: {:?}", got[0]);
+        assert!(
+            got.iter().all(|p| *p == [is, is, is, 255]),
+            "{down}: {:?}",
+            got[0]
+        );
     }
 }

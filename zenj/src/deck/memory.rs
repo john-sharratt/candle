@@ -305,7 +305,7 @@ impl Memory for Process {
 pub mod fake {
     use std::collections::BTreeMap;
 
-    use super::{hidden, MemError, Memory};
+    use super::{MemError, Memory};
 
     /// A process image of a few written regions: what a test resolves
     /// chains through.

@@ -248,6 +248,9 @@ mod tests {
         let long = [(Intro, 0, 192), (Up, 192, 448)];
         assert_eq!(enters(&song("a", 120.0)), 32);
         assert_eq!(enters(&track("b", 120.0, "8A", 0.6, 448, &long)), 0);
-        assert_eq!(enters(&track("c", 120.0, "8A", 0.6, 448, &[(Up, 0, 448)])), 0);
+        assert_eq!(
+            enters(&track("c", 120.0, "8A", 0.6, 448, &[(Up, 0, 448)])),
+            0
+        );
     }
 }
