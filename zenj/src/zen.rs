@@ -58,7 +58,7 @@ pub const DEADLINE: Duration = Duration::from_secs(90);
 /// How long a pick is waited for, whatever the playing track gives: a Zen that
 /// answers does so within some fifteen seconds, and one still loading holds
 /// the question for minutes. After it the brain takes the shortlist's best.
-pub const PICK: Duration = Duration::from_secs(30);
+pub const PICK: Duration = Duration::from_secs(45);
 /// How long a refused turn waits to be asked again when it is not told, and at
 /// most.
 const AGAIN: Duration = Duration::from_secs(3);
