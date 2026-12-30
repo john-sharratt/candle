@@ -34,8 +34,9 @@ pub const GRACE: Duration = Duration::from_millis(100);
 /// The most events read and sent in one pass.
 const BATCH: usize = 1024;
 
-/// How long a request's flush waits for events that left on other sockets to
-/// be receipted.
+/// How long a request's flush takes at most, once its records are written: for
+/// sending what is unsent, and for the receipts of what left on other sockets.
+/// Past it the response ends, and the round robin sends the rest.
 pub const FLUSH_WAIT: Duration = Duration::from_secs(2);
 
 impl Replicator {
@@ -141,10 +142,15 @@ impl Replicator {
         let queued: Vec<(u64, SocketId)> = picks.iter().map(|(o, id, _)| (*o, *id)).collect();
         let store = self.store.clone();
         let node = self.node;
+        // All in one read: one record a turn on the log waited each time behind
+        // whatever held it, and a member sent slower than it wrote.
         let read = tokio::task::spawn_blocking(move || {
+            let oseqs: Vec<u64> = picks.iter().map(|(oseq, ..)| *oseq).collect();
+            let events = store.read_many(node, &oseqs);
             picks
                 .into_iter()
-                .map(|(oseq, id, h)| (oseq, id, h, store.read(node, oseq)))
+                .zip(events)
+                .map(|((oseq, id, h), bytes)| (oseq, id, h, bytes))
                 .collect::<Vec<_>>()
         })
         .await;
@@ -206,8 +212,14 @@ impl Replicator {
         else {
             return;
         };
-        while self.send_unsent(Some((c, through))).await == BATCH {}
+        // One deadline for the sending and the receipts: a member behind on its
+        // outbox (a sweep's re-emitted records, a re-read repository) would
+        // otherwise hold every response until all of it had gone.
         let deadline = tokio::time::Instant::now() + FLUSH_WAIT;
+        let sending = async { while self.send_unsent(Some((c, through))).await == BATCH {} };
+        if timeout_at(deadline, sending).await.is_err() {
+            return;
+        }
         loop {
             // Registered before the look, so a receipt between the two still
             // wakes it.

@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::from_utf8;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
 
 use applied_set::AppliedSet;
 
@@ -190,6 +192,8 @@ pub struct MemoryStore {
     joined_marks: AtomicU64,
     /// What the replicator last said of its load ([`Store::note_busy`]).
     busy: AtomicBool,
+    /// How long reading one record takes, in microseconds, set by the tests.
+    read_takes_us: AtomicU64,
 }
 
 impl MemoryStore {
@@ -225,7 +229,14 @@ impl MemoryStore {
             local_only: Mutex::new(Vec::new()),
             joined_marks: AtomicU64::new(0),
             busy: AtomicBool::new(false),
+            read_takes_us: AtomicU64::new(0),
         }
+    }
+
+    /// Reading one record takes `each` from now on, as off a busy disk.
+    pub fn set_read_takes(&self, each: Duration) {
+        self.read_takes_us
+            .store(each.as_micros() as u64, Ordering::Relaxed);
     }
 
     /// Records of `record_type` never travel to this store, as a substrate's
@@ -389,6 +400,10 @@ impl Store for MemoryStore {
     }
 
     fn read(&self, origin: u64, oseq: u64) -> Option<Vec<u8>> {
+        let takes = self.read_takes_us.load(Ordering::Relaxed);
+        if takes > 0 {
+            thread::sleep(Duration::from_micros(takes));
+        }
         let s = self.inner();
         let bytes = s.records.get(&(origin, oseq))?;
         Some(s.fixed(self.node, origin, oseq, bytes))

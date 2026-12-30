@@ -8,12 +8,12 @@ use std::future::{poll_fn, Future};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cluster::consensus::votes::MemoryVotes;
 use cluster::dispatch::Dispatch;
 use cluster::gateway::{Pick, LAG_CAP};
-use cluster::replicate::{MemoryStore, GAP_WAIT};
+use cluster::replicate::{MemoryStore, FLUSH_WAIT, GAP_WAIT};
 
 use support::{converged, gateway, member, until, APP};
 
@@ -92,6 +92,35 @@ async fn a_flush_dropped_midway_still_sends_its_events() {
     .await;
     until("every event relayed", WITHIN, || {
         (0..REQUESTS).all(|k| b.store.value(format!("cut/{k}").as_bytes()).is_some())
+    })
+    .await;
+}
+
+/// **A response does not wait out a member's whole outbox.** Behind by
+/// thousands of events that read slowly, a flush ends at its deadline; the
+/// events still go out afterwards, every one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_flush_behind_a_long_outbox_ends_at_its_deadline() {
+    const EVENTS: u32 = 12_000;
+    let gw = gateway("gw");
+    let a = member(&[&gw], 1, store(1), MemoryVotes::new(), true);
+    until("ready", WITHIN, || a.ready()).await;
+    let replicator = a.app.replicator().unwrap();
+
+    a.store.set_read_takes(Duration::from_millis(1));
+    for k in 0..EVENTS {
+        a.store.write(format!("behind/{k}").as_bytes(), b"v");
+    }
+    let began = Instant::now();
+    replicator.flush(0).await;
+    let took = began.elapsed();
+    assert!(replicator.view().unsent > 0, "the outbox was still long");
+    assert!(took < FLUSH_WAIT * 2, "the response waited {took:?}");
+
+    a.store.set_read_takes(Duration::ZERO);
+    until("every event receipted", WITHIN, || {
+        let view = replicator.view();
+        (view.unsent, view.in_flight) == (0, 0)
     })
     .await;
 }
