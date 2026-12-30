@@ -12,7 +12,8 @@ The glass is at one end of the floor; the waves set out from it.
 **The kitchen is always bright white and never moves**, but in the bar flash
 (look 4), where it is one of the bars, in the strobe (look 5), where every
 bulb pulses, in the spotlight (look 7), where it is dimmed to 70%, in the dark
-(look 8), where it is at 33%, and in the drop (look 9). Everywhere else it is
+(look 8), where it is at 33%, in the drop (look 9), and in the flood (look
+10), where it waits at 50%. Everywhere else it is
 `white 4000 @1 on kitchen`, in every section: no colour, no wave and no
 darkness goes there.
 
@@ -176,6 +177,24 @@ The white LEDs go no lower than 10% and then out, which shows as a step, so
 the colour LEDs take over before that: they are weaker, and red alone is the
 faintest light the bulbs have.
 
+**10. The flood.** Blue comes in from the glass like water and fills the
+house, one more light at a time, each staying lit. The newest light carries
+the foam: white swells over its blue to 50% and back, once, before the next
+light takes over. The kitchen waits at 50% and comes up to full when the house
+is full. For a long build: size it to be full just as the build ends.
+
+The lights fill in this order: `wiz_b2d96c`, `wiz_d422c8`, `wiz_b2c544`,
+`wiz_b2cd4e`, `wiz_b2da4e`, `wiz_b2d404`, `wiz_b2dbbe`, `wiz_cd29a0`,
+`wiz_b2d486`, `wiz_ca9b46`. Each takes two phrases of a beat, the foam rising
+and falling. The third light's two:
+
+    1 beat: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.5 on kitchen + wash blue @1 on wiz_b2d96c + wash blue @1 on wiz_d422c8 + wash blue @1 on wiz_b2c544 + wash white @0>.5 on wiz_b2c544
+    1 beat: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.5 on kitchen + wash blue @1 on wiz_b2d96c + wash blue @1 on wiz_d422c8 + wash blue @1 on wiz_b2c544 + wash white @.5>0 on wiz_b2c544
+
+Full, it holds:
+
+    4 beats: wash blue @1 on desk + wash blue @1 on lounge + wash blue @1 on entrance + white 4000 @1 on kitchen
+
 ## Colour
 
 **A wave is always one colour, never two.** The colour says what the section
@@ -248,6 +267,10 @@ phrase, and every 2 beats in anything quicker.
 
 **The drop is never shorter than 1.25 seconds**; at one second it was too
 fast. It may be as long as the moment wants.
+
+**The flood takes at least 0.85 seconds a light**, 2 beats up to 140 BPM and 4
+above, so it fills the house in 9 seconds at the quickest. For a longer build
+give each light 4 beats or 8.
 
 ## Holding and changing
 
