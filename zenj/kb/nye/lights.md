@@ -10,8 +10,9 @@ Thirteen lights on four tracks: `desk`, `lounge`, `entrance` and `kitchen`.
 The glass is at one end of the floor; the waves set out from it.
 
 **The kitchen is always bright white and never moves**, but in the bar flash
-(look 4), where it is one of the bars, and in the strobe (look 5), where every
-bulb pulses. Everywhere else it is
+(look 4), where it is one of the bars, in the strobe (look 5), where every
+bulb pulses, and in the spotlight (look 7), where it is dimmed to 70%.
+Everywhere else it is
 `white 4000 @1 on kitchen`, in every section: no colour, no wave and no
 darkness goes there.
 
@@ -101,6 +102,25 @@ dip, fade each colour to the quarter and rise in the other.
     1 beat: wash B>DIP @1>.25 on wiz_b2d96c + wash B>DIP @1>.25 on wiz_b2c544 + wash B>DIP @1>.25 on wiz_b2dbbe + wash B>DIP @1>.25 on wiz_b2d486 + wash B>DIP @1>.25 on entrance + wash A>DIP @1>.25 on wiz_b2da4e + wash A>DIP @1>.25 on wiz_b2d404 + wash A>DIP @1>.25 on wiz_d422c8 + wash A>DIP @1>.25 on wiz_b2cd4e + white 4000 @1 on kitchen
     1 beat: wash DIP>A @.25>1 on wiz_b2d96c + wash DIP>A @.25>1 on wiz_b2c544 + wash DIP>A @.25>1 on wiz_b2dbbe + wash DIP>A @.25>1 on wiz_b2d486 + wash DIP>A @.25>1 on entrance + wash DIP>B @.25>1 on wiz_b2da4e + wash DIP>B @.25>1 on wiz_b2d404 + wash DIP>B @.25>1 on wiz_d422c8 + wash DIP>B @.25>1 on wiz_b2cd4e + white 4000 @1 on kitchen
 
+**7. The spotlight.** One, two or three lights at full white and every other
+light off, jumping to new places on the beat. For a repetitive beat: 1 light
+for a single big beat, 3 for a more complex one, 2 between them. The lit
+lights come on together and go off together, cut, with no fade. The kitchen
+stands behind them at 70%.
+
+    2 beats: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.7 on kitchen + white 6500 @1 on SPOT + white 6500 @1 on SPOT + white 6500 @1 on SPOT
+
+Write 8 such phrases, a `SPOT` for each light lit. Pick them at random from
+the ten outside the kitchen, spread over the room, and never one that was lit
+in the phrase before:
+
+- `desk`, from the glass: `wiz_b2d96c`, `wiz_b2c544`, `wiz_b2da4e`, `wiz_b2d404`
+- `lounge`, from the glass: `wiz_d422c8`, `wiz_b2cd4e`, `wiz_b2dbbe`, `wiz_b2d486`
+- `entrance`: `wiz_cd29a0`, `wiz_ca9b46`
+
+The spots are `white 6500`: the bulbs' white LEDs at their coolest, which are
+brighter than `wash white`. At 4000 the white looked wrong.
+
 ## Colour
 
 **A wave is always one colour, never two.** The colour says what the section
@@ -167,6 +187,10 @@ faster step by step and stopped there.
 beat and rises for the next, as written above. Up to 100 BPM it swells on every
 beat: the same four phrases under a `tempo` of twice the song's.
 
+**The spotlight never jumps faster than every 0.6 seconds**: at 0.45 it starts
+to become a strobe. So it jumps on every beat up to 100 BPM, `1 beat` a
+phrase, and every 2 beats in anything quicker.
+
 ## Holding and changing
 
 - **Hold a look.** One look in one colour lasts until the song changes phase:
@@ -176,7 +200,8 @@ beat: the same four phrases under a `tempo` of twice the song's.
 - **Every song has still periods**: sections on the base, with nothing moving.
 - **Bright.** The room is lit for a party; do not dim a look to make it calm,
   slow it down.
-- **No flashing but the bar flash and the strobe**, each within its speed.
+- **No flashing but the bar flash, the strobe and the spotlight**, each within
+  its speed.
   Beside them the one flash allowed is a single white hit on the song's
   biggest drop, once.
 - When two choices are close, take the calmer one.
