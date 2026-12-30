@@ -41,7 +41,7 @@ pub fn played_ranks(night: &Night, r: &Ranking, when: DateTime<Local>) -> Vec<u3
 /// ranking, or while the playing track or a candidate is not in it.
 pub fn question(night: &Night, list: &[Scored], now: DateTime<Local>) -> Result<Question, String> {
     let r = night.ranking.as_deref().ok_or("the night has no ranking")?;
-    let playing = &night.sounding().ok_or("nothing known is playing")?;
+    let playing = night.playing().ok_or("nothing known is playing")?;
     let here = r
         .rank_of(playing)
         .ok_or("the playing track is not in the ranking")?;

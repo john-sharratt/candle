@@ -26,6 +26,8 @@ pub enum Priority {
     Normal,
     /// Leans the picks toward it.
     High,
+    /// Never mixed; the ranking keeps its place, so no other rank moves.
+    Never,
 }
 
 /// What a song is besides its stage of the night.

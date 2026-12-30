@@ -132,6 +132,7 @@ fn wish_lines(s: &Song) -> Vec<String> {
         let high = match s.priority {
             Priority::High => ", at high priority",
             Priority::Normal => "",
+            Priority::Never => ", and not wanted since",
         };
         out.push(format!("{ASKED}{}{high}.", s.whose()));
     }

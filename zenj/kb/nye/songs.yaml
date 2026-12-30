@@ -17,7 +17,9 @@
 #   for        whose song it is
 #   priority   high: leans ZenJ's picks toward it, after a clean mix. normal,
 #              or left out: no lean. Yen's songs that are on one of John's own
-#              playlists too, or were in the ranking already, are high.
+#              playlists too, or were in the ranking already, are high. never:
+#              not mixed at all, though it keeps its place in the ranking, so
+#              that no other song's rank or card changes.
 #   flavour    v-pop for a Vietnamese song, whatever its stage: ZenJ mixes one
 #              in now and then, off the pace, when the night has been all of
 #              one kind. ballad for a slow song, whatever its stage: one comes
@@ -393,3 +395,6 @@
 - {song: "Tóc Tiên – Vũ Điệu Cồng Chiêng", id: 7bTp6qfMrX4ijPvXXlUc0V, stage: dance / edm, energy: 0.8, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese dance pop."}
 - {song: "Xesi, CM1X, Masew, Nhật Nguyễn – Túy Âm - CM1X Remix", id: 7psCg1s3wD3cNoh01WAQDM, stage: dance / edm, energy: 0.8, voice: vocal, singalong: true, flavour: v-pop, notes: "Vietnamese, remixed for the floor."}
 - {song: "Nguyễn Thạc Bảo Ngọc, Natas Remix, H2O Vinahouse – Như Một Người Dưng - Remix", id: 14hUJBcXbHBHnuWoNJSmfX, stage: dance / edm, energy: 0.8, voice: vocal, flavour: v-pop, notes: "Vinahouse: Vietnam's own club music."}
+
+# Out of the set, by John.
+- {song: "Madonna – Hung Up", priority: never}

@@ -32,7 +32,7 @@ use super::transition::{early_out, tempo_gap, Pair, LAY_IN, LEAD};
 use super::votes::{Vote, Votes};
 use crate::ascent::pace::minutes;
 use crate::ascent::saved::saved;
-use crate::ascent::{due, pace, stands, Ballads, Ranked, Ranking, Spice};
+use crate::ascent::{due, pace, stands, Ballads, Priority, Ranked, Ranking, Spice};
 use crate::deck::players::Song;
 use crate::deck::Snapshot;
 use crate::library::matching::{normal, same_song};
@@ -191,10 +191,8 @@ pub struct Night {
     /// What people have voted on songs: one voted down is never offered.
     pub votes: Votes,
     requested_ids: HashSet<TrackId>,
-    /// The semitones each track was brought in off its own key by the last
-    /// plan armed for it.
-    nudged: HashMap<TrackId, i8>,
-    /// The beat of its own each track was let in on by that plan.
+    /// The beat of its own each track was let in on by the last plan armed
+    /// for it.
     entered: HashMap<TrackId, u32>,
     /// The special ways of mixing used tonight, and how good a pair each
     /// takes (`method`).
@@ -237,7 +235,6 @@ impl Night {
             refused: HashSet::new(),
             votes: Votes::default(),
             requested_ids: HashSet::new(),
-            nudged: HashMap::new(),
             entered: HashMap::new(),
             used: Used::default(),
             arming: None,
@@ -312,7 +309,6 @@ impl Night {
         self.played.clear();
         self.played_set.clear();
         self.refused.clear();
-        self.nudged.clear();
         self.entered.clear();
         self.used.clear();
         self.arming = None;
@@ -412,29 +408,15 @@ impl Night {
         theirs
     }
 
-    /// `plan` is armed at `now`: the key its next comes in at is remembered,
-    /// the beat it is let in on, and how it is mixed. One armed in place of
+    /// `plan` is armed at `now`: the beat its next is let in on is
+    /// remembered, and how it is mixed. One armed in place of
     /// another into the same next is the only one of the two that counts.
     pub fn armed(&mut self, plan: &Plan, now: DateTime<Local>) {
-        self.nudged.insert(plan.to.clone(), plan.nudged());
         self.entered.insert(plan.to.clone(), plan.entered());
         match self.arming.replace(plan.to.clone()).as_ref() == Some(&plan.to) {
             true => self.used.instead(plan.style, now),
             false => self.used.push(plan.style, now),
         }
-    }
-
-    /// `p` in the key it is heard in: its own, or a semitone off where it was
-    /// brought in so.
-    pub fn keyed(&self, mut p: Profile) -> Profile {
-        let by = self.nudged.get(&p.id).copied().unwrap_or(0);
-        p.key = p.key.map(|k| k.shifted(by));
-        p
-    }
-
-    /// The playing track, in the key it is heard in.
-    pub fn sounding(&self) -> Option<Profile> {
-        Some(self.keyed(self.playing()?.clone()))
     }
 
     /// When the playing track ends, from where its deck is.
@@ -610,7 +592,7 @@ impl Night {
             .into_iter()
             .filter(|c| {
                 !self.refused.contains(&c.id)
-                    && self.votes.of(c) != Some(Vote::Down)
+                    && !self.unwanted(c)
                     && !(when < self.midnight && self.midnight_track.as_ref() == Some(&c.id))
                     && !sung(c)
                     && !is_kept(c)
@@ -635,7 +617,7 @@ impl Night {
             (Some(now), Some(before)) => tempo_gap(before.grid.bpm, now.grid.bpm) > TEMPO_MAX,
             _ => false,
         };
-        let after = self.sounding();
+        let after = self.playing().cloned();
         let m = Moment {
             after: after.as_ref(),
             target: self.curve.target(when),
@@ -675,7 +657,7 @@ impl Night {
     /// mixing each would be brought in by over the playing one, and scored for
     /// it: the song that opens one is taken over another that fits as well.
     fn with_tricks(&self, mut list: Vec<Scored>, when: DateTime<Local>) -> Vec<Scored> {
-        let Some(from) = self.sounding().map(|p| self.voiced(p)) else {
+        let Some(from) = self.playing().cloned().map(|p| self.voiced(p)) else {
             return list;
         };
         let form = self.form(when);
@@ -831,9 +813,18 @@ impl Night {
         }
     }
 
+    /// Whether `c` is never mixed: voted down, or out by `songs.yaml`.
+    fn unwanted(&self, c: &Profile) -> bool {
+        let never = |r: &Arc<Ranking>| {
+            let t = r.rank_of(c).and_then(|n| r.get(n));
+            t.is_some_and(|t| t.priority == Priority::Never)
+        };
+        self.votes.of(c) == Some(Vote::Down) || self.ranking.as_ref().is_some_and(never)
+    }
+
     /// The track the run-in's lock would take for midnight now.
     fn midnight_pick(&self) -> Option<Profile> {
-        let after = self.sounding()?;
+        let after = self.playing().cloned()?;
         let target = self.curve.target(self.midnight);
         let next = self.next.as_ref().map(|n| &n.track);
         let walking = self.ranking.is_some();
@@ -845,14 +836,14 @@ impl Night {
                 !self.played_set.contains(&c.id)
                     && !sung(c)
                     && !self.refused.contains(&c.id)
-                    && self.votes.of(c) != Some(Vote::Down)
+                    && !self.unwanted(c)
                     && c.id != after.id
                     && Some(&c.id) != next
                     && c.phrase_from(PhraseKind::Chorus, 0).is_some()
                     && (walking
                         || tempo_gap(after.grid.bpm, c.grid.bpm) <= TEMPO_MAX
                             && match (after.key, c.key) {
-                                (Some(x), Some(y)) => x.blends(y),
+                                (Some(x), Some(y)) => x.fit(y).mixes(),
                                 _ => true,
                             })
             })
@@ -1069,7 +1060,7 @@ impl Night {
         f: impl FnOnce(Pair<'_>) -> T,
     ) -> Option<T> {
         let (deck, _) = self.on_air.as_ref()?;
-        let from = self.sounding()?;
+        let from = self.playing().cloned()?;
         let from = self.voiced(Profile {
             sound: sound(&from.id),
             ..from
@@ -1120,7 +1111,7 @@ mod tests {
     use chrono::{NaiveDate, TimeZone};
 
     use super::*;
-    use crate::ascent::ranking::fixture::nye;
+    use crate::ascent::ranking::fixture::{live, nye};
     use crate::brain::curve::PointCfg;
     use crate::brain::method::fixture::dropper;
     use crate::deck::lamps::Lamps;
@@ -1231,6 +1222,28 @@ mod tests {
         n.see(&on("r100", 0.0), at(19, 3));
         assert_eq!(n.stands_at(&r, at(19, 7)), 100);
         assert_eq!(n.sitting(&r, at(19, 7)), [100]);
+    }
+
+    /// **A song `songs.yaml` has out is never mixed**, though the ranking still
+    /// holds it and it would follow as well as its neighbours.
+    #[test]
+    fn a_song_out_of_the_set_is_never_mixed() {
+        let r = live();
+        let mut n = night();
+        let songs = [216, 221, 222, 223].map(|rank| {
+            let (artists, title) = r.get(rank).unwrap().song.split_once(" – ").unwrap();
+            let mut p = analysed(&format!("r{rank}"), 125.0, "8A", 0.7);
+            p.title = title.to_string();
+            p.artists = artists.split(", ").map(str::to_string).collect();
+            p
+        });
+        assert_eq!(songs[2].title, "Hung Up");
+        n.library = Library::new(songs.to_vec());
+        n.ranking = Some(Arc::new(r));
+        n.see(&on("r216", 0.0), at(22, 40));
+        let list = n.shortlist(at(22, 43), at(22, 43), 0.6);
+        let has = |id: &str| list.iter().any(|s| s.id.0 == id);
+        assert_eq!([has("r222"), has("r223")], [false, true]);
     }
 
     /// **A song heard at noon may be played again after midnight**, and is

@@ -37,9 +37,6 @@ fn words(act: &Move) -> String {
         Move::Match { deck } => format!("deck {deck} synced"),
         Move::Own { deck, bpm } => format!("deck {deck} at its own {bpm:.1} BPM"),
         Move::KeyLock { deck } => format!("deck {deck}'s key locked"),
-        Move::Nudge { deck, semitones } => {
-            format!("deck {deck}'s key {semitones:+} semitones from its own")
-        }
         Move::Ride { deck, bpm, seconds } => {
             format!("deck {deck} ridden to {bpm:.1} BPM over {seconds:.0} s")
         }
@@ -124,13 +121,7 @@ mod tests {
 
     #[test]
     fn a_key_and_a_loop_in_words() {
-        assert_eq!(
-            words(&Move::Nudge {
-                deck: 2,
-                semitones: 1
-            }),
-            "deck 2's key +1 semitones from its own"
-        );
+        assert_eq!(words(&Move::KeyLock { deck: 2 }), "deck 2's key locked");
         assert_eq!(
             words(&Move::Loop { deck: 1, beats: 4 }),
             "deck 1 looped for 4 beats"

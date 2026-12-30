@@ -905,7 +905,6 @@ impl Brain {
             Some(self.night.voiced(p))
         };
         let from = profile(&air.track).ok_or("the track on air is not known")?;
-        let from = self.night.keyed(from);
         let to = profile(&next.track).ok_or("the waiting track is not known")?;
         let pair = Pair {
             from: &from,

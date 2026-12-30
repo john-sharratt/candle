@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::ambience::tagged;
 use super::budget::Budget;
-use super::transition::{tempo_gap, NUDGED};
+use super::transition::tempo_gap;
 use super::votes::{Vote, Votes};
 use crate::ascent::spice::Colour;
 use crate::ascent::{Ballads, Priority, Ranked, Ranking, Spice};
@@ -314,7 +314,7 @@ fn stepped(c: &Profile, after: &Profile, m: &Moment<'_>) -> Option<Out> {
             return Some(Out::Tempo);
         }
         if let (Some(x), Some(y)) = (after.key, c.key) {
-            if !x.blends(y) {
+            if !x.fit(y).mixes() {
                 return Some(Out::Key);
             }
         }
@@ -386,7 +386,6 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
         Some(a) => (
             tempo_fit(tempo_gap(a.grid.bpm, c.grid.bpm)),
             match (a.key, c.key) {
-                (Some(x), Some(y)) if x.nudge(y).is_some() => NUDGED,
                 (Some(x), Some(y)) => x.fit(y).score(),
                 _ => 0.5,
             },

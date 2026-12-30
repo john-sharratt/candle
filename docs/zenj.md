@@ -438,6 +438,16 @@ USB audio input (spike 2). The capture is kept (`capture::keep`): a device that 
 a ZenJ begun again beside an open rekordbox on 28 December 2026, is tried every five seconds, and one
 that breaks off is opened again.
 
+**The set is recorded** (`room::tape`, `room::mix`; John and Yen, 2026-12-31), for the memory of it:
+the same capture, its first two channels as they are, written while the house is the set's — from its
+start to its stop, a rehearsal's too — to `mixes/mix <date> <time>.flac` in ZenJ's data folder. FLAC
+loses nothing; at 16 bits it is about half a GB an hour, so 14:00 to 03:00 is some 6 GB. One set is one
+file, pauses and all; a ZenJ begun again in the middle of one goes on in a second. The file is made
+safe on the disk every twenty seconds and plays to there if its writer is killed. Its start, its end
+and a recording that stays silent for five minutes are events. It holds what the master plays, ZenJ's
+own voice with it, and nothing of the room. It is the house's own: nothing serves it, and it is not cut
+into its songs.
+
 Requests are a signal too: their rate, and who is making them. A "more energy" / "chill" pair of
 pads (on the FLX4 in a spare pad mode, or on the phones through the Zen chat) gives the room a
 direct voice. A camera is not in scope for New Year's Eve.
@@ -644,6 +654,8 @@ one recording from any service is one rank.
     ends at 3:04; silent 1:30–2:05.`
 - **High priority is for the songs both hosts chose**: of the 149 on Yen's playlist, the 55 that are
   also on John's own. The rest are in the ranking with no lean.
+- **A song is taken out of the set by `priority: never`** in `songs.yaml`: it is never offered, for a
+  mix or for midnight, and keeps its place in the ranking, so no other song's rank or card moves.
 - **A great mix comes before a high priority.** The lean (`shortlist::W_WANTED`, 0.24) is worth less
   than a tempo that rides or a key that matches (`W_TEMPO` and `W_KEY`, 0.25 each), and under a
   request (0.35); the pace (`W_PACE`, 0.60) is over them all. So between songs that mix alike the
@@ -783,9 +795,7 @@ From both tracks' phrase maps and the energy step between them:
 
 - **out point** in the playing track and **in point** in the next, on phrase boundaries;
 - **style**, the best of every method scored on the pair (below): a long blend, band by band (the
-  common case), drums in for two keys that clash and
-  that a semitone does not put right,
-  cut on a lift in energy, echo-out, filter sweep, or one of the special ones;
+  common case), drums in for two keys that clash, cut on a lift in energy, echo-out, filter sweep, or one of the special ones;
 - **length** in bars, and the moves within it: when B's fader rises, when the bass swaps, when A's
   fader falls, which effect and when;
 - any **sample** fired, and on which beat.
@@ -831,7 +841,7 @@ it, scoring 0.8 at most, so there is always a clean way to mix. The special ones
 
 | Method | What the room hears | What it needs |
 |---|---|---|
-| **Double drop** (`double_drop`) | the next runs under the playing one's build, its bass out, and both drop on one beat; eight bars together, then the old one fades | tempos within 4%, keys that mix or a semitone puts right, a chorus that lands harder than its build in each, not both sung |
+| **Double drop** (`double_drop`) | the next runs under the playing one's build, its bass out, and both drop on one beat; eight bars together, then the old one fades | tempos within 4%, keys that mix, a chorus that lands harder than its build in each, not both sung |
 | **Bass tease** (`bass_tease`) | in a long blend the bass is lent to the next for two bars, taken back, then given | a blend of 16 bars or more, bass in both where it is lent |
 | **Loop roll** (`loop_roll`) | the playing song caught in a loop that is halved and halved again, thinning out, into the next's drop | tempos close, a drop in the next |
 | **Fake-out** (`fake_out`) | the playing song builds to its chorus, a beat of nothing, and the next's chorus in its place | 110 BPM or more, tempos within 6%, a chorus in each that lands |
@@ -989,7 +999,8 @@ research agree on:
   own, and was turned out in the middle of a line there (2026-12-30). A gives way at the four-bar line after
   its voice comes to rest, for four bars or to its end — the last line before that, too near the end
   for another — and B comes in under its last lines, on a phrase of A's. One sung to its last eight
-  beats gives way at the outro.
+  beats gives way at the outro. Keys that clash, mixed on the drums, do as much: the change is put off by
+  as much of the room to spare as ends where nobody sings, and the voice goes as its line ends (2026-12-31).
 - **A song is left while it still plays** (`Sound::over`, `transition::plays_to`). *This Is How We Do It*
   is silent from 3:47, with a faint tail to 4:37 that rekordbox marks as its outro; mixed out there, the
   room heard nothing for half a minute. Where a song falls silent for eight beats and never comes back
@@ -1004,21 +1015,16 @@ research agree on:
   side a person last left it on, and rekordbox takes that side on when it opens. The next is always
   synced (`Move::Match`), at an equal tempo too, since the sync is what lays its beats on the playing
   one's; the playing deck is made the master first when it is not.
-- **A clash a semitone puts right is blended** (`Camelot::nudge`, `Move::Nudge`). The cued next is
-  moved a semitone up or down, unheard, when that takes its key to one that mixes: 11 of the 24 keys
-  mix with a playing one so, against 4 as they are. Its key is reset first, then `SemitoneUp` or
-  `SemitoneDown` pressed (rekordbox's key shift, which works on a Spotify track; seen on the decks
-  2026-12-24). The song keeps that key to its end, since a shift is heard, and the track after it is
-  chosen and mixed against the key it is heard in (`Night::sounding`). On the shortlist such a key is
-  worth 0.7, under every key that mixes as it is.
-- **Keys that clash beyond that meet on the drums** (`Style::Drums`). B comes in with its mids
+- **Every song plays in its own key.** ZenJ never uses rekordbox's key shift: it would last the whole
+  song, a shifted voice sounds worked on, and the shifted key clashes with more of the songs after it.
+- **Keys that clash meet on the drums** (`Style::Drums`). B comes in with its mids
   out, so there is no key to clash with; bass and treble swap on the phrase; A's mids are out a bar
   after it; and B's melody comes in as they go, or as its loop is left when that had to have them out.
   16 bars at most. The midnight track has no loop to
   hold it back, so a clash there is echoed out, B in whole on the one. Nor is there a ride for the
   two to meet in the middle on, so one more than 8% off the playing tempo is swept in at its own.
 - **Tempo and key barely move.** In those mixes 86.1% of tempo changes were under 5% and only 2.5% of
-  tracks were transposed, so a key is moved only out of a clash, and by one semitone. The next is
+  tracks were transposed, so a key is never moved. The next is
   synced and key locked (`Move::KeyLock`, pressed only when rekordbox's lamp says it is off). A pair up to 8% apart in tempo is blended: 94.5% of those tempo
   changes were under 10%, and key lock keeps the stretched track's key. A pair further apart is not
   blended but swept.

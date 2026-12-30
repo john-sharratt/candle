@@ -69,9 +69,8 @@ it was with the next track.
 
 ## The mix
 
-A track whose tempo rides and whose key is compatible blends smoothly. A key a
-semitone off a compatible one is moved that semitone before the song comes in,
-and blends as smoothly. A key clash is mixed on the drums alone, the new song's melody held back until the
+A track whose tempo rides and whose key is compatible blends smoothly. A key
+clash is mixed on the drums alone, the new song's melody held back until the
 old one is gone: it works, but it is plainer. A tempo too far to blend must
 be swept in on a phrase. Both are fine now and then for a good reason, never
 by default. An unknown key is a risk, not a clash.
@@ -90,8 +89,7 @@ the night moving.
 
 Keys are on the Camelot wheel: the same key, one step either way on the same
 letter, or the same number across A and B mix cleanly. Two steps up is a
-bold energy boost. Anything else clashes, unless a semitone puts it right,
-which each candidate's line says.
+bold energy boost. Anything else clashes, which each candidate's line says.
 
 ## Evidence from real NYE sets
 

@@ -159,7 +159,8 @@ use zenj::rgb;
 use zenj::rgb::glow::Glow;
 use zenj::rgb::keeper::light;
 use zenj::rgb::rehearse::rehearse;
-use zenj::room::capture::{self, Capture};
+use zenj::room::capture::{self, Capture, Readers};
+use zenj::room::tape::{self, Tape};
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::catalogue::library as library_of;
 use zenj::screens::picking::pick;
@@ -2353,19 +2354,23 @@ fn night(config: Config) -> anyhow::Result<()> {
     // The room: the FLX4's output for the room's levels and every screen.
     let landing = Arc::new(AtomicU32::new(0.5f32.to_bits()));
     let (room_tx, mut room_rx) = RingBuffer::new(1 << 16);
-    let mut sinks = vec![room_tx];
+    let mut mono = vec![room_tx];
     let mut screen_pcm = Vec::new();
     for _ in &config.screens.outputs {
         let (tx, rx) = RingBuffer::new(1 << 15);
-        sinks.push(tx);
+        mono.push(tx);
         screen_pcm.push(rx);
     }
+    let (stereo, master) = RingBuffer::new(tape::QUEUE);
+    let readers = Readers { mono, stereo };
+    let master_rate = Arc::new(AtomicU32::new(0));
     let rate = capture::rate(&config.audio_device).unwrap_or(48_000);
     {
         let (device, events, stop) = (config.audio_device.clone(), events.clone(), stop.clone());
-        let mut missed = false;
+        let (mut missed, heard_at) = (false, master_rate.clone());
         let say = move |c: Result<&Capture, &str>| match c {
             Ok(c) => {
+                heard_at.store(c.rate, Ordering::Relaxed);
                 tracing::info!(device = %c.device, rate = c.rate, "room: capturing");
                 if missed {
                     events.push(Kind::Moment, "the room is heard again".to_string());
@@ -2379,7 +2384,25 @@ fn night(config: Config) -> anyhow::Result<()> {
         };
         thread::Builder::new()
             .name("zenj-capture".into())
-            .spawn(move || capture::keep(&device, sinks, say, &stop))?;
+            .spawn(move || capture::keep(&device, readers, say, &stop))?;
+    }
+    // The set as put on for the whole house, as a `zenj` before this one
+    // left it (§14.2).
+    let kept = SetKept::load(&config.state.join(SET));
+    let party_on = Arc::new(AtomicBool::new(kept.phase.has_the_house()));
+    // The set recorded, for as long as the house is its.
+    {
+        let tape = Tape {
+            dir: config.state.join("mixes"),
+            on: party_on.clone(),
+            rate: master_rate,
+            events: events.clone(),
+            heard: master,
+        };
+        let stop = stop.clone();
+        thread::Builder::new()
+            .name("zenj-tape".into())
+            .spawn(move || tape.run(&stop))?;
     }
     // Live music's mood as the room hears it, for the house's lights to
     // follow when no deck is on air (`docs/house_lights.md` §6.9).
@@ -2468,6 +2491,8 @@ fn night(config: Config) -> anyhow::Result<()> {
                     browser,
                     browser_vt,
                     chains,
+                    kept,
+                    party_on,
                 )) {
                     tracing::error!("zenj: {e:#}");
                 }
@@ -2511,6 +2536,9 @@ fn night(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The file in ZenJ's data folder a set is kept in.
+const SET: &str = "set.json";
+
 #[allow(clippy::too_many_arguments)]
 async fn serve(
     config: Arc<Config>,
@@ -2530,6 +2558,8 @@ async fn serve(
     browser: Arc<ArcSwap<Option<Browser>>>,
     browser_vt: Option<BrowserVtables>,
     chains: Vec<DeckChains>,
+    kept: SetKept,
+    party_on: Arc<AtomicBool>,
 ) -> anyhow::Result<()> {
     // What the DJ's hands do, for the house's lights: the decks and the
     // mixer watched every 10 ms, each change waiting for the lights to take
@@ -2662,11 +2692,6 @@ async fn serve(
     let stereo_said: Arc<ArcSwap<Option<String>>> = Arc::new(ArcSwap::from_pointee(None));
     // The countdown and the midnight drop go by the true time.
     ntp::keep();
-    // The set as put on for the whole house, as a `zenj` before this one
-    // left it (§14.2).
-    let set_file = config.state.join("set.json");
-    let kept = SetKept::load(&set_file);
-    let party_on = Arc::new(AtomicBool::new(kept.phase.has_the_house()));
     let party_commands = commands.clone();
     let stereo = match Stereo::new(
         config.stereo.clone(),
@@ -2870,7 +2895,7 @@ async fn serve(
         events: events.clone(),
         input: config.tv_input.clone(),
         hours,
-        file: set_file,
+        file: config.state.join(SET),
         on: party_on,
         screens: Arc::new(AtomicBool::new(!kept.closed)),
         kept: Mutex::new(kept),

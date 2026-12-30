@@ -1,7 +1,7 @@
 //! The ordinary methods, one of which can mix any pair: each scored on the two
 //! songs, the best taken.
 
-use crate::brain::transition::{blendable, tempo_gap, Pair, NUDGED, TEMPO_RIDE};
+use crate::brain::transition::{blendable, tempo_gap, Pair, TEMPO_RIDE};
 use crate::music::PhraseKind;
 use crate::plan::Style;
 
@@ -64,18 +64,8 @@ fn blend(pair: &Pair<'_>) -> Option<Scored> {
             let keys = format!("{:?}", x.fit(y)).to_lowercase();
             (x.fit(y).score(), format!("outro over intro ({keys} keys)"))
         }
-        (Some(x), Some(y)) => {
-            let by = x.nudge(y)?;
-            let way = match by > 0 {
-                true => "up",
-                false => "down",
-            };
-            let is = y.shifted(by);
-            (
-                NUDGED,
-                format!("{x} → {y} clash: brought in a semitone {way}, in {is}"),
-            )
-        }
+        // Two melodies in keys that clash are never laid together.
+        (Some(_), Some(_)) => return None,
         _ => (UNKNOWN, "outro over intro".to_string()),
     };
     let tempo = (1.0 - tempo_gap(a.grid.bpm, b.grid.bpm) / TEMPO_RIDE).max(0.0);
@@ -147,7 +137,7 @@ mod tests {
         };
         assert_eq!(score(128.0, "8A"), BEST);
         assert!(score(128.0, "9A") > score(122.0, "9A"));
-        assert!(score(128.0, "8A") > score(128.0, "3A"));
+        assert!(score(128.0, "8A") > score(128.0, "9A"));
     }
 
     /// **A song far higher is cut to; keys that clash go in on the drums.**
@@ -160,5 +150,6 @@ mod tests {
         assert_eq!(style("8A", 0.8), Style::Cut);
         assert_eq!(style("8A", 0.7), Style::Blend);
         assert_eq!(style("11A", 0.5), Style::Drums);
+        assert_eq!(style("3A", 0.5), Style::Drums, "a semitone off");
     }
 }

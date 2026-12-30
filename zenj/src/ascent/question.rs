@@ -471,10 +471,10 @@ Saved for midnight and the hour after it (do not play before 23:45): Delerium �
 Shortlist, each against the playing track:
 1. Armin van Buuren – This Is What It Feels Like (energy 0.80, vocal) — #345, +3 places, on the pace; tempo -5.1%, rides; key clash; played in 1 published NYE set
 2. BT, Adam K – Tomahawk (energy 0.75, instrumental) — #346, +4 places, 1 ahead of the pace; tempo -5.1%, rides; key bold (-2, a drop in energy); played in 1 published NYE set
-3. Andain – Beautiful Things (energy 0.60, vocal) — #351, +9 places, 6 ahead of the pace; tempo -1.8%, rides; key compatible (brought in a semitone off); played in 5 published NYE sets
+3. Andain – Beautiful Things (energy 0.60, vocal) — #351, +9 places, 6 ahead of the pace; tempo -1.8%, rides; key clash; played in 5 published NYE sets
 4. Dennis Sheperd, Cold Blue – Fallen Angel (energy 0.80, vocal) — #356, +14 places, 11 ahead of the pace; tempo -3.6%, rides; key same key; played in 1 published NYE set
 5. W&W – Impact (MaRLo Remix) (vocal) — #349, +7 places, 4 ahead of the pace; tempo -3.6%, rides; key clash; played in 1 published NYE set
-6. Ferry Corsten, Armin van Buuren – Brute (energy 0.85, instrumental) — #365, +23 places, 20 ahead of the pace; tempo -0.7%, rides; key compatible (brought in a semitone off); played in 1 published NYE set
+6. Ferry Corsten, Armin van Buuren – Brute (energy 0.85, instrumental) — #365, +23 places, 20 ahead of the pace; tempo -0.7%, rides; key clash; played in 1 published NYE set
 7. 4 Strings – Take Me Away (Into the Night) (Vocal Mix) (vocal) — #347, +5 places, 2 ahead of the pace; tempo +0.8%, rides; key clash; played in 4 published NYE sets
 8. OceanLab – Satellite (Original Above & Beyond Mix) (vocal) — #362, +20 places, 17 ahead of the pace; tempo +2.2%, rides; key clash; played in 3 published NYE sets
 Each track's card in the knowledge base says the rest.
@@ -646,7 +646,7 @@ The room said:
 Shortlist, each against the playing track:
 1. VIZE, Alan Walker, Edward Artemyev – Space Melody (Edward Artemyev) (energy 0.75, vocal) — #278, +24 places, 18 ahead of the pace; tempo +2.4%, rides; key same key; played in 1 published NYE set
 2. Shouse, David Guetta – Love Tonight (David Guetta Extended Remix) (vocal) — #206, -48 places, 54 behind the pace (the wrong way); tempo +0.8%, rides; key compatible (-1, a settle); played in 2 published NYE sets
-3. Swedish House Mafia – Don't You Worry Child (energy 0.80, vocal) — #257, +3 places, 3 behind the pace; tempo +3.2%, rides; key compatible (brought in a semitone off); played in 3 published NYE sets
+3. Swedish House Mafia – Don't You Worry Child (energy 0.80, vocal) — #257, +3 places, 3 behind the pace; tempo +3.2%, rides; key clash; played in 3 published NYE sets
 4. Calvin Harris – Feel So Close (energy 0.85, vocal) — #279, +25 places, 19 ahead of the pace; tempo +2.4%, rides; key clash; played in 2 published NYE sets
 5. David Guetta, Sia – Titanium (Alesso Remix) (vocal) — #269, +15 places, 9 ahead of the pace; tempo +0.8%, rides; key compatible (-1, a settle); played in 5 published NYE sets
 6. The Chemical Brothers – Hey Boy Hey Girl (ARTBAT Extended Mix) (vocal) — #267, +13 places, 7 ahead of the pace; tempo +0.8%, rides; key same key; played in 1 published NYE set
@@ -693,12 +693,12 @@ Played before it, most recent last:
 Playing: Sean Tyas – Lift (Darren Porter Remix) (#433).
 The playing track is not a known vocal.
 Shortlist, each against the playing track:
-1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) (vocal) — #440, +7 places, 15 behind the pace (the wrong way); tempo -8.6%, rides if the two meet half way; key compatible (brought in a semitone off); played in 2 published NYE sets
+1. Cosmic Gate – Fire Wire (Andrew Bayer Remix) (vocal) — #440, +7 places, 15 behind the pace (the wrong way); tempo -8.6%, rides if the two meet half way; key clash; played in 2 published NYE sets
 2. Nicky Romero – Toulouse (instrumental) — #425, -8 places, on the pace; tempo -8.6%, rides if the two meet half way; key clash; played in 2 published NYE sets
 3. Age Of Love – Age Of Love (Cosmic Gate Remix) (vocal) — #439, +6 places, 14 behind the pace (the wrong way); tempo -1.4%, rides; key compatible (-1, a settle); played in 3 published NYE sets
-4. Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix) — #392, -41 places, 33 ahead of the pace; tempo -2.1%, rides; key compatible (brought in a semitone off); played in 1 published NYE set
+4. Bart Claessen, Dave Schiemann – Madness (Nitrous Oxide Remix) — #392, -41 places, 33 ahead of the pace; tempo -2.1%, rides; key clash; played in 1 published NYE set
 5. High Contrast – If We Ever (vocal) — #324, -109 places, 101 ahead of the pace; tempo +23.6% at double time, must be cut in; key same key; played in 1 published NYE set
-6. La Roux – In For The Kill (energy 0.80, vocal) — #321, -112 places, 104 ahead of the pace; tempo +7.1%, rides; key compatible (brought in a semitone off); played in 3 published NYE sets
+6. La Roux – In For The Kill (energy 0.80, vocal) — #321, -112 places, 104 ahead of the pace; tempo +7.1%, rides; key clash; played in 3 published NYE sets
 Each track's card in the knowledge base says the rest.
 "
         );

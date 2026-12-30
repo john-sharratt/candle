@@ -93,9 +93,6 @@ pub const TEMPO_RIDE: f32 = 0.12;
 const SWEEP_LOW: f32 = 0.1;
 /// How long the next is filtered in over after a sweep, in beats.
 const SWEEP_IN: f64 = 8.0;
-/// What a clash a semitone puts right is worth: under every key that mixes as
-/// it is, over a lift.
-pub const NUDGED: f32 = 0.7;
 /// The least tempo gap a blend rides out: under a BPM, the sync alone is
 /// not heard.
 pub const RIDE_MIN: f32 = 1.0;
@@ -259,6 +256,17 @@ fn early_len(track: &Profile, start: u32) -> u32 {
         .phrase_from(PhraseKind::Chorus, start)
         .map_or(left_after(track, start), |p| p.start - start);
     (clear / PHRASE * PHRASE).clamp(BLEND_MIN, BLEND_DEFAULT)
+}
+
+/// How much later than `out`, up to `most` beats, the bass changes hands out
+/// of a `track` with that much room to spare: all of it when nobody sings
+/// there, else the most in whole phrases that lands where nobody does, and all
+/// of it again when somebody sings at every one.
+fn later(track: &Profile, out: u32, most: u32) -> u32 {
+    (0..=most / PHRASE)
+        .map(|n| most - n * PHRASE)
+        .find(|&b| quiet(track, out + b))
+        .unwrap_or(most)
 }
 
 /// How far apart two tempos are, allowing half and double time.
@@ -632,7 +640,8 @@ fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
             };
             // The run-in waits for the tempos to have met.
             let from = ridden(pair).map_or(from, |r| r.max(from));
-            Lay::under(out, len, tail, from, LAY_IN)
+            let room = later(pair.from, out, len.saturating_sub(tail)) + tail.min(len);
+            Lay::under(out, room, tail, from, LAY_IN)
         }
         (_, Some(from)) if style.lays() && waited => Lay::under(out, len, PHRASE, from, PHRASE),
         // Drums alone hold a floor for sixteen bars, not thirty-two.
@@ -666,13 +675,10 @@ pub fn out_at(pair: &Pair<'_>) -> u32 {
         .unwrap_or_else(|| past_voice(pair.from, out_point(pair.from, earliest, CLEAR)))
 }
 
-/// How well two keys sound together, `0..=1`, the second brought in a semitone
-/// off where that puts a clash right; none when they clash all the same.
+/// How well two keys sound together, `0..=1`; none when they clash.
 pub fn keys_together(a: Camelot, b: Camelot) -> Option<f32> {
-    match a.fit(b).mixes() {
-        true => Some(a.fit(b).score()),
-        false => a.nudge(b).map(|_| NUDGED),
-    }
+    let fit = a.fit(b);
+    fit.mixes().then(|| fit.score())
 }
 
 /// The plan for `pair` by the best of the ordinary methods.
@@ -783,14 +789,6 @@ pub fn build(pair: &Pair<'_>, style: Style, why: String, lay: Lay, enter: &Enter
             },
         ),
     ];
-    // Two melodies laid together: one that clashes comes in a semitone off.
-    let nudge = match (style, pair.from.key, pair.to.key) {
-        (s, Some(x), Some(y)) if s.sings_along() => x.nudge(y),
-        _ => None,
-    };
-    if let Some(semitones) = nudge {
-        steps.insert(1, at(s - 16.0, Move::Nudge { deck: b, semitones }));
-    }
     // Sought, and looped, after the key lock, before it is synced.
     steps.splice(1..1, entering(enter, b, s));
     let end = match style {
@@ -814,8 +812,8 @@ pub fn build(pair: &Pair<'_>, style: Style, why: String, lay: Lay, enter: &Enter
             // as its last line ends; else giving way with its fader.
             let hushed = hush(pair.from, start, swap + hold, len_beats);
             let (from, mids, over) = match (style, hushed) {
-                (Style::Drums, _) => (gives, 0.0, MELODY_OUT),
                 (_, Some(on)) => (on as f64, 0.0, MELODY_OUT),
+                (Style::Drums, None) => (gives, 0.0, MELODY_OUT),
                 _ => (gives, MID_OUT, len - gives),
             };
             // The next is up in whole by the time its bass is first heard.
@@ -1206,6 +1204,38 @@ mod tests {
         let stretches: Vec<(u32, u32)> = lines.map(|&(a, b)| (ms(a), ms(b))).collect();
         let sound = s.sound.clone().sung(&stretches, &s.grid);
         Profile { sound, ..s }
+    }
+
+    /// **With room to spare the bass changes hands later, and on nobody**: all
+    /// of the room when it ends in quiet, else the most of it that does, and
+    /// all of it again under a voice that never stops.
+    #[test]
+    fn the_change_is_put_off_to_where_nobody_sings() {
+        assert_eq!(later(&sung(&[(100, 200)]), 256, 32), 32);
+        assert_eq!(later(&sung(&[(280, 330)]), 256, 32), 0);
+        assert_eq!(later(&sung(&[(292, 330)]), 256, 32), 16);
+        assert_eq!(later(&sung(&[(200, 400)]), 256, 32), 32);
+    }
+
+    /// **Mixed on the drums, a voice still ends its line**: it goes as the
+    /// line does, not at the change in the middle of the next.
+    #[test]
+    fn on_the_drums_a_voice_ends_its_line() {
+        let gone = |beats: &[(u32, u32)]| {
+            let a = Profile { key: Camelot::parse("8A"), ..sung(beats) };
+            let b = club("b", a.grid.bpm, "3B", 0.6);
+            let p = pair(&a, &b, 0.0);
+            let lay = Lay { start: 200, swap: 64, hold: 0, len: 96 };
+            let enter = Enter::Run(0);
+            let plan = build(&p, Style::Drums, String::new(), lay, &enter);
+            let mut mids = plan.steps.iter().filter(|s| {
+                matches!(s.act, Move::Ramp { knob, to, .. } if knob == Knob::Eq(1, Band::Mid) && to == 0.0)
+            });
+            mids.next().unwrap().at
+        };
+        assert_eq!(gone(&[(210, 250)]), 264.0, "silent there: at the change");
+        assert_eq!(gone(&[(210, 250), (254, 330)]), 253.0, "as the line ends");
+        assert_eq!(gone(&[(210, 330)]), 264.0, "sung all the way");
     }
 
     /// **A song is left where nobody sings**: at its chorus's end when the
@@ -1682,27 +1712,20 @@ mod tests {
         );
     }
 
-    /// **A clash a semitone puts right is a blend**: the next's key is moved
-    /// after its key lock, before it starts; two keys that mix are left as
-    /// they are.
+    /// **A key a semitone off one that mixes is a clash like any other**: it
+    /// goes in on the drums, in its own key.
     #[test]
-    fn a_clash_a_semitone_reaches_is_blended() {
+    fn a_clash_a_semitone_off_goes_in_on_the_drums() {
         let a = club("a", 128.0, "8A", 0.5);
         let p = plan(&pair(&a, &club("c", 128.0, "3B", 0.5), 0.0));
-        assert_eq!(p.style, Style::Blend);
-        assert_eq!(p.why, "8A → 3B clash: brought in a semitone down, in 8B");
-        let place = |m: &Move| p.steps.iter().position(|s| s.act == *m).unwrap();
-        let nudge = Move::Nudge {
-            deck: 2,
-            semitones: -1,
-        };
-        assert!(place(&nudge) > place(&Move::KeyLock { deck: 2 }));
+        assert_eq!(p.style, Style::Drums);
         assert_eq!(
-            (p.steps[place(&nudge)].at, p.nudged()),
-            (p.start - 16.0, -1)
+            p.why,
+            "8A → 3B clash: its drums first, its melody once the other is gone"
         );
+        assert_eq!(keys_together(a.key.unwrap(), Camelot::parse("3B").unwrap()), None);
         let same = plan(&pair(&a, &club("b", 128.0, "9A", 0.5), 0.0));
-        assert_eq!((same.style, same.nudged()), (Style::Blend, 0));
+        assert_eq!(same.style, Style::Blend);
     }
 
     /// **Keys that clash are mixed on the drums**: the next comes in with its

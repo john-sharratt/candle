@@ -1,7 +1,8 @@
 //! The FLX4's output, captured (§4.4): WASAPI loopback of its render
 //! device, which is what rekordbox plays the master through. Each callback's
 //! frames are mixed to mono and handed on, without waiting, to every reader
-//! — the room's analysis and each screen's scenes — through its own queue.
+//! — the room's analysis and each screen's scenes — through its own queue;
+//! the first two channels go as they are to the one that records them.
 //!
 //! The device can be another program's alone for a while, as it is to a ZenJ
 //! begun again beside an open rekordbox, or be pulled out and put back, so
@@ -22,8 +23,30 @@ const AGAIN: Duration = Duration::from_secs(5);
 /// How often an open capture is looked at.
 const LOOK: Duration = Duration::from_millis(500);
 
+/// One moment of the master, left and right.
+pub type Frame = [f32; 2];
+
 /// The readers' queues, which outlive any one stream.
-pub type Sinks = Arc<Mutex<Vec<Producer<f32>>>>;
+pub struct Readers {
+    pub mono: Vec<Producer<f32>>,
+    /// The one that records it.
+    pub stereo: Producer<Frame>,
+}
+
+impl Readers {
+    /// Hand on `data`, `channels` wide. A full queue is a reader behind: it
+    /// loses what is to come, and never holds up the capture.
+    fn take(&mut self, data: &[f32], channels: usize) {
+        hand_on(&mut self.mono, mono(data, channels));
+        for f in data.chunks_exact(channels.max(1)) {
+            if self.stereo.push([f[0], f[f.len().min(2) - 1]]).is_err() {
+                break;
+            }
+        }
+    }
+}
+
+pub type Sinks = Arc<Mutex<Readers>>;
 
 /// The open capture: dropping it stops it.
 pub struct Capture {
@@ -50,8 +73,6 @@ pub fn mono(data: &[f32], channels: usize) -> impl Iterator<Item = f32> + Clone 
 fn hand_on(sinks: &mut [Producer<f32>], frames: impl Iterator<Item = f32> + Clone) {
     for s in sinks.iter_mut() {
         for x in frames.clone() {
-            // A full queue is a reader behind: it loses the oldest-to-come,
-            // never holds up the capture.
             if s.push(x).is_err() {
                 break;
             }
@@ -119,11 +140,11 @@ fn retried<T>(
 /// thread that calls this; `say` hears of it opening and not.
 pub fn keep(
     part: &str,
-    sinks: Vec<Producer<f32>>,
+    readers: Readers,
     say: impl FnMut(Result<&Capture, &str>),
     stop: &AtomicBool,
 ) {
-    let sinks: Sinks = Arc::new(Mutex::new(sinks));
+    let sinks: Sinks = Arc::new(Mutex::new(readers));
     retried(
         || open(part, sinks.clone()),
         |c| c.broken.load(Ordering::Relaxed),
@@ -133,7 +154,7 @@ pub fn keep(
     );
 }
 
-/// Loopback of the output device whose name contains `part`, handing mono
+/// Loopback of the output device whose name contains `part`, handing its
 /// samples to `sinks`.
 pub fn open(part: &str, sinks: Sinks) -> Result<Capture, String> {
     let device = find(part)?;
@@ -153,7 +174,7 @@ pub fn open(part: &str, sinks: Sinks) -> Result<Capture, String> {
             &config.into(),
             move |data: &[f32], _| {
                 let mut sinks = sinks.lock().unwrap_or_else(PoisonError::into_inner);
-                hand_on(&mut sinks, mono(data, channels));
+                sinks.take(data, channels);
             },
             err,
             None,
@@ -162,9 +183,8 @@ pub fn open(part: &str, sinks: Sinks) -> Result<Capture, String> {
             &config.into(),
             move |data: &[i16], _| {
                 let f: Vec<f32> = data.iter().map(|x| *x as f32 / 32768.0).collect();
-                let m: Vec<f32> = mono(&f, channels).collect();
                 let mut sinks = sinks.lock().unwrap_or_else(PoisonError::into_inner);
-                hand_on(&mut sinks, m.into_iter());
+                sinks.take(&f, channels);
             },
             err,
             None,
@@ -226,5 +246,18 @@ mod tests {
             "full: the rest dropped"
         );
         assert_eq!(c2.slots(), 3, "all three for the roomier reader");
+    }
+
+    /// **What is recorded is the master as it is**, left and right, the
+    /// headphones' channels after them left out.
+    #[test]
+    fn the_first_two_channels_are_recorded() {
+        let (stereo, mut tape) = RingBuffer::new(8);
+        let mono = Vec::new();
+        let mut r = Readers { mono, stereo };
+        r.take(&[0.1, 0.2, 9.0, 9.0, 0.3, 0.4, 9.0, 9.0], 4);
+        r.take(&[0.5], 1);
+        let got: Vec<Frame> = std::iter::from_fn(|| tape.pop().ok()).collect();
+        assert_eq!(got, [[0.1, 0.2], [0.3, 0.4], [0.5, 0.5]]);
     }
 }

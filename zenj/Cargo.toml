@@ -42,6 +42,8 @@ cpal         = "0.15"
 effector-bridge = { path = "../effector-bridge" }
 # The screens (§8): MilkDrop scenes, the overlay's text, one window per output.
 glyphon      = "0.12"
+# The mix recorded as FLAC (§4.4), in Rust alone.
+flacenc      = { version = "0.5.1", default-features = false }
 futures-util = "0.3"
 # The lights inside the computer (`rgb`): Windows' own HID calls, no C.
 hidapi       = { version = "2", default-features = false, features = ["windows-native"] }
@@ -137,6 +139,8 @@ windows-bindgen = "=0.100.0"
 static_vcruntime = "3"
 
 [dev-dependencies]
+# A recorded mix read back.
+claxon       = "0.4"
 # How a scene hears what it is given.
 lactea-audio = "0.2.2"
 tempfile     = "3"
