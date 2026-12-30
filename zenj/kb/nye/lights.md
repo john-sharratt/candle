@@ -9,9 +9,14 @@ by eye, in the room, on 30 December 2026. Use these looks and no others.
 Thirteen lights on four tracks: `desk`, `lounge`, `entrance` and `kitchen`.
 The glass is at one end of the floor; the waves set out from it.
 
-**The kitchen is always bright white and never moves.** It is
-`white 4000 @1 on kitchen`, under every look, in every section. No colour, no
-wave and no darkness goes there.
+**The kitchen is always bright white and never moves**, but in the bars
+(looks 4 and 5), where it is one of them. Everywhere else it is
+`white 4000 @1 on kitchen`, in every section: no colour, no wave and no
+darkness goes there.
+
+Three of the tracks run side by side down the house, and are the three bars
+of light: the kitchen, then the desks, then the lounge. The entrance is lit
+with the desks.
 
 ## The looks
 
@@ -36,6 +41,24 @@ far end, turns there and runs back, lighting each end once.
 
 Keep its width at .18: at .4 the blacks are lost, and John turned it down. Do
 not make it from two waves, one each way: each end then lights twice.
+
+**4. The dual bars.** The lounge's bar at full white and everything beside it
+dark, the kitchen too; then the other way round: the desks, the entrance and
+the kitchen at full, the lounge dark. They swap on the beat, with no fade.
+
+    1 bar: white 4000 @1 on lounge + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on kitchen
+    1 bar: white 4000 @0 on lounge + white 4000 @1 on desk + white 4000 @1 on entrance + white 4000 @1 on kitchen
+
+**5. The triple bars.** One bar lit at a time, stepping across the house and
+back: the kitchen, the desks, the lounge, the desks.
+
+    2 beats: white 4000 @1 on kitchen + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on lounge
+    2 beats: white 4000 @0 on kitchen + white 4000 @1 on desk + white 4000 @1 on entrance + white 4000 @0 on lounge
+    2 beats: white 4000 @0 on kitchen + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @1 on lounge
+    2 beats: white 4000 @0 on kitchen + white 4000 @1 on desk + white 4000 @1 on entrance + white 4000 @0 on lounge
+
+In both, a dark bar is written `white 4000 @0`, which switches its bulbs off:
+that is the deepest dark there is.
 
 ## Colour
 
