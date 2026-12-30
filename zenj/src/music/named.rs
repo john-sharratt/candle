@@ -83,7 +83,10 @@ mod tests {
     /// is not.
     #[test]
     fn a_song_is_found_by_name() {
-        assert_eq!(genre_named(&song(&["Diana Ross"], "Upside Down")), Some("disco"));
+        assert_eq!(
+            genre_named(&song(&["Diana Ross"], "Upside Down")),
+            Some("disco")
+        );
         assert_eq!(
             genre_named(&song(&["Anyma", "Rebūke"], "Syren - Extended Mix")),
             Some("techno")

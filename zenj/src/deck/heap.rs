@@ -36,12 +36,7 @@ fn search(mem: &dyn Memory, needle: &[u8], align: usize, limit: usize) -> Vec<us
 /// Every place in the heap where the last bytes of a `len`-byte value are
 /// `end`, said with the value's bytes and where it starts, until `hit`
 /// answers no: the heap read once, front to back.
-fn scan(
-    mem: &dyn Memory,
-    end: &[u8],
-    len: usize,
-    mut hit: impl FnMut(&[u8], usize) -> bool,
-) {
+fn scan(mem: &dyn Memory, end: &[u8], len: usize, mut hit: impl FnMut(&[u8], usize) -> bool) {
     if end.is_empty() {
         return;
     }
@@ -87,7 +82,11 @@ pub fn of_classes(mem: &dyn Memory, values: &[u64], limit: usize) -> Vec<Vec<usi
     let Some(&first) = values.first() else {
         return out;
     };
-    let alike = values.iter().fold(0, |d, v| d | (v ^ first)).leading_zeros() as usize / 8;
+    let alike = values
+        .iter()
+        .fold(0, |d, v| d | (v ^ first))
+        .leading_zeros() as usize
+        / 8;
     let bytes = first.to_le_bytes();
     // No byte alike: each is searched for by itself.
     if alike == 0 {
@@ -232,9 +231,15 @@ mod tests {
             of_classes(&m, &[a, b, c], 10),
             vec![vec![0x2000_0020, seam - 8], vec![0x2000_0008, seam], vec![]]
         );
-        assert_eq!(of_classes(&m, &[a, b], 1), vec![vec![0x2000_0020], vec![0x2000_0008]]);
+        assert_eq!(
+            of_classes(&m, &[a, b], 1),
+            vec![vec![0x2000_0020], vec![0x2000_0008]]
+        );
         assert_eq!(of_classes(&m, &[], 10), Vec::<Vec<usize>>::new());
-        assert_eq!(of_classes(&m, &[a, u64::MAX], 10), vec![vec![0x2000_0020, seam - 8], vec![]]);
+        assert_eq!(
+            of_classes(&m, &[a, u64::MAX], 10),
+            vec![vec![0x2000_0020, seam - 8], vec![]]
+        );
     }
 
     /// **Places are narrowed to those that follow a change**: of the two

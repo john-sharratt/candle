@@ -159,8 +159,11 @@ impl Rekordbox {
             }
         }
         self.closed.store(act != Act::Open, Ordering::Relaxed);
-        let (programs, exe, mapping) =
-            (self.programs.clone(), self.exe.clone(), self.mapping.clone());
+        let (programs, exe, mapping) = (
+            self.programs.clone(),
+            self.exe.clone(),
+            self.mapping.clone(),
+        );
         let events = self.events.clone();
         let done = spawn_blocking(move || match act {
             Act::Open => {

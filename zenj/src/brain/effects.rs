@@ -349,25 +349,25 @@ impl Effects for World {
         let theirs = self.theirs.clone();
         tokio::task::spawn_blocking(move || {
             done(unbroken(|| {
-            let _held = take(&hands, "the night's browser", WAIT)?;
-            let mut screen = ScreenHands { drive: screen };
-            screen.drive.started().map_err(|f| f.to_string())?;
-            let wait = |ms| thread::sleep(Duration::from_millis(ms));
-            let goals = ready_to_load(source, playlist, &song);
-            let clearing = Arc::new(Mutex::new(Clearing::of(&exe)));
-            let kept = inventory.clone();
-            let midi = World::midi(
-                vt, chains, commands, kept, clearing, refusals, found, theirs,
-            );
-            let ran = match midi {
-                Ok(mut midi) => run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait),
-                Err(e) => {
-                    tracing::warn!("the browse keys cannot be steered ({e}): the screen alone");
-                    run(&goals, &eyes, &mut [&mut screen], &wait)
-                }
-            };
-            keep(&inventory, &path);
-            ran
+                let _held = take(&hands, "the night's browser", WAIT)?;
+                let mut screen = ScreenHands { drive: screen };
+                screen.drive.started().map_err(|f| f.to_string())?;
+                let wait = |ms| thread::sleep(Duration::from_millis(ms));
+                let goals = ready_to_load(source, playlist, &song);
+                let clearing = Arc::new(Mutex::new(Clearing::of(&exe)));
+                let kept = inventory.clone();
+                let midi = World::midi(
+                    vt, chains, commands, kept, clearing, refusals, found, theirs,
+                );
+                let ran = match midi {
+                    Ok(mut midi) => run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait),
+                    Err(e) => {
+                        tracing::warn!("the browse keys cannot be steered ({e}): the screen alone");
+                        run(&goals, &eyes, &mut [&mut screen], &wait)
+                    }
+                };
+                keep(&inventory, &path);
+                ran
             }));
         });
     }

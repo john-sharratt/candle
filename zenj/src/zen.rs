@@ -444,7 +444,10 @@ mod tests {
         let (ids, new) = told(&on, &now);
         assert_eq!(new.len(), 1, "told again of a song it has");
         let follower = taken(&follower, &ids, new);
-        assert_eq!(shown(&follower, 0.0).as_ref(), Some(&picked.scenes[&Part::Edges]));
+        assert_eq!(
+            shown(&follower, 0.0).as_ref(),
+            Some(&picked.scenes[&Part::Edges])
+        );
         assert_eq!(shown(&now, 0.0), shown(&follower, 0.0));
         assert_eq!(told(&now, &now).1, Vec::new(), "and once only");
     }

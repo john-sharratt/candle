@@ -55,7 +55,11 @@ fn mean(v: &[f32]) -> f32 {
 pub fn motion(seen: &[Picture]) -> Vec<f32> {
     seen.windows(2)
         .map(|w| {
-            let apart = w[0].light.iter().zip(&w[1].light).map(|(a, b)| (a - b).abs());
+            let apart = w[0]
+                .light
+                .iter()
+                .zip(&w[1].light)
+                .map(|(a, b)| (a - b).abs());
             apart.sum::<f32>() / w[0].light.len().max(1) as f32
         })
         .collect()

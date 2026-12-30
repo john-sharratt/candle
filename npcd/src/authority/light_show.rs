@@ -238,7 +238,11 @@ pub fn library() -> String {
             )
         })
         .collect();
-    format!("The library's {} scripts:\n{}", lines.len(), lines.join("\n"))
+    format!(
+        "The library's {} scripts:\n{}",
+        lines.len(),
+        lines.join("\n")
+    )
 }
 
 pub(super) fn unix_ms() -> f64 {
@@ -279,7 +283,7 @@ pub fn light_mood(
     if unmoved {
         return Ok(false);
     }
-    let ask = for_mood(&mood, now as u64)?;
+    let ask = for_mood(&mood, now as u64);
     let p = show.playing_mut();
     p.timeline.ask(now, &ask, lights)?;
     p.mood = Some(mood);
@@ -926,13 +930,15 @@ mod tests {
                     beats: Some(16.0),
                     energy: None,
                     transition: None,
+                    ..SectionMap::default()
                 },
                 SectionMap {
                     kind: "drop".into(),
                     beat: 16.0,
-                    beats: Some(16.0),
+                    beats: Some(32.0),
                     energy: None,
                     transition: None,
+                    ..SectionMap::default()
                 },
             ],
         };
@@ -966,7 +972,7 @@ mod tests {
             let t = &s.playing.as_ref().unwrap().timeline;
             let ends = 2_000.0 + sc.seconds() * 1_000.0;
             let playing = t.playing(2_100.0).unwrap();
-            assert!(named(playing).is_some(), "{}: {playing}", sc.name);
+            assert!(!playing.is_empty(), "{}", sc.name);
             let last = t.cues().last().unwrap();
             assert!((last.start - ends).abs() < 1e-6, "{}", sc.name);
             assert!(last.repeat && t.playing(ends + 1.0).unwrap().contains("evening"));

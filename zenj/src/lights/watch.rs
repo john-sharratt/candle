@@ -19,32 +19,24 @@ use crate::clock;
 use crate::control::{Band, Button, Knob};
 use crate::deck::{Known, Snapshot};
 use crate::mixer::Mixer;
-use crate::music::feel::genre;
 use crate::music::TrackId;
 
 /// How often the decks are looked at: well inside a sixteenth at any tempo.
 pub const EVERY: Duration = Duration::from_millis(10);
 
-/// What a loaded track is to the lights.
-#[derive(Debug, Clone, Default)]
-pub struct TrackFacts {
-    pub key: Option<String>,
-    /// Its genre, as its map on air names it.
-    pub genre: Option<String>,
-    /// Its grid's tempo.
-    pub grid_bpm: Option<f64>,
-}
-
-/// The decks and the mixer as the lights read them; `facts` names each
-/// loaded track's key, genre and grid.
-pub fn seen(snap: &Snapshot, mixer: &Mixer, facts: impl Fn(&TrackId) -> TrackFacts) -> Seen {
+/// The decks and the mixer as the lights read them; `grid` names each
+/// loaded track's tempo on its grid.
+pub fn seen(snap: &Snapshot, mixer: &Mixer, grid: impl Fn(&TrackId) -> Option<f64>) -> Seen {
     let decks = snap
         .decks
         .iter()
         .map(|d| {
-            let of = d.track.as_ref().map(&facts).unwrap_or_default();
             let knob = |k: Knob| mixer.knob(k).unwrap_or(k.rest());
-            let grid = of.grid_bpm.unwrap_or(f64::from(d.bpm.max(1.0)));
+            let grid = d
+                .track
+                .as_ref()
+                .and_then(&grid)
+                .unwrap_or(f64::from(d.bpm.max(1.0)));
             DeckSeen {
                 number: d.number,
                 playing: d.playing,
@@ -52,9 +44,6 @@ pub fn seen(snap: &Snapshot, mixer: &Mixer, facts: impl Fn(&TrackId) -> TrackFac
                 low: knob(Knob::Eq(d.number, Band::Low)),
                 filter: knob(Knob::Filter(d.number)),
                 loop_beats: d.looping.map(|l| loop_beats(l.length_ms, grid)),
-                loaded: d.loaded,
-                key: of.key,
-                genre: of.genre,
                 cues_held: mixer
                     .held
                     .iter()
@@ -89,8 +78,8 @@ pub async fn watch_hands(
 ) {
     let mut reactor = Reactor::default();
     let mut stroke = Stroke::default();
-    // A track's facts read once, not on every look.
-    let mut facts: HashMap<TrackId, TrackFacts> = HashMap::new();
+    // A track's grid read once, not on every look.
+    let mut grids: HashMap<TrackId, Option<f64>> = HashMap::new();
     let mut tick = interval(EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
@@ -99,28 +88,20 @@ pub async fn watch_hands(
         let snap = mixer.led(&read);
         for d in &snap.decks {
             if let Some(id) = &d.track {
-                facts.entry(id.clone()).or_insert_with(|| {
-                    known
-                        .profile(id)
-                        .map_or_else(TrackFacts::default, |p| TrackFacts {
-                            key: p.key.map(|k| k.to_string()),
-                            genre: genre(&p).map(str::to_string),
-                            grid_bpm: Some(f64::from(p.grid.bpm)),
-                        })
-                });
+                grids
+                    .entry(id.clone())
+                    .or_insert_with(|| known.profile(id).map(|p| f64::from(p.grid.bpm)));
             }
         }
-        let look = seen(&snap, &mixer, |id| {
-            facts.get(id).cloned().unwrap_or_default()
-        });
+        let look = seen(&snap, &mixer, |id| grids.get(id).copied().flatten());
         let to_ms = (midnight - clock::now()).as_seconds_f64() * 1_000.0;
         let said = stroke.step(to_ms, now_ms());
         for r in reactor.step(look, now_ms()).into_iter().chain(said) {
             tracing::debug!(?r, "lights: a reaction");
             out.push(r);
         }
-        if facts.len() > 256 {
-            facts.clear();
+        if grids.len() > 256 {
+            grids.clear();
         }
     }
 }
@@ -173,12 +154,8 @@ mod tests {
         m.touch(&touch(Knob::Crossfader.into(), Reading::At(0.0)));
         m.touch(&touch(Button::HotCue(1, 3).into(), Reading::Pressed));
         let s = seen(&snap, &m, |id| match id.0.as_str() {
-            "t1" => TrackFacts {
-                key: Some("8A".into()),
-                genre: Some("trance".into()),
-                grid_bpm: Some(120.0),
-            },
-            _ => TrackFacts::default(),
+            "t1" => Some(120.0),
+            _ => None,
         });
         assert_eq!(s.on_air, Some(1));
         assert!(!s.blind);
@@ -186,8 +163,6 @@ mod tests {
         assert_eq!((a.low, a.filter, a.air), (0.0, 0.5, 1.0));
         assert_eq!(b.air, 0.0, "the crossfader hard left");
         assert_eq!(a.loop_beats, Some(2.0), "a second at 120 on the grid");
-        assert_eq!(a.key.as_deref(), Some("8A"));
-        assert_eq!(a.genre.as_deref(), Some("trance"));
         assert_eq!((a.cues_held, b.cues_held), (1, 0));
         assert_eq!(b.loop_beats, None);
     }

@@ -10,6 +10,7 @@
 //! | [`moments`] | a phrase cut where a voice comes in or the beat goes, each its own section for the lights |
 //! | [`decks`] | the decks as the house reads them: each deck's track and where it is, and what is next |
 //! | [`house`] | the house's lights as the page sees and switches them |
+//! | [`planned`] | what the house will do for a ranked song, to read before it plays |
 //! | [`react`] | the decks and the mixer read for the lights, and each change said as a reaction on the next sixteenth |
 //! | [`reactions`] | the reactions waiting for the lights to take them |
 //! | [`watch`] | the decks looked at every 10 ms, and what changed put in for the lights |
@@ -23,6 +24,7 @@ pub mod feed;
 pub mod house;
 pub mod midnight;
 pub mod moments;
+pub mod planned;
 pub mod react;
 pub mod reactions;
 pub mod watch;

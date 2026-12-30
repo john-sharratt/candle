@@ -27,6 +27,8 @@ const SILENT: f32 = 0.25;
 /// share of its typical loudness it never reaches again.
 const OVER: usize = 8;
 const FAINT: f32 = 0.6;
+/// The share of the track's typical loudness a hushed beat is under.
+const HUSH: f32 = 0.5;
 /// A beat holding this share of the track's fullest mids carries voice or
 /// instruments.
 const FULL: f32 = 0.6;
@@ -177,6 +179,31 @@ impl Sound {
         Some((mean / loudest.max(1.0)).min(1.0))
     }
 
+    /// How much is held over the drums from `from` to `to`, `0..=1` of the
+    /// track's fullest: little for a beat alone, much for voices and riffs;
+    /// none when none of it was read.
+    pub fn carried(&self, from: u32, to: u32) -> Option<f32> {
+        let to = (to as usize).min(self.beats.len());
+        let these = self
+            .beats
+            .get(from as usize..to)
+            .filter(|b| !b.is_empty())?;
+        let mean = these.iter().map(|b| f32::from(b.held)).sum::<f32>() / these.len() as f32;
+        Some((mean / self.fullest.max(1.0)).min(1.0))
+    }
+
+    /// How many beats before `to`, in whole bars and no further back than
+    /// `from`, are all hushed: under half the track's typical loudness.
+    pub fn hush(&self, from: u32, to: u32) -> u32 {
+        let of = |b: &BeatSound| f32::from(b.low) + f32::from(b.mid) + f32::from(b.high);
+        let hushed = |bar: u32| {
+            let beats = self.beats.get(bar as usize..bar as usize + 4);
+            beats.is_some_and(|b| b.iter().all(|b| of(b) < HUSH * self.loud))
+        };
+        let bars = (1..=to.saturating_sub(from) / 4).take_while(|n| hushed(to - 4 * n));
+        4 * bars.count() as u32
+    }
+
     /// The track's fullest bass, `0..=255`.
     pub fn deepest(&self) -> f32 {
         self.deepest
@@ -216,7 +243,10 @@ impl Sound {
     /// fades, to its end.
     pub fn over(&self) -> Option<u32> {
         let of = |b: &BeatSound| f32::from(b.low) + f32::from(b.mid) + f32::from(b.high);
-        let back = self.beats.iter().rposition(|b| of(b) >= FAINT * self.loud)?;
+        let back = self
+            .beats
+            .iter()
+            .rposition(|b| of(b) >= FAINT * self.loud)?;
         let rest = &self.beats[back + 1..];
         let hushed = |w: &[BeatSound]| w.iter().all(|b| of(b) < SILENT * self.loud);
         let at = rest.windows(OVER).position(hushed)?;
@@ -277,6 +307,30 @@ mod tests {
         assert!(s.silent(99) && !s.clean(99, 1), "past the end is silence");
     }
 
+    /// **What is held over a beat, and the hush before a drop, are heard**:
+    /// drums alone carry little, and only the whole bars just before are it.
+    #[test]
+    fn a_beat_alone_and_a_hush_are_heard() {
+        let (drums, riff, hush) = (
+            beat(90, 40, 60, 10),
+            beat(90, 80, 60, 80),
+            beat(5, 30, 10, 20),
+        );
+        let of = |runs: &[(BeatSound, usize)]| {
+            Sound::from_beats(runs.iter().flat_map(|&(b, n)| vec![b; n]).collect())
+        };
+        let s = of(&[(drums, 32), (riff, 26), (hush, 6), (riff, 32)]);
+        assert_eq!(
+            (s.carried(0, 32), s.carried(32, 48)),
+            (Some(0.125), Some(1.0))
+        );
+        assert_eq!([s.hush(32, 64), s.hush(0, 32), s.hush(60, 64)], [4, 0, 4]);
+        assert_eq!(
+            (Sound::default().carried(0, 4), Sound::default().hush(0, 4)),
+            (None, 0)
+        );
+    }
+
     /// **A track's music is over where it falls silent and stays faint**: not
     /// at a silence it comes back from, nor in a fade that ends with the file.
     #[test]
@@ -286,9 +340,20 @@ mod tests {
             let beats = runs.iter().flat_map(|&(b, n)| vec![b; n]).collect();
             Sound::from_beats(beats).over()
         };
-        assert_eq!(of(&[(loud, 40), (faint, 4), (still, 12), (faint, 16)]), Some(44));
-        assert_eq!(of(&[(loud, 40), (still, 12), (loud, 16)]), None, "it comes back");
-        assert_eq!(of(&[(loud, 40), (faint, 8), (still, 8)]), None, "its own fade");
+        assert_eq!(
+            of(&[(loud, 40), (faint, 4), (still, 12), (faint, 16)]),
+            Some(44)
+        );
+        assert_eq!(
+            of(&[(loud, 40), (still, 12), (loud, 16)]),
+            None,
+            "it comes back"
+        );
+        assert_eq!(
+            of(&[(loud, 40), (faint, 8), (still, 8)]),
+            None,
+            "its own fade"
+        );
         assert_eq!(of(&[(loud, 40), (still, 6), (faint, 8)]), None, "a breath");
         assert_eq!(Sound::default().over(), None);
     }

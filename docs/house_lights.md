@@ -459,8 +459,7 @@ peak (`show::palette`). **The genre keeps to a part of the wheel** (`palette::of
 rose and amber with its colours close together, disco pink to gold, house warm against its
 complement, techno within a step of red against steel, trance blue to violet, hip hop two colours
 opposite; pop and dance take all of it. The key still moves the hue, by a smaller step where the
-genre's part is narrower. During a blend the outgoing track's colour holds one track and the
-incoming's the other, and they swap across the blend.
+genre's part is narrower.
 
 ### 6.5 Strobe and hits
 
@@ -497,25 +496,26 @@ what is loaded but not yet up.
 
 | The DJ does | The room does |
 |---|---|
-| Brings a deck up across a blend | The incoming deck's colour (its key, within its genre's part of the wheel, as its own show has it) rises on its side with its air, a tenth at a time, over the outgoing track's show; when the incoming deck is the one on air, the room is the new track's |
-| Loads the next track | Its colour appears faintly (15%) on its deck's side — a hint of the key to come — until the deck plays |
-| Engages a loop | The room held in the track's colour, pulsing gently, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
+| Engages a loop | The room held in the base look's amber, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
 | Lets the loop go | The track's own show from where it is, faded in over a bar: ZenJ loops and swaps the bass in every mix, so neither is ever a flash |
-| Kills the bass on the deck on air | The room eases down to the breakdown's look over a bar, and what the track had scheduled is let go |
+| Kills the bass on the deck on air | The room eases down to the rolling wave over a bar, and what the track had scheduled is let go |
 | Brings the bass back | The track's own show from where it is, faded in over a bar |
 | Sweeps the filter | The room is trimmed: a low-pass takes up to 40% of the brightness away, a high-pass draws every light up to 85% of the way to white at its own brightness |
 | Fires a hot cue | An accent of the track's colour on that deck's side, falling away over two beats |
 | Stops a deck on air | The room follows the deck on air now at once, or, none left playing, is handed back |
+
+A blend itself puts nothing on the room: the outgoing track's look plays until the incoming one is on
+air, since a second colour over a wave breaks its one colour (John, 2026-12-30).
 
 A deck's **side** is one of the room's tracks: decks 1 and 3 the first by name, decks 2 and 4 the
 second, as the crossfader puts them left and right. A room of one track has no sides, and each
 deck's side is the whole room.
 
 **What rides on the track's show.** The track's arrangement stays the timeline's cues; what the
-hands add rides on them (`effector_bridge::show::overlay`), so a fader never ends a section:
+hands add rides on them (`effector_bridge::show::overlay`), so a hand never ends a section:
 
-- an **overlay** is a script added over whatever cue plays, in a named **slot** — `blend`,
-  `cue<deck>`, `hint<deck>` — the newest in a slot the one shown, so a fader moved again replaces
+- an **overlay** is a script added over whatever cue plays, in a named **slot** —
+  `cue<deck>` — the newest in a slot the one shown, so a cue fired again replaces
   its overlay rather than piling on it; one with no script clears its slot;
 - the **trim** is the filter's hand on the whole room, its brightness and how far towards white,
   from an instant until the next.
@@ -526,7 +526,7 @@ Neither keeps a show alive nor shows over a room handed back, and a stop clears 
 **How the hands reach the lights.** `zenj` looks at the deck reader's snapshot and the mixer
 every 10 ms (`zenj::lights::watch`) and says each change as a **reaction** at the next sixteenth
 on the deck's grid (`zenj::lights::react`): `bass_out`, `bass_in`, `loop {beats}`, `loop_out`,
-`filter {amount}`, `hot_cue`, `blend {air, key, genre}`, `hint {loaded, key, genre}`. While a world's lights
+`filter {amount}`, `hot_cue`. While a world's lights
 follow the music, its leaseholder keeps an ask open on the bus's `dj/react`
 (`npcd::authority::light_react`); `zenj` holds it — up to ten seconds — until a reaction comes,
 and answers with every reaction waiting and the music's feed as it stands then. npcd lights the
@@ -640,30 +640,48 @@ key. The rules it is written to, from how lighting designers light a set:
   ball and lit floor, techno's red and white in a mostly dark house, trance's long slow breakdown and
   its opening, dance's build, dark and burst, R&B's warm wide rooms.
 
-**Following music, the house holds, and then moves** (decided 2026-12-30, after a live set whose looks
-flashed and changed colour without a rest, and one held to a single colour that had no life). The rules
-above are the library's own; the arrangement plays it so:
+**Following music, the house plays a plan of slices** (`show::looks`; decided 2026-12-30, and no model
+is asked). The rules above are the library's, which is played only when a script is asked for by name.
+A song is lit with ten looks John chose by eye in the room, each with the fastest he accepted
+(`looks::speed`); `zenj/kb/nye/lights.md` describes them: the base, the rolling wave, the bouncing wave,
+the bar flash, the strobe, the pulse, the spotlight, the dark, the drop and the flood.
 
-- **A quiet phase is held** (`library::hold`): intro, verse, voice, build, breakdown and outro are one
-  colour over the whole house, steady or pulsing gently on the kick, until the song changes phase.
-- **A loud phase is a pattern** (`library::pattern`): a chorus or a drop plays one of the library's for
-  sixteen bars, holds for eight, and plays another. A quiet phase longer than thirty-two bars has eight
-  bars of a pattern.
-- **Only patterns that ease**: none that strobes, blacks the house out, runs the whole colour wheel or
-  changes on the sixteenths.
-- **Bright** (`library::steady::under`): the song's colour and white lie under everything, so no light
-  goes under half. In the kitchen, where people work, white lies so bright that a pattern only tints it.
-- **One flash a song**: a white burst on the first beat of its biggest drop.
+1. **The song is broken into phases** (`looks::phases`). rekordbox calls nearly everything that is no
+   chorus an `Up`, so a phase is named by what is heard in it as well (`zenj::lights::feed`): how much of
+   it has the bass, how much is sung, how busy it is, and how long it is all but silent at its end. The
+   phases are the way in, calm, verse, the beat alone, no beat, build, chorus, drop and the way out. One
+   shorter than eight bars joins its neighbour, unless it is a build, the way in or out, or a bare moment
+   before something loud. Only the last bars before something loud are a build: sixteen at most, eight in
+   pop, and none in R&B, hip hop, disco, afro and latin, where a verse runs into its chorus as it is.
+2. **The song is given its looks** (`looks::cast`), from its genre, its sound and its name, and keeps them,
+   so its chorus looks the same each time it comes.
+3. **Each phase is laid out in slices** (`looks::slices`), one after another with no gap, each cut on a
+   phrase line of the song. A look lasts about sixteen bars; between two stretches of movement the room
+   rests in the base look for eight. A long build floods, full on its last beat; a shorter one climbs by
+   waves twice as fast each time.
+4. **The settings are fitted to the beat** (`looks::look`): each look's movement takes a whole number of
+   beats, the fewest that keep it inside John's speed at the song's tempo, and starts again on each
+   slice's first beat.
 
-**A track's looks are chained** (`show::chain`), so its big moments are bigger than the rest:
+| Phase | Look |
+|---|---|
+| the way in, the way out, a rest | base |
+| calm | bouncing wave, white, 8 beats each way; R&B the rolling wave |
+| verse | bouncing wave, white, 4 beats each way (R&B 8); short between two loud parts, the pulse in purple and cyan |
+| the beat alone | bar flash at its slow step or the spotlight, one to a song; R&B the rolling wave |
+| no beat | rolling wave, in trance the bouncing wave in pink; dark for its last bars where it leads into something loud |
+| build | bouncing wave in cyan, or the flood |
+| chorus | the pulse in the song's two colours |
+| drop | the pulse or the bar flash; red where it is bass alone; it falls as the biggest does when it comes out of the dark |
 
-- **One drop is the biggest.** With more than one, the first is held back unless it is hardest by a
-  margin; of the rest as hard as each other the earliest is the big one, so a track mixed out early
-  has still had it. A voice over a few bars of a drop does not end it.
-- **It is struck**: one bar of `impact`, a white burst falling into the colour, then its `peak` looks. Nothing else in the track is white.
-- **Every look goes the other way from the one before it**, so a direction holds for a phrase and
-  changes with it.
-- **R&B is never struck**: no burst, no peak.
+**A track's biggest drop is bigger than the rest** (`show::chain`). With more than one, the first is held
+back unless it is hardest by a margin; of the rest as hard as each other the earliest is the big one, so
+a track mixed out early has still had it. Before it comes the strobe, two or four bars, or the dark where the
+music falls silent, never both; on its first beat the drop falls from warm white to red, and the peak
+follows. **Music with no builds is never struck**: it has neither drop nor strobe, and in R&B nothing
+flashes at all.
+
+`zenj library lights <words of its name>` prints a song's plan, from the metadata ZenJ holds.
 
 Tempos and phrase lengths the arrangements expect, by genre: house and tech house 120–128 BPM,
 techno 125–140, trance 136–140, drum and bass 170–175, dubstep and halftime 140 (felt at 70),
@@ -692,8 +710,7 @@ out the room is put back as it was before the first script, bulb by bulb.
 - **The DJ set** gives the track ahead of time — its tempo, the instant of its first beat and its
   phrase map from rekordbox (each section's kind, first beat and energy, the energy half its kind's
   and half how loud the waveform finds its beats) — and the arrangement
-  schedules a hold or a pattern `at` each boundary where the phase changes, faded in (the biggest
-  drop's burst alone is cut to). A new track,
+  plans it in slices and schedules each `at` its first beat. A new track,
   a loop or a jump replaces what is scheduled from that point.
 - **Live music**, heard rather than known (the room's microphone), gives only its mood now —
   tempo, energy and genre when it can tell. The mood plays one repeating script `now`, faded in;
@@ -735,8 +752,7 @@ from the low end's onsets), or silence. Any track rekordbox holds is lit, ZenJ's
 tempo pushed — and only then (`show::follow`). While a blend eases its tempo the look playing goes on
 from where its section began, with no second transition, and what the hands put over it stands; another
 track or a jump begins its section on the beat playing, another track's crossing the floor over the
-one before unless it lands in a drop. Within a track every look that suits its
-sections comes round before one comes back (`library::pick`). A mood plays when it moves; silence after music hands the room back,
+one before unless it lands in a drop. A mood plays when it moves; silence after music hands the room back,
 and so does a ZenJ that has not answered for twenty seconds (`npcd::authority::light_unheard`): one that ended said nothing.
 **A loop is one section, held** (`zenj::lights::feed::held`): while the deck on air loops, the map
 is the phrase it loops in alone, from the instant the loop began and open-ended, under the track's
@@ -793,7 +809,8 @@ effector-bridge           the wire's signing (built), pulse
                           pattern/, render, transition, timeline (the show as data),
                           overlay (what rides on it), react (the hands as changes of it),
                           conductor (a timeline rendered), arrange (DJ map, mood, feed),
-                          chain (the big drop, the fills), scenario (short shows to judge),
+                          looks/ (John's looks, and a song planned in them, §6.9),
+                          chain (the big drop), scenario (short shows to judge),
                           stage (the live show on the owning agent), player, plan, light, colour,
                           follow (a track kept on the timeline as it plays),
                           floor (a room with its show, as a page draws it)

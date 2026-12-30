@@ -193,8 +193,7 @@ mod tests {
     /// are even, and only how much of it changes tells.
     #[test]
     fn a_strobe_off_the_beat_flashes() {
-        let pictures: Vec<Vec<[u8; 3]>> =
-            (0..10).map(|k| vec![[RED, NONE][k % 2]; 10]).collect();
+        let pictures: Vec<Vec<[u8; 3]>> = (0..10).map(|k| vec![[RED, NONE][k % 2]; 10]).collect();
         let l = Look::of(&pictures, 5, 2.0);
         assert!(l.pulse < 1e-5);
         assert!(l.flashes());

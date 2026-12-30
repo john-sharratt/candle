@@ -114,6 +114,7 @@ mod tests {
             beats: None,
             energy: None,
             transition: None,
+            ..SectionMap::default()
         };
         SongMap {
             bpm,
@@ -157,7 +158,7 @@ mod tests {
             .filter(|c| c.repeat && (84_100.0..140_000.0).contains(&c.start))
             .map(|c| c.start.round())
             .collect();
-        assert_eq!(looks, [84_640.0, 113_440.0, 128_800.0], "each look once");
+        assert_eq!(looks, [84_640.0, 115_360.0], "each look once");
         assert!(begins(&t, 144_160.0), "the outro moves with it");
     }
 

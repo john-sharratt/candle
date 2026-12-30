@@ -84,7 +84,9 @@ impl Brain {
         let ready = |n: u8| holds(&cond, &snap, n, &next);
         if !snap.decks.iter().any(|d| ready(d.number)) {
             waits(self);
-            return Ok(format!("{title} is loading: it comes in the moment it is ready."));
+            return Ok(format!(
+                "{title} is loading: it comes in the moment it is ready."
+            ));
         }
         self.skipping = None;
         let wait = |from: u8, start: f64| {

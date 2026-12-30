@@ -31,7 +31,12 @@ fn zen_picks_every_songs_scenes() {
     let kb = root().join(config().kb);
     let list = |name: &str| fs::read_to_string(kb.join(name)).unwrap();
     let (looks, dances) = (list("scenes.tsv"), list("dances.tsv"));
-    let library = scenes(&packs.join("presets"), &looks, &dances, &list("figures.txt"));
+    let library = scenes(
+        &packs.join("presets"),
+        &looks,
+        &dances,
+        &list("figures.txt"),
+    );
     let shown = |name: &String| library.iter().any(|s| s.name == *name);
     let at = kb.join(FILE);
     let mut picked: BTreeMap<String, Picked> = fs::read_to_string(&at)

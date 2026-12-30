@@ -85,7 +85,10 @@ mod tests {
         assert_eq!(v.of(&a), None);
         v.give(voted(&a, Vote::Up));
         v.give(voted(&a, Vote::Down));
-        assert_eq!((v.of(&a), v.of(&twin)), (Some(Vote::Down), Some(Vote::Down)));
+        assert_eq!(
+            (v.of(&a), v.of(&twin)),
+            (Some(Vote::Down), Some(Vote::Down))
+        );
         assert_eq!(v.of(&club("b", 128.0, "8A", 0.7)), None);
         v.take_back(&a.id);
         assert_eq!(v, Votes::default());

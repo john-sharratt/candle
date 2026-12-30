@@ -7,16 +7,13 @@
 //! | Module | |
 //! |---|---|
 //! | [`catalog`] | the scripts a person or the schedule asks for by name |
-//! | [`steady`] | the looks the lights follow music with |
 
 pub mod catalog;
-pub mod steady;
 
 use serde::{Deserialize, Serialize};
 
 use super::palette::Palette;
 use catalog::ALL;
-use steady::{under, STEADY};
 
 /// A section of a song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -192,104 +189,11 @@ impl Entry {
     pub fn score(&self, tempo: f64, palette: Palette) -> String {
         format!("tempo {tempo}\n{}", palette.fill(self.text))
     }
-
-
-    /// [`Self::score`] over the light that lies under every look the music
-    /// plays, going the other way round when `turned`.
-    pub fn score_lit(&self, tempo: f64, palette: Palette, turned: bool) -> String {
-        let way = if turned { "turned\n" } else { "" };
-        format!("tempo {tempo}\n{way}{}", palette.fill(&under(self.text)))
-    }
-
-    /// Whether the music may play it as a pattern: it loops, and neither
-    /// strobes, blacks the house out, runs the whole colour wheel nor changes
-    /// on the sixteenths.
-    fn eases(&self) -> bool {
-        self.repeat
-            && !["strobe", "black", "spectrum", "1/4", "#"]
-                .iter()
-                .any(|w| self.text.contains(w))
-    }
-
-    /// How well it suits a section of `kind` at `energy` in `genre`: `None`
-    /// when it is not for that section at all; more is better.
-    fn fit(&self, kind: Section, energy: f32, genre: Option<Genre>) -> Option<f32> {
-        if !self.sections.contains(&kind) {
-            return None;
-        }
-        let (lo, hi) = self.energy;
-        let off = if energy < lo {
-            lo - energy
-        } else if energy > hi {
-            energy - hi
-        } else {
-            0.0
-        };
-        let genre_fit = match (genre, self.genres.is_empty()) {
-            // Slow R&B keeps to the looks written for it where it has any.
-            (Some(Genre::Rnb), true) => 0.5,
-            (_, true) => 0.9,
-            (Some(g), false) if self.genres.contains(&g) => 1.0,
-            _ => 0.0,
-        };
-        Some(genre_fit - 2.0 * off)
-    }
 }
 
-/// Every script, by any name it can be asked for.
+/// Every script.
 pub fn all() -> impl Iterator<Item = &'static Entry> {
-    STEADY.iter().chain(ALL)
-}
-
-/// The pattern for a section of `kind` at `energy` in `genre`: of the best
-/// fits, one of those `played` least, by `seed`, and not the one played last
-/// when another fits as well — so every look that suits a track comes round
-/// before one comes back. `None` when nothing in the library is for that
-/// section.
-pub fn pattern(
-    kind: Section,
-    energy: f32,
-    genre: Option<Genre>,
-    seed: u64,
-    played: &[&str],
-) -> Option<&'static Entry> {
-    let eased = ALL.iter().filter(|e| e.eases());
-    pick(eased, kind, energy, genre, seed, played)
-}
-
-/// The look the house holds between patterns in a section of `kind`, chosen
-/// as [`pattern`] is; for `Impact`, the burst.
-pub fn hold(kind: Section, seed: u64, played: &[&str]) -> Option<&'static Entry> {
-    pick(STEADY.iter(), kind, kind.energy(), None, seed, played)
-}
-
-fn pick(
-    of: impl Iterator<Item = &'static Entry>,
-    kind: Section,
-    energy: f32,
-    genre: Option<Genre>,
-    seed: u64,
-    played: &[&str],
-) -> Option<&'static Entry> {
-    let fits: Vec<(&'static Entry, f32)> = of
-        .filter_map(|e| e.fit(kind, energy, genre).map(|f| (e, f)))
-        .collect();
-    let best = fits.iter().map(|(_, f)| *f).fold(f32::MIN, f32::max);
-    let mut top: Vec<&'static Entry> = fits
-        .iter()
-        .filter(|(_, f)| *f >= best - 0.15)
-        .map(|(e, _)| *e)
-        .collect();
-    if top.len() > 1 {
-        top.retain(|e| Some(&e.name) != played.last());
-    }
-    let times = |e: &Entry| played.iter().filter(|n| **n == e.name).count();
-    let least = top.iter().map(|e| times(e)).min();
-    top.retain(|e| Some(times(e)) == least);
-    if top.is_empty() {
-        return None;
-    }
-    Some(top[(seed % top.len() as u64) as usize])
+    ALL.iter()
 }
 
 /// The script called `name`.
@@ -543,89 +447,6 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), n, "a name twice");
         assert!(n >= 45, "an extensive library: {n} scripts");
-    }
-
-    /// Every look the music plays: the holds, the burst and the patterns.
-    fn followed() -> impl Iterator<Item = &'static Entry> {
-        STEADY.iter().chain(ALL.iter().filter(|e| e.eases()))
-    }
-
-    /// **Following music, no light is ever low, and the kitchen is white**:
-    /// on every step of every look every light is over half, and the kitchen's
-    /// are at least nine tenths of the way to white, in any key.
-    #[test]
-    fn a_followed_look_is_bright_and_the_kitchen_white() {
-        let lights = room();
-        for e in followed() {
-            for (key, turned) in [("8A", false), ("3B", true), ("12A", false)] {
-                let text = e.score_lit(128.0, of_key(Some(key)), turned);
-                let drawn = steps(&parse(&text).unwrap(), &lights).unwrap();
-                for (k, s) in drawn.iter().enumerate() {
-                    for (l, c) in lights.iter().zip(&s.cells) {
-                        let g = c.glow();
-                        let white = g.0.into_iter().fold(1.0, f64::min);
-                        assert!(g.level() >= 0.5, "{} step {k} {}: {g:?}", e.name, l.run);
-                        assert!(
-                            l.run != "kitchen" || white >= 0.89,
-                            "{} step {k}: {g:?}",
-                            e.name
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /// **Every section has a hold of one colour, and every loud one has three
-    /// patterns at least for any music.**
-    #[test]
-    fn every_section_has_a_hold_and_a_loud_one_patterns() {
-        use Section::*;
-        for s in [
-            Intro, Verse, Pre, Chorus, Build, Drop, Breakdown, Bridge, Outro, Ambient, Vocal,
-            Acapella, Still, Dark, Peak,
-        ] {
-            let e = hold(s, 1, &[]).unwrap();
-            assert!(!e.text.contains("{b}") && !e.text.contains("{c}"), "{}", e.name);
-        }
-        for s in [Chorus, Drop, Peak] {
-            let of: Vec<&str> = ALL
-                .iter()
-                .filter(|e| e.eases() && e.sections.contains(&s))
-                .map(|e| e.name)
-                .collect();
-            assert!(of.len() >= 3, "{s:?}: {of:?}");
-        }
-    }
-
-    /// **The seed varies the pick, and every look that suits a section comes
-    /// round before one comes back**: an R&B verse has
-    /// four of its own.
-    #[test]
-    fn every_look_comes_round_before_one_comes_back() {
-        let picks: std::collections::BTreeSet<&str> = (0..30)
-            .map(|s| {
-                pattern(Section::Drop, 0.9, Some(Genre::House), s, &[])
-                    .unwrap()
-                    .name
-            })
-            .collect();
-        assert!(picks.len() > 1, "{picks:?}");
-        for seed in 0..10 {
-            let mut played: Vec<&str> = Vec::new();
-            for i in 0..8 {
-                let rnb = Some(Genre::Rnb);
-                played.push(
-                    pattern(Section::Verse, 0.5, rnb, seed + i, &played)
-                        .unwrap()
-                        .name,
-                );
-            }
-            let mut first = played[..4].to_vec();
-            first.sort_unstable();
-            assert_eq!(first, ["head-nod", "rnb-sway", "slow-jam", "velvet"]);
-            assert_ne!(played[3], played[4]);
-        }
     }
 
     /// **A section or genre reads as a phrase map or a tag names it.**

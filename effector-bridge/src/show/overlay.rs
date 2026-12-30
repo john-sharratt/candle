@@ -3,11 +3,9 @@
 //! arrangement plays beneath.
 //!
 //! - **An overlay** is a script drawn over whatever cue plays, added where it
-//!   lights: a hot cue's accent on its deck's side, the incoming deck's colour
-//!   rising on its side across a blend, a faint hint of a track loaded and not
-//!   yet up. Each has a **slot** — `blend`, `cue1`, `hint2` — and the newest
-//!   in a slot is the one shown, so a fader moved again replaces the last
-//!   overlay rather than piling on it. An overlay with no piece clears its
+//!   lights: a hot cue's accent on its deck's side. Each has a **slot** — `cue1` —
+//!   and the newest in a slot is the one shown, so a cue fired again replaces
+//!   the last rather than piling on it. An overlay with no piece clears its
 //!   slot. An overlay never keeps a show alive or ends one: it shows only
 //!   while a cue plays.
 //! - **The trim** is the filter's hand on the whole room: its brightness and

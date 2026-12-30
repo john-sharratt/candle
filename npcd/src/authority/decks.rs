@@ -218,6 +218,7 @@ mod tests {
                 beats: Some(32.0),
                 energy: None,
                 transition: None,
+                ..SectionMap::default()
             }],
         };
         assert_eq!(

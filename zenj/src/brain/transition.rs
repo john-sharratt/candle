@@ -271,7 +271,11 @@ pub fn tempo_gap(a: f32, b: f32) -> f32 {
 /// The beat `track` has music to: its end, or where it falls silent for good
 /// before that ([`crate::music::sound::Sound::over`]).
 fn plays_to(track: &Profile) -> u32 {
-    track.sound.over().unwrap_or(track.beats()).min(track.beats())
+    track
+        .sound
+        .over()
+        .unwrap_or(track.beats())
+        .min(track.beats())
 }
 
 /// The phrase boundary of `track` where the transition starts: its outro if
@@ -611,9 +615,7 @@ fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
             let from = ridden(pair).map_or(from, |r| r.max(from));
             Lay::under(out, len, tail, from, LAY_IN)
         }
-        (_, Some(from)) if style.lays() && waited => {
-            Lay::under(out, len, PHRASE, from, PHRASE)
-        }
+        (_, Some(from)) if style.lays() && waited => Lay::under(out, len, PHRASE, from, PHRASE),
         // Drums alone hold a floor for sixteen bars, not thirty-two.
         (Style::Drums, _) => Lay::even(out, len.min(BLEND_DEFAULT)),
         _ => Lay::even(out, len),

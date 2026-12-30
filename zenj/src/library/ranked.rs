@@ -16,7 +16,7 @@ use super::Library;
 use crate::ascent::studied::Studied;
 use crate::ascent::{Ranked, Ranking};
 use crate::deck::listed::Listed;
-use crate::music::{Grid, Liked, Profile, Sound, TrackId};
+use crate::music::{Camelot, Grid, Liked, Phrase, PhraseKind, Profile, Sound, TrackId};
 use crate::rekordbox::study::Streams;
 
 /// How much a person likes a song `songs.yaml` says is theirs.
@@ -119,6 +119,31 @@ fn new(id: &str) -> Profile {
         anlz: None,
         sound: Sound::default(),
     }
+}
+
+/// The track `s` is, ranked `r`, from the knowledge base alone — its phrases,
+/// its levels bar by bar and when it is sung — for a plan made with no
+/// rekordbox at hand; `None` for a song not analysed.
+pub fn studied_profile(s: &Studied, r: &Ranked) -> Option<Profile> {
+    let m = s.analysis.as_ref()?;
+    let mut p = new(s.id.as_deref()?);
+    name(&mut p, &s.song, None);
+    want(&mut p, r);
+    p.grid = Grid {
+        bpm: m.bpm,
+        first_beat_ms: m.first_beat_ms,
+    };
+    p.duration_ms = s.length_ms.unwrap_or(u64::from(m.last_beat_ms));
+    p.key = m.key.as_deref().and_then(Camelot::parse);
+    p.energy = r.energy.unwrap_or(m.energy);
+    let phrase = |&(kind, start, end): &(PhraseKind, u32, u32)| Phrase { kind, start, end };
+    p.phrases = m.phrases.iter().map(phrase).collect();
+    let sung = m.sung.as_ref().or(s.vocals.as_ref().map(|v| &v.sung));
+    p.sound = m
+        .levels
+        .sound()
+        .sung(sung.map_or(&[], Vec::as_slice), &p.grid);
+    Some(p)
 }
 
 /// `p` named as rekordbox lists it, `row`, which is what a load looks for;

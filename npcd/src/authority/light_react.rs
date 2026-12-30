@@ -174,6 +174,7 @@ mod tests {
                     beats: Some(16.0),
                     energy: None,
                     transition: None,
+                    ..SectionMap::default()
                 },
                 SectionMap {
                     kind: "drop".into(),
@@ -181,6 +182,7 @@ mod tests {
                     beats: Some(32.0),
                     energy: None,
                     transition: None,
+                    ..SectionMap::default()
                 },
             ],
         }
@@ -231,7 +233,10 @@ mod tests {
         );
         let t = &show.playing.as_ref().unwrap().timeline;
         let cue = &t.cues()[t.current(3_000.0).unwrap()];
-        assert_eq!((cue.start, cue.transition), (3_000.0, Transition::Fade(4.0)));
+        assert_eq!(
+            (cue.start, cue.transition),
+            (3_000.0, Transition::Fade(4.0))
+        );
     }
 
     /// **With no show playing the hands light nothing; a reaction that

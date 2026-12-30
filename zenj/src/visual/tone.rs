@@ -139,7 +139,10 @@ mod tests {
         let full = bands(0.9, 0.6, 0.5);
         let all = heard(full, Bands { low: 0.0, ..full });
         let (low, high) = (beaten(&all, 0, 240), beaten(&all, 2, 240));
-        assert!(low.0 <= 1 && (15..=16).contains(&high.0), "{low:?} {high:?}");
+        assert!(
+            low.0 <= 1 && (15..=16).contains(&high.0),
+            "{low:?} {high:?}"
+        );
         assert!((1.5..2.2).contains(&low.1) && low.2 < 0.9, "{low:?}");
         assert!((1.5..2.2).contains(&high.1) && high.2 < 0.8, "{high:?}");
         let mid = beaten(&all, 1, 240);

@@ -58,7 +58,10 @@ pub fn line(at: f64, beat: f64, act: &Move, snap: &Snapshot) -> String {
         .filter_map(|d| {
             let stands = d.beat?;
             let still = if d.playing { "" } else { " still" };
-            Some(format!("deck {} at {stands:.2}, {:.1}{still}", d.number, d.bpm))
+            Some(format!(
+                "deck {} at {stands:.2}, {:.1}{still}",
+                d.number, d.bpm
+            ))
         })
         .collect();
     format!(
