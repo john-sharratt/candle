@@ -1,6 +1,6 @@
 # Fabolous – Into You
 
-NYE Ascent rank #80 of 470, hip hop.
+NYE Ascent rank #80 of 467, hip hop.
 Tempo 91.89 BPM. Key 5A; mixes cleanly with 5A, 4A, 6A, 5B.
 Voice: comes in at 0:04, ends at 4:08.
 Energy 0.50; holds it; a vocal (rap, female, throughout); a sing-along.

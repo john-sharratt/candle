@@ -1,6 +1,6 @@
 # Lauryn Hill – Lost Ones
 
-NYE Ascent rank #87 of 470, hip hop.
+NYE Ascent rank #87 of 467, hip hop.
 Tempo 94.91 BPM. Key 7A; mixes cleanly with 7A, 6A, 8A, 7B.
 Voice: comes in at 0:05, ends at 5:25; silent 4:19–4:52, 5:09–5:18.
 a vocal.

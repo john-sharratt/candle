@@ -1,6 +1,6 @@
 # Uncle Sam – I Don't Ever Want to See You Again
 
-NYE Ascent rank #10 of 470, r&b / soul.
+NYE Ascent rank #10 of 467, r&b / soul.
 Tempo 126 BPM. Key 1B; mixes cleanly with 1B, 12B, 2B, 1A.
 Voice: comes in at 0:23, ends at 5:35.
 Energy 0.30; a vocal.

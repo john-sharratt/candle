@@ -1,6 +1,6 @@
 # ZAYN, PARTYNEXTDOOR – Still Got Time (feat. PARTYNEXTDOOR)
 
-NYE Ascent rank #49 of 470, r&b / soul.
+NYE Ascent rank #49 of 467, r&b / soul.
 Tempo 121 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
 Voice: comes in at 0:07, ends at 3:02.
 Energy 0.60; a vocal.

@@ -1,6 +1,6 @@
 # Rema, Selena Gomez – Calm Down (with Selena Gomez)
 
-NYE Ascent rank #124 of 470, pop / disco.
+NYE Ascent rank #124 of 467, pop / disco.
 Tempo 107 BPM. Key 1A; mixes cleanly with 1A, 12A, 2A, 1B.
 Voice: comes in at 0:16, ends at 3:36.
 Energy 0.65; a vocal; a sing-along.

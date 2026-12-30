@@ -1,6 +1,6 @@
 # Mobb Deep – Shook Ones (Part II)
 
-NYE Ascent rank #70 of 470, hip hop.
+NYE Ascent rank #70 of 467, hip hop.
 Tempo 93.83 BPM. Key 6A; mixes cleanly with 6A, 5A, 7A, 6B.
 Voice: comes in at 0:28, ends at 3:55.
 a vocal.

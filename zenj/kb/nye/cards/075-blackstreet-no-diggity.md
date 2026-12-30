@@ -1,6 +1,6 @@
 # Blackstreet – No Diggity
 
-NYE Ascent rank #75 of 470, hip hop.
+NYE Ascent rank #75 of 467, hip hop.
 Tempo 88.65 BPM. Key 11A; mixes cleanly with 11A, 10A, 12A, 11B.
 Voice: comes in at 0:19, ends at 5:00.
 Energy 0.60; holds it; a vocal (male, rap, female, throughout); a sing-along.

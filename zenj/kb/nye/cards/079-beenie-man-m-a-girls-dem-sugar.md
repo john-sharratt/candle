@@ -1,6 +1,6 @@
 # Beenie Man, Mýa – Girls Dem Sugar
 
-NYE Ascent rank #79 of 470, hip hop.
+NYE Ascent rank #79 of 467, hip hop.
 Tempo 94.07 BPM. Key 9A; mixes cleanly with 9A, 8A, 10A, 9B.
 Voice: comes in at 0:00, ends at 4:15.
 Energy 0.65; a vocal.

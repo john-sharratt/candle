@@ -1,6 +1,6 @@
 # Dr. Dre, Snoop Dogg – The Next Episode
 
-NYE Ascent rank #115 of 470, hip hop.
+NYE Ascent rank #115 of 467, hip hop.
 Tempo 95.37 BPM. Key 2A; mixes cleanly with 2A, 1A, 3A, 2B.
 Voice: comes in at 0:13, ends at 2:41; silent 1:10–1:20.
 a vocal.

@@ -1,6 +1,6 @@
 # 112, The Notorious B.I.G., Ma$e – Only You (feat. The Notorious B.I.G., Ma$e) - Bad Boy Remix
 
-NYE Ascent rank #23 of 470, r&b / soul.
+NYE Ascent rank #23 of 467, r&b / soul.
 Tempo 95.8 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:00, ends at 4:49.
 a vocal.

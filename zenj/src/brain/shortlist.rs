@@ -764,9 +764,9 @@ mod tests {
     #[test]
     fn a_high_priority_song_leads_its_neighbours() {
         let r = crate::ascent::ranking::fixture::nye();
-        let now = ranked(&r, 412, 136.0, "8A", 0.8);
-        let adagio = ranked(&r, 416, 136.0, "8A", 0.8);
-        let plain = ranked(&r, 417, 136.0, "8A", 0.8);
+        let now = ranked(&r, 409, 136.0, "8A", 0.8);
+        let adagio = ranked(&r, 413, 136.0, "8A", 0.8);
+        let plain = ranked(&r, 414, 136.0, "8A", 0.8);
         let w = World::new();
         let at = |want| Moment {
             wishes: Some(&r),
@@ -775,15 +775,15 @@ mod tests {
         };
         let both = [plain.clone(), adagio.clone()];
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
-        assert_eq!(ids(shortlist(&both, &at(417), 8)), ["r416", "r417"]);
-        let far = ranked(&r, 395, 136.0, "8A", 0.8);
+        assert_eq!(ids(shortlist(&both, &at(414), 8)), ["r413", "r414"]);
+        let far = ranked(&r, 392, 136.0, "8A", 0.8);
         assert_eq!(
-            ids(shortlist(&[far, adagio.clone()], &at(395), 8)),
-            ["r395", "r416"]
+            ids(shortlist(&[far, adagio.clone()], &at(392), 8)),
+            ["r392", "r413"]
         );
         let (s, p) = (
-            score(&adagio, &at(416)).unwrap(),
-            score(&plain, &at(417)).unwrap(),
+            score(&adagio, &at(413)).unwrap(),
+            score(&plain, &at(414)).unwrap(),
         );
         assert_eq!((s.wanted, p.wanted), (1.0, 0.0));
         assert!((s.score - p.score - W_WANTED + W_KNOWN * p.known).abs() < 1e-6);
@@ -791,7 +791,7 @@ mod tests {
             wishes: Some(&r),
             ..w.moment(&now, 0.8)
         };
-        assert_eq!(ids(shortlist(&both, &before, 8)), ["r416", "r417"]);
+        assert_eq!(ids(shortlist(&both, &before, 8)), ["r413", "r414"]);
     }
 
     /// **An anthem leads its neighbours**: played in ten published NYE sets,
@@ -980,22 +980,22 @@ mod tests {
     #[test]
     fn a_falling_curve_leaves_a_way_on() {
         let r = crate::ascent::ranking::fixture::nye();
-        let now = ranked(&r, 435, 134.0, "8A", 0.9);
-        let mut all: Vec<Profile> = [430, 431, 433, 434, 436]
+        let now = ranked(&r, 432, 134.0, "8A", 0.9);
+        let mut all: Vec<Profile> = [427, 428, 430, 431, 433]
             .iter()
             .map(|x| ranked(&r, *x, 134.0, "8A", 0.8))
             .collect();
-        all.push(ranked(&r, 419, 160.0, "8A", 0.9));
+        all.push(ranked(&r, 416, 160.0, "8A", 0.9));
         let w = World::new();
         let m = Moment {
             falling: true,
-            pace: Some(Paced::new(&r, 435, &[])),
+            pace: Some(Paced::new(&r, 432, &[])),
             ..w.moment(&now, 0.95)
         };
         assert_eq!(out(&all[0], &m), Some(Out::Sink));
         assert_eq!(out(&all[5], &m), None);
         let ids: Vec<String> = shortlist(&all, &m, 8).into_iter().map(|s| s.id.0).collect();
-        assert_eq!(ids, ["r434", "r433", "r436", "r431", "r430"]);
+        assert_eq!(ids, ["r431", "r430", "r433", "r428", "r427"]);
     }
 
     /// **Songs far off the tempo that only follow one another are no way
@@ -1004,20 +1004,20 @@ mod tests {
     #[test]
     fn a_leap_is_no_way_on_while_a_blend_is() {
         let r = crate::ascent::ranking::fixture::nye();
-        let now = ranked(&r, 435, 134.0, "8A", 0.9);
-        let mut all: Vec<Profile> = [430, 431, 433, 434, 436]
+        let now = ranked(&r, 432, 134.0, "8A", 0.9);
+        let mut all: Vec<Profile> = [427, 428, 430, 431, 433]
             .iter()
             .map(|x| ranked(&r, *x, 134.0, "8A", 0.8))
             .collect();
-        all.extend([419, 420, 421, 422].map(|x| ranked(&r, x, 160.0, "8A", 0.9)));
+        all.extend([416, 417, 418, 419].map(|x| ranked(&r, x, 160.0, "8A", 0.9)));
         let w = World::new();
         let m = Moment {
             falling: true,
-            pace: Some(Paced::new(&r, 435, &[])),
+            pace: Some(Paced::new(&r, 432, &[])),
             ..w.moment(&now, 0.95)
         };
         let ids: Vec<String> = shortlist(&all, &m, 5).into_iter().map(|s| s.id.0).collect();
-        assert_eq!(ids, ["r434", "r433", "r436", "r431", "r430"]);
+        assert_eq!(ids, ["r431", "r430", "r433", "r428", "r427"]);
     }
 
     /// **Walking a ranking, the energy may step back up a tenth while the
@@ -1025,9 +1025,9 @@ mod tests {
     #[test]
     fn a_ranked_wind_down_may_step_back_up() {
         let r = crate::ascent::ranking::fixture::nye();
-        let now = ranked(&r, 435, 134.0, "8A", 0.75);
-        let louder = ranked(&r, 434, 134.0, "8A", 0.85);
-        let loudest = ranked(&r, 433, 134.0, "8A", 0.9);
+        let now = ranked(&r, 432, 134.0, "8A", 0.75);
+        let louder = ranked(&r, 431, 134.0, "8A", 0.85);
+        let loudest = ranked(&r, 430, 134.0, "8A", 0.9);
         let w = World::new();
         let curve = Moment {
             falling: true,
@@ -1035,7 +1035,7 @@ mod tests {
         };
         assert_eq!(out(&louder, &curve), Some(Out::Rise));
         let walking = Moment {
-            pace: Some(Paced::new(&r, 434, &[])),
+            pace: Some(Paced::new(&r, 431, &[])),
             ..curve
         };
         assert_eq!(out(&louder, &walking), None);

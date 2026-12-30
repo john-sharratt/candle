@@ -1,6 +1,6 @@
 # Ciara, Chris Brown – How We Roll
 
-NYE Ascent rank #41 of 470, r&b / soul.
+NYE Ascent rank #41 of 467, r&b / soul.
 Tempo 96 BPM. Key 1B; mixes cleanly with 1B, 12B, 2B, 1A.
 Voice: comes in at 0:02, ends at 3:12.
 Energy 0.60; a vocal.

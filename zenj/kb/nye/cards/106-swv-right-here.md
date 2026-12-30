@@ -1,6 +1,6 @@
 # SWV – Right Here
 
-NYE Ascent rank #106 of 470, hip hop.
+NYE Ascent rank #106 of 467, hip hop.
 Tempo 94 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
 Voice: comes in at 0:49, ends at 5:31; silent 2:55–3:17.
 Energy 0.55; holds it; a vocal (female, choir, rap, throughout); a sing-along.

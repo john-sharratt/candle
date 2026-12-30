@@ -1,6 +1,6 @@
 # Donell Jones – U Know What's Up
 
-NYE Ascent rank #19 of 470, r&b / soul.
+NYE Ascent rank #19 of 467, r&b / soul.
 Tempo 103 BPM. Key 2A; mixes cleanly with 2A, 1A, 3A, 2B.
 Voice: comes in at 0:10, ends at 3:53.
 Energy 0.60; lifts the room; a vocal (male, rap, throughout); a sing-along.

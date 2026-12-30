@@ -1,6 +1,6 @@
 # Desmond Dennis, SJ3 – Can You Stand the Rain
 
-NYE Ascent rank #4 of 470, r&b / soul.
+NYE Ascent rank #4 of 467, r&b / soul.
 Tempo 75 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:17, ends at 3:01.
 Energy 0.30; a vocal.

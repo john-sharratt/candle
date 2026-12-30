@@ -1,6 +1,6 @@
 # Cheryl Lynn – Got To Be Real
 
-NYE Ascent rank #141 of 470, pop / disco.
+NYE Ascent rank #141 of 467, pop / disco.
 Tempo 114.66 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
 Voice: comes in at 0:12, ends at 5:00; silent 2:17–4:04.
 a vocal.

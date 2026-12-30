@@ -6,15 +6,15 @@ does.
 
 ## The night
 
-The night's music is one ranked list, *NYE Ascent*, of 470 songs: #1 is the
-coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #470 the hardest
+The night's music is one ranked list, *NYE Ascent*, of 467 songs: #1 is the
+coolest R&B, then hip hop, pop/disco, house, dance/EDM, and #467 the hardest
 trance. Where the night is in the ranking is its mood.
 
 - All day until 20:00, whenever the music began, it is in the R&B and the hip
   hop, #1 to #120, in the background of people talking and eating.
 - From 20:00 to midnight it climbs through pop, house and dance toward trance,
-  reaching about #408 at midnight.
-- From midnight to 1:00 AM it holds near the trance end, #397 to #470.
+  reaching about #405 at midnight.
+- From midnight to 1:00 AM it holds near the trance end, #394 to #467.
 - From 1:00 AM it walks back through dance, house, pop and hip hop into the
   R&B it began with, reaching about #31 at the end, 3:00 AM.
 

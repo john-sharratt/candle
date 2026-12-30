@@ -1,6 +1,6 @@
 # Destiny's Child – Say My Name
 
-NYE Ascent rank #5 of 470, r&b / soul.
+NYE Ascent rank #5 of 467, r&b / soul.
 Tempo 138 BPM. Key 5A; mixes cleanly with 5A, 4A, 6A, 5B.
 Voice: comes in at 0:01, ends at 4:30.
 a vocal.

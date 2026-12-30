@@ -373,11 +373,11 @@ mod tests {
     #[test]
     fn the_checked_in_ranking_reads_whole() {
         let r = nye();
-        assert_eq!(r.len(), 443);
+        assert_eq!(r.len(), 440);
         assert_eq!(
-            r.get(381),
+            r.get(378),
             Some(&Ranked {
-                rank: 381,
+                rank: 378,
                 song: "Armin van Buuren – Shivers".into(),
                 stage: "trance / techno".into(),
                 bpm: Some(135.0),
@@ -385,7 +385,7 @@ mod tests {
                 energy: Some(0.8),
                 voice: Voice::Vocal,
                 sets: 1,
-                card: "zenj/kb/nye/cards/381-armin-van-buuren-shivers.md".into(),
+                card: "zenj/kb/nye/cards/378-armin-van-buuren-shivers.md".into(),
                 flavour: None,
                 people: Vec::new(),
                 priority: Priority::Normal,
@@ -397,15 +397,15 @@ mod tests {
         assert_eq!(
             *r.shape(),
             Shape {
-                top: 443,
+                top: 440,
                 doors: 112,
-                midnight: 381,
-                peak_lo: 370,
+                midnight: 378,
+                peak_lo: 367,
                 end: 28,
-                saved_from: 328,
+                saved_from: 325,
             }
         );
-        let adagio = r.get(416).unwrap();
+        let adagio = r.get(413).unwrap();
         assert_eq!(adagio.song, "Tiësto – Adagio For Strings");
         assert_eq!(
             (&adagio.people[..], adagio.priority),
@@ -420,10 +420,10 @@ mod tests {
         let r = nye();
         let voice = |rank: u32| r.get(rank).map(|t| (t.song.as_str(), t.voice));
         assert_eq!(
-            voice(290),
+            voice(287),
             Some(("Nicky Romero, NERVO – Like Home (Radio Edit)", Voice::Vocal))
         );
-        let (song, said) = voice(355).unwrap();
+        let (song, said) = voice(352).unwrap();
         assert_eq!(
             (song, said),
             (
@@ -453,26 +453,26 @@ mod tests {
         let mut t = club("x", 136.0, "10A", 0.85);
         t.artists = vec!["Ferry Corsten".into(), "Armin van Buuren".into()];
         t.title = "Brute".into();
-        assert_eq!(r.rank_of(&t), Some(368));
+        assert_eq!(r.rank_of(&t), Some(365));
         t.artists = vec!["Above & Beyond".into(), "Zoë Johnston".into()];
         t.title = "Quicksand (Don't Go)".into();
-        assert_eq!(r.rank_of(&t), Some(371));
+        assert_eq!(r.rank_of(&t), Some(368));
         t.artists = vec!["Avicii".into()];
         t.title = "Levels - Original Version".into();
-        assert_eq!(r.rank_of(&t), Some(208));
+        assert_eq!(r.rank_of(&t), Some(205));
         t.title = "Levels".into();
-        assert_eq!(r.rank_of(&t), Some(252), "each mix at its own rank");
+        assert_eq!(r.rank_of(&t), Some(249), "each mix at its own rank");
         t.title = "Levels (Radio Edit)".into();
         assert_eq!(
             r.rank_of(&t),
-            Some(208),
+            Some(205),
             "another mix: the song's first rank"
         );
         t.artists = vec!["Delerium".into()];
         t.title = "Silence".into();
-        assert_eq!(r.rank_of(&t), Some(408));
+        assert_eq!(r.rank_of(&t), Some(405));
         t.title = "Silence - Niels van Gogh vs Thomas Gold Remix [Radio Edit]".into();
-        assert_eq!(r.rank_of(&t), Some(288));
+        assert_eq!(r.rank_of(&t), Some(285));
         t.title = "Not A Song".into();
         assert_eq!(r.rank_of(&t), None);
     }
@@ -488,7 +488,7 @@ mod tests {
         t.title = "Star 69".into();
         assert_eq!(r.rank_of(&t), None);
         t.spotify_id = Some("42BBBnUhe01JGQjsE7nJ3g".into());
-        assert_eq!(r.rank_of(&t), Some(351));
+        assert_eq!(r.rank_of(&t), Some(348));
     }
 
     #[test]

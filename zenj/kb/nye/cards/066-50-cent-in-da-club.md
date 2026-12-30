@@ -1,6 +1,6 @@
 # 50 Cent – In Da Club
 
-NYE Ascent rank #66 of 470, hip hop.
+NYE Ascent rank #66 of 467, hip hop.
 Tempo 90.01 BPM. Key 12A; mixes cleanly with 12A, 11A, 1A, 12B.
 Voice: comes in at 0:05, ends at 2:53.
 Energy 0.75; lifts the room; a vocal (rap, male, throughout); a sing-along.

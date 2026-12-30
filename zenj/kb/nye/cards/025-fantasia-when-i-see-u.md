@@ -1,6 +1,6 @@
 # Fantasia – When I See U
 
-NYE Ascent rank #25 of 470, r&b / soul.
+NYE Ascent rank #25 of 467, r&b / soul.
 Tempo 92.4 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:21, ends at 3:10.
 Energy 0.50; a vocal; a sing-along.

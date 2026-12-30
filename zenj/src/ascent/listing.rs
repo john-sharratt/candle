@@ -111,9 +111,9 @@ mod tests {
             row("gogh", "Delerium, Sarah McLachlan", gogh, 128.0),
         ];
         assert!(take_rows(&mut all, &r, &rows).is_empty());
-        assert_eq!(all[287].id.as_deref(), Some("gogh"));
-        assert_eq!(all[407].id.as_deref(), Some("sunrise"));
-        assert_eq!(all[407].song, "Delerium – Silence");
+        assert_eq!(all[284].id.as_deref(), Some("gogh"));
+        assert_eq!(all[404].id.as_deref(), Some("sunrise"));
+        assert_eq!(all[404].song, "Delerium – Silence");
     }
 
     /// **TIDAL's copy of the list names no song**: open in Spotify's place,

@@ -1,6 +1,6 @@
 # Tatyana Ali – Daydreamin'
 
-NYE Ascent rank #94 of 470, hip hop.
+NYE Ascent rank #94 of 467, hip hop.
 Tempo 96.76 BPM. Key 3A; mixes cleanly with 3A, 2A, 4A, 3B.
 Voice: comes in at 0:10, ends at 4:58.
 Energy 0.50; holds it; a vocal (female, rap, throughout); a sing-along.

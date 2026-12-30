@@ -1,6 +1,6 @@
 # Kelly – Home Alone
 
-NYE Ascent rank #52 of 470, r&b / soul.
+NYE Ascent rank #52 of 467, r&b / soul.
 Tempo 99.51 BPM. Key 11A; mixes cleanly with 11A, 10A, 12A, 11B.
 Voice: comes in at 0:02, ends at 4:58.
 a vocal.

@@ -1,6 +1,6 @@
 # 2Pac – All About U
 
-NYE Ascent rank #64 of 470, hip hop.
+NYE Ascent rank #64 of 467, hip hop.
 Tempo 103.19 BPM. Key 10A; mixes cleanly with 10A, 9A, 11A, 10B.
 Voice: comes in at 0:01, ends at 4:15.
 Energy 0.55; a vocal.

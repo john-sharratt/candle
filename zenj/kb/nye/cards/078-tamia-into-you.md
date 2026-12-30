@@ -1,6 +1,6 @@
 # Tamia – Into You
 
-NYE Ascent rank #78 of 470, hip hop.
+NYE Ascent rank #78 of 467, hip hop.
 Tempo 91.08 BPM. Key 5A; mixes cleanly with 5A, 4A, 6A, 5B.
 Voice: comes in at 0:00, ends at 4:53.
 Energy 0.50; holds it; a vocal (female, rap, throughout); a sing-along.

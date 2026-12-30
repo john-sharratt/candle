@@ -1,6 +1,6 @@
 # Montell Jordan – This Is How We Do It
 
-NYE Ascent rank #118 of 470, hip hop.
+NYE Ascent rank #118 of 467, hip hop.
 Tempo 103.65 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:12, ends at 4:24; silent 0:14–0:33, 3:54–4:11.
 Energy 0.80; lifts the room; a vocal (male, rap, throughout); a sing-along.

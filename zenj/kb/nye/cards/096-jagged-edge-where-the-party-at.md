@@ -1,6 +1,6 @@
 # Jagged Edge – Where the Party At
 
-NYE Ascent rank #96 of 470, hip hop.
+NYE Ascent rank #96 of 467, hip hop.
 Tempo 97 BPM. Key 5A (C minor); mixes cleanly with 5A, 4A, 6A, 5B.
 Voice: comes in at 0:14, ends at 3:52.
 Energy 0.65; lifts the room; a vocal (male, rap, throughout); a sing-along.

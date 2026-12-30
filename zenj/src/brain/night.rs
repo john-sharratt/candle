@@ -1438,7 +1438,7 @@ mod tests {
     }
 
     /// **No mix of the song kept for midnight plays before it**: with
-    /// Silence (#408) the biggest anthem, its remix (#288) is not offered on
+    /// Silence (#405) the biggest anthem, its remix (#285) is not offered on
     /// the way up, unless someone asks for it.
     #[test]
     fn the_midnight_song_is_not_spent_on_a_remix() {
@@ -1451,26 +1451,26 @@ mod tests {
             p
         };
         let mut n = night();
-        n.library = Library::new([285, 288, 289, 408].map(song).to_vec());
+        n.library = Library::new([282, 285, 286, 405].map(song).to_vec());
         n.ranking = Some(Arc::new(r));
-        n.see(&on("r285", 0.0), at(22, 0));
+        n.see(&on("r282", 0.0), at(22, 0));
         let ids = |n: &Night| -> Vec<String> {
             let list = n.shortlist(at(22, 2), at(22, 4), 0.5);
             list.into_iter().map(|s| s.id.0).collect()
         };
-        assert_eq!(ids(&n), ["r289"]);
+        assert_eq!(ids(&n), ["r286"]);
         n.request(Request {
-            track: TrackId("r288".into()),
+            track: TrackId("r285".into()),
             by: "yen".into(),
             note: String::new(),
             urgency: 1.0,
             now: false,
         });
-        assert!(ids(&n).contains(&"r288".to_string()));
+        assert!(ids(&n).contains(&"r285".to_string()));
     }
 
     /// **An anthem saved for midnight is not offered before 23:45** (As The
-    /// Rush Comes, #383), unless someone asks for it.
+    /// Rush Comes, #380), unless someone asks for it.
     #[test]
     fn a_saved_anthem_waits_for_its_hour() {
         let mut n = night();
@@ -1483,17 +1483,17 @@ mod tests {
             p.artists = artists.split(", ").map(str::to_string).collect();
             p
         };
-        n.library = Library::new([370, 373, 383, 408].map(named).to_vec());
+        n.library = Library::new([367, 370, 380, 405].map(named).to_vec());
         n.ranking = Some(Arc::new(nye()));
-        n.see(&on("r370", 0.0), at(23, 30));
+        n.see(&on("r367", 0.0), at(23, 30));
         let offered = |n: &Night, m: u32| {
             let list = n.shortlist(at(23, m), at(23, m), 0.5);
-            list.iter().any(|s| s.id.0 == "r383")
+            list.iter().any(|s| s.id.0 == "r380")
         };
         assert!(!offered(&n, 44));
         assert!(offered(&n, 45));
         n.request(Request {
-            track: TrackId("r383".into()),
+            track: TrackId("r380".into()),
             by: "yen".into(),
             note: String::new(),
             urgency: 1.0,

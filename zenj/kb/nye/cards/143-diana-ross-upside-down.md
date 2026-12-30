@@ -1,6 +1,6 @@
 # Diana Ross – Upside Down
 
-NYE Ascent rank #143 of 470, pop / disco.
+NYE Ascent rank #143 of 467, pop / disco.
 Tempo 108.03 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:10, ends at 3:18.
 a vocal.

@@ -83,7 +83,7 @@ mod tests {
     /// is not.
     #[test]
     fn a_song_is_found_by_name() {
-        assert_eq!(genre_named(&song(&["Boney M."], "Rasputin")), Some("disco"));
+        assert_eq!(genre_named(&song(&["Diana Ross"], "Upside Down")), Some("disco"));
         assert_eq!(
             genre_named(&song(&["Anyma", "Rebūke"], "Syren - Extended Mix")),
             Some("techno")
@@ -92,7 +92,7 @@ mod tests {
             genre_named(&song(&["The Chemical Brothers", "Q-Tip"], "Galvanize")),
             Some("hip hop")
         );
-        assert_eq!(genre_named(&song(&["Nobody"], "Rasputin")), None);
+        assert_eq!(genre_named(&song(&["Nobody"], "Upside Down")), None);
     }
 
     /// **Every song filed is one the night ranks, once, under a genre the

@@ -1,6 +1,6 @@
 # Ginuwine – Pony (Ride It Mix)
 
-NYE Ascent rank #38 of 470, r&b / soul.
+NYE Ascent rank #38 of 467, r&b / soul.
 Tempo 83.93 BPM. Key 12A; mixes cleanly with 12A, 11A, 1A, 12B.
 Voice: comes in at 0:07, ends at 4:35; silent 0:08–0:18.
 a vocal.

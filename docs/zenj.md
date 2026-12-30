@@ -564,8 +564,8 @@ finds the gateway restarting, is asked again for 20 s at most: a model still loa
 when the next is late (§7.3), or when it answers out of form, the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
-`kb` in `zenj.yaml`). From the doors the party walks one ranked list of 470 songs, #1 the coolest
-R&B to #443 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
+`kb` in `zenj.yaml`). From the doors the party walks one ranked list of 467 songs, #1 the coolest
+R&B to #467 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
 tempo, key, energy, voice, the published NYE sets that played it and what they played beside it)
 and the craft of choosing among them (`craft.md`). A library track is found in it by its Spotify
 id where `songs.yaml` names the track a song is played as — which is how a substitute for a song
@@ -666,8 +666,8 @@ one recording from any service is one rank.
 - **The pace** (`ascent::pace`): a track is taken to last three minutes, since one that beat-mixes
   with the next is left early (§5.3), and only unplayed ranks count.
   Its goals are places in the ranking's own stages (`ascent::shape`), so added songs move the ranks
-  and not the night: until midnight it walks 46% of the way into the trance (#408); from midnight to
-  1:00 it holds from 36.5% into the trance to the top (#397–#470); from 1:00 it walks back to the
+  and not the night: until midnight it walks 46% of the way into the trance (#405); from midnight to
+  1:00 it holds from 36.5% into the trance to the top (#394–#467); from 1:00 it walks back to the
   middle of the R&B (#31) by 3:00, so the night closes on the music it opened with. What is left is spread over the time left, giving the rank the
   next should be near (*want*).
 - **The shortlist walks it.** While the night walks its ranking, a track the ranking does not hold is

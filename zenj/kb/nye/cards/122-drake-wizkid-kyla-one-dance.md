@@ -1,6 +1,6 @@
 # Drake, Wizkid, Kyla – One Dance
 
-NYE Ascent rank #122 of 470, pop / disco.
+NYE Ascent rank #122 of 467, pop / disco.
 Tempo 104 BPM. Key 3A; mixes cleanly with 3A, 2A, 4A, 3B.
 Voice: comes in at 0:11, ends at 2:48; silent 1:35–1:57.
 Energy 0.60; a vocal; a sing-along.

@@ -327,7 +327,7 @@ mod tests {
             ..Studied::default()
         };
         let all = ranked(&r, vec![gone, kept.clone()]);
-        assert_eq!((all.len(), &all[1]), (443, &kept));
+        assert_eq!((all.len(), &all[1]), (440, &kept));
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load(dir.path()), Ok(Vec::new()));
         save(dir.path(), &all).unwrap();
@@ -396,7 +396,7 @@ mod tests {
             of("Armin van Buuren – Shivers"),
             (Some("shiver".into()), Some(3))
         );
-        assert_eq!(without.len(), 441);
+        assert_eq!(without.len(), 438);
     }
 
     /// **A song given another recording lets go of what was known of the

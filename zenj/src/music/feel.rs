@@ -48,7 +48,7 @@ mod tests {
         p.tags.push("Tech House".into());
         assert_eq!(genre(&p), Some("Tech House"));
         let mut filed = p.clone();
-        (filed.artists, filed.title) = (vec!["Boney M.".into()], "Rasputin".into());
+        (filed.artists, filed.title) = (vec!["Diana Ross".into()], "Upside Down".into());
         assert_eq!(genre(&filed), Some("disco"), "its name says more");
         assert_eq!(strength(&p, &p.phrases[2]), 1.0, "the chorus");
         p.energy = 0.0;

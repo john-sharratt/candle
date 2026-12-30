@@ -1,6 +1,6 @@
 # Kanye West, Rihanna – All Of The Lights (Remix)
 
-NYE Ascent rank #73 of 470, hip hop.
+NYE Ascent rank #73 of 467, hip hop.
 Tempo 142 BPM. Key 3A; mixes cleanly with 3A, 2A, 4A, 3B.
 Voice: comes in at 0:00, ends at 4:47; silent 0:01–0:10, 3:51–4:03.
 a vocal.

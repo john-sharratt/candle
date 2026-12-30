@@ -1,6 +1,6 @@
 # 2Pac – Changes
 
-NYE Ascent rank #120 of 470, hip hop.
+NYE Ascent rank #120 of 467, hip hop.
 Tempo 111.1 BPM. Key 8A; mixes cleanly with 8A, 7A, 9A, 8B.
 Voice: comes in at 0:16, ends at 4:27.
 Energy 0.70; holds it; a vocal (rap, male, throughout); a sing-along.

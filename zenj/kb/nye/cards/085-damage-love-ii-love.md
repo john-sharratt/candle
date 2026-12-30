@@ -1,6 +1,6 @@
 # Damage – Love II Love
 
-NYE Ascent rank #85 of 470, hip hop.
+NYE Ascent rank #85 of 467, hip hop.
 Tempo 97.01 BPM. Key 11A; mixes cleanly with 11A, 10A, 12A, 11B.
 Voice: comes in at 0:11, ends at 4:22.
 a vocal.

@@ -1,6 +1,6 @@
 # Jack Harlow – Lovin On Me
 
-NYE Ascent rank #98 of 470, hip hop.
+NYE Ascent rank #98 of 467, hip hop.
 Tempo 105 BPM. Key 5A; mixes cleanly with 5A, 4A, 6A, 5B.
 Voice: comes in at 0:05, ends at 2:17.
 Energy 0.70; a vocal; a sing-along.

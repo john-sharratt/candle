@@ -190,7 +190,7 @@ mod tests {
         fs::write(&dat, build::file(&[grid])).unwrap();
         let r = nye();
         let mut all = ranked(&r, Vec::new());
-        let at = r.tracks().iter().position(|t| t.rank == 381).unwrap();
+        let at = r.tracks().iter().position(|t| t.rank == 378).unwrap();
         all[at].id = Some("listed".into());
         all[at].length_ms = Some(300_000);
         let rows = [Listed {

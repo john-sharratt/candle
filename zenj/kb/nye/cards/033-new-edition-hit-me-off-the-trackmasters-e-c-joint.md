@@ -1,6 +1,6 @@
 # New Edition – Hit Me Off (The Trackmasters E.C. Joint)
 
-NYE Ascent rank #33 of 470, r&b / soul.
+NYE Ascent rank #33 of 467, r&b / soul.
 Tempo 88.96 BPM. Key 6A; mixes cleanly with 6A, 5A, 7A, 6B.
 Voice: comes in at 0:26, ends at 4:09; silent 1:57–2:06, 3:15–3:35.
 a vocal.

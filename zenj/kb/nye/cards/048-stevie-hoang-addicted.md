@@ -1,6 +1,6 @@
 # Stevie Hoang – Addicted
 
-NYE Ascent rank #48 of 470, r&b / soul.
+NYE Ascent rank #48 of 467, r&b / soul.
 Tempo 157.34 BPM. Key 3B; mixes cleanly with 3B, 2B, 4B, 3A.
 Voice: comes in at 0:16, ends at 3:58.
 Energy 0.60; a vocal.

@@ -1,6 +1,6 @@
 # Brandy – Baby
 
-NYE Ascent rank #82 of 470, hip hop.
+NYE Ascent rank #82 of 467, hip hop.
 Tempo 91.01 BPM. Key 4A; mixes cleanly with 4A, 3A, 5A, 4B.
 Voice: comes in at 0:08, ends at 5:12.
 a vocal.

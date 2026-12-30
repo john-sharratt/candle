@@ -92,25 +92,25 @@ mod tests {
         let people = vec!["john".to_string()];
         let lib = library(&r, 1, &people);
         assert_eq!(lib, library(&r, 1, &people));
-        assert!(lib.len() > 420 && lib.len() < 443, "{}", lib.len());
+        assert!(lib.len() > 417 && lib.len() < 440, "{}", lib.len());
         assert!(lib.iter().all(|p| p.anlz.is_some()));
-        let shivers = lib.iter().find(|p| p.id.0 == "nye381").unwrap();
+        let shivers = lib.iter().find(|p| p.id.0 == "nye378").unwrap();
         assert_eq!(shivers.artists, ["Armin van Buuren"]);
         assert_eq!(shivers.title, "Shivers");
         assert_eq!((shivers.grid.bpm, shivers.energy), (135.0, 0.8));
         assert_eq!(shivers.tags, ["trance"]);
-        assert_eq!(r.rank_of(shivers), Some(381));
+        assert_eq!(r.rank_of(shivers), Some(378));
         let kelly = lib.iter().find(|p| p.id.0 == "nye046").unwrap();
         assert_eq!(
             (kelly.grid.bpm, kelly.energy, kelly.key),
             (99.51, 0.45, Camelot::parse("11A"))
         );
         // Fallen Angel, whose card has no published tempo or key: the measured.
-        let fallen = lib.iter().find(|p| p.id.0 == "nye359").unwrap();
+        let fallen = lib.iter().find(|p| p.id.0 == "nye356").unwrap();
         assert_eq!((fallen.grid.bpm, fallen.key), (132.0, Camelot::parse("5A")));
         assert!(
-            !lib.iter().any(|p| p.id.0 == "nye183"),
-            "Regard – Ride It is #164's"
+            !lib.iter().any(|p| p.id.0 == "nye180"),
+            "Regard – Ride It is #161's"
         );
     }
 }

@@ -1,6 +1,6 @@
 # Hey Ocean! – Amsterdam - Acoustic
 
-NYE Ascent rank #12 of 470, r&b / soul.
+NYE Ascent rank #12 of 467, r&b / soul.
 Tempo 125 BPM. Key 8B; mixes cleanly with 8B, 7B, 9B, 8A.
 Voice: comes in at 0:08, ends at 4:00.
 Energy 0.35; a vocal.
