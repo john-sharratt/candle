@@ -771,7 +771,9 @@ ranking's pace, midnight and its drop, the countdown on the screens, the events'
 played when it begins, nor when it ends: at the decks' return to a person through the tool, or at a
 restart. Two things are kept out of it: the house's stereo is not taken while it lasts, whoever
 connects to the decks, unless the rehearsal was started for the whole house (§14.2), and Zen is asked on a
-conversation of the rehearsal's own.
+conversation of the rehearsal's own. A set started for the whole house before the night has begun, with no
+hour named, is a rehearsal from the hour it is (`clock::early`): on 30 December 2026 one started at 21:52
+counted 26 hours to midnight, held the afternoon's energy of 0.20 and fell from house back into R&B.
 
 ### 5.3 The transition plan — as soon as the next track is chosen
 

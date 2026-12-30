@@ -2549,6 +2549,8 @@ async fn serve(
         })
     };
     let curve = Curve::of(config.night, &config.curve).map_err(|e| anyhow!(e))?;
+    let end = config.end().map_err(|e| anyhow!(e))?;
+    let hours = (curve.points()[0].0, end);
     let budget = Budget::new(
         config
             .people
@@ -2563,7 +2565,7 @@ async fn serve(
         curve,
         budget,
         config.midnight().map_err(|e| anyhow!(e))?,
-        config.end().map_err(|e| anyhow!(e))?,
+        end,
         config.ambience().map_err(|e| anyhow!(e))?,
     );
     night.walk(match Ranking::load(Path::new(&config.kb), &config.kb) {
@@ -2852,6 +2854,7 @@ async fn serve(
         commands: party_commands,
         events: events.clone(),
         input: config.tv_input.clone(),
+        hours,
         file: set_file,
         on: party_on,
         screens: Arc::new(AtomicBool::new(!kept.closed)),

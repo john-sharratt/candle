@@ -111,6 +111,18 @@ pub fn moment(
         })
 }
 
+/// The hour a set begun at `now` rehearses the night from, when the night,
+/// from `starts` to `ends`, has not begun and has that hour: a set on an
+/// evening before it plays that evening's songs, not its first afternoon's.
+pub fn early(
+    now: DateTime<Local>,
+    starts: DateTime<Local>,
+    ends: DateTime<Local>,
+) -> Option<String> {
+    let hhmm = now.format("%H:%M").to_string();
+    (now < starts && moment(&hhmm, starts, ends).is_ok()).then_some(hhmm)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +145,19 @@ mod tests {
         assert_eq!(again.ahead, TimeDelta::minutes(20));
         assert_eq!(again.began, at("2026-12-31 19:40"));
         assert_eq!(again.from(), at("2026-12-31 20:00"));
+    }
+
+    /// **A set begun on an evening before the night is at that evening's
+    /// hour**: from the night's start on, and at an hour it has not, it is not.
+    #[test]
+    fn a_set_begun_early_rehearses_its_hour() {
+        let (starts, ends) = (at("2026-12-31 14:00"), at("2027-01-01 03:00"));
+        let of = |t| early(at(t), starts, ends);
+        assert_eq!(of("2026-12-30 21:52"), Some("21:52".into()));
+        assert_eq!(of("2026-12-31 01:30"), Some("01:30".into()));
+        assert_eq!(of("2026-12-31 11:00"), None);
+        assert_eq!(of("2026-12-31 14:00"), None);
+        assert_eq!(of("2026-12-31 22:00"), None);
     }
 
     /// **A time of day is the night's**: 21:30 on the eve, 00:10 on the new

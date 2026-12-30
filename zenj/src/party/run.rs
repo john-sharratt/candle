@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant as Clock};
 
 use arc_swap::ArcSwap;
+use chrono::{DateTime, Local};
 use effector_bridge::profile::webos::Standing;
 use effector_bridge::show::floor::Lights;
 use tokio::sync::{mpsc, oneshot};
@@ -34,6 +35,7 @@ use tokio::time::{sleep, Instant};
 use super::kept::{Kept, Phase};
 use super::tv::Tv;
 use crate::brain::run::Ask;
+use crate::clock;
 use crate::conductor::Command;
 use crate::deck::Snapshot;
 use crate::events::{Events, Kind};
@@ -41,6 +43,7 @@ use crate::hands::Holder;
 use crate::lights::house::House;
 use crate::live::Live;
 use crate::next::Source;
+use crate::ntp;
 use crate::rekordbox::control::{Act, Rekordbox};
 use crate::stereo::run::Stereo;
 
@@ -61,7 +64,9 @@ const GOES_BACK: Duration = Duration::from_secs(40);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct How {
     pub source: Option<Source>,
-    /// The time of the night a rehearsal begins at; none for the night.
+    /// The time of the night a rehearsal begins at; with none it is the night,
+    /// or, before that has begun, a rehearsal from the hour it is
+    /// ([`clock::early`]).
     pub rehearse: Option<String>,
 }
 
@@ -78,6 +83,8 @@ pub struct Party {
     /// The television's input the second machine is on, `hdmi2`; none leaves
     /// the television alone.
     pub input: Option<String>,
+    /// When the night starts and ends.
+    pub hours: (DateTime<Local>, DateTime<Local>),
     /// Where the set is kept.
     pub file: PathBuf,
     /// Whether the house is the set's: what the stereo goes by.
@@ -130,7 +137,7 @@ impl Party {
     }
 
     /// Start the set as `how` says; it goes on beside the answer.
-    pub fn start(self: &Arc<Self>, how: How) -> Result<String, String> {
+    pub fn start(self: &Arc<Self>, mut how: How) -> Result<String, String> {
         match self.phase() {
             Phase::Stopping => return Err("The house is still being put back.".into()),
             Phase::Starting => return Err("The set is starting already.".into()),
@@ -139,6 +146,10 @@ impl Party {
             }
             _ => {}
         }
+        let (starts, ends) = self.hours;
+        how.rehearse = how
+            .rehearse
+            .or_else(|| clock::early(ntp::now(), starts, ends));
         let turn = self.turn.fetch_add(1, Ordering::SeqCst) + 1;
         self.change(|k| {
             k.phase = Phase::Starting;

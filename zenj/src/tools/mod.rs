@@ -324,6 +324,8 @@ pub mod fixture {
     use std::sync::atomic::{AtomicBool, AtomicU64};
     use std::sync::mpsc::{channel, Receiver};
 
+    use chrono::Local;
+
     use super::*;
     use crate::conductor::Command;
     use crate::deck::Snapshot;
@@ -376,6 +378,7 @@ pub mod fixture {
             commands,
             events,
             input: Some("hdmi2".into()),
+            hours: (Local::now(), Local::now()),
             file: tempfile::tempdir().unwrap().keep().join("set.json"),
             on: Arc::default(),
             screens: Arc::default(),
