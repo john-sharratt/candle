@@ -87,6 +87,20 @@ other bulbs out.
     1/4 beat: white 4000 @0 + wash white @.33 on wiz_cd29a0 + wash white @.33 on wiz_b2cd4e + wash white @.67 on wiz_cd3144 + wash white @1 on wiz_b2dbbe + wash white @1 on wiz_ca88e4
     1/4 beat: white 4000 @0 + wash white @.33 on wiz_b2d404 + wash white @.67 on wiz_cd29a0 + wash white @.67 on wiz_b2cd4e + wash white @1 on wiz_cd3144
 
+**6. The pulse.** Two colours on crossed diagonals, swelling with the beat. The
+desks and the lounge are each split in half, and each colour takes the near
+half of one and the far half of the other. Every light sinks to a quarter,
+passing into a third colour, the dip, and rises again in the other colour, so
+the two diagonals trade places at every swell. It is the look for a song with
+a strong beat, and it swells on that beat. `A` and `B` are the pair and `DIP`
+the colour between them, all three from the table below; for a pair with no
+dip, fade each colour to the quarter and rise in the other.
+
+    1 beat: wash A>DIP @1>.25 on wiz_b2d96c + wash A>DIP @1>.25 on wiz_b2c544 + wash A>DIP @1>.25 on wiz_b2dbbe + wash A>DIP @1>.25 on wiz_b2d486 + wash A>DIP @1>.25 on entrance + wash B>DIP @1>.25 on wiz_b2da4e + wash B>DIP @1>.25 on wiz_b2d404 + wash B>DIP @1>.25 on wiz_d422c8 + wash B>DIP @1>.25 on wiz_b2cd4e + white 4000 @1 on kitchen
+    1 beat: wash DIP>B @.25>1 on wiz_b2d96c + wash DIP>B @.25>1 on wiz_b2c544 + wash DIP>B @.25>1 on wiz_b2dbbe + wash DIP>B @.25>1 on wiz_b2d486 + wash DIP>B @.25>1 on entrance + wash DIP>A @.25>1 on wiz_b2da4e + wash DIP>A @.25>1 on wiz_b2d404 + wash DIP>A @.25>1 on wiz_d422c8 + wash DIP>A @.25>1 on wiz_b2cd4e + white 4000 @1 on kitchen
+    1 beat: wash B>DIP @1>.25 on wiz_b2d96c + wash B>DIP @1>.25 on wiz_b2c544 + wash B>DIP @1>.25 on wiz_b2dbbe + wash B>DIP @1>.25 on wiz_b2d486 + wash B>DIP @1>.25 on entrance + wash A>DIP @1>.25 on wiz_b2da4e + wash A>DIP @1>.25 on wiz_b2d404 + wash A>DIP @1>.25 on wiz_d422c8 + wash A>DIP @1>.25 on wiz_b2cd4e + white 4000 @1 on kitchen
+    1 beat: wash DIP>A @.25>1 on wiz_b2d96c + wash DIP>A @.25>1 on wiz_b2c544 + wash DIP>A @.25>1 on wiz_b2dbbe + wash DIP>A @.25>1 on wiz_b2d486 + wash DIP>A @.25>1 on entrance + wash DIP>B @.25>1 on wiz_b2da4e + wash DIP>B @.25>1 on wiz_b2d404 + wash DIP>B @.25>1 on wiz_d422c8 + wash DIP>B @.25>1 on wiz_b2cd4e + white 4000 @1 on kitchen
+
 ## Colour
 
 **A wave is always one colour, never two.** The colour says what the section
@@ -104,7 +118,22 @@ feels like:
 
 Never use magenta, green or yellow. Amber is the base's, not a wave's.
 
-Cyan and blue belong together: cyan through the build, blue when it arrives.
+**The pulse alone has two colours**, and only in these pairs:
+
+| Pair | Dip | For |
+|---|---|---|
+| blue and pink | purple | general |
+| cyan and pink | purple | general |
+| blue and orange | pink | general |
+| white and blue | none | general |
+| purple and cyan | blue | a filler, between stronger sections |
+| red and purple | pink | the more intense parts |
+| red and blue | purple | anger |
+
+John turned down cyan and blue, orange and pink, and white with pink, orange
+or red.
+
+Cyan and blue belong together in the wave: cyan through the build, blue when it arrives.
 Blue, pink and red mean something because they are rare; a song with no such
 moment has none of them.
 
@@ -133,11 +162,17 @@ energy step every 4.
 **The strobe has one speed**: each bulb once every 0.6 seconds. John took it
 faster step by step and stopped there.
 
+**The pulse swells on the beat**, and never more often than every 0.6 seconds:
+0.3 down and 0.3 up is the fastest John accepts. Above 100 BPM it sinks for one
+beat and rises for the next, as written above. Up to 100 BPM it swells on every
+beat: the same four phrases under a `tempo` of twice the song's.
+
 ## Holding and changing
 
 - **Hold a look.** One look in one colour lasts until the song changes phase:
   a verse into a chorus, a build into a drop. Never change it in the middle
-  of a section, and never cycle through colours.
+  of a section, and never cycle through colours: the pulse trades its own two
+  and no others.
 - **Every song has still periods**: sections on the base, with nothing moving.
 - **Bright.** The room is lit for a party; do not dim a look to make it calm,
   slow it down.
