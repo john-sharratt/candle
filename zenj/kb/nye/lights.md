@@ -11,8 +11,8 @@ The glass is at one end of the floor; the waves set out from it.
 
 **The kitchen is always bright white and never moves**, but in the bar flash
 (look 4), where it is one of the bars, in the strobe (look 5), where every
-bulb pulses, and in the spotlight (look 7), where it is dimmed to 70%.
-Everywhere else it is
+bulb pulses, in the spotlight (look 7), where it is dimmed to 70%, and in the
+dark (look 8), where it is at 33%. Everywhere else it is
 `white 4000 @1 on kitchen`, in every section: no colour, no wave and no
 darkness goes there.
 
@@ -121,6 +121,24 @@ in the phrase before:
 The spots are `white 6500`: the bulbs' white LEDs at their coolest, which are
 brighter than `wash white`. At 4000 the white looked wrong.
 
+**8. The dark.** Every light off but the kitchen, which is low, and nothing
+moves. For building up a moment: the room goes dark so that what comes next
+lands.
+
+    8 bars: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.33 on kitchen
+
+Three places in a song ask for it:
+
+- a breakdown, when the drums and the bass fall away before a build: the dark
+  for the breakdown, then the wave as the build climbs;
+- a verse sung nearly alone, on its way to a big chorus;
+- the bar or two of near silence right before a drop. There the dark takes
+  the strobe's place: a drop has one or the other before it, never both.
+
+Fade into it over 2 beats when the music fades, and cut to it when the music
+cuts. Always leave it on the moment it was building to, with something bright.
+It lasts 16 bars at most, and a song has it twice at most.
+
 ## Colour
 
 **A wave is always one colour, never two.** The colour says what the section
@@ -199,7 +217,7 @@ phrase, and every 2 beats in anything quicker.
   and no others.
 - **Every song has still periods**: sections on the base, with nothing moving.
 - **Bright.** The room is lit for a party; do not dim a look to make it calm,
-  slow it down.
+  slow it down. The dark is for building up a moment, never for calm.
 - **No flashing but the bar flash, the strobe and the spotlight**, each within
   its speed.
   Beside them the one flash allowed is a single white hit on the song's
