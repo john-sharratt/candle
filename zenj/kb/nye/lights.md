@@ -98,6 +98,11 @@ accepts; faster was too much. A crossing takes `BEATS × 60 ÷ BPM` seconds:
 fast, take the next slower. At 1.5 beats write `6 bars`, not `8`, so the band
 is back at the glass when the phrase repeats.
 
+**A bar never stays lit for less than 0.6 seconds** in the dual or the triple
+bars; half a second was too fast. So they step every beat only up to 100 BPM,
+and every 2 beats in anything quicker: most of the dance music. For less
+energy step every 4.
+
 ## Holding and changing
 
 - **Hold a look.** One look in one colour lasts until the song changes phase:
