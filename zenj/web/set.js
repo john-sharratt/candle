@@ -79,7 +79,17 @@ function draw() {
     b.hidden = !use.includes(name);
     b.disabled = waiting || ((name === 'skip' || name === 'another') && !night.next);
   }
-  text(at.busy, waiting ? 'One moment…' : BUSY[night.set] || (night.paused ? 'Paused.' : ''));
+  text(at.busy, waiting ? 'One moment…' : BUSY[night.set] || (night.paused ? 'Paused.' : coming(night)));
+}
+
+// The mix about to begin or under way, in words, counted down: a skip is seen
+// to be on its way.
+function coming(n) {
+  const from = n.mix && n.decks.find((d) => d.number === n.mix.from);
+  if (!from || typeof from.beat !== 'number' || !from.bpm) return '';
+  const s = Math.ceil(((n.mix.start - from.beat) * 60) / from.bpm);
+  if (s > 20) return '';
+  return s > 0 ? `The next song comes in, in ${s} s.` : 'The next song is coming in.';
 }
 
 export const controls = {

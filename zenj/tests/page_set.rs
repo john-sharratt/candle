@@ -41,11 +41,15 @@ fn pressed(press: Press, when: DateTime<Local>) -> Outcome {
 
 /// Nothing went wrong in `o`, `press` made at `when`, but a browser overtaken
 /// on its way to a song; a set begun again may play a song again, or its
-/// artist, whatever was heard before.
+/// artist, whatever was heard before; and a song skipped is left on the next
+/// two bars, be they half way through a phrase.
 fn clean(o: &Outcome, press: Press, when: DateTime<Local>) {
     let expected = |f: &str| {
         let again = f.contains("repeat:") || f.contains("same artist:");
-        f.contains("is not ready to load") || press == Press::Again && again
+        let half = f.contains("off the phrase:") && f.contains(", 8.0 beats from a phrase");
+        f.contains("is not ready to load")
+            || press == Press::Again && again
+            || press == Press::Skip && half
     };
     let heard = |f: &&Failure| !expected(&f.to_string());
     let failed = o.verdict.failures.iter().find(heard);

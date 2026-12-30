@@ -13,6 +13,10 @@ use crate::events::Kind;
 use crate::hands::Holder;
 use crate::music::TrackId;
 
+/// How soon a mix armed already is as soon as a skip would bring it, in
+/// seconds.
+const SOON: f64 = 9.0;
+
 impl Brain {
     /// The next, when a person may hurry it or change it: chosen by the
     /// night, not the midnight track, and not coming in already.
@@ -37,7 +41,9 @@ impl Brain {
         Ok(next)
     }
 
-    /// The next mixed in from the soonest phrase it can be, and in how long.
+    /// The next mixed in from the soonest two bars it can be, and in how long.
+    /// One armed to come in within [`SOON`] is left to: asked for again, it is
+    /// not put off.
     pub(super) fn skip(&mut self, now: DateTime<Local>) -> Result<String, String> {
         let next = self.movable()?;
         let title = self.title(&next);
@@ -51,10 +57,16 @@ impl Brain {
                 "{title} is not on its deck yet: try again in a moment."
             ));
         }
+        let wait = |from: u8, start: f64| {
+            let d = snap.deck(from)?;
+            Some((start - d.beat?) * 60.0 / f64::from(d.bpm.max(1.0)))
+        };
+        let coming = cond.mix.as_ref().and_then(|m| wait(m.from, m.start));
+        if let Some(s) = coming.filter(|s| (0.0..=SOON).contains(s)) {
+            return Ok(format!("{title} comes in, in {s:.0} s."));
+        }
         let (line, plan) = self.mix_now(plan_soonest)?;
-        let air = snap.deck(plan.from_deck);
-        let wait =
-            air.and_then(|d| Some((plan.start - d.beat?) * 60.0 / f64::from(d.bpm.max(1.0))));
+        let wait = wait(plan.from_deck, plan.start);
         self.mixed(line, plan, now);
         Ok(match wait {
             Some(s) if s >= 1.0 => format!("{title} comes in, in {s:.0} s."),

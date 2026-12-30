@@ -2060,7 +2060,7 @@ night has a use for it:
 | Start | the set for the whole house (§14.2), from the service chosen; rekordbox is opened when it is closed |
 | Rehearse | the same, with the night's clock set to a time of the night (§5.6) |
 | Pause, Play on | the decks stopped where they are and the lights the house's own; and gone on with |
-| Skip to next | the next mixed in from the next sixteen beats of the song's phrase, a quarter of a minute on at the soonest, however little of the song has played |
+| Skip to next | the next mixed in from the next two bars of the song's phrase it can be ready by, some four to nine seconds on, however little of the song has played, and the song gone four bars later; pressed again, it is not put off. The page counts it down |
 | Pick another next | the next let go of for tonight, a request for it with it, and another chosen |
 | Take over, Give back | the decks lent (§6.3), and ZenJ's again at once |
 | Restart set | nothing has played yet, and a rehearsal is back at the time it began from; the song on air plays on into the set's first |
