@@ -10,7 +10,8 @@ Thirteen lights on four tracks: `desk`, `lounge`, `entrance` and `kitchen`.
 The glass is at one end of the floor; the waves set out from it.
 
 **The kitchen is always bright white and never moves**, but in the bar flash
-(look 4), where it is one of the bars. Everywhere else it is
+(look 4), where it is one of the bars, and in the strobe (look 5), where the
+house is dark. Everywhere else it is
 `white 4000 @1 on kitchen`, in every section: no colour, no wave and no
 darkness goes there.
 
@@ -64,6 +65,15 @@ kitchen, the desks, the lounge, the desks.
 In both, a dark bar is written `white 4000 @0`, which switches its bulbs off:
 that is the deepest dark there is.
 
+**5. The strobe.** One bulb alone, every other light off: `wiz_b2d486`, the
+far end of the lounge's bar, away from the television. It swells to full white
+over three quarters of each flash and is cut to dark for the last quarter.
+Always white. The plain on-and-off strobe is not used: John tried it to its
+fastest and it was not right.
+
+    3/4 beat: wash white @0>1 on wiz_b2d486 + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on kitchen + white 4000 @0 on wiz_d422c8 + white 4000 @0 on wiz_b2cd4e + white 4000 @0 on wiz_b2dbbe
+    1/4 beat: wash black on wiz_b2d486 + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on kitchen + white 4000 @0 on wiz_d422c8 + white 4000 @0 on wiz_b2cd4e + white 4000 @0 on wiz_b2dbbe
+
 ## Colour
 
 **A wave is always one colour, never two.** The colour says what the section
@@ -107,6 +117,10 @@ bars or 3; half a second was too fast. So it steps every beat only up to 100
 BPM, and every 2 beats in anything quicker: most of the dance music. For less
 energy step every 4.
 
+**The strobe never flashes faster than every 0.6 seconds** either: a flash
+every beat up to 100 BPM, as written above, and every 2 beats in anything
+quicker, its two phrases `3/2 beats` and `1/2 beat`.
+
 ## Holding and changing
 
 - **Hold a look.** One look in one colour lasts until the song changes phase:
@@ -115,6 +129,7 @@ energy step every 4.
 - **Every song has still periods**: sections on the base, with nothing moving.
 - **Bright.** The room is lit for a party; do not dim a look to make it calm,
   slow it down.
-- **No strobe, and no flashing but the bar flash** within its speed. Beside it
-  the one flash allowed is a single white hit on the song's biggest drop, once.
+- **No flashing but the bar flash and the strobe**, each within its speed.
+  Beside them the one flash allowed is a single white hit on the song's
+  biggest drop, once.
 - When two choices are close, take the calmer one.
