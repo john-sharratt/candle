@@ -977,7 +977,12 @@ research agree on:
   hiss.
 - **Space for the incoming track.** After the swap, A's mids give way as its fader comes down. Once A
   is stopped its EQ goes back to rest for the track after.
-- **No line is faded out in the middle.** A voice of A's still up at the swap has its mids turned out
+- **A song finishes what it sings in its outro** (`transition::past_voice`). An outro is a mark of
+  rekordbox's, and a verse often runs on over it: *The Next Episode* is rapped for 45 beats past its
+  own, and was turned out in the middle of a line there (2026-12-30). A gives way at the bar
+  its voice comes to rest on, for four bars or to its end, and B comes in under its last lines. One
+  sung to its last eight beats gives way at the outro.
+- **No line is faded out in the middle.** Else a voice of A's still up at the swap has its mids turned out
   past the last line it finishes before it, or at the swap when it sings all the way there; they are
   back once A has stopped. A plan dropped half way for another puts the EQ of the deck that plays on
   back to rest (`Runner::rest`); one dropped as the decks are handed back is walked back (§6.3). A

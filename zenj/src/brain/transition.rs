@@ -74,6 +74,8 @@ const LAST_LINE: u32 = 32;
 const QUIET: u32 = 16;
 /// How far past the end of its chorus a song may be left for that, in beats.
 const OUT_AFTER: u32 = 64;
+/// The least a song waited on for its voice slides away over, in beats.
+const SLIDE: u32 = 8;
 
 /// The tempo gap past which a pair is not blended: one of them would be
 /// stretched audibly for the length of the blend. Real mixes stay inside
@@ -295,6 +297,20 @@ fn out_point(track: &Profile, earliest: f64, room: u32) -> u32 {
         .unwrap_or_else(|| earliest_beat.div_ceil(4) * 4)
 }
 
+/// Where `track`, to give way at `out`, does so with its voice at rest: `out`
+/// when nobody sings from there for four bars, else the bar nearest the first
+/// beat past it that nobody does. An outro is often sung or rapped into, and
+/// the bass changing hands on a voice in full swing is heard as a song cut
+/// off. `out` all the same when it is sung to its last bars, leaving no
+/// [`SLIDE`]: its voice is turned out ([`hush`]).
+fn past_voice(track: &Profile, out: u32) -> u32 {
+    let last = track.beats().saturating_sub(SLIDE);
+    let rest = (out..track.beats()).find(|&b| quiet(track, b));
+    rest.map(|b| ((b + 2) / 4 * 4).max(out))
+        .filter(|&b| b <= last)
+        .unwrap_or(out)
+}
+
 /// Whether `track`, alone from its beat `from`, has [`HEARD_MS`] to play before
 /// the beat it is mixed out on at the latest: with less it is hardly heard, and
 /// the one after it has to be chosen and made ready in a hurry.
@@ -368,15 +384,15 @@ impl Lay {
     }
 
     /// Out of a track that gives way at `out` and has `room` beats for it: the
-    /// next is under it up to [`LAY_IN`] before, in whole phrases and not
+    /// next is under it up to `most` before, in whole phrases and not
     /// before `from`, so the bass changes hands where the track itself
     /// changes, and up to `tail` beats are left for it to slide away. A track
     /// with more room than that changes hands that much later. With no phrase
     /// before `out` to come in under, as [`Lay::even`].
-    fn under(out: u32, room: u32, tail: u32, from: f64) -> Lay {
+    fn under(out: u32, room: u32, tail: u32, from: f64, most: u32) -> Lay {
         let swap = out + room.saturating_sub(tail);
         let from = from.ceil().max(0.0) as u32;
-        let before = (swap.saturating_sub(from)).min(LAY_IN) / PHRASE * PHRASE;
+        let before = (swap.saturating_sub(from)).min(most) / PHRASE * PHRASE;
         match before {
             0 => Lay::even(out, room.min(tail.max(LAY_IN))),
             _ => Lay {
@@ -551,7 +567,9 @@ pub fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
 
 /// Where `pair` is mixed in `style`, and whether the playing track is left
 /// before its outro for it. Dance music is laid together the long way
-/// ([`Lay::under`]); R&B and hip hop over the change alone.
+/// ([`Lay::under`]); R&B and hip hop over the change alone. One played to its
+/// outro finishes what it sings there first ([`past_voice`]), the next coming
+/// in under its last lines.
 fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
     let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
     let soonest = laid_from(pair, gap);
@@ -562,9 +580,12 @@ fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
         true => BLEND_DEFAULT,
         false => CLEAR,
     };
-    let out = early.unwrap_or_else(|| out_point(pair.from, pair.now + LEAD, room));
+    let outro = || out_point(pair.from, pair.now + LEAD, room);
+    let out = early.unwrap_or_else(|| past_voice(pair.from, outro()));
+    let waited = early.is_none() && out != outro();
     let len = match early {
         Some(out) => early_len(pair.from, out),
+        None if waited => blend_len(pair.from, out).min(left_after(pair.from, out) / 4 * 4),
         None => blend_len(pair.from, out),
     };
     let lay = match (style, soonest) {
@@ -574,7 +595,11 @@ fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
                 _ => BLEND_DEFAULT,
             };
             // The run-in waits for the tempos to have met.
-            Lay::under(out, len, tail, ridden(pair).map_or(from, |r| r.max(from)))
+            let from = ridden(pair).map_or(from, |r| r.max(from));
+            Lay::under(out, len, tail, from, LAY_IN)
+        }
+        (_, Some(from)) if style.lays() && waited => {
+            Lay::under(out, len, PHRASE, from, PHRASE)
         }
         // Drums alone hold a floor for sixteen bars, not thirty-two.
         (Style::Drums, _) => Lay::even(out, len.min(BLEND_DEFAULT)),
@@ -604,7 +629,7 @@ pub fn out_at(pair: &Pair<'_>) -> u32 {
     Some(pair)
         .filter(|p| p.early)
         .and_then(|p| early_out(p.from, earliest, p.entered, p.stay()))
-        .unwrap_or_else(|| out_point(pair.from, earliest, CLEAR))
+        .unwrap_or_else(|| past_voice(pair.from, out_point(pair.from, earliest, CLEAR)))
 }
 
 /// How well two keys sound together, `0..=1`, the second brought in a semitone
@@ -1214,6 +1239,33 @@ mod tests {
         assert_eq!(out(&[(192, 448)]), Some(256), "sung throughout");
     }
 
+    /// **A song played to its outro finishes what it sings there**: rapped 48
+    /// beats into it, the bass changes hands as the voice ends, the next under
+    /// its last lines, and it slides away over the 16 left, and nothing of it
+    /// is turned out before; R&B likewise, the next under it for four bars. An
+    /// outro nobody sings in is left as it starts, and so is one sung to its
+    /// last beat, its voice turned out.
+    #[test]
+    fn a_song_sung_into_its_outro_finishes_first() {
+        let b = club("b", 128.0, "8A", 0.6);
+        let lay = |a: &Profile, urban| {
+            let p = Pair {
+                urban,
+                ..pair(a, &b, 200.0)
+            };
+            let (lay, _) = span(&p, Style::Blend);
+            (lay.start, lay.start + lay.swap, lay.start + lay.len)
+        };
+        let rapped = sung(&[(300, 390), (394, 432)]);
+        assert_eq!(lay(&rapped, false), (368, 432, 448));
+        assert_eq!(lay(&rapped, true), (416, 432, 448));
+        assert_eq!(hush(&rapped, 368, 64, 80), None);
+        assert_eq!(lay(&song(), false), (320, 384, 448));
+        assert_eq!(lay(&song(), true), (384, 416, 448));
+        assert_eq!(lay(&sung(&[(300, 448)]), false), (320, 384, 448));
+        assert_eq!(out_at(&pair(&rapped, &b, 200.0)), 432);
+    }
+
     /// **A long song is left before three and a half minutes**: one at 120
     /// whose first chorus to end past two minutes ends at beat 520 is left
     /// at the last phrase before beat 420 nobody sings from, or, sung over
@@ -1755,7 +1807,7 @@ mod tests {
     #[test]
     fn a_blend_lies_under_the_end_of_the_song() {
         let lay = |out, room, from| {
-            let l = Lay::under(out, room, 64, from);
+            let l = Lay::under(out, room, 64, from, LAY_IN);
             (l.start, l.swap, l.len)
         };
         assert_eq!(lay(256, 64, 0.0), (192, 64, 128));
