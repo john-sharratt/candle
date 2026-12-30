@@ -15,6 +15,16 @@ pub enum MemError {
     Open(String),
 }
 
+/// What is said of a running `exe`, process `pid`, whose own module Windows
+/// does not show: a program run as administrator hides them from one that is
+/// not, and rekordbox's updater starts the new release so.
+fn hidden(exe: &str, pid: u32) -> String {
+    format!(
+        "{exe} (process {pid}) hides its modules, as one run as administrator does: \
+         close it and open it the ordinary way"
+    )
+}
+
 /// What is said of a rekordbox that does not run.
 pub const NOT_RUNNING: &str = "rekordbox is not running";
 
@@ -98,7 +108,7 @@ mod windows {
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
 
-    use super::{MemError, Memory};
+    use super::{hidden, MemError, Memory};
     use crate::rekordbox::process::id_of;
 
     fn wide_name(raw: &[u16]) -> String {
@@ -147,8 +157,7 @@ mod windows {
         /// The running process whose executable is `exe`.
         pub fn open(exe: &str) -> Result<Process, MemError> {
             let pid = id_of(exe).ok_or(MemError::NotRunning)?;
-            let base = module_base(pid, exe)
-                .ok_or_else(|| MemError::Open(format!("no module {exe} in process {pid}")))?;
+            let base = module_base(pid, exe).ok_or_else(|| MemError::Open(hidden(exe, pid)))?;
             // SAFETY: the returned handle is checked and closed on drop.
             let handle =
                 unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid) };
@@ -285,7 +294,7 @@ impl Memory for Process {
 pub mod fake {
     use std::collections::BTreeMap;
 
-    use super::{MemError, Memory};
+    use super::{hidden, MemError, Memory};
 
     /// A process image of a few written regions: what a test resolves
     /// chains through.
@@ -343,6 +352,15 @@ pub mod fake {
 mod tests {
     use super::fake::Image;
     use super::*;
+
+    #[test]
+    fn a_rekordbox_run_as_administrator_is_named_so() {
+        assert_eq!(
+            MemError::Open(hidden("rekordbox.exe", 41048)).to_string(),
+            "rekordbox could not be opened: rekordbox.exe (process 41048) hides its modules, as \
+             one run as administrator does: close it and open it the ordinary way"
+        );
+    }
 
     /// **A chain resolves as rkbx_link's do**: each hop added and
     /// dereferenced, the last only added — and reads the value there.

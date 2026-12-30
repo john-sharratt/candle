@@ -1486,6 +1486,7 @@ music.
 |---|---|
 | Internet drops | Files bought play on (§4.1), and nothing streamed does; requests stop arriving and the screens say so |
 | A request is not on TIDAL | Answered, not dropped: "not on TIDAL — closest: …" on the screen and in the chat |
+| rekordbox runs as administrator, as its updater starts it | The reader is blind and says so; close rekordbox and open it the ordinary way |
 | Deck reader is blind (§4.2) | ZenJ mixes nothing while it is; the deck on air plays on, and ZenJ mixes again once the reader sees |
 | A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
 | Spotify gives no songs (§6.2, `brain::outage`) | The first song not given is given up for another; from the second in a row the next is kept, and asked for again after 20 s, 1, 3 and then every 10 minutes until one loads; the track on air is held in a loop meanwhile (§7.3). From the second on ZenJ turns to TIDAL as well (§4.1, step 8), and plays from there until a person turns it back; with too few songs ready there it goes on asking Spotify |
