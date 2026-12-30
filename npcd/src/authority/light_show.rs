@@ -25,7 +25,6 @@ use cluster::member::AppMember;
 use effector_bridge::show::arrange::{for_mood, moved, new_song, Feed, Mood, Planned, SongMap};
 use effector_bridge::show::conductor::When;
 use effector_bridge::show::follow;
-use effector_bridge::show::library::catalog::ALL;
 use effector_bridge::show::library::{all, named};
 use effector_bridge::show::light::Light;
 use effector_bridge::show::palette::of_track;
@@ -213,8 +212,7 @@ pub fn mood_of(args: &Map<String, Value>) -> Result<Mood, String> {
 
 /// The library, a script a line.
 pub fn library() -> String {
-    let lines: Vec<String> = ALL
-        .iter()
+    let lines: Vec<String> = all()
         .map(|e| {
             let sections: Vec<String> = e
                 .sections

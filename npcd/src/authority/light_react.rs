@@ -231,7 +231,7 @@ mod tests {
         );
         let t = &show.playing.as_ref().unwrap().timeline;
         let cue = &t.cues()[t.current(3_000.0).unwrap()];
-        assert_eq!((cue.start, cue.transition), (3_000.0, Transition::Hit));
+        assert_eq!((cue.start, cue.transition), (3_000.0, Transition::Fade(4.0)));
     }
 
     /// **With no show playing the hands light nothing; a reaction that
