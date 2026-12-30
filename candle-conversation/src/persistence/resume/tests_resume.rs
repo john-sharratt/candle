@@ -12,7 +12,10 @@ use super::*;
 pub(super) mod tests {
     use super::*;
     use crate::persistence::record::ChunkPayload;
+    use crate::persistence::segmented_log::segment_path;
     use crate::persistence::SUBSTRATE_DIR;
+    use std::fs::OpenOptions;
+    use std::io::{Seek, SeekFrom, Write};
     use std::path::{Path, PathBuf};
 
     fn tmp_dir(tag: &str) -> PathBuf {
@@ -249,6 +252,78 @@ pub(super) mod tests {
         let substrate = substrate_with_turns(&dir, 0, 11, 3, None);
         let decls = recovered_turn_decls(&substrate);
         assert_eq!(derive_layer_count(&substrate, &decls), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A turn's cold references in a form that compares.
+    fn places(cold: &Option<Vec<StoredSequence>>) -> Option<Vec<(usize, Vec<StoredChunk>)>> {
+        let layers = cold.as_ref()?.iter();
+        Some(layers.map(|s| (s.token_count, s.chunks.clone())).collect())
+    }
+
+    /// **A turn recovered ahead is the turn the replay would have recovered**, whatever its size and
+    /// place in the log; one that is at fault is left for the replay to judge, and costs no neighbour.
+    #[test]
+    fn turns_recovered_ahead_are_those_the_owner_recovers() {
+        let dir = tmp_dir("ahead");
+        let (n_layers, turns) = (3usize, 300u32);
+        // Turn 7 has no tokens record, turn 11 lacks its last chunk, turn 200 is damaged on disk.
+        let (tokenless, truncated, damaged) = (7u32, 11u32, 200u32);
+        {
+            let mut sp = SubstratePersistence::open_in(&dir).unwrap();
+            for t in 0..turns {
+                let decl = turn_decl(7, t, 2);
+                let stream_id = StreamDecl::Turn(decl.clone()).stream_id();
+                sp.declare_stream(&StreamDecl::Turn(decl)).unwrap();
+                let row = |l: usize| (0..2).map(|c| chunk_image((l * 2 + c) as u8, 32)).collect();
+                let grid = TurnChunkGrid::new((0..n_layers).map(row).collect());
+                let ids: Vec<u32> = (0..t * 13 % 900).map(|i| i * 7 + t).collect();
+                match t {
+                    t if t == tokenless => persist_turn_chunks(&mut sp, stream_id, &grid).unwrap(),
+                    t if t == truncated => {
+                        for i in 0..5u64 {
+                            let image = chunk_image(i as u8, 32);
+                            let golden = Some(image.golden);
+                            sp.write_chunk(stream_id, i, 32, 4, golden, &image.payload)
+                                .unwrap();
+                        }
+                        persist_turn_tokens(&mut sp, stream_id, &ids, &grid).unwrap();
+                    }
+                    _ => persist_turn_kv(&mut sp, stream_id, &grid, &ids).unwrap(),
+                }
+            }
+            sp.commit().unwrap();
+        }
+        let mut substrate = Substrate::new();
+        let mut sp = SubstratePersistence::open_in_with_substrate(&dir, &mut substrate).unwrap();
+        let decls = recovered_turn_decls(&substrate);
+        assert_eq!(decls.len(), turns as usize);
+
+        let hurt = StreamDecl::Turn(decls[damaged as usize].clone()).stream_id();
+        let loc = substrate.stream_of(hurt).unwrap().tokens.unwrap();
+        let log = segment_path(&dir.join(SUBSTRATE_DIR), loc.segment);
+        // A record's head is checked in every build, its payload only with `crc-check`.
+        let mut file = OpenOptions::new().write(true).open(log).unwrap();
+        file.seek(SeekFrom::Start(loc.offset)).unwrap();
+        file.write_all(&[0u8]).unwrap();
+        // The log is read past the page cache, so the damage has to reach the disk.
+        file.sync_all().unwrap();
+        drop(file);
+
+        let ahead = recover_ahead(&sp.sealed_reader(), &substrate, &decls, n_layers);
+        assert_eq!(ahead.len(), decls.len());
+        for (decl, ahead) in decls.iter().zip(&ahead) {
+            let meta = recover_turn_meta(&mut sp, &substrate, decl);
+            let cold = recover_turn_cold_refs(&substrate, decl, n_layers);
+            let left = [tokenless, truncated, damaged].contains(&decl.turn_index);
+            assert_eq!(ahead.is_none(), left, "turn {}", decl.turn_index);
+            if let Some((ahead_meta, ahead_cold)) = ahead {
+                assert_eq!(ahead_meta, &meta.unwrap(), "turn {}", decl.turn_index);
+                assert_eq!(places(ahead_cold), places(&cold.unwrap()));
+            }
+        }
+        assert!(recover_turn_meta(&mut sp, &substrate, &decls[damaged as usize]).is_err());
+        assert!(recover_ahead(&sp.sealed_reader(), &substrate, &[], n_layers).is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 

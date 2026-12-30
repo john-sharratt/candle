@@ -164,6 +164,18 @@ pub fn recover_turn_meta(
     decl: &TurnDecl,
 ) -> Result<RecoveredTurnMeta> {
     let stream_id = super::super::content_hash::turn_stream_id(decl.timeline_id, decl.turn_index);
+    let tokens = p.read_tokens(substrate, stream_id)?;
+    turn_meta_of(substrate, decl, tokens.as_deref())
+}
+
+/// [`recover_turn_meta`] from the bytes of the turn's `Tokens` record, already read; `None` for a
+/// turn that has none.
+pub fn turn_meta_of(
+    substrate: &Substrate,
+    decl: &TurnDecl,
+    tokens: Option<&[u8]>,
+) -> Result<RecoveredTurnMeta> {
+    let stream_id = super::super::content_hash::turn_stream_id(decl.timeline_id, decl.turn_index);
     let chunks_per_layer = (decl.block_end - decl.block_start) as usize;
 
     // One layer's worth of token counts — chunk indices below
@@ -179,10 +191,7 @@ pub fn recover_turn_meta(
         })
         .unwrap_or(0);
 
-    let token_ids = match p.read_tokens(substrate, stream_id)? {
-        Some(bytes) => decode_token_ids(&bytes)?,
-        None => Vec::new(),
-    };
+    let token_ids = tokens.map_or_else(|| Ok(Vec::new()), decode_token_ids)?;
 
     Ok(RecoveredTurnMeta {
         token_ids,

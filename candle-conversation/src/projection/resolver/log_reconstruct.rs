@@ -7,8 +7,11 @@
 //! Regenerable ingest timelines are tombstoned for re-ingest, while dialogue keeps
 //! every turn it can still show.
 
+use std::vec::IntoIter;
+
 use crate::persistence::cold_load::ColdLoadStager;
 use crate::persistence::load_streams::{cold_buffer_size, load_streams_into_hot, StreamLoad};
+use crate::persistence::resume::{recover_ahead, Recovered, WINDOW};
 
 use super::*;
 
@@ -68,7 +71,16 @@ impl Conversation {
         let corpus_has_kv = self.read().any_stream_has_chunks();
         let mut repaired_integrity = 0usize;
         let mut integrity_dropped: HashSet<TimelineId> = HashSet::new();
-        for (i, mut decl) in decls.into_iter().enumerate() {
+        // Each window of turns is recovered by many threads before the loop comes to it
+        // (`persistence::resume::ahead`); what is missing there the loop recovers itself.
+        let mut ahead: IntoIter<Option<Recovered>> = Vec::new().into_iter();
+        for i in 0..total {
+            if i % WINDOW == 0 {
+                let window = &decls[i..total.min(i + WINDOW)];
+                ahead = recover_ahead(&self.sealed, &self.read(), window, n_layers).into_iter();
+            }
+            let ready = ahead.next().flatten();
+            let mut decl = decls[i].clone();
             // Report turns processed so far (restored + skipped) so the daemon's
             // loading bar advances steadily even across corrupt-turn skips.
             if let Some(p) = progress {
@@ -133,7 +145,7 @@ impl Conversation {
             // corrupt turn's timeline so the next reload doesn't
             // re-encounter it.
             let substrate_read = self.read();
-            let recover_result = self.persistence.call(|p| {
+            let recover_itself = |p: &mut SubstratePersistence| {
                 // **A distilled timeline's shed records are absent, not
                 // corrupt.** Its K/V was declared disposable when it was marked,
                 // and the compactor drops the chunks — and, provenance-only, the
@@ -174,7 +186,11 @@ impl Conversation {
                     Ok(Default::default())
                 };
                 r.and_then(|recovered| cr.map(|cold_refs| (recovered, cold_refs)))
-            });
+            };
+            let recover_result = match ready {
+                Some(turn) => Ok(turn),
+                None => self.persistence.call(recover_itself),
+            };
             drop(substrate_read);
             let (recovered, cold_refs) = match recover_result {
                 Ok(pair) => pair,
