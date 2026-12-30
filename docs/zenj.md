@@ -434,7 +434,12 @@ loudness and spectral energy over the last minutes. The FLX4 has no ASIO driver 
 class compliant and rekordbox drives it through WASAPI (`DDJ-FLX4 WASAPI: MASTER` and `PHONES`),
 which is also how Pioneer's own streaming guide captures it in OBS — so loopback has a device to
 capture. If it captures nothing in practice, the fallback is physical: the FLX4's master out into a
-USB audio input (spike 2). The capture is kept (`capture::keep`): a device that is refused, as it was to
+USB audio input (spike 2). **What is captured is a second copy of the
+master** (2026-12-31): rekordbox opens the FLX4 in Windows' exclusive mode, so nothing else hears it
+while rekordbox is open, and a ZenJ that had it first loses it. rekordbox's *PC MASTER OUT*
+(Preferences, Audio) plays the master on the PC's own output as well, and `audio_device` names that
+one, `R45w-30`. The FLX4's own path is as it was. The other sounds of that PC are on the copy too, so
+they are off for a set. The capture is kept (`capture::keep`): a device that is refused, as it was to
 a ZenJ begun again beside an open rekordbox on 28 December 2026, is tried every five seconds, and one
 that breaks off is opened again.
 

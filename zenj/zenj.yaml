@@ -99,7 +99,10 @@ midi:
     assist: [deck1.hotcue7, deck1.hotcue8]
     zenj: [deck2.hotcue7, deck2.hotcue8]
 
-audio_device: DDJ-FLX4
+# What ZenJ hears and records of the set: the output rekordbox plays a second
+# copy of the master on (its Preferences, Audio, PC MASTER OUT). The FLX4 itself
+# is rekordbox's alone while it is open.
+audio_device: R45w-30
 
 # The house's stereo, the FLX4's master cabled to its CD input (§11.1): found
 # on the network by its model, taken when someone connects to the decks'
