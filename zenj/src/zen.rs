@@ -55,14 +55,10 @@ fn an_hour() -> u32 {
 
 /// How long a plain question may take.
 pub const DEADLINE: Duration = Duration::from_secs(90);
-/// The least and the most a pick is waited for, and how long before the
-/// playing track may be left it must be in, for the next to be loaded, slow as
-/// the browser may be, and its mix laid out. Between them it is waited for as long as the track gives; when
-/// the next is needed sooner the brain takes the shortlist's best without
-/// waiting (`brain::run`).
-const PICK_LEAST: Duration = Duration::from_secs(45);
-const PICK_MOST: Duration = Duration::from_secs(240);
-const PICK_READY: Duration = Duration::from_secs(90);
+/// How long a pick is waited for, whatever the playing track gives: a Zen that
+/// answers does so within some fifteen seconds, and one still loading holds
+/// the question for minutes. After it the brain takes the shortlist's best.
+pub const PICK: Duration = Duration::from_secs(30);
 /// How long a refused turn waits to be asked again when it is not told, and at
 /// most.
 const AGAIN: Duration = Duration::from_secs(3);
@@ -70,11 +66,6 @@ const AGAIN_MOST: Duration = Duration::from_secs(20);
 /// How long Zen is asked again while it refuses: a gateway restarting is back
 /// within it, and a model still loading takes minutes the next has not got.
 const REFUSED_MOST: Duration = Duration::from_secs(20);
-
-/// How long a pick may take when the playing track may be left in `left`.
-pub fn patience(left: Duration) -> Duration {
-    left.saturating_sub(PICK_READY).clamp(PICK_LEAST, PICK_MOST)
-}
 
 pub struct Zen {
     cfg: ZenCfg,
@@ -498,14 +489,6 @@ mod tests {
             t0.elapsed()
         );
         assert_eq!(asked.try_iter().count(), 7, "every 3 s");
-    }
-
-    /// **A pick is waited for as long as the playing track gives**, within
-    /// bounds.
-    #[test]
-    fn a_pick_is_waited_for_as_long_as_the_track_gives() {
-        let of = |s| patience(Duration::from_secs(s)).as_secs();
-        assert_eq!([of(0), of(60), of(166), of(600)], [45, 45, 76, 240]);
     }
 
     /// **A conversation zend has deleted, or fails a turn on, is left for a

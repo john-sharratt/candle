@@ -59,7 +59,7 @@ use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::midi_hands::ABSENT;
 use crate::rekordbox::scenario::target::Wanted;
 use crate::rekordbox::screen::drive::yielding::TAKEN;
-use crate::zen::patience;
+use crate::zen::PICK;
 
 /// How often the brain looks.
 pub const PERIOD: Duration = Duration::from_millis(500);
@@ -949,19 +949,17 @@ impl Brain {
         self.mixing = Some(plan.to);
     }
 
-    /// Start asking Zen to choose from `list`, for the playing track to be
-    /// left at `when`, or say why it is not asked.
+    /// Start asking Zen to choose from `list`, or say why it is not asked.
     fn ask_zen(
         &self,
         list: Vec<Scored>,
-        when: DateTime<Local>,
         now: DateTime<Local>,
     ) -> Result<Asking, String> {
         let q = question(&self.night, &list, now)?;
         let (tx, rx) = oneshot::channel();
         self.effects.ask(
             q,
-            patience((when - now).to_std().unwrap_or_default()),
+            PICK,
             Box::new(move |answer| {
                 let _ = tx.send(answer);
             }),
@@ -1640,7 +1638,7 @@ impl Brain {
                 if !list.is_empty() && late {
                     self.settle(&list, Err("no time to ask: the next is late".into()), now);
                 } else if !list.is_empty() {
-                    *asking = match self.ask_zen(list.clone(), when, now) {
+                    *asking = match self.ask_zen(list.clone(), now) {
                         Ok(a) => Some(a),
                         Err(why) => {
                             self.settle(&list, Err(why), now);

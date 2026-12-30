@@ -558,9 +558,9 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    ranking names, as on TIDAL; the question then says on its line which one plays.
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
-never felt. If Zen does not answer in time (`zen::patience`: until 90 s before the playing track may be left,
-45 s at least and 4 minutes at most; a turn refused as no member is ready, or that
-finds the gateway restarting, is asked again for 20 s at most: a model still loading takes minutes),
+never felt. If Zen does not answer within 30 s (`zen::PICK`; it answers in some fifteen, and a model still
+loading holds the question for minutes; a turn refused as no member is ready, or that finds the
+gateway restarting, is asked again for 20 s at most),
 when the next is late (§7.3), or when it answers out of form, the shortlist's top entry is taken and the reason says why.
 
 **The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
