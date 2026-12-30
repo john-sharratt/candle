@@ -33,7 +33,9 @@ use crate::deck::state::{BPM_RANGE, SAMPLE_RATE};
 use crate::deck::tree::{item, roots, same_name, Item};
 use crate::rekordbox::spotify_log::Refusals;
 
-/// The least time between searches of the heap for the list or the tree.
+/// The least time from the end of one search of the heap for the list or the
+/// tree to the next. From its end, as a search itself may take longer: looks
+/// that each search make a wait of two seconds one of minutes.
 const RESEARCH: Duration = Duration::from_secs(1);
 /// The most objects of each tree item class looked for.
 const TREE_ITEMS: usize = 512;
@@ -131,7 +133,6 @@ impl LiveKeys {
         };
         let mut at = below(&self.seen.roots);
         if at.is_none() && !self.tree_searched.is_some_and(|t| t.elapsed() < RESEARCH) {
-            self.tree_searched = Some(Instant::now());
             let base = mem.base();
             let objects: Vec<usize> = self
                 .vt
@@ -140,6 +141,7 @@ impl LiveKeys {
                 .flat_map(|&rva| words(mem, (base + rva as usize) as u64, TREE_ITEMS))
                 .collect();
             self.seen.roots = roots(mem, &objects);
+            self.tree_searched = Some(Instant::now());
             at = below(&self.seen.roots);
         }
         self.seen.source = at;
@@ -180,8 +182,8 @@ impl LiveKeys {
         if recent {
             return HashMap::new();
         }
-        self.players_searched = Some(Instant::now());
         self.seen.players = players::find(&self.process, vt);
+        self.players_searched = Some(Instant::now());
         let (players, states) = &self.seen.players;
         held(&self.process, players, states).unwrap_or_default()
     }
@@ -213,8 +215,9 @@ impl LiveKeys {
         if self.searched.is_some_and(|t| t.elapsed() < RESEARCH) {
             return None;
         }
+        let f = browser::search(&self.process, &self.vt);
         self.searched = Some(Instant::now());
-        let f = browser::search(&self.process, &self.vt)?;
+        let f = f?;
         self.seen.found = Some(f);
         browser::read(&self.process, &f)
     }

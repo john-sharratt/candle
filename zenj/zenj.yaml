@@ -81,6 +81,9 @@ rekordbox:
   # mode starts, and what the deck reader's offsets are for
   # (`rekordbox::installed`, `rekordbox::binary`).
   programs: "C:/Program Files/rekordbox"
+  # Where the decks play from until a set is started from another (§6.2): a
+  # ZenJ that begins anew in the middle of the night goes on from here.
+  source: tidal
 
 midi:
   lead_ms: 8

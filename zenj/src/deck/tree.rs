@@ -27,6 +27,11 @@ const NAME: usize = 0xE0;
 const CHILDREN_MAX: usize = 4096;
 /// The deepest an item's children are read to.
 const DEPTH: usize = 12;
+/// The most items one read takes in: all of Spotify's tree and TIDAL's are
+/// some hundreds. What is found by its class's vtable may be no item any more,
+/// and words read as children lead on without end (BlackWorld, 7.3.0,
+/// 2026-12-30: one look held the browser for a quarter of an hour).
+const ITEMS_MAX: usize = 20_000;
 
 /// Whether an item's children show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,12 +243,15 @@ fn i32_at(b: &[u8], at: usize) -> i32 {
     i32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-/// The item at `at`, with its children; none when it cannot be read.
+/// The item at `at`, with its children: those that say it is their parent.
+/// None when it cannot be read, or holds more than any tree does.
 pub fn item(mem: &dyn Memory, at: usize) -> Option<Item> {
-    read(mem, at, 0)
+    let mut left = ITEMS_MAX;
+    read(mem, at, 0, &mut left).filter(|_| left > 0)
 }
 
-fn read(mem: &dyn Memory, at: usize, depth: usize) -> Option<Item> {
+fn read(mem: &dyn Memory, at: usize, depth: usize, left: &mut usize) -> Option<Item> {
+    *left = left.checked_sub(1)?;
     let vtable = mem.read_u64(at).ok()?;
     let mut b = [0u8; FIELDS_LEN];
     mem.read_into(at + FIELDS, &mut b).ok()?;
@@ -255,8 +263,9 @@ fn read(mem: &dyn Memory, at: usize, depth: usize) -> Option<Item> {
     let children = match depth < DEPTH && list != 0 {
         true => (0..count)
             .filter_map(|i| mem.read_u64(list + 8 * i).ok())
-            .filter(|&c| c != 0)
-            .filter_map(|c| read(mem, c as usize, depth + 1))
+            .filter(|&c| c != 0 && mem.read_u64(c as usize + PARENT).ok() == Some(at as u64))
+            .map_while(|c| (*left > 0).then(|| read(mem, c as usize, depth + 1, left)))
+            .flatten()
             .collect(),
         false => Vec::new(),
     };
@@ -366,6 +375,35 @@ mod tests {
             (NYE, 30, 15, 3, Openness::Default)
         );
         assert_eq!(s.children[0].openness, Openness::Closed);
+    }
+
+    /// **What is no child is not followed**: a word that leads to an item of
+    /// another parent, or back to the item itself, is none of its children.
+    #[test]
+    fn only_an_items_own_children_are_read() {
+        let mut m = image();
+        let stray = 0x3000_3000;
+        put(&mut m, stray, MADE, (LIST, 2), [0, 15, 1, 2, 2], "Stray");
+        let mut list = Vec::new();
+        for at in [stray, NYE, SPOTIFY] {
+            list.extend_from_slice(&(at as u64).to_le_bytes());
+        }
+        m.write(LIST, &list);
+        let f = [0, 45, 0xb0d, 2, 2];
+        put(&mut m, SPOTIFY, 0, (LIST, 3), f, "Spotify");
+        let s = item(&m, SPOTIFY).expect("Spotify's item");
+        let names: Vec<&str> = s.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["NYE 2027"]);
+    }
+
+    /// **A read ends whatever memory holds**: an item that is its own parent
+    /// and child many times over is no tree.
+    #[test]
+    fn an_endless_tree_is_none() {
+        let mut m = Image::at(0x1_4000_0000);
+        put(&mut m, NYE, NYE, (LIST, 64), [0, 15, 1, 2, 2], "Loop");
+        m.write(LIST, &(NYE as u64).to_le_bytes().repeat(64));
+        assert_eq!(item(&m, NYE), None);
     }
 
     fn it(name: &str, flags: u8, openness: Openness, children: Vec<Item>) -> Item {

@@ -1107,7 +1107,7 @@ ZenJ's TIDAL playlist of the same name (`tidal::decks`), made by the library's s
 next track added. Each is stocked whenever the brain chooses a track to go by it, a track with no id on that
 service found by its ISRC, and a service not signed in is said once at start and left out. Which one
 rekordbox's browser takes the next track from is the config's `rekordbox.source` (`spotify`, the
-default, or `tidal`). Writing the Spotify one needs the `playlist-modify-private` scope, so the
+default, or `tidal`, the house's), until a set is started from another. Writing the Spotify one needs the `playlist-modify-private` scope, so the
 person signs in once more after it was added (`zenj login spotify-<person>`).
 
 **A load is the browse keys and a press, confirmed by memory.** The virtual controller's browse
@@ -1172,7 +1172,10 @@ top's name, the source's while in its tree, the playlist's while in its list.
   since freed items still carry it. The fields: +20 the tree view, +28 the parent, +30 the children
   (an array of item pointers, +3C how many), +40 the top in pixels, +44 the row's
   height (15), +48 the height with open children (0 while hidden), +54 an id, +58 flags (bit 0 the
-  cursor), +5C openness (0 as made, 1 closed, 2 open), +E0 the name. The rows a tree shows are an
+  cursor), +5C openness (0 as made, 1 closed, 2 open), +E0 the name. A child is taken for one only
+  when its +28 is the item it was reached from, and a read of more than 20,000 items is no tree: words
+  followed as pointers from what is no longer an item branch without end, and one such look held the
+  browser for a quarter of an hour (7.3.0, 2026-12-30). The rows a tree shows are an
   item and, under each open item, its children; the cursor is the row flagged. The top is in pixels
   from the tree's own top, not the parent's. Some items hold none of the three openness values
   (TIDAL's own item read `577074545`). For those, the height with children decides: the children
