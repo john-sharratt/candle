@@ -225,8 +225,14 @@ const CALL_CLOSE: &str = "</tool_call>";
 /// name lives and whether the arguments are nested. Normalised here to the flat
 /// form the rest of this module works in, so nothing downstream has to know
 /// which the decode used.
+///
+/// An object holding `tool` is flat already, and a `name` in it is one of the
+/// act's own arguments (`lights_scenario` takes one).
 fn flatten(obj: serde_json::Map<String, Value>) -> serde_json::Map<String, Value> {
     let mut obj = obj;
+    if obj.contains_key("tool") {
+        return obj;
+    }
     // `{"name": "shout", "arguments": {"intent": "…"}}` — the stencil's shape.
     let Some(Value::String(name)) = obj.remove("name") else {
         return obj;
@@ -871,6 +877,23 @@ mod tests {
         assert_eq!(p.rejected, Vec::new(), "{:?}", p.rejected);
         let tools: Vec<&str> = p.acts.iter().map(|a| a.tool).collect();
         assert_eq!(tools, vec!["read", "shout"]);
+    }
+
+    /// An act's own argument called `name` is an argument in every shape, and
+    /// never taken for the act's name.
+    #[test]
+    fn an_argument_called_name_is_not_the_acts_name() {
+        for text in [
+            r#"{"tool":"lights_scenario","name":"big-drop"}"#,
+            "<tool_call>\n{\"name\": \"lights_scenario\", \"arguments\": {\"name\": \"big-drop\"}}\n</tool_call>",
+            "<tool_call>\n<function=lights_scenario>\n<parameter=name>\nbig-drop\n</parameter>\n</function>\n</tool_call>",
+        ] {
+            let p = parse(text);
+            assert_eq!(p.rejected, Vec::new(), "{text}");
+            assert_eq!(p.acts.len(), 1, "{text}");
+            assert_eq!(p.acts[0].tool, "lights_scenario", "{text}");
+            assert_eq!(p.acts[0].args["name"], "big-drop", "{text}");
+        }
     }
 
     /// A required parameter is still required in the envelope — the grammar

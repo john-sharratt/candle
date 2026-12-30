@@ -27,13 +27,20 @@ zend:
   ignore:
     - candle/docs/results/*
     - candle/docs/archived/*
+    - candle/docs/unbounded_agents_v*
+    - journals/groups/*/bots/*/archive/*
+    - journals/.diaries/*
     - candle/zend/examples/dependency_battery/*
     - candle/docs/provenance_expectations/*
     - candle/candle-examples/examples/*/*
     - candle/npc-map/maps/*/*
     - battle-cities/docs/lore/*/*
     - battle-cities/assets/*/*
+    - candle/candle-transformers/src/models/quantized_llama_tokenizer.json
     - candle/candle-transformers/src/models/*/fixtures/*.json
+    - candle/candle-nn/tests/.venv/*
+    - candle/third_party/cudarc/src/*/sys/*
+    - "*/Cargo.lock"
 
 npcd:
   mind_repo: battle-mind
