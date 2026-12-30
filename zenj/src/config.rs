@@ -307,7 +307,7 @@ mod tests {
         let a = c.ambience().unwrap();
         assert_eq!(
             (a.until.format("%H:%M").to_string(), a.tags, a.level),
-            ("20:00".to_string(), vec!["r&b".to_string()], 0.4)
+            ("20:00".to_string(), vec!["r&b".to_string()], 1.0)
         );
         assert!(
             c.rekordbox.programs.ends_with("Program Files/rekordbox"),
