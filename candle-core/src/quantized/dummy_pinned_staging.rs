@@ -37,6 +37,11 @@ impl PinnedStager {
     pub fn begin_generation(&self) -> Generation {
         Generation::noop()
     }
+
+    /// It holds no slab, so none leaves.
+    pub fn leave_vacating_ground(&self) -> bool {
+        false
+    }
 }
 
 /// No-op GPU buffer for non-CUDA builds.
