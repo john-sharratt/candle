@@ -1,7 +1,8 @@
 //! The room (§4.4): the room's sound captured ([`capture`]), each block's
-//! levels ([`levels`]), the set recorded ([`mix`], [`tape`]), how the room is taking the music ([`landing`]), and
+//! levels ([`levels`]), the set recorded ([`mix`], [`tape`]) and put on the air ([`air`]), how the room is taking the music ([`landing`]), and
 //! live music's mood as it is heard ([`listen`]).
 
+pub mod air;
 pub mod capture;
 pub mod landing;
 pub mod levels;

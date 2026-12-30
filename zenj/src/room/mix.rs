@@ -41,7 +41,7 @@ fn bad(e: impl std::fmt::Debug) -> io::Error {
 }
 
 /// A sample as 16 bits, one past full held at full.
-fn sample(x: f32) -> i32 {
+pub(super) fn sample(x: f32) -> i32 {
     (x * 32_768.0).round().clamp(-32_768.0, 32_767.0) as i32
 }
 

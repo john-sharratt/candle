@@ -33,6 +33,7 @@ impl Phase {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Kept {
     pub phase: Phase,
     /// Whether it is a rehearsal, whose clock is lost with the process.
@@ -45,7 +46,9 @@ pub struct Kept {
     pub closed: bool,
     /// The television before the set; none until it has said.
     pub tv: Option<Standing>,
-    /// The stereo before the set; none until it was taken.
+    /// Whether the stereo is switched on for it.
+    pub aloud: bool,
+    /// The stereo before it was switched on; none while it is not.
     pub stereo: Option<Before>,
 }
 
@@ -84,6 +87,7 @@ mod tests {
             rehearsal: false,
             ours: true,
             closed: false,
+            aloud: true,
             tv: Some(Standing {
                 on: true,
                 showing: Some("netflix".into()),

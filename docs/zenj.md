@@ -450,8 +450,14 @@ loses nothing; at 16 bits it is about half a GB an hour, so 14:00 to 03:00 is so
 file, pauses and all; a ZenJ begun again in the middle of one goes on in a second. The file is made
 safe on the disk every twenty seconds and plays to there if its writer is killed. Its start, its end
 and a recording that stays silent for five minutes are events. It holds what the master plays, ZenJ's
-own voice with it, and nothing of the room. It is the house's own: nothing serves it, and it is not cut
-into its songs.
+own voice with it, and nothing of the room. It is the house's own: John and Yen
+take it from the page (§14.1), nobody else can, and it is not cut into its songs.
+
+**The set is heard live** (`room::air`; John, 2026-12-31): the same capture made into MP3 at
+192 kbit/s, from the set's start to its stop, on a thread and a queue apart from the recorder's, so
+neither can hold up the other. `GET /api/listen` sends it on to whoever is signed in, fifty at most
+(some 10 Mbit/s out of the house). A listener is given the last four seconds at once, so theirs runs
+that far and a little more behind the house.
 
 Requests are a signal too: their rate, and who is making them. A "more energy" / "chill" pair of
 pads (on the FLX4 in a spare pad mode, or on the phones through the Zen chat) gives the room a
@@ -1885,10 +1891,15 @@ Room speaker". It does not answer eISCP's own discovery question (`!xECNQSTN`), 
 `MVL00`–`MVLC8`, and its display shows a step as `steps / 2 − 82`. It answered `MVL68` while it
 showed −30.0 (2026-12-03). The house's levels are −25 as a set begins and −15 at its loudest.
 
-**The decks hold the stereo while someone is connected to their terminal** (`stereo::hold`).
-npcd's decks terminal asks ZenJ on the bus topic `dj/stereo` — `take` when a mind or a person
-connects, `release` when they disconnect or connect to another terminal — answered `{ok, line}`
-as rekordbox's asks are:
+**It is off until an admin switches it on** (John, 2026-12-31), with *Turn the stereo on* on the page
+(Home and Lights, `party::run::switch_stereo`), before a set or in one. Nothing else of ZenJ's turns it on: not
+the start of a set, which then plays to *Listen live*, the lights and the TV alone. Switched off, it
+goes to standby with its input and volume as they were. The end of a set switches it off, so the next
+one begins silent again; a `zenj` begun again in the middle of a set goes on with the switch as it was.
+
+**Switched on, the decks hold it** (`stereo::hold`). npcd's decks terminal still asks ZenJ on the bus
+topic `dj/stereo` — `take` when a mind or a person connects, `release` when they disconnect — answered
+`{ok, line}`, and neither moves the switch: a `take` of a stereo switched off is refused.
 
 - **Taken**, the stereo is remembered as it stood (on or in standby, its input, its volume) and
   put on, on CD, at `stereo.start_db`, −25. The volume plan is made then, beginning at that
@@ -1900,23 +1911,20 @@ as rekordbox's asks are:
 - **Another source ends the hold.** A stereo found off CD had its source changed by a person:
   every deck that plays is stopped, the remembered volume is put back on the source they chose,
   and the decks hold the stereo no longer. A stereo put in standby ends the hold with nothing
-  moved.
+  moved. Either switches it off.
 - **Let go**, the stereo is put back as it was: its input, its volume, and standby if it was in
   standby. It is turned down before its input changes and up after, so neither input is heard louder
   than it was. One already in standby is left there.
 
 **Through a set the stereo is kept on** (`stereo::wake`). A receiver puts itself in standby after its
 hours, which on 28 December 2026 came in the middle of a set. While ZenJ has the decks and music
-plays, held or not, it is read every second, and one that has gone off is switched back on, no louder
+plays, and it is switched on, it is read every second, and one that has gone off is switched back on, no louder
 than it was. Asked this often the receiver hangs up on some of the asking before it has said its power, and it
-is asked again at once. One that was off from the start is left off, so a silent rehearsal stays silent. One that
+is asked again at once. One switched off is left off. One that
 goes off again after three wakings in ten minutes is left off too, since it may be protecting itself
-from the heat; to have it off during a set, stop the set.
+from the heat; to have it off during a set, switch it off on the page.
 
-The hold is one, whoever connects: a second connection keeps what the first remembered, and any
-connection's letting go puts the stereo back.
-
-**A set for the whole house holds it for as long as the set is on** (§14.2). It is taken at
+**A set for the whole house holds it for as long as the set is on** (§14.2), once switched on. It is taken at
 `start_db` and climbs with the night's plan; a rehearsal's stays at that level, since the hour the
 turns are written for is not the hour it is. A stereo held already keeps its volume and follows the
 new set's plan from it, and so does one a `zenj` before this one held. While the set is on it is
@@ -2040,11 +2048,12 @@ file the page is served by, for another computer of the house (§8.1).
 
 | Page | Shows |
 |---|---|
-| Home | Zen's globe on the beat, the song on air, the next and why, the count to midnight, and for an admin the set's controls |
+| Home | Zen's globe on the beat, the song on air, the next and why, the count to midnight, *Listen live* while a set is on, and for an admin the set's controls |
 | Decks | each deck's waveform under its needle, the whole song with its sections, its EQ, filter and artwork; and the mix between them (`web/mix.js`): who has the treble, the mids and the bass, the two channel faders ZenJ mixes with, the crossfader it leaves in the middle, and how many bars until the next mix |
 | Lights | the house's floor with every light in the colour its bulb is told, and the stereo's level |
 | Visuals | patterns drawn in the browser on the beat, chosen by the song and its section; each kick throws the picture forward and sends a ring out from the middle, the colours change places every bar, the hats spark, a build draws in and loses its colour, and a drop bursts |
 | Requests | the songs asked for, and the search that asks for one |
+| Recordings | the sets recorded, for the admins to download, the one being recorded as far as it has come |
 | People | who has signed in, for the admins |
 
 Each page fits the window it is shown in without scrolling, down to a phone on its side; only one with a
@@ -2054,9 +2063,9 @@ list longer than the window runs past it.
 
 | Role | Who | May |
 |---|---|---|
-| viewer | whoever signs in | look: where the lights hang, not the walls and furniture of the home they hang in |
+| viewer | whoever signs in | look, and hear the mix live: where the lights hang, not the walls and furniture of the home they hang in |
 | contributor | whom an admin lets | ask for songs, three waiting at most, and let their own go |
-| admin | `zenj.yaml` `page.admins` | work the set, vote on songs, set the lights' mode, set the stereo's volume, let any request go, say who contributes |
+| admin | `zenj.yaml` `page.admins` | work the set, vote on songs, set the lights' mode, switch the stereo on and off, set its volume, download the recordings, let any request go, say who contributes |
 
 The people are kept in `people.yaml` and the requests in `requests.json`, in `page/` under
 ZenJ's state folder, each written beside itself and renamed. A file that does not read is a fault
@@ -2109,7 +2118,7 @@ the page shows what the bulbs are told even with their wall switch off. A wish n
 seconds is let go.
 
 **The stereo's volume** is set only while the stereo is on: the volume never wakes it from standby, only
-a start does.
+the switch does.
 It goes no louder than the loudest level of the night's plan, and the plan goes on from where it
 was set, as it does from a hand's (§11.1).
 
@@ -2120,12 +2129,12 @@ To look at the page with no decks, house or gateway, over a night that is made u
 ### 14.2 The set for the whole house
 
 One start, one pause and one stop (`zenj/src/party/`), the same from the page and from `zenj_hands`.
-Only an admin on the page, or a person's yes in the chat, starts one, since it puts the stereo on.
+Only an admin on the page, or a person's yes in the chat, starts one, since it takes the TV, the lights and the decks.
 
 | | Start | Pause | Stop |
 |---|---|---|---|
 | The decks | rekordbox opened, and ZenJ given them once it sees them | stopped where they are | stopped, and rekordbox closed |
-| The stereo | on, on CD, at `start_db` (§11.1) | as it is | back as it stood |
+| The stereo | when it is switched on (§11.1), on CD at `start_db`; else left off | as it is | back as it stood |
 | The TV | on, on `tv_input` | as it is | back as it stood |
 | The lights | following the music | the house's own, by the time of day | the house's own |
 | The second machine's screens (§8.1) | up | the idle scene | closed, unless the TV went back to them |

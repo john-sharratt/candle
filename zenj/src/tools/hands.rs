@@ -99,8 +99,8 @@ fn answer(said: Result<String, String>) -> Answer {
 fn start(dj: &Dj, args: &Value) -> Answer {
     if !confirmed(args) {
         return Answer::error(
-            "starting the set puts the stereo and the TV on and needs a person at the party to \
-             say yes first: ask them, then call again with confirmed",
+            "starting the set puts the TV on and the lights to the music, and needs a person at the \
+             party to say yes first: ask them, then call again with confirmed",
         );
     }
     let named = |key: &str| args.get(key).and_then(Value::as_str);

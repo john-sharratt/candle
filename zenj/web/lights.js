@@ -3,6 +3,7 @@
 
 import { ask, el, fit, say, text } from '/files/dom.js';
 import { may } from '/files/app.js';
+import { stereo as sound } from '/files/stereo.js';
 
 const STANDS = {
   on: 'Following the music', off: 'Off', dim: 'Dim', bright: 'Bright', house: 'The house’s own',
@@ -82,6 +83,7 @@ export const lights = {
     at.sound = el('p', { class: 'why' });
     const stereo = el('section', { class: 'card' }, el('p', { class: 'eyebrow' }, 'Stereo'), at.sound);
     if (may(n, 'admin')) {
+      stereo.append(sound.show());
       at.db = el('output', { class: 'big' });
       at.volume = el('input', {
         type: 'range', min: '-80', step: '0.5', 'aria-label': 'Volume in decibels',
@@ -111,6 +113,7 @@ export const lights = {
       b.disabled = !n.lights;
       b.setAttribute('aria-pressed', String(n.lights === to));
     }
+    if (at.volume) sound.hear(n);
     const s = n.stereo;
     text(at.sound, !s ? 'Not answering' : s.on ? `On${s.input ? `, playing ${s.input}` : ''}${s.db === null ? '' : ` at ${s.db} dB`}` : 'In standby');
     if (at.volume) {

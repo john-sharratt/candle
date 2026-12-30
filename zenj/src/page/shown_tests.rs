@@ -6,7 +6,11 @@
 //! then `http://127.0.0.1:8098/`, for ten minutes. Whoever looks is its
 //! admin.
 
+use std::f64::consts::TAU;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
@@ -23,6 +27,7 @@ use effector_bridge::show::light::Light;
 use effector_bridge::show::palette::of_key;
 use effector_bridge::show::timeline::Timeline;
 use effector_bridge::show::transition::Transition;
+use rtrb::RingBuffer;
 use tokio::net::TcpListener;
 use web::auth::role::{NamedPrincipal, Principal};
 
@@ -38,10 +43,14 @@ use crate::mixer::Mixer;
 use crate::music::sound::{BeatSound, Sound};
 use crate::music::track::fixture::club;
 use crate::music::{PhraseKind, TrackId};
+use crate::room::air::{Air, Cast};
+use crate::room::tape::Tape;
 use crate::tools::fixture::dj;
 use crate::visual::playing::Playing;
 
 const BPM: f32 = 126.0;
+/// What the made-up set is heard at.
+const RATE: u32 = 48_000;
 
 fn track(id: &str, key: &str) -> Arc<Playing> {
     let mut p = club(id, BPM, key, 0.8);
@@ -236,6 +245,46 @@ async fn as_the_admin(mut req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+/// A set that is on, recorded in `mixes` and heard live: a chord that swells
+/// on every beat.
+fn put_on(mixes: PathBuf) -> Arc<Air> {
+    let (on, rate) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU32::new(RATE)));
+    let (mut to_tape, heard) = RingBuffer::new(RATE as usize);
+    let (mut to_air, aired) = RingBuffer::new(RATE as usize);
+    let (air, stop) = (Arc::new(Air::default()), Arc::new(AtomicBool::new(false)));
+    let tape = Tape {
+        dir: mixes,
+        on: on.clone(),
+        rate: rate.clone(),
+        events: Arc::default(),
+        heard,
+    };
+    let cast = Cast {
+        air: air.clone(),
+        on,
+        rate,
+        heard: aired,
+    };
+    let stops = stop.clone();
+    thread::spawn(move || tape.run(&stops));
+    thread::spawn(move || cast.run(&stop));
+    thread::spawn(move || {
+        let began = Instant::now();
+        for i in 0u64.. {
+            let t = i as f64 / f64::from(RATE);
+            let swell = 1.0 - (t * f64::from(BPM) / 60.0).fract();
+            let tone = |hz: f64| (0.2 * swell * (t * hz * TAU).sin()) as f32;
+            let _ = to_tape.push([tone(220.0), tone(277.2)]);
+            let _ = to_air.push([tone(220.0), tone(277.2)]);
+            if i % 480 == 0 {
+                let due = began + Duration::from_secs_f64(t);
+                thread::sleep(due.saturating_duration_since(Instant::now()));
+            }
+        }
+    });
+    air
+}
+
 #[tokio::test]
 #[ignore = "serves the page for ten minutes, to be looked at"]
 async fn the_page_is_shown() {
@@ -257,6 +306,8 @@ async fn the_page_is_shown() {
             track("two", "3B"),
         ])),
         stereo: None,
+        air: put_on(folder.path().join("mixes")),
+        mixes: folder.path().join("mixes"),
     };
     let page = Arc::new(Page::open(&cfg, folder.path(), parts).unwrap());
     let hit = |id: &str, title: &str, played| Hit {

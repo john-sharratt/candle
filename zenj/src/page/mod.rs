@@ -11,12 +11,13 @@
 //! | [`kept`] | a file written whole |
 //! | [`feed`] | the decks and the music, as the pages are drawn from them |
 //! | [`api`] | the routes and who each is for |
+//! | [`mixes`] | the sets recorded, to be taken away |
 //! | [`set`] | the set started, skipped on, begun again and stopped |
 //! | [`files`] | the pages, scripts and pictures themselves |
 //!
 //! **Anyone may load the page; nothing is told to somebody who has not
-//! signed in.** Everyone who has may look. A contributor asks for songs. An
-//! admin works the set, the lights and the stereo's volume, votes on songs and says who contributes,
+//! signed in.** Everyone who has may look, and hear the mix live. A contributor asks for songs. An
+//! admin works the set, the lights and the stereo's volume, votes on songs, takes the recordings away and says who contributes,
 //! and each of those is checked here, on every request.
 
 pub mod api;
@@ -24,13 +25,14 @@ pub mod asked;
 pub mod feed;
 pub mod files;
 pub mod kept;
+mod mixes;
 pub mod people;
 mod set;
 #[cfg(test)]
 mod shown_tests;
 pub mod votes;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -41,6 +43,7 @@ use web::auth::role::NamedPrincipal;
 
 use crate::deck::Snapshot;
 use crate::mixer::Mixer;
+use crate::room::air::Air;
 use crate::stereo::run::Stereo;
 use crate::tools::Dj;
 use crate::visual::playing::Playing;
@@ -71,6 +74,9 @@ pub struct Page {
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
     pub stereo: Option<Arc<Stereo>>,
+    pub air: Arc<Air>,
+    /// The folder the sets are recorded in.
+    pub mixes: PathBuf,
     people: Mutex<People>,
     requests: Mutex<Requests>,
     votes: Mutex<KeptVotes>,
@@ -87,6 +93,8 @@ pub struct Parts {
     pub mixer: Arc<ArcSwap<Mixer>>,
     pub playing: Arc<ArcSwap<Vec<Arc<Playing>>>>,
     pub stereo: Option<Arc<Stereo>>,
+    pub air: Arc<Air>,
+    pub mixes: PathBuf,
 }
 
 impl Page {
@@ -101,6 +109,8 @@ impl Page {
             mixer: parts.mixer,
             playing: parts.playing,
             stereo: parts.stereo,
+            air: parts.air,
+            mixes: parts.mixes,
             people: Mutex::new(people),
             requests: Mutex::new(requests),
             votes: Mutex::new(votes),

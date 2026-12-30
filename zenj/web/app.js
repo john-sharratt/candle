@@ -9,9 +9,11 @@ import { decks } from '/files/decks.js';
 import { lights } from '/files/lights.js';
 import { visuals } from '/files/visuals.js';
 import { requests } from '/files/requests.js';
+import { mixes } from '/files/mixes.js';
 import { people } from '/files/people.js';
 
-const VIEWS = { home, decks, lights, visuals, requests, people };
+const VIEWS = { home, decks, lights, visuals, requests, mixes, people };
+const ADMINS = ['mixes', 'people'];
 const RANK = { viewer: 0, contributor: 1, admin: 2 };
 const FRAME = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 0;
 
@@ -30,7 +32,7 @@ function route() {
   if (!night) return;
   // What follows a slash is the view's own: `#visuals/tunnel`.
   let name = location.hash.slice(1).split('/')[0];
-  if (!VIEWS[name] || (name === 'people' && !may(night, 'admin'))) name = 'home';
+  if (!VIEWS[name] || (ADMINS.includes(name) && !may(night, 'admin'))) name = 'home';
   if (on === VIEWS[name]) return;
   if (on && on.hide) on.hide();
   on = VIEWS[name];

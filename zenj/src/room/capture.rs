@@ -2,7 +2,8 @@
 //! device, which is what rekordbox plays the master through. Each callback's
 //! frames are mixed to mono and handed on, without waiting, to every reader
 //! — the room's analysis and each screen's scenes — through its own queue;
-//! the first two channels go as they are to the one that records them.
+//! the first two channels go as they are to the one that records them and
+//! the one that puts them on the air.
 //!
 //! The device can be another program's alone for a while, as it is to a ZenJ
 //! begun again beside an open rekordbox, or be pulled out and put back, so
@@ -29,8 +30,8 @@ pub type Frame = [f32; 2];
 /// The readers' queues, which outlive any one stream.
 pub struct Readers {
     pub mono: Vec<Producer<f32>>,
-    /// The one that records it.
-    pub stereo: Producer<Frame>,
+    /// The ones that record it and put it on the air.
+    pub stereo: Vec<Producer<Frame>>,
 }
 
 impl Readers {
@@ -38,9 +39,11 @@ impl Readers {
     /// loses what is to come, and never holds up the capture.
     fn take(&mut self, data: &[f32], channels: usize) {
         hand_on(&mut self.mono, mono(data, channels));
-        for f in data.chunks_exact(channels.max(1)) {
-            if self.stereo.push([f[0], f[f.len().min(2) - 1]]).is_err() {
-                break;
+        for s in &mut self.stereo {
+            for f in data.chunks_exact(channels.max(1)) {
+                if s.push([f[0], f[f.len().min(2) - 1]]).is_err() {
+                    break;
+                }
             }
         }
     }
@@ -254,6 +257,7 @@ mod tests {
     fn the_first_two_channels_are_recorded() {
         let (stereo, mut tape) = RingBuffer::new(8);
         let mono = Vec::new();
+        let stereo = vec![stereo];
         let mut r = Readers { mono, stereo };
         r.take(&[0.1, 0.2, 9.0, 9.0, 0.3, 0.4, 9.0, 9.0], 4);
         r.take(&[0.5], 1);

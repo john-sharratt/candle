@@ -1,7 +1,8 @@
 //! The set, started, paused and stopped for the whole house, and kept right
 //! while it is on.
 //!
-//! - **Started**: the stereo on, on the decks' input at the night's level; the
+//! - **Started**: the stereo on, on the decks' input at the night's level, when
+//!   an admin has switched it on for the set, and otherwise left alone; the
 //!   television on, on the second machine's input; the lights following the
 //!   music; the second machine's screens told to draw; rekordbox opened; and
 //!   ZenJ handed the decks once it sees them. How the stereo and the
@@ -89,6 +90,9 @@ pub struct Party {
     pub file: PathBuf,
     /// Whether the house is the set's: what the stereo goes by.
     pub on: Arc<AtomicBool>,
+    /// Whether an admin has switched the stereo on: until one does, a set
+    /// plays with it off.
+    pub aloud: Arc<AtomicBool>,
     /// Whether the second machine's screens are to be up.
     pub screens: Arc<AtomicBool>,
     pub kept: Mutex<Kept>,
@@ -160,11 +164,47 @@ impl Party {
         self.take_the_house();
         let party = self.clone();
         tokio::spawn(async move { party.begin(turn, how).await });
-        Ok(
-            "Starting: the stereo, the TV, the lights and rekordbox are being made ready. \
-            The first song plays in a minute or two."
-                .into(),
-        )
+        let stereo = match self.aloud() {
+            true => "the stereo, ",
+            false => "",
+        };
+        let off = match self.aloud() {
+            true => "",
+            false => " The stereo stays off until it is switched on.",
+        };
+        Ok(format!(
+            "Starting: {stereo}the TV, the lights and rekordbox are being made ready. \
+            The first song plays in a minute or two.{off}"
+        ))
+    }
+
+    pub fn aloud(&self) -> bool {
+        self.aloud.load(Ordering::SeqCst)
+    }
+
+    /// The stereo switched on for the decks, or off, a set on or not. A set's
+    /// end switches it off.
+    pub async fn switch_stereo(&self, on: bool) -> Result<String, String> {
+        let stereo = self.stereo.as_ref().ok_or("ZenJ knows no stereo.")?;
+        let phase = self.phase();
+        if phase == Phase::Stopping {
+            return Err("The house is still being put back.".into());
+        }
+        self.aloud.store(on, Ordering::SeqCst);
+        self.change(|k| k.aloud = on);
+        if on {
+            let taken = self.take_stereo().await;
+            // A set on asks it again; with none, nobody would.
+            if taken.is_err() && !phase.has_the_house() {
+                self.aloud.store(false, Ordering::SeqCst);
+                self.change(|k| k.aloud = false);
+            }
+            return taken.map(|()| "The stereo is on.".into());
+        }
+        let was = self.kept().stereo.clone();
+        stereo.off(was).await?;
+        self.change(|k| k.stereo = None);
+        Ok("The stereo is off.".into())
     }
 
     /// The decks stopped where they are, ZenJ waiting.
@@ -218,7 +258,7 @@ impl Party {
         tokio::spawn(async move { party.put_back(turn).await });
         let line = stopped.unwrap_or_else(|why| why);
         Ok(format!(
-            "{line} The lights, the stereo and the TV are going back as they were."
+            "{line} The lights, the TV and the stereo are going back as they were."
         ))
     }
 
@@ -243,7 +283,7 @@ impl Party {
     }
 
     async fn begin(&self, turn: u64, how: How) {
-        self.take_stereo().await;
+        self.sound().await;
         if let Err(why) = self.ask_lights(Lights::On) {
             self.fault(why);
         }
@@ -257,22 +297,29 @@ impl Party {
         }
     }
 
-    /// The stereo taken for the set, and how it stood kept.
-    async fn take_stereo(&self) {
-        let Some(stereo) = &self.stereo else {
-            return self.fault("ZenJ knows no stereo to play on");
-        };
-        let (rehearsal, was) = {
-            let k = self.kept();
-            (k.rehearsal, k.stereo.clone())
-        };
-        match stereo.aloud(rehearsal, was).await {
-            Ok(line) => tracing::info!("party: {line}"),
-            Err(why) => self.fault(format!("the stereo is not on: {why}")),
+    /// The stereo taken for the set when it is switched on.
+    async fn sound(&self) {
+        if !self.aloud() {
+            return;
         }
+        if let Err(why) = self.take_stereo().await {
+            self.fault(format!("the stereo is not on: {why}"));
+        }
+    }
+
+    /// The stereo taken, and how it stood kept. With no set on it stays at the
+    /// level it begins at.
+    async fn take_stereo(&self) -> Result<(), String> {
+        let stereo = self.stereo.as_ref().ok_or("ZenJ knows no stereo.")?;
+        let (level, was) = {
+            let k = self.kept();
+            (k.rehearsal || !k.phase.has_the_house(), k.stereo.clone())
+        };
+        let taken = stereo.aloud(level, was).await;
         if let Some(before) = stereo.before().await {
             self.change(|k| k.stereo = Some(before));
         }
+        taken.map(|line| tracing::info!("party: {line}"))
     }
 
     /// rekordbox opened, and ZenJ handed the decks once it sees them.
@@ -322,7 +369,8 @@ impl Party {
             Some(before) => self.tv.want(before),
             None => self.tv.watch(false),
         }
-        if let Some(stereo) = &self.stereo {
+        let sounded = self.aloud.swap(false, Ordering::SeqCst) || was.stereo.is_some();
+        if let Some(stereo) = self.stereo.as_ref().filter(|_| sounded) {
             if let Err(why) = stereo.let_go(was.stereo).await {
                 self.fault(format!("the stereo was not put back: {why}"));
             }
@@ -378,7 +426,7 @@ impl Party {
             }
             Phase::Starting | Phase::On => {
                 self.take_the_house();
-                self.take_stereo().await;
+                self.sound().await;
                 if rehearsal {
                     // Its clock went with the process: the decks are a
                     // person's until one says.
@@ -403,6 +451,8 @@ impl Party {
         let mut tv_right: Option<Instant> = Some(Instant::now());
         loop {
             sleep(LOOK).await;
+            // Put in standby by hand, with no set on, it is switched off.
+            self.change(|k| k.aloud = self.aloud());
             if !self.phase().has_the_house() {
                 tv_right = Some(Instant::now());
                 continue;
@@ -421,9 +471,10 @@ impl Party {
                 self.fault("the TV is not on ZenJ's screen: switch it on with its remote");
             }
             if let Some(stereo) = &self.stereo {
-                if stereo_tried.elapsed() >= STEREO_AGAIN && stereo.before().await.is_none() {
+                let due = self.aloud() && stereo_tried.elapsed() >= STEREO_AGAIN;
+                if due && stereo.before().await.is_none() {
                     stereo_tried = Instant::now();
-                    self.take_stereo().await;
+                    self.sound().await;
                 }
             }
         }
@@ -585,6 +636,22 @@ mod tests {
             ..Kept::default()
         };
         assert_eq!(Kept::load(&p.file), over);
+    }
+
+    /// **A set plays with the stereo off until it is switched on**, and one
+    /// that cannot be switched on is not left waiting to be.
+    #[tokio::test]
+    async fn the_stereo_is_off_until_it_is_switched_on() {
+        let (p, _asks, _commands) = fixture::party();
+        assert!(!p.aloud());
+        let said = p.start(How::default()).unwrap();
+        assert!(said.starts_with("Starting: the TV, the lights"), "{said}");
+        assert!(said.ends_with("The stereo stays off until it is switched on."));
+        assert_eq!(
+            p.switch_stereo(true).await,
+            Err("ZenJ knows no stereo.".into())
+        );
+        assert!(!p.aloud() && !p.kept().aloud);
     }
 
     /// **Only what plays is paused, and only what is paused goes on.**

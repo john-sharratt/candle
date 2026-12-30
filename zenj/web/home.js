@@ -2,6 +2,7 @@
 // midnight.
 
 import { artwork, ask, clock, el, fit, safeArt, say, text } from '/files/dom.js';
+import { listen } from '/files/listen.js';
 import { controls } from '/files/set.js';
 
 const HANDS = { zenj: 'ZenJ is mixing', assist: 'ZenJ is helping', human: 'A human is mixing' };
@@ -64,7 +65,8 @@ export const home = {
         el('div', { class: 'song' }, at.art, el('div', {}, at.title, at.artist),
           el('div', { class: 'thumbs' }, ...Object.values(at.thumbs))),
         el('div', { class: 'progress' }, at.done),
-        el('div', { class: 'times' }, at.time, at.left)),
+        el('div', { class: 'times' }, at.time, at.left),
+        listen.show()),
       at.controls,
       el('div', { class: 'pair' }, at.next,
         el('section', { class: 'card' }, el('p', { class: 'eyebrow' }, 'The night'), at.midnight, at.banner)),
@@ -80,6 +82,7 @@ export const home = {
     const art = safeArt(d && d.artwork);
     if (at.art.getAttribute('src') !== art) at.art.setAttribute('src', art);
     const song = d ? d.song : null;
+    listen.hear(n, d);
     at.vote = { song, given: (n.votes || {})[song] || null };
     for (const [thumb, b] of Object.entries(at.thumbs)) {
       b.hidden = song === null;

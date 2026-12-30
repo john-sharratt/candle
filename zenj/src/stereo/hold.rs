@@ -53,6 +53,11 @@ impl Before {
         }
     }
 
+    /// So, but in standby.
+    pub fn in_standby(self) -> Before {
+        Before { on: false, ..self }
+    }
+
     /// The moves that put the stereo back so, it saying `s` now: turned down
     /// before its input is changed and up after, so that no input is heard
     /// louder than either. One in standby is left there.
@@ -240,6 +245,28 @@ impl Hold {
 
 #[cfg(test)]
 mod tests {
+    /// **Switched off, it is in standby however it stood**, with its own input
+    /// and volume back for whoever turns it on next.
+    #[test]
+    fn switched_off_it_is_in_standby() {
+        let radio = Before {
+            on: true,
+            input: Some("02".into()),
+            volume: Some(Level(80)),
+        };
+        let loud = Status {
+            on: Some(true),
+            volume: Some(Level(120)),
+            ..Status::default()
+        };
+        let moves = [
+            Move::Volume(Level(80)),
+            Move::Input("02".into()),
+            Move::PowerOff,
+        ];
+        assert_eq!(radio.in_standby().back(&loud), moves);
+    }
+
     use super::*;
     use crate::stereo::plan::tests::{at, taken};
 

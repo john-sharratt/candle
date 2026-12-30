@@ -2,6 +2,7 @@
 // stands is shown. What cannot be taken back is asked about first.
 
 import { ask, el, say, text } from '/files/dom.js';
+import { stereo } from '/files/stereo.js';
 
 let waiting = false;
 let at = null;
@@ -39,12 +40,15 @@ function source() {
     el('option', { value: 'tidal' }, 'TIDAL'), el('option', { value: 'spotify' }, 'Spotify')));
 }
 
-const HOUSE = 'The stereo and the TV come on, the lights follow the music and rekordbox opens: this will be heard. Stop puts everything back.';
+function house() {
+  const heard = night.aloud ? 'The stereo is on: this will be heard.' : 'The stereo stays off: hear it with Listen live, or switch the stereo on.';
+  return `The TV comes on, the lights follow the music and rekordbox opens. ${heard} Stop puts everything back.`;
+}
 
 const BUTTONS = {
   open: ['Open rekordbox', () => press({ do: 'open' })],
-  start: ['Start ZenJ', () => sure('Start the set?', `ZenJ plays the real night. ${HOUSE}`, 'Start', { do: 'start' }, source()), 'button'],
-  rehearse: ['Rehearse…', () => sure('Rehearse the night?', `ZenJ plays the night from the time you pick, as if it were New Year’s Eve. ${HOUSE}`, 'Rehearse', { do: 'rehearse' },
+  start: ['Start ZenJ', () => sure('Start the set?', `ZenJ plays the real night. ${house()}`, 'Start', { do: 'start' }, source()), 'button'],
+  rehearse: ['Rehearse…', () => sure('Rehearse the night?', `ZenJ plays the night from the time you pick, as if it were New Year’s Eve. ${house()}`, 'Rehearse', { do: 'rehearse' },
     el('label', {}, 'From', el('input', { type: 'time', name: 'from', value: '20:00', required: true })), source())],
   resume: ['Play on', () => press({ do: 'resume' }), 'button'],
   pause: ['Pause', () => press({ do: 'pause' })],
@@ -53,11 +57,11 @@ const BUTTONS = {
   back: ['Give back to ZenJ', () => press({ do: 'back' }), 'button'],
   lend: ['Take over', () => press({ do: 'lend' })],
   again: ['Restart set', () => sure('Restart the set?', 'Everything counts as not played yet. This song plays on, and mixes into the new first one.', 'Restart', { do: 'again' })],
-  stop: ['Stop', () => sure('Stop the set?', 'Both decks stop at once. The lights, the stereo and the TV go back as they were, and rekordbox closes.', 'Stop', { do: 'stop' }), 'stop'],
+  stop: ['Stop', () => sure('Stop the set?', 'Both decks stop at once. The lights, the TV and the stereo go back as they were, and rekordbox closes.', 'Stop', { do: 'stop' }), 'stop'],
 };
 
 const BUSY = {
-  starting: 'Starting: the stereo, the TV, the lights and rekordbox are being made ready.',
+  starting: 'Starting: the TV, the lights and rekordbox are being made ready.',
   stopping: 'Putting the house back as it was.',
 };
 
@@ -100,10 +104,11 @@ export const controls = {
     at = { buttons, busy: el('p', { class: 'why', role: 'status' }) };
     return el('section', { class: 'card controls' },
       el('p', { class: 'eyebrow' }, 'The set'),
-      el('div', { class: 'row' }, ...Object.values(buttons)), at.busy);
+      el('div', { class: 'row' }, ...Object.values(buttons), stereo.show()), at.busy);
   },
   hear(n) {
     night = n;
     draw();
+    stereo.hear(n);
   },
 };

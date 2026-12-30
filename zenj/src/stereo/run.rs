@@ -1,9 +1,9 @@
 //! The stereo found on the network by its model — the UPnP description it
 //! serves, found by SSDP, so a new address from the router is followed — and
-//! held for the decks ([`super::hold`]): taken when someone connects to the
-//! decks' terminal, checked every [`EVERY`], let go when they disconnect;
-//! and, held or not, looked at every [`GLANCE`] while a set plays, so that one
-//! that goes off is switched back on ([`super::wake`]). While a set for the
+//! held for the decks ([`super::hold`]) for as long as an admin has it switched
+//! on ([`crate::party`]), checked every [`EVERY`], and looked at every
+//! [`GLANCE`] while a set plays, so that one that goes off by itself is
+//! switched back on ([`super::wake`]). Switched off, nothing turns it on. While a set for the
 //! whole house is on ([`crate::party`]) it is the set's until that is
 //! stopped: put back on the decks' input too, and let go by nothing else.
 //! Each move is made and the stereo read again after it. What it last said
@@ -177,6 +177,8 @@ pub struct Stereo {
     said: Arc<ArcSwap<Option<String>>>,
     /// Whether a set for the whole house is on.
     party: Arc<AtomicBool>,
+    /// Whether it is switched on for the decks.
+    aloud: Arc<AtomicBool>,
     /// As last read; none while it does not answer.
     sound: ArcSwap<Option<Sound>>,
     held: Mutex<Held>,
@@ -189,6 +191,7 @@ impl Stereo {
         commands: Sender<Command>,
         said: Arc<ArcSwap<Option<String>>>,
         party: Arc<AtomicBool>,
+        aloud: Arc<AtomicBool>,
     ) -> Result<Stereo, String> {
         let (code, shown) = cfg.input()?;
         cfg.plan()?;
@@ -200,6 +203,7 @@ impl Stereo {
             commands,
             said,
             party,
+            aloud,
             sound: ArcSwap::from_pointee(None),
             held: Mutex::new(Held {
                 at: None,
@@ -208,20 +212,24 @@ impl Stereo {
         })
     }
 
-    /// Answer `ask`: the stereo's line after it, or why it could not be. A
-    /// rehearsal is not for the room, so while one is under way the stereo is
-    /// never taken.
+    /// Answer `ask`: the stereo's line after it, or why it could not be.
+    /// Switched off, it is nobody's to take; on, nobody's to let go. A
+    /// rehearsal is not for the room, so while one is under way it is never
+    /// taken.
     pub async fn ask(&self, ask: Ask) -> Result<String, String> {
         match ask {
             Ask::Take if clock::rehearsal().is_some() => {
                 Err("ZenJ is rehearsing: the stereo is left as it is".into())
             }
+            Ask::Take if !self.switched_on() => {
+                Err("The stereo is off until it is switched on on ZenJ's page.".into())
+            }
             Ask::Take => {
                 let mut held = self.held.lock().await;
                 self.take(&mut held, |_| self.cfg.plan()).await
             }
-            Ask::Release if self.party() => {
-                Ok("A set is on: the stereo goes back when it is stopped.".into())
+            Ask::Release if self.switched_on() => {
+                Ok("The stereo stays on until it is switched off on ZenJ's page.".into())
             }
             Ask::Release => self.let_go(None).await,
         }
@@ -229,6 +237,10 @@ impl Stereo {
 
     fn party(&self) -> bool {
         self.party.load(Ordering::SeqCst)
+    }
+
+    fn switched_on(&self) -> bool {
+        self.aloud.load(Ordering::SeqCst)
     }
 
     /// How it stood before the decks took it; none while they do not hold it.
@@ -301,7 +313,7 @@ impl Stereo {
         let mut checked: Option<Instant> = None;
         loop {
             tick.tick().await;
-            let set = self.party() || in_a_set(&self.live.load());
+            let set = self.switched_on() && (self.party() || in_a_set(&self.live.load()));
             let glanced = self.glance(&mut watch, set).await;
             let due = checked.is_none_or(|t| t.elapsed() >= EVERY);
             let line = match glanced {
@@ -324,6 +336,10 @@ impl Stereo {
             return Ok(None);
         }
         let mut held = self.held.lock().await;
+        if !self.switched_on() {
+            // Switched off while this look waited its turn.
+            return Ok(None);
+        }
         let r = self.receiver(&mut held).await?;
         let s = self.read(&r, &mut held).await?;
         let ours = held.hold.as_ref().filter(|_| self.party());
@@ -487,6 +503,21 @@ impl Stereo {
         Ok(line)
     }
 
+    /// Put in standby, its input and its volume as they stood before the
+    /// decks took it: as their hold remembers, or as `was`.
+    pub async fn off(&self, was: Option<Before>) -> Result<String, String> {
+        let mut held = self.held.lock().await;
+        let r = self.receiver(&mut held).await?;
+        let s = self.read(&r, &mut held).await?;
+        let hold = held.hold.take().map(|h| h.before().clone());
+        let before = hold.or(was).unwrap_or_else(|| Before::of(&s));
+        let moves = before.in_standby().back(&s);
+        let s = self.moves(&r, &mut held, s, &moves).await?;
+        let line = self.line(&s, None);
+        self.said.store(Arc::new(Some(line.clone())));
+        Ok(line)
+    }
+
     async fn check(&self) -> Result<String, String> {
         let mut held = self.held.lock().await;
         let r = self.receiver(&mut held).await?;
@@ -507,6 +538,7 @@ impl Stereo {
             }
             Check::Ended(moves, why) => {
                 held.hold = None;
+                self.aloud.store(false, Ordering::SeqCst);
                 tracing::info!("the decks let go of the stereo: {why}");
                 let s = self.moves(&r, &mut held, s, &moves).await?;
                 Ok(format!(

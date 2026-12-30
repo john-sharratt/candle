@@ -10,13 +10,16 @@
 //! | `GET /api/floor` | a viewer | where the lights hang; the walls and furniture for a contributor |
 //! | `GET /api/decks/:n/wave` | a viewer | the waveform of the song on a deck |
 //! | `GET /api/app` | a viewer | ZenJ itself, for another computer of the house (§14.1) |
+//! | `GET /api/listen` | a viewer | the mix as it plays, as MP3, while a set is on |
 //! | `GET /api/songs?q=` | a contributor | the songs that may be asked for |
 //! | `POST /api/requests` | a contributor | ask for one, by its id |
 //! | `DELETE /api/requests/:id` | whoever asked, or an admin | let one go |
 //! | `POST /api/set` | an admin | the set worked (`page::set`) |
 //! | `POST /api/votes` | an admin | a thumbs up or down on a song on a deck, or neither |
 //! | `POST /api/lights` | an admin | the lights off, dim, bright, or following the music |
-//! | `POST /api/stereo` | an admin | the stereo's volume |
+//! | `POST /api/stereo` | an admin | the stereo switched on or off, or its volume |
+//! | `GET /api/mixes` | an admin | the sets recorded |
+//! | `GET /api/mixes/:name` | an admin | one of them, as far as it has come |
 //! | `GET`, `POST /api/people` | an admin | who has signed in, and who contributes |
 //!
 //! Every write is JSON or a `DELETE`, which no other site's page can send
@@ -27,9 +30,10 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Path, Query, State};
-use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
-use axum::http::{HeaderMap, StatusCode};
+use axum::body::Body;
+use axum::extract::{Path, Query, Request, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -48,13 +52,15 @@ use web::auth::session::Identity;
 use super::asked::Came;
 use super::people::{key, Role};
 use super::set::Set;
-use super::{feed, files, held, Page};
+use super::mixes::NOWHERE;
+use super::{feed, files, held, mixes, Page};
 use super::{PAGE_FILES, PAGE_PATH};
 use crate::brain::run::{Ask, Hit};
 use crate::brain::votes::{Vote, Voted, Votes};
 use crate::clock;
 use crate::control::Knob;
 use crate::music::TrackId;
+use crate::room::air::Off;
 
 /// How often the night is told.
 const TOLD: Duration = Duration::from_millis(500);
@@ -170,6 +176,8 @@ impl Page {
             "requests": requests.collect::<Vec<Value>>(),
             "stereo": stereo,
             "lights": self.dj.house.stands(Instant::now()),
+            "listen": self.air.on(),
+            "aloud": self.dj.party.aloud(),
             "music": feed::music(&snap, &mixer, &self.playing.load()),
         })
     }
@@ -280,6 +288,51 @@ async fn app(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Respon
     Ok((head, bytes).into_response())
 }
 
+/// The mix as it plays, for as long as they listen or the set lasts.
+async fn listen(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
+    page.caller(&headers, Role::Viewer)?;
+    let hears = page.air.listen().map_err(|off| match off {
+        Off::Quiet => refused("No set is on."),
+        Off::Full => {
+            let said = "As many people as can are listening already.";
+            No(StatusCode::SERVICE_UNAVAILABLE, said.into())
+        }
+    })?;
+    let mix = unfold(hears, |mut hears| async move {
+        let piece = hears.next().await?;
+        Some((Ok::<_, Infallible>(piece), hears))
+    });
+    let head = [
+        (CONTENT_TYPE, HeaderValue::from_static("audio/mpeg")),
+        (CACHE_CONTROL, NOWHERE),
+    ];
+    Ok((head, Body::from_stream(mix)).into_response())
+}
+
+/// The recordings, and which one is being written: the newest, during a set.
+async fn recorded(State(page): State<Arc<Page>>, headers: HeaderMap) -> Said {
+    page.caller(&headers, Role::Admin)?;
+    let on = page.air.on();
+    let all = mixes::all(&page.mixes).into_iter().enumerate();
+    let all = all.map(|(i, r)| {
+        let recording = on && i == 0;
+        json!({"name": r.name, "bytes": r.bytes, "recording": recording})
+    });
+    Ok(Json(all.collect()))
+}
+
+async fn taken(
+    State(page): State<Arc<Page>>,
+    Path(name): Path<String>,
+    req: Request,
+) -> Result<Response, No> {
+    let (p, _) = page.caller(req.headers(), Role::Admin)?;
+    let gone = || No(StatusCode::NOT_FOUND, "There is no such recording.".into());
+    let file = mixes::file(&page.mixes, &name).ok_or_else(gone)?;
+    tracing::info!("page: {} takes {name}", first_name(&p.name));
+    Ok(mixes::send(&file, req).await)
+}
+
 async fn songs(
     State(page): State<Arc<Page>>,
     Query(q): Query<HashMap<String, String>>,
@@ -386,17 +439,27 @@ async fn lights(State(page): State<Arc<Page>>, headers: HeaderMap, Json(s): Json
     Ok(Json(json!({})))
 }
 
+/// What is asked of the stereo: `{"on": true}` or `{"db": -30}`.
 #[derive(Deserialize)]
-struct Volume {
-    db: f32,
+#[serde(rename_all = "snake_case")]
+enum Aloud {
+    On(bool),
+    Db(f32),
 }
 
-async fn stereo(State(page): State<Arc<Page>>, headers: HeaderMap, Json(v): Json<Volume>) -> Said {
+async fn stereo(State(page): State<Arc<Page>>, headers: HeaderMap, Json(a): Json<Aloud>) -> Said {
     page.caller(&headers, Role::Admin)?;
+    let db = match a {
+        Aloud::On(on) => {
+            let said = page.dj.party.switch_stereo(on).await.map_err(refused)?;
+            return Ok(Json(json!({"said": said})));
+        }
+        Aloud::Db(db) => db,
+    };
     let Some(stereo) = &page.stereo else {
         return Err(refused("ZenJ knows no stereo."));
     };
-    let sound = stereo.set_volume(v.db).await.map_err(refused)?;
+    let sound = stereo.set_volume(db).await.map_err(refused)?;
     Ok(Json(json!(sound)))
 }
 
@@ -434,6 +497,9 @@ pub fn router(page: Arc<Page>) -> Router {
         .route("/api/floor", get(floor))
         .route("/api/decks/:n/wave", get(wave))
         .route("/api/app", get(app))
+        .route("/api/listen", get(listen))
+        .route("/api/mixes", get(recorded))
+        .route("/api/mixes/:name", get(taken))
         .route("/api/songs", get(songs))
         .route("/api/requests", post(request))
         .route("/api/requests/:id", delete(withdraw))
@@ -447,8 +513,7 @@ pub fn router(page: Arc<Page>) -> Router {
 #[cfg(test)]
 pub(super) mod tests {
     use arc_swap::ArcSwap;
-    use axum::body::{to_bytes, Body};
-    use axum::http::Request;
+    use axum::body::to_bytes;
     use effector_bridge::show::floor::{Hung, Outline};
     use tempfile::TempDir;
     use tokio::sync::mpsc::Receiver;
@@ -474,6 +539,8 @@ pub(super) mod tests {
             mixer: Arc::default(),
             playing: Arc::default(),
             stereo: None,
+            air: Arc::default(),
+            mixes: folder.path().join("mixes"),
         };
         let page = Page::open(&cfg, folder.path(), parts).unwrap();
         (Arc::new(page), folder, asks)
@@ -537,6 +604,9 @@ pub(super) mod tests {
             ("GET", "/api/floor", json!({}), [401, 200, 200, 200]),
             ("GET", "/api/app", json!({}), [401, 200, 200, 200]),
             ("GET", "/api/decks/1/wave", json!({}), [401, 200, 200, 200]),
+            ("GET", "/api/listen", json!({}), [401, 409, 409, 409]),
+            ("GET", "/api/mixes", json!({}), [401, 403, 403, 200]),
+            ("GET", "/api/mixes/x.flac", json!({}), [401, 403, 403, 404]),
             ("GET", "/api/songs?q=x", json!({}), [401, 403, 200, 200]),
             (
                 "POST",
@@ -557,6 +627,12 @@ pub(super) mod tests {
                 "POST",
                 "/api/stereo",
                 json!({"db": -30.0}),
+                [401, 403, 403, 409],
+            ),
+            (
+                "POST",
+                "/api/stereo",
+                json!({"on": true}),
                 [401, 403, 403, 409],
             ),
             ("GET", "/api/people", json!({}), [401, 403, 403, 200]),

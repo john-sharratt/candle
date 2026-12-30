@@ -119,6 +119,7 @@ main.home > .stage {
 .progress i { display: block; height: 100%; background: var(--accent); transition: width .5s linear; }
 .times { display: flex; justify-content: space-between; margin-top: 6px; font-size: .82rem; color: var(--faint); font-variant-numeric: tabular-nums; }
 .next b { display: block; font-size: 1.2rem; margin-top: 6px; }
+.listen { display: block; margin: 10px auto 0; }
 .next span { color: var(--soft); }
 .next .why {
   margin-top: 6px;
@@ -216,7 +217,7 @@ main.visuals:fullscreen .over select, main.visuals:fullscreen .over button { opa
 main.visuals:fullscreen .over:hover select, main.visuals:fullscreen .over:hover button, main.visuals:fullscreen .over:focus-within * { opacity: 1; }
 
 /* Requests and people */
-main.requests, main.people { --wide: 680px; display: grid; align-content: start; gap: 16px; }
+main.requests, main.mixes, main.people { --wide: 680px; display: grid; align-content: start; gap: 16px; }
 input[type="search"] {
   width: 100%; margin-top: 12px; padding: 13px 18px; font: inherit; color: var(--ink);
   background: rgba(0, 0, 0, .35); border: 1px solid var(--line); border-radius: 99px;

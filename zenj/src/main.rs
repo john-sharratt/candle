@@ -159,6 +159,7 @@ use zenj::rgb;
 use zenj::rgb::glow::Glow;
 use zenj::rgb::keeper::light;
 use zenj::rgb::rehearse::rehearse;
+use zenj::room::air::{Air, Cast};
 use zenj::room::capture::{self, Capture, Readers};
 use zenj::room::tape::{self, Tape};
 use zenj::room::{Analyser, Listener, Room, BLOCK};
@@ -2361,7 +2362,9 @@ fn night(config: Config) -> anyhow::Result<()> {
         mono.push(tx);
         screen_pcm.push(rx);
     }
-    let (stereo, master) = RingBuffer::new(tape::QUEUE);
+    let (to_tape, master) = RingBuffer::new(tape::QUEUE);
+    let (to_air, aired) = RingBuffer::new(tape::QUEUE);
+    let stereo = vec![to_tape, to_air];
     let readers = Readers { mono, stereo };
     let master_rate = Arc::new(AtomicU32::new(0));
     let rate = capture::rate(&config.audio_device).unwrap_or(48_000);
@@ -2393,9 +2396,9 @@ fn night(config: Config) -> anyhow::Result<()> {
     // The set recorded, for as long as the house is its.
     {
         let tape = Tape {
-            dir: config.state.join("mixes"),
+            dir: config.state.join(MIXES),
             on: party_on.clone(),
-            rate: master_rate,
+            rate: master_rate.clone(),
             events: events.clone(),
             heard: master,
         };
@@ -2403,6 +2406,20 @@ fn night(config: Config) -> anyhow::Result<()> {
         thread::Builder::new()
             .name("zenj-tape".into())
             .spawn(move || tape.run(&stop))?;
+    }
+    // And heard live on the page.
+    let air = Arc::new(Air::default());
+    {
+        let cast = Cast {
+            air: air.clone(),
+            on: party_on.clone(),
+            rate: master_rate,
+            heard: aired,
+        };
+        let stop = stop.clone();
+        thread::Builder::new()
+            .name("zenj-air".into())
+            .spawn(move || cast.run(&stop))?;
     }
     // Live music's mood as the room hears it, for the house's lights to
     // follow when no deck is on air (`docs/house_lights.md` §6.9).
@@ -2493,6 +2510,7 @@ fn night(config: Config) -> anyhow::Result<()> {
                     chains,
                     kept,
                     party_on,
+                    air,
                 )) {
                     tracing::error!("zenj: {e:#}");
                 }
@@ -2538,6 +2556,8 @@ fn night(config: Config) -> anyhow::Result<()> {
 
 /// The file in ZenJ's data folder a set is kept in.
 const SET: &str = "set.json";
+/// The folder there the sets are recorded in.
+const MIXES: &str = "mixes";
 
 #[allow(clippy::too_many_arguments)]
 async fn serve(
@@ -2560,6 +2580,7 @@ async fn serve(
     chains: Vec<DeckChains>,
     kept: SetKept,
     party_on: Arc<AtomicBool>,
+    air: Arc<Air>,
 ) -> anyhow::Result<()> {
     // What the DJ's hands do, for the house's lights: the decks and the
     // mixer watched every 10 ms, each change waiting for the lights to take
@@ -2693,12 +2714,15 @@ async fn serve(
     // The countdown and the midnight drop go by the true time.
     ntp::keep();
     let party_commands = commands.clone();
+    // Off, but for a set gone on with that had it on.
+    let aloud = Arc::new(AtomicBool::new(kept.aloud && kept.phase.has_the_house()));
     let stereo = match Stereo::new(
         config.stereo.clone(),
         live.clone(),
         commands.clone(),
         stereo_said.clone(),
         party_on.clone(),
+        aloud.clone(),
     ) {
         Ok(s) => {
             let s = Arc::new(s);
@@ -2897,6 +2921,7 @@ async fn serve(
         hours,
         file: config.state.join(SET),
         on: party_on,
+        aloud,
         screens: Arc::new(AtomicBool::new(!kept.closed)),
         kept: Mutex::new(kept),
         turn: AtomicU64::new(0),
@@ -2952,6 +2977,8 @@ async fn serve(
         mixer,
         playing,
         stereo,
+        air,
+        mixes: config.state.join(MIXES),
     };
     // A page that cannot open its files costs the page and never the night.
     let page = match Page::open(&config.page, &config.state.join("page"), parts) {
