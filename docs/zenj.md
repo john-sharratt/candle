@@ -234,7 +234,8 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    its tree, a search is typed into the field over `Search Tracks`, and the row chosen is added by
    Track → Add To Playlist → Tidal → the playlist (`screen::drive::menu`; BlackWorld, 7.2.20,
    2026-12-25). The songs are Spotify's rows of the playlist, whose titles name their versions, with
-   the lengths studied of them. Each is searched for as an extended cut, then as titled, then by its
+   the lengths studied of them; as last read into the inventory where the playlist's place in the tree
+   is not found, as none of Spotify's is in rekordbox 7.3.0 (BlackWorld, 2026-12-31). Each is searched for as an extended cut, then as titled, then by its
    bare title, and `library::versions` chooses among the results, by the title, the artist, the
    length and the tempo rekordbox's list shows: **a longer cut of the same mix** when there is one,
    20 s longer or more, at the same tempo and under 12 min; else the same recording, within 3 s;

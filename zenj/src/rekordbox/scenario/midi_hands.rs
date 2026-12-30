@@ -897,6 +897,25 @@ impl<K: Keys> MidiHands<K> {
         self.grown(source, playlist, rows, &|_| false)
     }
 
+    /// Every row of `source`'s `playlist` ([`MidiHands::every_row`]), or as
+    /// last read and when (`Listing::read_ms`) where its place in the tree is
+    /// not found: rekordbox 7.3.0 holds no tree of Spotify's that its items'
+    /// classes find (BlackWorld, 2026-12-31).
+    pub fn rows_known(
+        &mut self,
+        source: Source,
+        playlist: &str,
+    ) -> Result<(Vec<Row>, Option<u64>), Fault> {
+        match self.every_row(source, playlist) {
+            Ok(rows) => Ok((rows, None)),
+            Err(f @ Fault::NotFound(_)) => match self.inventory().kept(source, playlist) {
+                Some(l) => Ok((l.rows.clone(), Some(l.read_ms))),
+                None => Err(f),
+            },
+            Err(f) => Err(f),
+        }
+    }
+
     /// The rows of `source`'s `playlist`, open and showing `rows`, as they
     /// come in: until `enough` of them, or until no page follows the last
     /// within [`PAGE_MS`].
@@ -1559,6 +1578,22 @@ mod tests {
         );
         assert_eq!(deck(&h, 1), Some("Love Without Tragedy"));
         assert_eq!(h.keys.pressed[before..], [Button::Load(1)]);
+    }
+
+    /// **A playlist whose place in the tree is not found is known as last
+    /// read**, and when that was; one never read is not known at all.
+    #[test]
+    fn a_playlist_not_in_the_tree_is_known_as_last_read() {
+        let mut h = hands();
+        let rows = vec![row("Voices", "Anyma")];
+        h.inventory()
+            .read(Source::Spotify, "Not There", rows.clone(), 7);
+        assert_eq!(
+            h.rows_known(Source::Spotify, "Not There"),
+            Ok((rows, Some(7)))
+        );
+        let never = h.rows_known(Source::Spotify, "Never Read").unwrap_err();
+        assert!(matches!(never, Fault::NotFound(_)), "{never}");
     }
 
     /// **A survey reads every playlist of both a source's tabs into the

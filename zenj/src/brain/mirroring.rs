@@ -68,10 +68,17 @@ impl Ground for MirrorDesk {
         let known = known(studied::load(&self.kb)?);
         // Read whole now: the inventory's may be a part of it, kept as a load
         // from it found its song among the first pages.
-        let rows = self.worker.run(WHO, |h| {
-            h.every_row(Source::Spotify, &self.playlist)
+        let (rows, kept) = self.worker.run(WHO, |h| {
+            h.rows_known(Source::Spotify, &self.playlist)
                 .map_err(|f| f.to_string())
         })?;
+        if kept.is_some() {
+            self.say(format!(
+                "{} is not in the tree on Spotify, so its {} songs are as last read",
+                self.playlist,
+                rows.len()
+            ));
+        }
         let mut unknown = Vec::new();
         let mut seen = HashSet::new();
         let mut ours = Vec::new();

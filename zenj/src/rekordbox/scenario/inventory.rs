@@ -138,6 +138,13 @@ impl Inventory {
         lists.insert(name, Listing { rows, read_ms });
     }
 
+    /// `source`'s `playlist` as last read; none when it never was, or empty.
+    pub fn kept(&self, source: Source, playlist: &str) -> Option<&Listing> {
+        let lists = self.lists.get(source.name())?;
+        let (_, l) = lists.iter().find(|(k, _)| same_name(k, playlist))?;
+        Some(l).filter(|l| !l.rows.is_empty())
+    }
+
     /// Every row, with its target: by source, playlist, then row.
     fn rows(&self) -> impl Iterator<Item = Found> + '_ {
         self.lists.iter().flat_map(|(source, lists)| {
@@ -288,6 +295,8 @@ mod tests {
             found,
             ["Spotify/NYE 2027/The Pact", "TIDAL/NYE Next/Voices"]
         );
+        let kept = |p: &str| inv.kept(Source::Spotify, p).map(|l| l.rows.len());
+        assert_eq!([kept("NYE 2027 "), kept("NYE Next")], [Some(1), None]);
         assert_eq!(inv.find("pact anyma").len(), 1);
         assert!(inv.find("rihanna").is_empty());
         let at = inv.locate("Voices", &["Anyma".into()]);
