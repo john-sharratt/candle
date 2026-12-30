@@ -17,6 +17,7 @@
 //! | [`channel`] | when the deck on air is not heard |
 //! | [`lent`] | when the decks a person touched go back to ZenJ |
 //! | [`settle`] | the mixer eased from a person's to ZenJ's, and back |
+//! | [`told`] | what a plan did, a line to the log as each move is made |
 
 pub mod channel;
 pub mod hold;
@@ -31,6 +32,7 @@ pub mod ride;
 pub mod runner;
 pub mod seek;
 pub mod settle;
+pub mod told;
 pub mod watchdog;
 
 use std::borrow::Cow;

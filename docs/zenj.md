@@ -815,7 +815,10 @@ its energy comes in. Of the opening heard before that, 15 s count as the song's 
 beyond them do not.
 
 The plan is data — a list of `(bar, beat, action)` — written before it runs. So it can be shown,
-logged, overridden, and replayed in tests with no party and no rekordbox.
+logged, overridden, and replayed in tests with no party and no rekordbox. As it runs, each move is a
+line in the log (`mix:`, `conductor::told`): the beat it was due on and the beat it was made at, the move
+— a deck started, synced, looped or put in another key, a fader or an EQ sent somewhere — and where both
+decks stood, with their tempos.
 
 **How a pair is mixed is a contest** (`brain::method`, 2026-12-26). Nothing is scripted and no pair is
 approved beforehand: when the next is known, every method that can mix the two is scored on them from

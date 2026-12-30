@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use super::own::Own;
 use super::ride::Ride;
 use super::seek::Seek;
+use super::told::line;
 use crate::control::{Button, Knob};
 use crate::deck::{Deck, Snapshot};
 use crate::hands::{Hands, Holder};
@@ -327,6 +328,11 @@ impl Runner {
                 .any(|(_, m)| matches!(m, Move::ExitLoop { deck } if *deck == d))
         };
         for (n, (at, act)) in due.iter().cloned().enumerate() {
+            // A start is told when the deck is started, which may be part of a
+            // beat after its step.
+            if zenj && !matches!(act, Move::Start { .. }) {
+                tracing::info!("mix: {}", line(at, beat, &act, deck));
+            }
             match act {
                 // A knob put somewhere is no longer on its way elsewhere.
                 Move::Set { knob, to } => {
@@ -444,6 +450,7 @@ impl Runner {
             if to >= at + self.off(d, deck) {
                 self.start = None;
                 if zenj && !deck.deck(d).is_some_and(|x| x.playing) {
+                    tracing::info!("mix: {}", line(at, beat, &Move::Start { deck: d }, deck));
                     out.push(Send::Press(Button::Play(d)));
                 }
             }
