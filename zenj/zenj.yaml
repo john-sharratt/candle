@@ -142,6 +142,8 @@ screens:
   figures: zenj/kb/nye/figures.txt
   # How each moves to a beat, measured by tests/dances.rs.
   dances: zenj/kb/nye/dances.tsv
+  # Shown while nothing is on air.
+  idle: "Stahlregen & Geiss + TobiasWolfBoi - Jelly Space Desert Rose"
   outputs:
     # rekordbox is stood in its left half and the scenes are drawn in its right.
     - {monitor: 0, beside_decks: true}

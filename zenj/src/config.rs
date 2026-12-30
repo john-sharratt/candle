@@ -322,6 +322,13 @@ mod tests {
         );
         assert!(!c.midi.combos.zenj.is_empty() && !c.midi.combos.assist.is_empty());
         assert_eq!(c.tv_input.as_deref(), Some("hdmi2"));
+        // The scene of rest is one the screens have.
+        let idle = format!("/{}.milk\t", c.screens.idle.unwrap());
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        for list in [c.screens.list, c.screens.dances] {
+            let text = fs::read_to_string(root.join(list)).unwrap();
+            assert!(text.contains(&idle), "{idle}");
+        }
         // The stereo's plan, taken by the decks at 20:00 on the night: −25
         // at the doors, −15 at midnight, −35 by two.
         let at = |h, m| {
