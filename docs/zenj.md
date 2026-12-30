@@ -982,6 +982,10 @@ research agree on:
   own, and was turned out in the middle of a line there (2026-12-30). A gives way at the bar
   its voice comes to rest on, for four bars or to its end, and B comes in under its last lines. One
   sung to its last eight beats gives way at the outro.
+- **A song is left while it still plays** (`Sound::over`, `transition::plays_to`). *This Is How We Do It*
+  is silent from 3:47, with a faint tail to 4:37 that rekordbox marks as its outro; mixed out there, the
+  room heard nothing for half a minute. Where a song falls silent for eight beats and never comes back
+  above faint, its music is over, and it is left on the last phrase that leaves eight bars of it.
 - **No line is faded out in the middle.** Else a voice of A's still up at the swap has its mids turned out
   past the last line it finishes before it, or at the swap when it sings all the way there; they are
   back once A has stopped. A plan dropped half way for another puts the EQ of the deck that plays on

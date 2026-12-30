@@ -268,9 +268,16 @@ pub fn tempo_gap(a: f32, b: f32) -> f32 {
         .fold(f32::INFINITY, f32::min)
 }
 
+/// The beat `track` has music to: its end, or where it falls silent for good
+/// before that ([`crate::music::sound::Sound::over`]).
+fn plays_to(track: &Profile) -> u32 {
+    track.sound.over().unwrap_or(track.beats()).min(track.beats())
+}
+
 /// The phrase boundary of `track` where the transition starts: its outro if
-/// it has one far enough ahead, else the last boundary that leaves `room`
-/// beats of track after it, else the first past `earliest` that leaves the
+/// it has one far enough ahead with music in it, else the last boundary that leaves `room`
+/// beats of music after it, half of a blend's in a track that falls silent
+/// before its end, else the first past `earliest` that leaves the
 /// shortest blend's; and with the track that near its end, the next bar.
 fn out_point(track: &Profile, earliest: f64, room: u32) -> u32 {
     let earliest_beat = earliest.ceil().max(0.0) as u32;
@@ -279,10 +286,15 @@ fn out_point(track: &Profile, earliest: f64, room: u32) -> u32 {
         .iter()
         .rev()
         .find(|p| p.kind == PhraseKind::Outro && p.start >= earliest_beat)
+        .filter(|p| p.start + BLEND_MIN <= plays_to(track) || track.sound.over().is_none())
     {
         return outro.start;
     }
-    let total = track.beats();
+    let total = plays_to(track);
+    let room = match total < track.beats() {
+        true => room.min(BLEND_DEFAULT / 2),
+        false => room,
+    };
     let bounds = track.boundaries();
     bounds
         .iter()
@@ -304,8 +316,9 @@ fn out_point(track: &Profile, earliest: f64, room: u32) -> u32 {
 /// off. `out` all the same when it is sung to its last bars, leaving no
 /// [`SLIDE`]: its voice is turned out ([`hush`]).
 fn past_voice(track: &Profile, out: u32) -> u32 {
-    let last = track.beats().saturating_sub(SLIDE);
-    let rest = (out..track.beats()).find(|&b| quiet(track, b));
+    let end = plays_to(track);
+    let last = end.saturating_sub(SLIDE);
+    let rest = (out..end).find(|&b| quiet(track, b));
     rest.map(|b| ((b + 2) / 4 * 4).max(out))
         .filter(|&b| b <= last)
         .unwrap_or(out)
@@ -319,9 +332,9 @@ pub fn heard_out(track: &Profile, from: u32) -> bool {
     played(track, from, HEARD_MS) <= f64::from(out)
 }
 
-/// How many beats the playing track has from `start` to its end.
+/// How many beats of music the playing track has from `start`.
 fn left_after(track: &Profile, start: u32) -> u32 {
-    track.beats().saturating_sub(start)
+    plays_to(track).saturating_sub(start)
 }
 
 /// The blend's length: the playing track's outro, within bounds, in whole
@@ -1075,6 +1088,7 @@ pub fn build(pair: &Pair<'_>, style: Style, why: String, lay: Lay, enter: &Enter
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::music::sound::{BeatSound, Sound};
     use crate::music::track::fixture::{club, track};
 
     fn pair<'a>(from: &'a Profile, to: &'a Profile, now: f64) -> Pair<'a> {
@@ -1264,6 +1278,30 @@ mod tests {
         assert_eq!(lay(&song(), true), (384, 416, 448));
         assert_eq!(lay(&sung(&[(300, 448)]), false), (320, 384, 448));
         assert_eq!(out_at(&pair(&rapped, &b, 200.0)), 432);
+    }
+
+    /// **A song is left while it still plays**: one that falls silent at beat
+    /// 368 with a faint tail after is mixed out of on the last phrase that
+    /// leaves eight bars of music, not over the outro marked on its tail.
+    #[test]
+    fn a_song_is_left_before_it_falls_silent() {
+        let level = |v: u8| BeatSound {
+            low: v,
+            mid: v,
+            high: v,
+            held: v,
+        };
+        let runs = [(40, 368), (1, 16), (8, 64)];
+        let beats = runs.iter().flat_map(|&(v, n)| vec![level(v); n]).collect();
+        let a = Profile {
+            sound: Sound::from_beats(beats),
+            ..song()
+        };
+        let b = club("b", 128.0, "8A", 0.6);
+        assert_eq!(out_point(&a, 200.0, BLEND_DEFAULT), 320);
+        let (lay, _) = span(&pair(&a, &b, 200.0), Style::Blend);
+        assert_eq!((lay.start + lay.swap, lay.start + lay.len), (320, 368));
+        assert_eq!(out_point(&song(), 200.0, BLEND_DEFAULT), 384);
     }
 
     /// **A long song is left before three and a half minutes**: one at 120

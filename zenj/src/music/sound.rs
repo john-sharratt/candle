@@ -23,6 +23,10 @@ use super::Grid;
 pub const COLUMNS_PER_SECOND: f64 = 150.0;
 /// A beat this far under the track's typical loudness is silence.
 const SILENT: f32 = 0.25;
+/// How long a track is silent for its music to be over, in beats, and the
+/// share of its typical loudness it never reaches again.
+const OVER: usize = 8;
+const FAINT: f32 = 0.6;
 /// A beat holding this share of the track's fullest mids carries voice or
 /// instruments.
 const FULL: f32 = 0.6;
@@ -206,6 +210,19 @@ impl Sound {
         })
     }
 
+    /// The beat the track's music is over on, though its file goes on: silent
+    /// from there for eight beats, and never more than faint after, as before
+    /// a hidden track or a studio's last words. None for one that plays, or
+    /// fades, to its end.
+    pub fn over(&self) -> Option<u32> {
+        let of = |b: &BeatSound| f32::from(b.low) + f32::from(b.mid) + f32::from(b.high);
+        let back = self.beats.iter().rposition(|b| of(b) >= FAINT * self.loud)?;
+        let rest = &self.beats[back + 1..];
+        let hushed = |w: &[BeatSound]| w.iter().all(|b| of(b) < SILENT * self.loud);
+        let at = rest.windows(OVER).position(hushed)?;
+        (at + OVER < rest.len()).then_some((back + 1 + at) as u32)
+    }
+
     /// Whether beat `b` holds its mids: voice or instruments over the drums.
     pub fn full(&self, b: u32) -> bool {
         self.beats
@@ -258,6 +275,22 @@ mod tests {
         assert!(!s.clean(10, 2), "a silent beat in it");
         assert!(!s.clean(11, 2), "a full beat in it");
         assert!(s.silent(99) && !s.clean(99, 1), "past the end is silence");
+    }
+
+    /// **A track's music is over where it falls silent and stays faint**: not
+    /// at a silence it comes back from, nor in a fade that ends with the file.
+    #[test]
+    fn a_tracks_music_is_over_before_a_faint_tail() {
+        let (loud, still, faint) = (beat(30, 40, 30, 40), beat(0, 1, 0, 1), beat(0, 20, 10, 20));
+        let of = |runs: &[(BeatSound, usize)]| {
+            let beats = runs.iter().flat_map(|&(b, n)| vec![b; n]).collect();
+            Sound::from_beats(beats).over()
+        };
+        assert_eq!(of(&[(loud, 40), (faint, 4), (still, 12), (faint, 16)]), Some(44));
+        assert_eq!(of(&[(loud, 40), (still, 12), (loud, 16)]), None, "it comes back");
+        assert_eq!(of(&[(loud, 40), (faint, 8), (still, 8)]), None, "its own fade");
+        assert_eq!(of(&[(loud, 40), (still, 6), (faint, 8)]), None, "a breath");
+        assert_eq!(Sound::default().over(), None);
     }
 
     /// **A track arrives on its first full bar**: one full beat is not an
