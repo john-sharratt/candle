@@ -26,6 +26,7 @@
 use super::entry::{entry, Entry};
 use super::heart::heart;
 use super::method::ordinary::best;
+use super::method::traits::on_phrase;
 use super::method::{bass_tease, double_drop, fake_out, loop_roll, quick_cut};
 use super::opening::counted_from;
 use super::stay::{Stay, HEARD_MS};
@@ -314,18 +315,26 @@ fn out_point(track: &Profile, earliest: f64, room: u32) -> u32 {
 }
 
 /// Where `track`, to give way at `out`, does so with its voice at rest: `out`
-/// when nobody sings from there for four bars, else the bar nearest the first
-/// beat past it that nobody does. An outro is often sung or rapped into, and
-/// the bass changing hands on a voice in full swing is heard as a song cut
-/// off. `out` all the same when it is sung to its last bars, leaving no
-/// [`SLIDE`]: its voice is turned out ([`hush`]).
+/// when nobody sings from there for four bars, else the four-bar line of a
+/// phrase next after the first beat past it that nobody does, or, too near the
+/// end for one, the last such line before that beat. An outro is often sung or
+/// rapped into, and the bass changing hands on a voice in full swing is heard
+/// as a song cut off. `out` all the same when it is sung to its last bars,
+/// leaving no [`SLIDE`]: its voice is turned out ([`hush`]).
 fn past_voice(track: &Profile, out: u32) -> u32 {
+    if quiet(track, out) {
+        return out;
+    }
     let end = plays_to(track);
     let last = end.saturating_sub(SLIDE);
     let rest = (out..end).find(|&b| quiet(track, b));
-    rest.map(|b| ((b + 2) / 4 * 4).max(out))
-        .filter(|&b| b <= last)
-        .unwrap_or(out)
+    let bar = rest.map(|b| ((b + 2) / 4 * 4).max(out));
+    let line = |b: u32| {
+        (b..=last.min(b + PHRASE))
+            .find(|&b| on_phrase(track, b))
+            .or_else(|| (out..b).rev().find(|&b| on_phrase(track, b)))
+    };
+    bar.filter(|&b| b <= last).and_then(line).unwrap_or(out)
 }
 
 /// Whether `track`, alone from its beat `from`, has [`HEARD_MS`] to play before
@@ -356,6 +365,16 @@ fn blend_len(from: &Profile, start: u32) -> u32 {
     match len >= 2 * PHRASE {
         true => len / PHRASE * PHRASE,
         false => len / 4 * 4,
+    }
+}
+
+/// `beats` in whole phrases once there is one, else in whole bars: what a song
+/// waited on for its voice has left, so the bass changes hands on a line of
+/// its phrases, and the next comes in on one.
+fn whole(beats: u32) -> u32 {
+    match beats >= PHRASE {
+        true => beats / PHRASE * PHRASE,
+        false => beats / 4 * 4,
     }
 }
 
@@ -602,7 +621,7 @@ fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
     let waited = early.is_none() && out != outro();
     let len = match early {
         Some(out) => early_len(pair.from, out),
-        None if waited => blend_len(pair.from, out).min(left_after(pair.from, out) / 4 * 4),
+        None if waited => whole(blend_len(pair.from, out).min(left_after(pair.from, out))),
         None => blend_len(pair.from, out),
     };
     let lay = match (style, soonest) {
@@ -1221,7 +1240,12 @@ mod tests {
         };
         let rapped = sung(&[(300, 390), (394, 432)]);
         assert_eq!(lay(&rapped, false), (368, 432, 448));
+        let mid_phrase = sung(&[(300, 390), (394, 409)]);
+        assert_eq!(lay(&mid_phrase, false), (352, 416, 448), "on the four bars");
+        let to_the_end = sung(&[(300, 390), (394, 436)]);
+        assert_eq!(lay(&to_the_end, false), (368, 432, 448), "the line before");
         assert_eq!(lay(&rapped, true), (416, 432, 448));
+        assert_eq!([7, 15, 16, 28, 44, 64].map(whole), [4, 12, 16, 16, 32, 64]);
         assert_eq!(hush(&rapped, 368, 64, 80), None);
         assert_eq!(lay(&song(), false), (320, 384, 448));
         assert_eq!(lay(&song(), true), (384, 416, 448));
