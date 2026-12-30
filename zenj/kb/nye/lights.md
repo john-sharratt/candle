@@ -146,7 +146,9 @@ fast. On its way out it cools like a filament, from warm white through orange
 to a last red, and goes out. Cut to it; never fade in. Straight after it comes
 a look that moves, the pulse or the bouncing wave, on the next beat.
 
-It is as long as the moment wants. Over 3 seconds, the plain one:
+**Its colour is fixed**, warm white cooling to red, and is never another.
+**How fast it falls is yours to choose**, to suit the moment: short for a hard,
+quick drop, long for a huge one. Over 3 seconds, the plain one:
 
     tempo 120
     1 beat: white 2700 @1>.93
