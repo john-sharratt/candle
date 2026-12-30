@@ -74,7 +74,10 @@ pub fn reload_check(substrate_dir: &Path, every: usize) -> Result<()> {
             }
             (Some(_), ..) => {
                 different += 1;
-                println!("RECOVERED AHEAD ONLY: {} turn {}", decl.timeline_id, decl.turn_index);
+                println!(
+                    "RECOVERED AHEAD ONLY: {} turn {}",
+                    decl.timeline_id, decl.turn_index
+                );
             }
             // A turn without a tokens record, and one that is not durable yet, are the replay's.
             (None, Ok(meta), Ok(_)) if !meta.token_ids.is_empty() => left_but_whole += 1,
