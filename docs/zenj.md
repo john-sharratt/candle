@@ -158,9 +158,9 @@ launcher, so keep only finds it by name (`keep/src/launched.rs`).
   back: the log-on task is not running.
 - **A stop is the launcher's.** keep restarts zenj (stopping it, for `zenj-watch` to start again)
   but refuses to hold it down; `schtasks /end /tn zenj` and the zenj process are how it is stopped.
-- **Never during a set.** While rekordbox is open zenj's status says `refuse`, keep's guard, and
-  keep refuses every switch, accept, restart and stop until ten minutes after — a deploy of zenj
-  included.
+- **A cutover takes seconds.** zenj's status never says `refuse` (`http.rs`), so keep switches at
+  once, rekordbox open or closed, with no wait after. A switch in a set stops the mixing while it
+  lasts, so the new binary is built and staged first, and only then is the set stopped.
 
 `zenj` is its own Cargo workspace (`zenj/Cargo.toml`, excluded from the repository's): its screens
 need wgpu 30, whose `web-sys` the wasm examples' pinned `=0.3.70` cannot meet. Its cluster crates

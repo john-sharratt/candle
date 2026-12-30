@@ -18,12 +18,10 @@ cluster:
   name: tokera.com
   group_key: web/secrets/group.key
   host: blackworld
-# Processes keep does not run that reserve this machine while they refuse
-# (docs/house_modes.md §4): zenj, started at John's logon in the console
-# session (docs/zenj.md §3.2), says `refuse` on its status while rekordbox is
-# open. While it does, and for ten minutes after, nothing here is switched,
-# restarted, stopped or tried. motherd steps aside by itself, and only while
-# another member serves every app it does.
+# Processes keep does not run that may reserve this machine: while one says
+# `refuse` on its status, and for ten minutes after, nothing here is switched,
+# restarted, stopped or tried (docs/house_modes.md §4). zenj, started at
+# John's logon in the console session (docs/zenj.md §3.2), never says it.
 guards: ["127.0.0.1:8097"]
 services:
   - name: web
