@@ -10,8 +10,8 @@ Thirteen lights on four tracks: `desk`, `lounge`, `entrance` and `kitchen`.
 The glass is at one end of the floor; the waves set out from it.
 
 **The kitchen is always bright white and never moves**, but in the bar flash
-(look 4), where it is one of the bars, and in the strobe (look 5), where the
-house is dark. Everywhere else it is
+(look 4), where it is one of the bars, and in the strobe (look 5), where every
+bulb pulses. Everywhere else it is
 `white 4000 @1 on kitchen`, in every section: no colour, no wave and no
 darkness goes there.
 
@@ -65,14 +65,23 @@ kitchen, the desks, the lounge, the desks.
 In both, a dark bar is written `white 4000 @0`, which switches its bulbs off:
 that is the deepest dark there is.
 
-**5. The strobe.** One bulb alone, every other light off: `wiz_b2d486`, the
-far end of the lounge's bar, away from the television. It swells to full white
-over three quarters of each flash and is cut to dark for the last quarter.
-Always white. The plain on-and-off strobe is not used: John tried it to its
-fastest and it was not right.
+**5. The strobe.** Every bulb in the house, the kitchen's too, pulses on its
+own: it swells to full white in three steps, is cut, and stays off for longer
+than it was lit. Each starts 75 milliseconds after the one before, and the
+next is always across the room, so the light is everywhere and never in one
+place. Always white. Use it exactly as written, `tempo 200` and all: its speed
+is its own, not the song's. `white 4000 @0` under each phrase is what puts the
+other bulbs out.
 
-    3/4 beat: wash white @0>1 on wiz_b2d486 + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on kitchen + white 4000 @0 on wiz_d422c8 + white 4000 @0 on wiz_b2cd4e + white 4000 @0 on wiz_b2dbbe
-    1/4 beat: wash black on wiz_b2d486 + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on kitchen + white 4000 @0 on wiz_d422c8 + white 4000 @0 on wiz_b2cd4e + white 4000 @0 on wiz_b2dbbe
+    tempo 200
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_b2d486 + wash white @.33 on wiz_b2d96c + wash white @.67 on wiz_b2d404 + wash white @1 on wiz_cd29a0 + wash white @1 on wiz_b2cd4e
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_cd3138 + wash white @.33 on wiz_d422c8 + wash white @.67 on wiz_b2d486 + wash white @.67 on wiz_b2d96c + wash white @1 on wiz_b2d404
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_b2da4e + wash white @.67 on wiz_cd3138 + wash white @.67 on wiz_d422c8 + wash white @1 on wiz_b2d486 + wash white @1 on wiz_b2d96c
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_ca9b46 + wash white @.33 on wiz_b2c544 + wash white @.67 on wiz_b2da4e + wash white @1 on wiz_cd3138 + wash white @1 on wiz_d422c8
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_b2dbbe + wash white @.33 on wiz_ca88e4 + wash white @.67 on wiz_ca9b46 + wash white @.67 on wiz_b2c544 + wash white @1 on wiz_b2da4e
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_cd3144 + wash white @.67 on wiz_b2dbbe + wash white @.67 on wiz_ca88e4 + wash white @1 on wiz_ca9b46 + wash white @1 on wiz_b2c544
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_cd29a0 + wash white @.33 on wiz_b2cd4e + wash white @.67 on wiz_cd3144 + wash white @1 on wiz_b2dbbe + wash white @1 on wiz_ca88e4
+    1/4 beat: white 4000 @0 + wash white @.33 on wiz_b2d404 + wash white @.67 on wiz_cd29a0 + wash white @.67 on wiz_b2cd4e + wash white @1 on wiz_cd3144
 
 ## Colour
 
@@ -117,9 +126,8 @@ bars or 3; half a second was too fast. So it steps every beat only up to 100
 BPM, and every 2 beats in anything quicker: most of the dance music. For less
 energy step every 4.
 
-**The strobe never flashes faster than every 0.6 seconds** either: a flash
-every beat up to 100 BPM, as written above, and every 2 beats in anything
-quicker, its two phrases `3/2 beats` and `1/2 beat`.
+**The strobe has one speed**: each bulb once every 0.6 seconds. John took it
+faster step by step and stopped there.
 
 ## Holding and changing
 
