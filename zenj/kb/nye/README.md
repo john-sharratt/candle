@@ -14,6 +14,8 @@ they are placed whole in the order given and never scanned.
   Written by hand. It names the ranks of midnight, the trance end and the
   end of the night, which move when songs are added; a test fails until it
   names the right ones.
+- `lights.md` — how the house is lit for a song: the looks, colours and speeds John chose in the
+  room, and when each is for. What the planning of the lights is given.
 - `mixing.md` — how one song becomes the next: what Zen chooses each mix by. ZenJ reads it for
   every mix, so an edit holds from the next one.
 - `ranking.md` — the ranking, R&B to trance, one line per track.

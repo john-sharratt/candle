@@ -1,0 +1,88 @@
+# Lighting the house at John and Yen's New Year's Eve
+
+How Zen, as ZenJ, plans the house's lights for a song: which look, in which
+colour, at which speed, for each of its sections. John chose everything here
+by eye, in the room, on 30 December 2026. Use these looks and no others.
+
+## The room
+
+Thirteen lights on four tracks: `desk`, `lounge`, `entrance` and `kitchen`.
+The glass is at one end of the floor; the waves set out from it.
+
+**The kitchen is always bright white and never moves.** It is
+`white 4000 @1 on kitchen`, under every look, in every section. No colour, no
+wave and no darkness goes there.
+
+## The looks
+
+Each is written as the show's score, the other three tracks alike. `COLOUR`
+and `BEATS` are chosen below.
+
+**1. The base.** Steady amber, nothing moving. What the lights go to when the
+DJ starts, and what they come back to.
+
+    8 bars: wash amber @.9 on desk + wash amber @.9 on lounge + wash amber @.9 on entrance + white 4000 @1 on kitchen
+
+**2. The rolling wave.** A wide band of orange sets out from the glass and
+crosses to the far end, over dim amber. It goes one way only. For gentle
+sections.
+
+    8 bars: wash amber @.4 on desk + wash amber @.4 on lounge + wash amber @.4 on entrance + wave orange from 180 width .4 over 8 on desk + wave orange from 180 width .4 over 8 on lounge + wave orange from 180 width .4 over 8 on entrance + white 4000 @1 on kitchen
+
+**3. The bouncing wave.** A narrow band on black runs from the glass to the
+far end, turns there and runs back, lighting each end once.
+
+    8 bars: tide COLOUR width .18 over BEATS on desk + tide COLOUR width .18 over BEATS on lounge + tide COLOUR width .18 over BEATS on entrance + white 4000 @1 on kitchen
+
+Keep its width at .18: at .4 the blacks are lost, and John turned it down. Do
+not make it from two waves, one each way: each end then lights twice.
+
+## Colour
+
+**A wave is always one colour, never two.** The colour says what the section
+feels like:
+
+| Colour | For |
+|---|---|
+| white | most of the time: the bouncing wave's colour unless the song gives a reason for another |
+| orange | gentle sections, as the rolling wave |
+| cyan | building toward an epic moment |
+| blue | the epic moment itself |
+| pink | mystical sections |
+| red | moments of dread, and nothing else |
+| purple | only in passing, on the way from one colour to another; never stay on it |
+
+Never use magenta, green or yellow. Amber is the base's, not a wave's.
+
+Cyan and blue belong together: cyan through the build, blue when it arrives.
+Blue, pink and red mean something because they are rare; a song with no such
+moment has none of them.
+
+## Speed
+
+`BEATS` is how long the bouncing wave takes each way:
+
+| The section | BEATS |
+|---|---|
+| gentle | 8 |
+| picking up | 4 |
+| full energy | 2 |
+| the last bars before a drop | 1.5 |
+
+**A crossing never takes less than 0.72 seconds.** That is the fastest John
+accepts; faster was too much. A crossing takes `BEATS × 60 ÷ BPM` seconds:
+1.5 beats is allowed up to 125 BPM and 2 beats up to 166. When one is too
+fast, take the next slower. At 1.5 beats write `6 bars`, not `8`, so the band
+is back at the glass when the phrase repeats.
+
+## Holding and changing
+
+- **Hold a look.** One look in one colour lasts until the song changes phase:
+  a verse into a chorus, a build into a drop. Never change it in the middle
+  of a section, and never cycle through colours.
+- **Every song has still periods**: sections on the base, with nothing moving.
+- **Bright.** The room is lit for a party; do not dim a look to make it calm,
+  slow it down.
+- **No strobe and no flashing.** The one flash allowed is a single white hit
+  on the song's biggest drop, once.
+- When two choices are close, take the calmer one.
