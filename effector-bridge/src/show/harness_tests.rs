@@ -135,8 +135,6 @@ fn a_djs_track_plays_with_its_drop_on_the_beat() {
     let white = sims[3]
         .shown()
         .into_iter()
-        // The build's strobe ends a dark beat (300 ms) before the drop, so
-        // the first white within the tolerance is the drop's own.
         .find(|s| {
             s.light.rgb == Some((255, 255, 255)) && s.at >= drop_at - Duration::from_millis(250)
         })
@@ -210,8 +208,8 @@ fn live_music_plays_its_mood_and_moves() {
     let calm_seen = sims[2].light();
     assert!(calm_seen.rgb.is_some(), "the calm look plays");
     assert!(
-        calm_seen.dimming < 60,
-        "a calm look is dim: {}",
+        (50..95).contains(&calm_seen.dimming),
+        "a calm look is bright and short of full: {}",
         calm_seen.dimming
     );
     let peak = for_mood(
@@ -238,7 +236,7 @@ fn live_music_plays_its_mood_and_moves() {
         .map(|s| s.light.dimming)
         .max()
         .unwrap();
-    assert!(brightest >= 80, "the peak look goes bright: {brightest}");
+    assert!(brightest >= 95, "the peak look goes full: {brightest}");
     t.stop(now_ms(), Transition::Fade(1.0));
     stage
         .take_on(show(3, &placed, &t), Key::Kept, bulbs(&placed), |_| {})

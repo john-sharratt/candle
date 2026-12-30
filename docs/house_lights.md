@@ -402,7 +402,7 @@ The show is drawn in three layers, top wins:
 | Intro | one slow beam circling the loop, a bar a turn; cool and dim |
 | Verse / Bridge | the two tracks answer each other on the bar; a polyrhythm in the bridge (three against four round the loop) |
 | Up (the build) | everything runs inward and twice as fast each time, the colour going to white, brightness climbing; **its end is black** |
-| Chorus (the drop) | everything runs outward: the first drop comes in on a cut, in colour; the track's biggest is struck white, bursts across the house for a bar and plays the looks kept for it (§6.9) |
+| Chorus (the drop) | the house bright in the song's colour, travelling sooner; the track's biggest drop alone opens on one white burst (§6.9) |
 | Down (the breakdown) | light taken away: one wide, slow, dim drift; most of the room dark |
 | Outro | the room handed back, step by step, to the evening look |
 
@@ -499,12 +499,12 @@ what is loaded but not yet up.
 |---|---|
 | Brings a deck up across a blend | The incoming deck's colour (its key, within its genre's part of the wheel, as its own show has it) rises on its side with its air, a tenth at a time, over the outgoing track's show; when the incoming deck is the one on air, the room is the new track's |
 | Loads the next track | Its colour appears faintly (15%) on its deck's side — a hint of the key to come — until the deck plays |
-| Engages a loop | A beam turns once a loop, so each halving of the loop doubles its speed, and each halving lifts the brightness a step (0.45 at 16 beats to full at under a beat) — the loop is played as a build |
-| Lets the loop go | The hit, on the sixteenth it is released on, and the track's own show from where it is |
-| Kills the bass on the deck on air | The room falls to the breakdown: a library breakdown script, faded in over a beat, and what the track had scheduled let go |
-| Brings the bass back | The drop: the hit, and the track's own show from where it is |
-| Sweeps the filter | The room is trimmed: a low-pass takes up to 80% of the brightness away, a high-pass draws every light up to 85% of the way to white at its own brightness |
-| Fires a hot cue | A white accent on that deck's side, half a beat falling to dark |
+| Engages a loop | The room steady in the track's colour, a wide beam of it going round, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
+| Lets the loop go | The track's own show from where it is, faded in over a bar: ZenJ loops and swaps the bass in every mix, so neither is ever a flash |
+| Kills the bass on the deck on air | The room eases down to the breakdown's look over a bar, and what the track had scheduled is let go |
+| Brings the bass back | The track's own show from where it is, faded in over a bar |
+| Sweeps the filter | The room is trimmed: a low-pass takes up to 40% of the brightness away, a high-pass draws every light up to 85% of the way to white at its own brightness |
+| Fires a hot cue | An accent of the track's colour on that deck's side, falling away over two beats |
 | Stops a deck on air | The room follows the deck on air now at once, or, none left playing, is handed back |
 
 A deck's **side** is one of the room's tracks: decks 1 and 3 the first by name, decks 2 and 4 the
@@ -534,7 +534,7 @@ feed's track first when it is new, so a reaction always lands on the track on ai
 changes the world's show by each reaction (`effector_bridge::show::react`) and sends it to the
 owning agent. One hop of the bus each way: the reaction is in the lights within the sixteenth it is
 placed on. A reaction the lights did not take within two seconds of its instant is let go, so
-lights that stop following are never sent a stale hit when they follow again. With no show
+lights that stop following are never sent a stale reaction when they follow again. With no show
 playing — the music not lit — the hands light nothing.
 
 The tempo, the loops and the loaded tracks change the beat clock and the phrase map the planner
@@ -545,7 +545,7 @@ reaction.
 on the beat; a hand on a fader cannot be foreseen, so a reaction would land a bulb's lag (about a
 tenth of a second) after the move — just off the music. So a reaction is placed on the **next
 sixteenth note** and sent early by the lag like everything else: at club tempos a sixteenth is
-about the bulb's lag, so a bass brought back on the downbeat lands its hit on the downbeat, and no
+about the bulb's lag, so a bass brought back on the downbeat is answered on the downbeat, and no
 reaction waits more than a sixteenth.
 
 **Midnight** (`show::rise`, `zenj::lights::midnight`): as the new year drops every light goes out,
@@ -636,24 +636,33 @@ key. The rules it is written to, from how lighting designers light a set:
 - **Each moment its own light**: a voice over the beat has one part of the house or one half; a
   voice alone a single warm part and black round it; instruments with no beat glints, breaths and
   slow fronts, never a flash; a drop that is all bass deep red or blue slamming in a black house.
-- **No look holds a long section**: another takes over every 8 bars of a drop or a chorus and every
-  16 of anything else, by the section's own transition.
 - **Each genre its own scenes**: hip hop's second and fourth beats and its stops, disco's mirror
   ball and lit floor, techno's red and white in a mostly dark house, trance's long slow breakdown and
   its opening, dance's build, dark and burst, R&B's warm wide rooms.
+
+**Following music, the house plays the steady looks** (`library::steady`; decided 2026-12-30, after a
+live set whose looks flashed and changed too much to be in the room with). They are the only ones
+`library::pick` gives; the rest of the library is asked for by name, and the rules above are its own.
+
+- **One colour a song, moving.** The song's colour over every light, with a brighter part of the same
+  colour going round the house. No second colour, no strobe, no kick, no dark beat, no swelling and
+  fading of the whole house.
+- **Bright.** No light goes under four tenths, and the louder the section the brighter the house.
+- **A look goes on through every section it suits** — intro, breakdown and outro one kind; verse, build
+  and voice another; chorus and drop the third — so it changes only when the music truly does, by a
+  fade of two to eight beats.
+- **One flash a song**: a white burst on the first beat of its biggest drop.
 
 **A track's looks are chained** (`show::chain`), so its big moments are bigger than the rest:
 
 - **One drop is the biggest.** With more than one, the first is held back unless it is hardest by a
   margin; of the rest as hard as each other the earliest is the big one, so a track mixed out early
   has still had it. A voice over a few bars of a drop does not end it.
-- **It is struck**: a white hit, one bar of `impact` bursting across the house, then `peak` looks
-  for sixteen bars, then the ordinary drop looks. Nothing else in the track is hit white.
-- **A look says it is ending**: within a drop, and before one with no build of its own, the last bar
-  of a look is a `fill`, and its last beat dark.
+- **It is struck**: one bar of `impact`, a white burst falling into the colour, then its `peak` look to
+  its end. Nothing else in the track is white.
 - **Every look goes the other way from the one before it**, so a direction holds for a phrase and
   changes with it.
-- **R&B is never struck**: no hit, no fill, no peak.
+- **R&B is never struck**: no burst, no peak.
 
 Tempos and phrase lengths the arrangements expect, by genre: house and tech house 120–128 BPM,
 techno 125–140, trance 136–140, drum and bass 170–175, dubstep and halftime 140 (felt at 70),
@@ -682,9 +691,8 @@ out the room is put back as it was before the first script, bulb by bulb.
 - **The DJ set** gives the track ahead of time — its tempo, the instant of its first beat and its
   phrase map from rekordbox (each section's kind, first beat and energy, the energy half its kind's
   and half how loud the waveform finds its beats) — and the arrangement
-  schedules a script `at` every section boundary, each with the transition the boundary calls for
-  (a cut out of the dark into a drop, a hit into the biggest, a fade into a breakdown, a cut on a
-  chorus). A new track,
+  schedules a steady look `at` each boundary where the kind of section changes, faded in (the biggest
+  drop's burst alone is cut to). A new track,
   a loop or a jump replaces what is scheduled from that point.
 - **Live music**, heard rather than known (the room's microphone), gives only its mood now —
   tempo, energy and genre when it can tell. The mood plays one repeating script `now`, faded in;
@@ -732,7 +740,7 @@ and so does a ZenJ that has not answered for twenty seconds (`npcd::authority::l
 **A loop is one section, held** (`zenj::lights::feed::held`): while the deck on air loops, the map
 is the phrase it loops in alone, from the instant the loop began and open-ended, under the track's
 name marked as a loop, so it is arranged once however many times round it goes; let go, the
-track's own map comes back and is lit from where it is, with a hit. The room
+track's own map comes back and is lit from where it is, faded in. The room
 is heard through `zenj`'s capture of the room's sound: the FLX4's output today, the microphone once
 it is in.
 

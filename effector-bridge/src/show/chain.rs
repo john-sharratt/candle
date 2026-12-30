@@ -2,11 +2,8 @@
 //! its drops is the big one, and what each look hands on with.
 //!
 //! - **One drop is the biggest.** The first is held back so that it can be:
-//!   it comes in on a cut, in colour. The biggest is struck white, bursts
-//!   across the house for a bar and plays the looks kept for it, for sixteen
-//!   bars, before the track's other drop looks take over.
-//! - **A look says it is ending.** Its last bar is a fill, and the bar's last
-//!   beat is dark, so the next look lands on black.
+//!   it fades in, in colour. The biggest opens on one white burst and plays
+//!   the look kept for it to its end.
 //! - **Every look goes the other way from the one before it.**
 //! - R&B has none of this: a slow song is not struck.
 
@@ -17,9 +14,7 @@ use super::library::{Genre, Section};
 const BROKEN: f64 = 32.0;
 /// How near the hardest drop another is and is as hard.
 const AS_HARD: f32 = 0.05;
-/// How many beats the biggest drop plays the looks kept for it.
-pub const PEAK: f64 = 64.0;
-/// A bar: how long an impact or a fill is.
+/// A bar: how long an impact is.
 pub const BAR: f64 = 4.0;
 
 /// A section, as far as the chain is concerned.

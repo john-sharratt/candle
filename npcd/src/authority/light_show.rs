@@ -26,7 +26,7 @@ use effector_bridge::show::arrange::{for_mood, moved, new_song, Feed, Mood, Plan
 use effector_bridge::show::conductor::When;
 use effector_bridge::show::follow;
 use effector_bridge::show::library::catalog::ALL;
-use effector_bridge::show::library::named;
+use effector_bridge::show::library::{all, named};
 use effector_bridge::show::light::Light;
 use effector_bridge::show::palette::of_track;
 use effector_bridge::show::scenario::{self, Scenario};
@@ -240,7 +240,7 @@ pub fn library() -> String {
             )
         })
         .collect();
-    format!("The library's {} scripts:\n{}", ALL.len(), lines.join("\n"))
+    format!("The library's {} scripts:\n{}", lines.len(), lines.join("\n"))
 }
 
 pub(super) fn unix_ms() -> f64 {
@@ -867,9 +867,9 @@ mod tests {
     #[test]
     fn the_library_lists_every_script() {
         let l = library();
-        assert!(l.starts_with(&format!("The library's {} scripts:\n", ALL.len())));
+        assert!(l.starts_with(&format!("The library's {} scripts:\n", all().count())));
         assert!(l.contains("- handback (outro; any music; once): "));
-        assert_eq!(l.lines().count(), ALL.len() + 1);
+        assert_eq!(l.lines().count(), all().count() + 1);
     }
 
     /// **A mood lights the room and is kept with the show; one that has not

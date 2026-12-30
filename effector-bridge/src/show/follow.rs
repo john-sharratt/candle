@@ -146,22 +146,18 @@ mod tests {
         let (was, now) = (map(120.0, "a"), map(125.0, "a"));
         light(&mut t, &was, None, 60_000.0, &square()).unwrap();
         let (name, first, _) = playing(&t);
-        assert_eq!(first, 98_000.0, "4 beats of 500 ms before");
+        assert_eq!(first, 84_000.0, "32 beats of 500 ms before");
         light(&mut t, &now, Some(&was), 100_000.0, &square()).unwrap();
         let (after, first, how) = playing(&t);
-        assert_eq!((after, how), (name, Transition::Cut));
-        assert!((first - 98_080.0).abs() < 1e-6, "4 beats of 480 ms before");
+        assert_eq!((after, how), (name, Transition::Cut), "the burst past");
+        assert!((first - 84_640.0).abs() < 1e-6, "32 beats of 480 ms before");
         let looks: Vec<f64> = t
             .cues()
             .iter()
-            .filter(|c| c.repeat && (90_000.0..140_000.0).contains(&c.start))
+            .filter(|c| c.repeat && (84_100.0..140_000.0).contains(&c.start))
             .map(|c| c.start.round())
             .collect();
-        assert_eq!(
-            looks,
-            [98_080.0, 113_440.0, 128_800.0],
-            "a look a phrase, once"
-        );
+        assert_eq!(looks, [84_640.0], "one look, once");
         assert!(begins(&t, 144_160.0), "the outro moves with it");
     }
 
@@ -194,7 +190,7 @@ mod tests {
         light(&mut t, &map(120.0, "b"), Some(&was), 100_200.0, &square()).unwrap();
         let c = &t.cues()[t.current(100_200.0).unwrap()];
         assert_eq!((c.start, c.transition), (100_000.0, Transition::Cut));
-        assert_eq!(t.cues()[t.current(99_999.0).unwrap()].start, 98_000.0);
+        assert_eq!(t.cues()[t.current(99_999.0).unwrap()].start, 84_000.0);
         let mut quiet = map(120.0, "c");
         quiet.sections.remove(1);
         light(&mut t, &quiet, Some(&was), 100_200.0, &square()).unwrap();

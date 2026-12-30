@@ -6,13 +6,17 @@
 //!
 //! | Module | |
 //! |---|---|
-//! | [`catalog`] | the scripts themselves |
+//! | [`catalog`] | the scripts a person or the schedule asks for by name |
+//! | [`steady`] | the looks the lights follow music with |
 
 pub mod catalog;
+pub mod steady;
 
 use serde::{Deserialize, Serialize};
 
 use super::palette::Palette;
+use catalog::ALL;
+use steady::STEADY;
 
 /// A section of a song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,15 +93,6 @@ impl Section {
             Section::Still => 0.25,
             Section::Dark => 0.85,
             Section::Peak | Section::Impact | Section::Fill => 1.0,
-        }
-    }
-
-    /// How many beats a look of a section holds before another takes over:
-    /// the harder it hits, the sooner.
-    pub fn holds(self) -> f64 {
-        match self {
-            Section::Peak | Section::Drop | Section::Dark | Section::Chorus => 32.0,
-            _ => 64.0,
         }
     }
 }
@@ -228,7 +223,12 @@ impl Entry {
     }
 }
 
-/// The script for a section of `kind` at `energy` in `genre`: of the best
+/// Every script, by any name it can be asked for.
+pub fn all() -> impl Iterator<Item = &'static Entry> {
+    STEADY.iter().chain(ALL)
+}
+
+/// The steady look for a section of `kind` at `energy` in `genre`: of the best
 /// fits, one of those `played` least, by `seed`, and not the one played last
 /// when another fits as well — so every look that suits a track comes round
 /// before one comes back. `None` when nothing in the library is for that
@@ -240,7 +240,7 @@ pub fn pick(
     seed: u64,
     played: &[&str],
 ) -> Option<&'static Entry> {
-    let fits: Vec<(&'static Entry, f32)> = catalog::ALL
+    let fits: Vec<(&'static Entry, f32)> = STEADY
         .iter()
         .filter_map(|e| e.fit(kind, energy, genre).map(|f| (e, f)))
         .collect();
@@ -264,9 +264,7 @@ pub fn pick(
 
 /// The script called `name`.
 pub fn named(name: &str) -> Option<&'static Entry> {
-    catalog::ALL
-        .iter()
-        .find(|e| e.name.eq_ignore_ascii_case(name.trim()))
+    all().find(|e| e.name.eq_ignore_ascii_case(name.trim()))
 }
 
 #[cfg(test)]
@@ -338,7 +336,7 @@ mod tests {
     #[test]
     fn every_script_plays_on_the_room() {
         let lights = room();
-        for e in catalog::ALL {
+        for e in all() {
             for tempo in [70.0, 92.0, 124.0, 140.0, 174.0] {
                 for palette in [DEFAULT, of_key(Some("8A")), of_key(Some("3B"))] {
                     let score = parse(&e.score(tempo, palette))
@@ -393,7 +391,7 @@ mod tests {
     /// one**: drawn on the sixteenths, it would skip the lights it passes.
     #[test]
     fn nothing_outruns_the_room() {
-        for e in catalog::ALL {
+        for e in all() {
             for p in parse(&e.score(128.0, DEFAULT)).unwrap().phrases {
                 for l in &p.layers {
                     let (least, takes) = match &l.kind {
@@ -419,7 +417,7 @@ mod tests {
     /// anywhere else takes a bar at least to go round it.
     #[test]
     fn only_the_biggest_drop_spins_fast() {
-        for e in catalog::ALL {
+        for e in all() {
             if !e.repeat || e.sections.contains(&Section::Peak) {
                 continue;
             }
@@ -450,7 +448,7 @@ mod tests {
     #[test]
     fn the_room_flashes_four_times_a_second_at_most() {
         let lights = room();
-        for e in catalog::ALL {
+        for e in all() {
             for tempo in [70.0, 92.0, 128.0, 138.0, 174.0] {
                 let score = parse(&e.score(tempo, DEFAULT)).unwrap();
                 let drawn = steps(&score, &lights).unwrap();
@@ -509,7 +507,7 @@ mod tests {
         ] {
             assert!(catalog::ALL.iter().any(|e| e.genres.contains(&g)), "{g:?}");
         }
-        let mut names: Vec<&str> = catalog::ALL.iter().map(|e| e.name).collect();
+        let mut names: Vec<&str> = all().map(|e| e.name).collect();
         names.sort_unstable();
         let n = names.len();
         names.dedup();
@@ -517,26 +515,55 @@ mod tests {
         assert!(n >= 45, "an extensive library: {n} scripts");
     }
 
-    /// **A slow R&B verse gets an R&B script, a techno drop a techno one, and
-    /// a breakdown nothing that strobes.**
+    /// **Following music, every light stays lit and none jumps**: on every
+    /// step of every steady look but the burst no light is under four tenths,
+    /// and none moves by more than three tenths from one sixteenth to the next.
     #[test]
-    fn the_pick_follows_section_energy_and_genre() {
-        let verse = pick(Section::Verse, 0.4, Some(Genre::Rnb), 0, &[]).unwrap();
-        assert!(verse.genres.contains(&Genre::Rnb), "{}", verse.name);
-        let drop = pick(Section::Drop, 0.9, Some(Genre::Techno), 3, &[]).unwrap();
-        assert!(
-            drop.genres.contains(&Genre::Techno) || drop.genres.is_empty(),
-            "{}",
-            drop.name
-        );
-        for seed in 0..20 {
-            let b = pick(Section::Breakdown, 0.2, None, seed, &[]).unwrap();
-            assert!(!b.text.contains("strobe"), "{}", b.name);
+    fn a_steady_look_is_bright_and_never_jumps() {
+        let lights = room();
+        for e in STEADY.iter().filter(|e| e.repeat) {
+            for key in ["8A", "3B", "12A"] {
+                let score = parse(&e.score(128.0, of_key(Some(key)))).unwrap();
+                let drawn = steps(&score, &lights).unwrap();
+                let level = |k: usize, i: usize| drawn[k % drawn.len()].cells[i].glow().level();
+                for k in 0..drawn.len() {
+                    for i in 0..lights.len() {
+                        let (now, next) = (level(k, i), level(k + 1, i));
+                        assert!(now >= 0.4, "{} step {k} light {i}: {now}", e.name);
+                        assert!((next - now).abs() <= 0.3, "{} step {k} light {i}: {now} to {next}", e.name);
+                    }
+                }
+            }
         }
     }
 
+    /// **Every section has two steady looks, all of the song's one colour**;
+    /// only the burst is white.
+    #[test]
+    fn every_section_has_a_steady_look() {
+        use Section::*;
+        for s in [
+            Intro, Verse, Pre, Chorus, Build, Drop, Breakdown, Bridge, Outro, Ambient, Vocal,
+            Acapella, Still, Dark, Peak,
+        ] {
+            let n = STEADY.iter().filter(|e| e.repeat && e.sections.contains(&s)).count();
+            assert!(n >= 2, "{s:?}: {n}");
+        }
+        for e in STEADY {
+            for other in ["{b}", "{c}", "breathe", "strobe", "kick", "black"] {
+                assert!(!e.text.contains(other), "{}: {other}", e.name);
+            }
+        }
+        let white: Vec<&str> = STEADY
+            .iter()
+            .filter(|e| e.text.contains("white"))
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(white, ["one-burst"]);
+    }
+
     /// **The seed varies the pick, and every look that suits a section comes
-    /// round before one comes back**: an R&B verse has four of its own.
+    /// round before one comes back**: a verse has two.
     #[test]
     fn every_look_comes_round_before_one_comes_back() {
         let picks: std::collections::BTreeSet<&str> = (0..30)
@@ -557,10 +584,10 @@ mod tests {
                         .name,
                 );
             }
-            let mut first = played[..4].to_vec();
+            let mut first = played[..2].to_vec();
             first.sort_unstable();
-            assert_eq!(first, ["head-nod", "rnb-sway", "slow-jam", "velvet"]);
-            assert_ne!(played[3], played[4]);
+            assert_eq!(first, ["slow-lap", "slow-turn"]);
+            assert_ne!(played[1], played[2]);
         }
     }
 

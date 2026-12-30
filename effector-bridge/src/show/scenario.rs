@@ -82,8 +82,8 @@ pub const ALL: &[Scenario] = &[
     },
     Scenario {
         name: "big-drop",
-        about: "one whole big moment in dance music: build, dark, white hit, burst, then the peak and the come-down",
-        watch: "the hit after the dark, the burst out from it, and whether the sixteen bars after stay exciting",
+        about: "one whole big moment in dance music: build, one white burst, then the peak and the come-down",
+        watch: "the one burst on the drop, and whether the house after it stays bright and easy on the eye",
         parts: &[part(128.0, "dance", "8A", Track(&[("up", 32.0, 0.8), ("drop", 96.0, 1.0), ("down", 32.0, 0.2)]))],
     },
     Scenario {
@@ -228,9 +228,16 @@ impl Part {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::show::arrange::script_beats;
+    use crate::show::library::Entry;
+    use crate::show::palette::DEFAULT;
+    use crate::show::score::parse;
     use crate::show::light::tests::house;
     use crate::show::timeline::Timeline;
+
+    /// How many beats a library script lasts, once through.
+    fn script_beats(e: &Entry) -> f64 {
+        parse(&e.score(120.0, DEFAULT)).unwrap().beats()
+    }
 
     /// **Every scenario plays on the house**, in order, inside a minute and a
     /// half, and says what it is and what to watch for.
@@ -271,13 +278,13 @@ mod tests {
         }
     }
 
-    /// **The big drop is struck once, on the beat after the build's dark.**
+    /// **The big drop bursts white once, on its first beat.**
     #[test]
-    fn the_big_drop_is_struck_after_the_dark() {
+    fn the_big_drop_bursts_once() {
         let (asks, _) = scenario("big-drop").unwrap().plan(0.0).unwrap();
         let hits: Vec<When> = asks
             .iter()
-            .filter(|a| a.transition == Transition::Hit)
+            .filter(|a| a.name == "one-burst")
             .map(|a| a.when)
             .collect();
         assert_eq!(hits, [When::At { ms: 15_000.0 }]);
