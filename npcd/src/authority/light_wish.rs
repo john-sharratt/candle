@@ -79,8 +79,9 @@ pub fn wanted(answer: &Value) -> Option<Lights> {
     serde_json::from_value(answer.get("set")?.clone()).ok()
 }
 
-/// The room held at `want` from `now`, everything scheduled let go. Whether it
-/// was not already; `false` for what is not held.
+/// The room held at `want` from `now`, everything scheduled let go, and what
+/// the DJ's hands had put over it. Whether it was not already; `false` for
+/// what is not held.
 pub fn hold(
     show: &mut LightShow,
     now: f64,
@@ -102,6 +103,7 @@ pub fn hold(
     };
     let p = show.playing_mut();
     p.timeline.ask(now, &still, lights)?;
+    p.timeline.clear_hands(now);
     p.song = None;
     p.mood = None;
     Ok(true)
@@ -292,6 +294,9 @@ mod tests {
             drawn.frame(now).unwrap().cells[0]
         };
         let white = |kelvin, level| Cell::White { kelvin, level };
+        let pink = Piece::of("pink", "tempo 120\n1 bar: wash #ff00bf", &room()).unwrap();
+        let t = &mut show.playing_mut().timeline;
+        t.overlay(0.0, 0.0, "hint", Some(pink), true);
         for (at, want, cell) in [
             (0.0, Lights::Off, None),
             (10_000.0, Lights::Dim, Some(white(2700.0, 0.2))),
