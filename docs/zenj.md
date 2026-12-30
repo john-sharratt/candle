@@ -1166,9 +1166,15 @@ they move the selection. Forward goes down a level — on a folder it opens or c
 back up one. Where the keys are is the display data's place (`djplay::DisplayDataManager` +290): the
 top's name, the source's while in its tree, the playlist's while in its list.
 
+- **A word is an address only when it can be one** (`deck::memory::address`: past the first 64 KiB, below
+  1 << 47). An object that is gone keeps its class's vtable and may hold any number where its pointers
+  were; a field's offset added to one of those overflowed, and a dev build panics on that (2026-12-30:
+  each load through the tree ended at Spotify, the browser held for good and nothing said). Work with
+  the browse keys that panics is work that failed (`brain::unbroken`): the browser is given back, the
+  fault is an event, and the panic is in the log with where.
 - **The heap is read once for all it is searched for** (`deck::heap::of_classes`). rekordbox 7.3 holds
   6.8 GB with its sets loaded, and a search for each class of tree item in turn, by a loop of ours in a
-  dev build, took minutes a look (2026-12-30: a load stopped at Spotify and did not end). The classes'
+  dev build, is some ten seconds a class. The classes'
   vtables end in the same bytes, so one pass looks for those with `memchr` and compares only the words
   that have them. A piece of work whose searches have found nothing for two minutes is given up, and
   each slow or fruitless search is said in the log with what it took.

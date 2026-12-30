@@ -8,7 +8,7 @@
 //!                                           └──► base + type RVA + 0x10: ".?AVDeck@djplay@@"
 //! ```
 
-use super::memory::Memory;
+use super::memory::{address, Memory};
 
 /// x64's complete object locators carry signature 1 and image-relative
 /// addresses.
@@ -43,14 +43,9 @@ pub fn undecorate(name: &str) -> String {
 /// The class of the object at `obj`, if it is one with a vtable the module
 /// describes.
 pub fn class_of(mem: &dyn Memory, obj: usize) -> Option<String> {
-    if obj < 0x10000 || !obj.is_multiple_of(8) {
-        return None;
-    }
-    let vtable = mem.read_u64(obj).ok()? as usize;
-    if vtable < 0x10000 || !vtable.is_multiple_of(8) {
-        return None;
-    }
-    let locator = mem.read_u64(vtable - 8).ok()? as usize;
+    let object = |word: u64| address(word).filter(|a| a.is_multiple_of(8));
+    let vtable = object(mem.read_u64(object(obj as u64)?).ok()?)?;
+    let locator = address(mem.read_u64(vtable - 8).ok()?)?;
     if u32_of(mem, locator)? != LOCATOR_X64 {
         return None;
     }

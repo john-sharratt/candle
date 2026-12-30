@@ -21,6 +21,7 @@ use super::job::Job;
 use super::mirroring::MirrorDesk;
 use super::mixing::turn::{Depth, Question as Mixing};
 use super::studying::{Desk, Studied};
+use super::unbroken::unbroken;
 use crate::ascent::Question;
 use crate::conductor::Command;
 use crate::deck::browser::{Browser, Row, Vtables};
@@ -253,7 +254,7 @@ impl Worker {
         who: &str,
         work: impl FnOnce(&mut MidiHands<LiveKeys>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let worked = take(&self.hands, who, WAIT).and_then(|_held| {
+        let work = |_held| {
             let clearing = Arc::new(Mutex::new(Clearing::of(&self.exe)));
             World::midi(
                 self.keys.clone(),
@@ -273,7 +274,8 @@ impl Worker {
                     .unwrap_or_else(|p| p.into_inner())
                     .explain(e)
             })
-        });
+        };
+        let worked = unbroken(|| take(&self.hands, who, WAIT).and_then(work));
         keep(&self.inventory, &self.inventory_path);
         worked
     }
@@ -346,14 +348,10 @@ impl Effects for World {
         let (refusals, found) = (self.refusals.clone(), self.found.clone());
         let theirs = self.theirs.clone();
         tokio::task::spawn_blocking(move || {
-            let _held = match take(&hands, "the night's browser", WAIT) {
-                Ok(h) => h,
-                Err(e) => return done(Err(e)),
-            };
+            done(unbroken(|| {
+            let _held = take(&hands, "the night's browser", WAIT)?;
             let mut screen = ScreenHands { drive: screen };
-            if let Err(f) = screen.drive.started() {
-                return done(Err(f.to_string()));
-            }
+            screen.drive.started().map_err(|f| f.to_string())?;
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
             let goals = ready_to_load(source, playlist, &song);
             let clearing = Arc::new(Mutex::new(Clearing::of(&exe)));
@@ -369,7 +367,8 @@ impl Effects for World {
                 }
             };
             keep(&inventory, &path);
-            done(ran);
+            ran
+            }));
         });
     }
 

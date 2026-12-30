@@ -15,7 +15,7 @@
 
 use std::{iter, ptr};
 
-use super::memory::Memory;
+use super::memory::{address, Memory};
 use super::texts::text;
 
 const PARENT: usize = 0x28;
@@ -254,19 +254,19 @@ fn read(mem: &dyn Memory, at: usize, depth: usize, left: &mut usize) -> Option<I
     let vtable = mem.read_u64(at).ok()?;
     let mut b = [0u8; FIELDS_LEN];
     mem.read_into(at + FIELDS, &mut b).ok()?;
-    let list = u64::from_le_bytes(b[..8].try_into().ok()?) as usize;
+    let list = address(u64::from_le_bytes(b[..8].try_into().ok()?));
     let count = usize::try_from(i32_at(&b, 0xC)).ok()?;
     if count > CHILDREN_MAX {
         return None;
     }
-    let children = match depth < DEPTH && list != 0 {
-        true => (0..count)
-            .filter_map(|i| mem.read_u64(list + 8 * i).ok())
-            .filter(|&c| c != 0 && mem.read_u64(c as usize + PARENT).ok() == Some(at as u64))
-            .map_while(|c| (*left > 0).then(|| read(mem, c as usize, depth + 1, left)))
+    let children = match list.filter(|_| depth < DEPTH) {
+        Some(list) => (0..count)
+            .filter_map(|i| address(mem.read_u64(list + 8 * i).ok()?))
+            .filter(|&c| mem.read_u64(c + PARENT).ok() == Some(at as u64))
+            .map_while(|c| (*left > 0).then(|| read(mem, c, depth + 1, left)))
             .flatten()
             .collect(),
-        false => Vec::new(),
+        None => Vec::new(),
     };
     Some(Item {
         at,
@@ -393,6 +393,26 @@ mod tests {
         let s = item(&m, SPOTIFY).expect("Spotify's item");
         let names: Vec<&str> = s.children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["NYE 2027"]);
+    }
+
+    /// **A word that can be no address is none of an item's children**, and
+    /// none is where its children are: a field's offset is never added to it.
+    #[test]
+    fn a_word_that_is_no_address_is_no_child() {
+        let mut m = image();
+        let mut list = Vec::new();
+        for word in [u64::MAX, 1 << 63, NYE as u64, u64::MAX - 0x20, 7] {
+            list.extend_from_slice(&word.to_le_bytes());
+        }
+        m.write(LIST, &list);
+        let f = [0, 45, 0xb0d, 2, 2];
+        put(&mut m, SPOTIFY, 0, (LIST, 5), f, "Spotify");
+        let s = item(&m, SPOTIFY).expect("Spotify's item");
+        let names: Vec<&str> = s.children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["NYE 2027"]);
+        put(&mut m, SPOTIFY, 0, (usize::MAX - 7, 5), f, "Spotify");
+        let s = item(&m, SPOTIFY).expect("Spotify's item");
+        assert!(s.children.is_empty());
     }
 
     /// **A read ends whatever memory holds**: an item that is its own parent

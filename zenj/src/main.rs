@@ -31,6 +31,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, BufRead, Write as _};
 use std::net::SocketAddr;
+use std::panic;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Command as Program, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -508,6 +509,13 @@ fn logging(state: &Path) {
         )
         .with(to_file)
         .init();
+    // A thread that panics is in the log with where, and not on standard
+    // error alone, which nobody keeps.
+    let printed = panic::take_hook();
+    panic::set_hook(Box::new(move |p| {
+        tracing::error!("a thread broke off: {p}");
+        printed(p);
+    }));
 }
 
 /// Standard error, for one that may outlive whoever reads it: what cannot be

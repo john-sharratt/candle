@@ -38,6 +38,17 @@ impl std::fmt::Display for MemError {
     }
 }
 
+/// The addresses a program of Windows' has things at: none in its first
+/// 64 KiB, none past its half of the address space.
+const ADDRESSES: std::ops::Range<u64> = 0x1_0000..1 << 47;
+
+/// The address `word` is, when it can be one: what is read as a pointer from
+/// an object that is gone may be any number, and a field's offset added to
+/// it past the last one there is.
+pub fn address(word: u64) -> Option<usize> {
+    ADDRESSES.contains(&word).then_some(word as usize)
+}
+
 /// Reads bytes of a process at an address.
 pub trait Memory {
     /// The address the module's chains start from.
@@ -360,6 +371,16 @@ mod tests {
             "rekordbox could not be opened: rekordbox.exe (process 41048) hides its modules, as \
              one run as administrator does: close it and open it the ordinary way"
         );
+    }
+
+    /// **Only what can be an address is one.**
+    #[test]
+    fn a_word_past_the_programs_half_is_no_address() {
+        assert_eq!(address(0x7ff7_5256_8d38), Some(0x7ff7_5256_8d38));
+        assert_eq!(address(0x1_0000), Some(0x1_0000));
+        for no in [0, 0xffff, 1 << 47, 1 << 63, u64::MAX, u64::MAX - 0x27] {
+            assert_eq!(address(no), None, "{no:#x}");
+        }
     }
 
     /// **A chain resolves as rkbx_link's do**: each hop added and

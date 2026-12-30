@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 
 use super::display::place;
 use super::heap::of_classes;
-use super::memory::{Memory, Process};
+use super::memory::{address, Memory, Process};
 use super::players::Vtables as PlayerVtables;
 use super::reader::EXE;
 use super::rtti::class_of;
@@ -133,10 +133,7 @@ fn rows_array(mem: &dyn Memory, view: usize, count: i32) -> Option<usize> {
 
 /// The component the component `c` is in.
 fn parent(mem: &dyn Memory, c: usize) -> Option<usize> {
-    mem.read_u64(c + COMPONENT_PARENT)
-        .ok()
-        .filter(|&p| p >= 0x10000)
-        .map(|p| p as usize)
+    address(mem.read_u64(c + COMPONENT_PARENT).ok()?)
 }
 
 /// The viewer of the list `l` when it is the browser's own: the one in a
@@ -256,7 +253,10 @@ pub(super) fn objects(mem: &dyn Memory, f: &Found) -> Option<Vec<usize>> {
     if n > ROWS_MAX {
         return None;
     }
-    let data = mem.read_u64(f.rows).ok()? as usize;
+    if n == 0 {
+        return Some(Vec::new());
+    }
+    let data = address(mem.read_u64(f.rows).ok()?)?;
     (0..n)
         .map(|i| {
             let r = mem.read_u64(data + i * 8).ok()? as usize;
