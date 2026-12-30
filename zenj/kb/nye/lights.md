@@ -177,10 +177,12 @@ The white LEDs go no lower than 10% and then out, which shows as a step, so
 the colour LEDs take over before that: they are weaker, and red alone is the
 faintest light the bulbs have.
 
-**10. The flood.** Blue comes in from the glass like water and fills the
+**10. The flood.** One colour comes in from the glass like water and fills the
 house, one more light at a time, each staying lit. The newest light carries
-the foam: white swells over its blue to 50% and back, once, before the next
-light takes over. The kitchen waits at 50% and comes up to full when the house
+the foam: white swells over its colour to 50% and back, once, before the next
+light takes over. `COLOUR` is one of the wave's, for the same feelings, from
+the table below. In white, where foam would not show, the lights stand at
+`@.5` and the foam brings the newest to full. The kitchen waits at 50% and comes up to full when the house
 is full. For a long build: size it to be full just as the build ends.
 
 The lights fill in this order: `wiz_b2d96c`, `wiz_d422c8`, `wiz_b2c544`,
@@ -188,17 +190,17 @@ The lights fill in this order: `wiz_b2d96c`, `wiz_d422c8`, `wiz_b2c544`,
 `wiz_b2d486`, `wiz_ca9b46`. Each takes two phrases of a beat, the foam rising
 and falling. The third light's two:
 
-    1 beat: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.5 on kitchen + wash blue @1 on wiz_b2d96c + wash blue @1 on wiz_d422c8 + wash blue @1 on wiz_b2c544 + wash white @0>.5 on wiz_b2c544
-    1 beat: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.5 on kitchen + wash blue @1 on wiz_b2d96c + wash blue @1 on wiz_d422c8 + wash blue @1 on wiz_b2c544 + wash white @.5>0 on wiz_b2c544
+    1 beat: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.5 on kitchen + wash COLOUR @1 on wiz_b2d96c + wash COLOUR @1 on wiz_d422c8 + wash COLOUR @1 on wiz_b2c544 + wash white @0>.5 on wiz_b2c544
+    1 beat: white 4000 @0 on desk + white 4000 @0 on lounge + white 4000 @0 on entrance + white 4000 @.5 on kitchen + wash COLOUR @1 on wiz_b2d96c + wash COLOUR @1 on wiz_d422c8 + wash COLOUR @1 on wiz_b2c544 + wash white @.5>0 on wiz_b2c544
 
 Full, it holds:
 
-    4 beats: wash blue @1 on desk + wash blue @1 on lounge + wash blue @1 on entrance + white 4000 @1 on kitchen
+    4 beats: wash COLOUR @1 on desk + wash COLOUR @1 on lounge + wash COLOUR @1 on entrance + white 4000 @1 on kitchen
 
 ## Colour
 
-**A wave is always one colour, never two.** The colour says what the section
-feels like:
+**A wave is always one colour, never two, and so is a flood.** The colour says
+what the section feels like:
 
 | Colour | For |
 |---|---|
