@@ -11,8 +11,8 @@ The glass is at one end of the floor; the waves set out from it.
 
 **The kitchen is always bright white and never moves**, but in the bar flash
 (look 4), where it is one of the bars, in the strobe (look 5), where every
-bulb pulses, in the spotlight (look 7), where it is dimmed to 70%, and in the
-dark (look 8), where it is at 33%. Everywhere else it is
+bulb pulses, in the spotlight (look 7), where it is dimmed to 70%, in the dark
+(look 8), where it is at 33%, and in the drop (look 9). Everywhere else it is
 `white 4000 @1 on kitchen`, in every section: no colour, no wave and no
 darkness goes there.
 
@@ -139,6 +139,41 @@ Fade into it over 2 beats when the music fades, and cut to it when the music
 cuts. Always leave it on the moment it was building to, with something bright.
 It lasts 16 bars at most, and a song has it twice at most.
 
+**9. The drop.** For the moment a big beat drop lands, on its first beat, and
+nowhere else. Every light in the house, the kitchen's too, comes on at once at
+full warm white, stays bright, then falls along half a cosine: slowly, then
+fast. On its way out it cools like a filament, from warm white through orange
+to a last red, and goes out. Cut to it; never fade in. Straight after it comes
+a look that moves, the pulse or the bouncing wave, on the next beat.
+
+It is as long as the moment wants. Over 3 seconds, the plain one:
+
+    tempo 120
+    1 beat: white 2700 @1>.93
+    1 beat: white 2700 @.93>.75
+    1 beat: white 2700 @.75>.5
+    1 beat: white 2700 @.5>.25
+    1/2 beat: white 2700 @.25>.15
+    1/2 beat: wash #ffa757>#ff6020 @.4>.24
+    1/2 beat: wash #ff6020>#ff1000 @.24>.12
+    1/2 beat: wash #ff0000 @.1
+
+For a longer one make every phrase longer by as much, at the same tempo. Over
+1.25 seconds, the shortest:
+
+    tempo 168
+    1/2 beat: white 2700 @1>.95
+    1/2 beat: white 2700 @.95>.81
+    1/2 beat: white 2700 @.81>.61
+    1/2 beat: white 2700 @.61>.39
+    1/2 beat: white 2700 @.39>.19
+    1/2 beat: wash #ffa757>#ff2000 @.4>.15
+    1/2 beat: wash #ff0000 @.1
+
+The white LEDs go no lower than 10% and then out, which shows as a step, so
+the colour LEDs take over before that: they are weaker, and red alone is the
+faintest light the bulbs have.
+
 ## Colour
 
 **A wave is always one colour, never two.** The colour says what the section
@@ -209,6 +244,9 @@ beat: the same four phrases under a `tempo` of twice the song's.
 to become a strobe. So it jumps on every beat up to 100 BPM, `1 beat` a
 phrase, and every 2 beats in anything quicker.
 
+**The drop is never shorter than 1.25 seconds**; at one second it was too
+fast. It may be as long as the moment wants.
+
 ## Holding and changing
 
 - **Hold a look.** One look in one colour lasts until the song changes phase:
@@ -219,7 +257,5 @@ phrase, and every 2 beats in anything quicker.
 - **Bright.** The room is lit for a party; do not dim a look to make it calm,
   slow it down. The dark is for building up a moment, never for calm.
 - **No flashing but the bar flash, the strobe and the spotlight**, each within
-  its speed.
-  Beside them the one flash allowed is a single white hit on the song's
-  biggest drop, once.
+  its speed, and the drop, which flashes once.
 - When two choices are close, take the calmer one.
