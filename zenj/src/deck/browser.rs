@@ -39,7 +39,7 @@ use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
 
 use super::display::place;
-use super::heap::words;
+use super::heap::of_classes;
 use super::memory::{Memory, Process};
 use super::players::Vtables as PlayerVtables;
 use super::reader::EXE;
@@ -334,13 +334,14 @@ pub fn empty(mem: &dyn Memory, f: &Found) -> bool {
 /// The browser's objects searched for in `process`'s heap ([`find`]).
 pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
     let base = process.base();
-    let of = |rva: u32| words(process, (base + rva as usize) as u64, OBJECTS);
-    find(
-        process,
-        &of(vt.list),
-        &of(vt.rows),
-        &vt.display.map(of).unwrap_or_default(),
-    )
+    let vtables: Vec<u64> = [Some(vt.list), Some(vt.rows), vt.display]
+        .into_iter()
+        .flatten()
+        .map(|rva| (base + rva as usize) as u64)
+        .collect();
+    let mut found = of_classes(process, &vtables, OBJECTS).into_iter();
+    let mut next = || found.next().unwrap_or_default();
+    find(process, &next(), &next(), &next())
 }
 
 /// Read the browser until `stop`, publishing it to `out`: none while it

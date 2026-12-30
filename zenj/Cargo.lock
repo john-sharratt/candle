@@ -6115,6 +6115,7 @@ dependencies = [
  "lactea",
  "lactea-audio",
  "mcp-server",
+ "memchr",
  "midir",
  "pbkdf2",
  "png 0.17.16",

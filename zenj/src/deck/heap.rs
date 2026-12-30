@@ -7,6 +7,8 @@
 //! object start before it that names a class, so a field is known by its
 //! class and offset rather than by an address that changes every run.
 
+use memchr::memmem::Finder;
+
 use super::memory::Memory;
 use super::rtti::class_of;
 
@@ -19,34 +21,88 @@ pub const OWNER_SPAN: usize = 0x800;
 /// `limit` of them.
 fn search(mem: &dyn Memory, needle: &[u8], align: usize, limit: usize) -> Vec<usize> {
     let mut out = Vec::new();
-    if needle.is_empty() {
+    if limit == 0 {
         return out;
     }
-    let mut buf = vec![0u8; CHUNK + needle.len()];
-    for (start, len) in mem.regions() {
-        let end = start + len;
+    scan(mem, needle, needle.len(), |_, at| {
+        if at % align == 0 {
+            out.push(at);
+        }
+        out.len() < limit
+    });
+    out
+}
+
+/// Every place in the heap where the last bytes of a `len`-byte value are
+/// `end`, said with the value's bytes and where it starts, until `hit`
+/// answers no: the heap read once, front to back.
+fn scan(
+    mem: &dyn Memory,
+    end: &[u8],
+    len: usize,
+    mut hit: impl FnMut(&[u8], usize) -> bool,
+) {
+    if end.is_empty() {
+        return;
+    }
+    let before = len - end.len();
+    let finder = Finder::new(end);
+    let mut buf = vec![0u8; CHUNK + len];
+    for (start, size) in mem.regions() {
+        let stop = start + size;
         let mut at = start;
-        while at < end {
-            // Each chunk overlaps the next by the needle, so one across the
+        while at < stop {
+            // Each chunk overlaps the next by the value, so one across the
             // seam is still found; a region's tail reads short.
-            let n = (CHUNK + needle.len()).min(end - at);
+            let n = (CHUNK + len).min(stop - at);
+            if n < len {
+                break;
+            }
             if mem.read_into(at, &mut buf[..n]).is_err() {
                 at += CHUNK;
                 continue;
             }
-            let mut i = 0;
-            while i + needle.len() <= n && i < CHUNK {
-                if buf[i..i + needle.len()] == *needle {
-                    out.push(at + i);
-                    if out.len() >= limit {
-                        return out;
-                    }
+            let mut from = before;
+            while let Some(i) = finder.find(&buf[from..n]) {
+                let first = from + i - before;
+                if first >= CHUNK {
+                    break;
                 }
-                i += align;
+                if !hit(&buf[first..first + len], at + first) {
+                    return;
+                }
+                from += i + 1;
             }
             at += CHUNK;
         }
     }
+}
+
+/// The heap's 8-aligned words holding each of `values`, at most `limit` of
+/// each, in the values' order: the objects of many classes found in one
+/// reading of the heap. Vtables lie in one executable, so their addresses
+/// end alike, and only the words that end so are compared.
+pub fn of_classes(mem: &dyn Memory, values: &[u64], limit: usize) -> Vec<Vec<usize>> {
+    let mut out = vec![Vec::new(); values.len()];
+    let Some(&first) = values.first() else {
+        return out;
+    };
+    let alike = values.iter().fold(0, |d, v| d | (v ^ first)).leading_zeros() as usize / 8;
+    let bytes = first.to_le_bytes();
+    // No byte alike: each is searched for by itself.
+    if alike == 0 {
+        return values.iter().map(|&v| words(mem, v, limit)).collect();
+    }
+    scan(mem, &bytes[8 - alike..], 8, |word, at| {
+        if at % 8 == 0 {
+            for (v, found) in values.iter().zip(&mut out) {
+                if v.to_le_bytes() == *word && found.len() < limit {
+                    found.push(at);
+                }
+            }
+        }
+        out.iter().any(|f| f.len() < limit)
+    });
     out
 }
 
@@ -117,6 +173,7 @@ pub fn owner(mem: &dyn Memory, at: usize) -> Option<(usize, String, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::deck::memory::fake::Image;
     use crate::deck::rtti::build::object;
 
@@ -156,6 +213,28 @@ mod tests {
         assert_eq!(words(&m, VT as u64, 10), vec![0x2000_0000, 0x2000_1000]);
         assert_eq!(words(&m, VT as u64, 1), vec![0x2000_0000]);
         assert_eq!(words(&m, 0x2000_0000, 10), vec![0x2000_2000]);
+    }
+
+    /// **Many classes' objects are found in one reading**: each value's own
+    /// words in the values' order, a word across a chunk's seam with them,
+    /// one not 8-aligned not, and each held to the limit.
+    #[test]
+    fn many_classes_are_found_at_once() {
+        let (a, b, c) = (0x7ff7_5256_8d38u64, 0x7ff7_5311_0010, 0x7ff7_5000_0000);
+        let mut m = Image::at(BASE);
+        let mut heap = vec![0u8; CHUNK + 64];
+        for (at, v) in [(8, b), (32, a), (52, a), (CHUNK - 8, a), (CHUNK, b)] {
+            heap[at..at + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        m.write(0x2000_0000, &heap);
+        let seam = 0x2000_0000 + CHUNK;
+        assert_eq!(
+            of_classes(&m, &[a, b, c], 10),
+            vec![vec![0x2000_0020, seam - 8], vec![0x2000_0008, seam], vec![]]
+        );
+        assert_eq!(of_classes(&m, &[a, b], 1), vec![vec![0x2000_0020], vec![0x2000_0008]]);
+        assert_eq!(of_classes(&m, &[], 10), Vec::<Vec<usize>>::new());
+        assert_eq!(of_classes(&m, &[a, u64::MAX], 10), vec![vec![0x2000_0020, seam - 8], vec![]]);
     }
 
     /// **Places are narrowed to those that follow a change**: of the two

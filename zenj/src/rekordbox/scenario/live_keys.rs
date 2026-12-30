@@ -23,7 +23,7 @@ use super::keys::{in_list, in_tree, Keys, Look, STOPPED};
 use crate::control::Button;
 use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
-use crate::deck::heap::words;
+use crate::deck::heap::{of_classes, words};
 use crate::deck::listed::{self, Listed};
 use crate::deck::memory::{Memory, Process};
 use crate::deck::offsets::DeckChains;
@@ -37,6 +37,12 @@ use crate::rekordbox::spotify_log::Refusals;
 /// tree to the next. From its end, as a search itself may take longer: looks
 /// that each search make a wait of two seconds one of minutes.
 const RESEARCH: Duration = Duration::from_secs(1);
+/// How long the heap is searched in one piece of work with nothing found
+/// before the work is given up: hands that wait for what is never found
+/// would hold the browser for good.
+const FRUITLESS: Duration = Duration::from_secs(120);
+/// A search of the heap longer than this is said in the log.
+const SLOW: Duration = Duration::from_millis(500);
 /// The most objects of each tree item class looked for.
 const TREE_ITEMS: usize = 512;
 /// The decks whose songs a look carries.
@@ -80,6 +86,8 @@ pub struct LiveKeys {
     searched: Option<Instant>,
     players_searched: Option<Instant>,
     tree_searched: Option<Instant>,
+    /// How long the heap has been searched since a search last found.
+    fruitless: Duration,
 }
 
 impl LiveKeys {
@@ -113,7 +121,22 @@ impl LiveKeys {
             searched: None,
             players_searched: None,
             tree_searched: None,
+            fruitless: Duration::ZERO,
         })
+    }
+
+    /// A search of the heap for `what`, begun at `began`, is over: it found
+    /// it or not.
+    fn search_over(&mut self, what: &str, began: Instant, found: bool) {
+        let took = began.elapsed();
+        self.fruitless = match found {
+            true => Duration::ZERO,
+            false => self.fruitless + took,
+        };
+        if took > SLOW || !found {
+            let ms = took.as_millis() as u64;
+            tracing::info!(what, ms, found, "rekordbox's heap searched");
+        }
     }
 
     /// The tree of the source named `place`: from its item found before
@@ -122,30 +145,37 @@ impl LiveKeys {
     /// [`RESEARCH`], when none holds it.
     fn tree(&mut self, place: &str) -> Option<Item> {
         let mem = &self.process;
-        let here = |at: usize| item(mem, at).filter(|i| same_name(&i.name, place));
-        if let Some(i) = self.seen.source.and_then(here) {
+        let here = |mem: &Process, at: usize| item(mem, at).filter(|i| same_name(&i.name, place));
+        if let Some(i) = self.seen.source.and_then(|at| here(mem, at)) {
             return Some(i);
         }
-        let below = |roots: &[usize]| {
+        let below = |mem: &Process, roots: &[usize]| {
             roots
                 .iter()
                 .find_map(|&r| item(mem, r)?.find(place).map(|i| i.at))
         };
-        let mut at = below(&self.seen.roots);
+        let mut at = below(mem, &self.seen.roots);
         if at.is_none() && !self.tree_searched.is_some_and(|t| t.elapsed() < RESEARCH) {
+            let began = Instant::now();
             let base = mem.base();
-            let objects: Vec<usize> = self
-                .vt
-                .tree
-                .iter()
-                .flat_map(|&rva| words(mem, (base + rva as usize) as u64, TREE_ITEMS))
+            let vtables: Vec<u64> = (self.vt.tree.iter())
+                .map(|&rva| (base + rva as usize) as u64)
                 .collect();
-            self.seen.roots = roots(mem, &objects);
+            let found = of_classes(mem, &vtables, TREE_ITEMS).concat();
+            self.seen.roots = roots(mem, &found);
+            at = below(mem, &self.seen.roots);
+            tracing::info!(
+                place,
+                classes = vtables.len(),
+                items = found.len(),
+                roots = self.seen.roots.len(),
+                "rekordbox's browse trees looked for"
+            );
+            self.search_over("a source's tree", began, at.is_some());
             self.tree_searched = Some(Instant::now());
-            at = below(&self.seen.roots);
         }
         self.seen.source = at;
-        here(at?)
+        here(&self.process, at?)
     }
 
     fn display(&mut self) -> Result<usize, String> {
@@ -182,7 +212,9 @@ impl LiveKeys {
         if recent {
             return HashMap::new();
         }
+        let began = Instant::now();
         self.seen.players = players::find(&self.process, vt);
+        self.search_over("the decks' players", began, !self.seen.players.0.is_empty());
         self.players_searched = Some(Instant::now());
         let (players, states) = &self.seen.players;
         held(&self.process, players, states).unwrap_or_default()
@@ -215,7 +247,9 @@ impl LiveKeys {
         if self.searched.is_some_and(|t| t.elapsed() < RESEARCH) {
             return None;
         }
+        let began = Instant::now();
         let f = browser::search(&self.process, &self.vt);
+        self.search_over("the open list", began, f.is_some());
         self.searched = Some(Instant::now());
         let f = f?;
         self.seen.found = Some(f);
@@ -237,6 +271,12 @@ impl Keys for LiveKeys {
 
     fn look(&mut self, list: bool) -> Result<Look, String> {
         self.alive()?;
+        if self.fruitless > FRUITLESS {
+            return Err(format!(
+                "rekordbox's memory was searched for {} s and the browser's place not found in it",
+                self.fruitless.as_secs()
+            ));
+        }
         let d = self.display()?;
         let at = place(&self.process, d).ok_or("rekordbox's browse place is unread")?;
         let decks: Vec<Option<(String, String)>> = (1..=DECKS)

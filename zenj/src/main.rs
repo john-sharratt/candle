@@ -916,10 +916,8 @@ fn tree_lines(process: &MemProcess, classes: &HashMap<u64, String>) -> Vec<Strin
             say(c, depth + 1, classes, out);
         }
     }
-    let objects: Vec<usize> = classes
-        .keys()
-        .flat_map(|&vt| heap::words(process, vt, 512))
-        .collect();
+    let vtables: Vec<u64> = classes.keys().copied().collect();
+    let objects = heap::of_classes(process, &vtables, 512).concat();
     let mut out = Vec::new();
     for root in tree::roots(process, &objects) {
         if let Some(item) = tree::item(process, root) {

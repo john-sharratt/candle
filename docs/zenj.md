@@ -1166,6 +1166,12 @@ they move the selection. Forward goes down a level — on a folder it opens or c
 back up one. Where the keys are is the display data's place (`djplay::DisplayDataManager` +290): the
 top's name, the source's while in its tree, the playlist's while in its list.
 
+- **The heap is read once for all it is searched for** (`deck::heap::of_classes`). rekordbox 7.3 holds
+  6.8 GB with its sets loaded, and a search for each class of tree item in turn, by a loop of ours in a
+  dev build, took minutes a look (2026-12-30: a load stopped at Spotify and did not end). The classes'
+  vtables end in the same bytes, so one pass looks for those with `memchr` and compares only the words
+  that have them. A piece of work whose searches have found nothing for two minutes is given up, and
+  each slow or fruitless search is said in the log with what it took.
 - **The tree is read from its items** (`deck::tree`). Each source, folder and playlist is a JUCE
   `TreeViewItem` of one of rekordbox's `browse::` classes (`CategoryTreeViewItem`,
   `FolderListTreeViewItem`, the sources' own), found by vtable; JUCE's own base class is not used,
@@ -1174,8 +1180,7 @@ top's name, the source's while in its tree, the playlist's while in its list.
   height (15), +48 the height with open children (0 while hidden), +54 an id, +58 flags (bit 0 the
   cursor), +5C openness (0 as made, 1 closed, 2 open), +E0 the name. A child is taken for one only
   when its +28 is the item it was reached from, and a read of more than 20,000 items is no tree: words
-  followed as pointers from what is no longer an item branch without end, and one such look held the
-  browser for a quarter of an hour (7.3.0, 2026-12-30). The rows a tree shows are an
+  followed as pointers from what is no longer an item branch without end. The rows a tree shows are an
   item and, under each open item, its children; the cursor is the row flagged. The top is in pixels
   from the tree's own top, not the parent's. Some items hold none of the three openness values
   (TIDAL's own item read `577074545`). For those, the height with children decides: the children

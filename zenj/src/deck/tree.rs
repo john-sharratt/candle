@@ -29,8 +29,7 @@ const CHILDREN_MAX: usize = 4096;
 const DEPTH: usize = 12;
 /// The most items one read takes in: all of Spotify's tree and TIDAL's are
 /// some hundreds. What is found by its class's vtable may be no item any more,
-/// and words read as children lead on without end (BlackWorld, 7.3.0,
-/// 2026-12-30: one look held the browser for a quarter of an hour).
+/// and words read as children lead on without end.
 const ITEMS_MAX: usize = 20_000;
 
 /// Whether an item's children show.

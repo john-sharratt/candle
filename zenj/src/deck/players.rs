@@ -31,7 +31,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use serde::{Deserialize, Serialize};
 
-use super::heap::words;
+use super::heap::of_classes;
 use super::memory::{Memory, Process};
 use super::reader::EXE;
 use super::rtti::class_of;
@@ -164,11 +164,16 @@ pub struct Vtables {
 /// when none is found.
 pub fn find(process: &Process, vt: Vtables) -> (Vec<usize>, HashMap<usize, usize>) {
     let base = process.base();
-    let players = words(process, (base + vt.player as usize) as u64, PLAYERS * 4);
-    let states = vt.state.map_or_else(HashMap::new, |s| {
-        let found = words(process, (base + s as usize) as u64, PLAYERS * 4);
-        states_of(process, &players, &found)
-    });
+    let vtables: Vec<u64> = [Some(vt.player), vt.state]
+        .into_iter()
+        .flatten()
+        .map(|rva| (base + rva as usize) as u64)
+        .collect();
+    let mut found = of_classes(process, &vtables, PLAYERS * 4).into_iter();
+    let players = found.next().unwrap_or_default();
+    let states = found
+        .next()
+        .map_or_else(HashMap::new, |s| states_of(process, &players, &s));
     (players, states)
 }
 
