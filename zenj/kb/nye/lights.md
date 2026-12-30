@@ -9,8 +9,8 @@ by eye, in the room, on 30 December 2026. Use these looks and no others.
 Thirteen lights on four tracks: `desk`, `lounge`, `entrance` and `kitchen`.
 The glass is at one end of the floor; the waves set out from it.
 
-**The kitchen is always bright white and never moves**, but in the bars
-(looks 4 and 5), where it is one of them. Everywhere else it is
+**The kitchen is always bright white and never moves**, but in the bar flash
+(look 4), where it is one of the bars. Everywhere else it is
 `white 4000 @1 on kitchen`, in every section: no colour, no wave and no
 darkness goes there.
 
@@ -42,15 +42,19 @@ far end, turns there and runs back, lighting each end once.
 Keep its width at .18: at .4 the blacks are lost, and John turned it down. Do
 not make it from two waves, one each way: each end then lights twice.
 
-**4. The dual bars.** The lounge's bar at full white and everything beside it
-dark, the kitchen too; then the other way round: the desks, the entrance and
-the kitchen at full, the lounge dark. They swap on the beat, with no fade.
+**4. The bar flash.** One bar of light at full white and the rest of the house
+dark, the lit bar changing on the beat with no fade. It is always white, never
+a colour, and it has two bars or three.
+
+With 2 bars, the lounge is lit and everything beside it dark, the kitchen
+too; then the other way round: the desks, the entrance and the kitchen lit,
+the lounge dark.
 
     1 bar: white 4000 @1 on lounge + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on kitchen
     1 bar: white 4000 @0 on lounge + white 4000 @1 on desk + white 4000 @1 on entrance + white 4000 @1 on kitchen
 
-**5. The triple bars.** One bar lit at a time, stepping across the house and
-back: the kitchen, the desks, the lounge, the desks.
+With 3 bars, one is lit at a time, stepping across the house and back: the
+kitchen, the desks, the lounge, the desks.
 
     2 beats: white 4000 @1 on kitchen + white 4000 @0 on desk + white 4000 @0 on entrance + white 4000 @0 on lounge
     2 beats: white 4000 @0 on kitchen + white 4000 @1 on desk + white 4000 @1 on entrance + white 4000 @0 on lounge
@@ -98,9 +102,9 @@ accepts; faster was too much. A crossing takes `BEATS × 60 ÷ BPM` seconds:
 fast, take the next slower. At 1.5 beats write `6 bars`, not `8`, so the band
 is back at the glass when the phrase repeats.
 
-**A bar never stays lit for less than 0.6 seconds** in the dual or the triple
-bars; half a second was too fast. So they step every beat only up to 100 BPM,
-and every 2 beats in anything quicker: most of the dance music. For less
+**The bar flash never changes bars faster than every 0.6 seconds**, with 2
+bars or 3; half a second was too fast. So it steps every beat only up to 100
+BPM, and every 2 beats in anything quicker: most of the dance music. For less
 energy step every 4.
 
 ## Holding and changing
@@ -111,6 +115,6 @@ energy step every 4.
 - **Every song has still periods**: sections on the base, with nothing moving.
 - **Bright.** The room is lit for a party; do not dim a look to make it calm,
   slow it down.
-- **No strobe and no flashing.** The one flash allowed is a single white hit
-  on the song's biggest drop, once.
+- **No strobe, and no flashing but the bar flash** within its speed. Beside it
+  the one flash allowed is a single white hit on the song's biggest drop, once.
 - When two choices are close, take the calmer one.
