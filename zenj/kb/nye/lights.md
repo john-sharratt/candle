@@ -65,7 +65,11 @@ kitchen, the desks, the lounge, the desks.
 In both, a dark bar is written `white 4000 @0`, which switches its bulbs off:
 that is the deepest dark there is.
 
-**5. The strobe.** Every bulb in the house, the kitchen's too, pulses on its
+**5. The strobe.** For the climax just before a big beat drop, and nowhere
+else. It runs through the last bars of the build, 8 at most, and stops on the
+drop itself. A song with no big drop has no strobe.
+
+Every bulb in the house, the kitchen's too, pulses on its
 own: it swells to full white in three steps, is cut, and stays off for longer
 than it was lit. Each starts 75 milliseconds after the one before, and the
 next is always across the room, so the light is everywhere and never in one
