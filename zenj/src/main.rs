@@ -95,6 +95,7 @@ use zenj::deck::rtti::class_of;
 use zenj::deck::tree;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
+use zenj::follow::behind::quieten;
 use zenj::follow::cfg::FollowCfg;
 use zenj::follow::feed::{serve as serve_followers, Feed, Kits};
 use zenj::follow::kit::Kit;
@@ -1404,12 +1405,15 @@ fn follow_master(file: Option<PathBuf>) -> anyhow::Result<()> {
     eprintln!("ZenJ: joining the house. Close this window to leave.");
     let cfg = file.as_deref();
     let cfg = cfg.map_or_else(|| Ok(FollowCfg::default()), FollowCfg::load);
-    if let Some(behind) = cfg.map_err(|e| anyhow!(e))?.behind {
-        behind.keep();
-    }
     let heard = Heard::default();
     let rt = runtime()?;
     rt.spawn(heard.clone().follow(FOLLOW_PORT));
+    if let Some(behind) = cfg.map_err(|e| anyhow!(e))?.behind {
+        if let Some(drive) = behind.drive.clone() {
+            rt.spawn(quieten(drive, heard.screens.clone()));
+        }
+        behind.keep();
+    }
     light(heard.snapshot.clone(), move || {
         Glow::clone(&heard.glow.load())
     });
