@@ -46,6 +46,7 @@ use crate::scope::{in_house, LocalNet};
 use super::conductor::{Conductor, Drawings};
 use super::light::Light;
 use super::player::{restore, Played, Wire, AGAIN};
+use super::rgb::fitted;
 use super::timeline::Timeline;
 
 /// How often the room is drawn and sent: a light is changed at most this
@@ -151,6 +152,10 @@ pub struct Placed {
     #[serde(flatten)]
     pub light: Light,
     pub address: String,
+    /// Its bulb's own white LEDs are not used: it is told every white as red,
+    /// green and blue.
+    #[serde(default)]
+    pub rgb_only: bool,
 }
 
 /// What each light's bulb showed before a show, by the light's name; a light
@@ -222,9 +227,14 @@ fn keyed(names: &[String], heard: Vec<Option<Pilot>>) -> Before {
         .collect()
 }
 
-/// `reading` in `names`' order: what each light goes back to.
-fn in_order(reading: &Before, names: &[String]) -> Vec<Option<Pilot>> {
-    names.iter().map(|n| reading.get(n).copied()).collect()
+/// `reading` in `names`' order: what each light goes back to, as its bulb is
+/// told it.
+fn in_order(reading: &Before, names: &[String], rgb_only: &[bool]) -> Vec<Option<Pilot>> {
+    names
+        .iter()
+        .zip(rgb_only)
+        .map(|(n, rgb)| reading.get(n).map(|p| fitted(*p, *rgb)))
+        .collect()
 }
 
 struct Live {
@@ -233,6 +243,8 @@ struct Live {
     version: u64,
     names: Vec<String>,
     bulbs: Vec<SocketAddrV4>,
+    /// Which of the bulbs are told every white as red, green and blue.
+    rgb_only: Vec<bool>,
     timeline: Timeline,
     conductor: Conductor,
     drawings: Drawings,
@@ -337,11 +349,12 @@ impl Stage {
     ) -> Result<Taken, String> {
         let lights: Vec<Light> = show.lights.iter().map(|p| p.light.clone()).collect();
         let names: Vec<String> = lights.iter().map(|l| l.name.clone()).collect();
+        let rgb_only: Vec<bool> = show.lights.iter().map(|p| p.rgb_only).collect();
         let now = now_ms();
         let key = {
             let mut live = lock(&self.live);
             if let Some(l) = live.as_mut() {
-                return Self::update(l, show, key, bulbs, &lights, names, now);
+                return Self::update(l, show, key, bulbs, &lights, now);
             }
             match key {
                 Key::Given(k) => k,
@@ -364,7 +377,7 @@ impl Stage {
             let restored = show
                 .before
                 .as_ref()
-                .map_or(0, |b| restore(&mut wire, &bulbs, &in_order(b, &names)));
+                .map_or(0, |b| restore(&mut wire, &bulbs, &in_order(b, &names, &rgb_only)));
             return Ok(Taken {
                 line: format!("The show has ended: {restored} lights are as they were before it."),
                 ended: true,
@@ -402,6 +415,7 @@ impl Stage {
             version: show.version,
             names,
             bulbs,
+            rgb_only,
             timeline: show.timeline,
             conductor,
             drawings,
@@ -434,7 +448,6 @@ impl Stage {
         key: Key,
         bulbs: Vec<SocketAddrV4>,
         lights: &[Light],
-        names: Vec<String>,
         now: f64,
     ) -> Result<Taken, String> {
         if l.world != show.world {
@@ -451,7 +464,8 @@ impl Stage {
         }
         l.conductor = Conductor::draw(&show.timeline, lights, &mut l.drawings)?;
         l.version = show.version;
-        l.names = names;
+        l.names = lights.iter().map(|x| x.name.clone()).collect();
+        l.rgb_only = show.lights.iter().map(|p| p.rgb_only).collect();
         l.bulbs = bulbs;
         l.timeline = show.timeline;
         if let Some(b) = show.before {
@@ -533,7 +547,7 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
     loop {
         let t = now_ms();
         let heard = wire.heard();
-        let (frame, done, bulbs, before, key) = {
+        let (frame, done, bulbs, rgb_only, before, key) = {
             let mut guard = lock(live);
             let Some(l) = guard.as_mut().filter(|l| l.generation == generation) else {
                 return Ok(Played {
@@ -554,7 +568,8 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
                 l.conductor.frame(t),
                 l.timeline.done(t),
                 l.bulbs.clone(),
-                in_order(&l.before, &l.names),
+                l.rgb_only.clone(),
+                in_order(&l.before, &l.names, &l.rgb_only),
                 l.key,
             )
         };
@@ -572,6 +587,7 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
                 let (Some(to), Some(p)) = (bulbs.get(i), cell.pilot().or(before[i])) else {
                     continue;
                 };
+                let p = fitted(p, rgb_only[i]);
                 let now = Instant::now();
                 match &mut last[i] {
                     Some(told) if told.pilot == p && !keyed => {
@@ -839,7 +855,7 @@ mod tests {
         );
         assert_eq!(r.len(), 2, "the bulb that did not say is not in it");
         assert_eq!(
-            in_order(&r, &names(&["c", "d", "a"])),
+            in_order(&r, &names(&["c", "d", "a"]), &[false; 3]),
             [Some(Pilot::Off), None, Some(WARM)]
         );
     }
@@ -853,6 +869,7 @@ mod tests {
             vec![Placed {
                 light: square()[0].clone(),
                 address: address.into(),
+                rgb_only: false,
             }]
         };
         let given = Key::Given(None);
@@ -888,6 +905,7 @@ mod tests {
         let placed = vec![Placed {
             light: square()[0].clone(),
             address: "192.168.77.250".into(),
+            rgb_only: false,
         }];
         let taken = s
             .take(
@@ -935,6 +953,7 @@ mod tests {
                     at: [0.0, 0.0],
                 },
                 address: b.addr().to_string(),
+                rgb_only: false,
             })
             .collect();
         (sims, placed, key)
@@ -972,6 +991,42 @@ mod tests {
         )
         .unwrap();
         t
+    }
+
+    /// **A bulb whose white LEDs are not used is never told a white**: the
+    /// look's is its temperature's colour, at rest it is not told again, and
+    /// the room is put back in colour too; its neighbour shows the white.
+    #[test]
+    fn a_bulb_with_no_white_is_told_colours() {
+        let (sims, mut placed, key) = bulbs(2, 0);
+        placed[0].rgb_only = true;
+        let ls = lights(&placed);
+        let stage = Stage::default();
+        let (tx, rx) = mpsc::channel();
+        let mut t = Timeline::default();
+        let look = "tempo 60\n2 bars: white 4000 @0.5";
+        t.ask(now_ms(), &ask("look", look, When::Now, false, Transition::Cut), &ls)
+            .unwrap();
+        stage
+            .take_on(
+                show(1, placed.clone(), t),
+                Key::Given(Some(key)),
+                at(&placed),
+                move |c| tx.send(c).unwrap(),
+            )
+            .unwrap();
+        wait_for("the look on both", || {
+            sims[0].light().rgb == Some((255, 206, 166)) && sims[1].light().kelvin == Some(4000)
+        });
+        assert_eq!(sims[0].light().kelvin, None);
+        thread::sleep(WATCH * 3);
+        let mended = lock(&stage.live).as_ref().map(|l| l.mended.clone());
+        assert_eq!(mended, Some(BTreeSet::new()));
+        rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap();
+        wait_for("the room as it was", || {
+            sims[0].light().rgb == Some((255, 167, 87)) && sims[1].light().kelvin == Some(2700)
+        });
+        assert_eq!(sims[0].light().dimming, 80);
     }
 
     /// **Against simulated bulbs: a show plays, a newer version interrupts it

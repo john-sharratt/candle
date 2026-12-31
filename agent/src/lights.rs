@@ -345,6 +345,7 @@ mod tests {
                 at: [0.0, 0.0],
             },
             address: sim.addr().to_string(),
+            rgb_only: false,
         }];
         let mut timeline = Timeline::default();
         let lights: Vec<Light> = placed.iter().map(|p| p.light.clone()).collect();

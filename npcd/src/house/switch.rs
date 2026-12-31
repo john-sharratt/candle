@@ -10,6 +10,7 @@
 //! that does not answer, or a DJ that is not running, is said in the answer,
 //! and the house is in its new mode.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -146,13 +147,20 @@ pub fn summed(step: &Step, of: usize, failed: &[String]) -> String {
 
 /// One step done through each device's bridge, for `body` where it stands;
 /// its line.
-async fn work(hosted: &Hosted, body: &str, step: &Step, agents: Option<Agents>) -> String {
+async fn work(
+    hosted: &Hosted,
+    body: &str,
+    step: &Step,
+    agents: Option<Agents>,
+    rgb_only: &BTreeSet<String>,
+) -> String {
     let found = targets(&parts_here(hosted, body), &step.target);
     let mut failed = Vec::new();
     let mut only = String::new();
     for (device, profile) in &found {
         let (tool, args) = call_of(step, device, profile);
-        let done: Done = bridge::enact(hosted, body, &tool, &args, agents.clone()).await;
+        let done: Done =
+            bridge::enact(hosted, body, &tool, &args, agents.clone(), rgb_only).await;
         let first = done.answer.lines().next().unwrap_or("").to_string();
         only = match done.landed {
             true => format!("{device} {}: {first}", step.act),
@@ -169,12 +177,14 @@ async fn work(hosted: &Hosted, body: &str, step: &Step, agents: Option<Agents>) 
 }
 
 /// Set the house to `mode` for `body`, which stands in the house's room.
-/// Whether it landed, and what came of each part.
+/// Whether it landed, and what came of each part. `rgb_only` names the bulbs
+/// whose whites are made of red, green and blue.
 pub async fn switch(
     hosted: &Hosted,
     body: &str,
     mode: Mode,
     agents: Option<Agents>,
+    rgb_only: &BTreeSet<String>,
     member: Option<Arc<AppMember>>,
 ) -> (bool, String) {
     let Some(table) = hosted.sim(|s| s.house.table().cloned()) else {
@@ -203,7 +213,7 @@ pub async fn switch(
         Decks::Unreached(why) => lines.push(format!("the decks: {why}")),
     }
     for step in table.steps(mode) {
-        lines.push(work(hosted, body, step, agents.clone()).await);
+        lines.push(work(hosted, body, step, agents.clone(), rgb_only).await);
     }
     hosted.with_sim(|s| s.house.set(mode, body, now_ms()));
     if hosted.sim(|s| s.lights.look.is_some()) {

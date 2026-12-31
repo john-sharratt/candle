@@ -21,7 +21,15 @@ impl Runtime {
             );
         };
         let member = self.standing.member().cloned();
-        let (landed, answer) = switch(&hosted, &body, mode, self.agents(), member).await;
+        let (landed, answer) = switch(
+            &hosted,
+            &body,
+            mode,
+            self.agents(),
+            &self.rgb_only(),
+            member,
+        )
+        .await;
         if landed {
             hosted.with_sim(|s| {
                 s.missions

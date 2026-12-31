@@ -14,6 +14,7 @@
 //! | [`looks`] | `house/looks.yaml`: the lights' look for each mode and time of day |
 
 pub mod acts;
+pub mod bulbs;
 pub mod looks;
 pub mod mode;
 pub mod rooms;

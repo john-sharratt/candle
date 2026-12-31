@@ -21,7 +21,15 @@ impl Runtime {
             return refused(act, "You have no body here to do that with.");
         };
         let place = hosted.standpoint_of(&body);
-        let done = bridge::enact(&hosted, &body, act.tool, &act.args, self.agents()).await;
+        let done = bridge::enact(
+            &hosted,
+            &body,
+            act.tool,
+            &act.args,
+            self.agents(),
+            &self.rgb_only(),
+        )
+        .await;
         if done.landed {
             hosted.with_sim(|s| {
                 s.missions

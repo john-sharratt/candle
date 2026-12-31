@@ -26,6 +26,7 @@
 //! | [`floor`] | a room with its show, as a page draws it |
 //! | [`follow`] | a track's arrangement put on the timeline as it plays |
 //! | [`player`] | a fixed show played on the bulbs, the room put back after |
+//! | [`rgb`] | a white made of red, green and blue, for a bulb whose white LEDs are not used |
 //! | [`stage`] | the live show on the agent that owns the lights |
 
 pub mod arrange;
@@ -46,6 +47,7 @@ pub mod plan;
 pub mod player;
 pub mod react;
 pub mod render;
+pub mod rgb;
 pub mod rise;
 pub mod scenario;
 pub mod score;

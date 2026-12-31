@@ -71,6 +71,10 @@ pub fn signed(method: &str, params: &str, key: &SigningKey, ts: u64) -> String {
     format!(r#"{{"method":"{method}","env":"pro","params":{params},"hmac":"{hmac}"}}"#)
 }
 
+/// The argument that says a bulb's own white LEDs are not used: a white it is
+/// told is made of red, green and blue.
+pub const RGB_ONLY: &str = "rgb_only";
+
 /// The port a bulb listens on.
 pub const PORT: u16 = 38899;
 

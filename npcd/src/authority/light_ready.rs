@@ -29,6 +29,7 @@ use serde_json::Map;
 use super::terminals::{bridged, with_device};
 use crate::bridge::finding::WIZ;
 use crate::engine::runtime::Runtime;
+use crate::house::bulbs::marked_args;
 use crate::sim::terminals::Device;
 use crate::world::Hosted;
 
@@ -134,13 +135,14 @@ impl Runtime {
             let bulbs: Vec<Device> = s.terminals.lights().into_iter().cloned().collect();
             (bulbs, s.terminals.house_creds(WIZ))
         });
+        let marked = self.rgb_only();
         let asked = bulbs.iter().map(|b| {
             let call = BridgeCall::Work {
                 profile: WIZ.to_string(),
                 name: b.name.clone(),
                 address: b.finding.address.clone(),
                 action: TRY.to_string(),
-                args: with_device(&Map::new(), b, &house),
+                args: marked_args(with_device(&Map::new(), b, &house), &b.name, &marked),
             };
             bridged(agents.as_ref(), call, None)
         });

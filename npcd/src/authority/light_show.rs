@@ -364,6 +364,7 @@ impl Runtime {
                 s.terminals.house_creds(WIZ),
             )
         });
+        let marked = self.rgb_only();
         let mut lights = Vec::new();
         let mut unknown = Vec::new();
         for light in placed {
@@ -373,6 +374,7 @@ impl Runtime {
             {
                 Some(b) if !b.finding.address.is_empty() => lights.push(Placed {
                     address: b.finding.address.clone(),
+                    rgb_only: marked.contains(&light.name),
                     light,
                 }),
                 _ => unknown.push(light.name),

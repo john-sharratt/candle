@@ -12,9 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{Map, Value};
 
-use crate::proto::wiz::{ask, named, read, took, Pilot, SigningKey, GET_PILOT, SIGNING_KEY};
+use crate::proto::wiz::{ask, named, read, took, Pilot, SigningKey, GET_PILOT, RGB_ONLY, SIGNING_KEY};
 use crate::scope::{in_house, LocalNet};
 use crate::show::player::again;
+use crate::show::rgb::fitted;
 
 /// The action that asks a bulb to take a change nobody sees: what it shows,
 /// set again. A bulb that refuses unsigned changes still answers a read, so
@@ -110,8 +111,11 @@ fn said(name: &str, pilot: &Pilot) -> String {
 }
 
 /// The `setPilot` that shows `pilot`: signed at `now` with the key `args`
-/// hand in, or plain when they hand in none.
+/// hand in, or plain when they hand in none; a white made of red, green and
+/// blue when they say the bulb is [`RGB_ONLY`].
 pub fn command(pilot: &Pilot, args: &Map<String, Value>, now: u64) -> Result<String> {
+    let rgb_only = args.get(RGB_ONLY).and_then(Value::as_bool).unwrap_or(false);
+    let pilot = fitted(*pilot, rgb_only);
     match args.get(SIGNING_KEY).and_then(Value::as_str) {
         Some(hex) => Ok(pilot.signed(&SigningKey::parse(hex)?, now)),
         None => Ok(pilot.message()),
@@ -238,6 +242,15 @@ mod tests {
     /// what it answered is said.
     #[test]
     fn a_refusal_says_why() {
+        let warm = Pilot::White {
+            kelvin: 2700,
+            dimming: 60,
+        };
+        let marked = args(serde_json::json!({ RGB_ONLY: true }));
+        assert_eq!(
+            command(&warm, &marked, 0).unwrap(),
+            r#"{"method":"setPilot","params":{"r":255,"g":167,"b":87,"dimming":60}}"#
+        );
         let wants = br#"{"method":"setPilot","env":"pro","error":{"code":-32602,"message":"Invalid params"}}"#;
         assert_eq!(
             refused("hall light", wants, false),

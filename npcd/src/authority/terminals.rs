@@ -38,6 +38,7 @@ use crate::engine::terminal::{
     self, check_args, tv_action, watch, welcome, Kind, Machine, Terminal, ALL_LIGHTS, CLUSTER,
     NETWORK,
 };
+use crate::house::bulbs::marked_args;
 use crate::sim::terminals::Device;
 use crate::world::Hosted;
 
@@ -507,6 +508,7 @@ impl Runtime {
                 }
                 // Every bulb at once: turning the house off is one act, and
                 // eight bulbs asked one after another is eight waits.
+                let marked = self.rgb_only();
                 let asked = bulbs.iter().map(|b| {
                     bridged(
                         agents.as_ref(),
@@ -515,7 +517,11 @@ impl Runtime {
                             name: b.name.clone(),
                             address: b.finding.address.clone(),
                             action: action.to_string(),
-                            args: with_device(&act.args, b, &house),
+                            args: marked_args(
+                                with_device(&act.args, b, &house),
+                                &b.name,
+                                &marked,
+                            ),
                         },
                         None,
                     )
@@ -674,7 +680,11 @@ impl Runtime {
                         name: d.name.clone(),
                         address: d.finding.address.clone(),
                         action: action.to_string(),
-                        args: with_device(&act.args, d, &house_of(hosted, d)),
+                        args: marked_args(
+                            with_device(&act.args, d, &house_of(hosted, d)),
+                            &d.name,
+                            &self.rgb_only(),
+                        ),
                     },
                     None,
                 )

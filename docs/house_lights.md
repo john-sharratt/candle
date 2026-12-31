@@ -101,6 +101,12 @@ A bulb is reached by its **hardware address**, from the plan's `bulb` (`wiz_d422
 never on a beat. A plan spot with no `bulb` (a plain bulb today: the kitchen's and the entrance's)
 is in the room but not driven; the moment it is fitted with a WiZ bulb and the plan names it, it is.
 
+**A bulb whose own white LEDs flicker is marked `"rgb_only": true`** on its spot in the plan. Its
+whites are then made of red, green and blue, each temperature as its colour at the same dimming
+(`effector_bridge::show::rgb`). This is done last, by the two things that send to a bulb — the stage
+and a direct act on the agent — so looks, shows and the page ask for white as they do of any other.
+It is dimmer than the white LEDs. One of the bulb's own scenes is made inside it, and is not changed.
+
 ## 4. Looks
 
 **Status: built (2026-12-18)** — `npcd/src/house/looks/`, kept by `npcd/src/authority/looks.rs`.
@@ -150,7 +156,8 @@ settings override (§4.7).
 **A look is drawn as a score** of the show's dialect — one `white <kelvin> @<level> on <light>`
 layer a light, held, at a beat a second — and asked on the world's timeline like any show, so the
 one agent that owns the lights plays it (§2). A `white` layer is the bulb's own white
-(`setPilot` with `temp`), not a colour made of red, green and blue; a white at nothing switches the
+(`setPilot` with `temp`), not a colour made of red, green and blue, but for a bulb marked `rgb_only`
+(§3); a white at nothing switches the
 bulb off, where a show's black leaves it on for its next flash. Two whites fade in white,
 temperature and brightness both running; a white meeting a colour fades as the colour of its
 temperature. The bulbs have no fade of their own over the local protocol, so the conductor makes
@@ -834,6 +841,7 @@ npcd/src/authority/       light_show.rs: the show's verbs, the world's timeline 
                           page the floor and its show and takes its switch
                           (`docs/zenj.md` §14.1, built)
 npcd/src/house/rooms.rs   the mind's room plans read for their lights (built)
+npcd/src/house/bulbs.rs   the bulbs the plan marks `rgb_only`, said with every call that works one (built)
 battle-mind house/        front-room/room.json (built), looks.yaml
 ```
 

@@ -54,6 +54,7 @@ fn room() -> (Vec<SimBulb>, Vec<Placed>, SigningKey) {
                 at: [0.0, 0.0],
             },
             address: b.addr().to_string(),
+            rgb_only: false,
         })
         .collect();
     (sims, placed, key)

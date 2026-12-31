@@ -58,6 +58,7 @@ pub mod tests {
             aim: None,
             aim_target: None,
             down: false,
+            rgb_only: false,
         }
     }
 

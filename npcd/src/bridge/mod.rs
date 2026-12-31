@@ -9,7 +9,7 @@ pub mod acts;
 pub mod discover;
 pub mod finding;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use agent::client::Agents;
 use agent::wire::BridgeCall;
@@ -20,6 +20,7 @@ use npc_map::schema::Where;
 use serde_json::{Map, Value};
 
 use crate::engine::mission_gen::standing::HOUSE_LINK;
+use crate::house::bulbs::marked_args;
 use crate::world::Hosted;
 use finding::{ANDROIDTV, CAST, RECEIVER, SONOS, WIZ};
 
@@ -258,13 +259,15 @@ impl Done {
 /// here [done on this member], or work a device here by handing a [`BridgeCall`]
 /// to an in-network agent (`docs/zen_moon_mind.md` §15) — the device I/O runs
 /// on the agent, the way the git jobs do, not on whatever member the character
-/// happens to run on.
+/// happens to run on. `rgb_only` names the bulbs told their whites as red,
+/// green and blue ([`marked_args`]).
 pub async fn enact(
     hosted: &Hosted,
     body: &str,
     tool: &str,
     args: &Map<String, Value>,
     agents: Option<Agents>,
+    rgb_only: &BTreeSet<String>,
 ) -> Done {
     match tool {
         "survey_network" => {
@@ -370,7 +373,7 @@ pub async fn enact(
                 return Done::refused(format!("There is no {profile} called {name} here."));
             };
             let house = hosted.sim(|s| s.terminals.house_creds(&link.profile));
-            let merged = with_link(args, &link, &house);
+            let merged = marked_args(with_link(args, &link, &house), &name, rgb_only);
             submit(
                 agents,
                 &name,

@@ -34,6 +34,8 @@ struct Spot {
     aim_target: Option<String>,
     #[serde(default)]
     down: bool,
+    #[serde(default)]
+    rgb_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +74,9 @@ pub struct Fixture {
     pub aim_target: Option<String>,
     /// Aimed straight down.
     pub down: bool,
+    /// Its bulb's own white LEDs are not used: its whites are made of red,
+    /// green and blue.
+    pub rgb_only: bool,
 }
 
 /// A room as its plan draws it for its lights: each lit spot, every spot
@@ -173,6 +178,7 @@ pub fn room(file: &str, json: &str) -> Result<Room, String> {
             aim: s.aim.map(|[x, y]| (x, y)),
             aim_target: s.aim_target.clone(),
             down: s.down,
+            rgb_only: s.rgb_only,
         })
         .collect();
     Ok(Room {
@@ -228,7 +234,7 @@ mod tests {
           "spots": [
             {"id": "2", "track": "lounge", "at": [785, 595], "bearing": 70, "aim": [860, 568], "bulb": "wiz_b2cd4e"},
             {"id": "4", "track": "lounge", "at": [770, 1208], "aim_target": "dining-table", "bulb": "wiz_b2d486"},
-            {"id": "13", "track": "kitchen", "at": [-180, 820], "down": true, "bulb": "wiz_cd3138"},
+            {"id": "13", "track": "kitchen", "at": [-180, 820], "down": true, "bulb": "wiz_cd3138", "rgb_only": true},
             {"id": "14", "track": "kitchen", "at": [-180, 900]}
           ]
         }"#;
