@@ -6,6 +6,7 @@ import { el, text } from '/files/dom.js';
 import { HARD } from '/files/clock.js';
 import { onAir } from '/files/home.js';
 import { HEAD, SCENES, VERTEX } from '/files/scenes.js';
+import { tv } from '/files/tv.js';
 
 const UNIFORMS = ['size', 'beat', 'pulse', 'low', 'mid', 'high', 'strength', 'into', 'seed', 'kick', 'build', 'burst', 'ca', 'cb', 'cc'];
 
@@ -58,7 +59,7 @@ function chosen(music) {
 }
 
 export const visuals = {
-  show(root) {
+  show(root, night) {
     const canvas = el('canvas', { class: 'visual', 'aria-label': 'Visuals', role: 'img' });
     const gl = canvas.getContext('webgl', { antialias: false, powerPreference: 'high-performance' });
     at = { canvas, gl, made: [], pick: -1, scale: 1, slow: 0, song: el('b'), by: el('span'), scene: 0, was: 0 };
@@ -82,6 +83,7 @@ export const visuals = {
       },
     }, 'Full screen');
     root.append(canvas, el('div', { class: 'over' },
+      night.you.role === 'admin' ? tv.show() : null,
       el('div', { class: 'credit' }, at.song, at.by), at.choose, wide));
     if (!gl) {
       root.append(el('p', { class: 'empty' }, 'This browser cannot draw the visuals.'));
@@ -93,6 +95,7 @@ export const visuals = {
   },
 
   hear(n) {
+    tv.hear(n);
     const d = onAir(n);
     text(at.song, d ? d.title : '');
     text(at.by, d ? d.artist : '');

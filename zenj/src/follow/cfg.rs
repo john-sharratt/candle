@@ -13,7 +13,7 @@ use crate::config::ScreenCfg;
 #[derive(Debug, Clone, Deserialize)]
 pub struct FollowCfg {
     pub outputs: Vec<ScreenCfg>,
-    /// What runs behind the scenes, and the hours they are over it.
+    /// What runs behind the scenes.
     #[serde(default)]
     pub behind: Option<Behind>,
 }

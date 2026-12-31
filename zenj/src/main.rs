@@ -132,6 +132,7 @@ use zenj::page::api::router as page_routes;
 use zenj::page::{Page, Parts};
 use zenj::party::kept::Kept as SetKept;
 use zenj::party::run::Party;
+use zenj::party::shown::Shown;
 use zenj::party::tv::Tv;
 use zenj::presence;
 use zenj::rekordbox::analyse as read_analysis;
@@ -1463,20 +1464,20 @@ fn follow_screens(file: Option<&Path>) -> anyhow::Result<()> {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
         exit(0);
     });
-    let hours = cfg.behind.map(|b| b.scenes);
+    let behind = cfg.behind.is_some();
     let heard = Heard::default();
     let rt = runtime()?;
     rt.spawn(heard.clone().follow(FOLLOW_PORT));
     let (screens, midnight) = rt.block_on(same_scenes(&heard, cfg.outputs));
     let midnight = local(midnight).map_err(|e| anyhow!(e))?;
-    heard.wait(true, hours);
+    heard.wait(true, behind);
     stay_awake();
     // Closed with the set: another is started, which waits for the next one
     // and draws nothing until it.
     let until = heard.clone();
     thread::spawn(move || {
-        until.wait(false, hours);
-        tracing::info!("follow: the set is over, or the scenes' hours are");
+        until.wait(false, behind);
+        tracing::info!("follow: the scenes are not to be up");
         exit(0);
     });
     // The room is the master's to hear: a follower's scenes are given no
@@ -2907,6 +2908,8 @@ async fn serve(
         }
     }
 
+    let screens_up = Arc::new(AtomicBool::new(!kept.closed));
+    let shown = Shown::new(config.tv_scenes.clone(), screens_up.clone(), kept.flip);
     let party = Arc::new(Party {
         live: live.clone(),
         snapshot: snapshot.clone(),
@@ -2922,7 +2925,8 @@ async fn serve(
         file: config.state.join(SET),
         on: party_on,
         aloud,
-        screens: Arc::new(AtomicBool::new(!kept.closed)),
+        screens: screens_up,
+        shown: Arc::new(shown),
         kept: Mutex::new(kept),
         turn: AtomicU64::new(0),
     });
@@ -2956,6 +2960,7 @@ async fn serve(
         playing: playing.clone(),
         house: dj.house.clone(),
         screens: party.screens.clone(),
+        shown: party.shown.clone(),
         kits: Kits {
             screens: config.screens.clone(),
             midnight: config.midnight,

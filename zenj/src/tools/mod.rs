@@ -382,6 +382,7 @@ pub mod fixture {
             file: tempfile::tempdir().unwrap().keep().join("set.json"),
             on: Arc::default(),
             aloud: Arc::default(),
+            shown: Arc::default(),
             screens: Arc::default(),
             kept: Mutex::default(),
             turn: AtomicU64::new(0),

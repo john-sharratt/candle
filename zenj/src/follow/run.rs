@@ -17,7 +17,6 @@ use tokio::net::UdpSocket;
 use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
 
-use super::behind::Hours;
 use super::frame::{run_on, taken, Frame};
 use super::pulse::{Pulse, LONGEST};
 use super::seek::seek;
@@ -57,6 +56,8 @@ pub struct Heard {
     /// Whether the screens are to be up, as the master last said: while it is
     /// not heard they stay as they are.
     pub screens: Arc<AtomicBool>,
+    /// Whether the scenes are on the party's television, as it last said.
+    pub tv: Arc<AtomicBool>,
     last: Arc<Mutex<Last>>,
 }
 
@@ -84,6 +85,7 @@ impl Default for Heard {
             glow: Arc::default(),
             master: Arc::default(),
             screens: Arc::default(),
+            tv: Arc::default(),
             last: Arc::default(),
         }
     }
@@ -157,6 +159,7 @@ impl Heard {
             last.pulses = f.pulses;
         }
         self.screens.store(f.screens, Ordering::SeqCst);
+        self.tv.store(f.tv, Ordering::SeqCst);
         let held = self.playing.load_full();
         if held.iter().map(|p| &p.track).ne(&f.playing) || !f.new.is_empty() {
             let now = taken(&held, &f.playing, f.new);
@@ -217,16 +220,19 @@ impl Heard {
     }
 
     /// Wait until the screens are to be up, or down again, as `up` says: up
-    /// while the master has them up and it is one of their `hours`, by the
-    /// night's clock, where they have any.
-    pub fn wait(&self, up: bool, hours: Option<Hours>) {
-        while self.are_up(hours, clock::now()) != up {
+    /// while the master has them up, or, for a machine with something
+    /// `behind` them, while it has them on the television.
+    pub fn wait(&self, up: bool, behind: bool) {
+        while self.are_up(behind) != up {
             thread::sleep(LOOK);
         }
     }
 
-    fn are_up(&self, hours: Option<Hours>, now: DateTime<Local>) -> bool {
-        self.screens.load(Ordering::SeqCst) && hours.is_none_or(|h| h.hold(now.time()))
+    fn are_up(&self, behind: bool) -> bool {
+        match behind {
+            true => self.tv.load(Ordering::SeqCst),
+            false => self.screens.load(Ordering::SeqCst),
+        }
     }
 
     /// Read frames from `url` until the connection ends, and why it did;
@@ -324,7 +330,6 @@ impl Heard {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{NaiveTime, TimeZone};
     use tokio::net::TcpListener;
 
     use super::*;
@@ -347,27 +352,20 @@ mod tests {
         assert_eq!(h.live.load().banner, None);
     }
 
-    /// **The screens are up in their hours while the master has them up**, and
-    /// at any hour where they have none.
+    /// **A machine with something behind the scenes goes by the television**, and
+    /// any other by the set.
     #[test]
-    fn the_screens_keep_their_hours() {
-        let t = |h, m, s| NaiveTime::from_hms_opt(h, m, s).unwrap();
-        let hours = Some(Hours {
-            from: t(20, 0, 0),
-            until: t(0, 2, 40),
-        });
-        let at = |d, h, m, s| Local.with_ymd_and_hms(2026, 12, d, h, m, s).unwrap();
+    fn the_screens_are_up_as_the_master_says() {
         let heard = Heard::default();
-        assert!(!heard.are_up(None, at(31, 21, 0, 0)));
-        heard.screens.store(true, Ordering::SeqCst);
-        assert!(heard.are_up(None, at(31, 14, 0, 0)));
-        assert!(!heard.are_up(hours, at(31, 19, 59, 59)));
-        assert!(heard.are_up(hours, at(31, 20, 0, 0)));
-        assert!(heard.are_up(hours, at(31, 23, 59, 59)));
-        let after = at(31, 23, 59, 59) + chrono::TimeDelta::seconds(161);
-        assert!(!heard.are_up(hours, after));
-        heard.screens.store(false, Ordering::SeqCst);
-        assert!(!heard.are_up(hours, at(31, 21, 0, 0)));
+        assert!(!heard.are_up(true) && !heard.are_up(false));
+        let mut f = frame();
+        f.tv = false;
+        heard.take(f, Instant::now());
+        assert!(heard.are_up(false) && !heard.are_up(true));
+        let mut f = frame();
+        f.screens = false;
+        heard.take(f, Instant::now());
+        assert!(!heard.are_up(false) && heard.are_up(true));
     }
 
     /// **Pulses lost are not missed and one overtaken is dropped**: the beat

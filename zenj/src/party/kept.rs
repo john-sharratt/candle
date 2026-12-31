@@ -9,6 +9,7 @@ use std::path::Path;
 use effector_bridge::profile::webos::Standing;
 use serde::{Deserialize, Serialize};
 
+use super::shown::Flip;
 use crate::stereo::hold::Before;
 
 /// Where a set stands.
@@ -44,6 +45,8 @@ pub struct Kept {
     /// Whether the second machine's screens are closed: a set stopped closes
     /// them, unless the television went back to them.
     pub closed: bool,
+    /// What the television shows as last switched by hand.
+    pub flip: Option<Flip>,
     /// The television before the set; none until it has said.
     pub tv: Option<Standing>,
     /// Whether the stereo is switched on for it.
@@ -72,6 +75,7 @@ impl Kept {
 
 #[cfg(test)]
 mod tests {
+    use chrono::Local;
     use effector_bridge::profile::receiver::Level;
 
     use super::*;
@@ -88,6 +92,10 @@ mod tests {
             ours: true,
             closed: false,
             aloud: true,
+            flip: Some(Flip {
+                scenes: true,
+                at: Local::now(),
+            }),
             tv: Some(Standing {
                 on: true,
                 showing: Some("netflix".into()),

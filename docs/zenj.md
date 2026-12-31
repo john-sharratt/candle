@@ -1751,13 +1751,15 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
 - **A gap is not seen** (`follow/run.rs`): the beat runs on by itself for up to 90 seconds, and the
   connection is made again every two. After that the scenes go on with no music until ZenJ is back.
 - **Something else is on the television while the scenes are not up** (`follow/behind.rs`, the file's
-  `behind`): a program the follower keeps running underneath, and the hours of the night the scenes are
-  over it, by ZenJ's clock, a rehearsal's too. The scenes' window is then above every other (`on_top`),
+  `behind`): a program the follower keeps running underneath. ZenJ says when the scenes are over it
+  (`party/shown.rs`): while a set is on, in the hours of `tv_scenes` in `zenj.yaml`, by its own clock, a
+  rehearsal's too. The scenes' window is then above every other (`on_top`),
   so what is behind cannot come in front of it, and it is there at once when they close. On the party's
   machine it is Battle Cities spectating by itself (`battle-cities --tv`,
   `battle-cities/docs/gameplay/spectate.md` §5): the day's battles until eight in the evening, then the
-  scenes with their countdown and new year, and from 00:02:40 the game again, where Zen rises at 00:03
-  and destroys the world until morning. The program is looked for every five seconds by its name and
+  scenes; the game again from 23:00 to 23:30, when Zen attacks; and then the scenes, with their countdown
+  and new year, until morning. An admin switches it by hand on the page's Visuals, a set on or not, and
+  the switch stands until the next of those times, or the set's end. The program is looked for every five seconds by its name and
   begun when it is not there.
 - **A television off or unplugged is no fault**: every two seconds the window is put back over its
   monitor where it is not (`Screens::fit`), and the machine's display is kept from sleeping.
@@ -2053,7 +2055,7 @@ file the page is served by, for another computer of the house (§8.1).
 | Home | Zen's globe on the beat, the song on air, the next and why, the count to midnight, *Listen live* while a set is on, and for an admin the set's controls |
 | Decks | each deck's waveform under its needle, the whole song with its sections, its EQ, filter and artwork; and the mix between them (`web/mix.js`): who has the treble, the mids and the bass, the two channel faders ZenJ mixes with, the crossfader it leaves in the middle, and how many bars until the next mix |
 | Lights | the house's floor with every light in the colour its bulb is told, and the stereo's level |
-| Visuals | patterns drawn in the browser on the beat, chosen by the song and its section; each kick throws the picture forward and sends a ring out from the middle, the colours change places every bar, the hats spark, a build draws in and loses its colour, and a drop bursts |
+| Visuals | what the television shows, for an admin to switch (§8.1); and patterns drawn in the browser on the beat, chosen by the song and its section; each kick throws the picture forward and sends a ring out from the middle, the colours change places every bar, the hats spark, a build draws in and loses its colour, and a drop bursts |
 | Requests | the songs asked for, and the search that asks for one |
 | Recordings | the sets recorded, for the admins to download, the one being recorded as far as it has come |
 | People | who has signed in, for the admins |

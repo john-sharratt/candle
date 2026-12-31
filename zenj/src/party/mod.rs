@@ -6,9 +6,11 @@
 //! | Module | |
 //! |---|---|
 //! | [`kept`] | what a set took and how it stood before, on disk |
+//! | [`shown`] | what the television shows: the scenes, or the game behind them |
 //! | [`tv`] | the television, worked through the house's ask |
 //! | [`run`] | the start, the pause and the stop, and a set kept right |
 
 pub mod kept;
 pub mod run;
+pub mod shown;
 pub mod tv;

@@ -36,6 +36,7 @@ use crate::deck::Snapshot;
 use crate::lights::house::House;
 use crate::live::Live;
 use crate::mixer::Mixer;
+use crate::party::shown::Shown;
 use crate::rgb::glow::Glow;
 use crate::visual::playing::Playing;
 
@@ -70,6 +71,8 @@ pub struct Feed {
     pub house: Arc<House>,
     /// Whether the followers' screens are to be up.
     pub screens: Arc<AtomicBool>,
+    /// What the television shows.
+    pub shown: Arc<Shown>,
     pub kits: Kits,
     /// Since when frames and pulses are counted.
     pub began: Instant,
@@ -101,12 +104,14 @@ impl Feed {
     fn frame(&self, told_as: &Told, had: &[Arc<Playing>]) -> (Frame, Arc<Vec<Arc<Playing>>>) {
         let now = self.playing.load_full();
         let (playing, new) = told(had, &now);
+        let now_is = clock::now();
         let frame = Frame {
             run: told_as.run,
             n: self.n(),
             pulses: told_as.pulses,
-            at: clock::now(),
+            at: now_is,
             screens: self.screens.load(Ordering::SeqCst),
+            tv: self.shown.scenes(now_is),
             snapshot: Snapshot::clone(&self.snapshot.load()),
             mixer: Mixer::clone(&self.mixer.load()),
             glow: self.glow(),
@@ -220,6 +225,7 @@ pub mod fixture {
             playing: Arc::new(ArcSwap::from_pointee(vec![fixture::track("a")])),
             house: Arc::default(),
             screens: Arc::new(AtomicBool::new(true)),
+            shown: Arc::default(),
             kits: Kits {
                 screens: screens(dir),
                 midnight: midnight(),

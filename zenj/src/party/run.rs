@@ -34,6 +34,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{sleep, Instant};
 
 use super::kept::{Kept, Phase};
+use super::shown::{Flip, Shown};
 use super::tv::Tv;
 use crate::brain::run::Ask;
 use crate::clock;
@@ -95,6 +96,8 @@ pub struct Party {
     pub aloud: Arc<AtomicBool>,
     /// Whether the second machine's screens are to be up.
     pub screens: Arc<AtomicBool>,
+    /// What the television shows.
+    pub shown: Arc<Shown>,
     pub kept: Mutex<Kept>,
     /// Counted up by each start and stop, so one overtaken gives way.
     pub turn: AtomicU64,
@@ -205,6 +208,15 @@ impl Party {
         stereo.off(was).await?;
         self.change(|k| k.stereo = None);
         Ok("The stereo is off.".into())
+    }
+
+    /// The television switched to the scenes, or to the game behind them, a
+    /// set on or not, until the hours next change it.
+    pub fn show(&self, scenes: bool) {
+        let at = clock::now();
+        let flip = Some(Flip { scenes, at });
+        self.shown.flip(flip);
+        self.change(|k| k.flip = flip);
     }
 
     /// The decks stopped where they are, ZenJ waiting.
@@ -398,6 +410,7 @@ impl Party {
         }
         if self.mine(turn) {
             self.screens.store(!closed, Ordering::SeqCst);
+            self.shown.flip(None);
             let over = Kept {
                 closed,
                 ..Kept::default()
@@ -652,6 +665,18 @@ mod tests {
             Err("ZenJ knows no stereo.".into())
         );
         assert!(!p.aloud() && !p.kept().aloud);
+    }
+
+    /// **The television is switched with no set on, and that is kept.**
+    #[tokio::test]
+    async fn the_television_is_switched_by_hand() {
+        let (p, _asks, _commands) = fixture::party();
+        assert!(!p.shown.scenes(clock::now()));
+        p.show(true);
+        assert!(p.shown.scenes(clock::now()));
+        assert!(Kept::load(&p.file).flip.unwrap().scenes);
+        p.show(false);
+        assert!(!p.shown.scenes(clock::now()));
     }
 
     /// **Only what plays is paused, and only what is paused goes on.**

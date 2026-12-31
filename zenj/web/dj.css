@@ -211,8 +211,11 @@ main.visuals { position: fixed; inset: 0; overflow: hidden; padding: 0; backgrou
   background: linear-gradient(transparent, rgba(0, 0, 0, .65));
 }
 .credit { flex: 1; min-width: 160px; }
+.tv { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tv span { color: var(--soft); font-size: .92rem; margin-right: 4px; }
 .credit b { display: block; font-size: 1.2rem; }
 .credit span { color: var(--soft); }
+main.visuals:fullscreen .tv { display: none; }
 main.visuals:fullscreen .over select, main.visuals:fullscreen .over button { opacity: 0; }
 main.visuals:fullscreen .over:hover select, main.visuals:fullscreen .over:hover button, main.visuals:fullscreen .over:focus-within * { opacity: 1; }
 

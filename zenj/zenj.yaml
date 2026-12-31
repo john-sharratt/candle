@@ -125,6 +125,12 @@ stereo:
 # The house's television, put on this input for a set and back after it
 # (§14.2): the one the second machine, which draws ZenJ's screens, is on.
 tv_input: hdmi2
+# When ZenJ's scenes are on it, over Battle Cities: from the doors, but for the
+# half hour from eleven, when Zen attacks. The page's Visuals switches it by
+# hand, until the next of these times.
+tv_scenes:
+  - {from: "20:00:00", until: "23:00:00"}
+  - {from: "23:30:00", until: "06:00:00"}
 
 # The page at code.tokera.com/dj (docs/zenj.md §14.1): its admins, who work
 # the lights and the stereo and say who may ask for songs. Everyone else who

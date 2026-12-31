@@ -18,6 +18,7 @@
 //! | `POST /api/votes` | an admin | a thumbs up or down on a song on a deck, or neither |
 //! | `POST /api/lights` | an admin | the lights off, dim, bright, or following the music |
 //! | `POST /api/stereo` | an admin | the stereo switched on or off, or its volume |
+//! | `POST /api/tv` | an admin | the television switched to the scenes or the game |
 //! | `GET /api/mixes` | an admin | the sets recorded |
 //! | `GET /api/mixes/:name` | an admin | one of them, as far as it has come |
 //! | `GET`, `POST /api/people` | an admin | who has signed in, and who contributes |
@@ -178,6 +179,7 @@ impl Page {
             "lights": self.dj.house.stands(Instant::now()),
             "listen": self.air.on(),
             "aloud": self.dj.party.aloud(),
+            "tv_scenes": self.dj.party.shown.scenes(clock::now()),
             "music": feed::music(&snap, &mixer, &self.playing.load()),
         })
     }
@@ -463,6 +465,18 @@ async fn stereo(State(page): State<Arc<Page>>, headers: HeaderMap, Json(a): Json
     Ok(Json(json!(sound)))
 }
 
+/// What the television is to show.
+#[derive(Deserialize)]
+struct Tv {
+    scenes: bool,
+}
+
+async fn tv(State(page): State<Arc<Page>>, headers: HeaderMap, Json(t): Json<Tv>) -> Said {
+    page.caller(&headers, Role::Admin)?;
+    page.dj.party.show(t.scenes);
+    Ok(Json(json!({})))
+}
+
 async fn people(State(page): State<Arc<Page>>, headers: HeaderMap) -> Said {
     page.caller(&headers, Role::Admin)?;
     Ok(Json(json!(held(&page.people).list())))
@@ -506,6 +520,7 @@ pub fn router(page: Arc<Page>) -> Router {
         .route("/api/set", post(set))
         .route("/api/votes", post(vote))
         .route("/api/stereo", post(stereo))
+        .route("/api/tv", post(tv))
         .route("/api/people", get(people).post(promote))
         .with_state(page)
 }
@@ -634,6 +649,12 @@ pub(super) mod tests {
                 "/api/stereo",
                 json!({"on": true}),
                 [401, 403, 403, 409],
+            ),
+            (
+                "POST",
+                "/api/tv",
+                json!({"scenes": true}),
+                [401, 403, 403, 200],
             ),
             ("GET", "/api/people", json!({}), [401, 403, 403, 200]),
             ("POST", "/api/people", promote, [401, 403, 403, 200]),

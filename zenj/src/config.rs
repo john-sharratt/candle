@@ -16,6 +16,7 @@ use crate::hands::Combos;
 use crate::next::Source;
 use crate::oauth::Provider;
 use crate::page::PageCfg;
+use crate::party::shown::Hours;
 use crate::stereo::run::StereoCfg;
 use crate::zen::ZenCfg;
 
@@ -197,6 +198,10 @@ pub struct Config {
     /// which a set puts it on (§14.2); left out, no set touches it.
     #[serde(default)]
     pub tv_input: Option<String>,
+    /// When the scenes are on that television, over the game behind them, by
+    /// the night's clock (§8.1).
+    #[serde(default)]
+    pub tv_scenes: Vec<Hours>,
     /// The page (§14.1).
     pub page: PageCfg,
 }

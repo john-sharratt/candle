@@ -64,6 +64,9 @@ pub struct Frame {
     pub at: DateTime<Local>,
     /// Whether the followers' screens are to be up (§14.2).
     pub screens: bool,
+    /// Whether the scenes are on the party's television, over what is behind
+    /// them.
+    pub tv: bool,
     pub snapshot: Snapshot,
     pub mixer: Mixer,
     /// What the house's lights show.
@@ -149,6 +152,7 @@ pub mod fixture {
             pulses: None,
             at: Local::now(),
             screens: true,
+            tv: true,
             snapshot: snapshot("a", 64.0, true),
             mixer,
             glow: Glow {
