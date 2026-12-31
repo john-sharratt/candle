@@ -1,6 +1,6 @@
 //! A look with its settings, and the score it is drawn from
 //! (`zenj/kb/nye/lights.md`, *The looks*): the ten John chose by eye, and the
-//! rest, which is the base in white. Every look begins on its first beat at its fullest or
+//! rest, a slow swell of the song's own colours. Every look begins on its first beat at its fullest or
 //! at the glass, so one that starts on a downbeat stays on the bar.
 
 use std::fmt;
@@ -18,8 +18,13 @@ use super::strobe;
 pub enum Look {
     /// Steady amber: what the room rests on with no song planned.
     Base,
-    /// Steady warm white: what the room rests on within a song.
-    Rest,
+    /// What the room rests on within a song: a low `glow`, and a wide soft swell
+    /// of `wave` going down the house and back, `over` beats each way.
+    Rest {
+        glow: &'static str,
+        wave: &'static str,
+        over: f64,
+    },
     /// A wide band of orange crossing from the glass, over a dim one.
     Rolling { over: f64 },
     /// A narrow band on black, there and back, `over` beats each way.
@@ -45,7 +50,7 @@ impl Look {
     pub fn name(self) -> &'static str {
         match self {
             Look::Base => "base",
-            Look::Rest => "rest",
+            Look::Rest { .. } => "rest",
             Look::Rolling { .. } => "rolling wave",
             Look::Bounce { .. } => "bouncing wave",
             Look::BarFlash { .. } => "bar flash",
@@ -82,12 +87,14 @@ impl Look {
                     kitchen(1.0)
                 ),
             ),
-            Look::Rest => (
+            Look::Rest { glow, wave, over } => (
                 bpm,
                 format!(
-                    "8 bars: {} + {}",
-                    on("white 2700 @.9", &MOVING),
-                    kitchen(1.0)
+                    "{} beats: {} + {} + {}",
+                    over * 8.0,
+                    on(&format!("wash {glow} @.15"), &MOVING),
+                    on(&format!("tide {wave} @.4 width .5 over {over}"), &MOVING),
+                    kitchen(0.33)
                 ),
             ),
             Look::Rolling { over } => (
@@ -128,7 +135,10 @@ impl Look {
         let s = |beats: f64| format!("{:.2} s", seconds(beats, bpm));
         match self {
             Look::Base => "amber, still".into(),
-            Look::Rest => "warm white, still".into(),
+            Look::Rest { glow, wave, over } => format!(
+                "a low {glow} glow, a soft swell of {wave}, {over} beats each way ({})",
+                s(over)
+            ),
             Look::Rolling { over } => format!("orange, a crossing in {over} beats ({})", s(over)),
             Look::Bounce { colour, over } => {
                 format!("{colour}, {over} beats each way ({})", s(over))
@@ -243,7 +253,11 @@ mod tests {
     fn all() -> Vec<Look> {
         let mut out = vec![
             Look::Base,
-            Look::Rest,
+            Look::Rest {
+                glow: "blue",
+                wave: "pink",
+                over: 4.0,
+            },
             Look::Rolling { over: 8.0 },
             Look::Bounce {
                 colour: "white",

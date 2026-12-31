@@ -31,10 +31,12 @@ const SCRAP: f64 = 16.0;
 const DARKS: usize = 2;
 /// How long a build is for the house to flood in it.
 const LONG: f64 = 40.0;
-/// About how long one look lasts in a phase that goes on, and how long the room
-/// rests between, in beats.
+/// About how long one look lasts in a phase that goes on, how long the room
+/// rests between, and how long a rest at a song's ends goes before its two
+/// colours trade places, in beats.
 const LASTS: f64 = 64.0;
-const RESTS: f64 = 32.0;
+const RESTS: f64 = 16.0;
+const TRADES: f64 = 32.0;
 
 /// A stretch of a song with one look.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,7 +55,7 @@ pub struct Slice {
 /// the beat; what eases is faded to.
 fn into(look: Look) -> Transition {
     match look {
-        Look::Base | Look::Rest | Look::Rolling { .. } => Transition::Fade(4.0),
+        Look::Base | Look::Rest { .. } | Look::Rolling { .. } => Transition::Fade(4.0),
         Look::Bounce { over, .. } if over >= 4.0 => Transition::Fade(2.0),
         Look::Dark | Look::Flood { .. } => Transition::Fade(2.0),
         _ => Transition::Cut,
@@ -186,7 +188,7 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
             while l.at < end {
                 let to = cut(l.at, end, if resting { RESTS } else { LASTS }, &lines);
                 match resting {
-                    true => l.put(Look::Rest, to - l.at, "a rest: nothing moving"),
+                    true => l.put(cast.rest(false), to - l.at, "a rest: low and slow"),
                     false => l.put(look, to - l.at, why),
                 }
                 resting = !resting;
@@ -197,7 +199,7 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
         let goes_on = |l: &mut Laid, why| {
             let turns = [
                 (cast.relief(), LASTS),
-                (Look::Rest, RESTS),
+                (cast.rest(false), RESTS),
                 (cast.chorus(), LASTS),
             ];
             for (look, wanted) in turns.into_iter().cycle() {
@@ -211,14 +213,23 @@ pub fn slices(map: &SongMap, sections: &[(Section, SectionMap)]) -> Vec<Slice> {
                 l.put(look, to - l.at, why);
             }
         };
+        // The room at rest to the phase's end, its two colours trading places.
+        let at_rest = |l: &mut Laid, why| {
+            let mut traded = false;
+            while l.at < until {
+                let to = cut(l.at, until, TRADES, &lines);
+                l.put(cast.rest(traded), to - l.at, why);
+                traded = !traded;
+            }
+        };
         // A drop out of the dark falls as the biggest does.
         let rises_from_dark = |i: usize| {
             dark.iter()
                 .any(|&d| d < i && parts[d + 1..i].iter().all(|p| !p.phase.is_loud()))
         };
         match p.phase {
-            Phase::Open => l.put(Look::Rest, left, "the way in: the room at rest"),
-            Phase::Close => l.put(Look::Rest, left, "the way out: back to rest"),
+            Phase::Open => at_rest(&mut l, "the way in: the room at rest"),
+            Phase::Close => at_rest(&mut l, "the way out: back to rest"),
             Phase::Bare => {
                 let low = match dark.contains(&i) {
                     true if left <= DARK + SCRAP => left,

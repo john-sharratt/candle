@@ -203,7 +203,8 @@ Full, it holds:
 **A song has two colours at most, beside white and the dark.** John, on 31
 December: every song had too many. Take one pair of the pulse's, below, for the
 whole song, and draw every wave and flood in one of its two, or in white. Within
-a song the base is a steady warm white in place of amber, and the drop falls to
+a song a rest is those two colours in place of amber: one low, the other
+swelling softly through it, and the drop falls to
 a low warm glow unless red is one of the two.
 
 **A wave is always one colour, never two, and so is a flood.** The colour says
@@ -287,7 +288,9 @@ give each light 4 beats or 8.
   a verse into a chorus, a build into a drop. Never change it in the middle
   of a section, and never cycle through colours: the pulse trades its own two
   and no others.
-- **Every song has still periods**: sections on the base, with nothing moving.
+- **Every song rests**, four bars at a time: low and slow in its own two colours.
+  Never a rest at full brightness (John, 31 December: easy on the eyes, and more
+  fun than standing still).
 - **Bright.** The room is lit for a party; do not dim a look to make it calm,
   slow it down. The dark is for building up a moment, never for calm.
 - **No flashing but the bar flash, the strobe and the spotlight**, each within

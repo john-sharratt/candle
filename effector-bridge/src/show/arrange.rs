@@ -234,20 +234,24 @@ mod tests {
             of,
             [
                 (0.0, "rest"),
+                (8.0, "rest"),
+                (16.0, "rest"),
+                (24.0, "rest"),
                 (32.0, "bouncing wave"),
                 (38.0, "flood"),
                 (64.0, "bouncing wave"),
                 (80.0, "rest"),
-                (88.0, "bouncing wave"),
+                (84.0, "bouncing wave"),
                 (96.0, "bouncing wave"),
                 (98.0, "bouncing wave"),
                 (100.0, "strobe"),
                 (104.0, "the drop"),
                 (105.0, "bouncing wave"),
                 (136.0, "rest"),
+                (144.0, "rest"),
             ]
         );
-        assert_eq!(planned.len(), 14, "and the first drop's own looks");
+        assert_eq!(planned.len(), 18, "and the first drop's own looks");
         for p in &planned {
             assert!(parse(&p.score).is_ok(), "{}", p.name);
         }

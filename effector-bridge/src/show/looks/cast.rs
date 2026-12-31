@@ -99,12 +99,34 @@ impl Cast {
         self.pair.has("red")
     }
 
+    /// Its two colours with white left out: one of them twice in a song of
+    /// white and a colour.
+    fn tints(&self) -> (&'static str, &'static str) {
+        match (self.pair.a, self.pair.b) {
+            ("white", b) => (b, b),
+            (a, "white") => (a, a),
+            both => both,
+        }
+    }
+
+    /// The room at rest: one of its colours low, the other swelling softly
+    /// through it; `traded`, the other way about.
+    pub fn rest(&self, traded: bool) -> Look {
+        let (a, b) = self.tints();
+        let (glow, wave) = if traded { (b, a) } else { (a, b) };
+        Look::Rest {
+            glow,
+            wave,
+            over: crossing(4.0, self.bpm),
+        }
+    }
+
     /// A gentle section: the rolling wave where orange is one of its colours,
-    /// else the slowest white.
+    /// else the slowest wave in its first.
     fn gentle(&self) -> Look {
         match self.pair.has("orange") {
             true => Look::Rolling { over: 8.0 },
-            false => self.bounce("white", 8.0),
+            false => self.bounce(self.tints().0, 8.0),
         }
     }
 
@@ -123,9 +145,12 @@ impl Cast {
         }
     }
 
-    /// A verse going along.
+    /// A verse going along: in white, or in a slow song in its own colour.
     pub fn verse(&self) -> Look {
-        self.bounce("white", if self.is_slow() { 8.0 } else { 4.0 })
+        match self.is_slow() {
+            true => self.bounce(self.tints().0, 8.0),
+            false => self.bounce("white", 4.0),
+        }
     }
 
     /// The beat alone, going along: for a repetitive beat, the spotlight or

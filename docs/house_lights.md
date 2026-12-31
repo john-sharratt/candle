@@ -674,7 +674,7 @@ the bar flash, the strobe, the pulse, the spotlight, the dark, the drop and the 
 
 3. **Each phase is laid out in slices** (`looks::slices`), one after another with no gap, each cut on a
    phrase line of the song. A look lasts about sixteen bars; between two stretches of movement the room
-   rests in the base look for eight. A long build floods, full on its last beat; a shorter one climbs by
+   rests for four. A long build floods, full on its last beat; a shorter one climbs by
    waves twice as fast each time.
 4. **The settings are fitted to the beat** (`looks::look`): each look's movement takes a whole number of
    beats, the fewest that keep it inside John's speed at the song's tempo, and starts again on each
@@ -682,11 +682,11 @@ the bar flash, the strobe, the pulse, the spotlight, the dark, the drop and the 
 
 | Phase | Look |
 |---|---|
-| the way in, the way out, a rest | rest: the base in warm white |
-| calm | bouncing wave, white, 8 beats each way; R&B with orange the rolling wave |
-| verse | bouncing wave, white, 4 beats each way (R&B 8) |
+| the way in, the way out, a rest | rest: one of the song's colours low, at 15%, and a wide soft swell of the other through it at 40%, 4 beats each way, the kitchen at a third; at a song's ends the two trade places every eight bars |
+| calm | bouncing wave, white, 8 beats each way; R&B in the song's first colour, or with orange the rolling wave |
+| verse | bouncing wave, white, 4 beats each way; R&B in the song's first colour, 8 |
 | the beat alone | bar flash at its slow step or the spotlight, one to a song; R&B as when calm |
-| no beat | bouncing wave in pink, the rolling wave in orange, else white, 8 beats each way; dark for its last bars where it leads into something loud |
+| no beat | bouncing wave in pink, the rolling wave in orange, else the song's colour, 8 beats each way; dark for its last bars where it leads into something loud |
 | build | bouncing wave, or the flood, in cyan, else blue, else white |
 | chorus | the pulse in the song's two colours |
 | drop | the pulse or the bar flash; the wave in red in a song of red and blue; it falls as the biggest does when it comes out of the dark |
