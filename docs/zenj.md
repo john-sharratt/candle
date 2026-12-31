@@ -457,7 +457,7 @@ take it from the page (§14.1), nobody else can, and it is not cut into its song
 
 **The set is heard live** (`room::air`; John, 2026-12-31): the same capture made into MP3 at
 192 kbit/s, from the set's start to its stop, on a thread and a queue apart from the recorder's, so
-neither can hold up the other. `GET /api/listen` sends it on to whoever is signed in, a hundred at most
+neither can hold up the other. `GET /api/listen` sends it on to whoever is let in, a hundred at most
 (some 20 Mbit/s out of the house). A listener is given the last four seconds at once, so theirs runs
 that far and a little more behind the house.
 
@@ -2046,8 +2046,8 @@ files in `zenj/web/`, compiled in). `zenj` serves it itself: `web/web.yaml`'s si
 page, `/files` and `/api` to `cluster: zenj`, and serves the site switcher in the page's corner and
 the estate's marks from its own checkout; `zenj` carries those too, for a page opened on its
 listener. The gateway's Google sign-in is the page's, believed as the tools believe it. Anyone may
-load the page; nothing is told to somebody who has not signed in. The tools stay at
-`code.tokera.com/v1/zenj`. Whoever has signed in may download ZenJ itself there (`GET /api/app`), the
+load the page; nothing is told to somebody who has not signed in and been let in. The tools stay at
+`code.tokera.com/v1/zenj`. Whoever is let in may download ZenJ itself there (`GET /api/app`), the
 file the page is served by, for another computer of the house (§8.1).
 
 | Page | Shows |
@@ -2058,7 +2058,7 @@ file the page is served by, for another computer of the house (§8.1).
 | Visuals | what the television shows, for an admin to switch (§8.1); and patterns drawn in the browser on the beat, chosen by the song and its section; each kick throws the picture forward and sends a ring out from the middle, the colours change places every bar, the hats spark, a build draws in and loses its colour, and a drop bursts |
 | Requests | the songs asked for, and the search that asks for one |
 | Recordings | the sets recorded, for the admins to download, the one being recorded as far as it has come |
-| People | who has signed in, for the admins |
+| People | who has signed in, for the admins to let in, who waits first |
 
 Each page fits the window it is shown in without scrolling, down to a phone on its side; only one with a
 list longer than the window runs past it.
@@ -2067,9 +2067,16 @@ list longer than the window runs past it.
 
 | Role | Who | May |
 |---|---|---|
-| viewer | whoever signs in | look, and hear the mix live: where the lights hang, not the walls and furniture of the home they hang in |
+| waiting | whoever signs in | nothing: told only that they are not in, not whose house it is, and to ask |
+| viewer | whom an admin lets in | look, and hear the mix live: where the lights hang, not the walls and furniture of the home they hang in |
 | contributor | whom an admin lets | ask for songs, three waiting at most, and let their own go |
-| admin | `zenj.yaml` `page.admins` | work the set, vote on songs, set the lights' mode, switch the stereo on and off, set its volume, download the recordings, let any request go, say who contributes |
+| admin | `zenj.yaml` `page.admins` | work the set, vote on songs, set the lights' mode, switch the stereo on and off, set its volume, download the recordings, let any request go, say who comes in and who contributes |
+
+**Coming in** (John, 2026-12-31). Whoever signs in waits, on a page that tells them to ask to be
+authorized and not whom. The admins' People page puts those who wait first, with a button to let each
+in, and its place in the bar says how many there are. The waiting page's stream goes on, so the night
+begins on it within half a second of the button. Let in no longer, somebody's page waits again, and
+their lights and music end with the next piece of either.
 
 The people are kept in `people.yaml` and the requests in `requests.json`, in `page/` under
 ZenJ's state folder, each written beside itself and renamed. A file that does not read is a fault

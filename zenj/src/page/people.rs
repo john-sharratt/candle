@@ -1,6 +1,6 @@
 //! Who may do what on the page (§14.1). The night's admins are the config's
-//! (`page.admins`); everyone else who signs in is a viewer, until an admin
-//! makes them a contributor. They are kept in `people.yaml` in the page's
+//! (`page.admins`); everyone else who signs in waits, until an admin lets them
+//! in to look and listen, or to ask for songs too. They are kept in `people.yaml` in the page's
 //! folder, which is read once at start and written when somebody new comes or
 //! a role changes.
 
@@ -17,21 +17,26 @@ use web::auth::session::Identity;
 use super::kept::write_whole;
 
 /// The most people kept: the page is on the internet, and anyone with an
-/// account may sign in. Past it a newcomer views, and is not listed.
+/// account may sign in. Past it a newcomer waits, and is not listed.
 const MOST: usize = 500;
 
 /// The longest a name is kept.
 const NAME: usize = 60;
 
 /// What a person may do, least first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    /// Look.
+    /// Nothing yet: signed in, and not let in.
+    #[default]
+    Waiting,
+    /// Look, and hear the mix live.
     Viewer,
     /// And ask for songs.
     Contributor,
-    /// And work the lights and the stereo, and say who contributes.
+    /// And work the lights and the stereo, and say who comes in.
     Admin,
 }
 
@@ -40,9 +45,9 @@ pub enum Role {
 pub struct Known {
     pub name: String,
     pub email: String,
-    /// Whether an admin lets them ask for songs.
+    /// What an admin lets them do.
     #[serde(default)]
-    pub contributor: bool,
+    pub role: Role,
     /// When they first came.
     pub since: DateTime<Local>,
 }
@@ -96,13 +101,11 @@ impl People {
         if self.admins.iter().any(|NamedPrincipal(a)| a.matches(p)) {
             return Role::Admin;
         }
-        match self.kept.people.get(&key(p)) {
-            Some(k) if k.contributor => Role::Contributor,
-            _ => Role::Viewer,
-        }
+        let known = self.kept.people.get(&key(p));
+        known.map_or(Role::Waiting, |k| k.role)
     }
 
-    /// `p` has come: kept, the first time, as a viewer.
+    /// `p` has come: kept, the first time, as one who waits.
     pub fn arrive(&mut self, p: &Identity, now: DateTime<Local>) -> Result<(), String> {
         let id = key(p);
         if self.kept.people.contains_key(&id) || self.kept.people.len() >= MOST {
@@ -111,25 +114,37 @@ impl People {
         let known = Known {
             name: p.name.chars().take(NAME).collect(),
             email: p.email.clone(),
-            contributor: false,
+            role: Role::Waiting,
             since: now,
         };
         self.kept.people.insert(id, known);
         self.save()
     }
 
-    /// Let the person kept as `id` ask for songs, or no longer.
-    pub fn promote(&mut self, id: &str, contributor: bool) -> Result<(), String> {
+    /// Let the person kept as `id` do what `role` may, or no more than that.
+    /// An admin is the config's to name.
+    pub fn place(&mut self, id: &str, role: Role) -> Result<(), String> {
+        if role == Role::Admin {
+            return Err("Admins are named in ZenJ's own settings.".into());
+        }
         let k = self
             .kept
             .people
             .get_mut(id)
             .ok_or("Nobody by that id has signed in.")?;
-        k.contributor = contributor;
+        k.role = role;
         self.save()
     }
 
-    /// Everyone who has signed in, the newest first.
+    /// How many wait to be let in.
+    pub fn waiting(&self) -> usize {
+        self.list()
+            .iter()
+            .filter(|l| l.role == Role::Waiting)
+            .count()
+    }
+
+    /// Everyone who has signed in, those who wait first, then the newest.
     pub fn list(&self) -> Vec<Listed> {
         let mut all: Vec<(&String, &Known)> = self.kept.people.iter().collect();
         all.sort_by_key(|(_, k)| Reverse(k.since));
@@ -150,7 +165,9 @@ impl People {
                 role,
             }
         };
-        all.into_iter().map(listed).collect()
+        let mut all: Vec<Listed> = all.into_iter().map(listed).collect();
+        all.sort_by_key(|l| l.role != Role::Waiting);
+        all
     }
 }
 
@@ -168,11 +185,11 @@ mod tests {
         }
     }
 
-    /// **Whoever signs in views; an admin makes them a contributor and takes
-    /// it back; the config's admins are admins**, and it is all there after a
-    /// restart.
+    /// **Whoever signs in waits; an admin lets them in, lets them ask, and
+    /// takes it back; the config's admins are admins and nobody is made
+    /// one**, and it is all there after a restart.
     #[test]
-    fn people_view_until_an_admin_says_otherwise() {
+    fn people_wait_until_an_admin_lets_them_in() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("page").join("people.yaml");
         let admins = vec![NamedPrincipal(Principal::Email("john@example.com".into()))];
@@ -181,10 +198,16 @@ mod tests {
             someone("2", "g@example.com"),
         );
         let mut p = People::open(path.clone(), admins.clone()).unwrap();
-        assert_eq!((p.role(&john), p.role(&guest)), (Role::Admin, Role::Viewer));
-        assert!(p.promote("google:2", true).is_err(), "never came");
+        assert_eq!((p.role(&john), p.role(&guest)), (Role::Admin, Role::Waiting));
+        assert!(p.place("google:2", Role::Viewer).is_err(), "never came");
+        p.arrive(&john, Local::now()).unwrap();
         p.arrive(&guest, Local::now()).unwrap();
-        p.promote("google:2", true).unwrap();
+        assert_eq!(p.waiting(), 1, "an admin does not wait");
+        assert!(p.place("google:2", Role::Admin).is_err());
+        assert_eq!(p.role(&guest), Role::Waiting);
+        p.place("google:2", Role::Viewer).unwrap();
+        assert_eq!((p.role(&guest), p.waiting()), (Role::Viewer, 0));
+        p.place("google:2", Role::Contributor).unwrap();
 
         let mut p = People::open(path.clone(), admins.clone()).unwrap();
         assert_eq!(p.role(&guest), Role::Contributor);
@@ -194,9 +217,14 @@ mod tests {
             Role::Contributor,
             "coming again changes nothing"
         );
-        assert_eq!(p.list().len(), 1);
-        p.promote("google:2", false).unwrap();
-        assert_eq!(p.role(&guest), Role::Viewer);
+        p.arrive(&someone("0", "late@example.com"), Local::now())
+            .unwrap();
+        p.place("google:0", Role::Viewer).unwrap();
+        p.place("google:2", Role::Waiting).unwrap();
+        assert_eq!(p.role(&guest), Role::Waiting);
+        let listed: Vec<String> = p.list().into_iter().map(|l| l.id).collect();
+        assert_eq!(listed.len(), 3);
+        assert_eq!(listed[0], "google:2", "who waits comes first");
 
         fs::write(&path, "people: 7").unwrap();
         assert!(People::open(path, admins).is_err());
@@ -209,6 +237,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let admins = vec![NamedPrincipal(Principal::Email(String::new()))];
         let p = People::open(dir.path().join("people.yaml"), admins).unwrap();
-        assert_eq!(p.role(&someone("3", "")), Role::Viewer);
+        assert_eq!(p.role(&someone("3", "")), Role::Waiting);
     }
 }

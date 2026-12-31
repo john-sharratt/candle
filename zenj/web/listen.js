@@ -56,6 +56,11 @@ player.addEventListener('pause', () => {
 });
 
 export const listen = {
+  // Nothing more of it, for somebody no longer let in.
+  off() {
+    live = false;
+    stop();
+  },
   show() {
     button = el('button', {
       class: 'listen',

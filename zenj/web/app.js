@@ -5,6 +5,7 @@ import { estateSwitcher } from '/common/lib/estate.js';
 import { Beat } from '/files/clock.js';
 import { fit, text } from '/files/dom.js';
 import { home } from '/files/home.js';
+import { listen as mix } from '/files/listen.js';
 import { decks } from '/files/decks.js';
 import { lights } from '/files/lights.js';
 import { visuals } from '/files/visuals.js';
@@ -14,7 +15,7 @@ import { people } from '/files/people.js';
 
 const VIEWS = { home, decks, lights, visuals, requests, mixes, people };
 const ADMINS = ['mixes', 'people'];
-const RANK = { viewer: 0, contributor: 1, admin: 2 };
+const RANK = { waiting: 0, viewer: 1, contributor: 2, admin: 3 };
 const FRAME = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 250 : 0;
 
 document.getElementById('brand').append(estateSwitcher('zenj', { homeHref: '#home' }));
@@ -48,18 +49,39 @@ function route() {
   root.scrollTop = 0;
 }
 
+const shut = (id, is) => { document.getElementById(id).hidden = is; };
+
+// Signed in and not let in, or let in no longer: nothing of the night is
+// shown, and it begins here by itself once an admin says so.
+function wait(n) {
+  if (night) mix.off();
+  if (on && on.hide) on.hide();
+  night = null;
+  on = null;
+  root.replaceChildren();
+  delete document.body.dataset.view;
+  text(document.getElementById('wait-name'), n.you.name);
+  for (const id of ['gate', 'nav', 'you']) shut(id, true);
+  shut('wait', false);
+}
+
 function hear(n) {
+  if (n.you.role === 'waiting') {
+    wait(n);
+    return;
+  }
   const first = !night;
   const role = night && night.you.role;
   night = n;
   beat.hear(n.music);
   if (first) {
-    document.getElementById('gate').hidden = true;
-    document.getElementById('nav').hidden = false;
-    document.getElementById('you').hidden = false;
+    for (const id of ['gate', 'wait']) shut(id, true);
+    for (const id of ['nav', 'you']) shut(id, false);
   }
   text(document.getElementById('you-name'), n.you.name);
   for (const a of document.querySelectorAll('#nav [data-for]')) a.hidden = !may(n, a.dataset.for);
+  text(document.getElementById('asking'), String(n.asking || ''));
+  shut('asking', !n.asking);
   // Made a contributor while looking: the view is drawn again with what they
   // may now do.
   if (!first && role !== n.you.role && on) {
@@ -135,8 +157,8 @@ function frame(t) {
 function there(way) {
   return `/auth/${way}?next=${encodeURIComponent(location.origin + location.pathname + location.hash)}`;
 }
-for (const way of ['login', 'logout']) {
-  const link = document.getElementById(way);
+for (const link of document.querySelectorAll('[data-way]')) {
+  const { way } = link.dataset;
   link.href = there(way);
   link.addEventListener('click', () => { link.href = there(way); });
 }

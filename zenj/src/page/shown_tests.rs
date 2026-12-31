@@ -4,7 +4,7 @@
 //! `cargo test --release --lib the_page_is_shown -- --ignored --nocapture`
 //!
 //! then `http://127.0.0.1:8098/`, for ten minutes. Whoever looks is its
-//! admin.
+//! admin; at `http://localhost:8098/` they are a guest, who waits to be let in.
 
 use std::f64::consts::TAU;
 use std::path::PathBuf;
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
 use axum::extract::Request;
+use axum::http::header::HOST;
 use axum::http::HeaderValue;
 use axum::middleware::{from_fn, Next};
 use axum::response::Response;
@@ -233,15 +234,17 @@ fn unix_ms() -> f64 {
     since.as_secs_f64() * 1_000.0
 }
 
-async fn as_the_admin(mut req: Request, next: Next) -> Response {
+async fn as_somebody(mut req: Request, next: Next) -> Response {
     let h = req.headers_mut();
-    h.insert("x-tokera-user", HeaderValue::from_static("1"));
+    let guest = h.get(HOST).is_some_and(|h| h.as_bytes().starts_with(b"localhost"));
+    let (id, email, name) = match guest {
+        true => ("2", "sam@example.com", "Sam Guest"),
+        false => ("1", "john@example.com", "John"),
+    };
+    h.insert("x-tokera-user", HeaderValue::from_static(id));
     h.insert("x-tokera-provider", HeaderValue::from_static("google"));
-    h.insert(
-        "x-tokera-email",
-        HeaderValue::from_static("john@example.com"),
-    );
-    h.insert("x-tokera-name", HeaderValue::from_static("John"));
+    h.insert("x-tokera-email", HeaderValue::from_static(email));
+    h.insert("x-tokera-name", HeaderValue::from_static(name));
     next.run(req).await
 }
 
@@ -365,7 +368,7 @@ async fn the_page_is_shown() {
     });
     let listener = TcpListener::bind("127.0.0.1:8098").await.unwrap();
     println!("http://127.0.0.1:8098/");
-    let app = router(page).layer(from_fn(as_the_admin));
+    let app = router(page).layer(from_fn(as_somebody));
     let serving = async { axum::serve(listener, app).await };
     let _ = tokio::time::timeout(Duration::from_secs(600), serving).await;
 }

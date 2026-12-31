@@ -16,8 +16,8 @@
 //! | [`files`] | the pages, scripts and pictures themselves |
 //!
 //! **Anyone may load the page; nothing is told to somebody who has not
-//! signed in.** Everyone who has may look, and hear the mix live. A contributor asks for songs. An
-//! admin works the set, the lights and the stereo's volume, votes on songs, takes the recordings away and says who contributes,
+//! signed in and been let in by an admin.** Whoever has may look, and hear the mix live. A contributor asks for songs. An
+//! admin works the set, the lights and the stereo's volume, votes on songs, takes the recordings away and says who comes in and who contributes,
 //! and each of those is checked here, on every request.
 
 pub mod api;

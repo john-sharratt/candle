@@ -21,16 +21,22 @@
     <a href="#visuals">Visuals</a>
     <a href="#requests">Requests</a>
     <a href="#mixes" data-for="admin" hidden>Recordings</a>
-    <a href="#people" data-for="admin" hidden>People</a>
+    <a href="#people" data-for="admin" hidden>People<b id="asking" class="count" hidden></b></a>
   </nav>
-  <div class="you" id="you" hidden><a class="get" href="/api/app" title="Run it on any Windows PC at home: its screen and its lights join the night">ZenJ for Windows</a><span id="you-name"></span><a id="logout">Sign out</a></div>
+  <div class="you" id="you" hidden><a class="get" href="/api/app" title="Run it on any Windows PC at home: its screen and its lights join the night">ZenJ for Windows</a><span id="you-name"></span><a data-way="logout">Sign out</a></div>
 </header>
 <main id="view"></main>
-<div id="gate" hidden>
+<div id="gate" class="gate" hidden>
   <img src="/files/zen.png" alt="Zen">
   <h1>Zen<i>J</i></h1>
   <p>The night, from behind the decks.</p>
-  <a class="button" id="login">Sign in</a>
+  <a class="button" data-way="login">Sign in</a>
+</div>
+<div id="wait" class="gate" role="status" hidden>
+  <img src="/files/zen.png" alt="Zen">
+  <h1>Nearly in</h1>
+  <p>Hi <b id="wait-name"></b>. This night is by invitation: ask to be authorized. Keep this page open, and the night begins here as soon as you are.</p>
+  <a class="button" data-way="logout">Use another account</a>
 </div>
 <p id="note" role="status" aria-live="polite" hidden></p>
 <noscript>ZenJ's page needs JavaScript.</noscript>

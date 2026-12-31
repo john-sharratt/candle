@@ -5,7 +5,7 @@
 //! | `GET /` | anyone | the page itself |
 //! | `GET /common/lib/:name`, `GET /brand/:name` | anyone | the site switcher and its marks |
 //! | `GET /files/:name` | anyone | its files |
-//! | `GET /api/live` | a viewer | the night, twice a second, as server-sent events |
+//! | `GET /api/live` | whoever signed in | the night, twice a second, as server-sent events; who waits is told only that |
 //! | `GET /api/lights` | a viewer | each light's colour as it changes, as server-sent events |
 //! | `GET /api/floor` | a viewer | where the lights hang; the walls and furniture for a contributor |
 //! | `GET /api/decks/:n/wave` | a viewer | the waveform of the song on a deck |
@@ -21,7 +21,7 @@
 //! | `POST /api/tv` | an admin | the television switched to the scenes or the game |
 //! | `GET /api/mixes` | an admin | the sets recorded |
 //! | `GET /api/mixes/:name` | an admin | one of them, as far as it has come |
-//! | `GET`, `POST /api/people` | an admin | who has signed in, and who contributes |
+//! | `GET`, `POST /api/people` | an admin | who has signed in, and what each may do |
 //!
 //! Every write is JSON or a `DELETE`, which no other site's page can send
 //! here for a person without this one's leave.
@@ -104,11 +104,11 @@ fn first_name(name: &str) -> String {
     first.chars().take(SHOWN).collect()
 }
 
-/// `floor` as `role` sees it: a viewer is anyone at all, and is shown where
+/// `floor` as `role` sees it: a viewer need not know the house, and is shown where
 /// the lights hang and not the home they hang in.
 fn seen_by(floor: Floor, role: Role) -> Floor {
     match role {
-        Role::Viewer => Floor {
+        Role::Waiting | Role::Viewer => Floor {
             lights: floor.lights,
             ..Floor::default()
         },
@@ -124,18 +124,33 @@ impl Page {
             return Err(No(StatusCode::UNAUTHORIZED, "Sign in first.".into()));
         };
         let role = held(&self.people).role(&p);
-        match role >= least {
-            true => Ok((p, role)),
-            false => Err(No(
-                StatusCode::FORBIDDEN,
-                "Ask John or Yen to let you do that.".into(),
-            )),
+        if role >= least {
+            return Ok((p, role));
         }
+        // Who waits is not told whose house it is.
+        let said = match role {
+            Role::Waiting => "You have not been let in yet.",
+            _ => "Ask John or Yen to let you do that.",
+        };
+        Err(No(StatusCode::FORBIDDEN, said.into()))
     }
 
-    /// The night as `p` sees it.
+    /// Whether `p` may still look and listen.
+    fn is_in(&self, p: &Identity) -> bool {
+        held(&self.people).role(p) > Role::Waiting
+    }
+
+    /// The night as `p` sees it: none of it for who waits.
     fn night(&self, p: &Identity) -> Value {
-        let role = held(&self.people).role(p);
+        let (role, asking) = {
+            let people = held(&self.people);
+            let role = people.role(p);
+            (role, (role == Role::Admin).then(|| people.waiting()))
+        };
+        let you = json!({"name": first_name(&p.name), "role": role});
+        if role == Role::Waiting {
+            return json!({ "you": you });
+        }
         let (live, snap, mixer) = (self.dj.live.load(), self.snapshot.load(), self.mixer.load());
         let account = key(p);
         let waiting = held(&self.requests).waiting(Local::now());
@@ -159,7 +174,8 @@ impl Page {
             Some(json!({"on": sound.on, "db": sound.db, "input": sound.input, "loudest": s.loudest()}))
         });
         json!({
-            "you": {"name": first_name(&p.name), "role": role},
+            "you": you,
+            "asking": asking,
             "live": live.live,
             "rekordbox": live.rekordbox,
             "hands": live.holder.name(),
@@ -222,10 +238,11 @@ impl Page {
     }
 }
 
-/// `next` sent every `every`, when it is not what was sent last.
+/// `next` sent every `every`, when it is not what was sent last, until there
+/// is none.
 fn told(
     every: Duration,
-    next: impl FnMut() -> String + Send + 'static,
+    next: impl FnMut() -> Option<String> + Send + 'static,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let mut tick = interval(every);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -234,7 +251,7 @@ fn told(
         |(mut tick, last, mut next)| async move {
             loop {
                 tick.tick().await;
-                let now = next();
+                let now = next()?;
                 if now != last {
                     return Some((Ok(Event::default().data(&now)), (tick, now, next)));
                 }
@@ -245,17 +262,20 @@ fn told(
 }
 
 async fn live(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
-    let (p, _) = page.caller(&headers, Role::Viewer)?;
-    // Not kept, they view all the same.
+    let (p, _) = page.caller(&headers, Role::Waiting)?;
+    // Not kept, they are told all the same.
     if let Err(e) = held(&page.people).arrive(&p, Local::now()) {
         tracing::warn!("page: the people are not kept: {e}");
     }
-    Ok(told(TOLD, move || page.night(&p).to_string()).into_response())
+    Ok(told(TOLD, move || Some(page.night(&p).to_string())).into_response())
 }
 
 async fn lit(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
-    page.caller(&headers, Role::Viewer)?;
-    let colours = move || json!(page.dj.house.colours(now_ms())).to_string();
+    let (p, _) = page.caller(&headers, Role::Viewer)?;
+    let colours = move || {
+        let seen = page.is_in(&p);
+        seen.then(|| json!(page.dj.house.colours(now_ms())).to_string())
+    };
     Ok(told(LIT, colours).into_response())
 }
 
@@ -290,9 +310,9 @@ async fn app(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Respon
     Ok((head, bytes).into_response())
 }
 
-/// The mix as it plays, for as long as they listen or the set lasts.
+/// The mix as it plays, for as long as they listen, may, and the set lasts.
 async fn listen(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Response, No> {
-    page.caller(&headers, Role::Viewer)?;
+    let (p, _) = page.caller(&headers, Role::Viewer)?;
     let hears = page.air.listen().map_err(|off| match off {
         Off::Quiet => refused("No set is on."),
         Off::Full => {
@@ -300,9 +320,9 @@ async fn listen(State(page): State<Arc<Page>>, headers: HeaderMap) -> Result<Res
             No(StatusCode::SERVICE_UNAVAILABLE, said.into())
         }
     })?;
-    let mix = unfold(hears, |mut hears| async move {
-        let piece = hears.next().await?;
-        Some((Ok::<_, Infallible>(piece), hears))
+    let mix = unfold((hears, page, p), |(mut hears, page, p)| async move {
+        let piece = hears.next().await.filter(|_| page.is_in(&p))?;
+        Some((Ok::<_, Infallible>(piece), (hears, page, p)))
     });
     let head = [
         (CONTENT_TYPE, HeaderValue::from_static("audio/mpeg")),
@@ -483,19 +503,20 @@ async fn people(State(page): State<Arc<Page>>, headers: HeaderMap) -> Said {
 }
 
 #[derive(Deserialize)]
-struct Promoted {
+/// What somebody who signed in is to be.
+struct Placed {
     id: String,
-    contributor: bool,
+    role: Role,
 }
 
-async fn promote(
+async fn place(
     State(page): State<Arc<Page>>,
     headers: HeaderMap,
-    Json(m): Json<Promoted>,
+    Json(m): Json<Placed>,
 ) -> Said {
     page.caller(&headers, Role::Admin)?;
     let mut people = held(&page.people);
-    people.promote(&m.id, m.contributor).map_err(refused)?;
+    people.place(&m.id, m.role).map_err(refused)?;
     Ok(Json(json!(people.list())))
 }
 
@@ -521,7 +542,7 @@ pub fn router(page: Arc<Page>) -> Router {
         .route("/api/votes", post(vote))
         .route("/api/stereo", post(stereo))
         .route("/api/tv", post(tv))
-        .route("/api/people", get(people).post(promote))
+        .route("/api/people", get(people).post(place))
         .with_state(page)
 }
 
@@ -591,7 +612,8 @@ pub(super) mod tests {
     }
 
     /// **Every route is for whom the table says**: signed out nobody is told
-    /// anything, a viewer changes nothing, a contributor works no house.
+    /// anything, who waits no more than that, a viewer changes nothing, a
+    /// contributor works no house.
     #[tokio::test]
     async fn every_route_is_for_whom_it_says() {
         let (page, _folder, mut asks) = page();
@@ -602,7 +624,7 @@ pub(super) mod tests {
                 }
             }
         });
-        for who in ["guest", "yen"] {
+        for who in ["new", "guest", "yen"] {
             let p = person(&format!("{who}@example.com"), who);
             let p = Identity {
                 sub: who.into(),
@@ -610,57 +632,62 @@ pub(super) mod tests {
             };
             held(&page.people).arrive(&p, Local::now()).unwrap();
         }
-        held(&page.people).promote("google:yen", true).unwrap();
+        for (id, role) in [
+            ("google:guest", Role::Viewer),
+            ("google:yen", Role::Contributor),
+        ] {
+            held(&page.people).place(id, role).unwrap();
+        }
         let dim = json!({"to": "dim"});
         let up = json!({"song": 1, "vote": "up"});
-        let promote = json!({"id": "google:guest", "contributor": true});
-        // Signed out, a viewer, a contributor, an admin.
+        let place = json!({"id": "google:guest", "role": "viewer"});
+        // Signed out, waiting, a viewer, a contributor, an admin.
         let table = [
-            ("GET", "/api/floor", json!({}), [401, 200, 200, 200]),
-            ("GET", "/api/app", json!({}), [401, 200, 200, 200]),
-            ("GET", "/api/decks/1/wave", json!({}), [401, 200, 200, 200]),
-            ("GET", "/api/listen", json!({}), [401, 409, 409, 409]),
-            ("GET", "/api/mixes", json!({}), [401, 403, 403, 200]),
-            ("GET", "/api/mixes/x.flac", json!({}), [401, 403, 403, 404]),
-            ("GET", "/api/songs?q=x", json!({}), [401, 403, 200, 200]),
+            ("GET", "/api/floor", json!({}), [401, 403, 200, 200, 200]),
+            ("GET", "/api/app", json!({}), [401, 403, 200, 200, 200]),
+            ("GET", "/api/decks/1/wave", json!({}), [401, 403, 200, 200, 200]),
+            ("GET", "/api/listen", json!({}), [401, 403, 409, 409, 409]),
+            ("GET", "/api/mixes", json!({}), [401, 403, 403, 403, 200]),
+            ("GET", "/api/mixes/x.flac", json!({}), [401, 403, 403, 403, 404]),
+            ("GET", "/api/songs?q=x", json!({}), [401, 403, 403, 200, 200]),
             (
                 "POST",
                 "/api/requests",
                 json!({"id": "x"}),
-                [401, 403, 409, 409],
+                [401, 403, 403, 409, 409],
             ),
-            ("DELETE", "/api/requests/9", json!({}), [401, 403, 409, 409]),
-            ("POST", "/api/lights", dim, [401, 403, 403, 409]),
-            ("POST", "/api/votes", up, [401, 403, 403, 409]),
+            ("DELETE", "/api/requests/9", json!({}), [401, 403, 403, 409, 409]),
+            ("POST", "/api/lights", dim, [401, 403, 403, 403, 409]),
+            ("POST", "/api/votes", up, [401, 403, 403, 403, 409]),
             (
                 "POST",
                 "/api/set",
                 json!({"do": "back"}),
-                [401, 403, 403, 409],
+                [401, 403, 403, 403, 409],
             ),
             (
                 "POST",
                 "/api/stereo",
                 json!({"db": -30.0}),
-                [401, 403, 403, 409],
+                [401, 403, 403, 403, 409],
             ),
             (
                 "POST",
                 "/api/stereo",
                 json!({"on": true}),
-                [401, 403, 403, 409],
+                [401, 403, 403, 403, 409],
             ),
             (
                 "POST",
                 "/api/tv",
                 json!({"scenes": true}),
-                [401, 403, 403, 200],
+                [401, 403, 403, 403, 200],
             ),
-            ("GET", "/api/people", json!({}), [401, 403, 403, 200]),
-            ("POST", "/api/people", promote, [401, 403, 403, 200]),
+            ("GET", "/api/people", json!({}), [401, 403, 403, 403, 200]),
+            ("POST", "/api/people", place, [401, 403, 403, 403, 200]),
         ];
         for (method, path, body, want) in table {
-            let who = [None, Some("guest"), Some("yen"), Some("john")];
+            let who = [None, Some("new"), Some("guest"), Some("yen"), Some("john")];
             for (who, want) in who.into_iter().zip(want) {
                 let (got, said) = asked(&page, who, method, path, body.clone()).await;
                 assert_eq!(got, want, "{method} {path} for {who:?}: {said}");
@@ -733,6 +760,31 @@ pub(super) mod tests {
         assert_eq!(gone.await.0, 200);
         assert_eq!(heard.recv().await.unwrap(), "not t1");
         assert_eq!(page.night(&p)["requests"], json!([]));
+    }
+
+    /// **Who waits is told that and nothing of the night, and is told the
+    /// whole of it once let in; let go again, their music stops.**
+    #[tokio::test]
+    async fn who_waits_is_told_nothing_until_let_in() {
+        let (page, _folder, _asks) = page();
+        let (p, john) = (
+            person("new@example.com", "New Guest"),
+            person("john@example.com", "John S"),
+        );
+        held(&page.people).arrive(&p, Local::now()).unwrap();
+        let told = json!({"you": {"name": "New", "role": "waiting"}});
+        assert_eq!((page.night(&p), page.is_in(&p)), (told, false));
+        assert_eq!(page.night(&john)["asking"], 1);
+        held(&page.people).place(&key(&p), Role::Viewer).unwrap();
+        let night = page.night(&p);
+        assert_eq!(night["you"]["role"], "viewer");
+        assert!(night["decks"].is_array() && night["asking"].is_null());
+        assert_eq!(page.night(&john)["asking"], 0);
+        assert!(page.is_in(&p));
+        held(&page.people).place(&key(&p), Role::Waiting).unwrap();
+        assert!(!page.is_in(&p));
+        let (_, said) = asked(&page, Some("other"), "GET", "/api/floor", json!({})).await;
+        assert_eq!(said["error"], "You have not been let in yet.");
     }
 
     /// **A viewer sees where the lights hang and not the home.**
