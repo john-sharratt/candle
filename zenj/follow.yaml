@@ -10,6 +10,6 @@ outputs:
 behind:
   exe: D:/battle-cities-tv/battle-cities.exe
   args: [--tv, --drive]
-  # Its music is off while a set is on and up while none is; its effects are
+  # Its music is off while a deck plays and up while none does; its effects are
   # always heard, by whoever turns the television up.
   drive: http://127.0.0.1:15702

@@ -1410,7 +1410,7 @@ fn follow_master(file: Option<PathBuf>) -> anyhow::Result<()> {
     rt.spawn(heard.clone().follow(FOLLOW_PORT));
     if let Some(behind) = cfg.map_err(|e| anyhow!(e))?.behind {
         if let Some(drive) = behind.drive.clone() {
-            rt.spawn(quieten(drive, heard.screens.clone()));
+            rt.spawn(quieten(drive, heard.snapshot.clone()));
         }
         behind.keep();
     }

@@ -1760,8 +1760,8 @@ scenes with its own card, so they are as sharp as ZenJ's own and lead by that te
   scenes; the game again from 23:00 to 23:30, when Zen attacks; and then the scenes, with their countdown
   and new year, until morning. An admin switches it by hand on the page's Visuals, a set on or not, and
   the switch stands until the next of those times, or the set's end. Its effects are always heard
-  through the television, and its music only while no set is on: the follower tells it so every five
-  seconds (`drive`, the game's `bc.volume`). The program is looked for every five seconds by its name and
+  through the television, and its music only while no deck plays, twenty seconds after the last: the follower tells it so every
+  two seconds (`drive`, the game's `bc.volume`). The program is looked for every five seconds by its name and
   begun when it is not there.
 - **A television off or unplugged is no fault**: every two seconds the window is put back over its
   monitor where it is not (`Screens::fit`), and the machine's display is kept from sleeping.
