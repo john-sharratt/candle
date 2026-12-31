@@ -236,7 +236,9 @@ fn unix_ms() -> f64 {
 
 async fn as_somebody(mut req: Request, next: Next) -> Response {
     let h = req.headers_mut();
-    let guest = h.get(HOST).is_some_and(|h| h.as_bytes().starts_with(b"localhost"));
+    let guest = h
+        .get(HOST)
+        .is_some_and(|h| h.as_bytes().starts_with(b"localhost"));
     let (id, email, name) = match guest {
         true => ("2", "sam@example.com", "Sam Guest"),
         false => ("1", "john@example.com", "John"),
@@ -251,7 +253,10 @@ async fn as_somebody(mut req: Request, next: Next) -> Response {
 /// A set that is on, recorded in `mixes` and heard live: a chord that swells
 /// on every beat.
 fn put_on(mixes: PathBuf) -> Arc<Air> {
-    let (on, rate) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU32::new(RATE)));
+    let (on, rate) = (
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicU32::new(RATE)),
+    );
     let (mut to_tape, heard) = RingBuffer::new(RATE as usize);
     let (mut to_air, aired) = RingBuffer::new(RATE as usize);
     let (air, stop) = (Arc::new(Air::default()), Arc::new(AtomicBool::new(false)));
@@ -273,7 +278,7 @@ fn put_on(mixes: PathBuf) -> Arc<Air> {
     thread::spawn(move || cast.run(&stop));
     thread::spawn(move || {
         let began = Instant::now();
-        for i in 0u64.. {
+        for i in 0..=u64::MAX {
             let t = i as f64 / f64::from(RATE);
             let swell = 1.0 - (t * f64::from(BPM) / 60.0).fract();
             let tone = |hz: f64| (0.2 * swell * (t * hz * TAU).sin()) as f32;

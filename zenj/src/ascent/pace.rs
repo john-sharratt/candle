@@ -42,7 +42,8 @@ fn ceil_div(a: i64, b: i64) -> i64 {
 /// Where the next track should be, and the sentence that says so.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pace {
-    /// The rank the night walks toward; none while it holds the trance end.
+    /// The rank the night walks toward; none while it holds where it is: at the
+    /// trance end after midnight, or past the day's last song before the doors.
     pub goal: Option<u32>,
     /// Tracks left until the goal.
     pub left: i64,
@@ -50,6 +51,8 @@ pub struct Pace {
     pub per: f64,
     /// The rank the next track should be near: here, while holding.
     pub want: u32,
+    /// The lowest rank it holds to, while it holds the trance end.
+    pub floor: Option<u32>,
     /// The unplayed ranks from here toward the goal, nearest first.
     pub toward: Vec<u32>,
     pub say: String,
@@ -113,6 +116,7 @@ fn walk(here: u32, goal: u32, off: i64, each: i64, what: &str, done: &HashSet<u3
         left,
         per,
         want,
+        floor: None,
         toward: u,
         say,
     }
@@ -125,6 +129,20 @@ pub fn pace(now: i64, here: u32, done: &HashSet<u32>, shape: &Shape) -> Pace {
     let midnight = minutes(0, 0);
     let one = minutes(1, 0);
     let doors = minutes(20, 0);
+    if now < doors && here > shape.doors {
+        return Pace {
+            goal: None,
+            left: ceil_div(doors - now, DAY_MIN),
+            per: 0.0,
+            want: here,
+            floor: None,
+            toward: Vec::new(),
+            say: format!(
+                "the songs of the day, up to #{}, have been walked through before the doors at 20:00, so the next track should stay about #{here} until then.",
+                shape.doors
+            ),
+        };
+    }
     if now < doors {
         return walk(
             here,
@@ -147,7 +165,8 @@ pub fn pace(now: i64, here: u32, done: &HashSet<u32>, shape: &Shape) -> Pace {
                 goal: None,
                 left,
                 per: 0.0,
-                want: here,
+                want: here.clamp(peak_lo, top),
+                floor: Some(peak_lo),
                 toward: Vec::new(),
                 say: format!(
                     "it is the hour after midnight, so the next track should stay between #{peak_lo} and #{top}: {peak} unplayed tracks there for {left} tracks until 1:00."
@@ -209,6 +228,22 @@ mod tests {
         assert_eq!(pace(minutes(9, 0), 1, &done([1]), &OF_307).left, 165);
     }
 
+    /// **A day that has walked past its last song holds there until the
+    /// doors**, and is not sent back for the few it passed over.
+    #[test]
+    fn a_day_walked_through_holds_until_the_doors() {
+        let p = pace(minutes(19, 55), 60, &done(3..=60), &OF_307);
+        assert!(p.holds());
+        assert_eq!((p.want, p.left), (60, 2));
+        assert_eq!(
+            p.say,
+            "the songs of the day, up to #40, have been walked through before the doors at 20:00, so the next track should stay about #60 until then."
+        );
+        let p = pace(minutes(20, 0), 60, &done(3..=60), &OF_307);
+        assert_eq!((p.goal, p.want), (Some(250), 62), "on from there");
+        assert_eq!(pace(minutes(19, 55), 40, &done(1..=40), &OF_307).want, 40);
+    }
+
     /// **Music that begins late begins where the clock says**: at the first
     /// song all morning, half way to the doors at 17:00 and to midnight at
     /// 22:00, at the trance until 1:00, and on the way home after it.
@@ -245,7 +280,9 @@ mod tests {
     fn the_hour_after_midnight_holds_or_reaches_lower() {
         let p = pace(minutes(0, 38), 300, &done([300]), &OF_307);
         assert!(p.holds());
-        assert_eq!(p.want, 300);
+        assert_eq!((p.want, p.floor), (300, Some(240)));
+        let under = pace(minutes(0, 38), 236, &done([236]), &OF_307);
+        assert_eq!(under.want, 240, "up into the trance end");
         assert_eq!(
             p.say,
             "it is the hour after midnight, so the next track should stay between #240 and #307: 67 unplayed tracks there for 8 tracks until 1:00."

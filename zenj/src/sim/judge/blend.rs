@@ -40,6 +40,24 @@ fn bar_apart(a: f64, b: f64, bar: f64) -> f64 {
     d.min(bar - d)
 }
 
+/// How far a song let in on its beat `own` stands off the bar of one on `beat`,
+/// that it counts `times` over, within `bar` beats. In half time two bars are
+/// one, and a phrase may start on the second of a pair: the bars are counted
+/// from the start of the phrase it is in, `bounds` being the starts, or back from
+/// one within [`RUN_IN`], where the two change together ([`phrase_apart`]).
+fn off_bar(own: f64, bounds: &[u32], beat: f64, times: f64, bar: f64) -> f64 {
+    let off = |from: f64| bar_apart(own, (beat - from) * times, bar);
+    if times >= 1.0 {
+        return off(0.0);
+    }
+    let starts = bounds.iter().map(|&b| f64::from(b));
+    let since = starts.clone().filter(|&b| b <= beat).fold(0.0, f64::max);
+    starts
+        .filter(|b| (0.0..=RUN_IN).contains(&(b - beat)))
+        .map(off)
+        .fold(off(since), f64::min)
+}
+
 /// How far `beat` stands from a phrase's start, `bounds` being the starts,
 /// or from a four-bar phrase within one, counted from its start — or, let in
 /// under a phrase of another length, from a whole number of four-bar phrases
@@ -126,7 +144,7 @@ impl Check for Blend {
                 true => octave(o, d),
                 false => 1.0,
             };
-            let off = bar_apart(d.beat, o.beat * times, bar);
+            let off = off_bar(d.beat, &q.boundaries(), o.beat, times, bar);
             if off > BAR_SLACK {
                 out.push(Failure {
                     at: m.at,
@@ -180,7 +198,7 @@ impl Check for Blend {
 #[cfg(test)]
 mod tests {
     use super::super::failure::Rule;
-    use super::phrase_apart;
+    use super::{off_bar, phrase_apart};
     use crate::music::track::fixture::{club, track};
     use crate::sim::judge::tests::{at, Rig};
 
@@ -193,6 +211,27 @@ mod tests {
         assert_eq!(
             [0.0, 16.0, 36.0, 40.0, 52.0, 68.0, 76.0, 140.0].map(apart),
             [0.0, 0.0, 0.0, 4.0, 0.0, 0.0, 8.0, 8.0]
+        );
+    }
+
+    /// **In half time the bars are counted from the phrase**: 452 on, where one
+    /// starts, is on the bar of a song at half the tempo and 456 is not, unless a
+    /// phrase to change on lies whole bars of it ahead; at the same tempo beats
+    /// are counted from the first.
+    #[test]
+    fn half_time_is_counted_from_the_phrase() {
+        let off = |bounds: &[u32], beat, times| off_bar(0.0, bounds, beat, times, 4.0);
+        let one = [0, 64, 452];
+        assert_eq!(
+            [452.0, 456.0, 460.0].map(|b| off(&one, b, 0.5)),
+            [0.0, 2.0, 0.0]
+        );
+        assert_eq!([452.0, 454.0].map(|b| off(&one, b, 1.0)), [0.0, 2.0]);
+        assert_eq!(off(&[432, 456], 452.0, 0.5), 2.0);
+        assert_eq!(
+            off(&[432, 456, 516], 452.0, 0.5),
+            0.0,
+            "64 before the outro"
         );
     }
 

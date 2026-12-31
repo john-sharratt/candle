@@ -497,3 +497,60 @@ fn the_black_before_a_drop_comes_now_and_again() {
     let n = found.len();
     assert!(n >= 10 && n * 3 <= lib.len(), "{n} of {}", lib.len());
 }
+
+/// Whether the voice of `a` is turned out in the middle of a line in `p`.
+fn cuts_line(p: &Plan, a: &Profile) -> bool {
+    let out = p.steps.iter().find(|s| turns_out(&s.act));
+    out.map(|s| s.at as u32)
+        .is_some_and(|b| b > 0 && a.sound.sings(b - 1) && a.sound.sings(b))
+}
+
+/// **Few songs lose their voice in the middle of a line**: by day, when a song
+/// plays to its outro and R&B is sung there without a rest, nine mixes in
+/// twenty at the most, and one in five in the dance hours.
+#[test]
+fn few_voices_are_cut_in_a_line() {
+    let lib = measured_tracks();
+    let r = ranking();
+    let o = ascent_night(
+        lib.clone(),
+        r.clone(),
+        None,
+        at(14, 0, 0),
+        at(3, 0, 0),
+        Vec::new(),
+    );
+    let track = |id| lib.iter().find(|t| t.id == id).unwrap();
+    let urban = |t: &Profile| r.rank_of(t).and_then(|x| r.get(x)).unwrap().urban();
+    let cut = |party: bool| {
+        let from = if party { at(22, 0, 0) } else { at(14, 0, 0) };
+        let to = if party { at(3, 0, 0) } else { at(20, 0, 0) };
+        let laid: Vec<bool> = o
+            .played
+            .windows(2)
+            .filter(|w| w[1].at >= from && w[1].at < to)
+            .filter_map(|w| {
+                let (a, b) = (track(w[0].track.clone()), track(w[1].track.clone()));
+                let p = plan(&Pair {
+                    from: a,
+                    from_deck: 1,
+                    to: b,
+                    to_deck: 2,
+                    now: 32.0,
+                    night: if party { 0.8 } else { 0.5 },
+                    level: 1.0,
+                    early: party,
+                    entered: 0,
+                    urban: urban(a) && urban(b),
+                });
+                p.style.lays().then(|| cuts_line(&p, a))
+            })
+            .collect();
+        let cut = laid.iter().filter(|c| **c).count();
+        println!("party {party}: {cut} of {} cut", laid.len());
+        cut as f32 / laid.len() as f32
+    };
+    let (day, dance) = (cut(false), cut(true));
+    assert!(day <= 0.45, "{day:.2} by day");
+    assert!(dance <= 0.2, "{dance:.2} in the dance hours");
+}

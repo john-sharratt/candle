@@ -213,6 +213,9 @@ mod tests {
     /// **A sample past full is held at full**, and does not wrap.
     #[test]
     fn full_is_full() {
-        assert_eq!([1.5, 1.0, -1.0, -1.5, 0.0].map(sample), [32_767, 32_767, -32_768, -32_768, 0]);
+        assert_eq!(
+            [1.5, 1.0, -1.0, -1.5, 0.0].map(sample),
+            [32_767, 32_767, -32_768, -32_768, 0]
+        );
     }
 }

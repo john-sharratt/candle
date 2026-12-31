@@ -51,9 +51,9 @@ use web::auth::forwarded::identify;
 use web::auth::session::Identity;
 
 use super::asked::Came;
+use super::mixes::NOWHERE;
 use super::people::{key, Role};
 use super::set::Set;
-use super::mixes::NOWHERE;
 use super::{feed, files, held, mixes, Page};
 use super::{PAGE_FILES, PAGE_PATH};
 use crate::brain::run::{Ask, Hit};
@@ -509,11 +509,7 @@ struct Placed {
     role: Role,
 }
 
-async fn place(
-    State(page): State<Arc<Page>>,
-    headers: HeaderMap,
-    Json(m): Json<Placed>,
-) -> Said {
+async fn place(State(page): State<Arc<Page>>, headers: HeaderMap, Json(m): Json<Placed>) -> Said {
     page.caller(&headers, Role::Admin)?;
     let mut people = held(&page.people);
     people.place(&m.id, m.role).map_err(refused)?;
@@ -645,18 +641,38 @@ pub(super) mod tests {
         let table = [
             ("GET", "/api/floor", json!({}), [401, 403, 200, 200, 200]),
             ("GET", "/api/app", json!({}), [401, 403, 200, 200, 200]),
-            ("GET", "/api/decks/1/wave", json!({}), [401, 403, 200, 200, 200]),
+            (
+                "GET",
+                "/api/decks/1/wave",
+                json!({}),
+                [401, 403, 200, 200, 200],
+            ),
             ("GET", "/api/listen", json!({}), [401, 403, 409, 409, 409]),
             ("GET", "/api/mixes", json!({}), [401, 403, 403, 403, 200]),
-            ("GET", "/api/mixes/x.flac", json!({}), [401, 403, 403, 403, 404]),
-            ("GET", "/api/songs?q=x", json!({}), [401, 403, 403, 200, 200]),
+            (
+                "GET",
+                "/api/mixes/x.flac",
+                json!({}),
+                [401, 403, 403, 403, 404],
+            ),
+            (
+                "GET",
+                "/api/songs?q=x",
+                json!({}),
+                [401, 403, 403, 200, 200],
+            ),
             (
                 "POST",
                 "/api/requests",
                 json!({"id": "x"}),
                 [401, 403, 403, 409, 409],
             ),
-            ("DELETE", "/api/requests/9", json!({}), [401, 403, 403, 409, 409]),
+            (
+                "DELETE",
+                "/api/requests/9",
+                json!({}),
+                [401, 403, 403, 409, 409],
+            ),
             ("POST", "/api/lights", dim, [401, 403, 403, 403, 409]),
             ("POST", "/api/votes", up, [401, 403, 403, 403, 409]),
             (

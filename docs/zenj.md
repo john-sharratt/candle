@@ -518,7 +518,9 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   the first, which starts with its fader up, and the room was to be more than twice as loud at once at
   the doors (2026-12-30). It walks the ranking as the party does, from the first R&B to
   the last hip hop at the doors (`Shape::doors`), Zen asked for every pick, and its songs play to
-  their outros. The ambience's tags say what a night with no ranking plays then.
+  their outros. The ambience's tags say what a night with no ranking plays then. A song first heard
+  before the doors, laid into the outro of the one before it, is held to the day's rules though most of
+  it plays after (`Night::laid_in_outro`).
 - **No start.** The night has no time it begins at. When nothing has played, or no song has come on
   air for 30 minutes (`night::LONG_STOP`), the night's place in the ranking is the clock's
   (`pace::due`): the first song up to 14:00, the end of the hip hop at 20:00, midnight's rank at
@@ -694,8 +696,11 @@ one recording from any service is one rank.
   with the next is left early (§5.3), and only unplayed ranks count.
   Its goals are places in the ranking's own stages (`ascent::shape`), so added songs move the ranks
   and not the night: until midnight it walks 46% of the way into the trance (#405); from midnight to
-  1:00 it holds from 36.5% into the trance to the top (#394–#467); from 1:00 it walks back to the
-  middle of the R&B (#31) by 3:00, so the night closes on the music it opened with. What is left is spread over the time left, giving the rank the
+  1:00 it holds from 36.5% into the trance to the top (#394–#467), a song under that being off the
+  pace however near; from 1:00 it walks back to the
+  middle of the R&B (#31) by 3:00, so the night closes on the music it opened with. A day that
+  has walked past its last song before the doors holds there until 20:00: it is not sent back for the
+  few it passed over. What is left is spread over the time left, giving the rank the
   next should be near (*want*).
 - **The shortlist walks it.** While the night walks its ranking, a track the ranking does not hold is
   out (`Out::Unranked`), and the pace's fit — 1 at the want, 0 twenty ranks off, −1 from forty, so that
@@ -711,8 +716,11 @@ one recording from any service is one rank.
   in 140, the ones into and out of a change of colour among them (11 without one, where the pace alone took 18), and 5 to 9 over 8% in tempo, one or two of them, late in the
   R&B where few songs are left, over 16% (`tests/measured.rs`, over nights begun minutes apart).
   A leap is taken once: after a track that came in on one, the shortlist
-  keeps only what can be blended and lies within the pace's twenty ranks, while anything does — a
-  step that blends is no reason to leave the walk.
+  keeps only what can be blended and lies within the pace's twenty ranks, while anything does, then
+  what can be blended within forty — a step that blends is no reason to leave the walk. And where no
+  song leads on (three that could follow it on a blend), a leap to one that none could follow, which
+  is two leaps running, is offered after all the others while one of them can be followed
+  (`shortlist::TWICE`).
 - **A change of colour** (`ascent::spice`). A night that is all house, then all trance, tires a room
   however well each song follows the last, so the walk is broken now and then by another kind of music.
   Every song is of a colour: V-pop (`flavour: v-pop` in `songs.yaml`), R&B and hip hop, pop, or club.
@@ -976,7 +984,12 @@ research agree on:
   and nine in ten within 55 s; to the first arrival it was 26 s and 87 s (measured 2026-12-26). A
   silent lead-in is never looped. Warming up too, a long opening is not played out: the entry is the first
   clean point that leaves no more than eight bars of it alone after the blend (`entry::past_opening`), and
-  a sung part is never skipped for it. With no
+  a sung part is never skipped for it. In a change with no blend the song runs on by itself at
+  once, so it is let in past any silence it opens on and eight bars at the most before it begins
+  (`entry::run_in`), never from beat 0 for being the first. And a song played to its
+  outro and sung through it is left up to sixteen bars later or eight sooner, on a phrase (`transition::BREATH`), where its
+  voice goes out between two lines: by day 37 mixes in 86 cut a line where 46 in 85 did (measured
+  2027-01-01); one left early, as in the dance hours, stays where its chorus ends. With no
   sound read, a point inside the intro counts as clean. A track with no clean point enters at the
   last phrase before it arrives with its mids turned out for the loop, which takes its voice and its
   melody down and leaves its drums. The mid EQ, and not rekordbox's stems: STEMS is not available for

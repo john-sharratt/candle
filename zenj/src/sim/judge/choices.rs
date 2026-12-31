@@ -44,6 +44,10 @@ pub const WIND_DOWN_RISE: f32 = 0.05;
 pub const RANKED_RISE: f32 = 0.15;
 /// How many ranks a step along the ranking may go the wrong way.
 pub const WRONG_WAY: u32 = 20;
+/// The same by day once the night is past the day's last song: it holds there
+/// until the doors, and has no way but nearness, so a step back is judged only
+/// past where the pace's fit is at its least (twice `shortlist::PACE_SPAN`).
+pub const HELD_WAY: u32 = 40;
 /// The last of the climb before midnight: only a song that ends in time for
 /// the midnight track may start in it, and few near the pace do.
 pub const RUN_UP: Duration = Duration::minutes(10);
@@ -107,10 +111,13 @@ impl Choices {
     /// How far the step from rank `from` to `to` at `at` goes against the
     /// night's way, in ranks. It has none in the [`RUN_UP`], when a song is
     /// taken for the time it lasts, nor by `day` among the day's own songs,
-    /// most of which it plays, in the order they mix in.
+    /// most of which it plays, in the order they mix in, nor within
+    /// [`HELD_WAY`] of where it holds past them.
     fn wrong_way(&self, from: u32, to: u32, at: DateTime<Local>, day: bool) -> u32 {
         let Some(w) = &self.walked else { return 0 };
-        if day && from.max(to) <= w.ranking.shape().doors {
+        let doors = w.ranking.shape().doors;
+        let near = from > doors && from.saturating_sub(to) <= HELD_WAY;
+        if day && (from.max(to) <= doors || near) {
             0
         } else if at < w.midnight - RUN_UP {
             from.saturating_sub(to)
@@ -345,8 +352,9 @@ mod tests {
         assert_eq!([again(1, 50), again(2, 10)], [1, 0]);
     }
 
-    /// **By day the day's own songs come in any order**; past them, and from
-    /// the doors on, the climb has its way.
+    /// **By day the day's own songs come in any order**, and past them those
+    /// about where it holds; far back from there, and from the doors on, the
+    /// climb has its way.
     #[test]
     fn the_day_plays_its_songs_in_any_order() {
         let ranking = Arc::new(nye());
@@ -357,6 +365,8 @@ mod tests {
         }));
         assert_eq!(c.wrong_way(66, 40, at(18, 0), true), 0);
         assert_eq!(c.wrong_way(doors + 30, 40, at(18, 0), true), doors - 10);
+        let held = |back| c.wrong_way(doors + 45, doors + 45 - back, at(19, 0), true);
+        assert_eq!([held(40), held(41)], [0, 41], "it holds past them");
         assert_eq!(c.wrong_way(66, 40, at(20, 30), false), 26);
     }
 

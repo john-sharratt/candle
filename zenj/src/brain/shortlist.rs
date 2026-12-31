@@ -13,6 +13,7 @@
 //! once the night has played one colour for long ([`Spice`]). A ballad is out
 //! but where one is due ([`Ballads`]). The top entries go to Zen.
 
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
@@ -104,6 +105,9 @@ const W_SPICE: f32 = 0.15;
 /// What club music loses by day, before the doors: more than all else could
 /// gain it, so it plays only when nothing else is left to.
 const TOO_EARLY: f32 = 5.0;
+/// What a leap to a song that nothing can follow loses, while another can be
+/// followed: more than all else could gain it, and less than [`TOO_EARLY`].
+const TWICE: f32 = 3.0;
 /// The bonus for a track every person likes.
 const BOTH: f32 = 0.08;
 
@@ -159,6 +163,8 @@ pub struct Paced<'a> {
     /// The energy of this part of the night: the middle one of the songs
     /// within [`PACE_SPAN`] of the want; none when there are none.
     level: Option<f32>,
+    /// The lowest rank the night holds to, in the hour it holds the trance end.
+    floor: Option<u32>,
 }
 
 impl<'a> Paced<'a> {
@@ -178,7 +184,13 @@ impl<'a> Paced<'a> {
             ranking,
             want,
             level: near.get(near.len() / 2).copied(),
+            floor: None,
         }
+    }
+
+    /// The walk while the night holds to `floor` and the ranks above it.
+    pub fn over(self, floor: Option<u32>) -> Paced<'a> {
+        Paced { floor, ..self }
     }
 
     /// What the energy of `c` costs after `after`: nothing up to
@@ -213,13 +225,26 @@ impl<'a> Paced<'a> {
         self.ranked(c).is_some_and(Ranked::ballad)
     }
 
+    /// Whether `c` is ranked under the [`floor`](Self::floor) the night holds to.
+    fn under(&self, c: &Profile) -> bool {
+        let rank = self.ranking.rank_of(c);
+        self.floor
+            .zip(rank)
+            .is_some_and(|(floor, rank)| rank < floor)
+    }
+
     /// How near `c` is to the pace's want: 1 on it, 0 [`PACE_SPAN`] ranks
     /// off, −1 from twice that, so no song however well it mixes is taken
-    /// from far along the night; `None` when the ranking does not hold it.
+    /// from far along the night; 0 at the most under the [`floor`](Self::floor) it
+    /// holds to; `None` when the ranking does not hold it.
     pub fn fit(&self, c: &Profile) -> Option<f32> {
         let rank = self.ranking.rank_of(c)?;
         let off = rank.abs_diff(self.want) as f32;
-        Some(1.0 - off.min(2.0 * PACE_SPAN) / PACE_SPAN)
+        let fit = 1.0 - off.min(2.0 * PACE_SPAN) / PACE_SPAN;
+        Some(match self.under(c) {
+            true => fit.min(0.0),
+            false => fit,
+        })
     }
 }
 
@@ -480,11 +505,11 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
     })
 }
 
-/// Whether `c` leaves the night a way on: at least [`WAYS_ON`] of
-/// `followers` could follow it on a blend. A song alone at its tempo has
+/// How many ways on `c` leaves the night, [`WAYS_ON`] being enough: those of
+/// `followers` that could follow it on a blend. A song alone at its tempo has
 /// none, and playing it takes a leap out again or, on the curve, leaves
 /// nothing that can follow.
-fn leads_on(c: &Profile, followers: &[&Profile], m: &Moment<'_>) -> bool {
+fn ways_on(c: &Profile, followers: &[&Profile], m: &Moment<'_>) -> usize {
     followers
         .iter()
         .filter(|d| {
@@ -495,12 +520,13 @@ fn leads_on(c: &Profile, followers: &[&Profile], m: &Moment<'_>) -> bool {
         })
         .take(WAYS_ON)
         .count()
-        == WAYS_ON
 }
 
 /// The best `n` of `candidates` now, best first; ties go to the id, so one
-/// moment has one shortlist. A track that leads nowhere ([`leads_on`]) is
-/// not offered while one that does is, unless it was asked for. When the
+/// moment has one shortlist. A track that leads nowhere ([`ways_on`]) is
+/// not offered while one that does is, unless it was asked for; and when none leads
+/// on, a leap to one that nothing can follow, which is two leaps running, comes
+/// after all the others while one of them can be followed. When the
 /// rules leave nothing — or, walking a ranking, nothing that blends and leads
 /// on — they
 /// give way ([`Moment::cut`]), so the list is empty only when every track is
@@ -517,17 +543,29 @@ pub fn shortlist(candidates: &[Profile], m: &Moment<'_>, n: usize) -> Vec<Scored
     }
 }
 
+/// The order a list is in: the best score first, and ties by the id.
+pub fn best_first(a: &Scored, b: &Scored) -> Ordering {
+    b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id))
+}
+
 /// The best `n` under `m`'s rules, and whether they lead on. Walking a
 /// ranking, a leap in tempo is taken now and then, never twice running:
 /// after one, only steps that ride and keep near the pace are offered while
-/// any does — a step that rides is never worth leaving the walk for.
+/// any does, then those that ride within reach of it (a pace fit over −1): a
+/// step that rides is never worth leaving the walk for.
 fn listed(candidates: &[Profile], m: &Moment<'_>, n: usize) -> (Vec<Scored>, bool) {
     let mut scored: Vec<Scored> = candidates.iter().filter_map(|c| score(c, m)).collect();
-    let rides = |s: &Scored| s.tempo > 0.0 && s.pace > 0.0;
-    if m.pace.is_some() && m.leapt && scored.iter().any(rides) {
-        scored.retain(rides);
+    if m.pace.is_some() && m.leapt {
+        let rides = |s: &Scored, over: f32| s.tempo > 0.0 && s.pace > over;
+        let near = [0.0, -1.0];
+        if let Some(over) = near
+            .into_iter()
+            .find(|o| scored.iter().any(|s| rides(s, *o)))
+        {
+            scored.retain(|s| rides(s, over));
+        }
     }
-    scored.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
+    scored.sort_by(best_first);
     let by_id: HashMap<&TrackId, &Profile> = candidates.iter().map(|c| (&c.id, c)).collect();
     // What could come after the next: not barred and, walking a ranking,
     // near the pace. Ranked once here, not for every pair.
@@ -537,6 +575,10 @@ fn listed(candidates: &[Profile], m: &Moment<'_>, n: usize) -> (Vec<Scored>, boo
             barred(d, m).is_none() && m.pace.is_none_or(|p| p.fit(d).is_some_and(|fit| fit > 0.0))
         })
         .collect();
+    let ways: HashMap<TrackId, usize> = scored
+        .iter()
+        .filter_map(|s| Some((s.id.clone(), ways_on(by_id.get(&s.id)?, &followers, m))))
+        .collect();
     let mut found = false;
     let on: Vec<Scored> = scored
         .iter()
@@ -544,10 +586,14 @@ fn listed(candidates: &[Profile], m: &Moment<'_>, n: usize) -> (Vec<Scored>, boo
             // By day club music is no way on, however much could follow it.
             let on = by_id
                 .get(&s.id)
-                .is_some_and(|c| !early(c, m) && leads_on(c, &followers, m));
+                .is_some_and(|c| !early(c, m) && ways[&s.id] == WAYS_ON);
             // A song too far in tempo to blend is no way on while the rules
-            // can still give way to one that is.
-            found |= on && (m.cut || m.pace.is_none() || s.tempo > 0.0);
+            // can still give way to one that is. One under the trance end
+            // held is offered, but it alone is no way on.
+            let under = by_id
+                .get(&s.id)
+                .is_some_and(|c| m.pace.is_some_and(|p| p.under(c)));
+            found |= on && !under && (m.cut || m.pace.is_none() || s.tempo > 0.0);
             on || m.requests.contains_key(&s.id)
         })
         .take(n)
@@ -555,6 +601,15 @@ fn listed(candidates: &[Profile], m: &Moment<'_>, n: usize) -> (Vec<Scored>, boo
         .collect();
     if found {
         return (on, true);
+    }
+    // Off a song leapt to that nothing can follow the night must leap again.
+    let twice = |s: &Scored| s.tempo <= 0.0 && ways[&s.id] == 0 && !m.requests.contains_key(&s.id);
+    let goes_on = |s: &Scored| ways[&s.id] > 0 && by_id.get(&s.id).is_some_and(|c| !early(c, m));
+    if m.pace.is_some() && scored.iter().any(goes_on) {
+        for s in scored.iter_mut().filter(|s| twice(s)) {
+            s.score -= TWICE;
+        }
+        scored.sort_by(best_first);
     }
     scored.truncate(n);
     (scored, false)
@@ -926,6 +981,53 @@ mod tests {
         assert_eq!(ids(shortlist(&far, &m, 8)), ["r392", "r402"]);
     }
 
+    /// **Held at the trance end, a song under it is off the pace**, however near:
+    /// one 12 ranks up is taken over one 4 down.
+    #[test]
+    fn the_hold_is_not_left_downward() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let now = ranked(&r, 396, 136.0, "8A", 0.8);
+        let w = World::new();
+        let held = |floor| Moment {
+            pace: Some(Paced::new(&r, 396, &[]).over(floor)),
+            ..w.moment(&now, 0.8)
+        };
+        let near = [
+            ranked(&r, 392, 136.0, "8A", 0.8),
+            ranked(&r, 408, 136.0, "8A", 0.8),
+        ];
+        let first = |m: &Moment<'_>| shortlist(&near, m, 8)[0].id.0.clone();
+        assert_eq!(first(&held(Some(394))), "r408");
+        assert_eq!(first(&held(None)), "r392");
+    }
+
+    /// **Held at the trance end, a song under it is no way on**: one above it
+    /// that nothing near could follow is offered all the same, and first.
+    #[test]
+    fn a_song_under_the_hold_is_no_way_on() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let now = ranked(&r, 396, 138.0, "8A", 0.8);
+        let w = World::new();
+        let held = |floor| Moment {
+            pace: Some(Paced::new(&r, 396, &[]).over(floor)),
+            ..w.moment(&now, 0.8)
+        };
+        let songs = [
+            ranked(&r, 386, 130.0, "8A", 0.8),
+            ranked(&r, 399, 123.0, "8A", 0.8),
+            ranked(&r, 402, 137.0, "8A", 0.8),
+            ranked(&r, 405, 137.0, "8A", 0.8),
+        ];
+        let ids = |m: &Moment<'_>| -> Vec<String> {
+            shortlist(&songs, m, 8)
+                .into_iter()
+                .map(|s| s.id.0)
+                .collect()
+        };
+        assert_eq!(ids(&held(None)), ["r386"]);
+        assert_eq!(ids(&held(Some(394)))[0], "r402");
+    }
+
     /// **Walking a ranking, a tempo leap is never taken twice running**:
     /// the step too far to blend is offered, scored down; after a leap it is
     /// not, while a step that rides is — and when none rides, it is.
@@ -960,6 +1062,47 @@ mod tests {
             ids(shortlist(&[off, leaps], &after, 8)),
             ["r350", "r436"],
             "none rides near the pace"
+        );
+    }
+
+    /// **Where nothing leads on, a leap to a dead end is the last choice**:
+    /// walking a ranking, a song that rides comes first, though off the pace, before
+    /// one on it that is leapt to and could only be left on another leap.
+    #[test]
+    fn a_leap_to_a_dead_end_is_the_last_choice() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let now = ranked(&r, 346, 134.0, "8A", 0.8);
+        let dead = ranked(&r, 350, 160.0, "8A", 0.8);
+        let on = ranked(&r, 344, 126.0, "8A", 0.8);
+        let after = ranked(&r, 342, 119.0, "8A", 0.8);
+        let w = World::new();
+        let m = Moment {
+            pace: Some(Paced::new(&r, 350, &[])),
+            ..w.moment(&now, 0.8)
+        };
+        let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
+        assert_eq!(ids(shortlist(&[dead.clone(), on, after], &m, 8))[0], "r344");
+        assert_eq!(ids(shortlist(&[dead], &m, 8)), ["r350"], "nothing else");
+    }
+
+    /// **After a leap a song that rides is reached for a little off the pace**
+    /// before another leap is taken: #381, 31 ranks past the want.
+    #[test]
+    fn after_a_leap_a_ride_is_reached_for() {
+        let r = crate::ascent::ranking::fixture::nye();
+        let now = ranked(&r, 346, 134.0, "8A", 0.8);
+        let off = ranked(&r, 381, 134.0, "8A", 0.8);
+        let leaps = ranked(&r, 350, 120.0, "8A", 0.8);
+        let w = World::new();
+        let m = Moment {
+            pace: Some(Paced::new(&r, 350, &[])),
+            leapt: true,
+            ..w.moment(&now, 0.8)
+        };
+        let l = shortlist(&[off, leaps], &m, 8);
+        assert_eq!(
+            l.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["r381"]
         );
     }
 

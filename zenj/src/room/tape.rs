@@ -60,7 +60,11 @@ impl Tape {
     }
 
     fn end(&self, mix: Mix) -> io::Result<()> {
-        let (file, len, mb) = (mix.file.clone(), long(mix.seconds()), mix.bytes() / 1_000_000);
+        let (file, len, mb) = (
+            mix.file.clone(),
+            long(mix.seconds()),
+            mix.bytes() / 1_000_000,
+        );
         mix.finish()?;
         let line = format!("the set is recorded: {len}, {mb} MB, {}", file.display());
         self.events.push(Kind::Moment, line);
@@ -98,9 +102,12 @@ impl Tape {
                     went = m.keep();
                 }
             }
-            let mute = mix.as_ref().is_some_and(|m| m.silent() && m.seconds() >= SILENT);
+            let mute = mix
+                .as_ref()
+                .is_some_and(|m| m.silent() && m.seconds() >= SILENT);
             if mute && !told {
-                let line = "the recording of the set has nothing on it yet: no sound comes from the FLX4";
+                let line =
+                    "the recording of the set has nothing on it yet: no sound comes from the FLX4";
                 self.events.push(Kind::Fault, line.to_string());
             }
             told = mute;
@@ -135,7 +142,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mixes = dir.path().join("mixes");
         let (mut tx, heard) = RingBuffer::new(1 << 15);
-        let (on, rate) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(48_000)));
+        let (on, rate) = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicU32::new(48_000)),
+        );
         let mut tape = Tape {
             dir: mixes.clone(),
             on: on.clone(),
@@ -158,12 +168,18 @@ mod tests {
         on.store(false, Ordering::SeqCst);
         tape.look(&mut mix).unwrap();
         assert!(mix.is_none());
-        let files: Vec<PathBuf> = fs::read_dir(mixes).unwrap().map(|f| f.unwrap().path()).collect();
+        let files: Vec<PathBuf> = fs::read_dir(mixes)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
         assert_eq!(files.len(), 1);
         let mut r = FlacReader::open(&files[0]).unwrap();
         let got: Vec<i32> = r.samples().map(Result::unwrap).collect();
         assert_eq!(got.len(), 2 * 2 * 4096);
-        assert_eq!((got[0], got[1], got[8192], got[8193]), (8192, -8192, 16384, -16384));
+        assert_eq!(
+            (got[0], got[1], got[8192], got[8193]),
+            (8192, -8192, 16384, -16384)
+        );
     }
 
     #[test]

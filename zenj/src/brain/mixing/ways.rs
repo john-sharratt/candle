@@ -244,7 +244,7 @@ fn enters(pair: &Pair<'_>, lay: Lay) -> Vec<Enter> {
         let starts = to.phrases.iter().map(|p| p.start);
         out.extend(
             starts
-                .filter(|b| *b > 0 && near.contains(b))
+                .filter(|b| *b > 0 && b.is_multiple_of(4) && near.contains(b))
                 .map(Enter::Run),
         );
     }
@@ -386,6 +386,24 @@ mod tests {
     use super::*;
     use crate::brain::method::fixture::dropper;
     use crate::brain::stay::HEARD_MS;
+
+    /// **A song is never let in inside a bar**, though a phrase of it is measured
+    /// to begin there: its first on beat 1, one near its heart on beat 98.
+    #[test]
+    fn the_next_is_let_in_on_a_bar() {
+        let (a, mut b) = songs();
+        let on_a_bar = |b: &Profile| {
+            let p = pair(&a, b);
+            let lay = Lay::even(200, 64);
+            enters(&p, lay)
+                .iter()
+                .all(|e| plays(e, 0).is_multiple_of(4))
+        };
+        assert!(on_a_bar(&b));
+        b.phrases[0].start = 1;
+        b.phrases[1].start = 98;
+        assert!(on_a_bar(&b));
+    }
 
     /// `a` at 128 BPM, sung on beats 96 to 288, its choruses at 96 and 320; `b`
     /// the same song, sung from beat 64.

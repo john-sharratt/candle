@@ -24,9 +24,7 @@ const MOST: usize = 500;
 const NAME: usize = 60;
 
 /// What a person may do, least first.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     /// Nothing yet: signed in, and not let in.
@@ -198,7 +196,10 @@ mod tests {
             someone("2", "g@example.com"),
         );
         let mut p = People::open(path.clone(), admins.clone()).unwrap();
-        assert_eq!((p.role(&john), p.role(&guest)), (Role::Admin, Role::Waiting));
+        assert_eq!(
+            (p.role(&john), p.role(&guest)),
+            (Role::Admin, Role::Waiting)
+        );
         assert!(p.place("google:2", Role::Viewer).is_err(), "never came");
         p.arrive(&john, Local::now()).unwrap();
         p.arrive(&guest, Local::now()).unwrap();

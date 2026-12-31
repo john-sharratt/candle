@@ -309,11 +309,14 @@ pub fn ask(r: &Ranking, s: &Scene<'_>) -> Question {
     let recent: Vec<u32> = s.history.iter().copied().chain([s.here]).collect();
     let recent = &recent[recent.len().saturating_sub(4)..];
     let _ = writeln!(u, "Shortlist, each against the playing track:");
+    let by_day = minutes(s.clock.0, s.clock.1) < minutes(20, 0);
     for (i, c) in s.candidates.iter().enumerate() {
         let x = i64::from(c.rank);
         let step = x - here;
         let off = match pc.goal {
             Some(_) => x - want,
+            // Held before the doors, not at the trance end.
+            None if by_day => x - want,
             None if c.rank < shape.peak_lo => x - i64::from(shape.peak_lo),
             None => 0,
         };

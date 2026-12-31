@@ -63,10 +63,14 @@ pub fn first_drop(t: &Profile) -> Option<(u32, f32)> {
     Some((d, punch(t, d)?))
 }
 
-/// The beats `t`'s phrases begin on, and every four bars into each.
+/// The beats `t`'s phrases begin on, and every four bars into each; none of a
+/// phrase measured to begin inside a bar, since nothing is let in or left there.
 pub fn four_bars(t: &Profile) -> impl Iterator<Item = u32> + '_ {
     let into = |p: &Phrase| (p.start..p.end).step_by(FOUR_BARS as usize);
-    t.phrases.iter().flat_map(into)
+    t.phrases
+        .iter()
+        .filter(|p| p.start.is_multiple_of(4))
+        .flat_map(into)
 }
 
 /// Whether beat `b` of `t` begins a phrase, or four bars into one.

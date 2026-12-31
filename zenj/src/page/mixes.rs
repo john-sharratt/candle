@@ -116,10 +116,7 @@ mod tests {
     async fn a_recording_is_sent_whole_or_from_where_it_broke_off() {
         let dir = recorded();
         let path = dir.path().join(NEW);
-        for (range, status, want) in [
-            (None, 200, "0123456789"),
-            (Some("bytes=6-"), 206, "6789"),
-        ] {
+        for (range, status, want) in [(None, 200, "0123456789"), (Some("bytes=6-"), 206, "6789")] {
             let mut req = Request::builder().uri("/");
             if let Some(r) = range {
                 req = req.header(RANGE, r);

@@ -24,6 +24,10 @@
 //! time it plays alone is entered further on, at the first place from which
 //! nobody sings until then.
 //!
+//! In a change with no blend, where the song runs on by itself at once, it is let
+//! in past any silence it opens on, eight bars at the most before it begins
+//! ([`run_in`]).
+//!
 //! A bar repeated is soon heard as one, so the longest clean loop is taken,
 //! and one that would come round more than [`REPEATS`] times over gives way to
 //! four bars with the mids out, halved to a bar only for what is left to fill
@@ -186,6 +190,25 @@ fn way_in(to: &Profile) -> u32 {
     (to.beats() as f32 * WAY) as u32
 }
 
+/// The first bar of `to` with anything to hear in it; its first when its sound
+/// is not known.
+fn heard_from(to: &Profile) -> u32 {
+    let some = |b: &u32| (*b..*b + BAR).any(|x| !to.sound.silent(x));
+    let mut bars = (0..to.sound.beats.len() as u32).step_by(BAR as usize);
+    bars.find(some).unwrap_or(0)
+}
+
+/// Where `to` is let in to run on by itself, in a change with no blend to lay
+/// its opening under: past the silence it may open on, and with [`ALONE`] of
+/// its opening left at the most before the song begins.
+pub fn run_in(to: &Profile) -> u32 {
+    let heard = heard_from(to);
+    let begins = begins(to, 0);
+    let from = heard.max(begins.saturating_sub(ALONE));
+    let near = points(to, begins + 1).into_iter().find(|&at| at >= from);
+    near.unwrap_or(heard)
+}
+
 /// The entry for a blend of `len` to be over with `to` [`WAY`] in or a little
 /// further, nobody singing in it until then, and over before `to` is half
 /// played or has less than [`LEFT`] to go; none when somebody does from
@@ -283,7 +306,7 @@ fn opening(to: &Profile, len: u32, night: f32) -> Entry {
         .iter()
         .copied()
         .rfind(|&p| p + SHORT <= limit && to.phrases.iter().any(|ph| ph.start == p))
-        .unwrap_or(0);
+        .map_or(heard_from(to), |p| p.max(heard_from(to)));
     muted(at, arrival(to, at, len).saturating_sub(at), len)
 }
 
@@ -390,6 +413,27 @@ mod tests {
             &[(PhraseKind::Intro, 1, 8), (PhraseKind::Chorus, 8, 968)],
         );
         assert_eq!(opening(&t, 64, PEAK).at, 0);
+    }
+
+    /// **A song let in to run by itself opens on music, not on silence**: past
+    /// eight silent beats, at the next place it may enter; one that sings from
+    /// beat 150, a minute in, from eight bars before that; and one whose sound
+    /// is not known from its start.
+    #[test]
+    fn a_song_run_in_opens_on_music() {
+        assert_eq!(run_in(&sounding(&[(SILENT, 8), (DRUMS, 56)])), 16);
+        assert_eq!(run_in(&sounding(&[(DRUMS, 64)])), 0);
+        let long = track(
+            "l",
+            120.0,
+            "8A",
+            0.6,
+            400,
+            &[(PhraseKind::Intro, 0, 144), (PhraseKind::Up, 144, 400)],
+        );
+        let sound = Sound::from_beats(vec![DRUMS; 400]).sung(&[(75_000, 90_000)], &long.grid);
+        assert_eq!(run_in(&Profile { sound, ..long }), 128);
+        assert_eq!(run_in(&club("b", 128.0, "8A", 0.6)), 0);
     }
 
     /// **A clean loop before the track arrives, as the night wants it**:

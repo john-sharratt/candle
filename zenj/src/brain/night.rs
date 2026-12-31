@@ -25,12 +25,12 @@ use super::mixing::turn::Question as Asked;
 use super::mixing::ways::{told, ways, Way};
 use super::mixing::Sheets;
 use super::shortlist::{
-    shortlist, Moment, Paced, Scored, ARTIST_GAP, SHORTLIST, TEMPO_MAX, W_TRICK,
+    best_first, shortlist, Moment, Paced, Scored, ARTIST_GAP, SHORTLIST, TEMPO_MAX, W_TRICK,
 };
 use super::stay::Stay;
-use super::transition::{early_out, tempo_gap, Pair, LAY_IN, LEAD};
+use super::transition::{early_out, outro_in, tempo_gap, Pair, LAY_IN, LEAD};
 use super::votes::{Vote, Votes};
-use crate::ascent::pace::minutes;
+use crate::ascent::pace::{minutes, Pace};
 use crate::ascent::saved::saved;
 use crate::ascent::{due, pace, stands, Ballads, Priority, Ranked, Ranking, Spice};
 use crate::deck::players::Song;
@@ -474,7 +474,7 @@ impl Night {
     /// the night where what has played leaves it ([`stands`]), a change of
     /// colour aside, or, with none played, where an even walk from the doors
     /// would be by then.
-    pub fn want(&self, when: DateTime<Local>) -> Option<u32> {
+    fn pace(&self, when: DateTime<Local>) -> Option<Pace> {
         let r = self.ranking.as_deref()?;
         let here = self.stands_at(r, when);
         let done: HashSet<u32> = played_ranks(self, r, when)
@@ -482,7 +482,7 @@ impl Night {
             .chain([here])
             .collect();
         let now = minutes(when.hour(), when.minute());
-        Some(pace(now, here, &done, r.shape()).want)
+        Some(pace(now, here, &done, r.shape()))
     }
 
     /// The rank the night is at, at `when`: where what has played since the
@@ -564,6 +564,19 @@ impl Night {
         }
     }
 
+    /// When the next is first heard, laid into the outro of the playing track,
+    /// which ends at `ends`: what plays then is held to the hour's own rules,
+    /// though most of it plays after.
+    fn laid_in_outro(&self, ends: DateTime<Local>) -> DateTime<Local> {
+        let Some(t) = self.playing().cloned().map(|p| self.voiced(p)) else {
+            return ends;
+        };
+        let comes_in = outro_in(&t, self.beat);
+        let ms = f64::from(t.beats().saturating_sub(comes_in)) * 60_000.0
+            / f64::from(t.grid.bpm.max(1.0));
+        ends - Duration::milliseconds(ms as i64)
+    }
+
     /// The shortlist for the track after the playing one, which plays at
     /// `when` if they beat-mix and at `ends` if not. The midnight track, once
     /// chosen, waits for its run-in, and a track that would leave it stranded
@@ -618,6 +631,7 @@ impl Night {
             _ => false,
         };
         let after = self.playing().cloned();
+        let comes_in = when.min(self.laid_in_outro(ends));
         let m = Moment {
             after: after.as_ref(),
             target: self.curve.target(when),
@@ -626,7 +640,7 @@ impl Night {
             // without one.
             tags: match self.ranking {
                 Some(_) => &[],
-                None => self.ambience.tags_at(when),
+                None => self.ambience.tags_at(comes_in),
             },
             played: &played,
             recent_artists: &artists,
@@ -638,10 +652,10 @@ impl Night {
             pace: self
                 .ranking
                 .as_deref()
-                .zip(self.want(when))
-                .map(|(ranking, want)| Paced::new(ranking, want, &candidates)),
+                .zip(self.pace(when))
+                .map(|(ranking, p)| Paced::new(ranking, p.want, &candidates).over(p.floor)),
             spice: self.spice(when),
-            day: self.ambience.holds(when),
+            day: self.ambience.holds(comes_in),
             ballads: self
                 .ranking
                 .as_deref()
@@ -684,7 +698,7 @@ impl Night {
                 s.score += W_TRICK * score;
             }
         }
-        list.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
+        list.sort_by(best_first);
         list
     }
 
@@ -1483,6 +1497,33 @@ mod tests {
         );
         n.midnight_track = Some(TrackId("a".into()));
         assert_eq!(n.leaves_at(&on("a", 0.0), party), from(party, 225));
+    }
+
+    /// **A song heard before the doors is one for before them**, though its
+    /// turn comes after: laid into the outro 45 s before the playing song ends.
+    #[test]
+    fn a_song_laid_in_before_the_doors_is_the_days() {
+        let mut n = night();
+        let mut day = analysed("day", 128.0, "8A", 0.6);
+        day.tags = vec!["R&B".into()];
+        n.library = Library::new(vec![
+            analysed("a", 128.0, "8A", 0.6),
+            day,
+            analysed("late", 128.0, "8A", 0.6),
+        ]);
+        n.see(&on("a", 0.0), at(19, 58));
+        let offered = |s| {
+            let ends = at(20, 0) + Duration::seconds(s);
+            let mut l: Vec<String> = n
+                .shortlist(ends, ends, 0.5)
+                .into_iter()
+                .map(|s| s.id.0)
+                .collect();
+            l.sort();
+            l
+        };
+        assert_eq!(offered(44), ["day"]);
+        assert_eq!(offered(46), ["day", "late"]);
     }
 
     /// **No mix of the song kept for midnight plays before it**: with

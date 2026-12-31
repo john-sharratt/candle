@@ -51,9 +51,10 @@ fn audible(d: &Deck, snap: &Snapshot, mixer: &Mixer) -> bool {
 pub fn kept(snap: &Snapshot, mixer: &Mixer, tracks: &[(u8, Grid, u64)]) -> Option<u8> {
     let air = snap.on_air()?;
     let loudest = |heard: bool| {
-        let others = snap.decks.iter().filter(|d| {
-            d.playing && d.number != air.number && (!heard || audible(d, snap, mixer))
-        });
+        let others = snap
+            .decks
+            .iter()
+            .filter(|d| d.playing && d.number != air.number && (!heard || audible(d, snap, mixer)));
         others.max_by(|a, b| mixer.air(a.number).total_cmp(&mixer.air(b.number)))
     };
     let ends = |d: &Deck| left_s(d, tracks).unwrap_or(f64::INFINITY);
@@ -252,9 +253,8 @@ mod tests {
         heard.moved(Knob::Crossfader, 0.5);
         let mut unheard = heard.clone();
         unheard.moved(Knob::Fader(2), 0.0);
-        let on = |m: &Mixer, old_ms, new_ms| {
-            kept(&both(), m, &[(1, grid, old_ms), (2, grid, new_ms)])
-        };
+        let on =
+            |m: &Mixer, old_ms, new_ms| kept(&both(), m, &[(1, grid, old_ms), (2, grid, new_ms)]);
         assert_eq!(on(&heard, 61_000, 300_000), Some(1));
         assert_eq!(on(&heard, 59_000, 300_000), Some(2));
         assert_eq!(on(&heard, 59_000, 30_000), Some(1));

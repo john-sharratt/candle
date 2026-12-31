@@ -23,7 +23,7 @@
 //! A voice or a melody is taken out by the mid EQ, never by rekordbox's stems:
 //! rekordbox separates no stems of a track it streams from Spotify.
 
-use super::entry::{entry, Entry};
+use super::entry::{entry, run_in, Entry};
 use super::heart::heart;
 use super::method::ordinary::best;
 use super::method::traits::on_phrase;
@@ -75,6 +75,9 @@ const LAST_LINE: u32 = 32;
 const QUIET: u32 = 16;
 /// How far past the end of its chorus a song may be left for that, in beats.
 const OUT_AFTER: u32 = 64;
+/// How far past its outro a song sung through it is left for its voice to go
+/// out between two lines, in beats: sixteen bars, or half that before it.
+const BREATH: u32 = 64;
 /// The least a song waited on for its voice slides away over, in beats.
 const SLIDE: u32 = 8;
 
@@ -345,6 +348,13 @@ fn past_voice(track: &Profile, out: u32) -> u32 {
     bar.filter(|&b| b <= last).and_then(line).unwrap_or(out)
 }
 
+/// The beat of `track`, now at `now`, the next is first heard on when it is
+/// laid into its outro: [`LAY_IN`] before the outro is given way to.
+pub fn outro_in(track: &Profile, now: f64) -> u32 {
+    let out = past_voice(track, out_point(track, now + LEAD, BLEND_DEFAULT));
+    out.saturating_sub(LAY_IN).max((now + LEAD) as u32)
+}
+
 /// Whether `track`, alone from its beat `from`, has [`HEARD_MS`] to play before
 /// the beat it is mixed out on at the latest: with less it is hardly heard, and
 /// the one after it has to be chosen and made ready in a hurry.
@@ -613,7 +623,9 @@ pub fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
 /// before its outro for it. Dance music is laid together the long way
 /// ([`Lay::under`]); R&B and hip hop over the change alone. One played to its
 /// outro finishes what it sings there first ([`past_voice`]), the next coming
-/// in under its last lines.
+/// in under its last lines; and when it is sung there without a rest, it is
+/// left up to [`BREATH`] later or half that sooner, where its voice goes out between two
+/// lines and not in one.
 fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
     let gap = tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm);
     let soonest = laid_from(pair, gap);
@@ -624,15 +636,47 @@ fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
         true => BLEND_DEFAULT,
         false => CLEAR,
     };
-    let outro = || out_point(pair.from, pair.now + LEAD, room);
-    let out = early.unwrap_or_else(|| past_voice(pair.from, outro()));
-    let waited = early.is_none() && out != outro();
+    let outro = out_point(pair.from, pair.now + LEAD, room);
+    let out = early.unwrap_or_else(|| past_voice(pair.from, outro));
+    let lay = laid_at(pair, style, out, early.is_some(), outro);
+    if early.is_some() || !style.lays() || !cuts_line(pair.from, &lay) {
+        return (lay, early.is_some());
+    }
+    // The nearest line from which the voice is out as it takes a breath, the
+    // later of two as near.
+    let soonest = (pair.now + LEAD).max(soonest.unwrap_or(0.0));
+    let near = (1..=BREATH / 4).flat_map(|n| {
+        let sooner = out.checked_sub(4 * n).filter(|_| 4 * n <= BREATH / 2);
+        [Some(out + 4 * n), sooner]
+    });
+    let breath = near
+        .flatten()
+        .filter(|&b| f64::from(b) >= soonest && on_phrase(pair.from, b))
+        .filter(|&b| b + BLEND_MIN <= plays_to(pair.from))
+        .map(|b| laid_at(pair, style, b, false, outro))
+        .find(|l| on_phrase(pair.from, l.start) && !cuts_line(pair.from, l));
+    (breath.unwrap_or(lay), false)
+}
+
+/// Whether the voice of `track` is turned out in the middle of a line where the
+/// next lies over it as `lay` says.
+fn cuts_line(track: &Profile, lay: &Lay) -> bool {
+    let sings = |b: u32| track.sound.sings(lay.start + b);
+    hush(track, lay.start, lay.swap + lay.hold, lay.len)
+        .is_some_and(|b| b > 0 && sings(b - 1) && sings(b))
+}
+
+/// How `pair` lies in `style` with the playing track given way to at `out`,
+/// left `early` or, its `outro` waited on or not, played to it.
+fn laid_at(pair: &Pair<'_>, style: Style, out: u32, early: bool, outro: u32) -> Lay {
+    let soonest = laid_from(pair, tempo_gap(pair.from.grid.bpm, pair.to.grid.bpm));
+    let waited = !early && out != outro;
     let len = match early {
-        Some(out) => early_len(pair.from, out),
-        None if waited => whole(blend_len(pair.from, out).min(left_after(pair.from, out))),
-        None => blend_len(pair.from, out),
+        true => early_len(pair.from, out),
+        false if waited => whole(blend_len(pair.from, out).min(left_after(pair.from, out))),
+        false => blend_len(pair.from, out),
     };
-    let lay = match (style, soonest) {
+    match (style, soonest) {
         (_, Some(from)) if style.lays() && !pair.urban => {
             let tail = match style {
                 Style::Drums => DRUMS_TAIL,
@@ -647,8 +691,7 @@ fn span(pair: &Pair<'_>, style: Style) -> (Lay, bool) {
         // Drums alone hold a floor for sixteen bars, not thirty-two.
         (Style::Drums, _) => Lay::even(out, len.min(BLEND_DEFAULT)),
         _ => Lay::even(out, len),
-    };
-    (lay, early.is_some())
+    }
 }
 
 impl Lay {
@@ -696,7 +739,7 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
 fn laid(pair: &Pair<'_>, style: Style, why: String, lay: Lay) -> Plan {
     let enter = match style {
         Style::Blend | Style::Drums => Enter::Looped(entry(pair.to, lay.arrive_by(), pair.night)),
-        _ => Enter::Run(0),
+        _ => Enter::Run(run_in(pair.to)),
     };
     let mut p = build(pair, style, why, lay, &enter);
     // A synced next meets the playing one in the middle whatever the style;
@@ -1222,10 +1265,18 @@ mod tests {
     #[test]
     fn on_the_drums_a_voice_ends_its_line() {
         let gone = |beats: &[(u32, u32)]| {
-            let a = Profile { key: Camelot::parse("8A"), ..sung(beats) };
+            let a = Profile {
+                key: Camelot::parse("8A"),
+                ..sung(beats)
+            };
             let b = club("b", a.grid.bpm, "3B", 0.6);
             let p = pair(&a, &b, 0.0);
-            let lay = Lay { start: 200, swap: 64, hold: 0, len: 96 };
+            let lay = Lay {
+                start: 200,
+                swap: 64,
+                hold: 0,
+                len: 96,
+            };
             let enter = Enter::Run(0);
             let plan = build(&p, Style::Drums, String::new(), lay, &enter);
             let mut mids = plan.steps.iter().filter(|s| {
@@ -1254,9 +1305,10 @@ mod tests {
     /// **A song played to its outro finishes what it sings there**: rapped 48
     /// beats into it, the bass changes hands as the voice ends, the next under
     /// its last lines, and it slides away over the 16 left, and nothing of it
-    /// is turned out before; R&B likewise, the next under it for four bars. An
-    /// outro nobody sings in is left as it starts, and so is one sung to its
-    /// last beat, its voice turned out.
+    /// is turned out before; R&B likewise, the next under it for four bars. One sung
+    /// to its last bars is left sooner, for its voice to go out between two lines.
+    /// An outro nobody sings in is left as it starts, and so is one sung to its
+    /// last beat without a rest, its voice turned out.
     #[test]
     fn a_song_sung_into_its_outro_finishes_first() {
         let b = club("b", 128.0, "8A", 0.6);
@@ -1273,7 +1325,11 @@ mod tests {
         let mid_phrase = sung(&[(300, 390), (394, 409)]);
         assert_eq!(lay(&mid_phrase, false), (352, 416, 448), "on the four bars");
         let to_the_end = sung(&[(300, 390), (394, 436)]);
-        assert_eq!(lay(&to_the_end, false), (368, 432, 448), "the line before");
+        assert_eq!(
+            lay(&to_the_end, false),
+            (352, 416, 448),
+            "between its lines"
+        );
         assert_eq!(lay(&rapped, true), (416, 432, 448));
         assert_eq!([7, 15, 16, 28, 44, 64].map(whole), [4, 12, 16, 16, 32, 64]);
         assert_eq!(hush(&rapped, 368, 64, 80), None);
@@ -1723,7 +1779,10 @@ mod tests {
             p.why,
             "8A → 3B clash: its drums first, its melody once the other is gone"
         );
-        assert_eq!(keys_together(a.key.unwrap(), Camelot::parse("3B").unwrap()), None);
+        assert_eq!(
+            keys_together(a.key.unwrap(), Camelot::parse("3B").unwrap()),
+            None
+        );
         let same = plan(&pair(&a, &club("b", 128.0, "9A", 0.5), 0.0));
         assert_eq!(same.style, Style::Blend);
     }
