@@ -34,6 +34,7 @@ use npc_map::world::{Happening, Where, World};
 use npc_map::MapSet;
 use npcd::bridge::finding::Finding;
 use npcd::engine::act::Act;
+use npcd::engine::beyond;
 use npcd::engine::body::{perform, Outcome};
 use npcd::engine::build::{self, BUILD_ACTS};
 use npcd::engine::mission::{Mission, Origin, Todo, Work};
@@ -2093,6 +2094,9 @@ fn every_act_in_the_catalog_is_reachable_somewhere_in_a_shipped_world() {
         let reachable = seen.iter().any(|s| s == t.name)
             || messaging.contains(&t.name)
             || lent_by_missions.contains(&t.name)
+            // An act beyond the world is given by a personality's `reaches:`,
+            // wherever its character stands.
+            || beyond::is_mine(t.name)
             || through_a_terminal.contains(&t.name)
             || on_a_thread;
         assert!(
