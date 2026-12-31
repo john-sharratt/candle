@@ -374,10 +374,9 @@ impl Stage {
         if show.timeline.done(now) {
             // Over before it reached this stage: the room is put back from
             // the world's reading, and nothing begins.
-            let restored = show
-                .before
-                .as_ref()
-                .map_or(0, |b| restore(&mut wire, &bulbs, &in_order(b, &names, &rgb_only)));
+            let restored = show.before.as_ref().map_or(0, |b| {
+                restore(&mut wire, &bulbs, &in_order(b, &names, &rgb_only))
+            });
             return Ok(Taken {
                 line: format!("The show has ended: {restored} lights are as they were before it."),
                 ended: true,
@@ -1005,8 +1004,12 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut t = Timeline::default();
         let look = "tempo 60\n2 bars: white 4000 @0.5";
-        t.ask(now_ms(), &ask("look", look, When::Now, false, Transition::Cut), &ls)
-            .unwrap();
+        t.ask(
+            now_ms(),
+            &ask("look", look, When::Now, false, Transition::Cut),
+            &ls,
+        )
+        .unwrap();
         stage
             .take_on(
                 show(1, placed.clone(), t),

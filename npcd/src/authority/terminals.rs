@@ -517,11 +517,7 @@ impl Runtime {
                             name: b.name.clone(),
                             address: b.finding.address.clone(),
                             action: action.to_string(),
-                            args: marked_args(
-                                with_device(&act.args, b, &house),
-                                &b.name,
-                                &marked,
-                            ),
+                            args: marked_args(with_device(&act.args, b, &house), &b.name, &marked),
                         },
                         None,
                     )

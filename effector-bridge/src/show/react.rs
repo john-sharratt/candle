@@ -29,8 +29,8 @@ use serde::{Deserialize, Serialize};
 
 use super::arrange::{arrange, plan, Planned, SongMap};
 use super::conductor::When;
-use super::light::Light;
 use super::library::Genre;
+use super::light::Light;
 use super::looks::cast::Cast;
 use super::looks::look::Look;
 use super::looks::speed::crossing;
