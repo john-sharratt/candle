@@ -1307,7 +1307,12 @@ steps from the command line, each said with what memory shows after it.
 
 **A deck that plays is never loaded.** rekordbox keeps a deck playing through a load, so a deck left
 playing past the end of its track starts the new one at once (BlackWorld, 2026-12-03: The Pact
-started on deck 2 that way). The loader refuses it and says so. A load that cannot be confirmed
+started on deck 2 that way). The loader refuses it and says so. A track that ran out to its end
+leaves its deck reading as stopped and still in play, so the refusal does not catch it (BlackWorld,
+2026-12-31: two songs at once, twice, after a mix broken off by a touch). So ZenJ closes a deck's
+fader before it loads it, and a deck that runs within eight seconds of its load, another playing, is
+stopped again (`conductor::fresh`). A plan whose next was playing already is done all the same: its
+seek is dropped as the deck's start comes, else the song after it would never be armed. A load that cannot be confirmed
 after the loader's tries gives its track up for another (§7.2).
 
 The browse keys reach rekordbox with its desktop locked; the screen, which closes dialogs, does not.
@@ -1387,10 +1392,14 @@ so as it lets go it walks each control it moved, over four beats, to where the h
 the hand is on is dropped from the walk, and a fader or crossfader that sits where the track on air
 would be shut out stays up. Its plan and any load under way are dropped.
 
-As it takes over, ZenJ starts from where the person left the mixer. The track on air — in a blend left
-standing, the one far louder if there is one — is made the master and plays on, its loop left, its EQ,
-filter and the crossfader eased to the middle over four beats and its fader to the hour's level over
-sixteen. The other deck is faded out and stopped.
+As it takes over, ZenJ starts from where the person left the mixer. The track on air is made the master
+and plays on — in a blend left standing, the other one when it is far louder or alone heard, when it is
+heard and the track on air has under a minute left, or when that has under eight seconds: a blend broken
+off near the old song's end is finished, not undone. Which is heard, rekordbox's on-air lamps say
+before the mixer as ZenJ was last told of it, since a fader moved on rekordbox's own screen is told to
+nobody (BlackWorld, 2027-01-01: the new song, the only one heard, stopped twice). It plays on with
+its loop left, its EQ, filter and the crossfader eased to the middle over four beats and its fader to
+the hour's level over sixteen. The other deck is faded out and stopped.
 
 **Their songs are kept.** One they put on the idle deck and left is the next, in place of ZenJ's own,
 though it has played tonight or was given up on; one found there that they did not touch is, unless it

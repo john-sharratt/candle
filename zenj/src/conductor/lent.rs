@@ -21,7 +21,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::deck::Snapshot;
+use crate::deck::{Deck, Snapshot};
 use crate::hands::Holder;
 use crate::mixer::{Mixer, HEARD};
 use crate::music::Grid;
@@ -35,7 +35,7 @@ const ANSWERED: Duration = Duration::from_secs(1);
 /// Music that stops within this of a touch was stopped by it.
 const BY_HAND: Duration = Duration::from_secs(3);
 /// A track with this much left is about to end: a load and a blend's worth.
-const ENDING_S: f64 = 60.0;
+pub const ENDING_S: f64 = 60.0;
 /// A deck that stops with this much left has played its track out.
 const OUT_S: f64 = 1.0;
 
@@ -54,6 +54,23 @@ pub enum Heard {
     Two,
 }
 
+/// The seconds `d`'s track has left at the tempo it plays, when they are known
+/// and it is in no loop; `tracks` holds each deck's grid and length.
+pub fn left_s(d: &Deck, tracks: &[(u8, Grid, u64)]) -> Option<f64> {
+    if d.lamps.loop_active {
+        return None;
+    }
+    match tracks.iter().find(|t| t.0 == d.number) {
+        Some((_, grid, ms)) => {
+            let rate = f64::from(d.bpm.max(1.0) / grid.bpm.max(1.0));
+            Some((*ms as f64 - d.position_ms).max(0.0) / 1000.0 / rate)
+        }
+        // Its length is not known: rekordbox's own lamp says when it is about
+        // to end.
+        None => d.lamps.end_warning.then_some(0.0),
+    }
+}
+
 /// What the room hears of `snap` through `mixer`; `tracks` holds each deck's
 /// grid and length.
 pub fn heard(snap: &Snapshot, mixer: &Mixer, tracks: &[(u8, Grid, u64)]) -> Heard {
@@ -66,19 +83,7 @@ pub fn heard(snap: &Snapshot, mixer: &Mixer, tracks: &[(u8, Grid, u64)]) -> Hear
         (None, _) if snap.decks.iter().any(|d| d.playing) => Heard::Shut,
         (None, _) => Heard::Stopped,
         (Some(_), Some(_)) => Heard::Two,
-        (Some(d), None) => {
-            let track = tracks.iter().find(|t| t.0 == d.number);
-            Heard::One(match track {
-                _ if d.lamps.loop_active => None,
-                Some((_, grid, ms)) => {
-                    let rate = f64::from(d.bpm.max(1.0) / grid.bpm.max(1.0));
-                    Some((*ms as f64 - d.position_ms).max(0.0) / 1000.0 / rate)
-                }
-                // Its length is not known: rekordbox's own lamp says when it
-                // is about to end.
-                None => d.lamps.end_warning.then_some(0.0),
-            })
-        }
+        (Some(d), None) => Heard::One(left_s(d, tracks)),
     }
 }
 
@@ -179,7 +184,6 @@ mod tests {
     use super::*;
     use crate::control::Knob;
     use crate::deck::lamps::Lamps;
-    use crate::deck::Deck;
 
     const COOL: Duration = Duration::from_secs(60);
 

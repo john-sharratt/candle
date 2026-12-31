@@ -12,6 +12,7 @@
 //! | [`ride`] | one deck's tempo ridden to a target, unheard |
 //! | [`seek`] | a cued deck moved to the beat its track enters from |
 //! | [`loader`] | a load, confirmed |
+//! | [`fresh`] | a deck just loaded, kept still until it is started |
 //! | [`watchdog`] | when the next is late |
 //! | [`hold`] | the deck on air looped while no next is ready |
 //! | [`channel`] | when the deck on air is not heard |
@@ -20,6 +21,7 @@
 //! | [`told`] | what a plan did, a line to the log as each move is made |
 
 pub mod channel;
+pub mod fresh;
 pub mod hold;
 #[cfg(test)]
 mod lend_tests;
@@ -48,6 +50,7 @@ use rtrb::Consumer;
 use serde::{Deserialize, Serialize};
 
 use self::channel::{open, Channel};
+use self::fresh::Fresh;
 use self::hold::Hold;
 use self::lent::{heard, Lent};
 use self::loader::{Load, Meant, Step};
@@ -235,6 +238,8 @@ pub struct Doing {
     /// When the music was last stopped by asking, and played on.
     stopped: Option<Instant>,
     resumed: Option<Instant>,
+    /// The deck last loaded, kept still until it is started.
+    fresh: Option<Fresh>,
 }
 
 impl Conductor {
@@ -285,6 +290,23 @@ impl Conductor {
         }
     }
 
+    /// The deck just loaded stopped when the load started it, while ZenJ mixes
+    /// and no plan has come to where it starts that deck (`fresh`).
+    fn keep_still(&mut self, d: &mut Doing, snap: &Snapshot, beat: Option<f64>, now: Instant) {
+        let mixes = self.mixes(d);
+        let Some(f) = d.fresh.as_mut() else { return };
+        let begun = |r: &Runner| r.plan.to_deck == f.deck && beat.is_none_or(|b| !r.waiting(b));
+        if !mixes || f.over(now) || d.runner.as_ref().is_some_and(begun) {
+            d.fresh = None;
+            return;
+        }
+        if let Some(stop) = f.look(snap, now) {
+            let line = format!("deck {} ran as it was loaded: stopped", f.deck);
+            self.events.push(Kind::Fault, line);
+            self.press(vec![stop]);
+        }
+    }
+
     /// `air` looped near its end while ZenJ mixes and no plan is armed for
     /// it (`hold`).
     fn keep_going(&mut self, d: &mut Doing, air: &Deck) {
@@ -329,7 +351,7 @@ impl Conductor {
                 let k = Knob::Fader(x.number);
                 self.hands.moved(k, mixer.knob(k).unwrap_or(1.0));
             }
-            let on = kept(snap, &mixer).and_then(|n| Some((n, snap.deck(n)?.beat?)));
+            let on = kept(snap, &mixer, &d.tracks).and_then(|n| Some((n, snap.deck(n)?.beat?)));
             match on {
                 Some((n, at)) => {
                     let steps = taking(snap, &mixer, n, d.level, at);
@@ -739,6 +761,11 @@ impl Conductor {
                             s.mix = None;
                         });
                     }
+                    // Heard by nobody, should the load start it: a mix opens its
+                    // fader, and so does a start with nothing on air.
+                    if self.mixes(d) {
+                        self.put(&[(Knob::Fader(deck), 0.0)]);
+                    }
                     d.load = Some(Load::new(deck, track, meant));
                     self.publish(|s| {
                         s.loading = Some(line);
@@ -764,6 +791,7 @@ impl Conductor {
                 }),
                 Ok(Command::Start(deck)) => {
                     d.runner = None;
+                    d.fresh = None;
                     // One the plan let go of had set, for its way in: it
                     // would play round and round.
                     if snap.deck(deck).is_some_and(|x| x.lamps.loop_active) {
@@ -881,6 +909,7 @@ impl Conductor {
                         s.loaded.retain(|(d, _)| *d != deck);
                         s.loaded.push((deck, track));
                     });
+                    d.fresh = Some(Fresh::new(deck, now));
                     d.load = None;
                 }
                 Step::Failed(why) | Step::Withheld(why) => {
@@ -897,6 +926,8 @@ impl Conductor {
                 }
             }
         }
+
+        self.keep_still(d, &snap, beat, now);
 
         if let Some(b) = beat {
             let (due, waiting): (Vec<Pending>, Vec<Pending>) = take(&mut d.pending)

@@ -437,6 +437,9 @@ impl Runner {
         if let Some((at, d)) = self.start {
             if to >= at + self.off(d, deck) {
                 self.start = None;
+                // Started, it is sought no more: a seek still waiting for it to
+                // stop would keep the plan from ever being done.
+                self.seeks.retain(|s| s.deck != d);
                 if zenj && !deck.deck(d).is_some_and(|x| x.playing) {
                     tracing::info!("mix: {}", line(at, beat, &Move::Start { deck: d }, deck));
                     out.push(Send::Press(Button::Play(d)));
@@ -852,6 +855,47 @@ mod tests {
             r.tick(111.0, 0.0, &at(false), &mut h),
             vec![Send::Press(Button::JumpForward(2, 16))]
         );
+    }
+
+    /// **A plan whose next was playing already is done all the same**: its seek,
+    /// waiting for that deck to stop, is dropped as the start comes. Else the
+    /// song after it is never armed.
+    #[test]
+    fn a_plan_whose_next_plays_already_is_done() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let mut p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &a,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+            level: 1.0,
+            early: false,
+            entered: 0,
+            urban: false,
+        });
+        p.steps = vec![
+            Step {
+                at: 104.0,
+                act: Move::Seek { deck: 2, beat: 32 },
+            },
+            Step {
+                at: 128.0,
+                act: Move::Start { deck: 2 },
+            },
+        ];
+        (p.start, p.end) = (128.0, 160.0);
+        let mut r = Runner::new(p, 100.0);
+        let mut h = mixing();
+        let mut s = snapshot(true, true, 128.0);
+        s.decks[1].beat = Some(16.0);
+        for beat in [104.0, 129.0] {
+            assert_eq!(r.tick(beat, 0.0, &s, &mut h), vec![]);
+            assert!(!r.done());
+        }
+        assert_eq!(r.tick(160.0, 0.0, &s, &mut h), vec![]);
+        assert!(r.done());
     }
 
     /// **A next that stops under the plan is told, once it is sure**, and not
