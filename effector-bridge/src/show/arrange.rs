@@ -291,7 +291,14 @@ mod tests {
     fn a_song_has_two_colours_at_most() {
         const COLOURS: [&str; 7] = ["orange", "cyan", "blue", "pink", "red", "purple", "amber"];
         let genres = [
-            "Tech House", "techno", "trance", "R&B", "hip hop", "pop", "dance", "disco",
+            "Tech House",
+            "techno",
+            "trance",
+            "R&B",
+            "hip hop",
+            "pop",
+            "dance",
+            "disco",
         ];
         for genre in genres {
             for n in 0..24 {

@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{Map, Value};
 
-use crate::proto::wiz::{ask, named, read, took, Pilot, SigningKey, GET_PILOT, RGB_ONLY, SIGNING_KEY};
+use crate::proto::wiz::{
+    ask, named, read, took, Pilot, SigningKey, GET_PILOT, RGB_ONLY, SIGNING_KEY,
+};
 use crate::scope::{in_house, LocalNet};
 use crate::show::player::again;
 use crate::show::rgb::fitted;

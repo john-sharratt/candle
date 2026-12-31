@@ -159,8 +159,7 @@ async fn work(
     let mut only = String::new();
     for (device, profile) in &found {
         let (tool, args) = call_of(step, device, profile);
-        let done: Done =
-            bridge::enact(hosted, body, &tool, &args, agents.clone(), rgb_only).await;
+        let done: Done = bridge::enact(hosted, body, &tool, &args, agents.clone(), rgb_only).await;
         let first = done.answer.lines().next().unwrap_or("").to_string();
         only = match done.landed {
             true => format!("{device} {}: {first}", step.act),
