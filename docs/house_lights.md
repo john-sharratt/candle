@@ -503,9 +503,9 @@ what is loaded but not yet up.
 
 | The DJ does | The room does |
 |---|---|
-| Engages a loop | The room held in warm white, and each halving of the loop lifts the brightness a step (0.65 at 16 beats to full at under a beat) |
+| Engages a loop | The room at rest in the song's two colours, its swell twice as fast for a loop of under 4 beats: never a steady white |
 | Lets the loop go | The track's own show from where it is, faded in over a bar: ZenJ loops and swaps the bass in every mix, so neither is ever a flash |
-| Kills the bass on the deck on air | The room eases down to the slowest wave, in white, over a bar, and what the track had scheduled is let go |
+| Kills the bass on the deck on air | The room eases down to rest, in the song's two colours, over a bar, and what the track had scheduled is let go |
 | Brings the bass back | The track's own show from where it is, faded in over a bar |
 | Sweeps the filter | The room is trimmed: a low-pass takes up to 40% of the brightness away, a high-pass draws every light up to 85% of the way to white at its own brightness |
 | Fires a hot cue | An accent of white on that deck's side, falling away over two beats |

@@ -6,16 +6,16 @@
 //!
 //! | The DJ does | The room does |
 //! |---|---|
-//! | kills the bass on the deck on air | the slowest wave, in white: the room eased down |
+//! | kills the bass on the deck on air | the room at rest, in the song's two colours |
 //! | brings the bass back | the track's own show from where it is, faded in |
-//! | loops | the room steady in warm white, brighter each time the loop halves |
+//! | loops | the room at rest, its swell quicker in a loop of under four beats |
 //! | lets the loop go | the track's own show from where it is, faded in |
 //! | sweeps the filter | a low-pass takes some of the room's brightness, a high-pass whitens it |
 //! | fires a hot cue | an accent of white on that deck's side |
 //! | sees the new year in | every light out at the stroke, and slowly back |
 //!
-//! **None of it brings a colour**: ZenJ kills the bass and loops in every mix,
-//! and a song has two colours at most (`super::looks::cast`).
+//! **None of it brings a colour the song has not**: ZenJ kills the bass and loops in
+//! every mix, and a song has two colours at most (`super::looks::cast`).
 //!
 //! A deck's **side** is one of the room's tracks: decks 1 and 3 the first
 //! by name, 2 and 4 the second — as the crossfader puts them left and right.
@@ -27,10 +27,11 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use super::arrange::{arrange, Planned, SongMap};
+use super::arrange::{arrange, plan, Planned, SongMap};
 use super::conductor::When;
 use super::light::Light;
-use super::looks::house::{kitchen, on, MOVING};
+use super::library::Genre;
+use super::looks::cast::Cast;
 use super::looks::look::Look;
 use super::looks::speed::crossing;
 use super::score::MAX_TEMPO;
@@ -91,15 +92,23 @@ pub fn side(lights: &[Light], deck: u8) -> String {
     }
 }
 
-/// How bright a loop of `beats` plays: each halving a step brighter.
-pub fn loop_level(beats: f64) -> f64 {
-    match beats {
-        b if b >= 16.0 => 0.65,
-        b if b >= 8.0 => 0.7,
-        b if b >= 4.0 => 0.75,
-        b if b >= 2.0 => 0.8,
-        b if b >= 1.0 => 0.9,
-        _ => 1.0,
+/// The room at rest in the colours of `song`, swelling every `over` beats:
+/// what it eases to while ZenJ has the bass out or a loop going.
+fn resting(song: Option<&SongMap>, over: f64) -> Look {
+    let bpm = tempo(song);
+    let own = song.and_then(|s| plan(s).ok()).and_then(|p| {
+        p.iter().find_map(|s| match s.look {
+            Look::Rest { glow, wave, .. } => Some((glow, wave)),
+            _ => None,
+        })
+    });
+    let genre = song.and_then(|s| s.genre.as_deref().and_then(Genre::parse));
+    let track = song.and_then(|s| s.track.as_deref());
+    let over = crossing(over, bpm);
+    match (own, Cast::of(track, genre, bpm).rest(false)) {
+        (Some((glow, wave)), _) => Look::Rest { glow, wave, over },
+        (None, Look::Rest { glow, wave, .. }) => Look::Rest { glow, wave, over },
+        (None, look) => look,
     }
 }
 
@@ -182,10 +191,7 @@ fn act(
     match a {
         Act::BassOut { .. } => {
             t.clear_from(at);
-            let look = Look::Bounce {
-                colour: "white",
-                over: crossing(8.0, bpm),
-            };
+            let look = resting(song, 4.0);
             t.ask(
                 now,
                 &Planned::of(look, bpm, When::At { ms: at }, EASED),
@@ -203,25 +209,14 @@ fn act(
         }
         Act::Loop { beats, .. } => {
             let beats = beats.clamp(0.25, 64.0);
-            let level = loop_level(beats);
-            let steady = on(&format!("white 2700 @{level}"), &MOVING);
-            let text = format!("8 bars: {steady} + {}", kitchen(1.0));
-            let p = piece("loop", bpm, &text, lights)?;
+            let look = resting(song, if beats >= 4.0 { 4.0 } else { 2.0 });
             t.clear_from(at);
             t.ask(
                 now,
-                &Planned {
-                    name: p.name,
-                    score: p.score,
-                    when: When::At { ms: at },
-                    repeat: true,
-                    transition: EASED,
-                },
+                &Planned::of(look, bpm, When::At { ms: at }, EASED),
                 lights,
             )?;
-            Ok(format!(
-                "a loop of {beats} beats: the room steady at {level}"
-            ))
+            Ok(format!("a loop of {beats} beats: the room at {look}"))
         }
         Act::Filter { amount, .. } => {
             let (level, white) = filter_trim(*amount);
@@ -357,7 +352,7 @@ mod tests {
             t.queued(9_200.0).is_empty(),
             "the drop and the outro let go"
         );
-        assert_eq!(t.playing(9_200.0), Some("bouncing wave"));
+        assert_eq!(t.playing(9_200.0), Some("rest"));
         let bass_in = Act::BassIn { deck: 1 };
         go(&mut t, Some(&s), 12_000.0, bass_in, 11_950.0).unwrap();
         let back = &t.cues()[t.current(12_000.0).unwrap()];
@@ -366,23 +361,21 @@ mod tests {
         assert_eq!(queued, [24_000.0], "the outro, where the track has it");
     }
 
-    /// **A loop is the room steady, brighter each halving**; let go, the
+    /// **A loop is the room at rest, quicker once it is short**; let go, the
     /// track again, faded in.
     #[test]
-    fn a_loop_is_a_build() {
+    fn a_loop_is_a_rest() {
         let mut t = Timeline::default();
         lit(&mut t);
         let s = song();
         let looped = |beats| Act::Loop { deck: 1, beats };
         go(&mut t, Some(&s), 2_000.0, looped(4.0), 2_000.0).unwrap();
         let four = t.cues()[t.current(2_000.0).unwrap()].piece.clone().unwrap();
-        assert_eq!(
-            four.score,
-            "tempo 120\n8 bars: white 2700 @0.75 where desk + white 2700 @0.75 where lounge + white 2700 @0.75 where entrance + white 4000 @1 where kitchen"
-        );
+        assert!(four.score.contains("over 4 where desk"), "{}", four.score);
+        assert!(!four.score.contains("@1 "), "{}", four.score);
         go(&mut t, Some(&s), 4_000.0, looped(2.0), 4_000.0).unwrap();
         let two = t.cues()[t.current(4_000.0).unwrap()].piece.clone().unwrap();
-        assert!(two.score.contains("@0.8 "), "{}", two.score);
+        assert!(two.score.contains("over 2 where desk"), "{}", two.score);
         go(&mut t, Some(&s), 5_000.0, Act::LoopOut { deck: 1 }, 5_000.0).unwrap();
         let out = &t.cues()[t.current(5_000.0).unwrap()];
         assert_eq!(out.transition, EASED);
