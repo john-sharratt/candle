@@ -25,8 +25,8 @@ use super::mix::sample;
 
 /// How much of a second of it is, in thousands of bits.
 const KBPS: u32 = 192;
-/// The most listeners at once: ten megabits a second leave the house.
-pub const MOST: usize = 50;
+/// The most listeners at once: twenty megabits a second leave the house.
+pub const MOST: usize = 100;
 /// What a new listener is given at once.
 const LEAD: Duration = Duration::from_secs(4);
 /// How often the queue is emptied.

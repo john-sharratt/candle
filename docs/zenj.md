@@ -457,8 +457,8 @@ take it from the page (§14.1), nobody else can, and it is not cut into its song
 
 **The set is heard live** (`room::air`; John, 2026-12-31): the same capture made into MP3 at
 192 kbit/s, from the set's start to its stop, on a thread and a queue apart from the recorder's, so
-neither can hold up the other. `GET /api/listen` sends it on to whoever is signed in, fifty at most
-(some 10 Mbit/s out of the house). A listener is given the last four seconds at once, so theirs runs
+neither can hold up the other. `GET /api/listen` sends it on to whoever is signed in, a hundred at most
+(some 20 Mbit/s out of the house). A listener is given the last four seconds at once, so theirs runs
 that far and a little more behind the house.
 
 Requests are a signal too: their rate, and who is making them. A "more energy" / "chill" pair of
