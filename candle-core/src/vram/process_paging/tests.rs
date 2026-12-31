@@ -4,18 +4,16 @@
 
 use super::*;
 
-/// Memory the liveness check holds touched: several times this test binary's
-/// own footprint (~75 MB), so the committed figure crosses it only while it is
-/// held.
+/// Memory the liveness check holds touched: several times what the other tests
+/// of the binary take or give back beside it, so the committed figure rises by
+/// more than half of this only for being held.
 const HELD: usize = 512 << 20;
 
 /// **This process is found, and its counters are live**: its committed bytes
-/// are under [`HELD`] before the test touches that much and at least that
-/// after, so the figure moved with the allocation; and the fault count never
-/// goes back. The other tests of the binary allocate and free beside this one,
-/// so the figures are bounded against what this test holds, never compared
-/// with each other. Committed bytes, because the OS may trim a resident figure
-/// at any moment.
+/// rise by the memory the test touches, whatever the process held before, and
+/// the fault count never goes back. The other tests of the binary allocate and
+/// free beside this one, so half of [`HELD`] is left to them. Committed bytes,
+/// because the OS may trim a resident figure at any moment.
 #[test]
 fn own_paging_is_read_and_its_fault_count_never_falls() {
     let Some(first) = own_paging() else {
@@ -24,10 +22,7 @@ fn own_paging_is_read_and_its_fault_count_never_falls() {
     };
     assert_eq!(first.pid, std::process::id());
     assert!(first.working_set > 0, "{first:?}");
-    assert!(
-        first.private_bytes > 0 && first.private_bytes < HELD as u64,
-        "{first:?}"
-    );
+    assert!(first.private_bytes > 0, "{first:?}");
     let held = std::hint::black_box(vec![1u8; HELD]);
     let second = own_paging().unwrap();
     assert!(
@@ -35,8 +30,8 @@ fn own_paging_is_read_and_its_fault_count_never_falls() {
         "{first:?} then {second:?}"
     );
     assert!(
-        second.private_bytes >= HELD as u64,
-        "{second:?} with {HELD} bytes touched"
+        second.private_bytes >= first.private_bytes + HELD as u64 / 2,
+        "{first:?} then {second:?} with {HELD} bytes touched"
     );
     drop(held);
 }
