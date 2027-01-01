@@ -17,7 +17,7 @@ use super::trunk::{self, Held, HeldKind, Opening};
 use super::*;
 use crate::engine::mind::fork::META_REQUEST;
 use candle_conversation::substrate::Substrate;
-use candle_conversation::ForkSource;
+use candle_conversation::{ConversationError, ForkSource};
 
 /// How many completed exchanges the GPU sequence carries per turn.
 ///
@@ -111,7 +111,9 @@ impl Minds {
     /// The rejoin is attempted before anything is retired, so what gets
     /// retired is decided by the conversation actually held. A generation whose
     /// resume fails is tombstoned and the next is opened with nothing to
-    /// continue, rather than failing again on every restart.
+    /// continue, rather than failing again on every restart. **A stop is no
+    /// such failure**: what fails because the engine is stopping
+    /// ([`Self::is_stopped`]) fails the opening and changes nothing.
     pub(super) fn open_conversation(
         &self,
         npc_id: u64,
@@ -186,6 +188,7 @@ impl Minds {
                     );
                     (sequence, false)
                 }
+                Err(e) if self.is_stopped(&e) => return Err(e.into()),
                 Err(e) => {
                     tracing::warn!(
                         "npc {npc_id}: trunk generation {generation} could not be rejoined: {e:?} \
@@ -204,39 +207,33 @@ impl Minds {
                 generation,
                 continues,
             } => {
-                let continued = continues.and_then(|parent| {
-                    let continued =
-                        resume(parent)
-                            .map_err(anyhow::Error::from)
-                            .and_then(|mut p| {
-                                self.settle_forks(npc_id, &mut p);
-                                let source = p.fork_source();
-                                Ok(match home {
-                                    Some((layer, group)) => {
-                                        source.continuation_on(layer, group)?
-                                    }
-                                    None => source.continuation()?,
-                                })
-                            });
-                    match continued {
-                        Ok(sequence) => {
-                            tracing::info!(
-                                "npc {npc_id}: trunk generation {generation} opened under a new \
-                                 frame, continuing {parent} from its last sealed turn"
-                            );
-                            Some(sequence)
+                let continued = continues.map(|parent| {
+                    let sequence = resume(parent).and_then(|mut p| {
+                        self.settle_forks(npc_id, &mut p);
+                        let source = p.fork_source();
+                        match home {
+                            Some((layer, group)) => source.continuation_on(layer, group),
+                            None => source.continuation(),
                         }
-                        Err(e) => {
-                            tracing::warn!(
-                                "npc {npc_id}: {parent} could not be continued: {e:#} — trunk \
-                                 generation {generation} starts with nothing behind it"
-                            );
-                            None
-                        }
-                    }
+                    });
+                    (parent, sequence)
                 });
                 let sequence = match continued {
-                    Some(sequence) => sequence,
+                    Some((parent, Ok(sequence))) => {
+                        tracing::info!(
+                            "npc {npc_id}: trunk generation {generation} opened under a new \
+                             frame, continuing {parent} from its last sealed turn"
+                        );
+                        sequence
+                    }
+                    Some((_, Err(e))) if self.is_stopped(&e) => return Err(e.into()),
+                    Some((parent, Err(e))) => {
+                        tracing::warn!(
+                            "npc {npc_id}: {parent} could not be continued: {e:#} — trunk \
+                             generation {generation} starts with nothing behind it"
+                        );
+                        self.mint(&system, projected.zip(home), npc_id, cfg.clone())?
+                    }
                     None => self.mint(&system, projected.zip(home), npc_id, cfg.clone())?,
                 };
                 self.tag(npc_id, &sequence, generation, &frame);
@@ -254,6 +251,12 @@ impl Minds {
             journal_record: String::new(),
             pending: Vec::new(),
         })
+    }
+
+    /// Whether `e` came of the engine stopping, and says nothing of the
+    /// conversation: that one stays as it is, and the next start opens it.
+    fn is_stopped(&self, e: &ConversationError) -> bool {
+        self.engine.is_shut_down() || is_of_a_stop(e)
     }
 
     /// A conversation with nothing behind it, on the schema it is held under
@@ -420,6 +423,14 @@ impl Minds {
     }
 }
 
+/// Whether `e` says by itself that the scheduler has stopped.
+fn is_of_a_stop(e: &ConversationError) -> bool {
+    matches!(
+        e,
+        ConversationError::SchedulerGone | ConversationError::IngestCancelled
+    )
+}
+
 /// The prefix a character's narrator threads are named under. A narrator
 /// thread is never rejoined — its prose is derived and cheaply rebuilt — so
 /// every one a previous process left is retired when the trunk opens.
@@ -472,4 +483,18 @@ fn retire_all(engine: &Arc<ConversationEngine>, timelines: &[(TimelineId, String
         );
     }
     retired
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A scheduler that stopped says nothing of the conversation**, so it is neither
+    /// retired nor left behind for it. What a conversation itself fails with is.
+    #[test]
+    fn a_stop_is_no_fault_of_the_conversation() {
+        assert!(is_of_a_stop(&ConversationError::SchedulerGone));
+        let tombstoned = ConversationError::Channel("it is tombstoned".into());
+        assert!(!is_of_a_stop(&tombstoned));
+    }
 }

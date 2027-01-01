@@ -561,6 +561,12 @@ impl ConversationEngine {
         Ok(self.conversation.compact_substrate(progress)?)
     }
 
+    /// Whether [`Self::shutdown`] has begun: what fails from here on fails for
+    /// that, and says nothing of the conversation it was asked about.
+    pub fn is_shut_down(&self) -> bool {
+        self.detached.load(Ordering::Acquire)
+    }
+
     /// Detach this handle's substrate from the engine, and stop the engine
     /// with the last one.
     ///
