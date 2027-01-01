@@ -107,6 +107,9 @@ impl Sequence {
         // state past the prompt — the swap window closes.
         self.state_is_prompt_only = false;
 
+        // An idle slot's recurrent state is in its record: read here, so the
+        // scheduler only stages it.
+        self.substrate.read_ahead_parked(self.id);
         let inputs = self.projection_inputs();
         let (handle, user_tokens) = self.submit_turn_on(
             self.id,

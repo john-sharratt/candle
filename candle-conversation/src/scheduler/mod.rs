@@ -224,8 +224,8 @@ use crate::projection::{
     SelectionState, SystemPromptItem, TimelineId, TokenRun, TurnId, TurnIndex, TurnKey,
 };
 use crate::projection::{
-    DecodePriority, GalleryPreload, GroupId, GroupVotes, Schema, SelectionRule, SubstrateRef,
-    LINEAGE_BASE,
+    DecodePriority, GalleryPreload, GroupId, GroupVotes, ParkedState, Schema, SelectionRule,
+    SubstrateRef, LINEAGE_BASE,
 };
 use crate::provenance::gallery_arena::keep_price::KeepPrice;
 use crate::provenance::gallery_arena::{
@@ -931,9 +931,10 @@ pub(crate) struct Scheduler {
     /// persistence layer reports it durable and the slot's store is parked
     /// (`recurrent_park`).
     sealed_snapshots: HashMap<SequenceId, (TimelineId, u32)>,
-    /// The `(timeline, turn)` each parked slot's state was dropped at, which
-    /// its own record holds (`recurrent_park`).
-    parked_at: HashMap<SequenceId, (TimelineId, u32)>,
+    /// The turn each parked slot's state was dropped at, which its own record
+    /// holds, and that record once the slot's submitter has read it
+    /// (`recurrent_park`).
+    parked_at: HashMap<SequenceId, Arc<ParkedState>>,
 
     /// Continuous-fair-wave prefill cohort (`docs/continuous_fair_waves.md`): the
     /// in-flight prefill batch's inter-layer residual, held between steps in its

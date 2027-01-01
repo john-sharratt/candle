@@ -488,6 +488,45 @@ pub(super) mod tests {
         assert!(scheduler.model.recurrent_parked(slot), "and stays parked");
     }
 
+    /// **The record a submitter read ahead is what the slot is staged from**,
+    /// and the scheduler reads none itself: the log's tail is moved on to
+    /// another turn after the read, which a read made now would refuse. The
+    /// state comes back as the slot dropped it.
+    #[test]
+    fn a_parked_slot_is_staged_from_the_record_read_ahead() {
+        let (mut scheduler, _tx, probe) = make_test_scheduler_recurrent();
+        let raw = scheduler.session.create_sequence().unwrap();
+        let slot = SequenceId(raw);
+        let conversation = Conversation::ephemeral();
+        let timeline = TimelineId::for_test(71);
+        scheduler
+            .slot_conversations
+            .insert(slot, conversation.clone());
+        forward_on(&mut scheduler, raw, &[1, 2, 3, 4]);
+        let held = probe.get(raw);
+        let (schedule_hash, layers) = scheduler.model.export_recurrent(raw).unwrap().unwrap();
+        let record = |turn_index| SnapshotPayload {
+            timeline_id: timeline.raw(),
+            turn_index,
+            schedule_hash,
+            layers: layers.iter().cloned().map(SnapshotLayer::from).collect(),
+            aux: Vec::new(),
+        };
+        conversation.enqueue_recurrent_snapshot(timeline, record(2));
+        conversation.flush_writer();
+        scheduler.sealed_snapshots.insert(slot, (timeline, 2));
+        scheduler.park_durable_states();
+        assert_eq!(probe.get(raw), None, "parked");
+
+        conversation.read_ahead_parked(slot);
+        conversation.enqueue_recurrent_snapshot(timeline, record(3));
+        conversation.flush_writer();
+
+        scheduler.unpark_from_record(slot).expect("staged");
+        assert_eq!(probe.get(raw), held);
+        assert!(scheduler.parked_at.is_empty());
+    }
+
     /// **An unparked slot passes straight through**: nothing to stage.
     #[test]
     fn an_unparked_slot_needs_no_record() {

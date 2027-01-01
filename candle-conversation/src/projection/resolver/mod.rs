@@ -207,6 +207,9 @@ pub struct Conversation {
     /// Sealed knowledge-base members' signatures, held until the persistence
     /// pass has written their chunks — see [`Self::persist_section_chunks`].
     held_section_sigs: Arc<HeldSectionSigs>,
+    /// The slots whose recurrent state is parked in its record, for whoever
+    /// submits their next turn to read it ahead of the scheduler.
+    parked: Arc<ParkedStates>,
     /// What stored conversations teach, as last learned
     /// (`files::experience_table`): a snapshot every selection reads, replaced
     /// whole by each lesson.
@@ -318,6 +321,9 @@ mod log_read;
 mod log_reconstruct;
 mod maintenance;
 mod metadata;
+mod parked_states;
+pub(crate) use parked_states::ParkedState;
+use parked_states::ParkedStates;
 mod question_ranks;
 pub use question_ranks::RankPass;
 mod rank_field;

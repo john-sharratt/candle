@@ -9,7 +9,10 @@
 //! durable the store is dropped ([`ManagedBatchedModel::park_recurrent`]), and
 //! the slot's next use stages the state back from the record
 //! ([`Scheduler::unpark_from_record`]) — no host copy kept in between, and no
-//! readback beyond the seal's own.
+//! readback beyond the seal's own. The record is read by the thread that submits
+//! the slot's next turn, before it sends the turn
+//! ([`Conversation::read_ahead_parked`]), and here only for a use that came
+//! another way.
 
 use super::*;
 
@@ -42,9 +45,14 @@ impl Scheduler {
             if !self.slot_idle(slot) {
                 continue;
             }
+            let Some(conversation) = self.slot_conversations.get(&slot).cloned() else {
+                continue;
+            };
             match self.model.park_recurrent(slot.0) {
                 Ok(true) => {
-                    self.parked_at.insert(slot, sealed);
+                    let (timeline, turn) = sealed;
+                    self.parked_at
+                        .insert(slot, conversation.note_parked(slot, timeline, turn));
                     tracing::debug!(
                         target: "candle_conversation::scheduler::recurrent_park",
                         slot = slot.0,
@@ -182,12 +190,21 @@ impl Scheduler {
         // one, and every wave after found the index 602 tokens off its K/V.
         // And from this slot's own record, at the turn it parked at, never an
         // ancestor's through the lineage.
+        let began = Instant::now();
+        let mut read_ahead = false;
         let staged = match (
-            self.parked_at.get(&slot).copied(),
+            self.parked_at.get(&slot).cloned(),
             self.slot_conversations.get(&slot).cloned(),
         ) {
-            (Some((timeline, turn)), Some(conversation)) => {
-                match conversation.read_recurrent_snapshot(timeline) {
+            (Some(parked), Some(conversation)) => {
+                let turn = parked.turn;
+                let ahead = parked.take_read();
+                read_ahead = ahead.is_some();
+                let record = match ahead {
+                    Some(payload) => Ok(Some(payload)),
+                    None => conversation.read_recurrent_snapshot(parked.timeline),
+                };
+                match record {
                     Ok(Some(payload)) if payload.turn_index == turn => {
                         // Moved, not copied — see `restore_recurrent_state`.
                         let schedule_hash = payload.schedule_hash;
@@ -226,6 +243,13 @@ impl Scheduler {
                 "slot {slot}'s recurrent state is parked and its record could not be read back"
             )));
         }
+        tracing::debug!(
+            target: "candle_conversation::scheduler::recurrent_park",
+            slot = slot.0,
+            read_ahead,
+            took_us = began.elapsed().as_micros() as u64,
+            "a parked slot's recurrent state is staged from its record"
+        );
         Ok(())
     }
 }
