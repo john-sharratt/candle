@@ -23,13 +23,22 @@
  * ── what you see ──
  *
  * Your characters, because a tick record carries the literal prose a character
- * perceived and somebody else's perceptions are somebody else's world. The page
- * only watches; nothing on it speaks into the world, because a character that
- * heard from an observer would be reacting to the instrument.
+ * perceived and somebody else's perceptions are somebody else's world. An admin
+ * sees every character, whoever owns it, and may narrow to their own. The page
+ * asks for everybody every time and the daemon decides: from anybody who is not
+ * an admin it ignores the request and answers with their own.
+ *
+ * `/pulse/:id` is one character, with its latest turns in full above its ticks:
+ * what it was shown, what it thought, the calls it made and what it said.
+ *
+ * The page only watches; nothing on it speaks into the world, because a
+ * character that heard from an observer would be reacting to the instrument.
  */
 
 import { API } from '../lib/api.js';
+import { turnsOf } from '../lib/turns.js';
 import { h, mount, fmtNum } from '/common/lib/dom.js';
+import { go } from '/common/lib/router.js';
 import { pollWhileVisible } from '/common/lib/visible.js';
 
 /* Faster than the shortest heartbeat, so a preempted character's tick lands in
@@ -55,6 +64,19 @@ const FEED_LIMIT = 60;
  * well under the scheduler's 512-tick ring (which a preload reads from) and
  * small enough that re-rendering the window on a change stays cheap. */
 const FEED_KEEP = 100;
+
+/* One character's turns are read when its tick count moves, and this often
+ * besides, for a turn whose tick is not written yet. The read lays the whole
+ * prompt out under the character's own lock, so it is not for every poll. */
+const TURNS_EVERY_MS = 15000;
+/* A passage longer than this opens folded: what a program printed can run to
+ * pages, and the next turn should still be on the screen. */
+const FOLD_OVER = 900;
+
+/* Whether an admin has narrowed the page to their own characters. Kept beside
+ * the page rather than in it, so it holds while they open one character and
+ * come back. */
+let onlyMine = false;
 
 /* Why a character woke, and how that reads. The colours are the point of the
  * column: a run of quiet grey with one amber interrupt in it is legible at a
@@ -179,10 +201,43 @@ function timeOfDay(phase) {
   return 'night';
 }
 
-export async function render() {
+/* One turn in full, as a card: a labelled passage for each thing it holds, and
+ * nothing for what it does not. */
+function turnCard(t, hue, fresh) {
+  const passage = (label, cls, text) => {
+    const body = h('div', { class: 'turn-text' }, text);
+    return h('section', { class: 'turn-part ' + cls },
+      h('div', { class: 'turn-label' }, label),
+      text.length > FOLD_OVER
+        ? h('details', {},
+          h('summary', {}, text.slice(0, 160).trim() + '… ', h('span', { class: 'dim' }, fmtNum(text.length) + ' characters')),
+          body)
+        : body);
+  };
+  return h('article', { class: 'turn' + (fresh ? ' is-new' : ''), style: `--hue:${hue}` },
+    h('div', { class: 'tick-spine' }),
+    h('header', { class: 'tick-head' }, h('span', { class: 'tick-cause' }, 'turn ' + fmtNum(t.index + 1))),
+    t.answered.map((a) => passage('came back', 'is-answer', a)),
+    t.shown ? passage('was shown', 'is-shown', t.shown) : null,
+    t.thinking ? passage('thought', 'is-thinking', t.thinking) : null,
+    t.calls.map((c) => h('section', { class: 'turn-part is-call' },
+      h('div', { class: 'turn-label' }, 'called'),
+      c.tool === null
+        ? h('div', { class: 'turn-text' }, c.raw)
+        : h('div', { class: 'turn-text' },
+          h('span', { class: 'act-tool' }, c.tool),
+          c.args.map(([k, v]) => h('div', { class: 'turn-arg' },
+            h('span', { class: 'act-key' }, k), h('span', { class: 'act-val' }, v)))))),
+    t.said ? passage('said', 'is-said', t.said) : null,
+    !t.thinking && !t.calls.length && !t.said
+      ? h('div', { class: 'tick-silent' }, 'nothing came of it') : null);
+}
+
+export async function render(params) {
   const el = h('div', { class: 'pulse' });
 
-  let focus = null;        // npc_id (string) or null for the interlaced stream
+  // npc_id (string) or null for the interlaced stream
+  const focus = (params && params.id) || null;
   let names = {};
   let stopPoll = null;
   let stopped = false;
@@ -192,6 +247,10 @@ export async function render() {
   const worldHost = h('div', { class: 'pulse-world' });
   const feedHost = h('div', { class: 'pulse-stream' });
   const statusEl = h('span', { class: 'pulse-status' });
+  const scopeHost = h('span', {});
+  const titleEl = h('h1', {}, 'Pulse');
+  const turnsNote = h('p', { class: 'tiny dim' }, 'Reading its turns. While it is taking one, they come when that one is over.');
+  const turnsHost = h('div', { class: 'turns' });
 
   const nameOf = (id) => names[String(id)] || ('character ' + String(id).slice(0, 6));
 
@@ -275,7 +334,7 @@ export async function render() {
         style: `--hue:${hue}`,
         title: r.hint,
         'aria-pressed': on ? 'true' : 'false',
-        onClick: () => { focus = on ? null : id; lastTick = -1; refetch(); },
+        onClick: () => go(on ? '/pulse' : '/pulse/' + id),
       },
         h('span', { class: 'cast-spine' }),
         /* **How long since it last did anything**, in the corner, because it is
@@ -319,9 +378,9 @@ export async function render() {
    * that overlaps what is already here merges instead of duplicating and the
    * page keeps history further back than any one request carries.
    *
-   * Cleared on a focus change, because the accumulated set belongs to the query
-   * that produced it — keeping it would leave one character's tiles standing
-   * under another character's filter. */
+   * Cleared when the query changes, because the accumulated set belongs to the
+   * query that produced it — keeping it would leave everybody's tiles standing
+   * under an admin's "only mine". */
   let held = new Map();
 
   /* Merge a poll's ticks in. Returns whether anything was actually new: most
@@ -382,7 +441,7 @@ export async function render() {
       const c = CAUSE[t.cause] || CAUSE.quiet;
       const id = String(t.npc_id);
       /* Only rows that arrived AFTER this page was already showing something
-       * animate in. `lastTick` is -1 on a cold start (a refresh, a focus change,
+       * animate in. `lastTick` is -1 on a cold start (a refresh, a changed query,
        * a detected restart), and the preloaded backlog then paints statically —
        * animating a whole screenful on load is what made an already-there feed
        * read as if it were filling in live, tick by tick. */
@@ -396,7 +455,7 @@ export async function render() {
           h('button', {
             class: 'tick-who',
             title: 'show only this character',
-            onClick: () => { focus = id; lastTick = -1; refetch(); },
+            onClick: () => go('/pulse/' + id),
           }, nameOf(id)),
           h('span', { class: 'tick-cause', title: c.hint }, c.label),
           h('span', { class: 'tick-spacer' }),
@@ -435,16 +494,66 @@ export async function render() {
     lastTick = newest;
   }
 
+  // ── one character's turns ───────────────────────────────────────────────
+  let turnsSeen = new Set();   // keys of the turns already on the page
+  let turnsAt = 0;             // when they were last read
+  let turnsTick = null;        // the character's tick count at that read
+  let turnsReading = false;
+
+  /* Read the turns if the character has ticked since, and put the new ones on
+   * top. A turn is never drawn twice, so a passage somebody has unfolded stays
+   * as they left it; and one the prompt has let go of stays on the page. */
+  async function pullTurns(ticks) {
+    if (turnsReading) return;
+    if (ticks === turnsTick && Date.now() - turnsAt < TURNS_EVERY_MS) return;
+    turnsReading = true;
+    try {
+      const turns = turnsOf(await API.npcPrompt(focus));
+      if (stopped) return;
+      turnsTick = ticks;
+      const first = !turnsSeen.size;
+      for (const t of turns) {
+        if (turnsSeen.has(t.key)) continue;
+        turnsSeen.add(t.key);
+        turnsHost.prepend(turnCard(t, hueOf(focus), !first));
+      }
+      while (turnsHost.childElementCount > FEED_KEEP) turnsHost.lastElementChild.remove();
+      turnsNote.textContent = turnsSeen.size
+        ? 'The newest turn is at the top. A turn appears here when it is over.'
+        : 'It has had no turn yet.';
+    } catch (e) {
+      if (stopped) return;
+      turnsNote.textContent = e.error === 'no_conversation'
+        ? 'It has no conversation open just now.'
+        : 'Could not read its turns: ' + (e.detail || e.message);
+    } finally {
+      turnsAt = Date.now();
+      turnsReading = false;
+    }
+  }
+
+  /* An admin's choice between everybody and their own. Drawn only for somebody
+   * the daemon says may see everybody: a control that appears and then refuses
+   * is worse than one that never appears. */
+  function renderScope(data) {
+    mount(scopeHost, data.may_see_all && !focus
+      ? h('button', {
+        class: 'btn sm', 'aria-pressed': onlyMine ? 'true' : 'false',
+        onClick: () => { onlyMine = !onlyMine; lastTick = -1; refetch(); },
+      }, onlyMine ? 'Only mine' : 'Everybody')
+      : null);
+  }
+
   /* **One refresh at a time, and the newest wins.**
    *
-   * The poll and a focus change both call this, so a slow read overlaps the next
+   * The poll and a changed query both call this, so a slow read overlaps the next
    * tick's and the two land in whatever order the network returns them — which
    * on a page whose whole job is *when things happened* renders an older feed
    * over a newer one and leaves it there until the tick after. The guard drops
    * the overlapping call rather than queueing it: the next tick is 1–2 s away
    * and carries fresher data than the one being dropped.
    *
-   * `focus` changes the query, so that call must not be dropped — it bumps
+   * A changed query must not be dropped — it bumps
    * `generation`, and an in-flight read whose generation is stale discards its
    * own result instead of rendering it. */
   let generation = 0;
@@ -467,9 +576,8 @@ export async function render() {
     }
   }
 
-  /* Force a refresh that a stale in-flight read cannot overwrite. For a focus
-   * change, whose whole point is that the query changed — so what the page has
-   * accumulated under the old query goes with it. */
+  /* Force a refresh that a stale in-flight read cannot overwrite, for a changed
+   * query: what the page has accumulated under the old one goes with it. */
   function refetch() {
     generation += 1;
     held = new Map();
@@ -477,13 +585,17 @@ export async function render() {
   }
 
   async function read(mine) {
-    /* A cold start (a refresh, or a focus change that cleared the page) asks for
+    /* A cold start (a refresh, or a changed query that cleared the page) asks for
      * the whole window at once, so the feed opens with a screenful of history
      * already on it rather than filling in tick by tick. Once the page is
      * holding something, every later poll only needs the small `FEED_LIMIT`
      * tail — enough that a busy cast cannot outrun one interval — and merges it
      * into what is already there. */
-    const q = { limit: held.size ? FEED_LIMIT : FEED_KEEP, npc_id: focus || undefined };
+    const q = {
+      limit: held.size ? FEED_LIMIT : FEED_KEEP,
+      npc_id: focus || undefined,
+      all: focus || !onlyMine ? 'true' : undefined,
+    };
     try {
       /* The world comes back with the other two rather than on its own timer,
        * so the room somebody is in and the tick they took in it are read from
@@ -496,14 +608,19 @@ export async function render() {
         // this one may come back empty without taking the page with it.
         API.pulseWorld().catch(() => ({ worlds: [] })),
       ]);
-      /* The query moved while this was in flight — a focus change, a toggle.
-       * Rendering now would put the previous filter's data on screen under the
+      /* The query moved while this was in flight. Rendering now would put the previous filter's data on screen under the
        * new filter's controls. */
       if (stopped || mine !== generation) return;
       names = Object.assign({}, census.names, feed.names);
+      renderScope(census);
       renderCast(census);
       renderWorld(world);
       renderStream(feed);
+      if (focus) {
+        titleEl.textContent = nameOf(focus);
+        const c = (census.characters || []).find((x) => String(x.npc_id) === focus);
+        pullTurns(c ? c.ticks : null);
+      }
 
       statusEl.textContent = feed.ready
         ? `${fmtNum(census.characters.length)} awake` +
@@ -529,12 +646,18 @@ export async function render() {
   mount(el,
     h('header', { class: 'pulse-hd' },
       h('div', { class: 'pulse-hd-main' },
-        h('h1', {}, 'Pulse'),
-        statusEl),
+        titleEl,
+        statusEl,
+        scopeHost,
+        focus ? h('button', { class: 'btn sm', onClick: () => go('/pulse') }, 'Everyone’s pulse') : null),
     ),
-    censusHost,
-    worldHost,
-    feedHost,
+    /* One character is opened to read its turns, so they come first and the
+     * cast and the building go below them. */
+    focus
+      ? [h('h2', { class: 'pulse-sub' }, 'Turns'), turnsNote, turnsHost,
+        h('h2', { class: 'pulse-sub' }, 'Ticks'), feedHost,
+        h('h2', { class: 'pulse-sub' }, 'The cast'), censusHost, worldHost]
+      : [censusHost, worldHost, feedHost],
   );
 
   refresh();

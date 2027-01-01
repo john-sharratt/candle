@@ -1233,6 +1233,38 @@ canvas { width: 100%; display: block; }
   font-size: .78rem; color: var(--ink-ghost); font-style: italic; flex: 0 0 auto;
 }
 
+/* ── one character's turns in full ───────────────────────────────────────────
+   Rows rather than tiles: this is the page somebody reads, so nothing is
+   clamped, and a long passage folds instead. */
+.pulse-sub { font-size: 1.05rem; margin: 26px 0 8px; }
+.turns { display: grid; gap: 12px; margin-top: 10px; }
+.turn {
+  position: relative; padding: 14px 18px 14px 20px; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--panel); overflow: hidden;
+}
+.turn.is-new { animation: tick-in .26s ease both; }
+.turn-part { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; margin-top: 9px; }
+.turn-label {
+  font-family: var(--mono); font-size: .68rem; color: var(--ink-faint); padding-top: 3px;
+}
+.turn-text {
+  font-size: .86rem; line-height: 1.58; color: var(--ink-mid);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.turn-part summary { cursor: pointer; font-size: .86rem; color: var(--ink-mid); overflow-wrap: anywhere; }
+.turn-part details[open] summary { margin-bottom: 8px; color: var(--ink-faint); }
+.turn-part.is-answer .turn-text { font-family: var(--mono); font-size: .76rem; color: var(--ink-dim); }
+.turn-part.is-thinking .turn-text { font-style: italic; color: var(--ink-dim); }
+.turn-part.is-said .turn-text { color: var(--ink); }
+.turn-arg { margin-top: 3px; }
+@media (max-width: 640px) {
+  .turn-part { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .turn.is-new { animation: none; }
+}
+
 /* Mounted into the cast strip and the stream, both of which are column grids —
    so it spans them rather than being dealt a single 268px column. */
 .pulse-empty {

@@ -321,6 +321,11 @@ export const LiveAPI = {
    * held — and the difference between them is how you tell "it forgot" from "it
    * never perceived that". */
   npcWindow: (id) => j('/v1/npc/' + id + '/window'),
+  /* What the character would be given if it decoded now, its latest turns among
+   * it word for word — `lib/turns.js` reads them. `all` lets an admin read a
+   * character they do not own; from anybody else the daemon ignores it. It
+   * waits for a turn being decoded, so it answers once that turn is over. */
+  npcPrompt: (id) => j('/v1/npc/' + id + '/prompt-tokens?all=true'),
   /* What the character's `scan` tells it: `prose` word for word, and `survey`,
    * the data it was written from. */
   npcScan: (id) => j('/v1/npc/' + id + '/scan'),

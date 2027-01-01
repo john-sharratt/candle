@@ -34,7 +34,9 @@ import { pollWhileVisible } from '/common/lib/visible.js';
  *   /worlds      → GET  /v1/world                   user (writes are admin)
  *   /personalities → GET /v1/personality            user (writes are admin)
  *   /personality/:aid/life → GET /v1/life/:who      admin
- *   /performance → GET  /v1/telemetry, /v1/memory   user
+ *   /pulse       → GET  /v1/pulse                   user (an admin sees every
+ *                  character, anybody else their own)
+ *   /performance → GET /v1/telemetry, /v1/memory   user
  *   /operations  → GET  /v1/pulse/operations        admin
  *   /owners      → GET  /v1/npcs/owners             admin
  *   /substrate   → GET  /v1/substrate               admin
@@ -91,6 +93,9 @@ definePage({ path: '/images', role: 'user', nav: { section: 'main', order: 42, l
 // The cast's tick loop, live. Sits beside Tools because the two are the same
 // subject from opposite ends: what a character *can* do, and what it is doing.
 definePage({ path: '/pulse', role: 'user', nav: { section: 'main', order: 45, label: 'Pulse' },
+  load: () => import('./pages/pulse.js') });
+// One character of it, with its turns in full: an address that can be kept.
+definePage({ path: '/pulse/:id', role: 'user', under: '/pulse',
   load: () => import('./pages/pulse.js') });
 // The command table's operations — admin, like `/v1/pulse/operations`: an
 // operation's missions are carried by the whole cast.

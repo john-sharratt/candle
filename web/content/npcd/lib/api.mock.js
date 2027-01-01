@@ -1238,7 +1238,8 @@ export const MockAPI = {
         acted_ms_ago: 96_000 },
     ];
     const id = o && o.npc_id;
-    return { ready: true,
+    return { ready: true, may_see_all: true, showing_all: !!(o && o.all),
+             names: { 1: 'Perrin Vastwood', 2: 'Wyneth Vayne' },
              characters: id ? characters.filter((c) => c.npc_id === Number(id)) : characters };
   },
   /* Two characters in one room and one elsewhere, because the interesting
@@ -1264,6 +1265,21 @@ export const MockAPI = {
         ],
       }],
     };
+  },
+  /* A turn that thinks, one that only acts, and one that only speaks. */
+  async npcPrompt(_id) {
+    const turn = (index, text) => ({ kind: 'turn', name: 'primary_conversation', timeline: 7, index, text });
+    return { token_count: 0, pieces: [
+      { kind: 'section', name: 'system_open', text: '<|im_start|>system\n' },
+      turn(0, '<|im_start|>user\nHess says to you: "Where is the ledger?"<|im_end|>\n'
+        + '<|im_start|>assistant\n<think>\nHe should not have it before the count is done.\n</think>\n\n'
+        + '<tool_call>\n{"name": "refuse", "arguments": {"intent": "handing over the ledger"}}\n</tool_call><|im_end|>\n'),
+      turn(1, '<|im_start|>user\n<tool_response>\nYou refuse.\n</tool_response>\n\nThe room is quiet.<|im_end|>\n'
+        + '<|im_start|>assistant\n<think>\n\n</think>\n\n'
+        + '<tool_call>\n{"name": "run", "arguments": {"command": "std/wait.py --most 20m", "background": true}}\n</tool_call><|im_end|>\n'),
+      turn(2, '<|im_start|>user\nYou are hurt: a crossbow bolt through the left shoulder.<|im_end|>\n'
+        + '<|im_start|>assistant\n<think>\n\n</think>\n\nEnough. Hold the door.<|im_end|>\n'),
+    ] };
   },
   async npcWindow(_id) {
     return {
