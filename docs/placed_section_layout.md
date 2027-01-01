@@ -173,7 +173,9 @@ what follows it, so every collection either schema fills has one; the only
 unranged ones are npcd's `mood` and `task`, which the daemon never fills and
 which therefore take nothing. npcd's ranges and margins are measured in the
 model's own tokens against the live mind by
-`engine::tests_slot_sizes::the_live_minds_items_fit_their_slots`, and
+`engine::tests_slot_sizes::the_live_minds_items_fit_their_slots`, which counts
+what one prompt can hold together: a workspace's acts and the rooms' acts stand
+in no prompt both, so each set is measured against the `tools` range alone; and
 `engine::tests_slots` holds what follows its collections still across
 characters, templates, stances and dials.
 

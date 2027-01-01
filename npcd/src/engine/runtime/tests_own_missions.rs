@@ -111,6 +111,9 @@ mod tests {
             .map(entry)
             .collect();
         assert_eq!(read.len(), shown.split(',').count(), "{shown}");
+        // No other act stands beside them: `tests_slot_sizes` counts these alone.
+        let known = |m: &str| m.starts_with("tools/workspace/") || m == "tools/reflect";
+        assert!(shown.split(',').all(known), "{shown}");
         for own in ["journal_grep", "journal_read"] {
             let member = format!("tools/workspace/{own}");
             assert!(shown.split(',').any(|m| m == member), "{shown}");

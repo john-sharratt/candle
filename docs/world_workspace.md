@@ -202,7 +202,8 @@ prompt, each turn, with all that is to be said of it** — what it is for, its f
 not, and an example of a call and of its answer.
 
 - **The same for every character of such a world,** the few tools of its own self with them: its journal, its
-  memory, its speech. So that part of the prompt is sealed once and read by all.
+  memory, its speech. So that part of the prompt is sealed once and read by all. Of its tokens `journal_grep`
+  takes 104 and `journal_read` 126.
 - **No tool competes for room.** A tool cannot be missed because something else ranked above it, and none has to
   be looked for.
 - **The world's own guide stands below them:** the README, with the main programs and the functions of `game`, a

@@ -16,7 +16,7 @@
 //! — are bounded by their ranges and warned of at projection when they run
 //! over (`emit_in_range`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use candle_conversation::models::{cache_root, ResolvedModel};
@@ -197,27 +197,56 @@ fn misfit(name: &str, tokens: usize, slot: Option<usize>) -> Option<String> {
     }
 }
 
-/// A collection's tokens at the most its range holds: its lead, which every
-/// member is sealed behind and which the range's hole gives up
-/// (`docs/placed_section_layout.md` §3.5f), its mandatory members and its
-/// `most` largest others, or its largest member when it places one.
-fn collection_tokens(c: &SectionCollection, tokens: &impl Fn(&str) -> usize) -> usize {
-    let lead: usize = c.lead.iter().map(|s| tokens(&s.content)).sum();
-    lead + member_tokens(c, tokens)
+/// The members of `c` one prompt can hold together, for each kind of character.
+///
+/// **No prompt holds a workspace's acts and the rooms' acts both**
+/// ([`tools::show_within`]): a character whose world has a workspace is shown
+/// that workspace's acts and at the most `reflect` beside them, and every other
+/// character is never offered one of them. So the acts are two sets, and each
+/// must fit the range. Every other collection is one.
+fn read_together(c: &SectionCollection) -> Vec<(String, Vec<&SectionSchema>)> {
+    let of_workspace: HashSet<String> = WORKSPACE_ACTS.iter().map(tools::member_of).collect();
+    let (workspace, rest): (Vec<_>, Vec<_>) = c
+        .sections
+        .iter()
+        .partition(|s| of_workspace.contains(&s.name));
+    let mut out = vec![(c.name.clone(), rest)];
+    if !workspace.is_empty() {
+        let reflect = tools::member_of(&tools::REFLECT);
+        let beside = c.sections.iter().filter(|s| s.name == reflect);
+        let whole = workspace.into_iter().chain(beside).collect();
+        out.push((format!("{} (workspace)", c.name), whole));
+    }
+    out
 }
 
-/// What `c`'s members take at the most it places them.
-fn member_tokens(c: &SectionCollection, tokens: &impl Fn(&str) -> usize) -> usize {
-    let mut sizes: Vec<usize> = c
-        .sections
+/// What `members` of `c` take at the most its range holds of them: its lead,
+/// which every member is sealed behind and which the range's hole gives up
+/// (`docs/placed_section_layout.md` §3.5f), the mandatory ones and the `most`
+/// largest others, or the largest when it places one.
+fn collection_tokens(
+    c: &SectionCollection,
+    members: &[&SectionSchema],
+    tokens: &impl Fn(&str) -> usize,
+) -> usize {
+    let lead: usize = c.lead.iter().map(|s| tokens(&s.content)).sum();
+    lead + member_tokens(c, members, tokens)
+}
+
+/// What `members` of `c` take at the most it places them.
+fn member_tokens(
+    c: &SectionCollection,
+    members: &[&SectionSchema],
+    tokens: &impl Fn(&str) -> usize,
+) -> usize {
+    let mut sizes: Vec<usize> = members
         .iter()
         .filter(|s| !c.mandatory.contains(&s.id))
         .map(|s| tokens(&s.content))
         .collect();
     sizes.sort_unstable_by(|a, b| b.cmp(a));
     let most = c.range.and_then(|r| r.most).unwrap_or(1);
-    let mandatory: usize = c
-        .sections
+    let mandatory: usize = members
         .iter()
         .filter(|s| c.mandatory.contains(&s.id))
         .map(|s| tokens(&s.content))
@@ -288,20 +317,21 @@ fn the_live_minds_items_fit_their_slots() {
                         c.name
                     ));
                 }
-                let t = collection_tokens(c, &tokens);
                 let range = c.range.map(|r| r.positions(Some(NATIVE)));
-                println!(
-                    "range   {:<20} {t:>6} of {} ({} members{})",
-                    c.name,
-                    range.unwrap_or(0),
-                    c.sections.len(),
-                    if LIVED.contains(&c.name.as_str()) {
-                        ", more as it lives"
-                    } else {
-                        ""
-                    }
-                );
-                misfits.extend(misfit(&c.name, t, range));
+                for (name, members) in read_together(c) {
+                    let t = collection_tokens(c, &members, &tokens);
+                    println!(
+                        "range   {name:<20} {t:>6} of {} ({} members{})",
+                        range.unwrap_or(0),
+                        members.len(),
+                        if LIVED.contains(&c.name.as_str()) {
+                            ", more as it lives"
+                        } else {
+                            ""
+                        }
+                    );
+                    misfits.extend(misfit(&name, t, range));
+                }
             }
         }
     }
