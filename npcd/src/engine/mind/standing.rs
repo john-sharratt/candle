@@ -29,8 +29,27 @@ fn holds(read: &str, piece: &Piece) -> bool {
         });
         lines.is_some_and(|(from, last, of)| {
             let within = from <= piece.from && last >= piece.last && of == piece.of;
-            within && text.contains(piece.text.trim_end())
+            within && shows(text, from, piece)
         })
+    })
+}
+
+/// Whether `text`, a file's lines from `from` on, has each line of `piece` where it
+/// stands in the file. White space at the end of an answer is trimmed on its way into a
+/// turn, so what ends a piece is not missed: the end of its last line that says
+/// something, and the empty lines after that.
+fn shows(text: &str, from: u64, piece: &Piece) -> bool {
+    let Ok(skipped) = usize::try_from(piece.from - from) else {
+        return false;
+    };
+    let mut shown = text.lines().skip(skipped);
+    let mut wanted = piece.text.trim_end().lines().peekable();
+    (piece.from..=piece.last).all(|_| {
+        let shown = shown.next().unwrap_or_default();
+        match wanted.next() {
+            Some(line) if wanted.peek().is_some() => shown == line,
+            line => shown.trim_end() == line.unwrap_or_default(),
+        }
     })
 }
 
@@ -104,5 +123,20 @@ mod tests {
         assert!(!holds(&read, &longer), "lines were added to the file");
         let other = compose_narrated(&["std/count, lines I chose:\ntwo".into()], "");
         assert!(!holds(&other, &piece("std/count", 2, "two\n")));
+    }
+
+    /// **A line counts only where it stands**: one that is the same as another line, or
+    /// as a part of one, was not read there. What is trimmed from a turn's end is not
+    /// missed.
+    #[test]
+    fn a_line_read_elsewhere_in_the_file_does_not_stand() {
+        let had = piece("std/count", 2, "fn a() {\n}\nfn b() {\n    b\n}  \n\n");
+        let read = compose_narrated(&[had.told()], "");
+        assert!(holds(&read, &had));
+        assert!(holds(&read, &piece("std/count", 3, "}\n")));
+        assert!(holds(&read, &piece("std/count", 6, "}  \n")));
+        assert!(!holds(&read, &piece("std/count", 4, "}\n")));
+        assert!(!holds(&read, &piece("std/count", 5, "b\n")));
+        assert!(!holds(&read, &piece("std/count", 2, "fn a() {\n}\n}\n")));
     }
 }
