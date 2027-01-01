@@ -78,7 +78,10 @@ mod tests {
     fn a_turn_that_thinks_is_asked_to_be_brief() {
         for thinking in [Deliberation::Quick, Deliberation::Balanced] {
             let asked_of = asked("Ann speaks.\n", thinking);
-            assert!(asked_of.starts_with("Ann speaks.\n\n(Think in one"), "{asked_of}");
+            assert!(
+                asked_of.starts_with("Ann speaks.\n\n(Think in one"),
+                "{asked_of}"
+            );
             assert_eq!(unasked(&asked_of), "Ann speaks.");
             assert_eq!(unasked(&asked("", thinking)), "");
         }
@@ -99,6 +102,9 @@ mod tests {
         }
         let none = dial(Deliberation::None);
         let left = closes(none.clone(), Deliberation::None);
-        assert_eq!(left.force_segment_close_after, none.force_segment_close_after);
+        assert_eq!(
+            left.force_segment_close_after,
+            none.force_segment_close_after
+        );
     }
 }

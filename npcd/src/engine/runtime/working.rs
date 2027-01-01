@@ -190,7 +190,10 @@ impl Runtime {
                 line
             }),
             "output" => {
-                let lines = act.count("lines").unwrap_or(OUTPUT_LINES).clamp(1, MOST_LINES);
+                let lines = act
+                    .count("lines")
+                    .unwrap_or(OUTPUT_LINES)
+                    .clamp(1, MOST_LINES);
                 let job = said("job");
                 let printed = ws.output(job, lines).await;
                 printed.map(|o| told::output(job, &o))
@@ -203,7 +206,8 @@ impl Runtime {
         };
         Some(match did {
             Ok(answer) => {
-                self.workspaces.with(npc, |held| held.refusals.landed(&call));
+                self.workspaces
+                    .with(npc, |held| held.refusals.landed(&call));
                 Recorded {
                     feed: format!("{row} {LANDED} {answer}"),
                     answer,
@@ -224,7 +228,8 @@ impl Runtime {
                         tracing::warn!(npc, act = act.tool, "the workspace did not answer: {e}");
                         self.workspaces
                             .with(npc, |held| held.refusals.leave_alone(AWAY_FOR));
-                        "Nothing was done: your world does not answer. Try again in a moment.".into()
+                        "Nothing was done: your world does not answer. Try again in a moment."
+                            .into()
                     }
                 };
                 Recorded {

@@ -388,12 +388,7 @@ pub(super) mod tests {
 
     /// Begin a section of four tokens on `slot` from the state `start`, which
     /// its caller goes on from the end of when `continued`.
-    fn begin_from(
-        sched: &mut Scheduler,
-        slot: SequenceId,
-        start: &ExportedState,
-        continued: bool,
-    ) {
+    fn begin_from(sched: &mut Scheduler, slot: SequenceId, start: &ExportedState, continued: bool) {
         let (response_tx, _rx) = flume::bounded(1);
         let queued = QueuedSection {
             sequence_id: slot,

@@ -392,7 +392,8 @@ pub fn fixed_values(tool: &str, param: &str) -> Option<&'static [&'static str]> 
 ///
 /// A coordinate is signed and a depth is not: with no minimum the grammar
 /// offers `-` first, and a drill to `-5` metres is written only to be refused.
-pub(super) const MINIMUM: &[(&str, &str, f64)] = &[("command_tower", "depth", 0.0), ("output", "lines", 1.0)];
+pub(super) const MINIMUM: &[(&str, &str, f64)] =
+    &[("command_tower", "depth", 0.0), ("output", "lines", 1.0)];
 
 /// The minimum for an integer parameter, if it has one. See [`MINIMUM`].
 pub(super) fn minimum_of(tool: &str, param: &str) -> Option<f64> {

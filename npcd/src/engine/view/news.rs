@@ -89,7 +89,10 @@ impl News {
         if self.ended.is_empty() {
             return None;
         }
-        let ended = self.ended.iter().map(|c| format!("{} has ended. {}", c.name, c.how));
+        let ended = self
+            .ended
+            .iter()
+            .map(|c| format!("{} has ended. {}", c.name, c.how));
         Some(format!(
             "{}\nBefore you go on, write a `journal_note` of it: what came of it, what worked and \
              what did not and with which program, and what you will do otherwise next time. If it \
@@ -112,7 +115,8 @@ impl Told {
     /// What of the world's `said` is news to it. A chapter the world repeats no more is
     /// forgotten: another may have its name.
     pub fn new_in(&mut self, mut said: News) -> News {
-        self.ended.retain(|name| said.ended.iter().any(|c| c.name == *name));
+        self.ended
+            .retain(|name| said.ended.iter().any(|c| c.name == *name));
         said.ended.retain(|c| !self.ended.contains(&c.name));
         said
     }
@@ -154,14 +158,20 @@ mod tests {
     #[test]
     fn what_happened_is_a_line_each() {
         let now = 600_000;
-        let news = vec![happened("Ann wrote:\n come", 0), happened("A wall fell", now - 5_000)];
+        let news = vec![
+            happened("Ann wrote:\n come", 0),
+            happened("A wall fell", now - 5_000),
+        ];
         let told = heard(news.clone(), false).happened(now).unwrap();
         assert_eq!(told, "10 minutes ago: Ann wrote: come\nA wall fell");
         let told = heard(news, true).happened(now).unwrap();
         assert!(told.starts_with("More happened before this, and is kept no more.\n10 "));
         let many = (0..23).map(|i| happened(&i.to_string(), now)).collect();
         let told = heard(many, false).happened(now).unwrap();
-        assert!(told.starts_with("3 things and more happened before this.\n3\n4\n"), "{told}");
+        assert!(
+            told.starts_with("3 things and more happened before this.\n3\n4\n"),
+            "{told}"
+        );
         assert_eq!(heard(Vec::new(), false).happened(now), None);
         assert_eq!(News::default().happened(now), None);
     }
@@ -180,7 +190,10 @@ mod tests {
         let mut told = Told::default();
         let news = told.new_in(said());
         let text = news.chapters().unwrap();
-        assert!(text.starts_with("The wall has ended. dropped: no stone\nBefore you go on"), "{text}");
+        assert!(
+            text.starts_with("The wall has ended. dropped: no stone\nBefore you go on"),
+            "{text}"
+        );
         assert_eq!(told.new_in(said()), said(), "until it was told");
         told.was_told(&news);
         assert_eq!(told.ended, ["The wall"]);

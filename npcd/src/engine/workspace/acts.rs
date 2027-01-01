@@ -37,7 +37,8 @@ pub const RUN: Tool = Tool {
             name: "background",
             ty: "boolean",
             required: false,
-            description: "True to go on while it runs. Left out, you wait until it ends, two minutes \
+            description:
+                "True to go on while it runs. Left out, you wait until it ends, two minutes \
                           at the most, and then it goes on in the background.",
         },
     ],
@@ -130,7 +131,8 @@ const SAID: &[Said] = &[
                your changes in one turn, each a call: mend the files that need it, stop what is \
                no longer wanted, start what is, and last of all run a program that waits, in \
                front. Only the last call is waited for.",
-        when_not: "to look at how a job stands: the list of your jobs is always before you. Nor to \
+        when_not:
+            "to look at how a job stands: the list of your jobs is always before you. Nor to \
                    start again what already runs.",
         answer: "Started in the background as `count`.",
     },
@@ -199,9 +201,18 @@ mod tests {
             let call: Value = from_str(t.examples[0].call).unwrap();
             let fields: HashSet<&str> = t.params.iter().map(|p| p.name).collect();
             let given = call.as_object().unwrap();
-            assert!(given.keys().all(|k| fields.contains(k.as_str())), "{}", t.name);
+            assert!(
+                given.keys().all(|k| fields.contains(k.as_str())),
+                "{}",
+                t.name
+            );
             for p in t.params.iter().filter(|p| p.required) {
-                assert!(given.contains_key(p.name), "`{}` without {}", t.name, p.name);
+                assert!(
+                    given.contains_key(p.name),
+                    "`{}` without {}",
+                    t.name,
+                    p.name
+                );
             }
         }
         assert_eq!(SAID.len() + file_acts::SAID.len() + 1, WORKSPACE_ACTS.len());

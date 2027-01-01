@@ -423,7 +423,14 @@ mod tests {
     fn a_cast_is_spread_by_rendezvous() {
         let cast: Vec<u64> = (1..=40).collect();
         let ms = members(&[1, 2, 3]);
-        let leases = lend(&cast, &BTreeMap::new(), &ms, &BTreeMap::new(), &joined(&[1, 2, 3]), NOW);
+        let leases = lend(
+            &cast,
+            &BTreeMap::new(),
+            &ms,
+            &BTreeMap::new(),
+            &joined(&[1, 2, 3]),
+            NOW,
+        );
         assert_eq!(leases.len(), 40);
         let holders: BTreeSet<&str> = leases.values().map(|l| l.holder.as_str()).collect();
         assert_eq!(holders.len(), 3, "every member holds some");
@@ -458,15 +465,43 @@ mod tests {
     fn a_lease_is_renewed_while_its_holder_is_here_and_kept_while_away() {
         let ms = members(&[1, 2]);
         let nid = (1..).find(|n| lent_to(*n, &ms) == Some(1)).unwrap();
-        let first = lend(&[nid], &BTreeMap::new(), &ms, &BTreeMap::new(), &joined(&[1, 2]), NOW);
-        let early = lend(&[nid], &first, &ms, &BTreeMap::new(), &joined(&[1, 2]), NOW + 10_000);
+        let first = lend(
+            &[nid],
+            &BTreeMap::new(),
+            &ms,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW,
+        );
+        let early = lend(
+            &[nid],
+            &first,
+            &ms,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 10_000,
+        );
         assert_eq!(early, first, "plenty of term left");
-        let late = lend(&[nid], &first, &ms, &BTreeMap::new(), &joined(&[1, 2]), NOW + 40_000);
+        let late = lend(
+            &[nid],
+            &first,
+            &ms,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 40_000,
+        );
         assert_eq!(late[&nid].expires_ms, NOW + 40_000 + NPC_TTL_MS);
 
         // Member 1 drops out; rendezvous over the rest would name 2, but the
         // lease waits for 1.
-        let away = lend(&[nid], &first, &members(&[2]), &BTreeMap::new(), &joined(&[2]), NOW + 90_000);
+        let away = lend(
+            &[nid],
+            &first,
+            &members(&[2]),
+            &BTreeMap::new(),
+            &joined(&[2]),
+            NOW + 90_000,
+        );
         assert_eq!(away, first);
     }
 
@@ -477,9 +512,23 @@ mod tests {
         let before = members(&[1]);
         let after = members(&[1, 2]);
         let nid = (1..).find(|n| lent_to(*n, &after) == Some(2)).unwrap();
-        let held = lend(&[nid], &BTreeMap::new(), &before, &BTreeMap::new(), &joined(&[1]), NOW);
+        let held = lend(
+            &[nid],
+            &BTreeMap::new(),
+            &before,
+            &BTreeMap::new(),
+            &joined(&[1]),
+            NOW,
+        );
         assert_eq!(held[&nid].holder, hex(1));
-        let moving = lend(&[nid], &held, &after, &BTreeMap::new(), &joined(&[1, 2]), NOW + 1_000);
+        let moving = lend(
+            &[nid],
+            &held,
+            &after,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 1_000,
+        );
         assert_eq!(moving[&nid].holder, hex(1), "still running where it is");
         assert_eq!(moving[&nid].next.as_deref(), Some(hex(2).as_str()));
         assert_eq!(hand_back(&moving[&nid], 2, 9, NOW), None, "not its holder");
@@ -494,7 +543,14 @@ mod tests {
         // Renewed by its new holder, it still names what to wait for.
         let mut current = BTreeMap::new();
         current.insert(nid, moved.clone());
-        let renewed = lend(&[nid], &current, &after, &BTreeMap::new(), &joined(&[1, 2]), NOW + 50_000);
+        let renewed = lend(
+            &[nid],
+            &current,
+            &after,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 50_000,
+        );
         assert_eq!(renewed[&nid].waits, moved.waits);
     }
 
@@ -567,8 +623,22 @@ mod tests {
             .filter(|n| lent_to(*n, &after) == Some(2))
             .take(2)
             .collect();
-        let held = lend(&moving, &BTreeMap::new(), &before, &BTreeMap::new(), &joined(&[1]), NOW);
-        let mut lent = lend(&moving, &held, &after, &BTreeMap::new(), &joined(&[1, 2]), NOW + 1_000);
+        let held = lend(
+            &moving,
+            &BTreeMap::new(),
+            &before,
+            &BTreeMap::new(),
+            &joined(&[1]),
+            NOW,
+        );
+        let mut lent = lend(
+            &moving,
+            &held,
+            &after,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 1_000,
+        );
         hold_still(&mut lent, &HashSet::from([moving[0]]));
         assert_eq!(lent[&moving[0]].holder, hex(1));
         assert_eq!(lent[&moving[0]].next, None, "suspended: kept where it is");
@@ -584,8 +654,22 @@ mod tests {
     fn a_move_asked_stands_until_its_next_holder_cannot_host() {
         let both = members(&[1, 2]);
         let nid = (1..).find(|n| lent_to(*n, &both) == Some(2)).unwrap();
-        let held = lend(&[nid], &BTreeMap::new(), &members(&[1]), &BTreeMap::new(), &joined(&[1]), NOW);
-        let moving = lend(&[nid], &held, &both, &BTreeMap::new(), &joined(&[1, 2]), NOW + 1_000);
+        let held = lend(
+            &[nid],
+            &BTreeMap::new(),
+            &members(&[1]),
+            &BTreeMap::new(),
+            &joined(&[1]),
+            NOW,
+        );
+        let moving = lend(
+            &[nid],
+            &held,
+            &both,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 1_000,
+        );
         assert_eq!(moving[&nid].next.as_deref(), Some(hex(2).as_str()));
 
         // The plan flips back to the holder: the move stands.
@@ -604,7 +688,14 @@ mod tests {
             })
             .find(|ms| lent_to(nid, ms) == Some(1))
             .unwrap();
-        let still = lend(&[nid], &moving, &back, &BTreeMap::new(), &joined(&[1, 2]), NOW + 2_000);
+        let still = lend(
+            &[nid],
+            &moving,
+            &back,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 2_000,
+        );
         assert_eq!(still[&nid].holder, hex(1));
         assert_eq!(
             still[&nid].next.as_deref(),
@@ -614,7 +705,14 @@ mod tests {
 
         // A third member named: the move asked still stands.
         let three = members(&[1, 2, 3]);
-        let third = lend(&[nid], &moving, &three, &BTreeMap::new(), &joined(&[1, 2, 3]), NOW + 3_000);
+        let third = lend(
+            &[nid],
+            &moving,
+            &three,
+            &BTreeMap::new(),
+            &joined(&[1, 2, 3]),
+            NOW + 3_000,
+        );
         assert_eq!(third[&nid].next.as_deref(), Some(hex(2).as_str()));
 
         // The next holder weighed nothing: withdrawn, renewed where it is.
@@ -628,12 +726,26 @@ mod tests {
                 weight: 0.0,
             },
         ];
-        let withdrawn = lend(&[nid], &moving, &unweighed, &BTreeMap::new(), &joined(&[1, 2]), NOW + 4_000);
+        let withdrawn = lend(
+            &[nid],
+            &moving,
+            &unweighed,
+            &BTreeMap::new(),
+            &joined(&[1, 2]),
+            NOW + 4_000,
+        );
         assert_eq!(withdrawn[&nid].holder, hex(1));
         assert_eq!(withdrawn[&nid].next, None, "its next holder cannot host");
 
         // The next holder gone from the group: withdrawn too.
-        let gone = lend(&[nid], &moving, &members(&[1]), &BTreeMap::new(), &joined(&[1]), NOW + 5_000);
+        let gone = lend(
+            &[nid],
+            &moving,
+            &members(&[1]),
+            &BTreeMap::new(),
+            &joined(&[1]),
+            NOW + 5_000,
+        );
         assert_eq!(gone[&nid].next, None);
     }
 
@@ -751,7 +863,14 @@ mod tests {
             vec![(1, 0.0), (2, 140.0), (3, 0.0)]
         );
         let cast: Vec<u64> = (1..=40).collect();
-        let leases = lend(&cast, &BTreeMap::new(), &lent, &BTreeMap::new(), &joined(&[1, 2, 3]), NOW);
+        let leases = lend(
+            &cast,
+            &BTreeMap::new(),
+            &lent,
+            &BTreeMap::new(),
+            &joined(&[1, 2, 3]),
+            NOW,
+        );
         assert!(
             leases.values().all(|l| node_of(&l.holder) == Some(2)),
             "only the member the plan lends by holds any"

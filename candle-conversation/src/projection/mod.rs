@@ -303,19 +303,19 @@ pub use project::{
     SEED_SELECTOR, TOOLS_ENABLED_SELECTOR, TOOL_ROUND_SELECTOR,
 };
 pub use reconcile::{EPSILON_TOKENS, MAX_ITERATIONS};
-pub(crate) use resolver::{LoggedPage, ParkedState, SubstrateRef};
 pub use resolver::{
     Conversation, GalleryPreload, MaintenanceOp, RankPace, RankPass, SampledSection, SectionLoads,
     SectionScore, TargetedRead,
 };
+pub(crate) use resolver::{LoggedPage, ParkedState, SubstrateRef};
 pub use schema::{
     collection_of, node_options_tokens, node_slot, section_slot, summary_points, tree_prefix,
     tree_slot, unpack_selection, Budget, CompressionPrompt, Content, CorruptTurnPolicy,
     DecodePriority, Draws, GatherScope, GroupSchema, LayerDials, LayerSchema, LayerSummary,
-    RangeFill, ReasoningKept, Recency, ReservedRange, Schema, ScoreFormula, SectionCollection, SectionSchema,
-    SectionTree, SelectionRule, SystemPromptItem, SystemPromptSchema, TreeDim, TreeNode,
-    TreeOption, TreeVariant, TurnSummary, ViewSlot, WorkingSetShare, LINEAGE_BASE, MAX_KV_LEVEL,
-    MEMBER_KV_LEVEL,
+    RangeFill, ReasoningKept, Recency, ReservedRange, Schema, ScoreFormula, SectionCollection,
+    SectionSchema, SectionTree, SelectionRule, SystemPromptItem, SystemPromptSchema, TreeDim,
+    TreeNode, TreeOption, TreeVariant, TurnSummary, ViewSlot, WorkingSetShare, LINEAGE_BASE,
+    MAX_KV_LEVEL, MEMBER_KV_LEVEL,
 };
 pub use script::{recorded_dials, ProjectionScript};
 pub use working_set_pick::{SlotBoundary, WorkingSetMembers};

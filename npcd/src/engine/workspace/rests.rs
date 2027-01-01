@@ -87,7 +87,10 @@ mod tests {
                 ..from_value(e).unwrap()
             }
         };
-        assert!(!rests.is_rest(&end("std/wait.py")), "which one rests is not known yet");
+        assert!(
+            !rests.is_rest(&end("std/wait.py")),
+            "which one rests is not known yet"
+        );
         let started = |waits| from_value(json!({"job": "a", "waits": waits})).unwrap();
         rests.started(&started(true), "std/wait.py --most 2h");
         rests.started(&started(false), "std/count.py");

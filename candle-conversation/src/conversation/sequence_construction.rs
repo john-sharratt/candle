@@ -11,8 +11,8 @@
 
 use super::*;
 use crate::projection::{
-    collection_of, node_options_tokens, section_slot, summary_points, tree_prefix, unpack_selection,
-    ViewSlot,
+    collection_of, node_options_tokens, section_slot, summary_points, tree_prefix,
+    unpack_selection, ViewSlot,
 };
 
 /// Warn of a dynamic section, or a tree node, whose content outgrew the

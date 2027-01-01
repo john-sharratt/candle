@@ -88,9 +88,12 @@ impl Scheduler {
         // the piece covers its own tokens and no others.
         match self.model.seal_positional_state(sequence_id.0) {
             Ok(Some(blob)) => match self.slot_conversations.get(&sequence_id).cloned() {
-                Some(conversation) => {
-                    self.keep_index_page(&conversation, section_id, section_stream_id(address), blob)
-                }
+                Some(conversation) => self.keep_index_page(
+                    &conversation,
+                    section_id,
+                    section_stream_id(address),
+                    blob,
+                ),
                 None => tracing::warn!(
                     section = section_id.raw(),
                     seq = sequence_id.0,

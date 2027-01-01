@@ -129,23 +129,24 @@ impl Scheduler {
         // is `min(block_count, chunk_len)` — the block count EVERY layer holds —
         // so the range leaves that chunk out.
         let sealed_blocks = block_to - block_from;
-        let sealed_per_layer = match self
-            .session
-            .snapshot_sequence_blocks(seal_slot.0, block_from, block_to)
-        {
-            Ok(sealed) => sealed,
-            Err(e) => {
-                tracing::error!(
-                    "snapshot_sequence_blocks failed: seal_slot={} range=[{},{}) err={}",
-                    seal_slot.0,
-                    block_from,
-                    block_to,
-                    e,
-                );
-                self.repair_section_if_window_divergence_confirmed(owner, seal_action, &e);
-                return Ok(None);
-            }
-        };
+        let sealed_per_layer =
+            match self
+                .session
+                .snapshot_sequence_blocks(seal_slot.0, block_from, block_to)
+            {
+                Ok(sealed) => sealed,
+                Err(e) => {
+                    tracing::error!(
+                        "snapshot_sequence_blocks failed: seal_slot={} range=[{},{}) err={}",
+                        seal_slot.0,
+                        block_from,
+                        block_to,
+                        e,
+                    );
+                    self.repair_section_if_window_divergence_confirmed(owner, seal_action, &e);
+                    return Ok(None);
+                }
+            };
         let snapshot_us = t_snap.elapsed().as_micros() as u64;
 
         let chunk_size = self.chunk_size;

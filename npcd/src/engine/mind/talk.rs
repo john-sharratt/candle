@@ -89,10 +89,7 @@ impl World for NoFacts {
 /// them. The party's own words are among them, so there is no mark of a turn in it
 /// ([`unmarked`]).
 fn read<const N: usize>(parts: [&str; N]) -> String {
-    let said: Vec<&str> = parts
-        .into_iter()
-        .filter(|s| !s.trim().is_empty())
-        .collect();
+    let said: Vec<&str> = parts.into_iter().filter(|s| !s.trim().is_empty()).collect();
     unmarked(&said.join("\n\n"))
 }
 
@@ -477,7 +474,9 @@ impl Minds {
         within: &Within,
         caught: &CatchUp,
     ) -> SelectionState {
-        let mission = persona.mission.map(|m| (identity::MISSION_SECTION, m.text.as_str()));
+        let mission = persona
+            .mission
+            .map(|m| (identity::MISSION_SECTION, m.text.as_str()));
         let mission = carried(mission);
         let mission_sealed = talk
             .mission

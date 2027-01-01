@@ -51,7 +51,9 @@ impl Runtime {
             }
             "file_write" => {
                 let content = given("content").unwrap_or("");
-                let after = self.workspaces.with(npc, |held| held.versions.get(path).cloned());
+                let after = self
+                    .workspaces
+                    .with(npc, |held| held.versions.get(path).cloned());
                 let saved = ws.write_file(path, content, after.as_deref()).await?;
                 self.file_changed(npc, path, Some(&saved.version));
                 Ok(file_told::saved(path, &saved))

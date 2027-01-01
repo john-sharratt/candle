@@ -202,12 +202,7 @@ impl Minds {
         // draft's — is background to it and to every conversation a person is
         // waiting on, and above the layers that only maintain themselves.
         let response = asker
-            .ask(
-                &unmarked(question),
-                DecodePriority::Normal,
-                scope,
-                options,
-            )
+            .ask(&unmarked(question), DecodePriority::Normal, scope, options)
             .await?;
         let ask_ms = asked.elapsed().as_millis();
         let stats = &response.stats;

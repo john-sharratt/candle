@@ -87,7 +87,10 @@ impl Minds {
                 .collect()
         };
         if !rests.is_empty() {
-            tracing::info!("{timeline}: {} turn(s) that only rested are folded", rests.len());
+            tracing::info!(
+                "{timeline}: {} turn(s) that only rested are folded",
+                rests.len()
+            );
             self.substrate.update(|s| s.fold_turns(timeline, &rests));
         }
     }
@@ -149,7 +152,9 @@ mod tests {
         let rested = |text: &str| only_rested(text, "std/wait.py", &specs);
         let wait = run("std/wait.py --most 2h");
         assert!(rested(&wait));
-        assert!(rested(&format!("<think>\nNothing to do.\n</think>\n\n{wait}")));
+        assert!(rested(&format!(
+            "<think>\nNothing to do.\n</think>\n\n{wait}"
+        )));
         assert!(!rested(&run("std/hunt.py")));
         assert!(!rested(&format!("{}\n{wait}", run("std/hunt.py"))));
         assert!(!rested("I wait."));

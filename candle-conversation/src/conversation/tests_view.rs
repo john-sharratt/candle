@@ -347,7 +347,11 @@ fn what_stays_is_sealed_once() {
         &mut ann,
         &[fill("missions", vec![says("guard:", "the gate"), hunt()])],
     );
-    assert_eq!(bench.spots_sealed(), ["view/missions/0"], "the new one alone");
+    assert_eq!(
+        bench.spots_sealed(),
+        ["view/missions/0"],
+        "the new one alone"
+    );
     let mut stand = BLANKS;
     stand[1].1 = "guard: the gate";
     stand[2].1 = "hunt: the wolves";

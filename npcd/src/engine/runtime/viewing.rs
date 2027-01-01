@@ -43,7 +43,9 @@ impl Runtime {
         if !quiet || news.presses() {
             news.ended.clear();
         }
-        let happened = news.happened(now_ms()).map(|text| EventKind::Description { text });
+        let happened = news
+            .happened(now_ms())
+            .map(|text| EventKind::Description { text });
         let chapters = news.chapters().map(|text| EventKind::Nudge { text });
         for kind in happened.into_iter().chain(chapters) {
             let seq = self.scheduler.next_seq();

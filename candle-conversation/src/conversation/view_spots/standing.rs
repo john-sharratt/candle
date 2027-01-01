@@ -131,7 +131,10 @@ fn record(shared: &SharedSubstrate, key: String, chapters: &Chapters) {
 
 /// `spots` with no empty ones at its end, which say nothing.
 fn trimmed(spots: &[Option<SpotText>]) -> Wanted {
-    let n = spots.iter().rposition(Option::is_some).map_or(0, |at| at + 1);
+    let n = spots
+        .iter()
+        .rposition(Option::is_some)
+        .map_or(0, |at| at + 1);
     spots[..n].to_vec()
 }
 
@@ -355,7 +358,12 @@ impl ViewSpots {
             standing.coming = false;
             supersede(&coming, &standing.reads);
             let again = Some(Instant::now() + TRY_AGAIN_AFTER);
-            standing.refuse(&place, wanted, again, &format!("its seal did not start: {e}"));
+            standing.refuse(
+                &place,
+                wanted,
+                again,
+                &format!("its seal did not start: {e}"),
+            );
         }
     }
 }

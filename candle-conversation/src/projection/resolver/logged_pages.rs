@@ -50,7 +50,9 @@ impl Conversation {
         }
         match self.read_index_page(stream) {
             Ok(Some(read)) => {
-                let _ = page.0.set(Arc::new(StoredPages::new(read.bytes().to_vec())));
+                let _ = page
+                    .0
+                    .set(Arc::new(StoredPages::new(read.bytes().to_vec())));
             }
             Ok(None) => {}
             Err(e) => tracing::warn!(

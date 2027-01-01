@@ -44,7 +44,11 @@ fn timeless(answer: &str) -> String {
 impl Repeats {
     /// Keep the note `text`, or say how many in a row now say what stands already.
     pub fn note(&mut self, text: &str) -> Option<u32> {
-        if self.notes.iter().any(|had| had.trim() == text.trim() || alike(had, text)) {
+        if self
+            .notes
+            .iter()
+            .any(|had| had.trim() == text.trim() || alike(had, text))
+        {
             self.unwritten += 1;
             return Some(self.unwritten);
         }
@@ -95,15 +99,30 @@ mod tests {
         let report = "Report: count and guard both running. Offers sent to Ann, Ben and Cleo. \
                       The shelf is won. All automated.";
         assert_eq!(r.note(report), None);
-        assert_eq!(r.note("Sorting breaks on an empty shelf, so I mend that before I sort."), None);
-        let again = report.replace("Report:", "Final report:").replace("All automated.", "");
+        assert_eq!(
+            r.note("Sorting breaks on an empty shelf, so I mend that before I sort."),
+            None
+        );
+        let again = report
+            .replace("Report:", "Final report:")
+            .replace("All automated.", "");
         assert_eq!(r.note(&again), Some(1));
         assert_eq!(r.note(report), Some(2));
-        assert_eq!(r.note("Ann said yes: we share the big shelf from Friday on."), None);
-        assert_eq!(r.note("Ben wants nothing to do with us while Ann is here."), None);
+        assert_eq!(
+            r.note("Ann said yes: we share the big shelf from Friday on."),
+            None
+        );
+        assert_eq!(
+            r.note("Ben wants nothing to do with us while Ann is here."),
+            None
+        );
         assert_eq!(r.note("Cleo is silent."), None);
         assert_eq!(r.note(report), None, "three others have been written since");
-        assert_eq!(r.note("Cleo is silent."), Some(1), "a short one is the same word for word");
+        assert_eq!(
+            r.note("Cleo is silent."),
+            Some(1),
+            "a short one is the same word for word"
+        );
     }
 
     /// **The same calls with the same answers three times in a row are a loop.** Another
@@ -115,12 +134,24 @@ mod tests {
         assert_eq!(r.turned("run count", &ended(4, "212"), true), None);
         assert_eq!(r.turned("run count", &ended(5, "212"), false), None);
         assert_eq!(r.turned("run count", &ended(61, "212"), false), Some(3));
-        assert_eq!(r.turned("run count", &ended(4, "212"), false), None, "it begins anew");
+        assert_eq!(
+            r.turned("run count", &ended(4, "212"), false),
+            None,
+            "it begins anew"
+        );
 
         assert_eq!(r.turned("run count", &ended(4, "212"), false), None);
-        assert_eq!(r.turned("run count", &ended(4, "213"), false), None, "it counted more");
+        assert_eq!(
+            r.turned("run count", &ended(4, "213"), false),
+            None,
+            "it counted more"
+        );
         assert_eq!(r.turned("run count", &ended(4, "213"), false), None);
-        assert_eq!(r.turned("run count", &ended(4, "213"), true), None, "something was new");
+        assert_eq!(
+            r.turned("run count", &ended(4, "213"), true),
+            None,
+            "something was new"
+        );
         assert_eq!(r.turned("run count", &ended(4, "213"), false), None);
         r.broken();
         assert_eq!(r.turned("run count", &ended(4, "213"), false), None);
@@ -131,10 +162,23 @@ mod tests {
     fn reading_what_stands_is_a_loop() {
         let mut r = Repeats::default();
         let stands = |lines: &str| format!("{STANDING}: std/count, {lines}.");
-        assert_eq!(r.turned("read", "std/count, lines 1 to 1 of 1:\none", false), None);
-        assert_eq!(r.turned("read 1", &stands("lines 1 to 9 of 99"), false), None);
-        assert_eq!(r.turned("read 2", &stands("lines 2 to 9 of 99"), false), None);
-        let both = format!("{}\n{}", stands("lines 3 to 9 of 99"), stands("lines 1 to 2 of 2"));
+        assert_eq!(
+            r.turned("read", "std/count, lines 1 to 1 of 1:\none", false),
+            None
+        );
+        assert_eq!(
+            r.turned("read 1", &stands("lines 1 to 9 of 99"), false),
+            None
+        );
+        assert_eq!(
+            r.turned("read 2", &stands("lines 2 to 9 of 99"), false),
+            None
+        );
+        let both = format!(
+            "{}\n{}",
+            stands("lines 3 to 9 of 99"),
+            stands("lines 1 to 2 of 2")
+        );
         assert_eq!(r.turned("read 3, read 4", &both, false), Some(3));
     }
 }

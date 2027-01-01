@@ -18,7 +18,11 @@ pub fn listed(path: &str, entries: &[Entry]) -> String {
         };
     }
     let mut lines: Vec<String> = entries.iter().take(LISTED).map(entry).collect();
-    left_out(&mut lines, entries.len().saturating_sub(LISTED) as u64, "list a folder of it");
+    left_out(
+        &mut lines,
+        entries.len().saturating_sub(LISTED) as u64,
+        "list a folder of it",
+    );
     unmarked(&lines.join("\n"))
 }
 
@@ -35,7 +39,9 @@ fn entry(e: &Entry) -> String {
 
 fn about(about: Option<&str>) -> String {
     let about = about.map(str::trim).filter(|a| !a.is_empty());
-    about.map(|a| format!(": {}", a.replace('\n', " "))).unwrap_or_default()
+    about
+        .map(|a| format!(": {}", a.replace('\n', " ")))
+        .unwrap_or_default()
 }
 
 fn sized(bytes: u64) -> String {
@@ -86,7 +92,10 @@ impl Piece {
     }
 
     fn head(&self) -> String {
-        format!("{}, lines {} to {} of {}", self.path, self.from, self.last, self.of)
+        format!(
+            "{}, lines {} to {} of {}",
+            self.path, self.from, self.last, self.of
+        )
     }
 
     /// The lines themselves.
@@ -137,7 +146,10 @@ pub fn saved(path: &str, s: &Saved) -> String {
     let mut told = format!("Saved {path}. This is wrong with it:");
     for f in faults {
         let at = f.line.map(|n| format!("line {n}: ")).unwrap_or_default();
-        told.push_str(&format!("\n  {at}{}", f.text.trim_end().replace('\n', "\n  ")));
+        told.push_str(&format!(
+            "\n  {at}{}",
+            f.text.trim_end().replace('\n', "\n  ")
+        ));
     }
     unmarked(&told)
 }
@@ -183,7 +195,11 @@ mod tests {
     #[test]
     fn a_reading_says_which_lines_it_is() {
         let of = |text: &str, from| {
-            let read = Read { text: text.into(), version: "1".into(), lines: 9 };
+            let read = Read {
+                text: text.into(),
+                version: "1".into(),
+                lines: 9,
+            };
             Piece::of("mine/both", from, &read).map_or_else(|none| none, |piece| piece.told())
         };
         assert_eq!(of("a\n  b\n", 4), "mine/both, lines 4 to 5 of 9:\na\n  b");
@@ -194,7 +210,8 @@ mod tests {
     /// What was left out is counted, and said how to come by.
     #[test]
     fn what_is_left_out_is_counted() {
-        let lines = from_value(json!({"lines": [{"path": "a", "line": 3, "text": "x"}], "more": 7}));
+        let lines =
+            from_value(json!({"lines": [{"path": "a", "line": 3, "text": "x"}], "more": 7}));
         let told = found("x", &lines.unwrap());
         assert!(told.starts_with("a:3: x\nand 7 more: "), "{told}");
         let files = from_value(json!({"files": [{"path": "a", "about": "sorts"}]})).unwrap();

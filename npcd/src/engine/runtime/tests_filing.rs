@@ -29,10 +29,14 @@ mod tests {
         asked.lock().unwrap().push((what.clone(), fields));
         Json(match (of.as_str(), what.as_str()) {
             ("jobs", _) => json!({"jobs": []}),
-            _ if path.starts_with("std/") && ["write", "edit", "delete"].contains(&what.as_str()) => {
+            _ if path.starts_with("std/")
+                && ["write", "edit", "delete"].contains(&what.as_str()) =>
+            {
                 json!({"refused": "std is not yours to write."})
             }
-            (_, "list") => json!({"entries": [{"path": "std/count", "size": 10, "writable": false, "about": "counts"}]}),
+            (_, "list") => {
+                json!({"entries": [{"path": "std/count", "size": 10, "writable": false, "about": "counts"}]})
+            }
             (_, "read") => json!({"text": "one\ntwo\n", "version": "4", "lines": 2}),
             (_, "grep") => json!({"lines": [{"path": "std/count", "line": 3, "text": "--shelf"}]}),
             (_, "search") => json!({"files": [{"path": "std/count", "about": "counts"}]}),
@@ -53,7 +57,8 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
         let rt = vaulted();
         embody(&rt, NPC, "b", "green-room");
-        rt.views.follow([(WORLD, &json!({"attached": base, "workspace": true}))]);
+        rt.views
+            .follow([(WORLD, &json!({"attached": base, "workspace": true}))]);
         rt.hear_of_jobs(NPC).await;
         asked.lock().unwrap().clear();
         (rt, asked)
@@ -157,7 +162,11 @@ mod tests {
         let refused = did(&rt, "file_write", args).await;
         assert!(!refused.landed);
         assert_eq!(refused.answer, "std is not yours to write.");
-        assert!(refused.feed.starts_with("file_write — std/count "), "{}", refused.feed);
+        assert!(
+            refused.feed.starts_with("file_write — std/count "),
+            "{}",
+            refused.feed
+        );
         assert!(!refused.feed.contains("mine now"));
     }
 
@@ -178,10 +187,18 @@ mod tests {
         };
         assert_eq!(
             fields("file_edit"),
-            own(&[("path", true), ("old", true), ("text", true), ("all", false)])
+            own(&[
+                ("path", true),
+                ("old", true),
+                ("text", true),
+                ("all", false)
+            ])
         );
         assert_eq!(fields("file_list"), own(&[("path", false)]));
-        assert_eq!(fields("file_read"), own(&[("path", true), ("lines", false)]));
+        assert_eq!(
+            fields("file_read"),
+            own(&[("path", true), ("lines", false)])
+        );
         let write = specs.iter().find(|s| s.name == "file_write").unwrap();
         let content = write.params.iter().find(|p| p.name == "content").unwrap();
         assert_eq!(content.ty, ParamType::String);

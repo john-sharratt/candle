@@ -423,12 +423,7 @@ impl Runtime {
     /// `line` is `None` when nothing came — a reflection's channel closed without
     /// an answer, as it never started or died before one — and the world's own line,
     /// already in the owed slot, is what the character reads.
-    pub(super) async fn settle_owed(
-        &self,
-        npc_id: u64,
-        mut owed: Owed,
-        line: Option<String>,
-    ) {
+    pub(super) async fn settle_owed(&self, npc_id: u64, mut owed: Owed, line: Option<String>) {
         if let (Some(line), Some(answer)) = (line.as_ref(), owed.answers.get_mut(owed.slot)) {
             *answer = line.clone();
         }

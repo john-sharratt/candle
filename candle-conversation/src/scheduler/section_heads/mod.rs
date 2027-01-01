@@ -29,8 +29,8 @@
 
 pub(super) mod build;
 pub(super) mod chain;
-pub(super) mod overlay;
 mod knots;
+pub(super) mod overlay;
 mod prefill;
 mod ride;
 pub(super) mod runs;

@@ -117,15 +117,36 @@ mod tests {
     fn what_woke_it_says_how_hard_it_thinks() {
         let goes_on = "still running: count";
         let idle = "Your shelf is free.";
-        assert_eq!(end("stopped", &["the door opened"], true), Deliberation::None);
+        assert_eq!(
+            end("stopped", &["the door opened"], true),
+            Deliberation::None
+        );
         let over = "the time is up";
-        assert_eq!(end("done", &[over, goes_on, idle], true), Deliberation::Quick);
-        assert_eq!(end("done", &[over, "nothing else runs", idle], true), Deliberation::Quick);
-        assert_eq!(end("done", &["the time is up", goes_on], true), Deliberation::None);
-        assert_eq!(end("done", &["the door opened", goes_on], true), Deliberation::Balanced);
-        assert_eq!(end("done", &["count calls: FIRE: shelf 4"], true), Deliberation::Quick);
+        assert_eq!(
+            end("done", &[over, goes_on, idle], true),
+            Deliberation::Quick
+        );
+        assert_eq!(
+            end("done", &[over, "nothing else runs", idle], true),
+            Deliberation::Quick
+        );
+        assert_eq!(
+            end("done", &["the time is up", goes_on], true),
+            Deliberation::None
+        );
+        assert_eq!(
+            end("done", &["the door opened", goes_on], true),
+            Deliberation::Balanced
+        );
+        assert_eq!(
+            end("done", &["count calls: FIRE: shelf 4"], true),
+            Deliberation::Quick
+        );
         assert_eq!(end("panic", &["FIRE: shelf 4"], false), Deliberation::Quick);
-        assert_eq!(end("panic", &["no more room"], false), Deliberation::Balanced);
+        assert_eq!(
+            end("panic", &["no more room"], false),
+            Deliberation::Balanced
+        );
         assert_eq!(end("error", &[], false), Deliberation::Balanced);
         assert_eq!(end("done", &["counted 9"], false), Deliberation::Quick);
     }
@@ -135,17 +156,30 @@ mod tests {
     #[test]
     fn what_reached_it_weighs_too() {
         let event = |kind| Event::new(1, 0, Salience::NORMAL, kind);
-        let happened = event(EventKind::Description { text: "rain".into() });
-        let due = event(EventKind::Nudge { text: "count".into() });
+        let happened = event(EventKind::Description {
+            text: "rain".into(),
+        });
+        let due = event(EventKind::Nudge {
+            text: "count".into(),
+        });
         let spoken = event(EventKind::Speech {
             speaker: "Ann".into(),
             text: "come".into(),
             to: Addressed::You,
         });
         assert_eq!(Weight::of_events(&[]), None);
-        assert_eq!(Weight::of_events(&[happened.clone()]), Some(Weight::Something));
-        assert_eq!(Weight::of_events(&[happened.clone(), due]), Some(Weight::Decision));
-        assert_eq!(Weight::of_events(&[spoken, happened]), Some(Weight::Decision));
+        assert_eq!(
+            Weight::of_events(&[happened.clone()]),
+            Some(Weight::Something)
+        );
+        assert_eq!(
+            Weight::of_events(&[happened.clone(), due]),
+            Some(Weight::Decision)
+        );
+        assert_eq!(
+            Weight::of_events(&[spoken, happened]),
+            Some(Weight::Decision)
+        );
     }
 
     /// Words that are no lists are an error, and none are none.

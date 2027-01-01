@@ -88,7 +88,9 @@ impl Said {
                 continue;
             };
             let spots = from_value(spots).map_err(|e| {
-                Away::Refused(format!("what it says of `{name}` is not what was asked for: {e}"))
+                Away::Refused(format!(
+                    "what it says of `{name}` is not what was asked for: {e}"
+                ))
             })?;
             answer.insert(name.to_string(), spots);
         }
@@ -157,11 +159,7 @@ impl AttachedWorld {
     }
 
     /// Ask it what stands before a character, at `path` ([`local_path`]).
-    pub async fn perceive(
-        &self,
-        path: &str,
-        asking: &Asking<'_>,
-    ) -> Result<(Answer, News), Away> {
+    pub async fn perceive(&self, path: &str, asking: &Asking<'_>) -> Result<(Answer, News), Away> {
         let said: Said = self.ask(path, asking, Duration::ZERO).await?;
         said.of(asking)
     }

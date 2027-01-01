@@ -32,19 +32,9 @@ pub fn api(roles: Roles) -> Api<Arc<Authored>> {
         // a draft of their own until they publish it (§10.3). Its reads are
         // mirrored by shape when a new build certifies: each member reads its
         // own checkout of the mind, which may stand at another commit.
-        .route(
-            "/v1/world",
-            Role::User,
-            Dispatch::Any,
-            get(list_worlds),
-        )
+        .route("/v1/world", Role::User, Dispatch::Any, get(list_worlds))
         .mirror(Mirror::Shape)
-        .route(
-            "/v1/world/:wid",
-            Role::User,
-            Dispatch::Any,
-            get(get_world),
-        )
+        .route("/v1/world/:wid", Role::User, Dispatch::Any, get(get_world))
         .mirror(Mirror::Shape)
         // The response and mood libraries, read from the mind. This used to
         // fall through to the fixture, which answered with six invented

@@ -28,10 +28,10 @@ pub mod remembered;
 #[cfg(test)]
 mod tests;
 
-pub use attached::{AttachedWorld, Away};
 use attached::{local_path, Asking};
-pub use kept::Spot;
+pub use attached::{AttachedWorld, Away};
 use kept::Kept;
+pub use kept::Spot;
 use news::{News, Told};
 
 use crate::engine::workspace::weight::WakeWords;
@@ -187,13 +187,17 @@ impl Views {
     /// The program `world` is, when its file says that it has a workspace.
     pub fn workspace(&self, world: &str) -> Option<Arc<AttachedWorld>> {
         let has = self.workspaces.read().expect("workspaces lock");
-        has.contains_key(world).then(|| self.attached(world)).flatten()
+        has.contains_key(world)
+            .then(|| self.attached(world))
+            .flatten()
     }
 
     /// The words `world`'s programs wake a character by.
     pub fn wake_words(&self, world: &str) -> Arc<WakeWords> {
         let has = self.workspaces.read().expect("workspaces lock");
-        has.get(world).map(|p| Arc::clone(&p.words)).unwrap_or_default()
+        has.get(world)
+            .map(|p| Arc::clone(&p.words))
+            .unwrap_or_default()
     }
 
     /// The command a character of `world` rests by, where its file says one.
@@ -229,13 +233,7 @@ impl Views {
         told.was_told(news);
     }
 
-    async fn ask(
-        &self,
-        npc_id: u64,
-        world: &str,
-        slots: &[Slot],
-        listens: bool,
-    ) -> Option<Seen> {
+    async fn ask(&self, npc_id: u64, world: &str, slots: &[Slot], listens: bool) -> Option<Seen> {
         let attached = self.attached(world).filter(|_| !slots.is_empty())?;
         let key = (world.to_string(), npc_id);
         let had = {
@@ -330,10 +328,7 @@ impl Views {
             stale,
             news,
         };
-        self.kept
-            .lock()
-            .expect("kept views lock")
-            .insert(key, now);
+        self.kept.lock().expect("kept views lock").insert(key, now);
         Some(seen)
     }
 

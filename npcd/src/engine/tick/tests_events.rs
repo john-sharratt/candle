@@ -654,7 +654,12 @@ pub(super) mod tests {
         };
         let soon = || s.is_due(1, s.now_ms());
         fail("no pages");
-        s.deliver(1, 0, Salience::NORMAL, speech(Addressed::Other { who: "Ben".into() }));
+        s.deliver(
+            1,
+            0,
+            Salience::NORMAL,
+            speech(Addressed::Other { who: "Ben".into() }),
+        );
         assert!(!soon());
         s.deliver(1, 0, Salience::NORMAL, speech(Addressed::You));
         assert!(soon(), "it was spoken to");

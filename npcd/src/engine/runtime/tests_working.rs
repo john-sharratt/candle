@@ -82,11 +82,20 @@ mod tests {
         At(what): At<String>,
         Json(asked): Json<Value>,
     ) -> Json<Value> {
-        world.asked.lock().unwrap().push((what.clone(), asked.clone()));
+        world
+            .asked
+            .lock()
+            .unwrap()
+            .push((what.clone(), asked.clone()));
         let job = asked["job"].as_str().unwrap_or_default().to_string();
         Json(match what.as_str() {
             "start" => {
-                let name = asked["command"].as_str().unwrap().split(' ').next().unwrap();
+                let name = asked["command"]
+                    .as_str()
+                    .unwrap()
+                    .split(' ')
+                    .next()
+                    .unwrap();
                 if name == "nothing" {
                     return Json(json!({"refused": "There is no program `nothing`."}));
                 }
@@ -96,7 +105,12 @@ mod tests {
                 json!({"job": name, "waits": name == "wait"})
             }
             "wait" => {
-                let names: Vec<&str> = asked["jobs"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+                let names: Vec<&str> = asked["jobs"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect();
                 let most = match world.hasty.load(Ordering::Relaxed) {
                     true => Duration::ZERO,
                     false => Duration::from_secs(asked["most_s"].as_u64().unwrap()),
@@ -181,11 +195,17 @@ mod tests {
         rt.assign_work(&hosted);
         assert!(!hosted.sim(|s| s.missions.is_on_mission(&body)));
         assert_eq!(rt.nudge_for(NPC).as_deref(), Some(GO_ON));
-        rt.scheduler
-            .deliver(NPC, 0, Salience::NORMAL, EventKind::Nudge { text: GO_ON.into() });
+        rt.scheduler.deliver(
+            NPC,
+            0,
+            Salience::NORMAL,
+            EventKind::Nudge { text: GO_ON.into() },
+        );
         assert!(rt.scheduler.begin_tick(NPC).is_some(), "it takes its turn");
 
-        let talk = ActSource::Talk { party: "u_ann".into() };
+        let talk = ActSource::Talk {
+            party: "u_ann".into(),
+        };
         for source in [ActSource::Mind, talk] {
             let specs = specs_within(Mode::Physical, &rt.within_for(NPC, &source));
             let of_the_table: Vec<String> = specs
@@ -198,7 +218,10 @@ mod tests {
 
         rt.views.follow([(WORLD, &json!({}))]);
         rt.follow_rest(&hosted);
-        assert!(rt.scheduler.is_resting(NPC), "its work is the table's again");
+        assert!(
+            rt.scheduler.is_resting(NPC),
+            "its work is the table's again"
+        );
     }
 
     /// **The end of a job calls the character**, those that end close together as one,
@@ -211,7 +234,10 @@ mod tests {
         assert_eq!(started.answer, "Started in the background as `count`.");
         run(&rt, "sort", true).await;
         run(&rt, "watch", true).await;
-        assert_eq!(world.asked("start")[0], json!({"for": "7", "command": "count --shelf 4"}));
+        assert_eq!(
+            world.asked("start")[0],
+            json!({"for": "7", "command": "count --shelf 4"})
+        );
 
         let waiting = tokio::spawn({
             let rt = Arc::clone(&rt);
@@ -221,7 +247,10 @@ mod tests {
         world.end("count", "panic", &["the shelf is gone"]);
         tokio::time::sleep(Duration::from_millis(100)).await;
         world.end("sort", "done", &[]);
-        assert!(timeout(SOON, waiting).await.expect("it was called").unwrap());
+        assert!(timeout(SOON, waiting)
+            .await
+            .expect("it was called")
+            .unwrap());
         assert_eq!(
             rt.take_ends(NPC).unwrap(),
             "count PANIC after 5s\n  the shelf is gone\nsort done after 5s\nstill running: watch"
@@ -243,7 +272,10 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(world.asked("wait").len(), 1);
         world.end("count", "done", &[]);
-        assert!(timeout(SOON, waiting).await.expect("it was called").unwrap());
+        assert!(timeout(SOON, waiting)
+            .await
+            .expect("it was called")
+            .unwrap());
         assert_eq!(rt.take_ends(NPC).unwrap(), "count done after 5s");
     }
 
@@ -269,7 +301,9 @@ mod tests {
         let (rt, world) = playing().await;
         let most = Duration::from_millis(200);
         run(&rt, "guard", false).await;
-        let line = timeout(SOON, rt.wait_in_front_for(NPC, most)).await.unwrap();
+        let line = timeout(SOON, rt.wait_in_front_for(NPC, most))
+            .await
+            .unwrap();
         assert_eq!(
             line.unwrap(),
             "guard has run for 0s and goes on in the background. You are called when it ends."
@@ -281,7 +315,9 @@ mod tests {
         let long = timeout(most * 3, rt.wait_in_front_for(NPC, most)).await;
         assert!(long.is_err(), "what waits goes on waiting: {long:?}");
         world.end("wait", "done", &["the time is up"]);
-        let line = timeout(SOON, rt.wait_in_front_for(NPC, most)).await.unwrap();
+        let line = timeout(SOON, rt.wait_in_front_for(NPC, most))
+            .await
+            .unwrap();
         assert!(line.unwrap().ends_with("still running: guard"));
 
         let waiting = tokio::spawn({
@@ -289,7 +325,10 @@ mod tests {
             async move { rt.wait_due_or_ended(NPC).await }
         });
         world.end("guard", "panic", &[]);
-        assert!(timeout(SOON, waiting).await.expect("it was called").unwrap());
+        assert!(timeout(SOON, waiting)
+            .await
+            .expect("it was called")
+            .unwrap());
         assert_eq!(rt.take_ends(NPC).unwrap(), "guard PANIC after 5s");
     }
 
@@ -306,12 +345,17 @@ mod tests {
         assert!(!rt.waits_in_front(NPC));
         for (act, follows) in [
             (front, false),
-            (act("run", json!({"command": "count", "background": true})), true),
+            (
+                act("run", json!({"command": "count", "background": true})),
+                true,
+            ),
             (act("stop", json!({"job": "count"})), true),
         ] {
             assert_eq!(rt.behind(NPC, &act, follows), None, "{act:?}");
         }
-        let stopped = rt.perform(NPC, &act("stop", json!({"job": "count"})), None).await;
+        let stopped = rt
+            .perform(NPC, &act("stop", json!({"job": "count"})), None)
+            .await;
         assert!(stopped.recorded.landed);
         run(&rt, "wait", false).await;
         assert!(rt.waits_in_front(NPC));
@@ -328,7 +372,8 @@ mod tests {
         let had = rt.scheduler.inbox_depth(NPC).unwrap();
         rt.standing_task(NPC);
         assert_eq!(rt.scheduler.inbox_depth(NPC), Some(had));
-        rt.perform(NPC, &act("stop", json!({"job": "wait"})), None).await;
+        rt.perform(NPC, &act("stop", json!({"job": "wait"})), None)
+            .await;
         rt.standing_task(NPC);
         assert_eq!(rt.scheduler.inbox_depth(NPC), Some(had + 1));
     }
@@ -345,7 +390,8 @@ mod tests {
         };
         let began = IDLE_AFTER_MS * 2;
         assert!(rt.standing.begin_turn(NPC));
-        rt.scheduler.tick(NPC, 0, began, |_, _| vec!["write".into()]);
+        rt.scheduler
+            .tick(NPC, 0, began, |_, _| vec!["write".into()]);
         let ended = began + IDLE_AFTER_MS * 2;
         assert!(!asked_at(ended), "it was in its turn");
         rt.standing.end_turn(NPC);
@@ -370,7 +416,10 @@ mod tests {
         rt.views.follow([(WORLD, &file)]);
         let said = rt.rest(NPC, Why::Done).await.unwrap();
         assert!(said.contains("rested with `wait --most 2h`"), "{said}");
-        assert_eq!(world.asked("start")[0], json!({"for": "7", "command": "wait --most 2h"}));
+        assert_eq!(
+            world.asked("start")[0],
+            json!({"for": "7", "command": "wait --most 2h"})
+        );
         assert!(rt.rests_in_front(NPC));
         let front = Front {
             owed: Owed {
@@ -394,19 +443,27 @@ mod tests {
             .window_of(NPC, |w| w.turns().last().unwrap().text.clone())
             .unwrap();
         assert!(told.contains("You had nothing more to do"), "{told}");
-        assert!(told.ends_with("wait done after 5s\n  the time is up"), "{told}");
+        assert!(
+            told.ends_with("wait done after 5s\n  the time is up"),
+            "{told}"
+        );
     }
 
     /// **A note that stands in the journal is not written again**, and says so.
     #[tokio::test]
     async fn a_note_is_taken_once() {
         let (rt, _world) = playing().await;
-        let note = act("journal_note", json!({"text": "The shelf is won, and all runs by itself."}));
+        let note = act(
+            "journal_note",
+            json!({"text": "The shelf is won, and all runs by itself."}),
+        );
         let first = rt.perform(NPC, &note, None).await.recorded;
         assert!(first.landed);
         let again = rt.perform(NPC, &note, None).await.recorded;
         assert!(!again.landed);
-        assert!(again.answer.starts_with("That stands in your journal already"));
+        assert!(again
+            .answer
+            .starts_with("That stands in your journal already"));
         assert!(!again.feed.contains("The shelf is won"), "{}", again.feed);
     }
 
@@ -421,7 +478,10 @@ mod tests {
         assert!(is_done(&[], took));
         assert!(is_done(&[note()], took));
         assert!(is_done(&[run(), note()], took));
-        assert!(!is_done(&[run(), note()], |at| at != 0), "why it did not start is to be read");
+        assert!(
+            !is_done(&[run(), note()], |at| at != 0),
+            "why it did not start is to be read"
+        );
         assert!(!is_done(&[read(), note()], took));
         assert!(!is_done(&[note(), run()], took));
     }
@@ -463,7 +523,10 @@ mod tests {
         speak(&rt);
         let line = timeout(SOON, rt.wait_in_front(NPC)).await.unwrap().unwrap();
         assert!(line.contains("count goes on in the background."), "{line}");
-        assert!(line.ends_with("still running: count") || !line.contains("PANIC"), "{line}");
+        assert!(
+            line.ends_with("still running: count") || !line.contains("PANIC"),
+            "{line}"
+        );
         assert_eq!(rt.job_names(NPC).unwrap().running, ["count"]);
     }
 
@@ -528,7 +591,8 @@ mod tests {
         };
         let prelude = compile_think_tree(ThinkMode::Balanced, &think);
         let env = past_marker(ToolCallEnvelope::qwen35());
-        let call = "\n<function=run>\n<parameter=command>\ncount\n</parameter>\n</function>\n</tool_call>";
+        let call =
+            "\n<function=run>\n<parameter=command>\ncount\n</parameter>\n</function>\n</tool_call>";
         // Without thinking, the turn's prefill ends on the first call's marker.
         // With it, the `</think>` it draws is dropped and the grammar writes its own.
         let thought = format!("\nTwo at once.</think></think>{INTO_THE_CALL}");
@@ -536,7 +600,10 @@ mod tests {
             let spec =
                 compile_action_loop(&specs, &env, ACTS_PER_TURN, "<|im_end|>", prelude).unwrap();
             let may = |calls: usize| {
-                let text = format!("{before}{}<|im_end|>", vec![call; calls].join("\n<tool_call>"));
+                let text = format!(
+                    "{before}{}<|im_end|>",
+                    vec![call; calls].join("\n<tool_call>")
+                );
                 may_write(compile(&spec, &v).unwrap(), &v, &text)
             };
             for calls in 1..=ACTS_PER_TURN {
@@ -585,7 +652,8 @@ mod tests {
             let within = rt.within(NPC);
             let specs = specs_within(Mode::Physical, &within);
             let env = ToolCallEnvelope::qwen35();
-            let spec = compile_action_loop(&specs, &env, ACTS_PER_TURN, "<|im_end|>", None).unwrap();
+            let spec =
+                compile_action_loop(&specs, &env, ACTS_PER_TURN, "<|im_end|>", None).unwrap();
             compile(&spec, &TestVocab::new()).unwrap();
             specs.into_iter().map(|s| s.name).collect()
         };
@@ -611,14 +679,21 @@ mod tests {
         let all = ["run", "stop", "output"].map(String::from);
         assert_eq!(own(&rt), BTreeSet::from(all));
         let jobs = rt.job_names(NPC).unwrap();
-        assert_eq!((jobs.running, jobs.known), (vec!["count".into()], vec!["count".into(), "sort".into()]));
+        assert_eq!(
+            (jobs.running, jobs.known),
+            (vec!["count".into()], vec!["count".into(), "sort".into()])
+        );
         let listed = rt.jobs_listed(NPC).unwrap();
         assert!(listed.starts_with("- count: running"), "{listed}");
 
-        let read = rt.perform(NPC, &act("output", json!({"job": "sort"})), None).await;
+        let read = rt
+            .perform(NPC, &act("output", json!({"job": "sort"})), None)
+            .await;
         assert_eq!(read.recorded.answer, "sort, lines 1 to 1 of 1:\none");
         assert_eq!(world.asked("output")[0]["lines"], 40);
-        let stopped = rt.perform(NPC, &act("stop", json!({"job": "count"})), None).await;
+        let stopped = rt
+            .perform(NPC, &act("stop", json!({"job": "count"})), None)
+            .await;
         assert_eq!(stopped.recorded.answer, "count stopped after 5s");
         assert!(rt.job_names(NPC).unwrap().running.is_empty());
     }

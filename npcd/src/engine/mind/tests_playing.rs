@@ -151,7 +151,10 @@ fn an_ordinary_characters_reading_is_the_same_with_and_without_the_layer() {
     assert_eq!(home, (with.layer, with.group));
     for target in [home, with.talk.expect("the bundled schema has one")] {
         let (before, after) = (read(&without, target), read(&with, target));
-        assert!(!turns(&before, target.1).is_empty(), "nothing was read to compare");
+        assert!(
+            !turns(&before, target.1).is_empty(),
+            "nothing was read to compare"
+        );
         assert_eq!(format!("{before:?}"), format!("{after:?}"));
     }
 }
@@ -203,5 +206,7 @@ fn a_layer_that_does_not_select_by_birth_is_not_lived_on() {
     let p = projected(&other);
     assert_eq!(p.playing, None);
     let groups = p.builder.schema().layers.iter().flat_map(|l| &l.groups);
-    assert!(!groups.into_iter().any(|g| matches!(g.selection, SelectionRule::Birth { .. })));
+    assert!(!groups
+        .into_iter()
+        .any(|g| matches!(g.selection, SelectionRule::Birth { .. })));
 }

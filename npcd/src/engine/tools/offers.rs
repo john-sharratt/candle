@@ -317,7 +317,11 @@ pub(super) fn live_values(choice: Choices, within: &Within) -> Vec<String> {
 
 /// Some of the jobs of this character's workspace, none for a character with none.
 fn of_jobs(within: &Within, which: fn(&JobNames) -> &Vec<String>) -> Vec<String> {
-    within.workspace.as_ref().map(|j| which(j).clone()).unwrap_or_default()
+    within
+        .workspace
+        .as_ref()
+        .map(|j| which(j).clone())
+        .unwrap_or_default()
 }
 
 /// Whether this parameter is world-enumerated and the world has nothing to

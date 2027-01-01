@@ -111,7 +111,10 @@ pub fn specs_ordered() -> Vec<ToolSpec> {
 /// (`docs/world_workspace.md` §3): they come first, and of the catalog it keeps what is
 /// its own self's ([`beside_a_workspace`]).
 pub fn specs_within(mode: Mode, within: &Within) -> Vec<ToolSpec> {
-    let workspace = within.workspace.as_ref().map(|_| workspace_acts::WORKSPACE_ACTS);
+    let workspace = within
+        .workspace
+        .as_ref()
+        .map(|_| workspace_acts::WORKSPACE_ACTS);
     workspace
         .unwrap_or_default()
         .iter()

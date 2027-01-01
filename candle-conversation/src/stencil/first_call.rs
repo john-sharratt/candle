@@ -78,7 +78,8 @@ fn openings(
             StencilNode::End => {}
             StencilNode::Branch { trie } => {
                 let arms = trie.arms();
-                let names = |a: &Vec<TokenId>| decode(a).is_some_and(|t| arm_name(t.as_bytes()) == tool);
+                let names =
+                    |a: &Vec<TokenId>| decode(a).is_some_and(|t| arm_name(t.as_bytes()) == tool);
                 match arms.iter().find(|a| names(a)) {
                     Some(arm) => found.push((node, arm.clone())),
                     None => todo.extend(arms.iter().filter_map(|a| trie.target_of(a))),
@@ -125,9 +126,7 @@ mod tests {
         let tools = parse_tools(CATALOG).unwrap();
         let spec = compile_action_loop(&tools, env, 3, "<|im_end|>", Some(&prelude)).unwrap();
         let tree = Arc::new(compile(&spec, &v).unwrap());
-        let first = FirstCall::of(&tree, "note", 200, |t| {
-            String::from_utf8(v.decode(t)).ok()
-        });
+        let first = FirstCall::of(&tree, "note", 200, |t| String::from_utf8(v.decode(t)).ok());
         TurnGrammar::of(tree).opening_on(first.expect("the loop offers `note`"))
     }
 
@@ -158,7 +157,11 @@ mod tests {
                     }
                 }
                 StepMask::Free { .. } => {
-                    let t = if free < thought { b'x' as TokenId } else { CLOSE };
+                    let t = if free < thought {
+                        b'x' as TokenId
+                    } else {
+                        CLOSE
+                    };
                     d.accept(t, &v.token_bytes(t));
                     stack.push((d, text, free + 1));
                 }
@@ -181,8 +184,14 @@ mod tests {
         let calls = |text: &String| text.matches("\"name\": \"").count();
 
         let long = every_turn(&turn, 200);
-        assert!(long.iter().all(|t| opens(t, "note") && calls(t) == 2), "{long:?}");
-        assert!(long.iter().any(|t| t.contains("mode")), "any call follows it");
+        assert!(
+            long.iter().all(|t| opens(t, "note") && calls(t) == 2),
+            "{long:?}"
+        );
+        assert!(
+            long.iter().any(|t| t.contains("mode")),
+            "any call follows it"
+        );
 
         let short = every_turn(&turn, 199);
         assert!(short.iter().any(|t| opens(t, "act")));

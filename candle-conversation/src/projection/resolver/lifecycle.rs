@@ -329,11 +329,7 @@ impl Conversation {
 
     /// End every live section stream this member declared under a name that starts with
     /// `prefix`, except `keep`: what a process that stopped short had yet to release.
-    pub fn end_section_streams_under(
-        &self,
-        prefix: &str,
-        keep: &[StreamId],
-    ) -> candle::Result<()> {
+    pub fn end_section_streams_under(&self, prefix: &str, keep: &[StreamId]) -> candle::Result<()> {
         let stale: Vec<StreamId> = {
             let s = self.read();
             let own = |stream: &StreamId| {

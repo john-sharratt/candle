@@ -197,7 +197,10 @@ pub(super) fn load_mind(
     // What was pushed just before the start is at origin and not in the log yet.
     // A mind pulled by the load itself is origin's as it is.
     if rt.mind_handle.is_present() {
-        p.set_detail(format!("the mind repository `{}`: looking at origin", source.name));
+        p.set_detail(format!(
+            "the mind repository `{}`: looking at origin",
+            source.name
+        ));
         if !repos.origin_seen(ORIGIN_WITHIN, &stopping) && !rt.stopping() {
             tracing::warn!("mind: origin was not reached in time — loading the mind the log holds");
         }
@@ -205,9 +208,7 @@ pub(super) fn load_mind(
     // A repository whole with no such branch — origin was empty — leaves the
     // mind pending, and its first commit is a move like any other.
     let arrived = match repos.store(&source.name) {
-        Some(store) => {
-            mind_store::moved(store.repo(), source, rt.mind_handle.files().as_deref())?
-        }
+        Some(store) => mind_store::moved(store.repo(), source, rt.mind_handle.files().as_deref())?,
         None => None,
     };
     let took_in = arrived.is_some();

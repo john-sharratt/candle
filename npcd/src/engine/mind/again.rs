@@ -172,7 +172,10 @@ impl Minds {
             done_again(&newest.into_iter().map(turned).collect::<Vec<_>>())
         };
         if !again.is_empty() {
-            tracing::info!("{timeline}: {} turn(s) that do the same are folded", again.len());
+            tracing::info!(
+                "{timeline}: {} turn(s) that do the same are folded",
+                again.len()
+            );
             self.substrate.update(|s| s.fold_turns(timeline, &again));
         }
     }
@@ -225,7 +228,11 @@ mod tests {
             turn(3, Some(report), true),
             turn(4, Some(report), false),
             turn(5, Some(report), true),
-            turn(6, Some("Ann said yes, so we share the big shelf from Friday on."), true),
+            turn(
+                6,
+                Some("Ann said yes, so we share the big shelf from Friday on."),
+                true,
+            ),
             turn(7, None, true),
             turn(8, Some(report), true),
         ];
@@ -238,7 +245,10 @@ mod tests {
     #[test]
     fn a_file_read_over_and_over_is_read_once() {
         let text = answers(&["std/count, lines 1 to 2 of 2:\none\ntwo"]);
-        let with_news = compose_narrated(&["std/count, lines 1 to 2 of 2:\none\ntwo".into()], "Ann speaks.");
+        let with_news = compose_narrated(
+            &["std/count, lines 1 to 2 of 2:\none\ntwo".into()],
+            "Ann speaks.",
+        );
         let of = [
             (answers(&["count done after 1s"]), "read"),
             (text.clone(), "read"),
@@ -271,7 +281,8 @@ mod tests {
     #[test]
     fn a_second_rest_for_the_same_is_folded() {
         let text = "std/count, lines 1 to 2 of 2:\none\ntwo";
-        let rest = format!("{LOOPED}, so you rested with `wait`. This ended it:\nwait done after 3m");
+        let rest =
+            format!("{LOOPED}, so you rested with `wait`. This ended it:\nwait done after 3m");
         let (once, rested) = (answers(&[text]), answers(&[&format!("{text}\n{rest}")]));
         let apart = answers(&[text, &rest]);
         assert_eq!(Read::of(&rested), Read::of(&apart));
@@ -306,8 +317,14 @@ mod tests {
         let run = call("run", "command", "std/hunt.py");
         assert_eq!(only_noted(&run, &specs), None);
         assert_eq!(only_noted(&format!("{note}\n{run}"), &specs), None);
-        assert_eq!(calls_in(&format!("<think>\nI run it.\n</think>\n\n{run}\n")), Some(run));
-        assert_eq!(calls_in("<think>\nA <tool_call> then.\n</think>\n\nI wait."), None);
+        assert_eq!(
+            calls_in(&format!("<think>\nI run it.\n</think>\n\n{run}\n")),
+            Some(run)
+        );
+        assert_eq!(
+            calls_in("<think>\nA <tool_call> then.\n</think>\n\nI wait."),
+            None
+        );
 
         let nothing = |read: &str| Read::of(read).is_nothing();
         assert!(nothing(&compose_narrated(&[NOTED.into()], "")));

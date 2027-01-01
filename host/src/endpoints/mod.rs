@@ -134,12 +134,7 @@ fn shared_table(roles: Roles) -> Api<Arc<Shared>> {
         // Where the machine's and the engine's memory went — KV classes,
         // arenas, weights. Counts and sizes only, graded as the telemetry
         // beside it is.
-        .route(
-            "/v1/memory",
-            Role::User,
-            each(),
-            get(telemetry::memory),
-        )
+        .route("/v1/memory", Role::User, each(), get(telemetry::memory))
         .route("/v1/phases", Role::User, each(), get(waves::phases))
         .route(
             "/v1/projections",
@@ -164,12 +159,7 @@ fn shared_table(roles: Roles) -> Api<Arc<Shared>> {
         // The chat page reads the catalog to show what a tool call left out and
         // the defaults it took. It is the map of what the estate can do, so it
         // is for the people who may ask it to.
-        .route(
-            "/v1/tools",
-            Role::User,
-            Dispatch::Any,
-            get(catalog::tools),
-        )
+        .route("/v1/tools", Role::User, Dispatch::Any, get(catalog::tools))
         // By shape: the catalog is the build's own, so a newer build may
         // rightly describe a tool differently.
         .mirror(Mirror::Shape)

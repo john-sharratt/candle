@@ -42,7 +42,10 @@ impl World {
     }
 
     fn says(&self, answer: Value) {
-        self.says.lock().unwrap().push_back((StatusCode::OK, answer));
+        self.says
+            .lock()
+            .unwrap()
+            .push_back((StatusCode::OK, answer));
     }
 
     fn asked(&self) -> Vec<Value> {
@@ -261,7 +264,10 @@ async fn two_characters_read_one_block() {
     let two = views.look(8, "w", &slots()).await.unwrap();
     assert_eq!(one.slots[0], two.slots[0]);
     let asked = world.asked();
-    assert_eq!((&asked[0]["for"], &asked[1]["for"]), (&json!("7"), &json!("8")));
+    assert_eq!(
+        (&asked[0]["for"], &asked[1]["for"]),
+        (&json!("7"), &json!("8"))
+    );
     assert_eq!(asked[1]["have"]["ground"], json!([null, null]));
     // Gone, it is asked about as if for the first time.
     views.forget(7);
@@ -294,7 +300,11 @@ async fn a_world_that_is_not_attached_is_not_asked() {
 fn the_worlds_files_say_which_are_attached() {
     let views = Views::default();
     let named = json!({"attached": "http://127.0.0.1:8095"});
-    let (plain, bad, number) = (json!({}), json!({"attached": "nowhere"}), json!({"attached": 8095}));
+    let (plain, bad, number) = (
+        json!({}),
+        json!({"attached": "nowhere"}),
+        json!({"attached": 8095}),
+    );
     let attached = |views: &Views| ["a", "b", "c", "d"].map(|w| views.fills(w, &slots()));
     views.follow([("a", &named), ("b", &plain), ("c", &bad), ("d", &number)]);
     assert_eq!(attached(&views), [true, false, false, false]);
@@ -310,6 +320,15 @@ fn an_age_is_said_in_one_unit() {
     let says = [0, 1, 59, 60, 3599, 3600, 90_000, 200_000].map(|s| spoken(Duration::from_secs(s)));
     assert_eq!(
         says,
-        ["1 second", "1 second", "59 seconds", "1 minute", "59 minutes", "1 hour", "1 day", "2 days"]
+        [
+            "1 second",
+            "1 second",
+            "59 seconds",
+            "1 minute",
+            "59 minutes",
+            "1 hour",
+            "1 day",
+            "2 days"
+        ]
     );
 }

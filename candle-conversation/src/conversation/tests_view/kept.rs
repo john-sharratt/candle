@@ -143,10 +143,7 @@ fn two_read_the_same_sealed_copy() {
     assert_eq!(sections(&ann), sections(&ben));
     let mut sealed = bench.spots_sealed();
     sealed.sort();
-    assert_eq!(
-        sealed,
-        ["view/kept/w/handbook/0", "view/kept/w/handbook/1"]
-    );
+    assert_eq!(sealed, ["view/kept/w/handbook/0", "view/kept/w/handbook/1"]);
     // Another world's is its own.
     let held = ben.hold_view(&bench.store, "moon", &[], &book).unwrap();
     ben.read_view(held.settled()).unwrap();
@@ -278,5 +275,9 @@ fn a_start_reads_the_old_text_first() {
     bench.show(&mut ann, &new);
     assert_eq!(reads(&ann), now);
     assert!(bench.spots_sealed().is_empty());
-    assert_eq!(named(&bench), 2, "the chapter that was replaced has left the log");
+    assert_eq!(
+        named(&bench),
+        2,
+        "the chapter that was replaced has left the log"
+    );
 }

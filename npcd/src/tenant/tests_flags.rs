@@ -154,12 +154,16 @@ pub(super) mod tests {
     #[test]
     fn the_characters_of_named_worlds_may_run_alone() {
         assert!(parse(&[]).characters_of.is_empty());
-        let flags = parse(&["--no-characters", "--host-worlds", "--characters-of", "moon"]);
+        let flags = parse(&[
+            "--no-characters",
+            "--host-worlds",
+            "--characters-of",
+            "moon",
+        ]);
         assert_eq!(flags.characters_of, ["moon"]);
-        let yaml: NpcdArgs = serde_yaml::from_str(
-            "characters: false\nhost_worlds: true\ncharacters_of: [moon]\n",
-        )
-        .unwrap();
+        let yaml: NpcdArgs =
+            serde_yaml::from_str("characters: false\nhost_worlds: true\ncharacters_of: [moon]\n")
+                .unwrap();
         assert_eq!(yaml, flags);
     }
 

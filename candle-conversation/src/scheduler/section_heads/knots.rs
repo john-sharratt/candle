@@ -152,7 +152,11 @@ impl Scheduler {
     }
 
     /// Spot `section` is retired: its knot goes, and no job reads it any more.
-    pub(in super::super) fn forget_knot(&mut self, conversation: &Conversation, section: SectionId) {
+    pub(in super::super) fn forget_knot(
+        &mut self,
+        conversation: &Conversation,
+        section: SectionId,
+    ) {
         self.view_knots.forget(conversation, section);
         let gone = self
             .head_runs
@@ -266,7 +270,10 @@ mod tests {
         assert!(!s.knots_held(&now[0]));
         assert_eq!(now[0].keys[0], was[0].keys[0]);
         assert_ne!(now[0].keys[1], was[0].keys[1]);
-        assert_ne!(now[0].keys[2], was[0].keys[2], "the same spot, read behind another");
+        assert_ne!(
+            now[0].keys[2], was[0].keys[2],
+            "the same spot, read behind another"
+        );
     }
 
     /// **A layout names the knots it places and no other**: with all of them held it has
@@ -283,9 +290,12 @@ mod tests {
         let both = s.knotted(&conversation, &[1, 2].map(placed));
         hold(&mut s, &both);
         assert!(!s.place_heads(SLOT, &conversation, &[1, 2].map(placed), true));
-        let want: PlacedHeads = [(SectionId::new(1), both[0].keys[0]), (SectionId::new(2), both[0].keys[1])]
-            .into_iter()
-            .collect();
+        let want: PlacedHeads = [
+            (SectionId::new(1), both[0].keys[0]),
+            (SectionId::new(2), both[0].keys[1]),
+        ]
+        .into_iter()
+        .collect();
         assert_eq!(s.heads_of(SLOT), want);
         assert!(!s.heads_wait(), "nothing is read");
 
@@ -309,7 +319,10 @@ mod tests {
                 .set(&conversation, SectionId::new(id), root(7), 2);
         }
         let reads = |s: &Scheduler, ids: &[u32]| {
-            let knots = s.knotted(&conversation, &ids.iter().map(|&i| placed(i)).collect::<Vec<_>>());
+            let knots = s.knotted(
+                &conversation,
+                &ids.iter().map(|&i| placed(i)).collect::<Vec<_>>(),
+            );
             s.head_runs.ride.reads_knots(SLOT, &knots[0])
         };
         let open = |s: &mut Scheduler| {

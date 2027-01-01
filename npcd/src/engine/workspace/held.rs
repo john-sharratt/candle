@@ -167,7 +167,11 @@ impl Held {
             .filter_map(|e| self.wakes.told(&e.job, e.command.as_deref()?))
             .map(|line| format!("\n{line}"))
             .collect();
-        for rest in ended.iter().filter(|e| self.rests.is_rest(e)).collect::<Vec<_>>() {
+        for rest in ended
+            .iter()
+            .filter(|e| self.rests.is_rest(e))
+            .collect::<Vec<_>>()
+        {
             self.rests.over(rest);
             again.extend(self.rests.line().map(|line| format!("\n{line}")));
         }
@@ -177,7 +181,12 @@ impl Held {
             let waited = ended.iter().find(|e| Some(&e.job) == front.as_ref());
             let lines = waited.map(|w| w.lines.as_slice()).unwrap_or_default();
             let read = |j: &&Job| j.runs() && told::told_of(lines, &j.job, Some(&j.command));
-            self.read = self.jobs.iter().filter(read).map(|j| j.job.clone()).collect();
+            self.read = self
+                .jobs
+                .iter()
+                .filter(read)
+                .map(|j| j.job.clone())
+                .collect();
             let mut running = self.running();
             running.retain(|job| !self.read.contains(job));
             return Some(told::ends(&ended, front.as_deref(), &running) + &again);
@@ -233,9 +242,8 @@ mod tests {
     use super::*;
 
     fn jobs(names: &[&str]) -> Vec<Job> {
-        let job = |n: &&str| {
-            from_value(json!({"job": n, "command": n, "state": "running"})).unwrap()
-        };
+        let job =
+            |n: &&str| from_value(json!({"job": n, "command": n, "state": "running"})).unwrap();
         names.iter().map(job).collect()
     }
 
@@ -273,7 +281,10 @@ mod tests {
         let mut held = Held::default();
         let count: Started = from_value(json!({"job": "count"})).unwrap();
         let error = || vec![from_value(json!({"job": "count", "how": "error"})).unwrap()];
-        for told in ["count ERROR after 0s", "no longer calls you when it breaks."] {
+        for told in [
+            "count ERROR after 0s",
+            "no longer calls you when it breaks.",
+        ] {
             held.started(&count, "std/count", 0);
             held.end(error(), now);
             assert_eq!(held.tell_at, Some(now + GATHERED_FOR));
@@ -319,6 +330,9 @@ mod tests {
         let again: Started = from_value(json!({"job": "a"})).unwrap();
         held.started(&again, "a", 0);
         held.end(ended("a"), now);
-        assert_eq!(held.take_ends().unwrap(), "a done after 0s\nstill running: b");
+        assert_eq!(
+            held.take_ends().unwrap(),
+            "a done after 0s\nstill running: b"
+        );
     }
 }

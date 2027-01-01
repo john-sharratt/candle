@@ -109,14 +109,7 @@ pub fn prefix_before_summary(
     let at = summary_points(items)
         .into_iter()
         .find_map(|(at, cids)| cids.contains(&collection).then_some(at))?;
-    Some(prefix_to(
-        items,
-        at,
-        Some(collection),
-        native,
-        &[],
-        &tokens,
-    ))
+    Some(prefix_to(items, at, Some(collection), native, &[], &tokens))
 }
 
 /// `items[..end]` laid down in their slots, then the summary slots standing at
@@ -304,17 +297,21 @@ layers:
                 most: None,
             });
             let bram = b.id_for_system_section("bram").unwrap();
-            let got = prefix_with_standing(
-                &schema.system_prompt.items,
-                mail,
-                None,
-                &[bram],
-                |s| if s == bram { 300 } else { 0 },
-            )
+            let got = prefix_with_standing(&schema.system_prompt.items, mail, None, &[bram], |s| {
+                if s == bram {
+                    300
+                } else {
+                    0
+                }
+            })
             .unwrap();
             let mut want = ids(&b, &["alpha", "beta"]);
             let (member, hole) = (PrefixItem::Section(bram), PrefixItem::Hole(700));
-            want.extend(if first { [member, hole] } else { [hole, member] });
+            want.extend(if first {
+                [member, hole]
+            } else {
+                [hole, member]
+            });
             assert_eq!(got, want);
         }
     }

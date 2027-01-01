@@ -123,13 +123,13 @@ use crate::summary_tree::{
 use crate::token_buffer::TokenBuffer;
 use crate::turn_layout::{phase_span_of, ThinkingLength, TurnLayout, TurnSegment};
 use crate::working_set::{Candidate, PoolSize, TypeShares, WorkingSet};
-use folded_turns::FoldedTurns;
 use calibration_record::{standing, CalRecord, CalRecords, CalSnapshot};
 use deleted_set::DeletedSet;
 use ended_sections::EndedSections;
 pub use file_gallery::FileGallery;
 use file_gallery::{entry_mut, GalleryMemo};
 pub use file_records::UnrecordedMembers;
+use folded_turns::FoldedTurns;
 use label_records::label_records;
 pub use located::{Located, PayloadSource};
 pub use lock::{SubstrateLock, SubstrateReadGuard};

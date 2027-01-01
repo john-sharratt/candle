@@ -80,7 +80,11 @@ fn seen(turn: usize, changed: impl Fn(&str, usize) -> bool) -> Seen {
                     .collect(),
             ),
             "ground" => (
-                Some(format!("map {}..{} east, {when} north", at * 64, at * 64 + 63)),
+                Some(format!(
+                    "map {}..{} east, {when} north",
+                    at * 64,
+                    at * 64 + 63
+                )),
                 (0..64)
                     .map(|row| {
                         let sign = [".", "#", "~", "^"][(row + at + when) % 4];
@@ -89,7 +93,10 @@ fn seen(turn: usize, changed: impl Fn(&str, usize) -> bool) -> Seen {
                     .collect(),
             ),
             "tower" => (None, format!("Your tower is at level {}.", 30 + when)),
-            _ => (None, format!("The gate keeper is called Orsolya. It is {when} o'clock.")),
+            _ => (
+                None,
+                format!("The gate keeper is called Orsolya. It is {when} o'clock."),
+            ),
         };
         Some(Spot {
             hash: format!("{slot}/{at}/{when}"),
@@ -103,7 +110,10 @@ fn seen(turn: usize, changed: impl Fn(&str, usize) -> bool) -> Seen {
             .into_iter()
             .chain(AREA)
             .map(|(slot, spots, _)| {
-                (slot.to_string(), (0..spots).map(|at| spot(slot, at)).collect())
+                (
+                    slot.to_string(),
+                    (0..spots).map(|at| spot(slot, at)).collect(),
+                )
             })
             .collect(),
         ..Seen::default()
@@ -123,7 +133,10 @@ fn the_mind_it_reads_has_its_slots() {
         .map(|v| (v.name.as_str(), v.blanks.len()))
         .collect();
     let want = [MISSIONS].into_iter().chain(AREA);
-    assert_eq!(has, want.map(|(n, spots, _)| (n, spots)).collect::<Vec<_>>());
+    assert_eq!(
+        has,
+        want.map(|(n, spots, _)| (n, spots)).collect::<Vec<_>>()
+    );
     for (slot, spots) in &seen(1, |_, _| true).slots {
         assert!(has.contains(&(slot.as_str(), spots.len())), "{slot}");
     }
@@ -178,7 +191,10 @@ fn a_filled_view_is_read_and_timed_on_the_real_model() {
         ("What is the gate keeper called? One word.", "Orsolya"),
         ("At which level is your tower? A number.", "30"),
         ("What is the password in home/job5.py? One word.", "plum5"),
-        ("Mission 3: to which store do you carry the crate? A number.", "23"),
+        (
+            "Mission 3: to which store do you carry the crate? A number.",
+            "23",
+        ),
     ] {
         let said = rt
             .block_on(asked.send_turn_with_options_async(question, options(&minds, 40)))

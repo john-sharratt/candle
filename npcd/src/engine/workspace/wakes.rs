@@ -58,7 +58,8 @@ impl Wakes {
         if broke > TWICE {
             return None;
         }
-        self.called.retain(|at| now.saturating_duration_since(*at) < SPAN);
+        self.called
+            .retain(|at| now.saturating_duration_since(*at) < SPAN);
         match self.called.back() {
             Some(last) if self.called.len() >= MOST => Some(soon.max(*last + APART)),
             _ => Some(soon),
@@ -117,7 +118,10 @@ mod tests {
         }
         let now = start + s(10);
         let soon = now + s(2);
-        assert_eq!(wakes.of(&end("watch", "panic"), now, soon), Some(start + s(65)));
+        assert_eq!(
+            wakes.of(&end("watch", "panic"), now, soon),
+            Some(start + s(65))
+        );
         assert_eq!(wakes.of(&end("watch", "done"), now, soon), Some(soon));
         let mut pressing = end("watch", "panic");
         pressing.pressing = true;
@@ -138,7 +142,10 @@ mod tests {
         assert!(of(&mut wakes, "count", "error"));
         assert_eq!(wakes.told("count", "count"), None);
         assert!(of(&mut wakes, "count", "error"));
-        assert!(wakes.told("count", "count").unwrap().contains("2 times running"));
+        assert!(wakes
+            .told("count", "count")
+            .unwrap()
+            .contains("2 times running"));
         assert!(!of(&mut wakes, "count", "error"));
         assert!(of(&mut wakes, "count 4", "error"));
         wakes.mended();

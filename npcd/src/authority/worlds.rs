@@ -276,8 +276,7 @@ impl Standing {
         let Some(me) = self.node() else {
             return;
         };
-        self.held
-            .store(Arc::new(self.runnable(all, me)));
+        self.held.store(Arc::new(self.runnable(all, me)));
     }
 
     /// The characters lent to `me` in `all` that it runs.
@@ -619,7 +618,10 @@ mod tests {
         assert!(w.keeps_cast_of("w1") && !w.keeps_cast_of("w2"));
         assert!(w.stands_in(), "it hosts worlds as before");
         w.set_role("w1", Role::Replica, 6);
-        assert!(w.runnable(&all, 9).is_empty(), "another member lends them now");
+        assert!(
+            w.runnable(&all, 9).is_empty(),
+            "another member lends them now"
+        );
     }
 
     /// The old objects go once each converted world has written its records,

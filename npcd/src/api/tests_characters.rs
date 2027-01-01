@@ -718,7 +718,11 @@ pub(super) mod tests {
 
         // Unfiltered: the visible one, and only that.
         for q in ["", "?q="] {
-            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), Some("google-1"))).await;
+            let (_, v) = call(
+                router(st.clone()),
+                get(&format!("/v1/world{q}"), Some("google-1")),
+            )
+            .await;
             assert_eq!(ids(&v), ["battle-cities"], "`{q}` revealed a hidden world");
         }
 
@@ -730,7 +734,11 @@ pub(super) mod tests {
         // substring of `battle-cities`. That is the ordinary filter doing its
         // job, and it is the *hidden* one this is about.
         for q in ["?q=e", "?q=ea", "?q=ear", "?q=eart", "?q=arth", "?q=rth"] {
-            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), Some("google-1"))).await;
+            let (_, v) = call(
+                router(st.clone()),
+                get(&format!("/v1/world{q}"), Some("google-1")),
+            )
+            .await;
             assert!(
                 !ids(&v).contains(&"earth".to_string()),
                 "`{q}` revealed a hidden world"
@@ -739,7 +747,11 @@ pub(super) mod tests {
 
         // The whole word, in any casing, and alongside another term.
         for q in ["?q=earth", "?q=Earth", "?q=sydney%20earth"] {
-            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), Some("google-1"))).await;
+            let (_, v) = call(
+                router(st.clone()),
+                get(&format!("/v1/world{q}"), Some("google-1")),
+            )
+            .await;
             let got = ids(&v);
             assert!(
                 got.contains(&"earth".to_string()),
@@ -749,7 +761,11 @@ pub(super) mod tests {
 
         // And a visible world still narrows on an ordinary substring, which is
         // what the filter box does the rest of the time.
-        let (_, v) = call(router(st.clone()), get("/v1/world?q=batt", Some("google-1"))).await;
+        let (_, v) = call(
+            router(st.clone()),
+            get("/v1/world?q=batt", Some("google-1")),
+        )
+        .await;
         assert_eq!(ids(&v), ["battle-cities"]);
 
         // Knowing the id is the same as knowing the word: a direct fetch works,

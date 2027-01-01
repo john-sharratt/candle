@@ -86,10 +86,7 @@ pub(crate) mod tests {
     use web::auth::gateways::{GATEWAY_HOP, GATEWAY_HOP_VALUE};
 
     /// A request's headers: its `Host`, and whatever else it carries.
-    pub(crate) fn headers(
-        host: &'static str,
-        more: &[(&'static str, &'static str)],
-    ) -> HeaderMap {
+    pub(crate) fn headers(host: &'static str, more: &[(&'static str, &'static str)]) -> HeaderMap {
         let mut h = HeaderMap::new();
         h.insert("host", HeaderValue::from_static(host));
         for (k, v) in more {

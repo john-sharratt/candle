@@ -167,11 +167,11 @@ impl Runtime {
             if let Some(at) = tell_at {
                 tokio::time::sleep_until(at.into()).await;
                 // Those that ended meanwhile are told with them.
-                if let (false, Ok(more)) = (
-                    running.is_empty(),
-                    ws.wait(&running, Duration::ZERO).await,
-                ) {
-                    self.workspaces.with(npc, |held| held.end(more, Instant::now()));
+                if let (false, Ok(more)) =
+                    (running.is_empty(), ws.wait(&running, Duration::ZERO).await)
+                {
+                    self.workspaces
+                        .with(npc, |held| held.end(more, Instant::now()));
                 }
                 self.workspaces.with(npc, |held| held.call(Instant::now()));
                 return;
@@ -185,7 +185,8 @@ impl Runtime {
                     match ws.wait(&running, A_CALL).await {
                         Ok(ended) => {
                             let none = !ended.iter().any(|e| running.contains(&e.job));
-                            self.workspaces.with(npc, |held| held.end(ended, Instant::now()));
+                            self.workspaces
+                                .with(npc, |held| held.end(ended, Instant::now()));
                             if none {
                                 tokio::time::sleep_until((asked + BETWEEN).into()).await;
                             }
@@ -227,10 +228,13 @@ impl Runtime {
         // One the world does not know of any more: it began anew, and its jobs with it.
         for job in over {
             if !ended.iter().any(|e| e.job == job) {
-                let how = jobs.iter().find(|j| j.job == job).and_then(|j| match j.state {
-                    State::Ended(how) => Some(how),
-                    State::Running | State::Paused => None,
-                });
+                let how = jobs
+                    .iter()
+                    .find(|j| j.job == job)
+                    .and_then(|j| match j.state {
+                        State::Ended(how) => Some(how),
+                        State::Running | State::Paused => None,
+                    });
                 ended.push(Ended::unseen(job, how));
             }
         }

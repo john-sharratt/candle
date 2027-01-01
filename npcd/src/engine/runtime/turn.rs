@@ -264,9 +264,8 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             let mut awaiting_reflection: Option<(oneshot::Receiver<String>, Owed)> = None;
             let mut waiting_in_front: Option<Front> = None;
             // Whether this is a moment to look back at what has ended.
-            let quiet = !same_wake
-                && !rt.has_pressing_ends(id)
-                && !start.events.iter().any(Event::calls);
+            let quiet =
+                !same_wake && !rt.has_pressing_ends(id) && !start.events.iter().any(Event::calls);
             // The programs that ended since it last thought, as a tool's answer.
             let ends = rt.take_ends(id);
             let told_ends = ends.is_some();

@@ -38,10 +38,10 @@ use super::project::OptionalState;
 use super::schema::{
     Budget, CompressionPrompt, Content, CorruptTurnPolicy, DecodePriority, Draws, GatherScope,
     GroupSchema, LayerDials, LayerSchema, LayerSummary, RangeFill, ReasoningKept, Recency,
-    ReservedRange, Schema,
-    SectionCollection, SectionSchema, SectionTree, SelectionDefault, SelectionRule,
-    SystemPromptItem, SystemPromptSchema, TreeCollection, TreeDim, TreeNode, TreeOption,
-    TreeVariant, TurnSummary, WorkingSetShare, LINEAGE_BASE, MAX_KV_LEVEL, MEMBER_KV_LEVEL,
+    ReservedRange, Schema, SectionCollection, SectionSchema, SectionTree, SelectionDefault,
+    SelectionRule, SystemPromptItem, SystemPromptSchema, TreeCollection, TreeDim, TreeNode,
+    TreeOption, TreeVariant, TurnSummary, WorkingSetShare, LINEAGE_BASE, MAX_KV_LEVEL,
+    MEMBER_KV_LEVEL,
 };
 use super::swap_cap::DEFAULT_MAX_SWAPS;
 use crate::summary_tree::scope::Scope;

@@ -147,7 +147,10 @@ mod tests {
             },
         });
         let marked = (GATEWAY_HOP, GATEWAY_HOP_VALUE);
-        let guest = [("x-tokera-user", "someone"), ("x-tokera-provider", "google")];
+        let guest = [
+            ("x-tokera-user", "someone"),
+            ("x-tokera-provider", "google"),
+        ];
         for (h, e) in [
             (headers(&[]), on_socket()),
             (headers(&[marked]), Extensions::new()),

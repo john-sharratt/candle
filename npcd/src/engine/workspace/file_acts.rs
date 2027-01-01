@@ -239,7 +239,8 @@ pub(super) const SAID: &[Said] = &[
     },
     Said {
         tool: FILE_GREP.name,
-        when: "when you know a word that stands in what you look for: a name, an argument, an error.",
+        when:
+            "when you know a word that stands in what you look for: a name, an argument, an error.",
         when_not: "when you know only what it is about: that is `file_search`.",
         answer: "std/count:3: takes --shelf, the number of the shelf",
     },
@@ -300,7 +301,11 @@ pub fn row(act: &Act) -> String {
     let said = |name: &str| act.args.get(name).and_then(|v| v.as_str());
     let of = ["path", "pattern", "query"].into_iter().find_map(said);
     let within = ["lines", "prefix"].into_iter().find_map(said);
-    let parts: Vec<&str> = of.into_iter().chain(within).filter(|s| !s.is_empty()).collect();
+    let parts: Vec<&str> = of
+        .into_iter()
+        .chain(within)
+        .filter(|s| !s.is_empty())
+        .collect();
     match parts.is_empty() {
         true => act.tool.to_string(),
         false => format!("{} — {}", act.tool, parts.join(", ")),

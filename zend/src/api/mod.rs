@@ -174,12 +174,7 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Dispatch::Any,
             get(images::thumb),
         )
-        .route(
-            "/v1/models",
-            Role::User,
-            Dispatch::Any,
-            get(models::list),
-        )
+        .route("/v1/models", Role::User, Dispatch::Any, get(models::list))
         // Every kept custom object out as text and back, for a substrate moved
         // aside under a new model key: an admin's, a full-estate read and a
         // bulk write. The substrate replicates, so any member exports it, and

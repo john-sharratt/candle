@@ -274,14 +274,15 @@ impl Sequence {
                 };
                 let stands = store.stand(scope, &slot.name, &fill.spots, &seals);
                 let stands = slot.blanks.iter().zip(stands).enumerate();
-                held.filled.extend(stands.filter_map(|(at, (&blank, stands))| {
-                    stands.map(|(says, spot)| Filled {
-                        blank,
-                        name: format!("{}/{at}", slot.name),
-                        says,
-                        spot,
-                    })
-                }));
+                held.filled
+                    .extend(stands.filter_map(|(at, (&blank, stands))| {
+                        stands.map(|(says, spot)| Filled {
+                            blank,
+                            name: format!("{}/{at}", slot.name),
+                            says,
+                            spot,
+                        })
+                    }));
                 continue;
             }
             for (at, (&blank, says)) in slot.blanks.iter().zip(&fill.spots).enumerate() {
@@ -345,8 +346,7 @@ impl Sequence {
             tokens,
             behind: self.before_slot(slot, standing)?,
             // The prompt's: one state kept for every spot of the slot.
-            recurrence: prompt
-                .recurrent(self.before_slot(slot, &[])?, |s| self.section_tokens(s)),
+            recurrence: prompt.recurrent(self.before_slot(slot, &[])?, |s| self.section_tokens(s)),
             level: MEMBER_KV_LEVEL,
             band,
             knot: (knot > 0).then_some(knot),

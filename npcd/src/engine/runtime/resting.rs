@@ -78,7 +78,9 @@ impl Runtime {
             Why::Done => "You had nothing more to do",
             Why::Looped => LOOPED,
         };
-        Some(format!("{why}, so you rested with `{command}`. This ended it:"))
+        Some(format!(
+            "{why}, so you rested with `{command}`. This ended it:"
+        ))
     }
 
     /// The command `npc` rests by, as the record of a turn has it.

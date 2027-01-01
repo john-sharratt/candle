@@ -34,7 +34,8 @@ pub const JOURNAL_NOTE: Tool = Tool {
         description: "What you concluded and the reason, in a sentence or two.",
     }],
     examples: &[Example {
-        situation: "You have worked out why the shelves are counted wrongly, and are about to mend \
+        situation:
+            "You have worked out why the shelves are counted wrongly, and are about to mend \
                     the program.",
         call: r#"{"text": "count skips the last shelf, as it stops one too early. I mend that before I count again."}"#,
         because: "In an hour the change alone would not say what it was for.",
@@ -43,7 +44,8 @@ pub const JOURNAL_NOTE: Tool = Tool {
 
 pub(super) const SAID: Said = Said {
     tool: JOURNAL_NOTE.name,
-    when: "when you have thought for long, before you act on it, and for what you learned that you \
+    when:
+        "when you have thought for long, before you act on it, and for what you learned that you \
            will want to know tomorrow: what worked, what did not, whom to trust. Most turns need \
            none.",
     when_not: "for what the list of your jobs or your view says already, nor for what the other \

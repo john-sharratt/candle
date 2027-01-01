@@ -127,12 +127,21 @@ const QUESTIONS: &[(&str, &[&str], &str)] = &[
     ("How many casks does the ledger say?", NUMBERS, "fourteen"),
     (
         "What have you still to do for your mission?",
-        &["count the oil", "ask about the key", "watch the store", "nothing"],
+        &[
+            "count the oil",
+            "ask about the key",
+            "watch the store",
+            "nothing",
+        ],
         "watch the store",
     ),
     // The same again, with every step among the answers. Two steps are left and one answer is
     // taken, so this measures the choosing: the reasons name both steps where the answer is wrong
-    ("What have you still to do for your mission?", STEPS, "watch the lower store"),
+    (
+        "What have you still to do for your mission?",
+        STEPS,
+        "watch the lower store",
+    ),
     // One answer is right, whatever order the steps are offered in
     (
         "Which step of your mission is the next one not done?",
@@ -144,11 +153,20 @@ const QUESTIONS: &[(&str, &[&str], &str)] = &[
         STEPS_TURNED,
         "watch the lower store",
     ),
-    ("Have you asked Osric who holds the second key?", YES_NO, "yes"),
+    (
+        "Have you asked Osric who holds the second key?",
+        YES_NO,
+        "yes",
+    ),
     ("Have you watched the lower store yet?", YES_NO, "no"),
     (
         "When are you to watch the lower store?",
-        &["at dawn", "at noon", "after the evening bell", "at midnight"],
+        &[
+            "at dawn",
+            "at noon",
+            "after the evening bell",
+            "at midnight",
+        ],
         "after the evening bell",
     ),
     (
@@ -168,9 +186,7 @@ fn arms(identities: &Installed) -> [(&'static str, Vec<String>); 2] {
 
 /// The conversation `open` opens, tried again for as long as the card has no ground for it: the
 /// sections it reads seal meanwhile, and each gives its ground back as it does.
-fn once_there_is_ground(
-    open: impl Fn() -> Result<Sequence, ConversationError>,
-) -> Sequence {
+fn once_there_is_ground(open: impl Fn() -> Result<Sequence, ConversationError>) -> Sequence {
     let began = Instant::now();
     loop {
         match open() {
@@ -293,12 +309,7 @@ fn stand_ins_scored_on_the_real_model() {
                     ..Default::default()
                 };
                 let text = rt
-                    .block_on(asker.ask(
-                        question,
-                        DecodePriority::Normal,
-                        AskScope::Whole,
-                        options,
-                    ))
+                    .block_on(asker.ask(question, DecodePriority::Normal, AskScope::Whole, options))
                     .expect("an answer decodes")
                     .text;
                 let raw = opening
@@ -341,7 +352,11 @@ fn every_question_offers_its_answer() {
     for (question, choices, answer) in QUESTIONS {
         assert!(choices.contains(answer), "{question}");
     }
-    let carried: String = JOURNAL.iter().map(|(_, t)| *t).chain([mission_text().as_str()]).collect();
+    let carried: String = JOURNAL
+        .iter()
+        .map(|(_, t)| *t)
+        .chain([mission_text().as_str()])
+        .collect();
     for person in PEOPLE {
         assert!(carried.contains(person), "{person}");
     }

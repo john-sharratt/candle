@@ -38,7 +38,8 @@ pub struct Refusals {
 impl Refusals {
     /// `call` was refused at `now`. What the character is told besides why.
     pub fn refused(&mut self, call: &str, now: Instant) -> Option<String> {
-        self.calls.retain(|_, (_, at)| now.saturating_duration_since(*at) < FORGOTTEN);
+        self.calls
+            .retain(|_, (_, at)| now.saturating_duration_since(*at) < FORGOTTEN);
         let times = self.calls.entry(call.to_string()).or_insert((0, now));
         *times = (times.0 + 1, now);
         let times = times.0;
@@ -107,7 +108,10 @@ mod tests {
         assert_eq!(r.over(now), None);
         for alone in [60, 120, 240, 480, 600, 600] {
             let told = r.refused("run wait", now).unwrap();
-            assert!(told.ends_with(&format!("or in {}.", lasting(alone))), "{told}");
+            assert!(
+                told.ends_with(&format!("or in {}.", lasting(alone))),
+                "{told}"
+            );
             assert_eq!(r.over(now), Some(S(alone)));
             assert!(r.is_alone(now + S(alone - 1)) && !r.is_alone(now + S(alone)));
             now += S(alone);

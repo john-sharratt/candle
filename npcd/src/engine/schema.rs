@@ -474,7 +474,11 @@ pub fn frame(builder: &Builder) -> String {
             SystemPromptItem::Section(_) => Vec::new(),
         });
     for c in collections {
-        for s in c.sections.iter().filter(|s| !identity::is_stand_in(&s.name)) {
+        for s in c
+            .sections
+            .iter()
+            .filter(|s| !identity::is_stand_in(&s.name))
+        {
             // NUL-separated: no authored text contains one, so two different
             // installs cannot run together into the same string.
             out.push_str(&format!("\0{}\0{}\0{}", c.name, s.name, s.content));
@@ -625,7 +629,11 @@ mod tests {
             built().expect("it has its blank")
         };
         let p = says("You cannot see.");
-        assert!(p.prelude.starts_with("You cannot see.\n\n"), "{}", p.prelude);
+        assert!(
+            p.prelude.starts_with("You cannot see.\n\n"),
+            "{}",
+            p.prelude
+        );
         assert_eq!(frame(&p.builder), frame(&says("You cannot see.\n").builder));
         assert_ne!(frame(&p.builder), frame(&says("It is dark.").builder));
     }

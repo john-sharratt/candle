@@ -274,7 +274,9 @@ impl Minds {
         within: &tools::Within,
         journal_wait: Option<Duration>,
     ) -> SelectionState {
-        let mission = persona.mission.map(|m| (identity::MISSION_SECTION, m.text.as_str()));
+        let mission = persona
+            .mission
+            .map(|m| (identity::MISSION_SECTION, m.text.as_str()));
         let mission = carried(mission);
         let mission_sealed = live
             .mission
@@ -366,8 +368,7 @@ impl Minds {
                 // One whose world has a workspace keeps its missions there, so an
                 // empty table of npcd's says nothing of what it is at.
                 let occupied = persona.works || persona.mission.is_some();
-                p.identities
-                    .act_as(&mut sel, persona.personality, occupied);
+                p.identities.act_as(&mut sel, persona.personality, occupied);
                 sel
             })
             .unwrap_or_else(|| identity::deliberation(identity::Deliberation::default()));

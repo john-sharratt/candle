@@ -132,9 +132,9 @@ pub(super) mod tests {
     /// **An exchange of which some turns are folded is read without them.**
     #[test]
     fn an_exchange_is_read_without_its_folded_turns() {
+        use crate::persistence::identity::RecordIdentity;
         use crate::projection::ids::{TurnIndex, TurnKey};
         use crate::projection::project::ProjectionTarget;
-        use crate::persistence::identity::RecordIdentity;
         use crate::substrate::ContentResolver;
 
         let conv = Conversation::ephemeral();
@@ -159,7 +159,10 @@ pub(super) mod tests {
         let keys = ContentResolver::group_turns(&read, group);
         let left = [0, 3].map(|i| TurnKey::new(timeline, TurnIndex(i)));
         assert_eq!(keys, left);
-        assert_eq!(ContentResolver::group_exchanges(&read, &keys), [left.to_vec()]);
+        assert_eq!(
+            ContentResolver::group_exchanges(&read, &keys),
+            [left.to_vec()]
+        );
     }
 
     /// **A dialogue's projection sees the engine's trained window.** The

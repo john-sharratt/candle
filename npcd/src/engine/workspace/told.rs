@@ -216,7 +216,10 @@ mod tests {
     #[test]
     fn an_end_the_front_told_of_is_not_told_again() {
         let wait = ended("wait", How::Done, &["count PANIC after 4m12s"]);
-        let (count, sort) = (ended("count", How::Panic, &[]), ended("sort", How::Done, &[]));
+        let (count, sort) = (
+            ended("count", How::Panic, &[]),
+            ended("sort", How::Done, &[]),
+        );
         let told = ends(&[count, sort, wait], Some("wait"), &[]);
         assert_eq!(
             told,
@@ -254,7 +257,10 @@ mod tests {
 
     #[test]
     fn a_length_of_time_is_two_units_at_most() {
-        assert_eq!([0, 45, 252, 3780].map(lasting), ["0s", "45s", "4m12s", "1h03m"]);
+        assert_eq!(
+            [0, 45, 252, 3780].map(lasting),
+            ["0s", "45s", "4m12s", "1h03m"]
+        );
     }
 
     /// What runs stands first, in whole minutes, and no jobs is nothing at all.
@@ -280,7 +286,11 @@ mod tests {
         let sort = |ran_s: u64| listed(&jobs[1..], 1_000 + ran_s * 1_000, None).unwrap();
         assert!(sort(599).starts_with("- sort: running, 9m ("));
         assert!(sort(6_840).starts_with("- sort: running, 1h50m ("));
-        assert_eq!(sort(6_840), sort(7_199), "a list of old jobs stays as it is");
+        assert_eq!(
+            sort(6_840),
+            sort(7_199),
+            "a list of old jobs stays as it is"
+        );
     }
 
     /// **Of what has ended the newest few are listed, and no rest**, cut shorter than
@@ -328,7 +338,10 @@ mod tests {
         ];
         let list = listed(&jobs, 0, None).unwrap();
         let sort = "- sort: running, under a minute";
-        assert_eq!(list, format!("{sort}\n- new: done\n- old: done\n- older: done"));
+        assert_eq!(
+            list,
+            format!("{sort}\n- new: done\n- old: done\n- older: done")
+        );
         let cut = |lines: usize| shortened(&list, |t| t.lines().count() <= lines);
         assert_eq!(cut(4), list);
         assert_eq!(cut(3), format!("{sort}\n- new: done\n- and 2 more"));

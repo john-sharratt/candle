@@ -71,8 +71,7 @@ fn the_live_minds_worlds_say_their_wake_words() {
 /// its own names one.
 pub(super) fn live_mind() -> PathBuf {
     let named = std::env::var_os("NPCD_MIND").map(PathBuf::from);
-    let mind =
-        named.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mind"));
+    let mind = named.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mind"));
     assert!(
         mind.join("projection.yaml").is_file(),
         "no mind is checked out at {}: set NPCD_MIND to the folder that holds its \
