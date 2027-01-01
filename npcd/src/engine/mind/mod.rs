@@ -16,6 +16,7 @@
 //! - `carrying`: the texts a conversation carries as sections, with no mark in them.
 //! - `conversation`: the trunk, its rejoin, and the forks a restart left.
 //! - `fork`: a request's fork — opened, turned and merged.
+//! - `grammar_cache`: the grammars of the turns of late, and no more than so many.
 //! - `journaling`: writing, folding and restoring the journal.
 //! - `mind_schema`: the frame a turn is held under and its act grammar.
 //! - `perception`: what a turn reads back, answers first.
@@ -158,10 +159,11 @@ pub struct Minds {
     ///
     /// Keyed by what the room is as well as by the level, because what a
     /// character may do and whom it may name are facts about where it stands.
-    /// A cast is small and rooms are stable, so this hits almost always; the
-    /// miss costs one compile of a nine-act catalog, against a decode measured
-    /// in seconds.
-    acts: LockFreeMap<(identity::Deliberation, Catalog, tools::Within), TurnGrammar>,
+    /// The room of a character that works names its jobs too, and their names
+    /// are new all day, so only what was asked for of late is held
+    /// ([`grammar_cache`]). A miss costs one compile of the catalog, against a
+    /// decode measured in seconds.
+    acts: Lately<(identity::Deliberation, Catalog, tools::Within), TurnGrammar>,
     /// Whether the catalog compiled at boot. `false` means this checkpoint
     /// cannot be held to a shape at all, and every turn free-decodes — asked
     /// once here rather than inferred from an empty cache, which would also be
@@ -269,14 +271,14 @@ impl Minds {
         // tokenizer lacks the markers yields nothing and turns free-decode
         // exactly as before — loud, but never fatal: a daemon that refuses to
         // boot over it helps nobody.
-        let acts = LockFreeMap::new();
+        let acts = Lately::new();
         let mut ok = true;
         for level in LEVELS {
             let nowhere = tools::Within::nowhere();
             match compile_act_loop(&engine, &base_config, level, Catalog::ROOM, &nowhere) {
                 Ok(tree) => {
                     let grammar = TurnGrammar::of(tree);
-                    acts.pin().insert((level, Catalog::ROOM, nowhere), grammar);
+                    acts.insert((level, Catalog::ROOM, nowhere), grammar);
                 }
                 Err(e) => {
                     ok = false;
@@ -437,6 +439,7 @@ mod brief;
 mod carrying;
 mod conversation;
 pub mod fork;
+mod grammar_cache;
 mod journaling;
 mod mind_schema;
 mod perception;
@@ -462,6 +465,7 @@ mod wake;
 
 pub use conversation::*;
 pub use fork::{Fork, ForkTurn};
+use grammar_cache::Lately;
 use journaling::*;
 pub use mind_schema::*;
 pub use perception::*;

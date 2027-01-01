@@ -590,8 +590,8 @@ impl Minds {
             return None;
         }
         let key = (thinking, catalog, within.clone());
-        if let Some(grammar) = self.acts.pin().get(&key) {
-            return Some(grammar.clone());
+        if let Some(grammar) = self.acts.get(&key) {
+            return Some(grammar);
         }
         // A compile takes a while, and a second character arriving mid-compile
         // does not wait behind it: it compiles too.
@@ -618,7 +618,7 @@ impl Minds {
         }
         // Last writer wins: two characters in one room race to build the same
         // tree and either is correct, since the key determines the contents.
-        self.acts.pin().insert(key, built.clone());
+        self.acts.insert(key, built.clone());
         Some(built)
     }
 
