@@ -156,6 +156,14 @@ from the same page.
 - **What is true now is never looked for in old turns.** Its missions, what runs and how things stand are in the
   prompt, fresh. So the window can be short.
 
+**A note when it has thought for long.** Its reasoning is read in one later turn and then no more, so it would
+know what it did and not why. Zen has the cure (`docs/zend_journal.md` §5.2), and no character of npcd's has it
+yet: when a turn has reasoned for 200 tokens or more and then opens a call, the first call is a `journal_note`
+with what it concluded, and the call it meant to make follows. The note stays in its turn when the thinking has
+gone, and the next entry is written from it. The grammar that holds a turn to that is in `candle-conversation`
+(`TriggerRegistry::holding_after_reasoning`) and serves both. `journal_note` is one of the tools of its own self,
+and stands whole in its prompt with the others.
+
 **An entry when a mission ends, done or not.** npcd keeps a closing entry today, which the engine writes from the
 mission's record: what was asked and how it was reported. It stays, and the character adds what only it can say:
 

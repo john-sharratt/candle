@@ -326,7 +326,8 @@ attack is seen and not only borne.
 1. Game: packages and imports, and our scripts turned over, the 282 checks passing.
 2. Game: control of the body by level, pausing, `Panic`, eight jobs, the limits of §7.
 3. Game: files and jobs as addresses, arguments, output, tests for a player.
-4. npcd: files and jobs of an attached world, the tools whole in the prompt, the world's guide, the jobs in view, and its own limits. Tested against a
+4. npcd: files and jobs of an attached world, the tools whole in the prompt, the world's guide, the jobs in view, the note
+   after long thinking (`keeper_in_the_game.md` §6), and its own limits. Tested against a
    small world that a test owns.
 5. `std`: `hold_ground`, `guard_tower`, `hunt`, `gather`, `come_home`, `wait`, each with `--help` and checks. The
    `README.md`, and the mind's pages.
