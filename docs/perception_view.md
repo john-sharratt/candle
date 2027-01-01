@@ -5,7 +5,7 @@ Status: **design, not built.** John's, 1 January 2027, for a Keeper that plays a
 
 A character decides well only on what is true now. So its prompt has one **perception area**, and the
 world fills it in just before each decision: the ground it looks at, and in words all that stands and
-happens there. The character points that area where it likes with a tool, as a player moves a camera.
+happens there. The character points that area where it likes, as a player moves a camera.
 
 - **It can look at anything.** Its own body, its tower, or any place, before it decides to go there.
 - **It always reads the present.** There is one view, and it is the latest. Old ones do not pile up.
@@ -21,7 +21,7 @@ them through a callback.
 |---|---|
 | Where perception is read | One area of the system prompt, filled by the world, the same size and place for all |
 | What the character can point it at | A place, its tower, or its avatar. The choice stays until it changes it |
-| How it points it | One address behind `invoke`: `http://local/view` |
+| How it points it | A function of the game's that its programs call: `game.view` (`world_workspace.md`) |
 | When it is filled | Just before each decode, by one call. The turn waits for it |
 | How the ground is cut | Blocks of 64 × 64 tiles, the game's own map block, four at a time |
 | The knot | One a block, one line: where the block lies. No prose |
@@ -116,7 +116,7 @@ guns, and who is on its floors.
   puts what the character remembers of them under `now`: `Kestrel: raided you on Tuesday`. The world has no
   part in that, and npcd needs only the names.
 
-## 5. The view, and the tool that moves it
+## 5. The view, and how it is moved
 
 Each character has one view, and the world keeps it:
 
@@ -126,16 +126,21 @@ Each character has one view, and the world keeps it:
 | `tower` | The tower, wherever it teleports |
 | A place | A tile, a city, or any thing with a name, and it stays there |
 
-```
-invoke http://local/view  { "follow": "avatar" }
-invoke http://local/view  { "follow": "tower" }
-invoke http://local/view  { "at": "the south gate of Redfall" }
-invoke http://local/view  { "at": [9830, 3540] }
+```python
+from game import me, tower, view
+
+view.follow(me)
+view.follow(tower)
+view.look_at("the south gate of Redfall")
+view.look_at((9830, 3540))
 ```
 
+- **From a line of code or from a program.** `run("python -c 'view.follow(me)'")` moves it by hand. A program that
+  is about to panic points it at the reason first, so that the character wakes already looking at it. Of two
+  programs that move it, the later has it.
 - **The answer is one line, and the view itself is the next turn's.** `You now look at the south gate of
-  Redfall, 340 tiles north-west of your tower.` No map comes back as a tool's answer, where it would stay in
-  the conversation for good.
+  Redfall, 340 tiles north-west of your tower.` No map is printed, where it would stay in the conversation
+  for good.
 - **It starts on the tower.** It does not move by itself: a body that goes out does not drag it along. `now`
   says so while its avatar is outside and unseen: `Your avatar is outside. You are not looking at it.`
 - **When what it follows is gone** — the body has died — it follows the tower, and says so.
@@ -159,8 +164,7 @@ wide one look reaches, 48 tiles about its middle, stays.
 
 ### What is still asked for
 
-The view holds what bears on the next decision. The wider world stays behind `invoke` and is read when it
-is wanted: everything of one thing, the war and the cities, the Houses, the boards, the market, the paper,
+The view holds what bears on the next decision. The wider world is printed by a program when it is wanted: everything of one thing, the war and the cities, the Houses, the boards, the market, the paper,
 the whole of a store. What has just happened comes as events and may wake the character
 (`keeper_in_the_game.md` §4). An event says that something happened, and the view how it stands.
 
@@ -187,7 +191,7 @@ POST http://local/perceive
 - **The world keeps the slack at a line.** It answers with the same four blocks until the view is some tiles
   past it. A block that nobody reads is dropped, and would be prefilled again at the next step. A block that
   stays is answered in the spot it had.
-- **It is not offered to the model.** It is the world's own address, reached as `invoke` reaches the others.
+- **It is not offered to the model.** It is between npcd and the world.
 
 ## 7. The cache
 
@@ -239,5 +243,5 @@ nothing written to disk, and the id withheld until the substrate has let go. The
 2. `kind: view` in the schema: range, spots, blanks, the knots computed in one run.
 3. The callback, against a world that a test owns: unchanged, changed, slow and missing.
 4. The game answers `perceive`: `now` and `tower` first, then the ground from `sim::ascii_map`, fixed things
-   only. And `view`, with its page for the model.
+   only. And `game.view`, with its page for the model.
 5. §9 on a test server, before Larder reads it.

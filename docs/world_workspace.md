@@ -1,8 +1,8 @@
 # The workspace: programs a character writes, runs and is woken by
 
 Status: **design, not built.** John's, 1 January 2027, for a Keeper that plays a tower
-(`keeper_in_the_game.md`). It comes after the raw tools and the perception view
-(`perception_view.md`).
+(`keeper_in_the_game.md`). With the perception view (`perception_view.md`) it is **all there is between a
+character and the game**: it sees by the one and acts by the other. No act of the game has a tool of its own.
 
 A model thinks for seconds and a fight turns in less. So a character does not steer its body move by move.
 It starts **programs** that do, waits, and is woken when one of them ends or needs it. When none does quite
@@ -26,6 +26,7 @@ npcd knows nothing of what the programs do. It knows that a world may offer **fi
 | How programs are started and stopped | Tools. The command line is for the program and its arguments alone (§3) |
 | Where its own programs are | In its tower's folder, which it alone writes |
 | `std` | Ours. We improve it over time from what we see the bots do. No bot writes it |
+| What touches the game | Programs, and nothing else. The files are for finding, reading and writing them |
 | What npcd knows | Files and jobs, as addresses of a world. No game, no Python, no body (§6) |
 | Against abuse | A limit on everything a character can make more of, kept where it is spent (§7) |
 
@@ -70,18 +71,25 @@ from alliances.iron.gates import hold_gate
 | `run(command, background)` | Starts a program. In front it answers when the program ends, with what it printed. In the background it answers at once with the job's name |
 | `stop(job)` | Ends one. Its `finally` has three seconds |
 | `output(job, lines)` | More of what a job printed, whether it runs or has ended |
-| `file_list`, `file_read`, `file_grep`, `file_write`, `file_edit`, `file_delete` | The files. Names and fields are those Zen has, as it is the same model and they are tuned on it |
+| `file_list`, `file_grep`, `file_search` | Finding: what is there, where a text stands, and what is about a thing in words of one's own |
+| `file_read`, `file_write`, `file_edit`, `file_delete` | Reading and writing |
+
+The file tools have the names and fields that Zen's have, as it is the same model and they are tuned on it.
 
 ```
 run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
 ```
 
-- **The command is a program's path and its arguments.** `python` before it is let pass. `pytest <path>` runs
+- **The command is a program's path and its arguments,** or a line of code: `python -c "print(tower.stores)"`.
+  Not every act deserves a file, and nor does a question nobody foresaw. `python` before a path is let pass. `pytest <path>` runs
   tests (§4.4). Everything else, a pipe, a `;`, `ls`, is refused in one line that names the tool for it.
 - **A program describes itself.** `--help` prints what it is for and its arguments, and a wrong argument ends it
   with the usage, as `argparse` does.
 - **Why tools and not a terminal.** A tool's fields can be held to what is true: `stop` is offered only the names
   of jobs that run. A terminal would have us imitate `ps`, `tail` and `kill`, or refuse them one at a time.
+- **What can be done is found as in any codebase.** The README lists the main programs, `--help` tells of each,
+  `file_grep` and `file_search` go through `std`, and provenance brings in the guide or the example that bears on
+  the moment. The mind's pages of the game's acts already show them as calls in Python.
 - **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last
   line, whether it waits for the body. Nobody has to ask.
 
@@ -189,6 +197,7 @@ these tools. The next world may run another language on another machine, and npc
 | `POST /workspace/files/list` | `for`, `path` | names, sizes, whether they may be written |
 | `POST /workspace/files/read` | `for`, `path`, `from`, `lines`, `version?` | text, `version`, how many lines there are |
 | `POST /workspace/files/grep` | `for`, `path`, `pattern`, `most` | paths, lines |
+| `POST /workspace/files/search` | `for`, `path`, `words`, `most` | paths, what each is for |
 | `POST /workspace/files/write` | `for`, `path`, `text`, `version?` | `version`, `faults` |
 | `POST /workspace/files/edit` | `for`, `path`, `old`, `new`, `all` | `version`, `faults` |
 | `POST /workspace/files/delete` | `for`, `path` | `version` |
@@ -219,7 +228,8 @@ these tools. The next world may run another language on another machine, and npc
 
 ### 6.3 Where it is in the game
 
-The engine, its libraries, `danger`, events and the limits are built (battle-cities `docs/project/scripting.md`).
+The engine, its libraries, `danger`, events and the limits are built, and ran for 128 towers on the last night
+of 2026 (battle-cities `docs/project/scripting.md`).
 What changes there:
 
 | Today | Becomes |
@@ -228,6 +238,8 @@ What changes there:
 | Code sent as text | A file, started with arguments |
 | A new run on a body ends the old one | Control by level, and pausing (§5) |
 | 3 runs to a tower | 8 |
+| The acts (`go`, `build`, `make`, `trade` …), called one at a time from outside or from a script | Functions of `game`, called from programs alone |
+| No way to move the view | `game.view`: `follow(me)`, `follow(tower)`, `look_at(place)` (`perception_view.md` §5) |
 | `print` is news that waits for the next turn | Output, kept by the job |
 | `Danger` ends a call in the program | The same, and `Panic` ends the program |
 | No imports | Imports from the tree, `game`, and the modules that are safe today |
@@ -256,7 +268,7 @@ memory alone.
 | Output | 400 signs a line, 200 lines a job kept, 40 lines told | the oldest go, and it says how many |
 | Files | 200 files, 64 KB each, 2 MB in all for a folder | refused |
 | Saves | 30 a minute for a folder, 500 versions kept | refused. The oldest version that is not the newest goes |
-| Searching | 20 a minute, patterns without backtracking, 100 lines | the rest is counted, not given |
+| Searching, by text or in words | 20 a minute, patterns without backtracking, 100 lines | the rest is counted, not given |
 | Tests | 1 at a time for an account, in its own share of processor time, 30 s | ended |
 | Waiting calls | 1 a character, 60 s each, and it holds no thread | the older one is closed |
 | Code read before it runs | counted in the account's processor time, as today | not read until the minute is over |
