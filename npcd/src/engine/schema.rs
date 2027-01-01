@@ -41,6 +41,7 @@ use candle_conversation::models::DialectType;
 use candle_conversation::projection::{Builder, CorruptTurnPolicy, GroupId, LayerId};
 
 use crate::engine::dreams;
+use crate::engine::identity;
 
 /// The mind's projection, and the target a written document lands in.
 pub struct Projection {
@@ -397,7 +398,8 @@ fn prelude(builder: &Builder) -> String {
 /// for a prompt it no longer had.
 ///
 /// Members are listed by collection and name in declaration order, so the same
-/// schema installed the same way is the same string on every start.
+/// schema installed the same way is the same string on every start. A stand-in
+/// ([`identity::is_stand_in`]) is left out: no turn reads one.
 pub fn frame(builder: &Builder) -> String {
     use candle_conversation::projection::SystemPromptItem;
     let mut out = builder.source_yaml().unwrap_or_default().to_string();
@@ -417,7 +419,7 @@ pub fn frame(builder: &Builder) -> String {
             SystemPromptItem::Section(_) => Vec::new(),
         });
     for c in collections {
-        for s in &c.sections {
+        for s in c.sections.iter().filter(|s| !identity::is_stand_in(&s.name)) {
             // NUL-separated: no authored text contains one, so two different
             // installs cannot run together into the same string.
             out.push_str(&format!("\0{}\0{}\0{}", c.name, s.name, s.content));

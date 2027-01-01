@@ -10,7 +10,10 @@
 use super::ids::{CollectionId, SectionId};
 use super::prefix_item::PrefixItem;
 use super::schema::SystemPromptItem;
-use super::schema::{collection_of, section_slot, summary_points, tree_prefix};
+use super::schema::{
+    collection_of, section_slot, summary_points, tree_prefix, RangeFill, ReservedRange,
+    SectionCollection,
+};
 
 /// What is in front of the top-level collection `collection`, in the order the
 /// creation walk accumulates it: bare sections, the non-template members of
@@ -33,7 +36,47 @@ pub fn prefix_before_collection(
     let at = items
         .iter()
         .position(|it| matches!(it, SystemPromptItem::Collection(c) if c.id == collection))?;
-    Some(prefix_to(items, at, None, native, &tokens))
+    Some(prefix_to(items, at, None, native, &[], &tokens))
+}
+
+/// [`prefix_before_collection`] with `standing` in it: members of earlier
+/// ranged collections, each in its range as a projection lays it, the hole
+/// what they leave. Everything stands where it stands with none.
+pub fn prefix_with_standing(
+    items: &[SystemPromptItem],
+    collection: CollectionId,
+    native: Option<usize>,
+    standing: &[SectionId],
+    tokens: impl Fn(SectionId) -> usize,
+) -> Option<Vec<PrefixItem>> {
+    let at = items
+        .iter()
+        .position(|it| matches!(it, SystemPromptItem::Collection(c) if c.id == collection))?;
+    Some(prefix_to(items, at, None, native, standing, &tokens))
+}
+
+/// `range` holding those of `collection`'s members that are `standing`, in
+/// declaration order, on the side its fill puts them.
+fn range_with(
+    collection: &SectionCollection,
+    range: &ReservedRange,
+    native: Option<usize>,
+    standing: &[SectionId],
+    tokens: &impl Fn(SectionId) -> usize,
+) -> Vec<PrefixItem> {
+    let mut out: Vec<PrefixItem> = collection
+        .sections
+        .iter()
+        .filter(|s| standing.contains(&s.id))
+        .map(|s| PrefixItem::Section(s.id))
+        .collect();
+    let used = out.iter().filter_map(|i| i.section()).map(tokens).sum();
+    let hole = PrefixItem::Hole(range.hole(native, used));
+    match range.fill {
+        RangeFill::Top => out.insert(0, hole),
+        RangeFill::Bottom => out.push(hole),
+    }
+    out
 }
 
 /// What is in front of the top-level collection `collection`'s catalog
@@ -49,7 +92,14 @@ pub fn prefix_before_summary(
     let at = summary_points(items)
         .into_iter()
         .find_map(|(at, cids)| cids.contains(&collection).then_some(at))?;
-    Some(prefix_to(items, at, Some(collection), native, &tokens))
+    Some(prefix_to(
+        items,
+        at,
+        Some(collection),
+        native,
+        &[],
+        &tokens,
+    ))
 }
 
 /// `items[..end]` laid down in their slots, then the summary slots standing at
@@ -59,6 +109,7 @@ fn prefix_to(
     end: usize,
     summary: Option<CollectionId>,
     native: Option<usize>,
+    standing: &[SectionId],
     tokens: &impl Fn(SectionId) -> usize,
 ) -> Vec<PrefixItem> {
     let summary_slots = summary_points(items);
@@ -88,7 +139,7 @@ fn prefix_to(
                 }
             }
             SystemPromptItem::Collection(c) => match c.range {
-                Some(range) => prefix.push(PrefixItem::Hole(range.positions(native))),
+                Some(range) => prefix.extend(range_with(c, &range, native, standing, tokens)),
                 None => prefix.extend(
                     c.sections
                         .iter()
@@ -201,6 +252,54 @@ layers:
                 .unwrap(),
             want
         );
+    }
+
+    /// **A member that stands takes its place in its range and moves nothing**:
+    /// ahead of the hole in a range filled from the bottom, behind it in one
+    /// filled from the top, the hole short by its tokens. One that does not
+    /// stand is not there.
+    #[test]
+    fn a_standing_member_is_read_in_its_range() {
+        for (fill, first) in [(RangeFill::Bottom, true), (RangeFill::Top, false)] {
+            let mut b = Builder::from_yaml(YAML).unwrap();
+            let who = b
+                .add_collection("who", SelectionRule::AlwaysVisible, 0.0)
+                .unwrap();
+            for (name, text) in [("ada", "one"), ("bram", "two")] {
+                b.add_section_to_collection(who, name, text, 50.0).unwrap();
+            }
+            let mail = b
+                .add_collection("mail", SelectionRule::AlwaysVisible, 0.0)
+                .unwrap();
+            let mut schema = b.schema().clone();
+            let Some(SystemPromptItem::Collection(c)) = schema
+                .system_prompt
+                .items
+                .iter_mut()
+                .find(|it| matches!(it, SystemPromptItem::Collection(c) if c.id == who))
+            else {
+                panic!("the collection just added");
+            };
+            c.range = Some(ReservedRange {
+                tokens: 1_000,
+                small_context: 1_000,
+                fill,
+                most: None,
+            });
+            let bram = b.id_for_system_section("bram").unwrap();
+            let got = prefix_with_standing(
+                &schema.system_prompt.items,
+                mail,
+                None,
+                &[bram],
+                |s| if s == bram { 300 } else { 0 },
+            )
+            .unwrap();
+            let mut want = ids(&b, &["alpha", "beta"]);
+            let (member, hole) = (PrefixItem::Section(bram), PrefixItem::Hole(700));
+            want.extend(if first { [member, hole] } else { [hole, member] });
+            assert_eq!(got, want);
+        }
     }
 
     #[test]

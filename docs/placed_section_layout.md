@@ -845,6 +845,30 @@ the conversation, whose other turns may have tools. The map names no tool, since
 it stands on every turn. The section's slot was taken out of the map's, so the
 knowledge base stands where it stood and no file is read at a new position.
 
+### 3.5j What a character carries is sealed behind stand-ins
+
+A character's mission and journal are read after its voice, its anchor, who it
+is, its world and its building, each a ranged collection — and were sealed
+across five empty ranges, as if they were nobody's. **So each is sealed behind
+a stand-in in every one of those ranges** (`prefix_with_standing`,
+`Carried::behind`, npcd's `Installed::stand_ins`): the generic voice, anchor
+and character, and a world and a building written for this and selected by no
+turn, since the generic ones tell a character it has no map.
+
+- **Nobody's in particular.** Sealed behind the character's own members, a
+  journal would be one character's in one building, and sealed again at every
+  door. Behind stand-ins a journal section is shared
+  (`docs/shared_journal_sections.md`): a character's conversations, and any
+  character whose journal begins with the same words, read one stored section.
+  A mission is generated for one character and stays its own.
+- **In place.** A stand-in is laid in its range as a projection lays a member,
+  the hole short by its positions, so nothing after it moves.
+- **Part of the address**, unlike a lead: a changed stand-in seals what stands
+  behind it again. The recurrence leaves stand-ins out, as it leaves out every
+  collection member.
+- **Not part of a conversation's frame** (npcd's `schema::frame`): no turn
+  reads one, so adding one opens no new conversation.
+
 ### 3.6 Two orders: by relevance and by birth
 
 Every piece of provenance the projection places falls under one of two

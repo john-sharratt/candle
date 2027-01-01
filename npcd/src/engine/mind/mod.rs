@@ -18,10 +18,12 @@
 //! - `mind_schema`: the frame a turn is held under and its act grammar.
 //! - `perception`: what a turn reads back, answers first.
 //! - `reflecting`: reflections and dreams, each in its own conversation.
+//! - `shared_sweep`: ending the shared journal sections nothing holds.
 //! - `think`: one thinking step, perception in and acts out.
 //! - `trunk`: a trunk's generations, by name, and which one opens.
 //! - `tests_identity`: the frame's fingerprint.
 //! - `tests_perception`: the order and bounds of what a turn reads.
+//! - `tests_stand_ins`: what a character recalls of its mission and journal.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicUsize;
@@ -381,6 +383,17 @@ impl Minds {
         Arc::clone(&self.engine)
     }
 
+    /// What a mission and a journal are sealed behind under the schema
+    /// characters think with now — [`identity::Installed::stand_ins`]. Nothing
+    /// for a daemon with no mind, which carries neither.
+    fn stand_ins(&self) -> Vec<String> {
+        self.projection
+            .load()
+            .as_ref()
+            .map(|p| p.identities.stand_ins())
+            .unwrap_or_default()
+    }
+
     /// The substrate, without taking the engine mutex.
     pub fn substrate(&self) -> Conversation {
         self.substrate.clone()
@@ -419,10 +432,13 @@ mod mind_schema;
 mod perception;
 mod reading;
 mod reflecting;
+pub mod shared_sweep;
 #[cfg(test)]
 mod tests_identity;
 #[cfg(test)]
 mod tests_perception;
+#[cfg(test)]
+mod tests_stand_ins;
 mod think;
 mod trial;
 pub mod trunk;

@@ -183,6 +183,9 @@ fn sealed_order<'a>(held: impl Iterator<Item = (&'a str, usize)>) -> Vec<&'a str
 /// The sections of one collection a conversation holds.
 pub struct Carried {
     held: BTreeMap<String, Held>,
+    /// The members of earlier collections every section is sealed behind — see
+    /// [`Self::behind`].
+    standing: Vec<String>,
     /// Whether the streams an earlier run left for this conversation have been
     /// looked for. A rejoined conversation starts without having; a new one has
     /// none to find.
@@ -194,7 +197,17 @@ impl Carried {
     pub fn new(swept: bool) -> Self {
         Self {
             held: BTreeMap::new(),
+            standing: Vec::new(),
             swept,
+        }
+    }
+
+    /// Nothing held, every section to be sealed behind `members`: the stand-ins
+    /// for what earlier collections hold ([`Sequence::submit_section`]).
+    pub fn behind(swept: bool, members: Vec<String>) -> Self {
+        Self {
+            standing: members,
+            ..Self::new(swept)
         }
     }
 
@@ -301,6 +314,7 @@ impl Carried {
                 want.name,
                 want.text,
                 1.0,
+                &self.standing,
                 &continues,
                 want.sharing,
             ) {

@@ -35,8 +35,8 @@ use crate::persistence::content_hash::{
 };
 use crate::persistence::streams::{ContentAddress, StreamId};
 use crate::projection::{
-    prefix_before_collection, Builder, CollectionId, Conversation, DecodePriority, PrefixItem,
-    SectionId, TimelineId,
+    prefix_before_collection, prefix_with_standing, Builder, CollectionId, Conversation,
+    DecodePriority, PrefixItem, SectionId, TimelineId,
 };
 use crate::scheduler::exported_state::SharedState;
 use crate::scheduler::{RestoreItem, SchedulerRequest};
@@ -301,8 +301,14 @@ struct SealJob {
     section: SectionId,
     name: String,
     content: String,
-    /// The schema's prompt before the collection, earlier ranges as holes.
+    /// The schema's prompt before the collection, earlier ranges as holes: what
+    /// the recurrence runs through.
     prefix: Vec<PrefixItem>,
+    /// [`Self::prefix`] with the members that stand in its ranges: what the
+    /// section attends as it is sealed.
+    peopled: Vec<PrefixItem>,
+    /// Those members, in the order given.
+    standing: Vec<SectionId>,
     /// The collection's lead, read just before the section and left out of its
     /// address (`docs/placed_section_layout.md` §3.5f).
     lead: Vec<SectionId>,
@@ -385,10 +391,10 @@ impl SealJob {
     }
 
     /// The sections the section is sealed against, in order: the schema's
-    /// prefix, the collection's lead, then the sections it continues — once
-    /// each of those has sealed.
+    /// prefix with what stands in it, the collection's lead, then the sections
+    /// it continues — once each of those has sealed.
     fn sealed_prefix(&self) -> crate::Result<Vec<PrefixItem>> {
-        let mut ids = self.prefix.clone();
+        let mut ids = self.peopled.clone();
         ids.extend(self.lead.iter().copied().map(PrefixItem::Section));
         for before in &self.after {
             before.wait().map_err(|e| {
@@ -582,11 +588,13 @@ impl SealJob {
     }
 
     /// The content hash of the sections this one seals against — the chain a
-    /// section of the schema's collection is addressed under, then the sections
-    /// it continues, so a section sealed after other sections is a different
-    /// section from the same text sealed after none, or after others.
+    /// section of the schema's collection is addressed under, the members that
+    /// stand before it, then the sections it continues, so a section sealed
+    /// after other sections is a different section from the same text sealed
+    /// after none, or after others.
     fn prefix_hash(&self) -> ContentHash {
         let mut ids = self.prompt_prefix();
+        ids.extend(self.standing.iter().copied().map(PrefixItem::Section));
         ids.extend(
             self.after
                 .iter()
@@ -644,17 +652,28 @@ impl Sequence {
     /// includes what it continues, so the same text after other sections is
     /// sealed afresh.
     ///
+    /// `standing` names members of earlier collections the section is sealed
+    /// behind: the stand-ins for what those collections hold when it is read
+    /// (`docs/placed_section_layout.md` §3.5j). The section attends them in
+    /// their ranges as it is sealed, where the prompt alone leaves the ranges
+    /// empty, and its address names them, so a shared section sealed behind the
+    /// same stand-ins is one section whoever reads it. The recurrence leaves
+    /// them out, as a turn's does. A name the schema has no member by is left
+    /// out and warned of.
+    ///
     /// `sharing` says whose the text is. A [`Sharing::Shared`] section is
     /// addressed by content alone — the same text after the same sections
     /// restores whatever conversation sealed it first — and a
     /// [`Sharing::SharedEnd`] one also keeps the state its seal ends on, for
     /// the owned section that continues it (`docs/shared_journal_sections.md`).
+    #[allow(clippy::too_many_arguments)]
     pub fn submit_section(
         &mut self,
         collection: &str,
         name: &str,
         content: &str,
         priority: f32,
+        standing: &[String],
         after: &[SectionRef],
         sharing: Sharing,
     ) -> crate::Result<SectionRef> {
@@ -692,6 +711,24 @@ impl Sequence {
                      member once per branch; submit to a top-level collection"
             ))
         })?;
+        let standing: Vec<SectionId> = standing
+            .iter()
+            .filter_map(|member| {
+                let id = base.id_for_system_section(member);
+                if id.is_none() {
+                    tracing::warn!(section = %name, member, "no such member to seal it behind");
+                }
+                id
+            })
+            .collect();
+        let peopled = prefix_with_standing(
+            &base.schema().system_prompt.items,
+            collection_id,
+            native,
+            &standing,
+            |s| self.section_tokens(s),
+        )
+        .unwrap_or_else(|| prefix.clone());
         // Read straight behind the collection's lead, as every member of it is
         // (`docs/placed_section_layout.md` §3.5f); addressed without it.
         let lead = base
@@ -731,6 +768,8 @@ impl Sequence {
             name: name.to_string(),
             content: content.to_string(),
             prefix,
+            peopled,
+            standing,
             lead,
             after: after.to_vec(),
             band,
@@ -1050,6 +1089,8 @@ layers:
             name: "journal/history".into(),
             content: "x".into(),
             prefix: Vec::new(),
+            peopled: Vec::new(),
+            standing: Vec::new(),
             lead: Vec::new(),
             after: Vec::new(),
             band: DecodePriority::Low,

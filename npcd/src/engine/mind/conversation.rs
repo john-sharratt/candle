@@ -236,10 +236,11 @@ impl Minds {
         };
         retire_all(&self.engine, &left);
         self.settle_forks(npc_id, &mut sequence);
+        let stand_ins = self.stand_ins();
         Ok(Live {
             sequence,
-            mission: Carried::new(fresh),
-            journal: Carried::new(fresh),
+            mission: Carried::behind(fresh, stand_ins.clone()),
+            journal: Carried::behind(fresh, stand_ins),
             channels: Carried::new(fresh),
             journal_record: String::new(),
             pending: Vec::new(),

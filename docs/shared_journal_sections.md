@@ -214,6 +214,16 @@ only the one holding `prewarm/sweep` sweeps. The others receive both by
 replication. A member that cannot propose seals itself, as it reads a unit: a
 run sealed twice keeps one stream.
 
+### 7.3a npcd's sweep
+
+A character's journal sections are shared too, sealed behind stand-ins
+(`docs/placed_section_layout.md` §3.5j), and npcd has no warmer and no current
+set. Its sweep (`npcd/src/engine/mind/shared_sweep.rs`) looks every hour and
+ends a stream no conversation of the member has held for a day, and only the
+generations that member wrote: it cannot see what another member's
+conversations hold. The day is counted from when the daemon first saw the
+stream unheld, so a restart starts it over.
+
 ### 7.4 Scopes
 
 A scope is what a new conversation's shared run depends on: an **owner** — a

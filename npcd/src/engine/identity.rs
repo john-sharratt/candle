@@ -298,6 +298,27 @@ You are not somewhere with rooms you can walk between. There is nowhere to go \
 from here, so going somewhere is not one of the things available to you; what is \
 in front of you is what there is.";
 
+/// The id, inside [`SETTING`] and [`BUILDING`], of what stands in for whichever
+/// world and building a character is in while its mission and journal are
+/// sealed ([`Installed::stand_ins`]). No turn selects it: the generic members
+/// tell a character it has no map, which nothing it carries should be read
+/// after.
+const STAND_IN: &str = "stand_in";
+
+const STAND_IN_WORLD: &str = "\
+You live in a world with its own places, its own people and its own ways of \
+doing things, and you know your way around it.";
+
+const STAND_IN_PLACE: &str = "\
+You are in a building you know, with rooms you can walk between and other \
+people in some of them.";
+
+/// Whether `member` stands in for what a turn selects and is read by none —
+/// see [`STAND_IN`].
+pub fn is_stand_in(member: &str) -> bool {
+    member.rsplit('/').next() == Some(STAND_IN)
+}
+
 /// The authored text this module installs.
 ///
 /// Plain data rather than the registries themselves, because it is assembled
@@ -345,6 +366,26 @@ pub struct Installed {
 }
 
 impl Installed {
+    /// What a character's mission and journal are sealed behind
+    /// (`docs/placed_section_layout.md` §3.5j): the generic voice, anchor and
+    /// character, and the stand-ins for its world and building. **Nobody's in
+    /// particular**, so a journal section is one stored section for every
+    /// character and conversation that carries its text, and none is sealed
+    /// again when a character changes or walks into another building.
+    pub fn stand_ins(&self) -> Vec<String> {
+        self.frames
+            .contains(&VOICE)
+            .then(|| member(VOICE, GENERIC))
+            .into_iter()
+            .chain([
+                member(ANCHOR, GENERIC),
+                member(WHO, GENERIC),
+                member(SETTING, STAND_IN),
+                member(BUILDING, STAND_IN),
+            ])
+            .collect()
+    }
+
     /// The selection one character's turn projects under.
     ///
     /// **Pins every collection, always — down to the generic member.** An
@@ -641,6 +682,7 @@ pub fn install(
     }
 
     add(builder, SETTING, GENERIC, GENERIC_WORLD)?;
+    add(builder, SETTING, STAND_IN, STAND_IN_WORLD)?;
     for (id, setting) in &authored.settings {
         if add(builder, SETTING, id, setting)? {
             out.settings.push(id.clone());
@@ -651,6 +693,7 @@ pub fn install(
     // whole point — every character standing in the same building reads the
     // same sealed member. Keyed by [`building_key`].
     add(builder, BUILDING, GENERIC, GENERIC_PLACE)?;
+    add(builder, BUILDING, STAND_IN, STAND_IN_PLACE)?;
     for (key, described) in places {
         if add(builder, BUILDING, key, described)? {
             out.buildings.push(key.clone());
@@ -704,6 +747,27 @@ mod tests {
             buildings: vec![VAULT.into(), REDOUBT.into()],
             ..Installed::default()
         }
+    }
+
+    /// **What is carried is sealed behind nobody in particular**, whoever the
+    /// cast is, and the voice only where the schema declares one.
+    #[test]
+    fn the_stand_ins_name_no_character_and_no_building() {
+        let plain = [
+            "identity_anchor/generic",
+            "identity/generic",
+            "world/stand_in",
+            "place/stand_in",
+        ];
+        assert_eq!(installed().stand_ins(), plain);
+        let voiced = Installed {
+            frames: vec![VOICE],
+            ..installed()
+        };
+        assert_eq!(voiced.stand_ins()[0], "voice/generic");
+        assert_eq!(voiced.stand_ins()[1..], plain);
+        assert!(is_stand_in("place/stand_in"));
+        assert!(!is_stand_in("place/generic"));
     }
 
     /// **A personality that writes its own voice and acting reads them; one
@@ -1114,6 +1178,8 @@ mod tests {
             ("who", GENERIC_WHO),
             ("world", GENERIC_WORLD),
             ("place", GENERIC_PLACE),
+            ("stand-in world", STAND_IN_WORLD),
+            ("stand-in place", STAND_IN_PLACE),
         ] {
             let lower = text.to_lowercase();
             for leak in [

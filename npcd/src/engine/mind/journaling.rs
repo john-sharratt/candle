@@ -13,7 +13,11 @@
 
 use super::*;
 
-/// The sections a journal should be carried as.
+/// The sections a journal should be carried as: shared, addressed by what they
+/// say after what stands before them, so the character's every conversation
+/// restores what the first one sealed — and so does any other character whose
+/// journal begins with the same words. What nothing holds any more is ended by
+/// [`super::shared_sweep`].
 pub(super) fn journal_wants(prompt: Option<&JournalPrompt>) -> Vec<Want<'_>> {
     prompt
         .map(|p| {
@@ -22,7 +26,7 @@ pub(super) fn journal_wants(prompt: Option<&JournalPrompt>) -> Vec<Want<'_>> {
                 .map(|s| Want {
                     name: &s.name,
                     text: &s.text,
-                    sharing: Sharing::Owned,
+                    sharing: Sharing::Shared,
                 })
                 .collect()
         })

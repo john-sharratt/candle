@@ -256,10 +256,11 @@ impl Minds {
                 tracing::warn!("npc {npc_id}: a superseded conversation was not retired: {e:?}");
             }
         }
+        let stand_ins = p.identities.stand_ins();
         Ok(Talk {
             sequence,
-            mission: Carried::new(fresh),
-            journal: Carried::new(fresh),
+            mission: Carried::behind(fresh, stand_ins.clone()),
+            journal: Carried::behind(fresh, stand_ins),
             // Swept on every open: a crash between a reply and the release
             // leaves nothing behind (§6.1).
             catchup: Carried::new(false),
