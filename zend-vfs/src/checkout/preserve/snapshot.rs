@@ -338,9 +338,11 @@ pub(super) fn restore(
         let _write = repo.write_lock();
         match &own_staged {
             // The checkout's index, as it was over the commit it stands on.
+            // `--reset` carries over the file times of every entry that is
+            // unchanged, which a plain read drops, and touches no file.
             None => {
                 repo.git("read-tree")
-                    .arg("--end-of-options")
+                    .args(["--reset", "--end-of-options"])
                     .arg(snapshot.index.as_str())
                     .about_rev(snapshot.index.as_str())
                     .run_ok()?;
@@ -379,11 +381,12 @@ pub(super) fn restore(
         };
         marked("--skip-worktree", |f| f.skip_worktree)?;
         marked("--assume-unchanged", |f| f.assume_unchanged)?;
-        // The index read back has no stat information: refreshing it saves
-        // the next status a hash of every file. Exit 1 only means it found
+        // An entry that changed has no file times: refreshing them saves the
+        // next status a hash of its file. Exit 1 only means it found
         // changes, which are the checkout's own.
         repo.git("update-index")
             .args(["-q", "--refresh"])
+            .reads_files()
             .run_accepting(&[0, 1])?;
     }
     Ok(())

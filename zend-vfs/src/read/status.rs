@@ -218,6 +218,7 @@ impl Repo {
                 "--ignored=no",
             ])
             .read_only()
+            .reads_files()
             .run_ok()?;
         parse_status(&out)
     }
@@ -237,6 +238,7 @@ impl Repo {
                 "--ignored=no",
             ])
             .read_only()
+            .reads_files()
             .run_ok()?;
         parse_status_with_head(&out)
     }

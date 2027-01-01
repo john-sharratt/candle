@@ -33,6 +33,11 @@ use crate::types::RemoteName;
 
 /// Timeout for an operation that stays on this machine.
 pub(crate) const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Timeout for an operation on this machine that may read every file of the
+/// working tree: one whose index holds no file times hashes them all, which
+/// took a minute for 17,000 files on a busy disk. Git killed part way leaves
+/// its `index.lock` behind, and the next operation fails on it.
+pub(crate) const TREE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Timeout for an operation that talks to a remote.
 pub(crate) const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// Timeout for moving a repository's objects — a clone, a fetch, a push —
@@ -180,6 +185,13 @@ impl Invocation {
             ("http.lowSpeedTime".into(), STALL_SECONDS.into()),
         ]);
         inv
+    }
+
+    /// An operation that may read every file of the working tree: timed by
+    /// [`TREE_TIMEOUT`].
+    pub(crate) fn reads_files(mut self) -> Self {
+        self.timeout = TREE_TIMEOUT;
+        self
     }
 
     /// An operation that writes a commit's files into the working tree. It
@@ -508,6 +520,16 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(got, b"real\n");
+    }
+
+    /// **Reading the working tree is given the time it takes**: a status whose
+    /// index holds no file times hashes every file.
+    #[test]
+    fn reading_the_tree_gets_its_own_timeout() {
+        let t = TestRepo::init();
+        let inv = Invocation::new(&t.path, "status").reads_files();
+        assert_eq!(inv.timeout, TREE_TIMEOUT);
+        assert!(inv.config.is_empty(), "it reaches no remote");
     }
 
     /// **A checkout is timed as a transfer**: git downloads what it checks
