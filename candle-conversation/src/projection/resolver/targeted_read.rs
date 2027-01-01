@@ -175,6 +175,7 @@ impl<'a> ContentResolver for TargetedRead<'a> {
             out.push(
                 parts[slot]
                     .iter()
+                    .filter(|idx| !self.read.is_folded(key.timeline, **idx))
                     .map(|idx| TurnKey::new(key.timeline, *idx))
                     .collect(),
             );

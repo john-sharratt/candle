@@ -155,7 +155,11 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   it. Somebody who opens a conversation with it
   through npcd is still answered there, in that conversation's own turns.
 - **No clock calls it while a program runs,** one that only waits among them: what it does is being done, and an end
-  calls it. With nothing running it is called after a quiet of a minute and a half.
+  calls it. With nothing running, a character that acted in its last turn goes on fifteen seconds after that turn
+  ended, and one that did nothing when it was called so is called again after a minute and a half. None is called
+  while it is in a turn.
+- **A turn that fails is tried again after a wait,** which is longer each time it fails alike. Somebody who speaks to
+  the character cuts one of these waits short.
 - **There is no order table.** A character of such a world sets its own missions, and its world keeps them. So it
   is never at rest for want of one, npcd's mission acts are offered to it in no turn or conversation, and it does
   not read that nothing has been asked of it. When all has been quiet it is called with its personality's `idle`
@@ -351,9 +355,11 @@ How one ended is `job`, `how` (`done`, `panic`, `error`, `stopped`), `after_s`, 
 
   A rest is a program that `waits`. What was the matter stands before the line that begins with `still running:`,
   and a line with one of the world's `off` words says that nothing was. The world's file has the words beside
-  `workspace: true`, and need not have any:
+  `workspace: true`, and need not have any. Beside them stands the command npcd begins a character's rest with (§7);
+  with none it is the one the character last rested by:
 
   ```yaml
+  rest: "std/wait.py --most 2h"
   thinking:
     quick: ["FIRE:"]            # a line that holds one cannot wait for a long thought
     off: ["the time is up"]     # a line that holds one says that nothing was the matter
@@ -429,10 +435,16 @@ shared with everybody. npcd keeps this one, for it is npcd's to spend:
 | People who talk to it, or write | One person can call it at once 3 times in 5 minutes, and all together 12. What they say past that is gathered for the next wake, which comes at the latest when one of them may call again |
 | A character that runs in circles | The second time running that a program breaks it is told that the next one will not wake it, and the third does not. A file changed, or one good end, and it does again. One it waited for is told after a minute |
 | A call that is refused | The second refusal of the same call, word for word, says that it is one. After the third, or twelve refusals in a row of whatever calls, there is no turn until something reaches the character, a job ends, or a minute is over, then two, up to ten |
+| A character that is done and does not rest | A turn with no call, or whose last call is a `journal_note` with no other answer to be read, ends in a rest that npcd begins in front, unless something waits for it or the note was asked for. It reads that it rested and what ended it. With no command for a rest, or when that does not start, it is left alone for ten minutes |
+| The same note again | A note that says nearly what one of its last three said is not written, and the answer says so. Turns in a row that did nothing but write one note again are read as their first; nothing stored is deleted |
+| The same turn again | The same calls word for word, with the same answers but for how long each took, three times in a row with nothing new read: it is put to rest |
 | All characters together | They share what the card has free, behind the people who talk to Zen |
 
 So neither a crowd of players nor a program that panics without end can make the model think faster than that, and
 the body goes on with what runs beneath.
+
+Each note or turn made again stands in the log as `looped: <call>` with how many times, and once a minute how many
+turns a character took (`turns taken`).
 
 **What is cut off is said,** to the character in the answer, and in the log with the account's id, so that an
 attack is seen and not only borne.

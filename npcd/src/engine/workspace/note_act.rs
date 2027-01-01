@@ -15,6 +15,9 @@ pub const NOTE_AFTER: u32 = 200;
 /// What a note is answered with.
 pub const NOTED: &str = "Noted.";
 
+/// What a note is answered with that says what one of the last notes said.
+pub const STANDS: &str = "That stands in your journal already. It was not written again.";
+
 /// Note what one came to.
 pub const JOURNAL_NOTE: Tool = Tool {
     name: "journal_note",
@@ -42,7 +45,8 @@ pub(super) const SAID: Said = Said {
     tool: JOURNAL_NOTE.name,
     when: "when you have thought for long, before you act on it, and for anything you learned \
            that you will want to know again: what worked, what did not, whom to trust.",
-    when_not: "for what the list of your jobs or your view says already. Nor as the only call of a \
-               turn in which something is to be done.",
+    when_not: "for what the list of your jobs or your view says already. Nor as the last call of a \
+               turn while something is still to be done: after a note at its end you rest. Make \
+               the call you mean to make next behind the note, in the same turn.",
     answer: NOTED,
 };

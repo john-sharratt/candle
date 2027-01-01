@@ -76,6 +76,9 @@ pub struct Inbox {
     /// World time (ms) of the last tick that produced acts — the other half
     /// of what [`Inbox::quiet_for`] measures quiet from.
     pub(super) last_act_ms: u64,
+    /// World time (ms) at which the last turn that acted was over. `last_act_ms` is
+    /// when that turn began, which is what its acts are an answer to.
+    pub(super) acted_until_ms: u64,
     /// Set when the tick that is still running has already decided when the
     /// next one is — by pausing, or by asking the world something it must come
     /// back to read.
@@ -170,6 +173,7 @@ impl Inbox {
             events_seen: 0,
             last_act_at: None,
             last_act_ms: 0,
+            acted_until_ms: 0,
             scheduled: false,
             owed: false,
             replayed: 0,
@@ -371,7 +375,8 @@ impl Inbox {
         // character working through a request one act at a time received no
         // news at all while it worked — and was told mid-task that nothing
         // called for it.
-        world_ms.saturating_sub(self.last_news_ms.max(self.last_act_ms))
+        let acted_ms = self.last_act_ms.max(self.acted_until_ms);
+        world_ms.saturating_sub(self.last_news_ms.max(acted_ms))
     }
 
     /// Whether this character has acted since news last reached it — what a
@@ -398,11 +403,31 @@ impl Inbox {
     /// round, its terminals or a message, each of which is news and wakes it.
     /// Zen's idle thought tells it to rest, so the task woke it every ninety
     /// seconds, all night, to read that and rest again.
+    ///
+    /// **Nor is one whose turn failed**: it is owed that turn, and what it did not
+    /// read is no quiet.
     pub fn nudge_due(&self, world_ms: u64, after_ms: u64) -> bool {
-        let resting = self.rested_ms.is_some_and(|r| r >= self.last_news_ms);
-        !resting
+        self.is_to_be_roused()
             && self.quiet_for(world_ms) >= after_ms
             && world_ms.saturating_sub(self.last_nudge_ms) >= after_ms
+    }
+
+    /// Whether quiet may rouse this character at all: it has not rested, and owes no
+    /// turn that failed.
+    fn is_to_be_roused(&self) -> bool {
+        let resting = self.rested_ms.is_some_and(|r| r >= self.last_news_ms);
+        !resting && self.failing.is_none()
+    }
+
+    /// Whether a character that is at something of its own goes on with it now: nothing
+    /// is set to wake it, and it has been quiet for `soon_ms` since the turn in which it
+    /// last acted. One that did nothing when it was last asked is asked again only as
+    /// [`Self::nudge_due`] says, after `after_ms`.
+    pub fn goes_on_after(&self, world_ms: u64, soon_ms: u64, after_ms: u64) -> bool {
+        let acted = self.acted_until_ms > self.last_nudge_ms;
+        let unscheduled = self.due() == NEVER;
+        let goes_on = self.is_to_be_roused() && acted && unscheduled;
+        (goes_on && self.quiet_for(world_ms) >= soon_ms) || self.nudge_due(world_ms, after_ms)
     }
 
     /// Note that this character's `rest` landed at `world_ms`.

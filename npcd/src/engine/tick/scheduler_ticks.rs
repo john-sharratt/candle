@@ -154,6 +154,17 @@ impl Scheduler {
     /// after its task left [`Self::wait_due`] takes no turn, and its inbox
     /// stays whole for the turn it takes once resumed.
     pub fn begin_tick(&self, npc_id: u64) -> Option<TickStart> {
+        self.begin_tick_reading(npc_id, |_| true)
+    }
+
+    /// [`Self::begin_tick`] of a character that reads only what `reads` says: the rest
+    /// is in neither its turn nor its window. It wakes the character all the same, to a
+    /// turn that says nothing of it.
+    pub fn begin_tick_reading(
+        &self,
+        npc_id: u64,
+        reads: impl Fn(&Event) -> bool,
+    ) -> Option<TickStart> {
         if self.is_held(npc_id) {
             return None;
         }
@@ -167,7 +178,11 @@ impl Scheduler {
             let cause = inbox.readiness();
             let owed = std::mem::take(&mut inbox.owed);
             let replayed = std::mem::take(&mut inbox.replayed);
-            (inbox.drain(), cause, owed, replayed)
+            let mut events = inbox.drain();
+            let owed = owed || events.iter().any(|e| e.wakes());
+            let replayed = events.iter().take(replayed).filter(|e| reads(e)).count();
+            events.retain(reads);
+            (events, cause, owed, replayed)
         };
 
         /* **Nothing happened, so there is nothing to think about.**

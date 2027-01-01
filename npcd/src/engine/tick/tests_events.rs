@@ -16,6 +16,8 @@ pub(super) mod tests {
 
     use super::super::tests_scheduling::tests::{say, sched};
 
+    use crate::engine::event::Addressed;
+
     use super::super::tests_suspension::tests::pause_ms;
 
     /// **A character thinking somewhere else loses nothing that arrives
@@ -628,6 +630,106 @@ pub(super) mod tests {
         s.deliver(1, 0, Salience::NORMAL, say("good evening"));
         assert!(s.is_due(1, 35_000));
         assert_eq!(fail(40_000), 5_000, "one turn taken forgets the failures");
+    }
+
+    /// **Somebody who speaks to a character whose turns fail cuts its wait short, once**
+    /// in a row of failures alike. What was said to somebody else does not.
+    #[test]
+    fn a_word_to_it_cuts_one_wait_of_a_failing_character_short() {
+        let s = sched();
+        s.wake(1, 0, 0);
+        s.deliver(1, 0, Salience::NORMAL, say("good morning"));
+        // Long waits, so that the time this test takes is nothing to them.
+        let fail = |reason: &str| {
+            let mut start = s.begin_tick(1).expect("the turn it is owed");
+            let events = start.events.clone();
+            start.failed = Some(reason.into());
+            s.end_tick(1, 0, 0, start, Vec::new());
+            s.failed(1, 1_000_000, reason, events);
+        };
+        let speech = |to: Addressed| EventKind::Speech {
+            speaker: "Ann".into(),
+            text: "are you there?".into(),
+            to,
+        };
+        let soon = || s.is_due(1, s.now_ms());
+        fail("no pages");
+        s.deliver(1, 0, Salience::NORMAL, speech(Addressed::Other { who: "Ben".into() }));
+        assert!(!soon());
+        s.deliver(1, 0, Salience::NORMAL, speech(Addressed::You));
+        assert!(soon(), "it was spoken to");
+        fail("no pages");
+        s.deliver(1, 0, Salience::NORMAL, speech(Addressed::You));
+        assert!(!soon(), "every word tried the turn again");
+        fail("no room");
+        s.deliver(1, 0, Salience::NORMAL, speech(Addressed::You));
+        assert!(soon(), "another cause begins anew");
+    }
+
+    /// **What a character does not read is in neither its turn nor its window**, and
+    /// wakes it all the same.
+    #[test]
+    fn what_is_not_read_is_not_in_the_window() {
+        let s = sched();
+        s.wake(1, 0, 0);
+        let situation = || EventKind::Situation {
+            text: "You stand in the hall.".into(),
+        };
+        let reads = |e: &Event| !matches!(e.kind, EventKind::Situation { .. });
+        let had = s.window_of(1, |w| w.len()).unwrap();
+        s.deliver(1, 0, Salience::NORMAL, situation());
+        let start = s.begin_tick_reading(1, reads).expect("it was woken");
+        assert!(start.events.is_empty() && start.perceived.is_empty());
+        s.end_tick(1, 0, 0, start, Vec::new());
+        assert_eq!(s.window_of(1, |w| w.len()), Some(had));
+
+        s.deliver(1, 0, Salience::NORMAL, situation());
+        s.deliver(1, 0, Salience::NORMAL, say("the bell rings"));
+        let start = s.begin_tick_reading(1, reads).expect("it was woken");
+        assert_eq!(start.perceived, ["the bell rings"]);
+        assert_eq!(s.window_of(1, |w| w.len()), Some(had + 1));
+    }
+
+    /// **A character that acted goes on soon after its turn ended**, not after it began,
+    /// and one that did nothing when it was asked is asked again only after the long
+    /// quiet. One with a turn to come, or that rested, is left to that.
+    #[test]
+    fn a_character_that_acted_goes_on_soon() {
+        const SOON: u64 = 15_000;
+        const AFTER: u64 = 90_000;
+        const T0: u64 = 1_000_000;
+        let s = sched();
+        s.wake(1, 0, T0);
+        let nudge = |at: u64| {
+            let text = "go on".into();
+            s.deliver(1, at, Salience::IDLE, EventKind::Nudge { text });
+        };
+        let due = |at: u64| s.goes_on_after(1, at, SOON, AFTER);
+        nudge(T0);
+        // A turn of two minutes that acts.
+        s.tick(1, 0, T0, |_, _| vec!["run".into()]);
+        let ended = T0 + 120_000;
+        s.acted_until(1, ended);
+        assert!(!due(ended + SOON - 1));
+        assert!(!s.nudge_due(1, ended + AFTER - 1, AFTER));
+        assert!(due(ended + SOON));
+
+        // Asked, it does nothing.
+        let asked = ended + SOON;
+        nudge(asked);
+        s.tick(1, 0, asked, |_, _| Vec::new());
+        assert!(!due(asked + AFTER - 1), "asked again and again");
+        assert!(due(asked + AFTER));
+
+        // It acts again, and has paused, and then rested.
+        let acted = asked + AFTER;
+        s.acted_until(1, acted);
+        assert!(due(acted + SOON));
+        s.think_again(1);
+        assert!(!due(acted + SOON), "its next turn is set");
+        s.tick(1, 0, acted, |_, _| vec!["rest".into()]);
+        s.rested(1, acted);
+        assert!(!due(acted + 10 * AFTER), "it rested");
     }
 
     /// And every *other* act leaves it unscheduled, which is the half that

@@ -47,6 +47,16 @@ const WORKSPACE: &str = "workspace";
 /// be thought about.
 const THINKING: &str = "thinking";
 
+/// What it has the command under by which a character with nothing to do rests.
+const REST: &str = "rest";
+
+/// What the file of a world with a workspace says of its programs.
+#[derive(Clone, Default)]
+struct Programs {
+    words: Arc<WakeWords>,
+    rest: Option<String>,
+}
+
 /// The address of a character's jobs. A slot filled from it is npcd's own to write, from
 /// the list it keeps ([`crate::engine::workspace`]), and no world is asked for it.
 pub const JOBS: &str = "http://local/workspace/jobs/list";
@@ -93,7 +103,7 @@ pub struct Views {
     worlds: RwLock<HashMap<String, Arc<AttachedWorld>>>,
     /// Those of them that have a workspace, and the words its programs wake a character
     /// by.
-    workspaces: RwLock<HashMap<String, Arc<WakeWords>>>,
+    workspaces: RwLock<HashMap<String, Programs>>,
     kept: Mutex<HashMap<(String, u64), Kept>>,
     /// What each of their characters has been told of the news.
     told: Mutex<HashMap<(String, u64), Told>>,
@@ -116,7 +126,12 @@ impl Views {
                     tracing::error!("world `{id}`: its `{THINKING}` is left out: {e}");
                     WakeWords::default()
                 });
-                workspaces.insert(id.to_string(), Arc::new(words));
+                let rest = file.get(REST).and_then(Value::as_str);
+                let programs = Programs {
+                    words: Arc::new(words),
+                    rest: rest.map(str::to_string),
+                };
+                workspaces.insert(id.to_string(), programs);
             }
             let base = match file.get(ATTACHED) {
                 None | Some(Value::Null) => None,
@@ -178,7 +193,13 @@ impl Views {
     /// The words `world`'s programs wake a character by.
     pub fn wake_words(&self, world: &str) -> Arc<WakeWords> {
         let has = self.workspaces.read().expect("workspaces lock");
-        has.get(world).cloned().unwrap_or_default()
+        has.get(world).map(|p| Arc::clone(&p.words)).unwrap_or_default()
+    }
+
+    /// The command a character of `world` rests by, where its file says one.
+    pub fn rest(&self, world: &str) -> Option<String> {
+        let has = self.workspaces.read().expect("workspaces lock");
+        has.get(world)?.rest.clone()
     }
 
     /// Whether `world` fills `slots`: it is attached, and there is a slot to fill. Its

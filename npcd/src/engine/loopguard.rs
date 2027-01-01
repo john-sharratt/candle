@@ -286,6 +286,11 @@ fn means_the_same(a: &str, b: &str, close: f32) -> bool {
     shared / either >= close
 }
 
+/// Whether `b` says what `a` said: the overlap of an act taken again, [`CLOSE`].
+pub fn alike(a: &str, b: &str) -> bool {
+    means_the_same(a, b, CLOSE)
+}
+
 /// Whether `text` says again what one of `lines` — a thread's last
 /// [`SPEECH_LOOKBACK`] lines of the speaker's own — already said: speech's
 /// overlap, [`SPEECH_CLOSE`].

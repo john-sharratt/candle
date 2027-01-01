@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::calls::{Ended, How, Job, Started, State};
+use super::pace::Pace;
 use super::refusals::Refusals;
+use super::repeats::Repeats;
 use super::rests::Rests;
 use super::told;
 use super::wakes::{Wakes, APART};
@@ -60,6 +62,10 @@ pub struct Held {
     pub refusals: Refusals,
     /// The turns in a row in which it only rested.
     pub rests: Rests,
+    /// What it does over and over.
+    pub repeats: Repeats,
+    /// How many turns it takes.
+    pub pace: Pace,
     /// The words its world's programs say that it cannot wait by, or that nothing was the
     /// matter.
     pub words: Arc<WakeWords>,

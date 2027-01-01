@@ -15,12 +15,15 @@
 //!
 //! A wake in which the character only rested is read until the next one. Then it is
 //! folded, and a line of the turn that follows says how many there were
-//! ([`crate::engine::workspace::rests`]).
+//! ([`crate::engine::workspace::rests`]). So are turns in a row that only write one note
+//! again, all but the first of them ([`Minds::fold_notes`]).
 
 use candle_conversation::projection::TurnIndex;
 
 use super::*;
+use crate::engine::loopguard::alike;
 use crate::engine::workspace::acts::RUN;
+use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTED, STANDS};
 use crate::engine::workspace::rests::program_of;
 
 /// How many of a conversation's newest exchanges are looked through for rests: many
@@ -47,6 +50,58 @@ fn only_rested(text: &str, program: &str, specs: &[ToolSpec]) -> bool {
         && call.tool == RUN.name
         && command.and_then(program_of) == Some(program)
         && !call.is_true("background")
+}
+
+/// The one note that a turn which wrote `text` made; `None` for one that did anything
+/// else.
+fn only_noted(text: &str, specs: &[ToolSpec]) -> Option<String> {
+    if !text.contains(JOURNAL_NOTE.name) {
+        return None;
+    }
+    let parsed = act::parse(text, specs);
+    let [call] = parsed.acts.as_slice() else {
+        return None;
+    };
+    let note = call.args.get("text").and_then(|t| t.as_str());
+    let alone = parsed.rejected.is_empty() && call.tool == JOURNAL_NOTE.name;
+    note.filter(|_| alone).map(str::to_string)
+}
+
+/// Whether `read`, what a turn read, is no more than the answer to a note.
+fn read_nothing(read: &str) -> bool {
+    [NOTED, STANDS]
+        .iter()
+        .any(|answer| read.trim() == compose_narrated(&[answer.to_string()], "").trim())
+}
+
+/// A turn as far as it may be one of a row that say the same.
+struct Noted {
+    turn: TurnIndex,
+    /// The note, where that is all it did.
+    note: Option<String>,
+    /// Whether it read nothing new.
+    bare: bool,
+}
+
+/// Those of `turns`, oldest first, that say again what the turn before them in the row
+/// said, having read nothing new: all of a row but its first.
+fn said_again(turns: &[Noted]) -> Vec<TurnIndex> {
+    let mut first: Option<&str> = None;
+    let mut before: Option<&str> = None;
+    let mut again = Vec::new();
+    for t in turns {
+        let note = t.note.as_deref();
+        let same = |had: Option<&str>| {
+            had.zip(note).is_some_and(|(had, note)| had.trim() == note.trim() || alike(had, note))
+        };
+        if t.bare && (same(before) || same(first)) {
+            again.push(t.turn);
+        } else {
+            first = note;
+        }
+        before = note;
+    }
+    again
 }
 
 /// Whether a wake holding `held` tokens takes another turn, in a conversation
@@ -91,6 +146,40 @@ impl Minds {
         }
     }
 
+    /// Leave out of what `sequence` reads the turns that only wrote the note of the turn
+    /// before them again, but for the newest turn of all. A character that reads thirty
+    /// copies of one note writes the next.
+    pub(super) fn fold_notes(&self, sequence: &Sequence, within: &tools::Within) {
+        let timeline = sequence.timeline_id();
+        let specs = act_specs(Catalog::ROOM, within);
+        let again = {
+            let read = self.substrate.read();
+            let mut newest: Vec<TurnIndex> = read
+                .exchanges_of(timeline)
+                .into_iter()
+                .rev()
+                .flat_map(|wake| wake.into_iter().rev())
+                .filter(|turn| !read.is_folded(timeline, *turn))
+                .take(LOOKED_THROUGH)
+                .skip(1)
+                .collect();
+            newest.reverse();
+            let turns: Vec<Noted> = newest
+                .into_iter()
+                .map(|turn| Noted {
+                    turn,
+                    note: only_noted(&read.assistant_text_of(timeline, turn), &specs),
+                    bare: read_nothing(&read.user_text_of(timeline, turn)),
+                })
+                .collect();
+            said_again(&turns)
+        };
+        if !again.is_empty() {
+            tracing::info!("{timeline}: {} turn(s) that say the same are folded", again.len());
+            self.substrate.update(|s| s.fold_turns(timeline, &again));
+        }
+    }
+
     /// Couple `sequence`'s newest turn to the one about to be taken, where its
     /// conversation is one that plays and its newest exchange has room.
     ///
@@ -111,6 +200,7 @@ impl Minds {
             let exchange = read.exchanges_of(timeline).pop().unwrap_or_default();
             let held = exchange
                 .iter()
+                .filter(|turn| !read.is_folded(timeline, **turn))
                 .map(|turn| read.turn_token_count_of(timeline, *turn))
                 .sum();
             (exchange.last().copied(), held)
@@ -156,6 +246,57 @@ mod tests {
             "<parameter=background>\ntrue\n</parameter>\n</function>",
         );
         assert!(!rested(&behind));
+    }
+
+    /// **Of turns in a row that write one note again the first is read**, and every one
+    /// that read something, did something or says something else.
+    #[test]
+    fn a_note_written_again_is_folded() {
+        let report = "Report: count and guard both running. Offers sent to Ann, Ben and Cleo.";
+        let turn = |at: u32, note: Option<&str>, bare: bool| Noted {
+            turn: TurnIndex(at),
+            note: note.map(str::to_string),
+            bare,
+        };
+        let final_report = report.replace("Report:", "Final report:");
+        let turns = [
+            turn(0, None, false),
+            turn(1, Some(report), false),
+            turn(2, Some(&final_report), true),
+            turn(3, Some(report), true),
+            turn(4, Some(report), false),
+            turn(5, Some(report), true),
+            turn(6, Some("Ann said yes, so we share the big shelf from Friday on."), true),
+            turn(7, None, true),
+            turn(8, Some(report), true),
+        ];
+        assert_eq!(said_again(&turns), [2, 3, 5].map(TurnIndex));
+    }
+
+    /// A turn that did more than write a note, or read more than that it was noted, is no
+    /// copy of another.
+    #[test]
+    fn a_turn_that_only_noted_is_told_from_others() {
+        let within = tools::Within {
+            workspace: Some(JobNames {
+                running: Vec::new(),
+                known: Vec::new(),
+            }),
+            ..tools::Within::nowhere()
+        };
+        let specs = act_specs(Catalog::ROOM, &within);
+        let call = |name: &str, key: &str, value: &str| {
+            format!("<tool_call>\n<function={name}>\n<parameter={key}>\n{value}\n</parameter>\n</function>\n</tool_call>")
+        };
+        let note = call("journal_note", "text", "All is well.");
+        assert_eq!(only_noted(&note, &specs).as_deref(), Some("All is well."));
+        let run = call("run", "command", "std/hunt.py");
+        assert_eq!(only_noted(&run, &specs), None);
+        assert_eq!(only_noted(&format!("{note}\n{run}"), &specs), None);
+        assert!(read_nothing(&compose_narrated(&[NOTED.into()], "")));
+        assert!(read_nothing(&compose_narrated(&[STANDS.into()], "")));
+        assert!(!read_nothing(&compose_narrated(&[NOTED.into()], "Ann speaks.")));
+        assert!(!read_nothing("Ann speaks."));
     }
 
     /// **A wake is closed once it is past half the window**, and not before: at

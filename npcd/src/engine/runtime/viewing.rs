@@ -78,17 +78,11 @@ impl Runtime {
         Some(seen)
     }
 
-    /// Leave out of `events` what `world` says in `slots`: the situation of a character
-    /// whose world fills its view, which it reads there.
-    pub(super) fn leave_out_the_viewed(
-        &self,
-        slots: &[Slot],
-        world: &str,
-        events: &mut Vec<Event>,
-    ) {
-        if self.views.fills(world, slots) {
-            events.retain(|e| !matches!(e.kind, EventKind::Situation { .. }));
-        }
+    /// What a character of `world` reads of its events: all, but no situation where its
+    /// world fills `slots`, since what is before it stands there.
+    pub(super) fn reads_in(&self, world: &str, slots: &[Slot]) -> impl Fn(&Event) -> bool {
+        let viewed = self.views.fills(world, slots);
+        move |e| !(viewed && matches!(e.kind, EventKind::Situation { .. }))
     }
 }
 
@@ -160,7 +154,7 @@ mod tests {
             .into_iter()
             .map(|kind| Event::new(1, 0, Salience::IDLE, kind))
             .collect();
-            rt.leave_out_the_viewed(slots, world, &mut events);
+            events.retain(rt.reads_in(world, slots));
             events.len()
         };
         assert_eq!(left("game", &slots), 1);

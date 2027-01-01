@@ -692,9 +692,14 @@ impl Runtime {
     /// now — is what it needs.
     ///
     /// **Nor is one whose programs run.** What they do is what it is at, and the
-    /// end of one calls it.
+    /// end of one calls it. With none running, one that has just acted goes on soon
+    /// ([`GOES_ON_AFTER_MS`]).
+    ///
+    /// **Nor one that is in a turn.** A turn may take longer than the quiet, and what is
+    /// at work has not gone quiet.
     pub(super) fn standing_task(&self, npc_id: u64) {
         if self.scheduler.is_held(npc_id)
+            || self.standing.turning(npc_id)
             || self.has_jobs_running(npc_id)
             || self.is_left_alone(npc_id)
         {
@@ -702,7 +707,14 @@ impl Runtime {
         }
         let world_ms = self.world_ms(npc_id);
         // Asked twice a second for everybody, so the clock first.
-        if !self.scheduler.nudge_due(npc_id, world_ms, IDLE_AFTER_MS) {
+        let soon_ms = match self.is_working(npc_id) {
+            true => GOES_ON_AFTER_MS,
+            false => IDLE_AFTER_MS,
+        };
+        let due = self
+            .scheduler
+            .goes_on_after(npc_id, world_ms, soon_ms, IDLE_AFTER_MS);
+        if !due {
             return;
         }
         let Some(text) = self

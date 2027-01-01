@@ -70,8 +70,8 @@ pub const YOUR_OWN_TIME: &str = "Nobody gives you orders, and nothing is waiting
 /// The idle wake for a character of a world with a workspace
 /// (`docs/world_workspace.md`) whose personality has no idle thought of its own:
 /// what it is at stands in its world's own view, which this sends it back to.
-pub const GO_ON: &str = "Nothing new has reached you for a while. Look at how things stand, and go \
-                         on with what you are at.";
+pub const GO_ON: &str = "None of your programs runs, and nothing new has reached you. Look at how \
+                         things stand, and go on with what you are at.";
 
 /// What a character reads at the head of a turn while `request`, which
 /// `party` made of it on the phone, is still to be done and told — with

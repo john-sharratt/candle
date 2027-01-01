@@ -16,7 +16,9 @@ use crate::projection::{TimelineId, TurnIndex};
 pub(super) type FoldedTurns = Arc<BTreeSet<TurnIndex>>;
 
 impl Substrate {
-    /// Leave `turns` of `timeline` out of what it reads. They are to be whole exchanges.
+    /// Leave `turns` of `timeline` out of what it reads. An exchange of which some are
+    /// folded is read without them: the answer to the last call of a folded run then
+    /// stands behind the turn before the run.
     pub fn fold_turns(&mut self, timeline: TimelineId, turns: &[TurnIndex]) {
         if !turns.is_empty() {
             Arc::make_mut(self.folded_turns.entry(timeline).or_default()).extend(turns);

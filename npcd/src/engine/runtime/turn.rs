@@ -9,6 +9,7 @@
 
 use std::mem::take;
 
+use super::resting::{calls_of, is_done, Front, Why};
 use super::working::NOT_LAST;
 use super::*;
 use crate::engine::mind::Wake;
@@ -23,6 +24,12 @@ use crate::engine::mind::Wake;
 /// conversation being over. Short enough that a character genuinely left alone
 /// does not stand in a room for minutes with nothing to go on.
 pub(super) const IDLE_AFTER_MS: u64 = 90_000;
+
+/// The same for a character of a world with a workspace that acted in its last turn and
+/// set nothing to run or to wait for. What it does next begins with a turn of its own, so
+/// it is not left standing in its world: this is long enough for an answer to what it said
+/// to reach it first.
+pub(super) const GOES_ON_AFTER_MS: u64 = 15_000;
 
 /// How long a character due a turn waits for the engine and its persona when
 /// either is not there yet — at boot, before the model has loaded.
@@ -93,7 +100,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
         }
         let now_ms = rt.scheduler.now_ms();
         // A program started in front, and the answers its turn owes beside its own.
-        let in_front: Option<Owed> = {
+        let in_front: Option<Front> = {
             // Per character, not once per pass: two characters in
             // different worlds are at different instants, and one of
             // those worlds may be paused.
@@ -178,15 +185,13 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // at rest is held first, so `begin_tick` refuses it
             // (`Runtime::settle_rest`).
             rt.settle_rest(id);
-            let Some(mut start) = rt.scheduler.begin_tick(id) else {
+            let persona = p.as_persona();
+            let reads = rt.reads_in(persona.world_id, &minds.view_slots());
+            let Some(mut start) = rt.scheduler.begin_tick_reading(id, reads) else {
                 rt.end_decision(id);
                 same_wake = false;
                 continue;
             };
-            let persona = p.as_persona();
-            // Before anything is told once: what a failed decode hands back is
-            // without it too.
-            rt.leave_out_the_viewed(&minds.view_slots(), persona.world_id, &mut start.events);
             // What the world opens the turn with, from wherever it runs.
             let opening = rt.begin_turn(id).await;
             // A journey on its mission that ends where it now stands is done, and
@@ -257,13 +262,15 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                 ));
             }
             let mut awaiting_reflection: Option<(oneshot::Receiver<String>, Owed)> = None;
-            let mut waiting_in_front: Option<Owed> = None;
+            let mut waiting_in_front: Option<Front> = None;
             // Whether this is a moment to look back at what has ended.
             let quiet = !same_wake
                 && !rt.has_pressing_ends(id)
                 && !start.events.iter().any(Event::calls);
             // The programs that ended since it last thought, as a tool's answer.
-            if let Some(ends) = rt.take_ends(id) {
+            let ends = rt.take_ends(id);
+            let told_ends = ends.is_some();
+            if let Some(ends) = ends {
                 if let Err(e) = minds.hand(id, &persona, p.mode, ends).await {
                     tracing::warn!("npc {id}: what its programs did was not told: {e:#}");
                 }
@@ -502,6 +509,46 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                             rt.arm_followup(id, a, took, moved);
                         }
                         rt.turned(id, t.parsed.acts.len() + t.parsed.rejected.len());
+                        // **A character of a workspace that is done rests**, and so
+                        // does one that does the same over and over: every answer
+                        // there brings a turn, so it would be asked again at once.
+                        // See [`super::resting`].
+                        let new = told_ends || !start.events.is_empty();
+                        let works = rt.is_working(id);
+                        let own_rest = rt.rests_in_front(id);
+                        let calls = (works && !own_rest && !t.parsed.acts.is_empty())
+                            .then(|| calls_of(&t.parsed.acts));
+                        let mut rest: Option<String> = None;
+                        if works {
+                            rt.count_turn(id);
+                        }
+                        if works
+                            && fronting.is_none()
+                            && reflecting.is_none()
+                            && t.parsed.rejected.is_empty()
+                        {
+                            let looped = calls
+                                .as_deref()
+                                .is_some_and(|c| rt.loops(id, c, &answers.join("\n"), new));
+                            // A note it was asked for says nothing of being done.
+                            let done_with_it = news.ended.is_empty()
+                                && is_done(&t.parsed.acts, |at| came_back[at].1);
+                            let why = match (looped, done_with_it) {
+                                (true, _) => Some(Why::Looped),
+                                (_, true) => Some(Why::Done),
+                                _ => None,
+                            };
+                            if let Some(why) = why.filter(|_| !rt.is_wanted(id)) {
+                                rest = rt.rest(id, why).await;
+                            }
+                            if rest.is_some() {
+                                // Recorded as the call it stands for.
+                                let row = format!("run — {}", rt.rests_by(id));
+                                done.push(row.clone());
+                                fronting = Some((answers.len(), row));
+                                answers.push(String::new());
+                            }
+                        }
                         // **Fold this decode into the loop guard.** Every
                         // well-formed act, with what it meant, in call
                         // order — an act taken again meaning the same is
@@ -615,7 +662,12 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                             }
                             None => match fronting {
                                 Some((slot, row)) => {
-                                    waiting_in_front = Some(Owed { answers, slot, row });
+                                    waiting_in_front = Some(Front {
+                                        owed: Owed { answers, slot, row },
+                                        calls: calls.filter(|_| rest.is_none()),
+                                        rest,
+                                        news: new,
+                                    });
                                 }
                                 None => minds.deliver_outcomes(id, answers).await,
                             },
@@ -637,6 +689,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                 start.perceived = vec![prose];
             }
             let reason = start.failed.clone().unwrap_or_default();
+            let acted = !done.is_empty();
             rt.scheduler.end_tick(id, now_ms, world_ms, start, done);
             let failed = retry.is_some();
             if let Some(events) = retry {
@@ -674,15 +727,17 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             if !failed {
                 same_wake = waiting_in_front.is_none() && rt.scheduler.goes_on(id);
             }
+            if acted {
+                rt.scheduler.acted_until(id, rt.world_ms(id));
+            }
             waiting_in_front
         };
         // The turn is over, so the character may be moved to another member
         // meanwhile: the program goes on, and is found there.
-        if let Some(owed) = in_front {
-            let Some(line) = rt.wait_in_front(id).await else {
+        if let Some(front) = in_front {
+            if !rt.answer_front(id, front).await {
                 return;
-            };
-            rt.settle_owed(id, owed, Some(line)).await;
+            }
         }
     }
 }

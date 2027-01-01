@@ -189,6 +189,11 @@ from the same page.
   journal. From the second in a row on, the answer of the newest says it: "You have only rested 6 times in a row,
   14m00s in all." A rest that was cut short, or a turn that did anything else, begins the count anew. What is
   folded is held in RAM, and folded again after a restart once the character has rested for the first time.
+- **A note made again is read once.** A character that is done writes itself a note, and one that reads thirty
+  copies of it writes the next. So of turns in a row that read nothing new and did nothing but write nearly the
+  same note, the first is read and the others are folded as rests are, wherever in a wake they stand; the newest
+  turn of all is never folded. Turns that made any other call again are not: their answers may differ. Why it
+  rests after such a note stands in `world_workspace.md` §7.
 - **No older turn comes back by its score.** What is past the window is reached by the journal, and a turn that
   returns from another hour says things of the world that are no longer so.
 - **A turn's tokens count its thinking,** also once the thinking is no longer read. So the window holds somewhat

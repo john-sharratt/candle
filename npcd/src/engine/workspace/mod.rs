@@ -11,6 +11,8 @@
 //! - `file_acts`, `file_calls`, `file_told`: the same of the files;
 //! - `held`: the jobs of each character as npcd last heard of them;
 //! - `note_act`: the note a character writes to itself, which npcd keeps;
+//! - `pace`: how many turns a character takes, for the log;
+//! - `repeats`: what a character does over and over;
 //! - `refusals`: when a character that is refused again and again is left alone;
 //! - `rests`: the turns in a row in which a character only rested;
 //! - `told`: how a job and its end are written down;
@@ -24,7 +26,9 @@ mod file_calls;
 pub mod file_told;
 pub mod held;
 pub mod note_act;
+pub mod pace;
 pub mod refusals;
+pub mod repeats;
 pub mod rests;
 pub mod told;
 pub mod wakes;

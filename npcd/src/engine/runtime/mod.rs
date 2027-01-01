@@ -26,6 +26,7 @@
 //! - `persona`: resolving a character's authored state into its persona.
 //! - `records`: the feed line and the verdict each act leaves.
 //! - `reflecting`: reflections and the dreams they may grow into.
+//! - `resting`: the rest begun for a character of a workspace that is done.
 //! - `settings`: runtime-wide settings installed at startup.
 //! - `supervise`: supervising each character's task.
 //! - `turn`: one character's turn, from due to answered.
@@ -457,6 +458,7 @@ mod perceiving;
 mod persona;
 mod records;
 mod reflecting;
+mod resting;
 mod settings;
 mod supervise;
 #[cfg(test)]

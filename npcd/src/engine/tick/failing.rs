@@ -14,16 +14,27 @@ pub struct Failing {
     alike: String,
     /// How many times in a row it has failed for that.
     pub times: u32,
+    /// Whether somebody's calling it has cut one of these waits short.
+    cut: bool,
 }
 
 impl Failing {
     /// One more failure, for `reason`, after those of `before`.
     pub(super) fn after(before: Option<&Failing>, reason: &str) -> Self {
         let alike: String = reason.chars().filter(|c| !c.is_ascii_digit()).collect();
-        let times = before
-            .filter(|b| b.alike == alike)
-            .map_or(1, |b| b.times.saturating_add(1));
-        Self { alike, times }
+        let before = before.filter(|b| b.alike == alike);
+        Self {
+            alike,
+            times: before.map_or(1, |b| b.times.saturating_add(1)),
+            cut: before.is_some_and(|b| b.cut),
+        }
+    }
+
+    /// Whether somebody who calls the character cuts its wait short: once in a row of
+    /// failures alike. Whoever speaks to it is not left for ten minutes by a cause that
+    /// has passed, and one that stands costs one turn more, not one for each word.
+    pub(super) fn cuts(&mut self) -> bool {
+        !std::mem::replace(&mut self.cut, true)
     }
 
     /// How long until the turn is tried again.

@@ -16,6 +16,9 @@ const WORTH_TELLING: u32 = 2;
 pub struct Rests {
     /// The program it rests with.
     pub program: Option<String>,
+    /// How npcd starts a rest for it: as its world's file says, and otherwise as it last
+    /// rested itself.
+    pub command: Option<String>,
     /// How many turns in a row only rested.
     times: u32,
     /// How long those rests were, in seconds.
@@ -32,6 +35,7 @@ impl Rests {
     pub fn started(&mut self, started: &Started, command: &str) {
         if started.waits {
             self.program = program_of(command).map(str::to_string);
+            self.command = Some(command.to_string());
         }
     }
 

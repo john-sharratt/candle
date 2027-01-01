@@ -12,8 +12,9 @@ use super::*;
 impl Scheduler {
     /// Give a turn that failed at `now_ms` for `reason` back to the character: its
     /// events go back to the head of the queue, and it is owed a turn once the wait is
-    /// out, which is longer each time it fails alike ([`Failing`]). Nothing that
-    /// reaches it meanwhile makes that sooner: the turn it would wake is this one.
+    /// out, which is longer each time it fails alike ([`Failing`]). What reaches it
+    /// meanwhile does not make that sooner, since the turn it would wake is this one;
+    /// only somebody who calls it does, once ([`Failing::cuts`]).
     /// `None` for a character that has been retired.
     ///
     /// **A turn the decode never took is not a turn taken.** `begin_tick` had
@@ -180,6 +181,29 @@ impl Scheduler {
             .is_some_and(|i| i.nudge_due(world_ms, after_ms))
     }
 
+    /// Whether this character, which nothing wakes, is to go on with what it is at.
+    /// See [`Inbox::goes_on_after`].
+    pub fn goes_on_after(&self, npc_id: u64, world_ms: u64, soon_ms: u64, after_ms: u64) -> bool {
+        let inboxes = self.inboxes.lock().unwrap();
+        let inbox = inboxes.get(&npc_id);
+        inbox.is_some_and(|i| i.goes_on_after(world_ms, soon_ms, after_ms))
+    }
+
+    /// Whether something that wakes this character waits for it unread.
+    pub fn is_woken(&self, npc_id: u64) -> bool {
+        let inboxes = self.inboxes.lock().unwrap();
+        let inbox = inboxes.get(&npc_id);
+        inbox.is_some_and(|i| i.queue.iter().any(Event::wakes))
+    }
+
+    /// Note that a turn of this character's in which it acted ended at `world_ms`. Its
+    /// quiet begins there, and not where the turn began.
+    pub fn acted_until(&self, npc_id: u64, world_ms: u64) {
+        if let Some(i) = self.inboxes.lock().unwrap().get_mut(&npc_id) {
+            i.acted_until_ms = i.acted_until_ms.max(world_ms);
+        }
+    }
+
     /// Note that this character's `rest` landed at `world_ms`. See
     /// [`Inbox::rested`].
     pub fn rested(&self, npc_id: u64, world_ms: u64) {
@@ -218,6 +242,11 @@ impl Scheduler {
             }
             let now_ms = self.now_ms();
             let at = inbox.wakes_at(&event, now_ms);
+            if at <= now_ms && inbox.not_before > now_ms && event.caller().is_some() {
+                if inbox.failing.as_mut().is_some_and(Failing::cuts) {
+                    inbox.not_before = now_ms;
+                }
+            }
             inbox.push(event);
             // Due immediately: preempted whatever it planned, or roused out of
             // a wait. The waker coalesces — a burst of twenty arrivals stores

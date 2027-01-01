@@ -129,6 +129,39 @@ pub(super) mod tests {
         assert_eq!(Substrate::turn_count(&read, timeline), 4);
     }
 
+    /// **An exchange of which some turns are folded is read without them.**
+    #[test]
+    fn an_exchange_is_read_without_its_folded_turns() {
+        use crate::projection::ids::{TurnIndex, TurnKey};
+        use crate::projection::project::ProjectionTarget;
+        use crate::persistence::identity::RecordIdentity;
+        use crate::substrate::ContentResolver;
+
+        let conv = Conversation::ephemeral();
+        let layer = LayerId::from_raw(1).expect("layer id");
+        let group = GroupId::from_raw(1).expect("group id");
+        let timeline = TimelineId::from_raw(22).expect("timeline id");
+        conv.register_timeline(timeline, layer, group);
+        conv.update(|w| {
+            for _ in 0..4 {
+                w.append_with_blocks(timeline, 8, 0, 1);
+            }
+            for from in 0..3 {
+                w.couple_turn(timeline, from, RecordIdentity::NONE);
+            }
+            w.fold_turns(timeline, &[TurnIndex(1), TurnIndex(2)]);
+        });
+        let read = conv.read_for(ProjectionTarget {
+            layer,
+            group,
+            timeline,
+        });
+        let keys = ContentResolver::group_turns(&read, group);
+        let left = [0, 3].map(|i| TurnKey::new(timeline, TurnIndex(i)));
+        assert_eq!(keys, left);
+        assert_eq!(ContentResolver::group_exchanges(&read, &keys), [left.to_vec()]);
+    }
+
     /// **A dialogue's projection sees the engine's trained window.** The
     /// targeted read every dialogue projects through answered `None` while
     /// the substrate held the window, so no slot was ever filled

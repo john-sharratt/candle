@@ -22,6 +22,7 @@ mod tests {
     use tokio::sync::watch;
     use tokio::time::timeout;
 
+    use super::super::resting::{is_done, Front, Why};
     use super::super::tests_support::tests::{act, embody, vaulted, WORLD};
     use super::*;
     use crate::engine::event::Addressed;
@@ -305,6 +306,99 @@ mod tests {
         rt.perform(NPC, &act("stop", json!({"job": "wait"})), None).await;
         rt.standing_task(NPC);
         assert_eq!(rt.scheduler.inbox_depth(NPC), Some(had + 1));
+    }
+
+    /// **A character that set nothing to run goes on soon**, and is told nothing while
+    /// its turn lasts, however long that is.
+    #[tokio::test]
+    async fn a_character_with_nothing_running_goes_on_by_itself() {
+        let (rt, _world) = playing().await;
+        let asked_at = |ms: u64| {
+            rt.set_clock(Arc::new(move |_| ms));
+            rt.standing_task(NPC);
+            rt.scheduler.inbox_depth(NPC).unwrap() > 0
+        };
+        let began = IDLE_AFTER_MS * 2;
+        assert!(rt.standing.begin_turn(NPC));
+        rt.scheduler.tick(NPC, 0, began, |_, _| vec!["write".into()]);
+        let ended = began + IDLE_AFTER_MS * 2;
+        assert!(!asked_at(ended), "it was in its turn");
+        rt.standing.end_turn(NPC);
+        rt.scheduler.acted_until(NPC, ended);
+        assert!(!asked_at(ended + GOES_ON_AFTER_MS - 1));
+        assert!(asked_at(ended + GOES_ON_AFTER_MS));
+    }
+
+    /// **A character that is done rests with the program its world names**, as if it had
+    /// started that in front, and reads that it rested and what ended it. With none
+    /// named it is left alone for a while.
+    #[tokio::test]
+    async fn a_character_that_is_done_rests() {
+        let (rt, world) = playing().await;
+        assert_eq!(rt.rest(NPC, Why::Done).await, None);
+        assert!(!rt.waits_in_front(NPC));
+        rt.leave_refused_alone(NPC);
+        assert!(rt.is_left_alone(NPC));
+
+        let base = rt.views.workspace(WORLD).unwrap().base().to_string();
+        let file = json!({"attached": base, "workspace": true, "rest": "wait --most 2h"});
+        rt.views.follow([(WORLD, &file)]);
+        let said = rt.rest(NPC, Why::Done).await.unwrap();
+        assert!(said.contains("rested with `wait --most 2h`"), "{said}");
+        assert_eq!(world.asked("start")[0], json!({"for": "7", "command": "wait --most 2h"}));
+        assert!(rt.rests_in_front(NPC));
+        let front = Front {
+            owed: Owed {
+                answers: vec!["Noted.".into(), String::new()],
+                slot: 1,
+                row: "run — wait --most 2h".into(),
+            },
+            rest: Some(said),
+            calls: None,
+            news: false,
+        };
+        rt.scheduler.think_again(NPC);
+        let turn = rt
+            .scheduler
+            .tick(NPC, 0, 0, |_, _| vec!["run — wait --most 2h".into()]);
+        assert!(turn.is_some());
+        world.end("wait", "done", &["the time is up"]);
+        assert!(timeout(SOON, rt.answer_front(NPC, front)).await.unwrap());
+        let told = rt
+            .scheduler
+            .window_of(NPC, |w| w.turns().last().unwrap().text.clone())
+            .unwrap();
+        assert!(told.contains("You had nothing more to do"), "{told}");
+        assert!(told.ends_with("wait done after 5s\n  the time is up"), "{told}");
+    }
+
+    /// **A note that stands in the journal is not written again**, and says so.
+    #[tokio::test]
+    async fn a_note_is_taken_once() {
+        let (rt, _world) = playing().await;
+        let note = act("journal_note", json!({"text": "The shelf is won, and all runs by itself."}));
+        let first = rt.perform(NPC, &note, None).await.recorded;
+        assert!(first.landed);
+        let again = rt.perform(NPC, &note, None).await.recorded;
+        assert!(!again.landed);
+        assert!(again.answer.starts_with("That stands in your journal already"));
+        assert!(!again.feed.contains("The shelf is won"), "{}", again.feed);
+    }
+
+    /// **A turn says that its character is done** when it made no call, or ended with a
+    /// note and left no answer to be read.
+    #[test]
+    fn a_note_at_the_end_says_that_it_is_done() {
+        let note = || act("journal_note", json!({"text": "All runs."}));
+        let run = || act("run", json!({"command": "count"}));
+        let read = || act("file_read", json!({"path": "a"}));
+        let took = |_: usize| true;
+        assert!(is_done(&[], took));
+        assert!(is_done(&[note()], took));
+        assert!(is_done(&[run(), note()], took));
+        assert!(!is_done(&[run(), note()], |at| at != 0), "why it did not start is to be read");
+        assert!(!is_done(&[read(), note()], took));
+        assert!(!is_done(&[note(), run()], took));
     }
 
     /// **No building speaks in a world with a workspace**, where the game's own things

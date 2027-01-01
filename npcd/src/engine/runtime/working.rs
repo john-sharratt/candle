@@ -8,7 +8,7 @@ use super::*;
 use crate::engine::identity::Deliberation;
 use crate::engine::tools::JobNames;
 use crate::engine::workspace::calls::{Failed, Started};
-use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTED};
+use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTED, STANDS};
 use crate::engine::workspace::weight::Weight;
 use crate::engine::workspace::{file_acts, told, Workspace};
 
@@ -41,7 +41,13 @@ impl Runtime {
         };
         let attached = self.views.workspace(&world)?;
         let words = self.views.wake_words(&world);
-        self.workspaces.with(npc, |held| held.words = words);
+        let rest = self.views.rest(&world);
+        self.workspaces.with(npc, |held| {
+            held.words = words;
+            if rest.is_some() {
+                held.rests.command = rest;
+            }
+        });
         Some(Workspace::of(attached, npc))
     }
 
@@ -66,7 +72,16 @@ impl Runtime {
         self.workspaces.with(npc, |held| {
             let rests = held.front.as_ref().is_some_and(|f| f.waits);
             held.rests.turned(calls == 1 && rests);
+            if rests {
+                held.repeats.broken();
+            }
         });
+    }
+
+    /// Whether the program `npc` waits for does nothing but wait.
+    pub(super) fn rests_in_front(&self, npc: u64) -> bool {
+        self.workspaces
+            .with(npc, |held| held.front.as_ref().is_some_and(|f| f.waits))
     }
 
     /// The program `npc` rests with, once its world has said which.
@@ -138,6 +153,17 @@ impl Runtime {
         let ws = self.workspace_of(npc).await?;
         // A note is npcd's own to keep, in the turn's row, whatever the world does.
         if act.tool == JOURNAL_NOTE.name {
+            let text = act.args.get("text").and_then(Value::as_str).unwrap_or("");
+            let stands = self.workspaces.with(npc, |held| held.repeats.note(text));
+            if let Some(times) = stands {
+                self.log_loop(npc, &act.summary(), times);
+                return Some(Recorded {
+                    feed: format!("{} {REFUSED} {STANDS}", act.tool),
+                    answer: STANDS.into(),
+                    landed: false,
+                    departing: false,
+                });
+            }
             return Some(Recorded {
                 feed: act.summary(),
                 answer: NOTED.into(),
@@ -224,7 +250,7 @@ impl Runtime {
             .with(npc, |held| held.refusals.over(Instant::now()));
         let Some(alone) = alone else { return };
         if self.scheduler.leave_alone(npc, alone.as_millis() as u64) {
-            tracing::warn!(npc, ?alone, "its calls are refused or unanswered: no turn until then");
+            tracing::warn!(npc, ?alone, "it is left alone: no turn until then");
         }
     }
 
@@ -234,7 +260,7 @@ impl Runtime {
             .with(npc, |held| held.refusals.is_alone(Instant::now()))
     }
 
-    async fn run_program(
+    pub(super) async fn run_program(
         &self,
         npc: u64,
         ws: &Workspace,

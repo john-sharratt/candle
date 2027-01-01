@@ -114,6 +114,9 @@ impl Minds {
             if let Some(program) = wake.rests_with {
                 self.fold_rests(&live.sequence, program, within);
             }
+            if within.workspace.is_some() {
+                self.fold_notes(&live.sequence, within);
+            }
             self.show(&mut live.sequence, persona, seen).await;
             // The answers to last turn's acts, taken here so they die with the
             // conversation on a roll-over rather than being delivered into one
