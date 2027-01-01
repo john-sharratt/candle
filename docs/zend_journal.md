@@ -413,11 +413,11 @@ questions `Normal`, zend's `--self-check` `Low`.
 
 **Status: built.**
 
-**Why.** A turn's reasoning is attendable in exactly one later projection
-(`docs/thinking_span_projection.md` §1). A long agentic task alternates short
+**Why.** A turn's reasoning is attendable for the newest eight rounds of its request, and
+not once the request is answered (`docs/thinking_span_projection.md` §1). A long agentic task alternates short
 and long reasoning blocks with runs of tool calls, against one person's
-message, and its tool results are prefilled as large user sides. So a turn or
-two after any step, attention sees only that step's prose. In a tool loop the
+message, and its tool results are prefilled as large user sides. So eight
+rounds after any step, attention sees only that step's prose. In a tool loop the
 prose is little more than the calls themselves. The recurrent layers still
 hold the reasoning (§6.2 there), but as a gated fold that fades and cannot be
 addressed. The model keeps what it did and loses why. Entries come once a
@@ -491,7 +491,7 @@ note call reads as `Note: <text>`.
   covers (§6), and the drafter sees every reply part of its stretch, notes
   included. So the entry that covers a turn is written from its notes, at the
   latest when the turn first drops out of the projection.
-- **Compression in layers.** Thinking, for one turn. Then notes, for as long as
+- **Compression in layers.** Thinking, for eight rounds of its request. Then notes, for as long as
   their turn is projected. Then the entry's line, in the prompt for as long as
   the entry lives. Then the folds into days, weeks, months and years (§4.2).
   Each layer is written from the one below it, while that one is still in view.

@@ -156,8 +156,23 @@ from the same page.
 - **What is true now is never looked for in old turns.** Its missions, what runs and how things stand are in the
   prompt, fresh. So the window can be short.
 
-**A note when it has thought for long.** Its reasoning is read in one later turn and then no more, so it would
-know what it did and not why. Zen has the cure (`docs/zend_journal.md` §5.2), and no character of npcd's has it
+**Its thinking stays for its newest eight turns.** Zen keeps the thinking of the newest eight rounds of the
+request it is on, and none of it once the request is answered (`docs/thinking_span_projection.md` §6.3). A
+request is told by the couplings between a call and its answer. npcd makes none, so its characters carry no
+thinking from one turn to the next today. And a character that plays has no request that ends: it acts, waits
+and is woken, for as long as it lives. So for it the rule is counted in turns:
+
+- **The newest eight turns keep their thinking,** whatever woke it between them. It wakes from a fight still
+  knowing what it meant to do. A setting of the layer in the schema says how many, `reasoning_turns: 8`; a layer
+  without it keeps Zen's rule.
+- **And 6,000 tokens of it at the most,** the newest first, whole turns only, since it stands in the same 16,000
+  as the conversation. Both numbers are first guesses, to be measured: Zen's rounds think about 2,000 tokens, and
+  how long a character of a tower thinks is not known.
+- **Of eight and not of all,** as old thinking is about a world that has moved on, and what it concluded is in its
+  notes.
+
+**A note when it has thought for long.** After those turns the thinking is gone, and it would know what it did
+and not why. Zen has the cure (`docs/zend_journal.md` §5.2), and no character of npcd's has it
 yet: when a turn has reasoned for 200 tokens or more and then opens a call, the first call is a `journal_note`
 with what it concluded, and the call it meant to make follows. The note stays in its turn when the thinking has
 gone, and the next entry is written from it. The grammar that holds a turn to that is in `candle-conversation`
