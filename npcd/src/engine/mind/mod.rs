@@ -431,6 +431,7 @@ impl Minds {
     }
 }
 
+mod again;
 mod brief;
 mod conversation;
 pub mod fork;
@@ -440,6 +441,7 @@ mod perception;
 mod reading;
 mod reflecting;
 pub mod shared_sweep;
+mod standing;
 #[cfg(test)]
 mod tests_identity;
 #[cfg(test)]

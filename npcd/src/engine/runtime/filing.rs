@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::engine::workspace::calls::Failed;
+use crate::engine::workspace::file_told::Piece;
 use crate::engine::workspace::{file_told, Workspace};
 
 /// The most lines one reading gives.
@@ -38,7 +39,15 @@ impl Runtime {
                 let (from, lines) = span(said("lines"))?;
                 let read = ws.read_file(path, from, lines).await?;
                 self.saw_version(npc, path, Some(&read.version));
-                Ok(file_told::read(path, from, &read))
+                let piece = match Piece::of(path, from, &read) {
+                    Ok(piece) => piece,
+                    Err(none) => return Ok(none),
+                };
+                let minds = self.minds.read().unwrap().clone();
+                Ok(match minds.is_some_and(|minds| minds.stands(npc, &piece)) {
+                    true => piece.stands(),
+                    false => piece.told(),
+                })
             }
             "file_write" => {
                 let content = given("content").unwrap_or("");

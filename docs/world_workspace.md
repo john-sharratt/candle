@@ -444,7 +444,8 @@ shared with everybody. npcd keeps this one, for it is npcd's to spend:
 | A call that is refused | The second refusal of the same call, word for word, says that it is one. After the third, or twelve refusals in a row of whatever calls, there is no turn until something reaches the character, a job ends, or a minute is over, then two, up to ten |
 | A character that is done and does not rest | A turn with no call, or whose last call is a `journal_note` with no other answer to be read, ends in a rest that npcd begins in front, unless something waits for it or the note was asked for. It reads that it rested and what ended it. With no command for a rest, or when that does not start, it is left alone for ten minutes |
 | The same note again | A note that says nearly what one of its last three said is not written, and the answer says so. Turns in a row that did nothing but write one note again are read as their first; nothing stored is deleted |
-| The same turn again | The same calls word for word, with the same answers but for how long each took, three times in a row with nothing new read: it is put to rest |
+| The same file again | Lines that stand in what the character still reads, unchanged, are not given again: the answer is one line that says so, and that a program is used by `run` and not by reading it. npcd looks in the conversation itself, so lines that have changed or have left it are given |
+| The same turn again | The same calls word for word, with the same answers but for how long each took, three times in a row with nothing new read: it is put to rest. Three turns in a row that only called for lines it had count as the same, whichever lines. Such turns are read once (`keeper_in_the_game.md` §6) |
 | All characters together | They share what the card has free, behind the people who talk to Zen |
 
 So neither a crowd of players nor a program that panics without end can make the model think faster than that, and

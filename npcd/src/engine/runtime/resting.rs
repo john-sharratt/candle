@@ -10,6 +10,7 @@ use super::*;
 use crate::engine::workspace::acts::RUN;
 use crate::engine::workspace::calls::Failed;
 use crate::engine::workspace::note_act::JOURNAL_NOTE;
+use crate::engine::workspace::repeats::LOOPED;
 
 /// How long a character is left alone that is to rest and has no program for it.
 const ALONE: Duration = Duration::from_secs(600);
@@ -75,7 +76,7 @@ impl Runtime {
         tracing::info!(npc, ?why, command, "it is put to rest");
         let why = match why {
             Why::Done => "You had nothing more to do",
-            Why::Looped => "You did the same again and again, and it came to the same each time",
+            Why::Looped => LOOPED,
         };
         Some(format!("{why}, so you rested with `{command}`. This ended it:"))
     }

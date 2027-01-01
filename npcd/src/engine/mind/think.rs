@@ -118,7 +118,7 @@ impl Minds {
                 self.fold_rests(&live.sequence, program, within);
             }
             if within.workspace.is_some() {
-                self.fold_notes(&live.sequence, within);
+                self.fold_repeats(&live.sequence, within);
             }
             self.show(&mut live.sequence, persona, seen).await;
             // The answers to last turn's acts, taken here so they die with the

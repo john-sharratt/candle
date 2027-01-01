@@ -52,19 +52,56 @@ fn left_out(lines: &mut Vec<String>, more: u64, then: &str) {
     }
 }
 
-/// The lines of `path` from `from` on.
-pub fn read(path: &str, from: u64, r: &Read) -> String {
-    let count = r.text.lines().count() as u64;
-    if count == 0 {
-        return unmarked(&match r.lines {
-            0 => format!("{path} is empty."),
-            n => format!("{path} has {n} lines, and none from {from} on."),
-        });
+/// How the answer begins to a call for lines the character has before it already.
+pub const STANDING: &str = "You have this already, and it stands unchanged further up";
+
+/// Some lines of a file, as a character reads them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Piece {
+    pub path: String,
+    /// Its first and last line, and how many the file has.
+    pub from: u64,
+    pub last: u64,
+    pub of: u64,
+    pub text: String,
+}
+
+impl Piece {
+    /// What was read of `path` from `from` on, or why there is nothing of it.
+    pub fn of(path: &str, from: u64, r: &Read) -> Result<Self, String> {
+        let count = r.text.lines().count() as u64;
+        if count == 0 {
+            return Err(unmarked(&match r.lines {
+                0 => format!("{path} is empty."),
+                n => format!("{path} has {n} lines, and none from {from} on."),
+            }));
+        }
+        Ok(Self {
+            path: unmarked(path),
+            from,
+            last: from + count - 1,
+            of: r.lines,
+            text: unmarked(r.text.trim_end_matches('\n')),
+        })
     }
-    let last = from + count - 1;
-    let head = format!("{path}, lines {from} to {last} of {}:", r.lines);
-    let text = r.text.trim_end_matches('\n');
-    unmarked(&format!("{head}\n{text}"))
+
+    fn head(&self) -> String {
+        format!("{}, lines {} to {} of {}", self.path, self.from, self.last, self.of)
+    }
+
+    /// The lines themselves.
+    pub fn told(&self) -> String {
+        format!("{}:\n{}", self.head(), self.text)
+    }
+
+    /// That the character has them before it. One that means to use a program and has no
+    /// call of its name reads it again and again, so it is told what does use it.
+    pub fn stands(&self) -> String {
+        format!(
+            "{STANDING}: {}. Reading a program does not use it: `run` does. What do you do with it?",
+            self.head()
+        )
+    }
 }
 
 /// The lines that hold `pattern`.
@@ -146,8 +183,8 @@ mod tests {
     #[test]
     fn a_reading_says_which_lines_it_is() {
         let of = |text: &str, from| {
-            let lines = 9;
-            read("mine/both", from, &Read { text: text.into(), version: "1".into(), lines })
+            let read = Read { text: text.into(), version: "1".into(), lines: 9 };
+            Piece::of("mine/both", from, &read).map_or_else(|none| none, |piece| piece.told())
         };
         assert_eq!(of("a\n  b\n", 4), "mine/both, lines 4 to 5 of 9:\na\n  b");
         assert_eq!(of("", 40), "mine/both has 9 lines, and none from 40 on.");

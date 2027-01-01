@@ -7,7 +7,11 @@
 
 use std::collections::VecDeque;
 
+use super::file_told::STANDING;
 use crate::engine::loopguard::alike;
+
+/// How a character that did the same over and over is told that it was put to rest.
+pub const LOOPED: &str = "You did the same again and again, and it came to the same each time";
 
 /// How many of its last notes a new one is compared with.
 const NOTES: usize = 3;
@@ -54,9 +58,14 @@ impl Repeats {
 
     /// A turn made `calls`, which came back with `answer`, and the character had read
     /// something new in it or not. How many times in a row that was, once it is a loop;
-    /// the count then begins anew.
+    /// the count then begins anew. Turns that only asked for what they had before them
+    /// are the same turn, whichever lines of which file they asked for.
     pub fn turned(&mut self, calls: &str, answer: &str, news: bool) -> Option<u32> {
-        let now = (calls.to_string(), timeless(answer));
+        let stands = !answer.is_empty() && answer.lines().all(|l| l.starts_with(STANDING));
+        let now = match stands {
+            true => (String::new(), STANDING.to_string()),
+            false => (calls.to_string(), timeless(answer)),
+        };
         let same = !news && self.last.as_ref() == Some(&now);
         self.times = if same { self.times + 1 } else { 1 };
         self.last = Some(now);
@@ -115,5 +124,17 @@ mod tests {
         assert_eq!(r.turned("run count", &ended(4, "213"), false), None);
         r.broken();
         assert_eq!(r.turned("run count", &ended(4, "213"), false), None);
+    }
+
+    /// **Asking for one piece after another of what stands further up is a loop too.**
+    #[test]
+    fn reading_what_stands_is_a_loop() {
+        let mut r = Repeats::default();
+        let stands = |lines: &str| format!("{STANDING}: std/count, {lines}.");
+        assert_eq!(r.turned("read", "std/count, lines 1 to 1 of 1:\none", false), None);
+        assert_eq!(r.turned("read 1", &stands("lines 1 to 9 of 99"), false), None);
+        assert_eq!(r.turned("read 2", &stands("lines 2 to 9 of 99"), false), None);
+        let both = format!("{}\n{}", stands("lines 3 to 9 of 99"), stands("lines 1 to 2 of 2"));
+        assert_eq!(r.turned("read 3, read 4", &both, false), Some(3));
     }
 }
