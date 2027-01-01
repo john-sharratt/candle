@@ -9,12 +9,18 @@ use boa_engine::{Context, JsString, JsValue, Module, Source};
 use serde_json::{json, Value};
 
 const TURNS: &str = include_str!("../content/npcd/lib/turns.js");
+const TICKS: &str = include_str!("../content/npcd/lib/ticks.js");
 const PAGE: &str = include_str!("../content/npcd/pages/pulse.js");
 
-/// Call the module's export `name` with `arg`, and read its answer back.
+/// Call the export `name` of `turns.js` with `arg`, and read its answer back.
 fn call(name: &str, arg: Value) -> Value {
+    call_in(TURNS, name, arg)
+}
+
+/// Call the export `name` of the module `source` with `arg`, and read its answer back.
+fn call_in(source: &str, name: &str, arg: Value) -> Value {
     let mut ctx = Context::default();
-    let module = Module::parse(Source::from_bytes(TURNS), None, &mut ctx).unwrap();
+    let module = Module::parse(Source::from_bytes(source), None, &mut ctx).unwrap();
     let evaluated = module.load_link_evaluate(&mut ctx);
     ctx.run_jobs().unwrap();
     assert!(
@@ -108,4 +114,46 @@ fn a_prompts_turns_are_the_characters_own() {
         .collect();
     assert_eq!(read, [("9/4", "first"), ("9/5", "second")]);
     assert_eq!(call("turnsOf", json!({ "pieces": [] })), json!([]));
+}
+
+/// A call's answer stands in its character's next tick, where it is read, and is gone from
+/// the call. The newest tick keeps its own, and another character's ticks between change nothing.
+#[test]
+fn an_answer_is_shown_in_the_tick_that_reads_it() {
+    let out = call_in(
+        TICKS,
+        "withAnswers",
+        json!([
+            { "npc_id": "a", "tick": 4, "acts": ["run — std/wait.py → done"] },
+            { "npc_id": "b", "tick": 3, "acts": [] },
+            { "npc_id": "a", "tick": 2, "acts": [
+                "stop — hunt-4 → stopped\nafter 2m",
+                "run — std/hunt.py ✗ it runs already",
+                "run — std/wait.py",
+            ] },
+        ]),
+    );
+    assert_eq!(
+        out[0]["answers"],
+        json!([
+            { "tool": "stop", "said": "stopped\nafter 2m", "ok": true },
+            { "tool": "run", "said": "it runs already", "ok": false },
+        ])
+    );
+    assert_eq!(out[0]["calls"][0]["said"], "done");
+    assert_eq!(out[1]["answers"], json!([]));
+    assert_eq!(out[2]["answers"], json!([]));
+    let calls = out[2]["calls"].as_array().unwrap();
+    let shown: Vec<_> = calls
+        .iter()
+        .map(|c| (&c["intent"], &c["said"], &c["ok"]))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (&json!("hunt-4"), &json!(""), &json!(true)),
+            (&json!("std/hunt.py"), &json!(""), &json!(false)),
+            (&json!("std/wait.py"), &json!(""), &json!(true)),
+        ]
+    );
 }

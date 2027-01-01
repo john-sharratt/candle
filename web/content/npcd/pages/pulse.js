@@ -36,6 +36,7 @@
  */
 
 import { API } from '../lib/api.js';
+import { withAnswers } from '../lib/ticks.js';
 import { turnsOf } from '../lib/turns.js';
 import { h, mount, fmtNum } from '/common/lib/dom.js';
 import { go } from '/common/lib/router.js';
@@ -87,6 +88,8 @@ const CAUSE = {
   waiting:     { label: 'waiting',     hint: 'its beat came and it thought about the events that were waiting' },
   interrupted: { label: 'interrupted', hint: 'a high-salience event forced this tick now' },
 };
+/* A quiet tick that has an answer to read did not come back on its own. */
+const ANSWERED = { label: 'answered', hint: 'what it called before came back with an answer' };
 
 /* The same three states, read as "what is it doing now" rather than "why did it
  * wake". Keyed on the same serialized names as CAUSE above, so the two columns
@@ -122,42 +125,6 @@ function ago(ms) {
   if (ms < 60000) return Math.round(ms / 1000) + 's ago';
   if (ms < 3600000) return Math.round(ms / 60000) + 'm ago';
   return Math.round(ms / 3600000) + 'h ago';
-}
-
-/* An act arrives as "tool — what was asked → what came of it", with `✗` in
- * place of the arrow when the world refused it. Three parts, set in three
- * faces: the tool in mono, what it asked for in the body face, and what came
- * back in a quieter one — green-ish when it landed, warn when it did not.
- *
- * Split on the marks rather than parsed, because they are single characters
- * chosen for exactly this (`runtime::LANDED` / `runtime::REFUSED`) and cannot
- * appear inside either half's prose. An act with nothing to report — one that
- * happens in a head — has no arrow and simply has no outcome part.
- *
- * The intent half is searched for the mark rather than the whole string: an
- * outcome can quote a room name containing an em-dash, and splitting the tool
- * off first means only the tail is ever scanned for the arrow. */
-function splitAct(text) {
-  const i = text.indexOf(' — ');
-  let tool = text;
-  let intent = '';
-  if (i !== -1) {
-    tool = text.slice(0, i);
-    intent = text.slice(i + 3);
-  }
-  for (const [mark, ok] of [[' → ', true], [' ✗ ', false]]) {
-    const j = intent.indexOf(mark);
-    if (j !== -1) {
-      return { tool, intent: intent.slice(0, j), said: intent.slice(j + mark.length), ok };
-    }
-    /* A no-argument act — `recall`, `reflect` with nothing — puts the mark
-     * straight after the tool, so the whole tail is the outcome. */
-    if (i === -1 && tool.indexOf(mark.trimEnd()) !== -1) {
-      const k = tool.indexOf(mark.trimEnd());
-      return { tool: tool.slice(0, k), intent: '', said: tool.slice(k + mark.length - 1), ok };
-    }
-  }
-  return { tool, intent, said: '', ok: true };
 }
 
 /* The arguments half of an act, as one node per argument.
@@ -437,8 +404,8 @@ export async function render(params) {
       return;
     }
     const newest = ticks[0].tick;
-    mount(feedHost, ...ticks.map((t) => {
-      const c = CAUSE[t.cause] || CAUSE.quiet;
+    mount(feedHost, ...withAnswers(ticks).map((t) => {
+      const c = t.cause === 'quiet' && t.answers.length ? ANSWERED : CAUSE[t.cause] || CAUSE.quiet;
       const id = String(t.npc_id);
       /* Only rows that arrived AFTER this page was already showing something
        * animate in. `lastTick` is -1 on a cold start (a refresh, a changed query,
@@ -470,16 +437,22 @@ export async function render(params) {
         /* The literal prose the model received. Not a summary of it — a summary
          * would hide exactly the wording bugs this view exists to catch. The
          * tile clamps it visually; the `title` keeps the whole thing reachable,
-         * so what is on screen is a crop rather than an edit. */
+         * so what is on screen is a crop rather than an edit. What came back
+         * from the calls of its tick before stands first: that is what it read. */
         h('div', { class: 'tick-perceived' },
+          ...t.answers.map(({ tool, said, ok }) => h('p', {
+            class: ok ? 'perceive is-answer' : 'perceive is-answer refused', title: said,
+          },
+            h('span', { class: 'act-tool' }, tool),
+            h('span', { class: 'act-mark' }, ok ? '→' : '✗'),
+            said)),
           ...t.perceived.map((p) => h('p', { class: 'perceive', title: p }, p))),
-        t.acts && t.acts.length
-          ? h('div', { class: 'tick-acts' }, ...t.acts.map((a) => {
-              const { tool, intent, said, ok } = splitAct(a);
+        t.calls.length
+          ? h('div', { class: 'tick-acts' }, ...t.calls.map(({ text, tool, intent, said, ok }) => {
               /* The tool, each argument as its own labelled part, then what
                * came of it — and the whole line in `title`, so what is on
                * screen is a crop rather than an edit. */
-              return h('div', { class: ok ? 'act' : 'act refused', title: a },
+              return h('div', { class: ok ? 'act' : 'act refused', title: text },
                 h('span', { class: 'act-tool' }, tool),
                 ...actArgs(intent),
                 said ? h('span', { class: 'act-mark' }, ok ? '→' : '✗') : null,

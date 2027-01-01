@@ -1176,6 +1176,13 @@ canvas { width: 100%; display: block; }
   -webkit-box-orient: vertical; overflow: hidden;
 }
 
+/* What a call of the tick before came back with: read like everything else it
+   perceives, and marked with the tool it came from. */
+.perceive.is-answer { border-left-color: var(--ok, var(--accent)); }
+.perceive.is-answer .act-tool { margin-right: 0; }
+.perceive.is-answer.refused { border-left-color: var(--warn); }
+.perceive.is-answer.refused .act-mark { color: var(--warn); }
+
 /* An act, given the same treatment the landing page's demo gives one — because
    it is the same thing: a tool in mono, the intent in the body face, italic. In
    a tile there is no width for a label column, so the tool leads the line and
