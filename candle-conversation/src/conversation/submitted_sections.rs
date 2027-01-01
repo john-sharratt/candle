@@ -558,6 +558,7 @@ impl SealJob {
                 },
                 seal: SectionSeal::Member { level: self.level },
                 start,
+                continued: true,
                 band: self.band,
                 response_tx: tx,
             })
@@ -568,7 +569,7 @@ impl SealJob {
             .scheduler_tx
             .send(SchedulerRequest::FreeSequence { sequence_id: slot });
         let seal = sealed?;
-        *self.settled.end.lock().unwrap() = seal.end_state.as_ref().map(SharedState::from);
+        *self.settled.end.lock().unwrap() = seal.end_state.map(SharedState::from);
         Ok(Sealed {
             blocks: seal.block_to.saturating_sub(seal.block_from),
             stream,

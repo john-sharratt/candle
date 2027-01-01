@@ -169,7 +169,7 @@ pub(super) mod tests {
 
         for (section, tokens) in [(good, 40), (stale, 23), (missing, 17)] {
             let stream = conversation.read().section_stream(section);
-            sched.push_prefix_section_index(seq, section, stream, tokens, None);
+            sched.push_prefix_section_index(&conversation, seq, section, stream, tokens, None);
         }
 
         assert_eq!(
@@ -386,6 +386,54 @@ pub(super) mod tests {
         assert_eq!(index.tokens, 9, "the index did not carry over");
     }
 
+    /// Begin a section of four tokens on `slot` from the state `start`, which
+    /// its caller goes on from the end of when `continued`.
+    fn begin_from(
+        sched: &mut Scheduler,
+        slot: SequenceId,
+        start: &ExportedState,
+        continued: bool,
+    ) {
+        let (response_tx, _rx) = flume::bounded(1);
+        let queued = QueuedSection {
+            sequence_id: slot,
+            section_id: SectionId::new(1),
+            prefix: Vec::new(),
+            tokens: TokenBuffer::from(vec![1u32; 4]),
+            address: ContentAddress::default(),
+            debug_name: "s".into(),
+            seal: SectionSeal::Member { level: 4 },
+            start: Some(SharedState::from(start)),
+            continued,
+            band: DecodePriority::Low,
+            response_tx,
+            queued_at: Instant::now(),
+        };
+        assert!(
+            sched.begin_section(queued).is_ok(),
+            "the section was refused"
+        );
+    }
+
+    /// **The end of a section nobody continues is not read back.** It starts
+    /// from its prefix's state like any other, and its seal leaves the state it
+    /// ends on where it is.
+    #[test]
+    fn a_section_nobody_continues_hands_back_no_end() {
+        let (mut sched, _tx, probe) = make_test_scheduler_recurrent();
+        let start = sched
+            .checkpoint_pass(None, &[2, 4, 6])
+            .expect("pass ran")
+            .expect("state");
+        let slot = SequenceId(sched.session.create_sequence().expect("slot"));
+        begin_from(&mut sched, slot, &start, false);
+        assert!(!sched.active_section_ingests[0].export_end);
+        assert!(
+            probe.get(slot.0).is_some(),
+            "it starts from the state it was given"
+        );
+    }
+
     /// **A section seal starts from the state it is given.** Staged before the
     /// slot claims its carried state, so the claim takes it as the slot's store
     /// rather than building one from zero — the state a prefill then runs on.
@@ -397,27 +445,10 @@ pub(super) mod tests {
             .expect("pass ran")
             .expect("state");
         let slot = SequenceId(sched.session.create_sequence().expect("slot"));
-        let (response_tx, _rx) = flume::bounded(1);
-        let queued = QueuedSection {
-            sequence_id: slot,
-            section_id: SectionId::new(1),
-            prefix: Vec::new(),
-            tokens: TokenBuffer::from(vec![1u32; 4]),
-            address: ContentAddress::default(),
-            debug_name: "s".into(),
-            seal: SectionSeal::Member { level: 4 },
-            start: Some(SharedState::from(&start)),
-            band: DecodePriority::Low,
-            response_tx,
-            queued_at: Instant::now(),
-        };
-        assert!(
-            sched.begin_section(queued).is_ok(),
-            "the section was refused"
-        );
+        begin_from(&mut sched, slot, &start, true);
         assert!(
             sched.active_section_ingests[0].export_end,
-            "a section given its start must hand back its end, the start of what continues it"
+            "a section its caller continues hands back its end, the start of what follows it"
         );
         let (_, held) = sched
             .model

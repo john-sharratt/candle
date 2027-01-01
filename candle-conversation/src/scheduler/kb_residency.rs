@@ -73,7 +73,7 @@ impl Scheduler {
                     let h = held.get(k)?;
                     let page = read
                         .section_stream(h.id)
-                        .and_then(|s| self.section_positional.get(s).cloned());
+                        .and_then(|s| self.section_positional.get(s, conversation));
                     match page {
                         Some(p) => {
                             pages.insert(*k, p);

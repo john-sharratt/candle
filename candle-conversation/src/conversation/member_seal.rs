@@ -537,6 +537,7 @@ impl Sequence {
                     SealAs::Boundary => SectionSeal::Boundary,
                 },
                 start,
+                continued: true,
                 // The knowledge base's band, its calibration's too: a seal
                 // below it waits behind work that waits on the seal.
                 band: KNOWLEDGE_BAND,
@@ -549,7 +550,7 @@ impl Sequence {
             .send(SchedulerRequest::FreeSequence { sequence_id: slot });
         let seal = sealed?;
         register();
-        Ok((member, seal.end_state.as_ref().map(SharedState::from)))
+        Ok((member, seal.end_state.map(SharedState::from)))
     }
 }
 

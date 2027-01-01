@@ -30,7 +30,7 @@ pub(super) fn inject_sealed_section(
     // What a fault found in this copy ends: the generation it was sealed in,
     // while it stands.
     let sealed_in = ctx.conversation.read().section_sealed_in(sid);
-    let page = stream.and_then(|s| ctx.section_positional.get(s)).cloned();
+    let page = stream.and_then(|s| ctx.section_positional.get(s, ctx.conversation));
     let sealed = match sealed {
         Some(s) => s,
         None => {
@@ -101,11 +101,10 @@ pub(super) fn inject_sealed_section(
     // of the tokens actually placed, unindexed and aligned.
     let page = page.filter(|_| !injected.was_cut());
     // **Only the anomaly earns a debug line.** The case worth seeing is a section
-    // that reaches here with no positional blob: `section_positional` is filled by
-    // `ingest_section` and by nothing else, so a RECOVERED section — one the
-    // substrate reload brought back rather than re-ingested — has no entry no
-    // matter how sound its K/V is, and that is what leaves a slot holding an
-    // unindexed prefix.
+    // that reaches here with no index page: `section_positional` names the page
+    // of a section ingested or restored in this process, so one that came by
+    // another way, or whose record does not read, has none no matter how sound
+    // its K/V is, and that is what leaves a slot holding an unindexed prefix.
     //
     // This was unconditional, on the reasoning that a section which never reaches
     // here at all is invisible and telling the two apart is the whole question.

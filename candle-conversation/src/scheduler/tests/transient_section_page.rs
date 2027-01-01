@@ -17,7 +17,10 @@ fn a_transient_sections_page_is_kept_in_memory_alone() {
 
     for (section, stream) in [(kept, kept_stream), (scratch, scratch_stream)] {
         scheduler.keep_index_page(&conversation, section, stream, b"page".to_vec());
-        assert!(scheduler.section_positional.get(stream).is_some());
+        assert!(scheduler
+            .section_positional
+            .get(stream, &conversation)
+            .is_some());
     }
 
     let view = conversation.read();

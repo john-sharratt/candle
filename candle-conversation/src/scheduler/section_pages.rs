@@ -14,10 +14,14 @@
 //! sections never share one. Each page records which substrates hold it, and
 //! goes only when the last of them lets it go.
 //!
-//! Process-local, and that is a real limit rather than a choice: a section
-//! recovered cold from the substrate on a later run brings its page from the
-//! log (`RestoreSection`), and one that has none selects against a prefix it
-//! never indexed and says so.
+//! **A page this process sealed is held; a restored section's stays in the
+//! log** and is read through the index page cache when a slot borrows the
+//! section. A knowledge base restores thousands of sections, of which a
+//! conversation ever borrows a few, and a page somebody holds is a page that
+//! cache cannot evict: held for every restored section, they took the whole
+//! cache for good, and every turn's page was then read off the disk at every
+//! projection. A section that has no page selects against a prefix it never
+//! indexed, and says so.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,10 +30,27 @@ use crate::index_pages::StoredPages;
 use crate::persistence::streams::StreamId;
 use crate::projection::{Conversation, SubstrateRef};
 
+/// Where a section's page is.
+enum PageAt {
+    /// Its bytes, as this process sealed them.
+    Held(Arc<StoredPages>),
+    /// The section's stream in the log of each substrate that holds it.
+    Logged,
+}
+
 /// One section's page and the substrates holding it.
 struct Held {
-    page: Arc<StoredPages>,
+    page: PageAt,
     holders: Vec<SubstrateRef>,
+}
+
+impl Held {
+    fn add_holder(&mut self, holder: &Conversation) {
+        self.holders.retain(|h| !h.is_gone());
+        if !self.holders.iter().any(|h| h.is(holder)) {
+            self.holders.push(holder.substrate_ref());
+        }
+    }
 }
 
 /// Every sealed section's index page, by stream id.
@@ -49,19 +70,42 @@ impl SectionPages {
         page: Arc<StoredPages>,
     ) {
         let held = self.pages.entry(stream).or_insert_with(|| Held {
-            page: Arc::clone(&page),
+            page: PageAt::Logged,
             holders: Vec::new(),
         });
-        held.page = page;
-        held.holders.retain(|h| !h.is_gone());
-        if !held.holders.iter().any(|h| h.is(holder)) {
-            held.holders.push(holder.substrate_ref());
-        }
+        held.page = PageAt::Held(page);
+        held.add_holder(holder);
     }
 
-    /// The page for the section at `stream`.
-    pub(crate) fn get(&self, stream: StreamId) -> Option<&Arc<StoredPages>> {
-        self.pages.get(&stream).map(|h| &h.page)
+    /// `holder` holds the section at `stream`, whose page its log keeps. A
+    /// page already held for the stream stays: it indexes the same tokens
+    /// under the same prefix.
+    pub(crate) fn insert_logged(&mut self, stream: StreamId, holder: &Conversation) {
+        self.pages
+            .entry(stream)
+            .or_insert_with(|| Held {
+                page: PageAt::Logged,
+                holders: Vec::new(),
+            })
+            .add_holder(holder);
+    }
+
+    /// The page for the section at `stream`, for a slot of `reader`, which
+    /// holds the section: the bytes held, or `reader`'s own record of them,
+    /// read through the index page cache ([`Conversation::read_index_page`]).
+    /// A record that does not read is logged and is no page.
+    pub(crate) fn get(&self, stream: StreamId, reader: &Conversation) -> Option<Arc<StoredPages>> {
+        match &self.pages.get(&stream)?.page {
+            PageAt::Held(page) => Some(Arc::clone(page)),
+            PageAt::Logged => reader.read_index_page(stream).unwrap_or_else(|e| {
+                tracing::warn!(
+                    target: "candle_conversation::scheduler::section",
+                    ?stream,
+                    "a restored section's index page did not read ({e})"
+                );
+                None
+            }),
+        }
     }
 
     /// `holder` no longer holds the section at `stream`; its page goes when no
@@ -109,9 +153,55 @@ mod tests {
         assert_eq!(pages.pages[&stream(1)].holders.len(), 2);
 
         pages.release(stream(1), &zend);
-        assert!(pages.get(stream(1)).is_some(), "npcd still holds it");
+        assert!(pages.get(stream(1), &npcd).is_some(), "npcd still holds it");
         pages.release(stream(1), &npcd);
-        assert!(pages.get(stream(1)).is_none());
+        assert!(pages.get(stream(1), &npcd).is_none());
+    }
+
+    /// **A restored section's page is its reader's record, and nobody holds
+    /// it**: each `get` answers with the bytes the log has, and dropping them
+    /// leaves no reference behind, so the index page cache may evict it. The
+    /// entry goes with its holder as any other does.
+    #[test]
+    fn a_restored_sections_page_is_read_from_its_holders_log() {
+        let conv = Conversation::new();
+        conv.enqueue_index_page(stream(4), vec![9; 64]);
+        conv.flush_writer();
+        let mut pages = SectionPages::default();
+        pages.insert_logged(stream(4), &conv);
+
+        let read = pages.get(stream(4), &conv).expect("the record reads");
+        assert_eq!(read.bytes(), &[9; 64]);
+        assert!(matches!(pages.pages[&stream(4)].page, PageAt::Logged));
+
+        pages.release(stream(4), &conv);
+        assert!(pages.get(stream(4), &conv).is_none());
+    }
+
+    /// A restored section whose log names no page has none.
+    #[test]
+    fn a_logged_section_without_a_record_has_no_page() {
+        let conv = Conversation::new();
+        let mut pages = SectionPages::default();
+        pages.insert_logged(stream(5), &conv);
+        assert!(pages.get(stream(5), &conv).is_none());
+    }
+
+    /// A page sealed here answers for every holder, whichever came first: a
+    /// second substrate restoring the section does not send its slots to the
+    /// log, and a seal after a restore is the page from then on.
+    #[test]
+    fn a_held_page_stands_over_a_logged_one() {
+        let (zend, npcd) = (Conversation::new(), Conversation::new());
+        let mut pages = SectionPages::default();
+        pages.insert(stream(6), &zend, page(6));
+        pages.insert_logged(stream(6), &npcd);
+        assert_eq!(pages.get(stream(6), &npcd).unwrap().bytes(), &[6; 4]);
+        assert_eq!(pages.pages[&stream(6)].holders.len(), 2);
+
+        pages.insert_logged(stream(7), &npcd);
+        pages.insert(stream(7), &zend, page(7));
+        assert_eq!(pages.get(stream(7), &npcd).unwrap().bytes(), &[7; 4]);
     }
 
     /// A detach lets go of everything its substrate held, and nothing another
@@ -125,9 +215,9 @@ mod tests {
         pages.insert(stream(3), &zend, page(3));
         pages.insert(stream(3), &npcd, page(3));
         pages.forget(&npcd);
-        assert!(pages.get(stream(1)).is_some());
-        assert!(pages.get(stream(2)).is_none());
-        assert!(pages.get(stream(3)).is_some(), "zend still holds it");
+        assert!(pages.get(stream(1), &zend).is_some());
+        assert!(pages.get(stream(2), &npcd).is_none());
+        assert!(pages.get(stream(3), &zend).is_some(), "zend still holds it");
     }
 
     /// A substrate whose every handle has gone holds nothing.
@@ -137,7 +227,8 @@ mod tests {
         let gone = Conversation::new();
         pages.insert(stream(1), &gone, page(1));
         drop(gone);
-        pages.release(stream(1), &Conversation::new());
-        assert!(pages.get(stream(1)).is_none());
+        let other = Conversation::new();
+        pages.release(stream(1), &other);
+        assert!(pages.get(stream(1), &other).is_none());
     }
 }

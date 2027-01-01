@@ -177,7 +177,7 @@ impl Scheduler {
                     len: s.len(),
                 });
             }
-            pages.extend(self.index_pages(&r.placed, &r.spans, bodies)?);
+            pages.extend(self.index_pages(&lane.conversation, &r.placed, &r.spans, bodies)?);
             if tokens > 0 {
                 self.session.inject_sealed_at_tail(seq, &layers)?;
             }
@@ -202,18 +202,18 @@ impl Scheduler {
     /// it live.
     pub(super) fn index_pages(
         &self,
+        conversation: &Conversation,
         p: &Placed,
         spans: &[Range<usize>],
         bodies: bool,
     ) -> Result<Vec<Vec<u8>>, Unmade> {
         let page = self
             .section_positional
-            .get(p.stream)
-            .ok_or_else(|| refused(format!("section {} has no index page", p.id.raw())))?
-            .bytes();
+            .get(p.stream, conversation)
+            .ok_or_else(|| refused(format!("section {} has no index page", p.id.raw())))?;
         Ok(match bodies {
-            true => vec![page.to_vec()],
-            false => self.model.positional_page_parts(page, spans)?,
+            true => vec![page.bytes().to_vec()],
+            false => self.model.positional_page_parts(page.bytes(), spans)?,
         })
     }
 

@@ -730,6 +730,14 @@ one eviction rule.
   still holds is never evicted; a hit moves its entry to the newest end. When
   a class has no free block and the slab has nothing left to carve, the least
   recently used unheld entries of that class are evicted.
+- **Nothing holds a page for longer than it reads it.** A restored section is
+  registered by its stream (`SectionPages::insert_logged`), and its page is
+  read through the cache when a slot borrows the section. A restore checks that
+  the page reads and lets the bytes go, outside the cache. Held for every
+  restored section, 6,656 knowledge-base pages took all 8.47 GB of
+  BlackWorld's slab for good (2027-01-02): 11 hits since start against 77,650
+  reads that found no block, and every projection read all its turns' pages
+  from the disk, 88 ms each.
 - **A block outlives its uploads.** Placement uploads a page's codes and
   scales from the page's own bytes, without decoding them into copies. From
   pinned memory that upload is asynchronous, so placement waits for its own

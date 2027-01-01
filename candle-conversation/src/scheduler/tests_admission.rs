@@ -451,6 +451,7 @@ pub(super) mod tests {
             debug_name: "s".into(),
             seal: SectionSeal::Boundary,
             start: None,
+            continued: true,
             band,
             response_tx,
         }));

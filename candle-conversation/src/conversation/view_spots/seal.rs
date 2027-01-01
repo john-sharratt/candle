@@ -137,6 +137,9 @@ impl SealJob {
                     level: self.spec.level,
                 },
                 start,
+                // The state each spot starts from is computed for it
+                // (`state_after`), never taken from another's end.
+                continued: false,
                 band: self.spec.band,
                 response_tx: tx,
             })

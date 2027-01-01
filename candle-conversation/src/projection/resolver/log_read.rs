@@ -133,6 +133,25 @@ impl Conversation {
         }))
     }
 
+    /// Whether `stream_id` has an index page that reads. An error when one is
+    /// indexed and does not.
+    ///
+    /// The record is read whole, as its checksum is over all of it, and the
+    /// bytes are let go of: **the index page cache is left alone**. A restore
+    /// asks this of every section it brings back, and the cache keeps what
+    /// projections read.
+    pub fn index_page_reads(&self, stream_id: StreamId) -> Result<bool, ConversationError> {
+        let page = self.read().index_page_of(stream_id);
+        Ok(match page {
+            None => false,
+            Some(IndexPage::Resident(_)) => true,
+            Some(IndexPage::Stored(loc)) => {
+                self.read_stored_index_page(stream_id, loc)?;
+                true
+            }
+        })
+    }
+
     /// [`Self::turn_index_page`] without the log: the page while the substrate
     /// still holds its bytes — sealed and not yet written — or while the index
     /// page cache does. `None` for a page only the log has, which this never

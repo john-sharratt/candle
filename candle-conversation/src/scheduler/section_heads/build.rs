@@ -667,7 +667,7 @@ impl Scheduler {
                     let sealed = sealed_of(conversation, id)?;
                     let tokens = sealed.first().map_or(0, |s| s.token_count);
                     self.session.inject_sealed_at_tail(seq.0, &sealed)?;
-                    self.push_prefix_section_index(seq, id, stream, tokens, None);
+                    self.push_prefix_section_index(conversation, seq, id, stream, tokens, None);
                 }
                 PrefixItem::Hole(positions) => {
                     self.session.push_sequence_position_gap(seq.0, positions)?;

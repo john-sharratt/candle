@@ -12,8 +12,8 @@
 //! to be wrong is not persisted, since every later projection would refuse it.
 
 use super::own_layers::splice_own_layers;
+use super::seal_signatures::keeps_signatures;
 use super::*;
-use crate::files::is_member_stream_name;
 
 impl Scheduler {
     /// `turn_content`, when `seal_action == SealAction::Turn`, carries
@@ -113,34 +113,32 @@ impl Scheduler {
         // the ingest slot is freed (RAII on `ChunkGid`).  Errors
         // abort the seal entirely — a missing snapshot would leave
         // the substrate entry without KV data.
-        // Timed into the Sealing band's snapshot slot: a full per-layer K/V
+        // Timed into the Sealing band's snapshot slot: a per-layer K/V
         // snapshot, once per sealed turn, shows on the dashboard as its own
         // cost rather than falling through to the housekeeping remainder.
         let t_snap = Instant::now();
-        // Snapshot the sealed prefix `[0, block_to)`, not the whole slot. The two
-        // are the same for a settled slot, but during a windowed creep prefill the
-        // layers advance incrementally: layer 0 (and its window) push an empty
-        // (0-token) writer chunk for the next window ahead of the layers still
-        // pending resume, so the slot's per-layer block counts differ by that one
-        // trailing empty chunk (`per_layer=[626×7, 625×4]` for a section sealed
-        // mid-creep; see `sequence_block_count`'s skew note). A full-slot
-        // `snapshot_sequence_per_layer` walks that trailing phantom and its
-        // `assert_sealed_layers_aligned` rightly refuses the uneven layers —
-        // which returned `None` here and failed the seal ("seal returned None"),
-        // stranding every conversation whose prime crossed the pressure point
-        // that starts the creep windowing. `block_to` is `min(block_count,
-        // chunk_len)` — the block count EVERY layer holds — so `[0, block_to)` is
-        // the aligned common prefix, excludes the phantom, and still covers the
-        // seal range `[block_from, block_to)` the slice below extracts.
+        // Snapshot the blocks being sealed, not the slot: what stands before
+        // them is the prefix the slot borrowed, hundreds of blocks a layer that
+        // the seal keeps nothing of, and what stands after them is no block of
+        // every layer. During a windowed creep prefill layer 0 (and its window)
+        // push an empty (0-token) writer chunk for the next window ahead of the
+        // layers still pending resume, so the slot's per-layer block counts
+        // differ by that one trailing chunk (`per_layer=[626×7, 625×4]` for a
+        // section sealed mid-creep; see `sequence_block_count`'s skew note), and
+        // the snapshot's alignment check rightly refuses uneven layers. `block_to`
+        // is `min(block_count, chunk_len)` — the block count EVERY layer holds —
+        // so the range leaves that chunk out.
+        let sealed_blocks = block_to - block_from;
         let sealed_per_layer = match self
             .session
-            .snapshot_sequence_blocks(seal_slot.0, 0, block_to)
+            .snapshot_sequence_blocks(seal_slot.0, block_from, block_to)
         {
-            Ok(sealed) => std::sync::Arc::new(sealed),
+            Ok(sealed) => sealed,
             Err(e) => {
                 tracing::error!(
-                    "snapshot_sequence_blocks failed: seal_slot={} range=[0,{}) err={}",
+                    "snapshot_sequence_blocks failed: seal_slot={} range=[{},{}) err={}",
                     seal_slot.0,
+                    block_from,
                     block_to,
                     e,
                 );
@@ -174,22 +172,39 @@ impl Scheduler {
         // upstream of anything the index did.
         let turn_grid_tokens = turn_content.as_ref().map(|c| c.token_ids.len());
 
+        // The workspace conversation bound to this slot: the substrate the seal
+        // is written to.
+        let conversation = self
+            .slot_conversations
+            .get(&owner)
+            .cloned()
+            .ok_or_else(|| {
+                ConversationError::Channel(format!(
+                    "perform_seal_and_write: no conversation registered for slot {owner}"
+                ))
+            })?;
+
         // Capture the whole turn's signatures NOW — before `record_turn`
         // (below) detaches the sealed KV: from a block's R16 Q while it has
         // one, and from the parts the gap captured before it converted the
         // block otherwise, each record carrying its token. This is the LIVE
         // turn seal (dialogue + code-read roundtrip turns) — count it for the
-        // GUI's sealing phase, timing the dominant sig-gather cost.
+        // GUI's sealing phase, timing the dominant sig-gather cost. A seal that
+        // keeps none captures none ([`keeps_signatures`]).
         let t_sig = Instant::now();
         let seal_tokens: &[u32] = match (seal_action, &turn_content) {
             (SealAction::Section { tokens, .. }, _) => tokens,
             (_, Some(c)) => &c.token_ids,
             _ => &[],
         };
-        let wide_sigs = {
-            let _g = profile::span("seal:wide_sigs");
-            self.gather_sigs(seal_slot, (block_from, block_to), seal_tokens)
-        };
+        let wide_sigs =
+            match keeps_signatures(seal_action, |s| conversation.is_section_transient(s)) {
+                true => {
+                    let _g = profile::span("seal:wide_sigs");
+                    self.gather_sigs(seal_slot, (block_from, block_to), seal_tokens)
+                }
+                false => Vec::new(),
+            };
         // **The signatures describe what is RETRIEVABLE, and the reasoning is
         // not.** A turn's reasoning is attendable from exactly one subsequent
         // projection, by position, and never by recall — every later projection
@@ -230,17 +245,6 @@ impl Scheduler {
             }
         }
 
-        // Apply the substrate write on the workspace conversation
-        // bound to this slot.
-        let conversation = self
-            .slot_conversations
-            .get(&owner)
-            .cloned()
-            .ok_or_else(|| {
-                ConversationError::Channel(format!(
-                    "perform_seal_and_write: no conversation registered for slot {owner}"
-                ))
-            })?;
         // The substrate TurnIndex a `SealAction::Turn` records — surfaced on
         // the SealResult so per-turn persists key by the exact index instead
         // of racing `turn_count - 1` against the async summariser.
@@ -256,7 +260,8 @@ impl Scheduler {
                     layout,
                     token_ids,
                 } = turn_content.unwrap_or_default();
-                let delta_gpu = slice_per_layer_sealed(&sealed_per_layer, block_from, block_to)?;
+                // Every layer's whole range, or the seal stops.
+                let delta_gpu = slice_per_layer_sealed(&sealed_per_layer, 0, sealed_blocks)?;
                 // Snapshot what the resume path needs before the substrate
                 // consumes `delta_gpu` / `token_ids` (§16.12 seal-time gather).
                 let persist_token_ids: Vec<u32> = token_ids[..].to_vec();
@@ -626,8 +631,8 @@ impl Scheduler {
                 seal,
                 own,
             } => {
-                let mut delta_gpu =
-                    slice_per_layer_sealed(&sealed_per_layer, block_from, block_to)?;
+                // Every layer's whole range, or the seal stops.
+                let mut delta_gpu = slice_per_layer_sealed(&sealed_per_layer, 0, sealed_blocks)?;
                 // The section's first KV layers as its own prefill wrote them
                 // (`own_layers`): what the substrate keeps of them. The slot,
                 // which the signatures above and the index page after read, is
@@ -656,19 +661,15 @@ impl Scheduler {
                     conversation.enqueue_tokens(stream_id, tokens.to_vec());
                     // A member of the knowledge base is retrieved by its
                     // signatures, as a turn is, so its seal keeps them under its
-                    // own stream; no other section is retrieved, and none
-                    // carries any. They are held, not written: the persistence
+                    // own stream; no other section is retrieved, and none was
+                    // captured for one. They are held, not written: the persistence
                     // pass writes them after the member's chunks and before its
                     // commit (`Conversation::persist_section_chunks`), so a
                     // stop between seal and pass leaves no signatures over
                     // chunks that never reached the log. The member's dedup
                     // codes are named now, from the signatures in hand, and
                     // held with them (`docs/gallery_dedup.md` §2.2).
-                    if let (Some(params), true, false) = (
-                        &self.sig_params,
-                        is_member_stream_name(debug_name),
-                        wide_sigs.is_empty(),
-                    ) {
+                    if let (Some(params), false) = (&self.sig_params, wide_sigs.is_empty()) {
                         let codes = self.seal_codes(&wide_sigs);
                         conversation.hold_section_sigs(
                             stream_id,

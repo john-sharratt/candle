@@ -404,6 +404,8 @@ pub(in super::super) struct QueuedSection {
     pub(in super::super) seal: SectionSeal,
     /// See [`SchedulerRequest::IngestSection::start`].
     pub(in super::super) start: Option<SharedState>,
+    /// See [`SchedulerRequest::IngestSection::continued`].
+    pub(in super::super) continued: bool,
     /// See [`SchedulerRequest::IngestSection::band`].
     pub(in super::super) band: DecodePriority,
     pub(in super::super) response_tx: Sender<Result<SealResult, ConversationError>>,
@@ -434,7 +436,8 @@ pub(in super::super) struct ActiveSectionIngest {
     /// quantize-policy implications.
     pub(in super::super) seal: SectionSeal,
     /// Whether the seal hands back the state the prefill ended on — set for a
-    /// section that was given the state it starts from.
+    /// section that was given the state it starts from and that its caller
+    /// continues ([`SchedulerRequest::IngestSection::continued`]).
     pub(in super::super) export_end: bool,
     /// See [`SchedulerRequest::IngestSection::band`].
     pub(in super::super) band: DecodePriority,

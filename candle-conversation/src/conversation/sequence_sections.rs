@@ -502,6 +502,8 @@ impl Sequence {
                     debug_name: item.debug_name,
                     seal,
                     start,
+                    // Members do not continue one another's state.
+                    continued: false,
                     // At the conversation's own band: whoever waits on its
                     // first turn waits on its frame sealing first.
                     band,

@@ -26,39 +26,41 @@ pub(crate) struct RestoreItem {
     pub section_id: SectionId,
     pub stream_id: StreamId,
     pub tokens: TokenBuffer,
-    /// The stream's index page, read by the sender: a page not in the index
-    /// page cache is a log read, a millisecond and a half a section, and a
-    /// boot's restore of the knowledge base reads ten thousand — on the wave
-    /// thread that was every decode held for 0.4 s a batch of 256. `None`
-    /// when the stream has none.
-    pub page: Option<Arc<StoredPages>>,
+    /// Whether the stream has an index page that reads, as the sender found:
+    /// finding out is a log read, a millisecond and a half a section, and a
+    /// boot's restore of the knowledge base makes ten thousand — on the wave
+    /// thread that was every decode held for 0.4 s a batch of 256.
+    pub indexed: bool,
 }
 
 impl RestoreItem {
     /// The item for `stream_id`, its index page read here, on the caller's
-    /// thread. A page that does not read is logged and left `None`, which
-    /// the restore refuses as a section persisted without one: the caller
-    /// ingests it instead.
+    /// thread, to know that it reads: the page itself stays in the log until a
+    /// slot borrows the section. One that does not read is logged and counts
+    /// as none, which the restore refuses as a section persisted without one:
+    /// the caller ingests it instead.
     pub fn read(
         conversation: &Conversation,
         section_id: SectionId,
         stream_id: StreamId,
         tokens: TokenBuffer,
     ) -> Self {
-        let page = conversation.read_index_page(stream_id).unwrap_or_else(|e| {
-            tracing::warn!(
-                target: "candle_conversation::member_restore",
-                ?section_id,
-                ?stream_id,
-                "a restore's index page did not read ({e})"
-            );
-            None
-        });
+        let indexed = conversation
+            .index_page_reads(stream_id)
+            .unwrap_or_else(|e| {
+                tracing::warn!(
+                    target: "candle_conversation::member_restore",
+                    ?section_id,
+                    ?stream_id,
+                    "a restore's index page did not read ({e})"
+                );
+                false
+            });
         Self {
             section_id,
             stream_id,
             tokens,
-            page,
+            indexed,
         }
     }
 }
@@ -435,6 +437,12 @@ pub(crate) enum SchedulerRequest {
         /// which is what the section's K/V is computed from. `None` for a model
         /// that carries no recurrent state.
         start: Option<SharedState>,
+        /// Whether the caller goes on from the state the section ends on, and
+        /// so is handed it ([`SealResult::end_state`]). Handing it over reads
+        /// the slot's whole recurrent state back from the device, tens of
+        /// megabytes and some 17 ms on the wave thread, so a caller that drops
+        /// it does not ask for it.
+        continued: bool,
         /// The band its forwards run at. A schema's sections are background
         /// ingest, `Low`. A section a conversation submits for itself — a
         /// journal entry — is read by that conversation's next turn, so it

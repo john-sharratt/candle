@@ -1,9 +1,10 @@
 //! Restores and begins sections: it installs persisted sections as cold markers,
 //! pushes their index pages, and claims the state a section starts from.
 //!
-//! A restored section costs no disk I/O until a projection selects it. It is
-//! installed as a cold marker and lifted on first use. Its index page travels
-//! beside its K/V, because the page is computed from hidden states, and a restore
+//! A restored section costs the scheduler no disk I/O until a projection selects
+//! it. It is installed as a cold marker and lifted on first use, and its index
+//! page is read from the log then too. A section with no page that reads is not
+//! restored, because the page is computed from hidden states, and a restore
 //! without it would reach every projection unindexed. A section ingest is claimed
 //! and prepared only after admission, and it prefills on its own slot so that its
 //! build attends its native K/V before any quantization. A section without a page
@@ -36,7 +37,7 @@ impl Scheduler {
             section_id,
             stream_id,
             tokens,
-            page,
+            indexed,
         } = item;
         // The cold→hot section install goes through the adaptive-format
         // restore machinery (`alloc_sealed_block` + per-band arena writes),
@@ -90,20 +91,16 @@ impl Scheduler {
         let t_page = Instant::now();
 
         // 2. The section's index page, for a model that keeps per-position
-        //    state, as the sender read it. It is computed from hidden states,
-        //    so borrowing the K/V does not bring it along; a section restored
-        //    without it would reach every projection unindexed, and a prefill
-        //    is the only way to rebuild it.
-        let page = if self.model.carries_positional_state() {
-            let page = page.ok_or_else(|| {
-                ConversationError::Channel(format!(
-                    "section {section_id:?}: persisted without its index page — re-ingest"
-                ))
-            })?;
-            Some(page)
-        } else {
-            None
-        };
+        //    state, which the sender found readable. It is computed from hidden
+        //    states, so borrowing the K/V does not bring it along; a section
+        //    restored without it would reach every projection unindexed, and a
+        //    prefill is the only way to rebuild it.
+        let carries = self.model.carries_positional_state();
+        if carries && !indexed {
+            return Err(ConversationError::Channel(format!(
+                "section {section_id:?}: persisted without its index page — re-ingest"
+            )));
+        }
         split.page += t_page.elapsed();
         let t_install = Instant::now();
 
@@ -127,9 +124,9 @@ impl Scheduler {
                 Arc::clone(&tokens_arc),
             )
         });
-        if let Some(page) = page {
+        if carries {
             self.section_positional
-                .insert(stream_id, conversation, page);
+                .insert_logged(stream_id, conversation);
         }
         split.install += t_install.elapsed();
         Ok(chunks_per_layer)
@@ -207,14 +204,13 @@ impl Scheduler {
     /// next request ingests it fresh.
     ///
     /// The page is keyed by the section's content address, `stream`, which the
-    /// caller resolves from the substrate read it already holds. **This takes no
-    /// lock of its own:** the caller walks the prefix under one read guard, and a
-    /// second read of the same `RwLock` taken inside it waits behind any writer
-    /// queued in between — the persistence thread commits continuously — while
-    /// that writer waits for the first guard. The scheduler then parks for good,
-    /// idle, mid-ingest.
+    /// caller resolves from the substrate version it already holds, and a
+    /// restored section's is read from `conversation`'s log through the index
+    /// page cache. A read of the substrate waits for nobody
+    /// (`substrate::lock`), so it may be made while the caller holds a version.
     pub(super) fn push_prefix_section_index(
         &self,
+        conversation: &Conversation,
         seq: SequenceId,
         prefix_id: SectionId,
         stream: Option<StreamId>,
@@ -224,7 +220,7 @@ impl Scheduler {
         let mut misfit = false;
         let refused = match (
             cut_from,
-            stream.and_then(|s| self.section_positional.get(s)),
+            stream.and_then(|s| self.section_positional.get(s, conversation)),
         ) {
             (Some(sealed), _) if self.model.carries_positional_state() => Some(format!(
                 "was borrowed cut, {tokens} of the {sealed} token(s) its page describes"
@@ -337,7 +333,7 @@ impl Scheduler {
             address: s.address,
             debug_name: s.debug_name,
             seal: s.seal,
-            export_end: s.start.is_some(),
+            export_end: s.continued && s.start.is_some(),
             band: s.band,
             response_tx: s.response_tx,
             error: None,
@@ -489,6 +485,7 @@ impl Scheduler {
                         // along. Pushed in prefix order, so the pages sit at
                         // the positions their K/V does.
                         let misfit = self.push_prefix_section_index(
+                            &conversation,
                             sequence_id,
                             prefix_id,
                             view.section_stream(prefix_id),

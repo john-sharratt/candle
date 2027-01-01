@@ -18,7 +18,7 @@ fn with_page(
     section: SectionId,
     stream: StreamId,
     page: &[u8],
-) -> SequenceId {
+) -> (Conversation, SequenceId) {
     let conversation = Conversation::new();
     conversation.update(|substrate| {
         substrate.restore_section(
@@ -39,7 +39,7 @@ fn with_page(
         &conversation,
         Arc::new(StoredPages::new(page.to_vec())),
     );
-    seq
+    (conversation, seq)
 }
 
 fn pushed(probe: &RecurrentProbe, seq: SequenceId) -> Vec<Pushed> {
@@ -57,10 +57,11 @@ fn a_prefix_section_borrowed_cut_is_a_gap_of_the_tokens_borrowed() {
     let (mut scheduler, _tx, probe) = make_test_scheduler_recurrent();
     let (section, stream) = (SectionId::new(4), StreamId(14));
     let page = [TOY_PAGE, b"-sealed#45"].concat();
-    let seq = with_page(&mut scheduler, section, stream, &page);
+    let (conv, seq) = with_page(&mut scheduler, section, stream, &page);
 
     // Sealed over 45, borrowed as the 40 every layer agrees on.
-    let misfit = scheduler.push_prefix_section_index(seq, section, Some(stream), 40, Some(45));
+    let misfit =
+        scheduler.push_prefix_section_index(&conv, seq, section, Some(stream), 40, Some(45));
 
     assert_eq!(
         pushed(&probe, seq),
@@ -79,9 +80,9 @@ fn a_prefix_section_borrowed_whole_is_pushed_under_its_page() {
     let (mut scheduler, _tx, probe) = make_test_scheduler_recurrent();
     let (section, stream) = (SectionId::new(5), StreamId(15));
     let page = [TOY_PAGE, b"-sealed#45"].concat();
-    let seq = with_page(&mut scheduler, section, stream, &page);
+    let (conv, seq) = with_page(&mut scheduler, section, stream, &page);
 
-    let misfit = scheduler.push_prefix_section_index(seq, section, Some(stream), 45, None);
+    let misfit = scheduler.push_prefix_section_index(&conv, seq, section, Some(stream), 45, None);
 
     assert_eq!(pushed(&probe, seq), vec![Pushed::Page(page)]);
     assert!(!misfit);
@@ -95,9 +96,9 @@ fn a_page_of_another_width_than_its_kv_is_a_gap_and_a_misfit() {
     let (mut scheduler, _tx, probe) = make_test_scheduler_recurrent();
     let (section, stream) = (SectionId::new(6), StreamId(16));
     let page = [TOY_PAGE, b"-sealed#45"].concat();
-    let seq = with_page(&mut scheduler, section, stream, &page);
+    let (conv, seq) = with_page(&mut scheduler, section, stream, &page);
 
-    let misfit = scheduler.push_prefix_section_index(seq, section, Some(stream), 40, None);
+    let misfit = scheduler.push_prefix_section_index(&conv, seq, section, Some(stream), 40, None);
 
     assert_eq!(pushed(&probe, seq), vec![Pushed::Gap(40)]);
     assert!(misfit, "its generation is for the caller to end");

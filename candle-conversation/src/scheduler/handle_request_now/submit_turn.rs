@@ -800,6 +800,7 @@ impl Scheduler {
                 debug_name,
                 seal,
                 start,
+                continued,
                 band,
                 response_tx,
             } => {
@@ -812,6 +813,7 @@ impl Scheduler {
                     debug_name,
                     seal,
                     start,
+                    continued,
                     band,
                     response_tx,
                     queued_at: Instant::now(),

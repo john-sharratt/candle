@@ -1222,6 +1222,7 @@ mod prefix_trail;
 use prefix_trail::PrefixTrail;
 mod entering_groups;
 mod kb_residency;
+mod seal_signatures;
 mod seal_turn;
 mod section_finish;
 pub(crate) mod section_heads;

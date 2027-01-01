@@ -85,12 +85,17 @@ fn seal_next(
         tokens,
         address,
         debug_name,
+        continued,
         response_tx,
         ..
     } = next(bench)
     else {
         panic!("then its ingest");
     };
+    assert!(
+        !continued,
+        "a spot drops the state it ends on, so none is read back"
+    );
     if outcome.is_ok() {
         bench.substrate.update(|s| {
             s.set_section_full(

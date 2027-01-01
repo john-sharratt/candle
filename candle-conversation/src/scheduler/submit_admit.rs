@@ -51,8 +51,10 @@ impl Scheduler {
     ///
     /// A turn's page is priced from memory only
     /// ([`Conversation::turn_index_page_in_memory`]): pricing runs on the
-    /// scheduler thread for every submit and rebuild, and never reads the log.
-    /// A page only the log holds is priced at nothing.
+    /// scheduler thread for every submit and rebuild, and a turn's page only
+    /// the log holds is priced at nothing. A section's is always priced: a
+    /// restored section's is read into the index page cache when it is not
+    /// there, where the projection this prices then finds it.
     pub(super) fn projection_lift(
         &self,
         conversation: &Conversation,
@@ -84,7 +86,7 @@ impl Scheduler {
         for &s in sections {
             if let Some(stored) = read
                 .section_stream(s)
-                .and_then(|stream| self.section_positional.get(stream))
+                .and_then(|stream| self.section_positional.get(stream, conversation))
             {
                 index += price(stored.bytes(), &stored.whole_key());
             }

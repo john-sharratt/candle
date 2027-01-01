@@ -177,7 +177,7 @@ impl Scheduler {
             let stored = sealed_of(conversation, p.id)?;
             let layers = self.head_layers(*key, &stored, read_as)?;
             let spans = self.section_heads.spans(*key);
-            pages.extend(self.index_pages(p, &spans, read_as.bodies())?);
+            pages.extend(self.index_pages(conversation, p, &spans, read_as.bodies())?);
             let tokens = layers.first().map_or(0, |l| l.token_count);
             let blocks = layers.first().map_or(0, |l| l.chunks.len());
             if tokens > 0 {
