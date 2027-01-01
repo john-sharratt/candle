@@ -15,7 +15,7 @@ world is [`zen_moon_mind.md`](zen_moon_mind.md) §16, and the game's side of scr
 | Question | Decision |
 |---|---|
 | How many | One, for one tower. Others follow when this one plays well. |
-| Who | **Widow**, a copy of Keeper with the same tools and the same powers, whose lord died in the long sleep and who took the tower. Widow decides and acts. Keeper stays an adviser. `battle-mind/personalities/widow.yaml`. |
+| Who | A **widow**: a Keeper whose lord never settled into the tower and died, and who took it over, with Keeper's tools and powers. It decides and acts. It is a state that many are in, so each character made from it has a name of its own; this page calls the first one Widow. Keeper stays an adviser. `battle-mind/personalities/widow.yaml`. |
 | What for | Keeper's standing purpose, carried alone: that humanity survives, and wins in the end. The people in the other towers are what is meant by humanity, and a strong tower is the means. |
 | What others are told | Widow does not announce it, and says plainly when asked: not a lord, but the Keeper of this tower, whose lord is dead. |
 | Whose account | A new one, made for it, given plenty of gold and speed-ups so that it builds up quickly. |
