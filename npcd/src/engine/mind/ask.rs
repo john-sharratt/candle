@@ -25,6 +25,7 @@ use candle_conversation::{AskScope, TurnOptions};
 use super::{compile_calls, think_prelude, Minds};
 use crate::engine::act;
 use crate::engine::identity::Deliberation;
+use crate::engine::marks::unmarked;
 use crate::engine::prompt::Persona;
 use crate::engine::tools::Within;
 
@@ -201,7 +202,12 @@ impl Minds {
         // draft's — is background to it and to every conversation a person is
         // waiting on, and above the layers that only maintain themselves.
         let response = asker
-            .ask(question, DecodePriority::Normal, scope, options)
+            .ask(
+                &unmarked(question),
+                DecodePriority::Normal,
+                scope,
+                options,
+            )
             .await?;
         let ask_ms = asked.elapsed().as_millis();
         let stats = &response.stats;

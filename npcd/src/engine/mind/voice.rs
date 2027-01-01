@@ -18,6 +18,7 @@ use candle_conversation::{AskScope, TurnOptions};
 
 use super::Minds;
 use crate::engine::identity::{self, Deliberation};
+use crate::engine::marks::unmarked;
 use crate::engine::prompt::Persona;
 use crate::engine::reflect::plain_prose;
 use crate::engine::talk::templates::Destination;
@@ -67,7 +68,7 @@ impl Minds {
             ..Default::default()
         };
         let response = asker
-            .ask(v.prompt, v.band, AskScope::Whole, options)
+            .ask(&unmarked(v.prompt), v.band, AskScope::Whole, options)
             .await?;
         let words = plain_prose(&response.text);
         tracing::info!(

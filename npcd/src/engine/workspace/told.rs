@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::calls::{Ended, How, Job, Output, State};
 use super::rests::program_of;
+use crate::engine::marks::unmarked;
 
 /// The most signs of one line a job printed that stand in the prompt's list of jobs.
 const LAST_LINE: usize = 160;
@@ -22,25 +23,6 @@ const ENDED: usize = 4;
 
 /// What stands under the list where more have ended.
 const OLDER: &str = "- Those that ended before these are not listed.";
-
-/// `text` with no mark of the model's turns in it: each `<|name|>`, and the tags of a
-/// call, its answer and of thinking, is written with a space after its bracket.
-pub fn unmarked(text: &str) -> String {
-    const TAGS: [&str; 3] = ["tool_", "think", "|"];
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find('<') {
-        let (before, after) = rest.split_at(at + 1);
-        out.push_str(before);
-        let named = after.strip_prefix('/').unwrap_or(after);
-        if TAGS.iter().any(|t| named.starts_with(t)) {
-            out.push(' ');
-        }
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
 
 /// A length of time, as `45s`, `4m12s` or `1h03m`.
 pub fn lasting(seconds: u64) -> String {

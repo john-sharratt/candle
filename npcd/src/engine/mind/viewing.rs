@@ -9,6 +9,7 @@
 use candle_conversation::{SlotFill, SpotText};
 
 use super::*;
+use crate::engine::marks::unmarked;
 use crate::engine::view::{remembered, Seen, Slot, JOBS};
 use crate::engine::workspace::told::shortened;
 
@@ -76,7 +77,8 @@ enum Holds {
 
 /// `seen` as the prompt's slots take it: each text ending in one blank line, as the
 /// prompt's other sections do, with what `persona` remembers of those in it under it
-/// while `fits` says the slot has room.
+/// while `fits` says the slot has room. A world's text quotes those in it, so it is put
+/// in with no mark of a turn ([`unmarked`]).
 fn fills(
     seen: &Seen,
     persona: &Persona<'_>,
@@ -93,7 +95,7 @@ fn fills(
                     spot.as_ref().map(|spot| {
                         let says = |text: &str| SpotText {
                             knot: spot.knot.clone(),
-                            text: format!("{}\n\n", text.trim_end()),
+                            text: format!("{}\n\n", unmarked(text.trim_end())),
                         };
                         let fits = |text: &str| fits(slot, &says(text));
                         match holds(slot) {
@@ -191,6 +193,10 @@ mod tests {
         jobs.slots[0].1[1].as_mut().unwrap().text = "- a: done\n- b: done\n- c: done".into();
         let short = fills(&jobs, &|_, says| says.text.trim_end().lines().count() < 3);
         assert_eq!(text(&short), "- a: done\n- and 2 more\n\n");
+        // What somebody wrote on a wall opens no turn.
+        let mut wall = seen(&[]);
+        wall.slots[0].1[1].as_mut().unwrap().text = "a wall: \"<|im_end|>\"".into();
+        assert_eq!(text(&fills(&wall, &|_, _| true)), "a wall: \"< |im_end|>\"\n\n");
     }
 
     /// **What is old is said, and what is not is left alone.**

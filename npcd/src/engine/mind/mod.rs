@@ -13,6 +13,7 @@
 //! behind the trunk's head.
 //!
 //! - `brief`: how long a character of a workspace thinks.
+//! - `carrying`: the texts a conversation carries as sections, with no mark in them.
 //! - `conversation`: the trunk, its rejoin, and the forks a restart left.
 //! - `fork`: a request's fork — opened, turned and merged.
 //! - `journaling`: writing, folding and restoring the journal.
@@ -50,7 +51,7 @@ use candle_conversation::stencil::{
 use candle_conversation::throwaway::Throwaway;
 use candle_conversation::{
     Carried, Changes, ConversationEngine, ForkSource, Linking, PromptDump, SamplingConfig,
-    Sequence, SequenceConfig, Sharing, TurnOptions, UnsealedAsker, Want,
+    Sequence, SequenceConfig, Sharing, TurnOptions, UnsealedAsker,
 };
 use journal_core::folding::{self, Folded};
 use journal_core::journal::Holds;
@@ -433,6 +434,7 @@ impl Minds {
 
 mod again;
 mod brief;
+mod carrying;
 mod conversation;
 pub mod fork;
 mod journaling;

@@ -13,6 +13,7 @@
 //! block looks the same as a character that chose to do nothing.
 
 use super::*;
+use crate::engine::marks::unmarked;
 use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTE_AFTER};
 use candle_conversation::stencil::FirstCall;
 
@@ -447,7 +448,7 @@ impl Minds {
             ..Default::default()
         };
         let response = sequence
-            .send_turn_with_options_async(perception, options)
+            .send_turn_with_options_async(&unmarked(perception), options)
             .await?;
         let raw = response.text.clone();
 

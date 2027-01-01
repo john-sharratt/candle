@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::engine::identity::Deliberation;
+use crate::engine::marks::unmarked;
 use crate::engine::tools::JobNames;
 use crate::engine::workspace::calls::{Failed, Started};
 use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTED, STANDS};
@@ -213,7 +214,7 @@ impl Runtime {
             Err(failed) => {
                 let why = match failed {
                     Failed::Refused(why) => {
-                        let why = told::unmarked(&why);
+                        let why = unmarked(&why);
                         match self.refuse(npc, &call) {
                             Some(again) => format!("{why}\n{again}"),
                             None => why,

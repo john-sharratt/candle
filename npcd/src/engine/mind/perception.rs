@@ -12,6 +12,7 @@
 //! a turn's projection.
 
 use super::*;
+use crate::engine::marks::unmarked;
 
 impl Minds {
     /// Every layer of the mind's projection, with how much of each this
@@ -227,6 +228,11 @@ pub(super) fn bounded(answer: &str) -> String {
     }
 }
 
+/// What a turn reads: each answer in a block of its own, then the narration.
+///
+/// **The blocks are the only marks in it.** What an answer and the narration say may be
+/// somebody else's words, so neither can close its block or open a turn
+/// ([`unmarked`]).
 pub fn compose_narrated(answers: &[String], narration: &str) -> String {
     let mut s = String::new();
     for a in answers {
@@ -234,7 +240,7 @@ pub fn compose_narrated(answers: &[String], narration: &str) -> String {
         // a sentence, not a JSON scalar — the same allowance zend's
         // `format_tool_responses` makes for an already-rendered result.
         s.push_str("<tool_response>\n");
-        s.push_str(&bounded(a));
+        s.push_str(&unmarked(&bounded(a)));
         s.push_str("\n</tool_response>\n");
     }
     // One blank line between the answers and the narration, so the two are
@@ -245,8 +251,8 @@ pub fn compose_narrated(answers: &[String], narration: &str) -> String {
     // The narration carries the compass — a refused document's last refusal
     // among it — so it is bounded as an answer is.
     match narration.char_indices().nth(ANSWER_MAX_CHARS) {
-        None => s.push_str(narration),
-        Some(_) => s.push_str(&bounded(narration)),
+        None => s.push_str(&unmarked(narration)),
+        Some(_) => s.push_str(&unmarked(&bounded(narration))),
     }
     s
 }

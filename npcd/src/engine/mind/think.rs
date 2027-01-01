@@ -10,6 +10,7 @@
 //! from this one. The outcomes of the acts are held for the next turn, so they
 //! are never delivered into a conversation that did not ask the questions.
 
+use super::carrying::{carried, wants};
 use super::viewing::with_staleness;
 use super::*;
 use crate::engine::view::Seen;
@@ -273,17 +274,14 @@ impl Minds {
         within: &tools::Within,
         journal_wait: Option<Duration>,
     ) -> SelectionState {
-        let mission = persona.mission.map(|m| Want {
-            name: identity::MISSION_SECTION,
-            text: &m.text,
-            sharing: Sharing::Owned,
-        });
+        let mission = persona.mission.map(|m| (identity::MISSION_SECTION, m.text.as_str()));
+        let mission = carried(mission);
         let mission_sealed = live
             .mission
             .reconcile(
                 &mut live.sequence,
                 identity::MISSION,
-                &mission.into_iter().collect::<Vec<_>>(),
+                &wants(&mission, Sharing::Owned),
                 Linking::Apart,
                 Changes::Any,
                 &[identity::MISSION_SECTION],
@@ -296,7 +294,7 @@ impl Minds {
             .reconcile(
                 &mut live.sequence,
                 identity::JOURNAL,
-                &journal_wants(persona.journal),
+                &wants(&journal_texts(persona.journal), Sharing::Shared),
                 Linking::Chain,
                 Changes::Any,
                 &journal_sweep(persona.journal),
@@ -314,22 +312,14 @@ impl Minds {
             .load()
             .as_ref()
             .is_some_and(|p| p.identities.channels);
-        let channels: Vec<Want<'_>> = persona
-            .channels
-            .iter()
-            .filter(|_| declared)
-            .map(|c| Want {
-                name: &c.name,
-                text: &c.text,
-                sharing: Sharing::Owned,
-            })
-            .collect();
+        let channels = persona.channels.iter().filter(|_| declared);
+        let channels = carried(channels.map(|c| (c.name.as_str(), c.text.as_str())));
         let channels_sealed = live
             .channels
             .reconcile(
                 &mut live.sequence,
                 identity::CHANNELS,
-                &channels,
+                &wants(&channels, Sharing::Owned),
                 Linking::Apart,
                 Changes::Any,
                 &[],

@@ -11,26 +11,17 @@
 //! record without tombstoning the conversation, which is the character's day;
 //! the sections it holds are tombstoned with that conversation.
 
+use super::carrying::{carried, wants};
 use super::*;
 
-/// The sections a journal should be carried as: shared, addressed by what they
-/// say after what stands before them, so the character's every conversation
-/// restores what the first one sealed — and so does any other character whose
-/// journal begins with the same words. What nothing holds any more is ended by
-/// [`super::shared_sweep`].
-pub(super) fn journal_wants(prompt: Option<&JournalPrompt>) -> Vec<Want<'_>> {
-    prompt
-        .map(|p| {
-            p.sections
-                .iter()
-                .map(|s| Want {
-                    name: &s.name,
-                    text: &s.text,
-                    sharing: Sharing::Shared,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// The sections a journal is carried as ([`carried`]). They are held shared
+/// ([`Sharing::Shared`]), addressed by what they say after what stands before
+/// them, so the character's every conversation restores what the first one
+/// sealed — and so does any other character whose journal begins with the same
+/// words. What nothing holds any more is ended by [`super::shared_sweep`].
+pub(super) fn journal_texts(prompt: Option<&JournalPrompt>) -> Vec<(&str, String)> {
+    let sections = prompt.into_iter().flat_map(|p| &p.sections);
+    carried(sections.map(|s| (s.name.as_str(), s.text.as_str())))
 }
 
 /// The journal sections a conversation that did not see them leave may still hold.
@@ -126,6 +117,7 @@ impl Minds {
         let resident = self.resident_of(npc_id).ok_or_else(|| {
             anyhow::anyhow!("npc {npc_id} has no live conversation to journal in")
         })?;
+        let texts = journal_texts(Some(prompt));
         let mut live = resident.conversation.lock().await;
         let Live {
             sequence, journal, ..
@@ -134,7 +126,7 @@ impl Minds {
             .reconcile(
                 sequence,
                 identity::JOURNAL,
-                &journal_wants(Some(prompt)),
+                &wants(&texts, Sharing::Shared),
                 Linking::Chain,
                 Changes::Any,
                 &sweep,
