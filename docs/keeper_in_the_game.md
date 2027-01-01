@@ -1,6 +1,6 @@
 # A Keeper that plays: npcd joined to Battle Cities
 
-**Status: design, nothing built.** Decided with John on 1 January 2027: one Keeper, for one
+**Status: design, nothing built.** Decided with John on 1 January 2027: one Keeper, called Widow, for one
 tower, with the same reach over its account as the game's scripts have, acting by tool calls.
 It writes and runs no scripts of its own.
 
@@ -14,14 +14,17 @@ world is [`zen_moon_mind.md`](zen_moon_mind.md) §16, and the game's side of scr
 
 | Question | Decision |
 |---|---|
-| How many | One Keeper, one tower. Others follow when this one plays well. |
+| How many | One, for one tower. Others follow when this one plays well. |
+| Who | **Widow**, a copy of Keeper with the same tools and the same powers, whose lord died in the long sleep and who took the tower. Widow decides and acts. Keeper stays an adviser. `battle-mind/personalities/widow.yaml`. |
+| What for | Keeper's standing purpose, carried alone: that humanity survives, and wins in the end. The people in the other towers are what is meant by humanity, and a strong tower is the means. |
+| What others are told | Widow does not announce it, and says plainly when asked: not a lord, but the Keeper of this tower, whose lord is dead. |
 | Whose account | A new one, made for it, given plenty of gold and speed-ups so that it builds up quickly. |
 | What it may do | Everything a player's script may: the whole account, its tower, its bodies, its trade, its alliance and its house. |
 | How it acts | One tool call at a time. No scripts for now. |
 | How it reaches the game | As addresses behind the one tool `invoke`. npcd names nothing of the game's (§2). |
 | How much is offered | Every act there is. Provenance chooses which of them a turn is shown, so the list may be large. |
 | Where it runs | BlackWorld, by its `runs_on`. |
-| What comes first | The Keeper on its own, thinking and talking, with no link to the game. The tools come after that. |
+| What comes first | Widow alone, thinking and talking, with no link to the game. The tools come after that. |
 
 **Left out on purpose:** an admin's commands, deleting its own tower, and running scripts. A
 player's script has none of the first two either.
@@ -72,7 +75,7 @@ ranking before (`ALWAYS_SHOWN` in `npcd/src/engine/beyond/mod.rs`).
 
 ## 3. A call
 
-1. The mind invokes an address. npcd hands the address and the body to the game for the Keeper's own
+1. The mind invokes an address. npcd hands the address and the body to the game for Widow's own
    account. The account is npcd's to fill in and is no field of the body, so it can name no other.
 2. In the game an effector's address is `MessageCallEffector`, which exists. A method's is a message
    of the same kind, which is to be added beside it. Both answer at once with a number.
@@ -110,7 +113,7 @@ decides who to fight, where, with what, and when to leave; the game's engine mov
 What it did and what came of it is its own conversation and its journal, as for every character. That
 is what the bots of New Year's Eve had not: each of their turns began from the same page. The
 `guides` and `skills` layers of its mind are recalled when the moment calls for them
-(`battle-mind/bearings.yaml`, `keeper`).
+(`battle-mind/bearings.yaml`, `widow`, the same as `keeper`).
 
 Every trade and every gift it makes is logged with the other side's name, so that it can be seen
 whether somebody talks it out of its gold. Nothing is blocked.
@@ -119,7 +122,7 @@ whether somebody talks it out of its gold. Nothing is blocked.
 
 Each step is played on a test server before the live one, and ends with something that can be seen.
 
-1. **It runs.** The Keeper is hosted on BlackWorld and answers in the console. No link.
+1. **It runs.** Widow is hosted on BlackWorld and answers in the console. No link.
 2. **It sees.** The account is made and endowed; `look`, `status` and reading a thing. Asked how its
    tower stands, it says so correctly.
 3. **It builds.** Building, research, making, its speed-ups. The tower's level rises without help.
