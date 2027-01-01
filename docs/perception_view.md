@@ -1,0 +1,237 @@
+# The perception view: what a character sees, filled in by its world
+
+Status: **design, not built.** John's, 1 January 2027, for a Keeper that plays a tower
+(`keeper_in_the_game.md`).
+
+A character decides well only on what is true now. So its prompt has one **perception area**, and the
+world fills it in just before each decision: the ground it looks at, and in words all that stands and
+happens there. The character points that area where it likes with a tool, as a player moves a camera.
+
+- **It can look at anything.** Its own body, its tower, or any place, before it decides to go there.
+- **It always reads the present.** There is one view, and it is the latest. Old ones do not pile up.
+- **Most of it costs nothing.** What has not changed is not read again, and the ground is shared by every
+  character that looks at it.
+
+npcd does not know that any of this is a map or a tower. Its prompt has **slots**, and the world fills
+them through a callback.
+
+## 1. What is decided
+
+| Question | Decision |
+|---|---|
+| Where perception is read | One area of the system prompt, filled by the world, the same size and place for all |
+| What the character can point it at | A place, its tower, or its avatar. The choice stays until it changes it |
+| How it points it | One address behind `invoke`: `http://local/view` |
+| When it is filled | Just before each decode, by one call. The turn waits for it |
+| How the ground is cut | Blocks of 64 × 64 tiles, the game's own map block, four at a time |
+| The knot | One a block, one line: where the block lies. No prose |
+| The seams between blocks | Lived with for now |
+| Where it all lives | In VRAM, while a character reads it. Never in the redo log, never in the gallery |
+| What fills a spot with nothing in it | A blank one that the mind declares, so that every character starts from one and the same prompt |
+
+## 2. The perception area
+
+It is laid out from what seldom changes to what always does:
+
+| Slot | Holds | Changes | Shared |
+|---|---|---|---|
+| `ground`, four spots | The land and what is built on it (§3) | when the view crosses into another block | by all who look there |
+| `tower` | What its tower does and lacks (§4) | every few minutes | no |
+| `now` | Itself, what needs it, who is near, what has changed (§4) | nearly every turn | no |
+
+```yaml
+- kind: view
+  name: ground
+  from: http://local/perceive
+  spots: 4
+  blank: views/blank_ground.md
+  range: …                     # each range is measured, §9
+- kind: view
+  name: tower
+  from: http://local/perceive
+  blank: views/blank_tower.md
+  range: …
+- kind: view
+  name: now
+  from: http://local/perceive
+  blank: views/blank_now.md
+  range: …
+```
+
+- **Each slot has a reserved range** (`placed_section_layout.md` §3.1). Whatever fills it, what follows
+  stands at the same positions, so a new view moves and recomputes nothing behind it.
+- **The prompt is built around the blanks.** The blank ground is a block of the same size and rulers with
+  no land on it. A spot the world does not fill, and every slot of a character whose world offers no
+  view, reads its blank.
+- **The area stands last, after the tools and before `system_close`.** Adding it moves nothing that is
+  sealed already, and what is read oftenest stands nearest the conversation.
+- **It is always read.** A slot is placed by the layout and never by a score, as `npc_engine_design.md`
+  Part V asks of a percept.
+
+**This replaces the `situation` turn** for a character whose world fills the area. That document keeps the
+percept out of the system prompt because a changed prompt would compute everything behind it again. With
+a reserved range it does not. A world that fills nothing keeps its `situation`.
+
+## 3. The ground
+
+- **Four blocks, 2 × 2,** chosen by the quarter of its block the view's middle stands in, so that at least
+  32 tiles are seen on every side.
+- **In the world's own coordinates,** on the rulers and in the knot (`map 9792..9855 east, 3520..3583
+  north`). Nothing in a block says "you", or every step would spoil it. `now` says where the view stands.
+- **Only what stands still and what everybody may know:** land, road, water, mountain, walls, gates, fixed
+  turrets, a city's buildings. A player's tower teleports, and is told in `now`.
+- **A fight redraws nothing.** A gate that is down is told in `now`. A block is drawn again when the map
+  itself is edited, and then has another hash.
+- **Each block is sealed under its own knot.** When one of the four changes, the four knots are computed
+  again in one run: four lines and no body (`unbounded_agents.md` §6.5).
+
+## 4. The words
+
+**Facts are words and shape is picture.** In November's measurement the model found an exact spot on a map
+half of the time, and read written bearings and distances without a fault (battle-cities
+`docs/project/perception-search.md`). `npc_engine_design.md` took pictures out of the window because columns
+do not survive tokens. So no distance, count or threat is left to be read off the ground.
+
+`now`, in this order, the most pressing first in each part:
+
+| Part | Says | Whose |
+|---|---|---|
+| The view | What it follows or looks at, its tile, the time | |
+| Yourself | Tile, health, shield, rounds, pack, weapon, what it is doing and for how long yet | always the character's own, wherever it looks |
+| Needs you | Danger to its tower or a body, letters, offers with the time they have left, what stands idle | the same |
+| Near | Each person, zenling, turret and heap of loot: a letter, its name, how far and which way, whose, how dangerous, whether it can reach you or you it | at the view |
+| Otherwise than drawn | A gate that is down, a turret that is dead, a tower that stands here now | at the view |
+| Since you last looked | `Kestrel was 30 north, is 12 north and comes nearer` | at the view |
+| Your people | Companions, party, alliance: where, how they do, what they do | wherever they are |
+
+`tower`: what is being built, researched and made, each with the time left; stores that run short; shield,
+guns, and who is on its floors.
+
+- **Looking away hides no danger.** "Yourself" and "Needs you" are told wherever the view is pointed.
+- **The world works out what has changed.** It knows what it told this character last. A model that looks
+  every few seconds cannot tell it from two lists.
+- **A letter names a thing in the next call,** as in `look` today, until the view is filled again. A call
+  may also name the thing itself, which stays true however long the character thought.
+- **npcd adds whom the character knows.** The world sends the names of those near beside the text. npcd
+  puts what the character remembers of them under `now`: `Kestrel: raided you on Tuesday`. The world has no
+  part in that, and npcd needs only the names.
+
+## 5. The view, and the tool that moves it
+
+Each character has one view, and the world keeps it:
+
+| The view | Its middle |
+|---|---|
+| `avatar` | The body, wherever it walks |
+| `tower` | The tower, wherever it teleports |
+| A place | A tile, a city, or any thing with a name, and it stays there |
+
+```
+invoke http://local/view  { "follow": "avatar" }
+invoke http://local/view  { "follow": "tower" }
+invoke http://local/view  { "at": "the south gate of Redfall" }
+invoke http://local/view  { "at": [9830, 3540] }
+```
+
+- **The answer is one line, and the view itself is the next turn's.** `You now look at the south gate of
+  Redfall, 340 tiles north-west of your tower.` No map comes back as a tool's answer, where it would stay in
+  the conversation for good.
+- **It starts on the tower.** It does not move by itself: a body that goes out does not drag it along. `now`
+  says so while its avatar is outside and unseen: `Your avatar is outside. You are not looking at it.`
+- **When what it follows is gone** — the body has died — it follows the tower, and says so.
+- **It costs nothing in the world.** Nothing walks, and nobody is told of it.
+
+### What may be seen
+
+| | Seen |
+|---|---|
+| The ground | Anywhere |
+| Who and what is there | Within 48 tiles of its tower or a body of its own, and no one who is cloaked: what a player's script sees today (`PLAYER_SEES`, battle-cities `crates/sim/src/scripting/natives/sight.rs`) |
+
+Looked at from farther, a place shows its ground, and `now` says `Nobody of yours is near enough to see who
+is here.` So to know who holds a place, somebody has to go there.
+
+### What is still asked for
+
+The view holds what bears on the next decision. The wider world stays behind `invoke` and is read when it
+is wanted: everything of one thing, the war and the cities, the Houses, the boards, the market, the paper,
+the whole of a store. What has just happened comes as events and may wake the character
+(`keeper_in_the_game.md` §4). An event says that something happened, and the view how it stands.
+
+## 6. The callback
+
+Just before each decode, a tool's round as well as a first one, npcd asks the world once for the whole area:
+
+```
+POST http://local/perceive
+{ "for": "<character>",
+  "have": { "ground": ["<hash>", "<hash>", null, null], "tower": ["<hash>"], "now": ["<hash>"] } }
+
+{ "ground": [ { "hash": "<hash>" },
+              { "hash": "<hash>", "knot": "map 9792..9855 east, 3520..3583 north", "text": "…" },
+              null, null ],
+  "tower":  [ { "hash": "<hash>" } ],
+  "now":    [ { "hash": "<hash>", "text": "…", "names": ["Kestrel", "Sable"] } ] }
+```
+
+- **What npcd has already comes back as its hash alone.** `null` is a spot with nothing in it.
+- **The turn waits for it,** and for whatever must be prefilled. Nothing is fetched ahead. Only that
+  character waits: the call is made with no lock held.
+- **With the world away,** the character reads what it had, and is told how old it is.
+- **The world keeps the slack at a line.** It answers with the same four blocks until the view is some tiles
+  past it. A block that nobody reads is dropped, and would be prefilled again at the next step. A block that
+  stays is answered in the spot it had.
+- **It is not offered to the model.** It is the world's own address, reached as `invoke` reaches the others.
+
+## 7. The cache
+
+A spot's key is the hash of **its tokens and what they are sealed behind**. The world's hash only says
+whether the text must be sent, and is never trusted as the key.
+
+| Event | What happens |
+|---|---|
+| The key is held | The character reads the sealed spot, and it has one more holder |
+| It is not | It is prefilled once. Others who want it meanwhile wait for the same seal |
+| A character swaps it out, rests or leaves | One holder less |
+| The last holder goes | It is retired, and its VRAM is free |
+
+**A transient frame does this already** (`PlainPromptFrames::acquire` and `release`,
+`candle-conversation/src/projection/plain_prompt.rs`): an id from a hash of the tokens, holders counted,
+nothing written to disk, and the id withheld until the substrate has let go. The view's spots use that code.
+
+- **This is no second kind of substrate.** A conversation stays persisted. A spot is the world's to keep and
+  can be had from it again.
+- **Sealed behind nobody.** A block sealed behind one character's identity could be read by no other. Each
+  is sealed behind the stand-ins that a journal is sealed behind (`placed_section_layout.md` §3.5j), and
+  behind blanks in the spots before it. `tower` and `now` are sealed the same way.
+- **Held in VRAM.** A spot is not moved to RAM while it has a holder.
+- **What is said stays said.** A turn of the conversation was computed over the view of its moment and is
+  not computed again when the view changes. So what a character answered stays true to what it saw.
+
+## 8. What could be wrong
+
+| Risk | What shows it |
+|---|---|
+| A long conversation stands between `now` and the decode, where a `situation` turn stood right before it. The model may read the older turns over the newer view | §9, asked at the end of a long conversation. If so, `now` goes back to the end of the window and the rest stays |
+| The prompt's recurrent state does not hold what fills a range, so the view is read by attention alone | The same questions |
+| The ground is not read across a seam | A wall, a road and a way in that cross one |
+| A character follows its tower and forgets its body outside | The line in `now`, and how long it takes to look |
+
+## 9. To measure
+
+| What | Why |
+|---|---|
+| The tokens of a real block: open land, a city's gate, a citadel. And of `tower` and `now` | The ranges, and whether a sign is one tile or two |
+| The wait before a decode: `now` alone, `tower` with it, one block, two, and the four knots | What each turn pays, and the most that one crossing does |
+| The VRAM of a block, and the blocks held for a fight at one gate | What sharing saves |
+| How often a spot comes back unchanged in an hour of play | Whether the caching is worth having |
+| Answers with the ground and without it, on the model that runs | That the picture earns its place |
+
+## 10. In what order
+
+1. The transient store holds view spots: acquire by tokens and frame, share, release, retire.
+2. `kind: view` in the schema: range, spots, blanks, the knots computed in one run.
+3. The callback, against a world that a test owns: unchanged, changed, slow and missing.
+4. The game answers `perceive`: `now` and `tower` first, then the ground from `sim::ascii_map`, fixed things
+   only. And `view`, with its page for the model.
+5. §9 on a test server, before Larder reads it.
