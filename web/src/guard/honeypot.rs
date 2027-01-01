@@ -7,7 +7,8 @@
 //! The lists are what the gateway's own access log showed scanners asking for
 //! (`web/logs/access-*.log`, 2026-12-15 and 16), the paths a banned scanner went
 //! on to ask for included, and what later scans were answered as visitors for
-//! (a Vite dev server's `/@vite/`, `/@id/` and `/@fs/`, 2026-12-19).
+//! (a Vite dev server's `/@vite/`, `/@id/` and `/@fs/`, 2026-12-19; developers'
+//! credential files and framework debug pages, 2026-12-26 to 31).
 //!
 //! **The path is read as a router would read it**: decoded once and twice,
 //! lowercased, its repeated slashes collapsed — scanners spell `/.env` as
@@ -144,6 +145,21 @@ const ANYWHERE: &[&str] = &[
     "/.aws/",
     "/.ssh/",
     "/.svn/",
+    // Developers' credential files — a Cloudflare Worker's, a registry's,
+    // PyPI's — asked for by scanners never banned otherwise, 2026-12-27.
+    "/.dev.vars",
+    "/.docker/",
+    "/.pypirc",
+    // Framework debug pages and configuration, and the `..;` a Java server's
+    // router is slipped past with: a sweep of one or two requests an address
+    // was answered as visitors, 2026-12-26 and 29. Symfony's two front
+    // controllers are named whole: `/index.php/…` is an ordinary address form.
+    "/_profiler",
+    "/debug/default/",
+    "/parameters.yml",
+    "/app_dev.php/",
+    "/frontend_dev.php/",
+    "/..;/",
     "/wp-admin",
     "/wp-content",
     "/wp-includes",
@@ -160,6 +176,7 @@ const ANYWHERE: &[&str] = &[
     "/mcp_settings.json",
     "/cline_mcp_settings.json",
     "/claude_desktop_config.json",
+    "/.claude/",
     "/.codex/",
     "/github-copilot/",
     "/.continue/",
@@ -307,6 +324,65 @@ mod tests {
             assert!(is_honeypot(p), "{p}");
         }
         for p in ["/@", "/@vitest", "/a/@vite/client"] {
+            assert!(!is_honeypot(p), "{p}");
+        }
+    }
+
+    /// **Developers' credential files, 2026-12-27 and 31**: one scanner asked for
+    /// `/.dev.vars` and `/.docker/config.json`, another for `/.dev.vars` alone,
+    /// and both were answered as visitors.
+    #[test]
+    fn a_developers_credential_files_are_honeypots() {
+        for p in [
+            "/.dev.vars",
+            "/.docker/config.json",
+            "/.pypirc",
+            "/.claude/.credentials.json",
+            "/.claude/settings.local.json",
+            "/app/.dev.vars",
+            "/%2edev.vars",
+            "/.DOCKER/config.json",
+        ] {
+            assert!(is_honeypot(p), "{p}");
+        }
+        for p in [
+            "/dev.vars",
+            "/docker/config.json",
+            "/claude/settings.json",
+            "/config.yaml",
+            "/config.json",
+            "/v1/repo/candle/.docker/config.json",
+            "/v1/repo/candle/.claude/settings.json",
+        ] {
+            assert!(!is_honeypot(p), "{p}");
+        }
+    }
+
+    /// **A sweep of one or two requests an address, 2026-12-29**: a block of
+    /// forty addresses asked for these, and seven of them were never banned. A
+    /// crawler's `/index.php/sitemap_index.xml`, 2026-12-30, is not a scan.
+    #[test]
+    fn a_block_sweeps_debug_pages_are_honeypots() {
+        for p in [
+            "/..;/env.js",
+            "/_profiler/phpinfo",
+            "/symfony/public/_profiler/phpinfo",
+            "/app_dev.php/_profiler/open",
+            "/app_dev.php/x",
+            "/frontend_dev.php/$",
+            "/debug/default/view",
+            "/web/debug/default/view",
+            "/config/parameters.yml",
+        ] {
+            assert!(is_honeypot(p), "{p}");
+        }
+        for p in [
+            "/debug",
+            "/parameters",
+            "/blog/profiler",
+            "/index.php/sitemap_index.xml",
+            "/v1/repo/candle/config/parameters.yml",
+        ] {
             assert!(!is_honeypot(p), "{p}");
         }
     }

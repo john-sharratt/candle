@@ -84,7 +84,9 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
   - **hygiene** — an unknown method, a target over 8 KiB, over 100 headers or 32 KiB of
     them, a traversal, a null byte or a backslash in the path;
   - **honeypots** — `/.env`, `/.git`, `/wp-login`, any `.php`, a Vite dev server's
-    `/@vite/`, `/@id/` and `/@fs/`, the paths named only in the deception's fakes (its
+    `/@vite/`, `/@id/` and `/@fs/`, developers' credential files (`/.dev.vars`,
+    `/.docker/`, `/.pypirc`, `/.claude/`), framework debug pages (`/_profiler`,
+    `/debug/default/`, `/app_dev.php/`), the paths named only in the deception's fakes (its
     ops assistant, MCP server and the fake repository's remote `/git/orchard/`), and the
     like, read decoded
     (`web/src/guard/honeypot.rs`), ban, and are answered by the deception;
