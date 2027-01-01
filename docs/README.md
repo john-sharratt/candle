@@ -234,6 +234,7 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 | [`npc_engine_design.md`](npc_engine_design.md) | The NPC engine, `npcd`. The HTTP surface and console it defers to the gateway doc for are described in [`web_gateway_design.md`](web_gateway_design.md). |
 | [`keeper_in_the_game.md`](keeper_in_the_game.md) | **Design.** One Keeper that plays a tower of Battle Cities through `invoke`: the game as addresses npcd knows nothing of, how a call runs, what it is told, and the order of building. |
 | [`perception_view.md`](perception_view.md) | **Design.** What a character sees, filled in by its world just before each decision: shared blocks of ground and words for the rest, held in VRAM, and the view it points at its avatar, its tower or a place. |
+| [`world_workspace.md`](world_workspace.md) | **Design.** The files and jobs a world offers a character: programs it starts, writes and is woken by, who has the body when several run, the abstraction from the game, and the limits. |
 | [`npc_conversations.md`](npc_conversations.md) | **Built.** Conversations an NPC holds one-to-one beside its main loop, as the same person. |
 | [`npcd_worlds_and_layers.md`](npcd_worlds_and_layers.md) | Worlds, layers and the shared corpus. |
 | [`npcd_cast_lock_free.md`](npcd_cast_lock_free.md) | The cast without a lock. |

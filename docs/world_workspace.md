@@ -1,0 +1,307 @@
+# The workspace: programs a character writes, runs and is woken by
+
+Status: **design, not built.** John's, 1 January 2027, for a Keeper that plays a tower
+(`keeper_in_the_game.md`). It comes after the raw tools and the perception view
+(`perception_view.md`).
+
+A model thinks for seconds and a fight turns in less. So a character does not steer its body move by move.
+It starts **programs** that do, waits, and is woken when one of them ends or needs it. When none does quite
+what it wants, it writes one.
+
+**It is made to look like what a coding assistant has:** a tree of Python files, tools to read and edit
+them, a tool that runs a command in front or in the background, and the program's output as what comes back.
+Models are trained on that more than on anything else.
+
+npcd knows nothing of what the programs do. It knows that a world may offer **files** and **jobs**.
+
+## 1. What is decided
+
+| Question | Decision |
+|---|---|
+| What a script is | A program: a Python file, run with arguments, that prints and ends |
+| What the character reads of it | What it printed. Nothing else |
+| How behaviour is made | Several programs at once in the background, each doing one thing, their arguments saying how |
+| When the character is called | When a program **ends** or **panics**. It waits in between, with a program that waits |
+| Who settles a quarrel over the body | The programs say how much they matter, the game keeps order (§5) |
+| How programs are started and stopped | Tools. The command line is for the program and its arguments alone (§3) |
+| Where its own programs are | In its tower's folder, which it alone writes |
+| `std` | Ours. We improve it over time from what we see the bots do. No bot writes it |
+| What npcd knows | Files and jobs, as addresses of a world. No game, no Python, no body (§6) |
+| Against abuse | A limit on everything a character can make more of, kept where it is spent (§7) |
+
+## 2. The files
+
+The folder is the package and the file is the module, so a path and an import say the same:
+
+```
+README.md                     how this works: read first
+std/                          ours, read-only
+  hold_ground.py  hunt.py  guard_tower.py  wait.py  …
+towers/larder/                the character's own
+  ambush.py
+  tests/test_ambush.py
+alliances/iron/               the alliance's, for its members
+houses/luna/                  the House's, for its members
+towers/kestrel/               another tower's, if it has shared it
+```
+
+```python
+from game import me, tower, world, body, Panic, FIGHT
+from std.moving import come_home
+from alliances.iron.gates import hold_gate
+```
+
+- **Paths are always from the top,** in a command, in a tool and in an import. There is no working folder to
+  be wrong about.
+- **An import says whose code it is.** That matters, for a program runs with the rights of whoever runs it and
+  may rob them (battle-cities `docs/project/scripting.md`, Permission).
+- **One name is one thing.** What an import brings cannot be given a new value, and no file may be named as a
+  package of the game's or of Python's. So nothing shared can quietly take the place of something else.
+- **Each save is a version,** with who made it and when. Any version can be read and brought back.
+- **A save is checked at once.** A file that does not parse, or that names what does not exist, is kept, and the
+  answer gives the line and what was meant. It cannot be run until it is right.
+- **A program that is running keeps the files it began with.** An edit is for the next start.
+- **A tower's folder is private** until its owner shares it. An alliance's and a House's are their members'.
+
+## 3. The tools
+
+| Tool | Does |
+|---|---|
+| `run(command, background)` | Starts a program. In front it answers when the program ends, with what it printed. In the background it answers at once with the job's name |
+| `stop(job)` | Ends one. Its `finally` has three seconds |
+| `output(job, lines)` | More of what a job printed, whether it runs or has ended |
+| `file_list`, `file_read`, `file_grep`, `file_write`, `file_edit`, `file_delete` | The files. Names and fields are those Zen has, as it is the same model and they are tuned on it |
+
+```
+run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
+```
+
+- **The command is a program's path and its arguments.** `python` before it is let pass. `pytest <path>` runs
+  tests (§4.4). Everything else, a pipe, a `;`, `ls`, is refused in one line that names the tool for it.
+- **A program describes itself.** `--help` prints what it is for and its arguments, and a wrong argument ends it
+  with the usage, as `argparse` does.
+- **Why tools and not a terminal.** A tool's fields can be held to what is true: `stop` is offered only the names
+  of jobs that run. A terminal would have us imitate `ps`, `tail` and `kill`, or refuse them one at a time.
+- **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last
+  line, whether it waits for the body. Nobody has to ask.
+
+## 4. The programs
+
+### 4.1 One evening
+
+```
+run("std/hold_ground.py", background=true)
+run("std/guard_tower.py --panic-below 50%", background=true)
+run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
+run("std/wait.py")
+```
+
+Minutes later the last of them answers:
+
+```
+std/hunt.py PANIC after 4m12s
+  killed 9 zenlings, pack 80% full
+  Kestrel and 3 others came from the north, 25 tiles, coming nearer
+still running: std/hold_ground.py (has the body), std/guard_tower.py
+```
+
+The character thinks, starts something else, and waits again.
+
+### 4.2 How a program ends
+
+| It | By | The character reads |
+|---|---|---|
+| is done | coming to its end | `done after 12m`, and its last lines |
+| **panics** | `raise Panic("Kestrel came …")`: something has changed that it is not made to decide | `PANIC after 4m12s`, the reason, its last lines |
+| breaks | any other error | `ERROR`, the usual traceback, its last lines |
+| is stopped | `stop`, or its time being up | `stopped` |
+
+- **Quiet while it runs.** What a background program prints is kept and not told, until it ends or somebody asks.
+- **The last lines only.** The rest is in `output`. A long print can therefore not fill a prompt.
+- **What to panic about is an argument.** A program that panics at every drone has its character steering by hand
+  again. So each says what makes it panic, and has sensible defaults.
+
+### 4.3 Waiting
+
+`std/wait.py` is a program like the others, run in front. It ends when any background job ends.
+
+```
+run("std/wait.py")                         until something ends
+run("std/wait.py --most 10m")              or ten minutes have gone
+run("std/wait.py --for 'tower shield below 50%'")
+```
+
+- **Jobs should call, not waits.** What needs the character is mostly a job that ends. `--for` is for the rest.
+- **It refuses to wait for nothing.** With no other job running and nothing named, it says so at once.
+- **Somebody speaking ends it too,** as does an event the game calls pressing. npcd then closes the call with
+  what came. The background jobs go on.
+
+### 4.4 Tests
+
+`pytest towers/larder/tests` plays a program against the **pretend game** that our own 282 checks use, and never
+against the real one. It lets a character try a change before its body does.
+
+## 5. Who has the body
+
+Programs that run at once want the same legs. A program asks for what it needs and says how much it matters:
+
+```python
+with body.control("legs", at=FIGHT):
+    me.step_back(from_=enemy)
+```
+
+| Level | For |
+|---|---|
+| `IDLE` | Standing somewhere sensible. What is there when nothing else is |
+| `TASK` | Gathering, hunting, carrying |
+| `FIGHT` | A fight that has begun |
+| `SURVIVE` | Getting away |
+
+- **The highest has it.** One that is outranked is **paused** in its next act, and goes on when the body is free
+  again. It is told that it was, and where the body now stands, so that it can look anew.
+- **Equals take turns by who came first.** The second waits until the first lets go.
+- **Legs and hands are two things.** One program can walk backwards while another shoots.
+- **The game keeps order, and no program can go round it.** An act on a body without its control is refused.
+  Levels are the program's to choose: they all belong to one owner, who gains nothing by lying to itself.
+- **A body that dies ends what held it,** each with a panic that says so.
+
+**This closes the gap in which the model thinks.** When `hunt.py` panics, the character needs seconds to answer.
+`hold_ground.py` has run at `IDLE` all along, and has the body that same instant. So a character always keeps
+one such program under the others, and the perception area says when it does not.
+
+## 6. The abstraction
+
+Three layers, and each knows only the next:
+
+| Layer | Knows | Does not know |
+|---|---|---|
+| **npcd** | Files, versions, jobs, how a job ended, what it printed | Python, the game, bodies, levels, what a path means |
+| **The world's workspace** | Whose files they are, what may be read and written, how a program is run | npcd, prompts, models |
+| **The game** | Bodies, control, sight, panics' reasons | Who wrote a program, or that a model did |
+
+A world that has one says so when it is attached. A character of a world that says nothing is offered none of
+these tools. The next world may run another language on another machine, and npcd does not change.
+
+### 6.1 Files
+
+| Address | In | Out |
+|---|---|---|
+| `POST /workspace/files/list` | `for`, `path` | names, sizes, whether they may be written |
+| `POST /workspace/files/read` | `for`, `path`, `from`, `lines`, `version?` | text, `version`, how many lines there are |
+| `POST /workspace/files/grep` | `for`, `path`, `pattern`, `most` | paths, lines |
+| `POST /workspace/files/write` | `for`, `path`, `text`, `version?` | `version`, `faults` |
+| `POST /workspace/files/edit` | `for`, `path`, `old`, `new`, `all` | `version`, `faults` |
+| `POST /workspace/files/delete` | `for`, `path` | `version` |
+
+- **They are files in name only.** The world keeps them as it likes. A path is looked up in a table and never
+  handed to a disk, so there is no path that leads out.
+- **Whoever asks is named by npcd, and the rights are the world's.** npcd sends the character it runs, which no
+  model can write, and judges nothing itself.
+- **An edit is one act** in the world: the old text must be there exactly once, or `all` be said. `version` lets
+  a writer say what it last read, and is refused when somebody has written since.
+
+### 6.2 Jobs
+
+| Address | In | Out |
+|---|---|---|
+| `POST /workspace/jobs/start` | `for`, `command` | `job`, or why not |
+| `POST /workspace/jobs/wait` | `for`, `job`, `most_s` | `running`, or how it ended, and its last lines |
+| `POST /workspace/jobs/output` | `for`, `job`, `from`, `lines` | lines |
+| `POST /workspace/jobs/stop` | `for`, `job` | how it ended |
+| `POST /workspace/jobs/list` | `for` | each: name, command, since, state, last line |
+
+- **A job in front is a job as any other** that npcd waits for, in calls of a minute at the most. So it outlives
+  a restart of either side: npcd asks `list` when it comes back, and waits again.
+- **The jobs are the world's,** and go on while the character rests, talks or is moved to another machine.
+- **Its output is somebody's words.** A name or a letter in it may have been written by another player to
+  mislead. It comes back as a tool's answer and is never read as an instruction, and the game puts quotes round
+  what people wrote.
+
+### 6.3 Where it is in the game
+
+The engine, its libraries, `danger`, events and the limits are built (battle-cities `docs/project/scripting.md`).
+What changes there:
+
+| Today | Becomes |
+|---|---|
+| Functions in a library, called `mine.gather_ore()` | Files and packages, and `import` |
+| Code sent as text | A file, started with arguments |
+| A new run on a body ends the old one | Control by level, and pausing (§5) |
+| 3 runs to a tower | 8 |
+| `print` is news that waits for the next turn | Output, kept by the job |
+| `Danger` ends a call in the program | The same, and `Panic` ends the program |
+| No imports | Imports from the tree, `game`, and the modules that are safe today |
+
+Our own scripts are turned over by a tool, and the 282 checks say whether they still do what they did.
+
+## 7. Limits
+
+Anybody may have such a character, and players may write programs themselves. So nothing a program or a model can
+make more of is without an end. Each limit is kept **where the cost falls**: the game never trusts npcd to have
+held anybody back.
+
+**What holds already** in the game: time and memory for a step, two seconds of processor a minute for a program
+and twelve for an account, calls a minute, the tick's share of 8 ms, turns between accounts, and a thread that is
+the game's own. No program has a network, a disk, a clock of the machine or `eval`. A sleeping program costs
+memory alone.
+
+**What is new needs its own.** The numbers are to begin with, and stand in the world's `limits.yaml`:
+
+| What could be flooded | Limit | Past it |
+|---|---|---|
+| Jobs at once | 8 a tower, 24 an account | refused, naming those that run |
+| A program that starts programs | It cannot. Only the owner starts one | no such call |
+| Starts | 20 a minute for a tower, 60 an account | refused, with the seconds to wait |
+| A program that breaks as it starts | 3 times in a minute, then it rests for 1 minute, 5, then 30 | refused, with its last error |
+| Output | 400 signs a line, 200 lines a job kept, 40 lines told | the oldest go, and it says how many |
+| Files | 200 files, 64 KB each, 2 MB in all for a folder | refused |
+| Saves | 30 a minute for a folder, 500 versions kept | refused. The oldest version that is not the newest goes |
+| Searching | 20 a minute, patterns without backtracking, 100 lines | the rest is counted, not given |
+| Tests | 1 at a time for an account, in its own share of processor time, 30 s | ended |
+| Waiting calls | 1 a character, 60 s each, and it holds no thread | the older one is closed |
+| Code read before it runs | counted in the account's processor time, as today | not read until the minute is over |
+| All of it together | The workspace has its own share of the server. Players' files, tests and searches never run on the tick | they wait |
+
+**The model is the dearest thing to flood,** since a second of it costs more than an hour of a program, and it is
+shared with everybody. npcd keeps this one, for it is npcd's to spend:
+
+| What could wake it too often | Limit |
+|---|---|
+| Panics | Those within 2 s are told as one. More than 6 in 5 minutes, and a panic waits for the next wake, at least a minute later, unless the game calls it pressing |
+| People who talk to it, or write | They are gathered for the next wake. One person can call it at once 3 times in 5 minutes, and all together 12 |
+| A character that runs in circles | A turn that starts the same failing program a third time is told so, and is not woken by it again |
+| All characters together | They share what the card has free, behind the people who talk to Zen |
+
+So neither a crowd of players nor a program that panics without end can make the model think faster than that, and
+the body goes on with what runs beneath.
+
+**What is cut off is said,** to the character in the answer, and in the log with the account's id, so that an
+attack is seen and not only borne.
+
+## 8. What could be wrong
+
+| Risk | What shows it |
+|---|---|
+| The model writes poor programs and spends the evening on them | How many of its own programs still run a day later, and do better than `std`'s |
+| It writes while it should act | Turns spent on files with an enemy in view. The guides say: start and stop in danger, write at home |
+| Programs that never panic, and a character that never hears | Deaths with no panic before them |
+| A paused program goes on with what is no longer true | Checks in the pretend game that pause at each act |
+| The engine's interpreter cannot give imports their meaning cheaply | The first step of §9 |
+
+## 9. In what order
+
+1. Game: packages and imports, and our scripts turned over, the 282 checks passing.
+2. Game: control of the body by level, pausing, `Panic`, eight jobs, the limits of §7.
+3. Game: files and jobs as addresses, arguments, output, tests for a player.
+4. npcd: files and jobs of an attached world, the tools, the jobs in view, and its own limits. Tested against a
+   small world that a test owns.
+5. `std`: `hold_ground`, `guard_tower`, `hunt`, `gather`, `come_home`, `wait`, each with `--help` and checks. The
+   `README.md`, and the mind's pages.
+6. Larder, on a test server, with `std` alone. Then with its own folder.
+7. Before anybody but us may write programs: the hostile tests again, with files, jobs and wakes in them.
+
+## 10. Mine, and for John to overrule
+
+- A paused program goes on by itself when the body is free.
+- A tower's folder is private until it is shared.
+- Every number in §7.

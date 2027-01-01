@@ -71,7 +71,8 @@ script reaches.
 `look` and `status` are described on every turn, since narrow acts have lost to broad ones in that
 ranking before (`ALWAYS_SHOWN` in `npcd/src/engine/beyond/mod.rs`).
 
-**`run`, which sends a script, is not offered** for now.
+**`run`, which sends a script, is not offered** for now. What comes of it later, programs that the
+character starts, writes and is woken by, is in [`world_workspace.md`](world_workspace.md).
 
 ## 3. A call
 
