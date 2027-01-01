@@ -12,6 +12,9 @@
 //! have to be read for the life of the process, and a write to one whose
 //! reader had gone — keep restarted — would end the daemon.
 //!
+//! The files that go in with it (`swap`) are in place before it is started, and
+//! go back with the stable file before that is started again.
+//!
 //! **A proven trial is the service from then on**: the set-aside file is let
 //! go and the process is left running — a promotion never restarts the
 //! service. A trial that exits without the line, or stays up without printing
@@ -37,7 +40,7 @@ use std::time::{Duration, Instant};
 
 use cluster::upgrade::switch::{is_syncing, PROOF};
 
-use crate::place::{discard_previous, install, restore, set_aside};
+use crate::swap::Swap;
 
 /// How often a trial's stderr file is read for new lines.
 const POLL: Duration = Duration::from_millis(100);
@@ -210,41 +213,28 @@ pub fn reap(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// Install `trial` on the stable path and start it there, its stderr in `log`.
+/// Put `swap`'s files in, the trial on the stable path among them, and start it
+/// there, its stderr in `log`.
 /// Proven: the process is left running as the service. Otherwise — no proof
 /// within `limit`, an exit, or `cancelled` — it is stopped, the previous
-/// stable file put back and started. The process the stable file was started
-/// from has already been stopped.
+/// files put back and the stable one started. The process the stable file was
+/// started from has already been stopped.
 pub fn switch_to(
-    trial: &Path,
-    stable: &Path,
+    swap: &Swap,
     log: &Path,
     args: &[OsString],
     cwd: &Path,
     limit: Duration,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Running> {
-    if let Err(e) = set_aside(stable) {
-        return rolled_back(
-            stable,
-            args,
-            cwd,
-            format!("the stable file was not set aside: {e}"),
-        );
-    }
-    if let Err(e) = install(trial, stable) {
-        restore(stable)?;
-        return rolled_back(
-            stable,
-            args,
-            cwd,
-            format!("the trial was not installed: {e}"),
-        );
+    let stable = swap.stable();
+    if let Err(why) = swap.put_in() {
+        return rolled_back(stable, args, cwd, why);
     }
     let mut child = match spawn_trial(stable, args, cwd, log) {
         Ok(child) => child,
         Err(e) => {
-            restore(stable)?;
+            swap.take_out()?;
             return rolled_back(stable, args, cwd, format!("the trial did not start: {e}"));
         }
     };
@@ -253,8 +243,8 @@ pub fn switch_to(
             // The trial is the service: what it replaced is not needed, and a
             // file left set aside would read as an unproven trial to the next
             // keep that starts.
-            if let Err(e) = discard_previous(stable) {
-                eprintln!("keep: the previous stable file was not removed: {e}");
+            if let Err(e) = swap.settle() {
+                eprintln!("keep: the previous files were not removed: {e}");
             }
             return Ok(Running {
                 ended: Ended::Proven,
@@ -266,7 +256,7 @@ pub fn switch_to(
         Verdict::Cancelled => "the trial was cancelled".to_string(),
     };
     reap(&mut child);
-    restore(stable)?;
+    swap.take_out()?;
     rolled_back(stable, args, cwd, why)
 }
 

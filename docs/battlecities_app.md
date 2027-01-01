@@ -58,9 +58,50 @@ The work is the game's: its package `battle-cities-world` (`crates/world/crate.m
 
 Everything but `look` interrupts the game and is the user's decision (`confirm`). The tool is a person's, not a worker's.
 
+### 3.2 What goes in with the server
+
+The game is swapped as a set: the server, the client it hands to players, and the packed folders it lists once at its start. In keep that is a general property of a service, its **companions** (`keep/src/companions.rs`, `keep/src/swap.rs`):
+
+```yaml
+    companions:
+      sets: D:/prog/candle/keep/stage/battlecities
+      files:
+        - {from: battle-cities.exe, to: D:/prog/candle/keep/stable/battle-cities.exe, required: true}
+        - {from: imported_assets, to: D:/agent/battle-cities/imported_assets}
+```
+
+- **A set is of one commit and named by it**: `<sets>/<commit>/battle-cities.exe`, `<sets>/<commit>/imported_assets/*.folder`, the commit in seven digits or more. A trial takes the set of the commit its binary's `--build-info` names and no other. A client of another commit therefore never goes in.
+- **`required`**: a trial with no such file staged for its commit is refused, with the service running as it did. Without it, the binary goes in beside what is installed.
+- **A folder** is each file directly in it, under its own name. A file whose bytes are installed already is left out, so a set may hold only what changed.
+- **Together in, together back.** The files go in after the old server has stopped and before the new one starts. A trial that fails or is cancelled, and a file that cannot be put in, brings all of them back before the old server starts again. The swap is recorded in `keep/state/<service>.swap.json`, so a keep stopped in the middle of one is followed by a keep that ends it, back or through.
+- `POST /accept` puts a set in the same way and keeps each file it replaced as `<name>.last`.
+- A service its launcher starts (`launched_by`) takes none.
+
+keep does not fetch a set: it is laid in `sets` before the deploy is asked for. Nothing carries one from the machine that builds the client (§3.4).
+
+### 3.3 The copy before a switch
+
+```yaml
+    copy_first:
+      from: D:/battle-cities/data
+      only: [accounts, alliances, avatars, inventories, towers, campaign, scripts, chats]
+      into: D:/backups
+      keep: 5
+```
+
+`keep/src/copies.rs`. Before it stops the service, keep copies what is named to `<into>/<service>-<yyyymmdd>-<hhmmss>` (UTC), made as `….part` and renamed once whole, never over one that is there. No copy, no switch. `keep` is how many are kept: past it the oldest whole copies of that naming are removed, and nothing else in the folder is touched. Left out, every copy stays.
+
+The old server serves while the copy is made, so it lengthens the deploy and not the outage. Each file is whole as it was read, but files written meanwhile may be of different moments. Of the world on BlackWorld, `chats` is 189,642 small files and takes about five minutes; all the rest together is about 1,650 files and a second or two (2 January 2027, from a copy by eight hands at once).
+
+### 3.4 What a deploy does not do yet
+
+- **Carry the client here.** It is built on the laptop. The laptop's agent stages a build only for its own machine's keep, and one file a run; no agent route hands a staged file to another, and a deploy's trial follows one build, not two.
+- **Move the files the server reads from its checkout.** The agent lays `main` in `D:/agent/battle-cities` for the length of the build and then puts the checkout back as it was (`zend-vfs/src/checkout/preserve`). On a detached `HEAD`, which a swap by hand leaves, that is the old commit: the new server then reads the old commit's tracked files. On the branch `main` the checkout follows the commit that was built.
+- **Lay the newest std programs.** They come from their own repository and lie in `assets/programs` as uncommitted changes. The put-back keeps them, so a deploy leaves the std that was there, not the newest. On the branch `main` a commit that changes one of the same files makes the build's run refuse (`OwnWorkInTheWay`), and while a build runs the folder holds `main`'s std, which a reload of the scripts would then read.
+
 ## 4. Deploys
 
-`service_deploy {service: "battlecities"}` builds `cargo build --release -p battle-cities-server` on the agent's checkout of `battle-cities` at `main`, stages `target/release/battle-cities-server.exe`, and asks keep for the trial, as for every service. `zend/src/mcp/tools/service/mod.rs` names the repository (`repo_of`) and the package (`package_of`) of each service; a deploy's build job is read back as its service by the package it builds.
+`service_deploy {service: "battlecities"}` builds `cargo build --profile dev -p battle-cities-server` on the agent's checkout of `battle-cities` at `main`, stages `target/debug/battle-cities-server.exe`, and asks keep for the trial, as for every service; with `release: true` it is a release build, the night's (`docs/nightly.md` §3.2). `zend/src/mcp/tools/service/mod.rs` names the repository (`repo_of`) and the package (`package_of`) of each service; a deploy's build job is read back as its service by the package it builds.
 
 ### 4.1 The webhook
 
@@ -85,9 +126,13 @@ A webhook can be lost. Every 60 seconds, from its first member socket on, the ga
 | A build of the service, of the commit `main` holds | That deploy's handle: nothing is started |
 | A build of the service that has not fetched origin yet | That deploy's handle: it will build what origin holds |
 | A build of the service, of an older commit | It is cancelled, and a new build starts |
+| A dev build of the service, of any commit, where a release is asked for | It is cancelled, and the release build starts; the answer names what it replaced |
 | A trial of the service, of the commit `main` holds | That deploy's handle |
 | A trial of the service, of an older commit | The trial is left to end; a new build starts and its trial follows |
+| A trial of a dev build of the commit `main` holds, where a release is asked for | The trial is left to end; the release build starts and its trial follows |
 | Nothing | A new build starts |
+
+A release build under way answers a request for a dev build of its commit: the handle named is the release's.
 
 The agent records, on each run, the commit the run's store is on once it has fetched origin and laid the overlay down (`JobLine::base`, from `VfsStore::base` in `Jobs::start`). That is what a build is "of". It is the store's own base, not the branch resolved apart from it: a fetch moves origin's copy of a branch and never the local one, a store reads origin's copy first, and `rev-parse` of the branch names the local one — recorded that way, a run on `main` after a push named the commit before it (`agent/tests/agents.rs`, `a_run_after_a_push_is_of_the_pushed_commit`). An agent that records none names no commit, and a deploy beside such a build starts as it always did.
 
@@ -108,6 +153,8 @@ The member reads origin's `main` and does this (`zend/src/mcp/tools/service/on_p
 It answers the commit it read, and the gateway remembers it as told (`Told`), which is what keeps a commit whose build fails from being built again every minute. `service_deploy` then answers with the deploy already under way for that commit, or replaces a build of an older one (§4.3), so the word is safe to hear twice, from two gateways or after a gateway restarts.
 
 The deploy acts as nobody. keep answers the member a request came from and the gateway drops a caller's name on the way to it, and what is built is `origin/main` or keep refuses it.
+
+It is a dev build: a push to the game's `main` is the day's hot swap. Once `battlecities` has a required companion (§3.2), a push whose set is not staged yet is built and then refused by keep, and the commit counts as told; `service_deploy` asks again once the set is there.
 
 Not on a push: `motherd`, `web` and `mcp`. Their deploys stop models or the gateway and stay a person's decision.
 

@@ -27,6 +27,11 @@
 //! the trial, and reads the proof from the stderr file the launcher writes
 //! (`launched`). It refuses to hold one down; that is the launcher's.
 //!
+//! **A service may have companions** (`companions`): files built apart from its
+//! binary that go in with it, before it is started, and come back with it when
+//! the trial fails (`swap`). And its config may name data to copy aside before
+//! it is switched (`copies`), which is done while the old build still serves.
+//!
 //! A switch, an accept, a restart or a stop by hand is refused while it would
 //! take down the only member serving an app (`guard`), for a service whose
 //! config names its `status` address.
@@ -67,20 +72,25 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use board::BOARD;
+use board::{now_ms, BOARD};
 use cluster::reserve::watch::{read_once, watch};
 use cluster::reserve::{machine as reservation, Reservation};
-use cluster::upgrade::artifacts::RunProbe;
+use cluster::upgrade::artifacts::{Probe, RunProbe};
 use cluster::upgrade::switch::{SWITCH_ADDR, SWITCH_PORT};
+use companions::{changed, planned, Companion, CompanionsCfg};
+use copies::{take, CopyCfg};
 use hyper::StatusCode;
 use launched::{accept_launched, switch_launched, LAUNCH_WAIT};
 use local_only::{posted_path, refused};
-use place::{accept, discard_failed, previous_of, restore, same_file, swap_back};
+use place::{discard_failed, same_file, swap_back};
 use procs::{alive, find, kill_pid, ByName};
 use serde::Deserialize;
+use swap::{cut_short, record_of, recover, Swap};
 use trial::{spawn_detached, switch_to, Ended, Running};
 
 mod board;
+mod companions;
+mod copies;
 mod graceful;
 mod guard;
 mod hold;
@@ -93,6 +103,9 @@ mod place;
 mod presence;
 mod procs;
 mod remote;
+#[cfg(test)]
+mod scratch;
+mod swap;
 mod trial;
 
 /// How long a trial may run before it is stopped and the stable file is
@@ -124,6 +137,12 @@ struct ServiceCfg {
     /// starts it. Absent for a service keep starts itself.
     #[serde(default)]
     launched_by: Option<String>,
+    /// The files that go in with its binary (`companions`).
+    #[serde(default)]
+    companions: Option<CompanionsCfg>,
+    /// What is copied aside before it is switched (`copies`).
+    #[serde(default)]
+    copy_first: Option<CopyCfg>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -156,6 +175,8 @@ struct Service {
     stop_at: Option<String>,
     /// See [`ServiceCfg::launched_by`].
     launched_by: Option<String>,
+    /// Where a swap with companions is recorded (`swap`).
+    record: PathBuf,
 }
 
 struct Slot {
@@ -169,6 +190,10 @@ struct Slot {
     reservation: Arc<Reservation>,
     /// See [`Service::trial_log`]: read back for the cluster.
     trial_log: PathBuf,
+    /// See [`ServiceCfg::companions`].
+    companions: Option<CompanionsCfg>,
+    /// See [`ServiceCfg::copy_first`].
+    copy_first: Option<CopyCfg>,
 }
 
 impl Slot {
@@ -181,6 +206,15 @@ impl Slot {
             .and_then(guard::own_refusal)
             .or_else(|| self.reservation.refusal(Instant::now()))
     }
+
+    /// The files that go in with a binary built from commit `hash`, or why it
+    /// may not go in.
+    fn companions_of(&self, hash: &str) -> Result<Vec<Companion>, String> {
+        match &self.companions {
+            Some(cfg) => planned(cfg, hash),
+            None => Ok(Vec::new()),
+        }
+    }
 }
 
 /// What a service's supervisor is asked to do. A request that stops the
@@ -190,6 +224,7 @@ enum Req {
     /// Run `path` as a trial on the stable path (`POST /`, the path as body).
     Switch {
         path: PathBuf,
+        companions: Vec<Companion>,
         forced: bool,
         reply: Sender<Answer>,
     },
@@ -197,6 +232,7 @@ enum Req {
     /// (`POST /accept`, the path as body).
     Accept {
         path: PathBuf,
+        companions: Vec<Companion>,
         forced: bool,
         reply: Sender<Answer>,
     },
@@ -247,6 +283,7 @@ fn main() -> anyhow::Result<()> {
     }
     for svc in cfg.services {
         let status = svc.status.clone();
+        let (companions, copy_first) = (svc.companions.clone(), svc.copy_first.clone());
         let svc = prepare(&cfg.state, svc)?;
         let (tx, rx) = mpsc::channel();
         slots.push(Slot {
@@ -257,6 +294,8 @@ fn main() -> anyhow::Result<()> {
             status,
             reservation: reservation.clone(),
             trial_log: svc.trial_log.clone(),
+            companions,
+            copy_first,
         });
         let name = svc.name.clone();
         thread::Builder::new()
@@ -288,11 +327,20 @@ impl Clone for Slot {
             status: self.status.clone(),
             reservation: self.reservation.clone(),
             trial_log: self.trial_log.clone(),
+            companions: self.companions.clone(),
+            copy_first: self.copy_first.clone(),
         }
     }
 }
 
 fn prepare(state: &Path, cfg: ServiceCfg) -> anyhow::Result<Service> {
+    // Its launcher starts it from the stable file whenever it stops, so nothing
+    // could go in beside that file before it is started.
+    anyhow::ensure!(
+        cfg.launched_by.is_none() || cfg.companions.is_none(),
+        "{}: a service its launcher starts takes no companions",
+        cfg.name
+    );
     let file = cfg
         .stable
         .file_name()
@@ -311,6 +359,7 @@ fn prepare(state: &Path, cfg: ServiceCfg) -> anyhow::Result<Service> {
     };
     Ok(Service {
         trial_log: state.join(format!("{}.trial.log", cfg.name)),
+        record: record_of(state, &cfg.name),
         name: cfg.name,
         file,
         stable,
@@ -345,19 +394,21 @@ fn supervise(svc: Service, rx: Receiver<Req>) {
         match rx.recv_timeout(Duration::from_secs(1)) {
             Ok(Req::Switch {
                 path,
+                companions,
                 forced,
                 reply,
             }) => {
                 held = false;
-                live = apply(&svc, live, &path, forced, reply);
+                live = apply(&svc, live, &path, &companions, forced, reply);
             }
             Ok(Req::Accept {
                 path,
+                companions,
                 forced,
                 reply,
             }) => {
                 held = false;
-                live = accept_build(&svc, live, &path, forced, reply);
+                live = accept_build(&svc, live, &path, &companions, forced, reply);
             }
             Ok(Req::Restart { forced, reply }) => {
                 held = false;
@@ -434,9 +485,10 @@ fn start(svc: &Service, live: Option<Live>, reply: Sender<Answer>) -> Option<Liv
 /// A set-aside stable file exists only while a trial is unproven, so one
 /// found at startup is a trial this keep's predecessor was stopped in the
 /// middle of. It never proved itself: whatever runs from it is stopped and
-/// the set-aside file put back.
+/// the set-aside file put back, its companions' with it — but for a swap whose
+/// record says it was proven, which is finished (`swap::recover`).
 fn roll_back_interrupted_trial(svc: &Service) {
-    if !previous_of(&svc.stable).exists() {
+    if !cut_short(&svc.stable, &svc.record) {
         return;
     }
     eprintln!(
@@ -462,7 +514,7 @@ fn roll_back_interrupted_trial(svc: &Service) {
     if let Some(found) = find(&svc.file) {
         stop(svc, &mut Live::Adopted(found.pid));
     }
-    if let Err(e) = restore(&svc.stable) {
+    if let Err(e) = recover(&svc.stable, &svc.record) {
         eprintln!(
             "keep: {}: the previous stable file was not put back: {e}",
             svc.name
@@ -511,12 +563,14 @@ fn restart(svc: &Service, live: Option<Live>, forced: bool, reply: Sender<Answer
     started
 }
 
-/// Stop the service, install `path` on the stable path and start it: no
-/// trial. A failed install leaves the stable file as it was and starts that.
+/// Stop the service, install `path` on the stable path, and `companions` with
+/// it, and start it: no trial. A failed install leaves the files as they were
+/// and starts the stable one.
 fn accept_build(
     svc: &Service,
     live: Option<Live>,
     path: &Path,
+    companions: &[Companion],
     forced: bool,
     reply: Sender<Answer>,
 ) -> Option<Live> {
@@ -546,7 +600,11 @@ fn accept_build(
     if let Some(found) = find(&svc.file) {
         stop(svc, &mut Live::Adopted(found.pid));
     }
-    let installed = accept(path, &svc.stable);
+    let swap = Swap::new(path, &svc.stable, companions, &svc.record);
+    let installed = swap.put_in().and_then(|()| {
+        swap.accept()
+            .map_err(|e| format!("the replaced files were not kept: {e}"))
+    });
     let started = ensure(svc);
     let answer = match (&installed, &started) {
         (Ok(()), Some(_)) => Answer {
@@ -562,7 +620,7 @@ fn accept_build(
         (Err(e), _) => Answer {
             status: 409,
             reason: "Conflict",
-            body: format!("not accepted: {e}\nthe stable file is unchanged\n"),
+            body: format!("not accepted: {e}\n"),
         },
     };
     eprintln!("keep: {} {}", svc.name, answer.body.trim());
@@ -574,6 +632,7 @@ fn apply(
     svc: &Service,
     live: Option<Live>,
     path: &Path,
+    companions: &[Companion],
     forced: bool,
     reply: Sender<Answer>,
 ) -> Option<Live> {
@@ -620,8 +679,7 @@ fn apply(
         stop(svc, &mut Live::Adopted(found.pid));
     }
     let result = switch_to(
-        path,
-        &svc.stable,
+        &Swap::new(path, &svc.stable, companions, &svc.record),
         &svc.trial_log,
         &svc.args,
         &svc.cwd,
@@ -947,12 +1005,37 @@ fn dispatch(body: &str, slots: &[Slot], hand: Hand, forced: bool) -> Answer {
     if let Some(refused) = guarded(slot, forced) {
         return refused;
     }
+    let companions = match companions_for(&path, slot, &RunProbe) {
+        Ok(companions) => companions,
+        Err(why) => {
+            return Answer {
+                status: 409,
+                reason: "Conflict",
+                body: format!("refused: {why}\n"),
+            }
+        }
+    };
     if hand == Hand::Trial {
         if let Err(refused) = begin(slot, body, None) {
             return refused;
         }
     }
-    switch(path, slot, hand, forced)
+    switch(path, companions, slot, hand, forced)
+}
+
+/// The files that go in with the executable at `path` for `slot`, which is asked
+/// for its commit only when the service has companions.
+fn companions_for(path: &Path, slot: &Slot, probe: &dyn Probe) -> Result<Vec<Companion>, String> {
+    if slot.companions.is_none() {
+        return Ok(Vec::new());
+    }
+    let info = probe.build_info(path).ok_or_else(|| {
+        format!(
+            "{} does not say what commit it was built from, so no companion fits it",
+            path.display()
+        )
+    })?;
+    slot.companions_of(&info.hash)
 }
 
 /// The executable `body` names and the service it is for, or why it is
@@ -1018,23 +1101,81 @@ fn trial_running(why: String) -> Answer {
     }
 }
 
-/// Hand `path` to `slot`'s supervisor and wait for its answer; a trial's end
-/// goes on the board.
-fn switch(path: PathBuf, slot: &Slot, hand: Hand, forced: bool) -> Answer {
+/// What is done before `slot`'s service is stopped for a switch, while it still
+/// serves: the copy its config names, and leaving out of `companions` what is
+/// installed already. An error is why nothing is switched.
+fn before_switch(
+    companions: Vec<Companion>,
+    slot: &Slot,
+    forced: bool,
+) -> Result<Vec<Companion>, String> {
+    if let Some(cfg) = &slot.copy_first {
+        let started = Instant::now();
+        let cancelled = || BOARD.cancelled(&slot.name);
+        let copied = take(cfg, &slot.name, now_ms(), &cancelled)
+            .map_err(|e| format!("the copy before the switch was not made: {e}"))?;
+        eprintln!(
+            "keep: {}: {} files copied to {} in {:.1} s",
+            slot.name,
+            copied.files,
+            copied.to.display(),
+            started.elapsed().as_secs_f64()
+        );
+        // A copy can take minutes, and the machine may be reserved since.
+        if let Some(why) = slot.declined().filter(|_| !forced) {
+            return Err(why.trim().to_string());
+        }
+    }
+    changed(companions).map_err(|e| format!("the companions could not be read: {e}"))
+}
+
+/// Hand `path` and its `companions` to `slot`'s supervisor and wait for its
+/// answer; a trial's end goes on the board.
+fn switch(
+    path: PathBuf,
+    companions: Vec<Companion>,
+    slot: &Slot,
+    hand: Hand,
+    forced: bool,
+) -> Answer {
+    let answer = match before_switch(companions, slot, forced) {
+        Ok(companions) => hand_over(path, companions, slot, hand, forced),
+        Err(why) => Answer {
+            status: 409,
+            reason: "Conflict",
+            body: format!("not switched: the service runs as it did\n{why}\n"),
+        },
+    };
+    if hand == Hand::Trial {
+        BOARD.end(&slot.name, answer.status == 200, &answer.body);
+    }
+    answer
+}
+
+/// Ask `slot`'s supervisor to switch, and wait for its answer.
+fn hand_over(
+    path: PathBuf,
+    companions: Vec<Companion>,
+    slot: &Slot,
+    hand: Hand,
+    forced: bool,
+) -> Answer {
     let (tx, rx) = mpsc::channel();
     let req = match hand {
         Hand::Trial => Req::Switch {
             path,
+            companions,
             forced,
             reply: tx,
         },
         Hand::Accept => Req::Accept {
             path,
+            companions,
             forced,
             reply: tx,
         },
     };
-    let answer = if slot.tx.send(req).is_err() {
+    if slot.tx.send(req).is_err() {
         Answer {
             status: 409,
             reason: "Conflict",
@@ -1046,11 +1187,7 @@ fn switch(path: PathBuf, slot: &Slot, hand: Hand, forced: bool) -> Answer {
             reason: "Conflict",
             body: "rolled back\nno answer\n".into(),
         })
-    };
-    if hand == Hand::Trial {
-        BOARD.end(&slot.name, answer.status == 200, &answer.body);
     }
-    answer
 }
 
 /// A request's start line and headers, its target and body, and whether it
@@ -1168,7 +1305,10 @@ mod tests {
     use super::*;
 
     use cluster::upgrade::switch::STABLE_DIR;
+    use cluster::version::info::{BuildInfo, Opens};
     use cluster_dial::Target;
+
+    use crate::scratch::scratch;
 
     #[test]
     fn the_shipped_config_joins_the_cluster_as_keep() {
@@ -1212,6 +1352,128 @@ mod tests {
         // stops it; nothing else does.
         let agents: Vec<Option<&str>> = cfg.services.iter().map(|s| s.agent.as_deref()).collect();
         assert_eq!(agents, [None, Some("192.168.1.2:8081"), None, None]);
+    }
+
+    const GAME: &str = r#"
+state: keep/state
+services:
+  - name: game
+    stable: keep/stable/server.exe
+    cwd: D:/game
+    companions:
+      sets: keep/stage/game
+      files:
+        - {from: client.exe, to: keep/stable/client.exe, required: true}
+        - {from: packed, to: D:/game/packed}
+    copy_first:
+      from: D:/game/data
+      only: [accounts, chats]
+      into: D:/backups
+      keep: 5
+"#;
+
+    /// **A service's companions and its copy are its config's**, and a name the
+    /// config does not know is an error, not a setting quietly left out.
+    #[test]
+    fn a_service_names_its_companions_and_its_copy() {
+        let cfg: Config = serde_yaml::from_str(GAME).unwrap();
+        let game = &cfg.services[0];
+        let companions = game.companions.as_ref().unwrap();
+        let required: Vec<bool> = companions.files.iter().map(|f| f.required).collect();
+        assert_eq!(required, [true, false]);
+        let copy = game.copy_first.as_ref().unwrap();
+        assert_eq!((copy.only.len(), copy.keep), (2, Some(5)));
+        assert!(serde_yaml::from_str::<Config>(&GAME.replace("keep: 5", "kept: 5")).is_err());
+    }
+
+    /// The game's slot with its folders under `dir`, and what its supervisor
+    /// is asked.
+    fn game_slot(dir: &Path) -> (Slot, Receiver<Req>) {
+        let cfg: Config = serde_yaml::from_str(GAME).unwrap();
+        let svc = cfg.services.into_iter().next().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let slot = Slot {
+            name: format!("game-{}", dir.display()),
+            file: "server.exe".into(),
+            stable: dir.join("stable/server.exe"),
+            tx,
+            status: None,
+            reservation: Arc::new(Reservation::default()),
+            trial_log: dir.join("trial.log"),
+            companions: svc.companions.map(|c| CompanionsCfg {
+                sets: dir.join("sets"),
+                ..c
+            }),
+            copy_first: svc.copy_first.map(|c| CopyCfg {
+                from: dir.join("data"),
+                into: dir.join("backups"),
+                ..c
+            }),
+        };
+        (slot, rx)
+    }
+
+    /// **No copy, no switch**: the supervisor is asked nothing, and the trial's
+    /// end says that the service runs as it did.
+    #[test]
+    fn a_service_whose_copy_fails_is_not_switched() {
+        let dir = scratch("main");
+        let (mut slot, rx) = game_slot(&dir);
+        slot.name = "copy-fails".into();
+        assert!(begin(&slot, "server.exe", None).is_ok());
+        let answer = switch("server.exe".into(), Vec::new(), &slot, Hand::Trial, false);
+        assert_eq!(answer.status, 409);
+        assert!(
+            answer.body.contains("the copy before the switch was not made"),
+            "{}",
+            answer.body
+        );
+        assert!(rx.try_recv().is_err(), "the supervisor was asked nothing");
+        let last = BOARD.trials(&slot.name).last.unwrap();
+        assert!(!last.proven && last.detail.starts_with("not switched"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Answers as a binary of one commit.
+    struct Of(&'static str);
+
+    impl Probe for Of {
+        fn build_info(&self, _: &Path) -> Option<BuildInfo> {
+            Some(BuildInfo {
+                kind: "game".into(),
+                count: 1,
+                hash: self.0.into(),
+                local: String::new(),
+                platform: String::new(),
+                opens: Opens::default(),
+            })
+        }
+    }
+
+    /// **The client that goes in is the one of the server's commit**; a server
+    /// of a commit no client is staged for is refused.
+    #[test]
+    fn a_server_takes_the_client_of_its_own_commit() {
+        let dir = scratch("main");
+        let (slot, _rx) = game_slot(&dir);
+        let set = dir.join("sets/22e9ecf8d");
+        fs::create_dir_all(&set).unwrap();
+        fs::write(set.join("client.exe"), b"client").unwrap();
+        let server = Path::new("server.exe");
+        let fits = companions_for(server, &slot, &Of("22e9ecf8d")).unwrap();
+        assert_eq!(fits.len(), 1);
+        assert_eq!(fits[0].staged, set.join("client.exe"));
+        assert!(companions_for(server, &slot, &Of("4be2fbd5e")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A service its launcher starts takes no companions.
+    #[test]
+    fn a_launched_service_takes_no_companions() {
+        let launched = GAME.replace("    cwd:", "    launched_by: watch\n    cwd:");
+        let mut cfg: Config = serde_yaml::from_str(&launched).unwrap();
+        let refused = prepare(Path::new("state"), cfg.services.remove(0));
+        assert!(refused.is_err());
     }
 
     /// **The local JSON routes are their own**, apart from a switch's path.

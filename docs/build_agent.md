@@ -216,7 +216,7 @@ takes its park back from keep when the line is printed.
 - **When a pushed commit counts as tried** (`web/src/hooks/pushes.rs` `Told`,
   `on_push::due`) is left as it is. It was wrong only for a build that a restart
   killed, and a planned restart no longer kills one.
-- **The game's working tree.** keep runs `battlecities` from the agent's build
+- **The game's working tree** (`docs/battlecities_app.md` §3.4). keep runs `battlecities` from the agent's build
   checkout (`keep/keep.yaml`, `cwd: D:/agent/battle-cities`), so a worker's run
   of another branch there briefly serves that branch's site. That is its own
   change, with the site-only deploy rule, not this one.

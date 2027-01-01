@@ -130,7 +130,7 @@ maintenance jobs at `GET /v1/cluster/command/jobs`.
 
 ## 6. Deploys
 
-`service_deploy {service, host?}`:
+`service_deploy {service, host?, release?}`:
 
 1. Refuse what keep would refuse: the service is one keep runs (`motherd`,
    `web`, `mcp`, `yenbot`, `battlecities`, `zenj`; `SERVICES` in
@@ -143,9 +143,11 @@ maintenance jobs at `GET /v1/cluster/command/jobs`.
 2. For a worker of Zen's: refuse a `motherd` trial on its own machine and one
    that takes an app's only ready member down
    (`zend/src/mcp/tools/service/guard.rs`).
-3. Start `cargo build --release -p <service>` on that machine's agent, on
-   `main`, staging `target/release/<service>.exe`; answer the deploy's handle.
-   `zenj` is its own workspace (`docs/zenj.md` §3.2): `cargo build --release
+3. Start `cargo build --profile dev -p <service>` on that machine's agent, on
+   `main`, staging `target/debug/<service>.exe`; answer the deploy's handle.
+   With `release: true` it is `cargo build --release -p <service>`, staging from
+   `target/release` (`docs/nightly.md` §3.2).
+   `zenj` is a release build always, and its own workspace (`docs/zenj.md` §3.2): `cargo build --release
    --manifest-path zenj/Cargo.toml -p zenj`, staging `zenj/target/release/zenj.exe`,
    and keep tries it through the launcher that starts it in the console session.
    A `motherd` is built with the connector it releases (`-p motherd -p mcp`),
@@ -156,8 +158,11 @@ maintenance jobs at `GET /v1/cluster/command/jobs`.
    trial to its own machine's keep (`POST /trial` on keep's local port) under
    the deploy's id, before it gives the build slot back, and records what keep
    answered on the job (`tried`).
-5. keep runs the trial: proven on `INFO serving` within ten minutes, the window
-   restarting at each sync line, or rolled back.
+5. keep refuses a binary whose required companions are not staged for its commit,
+   copies aside what the service's config names while the old build still serves,
+   and puts the companions in with the binary (`docs/battlecities_app.md` §3.2, §3.3).
+6. keep runs the trial: proven on `INFO serving` within ten minutes, the window
+   restarting at each sync line, or rolled back, its companions with it.
 
 **A deploy outlives its build job.** The agent runs inside motherd, so a
 `motherd` trial restarts the agent that built it, and the build job — its log

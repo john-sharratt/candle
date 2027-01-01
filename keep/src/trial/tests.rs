@@ -4,6 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::companions::Companion;
 use crate::place::previous_of;
 
 /// Where these tests put a trial's stderr.
@@ -57,6 +58,17 @@ fn compile(dir: &Path, name: &str, body: &str) -> PathBuf {
         .unwrap();
     assert!(status.success(), "rustc did not build {name}");
     exe
+}
+
+/// A companion staged and installed in `dir`, its two files told apart.
+fn companion(dir: &Path) -> Companion {
+    let c = Companion {
+        staged: dir.join("new.client"),
+        installed: dir.join("client"),
+    };
+    fs::write(&c.staged, b"new").unwrap();
+    fs::write(&c.installed, b"old").unwrap();
+    c
 }
 
 /// The path process `pid` was started from.
@@ -259,9 +271,10 @@ fn a_proven_trial_keeps_running_from_the_stable_path() {
     let built_bytes = fs::read(&built).unwrap();
     let log = dir.join(LOG);
 
+    let record = dir.join("swap.json");
+    let companions = [companion(&dir)];
     let mut running = switch_to(
-        &staged,
-        &stable,
+        &Swap::new(&staged, &stable, &companions, &record),
         &log,
         &[],
         &dir,
@@ -276,11 +289,13 @@ fn a_proven_trial_keeps_running_from_the_stable_path() {
     let stable_path = fs::canonicalize(&stable).unwrap();
     let stable_bytes = fs::read(&stable).unwrap();
     let set_aside_left = previous_of(&stable).exists();
+    let client = fs::read(&companions[0].installed).unwrap();
     let staged_free = fs::write(&staged, b"the next deploy").is_ok();
     reap(&mut running.child);
     let _ = fs::remove_dir_all(&dir);
 
     assert_eq!(ended, Ended::Proven);
+    assert_eq!(client, b"new", "its companion went in with it");
     assert!(alive, "the proven trial is still running");
     assert!(detached, "keep holds no stream of the running service");
     assert_eq!(image, stable_path, "started from the stable path");
@@ -317,9 +332,10 @@ fn a_timed_out_trial_is_stopped_and_the_previous_stable_file_is_started() {
         OsString::from("127.0.0.1"),
     ];
     let log = dir.join(LOG);
+    let record = dir.join("swap.json");
+    let companions = [companion(&dir)];
     let mut running = switch_to(
-        &staged,
-        &stable,
+        &Swap::new(&staged, &stable, &companions, &record),
         &log,
         &args,
         &dir,
@@ -332,12 +348,14 @@ fn a_timed_out_trial_is_stopped_and_the_previous_stable_file_is_started() {
     let detached = running.child.stdout.is_none() && running.child.stderr.is_none();
     let stable_bytes = fs::read(&stable).unwrap();
     let set_aside_left = previous_of(&stable).exists();
+    let client = fs::read(&companions[0].installed).unwrap();
     reap(&mut running.child);
     let _ = fs::remove_dir_all(&dir);
     assert_eq!(
         ended,
         Ended::RolledBack("no proof line within the limit".into())
     );
+    assert_eq!(client, b"old", "its companion came back with it");
     assert!(alive, "the previous stable file is running");
     assert!(detached);
     assert_eq!(

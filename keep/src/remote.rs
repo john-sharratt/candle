@@ -43,7 +43,7 @@ use serde_json::{json, Value};
 use crate::board::BOARD;
 use crate::local_only::posted_path;
 use crate::procs::find;
-use crate::{begin, service_request, switch, target, Action, Answer, Hand, Slot};
+use crate::{begin, companions_for, service_request, switch, target, Action, Answer, Hand, Slot};
 
 pub const STATE: &str = "/v1/keep/state";
 pub const TRIAL: &str = "/v1/keep/trial";
@@ -394,6 +394,10 @@ fn trial_answer(body: &[u8], slots: &[Slot], probe: &dyn Probe) -> (StatusCode, 
     if let Some(why) = slot.declined() {
         return refuse(StatusCode::CONFLICT, why.trim().to_string());
     }
+    let companions = match companions_for(&ask.artifact, slot, probe) {
+        Ok(companions) => companions,
+        Err(why) => return refuse(StatusCode::CONFLICT, why),
+    };
     // Checked and on the board before the answer, so a trial accepted is a
     // trial the state shows — running, then ended.
     let artifact = ask.artifact.display().to_string();
@@ -406,7 +410,7 @@ fn trial_answer(body: &[u8], slots: &[Slot], probe: &dyn Probe) -> (StatusCode, 
         Err(refused) => return refuse(status_of(&refused), refused.body.trim().to_string()),
     };
     thread::spawn(move || {
-        switch(path, &tried, Hand::Trial, false);
+        switch(path, companions, &tried, Hand::Trial, false);
     });
     (
         StatusCode::ACCEPTED,
