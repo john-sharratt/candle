@@ -140,19 +140,15 @@ impl Minds {
                 turn.within.year,
             )
         });
+        // Every turn of a fork is of the one request it was made for.
+        self.couple(&fork.live.sequence);
         let response = fork
             .live
             .sequence
             .send_turn_with_options_async(&with_staleness(turn.text, turn.seen), options)
             .await?;
         if let Some(ev) = fork.live.sequence.projection_event(&response.stats) {
-            let own = self
-                .projected()
-                .and_then(|p| {
-                    let layers = &p.builder.schema().layers;
-                    Some(layers.iter().find(|l| l.id == p.layer)?.name.clone())
-                })
-                .unwrap_or_default();
+            let own = self.own_layer(fork.timeline());
             tracing::info!(
                 "npc {npc_id}: a fork recalled from beneath{} — {}",
                 bearing

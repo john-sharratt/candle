@@ -22,8 +22,10 @@
 //! - `think`: one thinking step, perception in and acts out.
 //! - `trunk`: a trunk's generations, by name, and which one opens.
 //! - `viewing`: what stands before a character, put into its prompt.
+//! - `wake`: the turns of one wake, kept as one exchange.
 //! - `tests_identity`: the frame's fingerprint.
 //! - `tests_perception`: the order and bounds of what a turn reads.
+//! - `tests_playing`: who lives on the `playing` layer, and the rest as before.
 //! - `tests_stand_ins`: what a character recalls of its mission and journal.
 //! - `tests_view`: a filled view on the real model, read and timed.
 
@@ -73,7 +75,7 @@ use crate::engine::narrator;
 use crate::engine::prompt::{self, Persona};
 use crate::engine::reflect;
 use crate::engine::rendered;
-use crate::engine::schema::ReflectionTurns;
+use crate::engine::schema::{Playing, ReflectionTurns, PLAYING_LAYER};
 use crate::engine::talk::templates;
 use crate::engine::tick::Due;
 use crate::engine::tools::{self, for_mode, Catalog, Mode};
@@ -440,6 +442,8 @@ mod tests_identity;
 #[cfg(test)]
 mod tests_perception;
 #[cfg(test)]
+mod tests_playing;
+#[cfg(test)]
 mod tests_stand_ins;
 #[cfg(test)]
 mod tests_view;
@@ -447,6 +451,7 @@ mod think;
 mod trial;
 pub mod trunk;
 mod viewing;
+mod wake;
 
 pub use conversation::*;
 pub use fork::{Fork, ForkTurn};

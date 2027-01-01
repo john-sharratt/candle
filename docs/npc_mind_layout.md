@@ -1,7 +1,8 @@
 # The mind's layout: six regions on one native window
 
 **Status:** design. Of §3, the `birth` selection is built
-(`SelectionRule::Birth`, `candle-conversation/src/projection/schema/selection.rs`);
+(`SelectionRule::Birth`, `candle-conversation/src/projection/schema/selection.rs`),
+and used by the `playing` layer (`docs/keeper_in_the_game.md` §6);
 the `span` item, the `guides` collection and npcd's files set are not. Builds on `docs/placed_section_layout.md`
 (reserved ranges, holes, birth order) for npcd's characters — Zen and the
 Drones on the moon, the cast of Battle Cities.

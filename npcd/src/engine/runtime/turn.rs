@@ -7,6 +7,7 @@
 //! not caught up with its record. Every act a turn makes is recorded and answered
 //! within it, so the character reads what its act did on its next turn.
 
+use super::working::NOT_LAST;
 use super::*;
 
 /// How long a character must go without news before the standing task is
@@ -65,6 +66,8 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
     // substrate. Done once, on the first turn the engine is there to ask, and
     // before that turn's conversation opens so it opens scoped to them.
     let mut journal_restored = false;
+    // Whether its next turn is of the same wake as its last: it has not waited since.
+    let mut same_wake = false;
     loop {
         if rt.stopping() {
             return;
@@ -135,9 +138,11 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // turns, and this is what holds it when that copy has not caught
             // up. Held, it parks in `wait_due` until it is resumed.
             if rt.held_by_record(id) {
+                same_wake = false;
                 continue;
             }
             if !rt.standing.begin_turn(id) {
+                same_wake = false;
                 tokio::time::sleep(UNREADY_RETRY).await;
                 continue;
             }
@@ -175,6 +180,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             rt.settle_rest(id);
             let Some(mut start) = rt.scheduler.begin_tick(id) else {
                 rt.end_decision(id);
+                same_wake = false;
                 continue;
             };
             let persona = p.as_persona();
@@ -268,6 +274,9 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // What stands before it, asked last, so it is as it stands when the
             // turn decodes.
             let seen = rt.look(&minds, id, persona.world_id).await;
+            if same_wake {
+                minds.go_on(id).await;
+            }
             let done = {
                 match minds
                     .think(id, &persona, p.mode, &start.events, &within, seen.as_ref())
@@ -346,7 +355,10 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                         // took it, in call order: what the loop guard judges
                         // an act that names nothing by.
                         let mut came_back: Vec<(String, bool)> = Vec::new();
-                        for a in &t.parsed.acts {
+                        let last = t.parsed.acts.len().saturating_sub(1);
+                        for (at, a) in t.parsed.acts.iter().enumerate() {
+                            let behind = rt.behind(id, a, at < last);
+                            let a = behind.as_ref().unwrap_or(a);
                             // Made in the world the character stands in,
                             // wherever that world runs — see
                             // `Runtime::perform`. A device call, a sitting to
@@ -383,7 +395,10 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                                 Ok(Post::Repeat) => rt.repeated(a),
                                 Err(e) => rt.unvoiced(a, &format!("{e:#}")),
                             };
-                            let r = performed.recorded;
+                            let mut r = performed.recorded;
+                            if behind.is_some() && r.landed {
+                                r.answer.push_str(NOT_LAST);
+                            }
                             // An act that moved the mission is answered by
                             // what comes next, and that is read at once.
                             let moved = performed.moved;
@@ -596,6 +611,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                 start.perceived = vec![prose];
             }
             rt.scheduler.end_tick(id, now_ms, world_ms, start, done);
+            let failed = retry.is_some();
             if let Some(events) = retry {
                 rt.scheduler.retry(id, now_ms, DECODE_RETRY_MS, events);
             }
@@ -609,6 +625,11 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             if let Some((rx, owed)) = awaiting_reflection {
                 let line = rx.await.ok();
                 rt.settle_owed(id, owed, line).await;
+            }
+            // A decode that failed is the same turn, still to be taken. One that
+            // waits for its program waits, and one due at once does not.
+            if !failed {
+                same_wake = waiting_in_front.is_none() && rt.scheduler.goes_on(id);
             }
             waiting_in_front
         };

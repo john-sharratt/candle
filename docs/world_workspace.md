@@ -116,7 +116,7 @@ the perception view (`perception_view.md` §2 and §7), filled by the same call 
 
 | Tool | Does |
 |---|---|
-| `run(command, background)` | Starts a program. In front it answers when the program ends, with what it printed. In the background it answers at once with the job's name |
+| `run(command, background)` | Starts a program. In front it answers when the program ends, with what it printed, or after two minutes that it goes on in the background (§6.2). In the background it answers at once with the job's name |
 | `stop(job)` | Ends one. Its `finally` has three seconds |
 | `output(job, lines)` | More of what a job printed, whether it runs or has ended |
 | `file_list`, `file_grep`, `file_search` | Finding: what is there, where a text stands, and what is about a thing in words of one's own |
@@ -140,6 +140,22 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
 - **What can be done is found as in any codebase.** The README lists the main programs, `--help` tells of each,
   `file_grep` and `file_search` go through `std`, and provenance brings in the guide or the example that bears on
   the moment. The mind's pages of the game's acts already show them as calls in Python.
+- **A turn makes up to six calls,** in their order, and reads all their answers together. So a change of plan is one
+  turn: what is no longer wanted is stopped, what is wanted is started, and last comes the program to wait with.
+  Only the last call is waited for. A `run` in front with calls behind it is started in the background, and its
+  answer says so.
+- **They are all the acts it has.** Nothing of npcd's rooms, channels and devices is offered: whoever is spoken to
+  there is not in the game. It speaks to others by a program (`std/tell.py NAME "words"`). Beside the tools it has
+  the acts of its own self: today `reflect`, while a dream may follow it. Somebody who opens a conversation with it
+  through npcd is still answered there, in that conversation's own turns.
+- **No clock calls it while a program runs,** one that only waits among them: what it does is being done, and an end
+  calls it. With nothing running it is called after a quiet of a minute and a half.
+- **There is no order table.** A character of such a world sets its own missions, and its world keeps them. So it
+  is never at rest for want of one, npcd's mission acts are offered to it in no turn or conversation, and it does
+  not read that nothing has been asked of it. When all has been quiet it is called with its personality's `idle`
+  thought, or to look at how things stand and go on.
+- **npcd's own building is silent there.** What its rooms and its tower do of themselves in the other worlds
+  would only fill the turns of a character that plays another program's.
 - **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last
   line, whether it waits for the body. Nobody has to ask. npcd writes it itself, from the list it keeps (§6.2): a
   view slot (`perception_view.md` §2) whose `from` is `http://local/workspace/jobs/list` is never asked of the
@@ -309,6 +325,11 @@ How one ended is `job`, `how` (`done`, `panic`, `error`, `stopped`), `after_s`, 
   meanwhile is told in the turn that begins, or has it called. Those that end within two seconds are told as one.
 - **A call in front that is cut short** (§4.3) is answered with what came, and its program goes on in the
   background, one that only `waits` being stopped. Any other job's end answers it too.
+- **A program in front is waited for two minutes.** One that has not ended by then goes on in the background, and
+  the answer names it and says so; its end calls the character. One that `waits` is waited for as long as it runs.
+- **An end is told once.** What the program it waited with has printed of another job's end, a line that begins
+  with the job's name or its command and then says how it ended (`std/hunt.py PANIC after 4m12s`), is not told
+  again, neither in the same answer nor as a wake when the world says it later.
 
 - **A job in front is a job as any other** that npcd waits for, in calls of a minute at the most. So it outlives
   a restart of either side: npcd asks `list` when it comes back, and waits again. The character is called once,

@@ -199,7 +199,9 @@ POST http://local/perceive
 - **The turn waits for it,** and for whatever must be prefilled. Nothing is fetched ahead. Only that
   character waits: the call is made with no lock held.
 - **With the world away,** the character reads what it had, and is told how old it is. It is away when it refuses,
-  answers something else, or takes longer than ten seconds.
+  answers something else, or takes longer than ten seconds. After three turns running without an answer the
+  character is **blind**: an error in the log, and `blind: {times, why}` on its row of `GET /v1/pulse/census`, until
+  its world answers again.
 - **A question put beside a conversation** reads the view its last turn read, and asks the world nothing. A
   reflection and a dream read the blanks.
 - **The world keeps the slack at a line.** It answers with the same four blocks until the view is some tiles

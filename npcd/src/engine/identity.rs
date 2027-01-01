@@ -423,15 +423,16 @@ impl Installed {
     }
 
     /// Pin what a turn that acts reads beyond who the character is: how its
-    /// personality works ([`ACTING`]), and — with no mission in its hands,
-    /// for a personality the world gives orders to — what having nothing asked
-    /// of it means ([`UNASSIGNED`]). A reflection and a dream call neither.
-    pub fn act_as(&self, sel: &mut SelectionState, personality: &str, on_mission: bool) {
+    /// personality works ([`ACTING`]), and — unless it is `occupied`, by a
+    /// mission in its hands or by those its world's workspace keeps, for a
+    /// personality the world gives orders to — what having nothing asked of it
+    /// means ([`UNASSIGNED`]). A reflection and a dream call neither.
+    pub fn act_as(&self, sel: &mut SelectionState, personality: &str, occupied: bool) {
         if self.frames.contains(&ACTING) {
             sel.select(ACTING, pick(ACTING, self.actings.iter(), personality));
         }
         let ordered = !self.unordered.iter().any(|p| p == personality);
-        if self.frames.contains(&UNASSIGNED) && ordered && !on_mission {
+        if self.frames.contains(&UNASSIGNED) && ordered && !occupied {
             sel.select(UNASSIGNED, member(UNASSIGNED, GENERIC));
         }
     }

@@ -181,13 +181,7 @@ impl Minds {
                 // and the stories reach a character only by winning the gather,
                 // and for as long as they sat where no gather could read them
                 // nothing said so: every turn's count here was zero.
-                let own = self
-                    .projected()
-                    .and_then(|p| {
-                        let layers = &p.builder.schema().layers;
-                        Some(layers.iter().find(|l| l.id == p.layer)?.name.clone())
-                    })
-                    .unwrap_or_default();
+                let own = self.own_layer(live.sequence.timeline_id());
                 tracing::info!(
                     "npc {npc_id}: recalled from beneath{} — {}",
                     format!(
@@ -364,8 +358,11 @@ impl Minds {
                     persona.building,
                     identity::Deliberation::default(),
                 );
+                // One whose world has a workspace keeps its missions there, so an
+                // empty table of npcd's says nothing of what it is at.
+                let occupied = persona.works || persona.mission.is_some();
                 p.identities
-                    .act_as(&mut sel, persona.personality, persona.mission.is_some());
+                    .act_as(&mut sel, persona.personality, occupied);
                 sel
             })
             .unwrap_or_else(|| identity::deliberation(identity::Deliberation::default()));

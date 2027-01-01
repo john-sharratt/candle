@@ -8,7 +8,7 @@ use super::*;
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use axum::extract::{Path as At, State};
     use axum::routing::post;
@@ -21,6 +21,7 @@ mod tests {
     use super::super::tests_support::tests::{act, embody, vaulted, WORLD};
     use super::*;
     use crate::engine::event::Addressed;
+    use crate::engine::mission_gen::world::Draw;
     use crate::engine::tools::{specs_within, ACTS_PER_TURN};
 
     const NPC: u64 = 7;
@@ -130,6 +131,62 @@ mod tests {
         rt.perform(NPC, &run, None).await.recorded
     }
 
+    /// **Whose world has a workspace is said on the persona**, each time it is
+    /// placed: a world file that says otherwise is heard at once.
+    #[tokio::test]
+    async fn the_persona_says_whether_its_world_has_a_workspace() {
+        let (rt, _world) = playing().await;
+        let works = |world: &str| {
+            let who = OwnedPersona {
+                world_id: world.into(),
+                ..OwnedPersona::default()
+            };
+            rt.place_persona(NPC, who).as_persona().works
+        };
+        assert!(works(WORLD));
+        assert!(!works("elsewhere"));
+        rt.views.follow([(WORLD, &json!({}))]);
+        assert!(!works(WORLD));
+    }
+
+    /// **A world with a workspace has no order table**: at an open one, in a world
+    /// that draws nothing, its character is not at rest with no mission of npcd's,
+    /// is given none, takes its turns, and is offered no act of the table's or the
+    /// agenda's, in its own turns or in a conversation. The same character is at
+    /// rest once its world has no workspace.
+    #[tokio::test]
+    async fn a_character_with_a_workspace_is_never_at_rest_for_want_of_a_mission() {
+        let (rt, _world) = playing().await;
+        rt.set_table_open(true);
+        let (hosted, body) = rt.body_of(NPC).unwrap();
+        hosted.with_sim(|s| s.missions.set_routines(Vec::new(), Draw::None));
+        rt.follow_rest(&hosted);
+        rt.settle_rest(NPC);
+        assert_eq!(rt.rest_of(&hosted, &body), None);
+        assert!(!rt.scheduler.is_resting(NPC));
+        rt.assign_work(&hosted);
+        assert!(!hosted.sim(|s| s.missions.is_on_mission(&body)));
+        assert_eq!(rt.nudge_for(NPC).as_deref(), Some(GO_ON));
+        rt.scheduler
+            .deliver(NPC, 0, Salience::NORMAL, EventKind::Nudge { text: GO_ON.into() });
+        assert!(rt.scheduler.begin_tick(NPC).is_some(), "it takes its turn");
+
+        let talk = ActSource::Talk { party: "u_ann".into() };
+        for source in [ActSource::Mind, talk] {
+            let specs = specs_within(Mode::Physical, &rt.within_for(NPC, &source));
+            let of_the_table: Vec<String> = specs
+                .into_iter()
+                .map(|s| s.name)
+                .filter(|n| agenda::is_mine(n) || mission_acts::is_mine(n))
+                .collect();
+            assert!(of_the_table.is_empty(), "{of_the_table:?}");
+        }
+
+        rt.views.follow([(WORLD, &json!({}))]);
+        rt.follow_rest(&hosted);
+        assert!(rt.scheduler.is_resting(NPC), "its work is the table's again");
+    }
+
     /// **The end of a job calls the character**, those that end close together as one,
     /// and it is told of each once.
     #[tokio::test]
@@ -170,6 +227,91 @@ mod tests {
         let line = timeout(SOON, rt.wait_in_front(NPC)).await.unwrap().unwrap();
         assert_eq!(line, "count done after 5s\n  212");
         assert!(!rt.waits_in_front(NPC));
+    }
+
+    /// **A program that does not end is not waited for without end**: it goes on in the
+    /// background, is named, and its end calls the character. One that waits is waited
+    /// for however long.
+    #[tokio::test]
+    async fn a_program_in_front_goes_on_behind_after_a_while() {
+        let (rt, world) = playing().await;
+        let most = Duration::from_millis(200);
+        run(&rt, "guard", false).await;
+        let line = timeout(SOON, rt.wait_in_front_for(NPC, most)).await.unwrap();
+        assert_eq!(
+            line.unwrap(),
+            "guard has run for 0s and goes on in the background. You are called when it ends."
+        );
+        assert!(!rt.waits_in_front(NPC));
+        assert_eq!(world.asked("stop"), Vec::<Value>::new());
+
+        run(&rt, "wait", false).await;
+        let long = timeout(most * 3, rt.wait_in_front_for(NPC, most)).await;
+        assert!(long.is_err(), "what waits goes on waiting: {long:?}");
+        world.end("wait", "done", &["the time is up"]);
+        let line = timeout(SOON, rt.wait_in_front_for(NPC, most)).await.unwrap();
+        assert!(line.unwrap().ends_with("still running: guard"));
+
+        let waiting = tokio::spawn({
+            let rt = Arc::clone(&rt);
+            async move { rt.wait_due_or_ended(NPC).await }
+        });
+        world.end("guard", "panic", &[]);
+        assert!(timeout(SOON, waiting).await.expect("it was called").unwrap());
+        assert_eq!(rt.take_ends(NPC).unwrap(), "guard PANIC after 5s");
+    }
+
+    /// **Only the last call of a turn is waited for**: a program to be waited for with
+    /// more calls behind it is started in the background, and every other call is made
+    /// as it was written.
+    #[tokio::test]
+    async fn a_program_with_calls_behind_it_is_not_waited_for() {
+        let (rt, world) = playing().await;
+        let front = act("run", json!({"command": "count"}));
+        let behind = rt.behind(NPC, &front, true).unwrap();
+        let made = rt.perform(NPC, &behind, None).await.recorded;
+        assert_eq!(made.answer, "Started in the background as `count`.");
+        assert!(!rt.waits_in_front(NPC));
+        for (act, follows) in [
+            (front, false),
+            (act("run", json!({"command": "count", "background": true})), true),
+            (act("stop", json!({"job": "count"})), true),
+        ] {
+            assert_eq!(rt.behind(NPC, &act, follows), None, "{act:?}");
+        }
+        let stopped = rt.perform(NPC, &act("stop", json!({"job": "count"})), None).await;
+        assert!(stopped.recorded.landed);
+        run(&rt, "wait", false).await;
+        assert!(rt.waits_in_front(NPC));
+        assert_eq!(world.asked("start").len(), 2);
+    }
+
+    /// **No clock calls a character whose programs run**; with none, it is asked after
+    /// a quiet while how things stand.
+    #[tokio::test]
+    async fn the_clock_calls_it_only_when_nothing_runs() {
+        let (rt, _world) = playing().await;
+        rt.set_clock(Arc::new(|_| IDLE_AFTER_MS * 2));
+        run(&rt, "wait", false).await;
+        let had = rt.scheduler.inbox_depth(NPC).unwrap();
+        rt.standing_task(NPC);
+        assert_eq!(rt.scheduler.inbox_depth(NPC), Some(had));
+        rt.perform(NPC, &act("stop", json!({"job": "wait"})), None).await;
+        rt.standing_task(NPC);
+        assert_eq!(rt.scheduler.inbox_depth(NPC), Some(had + 1));
+    }
+
+    /// **No building speaks in a world with a workspace**, where the game's own things
+    /// happen, and in every other it does as ever.
+    #[tokio::test]
+    async fn no_room_is_fitted_with_a_building() {
+        let (rt, _world) = playing().await;
+        let (hosted, _) = rt.body_of(NPC).unwrap();
+        rt.moment(&hosted);
+        assert_eq!(hosted.rooms_running(), 0);
+        rt.views.follow([(WORLD, &json!({}))]);
+        rt.moment(&hosted);
+        assert_eq!(hosted.rooms_running(), 1);
     }
 
     /// **Somebody speaking cuts the wait short.** What only waited is stopped, and
@@ -231,14 +373,20 @@ mod tests {
             compile(&spec, &TestVocab::new()).unwrap();
             specs.into_iter().map(|s| s.name).collect()
         };
-        let none = names(&rt);
-        assert!(none.contains(&"run".to_string()) && !none.contains(&"stop".to_string()));
-        assert!(!none.contains(&"move_to".to_string()) && !none.contains(&"scan".to_string()));
+        // Nothing of npcd's rooms, channels and devices, with somebody beside it or not:
+        // programs, and `reflect` while a dream may follow it.
+        embody(&rt, NPC + 1, "m2", "green-room");
+        assert!(!rt.within(NPC).company.is_empty());
+        let own = |rt: &Runtime| -> BTreeSet<String> {
+            names(rt).into_iter().filter(|n| n != "reflect").collect()
+        };
+        assert_eq!(own(&rt), BTreeSet::from(["run".to_string()]));
         run(&rt, "count", true).await;
         run(&rt, "sort", true).await;
         world.end("sort", "done", &[]);
         rt.hear_of_jobs(NPC).await;
-        assert!(names(&rt).contains(&"stop".to_string()));
+        let all = ["run", "stop", "output"].map(String::from);
+        assert_eq!(own(&rt), BTreeSet::from(all));
         let jobs = rt.job_names(NPC).unwrap();
         assert_eq!((jobs.running, jobs.known), (vec!["count".into()], vec!["count".into(), "sort".into()]));
         let listed = rt.jobs_listed(NPC).unwrap();

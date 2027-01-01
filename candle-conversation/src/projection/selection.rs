@@ -115,7 +115,9 @@ pub fn apply_selection(
         // conversations sized by its own budget (`project::working_set_picks`);
         // it never reaches a per-turn rule.
         SelectionRule::WorkingSet { .. } => Vec::new(),
-        SelectionRule::Birth { window } => select_by_birth(*window, turns, token_counts, own),
+        SelectionRule::Birth { window, most } => {
+            select_by_birth(*window, *most, turns, token_counts, own)
+        }
         SelectionRule::Sequence {
             recent,
             historical_top_k,
@@ -247,11 +249,12 @@ fn select_single(
 
 /// [`SelectionRule::Birth`]: the lineage whole, then the conversation's own
 /// exchanges from the newest back — the current one always, each older one
-/// while the window less the lineage still holds it whole — in insertion
-/// order. Neither the score nor the projection's budget enters: what a request
-/// opens with it keeps to its end.
+/// while the window less the lineage still holds it whole and no more than
+/// `most` are taken — in insertion order. Neither the score nor the
+/// projection's budget enters: what a request opens with it keeps to its end.
 fn select_by_birth(
     window: usize,
+    most: Option<usize>,
     turns: &[(TurnKey, f32)],
     token_counts: &dyn Fn(TurnKey) -> usize,
     own_timelines: &[TimelineId],
@@ -260,7 +263,8 @@ fn select_by_birth(
     let (lineage, own) = split_lineage(&keys, |k| *k, own_timelines);
     let mut left = window.saturating_sub(lineage.iter().map(|&k| token_counts(k)).sum());
     let mut from = own.len().saturating_sub(1);
-    for i in (0..from).rev() {
+    let oldest = most.map_or(0, |n| own.len().saturating_sub(n)).min(from);
+    for i in (oldest..from).rev() {
         let cost = token_counts(own[i]);
         if cost > left {
             break;
@@ -460,7 +464,10 @@ mod tests {
             (t(2), 0.0),
             (t(3), 0.0),
         ];
-        let birth = SelectionRule::Birth { window: 35 };
+        let birth = SelectionRule::Birth {
+            window: 35,
+            most: None,
+        };
         let want = vec![t(1), t(2), t(3), anc(9, 0)];
         let mut want_sorted = want.clone();
         want_sorted.sort();
@@ -474,7 +481,10 @@ mod tests {
             want_sorted
         );
         // A window smaller than the lineage still holds the current exchange.
-        let tight = SelectionRule::Birth { window: 5 };
+        let tight = SelectionRule::Birth {
+            window: 5,
+            most: None,
+        };
         let mut only = vec![t(3), anc(9, 0)];
         only.sort();
         assert_eq!(
@@ -482,6 +492,50 @@ mod tests {
             only
         );
         assert!(apply_selection(&birth, 0.0, &[], None, &tc, &[own()]).is_empty());
+    }
+
+    /// **A cap on the exchanges takes the newest, the current one counted**,
+    /// where the window would hold them all; the lineage is not counted, a cap
+    /// past what there is changes nothing, and a cap of one leaves the current
+    /// exchange alone.
+    #[test]
+    fn by_birth_at_most_so_many_exchanges_are_kept() {
+        let turns = vec![
+            (anc(9, 0), 0.0),
+            (t(0), 900.0),
+            (t(1), 0.0),
+            (t(2), 0.0),
+            (t(3), 0.0),
+        ];
+        let kept = |most| {
+            let rule = SelectionRule::Birth {
+                window: 1000,
+                most: Some(most),
+            };
+            apply_selection(&rule, 0.0, &turns, None, &tc, &[own()])
+        };
+        assert_eq!(kept(1), vec![t(3), anc(9, 0)]);
+        assert_eq!(kept(2), vec![t(2), t(3), anc(9, 0)]);
+        assert_eq!(kept(4), vec![t(0), t(1), t(2), t(3), anc(9, 0)]);
+        assert_eq!(kept(32), kept(4));
+    }
+
+    /// **A trunk continued onto a new timeline slides as one history**: the
+    /// turns of the timeline it continues are its own, not its lineage, so the
+    /// oldest of them leaves first and the newest is not favoured for its
+    /// timeline.
+    #[test]
+    fn by_birth_a_continued_timeline_is_the_conversations_own() {
+        let turns = vec![(t(0), 0.0), (t(1), 0.0), (anc(2, 2), 0.0)];
+        let rule = SelectionRule::Birth {
+            window: 10,
+            most: None,
+        };
+        let both = [own(), TimelineId::for_test(2)];
+        assert_eq!(
+            apply_selection(&rule, 0.0, &turns, None, &tc, &both),
+            vec![t(1), anc(2, 2)]
+        );
     }
 
     /// An inherited turn survives even with a zero score and no seat in the

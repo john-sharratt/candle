@@ -33,7 +33,8 @@ pub const RUN: Tool = Tool {
             name: "background",
             ty: "boolean",
             required: false,
-            description: "True to go on while it runs. Left out, you wait until it ends.",
+            description: "True to go on while it runs. Left out, you wait until it ends, two minutes \
+                          at the most, and then it goes on in the background.",
         },
     ],
     examples: &[Example {
@@ -109,8 +110,10 @@ const SAID: &[Said] = &[
     Said {
         tool: RUN.name,
         when: "for anything you want done. Start in the background what should go on while you do \
-               something else, several at once if they do not get in each other's way. When there \
-               is nothing to do but wait, run a program that waits, in front.",
+               something else, several at once if they do not get in each other's way. Make all \
+               your changes in one turn, each a call: stop what is no longer wanted, start what \
+               is, and last of all run a program that waits, in front. Only the last call is \
+               waited for.",
         when_not: "to look at how a job stands: the list of your jobs is always before you. Nor to \
                    start again what already runs.",
         answer: "Started in the background as `count`.",

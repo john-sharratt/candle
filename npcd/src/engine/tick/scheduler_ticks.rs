@@ -94,9 +94,14 @@ impl Scheduler {
         due.into_iter().map(|(_, id)| id).collect()
     }
 
+    /// Whether this character takes its next turn at once, without waiting for
+    /// anything: its wake goes on. Asked once a turn is over.
+    pub fn goes_on(&self, npc_id: u64) -> bool {
+        self.is_due(npc_id, self.now_ms())
+    }
+
     /// Whether this one character is due at `now_ms` — [`Self::due_now`]
-    /// narrowed to the inbox a test is watching.
-    #[cfg(test)]
+    /// narrowed to one inbox.
     pub(super) fn is_due(&self, npc_id: u64, now_ms: u64) -> bool {
         let inboxes = self.inboxes.lock().unwrap();
         let suspended = self.suspended.lock().unwrap();

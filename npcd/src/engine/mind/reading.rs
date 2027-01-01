@@ -55,6 +55,7 @@ pub fn reading_projection(files: &MindFiles) -> anyhow::Result<Projected> {
         layer: p.layer,
         group: p.group,
         talk: p.talk,
+        playing: p.playing,
         identities: identity::Installed::default(),
         templates,
     })

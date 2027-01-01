@@ -18,7 +18,7 @@ pub(super) mod priority_admission_tests {
     use super::super::super::*;
     use super::wave_chunk_tests::dialogue_prefill;
     use super::{high_beside_high_ratio, throttle_ratio};
-    use crate::projection::{Conversation, DecodePriority};
+    use crate::projection::{Conversation, DecodePriority, ReasoningKept};
     use crate::tenant_rank::TenantRank;
 
     const YAML: &str = r#"
@@ -71,6 +71,35 @@ layers:
         sched
             .timeline_projections
             .insert(timeline, Arc::clone(builder));
+    }
+
+    /// A slot is projected at the layer of its own conversation, so a setting
+    /// of one layer reaches that layer's slots alone; a slot with no
+    /// conversation has none.
+    #[test]
+    fn a_slots_layer_is_its_own_conversations() {
+        let (mut sched, _tx) = make_test_scheduler();
+        let yaml = YAML.replacen(
+            "  - name: dialogue\n",
+            "  - name: dialogue\n    reasoning_turns: 3\n    reasoning_tokens: 900\n",
+            1,
+        );
+        let builder = Arc::new(Builder::from_yaml(&yaml).unwrap());
+        let ingest = SequenceId(sched.session.create_sequence().expect("create"));
+        let dialogue = SequenceId(sched.session.create_sequence().expect("create"));
+        bind(&mut sched, &builder, ingest, "ingest", 1);
+        bind(&mut sched, &builder, dialogue, "dialogue", 2);
+
+        let reasoning = |slot| sched.slot_layer(slot).and_then(|l| l.reasoning);
+        assert_eq!(
+            reasoning(dialogue),
+            Some(ReasoningKept {
+                turns: 3,
+                tokens: 900
+            })
+        );
+        assert_eq!(reasoning(ingest), None);
+        assert!(sched.slot_layer(SequenceId(9999)).is_none());
     }
 
     /// **A dialogue prompt's group is its own.** An ingest prefill queued

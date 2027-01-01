@@ -22,10 +22,9 @@ use crate::sim::missions::Missions;
 /// **A sibling is multiplied in; a brought field is added.** An edit's fields
 /// belong to its operation — a replace takes `text`, a move takes `dest` and
 /// `where`, a delete takes nothing — and left as optional siblings of `do` they
-/// were offered after every operation, each one doubling the decodes the act
-/// admits (`estimated_paths`): with `file_edit` at every bench a crowded room
-/// went to 4 × 10⁷ decodes over a turn. Brought by the value, each field is a
-/// path of that value's alone, and the operations sum instead of multiply.
+/// would be offered after every operation, each one doubling the decodes the act
+/// admits. Brought by the value, each field is a path of that value's alone, and
+/// the operations sum instead of multiply.
 ///
 /// A value with no entry takes nothing. Closed by
 /// [`tests::every_brought_field_is_a_real_optional_field`].

@@ -119,11 +119,11 @@ JSON schema.
     612 (node count does not track the url count in this range); adding an
     address costs its url, not its body, and the test holds that cost under 400
     nodes.
-  - **The budget counts paths, not nodes.** `estimated_paths` (npcd
-    `engine/tools/compile.rs`) sums a shaped parameter over its shapes and multiplies over
-    properties, then raises to `ACTS_PER_TURN`. It is the larger number and is
-    quadratic in the address count: it bounds what a change to the catalogue can
-    multiply, while the node count above is what the compile costs.
+  - **A call more adds a level and multiplies nothing.** The levels of the act
+    loop share every node between them and what follows, so each call
+    costs the same: a busy room is 1,384 nodes at two calls and 4,148 at six.
+    npcd's budget, `MAX_TURN_NODES` (`engine/tools/compile.rs`), counts the nodes
+    of the widest room.
   - **Limit.** A required free-text string can still be written as `""`; the
     grammar has no non-empty terminator, and the handler's prescriptive error
     (`the_effector.md` §12) is what catches it.

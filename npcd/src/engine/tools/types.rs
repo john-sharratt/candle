@@ -150,7 +150,7 @@ pub enum Availability {
     Reached,
     /// Only in a conversation's decision (`docs/npc_conversations.md` §6.2) —
     /// a turn whose `Within` carries the thread's allow-list
-    /// ([`Within::allow`]) — never in the main loop.
+    /// ([`Within::allow`]) — never in the main loop, whose own lists name none.
     OnThread,
 }
 

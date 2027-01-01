@@ -5,7 +5,7 @@
 //! free decoding and nothing reports it. The tests therefore compile each catalogue,
 //! the empty room and a full one, in both call syntaxes, all the way to the token
 //! tree. They check that required parameters are forced, that every free string is
-//! bounded, that a full room and a full conversation stay inside the path budget,
+//! bounded, that a full room and a full conversation compile to small trees,
 //! and that every act has a description and calibration examples.
 
 use super::*;
@@ -13,6 +13,8 @@ use super::*;
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    use candle_conversation::stencil::{compile, compile_action_loop, TestVocab, ToolCallEnvelope};
 
     use crate::engine::beyond::Group;
     use crate::engine::talk;
@@ -496,10 +498,6 @@ pub(super) mod tests {
     /// thing that actually has to work.
     #[test]
     fn the_grammar_compiles_for_an_empty_room_and_for_a_full_one() {
-        use candle_conversation::stencil::{
-            compile, compile_action_loop, TestVocab, ToolCallEnvelope,
-        };
-
         // **Both call shapes, because both are shipped.** The catalog has to
         // compile into whichever syntax the loaded checkpoint's template says —
         // and the two differ structurally, not just in their strings, so a
@@ -638,8 +636,8 @@ pub(super) mod tests {
     /// allocate about 390 MB every second without bound, which exhausts a
     /// 64 GB machine's RAM and page file in roughly three minutes and takes
     /// down whatever else is running with it. It cost two crashed editors
-    /// before it was understood. The path budget below is what keeps the
-    /// integers honest.
+    /// before it was understood. The node budget below holds the
+    /// whole.
     ///
     /// A list ([`LIST`]) is the one container, and only because the act's
     /// spec bounds it whole: at most [`LIST_MOST`] entries, each a string held
@@ -661,19 +659,24 @@ pub(super) mod tests {
         }
     }
 
-    /// **The grammar a busy room compiles must stay inside its path budget.**
+    /// How many nodes a turn of `calls` calls to `specs` compiles to.
+    fn nodes(specs: &[ToolSpec], calls: usize) -> usize {
+        let env = ToolCallEnvelope::qwen35();
+        let spec = compile_action_loop(specs, &env, calls, "<|im_end|>", None).unwrap();
+        compile(&spec, &TestVocab::new()).unwrap().len()
+    }
+
+    /// **A busy room's grammar stays small, and a call more adds to it and
+    /// multiplies nothing.**
     ///
-    /// The guard that stands between a catalog change and a machine that stops
-    /// responding. The decodes a turn admits are exponential in
-    /// [`ACTS_PER_TURN`]. Adding one act with three enumerated arguments took a
-    /// turn from about four thousand paths to 10¹¹, and the compile then
-    /// allocated without bound until the machine died.
+    /// The guard between a catalog change and a compile that takes the machine's
+    /// memory: with the levels not shared, a turn of four calls never finished.
     ///
     /// The worst case is not the empty room: it is a character with company to
     /// address, somewhere to walk, things to carry and things to fight, because
     /// every one of those fills a live set that was empty before.
     #[test]
-    fn a_full_room_stays_inside_the_path_budget() {
+    fn a_full_room_compiles_to_a_small_tree() {
         let mut within = Within::among(&["Perrin Vastwood", "Orion Vance"]);
         within.carried = vec!["mono sword".into(), "stimpak".into(), "bolt rounds".into()];
         within.equippable = vec!["mono sword".into()];
@@ -702,13 +705,11 @@ pub(super) mod tests {
         let within = within.reaching(&Group::ALL);
 
         let specs = specs_within(Mode::Physical, &within);
-        let paths = estimated_paths(&specs, ACTS_PER_TURN);
-        assert!(
-            paths <= MAX_TURN_PATHS,
-            "a turn in a busy room admits {paths} decodes, over the {MAX_TURN_PATHS} budget — \
-             the compile is exponential in this and will allocate until the machine dies. \
-             Fewer enumerated arguments per act, or fewer acts per turn."
-        );
+        let sizes: Vec<usize> = (2..=ACTS_PER_TURN).map(|n| nodes(&specs, n)).collect();
+        eprintln!("a busy room, two calls to {ACTS_PER_TURN}: {sizes:?} nodes");
+        let steps: Vec<usize> = sizes.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(steps.iter().all(|s| *s == steps[0]), "{sizes:?}");
+        assert!(sizes.iter().all(|n| *n <= MAX_TURN_NODES), "{sizes:?}");
     }
 
     /// **A conversation's decision stays inside the same budget at
@@ -716,7 +717,7 @@ pub(super) mod tests {
     /// an authority over the agenda, somebody who owes, a full phone and the
     /// whole mood library.
     #[test]
-    fn a_full_thread_stays_inside_the_path_budget() {
+    fn a_full_thread_compiles_to_a_small_tree() {
         let mut zen = Within::nowhere();
         zen.feelings = (0..116).map(|i| format!("mood-{i}")).collect();
         zen.private = (0..12).map(|i| format!("friend-{i}")).collect();
@@ -741,15 +742,8 @@ pub(super) mod tests {
         });
         let specs = specs_within(Catalog::THREAD.mode, &within);
         assert_eq!(specs.len(), talk::within::ACTS.len(), "{specs:?}");
-        assert!(
-            estimated_paths(&specs, 3) > MAX_TURN_PATHS,
-            "three acts fit after all: `TALK_ACTS` can be three"
-        );
-        let paths = estimated_paths(&specs, TALK_ACTS);
-        assert!(
-            paths <= MAX_TURN_PATHS,
-            "a conversation's decision admits {paths} decodes, over the {MAX_TURN_PATHS} budget"
-        );
+        let size = nodes(&specs, TALK_ACTS);
+        assert!(size <= MAX_TURN_NODES, "{size} nodes");
     }
 
     /// A typo in [`LIVE`] names no real parameter and would silently leave the

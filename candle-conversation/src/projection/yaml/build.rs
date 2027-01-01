@@ -183,6 +183,7 @@ pub(super) fn build(
             rank: yl.rank.unwrap_or(layers.len() as i32),
             ingest: yl.ingest.clone(),
             calibrate: yl.calibrate.clone(),
+            reasoning: parse_reasoning(&yl.name, yl.reasoning_turns, yl.reasoning_tokens)?,
         });
     }
 

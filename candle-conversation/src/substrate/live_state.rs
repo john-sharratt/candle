@@ -6,11 +6,13 @@
 //! selector read a call and its response as one exchange. A coupling replays as
 //! a set insert, which commutes, and waits for its timeline if that is not
 //! registered yet. A request's next turn keeps the reasoning of its newest rounds
-//! only, and a finished request carries none into the next one. Summary-node
+//! only, and a finished request carries none into the next one, unless the
+//! conversation's layer says how much of its newest turns' thinking it keeps. Summary-node
 //! metadata is stamped per turn, and whether the forest is whole is computed from
 //! its persisted nodes rather than stored as a flag.
 
 use super::*;
+use crate::projection::ReasoningKept;
 use crate::provenance::three_phase::stored_chunks::chunks_per_layer;
 
 impl Substrate {
@@ -101,6 +103,36 @@ impl Substrate {
     pub fn reasoning_turns(&self, timeline: TimelineId) -> Vec<TurnIndex> {
         let request = self.request_turns(timeline);
         request[request.len().saturating_sub(REASONING_ROUNDS)..].to_vec()
+    }
+
+    /// The turns of `timeline` whose reasoning its next projection keeps where
+    /// its layer says how much (`kept`, [`LayerSchema::reasoning`]): the newest
+    /// turns, whatever exchange each is of, taken whole from the newest back
+    /// until the next one's thinking would pass the tokens allowed. Oldest
+    /// first. The newest turn is taken only if it fits, like any other.
+    ///
+    /// Thinking a turn's K/V does not hold costs the slot nothing and is
+    /// counted so.
+    ///
+    /// [`LayerSchema::reasoning`]: crate::projection::LayerSchema::reasoning
+    pub fn reasoning_within(&self, timeline: TimelineId, kept: ReasoningKept) -> Vec<TurnIndex> {
+        let mut left = kept.tokens;
+        let mut turns: Vec<TurnIndex> = self
+            .normals_of(timeline)
+            .into_iter()
+            .rev()
+            .take(kept.turns)
+            .take_while(|&turn| {
+                let thought = self
+                    .thinking_length_of(timeline, turn, |_| 0)
+                    .map_or(0, |t| t.tokens);
+                let fits = thought <= left;
+                left = left.saturating_sub(thought);
+                fits
+            })
+            .collect();
+        turns.reverse();
+        turns
     }
 
     /// The `Normal` turns of the request `timeline`'s next turn continues, in

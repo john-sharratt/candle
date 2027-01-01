@@ -11,6 +11,7 @@
 //! evicted again.
 
 use super::*;
+use crate::projection::LayerSchema;
 
 /// Inputs the scheduler needs to run `Builder::project()` itself for a
 /// `SubmitTurn` request.  The target — `(layer, group, timeline)` — is
@@ -35,6 +36,19 @@ pub(crate) struct ProjectionInputs {
 
 impl Scheduler {
     // —— Projection helpers ———————————————————————————————————————————
+
+    /// The layer `slot`'s conversation projects at, out of the schema its last
+    /// turn was submitted with. `None` for a slot with no target, and before
+    /// its first turn.
+    pub(super) fn slot_layer(&self, slot: SequenceId) -> Option<&LayerSchema> {
+        let target = self.slot_targets.get(&slot)?;
+        self.timeline_projections
+            .get(&target.timeline)?
+            .schema()
+            .layers
+            .iter()
+            .find(|l| l.id == target.layer)
+    }
 
     /// Write the per-turn projection onto `parent_id`.
     ///
@@ -99,6 +113,7 @@ impl Scheduler {
         // (current) plan fires against the slot as this call built it.
         // Read before any of `self`'s fields are borrowed out of it below.
         let pass_budget = self.prefill_pass_budget();
+        let reasoning = self.slot_layer(parent_id).and_then(|l| l.reasoning);
         let mut superseded = false;
         let defer = if self.batch_drain_gap_fills {
             let queued = self.deferred_glue_fires.len();
@@ -130,6 +145,7 @@ impl Scheduler {
                 model: &mut self.model,
                 conversation: &conversation,
                 slot_target,
+                reasoning,
                 parent_id,
                 chunk_size: self.chunk_size,
                 max_prefill_pass_tokens: pass_budget,
@@ -170,6 +186,7 @@ impl Scheduler {
         // `apply_projection`; the wave path threads build/finish separately, so we
         // stamp it here where the segments are in hand.
         let pass_budget = self.prefill_pass_budget();
+        let reasoning = self.slot_layer(parent_id).and_then(|l| l.reasoning);
         let state = self.slot_projection_state.entry(parent_id).or_default();
         let heads = state.heads.clone();
         state.set_working_set(projection_assembler::working_set_from_segments(segments));
@@ -179,6 +196,7 @@ impl Scheduler {
             model: &mut self.model,
             conversation: &conversation,
             slot_target,
+            reasoning,
             parent_id,
             chunk_size: self.chunk_size,
             max_prefill_pass_tokens: pass_budget,
@@ -211,6 +229,7 @@ impl Scheduler {
             })?;
         let slot_target = self.slot_targets.get(&parent_id).copied();
         let pass_budget = self.prefill_pass_budget();
+        let reasoning = self.slot_layer(parent_id).and_then(|l| l.reasoning);
         let state = self.slot_projection_state.entry(parent_id).or_default();
         let heads = state.heads.clone();
         let mut ctx = projection_assembler::ApplyContext {
@@ -218,6 +237,7 @@ impl Scheduler {
             model: &mut self.model,
             conversation: &conversation,
             slot_target,
+            reasoning,
             parent_id,
             chunk_size: self.chunk_size,
             max_prefill_pass_tokens: pass_budget,

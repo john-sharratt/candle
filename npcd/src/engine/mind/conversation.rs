@@ -139,9 +139,12 @@ impl Minds {
             ),
         };
         let frame = match projected {
-            Some(p) => p.frame.clone(),
+            Some(p) => p.frame_of(persona),
             None => frame_fingerprint(&system),
         };
+        // The layer it is kept on: a generation that continues one kept on
+        // another layer is minted on its own, its history following by lineage.
+        let home = projected.map(|p| p.home_of(persona));
         // Resumed against the same schema it is held under: a conversation
         // minted on the projection and rejoined on the synthetic one would
         // carry a different prompt under the same fingerprint.
@@ -192,7 +195,7 @@ impl Minds {
                         &self.engine,
                         &[(timeline, trunk::trunk_id(npc_id, generation))],
                     );
-                    let sequence = self.mint(&system, projected, npc_id, cfg.clone())?;
+                    let sequence = self.mint(&system, projected.zip(home), npc_id, cfg.clone())?;
                     self.tag(npc_id, &sequence, generation + 1, &frame);
                     (sequence, true)
                 }
@@ -207,7 +210,13 @@ impl Minds {
                             .map_err(anyhow::Error::from)
                             .and_then(|mut p| {
                                 self.settle_forks(npc_id, &mut p);
-                                Ok(p.fork_source().continuation()?)
+                                let source = p.fork_source();
+                                Ok(match home {
+                                    Some((layer, group)) => {
+                                        source.continuation_on(layer, group)?
+                                    }
+                                    None => source.continuation()?,
+                                })
                             });
                     match continued {
                         Ok(sequence) => {
@@ -228,7 +237,7 @@ impl Minds {
                 });
                 let sequence = match continued {
                     Some(sequence) => sequence,
-                    None => self.mint(&system, projected, npc_id, cfg.clone())?,
+                    None => self.mint(&system, projected.zip(home), npc_id, cfg.clone())?,
                 };
                 self.tag(npc_id, &sequence, generation, &frame);
                 (sequence, true)
@@ -247,22 +256,23 @@ impl Minds {
         })
     }
 
-    /// A conversation with nothing behind it, on the schema it is held under.
+    /// A conversation with nothing behind it, on the schema it is held under
+    /// and the layer and group it is kept on.
     fn mint(
         &self,
         system: &str,
-        projected: Option<&Arc<Projected>>,
+        projected: Option<(&Arc<Projected>, (LayerId, GroupId))>,
         npc_id: u64,
         cfg: SequenceConfig,
     ) -> anyhow::Result<Sequence> {
         Ok(match projected {
             // Its own dreams and nobody else's, a few lines deep — a turn in
             // the room is reminded of one when something resonates.
-            Some(p) => self.engine.new_conversation_with_projection(
+            Some((p, (layer, group))) => self.engine.new_conversation_with_projection(
                 system,
                 self.scoped_for(&p.builder, npc_id),
-                p.layer,
-                p.group,
+                layer,
+                group,
                 cfg,
             )?,
             None => self.engine.new_conversation(system, cfg)?,

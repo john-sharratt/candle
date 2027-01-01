@@ -17,7 +17,8 @@ use super::*;
 pub(super) mod tests {
     use super::*;
 
-    use crate::projection::{GroupId, LayerId, TimelineAllocator, TimelineId};
+    use crate::projection::{GroupId, LayerId, ReasoningKept, TimelineAllocator, TimelineId};
+    use crate::turn_layout::KvSpan;
 
     /// Blob writes for tests about what the substrate does with the bytes,
     /// not about which of two records wins: every write carries no identity,
@@ -90,6 +91,62 @@ pub(super) mod tests {
     fn a_finished_request_keeps_no_reasoning() {
         let (sub, timeline) = dialogue(4, &[1, 2]);
         assert_eq!(sub.reasoning_turns(timeline), Vec::<TurnIndex>::new());
+    }
+
+    /// Give turn `index` of `timeline` `tokens` of thinking in its K/V.
+    fn think(sub: &mut Substrate, timeline: TimelineId, index: u32, tokens: u32) {
+        let tl = entry_mut(&mut sub.timelines, &timeline).expect("a registered timeline");
+        let turn = tl.turns.get_mut(&TurnIndex(index)).expect("a turn");
+        Arc::get_mut(turn)
+            .expect("the test's own turn")
+            .content
+            .layout = TurnLayout::new(vec![TurnSegment::Thinking {
+            text: "<think>so</think>".to_string(),
+            kv: Some(KvSpan::new(0, tokens)),
+        }]);
+    }
+
+    /// **Where the layer says how much, the newest turns keep their thinking
+    /// whatever exchange each is of**, newest first and whole, within both the
+    /// turns and the tokens; the rule of a layer that says nothing reads as
+    /// before beside it.
+    #[test]
+    fn a_layers_own_setting_keeps_the_newest_turns_thinking() {
+        // #0–#1 a finished exchange; #2–#3 a finished one; #4 alone.
+        let (mut sub, timeline) = dialogue(5, &[0, 2]);
+        for index in 0..5 {
+            think(&mut sub, timeline, index, 100);
+        }
+        let kept = |turns, tokens| {
+            sub.reasoning_within(timeline, ReasoningKept { turns, tokens })
+                .iter()
+                .map(|t| t.0)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kept(8, 6000), vec![0, 1, 2, 3, 4]);
+        assert_eq!(kept(3, 6000), vec![2, 3, 4], "the turns bound it");
+        assert_eq!(kept(8, 250), vec![3, 4], "the tokens do, whole turns only");
+        assert_eq!(kept(8, 99), Vec::<u32>::new(), "the newest must fit too");
+        assert_eq!(sub.reasoning_turns(timeline), Vec::<TurnIndex>::new());
+    }
+
+    /// A turn that did not think costs nothing and ends nothing; one too long
+    /// ends the run there, and an older, shorter one is not reached past it.
+    #[test]
+    fn thinking_is_kept_in_one_run_back_from_the_newest() {
+        let (mut sub, timeline) = dialogue(5, &[]);
+        think(&mut sub, timeline, 0, 10);
+        think(&mut sub, timeline, 1, 500);
+        think(&mut sub, timeline, 2, 50);
+        think(&mut sub, timeline, 4, 50);
+        let kept = ReasoningKept {
+            turns: 8,
+            tokens: 200,
+        };
+        assert_eq!(
+            sub.reasoning_within(timeline, kept),
+            vec![TurnIndex(2), TurnIndex(3), TurnIndex(4)]
+        );
     }
 
     /// A lift multiplies a scored turn, gives an unscored one what its reads

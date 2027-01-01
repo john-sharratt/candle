@@ -285,10 +285,7 @@ The edit is decoded under the tool grammar like every act.
   (`engine::tools::BRINGS`, the stencil's per-value `shapes`): a replace or an
   insert its `text`, a move its `dest` and `where`, a delete nothing. Left as
   optional siblings of `do`, those fields doubled the decodes the act admits
-  once each, and with `file_edit` at every bench a crowded room went to
-  4 × 10⁷ decodes over a turn against the 2 × 10⁶ budget
-  (`estimated_paths`, `MAX_TURN_PATHS`); brought by their operation, they are
-  summed instead. zend's schema carries the same enums.
+  once each; brought by their operation, they are summed instead. zend's schema carries the same enums.
 - **`path` and `at` are free text in a character's turn grammar.** Binding `at`
   to the anchors shown — each `path` bringing its document's anchors — puts an
   enum of tens of anchors per document into every turn and multiplies the turn's

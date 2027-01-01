@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use super::sequence_fork::{fork_wants_branch_checkpoint, InheritsHistory};
 use super::sequence_merge::last_sealed;
 use super::*;
+use crate::projection::{GroupId, LayerId};
 use crate::substrate::Substrate;
 
 /// How long a fork waits for its base turn's snapshot to be durable.
@@ -110,6 +111,22 @@ impl ForkSource {
             .substrate
             .mint_timeline(self.target.layer, self.target.group);
         self.continuing_onto(timeline)
+    }
+
+    /// [`Self::continuation`] projected at another layer's group: the next
+    /// generation of a conversation whose history is now selected, and its
+    /// thinking kept, by that layer's rules. Its past turns stay where they
+    /// were sealed and are its own history as any continuation's are.
+    pub fn continuation_on(&self, layer: LayerId, group: GroupId) -> crate::Result<Sequence> {
+        ForkSource {
+            target: ProjectionTarget {
+                layer,
+                group,
+                timeline: self.target.timeline,
+            },
+            ..self.clone()
+        }
+        .continuation()
     }
 
     /// Record `fork_timeline`'s lineage from this conversation's last sealed

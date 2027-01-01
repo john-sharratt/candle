@@ -166,6 +166,22 @@ pub struct LayerSchema {
     /// what each conversation is asked about itself and how many exemplars it
     /// lends are the host's. `None` for a layer that is not calibrated.
     pub calibrate: Option<serde_yaml::Value>,
+    /// The thinking this layer's conversations keep in view
+    /// (`reasoning_turns:` and `reasoning_tokens:` in YAML). `None`: the
+    /// rounds of the request being answered, the newest [`REASONING_ROUNDS`]
+    /// of them (`docs/thinking_span_projection.md` §6.3).
+    ///
+    /// [`REASONING_ROUNDS`]: crate::substrate::REASONING_ROUNDS
+    pub reasoning: Option<ReasoningKept>,
+}
+
+/// How much of its own thinking a layer's conversation carries: the newest
+/// `turns` turns, whatever exchange each is of, whole and newest first, while
+/// their thinking together stays within `tokens`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReasoningKept {
+    pub turns: usize,
+    pub tokens: u32,
 }
 
 /// How strongly a layer's decode is favoured over a co-running background

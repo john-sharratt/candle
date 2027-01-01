@@ -42,11 +42,8 @@ pub const ENGAGE: Tool = Tool {
             required: false,
             description: "How to choose among everything you have not singled out.",
         },
-        // **There is no third enumerated argument, and that is a budget rather
-        // than an oversight.** The grammar's compile is exponential in the
-        // number of distinct decodes a turn admits (see
-        // [`super::tools::estimated_paths`]), and each enumerated argument
-        // multiplies that count. Two is what a turn affords.
+        // **There is no third enumerated argument, and that is no oversight.**
+        // Each is one more choice made in every shot of a fight.
         //
         // Little is lost. Every constraint worth honouring was already sayable
         // as one of the other two — `cover` *is* staying in cover, `hold` is

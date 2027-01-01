@@ -1,8 +1,10 @@
 # A Keeper that plays: npcd joined to Battle Cities
 
-**Status: design, nothing built.** Decided with John on 1 January 2027: one Keeper, called Widow, for one
-tower, with the same reach over its account as the game's scripts have, acting by tool calls.
-It writes and runs no scripts of its own.
+**Status: design.** Built in npcd, and not yet measured on the model: seeing, jobs, and of §6 the
+conversation's window and its thinking; not built are the note, the count of tokens before an entry, and the
+entry at a mission's end. Decided with John on 1 January 2027: one Keeper, called Widow, for one
+tower, with the same reach over its account as the game's scripts have, acting by programs that it
+starts, stops and writes.
 
 The engine is [`npc_engine_design.md`](npc_engine_design.md), what a character reaches beyond its
 world is [`zen_moon_mind.md`](zen_moon_mind.md) §16, and the game's side of scripts is
@@ -80,8 +82,20 @@ what a broken shield is:
 | A body of its has died | A store runs short, a factory makes nothing |
 | A letter to it, a trade or an invitation offered | News of its alliance and its house |
 
-With nothing running and nothing happening it is woken every few minutes and looks for itself. The facts
-behind the Keeper's warnings exist in the game (`World::keeper_warns`).
+**How it lives**, as it was decided: "it should really play like a real character as much as it can, the thing is
+that it doesnt need to think all the time. it needs to get decent events that trigger it to modify, stop and start
+programs in a batch of tool calls. thats the ultimate loop. so long pauses are fine however it should get
+interrupted at the right moments". So each round is:
+
+1. **An event wakes it**: a program ended or panicked, or the one it waits with tells it what happened.
+2. **It reads the view**, filled in just then.
+3. **One batch of calls**, six at the most: stop, start, start, and last the program it waits with
+   ([`world_workspace.md`](world_workspace.md) §3). The answers come back together.
+4. **It rests** in that wait, for as long as nothing happens. Somebody speaking to it ends the rest at once.
+
+No clock wakes it while a program runs, the one it waits with among them. With nothing running at all and nothing
+happening, it is woken after a minute and a half and looks for itself. The facts behind the Keeper's warnings exist
+in the game (`World::keeper_warns`).
 
 **What it does not do is aim.** A language model answers in seconds and a fight turns in less. It
 decides who to fight, where, with what, and when to leave; the game's engine moves and shoots.
@@ -145,29 +159,66 @@ from the same page.
 
 | | Holds | Leaves |
 |---|---|---|
-| **The conversation** | The newest 32 exchanges or 16,000 tokens, whichever is less | The oldest whole wake, when it goes back to waiting |
+| **The conversation** | The newest 32 exchanges or 16,000 tokens, whichever is less | The oldest whole wake, as the next one begins |
 | **The journal** | An entry for each mission that ended, and one for every 16 turns between, in 4,096 tokens | A day's entries fold into one, then a week's (`docs/journal.md` §5.2) |
 | **Recall** | The turns behind every entry, by `journal_read` and `journal_grep`, and what provenance brings in of guides and lore | |
 
-- **The unit is a wake:** from what woke it to the next time it waits. Nothing leaves while it is awake, so
-  nothing it is reasoning from goes from under it. What leaves is a whole wake, with its calls and their answers.
+- **The unit is a wake:** from what woke it to the next time it waits, which a program run in front is too. npcd
+  couples each turn of a wake to the one before (`npcd/src/engine/mind/wake.rs`), so a wake is one exchange to
+  the engine: it is read whole or has left whole, with its calls and their answers.
+- **The wake it is in is always read,** whatever its length, beside a window that the older ones share. So
+  nothing it is reasoning from goes from under it. As a wake's first turns seal, one older wake can still leave.
+- **A wake past half the window is closed at its next turn,** which begins an exchange of its own. Otherwise one
+  very long wake would push out every other, and then grow without end.
+- **No older turn comes back by its score.** What is past the window is reached by the journal, and a turn that
+  returns from another hour says things of the world that are no longer so.
+- **A turn's tokens count its thinking,** also once the thinking is no longer read. So the window holds somewhat
+  less than it could, never more.
 - **Nothing leaves unwritten.** A stretch is journaled before it can slide out, as today (`EVICTION_MARGIN`).
 - **Tokens count as well as turns,** since one file it reads can be longer than twenty of its decisions.
 - **What is true now is never looked for in old turns.** Its missions, what runs and how things stand are in the
   prompt, fresh. So the window can be short.
 
+**All this is a layer of its own, `playing`,** in the mind's schema. A character whose world has a workspace keeps
+its conversation there; everybody else stays on `interaction`, whose settings and reading are as they were.
+
+```yaml
+  - name: playing                 # the last of `layers:`
+    window: 16000
+    rank: 0                       # that of `interaction`
+    score_threshold: 0.0
+    gather_scope: conversation
+    decode_priority: high
+    on_corrupt_turn: drop_turn
+    reasoning_turns: 8
+    reasoning_tokens: 6000
+    budget: { priority: 100 }    # no min_percent: those of all layers together are at most 100
+    summary: …                    # as `interaction` has it: every layer must have one, and no character's is used
+    groups:
+      - id: playing_conversation
+        selection: { kind: birth, window: 16000, most: 32 }
+        budget: { priority: 100 }
+```
+
+- **It is declared last,** since a layer's identity on disk is its place in the list unless the schema pins them
+  all, and **with the rank of `interaction`,** so that neither reads the other and both read the same lore.
+- **The layer is chosen as the conversation opens.** A character whose world gains or loses its workspace moves at
+  its next opening: its conversation goes on there as the next generation, with all its history.
+- **A schema without the layer leaves everyone where they were,** and so does one whose `playing` does not select
+  by `birth`, which is an error in the log.
+
 **Its thinking stays for its newest eight turns.** Zen keeps the thinking of the newest eight rounds of the
 request it is on, and none of it once the request is answered (`docs/thinking_span_projection.md` §6.3). A
-request is told by the couplings between a call and its answer. npcd makes none, so its characters carry no
-thinking from one turn to the next today. And a character that plays has no request that ends: it acts, waits
-and is woken, for as long as it lives. So for it the rule is counted in turns:
+request is told by the couplings between a call and its answer. npcd makes them on `playing` alone, so the
+characters of `interaction` carry no thinking from one turn to the next. And a character that plays has no request
+that ends: it acts, waits and is woken, for as long as it lives. So for it the rule is counted in turns:
 
 - **The newest eight turns keep their thinking,** whatever woke it between them. It wakes from a fight still
   knowing what it meant to do. A setting of the layer in the schema says how many, `reasoning_turns: 8`; a layer
   without it keeps Zen's rule.
 - **And 6,000 tokens of it at the most,** the newest first, whole turns only, since it stands in the same 16,000
-  as the conversation. Both numbers are first guesses, to be measured: Zen's rounds think about 2,000 tokens, and
-  how long a character of a tower thinks is not known.
+  as the conversation, `reasoning_tokens: 6000`. Both numbers are first guesses, to be measured: Zen's rounds
+  think about 2,000 tokens, and how long a character of a tower thinks is not known.
 - **Of eight and not of all,** as old thinking is about a world that has moved on, and what it concluded is in its
   notes.
 

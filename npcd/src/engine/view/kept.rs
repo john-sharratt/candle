@@ -33,9 +33,17 @@ struct KeptSlot {
 #[derive(Clone, Debug, Default)]
 pub struct Kept {
     slots: HashMap<String, KeptSlot>,
+    /// How often running the world has not answered for it, and why it did not last.
+    pub unanswered: Option<(u32, String)>,
 }
 
 impl Kept {
+    /// Take that the world did not answer, which `why` says.
+    pub fn not_answered(&mut self, why: String) {
+        let times = self.unanswered.take().map_or(0, |(times, _)| times);
+        self.unanswered = Some((times.saturating_add(1), why));
+    }
+
     /// The world's hash of what each spot of `slot` holds.
     pub fn have(&self, slot: &Slot) -> Vec<Option<&str>> {
         let spots = self.spots(slot);

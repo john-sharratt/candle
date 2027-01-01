@@ -179,6 +179,7 @@ impl Builder {
                     adaptive: None,
                 },
                 dials: LayerDials::default(),
+                reasoning: None,
                 // Template-less fallback summary so a plain-prompt conversation
                 // is still summarisable (the production path supplies its own
                 // tailored summary via the YAML template). Generic faithful

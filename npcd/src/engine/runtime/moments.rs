@@ -50,6 +50,12 @@ impl Runtime {
             return None;
         }
         let idle = self.idles.read().unwrap().get(&npc_id).cloned();
+        // A character of a world with a workspace sets its own missions and keeps
+        // them there, so it is neither told that nothing is asked of it nor sent
+        // to talk to whoever is about.
+        if self.has_workspace(hosted.id()) {
+            return Some(idle.unwrap_or_else(|| GO_ON.to_string()));
+        }
         if unordered {
             return Some(idle.unwrap_or_else(|| YOUR_OWN_TIME.to_string()));
         }
@@ -91,8 +97,12 @@ impl Runtime {
     /// free body is at rest until work is posted — or one whose table the body
     /// can reach to report at. Such a body is handed its missions
     /// ([`Self::assign_work`]) and has no standing task without one.
+    ///
+    /// Never in a world with a workspace (`docs/world_workspace.md` §3), which has
+    /// no table: a character there sets its own missions, and is not at rest for
+    /// want of one.
     pub(super) fn table_gives_to(&self, hosted: &Hosted, body: &str) -> bool {
-        if body.starts_with("visitor:") {
+        if body.starts_with("visitor:") || self.has_workspace(hosted.id()) {
             return false;
         }
         let (open, ordered, draws) = hosted.sim(|s| {
@@ -476,6 +486,7 @@ impl Runtime {
             &self.scheduler,
             &|id| self.world_ms(id),
             &reach,
+            !self.has_workspace(hosted.id()),
         );
         self.standing_tasks(hosted);
         // Whoever an operation called off has stood down is told, whatever
@@ -679,8 +690,11 @@ impl Runtime {
     /// its prompt, so the brief is not restated; but a Maker gone quiet at its
     /// desk had nothing at all to bring it back, and the next step — what to do
     /// now — is what it needs.
+    ///
+    /// **Nor is one whose programs run.** What they do is what it is at, and the
+    /// end of one calls it.
     pub(super) fn standing_task(&self, npc_id: u64) {
-        if self.scheduler.is_held(npc_id) {
+        if self.scheduler.is_held(npc_id) || self.has_jobs_running(npc_id) {
             return;
         }
         let world_ms = self.world_ms(npc_id);

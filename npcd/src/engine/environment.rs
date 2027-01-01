@@ -387,21 +387,27 @@ pub fn advance(
     sched: &Scheduler,
     time: &WorldTimeOf,
 ) -> Moment {
-    advance_for(hosted, bindings, sched, time, &Reach::everyone())
+    advance_for(hosted, bindings, sched, time, &Reach::everyone(), true)
 }
 
 /// [`advance`], for a world whose characters do not all run here: what is
-/// for one that runs elsewhere goes through `reach`.
+/// for one that runs elsewhere goes through `reach`. With `speaks` false
+/// neither the building nor its tower has a say, and no room is fitted with one:
+/// a world that is another program's (`docs/world_workspace.md`) has things of
+/// its own happen in it.
 pub fn advance_for(
     hosted: &Hosted,
     bindings: &Bindings,
     sched: &Scheduler,
     time: &WorldTimeOf,
     reach: &Reach,
+    speaks: bool,
 ) -> Moment {
     let moved = hosted.tick();
-    let stirred = hosted.stir();
-    let sounded = hosted.watch_tower();
+    let (stirred, sounded) = match speaks {
+        true => (hosted.stir(), hosted.watch_tower()),
+        false => (0, 0),
+    };
     let minds = minds_of(hosted, bindings);
     let told = push_minds(hosted, &minds, sched, time, reach);
     let messaged = deliver_messages(hosted, &minds, sched, time, reach);
@@ -1127,7 +1133,7 @@ mod tests {
             here: &|npc| npc != 102,
             elsewhere: &tell,
         };
-        advance_for(&h, &b, &s, &|_| 0, &reach);
+        advance_for(&h, &b, &s, &|_| 0, &reach, true);
         assert_eq!(s.inbox_depth(102), Some(0), "nothing reached it here");
         let told = elsewhere.into_inner().unwrap();
         assert_eq!(told.len(), 1, "{told:?}");
@@ -1177,7 +1183,7 @@ mod tests {
             here: &|npc| npc != 102,
             elsewhere: &tell,
         };
-        advance_for(&h, &b, &s, &|_| 0, &reach);
+        advance_for(&h, &b, &s, &|_| 0, &reach, true);
         let told = elsewhere.into_inner().unwrap();
         assert_eq!(
             told,
@@ -1258,7 +1264,7 @@ mod tests {
             here: &|_| false,
             elsewhere: &tell,
         };
-        advance_for(&h, &b, &s, &|_| 0, &reach);
+        advance_for(&h, &b, &s, &|_| 0, &reach, true);
         let mut told = elsewhere.into_inner().unwrap();
         told.sort_by_key(|t| t.0);
         assert_eq!(

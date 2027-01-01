@@ -153,6 +153,11 @@ pub async fn census(
             o.insert("runs_here".into(), json!(rt.standing.runs(c.npc_id)));
             o.insert("at_rest".into(), json!(rt.scheduler.is_resting(c.npc_id)));
             o.insert("nudge".into(), json!(rt.nudge_for(c.npc_id)));
+            // Its world refuses to say what stands before it, turn after turn,
+            // and why: null for everybody who can see.
+            let blind = rt.views.blind(c.npc_id);
+            let blind = blind.map(|(times, why)| json!({ "times": times, "why": why }));
+            o.insert("blind".into(), json!(blind));
         }
         characters.push(v);
     }

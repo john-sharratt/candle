@@ -52,10 +52,12 @@ pub(in super::super) fn apply_segments_build(
     // The glue/order decision is owned by `assemble_pieces` (the single source
     // of truth, shared with the substrate debug view).
     // The turns that go in with their reasoning, read once for the whole walk:
-    // the newest rounds of the request the slot's next turn continues.
-    let reasoning = match ctx.slot_target {
-        Some(t) => ctx.conversation.read().reasoning_turns(t.timeline),
-        None => Vec::new(),
+    // what its layer keeps of its newest turns', or, where the layer sets
+    // nothing, the newest rounds of the request the slot's next turn continues.
+    let reasoning = match (ctx.slot_target, ctx.reasoning) {
+        (Some(t), Some(kept)) => ctx.conversation.read().reasoning_within(t.timeline, kept),
+        (Some(t), None) => ctx.conversation.read().reasoning_turns(t.timeline),
+        (None, _) => Vec::new(),
     };
     let mut walker = SegmentWalker::new(ctx.conversation, reasoning);
     // A sealed turn's `/no_think` switch needs no look-up here: it is baked into

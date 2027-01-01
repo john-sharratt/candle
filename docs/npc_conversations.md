@@ -662,10 +662,9 @@ The decision is the mind's act turn, run on an ephemeral fork with
     `cooling`, which both `specs_within` and `invoke_body` share, so both
     grammars honour it. `Availability::OnThread` offers an act only when `allow`
     is set.
-- **The path budget.** `estimated_paths(specs, calls)` (`engine/tools/compile.rs`)
-  raises the per-act total to the catalog's call count (`ACTS_PER_TURN` for a
-  room, `TALK_ACTS` for a thread) under `MAX_TURN_PATHS` = 2,000,000, and a
-  budget test covers the full thread catalog at `TALK_ACTS`.
+- **The size budget.** A turn's grammar compiles to at most `MAX_TURN_NODES`
+  nodes (`engine/tools/compile.rs`), and a test covers the full thread catalog at
+  `TALK_ACTS`.
 
 | Act | In a conversation | Binding |
 |---|---|---|
@@ -682,11 +681,8 @@ The decision is the mind's act turn, run on an ephemeral fork with
   with `max_calls` = the catalog's `calls`, which is `TALK_ACTS` = 2 for a thread
   (`engine/tools/compile.rs`): a promise or a mission change, and the reply
   beside it. This is its own constant beside the main loop's `ACTS_PER_TURN` =
-  2. It is two, not three, because of the path budget: `reflect` binds the
-  whole mood library, so with the shipped mind's 116 moods and an agenda to
-  change one act is about 300 paths. Three acts admit 2.6 × 10⁷ decodes,
-  twelve times `MAX_TURN_PATHS`; two admit under 10⁵
-  (`tools::tests_grammar::a_full_thread_stays_inside_the_path_budget`).
+  6: somebody is waiting for the reply
+  (`tools::tests_grammar::a_full_thread_compiles_to_a_small_tree`).
 - **A hand-off does not end the decision.** A decision whose acts include a
   hand-off and none of `reply`, `sign_off` or `reflect` is asked again on a
   fresh fork, with what it handed off struck from the offered acts and told
@@ -1518,7 +1514,6 @@ Changed:
 
 - **Grammar.** `Catalog { mode, calls }` through `grammar_for`, `act_specs`,
   `show_within` and the cache key (§6.2). `allow` in `performable`.
-  `estimated_paths` takes a call count.
 - **Acts.**
   - `reply` binds the party whoever spoke last.
   - `sign_off` keeps membership.

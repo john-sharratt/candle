@@ -509,6 +509,7 @@ pub(super) fn load(
             layer: p.layer,
             group: p.group,
             talk: p.talk,
+            playing: p.playing,
             identities: identities.clone(),
             templates,
             // After everything is installed, so the acts and identities are in

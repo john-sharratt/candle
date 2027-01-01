@@ -13,13 +13,27 @@ use std::future::pending;
 use super::*;
 use crate::engine::workspace::calls::{Failed, State};
 use crate::engine::workspace::held::Held;
-use crate::engine::workspace::{Ended, Workspace};
+use crate::engine::workspace::{told, Ended, Workspace};
 
 /// How long one waiting call lasts.
 const A_CALL: Duration = Duration::from_secs(60);
 
 /// How long a world that does not answer is left alone, from the first time to the most.
 const AWAY: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(30));
+
+/// How long a program in front is waited for before it goes on in the background. One
+/// that `waits` is waited for as long as it runs.
+const IN_FRONT: Duration = Duration::from_secs(120);
+
+/// Why a character no longer waits for the program in front.
+enum Front {
+    /// Somebody wants it.
+    Called,
+    /// A job of its has ended.
+    Ended,
+    /// It has waited long enough.
+    Long,
+}
 
 impl Runtime {
     /// Wait until `npc` is due a turn, which the end of a job makes it. `false` when it
@@ -36,17 +50,27 @@ impl Runtime {
     }
 
     /// Wait for the program in front, and say what came of it: its end, or that somebody
-    /// wanted the character first, or that another job ended. `None` when the character
-    /// has been retired.
+    /// wanted the character first, or that another job ended, or that it goes on without
+    /// being waited for. `None` when the character has been retired.
     pub(super) async fn wait_in_front(&self, npc: u64) -> Option<String> {
-        let called = tokio::select! {
+        self.wait_in_front_for(npc, IN_FRONT).await
+    }
+
+    /// [`Self::wait_in_front`], for `most` at the most where the program does more than
+    /// wait.
+    pub(super) async fn wait_in_front_for(&self, npc: u64, most: Duration) -> Option<String> {
+        let waits = self
+            .workspaces
+            .with(npc, |held| held.front.as_ref().is_some_and(|f| f.waits));
+        let left = tokio::select! {
             alive = self.scheduler.called(npc) => {
                 if !alive {
                     return None;
                 }
-                true
+                Front::Called
             }
-            () = self.ended(npc) => false,
+            () = self.ended(npc) => Front::Ended,
+            () = tokio::time::sleep(most), if !waits => Front::Long,
         };
         let ended = self.workspaces.with(npc, |held| held.front_ended());
         let front = match ended {
@@ -54,16 +78,21 @@ impl Runtime {
             false => self.leave_front(npc),
         };
         let mut lines = Vec::new();
-        if called {
+        if matches!(left, Front::Called) {
             lines.push("You were called away from it: somebody wants you.".to_string());
         }
         if let Some(front) = front {
-            lines.push(match front.waits {
-                true => {
+            lines.push(match (front.waits, left) {
+                (true, _) => {
                     self.give_up(npc, &front.job).await;
                     format!("{} was stopped, as it only waited.", front.job)
                 }
-                false => format!("{} goes on in the background.", front.job),
+                (false, Front::Long) => format!(
+                    "{} has run for {} and goes on in the background. You are called when it ends.",
+                    front.job,
+                    told::lasting(most.as_secs())
+                ),
+                (false, _) => format!("{} goes on in the background.", front.job),
             });
         }
         lines.extend(self.take_ends(npc));

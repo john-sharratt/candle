@@ -45,6 +45,9 @@ pub struct Held {
     /// npcd began while these jobs were there, and the character has not been told: what
     /// it waited for then was lost with the call.
     pub found: bool,
+    /// Jobs whose end the character has read from the program it waited with, before the
+    /// world said that they ended.
+    pub read: Vec<String>,
 }
 
 impl Held {
@@ -54,11 +57,16 @@ impl Held {
         running.map(|j| j.job.clone()).collect()
     }
 
-    /// Take that `ended` have ended, from `now`.
+    /// Take that `ended` have ended, from `now`. One the character has read of is told
+    /// to it no more.
     pub fn end(&mut self, ended: Vec<Ended>, now: Instant) {
-        for e in ended {
-            self.jobs.retain(|j| j.job != e.job);
-            if !self.ended.iter().any(|had| had.job == e.job) {
+        for mut e in ended {
+            if let Some(at) = self.jobs.iter().position(|j| j.job == e.job) {
+                e.command = Some(self.jobs.remove(at).command);
+            }
+            if let Some(at) = self.read.iter().position(|job| *job == e.job) {
+                self.read.remove(at);
+            } else if !self.ended.iter().any(|had| had.job == e.job) {
                 self.ended.push(e);
             }
         }
@@ -69,7 +77,7 @@ impl Held {
 
     /// `started` runs `command` since `now_ms`.
     pub fn started(&mut self, started: &Started, command: &str, now_ms: u64) {
-        self.jobs.retain(|j| j.job != started.job);
+        self.gone(&started.job);
         self.jobs.push(Job {
             job: started.job.clone(),
             command: command.to_string(),
@@ -83,6 +91,7 @@ impl Held {
     pub fn gone(&mut self, job: &str) {
         self.jobs.retain(|j| j.job != job);
         self.ended.retain(|e| e.job != job);
+        self.read.retain(|read| read != job);
     }
 
     /// Take the world's list, and that `ended` have ended that were held for running.
@@ -98,6 +107,8 @@ impl Held {
         }
         self.jobs = jobs;
         self.known = true;
+        let running = self.running();
+        self.read.retain(|read| running.contains(read));
     }
 
     /// What the character is told of what has ended, with what still runs, and none of it
@@ -113,7 +124,13 @@ impl Held {
         let front = self.front.as_ref().map(|f| f.job.clone());
         if front.is_some_and(|f| ended.iter().any(|e| e.job == f)) {
             let front = self.front.take().map(|f| f.job);
-            return Some(told::ends(&ended, front.as_deref(), &self.running()));
+            let waited = ended.iter().find(|e| Some(&e.job) == front.as_ref());
+            let lines = waited.map(|w| w.lines.as_slice()).unwrap_or_default();
+            let read = |j: &&Job| j.runs() && told::told_of(lines, &j.job, Some(&j.command));
+            self.read = self.jobs.iter().filter(read).map(|j| j.job.clone()).collect();
+            let mut running = self.running();
+            running.retain(|job| !self.read.contains(job));
+            return Some(told::ends(&ended, front.as_deref(), &running));
         }
         let ends = told::ends(&ended, None, &self.running());
         Some(match found {
@@ -182,5 +199,37 @@ mod tests {
         assert!(!held.front_ended());
         held.front = Some(from_value(json!({"job": "b"})).unwrap());
         assert!(held.front_ended());
+    }
+
+    /// **An end read from the program it waited with is not told again when the world
+    /// says it later**, and one that program only named among what runs is. A job started
+    /// anew under the same name is another job.
+    #[test]
+    fn an_end_that_was_read_is_not_told_again() {
+        let now = Instant::now();
+        let waited = || {
+            let mut held = Held {
+                jobs: jobs(&["a", "b", "wait"]),
+                front: Some(from_value(json!({"job": "wait"})).unwrap()),
+                ..Held::default()
+            };
+            let lines = ["a PANIC after 4m12s", "still running: b"];
+            let wait = json!({"job": "wait", "how": "done", "lines": lines});
+            held.end(vec![from_value(wait).unwrap()], now);
+            let told = held.take_ends().unwrap();
+            assert!(told.ends_with("\nstill running: b"), "{told}");
+            held
+        };
+        let mut held = waited();
+        held.end(ended("a"), now);
+        assert_eq!((held.tell_at, held.take_ends()), (None, None));
+        held.end(ended("b"), now);
+        assert_eq!(held.take_ends().unwrap(), "b done after 0s");
+
+        let mut held = waited();
+        let again: Started = from_value(json!({"job": "a"})).unwrap();
+        held.started(&again, "a", 0);
+        held.end(ended("a"), now);
+        assert_eq!(held.take_ends().unwrap(), "a done after 0s\nstill running: b");
     }
 }

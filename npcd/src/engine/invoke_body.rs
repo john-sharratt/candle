@@ -141,8 +141,7 @@ mod tests {
 
     use super::*;
     use crate::engine::tools::{
-        estimated_paths, specs_within, Mode, ACTS_PER_TURN, CATALOG, LINE, LINE_TOKENS, LIST_MOST,
-        MAX_TURN_PATHS,
+        specs_within, Mode, ACTS_PER_TURN, CATALOG, LINE, LINE_TOKENS, LIST_MOST, MAX_TURN_NODES,
     };
 
     const TOWER: &str = "http://local/tower/bridge-console~0/command_tower";
@@ -473,19 +472,6 @@ mod tests {
     }
 
     #[test]
-    fn a_crowded_room_stays_inside_the_path_budget() {
-        let within = crowded();
-        assert!(!within.invokable.is_empty());
-        let specs = specs_within(Mode::Physical, &within);
-        let paths = estimated_paths(&specs, ACTS_PER_TURN);
-        assert!(
-            paths <= MAX_TURN_PATHS,
-            "{} addresses admit {paths} decodes over a turn, over the {MAX_TURN_PATHS} budget",
-            within.invokable.len()
-        );
-    }
-
-    #[test]
     fn a_crowded_room_compiles_to_a_small_tree_quickly() {
         let within = crowded();
         let specs = specs_within(Mode::Physical, &within);
@@ -498,7 +484,7 @@ mod tests {
             offered > 0,
             "nothing was offered, so the tree proves nothing"
         );
-        assert!(nodes < 400_000, "{nodes} nodes");
+        assert!(nodes <= MAX_TURN_NODES, "{nodes} nodes");
     }
 
     // ── the catalogue and the device agree ───────────────────────────────────

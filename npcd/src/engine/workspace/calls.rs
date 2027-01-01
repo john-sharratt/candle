@@ -77,6 +77,9 @@ pub struct Ended {
     /// The world says that this cannot wait.
     #[serde(default)]
     pub pressing: bool,
+    /// What it was started with, as npcd held it ([`super::held::Held::end`]).
+    #[serde(skip)]
+    pub command: Option<String>,
 }
 
 impl Ended {
@@ -90,6 +93,7 @@ impl Ended {
             reason: how.is_none().then(|| "It is no longer there.".into()),
             lines: Vec::new(),
             pressing: false,
+            command: None,
         }
     }
 }

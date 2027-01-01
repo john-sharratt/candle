@@ -147,6 +147,7 @@ pub fn of(n: &NpcPayload, world: &str, anchor: &str) -> OwnedPersona {
         mission: None,
         journal: None,
         channels: Vec::new(),
+        works: false,
         mode: Mode::Physical,
     }
 }

@@ -25,6 +25,9 @@ pub struct Projected {
     /// Where a character's conversations are kept: the `talk` layer's group,
     /// when the schema declares one.
     pub talk: Option<(LayerId, GroupId)>,
+    /// Where a character that plays keeps its own conversation: the `playing`
+    /// layer's group, when the schema declares one.
+    pub playing: Option<Playing>,
     /// Which members exist, so a turn pins the right ones.
     pub identities: identity::Installed,
     /// The response templates each destination's words are shaped by.
@@ -38,6 +41,39 @@ pub struct Projected {
     /// anybody is left it untouched, so a conversation written under the old
     /// prompt went on being rejoined under the new one.
     pub frame: String,
+}
+
+impl Projected {
+    /// The layer and group the conversation `persona` lives in is kept on: the
+    /// `playing` layer's for a character whose world has a workspace, and the
+    /// live one's for everybody else.
+    pub(super) fn home_of(&self, persona: &Persona<'_>) -> (LayerId, GroupId) {
+        match self.playing.filter(|_| persona.works) {
+            Some(playing) => (playing.layer, playing.group),
+            None => (self.layer, self.group),
+        }
+    }
+
+    /// The frame `persona`'s own conversation is opened under. A conversation
+    /// kept on another layer is another frame, so a character whose world gains
+    /// or loses its workspace has its next generation opened on its new layer,
+    /// continuing the last (`conversation::Minds::open_conversation`).
+    pub(super) fn frame_of(&self, persona: &Persona<'_>) -> String {
+        match self.playing.filter(|_| persona.works) {
+            Some(_) => format!("{}-{PLAYING_LAYER}", self.frame),
+            None => self.frame.clone(),
+        }
+    }
+
+    /// The name of `layer`, for the log.
+    pub(super) fn layer_name(&self, layer: LayerId) -> String {
+        let layers = &self.builder.schema().layers;
+        layers
+            .iter()
+            .find(|l| l.id == layer)
+            .map(|l| l.name.clone())
+            .unwrap_or_default()
+    }
 }
 
 /// Everything one probe turn revealed.
@@ -265,6 +301,9 @@ impl Minds {
         if let Some((_, talk)) = projected.talk {
             self.engine.mark_group_scoped(talk);
         }
+        if let Some(playing) = projected.playing {
+            self.engine.mark_group_scoped(playing.group);
+        }
     }
 
     /// The installed schema, as an `Arc` a caller may hold across an await.
@@ -278,13 +317,31 @@ impl Minds {
         self.system_prompts.pin().get(&npc_id).cloned()
     }
 
-    /// The schema this character's conversations open with, and the live group
-    /// they are written to — so what the console reads of a layer is what the
-    /// character's own projection could gather from it.
-    ///
+    /// The schema this character's conversations open with, and the group its
+    /// own is written to — so what the console reads of a layer is what the
+    /// character's own projection could gather from it. The live group while it
+    /// has no conversation open here.
     pub(super) fn as_character(&self, npc_id: u64) -> Option<(Builder, GroupId)> {
         let p = self.projected()?;
-        Some((self.scoped_for(&p.builder, npc_id), p.group))
+        let own = self
+            .resident_of(npc_id)
+            .and_then(|r| self.kept_on(self.fork_source_of(&r).timeline()))
+            .map_or(p.group, |(_, group)| group);
+        Some((self.scoped_for(&p.builder, npc_id), own))
+    }
+
+    /// The layer and group the conversation `timeline` is kept on.
+    pub(super) fn kept_on(&self, timeline: TimelineId) -> Option<(LayerId, GroupId)> {
+        self.engine.timeline_target(timeline)
+    }
+
+    /// The name of the layer the conversation `timeline` is kept on, for the
+    /// log.
+    pub(super) fn own_layer(&self, timeline: TimelineId) -> String {
+        self.projected()
+            .zip(self.kept_on(timeline))
+            .map(|(p, (layer, _))| p.layer_name(layer))
+            .unwrap_or_default()
     }
 
     /// `builder` opened to what this character may read of the layers that are

@@ -252,5 +252,6 @@ fn persona_of<'a>(s: &'a Scenario, world: &'a str, mission: &'a str) -> Persona<
         mission: None,
         journal: None,
         channels: &[],
+        works: false,
     }
 }

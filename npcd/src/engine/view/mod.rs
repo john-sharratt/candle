@@ -42,6 +42,10 @@ const WORKSPACE: &str = "workspace";
 /// the list it keeps ([`crate::engine::workspace`]), and no world is asked for it.
 pub const JOBS: &str = "http://local/workspace/jobs/list";
 
+/// How many times running a world must leave a character unanswered before it is
+/// called blind: past a restart of the world, which takes a turn or two.
+const BLIND_AFTER: u32 = 3;
+
 /// One slot of the schema's, as a world is asked to fill it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slot {
@@ -170,6 +174,7 @@ impl Views {
             from.entry(slot.from.as_str()).or_default().push(slot);
         }
         let mut unanswered: Vec<&Slot> = Vec::new();
+        let mut last_why = None;
         for (address, slots) in from {
             let asked = Instant::now();
             let answer = match local_path(address) {
@@ -205,8 +210,21 @@ impl Views {
                         "the world did not say what stands before the character: {why}"
                     );
                     unanswered.extend(slots);
+                    last_why = Some(why);
                 }
             }
+        }
+        match last_why {
+            Some(why) => now.not_answered(why),
+            None => now.unanswered = None,
+        }
+        if let Some((BLIND_AFTER, why)) = &now.unanswered {
+            tracing::error!(
+                npc = npc_id,
+                world,
+                "the character is blind: its world has not said what stands before it \
+                 {BLIND_AFTER} times running: {why}"
+            );
         }
         let stale = (!unanswered.is_empty()).then(|| {
             let oldest = unanswered
@@ -228,6 +246,15 @@ impl Views {
             .expect("kept views lock")
             .insert(key, now);
         Some(seen)
+    }
+
+    /// How often running `npc_id`'s world has not said what stands before it, and why,
+    /// once that is [`BLIND_AFTER`] times or more: what an operator is shown.
+    pub fn blind(&self, npc_id: u64) -> Option<(u32, String)> {
+        let kept = self.kept.lock().expect("kept views lock");
+        let of = kept.iter().filter(|((_, id), _)| *id == npc_id);
+        of.filter_map(|(_, k)| k.unanswered.clone())
+            .find(|(times, _)| *times >= BLIND_AFTER)
     }
 
     /// Character `npc_id` is gone.

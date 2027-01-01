@@ -176,6 +176,26 @@ async fn a_world_away_leaves_what_it_said() {
     }
 }
 
+/// **A character whose world keeps refusing it is called blind, with the reason**, and
+/// no longer once it is answered. Once or twice is no more than a restart.
+#[tokio::test]
+async fn a_character_refused_again_and_again_is_blind() {
+    let (world, base, _serving) = World::start().await;
+    let views = attached(&base);
+    for _ in 0..2 {
+        views.look(7, "w", &slots()).await.unwrap();
+    }
+    assert_eq!(views.blind(7), None);
+    views.look(7, "w", &slots()).await.unwrap();
+    let (times, why) = views.blind(7).unwrap();
+    assert_eq!(times, 3);
+    assert!(why.contains("500"), "{why}");
+    assert_eq!(views.blind(8), None, "nobody else is");
+    world.says(json!({}));
+    views.look(7, "w", &slots()).await.unwrap();
+    assert_eq!(views.blind(7), None);
+}
+
 /// A world that never answers is away once it has had its time.
 #[tokio::test]
 async fn a_silent_world_is_away() {

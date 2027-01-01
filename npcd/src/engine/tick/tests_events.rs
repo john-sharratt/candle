@@ -522,6 +522,21 @@ pub(super) mod tests {
         assert!(s.is_due(1, 1), "an arrival during a decode lost its wake");
     }
 
+    /// **A wake goes on while the next turn is due at once**, as it is after an
+    /// act that answered, and is over once the character waits.
+    #[test]
+    fn a_wake_goes_on_until_the_character_waits() {
+        let s = sched();
+        s.wake(1, 0, 0);
+        s.deliver(1, 0, Salience::NORMAL, say("something to answer"));
+        s.tick(1, 0, 0, |_, _| vec!["speak — yes".to_string()])
+            .expect("it ticked");
+        assert!(!s.goes_on(1), "it was left unscheduled");
+        s.think_again(1);
+        assert!(s.goes_on(1), "its act answered");
+        assert!(!s.goes_on(2), "nobody is there");
+    }
+
     /// **An act that answered brings the character straight back.**
     ///
     /// What a board says exists in that act's outcome and nowhere else —

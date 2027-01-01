@@ -15,7 +15,11 @@ pub fn fmt_selection(rule: &SelectionRule) -> String {
             historical_top_k,
             lineage_base,
         } => format!("recent {recent} + top {historical_top_k}, lineage from {lineage_base}"),
-        SelectionRule::Birth { window } => format!("by birth, window {window}"),
+        SelectionRule::Birth { window, most: None } => format!("by birth, window {window}"),
+        SelectionRule::Birth {
+            window,
+            most: Some(most),
+        } => format!("by birth, window {window}, at most {most}"),
         SelectionRule::WorkingSet { share } => match share {
             WorkingSetShare::Readings => "working set (readings)".to_string(),
             WorkingSetShare::Folders => "working set (folders)".to_string(),
@@ -57,8 +61,18 @@ mod tests {
             "recent 16 + top 8, lineage from 1000"
         );
         assert_eq!(
-            fmt_selection(&SelectionRule::Birth { window: 73_728 }),
+            fmt_selection(&SelectionRule::Birth {
+                window: 73_728,
+                most: None
+            }),
             "by birth, window 73728"
+        );
+        assert_eq!(
+            fmt_selection(&SelectionRule::Birth {
+                window: 16_000,
+                most: Some(32)
+            }),
+            "by birth, window 16000, at most 32"
         );
         assert_eq!(
             fmt_selection(&SelectionRule::WorkingSet {

@@ -67,12 +67,27 @@ pub fn end(e: &Ended) -> String {
     unmarked(&s)
 }
 
-/// What the character is told of `ended`, with what still runs. The end of a job
-/// whose name stands in what `front`, the one it waited for, printed is not told again.
+/// Whether `lines`, printed by a program that waited for others, tell how `job` ended,
+/// which was started with `command`: one of them begins with either, and then says how,
+/// as `count PANIC after 4m12s` does. A line that only names it, among what still runs,
+/// does not.
+pub fn told_of(lines: &[String], job: &str, command: Option<&str>) -> bool {
+    lines.iter().any(|line| {
+        [How::Done, How::Panic, How::Error, How::Stopped]
+            .into_iter()
+            .filter_map(|h| line.split_once(&format!(" {} after ", how(h))))
+            .map(|(who, _)| who.trim())
+            // A command may have been typed with more before it than its world keeps.
+            .any(|who| who == job || !who.is_empty() && command.is_some_and(|c| c.ends_with(who)))
+    })
+}
+
+/// What the character is told of `ended`, with what still runs. The end of a job that
+/// `front`, the one it waited for, has told of is not told again.
 pub fn ends(ended: &[Ended], front: Option<&str>, running: &[String]) -> String {
     let waited = ended.iter().find(|e| Some(e.job.as_str()) == front);
     let told = |e: &&Ended| {
-        waited.is_none_or(|w| w.job == e.job || !w.lines.iter().any(|l| l.contains(&e.job)))
+        waited.is_none_or(|w| w.job == e.job || !told_of(&w.lines, &e.job, e.command.as_deref()))
     };
     let mut parts: Vec<String> = ended.iter().filter(told).map(end).collect();
     if !running.is_empty() {
@@ -138,6 +153,7 @@ mod tests {
             reason: None,
             lines: lines.iter().map(|l| l.to_string()).collect(),
             pressing: false,
+            command: None,
         }
     }
 
@@ -168,6 +184,23 @@ mod tests {
             told,
             "sort done after 4m12s\nwait done after 4m12s\n  count PANIC after 4m12s"
         );
+    }
+
+    /// An end is known by its job's name or by what the job was started with, and a job
+    /// that is only named among what still runs has not been told of.
+    #[test]
+    fn an_end_is_told_of_by_name_or_command_and_not_by_a_mention() {
+        let lines = [
+            "tools/count.py --shelf 4 PANIC after 4m12s".to_string(),
+            "  the shelf is gone".to_string(),
+            "still running: tools/sort.py, watch".to_string(),
+        ];
+        let told = |job: &str, command: &str| told_of(&lines, job, Some(command));
+        assert!(told("count-2", "tools/count.py --shelf 4"));
+        assert!(told("count-2", "run tools/count.py --shelf 4"));
+        assert!(!told("count", "tools/count.py --shelf 5"));
+        assert!(!told("sort", "tools/sort.py"));
+        assert!(!told_of(&lines, "watch", None));
     }
 
     /// **Nothing a job printed can close the answer it stands in or open a turn.**

@@ -67,6 +67,12 @@ pub const NO_MISSION: &str = "Nothing has been asked of you, and you are on your
 pub const YOUR_OWN_TIME: &str = "Nobody gives you orders, and nothing is waiting on you. Your \
                                  time is your own, to spend however you choose.";
 
+/// The idle wake for a character of a world with a workspace
+/// (`docs/world_workspace.md`) whose personality has no idle thought of its own:
+/// what it is at stands in its world's own view, which this sends it back to.
+pub const GO_ON: &str = "Nothing new has reached you for a while. Look at how things stand, and go \
+                         on with what you are at.";
+
 /// What a character reads at the head of a turn while `request`, which
 /// `party` made of it on the phone, is still to be done and told — with
 /// `table`, for a character that gives orders, what the order table holds of

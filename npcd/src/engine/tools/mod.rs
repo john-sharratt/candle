@@ -11,7 +11,7 @@
 //!
 //! - `act_tools`: speech, attention and movement acts, pitched by who hears them.
 //! - `choices`: the closed sets a call's arguments are chosen from.
-//! - `compile`: the grammar a turn is decoded under, and its path budget.
+//! - `compile`: the grammar a turn is decoded under, and its size.
 //! - `lists`: an act's list argument — a mission's steps — held, published and read.
 //! - `offers`: the fields a chosen value brings, and the live sets the world offers.
 //! - `show`: which acts a turn's prompt describes.

@@ -9,6 +9,7 @@
 //! reports that the slot does not yet hold its segments.
 
 use super::*;
+use crate::projection::ReasoningKept;
 
 /// Borrowed scheduler state the assembler needs in order to run.
 ///
@@ -21,6 +22,11 @@ pub(in super::super) struct ApplyContext<'a> {
     pub(in super::super) model: &'a mut Box<dyn ManagedBatchedModel + Send>,
     pub(in super::super) conversation: &'a Conversation,
     pub(in super::super) slot_target: Option<ProjectionTarget>,
+    /// How much of its own thinking the slot's layer keeps in view
+    /// ([`LayerSchema::reasoning`]); `None`, the rounds of its open request.
+    ///
+    /// [`LayerSchema::reasoning`]: crate::projection::LayerSchema::reasoning
+    pub(in super::super) reasoning: Option<ReasoningKept>,
     pub(in super::super) parent_id: SequenceId,
     pub(in super::super) chunk_size: usize,
     pub(in super::super) max_prefill_pass_tokens: usize,

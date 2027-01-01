@@ -491,6 +491,15 @@ share with reasoning. Eight rounds hold a plan across a typical read-then-edit
 stretch at about 2K tokens of thinking a round — ~16K in all, inside the
 dialogue's 60% of the room (`docs/hit_driven_projection.md` §7.2).
 
+**A layer may count turns instead.** A conversation with no request that ends —
+a character that acts, waits and is woken for as long as it lives
+(`docs/keeper_in_the_game.md` §6) — has a layer that declares `reasoning_turns`
+and `reasoning_tokens`: the newest so many turns keep their thinking, whatever
+couples them, newest first and whole turns only, until the next would pass the
+tokens (`Substrate::reasoning_within`). The two are declared together or not at
+all. A layer that declares neither, which is every one of zend's, keeps the
+request's rule above.
+
 **Measured, 2026-11-18.** The rule this replaced kept one turn: the newest
 sealed turn of the slot's timeline. A 27-round worker loop
 (`yenbot-employee-lifecycle/anonymous-demo-mode`) lost each round's plan two
@@ -958,8 +967,9 @@ match: the page boundary and the `KvSpan` are the same grid position, from 8.1.
 ### 8.6 The projection rule
 
 In the segment walk, a `SealedKind::Turn` injects whole when it is on the slot's
-own target timeline and among `Substrate::reasoning_turns` of it (§6.3), read
-once per walk; it is windowed otherwise (`projection_assembler::keeps_reasoning`).
+own target timeline and among `Substrate::reasoning_turns` of it, or
+`reasoning_within` for a layer that counts turns (§6.3), read once per walk; it
+is windowed otherwise (`projection_assembler::keeps_reasoning`).
 
 **By turn index, not by position in the piece list.** Groups emit in score order
 with the highest last (`scheduler/projection_assembler/inject.rs`), so a tool-scope or repo_map group can

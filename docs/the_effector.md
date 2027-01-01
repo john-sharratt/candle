@@ -63,14 +63,13 @@ verb, forever:
 4. A handler in `engine/enact/`.
 5. Its share of the compiled turn grammar.
 
-The fifth cost is the wall. The turn grammar is the reachable catalogue expanded to
-`ACTS_PER_TURN = 2`, budgeted against `MAX_TURN_PATHS = 2_000_000` (both in
-`engine/tools/compile.rs`). Because the tree is the catalogue *squared*, the paths per
-act are what it is made of, and every enumerated argument multiplies them: measured
-on the shipped catalogue in a busy room, about 360 paths an act, so four acts would
-be 1.7 × 10¹⁰ paths — a compile that allocated about 390 MB a second without bound
-and took the machine down twice. Two acts is about 130,000, which compiles in
-milliseconds. A world that grows by a verb with an enumerated argument per machine
+The fifth cost was the wall when this was written. The turn grammar is the reachable
+catalogue once for each call a turn may make, and lowered path by path it grew as a
+power of that number: a compile of four calls allocated about 390 MB a second without
+bound and took the machine down twice. The compiler now lowers a shared node once
+(`stencil_tree.md`), so six calls (`ACTS_PER_TURN`) cost three times what two do, under
+`MAX_TURN_NODES` (both in `engine/tools/compile.rs`). The size of the catalogue itself is
+still paid for. A world that grows by a verb with an enumerated argument per machine
 therefore grows the grammar of every turn that can reach it. The surface is not just expensive to grow; it is *shaped* to stay
 small.
 
@@ -1097,8 +1096,8 @@ as acts became routes every sim-derived `Within` field (`operable`, `readable`, 
 grammar cache key with them. **Replaced design.** The acts stayed compiled (§14), so those
 fields stay, and `Within` gained `invokable` (the address set, §11), `at_lift`,
 `lift_here`, `floors` and `away_from_home` (`Within` in
-`npcd/src/engine/tools/within_tools.rs`). The wall is held by `ACTS_PER_TURN` = 2 and
-`MAX_TURN_PATHS` (§1), by the per-address body being one shared shape per distinct act
+`npcd/src/engine/tools/within_tools.rs`). The wall is held by shared nodes and
+`MAX_TURN_NODES` (§1), by the per-address body being one shared shape per distinct act
 (§11), and by the cache hitting because `Within` is a room fact shared across the cast.
 
 ## 16. Decisions made, and questions open

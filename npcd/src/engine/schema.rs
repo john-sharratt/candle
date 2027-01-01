@@ -58,6 +58,11 @@ pub struct Projection {
     /// `None` for a schema that declares none, whose characters hold no
     /// conversations.
     pub talk: Option<(LayerId, GroupId)>,
+    /// Where a character that plays keeps its own conversation
+    /// (`docs/keeper_in_the_game.md` §6): the layer named [`PLAYING_LAYER`].
+    /// `None` for a schema that declares none, whose characters all live on
+    /// the live layer.
+    pub playing: Option<Playing>,
     /// The system-prompt prelude the schema declares, ChatML-wrapped by the
     /// model builder and handed to every conversation.
     pub prelude: String,
@@ -65,6 +70,18 @@ pub struct Projection {
 
 /// The layer a character's conversations are kept on.
 pub const TALK_LAYER: &str = "talk";
+
+/// The layer a character of a world with a workspace lives on.
+pub const PLAYING_LAYER: &str = "playing";
+
+/// The [`PLAYING_LAYER`]'s target, and the tokens its conversation opens a wake
+/// with (`kind: birth`, `window`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Playing {
+    pub layer: LayerId,
+    pub group: GroupId,
+    pub window: usize,
+}
 
 /// Build the projection from the mind's `projection.yaml`.
 ///
@@ -121,6 +138,7 @@ pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
             "projection.yaml declares no `{TALK_LAYER}` layer — no character holds a conversation"
         );
     }
+    let playing = playing_target(&builder);
     let prelude = prelude(&builder);
     let faults = boundary_faults(&builder);
     if !faults.is_empty() {
@@ -143,8 +161,33 @@ pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
         layer,
         group,
         talk,
+        playing,
         prelude,
     })
+}
+
+/// The [`PLAYING_LAYER`] layer's group that selects by birth. A layer of that
+/// name with no such group is an error in the log and no target: its characters
+/// would open on a layer whose turns npcd cannot keep as wakes.
+fn playing_target(builder: &Builder) -> Option<Playing> {
+    use candle_conversation::projection::SelectionRule;
+    let layers = &builder.schema().layers;
+    let layer = layers.iter().find(|l| l.name == PLAYING_LAYER)?;
+    let target = layer.groups.iter().find_map(|g| match g.selection {
+        SelectionRule::Birth { window, .. } => Some(Playing {
+            layer: layer.id,
+            group: g.id,
+            window,
+        }),
+        _ => None,
+    });
+    if target.is_none() {
+        tracing::error!(
+            "projection.yaml's `{PLAYING_LAYER}` layer has no group of `kind: birth` — the \
+             characters that play live on the live layer"
+        );
+    }
+    target
 }
 
 /// The conversations' `(layer, group)`: the [`TALK_LAYER`] layer's group that

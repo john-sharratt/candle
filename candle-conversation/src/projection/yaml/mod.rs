@@ -37,7 +37,8 @@ use super::policy::{PolicyConfig, PolicyPreset, SelectionPolicy};
 use super::project::OptionalState;
 use super::schema::{
     Budget, CompressionPrompt, Content, CorruptTurnPolicy, DecodePriority, Draws, GatherScope,
-    GroupSchema, LayerDials, LayerSchema, LayerSummary, RangeFill, Recency, ReservedRange, Schema,
+    GroupSchema, LayerDials, LayerSchema, LayerSummary, RangeFill, ReasoningKept, Recency,
+    ReservedRange, Schema,
     SectionCollection, SectionSchema, SectionTree, SelectionDefault, SelectionRule,
     SystemPromptItem, SystemPromptSchema, TreeCollection, TreeDim, TreeNode, TreeOption,
     TreeVariant, TurnSummary, WorkingSetShare, LINEAGE_BASE, MAX_KV_LEVEL, MEMBER_KV_LEVEL,

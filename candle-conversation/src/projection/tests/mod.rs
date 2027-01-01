@@ -42,7 +42,9 @@ use super::pins::Pin;
 use super::project::{
     OptionalState, ProjectionMode, ProjectionTarget, SelectionState, TOOL_ROUND_SELECTOR,
 };
-use super::schema::{Content, CorruptTurnPolicy, DecodePriority, GatherScope, SelectionRule};
+use super::schema::{
+    Content, CorruptTurnPolicy, DecodePriority, GatherScope, ReasoningKept, SelectionRule,
+};
 use crate::files::{FileRecord, FilesSet, MandatoryFiles, SectionKey};
 use crate::substrate::ContentResolver;
 use crate::summary_tree::exchange::{exchanges, over_normals};

@@ -22,7 +22,8 @@
 ///                   ├─ Single               → 1 highest-scored above threshold
 ///                   ├─ Named { selector }   → the one member named by a runtime selector
 ///                   ├─ Offered { selector, k } → k highest-scored of the members a selector names
-///                   └─ Sequence         → recent-N (inviolate) + top-K historical
+///                   ├─ Sequence         → recent-N (inviolate) + top-K historical
+///                   └─ Birth { window, most } → the newest exchanges that fit, at most `most`
 /// ```
 ///
 /// All rules **emit in insertion order** regardless of selection order
@@ -105,7 +106,11 @@ pub enum SelectionRule {
     /// and none shed for the budget. Past exchanges are sealed and the window
     /// is fixed, so every boundary of a request holds the same ones; between
     /// requests the oldest drop out of the far end.
-    Birth { window: usize },
+    ///
+    /// `most` caps the exchanges, the current one counted: a conversation of
+    /// many short exchanges keeps its newest `most` of them, however much of
+    /// the window they leave. `None`: the window alone bounds them.
+    Birth { window: usize, most: Option<usize> },
 
     /// A turn group of whole ingest conversations sized by the projection
     /// target's working set (`docs/zend_working_set.md` §4.4): the target's

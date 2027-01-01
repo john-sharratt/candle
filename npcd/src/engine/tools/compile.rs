@@ -1,11 +1,10 @@
 //! Compiles the act catalogue into the constrained grammar a turn is decoded
-//! under, and bounds how many decodes that grammar admits.
+//! under, and bounds how large that grammar may be.
 //!
 //! Each act becomes a spec the decoder is forced through, so a required parameter
-//! is unskippable rather than merely requested. The number of acts a turn may
-//! contain sets the size of the grammar exponentially, so `estimated_paths` counts
-//! the decodes a turn admits, and a catalogue change that would exhaust memory
-//! fails a test instead. String arguments are bounded in tokens, so a runaway value
+//! is unskippable rather than merely requested. Every act a turn may contain adds
+//! the whole catalogue to the grammar once more, so a catalogue change that makes
+//! it too large fails a test. String arguments are bounded in tokens, so a runaway value
 //! closes inside the turn with its call. Parameter types the grammar cannot bound
 //! are refused by the tests rather than compiled.
 
@@ -18,33 +17,21 @@ use super::*;
 /// removes is the unbounded loop a model can sit in, which is the same runaway
 /// the reasoning block had in a different costume.
 ///
-/// Two, because the catalog's own guidance is that acts may be combined when
-/// they "genuinely go together" — turning as you speak, moving as you signal —
-/// and both of those examples are pairs. Beyond a pair a character is no longer
-/// acting in a moment, it is narrating a plan; the turn comes round again in
-/// half a second.
+/// Six, so that what a character has decided is done at once: what it knows it
+/// wants — two programs stopped, three started, one to wait with — would
+/// otherwise cost it a turn, and the thinking of one, for every pair.
 ///
-/// **It is also the exponent on the decodes a turn admits, which is what fixed
-/// the number.** A turn admitting `p` paths per act admits `p^ACTS_PER_TURN`.
-/// Measured on the shipped catalog in a busy room: `p` is about 360, so four acts
-/// is 1.7 × 10¹⁰ paths — a compile that allocated ~390 MB a second without bound
-/// and took the machine down twice. Two acts is about 130,000, which compiles in
-/// milliseconds.
-///
-/// [`tests::a_full_room_stays_inside_the_path_budget`] holds the whole product
-/// under [`MAX_TURN_PATHS`], so a future act with two enumerated arguments fails
-/// a test rather than a machine.
-pub const ACTS_PER_TURN: usize = 2;
+/// Each call is a level of the grammar, and a level's nodes are shared by every
+/// way into it, so a call more adds one catalog's nodes to the tree and
+/// multiplies nothing (`docs/stencil_tree.md`). [`MAX_TURN_NODES`] bounds the
+/// whole.
+pub const ACTS_PER_TURN: usize = 6;
 
 /// How many acts a conversation's decision may contain
 /// (`docs/npc_conversations.md` §6.2): a promise or a mission change, and the
 /// reply beside it.
 ///
-/// **Two, for the same reason as the main loop's.** The thread's catalog is
-/// small, but `reflect` binds the whole mood library: with the shipped mind's
-/// hundred and sixteen moods and an agenda to change, one act is about three
-/// hundred paths, so three acts admitted 2.6 × 10⁷ decodes — over
-/// [`MAX_TURN_PATHS`] twelve times — and two admit under 10⁵.
+/// Two: what it takes on and what it says. Somebody is waiting for the second.
 pub const TALK_ACTS: usize = 2;
 
 /// The most tokens one argument of an act may run to before the grammar closes
@@ -327,70 +314,12 @@ pub(super) fn pick_of(tool: &str, param: &str) -> Pick {
     }
 }
 
-/// How many distinct decodes a turn's grammar admits, near enough to budget it.
+/// The most nodes a turn's grammar may compile to, in the widest room there is.
 ///
-/// **A budget on what the grammar means, not on what the compile costs.** The
-/// compile memoises on `(spec node, left context)`, and a choice's successors
-/// are shared, so the lowered tree grows with the number of *distinct* nodes —
-/// which [`invoke_body`]'s tests hold separately. The path count is the larger
-/// number: every combination of arguments the grammar admits, which is what a
-/// change to the catalog multiplies. A catalog that keeps it inside
-/// [`MAX_TURN_PATHS`] keeps the tree small whatever the sharing does, and an act
-/// with three enumerated arguments is still the thing this catches first.
-///
-/// A parameter contributes its enum's width, or 1 when it is free text (one
-/// path, whatever the model writes). An *optional* parameter contributes
-/// `1 + width`, because absent is a path of its own. A parameter whose values
-/// bring fields of their own ([`StencilParam::shapes`]) contributes the *sum*
-/// over its values of those fields' paths — each value is one shape, not a
-/// factor.
-///
-/// This is not theoretical. Nine all-string acts gave about eight paths an act —
-/// four thousand over a turn, and instant. Adding one act with three enumerated
-/// arguments took it to six hundred an act, which is 10¹¹ over a turn: the
-/// compile allocated about 390 MB a second, without bound, and took the machine
-/// down twice before the cause was understood.
-///
-/// `calls` is how many acts the turn's loop admits: [`ACTS_PER_TURN`] for the
-/// main loop, [`TALK_ACTS`] for a conversation's decision.
-pub fn estimated_paths(specs: &[ToolSpec], calls: usize) -> u128 {
-    let per_act: u128 = specs.iter().map(|t| paths_of(&t.params)).sum();
-    per_act.saturating_pow(calls as u32)
-}
-
-/// The paths through a list of sibling parameters: the product of each one's.
-pub(super) fn paths_of(params: &[StencilParam]) -> u128 {
-    params
-        .iter()
-        .fold(1u128, |acc, p| acc.saturating_mul(param_paths(p)))
-}
-
-/// The paths through one parameter, absent included when it is optional.
-pub(super) fn param_paths(p: &StencilParam) -> u128 {
-    let choices = if !p.shapes.is_empty() {
-        p.shapes
-            .iter()
-            .map(|(_, fields)| paths_of(fields))
-            .fold(0u128, u128::saturating_add)
-    } else if let Some(fields) = &p.properties {
-        paths_of(fields)
-    } else {
-        p.enum_values.as_ref().map_or(1, |v| v.len() as u128)
-    };
-    if p.required {
-        choices
-    } else {
-        choices.saturating_add(1)
-    }
-}
-
-/// The most paths a turn's grammar may admit before it is refused.
-///
-/// Sized from what is known to work rather than from a theory: the shipped
-/// catalog in a busy room compiles in milliseconds well under this, and the
-/// runaway was eight orders of magnitude above it. A tree at this bound is a few
-/// hundred thousand nodes — large, and finite.
-pub const MAX_TURN_PATHS: u128 = 2_000_000;
+/// A grammar is compiled for every room and company a character is found in, and
+/// kept, so its size is paid many times over. The tests hold the catalog to it: a
+/// busy room is 4,148 nodes at six calls, 691 of them for each call.
+pub const MAX_TURN_NODES: usize = 10_000;
 
 /// This catalog's type names, as the stencil's types.
 ///

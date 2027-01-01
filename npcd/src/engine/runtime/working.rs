@@ -18,6 +18,11 @@ const MOST_LINES: u64 = 200;
 /// How long a character whose world is away waits before it tries again.
 const AWAY_FOR_MS: u64 = 10_000;
 
+/// What is added to the answer of a program that was to be waited for and was not
+/// ([`Runtime::behind`]).
+pub(super) const NOT_LAST: &str =
+    " You do not wait for it: only the last call of a turn is waited for.";
+
 /// What the slot of a program's answer holds until it ends.
 const WAITING: &str = "It runs, and you wait for it.";
 
@@ -47,6 +52,25 @@ impl Runtime {
                 running: held.running(),
                 known: held.jobs.iter().map(|j| j.job.clone()).collect(),
             })
+        })
+    }
+
+    /// Whether a program of `npc`'s runs, as its world last said.
+    pub(super) fn has_jobs_running(&self, npc: u64) -> bool {
+        self.workspaces
+            .with(npc, |held| held.working && !held.running().is_empty())
+    }
+
+    /// `act` as it is made where more calls of its turn follow: a program to be waited
+    /// for is started in the background, since those calls are made at once. `None` for
+    /// an act that is made as it was written.
+    pub(super) fn behind(&self, npc: u64, act: &Act, follows: bool) -> Option<Act> {
+        let background = act.args.get("background").and_then(Value::as_bool);
+        let fronts = act.tool == "run" && background != Some(true);
+        (follows && fronts && self.is_working(npc)).then(|| {
+            let mut act = act.clone();
+            act.args.insert("background".into(), Value::Bool(true));
+            act
         })
     }
 

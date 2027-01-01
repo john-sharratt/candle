@@ -73,6 +73,86 @@ pub(super) fn the_hits_block_parses_and_is_validated() {
     assert!(unknown.is_err(), "a misspelt hits key must not be ignored");
 }
 
+/// A layer's own thinking setting parses whole or is refused, and a layer that
+/// names none has none: the request's rounds are its rule.
+#[test]
+pub(super) fn a_layer_says_how_much_thinking_it_keeps_or_nothing() {
+    let quiet = Builder::from_yaml(SIMPLE_YAML).unwrap();
+    assert!(quiet.schema().layers.iter().all(|l| l.reasoning.is_none()));
+
+    let with = |keys: &str| {
+        Builder::from_yaml(&SIMPLE_YAML.replacen(
+            "  - name: dialogue\n",
+            &format!("  - name: dialogue\n{keys}"),
+            1,
+        ))
+    };
+    let set = with("    reasoning_turns: 8\n    reasoning_tokens: 6000\n").unwrap();
+    let kept = |name: &str| {
+        let layers = &set.schema().layers;
+        layers.iter().find(|l| l.name == name).unwrap().reasoning
+    };
+    assert_eq!(
+        kept("dialogue"),
+        Some(ReasoningKept {
+            turns: 8,
+            tokens: 6000
+        })
+    );
+    assert_eq!(kept("ground"), None, "its neighbour's is its own");
+
+    for bad in [
+        "    reasoning_turns: 8\n",
+        "    reasoning_tokens: 6000\n",
+        "    reasoning_turns: 0\n    reasoning_tokens: 6000\n",
+        "    reasoning_turns: 8\n    reasoning_tokens: 0\n",
+    ] {
+        let err = with(bad).err().unwrap();
+        assert!(
+            matches!(err, ConstructionError::InvalidPolicy { .. }),
+            "{bad}: {err}"
+        );
+    }
+}
+
+/// `kind: birth` takes its window and, if it names one, its most exchanges; a
+/// most of none is refused, as a missing window is.
+#[test]
+pub(super) fn a_birth_selection_parses_its_window_and_its_most() {
+    const RULE: &str =
+        "          kind: conversation\n          recent: 4\n          historical_top_k: 8\n";
+    assert!(SIMPLE_YAML.contains(RULE), "the fixture's rule");
+    let with = |rule: &str| {
+        Builder::from_yaml(&SIMPLE_YAML.replacen(RULE, rule, 1)).map(|b| {
+            let group = b.id_for_group("conversation").unwrap();
+            b.group(group).unwrap().selection.clone()
+        })
+    };
+    assert_eq!(
+        with("          kind: birth\n          window: 16000\n").unwrap(),
+        SelectionRule::Birth {
+            window: 16_000,
+            most: None
+        }
+    );
+    assert_eq!(
+        with("          kind: birth\n          window: 16000\n          most: 32\n").unwrap(),
+        SelectionRule::Birth {
+            window: 16_000,
+            most: Some(32)
+        }
+    );
+    for bad in [
+        "          kind: birth\n          window: 16000\n          most: 0\n",
+        "          kind: birth\n          most: 32\n",
+    ] {
+        assert!(
+            matches!(with(bad), Err(ConstructionError::InvalidPolicy { .. })),
+            "{bad}"
+        );
+    }
+}
+
 /// An item flagged `pin: true` is pinned and an unflagged one is not; flags
 /// with no `pin_tokens` to hold them are refused.
 #[test]

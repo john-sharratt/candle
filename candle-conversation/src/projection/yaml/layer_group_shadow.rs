@@ -81,6 +81,14 @@ pub(super) struct YamlLayer {
     /// Omitted → its declaration index.
     #[serde(default)]
     pub(super) rank: Option<i32>,
+    /// The newest turns whose thinking a projection of this layer's
+    /// conversations carries — see [`LayerSchema::reasoning`].
+    #[serde(default)]
+    pub(super) reasoning_turns: Option<usize>,
+    /// The thinking tokens those turns may hold together; with
+    /// `reasoning_turns` only.
+    #[serde(default)]
+    pub(super) reasoning_tokens: Option<u32>,
 }
 
 #[derive(Deserialize, Default, Clone, Copy)]
@@ -256,6 +264,10 @@ pub(super) struct YamlSelection {
     /// `kind: birth` only — the tokens of past exchanges a request opens with.
     #[serde(default)]
     pub(super) window: Option<usize>,
+    /// `kind: birth` only — the most exchanges a request opens with, its own
+    /// counted; the window alone bounds them when absent.
+    #[serde(default)]
+    pub(super) most: Option<usize>,
     /// `kind: conversation` only — the score an inherited lineage turn is
     /// never ranked below; [`LINEAGE_BASE`] when absent.
     #[serde(default)]

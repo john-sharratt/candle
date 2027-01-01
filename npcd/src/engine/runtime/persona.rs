@@ -100,6 +100,9 @@ pub struct OwnedPersona {
     /// The channels the character is on — see [`Persona::channels`]. Filled
     /// in by the runtime from the world's threads.
     pub channels: Vec<ChannelSection>,
+    /// Whether its world has a workspace — see [`Persona::works`]. Filled in
+    /// by the runtime, which follows the worlds' files.
+    pub works: bool,
     pub mode: Mode,
 }
 
@@ -133,6 +136,7 @@ impl OwnedPersona {
             mission: self.mission.as_ref(),
             journal: self.journal.as_ref(),
             channels: &self.channels,
+            works: self.works,
         }
     }
 }

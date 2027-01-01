@@ -907,7 +907,8 @@ the dialogue is stated in requests, not in boundaries:
   tokens. At a request's start it holds the newest pieces that fit, in birth
   order; older pieces have dropped out of the far end. For the dialogue the
   inherited lineage is its floor, ahead of the window, and never drops (as
-  `select_conversation` keeps it today).
+  `select_conversation` keeps it today). A `birth` selection may bound the
+  exchanges too (`most`): the window then ends at whichever comes first.
 - **During a request nothing leaves and nothing moves.** New pieces — the
   request's turns as they seal, the journal's new entries — are appended after
   the newest at the next positions. No turn is shed, no round is re-chosen by

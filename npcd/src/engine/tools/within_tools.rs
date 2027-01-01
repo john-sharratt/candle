@@ -116,9 +116,10 @@ pub struct Within {
     /// everything else here: a character cannot get stuck emitting an act it
     /// has no way to say. Nearly always empty.
     pub cooling: Vec<String>,
-    /// The only acts a conversation's turn may take (`docs/npc_conversations.md`
-    /// §6.2), set by [`crate::engine::talk::within`]; `None` for the main loop,
-    /// which the room alone bounds. Emptying the world's sets is not enough to
+    /// The only acts a turn may take: a conversation's (`docs/npc_conversations.md`
+    /// §6.2), set by [`crate::engine::talk::within`], and those of a character whose
+    /// world has a workspace (`docs/world_workspace.md` §3). `None` for every other
+    /// turn of the main loop, which the room alone bounds. Emptying the world's sets is not enough to
     /// keep a thread's turn off the room: `sleep`, `read`, `invite` and the
     /// rest need none of them.
     pub allow: Option<Vec<String>>,

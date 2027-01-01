@@ -110,6 +110,10 @@ pub struct Persona<'a> {
     /// `channels` sections against it, which is also what hides
     /// `channels_none`.
     pub channels: &'a [ChannelSection],
+    /// Whether its world has a workspace (`docs/world_workspace.md`): its
+    /// conversation is then kept as one that plays
+    /// ([`crate::engine::schema::Playing`]). Never rendered.
+    pub works: bool,
 }
 
 /// Who this particular character is, as one block.
@@ -771,6 +775,7 @@ mod tests {
             mission: None,
             journal: None,
             channels: &[],
+            works: false,
         }
     }
 

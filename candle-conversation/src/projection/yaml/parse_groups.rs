@@ -347,8 +347,13 @@ pub(super) fn parse_selection(
                 lineage_base,
             })
         }
-        "birth" => match ys.window {
-            Some(window) if window > 0 => Ok(SelectionRule::Birth { window }),
+        "birth" => match (ys.window, ys.most) {
+            (_, Some(0)) => Err(ConstructionError::InvalidPolicy {
+                name: name.to_string(),
+                reason: "a birth selection's most counts the current exchange: at least 1"
+                    .to_string(),
+            }),
+            (Some(window), most) if window > 0 => Ok(SelectionRule::Birth { window, most }),
             _ => Err(ConstructionError::InvalidPolicy {
                 name: name.to_string(),
                 reason: "a birth selection needs a window of at least one token".to_string(),
@@ -374,6 +379,25 @@ pub(super) fn parse_selection(
             Ok(SelectionRule::WorkingSet { share })
         }
         other => Err(ConstructionError::UnknownSelectionKind(other.to_string())),
+    }
+}
+
+/// A layer's [`ReasoningKept`]: both settings, each at least one, or neither.
+pub(super) fn parse_reasoning(
+    name: &str,
+    turns: Option<usize>,
+    tokens: Option<u32>,
+) -> Result<Option<ReasoningKept>, ConstructionError> {
+    match (turns, tokens) {
+        (None, None) => Ok(None),
+        (Some(turns), Some(tokens)) if turns > 0 && tokens > 0 => {
+            Ok(Some(ReasoningKept { turns, tokens }))
+        }
+        _ => Err(ConstructionError::InvalidPolicy {
+            name: name.to_string(),
+            reason: "reasoning_turns and reasoning_tokens are set together, each at least 1"
+                .to_string(),
+        }),
     }
 }
 

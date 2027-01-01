@@ -278,13 +278,6 @@ impl Scheduler {
         if let Some(band) = self.slot_bands.get(&slot) {
             return Some(*band);
         }
-        let target = self.slot_targets.get(&slot)?;
-        let builder = self.timeline_projections.get(&target.timeline)?;
-        builder
-            .schema()
-            .layers
-            .iter()
-            .find(|l| l.id == target.layer)
-            .map(|l| l.decode_priority)
+        self.slot_layer(slot).map(|l| l.decode_priority)
     }
 }

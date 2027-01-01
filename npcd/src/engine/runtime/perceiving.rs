@@ -10,6 +10,12 @@
 use super::*;
 
 impl Runtime {
+    /// Whether the characters of `world` work it by its workspace
+    /// (`docs/world_workspace.md`), as its file says.
+    pub(super) fn has_workspace(&self, world: &str) -> bool {
+        self.views.workspace(world).is_some()
+    }
+
     /// What the world offers this character *right now*, as the grammar's own
     /// vocabulary.
     ///
@@ -34,9 +40,18 @@ impl Runtime {
             ActSource::Mind => self.job_names(npc_id),
             ActSource::Talk { .. } | ActSource::Fork { .. } => None,
         };
+        // **Where its world is another program's, a character acts by programs
+        // alone.** An act of npcd's own rooms, channels and devices reaches
+        // nobody there: a letter answered through a channel was read by no one.
+        // What is left beside them is of its own self.
+        let allow = workspace.as_ref().map(|_| {
+            let own = WORKSPACE_ACTS.iter().map(|t| t.name);
+            own.chain([tools::REFLECT.name]).map(String::from).collect()
+        });
         let Some((hosted, body)) = self.body_of(npc_id) else {
             return tools::Within {
                 workspace,
+                allow,
                 ..tools::Within::nowhere()
             };
         };
@@ -168,11 +183,22 @@ impl Runtime {
                             .map(|t| t.name.to_string()),
                     );
                 }
+                // **A world with a workspace has no order table**: its
+                // characters' missions are the world's to keep, and npcd's
+                // mission acts, which would lodge one beside them, are offered
+                // on no turn of theirs, a conversation's and a fork's included.
+                if self.has_workspace(hosted.id()) {
+                    let of_the_table =
+                        |name: &str| agenda::is_mine(name) || mission_acts::is_mine(name);
+                    let acts = tools::CATALOG.iter().filter(|t| of_the_table(t.name));
+                    cooling.extend(acts.map(|t| t.name.to_string()));
+                }
                 cooling.sort_unstable();
                 cooling.dedup();
                 cooling
             },
             workspace,
+            allow,
             feelings: self.feelings.read().unwrap().clone(),
             me: hosted.read(|w| w.actor(&body).map(|a| a.name.clone()).unwrap_or_default()),
             // The station this body has claimed, named by what it binds or else
@@ -336,6 +362,7 @@ impl Runtime {
             .scheduler
             .journal_of(npc_id, |j| j.prompt())
             .filter(|p| !p.is_empty());
+        who.works = self.has_workspace(&who.world_id);
         who
     }
 

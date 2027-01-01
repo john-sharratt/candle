@@ -550,8 +550,7 @@ mod tests {
     }
 
     /// **Several calls in one turn**, which is the whole reason the family's
-    /// template loops over `tool_calls`. `ACTS_PER_TURN` is 2, and a character
-    /// turning as it speaks has to be expressible.
+    /// template loops over `tool_calls`: a turn holds up to `ACTS_PER_TURN`.
     #[test]
     fn several_function_blocks_in_one_turn_are_several_acts() {
         let p = parse(

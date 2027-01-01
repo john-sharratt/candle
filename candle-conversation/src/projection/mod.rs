@@ -312,7 +312,7 @@ pub use schema::{
     collection_of, node_options_tokens, node_slot, section_slot, summary_points, tree_prefix,
     tree_slot, unpack_selection, Budget, CompressionPrompt, Content, CorruptTurnPolicy,
     DecodePriority, Draws, GatherScope, GroupSchema, LayerDials, LayerSchema, LayerSummary,
-    RangeFill, Recency, ReservedRange, Schema, ScoreFormula, SectionCollection, SectionSchema,
+    RangeFill, ReasoningKept, Recency, ReservedRange, Schema, ScoreFormula, SectionCollection, SectionSchema,
     SectionTree, SelectionRule, SystemPromptItem, SystemPromptSchema, TreeDim, TreeNode,
     TreeOption, TreeVariant, TurnSummary, ViewSlot, WorkingSetShare, LINEAGE_BASE, MAX_KV_LEVEL,
     MEMBER_KV_LEVEL,
