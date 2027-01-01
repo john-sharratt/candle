@@ -1,6 +1,6 @@
-# Dev by day, release at night
+# Hot swaps by day, release builds at night
 
-**Status:** the rule is in force (29 December 2026). §3's build profiles and §4's nightly run are designed here and not built; until they are, the night's steps are done by hand, in the same order.
+**Status:** the rule is in force (29 December 2026, and since 2 January 2027 with the hot swaps of §3.2). `service_deploy` builds either profile (§3.2). The profile in a build's identity (§3.1) and §4's nightly run are designed here and not built; until they are, the night's steps are done by hand, in the same order.
 
 The day is for fast turns: a change is built in the dev profile, tested narrowly and tried at once. The night does what takes long: the full regression sweep, the reviews, the fixes they call for, and the release builds and their deploys. It covers everything the clusters run.
 
@@ -18,7 +18,7 @@ The day is for fast turns: a change is built in the dev profile, tested narrowly
 | Tests | the changed module's, not its crate's whole suite | every suite, the slow ones included, and the model gates |
 | Format and lint | not run | `cargo fmt` and `cargo clippy`, and what they find fixed |
 | Reviews | the author's own | a code review and a security review of everything that landed since the last night |
-| Deploys | a dev build, to try the change where it runs | the release build of a commit that passed |
+| Deploys | a hot swap: a dev build of what is finished, live as soon as it works | the release build of a commit that passed |
 | Fixes | whatever is being worked on | what failed, what is critical, and what is no-regret (§4.3) |
 
 A release build by day needs the user to ask for it. An emergency is a reason to ask, not an exception to asking.
@@ -45,10 +45,12 @@ The profile becomes part of the identity: `profile`, `dev` or `release`, stamped
 
 ### 3.2 Deploying
 
-- `service_deploy {service, host, profile}`: `profile` is `dev` when left out. `release` outside the night needs `confirm: "approved by the user"`.
+- `service_deploy {service, host?, release?}` builds dev when `release` is left out (`zend/src/mcp/tools/service/profile.rs`): `cargo build --profile dev -p <service>`, staged from `target/debug`. `release: true` is the night's: `--release`, staged from `target/release`. By day it needs the user to have asked for a release. A deploy's command always names its profile, so a worker's own `cargo build -p web` is never read as a deploy.
+- `zenj` is a release build always: it mixes live audio.
+- A release asked for while a dev build of the service is under way replaces it. A dev build asked for while a release of the same commit is under way is answered with that release (`docs/battlecities_app.md` §4.3).
 - A dev build goes to whichever machines the work needs, each by its own `service_deploy`, with keep's trial as its only gate. Certification and rollout across the members are for release builds, so no dev build waits for them.
-- A deploy on a push (`docs/battlecities_app.md` §4) builds dev by day. The night releases the same commit, whether or not anything was pushed since.
-- keep tries a dev build as it does a release one. `service_status` shows the profile beside the build.
+- A deploy on a push (`docs/battlecities_app.md` §4) builds dev. The night releases the same commit with `release: true`, whether or not anything was pushed since.
+- keep tries a dev build as it does a release one. Until §3.1 is built no build says its profile, so `service_status` cannot show it, and a member that took the day's dev `motherd` does not fetch the night's release of the same commit: the night deploys it there by name.
 - A build with local changes is still refused from the cluster, in either profile.
 
 ### 3.3 The dev profile
@@ -70,7 +72,7 @@ One run a night, held by one machine at a time under a cluster lease, so that tw
 2. **Test.** Every suite of §2. A failure is run again alone before it is believed, and one that passes alone is reported as unsteady, not as passed.
 3. **Review.** A code review and a security review of the changes since the last night's released commit.
 4. **Fix** by §4.3, and test again what each fix touches.
-5. **Release build** of each service whose repository is green and whose commit is not already released.
+5. **Release build** (`service_deploy` with `release: true`) of each service whose repository is green and whose commit is not already released.
 6. **Deploy**, one service at a time, one machine at a time: a trial, then certification and rollout where the service has them. The next begins only once the last one serves.
 7. **Report** (§4.5).
 

@@ -90,8 +90,8 @@ machine, which setup command and what its log says, and wait for the user.
 
 The server is the keep service `battlecities`: `service_deploy {host:
 "BlackWorld", service: "battlecities"}` builds `main` and tries it there, as
-the `deploy` guide says. **A push to the repository's `main` deploys by
-itself**, so push there only with the user's go. On that machine every build of
+the `deploy` guide says. **A push to the repository's `main` deploys a
+dev build by itself**, so push there only with the user's go. On that machine every build of
 the game writes into the folder the running server works from: test a branch on
 another machine (`node`).
 

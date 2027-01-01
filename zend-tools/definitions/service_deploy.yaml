@@ -17,7 +17,7 @@ questions:
 - replace the running service with what main holds
 - test the release on a live machine before anyone rolls it out
 category: Commands
-description: 'Deploy a service to one machine: build it as origin/main holds it on that machine''s build agent (`cargo build --release -p <service>`), stage the binary, and try it through keep, the supervisor that runs the machine''s services. keep starts the new build in place of the installed one and keeps it once it prints that it is serving — within ten minutes, the window restarting while it catches up on replication — and otherwise puts the previous binary back, so a bad build cannot keep a machine down. Answers at once with the deploy''s handle (`deploy:<node>:<id>`), the machine and the build''s phase; it does not wait. Then wait on it with job_status and a long `wait_s` — one call that holds until it is proven, rolled back or failed — read its output (the build''s log, then the trial''s) with job_read and job_grep, and stop it with job_cancel. Only origin/main is built: your branch reaches it by merging and pushing, and a branch is checked with run_command. `motherd` is the daemon (models, Zen, npcd), and trying it stops every app on that machine for the trial; `web` is the gateway; `mcp` is the connector. Refused on the machine running this conversation, and on a machine holding an app''s only ready member. One machine per call: rolling a build out to the others is the user''s decision. Use for: putting a merged build on a machine. Triggered by "deploy this", "try the build on whiteworld". Returns the deploy''s handle, the machine, and the calls that watch it.'
+description: 'Deploy a service to one machine: build it as origin/main holds it on that machine''s build agent (a dev build, or a release build with `release`), stage the binary, and try it through keep, the supervisor that runs the machine''s services. keep starts the new build in place of the installed one and keeps it once it prints that it is serving — within ten minutes, the window restarting while it catches up on replication — and otherwise puts the previous binary back, so a bad build cannot keep a machine down. Answers at once with the deploy''s handle (`deploy:<node>:<id>`), the machine and the build''s phase; it does not wait. Then wait on it with job_status and a long `wait_s` — one call that holds until it is proven, rolled back or failed — read its output (the build''s log, then the trial''s) with job_read and job_grep, and stop it with job_cancel. Only origin/main is built: your branch reaches it by merging and pushing, and a branch is checked with run_command. `motherd` is the daemon (models, Zen, npcd), and trying it stops every app on that machine for the trial; `web` is the gateway; `mcp` is the connector. Refused on the machine running this conversation, and on a machine holding an app''s only ready member. One machine per call: rolling a build out to the others is the user''s decision. Use for: putting a merged build on a machine. Triggered by "deploy this", "try the build on whiteworld". Returns the deploy''s handle, the machine, and the calls that watch it.'
 high_risk: true
 parameters:
   $schema: http://json-schema.org/draft-07/schema#
@@ -27,6 +27,9 @@ parameters:
       maxLength: 32
       minLength: 1
       type: string
+    release:
+      description: 'true for a release build; a dev build when left out.'
+      type: boolean
     service:
       description: 'The service to build and try: `motherd` (the daemon), `web` (the gateway) or `mcp` (the connector). Required.'
       enum:

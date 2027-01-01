@@ -23,7 +23,9 @@ short form.
 ## Do
 
 1. **Start it**: `service_deploy {host: "BlackWorld", service: "motherd"}`
-   (`web`, `mcp` the same way). It answers at once with the deploy's handle,
+   (`web`, `mcp` the same way). That is a dev build, the day's hot swap. The
+   night's deploys, and one the user asks a release for, add `release: true`.
+   It answers at once with the deploy's handle,
    `deploy:<node>:<id>`. Post the machine and the handle.
 2. **Wait for it**: `job_status {jobs: ["deploy:76c3a0f4d39bd9db:XeV_I_QPzpg"],
    wait_s: 240}`, again while it answers *still going*. It says each stage — building, built,

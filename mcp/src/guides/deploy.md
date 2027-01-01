@@ -35,6 +35,9 @@ Admins only.
 ## Do
 
 1. **Start it**: `service_deploy {host: "BlackWorld", service: "motherd"}`.
+   It is a dev build, which is how a change goes live by day. Add
+   `release: true` for a release build: the night's deploys, or when the user
+   asks for one. `zenj` is a release build always.
    It answers at once with the deploy's handle and the build's phase. Post the
    machine and the handle.
 2. **Wait for it**: `job_status {jobs: ["deploy:76c3a0f4d39bd9db:XeV_I_QPzpg"],
@@ -44,7 +47,7 @@ Admins only.
 
    | Stage | |
    |---|---|
-   | building | `cargo build --release -p <service>` on that machine's agent: phase, time, lines |
+   | building | `cargo build --profile dev -p <service>`, or `--release`, on that machine's agent: phase, time, lines |
    | the build failed | nothing was tried; the machine runs what it ran |
    | built and staged | keep's trial is being asked for |
    | keep is trying it | how far into the ten-minute window, and the trial log's last line |

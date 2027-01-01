@@ -10,6 +10,9 @@
 //! | the commit the machine's installed binary was built from | nothing |
 //! | anything else | `service_deploy` of each service built from the repository, which answers with the deploy already under way for that commit or replaces a build of an older one ([`super::pending`]) |
 //!
+//! It is a dev build: a push is the day's hot swap, and the night puts a
+//! release build in its place (`docs/nightly.md`).
+//!
 //! Only the services in [`ON_PUSH`] are deployed so: the daemon, the gateway
 //! and the connector stop models or the cluster's front door, and stay a
 //! person's decision. The deploy acts as nobody: keep answers the member a

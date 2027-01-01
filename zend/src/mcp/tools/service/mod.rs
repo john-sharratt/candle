@@ -9,6 +9,7 @@
 //! | [`status`] | `service_status` |
 //! | [`guard`] | what a worker's deploy may not take down |
 //! | [`pending`] | one deploy of a service on a machine for one commit |
+//! | [`profile`] | the cargo profile a deploy builds: dev, or release when asked |
 //! | [`on_push`] | the services deployed when their repository's `main` moves |
 //!
 //! **A deploy is named by its build job.** Its state is read from the agent
@@ -25,6 +26,7 @@ use axum::http::Method;
 use serde_json::{json, Value};
 use zend_vfs::JobStatus;
 
+use self::profile::Profile;
 use super::job::source::agent_miss::{miss, Miss};
 use super::repo_job::{host_of, lost, state, Handle};
 use crate::mcp::ops::{self, json_of};
@@ -34,6 +36,7 @@ pub mod deploy;
 pub mod guard;
 pub mod on_push;
 pub mod pending;
+pub mod profile;
 pub mod status;
 
 /// The services keep runs.
@@ -71,7 +74,7 @@ pub fn repo_of(service: &str) -> &'static str {
     }
 }
 
-/// The package `cargo build --release -p` builds for each service, which is
+/// The package `cargo build -p` builds for each service, which is
 /// also its binary's name: the service's own name, but for the game, whose
 /// workspace names its server `battle-cities-server`.
 pub fn package_of(service: &'static str) -> &'static str {
@@ -118,13 +121,15 @@ pub fn service_of(text: &str) -> Result<&'static str, String> {
 }
 
 /// The service a deploy's build job builds: the one whose package follows
-/// `-p` in `cargo build --release -p <package>`.
+/// `-p` in `cargo build --profile dev -p <package>`, or `--release` in place of
+/// the profile. A build that names no profile is a worker's own
+/// ([`Profile::of`]).
 pub fn built_service(command: &[String]) -> Option<&'static str> {
     let at = command.iter().position(|w| w == "-p")?;
     let built = command.get(at + 1)?;
     let is_build = command.first().is_some_and(|p| p == "cargo")
         && command.iter().any(|w| w == "build")
-        && command.iter().any(|w| w == "--release");
+        && Profile::of(command).is_some();
     is_build.then(|| service_built_by(built)).flatten()
 }
 
@@ -326,8 +331,8 @@ pub async fn resolve(
     };
     let service = built_service(&build.command).ok_or_else(|| {
         format!(
-            "deploy:{handle} is not a deploy: it runs `{}`, not `cargo build --release -p \
-             <service>` — it is build:{handle}",
+            "deploy:{handle} is not a deploy: it runs `{}`, not `cargo build --profile dev -p \
+             <service>` or its `--release` — it is build:{handle}",
             build.command.join(" ")
         )
     })?;
@@ -412,6 +417,10 @@ mod tests {
         assert_eq!(
             built_service(&words("cargo build --release -p motherd")),
             Some("motherd")
+        );
+        assert_eq!(
+            built_service(&words("cargo build --profile dev -p web")),
+            Some("web")
         );
         assert_eq!(built_service(&words("cargo test -p web")), None);
         assert_eq!(built_service(&words("cargo build -p web")), None);

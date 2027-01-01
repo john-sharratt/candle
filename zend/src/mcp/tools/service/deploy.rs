@@ -1,5 +1,5 @@
-//! `service_deploy {host, service}`: build a service from origin/main on one
-//! machine's agent and try it there through keep (`docs/jobs.md` §6). It
+//! `service_deploy {service, host?, release?}`: build a service from
+//! origin/main on one machine's agent and try it there through keep (`docs/jobs.md` §6). It
 //! answers once the build job is accepted, with the deploy's handle,
 //! `deploy:<node>:<id>`. The build says it is a deploy of the service, and the
 //! agent that runs it asks its own machine's keep for the trial once it has
@@ -15,6 +15,7 @@ use host::machines::machines;
 use serde_json::{json, Value};
 
 use super::pending::{self, Ask};
+use super::profile::Profile;
 use super::{
     guard, keep, keep_build, manifest_of, package_of, repo_of, service_of, KEEP_STATE, SERVICES,
 };
@@ -46,11 +47,13 @@ pub fn definition() -> Value {
     json!({
         "name": NAME,
         "description": "Deploy a service to one machine: build it as origin/main holds it on that machine's \
-            build agent (`cargo build --release -p <service>`), stage the binary, and try it through keep, \
+            build agent, stage the binary, and try it through keep, \
             the supervisor that runs the machine's services. keep starts the new build in place of the \
             installed one and keeps it once it prints that it is serving — within ten minutes, the window \
             restarting while it catches up on replication — and otherwise puts the previous binary back, \
-            so a bad build cannot keep a machine down. Answers at once with the deploy's handle \
+            so a bad build cannot keep a machine down. It is a dev build (`cargo build --profile dev -p \
+            <service>`), which is how a change goes live by day; `release: true` builds with `--release`, \
+            which the night does. Answers at once with the deploy's handle \
             (`deploy:<node>:<id>`), the machine and the build's phase. Then wait on it with `job_status` — \
             one call that holds until it is proven, rolled back or failed — whose pages are its build's \
             log then its trial's, read with `job_read` and searched with `job_grep`; stop it with \
@@ -74,7 +77,8 @@ pub fn definition() -> Value {
             "type": "object",
             "properties": {
                 "host": {"type": "string", "minLength": 1, "maxLength": 32, "description": "The machine to deploy to, by name, as `cluster_status` and `service_status` name it: `BlackWorld`, `WhiteWorld`. Left out: the machine the cluster builds on first (`host/machines.yaml`'s `builds`)."},
-                "service": {"type": "string", "enum": SERVICES, "description": "`motherd` (the daemon), `web` (the gateway), `mcp` (the connector), `yenbot` (Yen Bots), `battlecities` (the Battle Cities game server) or `zenj` (ZenJ, on the machine its decks are cabled to)."}
+                "service": {"type": "string", "enum": SERVICES, "description": "`motherd` (the daemon), `web` (the gateway), `mcp` (the connector), `yenbot` (Yen Bots), `battlecities` (the Battle Cities game server) or `zenj` (ZenJ, on the machine its decks are cabled to)."},
+                "release": {"type": "boolean", "description": "true: a release build. Left out or false: a dev build. `zenj` is a release build always. A release asked for while a dev build of the service is under way replaces it."}
             },
             "required": ["service"],
             "additionalProperties": false
@@ -82,12 +86,13 @@ pub fn definition() -> Value {
     })
 }
 
-/// The job that builds `service` from origin/main and stages it. The daemon is
-/// built with the connector, which is released with it: one build, so the
+/// The job that builds `service` from origin/main in `profile` and stages it.
+/// The daemon is built with the connector, which is released with it: one build, so the
 /// connector [`connector_job`] stages is the daemon's build.
-pub fn build_job(service: &'static str) -> RunJob {
+pub fn build_job(service: &'static str, profile: Profile) -> RunJob {
     let package = package_of(service);
-    let mut args: Vec<String> = vec!["build".into(), "--release".into()];
+    let mut args = vec!["build".to_string()];
+    args.extend(profile.args().iter().map(|a| a.to_string()));
     // A service in a workspace of its own is built and staged from it.
     let target = match manifest_of(service) {
         Some(manifest) => {
@@ -109,7 +114,7 @@ pub fn build_job(service: &'static str) -> RunJob {
         program: "cargo".to_string(),
         args,
         timeout_secs: BUILD_TIMEOUT_S,
-        stage: Some(format!("{target}/release/{package}.exe")),
+        stage: Some(format!("{target}/{}/{package}.exe", profile.folder())),
         deploy: Some(service.to_string()),
     }
 }
@@ -120,22 +125,18 @@ pub fn build_job(service: &'static str) -> RunJob {
 /// (`cluster::upgrade::runtime::connector`), and offers it to the members that
 /// install the release after it. Its packages are named `--package`, so it is
 /// a build, never read as a deploy of its own.
-pub fn connector_job() -> RunJob {
+pub fn connector_job(profile: Profile) -> RunJob {
     RunJob {
-        args: [
-            "build",
-            "--release",
-            "--package",
-            DAEMON,
-            "--package",
-            CONNECTOR,
-        ]
-        .map(str::to_string)
-        .to_vec(),
-        stage: Some(format!("target/release/{CONNECTOR}.exe")),
+        args: ["build"]
+            .iter()
+            .chain(profile.args())
+            .chain(&["--package", DAEMON, "--package", CONNECTOR])
+            .map(|a| a.to_string())
+            .collect(),
+        stage: Some(format!("target/{}/{CONNECTOR}.exe", profile.folder())),
         // Staged for the daemon's trial to follow; no trial of its own.
         deploy: None,
-        ..build_job(CONNECTOR)
+        ..build_job(CONNECTOR, profile)
     }
 }
 
@@ -170,24 +171,48 @@ pub async fn origin_tip(agents: &Agents, repo: &str) -> Option<String> {
 
 /// What a caller is told of deploy `job` of `service` to `host`, started and at
 /// `phase`: the command its build runs, as [`build_job`] makes it.
-pub fn started(job: &JobHandle, service: &'static str, host: &str, phase: &str) -> String {
-    let build = build_job(service);
+pub fn started(
+    job: &JobHandle,
+    service: &'static str,
+    profile: Profile,
+    host: &str,
+    phase: &str,
+) -> String {
+    let build = build_job(service, profile);
     format!(
-        "Started {job}: {service} to {host}, building origin/main with `{} {}` — {phase}. When \
-         it has built, keep on {host} tries it: proven once it serves, or rolled back.\n{}",
+        "Started {job}: {service} to {host}, building origin/main with `{} {}` — {phase}. When it \
+         has built, keep on {host} tries it: proven once it serves, or rolled back.\n{}",
         build.program,
         build.args.join(" "),
         next_steps(job)
     )
 }
 
-/// What a caller asking for a deploy already under way is told.
-pub fn already(job: &JobHandle, service: &str, host: &str, tip: &str) -> String {
+/// What a caller asking for a deploy already under way, a build of `profile`,
+/// is told.
+pub fn already(
+    job: &JobHandle,
+    service: &str,
+    profile: Profile,
+    host: &str,
+    tip: &str,
+) -> String {
     let short = tip.get(..9).unwrap_or(tip);
     format!(
-        "{job} is already deploying {service} to {host} at origin/main's commit {short}: nothing \
-         new was started.\n{}",
+        "{job} is already deploying a {} build of {service} to {host} at origin/main's commit \
+         {short}: nothing new was started.\n{}",
+        profile.name(),
         next_steps(job)
+    )
+}
+
+/// What a caller whose deploy took the place of `older`, a build of `profile`
+/// under way, is told.
+pub fn replacing(older: &JobHandle, profile: Profile) -> String {
+    format!(
+        "\nIt replaces {older}, a {} build of the service that was under way: that build is \
+         cancelled and nothing of it is tried.",
+        profile.name()
     )
 }
 
@@ -213,6 +238,10 @@ pub fn default_host<'a>(
 pub async fn run(call: &OpsCall, args: &Value) -> Answer {
     let service = match string(args, "service").and_then(service_of) {
         Ok(s) => s,
+        Err(e) => return Answer::error(e),
+    };
+    let profile = match Profile::asked(service, args) {
+        Ok(p) => p,
         Err(e) => return Answer::error(e),
     };
     let Some(agents) = call.session.agents() else {
@@ -261,7 +290,9 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
         Err(e) => return Answer::error(format!("{e}: nothing is built for a keep not reached")),
     };
     // One deploy of a commit: asked again for what is already under way here,
-    // the answer is that deploy; a build of an older commit gives way.
+    // the answer is that deploy; a build of an older commit gives way, and a
+    // dev build to a release.
+    let mut replaced = String::new();
     if let Some(tip) = origin_tip(&agents, repo_of(service)).await {
         let at = agents.at(node);
         let jobs = match agents.jobs_of(at, JOBS_READ).await {
@@ -276,16 +307,17 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
             }
         };
         let trying = pending::trying(&state, service);
-        match pending::decide(&jobs, service, trying.as_deref(), &tip) {
-            Ask::Watch(id) => {
+        match pending::decide(&jobs, service, profile, trying.as_deref(), &tip) {
+            Ask::Watch(id, under_way) => {
                 let job = JobHandle::Deploy(Handle::new(node, &id));
-                return Answer::ok(already(&job, service, &host, &tip));
+                return Answer::ok(already(&job, service, under_way, &host, &tip));
             }
-            Ask::Replace(id) => {
+            Ask::Replace(id, under_way) => {
                 let older = Handle::new(node, &id);
                 match agents.cancel(at, &id).await {
                     Ok(_) => {
-                        tracing::info!(deploy = %older, host, service, tip, "deploy: replaced by a newer commit")
+                        tracing::info!(deploy = %older, host, service, tip, profile = profile.name(), "deploy: replaced");
+                        replaced = replacing(&JobHandle::Deploy(older), under_way);
                     }
                     Err(e) => {
                         tracing::warn!(deploy = %older, host, service, "deploy: the older build could not be cancelled: {e}")
@@ -297,7 +329,7 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
     }
     if service == DAEMON {
         if let Err(e) = agents
-            .submit(&call.lineage, connector_job(), Some(node))
+            .submit(&call.lineage, connector_job(profile), Some(node))
             .await
         {
             return Answer::error(format!(
@@ -307,7 +339,7 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
         }
     }
     let (at, view) = match agents
-        .submit(&call.lineage, build_job(service), Some(node))
+        .submit(&call.lineage, build_job(service, profile), Some(node))
         .await
     {
         Ok(started) => started,
@@ -315,9 +347,10 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
     };
     let node = agents.node_of(at).unwrap_or(node);
     let h = Handle::new(node, &view.id);
-    tracing::info!(deploy = %h, host, service, "deploy: building");
+    tracing::info!(deploy = %h, host, service, profile = profile.name(), "deploy: building");
     let job = JobHandle::Deploy(h.clone());
-    Answer::ok(started(&job, service, &host, &phase(&view.phase, node)))
+    let phase = phase(&view.phase, node);
+    Answer::ok(started(&job, service, profile, &host, &phase) + &replaced)
 }
 
 pub async fn call(ctx: &Ctx, args: &Value) -> Answer {
@@ -330,13 +363,49 @@ pub async fn call(ctx: &Ctx, args: &Value) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::super::built_service;
+    use super::Profile::{Dev, Release};
     use super::*;
+
+    /// **A dev build is staged from `target/debug`**, and read back as the
+    /// deploy it is; the daemon's connector is built with it in its profile.
+    #[test]
+    fn a_dev_build_is_staged_from_the_dev_folder() {
+        let job = build_job("battlecities", Dev);
+        assert_eq!(
+            job.args,
+            ["build", "--profile", "dev", "-p", "battle-cities-server"]
+        );
+        assert_eq!(
+            job.stage.as_deref(),
+            Some("target/debug/battle-cities-server.exe")
+        );
+        let mut command = vec![job.program.clone()];
+        command.extend(job.args);
+        assert_eq!(built_service(&command), Some("battlecities"));
+        let connector = connector_job(Dev);
+        assert_eq!(
+            connector.args,
+            ["build", "--profile", "dev", "--package", "motherd", "--package", "mcp"]
+        );
+        assert_eq!(connector.stage.as_deref(), Some("target/debug/mcp.exe"));
+    }
+
+    /// Whoever asks for a release over a dev build is told what it replaced.
+    #[test]
+    fn a_replaced_build_is_named() {
+        let older = JobHandle::Deploy(Handle::new(0xab, "Dv"));
+        assert_eq!(
+            replacing(&older, Dev),
+            "\nIt replaces deploy:00000000000000ab:Dv, a dev build of the service that was under \
+             way: that build is cancelled and nothing of it is tried."
+        );
+    }
 
     /// **The build is of main, with nothing laid over it**: anything else
     /// keep would refuse as a local build.
     #[test]
     fn the_job_builds_main_and_stages_the_service() {
-        let job = build_job("web");
+        let job = build_job("web", Release);
         assert_eq!((job.repo.as_str(), job.branch.as_str()), ("candle", "main"));
         assert_eq!(job.program, "cargo");
         assert_eq!(job.args, ["build", "--release", "-p", "web"]);
@@ -352,7 +421,7 @@ mod tests {
     /// **Yen Bots is built from its own repository**, on main.
     #[test]
     fn yenbot_is_built_from_its_own_repository() {
-        let job = build_job("yenbot");
+        let job = build_job("yenbot", Release);
         assert_eq!((job.repo.as_str(), job.branch.as_str()), ("yenbot", "main"));
         assert_eq!(job.args, ["build", "--release", "-p", "yenbot"]);
         assert_eq!(job.stage.as_deref(), Some("target/release/yenbot.exe"));
@@ -363,7 +432,7 @@ mod tests {
     /// `battlecities` service is installed from.
     #[test]
     fn the_game_server_is_built_from_its_own_repository() {
-        let job = build_job("battlecities");
+        let job = build_job("battlecities", Release);
         assert_eq!(
             (job.repo.as_str(), job.branch.as_str()),
             ("battle-cities", "main")
@@ -386,7 +455,7 @@ mod tests {
     /// installed from.
     #[test]
     fn zenj_is_built_from_its_own_workspace() {
-        let job = build_job("zenj");
+        let job = build_job("zenj", Release);
         assert_eq!((job.repo.as_str(), job.branch.as_str()), ("candle", "main"));
         assert_eq!(
             job.args,
@@ -405,6 +474,7 @@ mod tests {
         let said = started(
             &JobHandle::Deploy(Handle::new(0xab, "Xe")),
             "zenj",
+            Release,
             "BlackWorld",
             "fetching origin",
         );
@@ -425,13 +495,13 @@ mod tests {
     /// stages the connector from that same build without reading as a deploy.
     #[test]
     fn the_daemon_is_built_with_the_connector_it_releases() {
-        let daemon = build_job("motherd");
+        let daemon = build_job("motherd", Release);
         assert_eq!(
             daemon.args,
             ["build", "--release", "-p", "motherd", "-p", "mcp"]
         );
         assert_eq!(daemon.stage.as_deref(), Some("target/release/motherd.exe"));
-        let connector = connector_job();
+        let connector = connector_job(Release);
         assert_eq!(
             connector.args,
             [
@@ -474,12 +544,13 @@ mod tests {
         let said = already(
             &job,
             "battlecities",
+            Dev,
             "BlackWorld",
             "a744abc8d1f0c4b7e9a3552f6c1d8e0b9a7f6e5d",
         );
         assert!(said.starts_with(
-            "deploy:00000000000000ab:Xe is already deploying battlecities to BlackWorld at \
-             origin/main's commit a744abc8d: nothing new was started.\n"
+            "deploy:00000000000000ab:Xe is already deploying a dev build of battlecities to \
+             BlackWorld at origin/main's commit a744abc8d: nothing new was started.\n"
         ));
         assert!(
             said.contains(r#"`job_status {jobs: ["deploy:00000000000000ab:Xe"], wait_s: 240}`"#)
@@ -506,6 +577,7 @@ mod tests {
         );
         assert_eq!(d["inputSchema"]["required"], json!(["service"]));
         assert!(d["inputSchema"]["properties"]["host"].is_object());
+        assert_eq!(d["inputSchema"]["properties"]["release"]["type"], "boolean");
     }
 
     /// **A deploy that names no machine goes to the first builder** of those

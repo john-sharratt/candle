@@ -4102,7 +4102,7 @@ A decision, a stop, a delete or a member-out-of-service step is not run. It is h
 
 | Tool | Arguments |
 |---|---|
-| `service_deploy` | `host?` (1-32 chars, a machine name; the machine the cluster builds on first when left out), `service` (`motherd`/`web`/`mcp`/`yenbot`). Builds `origin/main` on that machine's agent, then keep tries it and restores the old binary unless it serves. Returns a `deploy:<node>:<id>` handle; wait with `job_status`. |
+| `service_deploy` | `host?` (1-32 chars, a machine name; the machine the cluster builds on first when left out), `service` (`motherd`/`web`/`mcp`/`yenbot`), `release?` (a release build; a dev build when left out). Builds `origin/main` on that machine's agent, then keep tries it and restores the old binary unless it serves. Returns a `deploy:<node>:<id>` handle; wait with `job_status`. |
 | `repo_job_start` | `repo`, `branch`, `program`, `args` (at most 48), `timeout_s?` (1-14400), `stage?`, `node?`. Runs a program on a build agent against a branch as origin holds it; returns a `build:<node>:<id>` handle. |
 | `job_cancel` | `job`. Stops a build, rolls a deploy trial back, or stops a task at its next tool round. |
 | `cluster_command` | `member?` (16 hex), `name` (at most 32 chars), `args?`. A Look runs; a Care runs for a conversation that may change things; a Decide is held. |

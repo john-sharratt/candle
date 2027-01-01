@@ -17,8 +17,8 @@ set of tests runs. A failure stops the release.
 
 ## 2. Trial on one machine
 
-Follow the `deploy` guide on one machine — the candidate: `service_deploy`,
-then `job_status {jobs: ["deploy:..."], wait_s}` to its end. It proves the build serves.
+Follow the `deploy` guide on one machine — the candidate: `service_deploy`
+with `release: true`, then `job_status {jobs: ["deploy:..."], wait_s}` to its end. It proves the build serves.
 A rollback stops the release. If the release changes what the gateway reads,
 the gateway (`web`) is deployed first.
 
