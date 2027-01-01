@@ -46,7 +46,7 @@ use npcd::world::Hosted;
 use npcd::world_state::sim_records;
 use serde_json::json;
 use tempfile::TempDir;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use web::auth::Roles;
 use web::cluster::{streams, Gateway};
 use web::{Builder, Config};
@@ -791,7 +791,10 @@ async fn a_world_keeps_one_authority_across_the_loss_of_its_authority() {
         let r = m.app.replicator().unwrap().clone();
         let deadline = Instant::now() + WITHIN;
         loop {
-            let coord = r.coord().await.unwrap();
+            let coord = timeout(WITHIN, r.coord())
+                .await
+                .expect("a member's report waits for its store")
+                .unwrap();
             let knows = coord.paxos.keys.iter().any(|k| {
                 k.key == lease && k.accepted.as_deref().is_some_and(|b| b.ends_with(&holder))
             });

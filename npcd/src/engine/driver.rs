@@ -29,6 +29,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use tokio::runtime::Handle;
@@ -59,6 +60,10 @@ pub struct Metronome {
     /// [`Metronome::stop`] can wait out a moment in flight — the world's lock
     /// must not be torn down under it — from sync and async callers alike.
     in_moment: Arc<Mutex<()>>,
+    /// The thread running a moment now, set and cleared while `in_moment` is
+    /// held: how a clock stopped from inside its own moment knows that it is,
+    /// and does not wait for itself.
+    beating_on: Arc<Mutex<Option<ThreadId>>>,
     task: Option<JoinHandle<()>>,
 }
 
@@ -100,14 +105,16 @@ impl Metronome {
         let moments = Arc::new(AtomicU64::new(0));
         let stumbles = Arc::new(AtomicU64::new(0));
         let in_moment = Arc::new(Mutex::new(()));
+        let beating_on = Arc::new(Mutex::new(None));
 
         let task = {
-            let (stop, paused, moments, stumbles, in_moment) = (
+            let (stop, paused, moments, stumbles, in_moment, beating_on) = (
                 stop.clone(),
                 paused.clone(),
                 moments.clone(),
                 stumbles.clone(),
                 in_moment.clone(),
+                beating_on.clone(),
             );
             on.spawn(async move {
                 let mut beat = tokio::time::interval(every);
@@ -134,12 +141,14 @@ impl Metronome {
                     if stop.load(Ordering::Relaxed) {
                         return;
                     }
+                    *beating_on.lock().unwrap() = Some(thread::current().id());
                     // `AssertUnwindSafe` because the closure is `FnMut` and may
                     // hold state across moments. That state can be observed
                     // half-updated after a panic — which is exactly why the
                     // stumble is counted and logged rather than swallowed.
                     let landed =
                         std::panic::catch_unwind(std::panic::AssertUnwindSafe(&mut moment));
+                    *beating_on.lock().unwrap() = None;
                     drop(guard);
                     match landed {
                         Ok(()) => {
@@ -164,6 +173,7 @@ impl Metronome {
             moments,
             stumbles,
             in_moment,
+            beating_on,
             task: Some(task),
         }
     }
@@ -200,6 +210,8 @@ impl Metronome {
     ///
     /// Waiting matters: a moment holds the world's lock, and returning before
     /// it is released would let a caller tear the world down underneath it.
+    /// From inside the clock's own moment there is nothing to wait for: that
+    /// moment is the caller, and it is the last.
     pub fn stop(mut self) {
         self.halt();
     }
@@ -211,7 +223,18 @@ impl Metronome {
         // this lock is acquired, no moment is running and none will start.
         // A blocking lock rather than a task join, because it is bounded by
         // one moment and works identically from sync and async callers.
-        drop(self.in_moment.lock().unwrap());
+        //
+        // **Not from inside the moment itself.** A moment holds its world's
+        // owner for as long as it runs, and when every other handle is let go
+        // meanwhile, the owner is dropped as the moment ends — and this clock
+        // with it, on the thread that holds the guard. Waiting there would wait
+        // for itself, and the runtime's shutdown for that thread, for ever.
+        // Only this thread can have put its own id there, so the answer cannot
+        // change between the look and the lock.
+        let inside = *self.beating_on.lock().unwrap() == Some(thread::current().id());
+        if !inside {
+            drop(self.in_moment.lock().unwrap());
+        }
         if let Some(task) = self.task.take() {
             task.abort();
         }
@@ -256,8 +279,10 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
-    use std::thread;
+    use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
     use std::time::Instant;
+
+    use tokio::runtime::Builder;
 
     /// Wait for something to become true, or give up. Sleeping a fixed span and
     /// asserting afterwards makes a test that fails on a loaded machine and
@@ -429,6 +454,57 @@ mod tests {
         assert!(
             finished.load(Ordering::Relaxed),
             "stop returned mid-moment, with the lock still held"
+        );
+    }
+
+    /// What owns a clock, as the daemon's runtime does. The fields drop in
+    /// order, so `_gone` closes its channel once the clock is down.
+    struct Owner {
+        clock: Mutex<Option<Metronome>>,
+        _gone: Sender<()>,
+    }
+
+    /// **The last handle on a clock's owner, let go inside the clock's own
+    /// moment, takes the clock down with it.** The moment holds the owner while
+    /// it runs, and everybody else lets go meanwhile.
+    ///
+    /// On a runtime of its own, left without waiting for its threads: one that
+    /// waited for itself would hold the test for ever instead of failing it.
+    #[test]
+    fn a_clock_whose_owner_goes_inside_its_moment_does_not_wait_for_itself() {
+        const WITHIN: Duration = Duration::from_secs(10);
+        let on = Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_time()
+            .build()
+            .unwrap();
+        let (gone, went) = channel();
+        let (inside, entered) = channel();
+        let (let_go, alone) = channel::<()>();
+        let owner = Arc::new(Owner {
+            clock: Mutex::new(None),
+            _gone: gone,
+        });
+        let back = Arc::downgrade(&owner);
+        let clock = Metronome::start(on.handle(), Duration::from_millis(1), move || {
+            let Some(_owner) = back.upgrade() else {
+                return;
+            };
+            let _ = inside.send(());
+            let _ = alone.recv();
+        });
+        *owner.clock.lock().unwrap() = Some(clock);
+
+        let began = entered.recv_timeout(WITHIN);
+        drop(owner);
+        drop(let_go);
+        let ended = went.recv_timeout(WITHIN);
+        on.shutdown_background();
+        assert_eq!(began, Ok(()), "the clock never ran");
+        assert_eq!(
+            ended,
+            Err(RecvTimeoutError::Disconnected),
+            "the clock waits for the moment it was dropped in"
         );
     }
 }
