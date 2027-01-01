@@ -16,7 +16,7 @@ use tokio::time::timeout;
 use cluster::consensus::rendezvous::Weighted;
 use cluster::frame::MemberState;
 
-use super::npc_lease::{by_plan, hex};
+use super::npc_lease::{by_plan, hex, preferred};
 use super::ops::{OpReply, WorldOp};
 use crate::engine::environment;
 use crate::engine::event::{EventKind, Salience};
@@ -73,6 +73,15 @@ impl Runtime {
         let (ready, joined) = self.npcd_members();
         let plan = self.standing.member().and_then(|m| m.plan());
         (by_plan(ready, plan.as_ref()), joined)
+    }
+
+    /// The member each character that names a machine is to run on now
+    /// (§9.5): only those whose machine is ready to take it.
+    pub(crate) fn preferred_members(&self) -> BTreeMap<u64, u64> {
+        let (Some(member), Some(npcs)) = (self.standing.member(), self.npcs()) else {
+            return BTreeMap::new();
+        };
+        preferred(npcs.view().machines(), &member.group())
     }
 
     /// Take in characters created, changed or deleted on other members. The

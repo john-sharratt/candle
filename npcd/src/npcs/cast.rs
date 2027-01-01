@@ -161,6 +161,14 @@ impl Cast {
         self.by_id.get(&npc_id).filter(|n| !n.is_tombstoned())
     }
 
+    /// The machine each living character is to run on, for those that name one.
+    pub fn machines(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.by_id
+            .values()
+            .filter(|n| !n.is_tombstoned())
+            .filter_map(|n| Some((n.npc_id, n.runs_on.as_deref()?)))
+    }
+
     /// The register a character last said it was in.
     ///
     /// What the persona reads back to it on the next turn, so a mood survives a

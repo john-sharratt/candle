@@ -136,7 +136,8 @@ new holder applies before it wakes the character there.
 
 - It lends them across the npcd members by weighted rendezvous over `npc_id` (§9.5),
   from the start, not only when a cast outgrows one machine. Losing any one member,
-  the authority included, removes only that member's share of the cast.
+  the authority included, removes only that member's share of the cast. A character that
+  names a machine to run on is lent there instead while that machine can take it (§9.5).
 - Characters lent away from the authority send their world-changing acts to it as
   requests (below). That is the price of the spread, and it is one request per act.
 - It renews a lease while the holder is joined, once less than half its 60 s term is
@@ -261,6 +262,23 @@ owner(k) = argmax over members m of   -w_m / ln(u(k, m))
   (`docs/static_placement.md` §5): its machine's `characters` share while its card
   is free of live conversations, and nothing while it is busy and a free card can
   host. With no plan yet, `w` is the member's `weight` in `MEMBERS`.
+
+**A character may name the machine it is to run on.** `runs_on` on its record is a host
+name as a member joins the cluster under it, in any case, set when the character is made
+or by an edit (`POST` and `PATCH` of `/v1/npc`) and cleared by null. While a member of
+that host is ready and takes leases, the authority lends the character there, before
+rendezvous (`npc_lease::preferred`); one that runs elsewhere is asked to move, and moves
+at its next turn boundary like any other.
+
+- **It is a preference, not a pin.** While that machine cannot take it, rendezvous names
+  where the character runs, and it returns once the machine is ready again. A machine
+  that left the group while holding the character keeps it, as §9.3 has it.
+- **The plan does not move it.** The plan weighs a member nothing while its card is busy;
+  a character that names that member stays, since it would otherwise change machines
+  every time somebody held a conversation. Whether the member takes leases at all is
+  read from its weight in `MEMBERS`.
+- **Where the cast runs** (1 January 2027): Zen and the bots of the game on BlackWorld,
+  the rest of the cast on WhiteWorld.
 
 **Who asks for a world.** Not rendezvous: a world nobody holds is asked for by the
 ready member admitted at the greatest `weight` in `MEMBERS`, then the lower node

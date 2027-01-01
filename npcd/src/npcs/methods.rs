@@ -371,6 +371,7 @@ impl Npcs {
             mood: None,
             // No suspension of the whole cast holds it.
             suspended_from: None,
+            runs_on: clean_machine(body.get("runs_on"))?,
             // The authoring plane starts empty. A character nobody has written
             // beliefs for holds none — which is different from one whose
             // beliefs could not be read, and is what the console shows.
@@ -430,6 +431,9 @@ impl Npcs {
             // The owner has said where it stands, which resuming the whole
             // cast must not then overrule.
             npc.suspended_from = None;
+        }
+        if let Some(v) = body.get("runs_on") {
+            npc.runs_on = clean_machine(Some(v))?;
         }
         if let Some(v) = body.get("heartbeat_ms") {
             let ms = v.as_u64().ok_or(NpcError::Invalid("heartbeat_ms"))?;

@@ -147,6 +147,16 @@ pub struct NpcPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspended_from: Option<String>,
 
+    /// The machine this character is to run on, by the host name it joins the
+    /// cluster under, whatever its case.
+    ///
+    /// A preference, not a pin: the authority lends the character there while
+    /// that machine can take it and by rendezvous while it cannot
+    /// (`docs/replicated_substrate.md` §9.5). Absent for a character that runs
+    /// wherever rendezvous puts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs_on: Option<String>,
+
     /* ── the authoring plane (§16)──────────────────────────────────────────
      *
      * What an operator says a character believes, who they know, what they are

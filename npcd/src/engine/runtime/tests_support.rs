@@ -43,6 +43,7 @@ pub(super) mod tests {
             at: None,
             mood: None,
             suspended_from: None,
+            runs_on: None,
             beliefs: Vec::new(),
             relationships: Vec::new(),
             agency: Vec::new(),

@@ -113,7 +113,8 @@ impl Runtime {
                 .collect();
             let (members, joined) = self.lending_members();
             let now = now_ms();
-            let mut lent = lend(&cast, &current, &members, &joined, now);
+            let preferred = self.preferred_members();
+            let mut lent = lend(&cast, &current, &members, &preferred, &joined, now);
             // A suspended character stays where it is, by its record.
             if let Some(npcs) = self.npcs() {
                 hold_still(&mut lent, &npcs.view().suspended());

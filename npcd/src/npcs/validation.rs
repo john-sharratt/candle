@@ -42,6 +42,9 @@ pub(super) const MAX_TAGS: usize = 32;
 
 pub(super) const MAX_TAG: usize = 48;
 
+/// A host name as a machine joins the cluster under it.
+pub(super) const MAX_MACHINE: usize = 64;
+
 /// How many entries each authoring-plane layer may hold.
 ///
 /// **These are the only unbounded collections on the record, and the record is
@@ -151,6 +154,20 @@ pub(super) fn clean_persona(v: Option<&Value>) -> Result<String, NpcError> {
         return Err(NpcError::Invalid("persona_description"));
     }
     Ok(s.to_string())
+}
+
+/// The machine a character is to run on. Absent, null or blank names none. Any
+/// host name is taken, whether or not it is in the cluster now: a machine that
+/// is away is still the one meant.
+pub(super) fn clean_machine(v: Option<&Value>) -> Result<Option<String>, NpcError> {
+    let s = match v {
+        None | Some(Value::Null) => return Ok(None),
+        Some(v) => v.as_str().ok_or(NpcError::Invalid("runs_on"))?.trim(),
+    };
+    if s.chars().count() > MAX_MACHINE || s.chars().any(char::is_control) {
+        return Err(NpcError::Invalid("runs_on"));
+    }
+    Ok((!s.is_empty()).then(|| s.to_string()))
 }
 
 pub(super) fn clean_tags(v: Option<&Value>) -> Result<Vec<String>, NpcError> {

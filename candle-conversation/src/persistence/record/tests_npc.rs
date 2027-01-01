@@ -39,6 +39,7 @@ pub(super) mod tests {
             at: None,
             mood: None,
             suspended_from: None,
+            runs_on: None,
             beliefs: vec![AuthoredBelief {
                 belief_id: "hess_word".to_string(),
                 statement: "Hess keeps his word.".to_string(),
@@ -124,6 +125,27 @@ pub(super) mod tests {
         );
         let older: NpcPayload = serde_json::from_value(v).unwrap();
         assert_eq!(older.at, None);
+    }
+
+    /// **The machine a character is to run on is one key, absent when nobody
+    /// named one**, between `portrait_origin` and the authoring plane.
+    #[test]
+    fn the_machine_a_character_is_to_run_on_is_one_key_and_absent_otherwise() {
+        let mut placed = npc_fixture();
+        placed.runs_on = Some("BlackWorld".to_string());
+        let text = String::from_utf8(placed.encode()).unwrap();
+        assert!(
+            text.contains(r#""portrait_origin":"uploaded","runs_on":"BlackWorld","beliefs":["#),
+            "{text}"
+        );
+        assert_eq!(
+            NpcPayload::decode(placed.encode().as_slice()).unwrap(),
+            placed
+        );
+
+        let free = String::from_utf8(npc_fixture().encode()).unwrap();
+        assert!(!free.contains("runs_on"), "{free}");
+        assert_eq!(NpcPayload::decode(free.as_bytes()).unwrap().runs_on, None);
     }
 
     /// **A character a suspension of the whole cast holds carries the state it

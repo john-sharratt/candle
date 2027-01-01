@@ -131,6 +131,8 @@ pub(super) fn wire(n: &NpcPayload, caller: &str) -> Value {
         "world_id": n.world_id,
         "personality_id": n.personality_id,
         "state": n.state,
+        // The machine it is to run on; null for one that runs anywhere.
+        "runs_on": n.runs_on,
         "tick": {
             "heartbeat_ms": n.heartbeat_ms,
             // Rounded on the way out. `json!` widens the stored `f32` to `f64`,

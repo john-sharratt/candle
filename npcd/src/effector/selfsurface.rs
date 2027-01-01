@@ -205,6 +205,7 @@ mod tests {
             at: None,
             mood: None,
             suspended_from: None,
+            runs_on: None,
             beliefs,
             relationships: Vec::new(),
             agency,

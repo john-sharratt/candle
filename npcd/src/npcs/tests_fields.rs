@@ -18,6 +18,47 @@ pub(super) mod tests {
 
     use super::super::tests_lifecycle::tests::{body, ident, nid, tmp, ME};
 
+    /// **The machine a character is to run on is set when it is made or by an
+    /// edit, kept across a reload, and cleared by null**; an edit that does not
+    /// name it leaves it, and one that is no host name is refused.
+    #[test]
+    fn the_machine_a_character_is_to_run_on_is_set_kept_and_cleared() {
+        let dir = tmp();
+        let n = Npcs::load(&dir).unwrap();
+        let mut made = body("Zen");
+        made["runs_on"] = json!(" BlackWorld ");
+        let zen = n.create(&ident("u1"), ME, &made, 1_000).unwrap();
+        assert_eq!(zen["runs_on"], json!("BlackWorld"));
+        let other = n.create(&ident("u1"), ME, &body("Varek"), 1_000).unwrap();
+        assert_eq!(other["runs_on"], Value::Null);
+        let (zen, other) = (nid(&zen), nid(&other));
+
+        n.patch(zen, ME, &json!({ "name": "Zen II" }), 2_000)
+            .unwrap();
+        n.patch(other, ME, &json!({ "runs_on": "WhiteWorld" }), 2_000)
+            .unwrap();
+        drop(n);
+        let n = Npcs::load(&dir).unwrap();
+        let view = n.view();
+        let mut machines: Vec<(u64, &str)> = view.machines().collect();
+        machines.sort_unstable_by_key(|(_, machine)| *machine);
+        assert_eq!(machines, vec![(zen, "BlackWorld"), (other, "WhiteWorld")]);
+
+        let freed = n
+            .patch(other, ME, &json!({ "runs_on": null }), 3_000)
+            .unwrap();
+        assert_eq!(freed["runs_on"], Value::Null);
+        for refused in [json!(7), json!("a\nb"), json!("x".repeat(65))] {
+            assert!(
+                matches!(
+                    n.patch(zen, ME, &json!({ "runs_on": refused }), 4_000),
+                    Err(NpcError::Invalid("runs_on"))
+                ),
+                "{refused}"
+            );
+        }
+    }
+
     /// **Each authoring layer is bounded, and reaching the bound still leaves
     /// the character editable.**
     ///
