@@ -124,9 +124,10 @@ the perception view (`perception_view.md` §2 and §7), filled by the same call 
 | `file_write(path, content)`, `file_edit(path, old, text, all?)`, `file_delete(path)` | Writing. The answer to a save names each fault of the file by its line, or says that none was found |
 | `journal_grep(pattern)` | Finds a text in what stands behind the lines of its journal: the entry and the line of each place, the first twenty of them |
 | `journal_read(entry, offset?)` | What stands behind one entry, 200 lines at the most, from the line `offset` on |
-| `mission_done(found)`, `mission_cancel(why)` | Ends the mission it carries, as done or given up. What it says of it goes into its journal |
-| `mission_step(step)` | Ticks a step of it off |
-| `mission_add(brief, steps)` | Sets itself a mission, when it carries none |
+| `mission_add(name, why, steps)` | Sets itself a mission (§6.3) |
+| `mission_step(step, mission?)` | Ticks a step of one off |
+| `mission_change(mission?, name?, why?, steps?)` | Says one anew. What is left out stays, and a step that keeps its words stays done |
+| `mission_done(found, mission?)`, `mission_cancel(why, mission?)` | Ends one, as done or given up |
 
 The file tools keep the names Zen's tools have for what both have (`path`, `lines`, `pattern`, `prefix`,
 `query`, `content`, `old`, `text`), as it is the same model and they are tuned on it. Zen's name a repository and
@@ -157,7 +158,7 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
 - **They are all the acts it has.** Nothing of npcd's rooms, channels and devices is offered: whoever is spoken to
   there is not in the game. It speaks to others by a program (`std/tell.py NAME "words"`). Beside the tools it has
   the acts of its own self, which npcd keeps and the world is not asked about: `journal_note`, `journal_grep` and
-  `journal_read` (`keeper_in_the_game.md` §6), its mission's four, and `reflect`, while a dream may follow it. Somebody who opens
+  `journal_read` (`keeper_in_the_game.md` §6), and `reflect`, while a dream may follow it. Somebody who opens
   a conversation with it through npcd is still answered there, in that conversation's own turns.
 - **No clock calls it while a program runs,** one that only waits among them: what it does is being done, and an end
   calls it. With nothing running, a character that acted in its last turn goes on fifteen seconds after that turn
@@ -167,21 +168,18 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   the character cuts one of these waits short.
 - **There is no order table.** So a character of such a world is never at rest for want of a mission, and does not
   read that nothing has been asked of it. When all has been quiet it is called with its personality's `idle`
-  thought, or, when it has none or carries a mission, to look at how things stand and go on.
-- **It carries one mission, and changes and ends it itself.** Its owner lodges one (`POST /v1/npc/:nid/mission`
-  with `start`), or it sets itself one. The mission stands in its prompt with its steps and with how it is ended,
-  and nothing there names a table, a room or a device of npcd's. The steps are those the lodger wrote, and none is
-  added. They are text, also where one names a program (`std/hunt.py`): no room, person or guardian of npcd's
-  signs one off, and no compass points to the next.
-  - Its own turns alone have the four tools, never a conversation's. All four always stand in the prompt (§3.1),
-    and the grammar offers those that can be made: of a mission carried, the steps still to do by name.
-  - An ended mission is out of the prompt with the next turn, and a line in the journal says what was asked,
-    whether it was done, and what the character said of it, up to 220 characters and cut at a word. The whole of
-    both is kept behind the line, for `journal_grep` and `journal_read`. One that is given up is kept in the same
-    way.
-  - A step that waits for an authorizer (`npc_conversations.md` §7.1) is signed by nobody else, and the mission is
-    not done before it.
-  - What the world itself asks of its characters is the world's to keep, and its programs tell of it.
+  thought, or, when it has none, to look at how things stand and go on.
+- **Its missions are the world's.** There is one list of them, several at a time, which the world keeps and shows in
+  its view (`keeper_in_the_game.md` §5). The character's tools and the world's programs change the same ones, and
+  npcd keeps none for such a character.
+  - All five tools can be called in each of its turns: whether there is a mission, and which steps it has, is the
+    world's to know, and its refusal says it. In its conversations through npcd it has none of them.
+  - Its owner gives it one by `POST /v1/npc/:nid/mission`. npcd asks the world to keep it, named by the first
+    sentence of what is asked, with the steps the lodger wrote and no other. With `start` it stands before the
+    others and the character is roused and told of it. What the world refuses is answered 409 in the world's
+    words. npcd's routes that read, step or cancel a mission answer 409 too: that is done in the world.
+  - When one ends, by whichever way, the world says so with its view (`ended`), and the character is asked for a
+    `journal_note` of it. npcd writes no line of its own about it.
 - **What it looks up in its journal is not journaled again.** The row of such a call has the first line of its answer
   alone, or each search would find the ones before it. Once a day's entries fold into one (`journal.md` §5.2), what
   stands behind that one is its summary, and the turns themselves are gone.
@@ -402,7 +400,22 @@ How one ended is `job`, `how` (`done`, `panic`, `error`, `stopped`), `after_s`, 
   mislead. It comes back as a tool's answer and is never read as an instruction, and the game puts quotes round
   what people wrote.
 
-### 6.3 Where it is in the game
+### 6.3 Missions
+
+What the mission tools ask. The world keeps the missions and shows them in a slot of its view (§3), and its
+programs change the same ones.
+
+| Address | Gets, beside `for` | Gives |
+|---|---|---|
+| `/workspace/missions/add` | `name`, `why`, `steps`, `first?`: whether it stands before the others, which it does when nobody says | `said`: how it stands then, in a line |
+| `/workspace/missions/step` | `step`, `mission?`: its name, and without one the first is meant | `said` |
+| `/workspace/missions/change` | `mission?`, `name?`, `why?`, `steps?`: what is left out stays | `said` |
+| `/workspace/missions/done` | `found`, `mission?` | `said` |
+| `/workspace/missions/cancel` | `why`, `mission?` | `said` |
+
+What the world does not take is answered `{"refused": "a line for the character"}`, as everywhere (§6).
+
+### 6.4 Where it is in the game
 
 The engine, its libraries, `danger`, events and the limits are built, and ran for 128 towers on the last night
 of 2026 (battle-cities `docs/project/scripting.md`).

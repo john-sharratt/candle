@@ -13,7 +13,6 @@
 //! - `lifecycle`: the mission's steps, their sign-off, and when it may be reported.
 //! - `step_reading`: what a step asks of the world, matched by name.
 //! - `compass`: the next-step line and where the people and machines it names are.
-//! - `in_workspace`: the mission as a character reads it whose world has a workspace.
 //! - `tests_compass`, `tests_steps`: tests.
 
 use std::collections::hash_map::DefaultHasher;
@@ -613,7 +612,6 @@ pub mod bank {
 
 mod compass;
 pub mod directed;
-mod in_workspace;
 mod lifecycle;
 mod step_reading;
 #[cfg(test)]

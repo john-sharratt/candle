@@ -58,6 +58,7 @@ pub(super) mod tests {
             let base = format!("http://{}", listener.local_addr().unwrap());
             let router = Router::new()
                 .route("/workspace/jobs/:what", post(answer))
+                .route("/workspace/missions/:what", post(missions))
                 .with_state(world.clone());
             tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
             (world, json!({"attached": base, "workspace": true}))
@@ -75,6 +76,20 @@ pub(super) mod tests {
             let of = asked.iter().filter(|(w, _)| w == what);
             of.map(|(_, v)| v.clone()).collect()
         }
+    }
+
+    /// It takes every change of a mission but the giving up of one: none is open then.
+    async fn missions(
+        State(world): State<Jobs>,
+        At(what): At<String>,
+        Json(asked): Json<Value>,
+    ) -> Json<Value> {
+        let called = format!("missions/{what}");
+        world.asked.lock().unwrap().push((called, asked));
+        Json(match what.as_str() {
+            "cancel" => json!({"refused": "no mission is open"}),
+            _ => json!({ "said": format!("{what}: taken") }),
+        })
     }
 
     async fn answer(
@@ -181,7 +196,7 @@ pub(super) mod tests {
     /// that draws nothing, its character is not at rest with no mission of npcd's,
     /// is given none, takes its turns, and is offered no act of the table's or the
     /// agenda's, in its own turns or in a conversation: in its own, the workspace's tool
-    /// to set itself a mission. The same character is at rest once its world has no
+    /// to keep its missions. The same character is at rest once its world has no
     /// workspace.
     #[tokio::test]
     async fn a_character_with_a_workspace_is_never_at_rest_for_want_of_a_mission() {
@@ -214,9 +229,16 @@ pub(super) mod tests {
                 .filter(|s| agenda::is_mine(&s.name) || mission_acts::is_mine(&s.name))
                 .map(|s| (s.name, s.params.into_iter().map(|p| p.name).collect()))
                 .collect();
-            // The agenda's `mission_add` has a title and a priority besides.
-            let own = ("mission_add".into(), vec!["brief".into(), "steps".into()]);
-            let wanted = its_own.then_some(own).into_iter().collect::<Vec<_>>();
+            // `mission_add`, `mission_done` and `mission_cancel` are names of the agenda's
+            // too, whose own have a title or a priority.
+            let names = |one: &[&str]| one.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let own = [
+                ("mission_add", names(&["name", "why", "steps"])),
+                ("mission_done", names(&["found", "mission"])),
+                ("mission_cancel", names(&["why", "mission"])),
+            ];
+            let own = own.map(|(name, params)| (name.to_string(), params));
+            let wanted = own.into_iter().filter(|_| its_own).collect::<Vec<_>>();
             assert_eq!(of_missions, wanted, "{source:?}");
         }
 
@@ -662,7 +684,7 @@ pub(super) mod tests {
             specs.into_iter().map(|s| s.name).collect()
         };
         // Nothing of npcd's rooms, channels and devices, with somebody beside it or not:
-        // files, programs, its journal, a mission of its own, and `reflect` while a dream
+        // files, programs, its journal, its missions, and `reflect` while a dream
         // may follow it.
         embody(&rt, NPC + 1, "m2", "green-room");
         assert!(!rt.within(NPC).company.is_empty());
@@ -673,7 +695,9 @@ pub(super) mod tests {
             for of_its_journal in ["journal_note", "journal_grep", "journal_read"] {
                 assert!(named.remove(of_its_journal), "no {of_its_journal}");
             }
-            assert!(named.remove("mission_add"));
+            for does in ["add", "step", "change", "done", "cancel"] {
+                assert!(named.remove(&format!("mission_{does}")), "no mission_{does}");
+            }
             for file in files {
                 assert!(named.remove(&format!("file_{file}")), "no file_{file}");
             }

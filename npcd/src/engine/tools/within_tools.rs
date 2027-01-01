@@ -250,8 +250,6 @@ pub struct Within {
     /// The jobs of its workspace, `None` for a character whose world has none
     /// (`docs/world_workspace.md`).
     pub workspace: Option<JobNames>,
-    /// The steps still to do of the mission it carries there — [`Choices::Steps`].
-    pub steps: Vec<String>,
     /// This character's own name, as the world writes it.
     ///
     /// Needed because some live sets are about the *relationship* between this

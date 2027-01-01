@@ -41,9 +41,9 @@ impl Runtime {
         // when its personality has one, and otherwise only that its time is its
         // own. See [`YOUR_OWN_TIME`].
         //
-        // **A character of a world with a workspace goes on with its mission**,
-        // or with its idle thought when it has none. It is neither told that
-        // nothing is asked of it nor sent to talk to whoever is about.
+        // **A character of a world with a workspace has its idle thought**, or
+        // is to go on when it has none. It is neither told that nothing is asked
+        // of it nor sent to talk to whoever is about.
         let (on_mission, unordered) = hosted.sim(|s| {
             (
                 s.missions.is_on_mission(&body),
@@ -52,7 +52,6 @@ impl Runtime {
         });
         let idle = self.idles.read().unwrap().get(&npc_id).cloned();
         if self.has_workspace(hosted.id()) {
-            let idle = idle.filter(|_| !on_mission);
             return Some(idle.unwrap_or_else(|| GO_ON.to_string()));
         }
         if on_mission {

@@ -32,6 +32,34 @@ impl Runtime {
         }
     }
 
+    /// The record of an act that npcd keeps for `npc` itself, whose `row` is how the feed
+    /// names it: what it `did`, or why not and what comes of being refused that again.
+    pub(super) fn recorded_own(
+        &self,
+        npc: u64,
+        row: String,
+        call: &str,
+        did: Result<String, String>,
+    ) -> Recorded {
+        let (landed, answer) = match did {
+            Ok(answer) => {
+                self.workspaces.with(npc, |held| held.refusals.landed(call));
+                (true, answer)
+            }
+            Err(why) => match self.refuse(npc, call) {
+                Some(again) => (false, format!("{why}\n{again}")),
+                None => (false, why),
+            },
+        };
+        let mark = if landed { LANDED } else { REFUSED };
+        Recorded {
+            feed: format!("{row} {mark} {answer}"),
+            answer,
+            landed,
+            departing: false,
+        }
+    }
+
     /// What `npc`'s journal holds of what `act` asks for, or why it was not looked up.
     async fn looked_up(&self, npc: u64, act: &Act) -> Result<String, String> {
         let Some(shared) = self.substrate() else {

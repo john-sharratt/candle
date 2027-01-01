@@ -303,6 +303,9 @@ pub(super) fn live_values(choice: Choices, within: &Within) -> Vec<String> {
         Choices::Private => within.private.clone(),
         Choices::Channels => within.channels.clone(),
         Choices::Awaiting => within.awaiting.clone(),
+        // The missions of a world with a workspace are the world's, and it knows their
+        // names: one of them is written freely.
+        Choices::Agenda if within.workspace.is_some() => vec![],
         Choices::Agenda => within.agenda.clone(),
         Choices::Priorities => within.priorities.clone(),
         Choices::Leavable => within.leavable.clone(),
@@ -311,7 +314,6 @@ pub(super) fn live_values(choice: Choices, within: &Within) -> Vec<String> {
         Choices::Contacts => within.contacts.clone(),
         Choices::RunningJobs => of_jobs(within, |j| &j.running),
         Choices::KnownJobs => of_jobs(within, |j| &j.known),
-        Choices::Steps => within.steps.clone(),
         Choices::InvokeUrl => invoke_body::urls(within),
     }
 }
@@ -345,6 +347,8 @@ pub(super) fn live_empty(tool: &str, param: &str, within: &Within) -> bool {
         // see [`Choices::steers`]. It falls back to free text, so the parameter
         // stays and its act stays with it.
         Some(c) if !c.steers() => false,
+        // So is the name of a mission that the world keeps ([`live_set`]).
+        Some(Choices::Agenda) if within.workspace.is_some() => false,
         Some(c) => live_set(c, within).is_empty(),
         // A fixed set is written down in this file and cannot go empty without
         // somebody deleting it, but the same argument applies, so it is checked

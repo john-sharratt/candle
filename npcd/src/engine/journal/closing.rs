@@ -19,20 +19,10 @@ use crate::engine::mission::{Mission, Outcome};
 /// The longest a line of the closing entry runs, in characters.
 const LINE: usize = 220;
 
-/// What the entry's summary, the one line the prompt has of it, says of the
-/// mission's end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Headline {
-    /// That it was reported done, or not done.
-    Outcome,
-    /// What the character said of it too.
-    Finding,
-}
-
 /// The entry closing `mission`, at world time `at_ms`, covering nothing of the
 /// window past `covered_to` — the turns are the character's own entries' to
 /// cover.
-pub fn closing_entry(mission: &Mission, at_ms: u64, covered_to: u64, headline: Headline) -> Entry {
+pub fn closing_entry(mission: &Mission, at_ms: u64, covered_to: u64) -> Entry {
     let did = |text: String| Claim {
         text,
         cite: Vec::new(),
@@ -55,16 +45,9 @@ pub fn closing_entry(mission: &Mission, at_ms: u64, covered_to: u64, headline: H
         Some(_) => "reported not done",
         None => "called off",
     };
-    let found = match (headline, &mission.report) {
-        (Headline::Finding, Some(r)) => clip(&r.notes),
-        _ => String::new(),
-    };
     let of = clip(&ask);
     let of = of.trim_end_matches('.');
-    let summary = match found.is_empty() {
-        true => format!("Handed in {of} — {ended}."),
-        false => format!("Handed in {of} — {ended}: {found}"),
-    };
+    let summary = format!("Handed in {of} — {ended}.");
     Entry {
         id: 0,
         from_turn: covered_to,
@@ -169,7 +152,7 @@ mod tests {
             "Wrote the calibration, in Shooter's third person.",
             None,
         );
-        let e = closing_entry(&m, 5_000, 41, Headline::Outcome);
+        let e = closing_entry(&m, 5_000, 41);
         let lines: Vec<&str> = e.claims.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(
             lines,
@@ -193,40 +176,22 @@ mod tests {
 
     #[test]
     fn a_mission_called_off_says_so() {
-        for headline in [Headline::Outcome, Headline::Finding] {
-            let e = closing_entry(&drafted(), 0, 0, headline);
-            assert_eq!(
-                e.claims.last().map(|c| c.text.as_str()),
-                Some("It was called off before it was reported.")
-            );
-            assert!(e.summary.ends_with("— called off."), "{}", e.summary);
-        }
+        let e = closing_entry(&drafted(), 0, 0);
+        assert_eq!(
+            e.claims.last().map(|c| c.text.as_str()),
+            Some("It was called off before it was reported.")
+        );
+        assert!(e.summary.ends_with("— called off."), "{}", e.summary);
     }
 
-    /// **The line of an ended mission carries what was found**, cut at a word when it is
-    /// long, **and behind it stands the whole**, with the whole of what was asked.
+    /// **Behind the line of an ended mission stands the whole** of what was asked and found.
     #[test]
-    fn a_finding_stands_in_the_line_and_whole_behind_it() {
-        let close = |found: &str| {
-            let mut m = drafted();
-            m.complete(Outcome::Pass, found, None);
-            let e = closing_entry(&m, 5_000, 41, Headline::Finding);
-            (closing_text(&m, &e), e)
-        };
-        let (_, short) = close("The shelf holds 31.");
-        assert!(
-            short
-                .summary
-                .ends_with("— reported done: The shelf holds 31."),
-            "{}",
-            short.summary
-        );
-
+    fn what_was_found_stands_whole_behind_the_line() {
         let found = format!("{}\nThe ninth holds 31.", "counted ".repeat(40).trim());
-        let (behind, long) = close(&found);
-        let (_, said) = long.summary.split_once("— reported done: ").unwrap();
-        assert!(said.ends_with("counted…"), "{said}");
-        assert!(said.chars().count() <= LINE + 1);
+        let mut m = drafted();
+        m.complete(Outcome::Pass, &found, None);
+        let long = closing_entry(&m, 5_000, 41);
+        let behind = closing_text(&m, &long);
         let [part] = behind.parts.as_slice() else {
             panic!("{behind:?}");
         };

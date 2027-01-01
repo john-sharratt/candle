@@ -43,12 +43,10 @@ impl Runtime {
         // **Where its world is another program's, a character acts by programs
         // alone.** An act of npcd's own rooms, channels and devices reaches
         // nobody there: a letter answered through a channel was read by no one.
-        // What is left beside them is of its own self, its mission with it: that is
-        // its body's, and which of its acts can be made depends on whether there is one.
-        let mut allow: Option<Vec<String>> = workspace.as_ref().map(|_| {
+        // What is left beside them is of its own self.
+        let allow: Option<Vec<String>> = workspace.as_ref().map(|_| {
             let own = WORKSPACE_ACTS.iter().map(|t| t.name);
-            own.filter(|name| !own_mission::is_mine(name))
-                .chain([tools::REFLECT.name])
+            own.chain([tools::REFLECT.name])
                 .map(String::from)
                 .collect()
         });
@@ -59,13 +57,6 @@ impl Runtime {
                 ..tools::Within::nowhere()
             };
         };
-        let mut steps = Vec::new();
-        if let Some(allow) = &mut allow {
-            let open = hosted.sim(|s| s.missions.active(&body).map(Mission::steps_to_tick));
-            let offered = own_mission::offered(open.is_some());
-            allow.extend(offered.iter().map(|name| name.to_string()));
-            steps = open.unwrap_or_default();
-        }
         // Names, because that is what the grammar binds and what the character
         // was shown. It used to carry the body ids alongside, to look up whose
         // mind was behind each name and ask what it was waiting for; nothing
@@ -210,7 +201,6 @@ impl Runtime {
                 cooling
             },
             workspace,
-            steps,
             allow,
             feelings: self.feelings.read().unwrap().clone(),
             me: hosted.read(|w| w.actor(&body).map(|a| a.name.clone()).unwrap_or_default()),
@@ -367,9 +357,9 @@ impl Runtime {
                 who.place = text;
             }
             // The mission worked, with the rest of an agenda listed beneath it.
-            // Where the world has a workspace there is no agenda and no table.
+            // Where the world has a workspace its missions are its own to show.
             who.mission = match self.has_workspace(hosted.id()) {
-                true => hosted.sim(|s| s.missions.active(&body).map(Mission::workspace_prompt)),
+                true => None,
                 false => hosted.sim(|s| s.missions.agenda_prompt(&body)),
             };
             who.channels =

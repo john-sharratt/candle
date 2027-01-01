@@ -23,7 +23,6 @@
 //! - `missions`: missions, the command table and reports.
 //! - `moments`: one world moment and what it delivers.
 //! - `own_journal`: what a character of a workspace looks up in its own journal.
-//! - `own_missions`: a mission changed and ended by its carrier, in a world with a workspace.
 //! - `perceiving`: what a body can see and do from where it stands.
 //! - `persona`: resolving a character's authored state into its persona.
 //! - `records`: the feed line and the verdict each act leaves.
@@ -34,7 +33,7 @@
 //! - `turn`: one character's turn, from due to answered.
 //! - `viewing`: asking a character's world what stands before it.
 //! - Tests: `tests_acts`, `tests_arrival`, `tests_device`, `tests_hosting`,
-//!   `tests_mission`, `tests_own_missions`, `tests_standing`, `tests_support`.
+//!   `tests_mission`, `tests_standing`, `tests_world_missions`, `tests_support`.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -458,7 +457,6 @@ mod moments;
 #[cfg(test)]
 use moments::Rest;
 mod own_journal;
-mod own_missions;
 mod perceiving;
 mod persona;
 mod records;
@@ -479,7 +477,7 @@ mod tests_hosting;
 #[cfg(test)]
 mod tests_mission;
 #[cfg(test)]
-mod tests_own_missions;
+mod tests_world_missions;
 #[cfg(test)]
 mod tests_standing;
 #[cfg(test)]

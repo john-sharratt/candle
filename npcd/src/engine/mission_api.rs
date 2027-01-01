@@ -32,6 +32,9 @@ use crate::engine::mission::{Mission, Origin, Todo, TO_THE_TABLE};
 use crate::engine::mission_gen::config::Config;
 use crate::engine::mission_gen::run;
 use crate::engine::runtime::Runtime;
+use crate::engine::workspace::calls::Failed;
+use crate::engine::workspace::lodging;
+use crate::engine::workspace::mission_acts::MISSION_ADD;
 use crate::engine::{no_engine, owned, owned_by, speaking_as, world_unreached};
 use crate::sim::phone::Who;
 use crate::world::Hosted;
@@ -82,7 +85,11 @@ pub async fn lodge(
         return takes_no_orders();
     }
 
-    let todo = lodged_steps(rt, &hosted, &character, &prompt, &body.todo);
+    if rt.has_workspace(hosted.id()) {
+        return lodge_with_world(rt, nid, hosted.id(), prompt, &body).await;
+    }
+
+    let todo = lodged_steps(&hosted, &character, &prompt, &body.todo);
     let steps = todo.len();
     let mission = Mission::new(
         &prompt,
@@ -127,12 +134,7 @@ pub async fn lodge(
 /// the character can reach and the people in its world that the brief names become
 /// its steps, in the order the brief names them, and the way back to the table the
 /// last.
-///
-/// **In a world with a workspace the steps are the lodger's alone**
-/// (`docs/world_workspace.md` §3): npcd's rooms and its table are not where that
-/// world's work is done, and its character ends the mission itself.
-pub(crate) fn lodged_steps(
-    rt: &Runtime,
+fn lodged_steps(
     hosted: &Hosted,
     character: &str,
     prompt: &str,
@@ -143,9 +145,6 @@ pub(crate) fn lodged_steps(
         .filter(|step| !step.trim().is_empty())
         .map(Todo::new)
         .collect();
-    if rt.has_workspace(hosted.id()) {
-        return todo;
-    }
     if todo.is_empty() {
         let (rooms, places, people) = hosted.read(|w| {
             let Some(here) = w.actor(character).map(|a| a.at.clone()) else {
@@ -180,6 +179,55 @@ pub(crate) fn lodged_steps(
     }
     close_with_report(&mut todo);
     todo
+}
+
+/// Lodge `prompt` where a world with a workspace keeps its missions
+/// (`docs/world_workspace.md` §3), and rouse the character when it is to carry it at
+/// once. The steps are the lodger's alone: npcd's rooms and its table are not where that
+/// world's work is done.
+async fn lodge_with_world(
+    rt: &Runtime,
+    nid: u64,
+    world: &str,
+    prompt: String,
+    asked: &LodgeRequest,
+) -> Response {
+    let Some(ws) = rt.workspace_of(nid).await else {
+        return worlds_own();
+    };
+    let fields = lodging::begun(&prompt, &asked.todo, asked.start);
+    match ws.change_mission(MISSION_ADD.name, &fields).await {
+        Ok(_) => {}
+        Err(Failed::Refused(why)) => {
+            return err(StatusCode::CONFLICT, "refused_by_its_world", &why)
+        }
+        Err(Failed::Away(e)) => return world_unreached(&anyhow::anyhow!("{e}")),
+    }
+    if asked.start {
+        let op = WorldOp::Notice {
+            npc: nid,
+            text: lodging::told(&prompt),
+        };
+        if let Err(e) = rt.world_write(world, op).await {
+            return world_unreached(&e);
+        }
+    }
+    Json(LodgeReply {
+        lodged: !asked.start,
+        carrying: asked.start,
+        steps: fields["steps"].as_array().map_or(0, Vec::len),
+        prompt,
+    })
+    .into_response()
+}
+
+/// The answer to whoever asks npcd after a mission that the character's world keeps.
+fn worlds_own() -> Response {
+    err(
+        StatusCode::CONFLICT,
+        "its_worlds_own",
+        "that character's missions are its world's to keep: they are read, changed and ended there",
+    )
 }
 
 /// The refusal of a mission for a character that takes no orders.
@@ -220,6 +268,9 @@ pub async fn status(
         })
         .into_response();
     };
+    if rt.has_workspace(hosted.id()) {
+        return worlds_own();
+    }
     // The last one it finished as well as the one in hand: a character that
     // reports and takes up the next at once would otherwise hide the outcome an
     // operator came to read behind the mission it has just started.
@@ -255,6 +306,9 @@ pub async fn step(
             "that character has no body in a world to carry a mission",
         );
     };
+    if rt.has_workspace(hosted.id()) {
+        return worlds_own();
+    }
     if body.done.is_none() && body.add.is_none() {
         return err(
             StatusCode::BAD_REQUEST,
@@ -538,6 +592,9 @@ pub async fn cancel(
     let Some((hosted, _)) = rt.body_of(nid) else {
         return Json(CancelReply { cancelled: false }).into_response();
     };
+    if rt.has_workspace(hosted.id()) {
+        return worlds_own();
+    }
     match rt
         .world_write(hosted.id(), WorldOp::Cancel { npc: nid })
         .await

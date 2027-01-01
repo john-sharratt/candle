@@ -35,7 +35,7 @@ impl Runtime {
     ///
     /// The world is the one its body is in, or for a character with no body the one it
     /// is of: a world that is somebody else's program needs no rooms of npcd's.
-    pub(super) async fn workspace_of(&self, npc: u64) -> Option<Workspace> {
+    pub(crate) async fn workspace_of(&self, npc: u64) -> Option<Workspace> {
         let world = match self.body_of(npc) {
             Some((hosted, _)) => hosted.id().to_string(),
             None => self.persona_of_async(npc).await?.world_id,
@@ -175,11 +175,7 @@ impl Runtime {
             });
         }
         let call = format!("{} {}", act.tool, Value::Object(act.args.clone()));
-        // So is its mission.
-        if own_mission::is_mine(act.tool) {
-            return Some(self.own_mission_act(npc, act, &call).await);
-        }
-        // And what stands behind its journal's lines.
+        // So is what stands behind its journal's lines.
         if journal_acts::is_mine(act.tool) {
             return Some(self.own_journal_act(npc, act, &call).await);
         }
@@ -206,10 +202,12 @@ impl Runtime {
                 let printed = ws.output(job, lines).await;
                 printed.map(|o| told::output(job, &o))
             }
+            tool if own_mission::is_mine(tool) => ws.change_mission(tool, &act.args).await,
             _ => self.file_act(npc, &ws, act).await,
         };
         let row = match act.tool {
             "run" | "stop" | "output" => act.summary(),
+            tool if own_mission::is_mine(tool) => own_mission::row(act),
             _ => file_acts::row(act),
         };
         Some(match did {

@@ -10,7 +10,6 @@
 use journal_core::entry::Entry;
 
 use super::*;
-use crate::engine::journal::closing::Headline;
 
 impl Scheduler {
     /// The stretch of this character's life its journal does not cover yet,
@@ -64,12 +63,11 @@ impl Scheduler {
         npc_id: u64,
         mission: &Mission,
         at_ms: u64,
-        headline: Headline,
     ) -> Option<Entry> {
         self.journal_of_mut(npc_id, |j| {
             let journal = j.journal_mut();
             let covered_to = journal.covered_to();
-            let entry = closing::closing_entry(mission, at_ms, covered_to, headline);
+            let entry = closing::closing_entry(mission, at_ms, covered_to);
             journal.keep_closing(entry)
         })
     }

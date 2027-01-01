@@ -10,7 +10,6 @@
 //! the world's state.
 
 use super::*;
-use crate::engine::journal::closing::Headline;
 
 impl Runtime {
     /// The world and body of a character whose mission npcd's rooms and its table
@@ -426,9 +425,6 @@ impl Runtime {
     /// Close the chapter of this character's journal its last mission ended,
     /// when a mission has been handed in since its last turn — written by the
     /// engine, from the mission's record, before the turn's persona reads it.
-    ///
-    /// Where the character ends its missions itself, its line says what it
-    /// found too: nobody it reported to knows that for it.
     pub fn close_chapter(&self, npc_id: u64, world_ms: u64) {
         let Some((hosted, body)) = self.body_of(npc_id) else {
             return;
@@ -442,13 +438,9 @@ impl Runtime {
         let before = self.chapters.lock().unwrap().insert(npc_id, chapter);
         let turned = before.is_some_and(|b| b < chapter);
         if let (true, Some(mission)) = (turned, closed) {
-            let headline = match self.has_workspace(hosted.id()) {
-                true => Headline::Finding,
-                false => Headline::Outcome,
-            };
             let kept = self
                 .scheduler
-                .journal_close_chapter(npc_id, &mission, world_ms, headline);
+                .journal_close_chapter(npc_id, &mission, world_ms);
             if let Some(entry) = kept {
                 self.keep_behind(npc_id, &mission, &entry);
                 tracing::info!(npc_id, chapter, "journal: a mission's chapter closed");

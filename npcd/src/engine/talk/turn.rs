@@ -331,11 +331,10 @@ impl Runtime {
             party: &party,
             name: &seen.party_name,
             owed,
-            may_change_mission: authority::may_change(
-                standing,
-                self.talk_changes.last(npc),
-                world_ms,
-            ),
+            // Where the world has a workspace they are the world's, which no
+            // conversation of npcd's changes (`docs/world_workspace.md` §3).
+            may_change_mission: !self.has_workspace(hosted.id())
+                && authority::may_change(standing, self.talk_changes.last(npc), world_ms),
             may_post: standing != Standing::Nobody && asks_for_a_drone(&said, &whole.takers),
             carried,
             capped: guard::capped(&party, state.activation),

@@ -320,8 +320,6 @@ pub enum Choices {
     /// Every job of its own the workspace still knows, by name, those that have ended
     /// too: what `output` reads.
     KnownJobs,
-    /// A step of the mission it carries that is still to do: what `mission_step` ticks off.
-    Steps,
 
     // ---- the effector device ----
     //
@@ -606,7 +604,6 @@ pub(super) const LIVE: &[(&str, &str, Choices)] = &[
     // ---- a workspace ----
     ("stop", "job", Choices::RunningJobs),
     ("output", "job", Choices::KnownJobs),
-    ("mission_step", "step", Choices::Steps),
     // ---- the effector device ----
     // The device address is a grammar-forced set, so the decoder can only name a
     // real verb-path of a resource the device lists — never a hallucinated url

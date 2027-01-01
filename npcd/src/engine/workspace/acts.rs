@@ -11,7 +11,9 @@ use super::file_acts::{
     self, FILE_DELETE, FILE_EDIT, FILE_GREP, FILE_LIST, FILE_READ, FILE_SEARCH, FILE_WRITE,
 };
 use super::journal_acts::{self, JOURNAL_GREP, JOURNAL_READ};
-use super::mission_acts::{self, MISSION_ADD, MISSION_CANCEL, MISSION_DONE, MISSION_STEP};
+use super::mission_acts::{
+    self, MISSION_ADD, MISSION_CANCEL, MISSION_CHANGE, MISSION_DONE, MISSION_STEP,
+};
 use super::note_act::{self, JOURNAL_NOTE};
 use crate::engine::tools::{Availability, Example, Param, Plane, Tool};
 
@@ -116,10 +118,11 @@ pub const WORKSPACE_ACTS: &[Tool] = &[
     JOURNAL_NOTE,
     JOURNAL_GREP,
     JOURNAL_READ,
-    MISSION_DONE,
-    MISSION_STEP,
-    MISSION_CANCEL,
     MISSION_ADD,
+    MISSION_STEP,
+    MISSION_CHANGE,
+    MISSION_DONE,
+    MISSION_CANCEL,
 ];
 
 /// What the prompt says of a tool beyond its fields.
@@ -225,8 +228,8 @@ mod tests {
                 );
             }
         }
-        let kept_by_npcd = 1 + journal_acts::SAID.len() + mission_acts::SAID.len();
-        let said = SAID.len() + file_acts::SAID.len() + kept_by_npcd;
+        let kept_by_npcd = 1 + journal_acts::SAID.len();
+        let said = SAID.len() + file_acts::SAID.len() + mission_acts::SAID.len() + kept_by_npcd;
         assert_eq!(said, WORKSPACE_ACTS.len());
     }
 

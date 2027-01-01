@@ -11,7 +11,8 @@
 //! - `file_acts`, `file_calls`, `file_told`: the same of the files;
 //! - `held`: the jobs of each character as npcd last heard of them;
 //! - `journal_acts`: how a character looks up what stands behind its journal's lines;
-//! - `mission_acts`: what a character does with the mission it carries, which npcd keeps;
+//! - `lodging`: a mission its owner gives a character of such a world;
+//! - `mission_acts`: what a character does with its missions, which the world keeps;
 //! - `note_act`: the note a character writes to itself, which npcd keeps;
 //! - `pace`: how many turns a character takes, for the log;
 //! - `repeats`: what a character does over and over;
@@ -28,6 +29,7 @@ mod file_calls;
 pub mod file_told;
 pub mod held;
 pub mod journal_acts;
+pub mod lodging;
 pub mod mission_acts;
 pub mod note_act;
 pub mod pace;
