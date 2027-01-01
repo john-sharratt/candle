@@ -96,6 +96,8 @@ impl Weight {
 
 #[cfg(test)]
 mod tests {
+    use std::slice::from_ref;
+
     use serde_json::json;
 
     use super::*;
@@ -169,7 +171,7 @@ mod tests {
         });
         assert_eq!(Weight::of_events(&[]), None);
         assert_eq!(
-            Weight::of_events(&[happened.clone()]),
+            Weight::of_events(from_ref(&happened)),
             Some(Weight::Something)
         );
         assert_eq!(

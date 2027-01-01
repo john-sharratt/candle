@@ -242,10 +242,13 @@ impl Scheduler {
             }
             let now_ms = self.now_ms();
             let at = inbox.wakes_at(&event, now_ms);
-            if at <= now_ms && inbox.not_before > now_ms && event.caller().is_some() {
-                if inbox.failing.as_mut().is_some_and(Failing::cuts) {
-                    inbox.not_before = now_ms;
-                }
+            // Last, as asking whether a call cuts the wait counts it.
+            if at <= now_ms
+                && inbox.not_before > now_ms
+                && event.caller().is_some()
+                && inbox.failing.as_mut().is_some_and(Failing::cuts)
+            {
+                inbox.not_before = now_ms;
             }
             inbox.push(event);
             // Due immediately: preempted whatever it planned, or roused out of
