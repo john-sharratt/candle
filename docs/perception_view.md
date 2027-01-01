@@ -36,6 +36,7 @@ It is laid out from what seldom changes to what always does:
 | Slot | Holds | Changes | Shared |
 |---|---|---|---|
 | `missions`, eight spots | What the character has set itself, each under its own knot (`keeper_in_the_game.md` §5). It stands where the prompt's mission section is, above the tools | when a step is done | no |
+| `programs`, eight spots | The files of its own, its alliance's and its House's that it has open, each under its own knot (`world_workspace.md` §2.2) | when one is edited, opened or ends | by those with the same file |
 | `ground`, four spots | The land and what is built on it (§3) | when the view crosses into another block | by all who look there |
 | `tower` | What its tower does and lacks (§4) | every few minutes | no |
 | `now` | Itself, what needs it, who is near, what has changed (§4) | nearly every turn | no |

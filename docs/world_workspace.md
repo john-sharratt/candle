@@ -90,7 +90,26 @@ from alliances.iron.gates import hold_gate
 - **npcd is told by the world's file** which repository its programs are in, and knows no more than that there are
   documents for a layer.
 
-What a character writes itself is not in it. That stays with the world, in the tower's folder (§6.1).
+### 2.2 Its own programs are read through the view's cache
+
+What a character writes itself, and what its alliance or House shares, is not in that repository and **not in the
+substrate**. The world keeps the files (§6.1), and the prompt has them as it has the map: a slot `programs` of
+the perception view (`perception_view.md` §2 and §7), filled by the same call before a decision.
+
+- **A spot is a file, under its own knot:** its path, the first line of what it says it is for, its version, and
+  whether it runs or how it last ended. The branch is the text.
+- **Kept by its hash,** in VRAM for as long as a character refers to it, and never on disk. An edit seals that
+  one file again and no other. Two characters with the same alliance's file share one.
+- **Eight spots, of 1,024 tokens each.** In them stand the files it has open: those it last read, wrote or ran,
+  the newest first. A longer file shows its beginning, and says how to read the rest. The others are one line
+  each in the list, and `file_read` opens one.
+- **So it sees what it has written, as it stands now,** and not an old copy of it in the conversation. An answer
+  to `file_write` and `file_edit` is a line and never the file again.
+
+| Whose program | Kept | Read through |
+|---|---|---|
+| `std`, the same for all and seldom changed | In the repository and npcd's substrate | The layer `programs`, by provenance |
+| A tower's, an alliance's, a House's | In the game | The view's slot, by hash, in VRAM alone |
 
 ## 3. The tools
 
