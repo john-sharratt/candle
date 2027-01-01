@@ -42,6 +42,15 @@ export function splitAct(text) {
   return { tool, intent, said: '', ok: true };
 }
 
+/* What a tick without a call was: one that failed, and why, or a turn that was
+ * taken and made no call. The two need opposite things of whoever reads the
+ * page, so they never share a line. */
+export function without(tick) {
+  if (tick.failed) return { failed: true, text: 'failed: ' + tick.failed };
+  const heard = (tick.perceived || []).some((p) => p.trim());
+  return { failed: false, text: heard ? 'only heard this, and did nothing' : 'did nothing' };
+}
+
 /* The ticks, newest first as they came, each with `answers` (what came back from
  * the calls of its character's tick before) and `calls` (its own).
  *

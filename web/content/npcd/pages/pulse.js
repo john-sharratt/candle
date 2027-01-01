@@ -36,7 +36,7 @@
  */
 
 import { API } from '../lib/api.js';
-import { withAnswers } from '../lib/ticks.js';
+import { withAnswers, without } from '../lib/ticks.js';
 import { turnsOf } from '../lib/turns.js';
 import { h, mount, fmtNum } from '/common/lib/dom.js';
 import { go } from '/common/lib/router.js';
@@ -197,7 +197,13 @@ function turnCard(t, hue, fresh) {
             h('span', { class: 'act-key' }, k), h('span', { class: 'act-val' }, v)))))),
     t.said ? passage('said', 'is-said', t.said) : null,
     !t.thinking && !t.calls.length && !t.said
-      ? h('div', { class: 'tick-silent' }, 'nothing came of it') : null);
+      ? h('div', { class: 'tick-silent' }, 'did nothing') : null);
+}
+
+/* The line of a tick without a call: a fault in the colour of one. */
+function silent(t) {
+  const { failed, text } = without(t);
+  return h('div', { class: failed ? 'tick-silent refused' : 'tick-silent', title: text }, text);
 }
 
 export async function render(params) {
@@ -458,10 +464,7 @@ export async function render(params) {
                 said ? h('span', { class: 'act-mark' }, ok ? '→' : '✗') : null,
                 said ? h('span', { class: 'act-said' }, said) : null);
             }))
-          /* Absent, not "no acts". A character choosing to do nothing is a
-           * different and much more interesting fact than a decode that did not
-           * run, and drawing them alike would hide the one behind the other. */
-          : h('div', { class: 'tick-silent' }, 'nothing came of it'),
+          : silent(t),
       );
     }));
     lastTick = newest;

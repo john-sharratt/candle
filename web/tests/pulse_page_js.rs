@@ -116,6 +116,25 @@ fn a_prompts_turns_are_the_characters_own() {
     assert_eq!(call("turnsOf", json!({ "pieces": [] })), json!([]));
 }
 
+/// A tick without a call says what it was: one that failed gives the reason, and one
+/// that was taken says that nothing was done on what it heard.
+#[test]
+fn a_tick_without_a_call_says_what_it_was() {
+    let line = |tick| call_in(TICKS, "without", tick);
+    assert_eq!(
+        line(json!({ "acts": [], "perceived": ["A door shuts."], "failed": "no room" })),
+        json!({ "failed": true, "text": "failed: no room" })
+    );
+    assert_eq!(
+        line(json!({ "acts": [], "perceived": ["A door shuts."] })),
+        json!({ "failed": false, "text": "only heard this, and did nothing" })
+    );
+    assert_eq!(
+        line(json!({ "acts": [], "perceived": [" "] })),
+        json!({ "failed": false, "text": "did nothing" })
+    );
+}
+
 /// A call's answer stands in its character's next tick, where it is read, and is gone from
 /// the call. The newest tick keeps its own, and another character's ticks between change nothing.
 #[test]

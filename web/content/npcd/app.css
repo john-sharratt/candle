@@ -1239,6 +1239,7 @@ canvas { width: 100%; display: block; }
   margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line-2);
   font-size: .78rem; color: var(--ink-ghost); font-style: italic; flex: 0 0 auto;
 }
+.tick-silent.refused { color: var(--warn); font-style: normal; overflow-wrap: anywhere; }
 
 /* ── one character's turns in full ───────────────────────────────────────────
    Rows rather than tiles: this is the page somebody reads, so nothing is

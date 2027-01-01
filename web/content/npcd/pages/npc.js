@@ -18,6 +18,7 @@ import {
   layerColor, idBadge, confirmDialog, modal,
 } from '../lib/ui.js';
 import * as sessions from '../lib/sessions.js';
+import { without } from '../lib/ticks.js';
 import { scene, actParts } from '../lib/scene.js';
 
 export async function render(params) {
@@ -258,7 +259,7 @@ export async function render(params) {
                       h('span', { class: 'act-tool' }, i === -1 ? a : a.slice(0, i)),
                       i === -1 ? null : h('span', { class: 'act-intent' }, a.slice(i + 3)));
                   }))
-                : h('div', { class: 'tick-silent' }, 'nothing came of it'));
+                : h('div', { class: t.failed ? 'tick-silent refused' : 'tick-silent' }, without(t).text));
           }));
           seen = newest;
         }
