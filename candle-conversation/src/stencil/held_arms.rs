@@ -42,6 +42,14 @@ impl HeldBranches {
     pub fn is_empty(&self) -> bool {
         self.by_node.is_empty()
     }
+
+    /// Hold each of `branches` to its arms besides what is held already.
+    pub(super) fn add(
+        &mut self,
+        branches: impl IntoIterator<Item = (NodeId, Arc<[Vec<TokenId>]>)>,
+    ) {
+        self.by_node.extend(branches);
+    }
 }
 
 /// Every name branch of `tree` held to the arms whose name is one of `names`,
@@ -129,7 +137,7 @@ pub fn held_branches_first(
 /// (`FreeTextSpan::forks`), each fork lowered to its own copy of what follows,
 /// so the walk follows every fork as well as `next`, and stops at each choice
 /// it meets rather than walking on into the next call.
-fn continuation_after(
+pub(super) fn continuation_after(
     tree: &StencilTree,
     opening: NodeId,
     first: &str,

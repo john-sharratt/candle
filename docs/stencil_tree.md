@@ -1022,6 +1022,19 @@ and `lines` — after a reading whose prompt named all three read
 over. A file is now prefilled as placed sections and makes no call (§9.2), and
 the turns that begin inside a grammar today hold no values (`TurnGrammar::of`).
 
+#### 9.2.3 A turn that thinks inside its grammar can be held to a first call
+
+A turn that has thought for long has to write down what it came to before it
+acts. Armed by a trigger, it is held so by its registry
+(`TriggerRegistry::holding_after_reasoning`), which is told how long the turn
+has reasoned as the call opens. A turn that begins inside its grammar thinks
+within the same walk, so the walk counts: `FirstCall`
+(`stencil/first_call.rs`), handed over by `TurnGrammar::opening_on`, finds the
+name branches that can come first and, once the walk reaches one having decoded
+at least `after` tokens freely, holds it to one tool and the choice behind that
+call to going on. The tree is shared and untouched. A turn that thought less
+begins with any call and may end on it.
+
 ### 9.3 A tail: what an answer's end hands over to
 
 A trigger starts a walk on a token the model writes. A **tail** starts one on

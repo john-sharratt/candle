@@ -17,6 +17,7 @@
 
 use std::sync::Arc;
 
+use super::first_call::FirstCall;
 use super::go_again::{GoAgain, Nudge};
 use super::held_arms::HeldBranches;
 use super::held_values::HeldValues;
@@ -38,6 +39,9 @@ pub struct StencilDriver {
     stats: PathStats,
     /// The arms each held branch is narrowed to, for the whole walk.
     held: Option<Arc<HeldBranches>>,
+    /// What the first call is held to, until it is reached
+    /// ([`Self::first_call`]).
+    first_call: Option<FirstCall>,
     /// The tools the turn may call once ([`Self::never_twice`]).
     never_twice: Option<Arc<NeverTwice>>,
     /// The branch being written under a hold, if one is.
@@ -56,6 +60,7 @@ impl StencilDriver {
             done: false,
             stats: PathStats::default(),
             held: None,
+            first_call: None,
             never_twice: None,
             hold: None,
             go_again: None,
@@ -102,6 +107,13 @@ impl StencilDriver {
     /// frontier as usual.
     pub fn hold_branches(&mut self, held: Arc<HeldBranches>) {
         self.held = Some(held);
+    }
+
+    /// Hold the walk's first call by `rule`, in place of any other hold of its
+    /// branches, when it has thought for long enough as it reaches that call
+    /// ([`FirstCall`]).
+    pub fn first_call(&mut self, rule: FirstCall) {
+        self.first_call = Some(rule);
     }
 
     /// Hold every keyed field the walk writes to `values`
@@ -258,6 +270,10 @@ impl StencilDriver {
         self.hold = None;
         if !at_root {
             return;
+        }
+        // Nothing before the first call is written freely but the thinking.
+        if let Some(rule) = self.first_call.take_if(|rule| rule.holds(node)) {
+            self.held = rule.decided(self.stats.free_tokens).or(self.held.take());
         }
         let held = self.held.as_ref().and_then(|h| h.arms_at(node)).cloned();
         // A tool the turn calls once, already named, is held out of this name
