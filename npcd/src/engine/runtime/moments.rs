@@ -694,7 +694,10 @@ impl Runtime {
     /// **Nor is one whose programs run.** What they do is what it is at, and the
     /// end of one calls it.
     pub(super) fn standing_task(&self, npc_id: u64) {
-        if self.scheduler.is_held(npc_id) || self.has_jobs_running(npc_id) {
+        if self.scheduler.is_held(npc_id)
+            || self.has_jobs_running(npc_id)
+            || self.is_left_alone(npc_id)
+        {
             return;
         }
         let world_ms = self.world_ms(npc_id);

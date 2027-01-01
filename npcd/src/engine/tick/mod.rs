@@ -7,6 +7,7 @@
 //! while a suspension, a rest or a pause takes a character off the schedule
 //! until something reaches it.
 //!
+//! - `callers`: how often people may call a character of another program's world.
 //! - `inbox`: a character's loop state, its inbox and its standing task.
 //! - `pace`: how alert a character may become, and the unscheduled deadline.
 //! - `records`: the Pulse rows a tick leaves, with ids as strings.
@@ -93,6 +94,7 @@ impl Default for Scheduler {
 /// Shared handle.
 pub type Shared = Arc<Scheduler>;
 
+mod callers;
 mod inbox;
 mod pace;
 mod records;
@@ -109,6 +111,7 @@ mod tests_scheduling;
 #[cfg(test)]
 mod tests_suspension;
 
+use callers::Callers;
 pub use inbox::*;
 pub use pace::*;
 pub use records::*;

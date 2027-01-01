@@ -44,7 +44,7 @@ impl Runtime {
                 let content = given("content").unwrap_or("");
                 let after = self.workspaces.with(npc, |held| held.versions.get(path).cloned());
                 let saved = ws.write_file(path, content, after.as_deref()).await?;
-                self.saw_version(npc, path, Some(&saved.version));
+                self.file_changed(npc, path, Some(&saved.version));
                 Ok(file_told::saved(path, &saved))
             }
             "file_edit" => {
@@ -55,15 +55,22 @@ impl Runtime {
                 }
                 let all = act.args.get("all").and_then(Value::as_bool) == Some(true);
                 let saved = ws.edit_file(path, old, text, all).await?;
-                self.saw_version(npc, path, Some(&saved.version));
+                self.file_changed(npc, path, Some(&saved.version));
                 Ok(file_told::saved(path, &saved))
             }
             _ => {
                 ws.delete_file(path).await?;
-                self.saw_version(npc, path, None);
+                self.file_changed(npc, path, None);
                 Ok(format!("{path} is gone."))
             }
         }
+    }
+
+    /// `npc` has changed the file at `path`, which is `version` now or gone. What broke
+    /// before may be mended by it.
+    fn file_changed(&self, npc: u64, path: &str, version: Option<&str>) {
+        self.saw_version(npc, path, version);
+        self.workspaces.with(npc, |held| held.wakes.mended());
     }
 
     /// `npc` has seen `version` of the file at `path`, or that it is there no more.

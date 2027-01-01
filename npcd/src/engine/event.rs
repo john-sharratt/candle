@@ -551,6 +551,17 @@ impl Event {
         )
     }
 
+    /// Who wants the character by this, by name: somebody who speaks, writes or
+    /// has settled something with it. `None` for what no such person does.
+    pub fn caller(&self) -> Option<&str> {
+        match &self.kind {
+            EventKind::Speech { speaker, .. } => Some(speaker),
+            EventKind::Message { from, .. } => Some(from),
+            EventKind::Concluded { party, .. } => Some(party),
+            _ => None,
+        }
+    }
+
     /// Whether this cuts short a program the character waits for
     /// (`docs/world_workspace.md` §4.3): somebody speaking or writing to it, or what
     /// cannot wait.

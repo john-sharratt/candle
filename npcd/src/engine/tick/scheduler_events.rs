@@ -203,16 +203,25 @@ impl Scheduler {
             let Some(inbox) = inboxes.get_mut(&npc_id) else {
                 return false;
             };
-            inbox.push(event);
             if !wakes {
+                inbox.push(event);
                 return true;
             }
+            let now_ms = self.now_ms();
+            let at = inbox.wakes_at(&event, now_ms);
+            inbox.push(event);
             // Due immediately: preempted whatever it planned, or roused out of
             // a wait. The waker coalesces — a burst of twenty arrivals stores
             // one permit, and the one wake drains the whole burst. An arrival
             // *during* a decode stores its permit too, so the character is
             // re-woken the moment its task returns to its wait.
-            inbox.due_at = 0;
+            //
+            // Somebody who has called too often is read at the next turn there
+            // is, at the latest when they may call again.
+            inbox.due_at = match at > now_ms {
+                true => inbox.due_at.min(at),
+                false => 0,
+            };
             Arc::clone(&inbox.waker)
         };
         waker.notify_one();

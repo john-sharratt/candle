@@ -108,6 +108,12 @@ pub struct Inbox {
     /// What a person asked of this character that it has not yet told them
     /// the outcome of — see [`Scheduler::ask`].
     pub(super) asked: Option<Asked>,
+    /// How often people have called it, where that is limited: in a world that is
+    /// another program's ([`Callers`]).
+    pub(super) callers: Option<Callers>,
+    /// The events in the queue that call the character only later, by their
+    /// sequence number, and when.
+    pub(super) gathered: Vec<(u64, u64)>,
     /// What the character's own task sleeps on — see [`Scheduler::wait_due`].
     /// A delivery, a cut-short pause, and a retirement each notify it; the
     /// permit is stored if the task is mid-think, so a wake sent while the
@@ -166,8 +172,42 @@ impl Inbox {
             last_nudge_ms: 0,
             rested_ms: None,
             asked: None,
+            callers: None,
+            gathered: Vec::new(),
             waker: Arc::new(Notify::new()),
         }
+    }
+
+    /// When `event`, which wakes the character and reaches it at `now_ms`, does:
+    /// at once, or later for somebody who has called it too often ([`Callers`]).
+    pub(super) fn wakes_at(&mut self, event: &Event, now_ms: u64) -> u64 {
+        let at = match (self.callers.as_mut(), event.caller()) {
+            (Some(callers), Some(person)) => callers.call(person, now_ms),
+            _ => now_ms,
+        };
+        if at > now_ms {
+            tracing::info!(
+                npc = self.npc_id,
+                who = event.caller(),
+                in_ms = at - now_ms,
+                "called too often: read at the next turn"
+            );
+            self.gathered.push((event.seq, at));
+        }
+        at
+    }
+
+    /// When `event`, which is in the queue, wakes the character: `0` for at once.
+    pub(super) fn woken_at(&self, event: &Event) -> u64 {
+        let of = |(seq, _): &&(u64, u64)| *seq == event.seq;
+        self.gathered.iter().find(of).map_or(0, |(_, at)| *at)
+    }
+
+    /// When what is in the queue wakes the character: `0` for at once, and
+    /// [`NEVER`] when none of it does.
+    pub(super) fn due_for_queue(&self) -> u64 {
+        let waking = self.queue.iter().filter(|e| e.wakes());
+        waking.map(|e| self.woken_at(e)).min().unwrap_or(NEVER)
     }
 
     /// What a person asked of this character and has not been told the
@@ -436,6 +476,7 @@ impl Inbox {
     /// better-informed thinking step rather than several thrashing ones.
     pub fn drain(&mut self) -> Vec<Event> {
         self.preempted = false;
+        self.gathered.clear();
         self.queue.drain(..).collect()
     }
 

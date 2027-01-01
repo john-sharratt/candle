@@ -151,7 +151,8 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   answer says so.
 - **They are all the acts it has.** Nothing of npcd's rooms, channels and devices is offered: whoever is spoken to
   there is not in the game. It speaks to others by a program (`std/tell.py NAME "words"`). Beside the tools it has
-  the acts of its own self: today `reflect`, while a dream may follow it. Somebody who opens a conversation with it
+  the acts of its own self: `journal_note` (`keeper_in_the_game.md` §6), and `reflect`, while a dream may follow
+  it. Somebody who opens a conversation with it
   through npcd is still answered there, in that conversation's own turns.
 - **No clock calls it while a program runs,** one that only waits among them: what it does is being done, and an end
   calls it. With nothing running it is called after a quiet of a minute and a half.
@@ -404,9 +405,10 @@ shared with everybody. npcd keeps this one, for it is npcd's to spend:
 
 | What could wake it too often | Limit |
 |---|---|
-| Panics | Those within 2 s are told as one. More than 6 in 5 minutes, and a panic waits for the next wake, at least a minute later, unless the game calls it pressing |
-| People who talk to it, or write | They are gathered for the next wake. One person can call it at once 3 times in 5 minutes, and all together 12 |
-| A character that runs in circles | A turn that starts the same failing program a third time is told so, and is not woken by it again |
+| Programs that break, and panics | Those within 2 s are told as one. More than 6 in 5 minutes, and the next waits for the next wake, at least a minute later, unless the game calls it pressing |
+| People who talk to it, or write | One person can call it at once 3 times in 5 minutes, and all together 12. What they say past that is gathered for the next wake, which comes at the latest when one of them may call again |
+| A character that runs in circles | The second time running that a program breaks it is told that the next one will not wake it, and the third does not. A file changed, or one good end, and it does again. One it waited for is told after a minute |
+| A call that is refused | The second refusal of the same call, word for word, says that it is one. After the third, or twelve refusals in a row of whatever calls, there is no turn until something reaches the character, a job ends, or a minute is over, then two, up to ten |
 | All characters together | They share what the card has free, behind the people who talk to Zen |
 
 So neither a crowd of players nor a program that panics without end can make the model think faster than that, and

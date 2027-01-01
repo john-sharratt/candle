@@ -13,6 +13,8 @@
 //! block looks the same as a character that chose to do nothing.
 
 use super::*;
+use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTE_AFTER};
+use candle_conversation::stencil::FirstCall;
 
 /// The schema a character's conversation opens against, with its acts and
 /// identities already installed.
@@ -434,7 +436,7 @@ impl Minds {
         let turn_grammar = self.grammar_for(thinking, Catalog::ROOM, within);
         let options = TurnOptions {
             assistant_prefill: self.opening(thinking, turn_grammar.is_some()),
-            turn_grammar: turn_grammar.map(TurnGrammar::of),
+            turn_grammar,
             sampling: Some(self.sampling_for(thinking)),
             selection,
             ..Default::default()
@@ -568,18 +570,22 @@ impl Minds {
     /// stands, and which names are real. Both were advisory before — advertised
     /// in the prompt, enforced by nothing — and a request the mask contradicts
     /// is a request the model is free to ignore, which it did.
+    ///
+    /// **A turn that has thought for long writes down what it came to before it
+    /// acts on it**, where its tools hold the note for that
+    /// (`docs/keeper_in_the_game.md` §6).
     pub(in super::super) fn grammar_for(
         &self,
         thinking: identity::Deliberation,
         catalog: Catalog,
         within: &tools::Within,
-    ) -> Option<Arc<StencilTree>> {
+    ) -> Option<TurnGrammar> {
         if !self.grammar_ok {
             return None;
         }
         let key = (thinking, catalog, within.clone());
-        if let Some(tree) = self.acts.pin().get(&key) {
-            return Some(Arc::clone(tree));
+        if let Some(grammar) = self.acts.pin().get(&key) {
+            return Some(grammar.clone());
         }
         // A compile takes a while, and a second character arriving mid-compile
         // does not wait behind it: it compiles too.
@@ -594,9 +600,19 @@ impl Minds {
                     return None;
                 }
             };
+        let noted = within.workspace.is_some() && thinking != identity::Deliberation::None;
+        let first = noted.then(|| {
+            FirstCall::of(&built, JOURNAL_NOTE.name, NOTE_AFTER, |arm| {
+                self.engine.tokenizer().decode(arm, false).ok()
+            })
+        });
+        let mut built = TurnGrammar::of(built);
+        if let Some(first) = first.flatten() {
+            built = built.opening_on(first);
+        }
         // Last writer wins: two characters in one room race to build the same
         // tree and either is correct, since the key determines the contents.
-        self.acts.pin().insert(key, Arc::clone(&built));
+        self.acts.pin().insert(key, built.clone());
         Some(built)
     }
 

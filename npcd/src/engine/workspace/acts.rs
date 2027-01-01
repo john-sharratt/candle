@@ -10,6 +10,7 @@
 use super::file_acts::{
     self, FILE_DELETE, FILE_EDIT, FILE_GREP, FILE_LIST, FILE_READ, FILE_SEARCH, FILE_WRITE,
 };
+use super::note_act::{self, JOURNAL_NOTE};
 use crate::engine::tools::{Availability, Example, Param, Plane, Tool};
 
 /// The category these are filed under.
@@ -109,6 +110,7 @@ pub const WORKSPACE_ACTS: &[Tool] = &[
     FILE_WRITE,
     FILE_EDIT,
     FILE_DELETE,
+    JOURNAL_NOTE,
 ];
 
 /// What the prompt says of a tool beyond its fields.
@@ -163,6 +165,7 @@ pub fn guidance(t: &Tool) -> Option<String> {
     let said = SAID
         .iter()
         .chain(file_acts::SAID)
+        .chain([&note_act::SAID])
         .find(|s| is_workspace_act(t) && s.tool == t.name)?;
     let call = t.examples.first()?.call;
     Some(format!(
@@ -201,7 +204,7 @@ mod tests {
                 assert!(given.contains_key(p.name), "`{}` without {}", t.name, p.name);
             }
         }
-        assert_eq!(SAID.len() + file_acts::SAID.len(), WORKSPACE_ACTS.len());
+        assert_eq!(SAID.len() + file_acts::SAID.len() + 1, WORKSPACE_ACTS.len());
     }
 
     /// The catalog of every other character holds none of them.

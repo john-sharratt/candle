@@ -159,7 +159,7 @@ pub struct Minds {
     /// A cast is small and rooms are stable, so this hits almost always; the
     /// miss costs one compile of a nine-act catalog, against a decode measured
     /// in seconds.
-    acts: LockFreeMap<(identity::Deliberation, Catalog, tools::Within), Arc<StencilTree>>,
+    acts: LockFreeMap<(identity::Deliberation, Catalog, tools::Within), TurnGrammar>,
     /// Whether the catalog compiled at boot. `false` means this checkpoint
     /// cannot be held to a shape at all, and every turn free-decodes — asked
     /// once here rather than inferred from an empty cache, which would also be
@@ -273,7 +273,8 @@ impl Minds {
             let nowhere = tools::Within::nowhere();
             match compile_act_loop(&engine, &base_config, level, Catalog::ROOM, &nowhere) {
                 Ok(tree) => {
-                    acts.pin().insert((level, Catalog::ROOM, nowhere), tree);
+                    let grammar = TurnGrammar::of(tree);
+                    acts.pin().insert((level, Catalog::ROOM, nowhere), grammar);
                 }
                 Err(e) => {
                     ok = false;

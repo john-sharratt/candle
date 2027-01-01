@@ -117,7 +117,7 @@ impl Minds {
         let grammar = self.grammar_for(level, Catalog::ROOM, turn.within);
         let options = TurnOptions {
             assistant_prefill: self.opening(level, grammar.is_some()),
-            turn_grammar: grammar.map(TurnGrammar::of),
+            turn_grammar: grammar,
             sampling: Some(self.sampling_for(level)),
             tags: vec![dreams::tag(npc_id)],
             selection,

@@ -7,6 +7,7 @@
 use super::*;
 use crate::engine::tools::JobNames;
 use crate::engine::workspace::calls::{Failed, Started};
+use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTED};
 use crate::engine::workspace::{file_acts, told, Workspace};
 
 /// How many lines `output` reads when it is not said.
@@ -16,7 +17,7 @@ const OUTPUT_LINES: u64 = 40;
 const MOST_LINES: u64 = 200;
 
 /// How long a character whose world is away waits before it tries again.
-const AWAY_FOR_MS: u64 = 10_000;
+const AWAY_FOR: Duration = Duration::from_secs(10);
 
 /// What is added to the answer of a program that was to be waited for and was not
 /// ([`Runtime::behind`]).
@@ -103,6 +104,16 @@ impl Runtime {
             return None;
         }
         let ws = self.workspace_of(npc).await?;
+        // A note is npcd's own to keep, in the turn's row, whatever the world does.
+        if act.tool == JOURNAL_NOTE.name {
+            return Some(Recorded {
+                feed: act.summary(),
+                answer: NOTED.into(),
+                landed: true,
+                departing: false,
+            });
+        }
+        let call = format!("{} {}", act.tool, Value::Object(act.args.clone()));
         let said = |k: &str| act.args.get(k).and_then(Value::as_str).unwrap_or("").trim();
         let did = match act.tool {
             "run" => {
@@ -132,20 +143,28 @@ impl Runtime {
             _ => file_acts::row(act),
         };
         Some(match did {
-            Ok(answer) => Recorded {
-                feed: format!("{row} {LANDED} {answer}"),
-                answer,
-                landed: true,
-                departing: false,
-            },
+            Ok(answer) => {
+                self.workspaces.with(npc, |held| held.refusals.landed(&call));
+                Recorded {
+                    feed: format!("{row} {LANDED} {answer}"),
+                    answer,
+                    landed: true,
+                    departing: false,
+                }
+            }
             Err(failed) => {
                 let why = match failed {
-                    Failed::Refused(why) => told::unmarked(&why),
+                    Failed::Refused(why) => {
+                        let why = told::unmarked(&why);
+                        match self.refuse(npc, &call) {
+                            Some(again) => format!("{why}\n{again}"),
+                            None => why,
+                        }
+                    }
                     Failed::Away(e) => {
                         tracing::warn!(npc, act = act.tool, "the workspace did not answer: {e}");
-                        self.scheduler.think_again(npc);
-                        let now = self.scheduler.now_ms();
-                        self.scheduler.pause_for(npc, now, AWAY_FOR_MS);
+                        self.workspaces
+                            .with(npc, |held| held.refusals.leave_alone(AWAY_FOR));
                         "Nothing was done: your world does not answer. Try again in a moment.".into()
                     }
                 };
@@ -157,6 +176,32 @@ impl Runtime {
                 }
             }
         })
+    }
+
+    /// `call` of `npc`'s was refused. What it is told of that beside why
+    /// ([`Refusals::refused`](workspace::refusals::Refusals::refused)).
+    pub(super) fn refuse(&self, npc: u64, call: &str) -> Option<String> {
+        self.workspaces
+            .with(npc, |held| held.refusals.refused(call, Instant::now()))
+    }
+
+    /// `npc`'s turn is over: leave it alone for a while when its calls were refused too
+    /// often or its world was away. What reaches it meanwhile and the end of a job call
+    /// it all the same.
+    pub(super) fn leave_refused_alone(&self, npc: u64) {
+        let alone = self
+            .workspaces
+            .with(npc, |held| held.refusals.over(Instant::now()));
+        let Some(alone) = alone else { return };
+        if self.scheduler.leave_alone(npc, alone.as_millis() as u64) {
+            tracing::warn!(npc, ?alone, "its calls are refused or unanswered: no turn until then");
+        }
+    }
+
+    /// Whether `npc` is left alone now ([`Self::leave_refused_alone`]).
+    pub(super) fn is_left_alone(&self, npc: u64) -> bool {
+        self.workspaces
+            .with(npc, |held| held.refusals.is_alone(Instant::now()))
     }
 
     async fn run_program(

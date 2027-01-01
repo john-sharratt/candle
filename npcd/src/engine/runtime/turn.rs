@@ -316,7 +316,11 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                         for r in &t.parsed.rejected {
                             tracing::warn!("npc {id}: act rejected — {r:?}");
                             done.push(r.line());
-                            answers.push(r.line());
+                            let again = rt.is_working(id).then(|| rt.refuse(id, &r.line()));
+                            answers.push(match again.flatten() {
+                                Some(again) => format!("{}\n{again}", r.line()),
+                                None => r.line(),
+                            });
                         }
                         // A call the grammar could not take is a refusal
                         // like any other, and is read in a turn of its
@@ -630,6 +634,9 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                 let line = rx.await.ok();
                 rt.settle_owed(id, owed, line).await;
             }
+            // Last of what settles its next turn, so that no answer owed is read at
+            // once when its calls are refused over and over.
+            rt.leave_refused_alone(id);
             // A decode that failed is the same turn, still to be taken. One that
             // waits for its program waits, and one due at once does not.
             if !failed {

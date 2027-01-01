@@ -8,8 +8,10 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use super::calls::{Ended, Job, Started, State};
+use super::calls::{Ended, How, Job, Started, State};
+use super::refusals::Refusals;
 use super::told;
+use super::wakes::{Wakes, APART};
 
 /// How long the ends that come close together are gathered, so that they are told as
 /// one (`docs/world_workspace.md` §7).
@@ -50,6 +52,10 @@ pub struct Held {
     pub read: Vec<String>,
     /// The version of each file, by path, that the character last read or saved.
     pub versions: HashMap<String, String>,
+    /// How often programs that broke have called it.
+    pub wakes: Wakes,
+    /// Which of its calls were refused.
+    pub refusals: Refusals,
 }
 
 impl Held {
@@ -60,7 +66,8 @@ impl Held {
     }
 
     /// Take that `ended` have ended, from `now`. One the character has read of is told
-    /// to it no more.
+    /// to it no more. One that broke too often to call it ([`Wakes`]) is told at the next
+    /// turn there is, or after a while when it was waited for.
     pub fn end(&mut self, ended: Vec<Ended>, now: Instant) {
         for mut e in ended {
             if let Some(at) = self.jobs.iter().position(|j| j.job == e.job) {
@@ -69,12 +76,27 @@ impl Held {
             if let Some(at) = self.read.iter().position(|job| *job == e.job) {
                 self.read.remove(at);
             } else if !self.ended.iter().any(|had| had.job == e.job) {
+                let waited = self.front.as_ref().is_some_and(|f| f.job == e.job);
+                let soon = match waited {
+                    true => now,
+                    false => now + GATHERED_FOR,
+                };
+                let at = self.wakes.of(&e, now, soon);
+                if at != Some(soon) {
+                    tracing::info!(job = e.job, how = ?e.how, "an end calls nobody for now: too many like it");
+                }
+                if let Some(at) = at.or(waited.then(|| now + APART)) {
+                    self.tell_at = Some(self.tell_at.map_or(at, |had| had.min(at)));
+                }
                 self.ended.push(e);
             }
         }
-        if !self.ended.is_empty() {
-            self.tell_at.get_or_insert(now + GATHERED_FOR);
-        }
+    }
+
+    /// The character is called for what has ended, at `now`.
+    pub fn call(&mut self, now: Instant) {
+        self.called = true;
+        self.wakes.called(&self.ended, now);
     }
 
     /// `started` runs `command` since `now_ms`.
@@ -123,6 +145,11 @@ impl Held {
         if ended.is_empty() && !found {
             return None;
         }
+        let broke = ended.iter().filter(|e| e.how == How::Error);
+        let again: String = broke
+            .filter_map(|e| self.wakes.told(&e.job, e.command.as_deref()?))
+            .map(|line| format!("\n{line}"))
+            .collect();
         let front = self.front.as_ref().map(|f| f.job.clone());
         if front.is_some_and(|f| ended.iter().any(|e| e.job == f)) {
             let front = self.front.take().map(|f| f.job);
@@ -132,9 +159,9 @@ impl Held {
             self.read = self.jobs.iter().filter(read).map(|j| j.job.clone()).collect();
             let mut running = self.running();
             running.retain(|job| !self.read.contains(job));
-            return Some(told::ends(&ended, front.as_deref(), &running));
+            return Some(told::ends(&ended, front.as_deref(), &running) + &again);
         }
-        let ends = told::ends(&ended, None, &self.running());
+        let ends = told::ends(&ended, None, &self.running()) + &again;
         Some(match found {
             true => format!("{FOUND}\n{ends}").trim_end().to_string(),
             false => ends,
@@ -201,6 +228,32 @@ mod tests {
         assert!(!held.front_ended());
         held.front = Some(from_value(json!({"job": "b"})).unwrap());
         assert!(held.front_ended());
+    }
+
+    /// **A program that breaks as it stands calls twice**, and its character is told the
+    /// second time that it will call no more. The third end is told with whatever calls
+    /// next, and one that was waited for after a minute.
+    #[test]
+    fn a_program_that_breaks_a_third_time_calls_nobody() {
+        let now = Instant::now();
+        let mut held = Held::default();
+        let count: Started = from_value(json!({"job": "count"})).unwrap();
+        let error = || vec![from_value(json!({"job": "count", "how": "error"})).unwrap()];
+        for told in ["count ERROR after 0s", "no longer calls you when it breaks."] {
+            held.started(&count, "std/count", 0);
+            held.end(error(), now);
+            assert_eq!(held.tell_at, Some(now + GATHERED_FOR));
+            assert!(held.take_ends().unwrap().ends_with(told));
+        }
+        held.started(&count, "std/count", 0);
+        held.end(error(), now);
+        assert_eq!((held.tell_at, held.ended.len()), (None, 1));
+        assert!(held.take_ends().unwrap().contains("broken 3 times"));
+
+        held.started(&count, "std/count", 0);
+        held.front = Some(count);
+        held.end(error(), now);
+        assert_eq!(held.tell_at, Some(now + APART));
     }
 
     /// **An end read from the program it waited with is not told again when the world

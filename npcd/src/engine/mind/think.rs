@@ -95,7 +95,7 @@ impl Minds {
         let mut options = TurnOptions {
             assistant_prefill: self
                 .opening(identity::Deliberation::default(), turn_grammar.is_some()),
-            turn_grammar: turn_grammar.map(TurnGrammar::of),
+            turn_grammar,
             sampling: Some(self.sampling_for(identity::Deliberation::default())),
             // **Marked as this character's**, with the tag its dreams' scope is
             // drawn by (`dreams::tag`).

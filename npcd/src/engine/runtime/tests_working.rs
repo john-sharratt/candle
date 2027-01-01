@@ -381,6 +381,7 @@ mod tests {
         let own = |rt: &Runtime| -> BTreeSet<String> {
             let mut named: BTreeSet<String> = names(rt).into_iter().collect();
             named.remove("reflect");
+            assert!(named.remove("journal_note"));
             for file in files {
                 assert!(named.remove(&format!("file_{file}")), "no file_{file}");
             }
@@ -404,6 +405,79 @@ mod tests {
         let stopped = rt.perform(NPC, &act("stop", json!({"job": "count"})), None).await;
         assert_eq!(stopped.recorded.answer, "count stopped after 5s");
         assert!(rt.job_names(NPC).unwrap().running.is_empty());
+    }
+
+    /// **A note stays in the turn's row, whole**, and asks nothing of the world.
+    #[tokio::test]
+    async fn a_note_is_kept_in_its_turn() {
+        let (rt, world) = playing().await;
+        let text = "The shelf was empty, since count starts at two. I mend that first.";
+        let note = act("journal_note", json!({"text": text}));
+        let noted = rt.perform(NPC, &note, None).await.recorded;
+        assert!(noted.landed);
+        assert_eq!(noted.feed, format!("journal_note — {text}"));
+        assert_eq!(noted.answer, "Noted.");
+        assert_eq!(world.asked("start"), Vec::<Value>::new());
+    }
+
+    /// **No turn is spent on a loop of refused calls**: the second refusal says that it
+    /// is one, and after the third the character has no turn until something happens or
+    /// a minute is over. Somebody who speaks to it has it at once.
+    #[tokio::test]
+    async fn a_call_refused_over_and_over_earns_no_turn() {
+        let (rt, _world) = playing().await;
+        for told in ["`nothing`.", "do something else."] {
+            let refused = run(&rt, "nothing", true).await;
+            assert!(refused.answer.ends_with(told), "{refused:?}");
+            rt.scheduler.think_again(NPC);
+            rt.leave_refused_alone(NPC);
+            assert!(rt.scheduler.goes_on(NPC), "it reads the refusal");
+        }
+        let refused = run(&rt, "nothing", true).await;
+        assert!(refused.answer.ends_with("or in 1m00s."), "{refused:?}");
+        rt.scheduler.think_again(NPC);
+        rt.leave_refused_alone(NPC);
+        assert!(!rt.scheduler.goes_on(NPC));
+        assert!(rt.is_left_alone(NPC));
+        let speech = EventKind::Speech {
+            speaker: "Ann".into(),
+            text: "come here".into(),
+            to: Addressed::You,
+        };
+        rt.scheduler.deliver(NPC, 0, Salience::NORMAL, speech);
+        assert!(rt.scheduler.goes_on(NPC));
+        // Refused again in a turn that something reached it in, it has the next one.
+        run(&rt, "nothing", true).await;
+        rt.leave_refused_alone(NPC);
+        assert!(rt.scheduler.goes_on(NPC));
+    }
+
+    /// **One who calls it without end is read with the next turn**, and does not cut
+    /// short what it waits for. Another person does.
+    #[tokio::test]
+    async fn somebody_who_calls_without_end_is_gathered() {
+        let (rt, _world) = playing().await;
+        let speak = |who: &str| {
+            let speech = EventKind::Speech {
+                speaker: who.into(),
+                text: "come here".into(),
+                to: Addressed::You,
+            };
+            rt.scheduler.deliver(NPC, 0, Salience::NORMAL, speech);
+        };
+        for _ in 0..3 {
+            speak("Ann");
+            assert!(rt.scheduler.goes_on(NPC));
+            rt.scheduler.tick(NPC, 0, 0, |_, _| Vec::new());
+        }
+        speak("Ann");
+        assert!(!rt.scheduler.goes_on(NPC));
+        assert_eq!(rt.scheduler.inbox_depth(NPC), Some(1), "it is not lost");
+        let soon = Duration::from_millis(200);
+        assert!(timeout(soon, rt.scheduler.called(NPC)).await.is_err());
+        speak("Ben");
+        assert!(timeout(soon, rt.scheduler.called(NPC)).await.unwrap());
+        assert!(rt.scheduler.goes_on(NPC));
     }
 
     /// A refusal is the world's own line, and another world's characters have none of it.

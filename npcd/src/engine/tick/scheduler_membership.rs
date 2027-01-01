@@ -283,6 +283,34 @@ impl Scheduler {
         true
     }
 
+    /// Give a character whose turn is ending no other for `for_ms`, unless
+    /// something that wakes it has reached it during the turn. `false` then, and
+    /// for a character nobody has woken.
+    pub fn leave_alone(&self, npc_id: u64, for_ms: u64) -> bool {
+        let now_ms = self.now_ms();
+        let mut g = self.inboxes.lock().unwrap();
+        let Some(i) = g.get_mut(&npc_id) else {
+            return false;
+        };
+        let due = i.due_for_queue();
+        if due <= now_ms {
+            return false;
+        }
+        i.pause_for(now_ms, for_ms.min(due - now_ms));
+        true
+    }
+
+    /// Hold what people say to a character to [`Callers`]' limits from now on, or
+    /// to none.
+    pub fn limit_callers(&self, npc_id: u64, limited: bool) {
+        if let Some(i) = self.inboxes.lock().unwrap().get_mut(&npc_id) {
+            match limited {
+                true => drop(i.callers.get_or_insert_with(Callers::default)),
+                false => i.callers = None,
+            }
+        }
+    }
+
     /// Remove a character — deleted, or no longer in the cast after a reload.
     ///
     /// The character's own task is woken so it finds the inbox gone and exits;

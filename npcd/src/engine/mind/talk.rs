@@ -368,7 +368,7 @@ impl Minds {
             let grammar = self.grammar_for(Deliberation::None, Catalog::THREAD, &left);
             let options = TurnOptions {
                 assistant_prefill: self.opening(Deliberation::None, grammar.is_some()),
-                turn_grammar: grammar.map(TurnGrammar::of),
+                turn_grammar: grammar,
                 sampling: Some(self.sampling_for(Deliberation::None)),
                 selection: shown,
                 ..Default::default()

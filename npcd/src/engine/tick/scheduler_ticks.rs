@@ -62,17 +62,27 @@ impl Scheduler {
     /// is suspended is called by nothing until it is resumed.
     pub async fn called(&self, npc_id: u64) -> bool {
         loop {
-            let waker = {
+            let now_ms = self.now_ms();
+            let (waker, later) = {
                 let inboxes = self.inboxes.lock().unwrap();
                 let Some(inbox) = inboxes.get(&npc_id) else {
                     return false;
                 };
-                if inbox.queue.iter().any(Event::calls) && !self.is_held(npc_id) {
+                let calling = inbox.queue.iter().filter(|e| e.calls());
+                let at = calling.map(|e| inbox.woken_at(e)).min();
+                let at = at.filter(|_| !self.is_held(npc_id));
+                if at.is_some_and(|at| at <= now_ms) {
                     return true;
                 }
-                Arc::clone(&inbox.waker)
+                (Arc::clone(&inbox.waker), at)
             };
-            waker.notified().await;
+            match later {
+                None => waker.notified().await,
+                Some(at) => tokio::select! {
+                    () = waker.notified() => {}
+                    () = tokio::time::sleep(Duration::from_millis(at - now_ms)) => {}
+                },
+            }
         }
     }
 
@@ -296,10 +306,7 @@ impl Scheduler {
         match inbox.scheduled {
             true => inbox.scheduled = false,
             false => {
-                inbox.due_at = match inbox.queue.iter().any(Event::wakes) {
-                    false => NEVER,
-                    true => 0,
-                }
+                inbox.due_at = inbox.due_for_queue();
             }
         }
         let record = TickRecord {

@@ -119,6 +119,7 @@ impl Runtime {
             held.working = ws.is_some();
             held.front = None;
         });
+        self.scheduler.limit_callers(npc, ws.is_some());
         let Some(ws) = ws else { return };
         if let Err(e) = self.ask_what_runs(npc, &ws).await {
             tracing::warn!(npc, "the workspace did not list its jobs: {e:?}");
@@ -143,11 +144,7 @@ impl Runtime {
                 continue;
             };
             let (called, tell_at, known, running) = self.workspaces.with(npc, |held| {
-                let at = match held.front_ended() {
-                    true => held.tell_at.map(|_| Instant::now()),
-                    false => held.tell_at,
-                };
-                (held.called, at, held.known, held.running())
+                (held.called, held.tell_at, held.known, held.running())
             });
             if called {
                 return pending().await;
@@ -161,7 +158,7 @@ impl Runtime {
                 ) {
                     self.workspaces.with(npc, |held| held.end(more, Instant::now()));
                 }
-                self.workspaces.with(npc, |held| held.called = true);
+                self.workspaces.with(npc, |held| held.call(Instant::now()));
                 return;
             }
             let heard = match (known, running.is_empty()) {

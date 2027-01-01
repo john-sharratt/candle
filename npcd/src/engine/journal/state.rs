@@ -2,8 +2,9 @@
 //!
 //! What the journal holds is [`Journal`]'s. What is the character's is the
 //! cadence: a draft every [`EVERY_TURNS`] turns of its window, staggered across
-//! the cast; one forced before unread turns fall off the window; and the turns a
-//! day roll-over clears, kept until a draft takes them.
+//! the cast, or every [`EVERY_TOKENS`] of what those hold; one forced before
+//! unread turns fall off the window; and the turns a day roll-over clears, kept
+//! until a draft takes them.
 
 use journal_core::journal::{Holds, Journal};
 use journal_core::record;
@@ -17,6 +18,12 @@ use crate::engine::window::{Turn, Window};
 
 /// Turns that must land since the last look before the next draft.
 pub const EVERY_TURNS: u64 = 16;
+/// How much may have been written since the last look, in tokens, before the
+/// next draft is due however few turns that was: a turn that reads files holds as
+/// much as many others, and leaves the prompt as soon.
+pub const EVERY_TOKENS: usize = 8_000;
+/// How many bytes of a turn's text are counted as a token.
+const TOKEN_BYTES: usize = 4;
 /// How near the window's cap the oldest unlooked turn may sit before a draft is
 /// forced, so a slow or failing draft cannot let turns fall off unread.
 pub const EVICTION_MARGIN: usize = 4;
@@ -132,7 +139,8 @@ impl JournalState {
             0 => EVERY_TURNS + self.stagger,
             _ => EVERY_TURNS,
         };
-        if fresh >= threshold {
+        let written: usize = window.after(looked_to).map(|t| t.text.len()).sum();
+        if fresh >= threshold || written >= EVERY_TOKENS * TOKEN_BYTES {
             return true;
         }
         let nearly_full = window.len() + EVICTION_MARGIN >= window.cap();
@@ -198,6 +206,22 @@ mod tests {
         assert!(!s.due(&w));
         said(&mut w, 1);
         assert!(s.due(&w));
+    }
+
+    /// **Much written in few turns is due as well**, and only what is new counts.
+    #[test]
+    fn a_long_stretch_is_due_by_its_length() {
+        let mut w = Window::with_default_cap();
+        let mut s = JournalState::new(0);
+        let half = "x".repeat(EVERY_TOKENS * TOKEN_BYTES / 2);
+        w.push_npc(half.clone(), 1);
+        assert!(!s.due(&w));
+        w.push_npc(half.clone(), 2);
+        assert!(s.due(&w));
+        let span = s.begin(&w).unwrap();
+        s.journal_mut().nothing_to_write(&span);
+        w.push_npc(half, 3);
+        assert!(!s.due(&w));
     }
 
     #[test]

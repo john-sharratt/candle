@@ -10,7 +10,10 @@
 //! - `calls`: the world's addresses, and what goes out and comes back;
 //! - `file_acts`, `file_calls`, `file_told`: the same of the files;
 //! - `held`: the jobs of each character as npcd last heard of them;
-//! - `told`: how a job and its end are written down.
+//! - `note_act`: the note a character writes to itself, which npcd keeps;
+//! - `refusals`: when a character that is refused again and again is left alone;
+//! - `told`: how a job and its end are written down;
+//! - `wakes`: how often programs that break may call a character.
 
 pub mod acts;
 pub mod calls;
@@ -18,7 +21,10 @@ pub mod file_acts;
 mod file_calls;
 pub mod file_told;
 pub mod held;
+pub mod note_act;
+pub mod refusals;
 pub mod told;
+pub mod wakes;
 
 pub use calls::{Ended, Job, Workspace};
 pub use held::Workspaces;
