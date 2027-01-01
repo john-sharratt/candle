@@ -173,8 +173,9 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   signs one off, and no compass points to the next.
   - Its own turns alone have the four tools, never a conversation's. All four always stand in the prompt (§3.1),
     and the grammar offers those that can be made: of a mission carried, the steps still to do by name.
-  - An ended mission is out of the prompt with the next turn, and a line in the journal says what was asked,
-    whether it was done, and what the character said of it. One that is given up is kept in the same way.
+  - An ended mission is out of the prompt with the next turn, and a line in the journal says what was asked and
+    whether it was done. What the character said of it is kept in that entry, behind the line, which is all that its
+    prompt shows. One that is given up is kept in the same way.
   - A step that waits for an authorizer (`npc_conversations.md` §7.1) is signed by nobody else, and the mission is
     not done before it.
   - What the world itself asks of its characters is the world's to keep, and its programs tell of it.

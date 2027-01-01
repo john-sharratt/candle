@@ -7,12 +7,14 @@ use super::*;
 mod tests {
     use candle_conversation::projection::FORCE_TOOL_SELECTOR;
     use candle_conversation::stencil::{compile, compile_action_loop, TestVocab, ToolCallEnvelope};
+    use journal_core::entry::Entry;
 
     use super::super::tests_support::tests::{act, embody, WORLD};
     use super::super::tests_working::tests::{playing, NPC};
     use super::*;
     use crate::authority::ops::OpReply;
     use crate::engine::guardian::probe::{Probe, RuntimeProbe};
+    use crate::engine::journal::state::JournalState;
     use crate::engine::mission::{Origin as LodgedBy, Todo, TO_THE_TABLE};
     use crate::engine::mission_api::lodged_steps;
     use crate::engine::tools::{entry, member_of, show_within, specs_within, ACTS_PER_TURN};
@@ -75,11 +77,15 @@ mod tests {
         rt.perform(NPC, &act(tool, args), None).await.recorded
     }
 
-    /// What its journal says of the missions that ended.
-    fn journal(rt: &Runtime) -> String {
-        let sections = rt.scheduler.journal_of(NPC, |j| j.prompt().sections);
-        let texts = sections.unwrap_or_default().into_iter().map(|s| s.text);
-        texts.collect::<Vec<_>>().join("\n")
+    /// The entries of its journal: the line its prompt has of each, and what is kept
+    /// behind that line.
+    fn journal(rt: &Runtime) -> Vec<(String, Vec<String>)> {
+        let whole = |e: &Entry| {
+            let kept = e.claims.iter().map(|c| c.text.clone()).collect();
+            (e.summary.clone(), kept)
+        };
+        let entries = |j: &JournalState| j.journal().entries().map(whole).collect();
+        rt.scheduler.journal_of(NPC, entries).unwrap()
     }
 
     /// **Nothing that it reads names a table, a room or a device of npcd's**: the tools it
@@ -212,11 +218,12 @@ mod tests {
         assert_eq!(section(&rt), None);
         assert_eq!(offered(&rt), ["mission_add"]);
         rt.close_chapter(NPC, 0);
-        let kept = journal(&rt);
-        assert!(
-            kept.contains("Win the shelf back.") && kept.contains(found),
-            "{kept}"
-        );
+        let line = "Handed in Win the shelf back — reported done.".to_string();
+        let behind = vec![
+            "Handed in: Win the shelf back.".to_string(),
+            format!("Reported it done: {found}"),
+        ];
+        assert_eq!(journal(&rt), [(line, behind)]);
         assert_eq!(world.asked("start"), Vec::<Value>::new());
 
         let again = make(&rt, "mission_done", json!({ "found": found })).await;
@@ -246,8 +253,12 @@ mod tests {
         assert_eq!(ended.answer, "Your mission has ended, as not done.");
         assert_eq!(section(&rt), None);
         rt.close_chapter(NPC, 0);
-        let kept = journal(&rt);
-        assert!(kept.contains(brief) && kept.contains(why), "{kept}");
+        let line = "Handed in Know what stands on every shelf — reported not done.".to_string();
+        let behind = vec![
+            format!("Handed in: {brief}"),
+            format!("Reported it not done: {why}"),
+        ];
+        assert_eq!(journal(&rt), [(line, behind)]);
     }
 
     /// **A step that waits for an authorizer is not the character's to sign**, nor is the
