@@ -69,9 +69,10 @@ fn only_noted(text: &str, specs: &[ToolSpec]) -> Option<String> {
 
 /// Whether `read`, what a turn read, is no more than the answer to a note.
 fn read_nothing(read: &str) -> bool {
+    let read = brief::unasked(read);
     [NOTED, STANDS]
         .iter()
-        .any(|answer| read.trim() == compose_narrated(&[answer.to_string()], "").trim())
+        .any(|answer| read == compose_narrated(&[answer.to_string()], "").trim())
 }
 
 /// A turn as far as it may be one of a row that say the same.
@@ -297,6 +298,8 @@ mod tests {
         assert!(read_nothing(&compose_narrated(&[STANDS.into()], "")));
         assert!(!read_nothing(&compose_narrated(&[NOTED.into()], "Ann speaks.")));
         assert!(!read_nothing("Ann speaks."));
+        let noted = compose_narrated(&[NOTED.into()], "");
+        assert!(read_nothing(&brief::asked(&noted, identity::Deliberation::Quick)));
     }
 
     /// **A wake is closed once it is past half the window**, and not before: at

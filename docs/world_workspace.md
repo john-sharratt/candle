@@ -169,8 +169,10 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
 - **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last
   line, whether it waits for the body. Nobody has to ask. npcd writes it itself, from the list it keeps (§6.2): a
   view slot (`perception_view.md` §2) whose `from` is `http://local/workspace/jobs/list` is never asked of the
-  world. The minutes are whole ones, so that the slot is sealed once a minute at the most. What runs stands first,
-  then what has ended, newest first; a list longer than its slot is cut from its end, with "and N more".
+  world. The minutes are whole ones, and from ten on tens of them, so that the slot is seldom sealed anew while
+  the same programs run. What runs stands first, then the newest four of what has ended, without the rests that are
+  over: what came of the others was told when they ended, and a list of twenty is read again at every turn. A list
+  longer than its slot is cut from its end, with "and N more".
 
 ### 3.1 In the prompt whole, and always
 
@@ -365,6 +367,11 @@ How one ended is `job`, `how` (`done`, `panic`, `error`, `stopped`), `after_s`, 
     off: ["the time is up"]     # a line that holds one says that nothing was the matter
   ```
 
+- **A turn ends with a line that asks for a short thought,** the decision first and nothing of what was read said
+  again: a sentence or three where it thinks a little, a paragraph where it thinks well. The system prompt asks for
+  the same, 30,000 tokens before. Of what eight such characters decoded on 2 January 2027 two thirds was thinking,
+  and much of that an account of what had just been read. A thought that runs on all the same is closed at the
+  next clause after 384 tokens, or after 768.
 - **A job in front is a job as any other** that npcd waits for, in calls of a minute at the most. So it outlives
   a restart of either side: npcd asks `list` when it comes back, and waits again. The character is called once,
   since the answer it waited for was lost.

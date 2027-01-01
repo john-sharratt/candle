@@ -12,6 +12,7 @@
 //! is worked on a **fork** of the trunk, made without that lock and merged back
 //! behind the trunk's head.
 //!
+//! - `brief`: how long a character of a workspace thinks.
 //! - `conversation`: the trunk, its rejoin, and the forks a restart left.
 //! - `fork`: a request's fork — opened, turned and merged.
 //! - `journaling`: writing, folding and restoring the journal.
@@ -430,6 +431,7 @@ impl Minds {
     }
 }
 
+mod brief;
 mod conversation;
 pub mod fork;
 mod journaling;

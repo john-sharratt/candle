@@ -124,8 +124,10 @@ impl Runtime {
 
     /// `npc`'s jobs as its prompt lists them.
     pub(super) fn jobs_listed(&self, npc: u64) -> Option<String> {
-        self.workspaces
-            .with(npc, |held| told::listed(&held.jobs, crate::api::now_ms()))
+        self.workspaces.with(npc, |held| {
+            let rests = held.rests.program.as_deref();
+            told::listed(&held.jobs, crate::api::now_ms(), rests)
+        })
     }
 
     /// Whether the act just made started a program that the character waits for.

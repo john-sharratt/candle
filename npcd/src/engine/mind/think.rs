@@ -98,7 +98,10 @@ impl Minds {
         let mut options = TurnOptions {
             assistant_prefill: self.opening(thinking, turn_grammar.is_some()),
             turn_grammar,
-            sampling: Some(self.sampling_for(thinking)),
+            sampling: Some(match within.workspace {
+                Some(_) => brief::closes(self.sampling_for(thinking), thinking),
+                None => self.sampling_for(thinking),
+            }),
             // **Marked as this character's**, with the tag its dreams' scope is
             // drawn by (`dreams::tag`).
             tags: vec![dreams::tag(npc_id)],
@@ -142,7 +145,10 @@ impl Minds {
             // What the pulse reports as perceived: the curated prose, not the
             // raw events behind it — this is what actually went to the model.
             thought.perception = narration.clone();
-            let perception = compose_narrated(&answers, &narration);
+            let mut perception = compose_narrated(&answers, &narration);
+            if within.workspace.is_some() {
+                perception = brief::asked(&perception, thinking);
+            }
             // **What this turn may reach for, from where it stands** — set
             // before the send, so the prefill's projection and every one the
             // decode makes after it read the same shelves.

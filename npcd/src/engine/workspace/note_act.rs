@@ -10,7 +10,7 @@ use super::acts::{Said, CATEGORY};
 use crate::engine::tools::{Availability, Example, Param, Plane, Tool};
 
 /// How many tokens a turn may think before its first call has to be a note.
-pub const NOTE_AFTER: u32 = 200;
+pub const NOTE_AFTER: u32 = 400;
 
 /// What a note is answered with.
 pub const NOTED: &str = "Noted.";
@@ -43,9 +43,11 @@ pub const JOURNAL_NOTE: Tool = Tool {
 
 pub(super) const SAID: Said = Said {
     tool: JOURNAL_NOTE.name,
-    when: "when you have thought for long, before you act on it, and for anything you learned \
-           that you will want to know again: what worked, what did not, whom to trust.",
-    when_not: "for what the list of your jobs or your view says already. Nor as the last call of a \
+    when: "when you have thought for long, before you act on it, and for what you learned that you \
+           will want to know tomorrow: what worked, what did not, whom to trust. Most turns need \
+           none.",
+    when_not: "for what the list of your jobs or your view says already, nor for what the other \
+               calls of the turn say by themselves. Nor as the last call of a \
                turn while something is still to be done: after a note at its end you rest. Make \
                the call you mean to make next behind the note, in the same turn.",
     answer: NOTED,

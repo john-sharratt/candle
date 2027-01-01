@@ -251,7 +251,9 @@ that ends: it acts, waits and is woken, for as long as it lives. So for it the r
   notes.
 
 **A note when it has thought for long.** After those turns the thinking is gone, and it would know what it did
-and not why. The cure is Zen's (`docs/zend_journal.md` §5.2), and a character that plays has it too: when a turn has reasoned for 200 tokens or more and then opens a call, the first call is a `journal_note`
+and not why. The cure is Zen's (`docs/zend_journal.md` §5.2), and a character that plays has it too: when a turn has reasoned for 400 tokens or more and then opens a call, the first call is a `journal_note`
+(at 200, which Zen has, every second turn of eight that played wrote one, and of what they decoded beside their
+thinking most was notes)
 with what it concluded, and the call it meant to make follows. The note stays in its turn when the thinking has
 gone, and the next entry is written from it. Zen's turns are held to it as they open a call
 (`TriggerRegistry::holding_after_reasoning`), and npcd's, which begin inside their grammar, by that grammar

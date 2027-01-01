@@ -8,9 +8,20 @@ use std::cmp::Reverse;
 use std::time::Duration;
 
 use super::calls::{Ended, How, Job, Output, State};
+use super::rests::program_of;
 
 /// The most signs of one line a job printed that stand in the prompt's list of jobs.
 const LAST_LINE: usize = 160;
+
+/// The same of a job that has ended, and of the command it was started with: what came of
+/// it was told when it ended.
+const ENDED_LINE: usize = 100;
+
+/// How many of the jobs that have ended are listed.
+const ENDED: usize = 4;
+
+/// What stands under the list where more have ended.
+const OLDER: &str = "- Those that ended before these are not listed.";
 
 /// `text` with no mark of the model's turns in it: each `<|name|>`, and the tags of a
 /// call, its answer and of thinking, is written with a space after its bracket.
@@ -105,15 +116,25 @@ pub fn output(job: &str, o: &Output) -> String {
 }
 
 /// The jobs as the prompt lists them at `now_ms`, a line each: those that run, then
-/// those that have ended, the one started last first. `None` for none.
-pub fn listed(jobs: &[Job], now_ms: u64) -> Option<String> {
+/// the newest [`ENDED`] of those that have ended, the one started last first. A rest that
+/// is over, one that ran `rests`, is not listed. `None` for none.
+///
+/// The list is read anew whenever it changes, and a world keeps what ended for hours: so
+/// it holds what the character may still act on, and no more.
+pub fn listed(jobs: &[Job], now_ms: u64, rests: Option<&str>) -> Option<String> {
     let (running, mut ended): (Vec<&Job>, Vec<&Job>) = jobs.iter().partition(|j| j.runs());
+    ended.retain(|j| rests.is_none() || program_of(&j.command) != rests);
     ended.sort_by_key(|j| Reverse(j.since_ms));
-    let lines: Vec<String> = running
+    let older = ended.len() > ENDED;
+    ended.truncate(ENDED);
+    let mut lines: Vec<String> = running
         .into_iter()
         .chain(ended)
         .map(|j| line(j, now_ms))
         .collect();
+    if older {
+        lines.push(OLDER.to_string());
+    }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -142,10 +163,19 @@ pub fn shortened(list: &str, fits: impl Fn(&str) -> bool) -> String {
 
 fn line(job: &Job, now_ms: u64) -> String {
     let ran = Duration::from_millis(now_ms.saturating_sub(job.since_ms));
-    // In whole minutes, so a list read twice within one is the same list.
+    // In whole minutes, and from ten on in tens of them, so a list read twice within one
+    // is the same list.
     let ran = match ran.as_secs() {
         0..=59 => "under a minute".to_string(),
-        s => lasting(s - s % 60).trim_end_matches("00s").to_string(),
+        s @ 60..=599 => lasting(s - s % 60).trim_end_matches("00s").to_string(),
+        s => lasting(s - s % 600).trim_end_matches("00s").to_string(),
+    };
+    let most = if job.runs() { LAST_LINE } else { ENDED_LINE };
+    let cut = |text: &str| -> String {
+        match text.char_indices().nth(most) {
+            Some((at, _)) => format!("{}…", &text[..at]),
+            None => text.to_string(),
+        }
     };
     let state = match job.state {
         State::Running => format!("running, {ran}"),
@@ -154,11 +184,15 @@ fn line(job: &Job, now_ms: u64) -> String {
     };
     let mut s = format!("- {}: {state}", job.job);
     if job.command != job.job {
-        s.push_str(&format!(" (`{}`)", job.command));
+        // What runs is known by its whole command, by which it can be started again.
+        let command = match job.runs() {
+            true => job.command.clone(),
+            false => cut(&job.command),
+        };
+        s.push_str(&format!(" (`{command}`)"));
     }
     if let Some(last) = job.last.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
-        let cut: String = last.chars().take(LAST_LINE).collect();
-        s.push_str(&format!(". It last printed: \"{cut}\""));
+        s.push_str(&format!(". It last printed: \"{}\"", cut(last)));
     }
     unmarked(&s.replace('\n', " "))
 }
@@ -256,11 +290,40 @@ mod tests {
             job("sort", State::Running, Some("12 left")),
         ];
         assert_eq!(
-            listed(&jobs, 1_000 + 125_000).unwrap(),
+            listed(&jobs, 1_000 + 125_000, None).unwrap(),
             "- sort: running, 2m (`sort --most 3`). It last printed: \"12 left\"\n\
              - count: ERROR (`count --most 3`)"
         );
-        assert_eq!(listed(&[], 0), None);
+        assert_eq!(listed(&[], 0, None), None);
+        let sort = |ran_s: u64| listed(&jobs[1..], 1_000 + ran_s * 1_000, None).unwrap();
+        assert!(sort(599).starts_with("- sort: running, 9m ("));
+        assert!(sort(6_840).starts_with("- sort: running, 1h50m ("));
+        assert_eq!(sort(6_840), sort(7_199), "a list of old jobs stays as it is");
+    }
+
+    /// **Of what has ended the newest few are listed, and no rest**, cut shorter than
+    /// what runs.
+    #[test]
+    fn old_ends_and_rests_are_not_listed() {
+        let job = |name: &str, since_ms, command: &str| Job {
+            job: name.into(),
+            command: command.into(),
+            since_ms,
+            state: State::Ended(How::Done),
+            last: Some("x".repeat(300)),
+        };
+        let mut jobs: Vec<Job> = (0..6u64)
+            .map(|n| job(&format!("count-{n}"), n, "count"))
+            .collect();
+        jobs.push(job("wait", 9, "wait --most 2h"));
+        let list = listed(&jobs, 0, Some("wait")).unwrap();
+        let heads: Vec<&str> = list.lines().map(|l| l.split(':').next().unwrap()).collect();
+        let newest = ["- count-5", "- count-4", "- count-3", "- count-2", OLDER];
+        assert_eq!(heads, newest);
+        let cut = format!("\"{}…\"", "x".repeat(ENDED_LINE));
+        assert!(list.lines().next().unwrap().ends_with(&cut), "{list}");
+        assert!(listed(&jobs, 0, None).unwrap().starts_with("- wait: done"));
+        assert_eq!(listed(&jobs[6..], 0, Some("wait")), None);
     }
 
     /// **A list too long for its place loses the oldest that have ended**, and says how
@@ -281,7 +344,7 @@ mod tests {
             job("new", 3, done),
             job("sort", 2, State::Running),
         ];
-        let list = listed(&jobs, 0).unwrap();
+        let list = listed(&jobs, 0, None).unwrap();
         let sort = "- sort: running, under a minute";
         assert_eq!(list, format!("{sort}\n- new: done\n- old: done\n- older: done"));
         let cut = |lines: usize| shortened(&list, |t| t.lines().count() <= lines);
