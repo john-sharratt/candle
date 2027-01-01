@@ -23,7 +23,8 @@ world is [`zen_moon_mind.md`](zen_moon_mind.md) §16, and the game's side of scr
 | How it acts | By programs that it starts, writes and is woken by ([`world_workspace.md`](world_workspace.md)), from the first day. |
 | How it sees | In the perception area of its prompt, which the game fills in ([`perception_view.md`](perception_view.md)). |
 | How it reaches the game | By those two alone. npcd names nothing of the game's (§2). |
-| How much is offered | Every act there is, as functions its programs call. Provenance brings in the guides and examples. |
+| How much is offered | Every act there is, as functions its programs call. Its few tools stand whole in its prompt. Provenance brings in the guides and examples. |
+| What it works towards | A purpose that stands, and missions it sets itself (§5). |
 | Where it runs | BlackWorld, by its `runs_on`. |
 | What comes first | Widow alone, thinking and talking, with no link to the game. Seeing and acting come after that. |
 
@@ -89,7 +90,25 @@ decides who to fight, where, with what, and when to leave; the game's engine mov
 in just before each decision and the character points where it likes: at its avatar, its tower or a place
 ([`perception_view.md`](perception_view.md)). News says that something happened, and the view how it stands.
 
-## 5. Its memory
+## 5. What it works towards
+
+| | Is | Ends |
+|---|---|---|
+| **Its purpose** | The first active strategy of its record, printed each turn as "What you are set on right now" (`npcd/src/engine/prompt.rs`): make this tower strong enough to be useful, and be useful with it | Never |
+| **A mission** | What it is at, set by itself, with up to twelve steps marked done or not. It stands in the prompt's mission section, as an errand does today | When its steps are seen done, or it drops it |
+
+**It gives itself its missions.** A character with a body is handed its errands today: the text sends it back to
+the table where work is given out, and with no errand it reads that nothing is asked of it and that it should
+talk to somebody. Nobody hands work to the Keeper of a tower. A mind without a body keeps an **agenda** instead,
+missions of its own by priority that it closes with `mission_done` or `mission_cancel`
+(`npcd/src/engine/agenda/`). A personality may say that it keeps one while it has a body, and then reads
+neither the table nor "nothing has been asked of you".
+
+`takes_orders: false` is not the way to that: in npcd it means a mind with no body, which cannot walk or see.
+
+With no mission it reads its `idle` line, which tells it to find what most needs doing and make that its next.
+
+## 6. Its memory
 
 What it did and what came of it is its own conversation and its journal, as for every character. That
 is what the bots of New Year's Eve had not: each of their turns began from the same page. The
@@ -99,7 +118,7 @@ is what the bots of New Year's Eve had not: each of their turns began from the s
 Every trade and every gift it makes is logged with the other side's name, so that it can be seen
 whether somebody talks it out of its gold. Nothing is blocked.
 
-## 6. In what order
+## 7. In what order
 
 Each step is played on a test server before the live one, and ends with something that can be seen.
 

@@ -26,6 +26,7 @@ npcd knows nothing of what the programs do. It knows that a world may offer **fi
 | How programs are started and stopped | Tools. The command line is for the program and its arguments alone (§3) |
 | Where its own programs are | In its tower's folder, which it alone writes |
 | `std` | Ours. We improve it over time from what we see the bots do. No bot writes it |
+| How the tools are shown | All of them, in full, in the system prompt. Not chosen by provenance (§3.1) |
 | What touches the game | Programs, and nothing else. The files are for finding, reading and writing them |
 | What npcd knows | Files and jobs, as addresses of a world. No game, no Python, no body (§6) |
 | Against abuse | A limit on everything a character can make more of, kept where it is spent (§7) |
@@ -92,6 +93,23 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   the moment. The mind's pages of the game's acts already show them as calls in Python.
 - **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last
   line, whether it waits for the body. Nobody has to ask.
+
+### 3.1 In the prompt whole, and always
+
+The tools are few and do not change. So they are not chosen by provenance: **every one stands in the system
+prompt, each turn, with all that is to be said of it** — what it is for, its fields, when to use it and when
+not, and an example of a call and of its answer.
+
+- **The same for every character of such a world,** the few tools of its own self with them: its journal, its
+  memory, its speech. So that part of the prompt is sealed once and read by all.
+- **No tool competes for room.** A tool cannot be missed because something else ranked above it, and none has to
+  be looked for.
+- **The world's own guide stands below them:** the README, with the main programs and the functions of `game`, a
+  line each. The world writes it and npcd fills it in as it fills in a view (`perception_view.md` §6), so it is
+  kept by its hash and read again only when we change it. What is longer than a line is for `--help`, the files
+  and provenance.
+
+Provenance goes on choosing what there is much of: guides, skills, lore, memories and examples.
 
 ## 4. The programs
 
@@ -298,6 +316,7 @@ attack is seen and not only borne.
 | It writes while it should act | Turns spent on files with an enemy in view. The guides say: start and stop in danger, write at home |
 | Programs that never panic, and a character that never hears | Deaths with no panic before them |
 | A paused program goes on with what is no longer true | Checks in the pretend game that pause at each act |
+| The tools and the guide take too much of the prompt | Their tokens, measured before the ranges are set |
 | The engine's interpreter cannot give imports their meaning cheaply | The first step of §9 |
 
 ## 9. In what order
@@ -305,7 +324,7 @@ attack is seen and not only borne.
 1. Game: packages and imports, and our scripts turned over, the 282 checks passing.
 2. Game: control of the body by level, pausing, `Panic`, eight jobs, the limits of §7.
 3. Game: files and jobs as addresses, arguments, output, tests for a player.
-4. npcd: files and jobs of an attached world, the tools, the jobs in view, and its own limits. Tested against a
+4. npcd: files and jobs of an attached world, the tools whole in the prompt, the world's guide, the jobs in view, and its own limits. Tested against a
    small world that a test owns.
 5. `std`: `hold_ground`, `guard_tower`, `hunt`, `gather`, `come_home`, `wait`, each with `--help` and checks. The
    `README.md`, and the mind's pages.
