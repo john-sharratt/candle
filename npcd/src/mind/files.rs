@@ -305,6 +305,19 @@ pub struct Changes {
     pub removed: Vec<String>,
 }
 
+impl Changes {
+    /// The names of the folders directly under `dir` that hold a document it names.
+    pub fn within(&self, dir: &str) -> BTreeSet<String> {
+        let paths = [&self.added, &self.changed, &self.removed];
+        paths
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.strip_prefix(dir)?.strip_prefix('/')?.split_once('/'))
+            .map(|(folder, _)| folder.to_string())
+            .collect()
+    }
+}
+
 impl MindFiles {
     /// The documents `newer` adds, changes and removes against `self`. Two
     /// commits compare by blob id, without reading a document; anything else
@@ -407,6 +420,20 @@ fn folder_file(root: &Path, rel: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    /// **Which worlds' maps a change touches**, and nothing outside the folder asked of
+    /// or directly in it.
+    #[test]
+    fn a_change_names_the_folders_it_is_within() {
+        let named = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect();
+        let changes = Changes {
+            added: named(&["map/moon/parts/a.yaml", "map/readme.md"]),
+            changed: named(&["map/moon/map.yaml", "maps/sun/map.yaml", "projection.yaml"]),
+            removed: named(&["map/tower/map.yaml"]),
+        };
+        let within: Vec<String> = changes.within("map").into_iter().collect();
+        assert_eq!(within, ["moon", "tower"]);
+    }
 
     fn git(dir: &Path, args: &[&str]) -> String {
         let out = Command::new("git")

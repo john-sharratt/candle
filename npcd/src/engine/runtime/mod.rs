@@ -254,9 +254,9 @@ pub struct Runtime {
     machines: RwLock<Vec<Machine>>,
     /// Asked for a relaunch: the mind's schema moved.
     relaunch: OnceLock<Arc<Stopping>>,
-    /// What reads the authored state again when a mind pending at start
-    /// arrives. Absent until installed, and then the load goes on with what
-    /// it was handed.
+    /// What reads the authored state again when the load finds another mind
+    /// than the start read. Absent with no mind repository, and once the load
+    /// has settled which mind it is.
     mind_arrived: RwLock<Option<MindArrived>>,
     /// Content hashes for every ingested layer file.
     ///

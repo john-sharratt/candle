@@ -211,8 +211,9 @@ pub(super) fn load(
         // rather than per request: they are authored content and a reflection
         // sends them verbatim, so re-reading the file mid-run would let two
         // reflections in the same minute be asked different questions.
-        let reflection = crate::engine::schema::reflection(files);
-        Arc::new(Minds::new(Arc::clone(&engine), conv_config.clone()).asking(reflection))
+        let minds = Minds::new(Arc::clone(&engine), conv_config.clone());
+        minds.ask_with(schema::reflection(files));
+        Arc::new(minds)
     };
     // Published now unless the mind is still to be pulled, when they wait for
     // it below (the routes report no engine meanwhile, which is true).
@@ -340,10 +341,10 @@ pub(super) fn load(
             // **Taken in here, not restarted onto.** In one process with zend
             // a restart stops zend too, mid-load. Nothing has been written
             // under the schema yet — the acts, the identities and the layers
-            // all come after this — so what was built from no mind is built
-            // again from the one that arrived: the projection, each layer's
-            // corrupt-turn policy, the minds, and the authored state the
-            // tenant read before.
+            // all come after this — so what was built from no mind, or from an
+            // earlier commit of it, is built again from the one that arrived:
+            // the projection, each layer's corrupt-turn policy, what the minds
+            // ask, and the authored state the tenant read before.
             mind_files = rt.mind_files();
             projection = schema::build(mind_files.as_deref(), "battle-cities");
             if let Some(p) = &projection {
@@ -359,7 +360,14 @@ pub(super) fn load(
                      them"
                 );
             }
+            // Minds published before it arrived stay, with the sessions opened on
+            // them, and ask what this mind asks.
+            if let Some(minds) = rt.minds.read().unwrap().as_ref() {
+                minds.ask_with(schema::reflection(mind_files.as_deref()));
+            }
             read_again = rt.read_again().transpose()?;
+        } else {
+            rt.nothing_arrived();
         }
     }
     // A mind pending at start publishes its minds only now, over the mind that

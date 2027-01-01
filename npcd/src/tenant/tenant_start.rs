@@ -150,9 +150,6 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
         }
     };
     tracing::info!("projection schema: {}", schema.label);
-    // Read before the mind moves into the API state: whether it still has to
-    // arrive, for the hook that takes it in (below).
-    let mind_pending = !mind.is_present();
 
     // Authored content — from the MIND when there is one, from the data
     // directory otherwise. Worlds and personalities are written by a person;
@@ -286,9 +283,9 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
     // The characters' Discord bots, on the authority of each one's world
     // (`docs/npcd_discord.md` §3.3).
     bots::start(&authored);
-    // Only for a mind still pending: the hook holds the authored state, which
-    // holds the runtime, and the load takes it back out once it has run.
-    if let Some(source) = repo.as_ref().filter(|_| mind_pending) {
+    // The hook holds the authored state, which holds the runtime, and the load
+    // takes it back out once it has run or is not needed.
+    if let Some(source) = repo.as_ref() {
         read_again_on_arrival(&runtime, &authored, source.clone(), authored_dir.clone());
     }
     // A member follows each world it hosts until its lease says otherwise
@@ -399,8 +396,9 @@ pub(super) fn reload_on_move(runtime: &Arc<Runtime>, authored: &Arc<Authored>) {
     });
 }
 
-/// Read again what was read from a mind pending at start, once the load has
-/// taken it in (`engine::runtime::MindArrived`): the worlds and personalities
+/// Read again what was read from the mind at start, once the load has taken in
+/// another — one that was pending, or a newer commit
+/// (`engine::runtime::MindArrived`): the worlds and personalities
 /// with their portraits, the libraries and the registers, the worlds to host
 /// — and the cast, caught up from the cluster meanwhile, with who everybody
 /// is, handed back to the load for the identities it installs and the

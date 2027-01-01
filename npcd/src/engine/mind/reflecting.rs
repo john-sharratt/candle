@@ -17,7 +17,7 @@ impl Minds {
     /// `None` leaves reflection unavailable and says so once at load, rather than
     /// at the first request — a deployment that has lost the block should find out
     /// from its own startup log and not from a character that will not reflect.
-    pub fn asking(mut self, turns: Option<ReflectionTurns>) -> Self {
+    pub fn ask_with(&self, turns: Option<ReflectionTurns>) {
         match &turns {
             Some(_) => tracing::info!(
                 "reflection armed — two authored turns into a transient conversation that is \
@@ -28,8 +28,7 @@ impl Minds {
                  nothing will generate a dream brief"
             ),
         }
-        self.reflection = turns;
-        self
+        self.reflection.store(turns.map(Arc::new));
     }
 
     /// Retire every dream this character has kept — see [`dreams::forget`].
@@ -69,14 +68,14 @@ impl Minds {
         // what had happened: the reflection's frame named none of the schema's
         // sections and carried none of its collections.
         let projected = self.projected();
-        let turns = self.reflection.as_ref().ok_or_else(|| {
+        let turns = self.reflection.load_full().ok_or_else(|| {
             anyhow::anyhow!(
                 "this mind declares no `reflection` block, so there are no turns to send — \
                  author `reflection.question_one`, `.question_two` and `.question_two_retry` \
                  in projection.yaml"
             )
         })?;
-        reflect::Reflect::new(Arc::clone(&self.engine), self.base_config.clone(), turns)
+        reflect::Reflect::new(Arc::clone(&self.engine), self.base_config.clone(), &turns)
             .under(projected.as_deref())
             .run(
                 npc_id,
@@ -142,6 +141,6 @@ impl Minds {
     /// Whether this daemon can reflect at all: a mind that authors the
     /// questions, and a schema to ask them under.
     pub fn can_reflect(&self) -> bool {
-        self.reflection.is_some() && self.projection.load().is_some()
+        self.reflection.load().is_some() && self.projection.load().is_some()
     }
 }

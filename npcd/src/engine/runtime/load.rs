@@ -45,12 +45,12 @@ pub(crate) fn engine_asks(builder: ModelBuilder, voice: bool) -> ModelBuilder {
         .guest_block_bytes(if voice { VOICE_GROUND_BYTES } else { 0 })
 }
 
-/// Reads again what the daemon built from the mind before it had one, once it
-/// arrives: a fresh member starts on a mind its log does not hold yet, which
-/// the load pulls through an agent after the model is up (`docs/substrate_git.md`
-/// §8). The registries, the libraries and the registers the tenant read from
-/// nothing are read again from the mind, and what the load was handed from
-/// them comes back to it.
+/// Reads again what the daemon built from the mind at its start, when the load
+/// finds another: a fresh member starts on a mind its log does not hold yet,
+/// which the load pulls through an agent after the model is up, and one that was
+/// down starts on the commit its log held then (`docs/substrate_git.md` §8). The
+/// registries, the libraries and the registers are read again from the mind, and
+/// what the load was handed from them comes back to it.
 ///
 /// A hook rather than a restart, because in one process with zend a restart
 /// stops zend too, mid-load. The tenant's for the same reason the clock is:
@@ -143,11 +143,17 @@ pub struct LoadPlan {
     pub stopping: Arc<Stopping>,
 }
 
+/// How long a load waits for the first look at the mind's origin. The load goes
+/// on with the mind the log holds after it, so that an origin out of reach holds
+/// up nobody, and a newer schema found later restarts the process.
+const ORIGIN_WITHIN: Duration = Duration::from_secs(20);
+
 /// Load the mind repository whole — pulled through an agent first when no
 /// member has — then follow it: each move of its branch takes the mind to the
-/// new commit (`docs/substrate_git.md` §8.2). Whether the mind arrived now,
-/// having been pending at start: it is taken in here, before it is followed,
-/// and the load reads what it builds from the mind again.
+/// new commit (`docs/substrate_git.md` §8.2). Whether the mind is another than
+/// the one the load began with — it was pending at start, or the log or origin
+/// held a newer commit: it is taken in here, before anything is written under
+/// its schema, and the load reads what it builds from the mind again.
 pub(super) fn load_mind(
     rt: &Arc<Runtime>,
     source: &MindSource,
@@ -184,14 +190,25 @@ pub(super) fn load_mind(
     if rt.stopping() {
         anyhow::bail!("the process stopped while loading the mind");
     }
+    let stopped = Arc::downgrade(rt);
+    repos.follow(Arc::new(move || {
+        stopped.upgrade().is_none_or(|rt| rt.stopping())
+    }))?;
+    // What was pushed just before the start is at origin and not in the log yet.
+    // A mind pulled by the load itself is origin's as it is.
+    if rt.mind_handle.is_present() {
+        p.set_detail(format!("the mind repository `{}`: looking at origin", source.name));
+        if !repos.origin_seen(ORIGIN_WITHIN, &stopping) && !rt.stopping() {
+            tracing::warn!("mind: origin was not reached in time — loading the mind the log holds");
+        }
+    }
     // A repository whole with no such branch — origin was empty — leaves the
     // mind pending, and its first commit is a move like any other.
-    let arrived = match rt.mind_handle.is_present() {
-        true => None,
-        false => match repos.store(&source.name) {
-            Some(store) => mind_store::at_record(store.repo(), source)?,
-            None => None,
-        },
+    let arrived = match repos.store(&source.name) {
+        Some(store) => {
+            mind_store::moved(store.repo(), source, rt.mind_handle.files().as_deref())?
+        }
+        None => None,
     };
     let took_in = arrived.is_some();
     if let Some(files) = arrived {
@@ -205,10 +222,9 @@ pub(super) fn load_mind(
             mind_moved(&rt, &followed, &source_moved);
         }
     }));
-    let stopped = Arc::downgrade(rt);
-    repos.follow(Arc::new(move || {
-        stopped.upgrade().is_none_or(|rt| rt.stopping())
-    }))?;
+    // A move the follower made after the mind was read here and before it had
+    // anybody to tell.
+    mind_moved(rt, &repos, source);
     let _ = rt.mind_repos.set(repos);
     Ok(took_in)
 }
@@ -218,17 +234,17 @@ pub(super) fn load_mind(
 /// personalities, and the documents ingested from it. A move that changes the
 /// schema restarts the process onto it, since the grammar is built once.
 ///
-/// A mind pending at start is not one of these: the load takes it in before
-/// it follows the branch (see [`load_mind`]), so the follower's first round
-/// finds it already here. Only a first commit landing after the load went on
-/// without one — its repository empty at origin — still restarts: the
-/// projection, the layers and the lives are the load's to build, and it has
-/// passed them.
+/// A mind pending at start, and a commit that is newer than the one the start
+/// read, are not among these: the load takes them in before it asks to be told
+/// of moves (see [`load_mind`]). Only what lands after the load went on still
+/// restarts: the projection, the layers and the lives are the load's to build,
+/// and it has passed them.
 pub(super) fn mind_moved(rt: &Arc<Runtime>, repos: &Repos, source: &MindSource) {
     let Some(store) = repos.store(&source.name) else {
         return;
     };
-    let files = match mind_store::at_record(store.repo(), source) {
+    let old = rt.mind_handle.files();
+    let files = match mind_store::moved(store.repo(), source, old.as_deref()) {
         Ok(Some(files)) => files,
         Ok(None) => return,
         Err(e) => {
@@ -236,10 +252,6 @@ pub(super) fn mind_moved(rt: &Arc<Runtime>, repos: &Repos, source: &MindSource) 
             return;
         }
     };
-    let old = rt.mind_handle.files();
-    if old.as_ref().and_then(|o| o.commit().cloned()) == files.commit().cloned() {
-        return;
-    }
     let schema_changed = old
         .as_ref()
         .is_none_or(|o| o.read(projection::SCHEMA_FILE) != files.read(projection::SCHEMA_FILE));

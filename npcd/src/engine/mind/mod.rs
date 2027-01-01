@@ -199,7 +199,7 @@ pub struct Minds {
     /// then unavailable — there is no built-in wording to fall back to, because a
     /// second copy of a prompt is a copy that diverges from the one being edited.
     /// See [`crate::engine::schema::ReflectionTurns`].
-    reflection: Option<ReflectionTurns>,
+    reflection: ArcSwapOption<ReflectionTurns>,
     /// Each character's opening lock, held while its conversation is opened or
     /// replaced — see [`Minds::resident_for`].
     openings: LockFreeMap<u64, Arc<ConversationLock<()>>>,
@@ -335,7 +335,7 @@ impl Minds {
             scopes: ArcSwapOption::empty(),
             live: LockFreeMap::new(),
             system_prompts: LockFreeMap::new(),
-            reflection: None,
+            reflection: ArcSwapOption::empty(),
             openings: LockFreeMap::new(),
             trials_in_flight: LockFreeMap::new(),
             trial_selections: LockFreeMap::new(),

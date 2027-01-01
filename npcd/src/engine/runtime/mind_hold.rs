@@ -1,9 +1,9 @@
 //! Holding the mind for the runtime and reacting when it arrives or changes.
 //!
-//! The mind is read through the runtime, and a mind pending at start is handed to
-//! every reader once it arrives, before the follower's first round so that nothing
-//! reads it twice. A change to the mind's schema asks for a relaunch, because the
-//! grammar is built from the schema once. A change to documents is reconciled into
+//! The mind is read through the runtime, and a mind pending at start, or newer than
+//! the start read it, is handed to every reader by the load before it builds
+//! anything from it. A later change to the mind's schema asks for a relaunch,
+//! because the grammar is built from the schema once. A change to documents is reconciled into
 //! the substrate at the next start. Each handle the runtime needs is installed once
 //! at startup, and installing a second cast is refused, so there is only ever one
 //! writable handle to the log.
@@ -27,17 +27,23 @@ impl Runtime {
         }
     }
 
-    /// Supply what reads the authored state again when a mind pending at
-    /// start arrives. Called once at startup, before the load runs.
+    /// Supply what reads the authored state again when the load finds another
+    /// mind than the start read. Called once at startup, before the load runs.
     pub fn set_mind_arrived(&self, hook: MindArrived) {
         *self.mind_arrived.write().unwrap() = Some(hook);
     }
 
-    /// The mind pending at start arrived as `files`: every reader moves onto
-    /// it and the benches are pointed at it. Before the mind is followed, so
-    /// the follower's first round finds it already here.
+    /// The mind arrived as `files`, pending at start or newer than the start
+    /// read it: every reader moves onto it and the benches are pointed at it.
+    /// A world whose map it changes stops here, and is hosted again with its new
+    /// map as the worlds are read again ([`Self::read_again`]).
     pub(super) fn arrive(&self, files: Arc<MindFiles>) {
         tracing::info!(commit = ?files.commit(), "mind: arrived — taken in without a restart");
+        if let Some(held) = self.mind_handle.files() {
+            for world in held.diff(&files).within(MAPS) {
+                self.unhost(&world);
+            }
+        }
         self.mind_handle.replace(files);
         self.hosted.set_bench_root(self.mind_handle.clone());
     }
@@ -50,6 +56,12 @@ impl Runtime {
     pub(super) fn read_again(&self) -> Option<anyhow::Result<Arrived>> {
         let hook = self.mind_arrived.write().unwrap().take()?;
         Some(block_on(hook()))
+    }
+
+    /// The load found the mind the start had read: what would have read the
+    /// authored state again is let go of.
+    pub(super) fn nothing_arrived(&self) {
+        *self.mind_arrived.write().unwrap() = None;
     }
 
     /// What the mind's move from `old` to `new` changed, reported as the folder

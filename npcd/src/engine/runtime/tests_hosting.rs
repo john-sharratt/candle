@@ -406,6 +406,8 @@ pub(super) mod tests {
         assert!(done[0].1.is_ok());
         assert!(rt.hosted.get("has-rooms").is_some());
         assert!(rt.hosted.get("never-authored").is_none());
+        // Asked again, one that runs goes on as it is.
+        assert!(rt.host_authored(&dir, ["has-rooms"]).is_empty());
 
         rt.unhost("has-rooms");
         let _ = std::fs::remove_dir_all(&dir);

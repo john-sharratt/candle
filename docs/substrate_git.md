@@ -394,10 +394,15 @@ Built in `npcd/src/mind/files.rs` and `npcd/src/mind_store.rs`.
   tenant reads the worlds, personalities, libraries and feelings again
   (`Runtime::read_again`). Nothing is written under the schema before then, so no restart
   is needed — in motherd a restart takes zend down with it.
-- Then the repository is followed. When its branch moves, every reader moves to the
-  new commit (`Mind::replace`), the worlds and personalities are read again
-  (`MindStores::moved`), and the documents added, changed and removed are reported as
-  the folder watcher reports them. A move that changes `projection.yaml` restarts the
+- **A mind that is newer than the one the start read is taken in the same way.** The
+  repository is followed from there on, and the load waits for the follower's first look
+  at origin, 20 seconds at the most (`Repos::origin_seen`). A commit pushed just before the
+  start, or one that came with the catch-up, is thus part of this load and not a reason for
+  a second one. The minds already published stay, with the sessions opened on them, and a
+  world that runs goes on, unless its map is among what changed.
+- After that, when its branch moves, every reader moves to the new commit
+  (`Mind::replace`), the worlds and personalities are read again (`MindStores::moved`), and
+  the documents added, changed and removed are reported as the folder watcher reports them. A move that changes `projection.yaml` restarts the
   process.
 - **Runtime ingest is unchanged.** As with a watched folder, a changed document is read
   into the substrate at the next start; nothing ingests at runtime today, from a folder

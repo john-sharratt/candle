@@ -112,24 +112,26 @@ impl Runtime {
     ///
     /// Reports every world it tried, and what came of it. A map that does not
     /// hold together is an authoring mistake to fix, not a reason for the rest
-    /// of the cast to have nowhere to stand.
+    /// of the cast to have nowhere to stand. A world that runs already goes on as
+    /// it is.
     pub fn host_authored<'a>(
         self: &Arc<Self>,
         authored: &Path,
         worlds: impl IntoIterator<Item = &'a str>,
     ) -> Vec<(String, anyhow::Result<Arc<Hosted>>)> {
+        let worlds = worlds
+            .into_iter()
+            .filter(|id| self.hosted.get(id).is_none());
         // The mind's maps when it has a mind: its files, at the commit the log
         // names. The data directory's folder only for a daemon with none.
         if let Some(files) = self.mind_files() {
             return worlds
-                .into_iter()
                 .filter(|id| files.is_dir(&format!("{MAPS}/{id}")))
                 .map(|id| (id.to_string(), self.host_from_mind(id, &files)))
                 .collect();
         }
         let maps = authored.join(MAPS);
         worlds
-            .into_iter()
             .filter(|id| maps.join(id).is_dir())
             .map(|id| (id.to_string(), self.host(id, &maps.join(id))))
             .collect()

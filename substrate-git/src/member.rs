@@ -18,9 +18,11 @@
 //!
 //! [`Repos::follow`] then keeps them on a thread: every tick publishes this
 //! member's pushes and syncs; the lease holder fetches every [`FETCH_EVERY`].
+//! A daemon that would rather begin with what origin holds now than be told of
+//! it later waits a bounded while for that first fetch ([`Repos::origin_seen`]).
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -195,6 +197,9 @@ struct Inner {
     repos: Vec<(Store, Importer)>,
     /// Each store's answers taken in from origin, ever (`AgentFetch`).
     taken: Vec<Arc<AtomicUsize>>,
+    /// Whether the follower has looked at each store's origin once, or found
+    /// that another member does.
+    seen: Vec<AtomicBool>,
     shared: SharedSubstrate,
     on_change: Mutex<Option<OnChange>>,
 }
@@ -253,6 +258,7 @@ impl Repos {
         }
         Ok(Self {
             inner: Arc::new(Inner {
+                seen: repos.iter().map(|_| AtomicBool::new(false)).collect(),
                 repos,
                 taken,
                 shared,
@@ -464,6 +470,16 @@ impl Repos {
             })?;
         Ok(())
     }
+
+    /// Wait, `within` at the most and until `stopped`, for the follower to have
+    /// looked at every repository's origin once: fetched it, failed to, or found
+    /// another member holding the lease, whose fetches the log brings. Whether
+    /// it has. The stores then hold what origin did when this was asked.
+    pub fn origin_seen(&self, within: Duration, stopped: &dyn Fn() -> bool) -> bool {
+        let seen = || self.inner.seen.iter().all(|s| s.load(Ordering::Acquire));
+        wait_or_stop(within, &|| stopped() || seen());
+        seen()
+    }
 }
 
 /// The log's branches of `repo`, the deleted left out.
@@ -564,7 +580,7 @@ fn follow(inner: Arc<Inner>, stopped: Arc<dyn Fn() -> bool + Send + Sync>) {
         if wait_or_stop(TICK, &*stopped) {
             return;
         }
-        for (store, importer) in &inner.repos {
+        for ((store, importer), seen) in inner.repos.iter().zip(&inner.seen) {
             // Between repositories too: a stop waits for one repository's
             // round at most, never every repository's.
             if stopped() {
@@ -582,6 +598,9 @@ fn follow(inner: Arc<Inner>, stopped: Arc<dyn Fn() -> bool + Send + Sync>) {
                         }
                         Ok(_) => {}
                         Err(e) => tracing::warn!(repo = %name, "reading the record: {e}"),
+                    }
+                    if t.fetched || t.fetch_error.is_some() || importer.holder(&name).is_some() {
+                        seen.store(true, Ordering::Release);
                     }
                     failed_packs(&t.synced).or(t.fetch_error)
                 }

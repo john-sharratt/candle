@@ -53,6 +53,20 @@ pub fn at_record(repo: &Repo, source: &MindSource) -> anyhow::Result<Option<Arc<
         .transpose()
 }
 
+/// [`at_record`], when that is another commit than the one `held` was read at:
+/// `None` when the mind has not moved since.
+pub fn moved(
+    repo: &Repo,
+    source: &MindSource,
+    held: Option<&MindFiles>,
+) -> anyhow::Result<Option<Arc<MindFiles>>> {
+    let tip = record_tip(repo, source)?;
+    match tip.as_ref() == held.and_then(MindFiles::commit) {
+        true => Ok(None),
+        false => at_record(repo, source),
+    }
+}
+
 /// The branch's commit as the store `repo` holds it as the record.
 pub fn record_tip(repo: &Repo, source: &MindSource) -> anyhow::Result<Option<Oid>> {
     Ok(repo.ref_target(&source.record_ref()?)?)
@@ -121,5 +135,29 @@ mod tests {
             branch: "elsewhere".into(),
         };
         assert!(from_log(&other, &shared).unwrap().1.is_none());
+
+        // What is held at the record's commit has not moved; a mind not held yet,
+        // or held at another commit, has.
+        let store = Store::open(Arc::new(shared.clone()), &source.name).unwrap();
+        store.sync(&shared).unwrap();
+        let moved = |held: Option<&MindFiles>| moved(store.repo(), &source, held).unwrap();
+        assert!(moved(Some(&files)).is_none());
+        assert!(moved(None).is_some());
+        std::fs::write(mind.join("projection.yaml"), "layers: [x]\n").unwrap();
+        git(&mind, &["commit", "-q", "-a", "-m", "more"]);
+        let tip = MindFiles::at_commit(
+            &Repo::open(&mind).unwrap(),
+            &Oid::parse(&head(&mind)).unwrap(),
+        );
+        assert!(moved(Some(&tip.unwrap())).is_some());
+    }
+
+    fn head(dir: &Path) -> String {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 }
