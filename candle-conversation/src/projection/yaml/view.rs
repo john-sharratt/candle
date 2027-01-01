@@ -72,7 +72,7 @@ pub(super) fn build_view(
     if view.spots == 0 {
         return Err(invalid("no spots hold nothing".into()));
     }
-    if view.range.tokens == 0 || view.range.tokens % view.spots != 0 {
+    if view.range.tokens == 0 || !view.range.tokens.is_multiple_of(view.spots) {
         return Err(invalid(format!(
             "a range of {} positions is not {} equal spots",
             view.range.tokens, view.spots

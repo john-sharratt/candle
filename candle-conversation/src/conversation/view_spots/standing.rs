@@ -387,29 +387,31 @@ impl Standings {
         if failed.is_none() {
             record(shared, key, &coming);
         }
-        // What nobody reads goes when this does, with nothing locked.
-        let _gone;
-        let mut all = self.of.lock().unwrap();
-        let standing = all.entry(place.clone()).or_default();
-        standing.coming = false;
-        match failed {
-            None => {
-                tracing::info!(
-                    scope = %place.0,
-                    slot = %place.1,
-                    waited_ms = started.elapsed().as_millis() as u64,
-                    "a new text stands in the slot, and is read from each reader's next turn"
-                );
-                supersede(&standing.reads, &coming);
-                standing.refused = None;
-                _gone = std::mem::replace(&mut standing.reads, coming);
+        let gone = {
+            let mut all = self.of.lock().unwrap();
+            let standing = all.entry(place.clone()).or_default();
+            standing.coming = false;
+            match failed {
+                None => {
+                    tracing::info!(
+                        scope = %place.0,
+                        slot = %place.1,
+                        waited_ms = started.elapsed().as_millis() as u64,
+                        "a new text stands in the slot, and is read from each reader's next turn"
+                    );
+                    supersede(&standing.reads, &coming);
+                    standing.refused = None;
+                    std::mem::replace(&mut standing.reads, coming)
+                }
+                Some(why) => {
+                    supersede(&coming, &standing.reads);
+                    let again = Some(Instant::now() + TRY_AGAIN_AFTER);
+                    standing.refuse(&place, wanted, again, &why);
+                    coming
+                }
             }
-            Some(why) => {
-                supersede(&coming, &standing.reads);
-                let again = Some(Instant::now() + TRY_AGAIN_AFTER);
-                standing.refuse(&place, wanted, again, &why);
-                _gone = coming;
-            }
-        }
+        };
+        // What nobody reads goes with nothing locked.
+        drop(gone);
     }
 }
