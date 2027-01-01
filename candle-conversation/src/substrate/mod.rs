@@ -13,6 +13,7 @@
 //! - `apply_records`: folds replayed records into state, the greatest stamp wins.
 //! - `entries`: per-turn, per-section and per-timeline records and their residence handles.
 //! - `eviction`: picks hot and warm copies to drop, never a live working set's.
+//! - `idle_clock`: how long a hot residence may go unused, in real time.
 //! - `live_state`: tool couplings, reasoning windows, summary forest and pending queue.
 //! - `loading`: rebuilds state from the redo log on startup.
 //! - `marking_dead`: applies tombstones and releases their KV now.
@@ -47,6 +48,7 @@ mod files_sets;
 mod folded_turns;
 pub mod gauge;
 mod group_epoch;
+pub mod idle_clock;
 pub mod kv_census;
 mod label_records;
 mod located;
@@ -77,6 +79,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::conversation::{
     is_shared_stream_name, window_sealed_tokens, SHARED_SECTION_NAME_PREFIX,
@@ -130,6 +133,7 @@ pub use file_gallery::FileGallery;
 use file_gallery::{entry_mut, GalleryMemo};
 pub use file_records::UnrecordedMembers;
 use folded_turns::FoldedTurns;
+use idle_clock::is_idle;
 use label_records::label_records;
 pub use located::{Located, PayloadSource};
 pub use lock::{SubstrateLock, SubstrateReadGuard};
@@ -613,26 +617,6 @@ pub struct Substrate {
 
 // ── Tier residence ────────────────────────────────────────────────────────────
 
-/// How many persistence passes a hot residence may go unattended before the
-/// idle demote sheds it.
-///
-/// **An epoch is one persistence pass**, not one wave and not one projection
-/// publish. The pass wakes on every seal/flush trigger and otherwise on its own
-/// 5 s tick, so the unit tracks real work with a wall-clock floor: at minimum
-/// this is ~80 s of dormancy, and it shortens under load — which is the correct
-/// direction, since load is exactly when the VRAM is wanted back.
-///
-/// This is **hygiene, not relief** — the ladder in
-/// `docs/vram_governor_design.md` §8 still handles pressure — so the two failure
-/// directions are not symmetric: too generous merely reclaims later, while too
-/// aggressive sheds a conversation's KV between its own turns and charges a
-/// warm→hot lift on every one of them.
-///
-/// Sized against the tick, not guessed: an earlier value of 256 was chosen
-/// reasoning about waves while the clock actually ran on publishes, which made
-/// the window unreachable and the demote silently inert.
-pub const IDLE_DEMOTE_GRACE_EPOCHS: u64 = 16;
-
 /// How many of a request's newest rounds keep their reasoning in its next
 /// projection ([`Substrate::reasoning_turns`]).
 ///
@@ -664,17 +648,6 @@ fn scope_digest_of(allowed: &HashSet<TimelineId>) -> u64 {
 
 /// The scheduler's publisher id for [`ResidenceSlab::publish_pins`].
 const SCHEDULER_PINS: u64 = 0;
-
-/// Epochs elapsed since `last_used`, saturating.
-///
-/// Pure and separate so the staleness rule is testable without a substrate, and
-/// so the wrap case is stated once: the counter is `u64` at roughly one tick per
-/// wave, so it does not wrap in any real run — but a `last_used` *ahead* of
-/// `epoch` (a stamp published concurrently with a scan reading an older load)
-/// must read as "just used", never as a huge age that would evict live KV.
-pub fn idle_for(last_used: u64, epoch: u64) -> u64 {
-    epoch.saturating_sub(last_used)
-}
 
 /// The custom object that declares `timeline` a file store
 /// ([`Substrate::is_file_store`]).

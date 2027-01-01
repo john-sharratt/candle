@@ -770,10 +770,10 @@ impl Scheduler {
                 // **The counterpart to elevate** (`docs/vram_governor_design.md`
                 // §8.1), here between forwards, where every free is ordered
                 // behind the forward that last read the block: drop the hot
-                // copy of residences no wave has attended for
-                // `IDLE_DEMOTE_GRACE_EPOCHS`, and only where a warm copy holds
-                // the same bytes. Without it the hot set only grows, and every
-                // shortfall is met by conceding expert-weight ground.
+                // copy of residences unused for the idle limit (`idle_clock`),
+                // and only where a warm or cold copy holds the same bytes.
+                // Without it the hot set only grows, and every shortfall is met
+                // by conceding expert-weight ground.
                 self.demote_idle_hot();
                 let demoted = t_demote.elapsed();
                 self.wave_stats.add_housekeeping(demoted.as_micros() as u64);

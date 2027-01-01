@@ -81,7 +81,7 @@ The 49 fields fall into six groups.
 
 | Group | Fields | Durable? | Who writes |
 |---|---|---|---|
-| **Residences and tiers** | `residence` slab (hot / warm / cold payloads, flags, `last_used_epoch`, `byte_size`), `hot_lru`, `warm_lru`, `working_set_pins`, `wave_epoch` | cold refs re-derived; rest transient | scheduler (install, evict, demote, lift), persistence thread (hot→warm, cold land, idle demote, purge), writer (cold install), API threads (tombstone, distill — **freeing device memory**), maintenance (cold-ref refresh) |
+| **Residences and tiers** | `residence` slab (hot / warm / cold payloads, flags, last use, `byte_size`), `hot_lru`, `warm_lru`, `working_set_pins` | cold refs re-derived; rest transient | scheduler (install, evict, demote, lift), persistence thread (hot→warm, cold land, idle demote, purge), writer (cold install), API threads (tombstone, distill — **freeing device memory**), maintenance (cold-ref refresh) |
 | **Timelines** | `timelines` (turns, tree meta, label, conv_id, custom, gaps, summariser queue), `timelines_by_group`, `timeline_token_totals`, `calibrations_of`, `timeline_by_debug_id`, `pending`, `conv_order_counter`, `conv_active_counter`, `reload_due` | yes (derived indexes rebuilt) | scheduler (seal, ranges, last selection), zend (labels, state, metadata), summariser, replication, walker |
 | **Streams** | `streams` (`StreamIndex`), `tagged_turns`, `gallery_epoch`, `events_cache` | yes | seal, writer (locations), maintenance (relocation), replication, walker |
 | **Death** | `tombstoned_timelines`, `tombstoned_turns`, `ended_sections`, `deleted`, `distilled_timelines`, `retired_snapshots`, `tombstone_epoch` | yes | zend, retention, replication, walker, compaction |
@@ -183,13 +183,14 @@ Residence {
     flags: AtomicU32     // PENDING_QUANTIZE EVICT_WHEN_COLD COLD_PENDING
                          // NO_COLD_PERSIST SPLICE_SOURCE DEAD SECTION
     pins:  AtomicU32     // working sets holding it (§5.3)
-    byte_size, last_used_epoch, touched: AtomicU64
+    byte_size, last_used_ms, touched: AtomicU64
     stream_id, compression                      // immutable, set at alloc
 }
 ```
 
 The slab also keeps lock-free sets of the residences whose hot and warm cells
-may hold a payload (papaya), the idle demote's epoch, and the recency clock.
+may hold a payload (papaya), the idle demote's clock (`substrate/idle_clock.rs`),
+and the recency clock.
 
 ### 5.2 Transitions
 
@@ -213,10 +214,11 @@ after a removal**: a residence leaves the hot or warm set only when its cell is
 empty, and is put back when an install landed between the swap and the
 removal.
 
-**An install is a use.** Every hot install stamps `last_used_epoch` with the
-current epoch, so the idle demote leaves a freshly sealed or lifted residence
-for its whole grace window, however long ago it was last read (R5). A residence
-is also born at the current epoch, never at zero.
+**An install is a use.** Every hot install stamps `last_used_ms` with the
+current time, so the idle demote leaves a freshly sealed or lifted residence
+for its whole limit, however long ago it was last read (R5). Leaving a working
+set is a use as well. A residence is also born at the current time, never at
+zero.
 
 ### 5.3 Pins
 
@@ -224,7 +226,7 @@ Pins are **counts per publisher** (`ResidenceSlab::publish_pins(owner, set)`):
 each publisher — the scheduler is `SCHEDULER_PINS` — replaces its own set, and
 the slab adjusts each residence's count by the difference. Two schedulers on one
 substrate pin independently; their counts add (R11). A publish also stamps
-every residence it holds as used this epoch. `release_all_pins` is the
+every residence it holds, and every one it lets go, as used now. `release_all_pins` is the
 shutdown drain's.
 
 ### 5.4 Device memory: the reclaim queue

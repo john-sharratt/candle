@@ -24,6 +24,15 @@ pub(super) mod tests {
 
     use super::super::tests_eviction::tests::install_hot_and_warm;
 
+    use super::super::idle_clock::{
+        idle_limit, IDLE_LIMIT, IDLE_LIMIT_BEFORE_EXPERTS, IDLE_LIMIT_WANTED,
+    };
+
+    /// Let `by` pass for every residence of `sub`.
+    fn pass_time(sub: &Substrate, by: Duration) {
+        sub.residences.idle_clock().advance(by);
+    }
+
     /// **A copy's warm install leaves the hot copy as it was wherever hot
     /// stays.** Unflagged, both tiers stand; flagged and unpinned, hot goes and
     /// warm stays; flagged but in a live working set, hot stays for the
@@ -212,24 +221,22 @@ pub(super) mod tests {
     /// **The idle demote cannot take KV the current wave is using.**
     ///
     /// This is the whole safety property. A residence in the working set is
-    /// stamped with the current epoch as the pins are published, so it fails the
-    /// staleness test arithmetically — the active set is excluded by
-    /// construction rather than by a filter that could drift. The idle sibling
-    /// beside it is shed on the same call, which is what proves the test is
-    /// exercising the predicate and not simply flagging nothing.
+    /// pinned, and stamped as the pins are published. The idle sibling beside it
+    /// is shed on the same call, which is what proves the test is exercising the
+    /// predicate and not simply flagging nothing.
     #[test]
     fn idle_demote_never_takes_the_current_working_set() {
         let (_, _, timeline, mut sub) = make_timeline();
         let (active_idx, active) = install_hot_and_warm(&mut sub, timeline, 10);
         let (_idle_idx, idle) = install_hot_and_warm(&mut sub, timeline, 10);
 
-        // Run many passes with `active` re-published each time — exactly a live
-        // conversation. Each pass ticks the clock, so `idle` ages past the grace
-        // window while `active` keeps being re-stamped at the current epoch.
+        // `active` re-published every minute — exactly a live conversation —
+        // while `idle` ages past the limit.
         let mut shed = 0;
-        for _ in 0..(IDLE_DEMOTE_GRACE_EPOCHS + 8) {
+        for _ in 0..5 {
+            pass_time(&sub, Duration::from_secs(60));
             sub.set_working_set_pins(&[TurnKey::new(timeline, active_idx)], &[]);
-            shed += sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS);
+            shed += sub.demote_idle_hot(IDLE_LIMIT).count;
         }
         assert_eq!(shed, 1, "only the idle residence is shed");
         assert!(
@@ -256,27 +263,80 @@ pub(super) mod tests {
         }
     }
 
-    /// Within the grace window nothing is shed: an idle-for-a-moment residence
-    /// is not the same as a dormant one, and shedding it would charge a
-    /// warm→hot lift on a conversation's very next turn.
+    /// **The limit is time, not passes.** However many demotes run inside it,
+    /// nothing is shed: an idle-for-a-moment residence is not a dormant one, and
+    /// shedding it would charge a warm→hot lift on a conversation's very next
+    /// turn.
     #[test]
-    fn idle_demote_respects_the_grace_window() {
+    fn idle_demote_counts_time_and_not_passes() {
         let (_, _, timeline, mut sub) = make_timeline();
         let (_i, _r) = install_hot_and_warm(&mut sub, timeline, 10);
 
-        // Each pass ticks the clock. Inside the window nothing is shed.
-        for pass in 1..=IDLE_DEMOTE_GRACE_EPOCHS {
+        pass_time(&sub, IDLE_LIMIT - Duration::from_secs(60));
+        for pass in 0..1_000 {
             assert_eq!(
-                sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS),
+                sub.demote_idle_hot(IDLE_LIMIT).count,
                 0,
-                "pass {pass} is still inside the grace window"
+                "pass {pass} is still inside the limit"
             );
         }
+        pass_time(&sub, Duration::from_secs(60));
         assert_eq!(
-            sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS),
-            1,
-            "the first pass beyond grace sheds it"
+            sub.demote_idle_hot(IDLE_LIMIT),
+            EvictionReport {
+                count: 1,
+                bytes: 10
+            },
+            "the first pass beyond the limit sheds it"
         );
+    }
+
+    /// **One rule over the pressure.** Of three turns unused for 20, 100 and 200
+    /// seconds: with nobody asking only the last goes, with the ground wanted
+    /// the 100 s one goes too, and before experts would pay, all of them.
+    #[test]
+    fn the_wanted_ground_takes_the_younger_idle_too() {
+        let (_, _, timeline, mut sub) = make_timeline();
+        let (_, oldest) = install_hot_and_warm(&mut sub, timeline, 10);
+        pass_time(&sub, Duration::from_secs(100));
+        let (_, middle) = install_hot_and_warm(&mut sub, timeline, 10);
+        pass_time(&sub, Duration::from_secs(80));
+        let (_, newest) = install_hot_and_warm(&mut sub, timeline, 10);
+        pass_time(&sub, Duration::from_secs(20));
+        let hot = |sub: &Substrate| [oldest, middle, newest].map(|r| sub.residence(r).has_hot());
+
+        sub.demote_idle_hot(idle_limit(false));
+        assert_eq!(hot(&sub), [false, true, true]);
+        sub.demote_idle_hot(idle_limit(true));
+        assert_eq!(hot(&sub), [false, false, true]);
+        sub.demote_idle_hot(IDLE_LIMIT_BEFORE_EXPERTS);
+        assert_eq!(hot(&sub), [false, false, false]);
+    }
+
+    /// Asked for an amount, the demote takes the longest unused first and stops
+    /// when it has it.
+    #[test]
+    fn a_demote_for_an_amount_takes_the_longest_unused_and_stops() {
+        let (_, _, timeline, mut sub) = make_timeline();
+        let (_, newer) = install_hot_and_warm(&mut sub, timeline, 10);
+        let (_, older) = install_hot_and_warm(&mut sub, timeline, 10);
+        pass_time(&sub, Duration::from_secs(100));
+        // The first one installed is the last one used.
+        sub.residences
+            .install_hot(newer, vec![minimal_sealed_layer()]);
+        sub.residence(newer).set_byte_size(10);
+        pass_time(&sub, Duration::from_secs(100));
+
+        let report = sub.demote_idle_hot_to_free(IDLE_LIMIT_WANTED, 5);
+        assert_eq!(
+            report,
+            EvictionReport {
+                count: 1,
+                bytes: 10
+            }
+        );
+        assert!(!sub.residence(older).has_hot());
+        assert!(sub.residence(newer).has_hot());
     }
 
     /// A residence still owed a quantize keeps its hot copy. Its `hot` is the
@@ -287,13 +347,11 @@ pub(super) mod tests {
         let (_, _, timeline, mut sub) = make_timeline();
         let (_i, r) = install_hot_and_warm(&mut sub, timeline, 10);
         sub.residence(r).set_flag(PENDING_QUANTIZE);
-        let mut shed = 0;
-        for _ in 0..(IDLE_DEMOTE_GRACE_EPOCHS + 8) {
-            shed += sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS);
-        }
+        pass_time(&sub, IDLE_LIMIT);
 
         assert_eq!(
-            shed, 0,
+            sub.demote_idle_hot(IDLE_LIMIT).count,
+            0,
             "a pending-quantize residence is not the demote's to take"
         );
         assert!(sub.residence(r).has_hot());
@@ -302,7 +360,7 @@ pub(super) mod tests {
     /// **The demote is the retry for an offload that stood aside for a compaction.**
     /// `mark_timeline_evict_when_cold`'s immediate hot-drop defers while a pass holds
     /// chunk locations, leaving a flagged residence hot with a warm copy beside it.
-    /// The next demote sheds it on the first pass, inside the grace window: the flag
+    /// The next demote sheds it on the first pass, inside the limit: the flag
     /// already says it is not wanted resident, so its age is not the question.
     #[test]
     fn a_deferred_offload_is_shed_by_the_next_demote_whatever_its_age() {
@@ -310,7 +368,7 @@ pub(super) mod tests {
         let (_i, r) = install_hot_and_warm(&mut sub, timeline, 10);
         sub.residence(r).set_flag(EVICT_WHEN_COLD);
 
-        assert_eq!(sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS), 1);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 1);
         assert!(sub.residence(r).hot().is_none(), "the hot copy is shed");
         assert!(!sub.residences.hot_members().contains(&r));
         assert!(
@@ -339,7 +397,7 @@ pub(super) mod tests {
             }]),
         );
 
-        assert_eq!(sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS), 1);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 1);
         assert!(sub.residence(r).hot().is_none(), "VRAM reclaimed");
         assert!(sub.residence(r).warm().is_none(), "RAM reclaimed");
         assert!(
@@ -378,10 +436,8 @@ pub(super) mod tests {
              what makes this test about the scan rather than about the order",
         );
 
-        let mut shed = 0;
-        for _ in 0..(IDLE_DEMOTE_GRACE_EPOCHS + 8) {
-            shed += sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS);
-        }
+        pass_time(&sub, IDLE_LIMIT);
+        let shed = sub.demote_idle_hot(IDLE_LIMIT).count;
 
         assert_eq!(shed, 1, "the idle section is shed");
         assert!(
@@ -406,13 +462,11 @@ pub(super) mod tests {
         );
         sub.install_warm(r, vec![minimal_sealed_layer()]);
 
-        let mut shed = 0;
-        for _ in 0..(IDLE_DEMOTE_GRACE_EPOCHS + 8) {
-            sub.set_working_set_pins(&[], &[section]);
-            shed += sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS);
-        }
+        // Pinned once, and held far past the limit by that one publication.
+        sub.set_working_set_pins(&[], &[section]);
+        pass_time(&sub, IDLE_LIMIT * 10);
 
-        assert_eq!(shed, 0);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 0);
         assert!(
             sub.residence(r).has_hot(),
             "a pinned section is part of the live projection and must stay hot",
@@ -561,27 +615,11 @@ pub(super) mod tests {
         let (_i, r) = install_hot_and_warm(&mut sub, timeline, 10);
         sub.residences.take_warm(r);
 
-        let mut shed = 0;
-        for _ in 0..(IDLE_DEMOTE_GRACE_EPOCHS + 8) {
-            shed += sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS);
-        }
+        pass_time(&sub, IDLE_LIMIT);
+        let shed = sub.demote_idle_hot(IDLE_LIMIT).count;
 
         assert_eq!(shed, 0, "a hot-only residence is not the demote's to take");
         assert!(sub.residence(r).has_hot());
-    }
-
-    /// A stamp that runs ahead of the scan's epoch reads as "just used", never
-    /// as a huge age. The scan and the publish are on different threads, so an
-    /// underflow here would evict the live working set.
-    #[test]
-    fn idle_for_never_underflows_into_a_huge_age() {
-        assert_eq!(
-            idle_for(10, 4),
-            0,
-            "a stamp ahead of the epoch is not stale"
-        );
-        assert_eq!(idle_for(4, 10), 6);
-        assert_eq!(idle_for(0, 1), 1, "never attended is stale from birth");
     }
 
     /// `set_working_set_pins` replaces the keep-set wholesale — a residence that

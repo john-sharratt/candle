@@ -428,12 +428,14 @@ expert zone 5,440 → 1,225 slots, decode 26 → **3 t/s**, KV side 8.6 GiB agai
 2.8 GiB of weights. Every relief line read
 `turns_compressed=0 turns_evicted=0 arenas_released=0 conceded_mib=<all of it>`.
 
-**Mechanism — a last-touch epoch, not a live set.** Each `SequenceResidence`
-carries `last_used_epoch`. `set_working_set_pins` — which already computes the
-active set under the write lock — **stamps** it; the demote scan **advances** the
-clock. Residences where `epoch − last_used > IDLE_DEMOTE_GRACE_EPOCHS` **drop
-`hot`**, and only where `warm` already holds the bytes: the demote sheds a copy,
-so it is never the operation that loses the last one.
+**Mechanism — a last-touch time, not a live set.** Each residence carries
+`last_used_ms`, the milliseconds of the substrate's own clock
+(`substrate/idle_clock.rs`) at its last use. An install stamps it, a pin
+publication stamps what it holds, and it stamps what *leaves* the set as well,
+so a unit held for ten minutes is young when its slot lets go of it. Residences
+unused for the idle limit **drop `hot`**, and only where `warm` or `cold`
+already holds the bytes: the demote sheds a copy, so it is never the operation
+that loses the last one.
 
 **It sets no flag.** The obvious wiring — latch the existing `evict_when_cold`
 and let the persistence thread's `residence_evict_when_cold` → `install_cold`
@@ -457,8 +459,16 @@ was shed on the first pass after it left the working set, so a projection that
 re-selected the same `code_read` turn one boundary later read it off the log
 again. Measured on BlackWorld on 2026-11-22: 15–36 turns and 120–236 MiB
 recalled cold at every 64-token boundary of one thinking block, which was
-75–180 ms of each rebuild. The hold is one projection, not the idle grace, so
-VRAM holds a recall no longer than the selection that might want it back.
+75–180 ms of each rebuild. The hold is a pin, which nothing may shed; once it
+ends, the unit stays hot for the idle limit like any other.
+
+**A unit offloaded at its seal is offloaded once.** `EVICT_WHEN_COLD` says that
+K/V is not wanted hot after it was written: a catalog section, a calibration
+exemplar. Until a projection has recalled it, the demote drops it as soon as its
+cold copy lands, whatever its age. After the first recall it is K/V a
+conversation reads, and the idle limit holds for it too. Without this, 68 such
+units (154 MiB, 37 of them prompt sections) made 1,246 of the 2,919 cold recalls
+BlackWorld counted in ten and a half minutes on 2027-01-01.
 
 **A residence with a cold copy takes no warm copy** (`Substrate::pending_warm`,
 `pin_defers_warm`). Its hot copy is already the stored form and the log holds
@@ -468,26 +478,45 @@ going straight back to cold, that copy cost 145–382 MiB per pass at ~0.7 GB/s,
 100–540 ms of the stream the decode shares. The demote's safety condition is
 therefore "warm *or* cold holds the bytes".
 
-**The clock is one scan**, ticked by `Substrate::demote_idle_hot`, which the
-scheduler calls each gap between forwards (`Scheduler::demote_idle_hot`,
-`scheduler/gap_residence.rs`). Getting this unit right is the whole of the
-calibration: an epoch tracks real work, and the window shortens under load, which
-is when the VRAM is wanted back. A projection *publish* is far too coarse (a
-whole session may do only a handful, which makes any usable grace unreachable and
-the demote silently inert — measured).
+**The limit is real time, and it reads the pressure.** A count of scans is no
+measure of idleness: the scan runs in every gap between forwards, about 80 a
+minute under 32 conversations, so 16 scans were 12 seconds, and a conversation
+that rests for a minute between turns read its K/V off the log at every one of
+them. Measured on BlackWorld on 2027-01-01: 278 cold recalls and 167 warm lifts
+a minute, 2.9 s of the scheduler's thread a minute, for K/V that had been on the
+card shortly before; of the repeated cold recalls 21 % came within 12 s of the
+last, 64 % within 80 s and 98 % within 180 s.
 
-The counter is **per-`Substrate`, not a global**: a process-wide clock lets one
-engine's activity age out another's residences, which showed up immediately as
-tier tests that passed alone and failed in parallel. Keeping it beside the
-residences it stamps also removes the static, the atomic, and the epoch argument
-every caller would otherwise thread through. Residences are stamped born-now at
-`alloc_residence`, so none is ever stale from birth and eligible for demotion
-before its first use.
+One rule holds on every card. What has been unused for
+
+| unused for | is shed | by |
+|---|---|---|
+| 180 s (`IDLE_LIMIT`) | without being asked | the gap's demote |
+| 80 s (`IDLE_LIMIT_WANTED`) | while the ground is wanted | the gap's demote, and the relief cascade's first rung |
+| 10 s (`IDLE_LIMIT_BEFORE_EXPERTS`) | when the other rungs left the pressure standing | the relief cascade's last rung before the experts concede ground |
+
+The ground is **wanted** (`Scheduler::ground_is_wanted`) when the K/V side has
+fewer free regions than its setpoint, or when the weight side could use more
+than it has. On a card the model's experts do not all fit in, 16 and 24 GB, the
+second is always so: the limit there is 80 s, and idle K/V does not keep an
+expert off the card for three minutes. The relief rungs take the longest unused
+first and stop at the amount asked for.
+
+The relief cascade needs these rungs because its eviction of turns
+(`evict_hot_to_free`) walks turns with a warm copy: a section, and a unit
+recalled from the log (which takes no warm copy, above), are reached by the idle
+rungs alone. A claim inside a wave is beyond the cascade and asks the weight
+side directly (`request_kv_ground`); the gap's demote works ahead of it, by
+keeping the setpoint free.
+
+The clock is **per-`Substrate`, not a global**, so a test moves its own and no
+other's. Residences are stamped born-now at `alloc_residence`, so none is ever
+stale from birth and eligible for demotion before its first use.
 
 Three properties make this the shape to build rather than a live "active set":
 
 - **The active set is excluded arithmetically, not by a filter.** Anything the
-  current forward touched is stamped at the current epoch and cannot satisfy the
+  current forward touched was stamped moments ago and cannot satisfy the
   predicate. There is no check to forget and no set to get wrong.
 - **No snapshot window.** A set is built and then acted on, and reality can move
   in between; a stamp is written by the consumer at the moment of use.
@@ -497,20 +526,20 @@ Three properties make this the shape to build rather than a live "active set":
 **The grace window is load-bearing.** With a grace of zero, a conversation's KV
 becomes evictable the instant a *different* conversation forwards, which at 64
 concurrent sessions is continuous thrash. The grace keeps a conversation resident
-across its own turn while letting a genuinely idle one age out. It is sized
-against the tick above, never guessed — the failure directions are asymmetric, so
-too generous only reclaims later while too aggressive charges a warm→hot lift on
-every turn of a live conversation.
+across its own turn and the rest before its next one, while letting a genuinely
+idle one age out. It is sized against the measured intervals above, never
+guessed — the failure directions are asymmetric, so too generous only reclaims
+later while too aggressive charges a lift on every turn of a live conversation.
 
 **Why it cannot demote live KV.** Five barriers, the first structural: (1) the
-epoch predicate excludes the current forward by construction; (2) the working-set
+idle predicate excludes the current forward by construction; (2) the working-set
 pins are checked as well, so a residence the current wave attends is skipped even
 if its stamp were somehow stale; (3) the stamp is written by the consumer, so
 "inactive" cannot go stale between decision and action; (4) the scan runs only on
 the scheduler's between-forward seam — after the gap's quantize, where every free
 is ordered behind the forward that last read the block, with no wave in
-flight; (5) it only ever drops a **redundant** copy — `has_warm()` is part of
-the predicate, and a residence still flagged `PENDING_QUANTIZE` (whose
+flight; (5) it only ever drops a **redundant** copy — a warm or cold copy is
+part of the predicate, and a residence still flagged `PENDING_QUANTIZE` (whose
 `hot` is the interim native form the scheduler still owes a quantize) is excluded too.
 
 ### 8.2 Splice sources are exempt from every hot-drop

@@ -192,11 +192,14 @@ impl Scheduler {
             .filter(|(_, s)| s.finished)
             .map(|(&id, _)| id)
             .collect();
+        let finished = finished_seq_ids.len();
+        let mut laps = SealLaps::start();
         // Their views are finalized onto their parents below: the outstanding
         // gap's rows for their blocks go in place first.
-        if !finished_seq_ids.is_empty() {
+        if finished > 0 {
             self.catch_up_outstanding_gap();
         }
+        laps.lap("gap");
 
         // Three phases, so the turns finishing together close together: every
         // turn's disposition, then one forward of all their closing tails, then
@@ -546,6 +549,8 @@ impl Scheduler {
             }
         }
 
+        laps.lap("dispose");
+
         // Post-decode forward pass: append each turn's closing structural
         // tokens into its slot before sealing, so the turn's pinned K/V closes
         // its own brackets. The model didn't emit these — we synthesise them as
@@ -573,9 +578,22 @@ impl Scheduler {
             }
         }
 
+        laps.lap("closing_tails");
+
         for turn in sealing {
             self.seal_finished_turn(turn);
         }
+        laps.lap("seal");
         self.drain_parked_forks();
+        laps.lap("parked_forks");
+        if finished > 0 {
+            tracing::debug!(
+                target: "candle_conversation::scheduler::timing",
+                turns = finished,
+                total_us = laps.total_us(),
+                parts_us = %laps,
+                "finished turns split"
+            );
+        }
     }
 }

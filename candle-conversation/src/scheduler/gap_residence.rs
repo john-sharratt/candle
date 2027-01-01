@@ -6,29 +6,61 @@
 //! lineage — so a compaction that relocated the copy meanwhile is installed
 //! over, and a residence that moved on keeps what it has.
 
+use std::time::Duration;
+
 use super::turn_seal::{turn_seal, GapSeal};
 use super::*;
-use crate::substrate::IDLE_DEMOTE_GRACE_EPOCHS;
+use crate::substrate::idle_clock::idle_limit;
+use crate::substrate::EvictionReport;
 
 impl Scheduler {
-    /// Drop the hot copy of every residence no wave has attended for
-    /// [`IDLE_DEMOTE_GRACE_EPOCHS`] whose warm copy holds the same bytes, on
-    /// every substrate this scheduler serves. Everything it takes is out of
-    /// the working set twice over — by the epoch stamp and by its pins — and
-    /// the next `elevate_to_hot` lifts it again.
+    /// Whether something would take the ground idle K/V stands on: the KV side
+    /// is under its free setpoint, or the weight zone is smaller than it could
+    /// be, so experts stream that would otherwise be resident.
+    ///
+    /// On a card that holds every expert the second is false and idle K/V may
+    /// stay; on a smaller one it is true for as long as the model runs.
+    pub(super) fn ground_is_wanted(&self) -> bool {
+        let experts_short = self
+            .published_expert_stats()
+            .is_some_and(|s| s.zone_max_bytes > 0 && s.zone_bytes < s.zone_max_bytes);
+        experts_short || self.vram_under_pressure()
+    }
+
+    /// Drop the hot copy of every residence unused for the limit the pressure
+    /// gives (`idle_clock`) whose warm or cold copy holds the same bytes, on
+    /// every substrate this scheduler serves. The next `elevate_to_hot` lifts it
+    /// again.
     pub(super) fn demote_idle_hot(&mut self) {
-        for conversation in self.distinct_substrates() {
-            let shed = conversation
-                .read()
-                .demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS);
-            if shed > 0 {
-                tracing::debug!(
-                    target: "candle_conversation::persistence::tier",
-                    residences = shed,
-                    "idle demote: dropped the hot copy of residences no wave has attended"
-                );
-            }
+        let wanted = self.ground_is_wanted();
+        let limit = idle_limit(wanted);
+        let shed = self.shed_idle(limit, u64::MAX);
+        if shed.count > 0 {
+            tracing::debug!(
+                target: "candle_conversation::persistence::tier",
+                residences = shed.count,
+                mib = shed.bytes >> 20,
+                limit_s = limit.as_secs(),
+                ground_is_wanted = wanted,
+                "idle demote: dropped the hot copy of residences no wave has attended"
+            );
         }
+    }
+
+    /// Drop hot copies unused for `limit`, the longest unused of each substrate
+    /// first, until `target_bytes` are freed.
+    pub(super) fn shed_idle(&self, limit: Duration, target_bytes: u64) -> EvictionReport {
+        let mut shed = EvictionReport::default();
+        for conversation in self.distinct_substrates() {
+            let left = target_bytes.saturating_sub(shed.bytes);
+            if left == 0 {
+                break;
+            }
+            let here = conversation.read().demote_idle_hot_to_free(limit, left);
+            shed.count += here.count;
+            shed.bytes += here.bytes;
+        }
+        shed
     }
 
     /// Quantize the oldest pending-warm turn residence that still holds

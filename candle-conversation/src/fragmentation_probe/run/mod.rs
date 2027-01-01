@@ -221,9 +221,9 @@ pub fn run_on_model(
                 // Dropping the `Sequence` is not enough and that is the first
                 // thing this harness got wrong: `FreeSequence` on drop releases
                 // the batch SLOT, not the sealed KV, which the substrate keeps hot
-                // until the idle demote sheds it after `IDLE_DEMOTE_GRACE_EPOCHS`
-                // — at minimum ~80 s of dormancy. A 90-second run therefore freed
-                // nothing at all and `live` only ever climbed.
+                // until it has been unused for the idle limit (`idle_clock`), 80
+                // to 180 s. A 90-second run therefore freed next to nothing and
+                // `live` only ever climbed.
                 //
                 // `evict_ingest_timeline` is what `repo_scan::process_one_dir` and
                 // `code_read::process_one_file` call for exactly this reason: the

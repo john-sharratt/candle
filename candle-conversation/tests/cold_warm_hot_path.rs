@@ -27,6 +27,7 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use candle::cuda_backend::cudarc::driver::CudaStream;
 use candle::quantized::pinned_staging::PinnedBuf;
@@ -3208,7 +3209,7 @@ fn drive_section_round_trip<F>(
     // Evicted, then lifted from the log: the way a knowledge-base section
     // resident on a slot enters its range.
     assert_eq!(
-        conv.read().demote_idle_hot(0),
+        conv.read().demote_idle_hot(Duration::ZERO).count,
         1,
         "{label}: the idle section's hot copy goes",
     );
@@ -3300,7 +3301,7 @@ fn a_section_the_store_lost_the_chunks_of_is_not_loaded_empty() {
     conv.read().install_cold(lost_at, stored);
     conv.commit_persistence().unwrap();
     drop(sealed);
-    assert_eq!(conv.read().demote_idle_hot(0), 2);
+    assert_eq!(conv.read().demote_idle_hot(Duration::ZERO).count, 2);
 
     let report = elevate_to_hot(
         &conv,

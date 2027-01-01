@@ -38,6 +38,7 @@ impl Scheduler {
         // lands) is read from `slot_targets` rather than threaded
         // through the request — see [`Self::slot_targets`].
         let seal_target = self.slot_targets.get(&owner).copied();
+        let mut laps = SealLaps::start();
         // A windowed creep prefill can leave layers in a later window one
         // empty writer chunk behind layers in an earlier one
         // (`BatchedInferenceSession::reconcile_block_counts`). This is the
@@ -85,6 +86,8 @@ impl Scheduler {
             return Ok(None);
         };
 
+        laps.lap("layout");
+
         // **The turn's last native blocks are quantized here, before the
         // snapshot** (`docs/kv_quantize_in_the_gap.md` §5): the complete blocks
         // the gaps have not reached, the partial chunks and the writer chunk —
@@ -105,6 +108,7 @@ impl Scheduler {
             }
             self.kv_gap.spent(t_gap.elapsed());
         }
+        laps.lap("gap");
 
         // GPU-resident sealed sequences.  No CPU round-trip: the
         // substrate stores `Arc<Vec<SealedSequence>>` with the same
@@ -148,6 +152,7 @@ impl Scheduler {
                 }
             };
         let snapshot_us = t_snap.elapsed().as_micros() as u64;
+        laps.lap("snapshot");
 
         let chunk_size = self.chunk_size;
         let turn_token_count: usize = snapshot
@@ -218,6 +223,7 @@ impl Scheduler {
         };
         let sig_us = t_sig.elapsed().as_micros() as u64;
         self.wave_stats.add_seal(snapshot_us, sig_us, 0);
+        laps.lap("signatures");
 
         // KV-zero check: scan the PARENT slot at the seal range, right before the
         // chunks are persisted — i.e. exactly what gets written to the substrate.
@@ -292,6 +298,7 @@ impl Scheduler {
                         .map_err(ConversationError::Model)?
                 };
                 recorded_turn_index = Some(idx.0);
+                laps.lap("record");
 
                 // Drain pending section quantizations.  Every section in
                 // the queue was ingested earlier in this conversation
@@ -328,6 +335,7 @@ impl Scheduler {
                         self.pending_section_quantize.clear();
                     }
                 }
+                laps.lap("section_quantize");
                 // Persist the signatures captured above (pre-detach) as the
                 // turn's signature history, keyed to the same turn stream.
                 // Stamped with the parameters that signed it, so a build that
@@ -344,6 +352,7 @@ impl Scheduler {
                         codes,
                     );
                 }
+                laps.lap("codes");
                 // The QSA index rows describing the K/V just sealed. Taken here,
                 // in the one place every turn is written, so a turn cannot be
                 // sealed down a path that forgets them. It lived on a completion
@@ -457,6 +466,7 @@ impl Scheduler {
                          will select against a prefix it never indexed"
                     ),
                 }
+                laps.lap("index_pages");
                 // Persist the sequence's recurrent state, if it carries any.
                 //
                 // **Before the `Tokens` enqueue, deliberately.** The snapshot
@@ -590,6 +600,7 @@ impl Scheduler {
                         );
                     }
                 }
+                laps.lap("recurrent_state");
                 // Persist the turn's `Tokens` record — tiny and
                 // load-bearing for substrate reconstruction. Enqueued onto
                 // the off-thread writer (not written under the persistence
@@ -623,6 +634,16 @@ impl Scheduler {
                 if let Some(state) = self.slot_projection_state.get_mut(&owner) {
                     state.trim_post_turn();
                 }
+                laps.lap("enqueue");
+                tracing::debug!(
+                    target: "candle_conversation::scheduler::timing",
+                    turn = idx.0,
+                    tokens = turn_token_count,
+                    blocks = sealed_blocks,
+                    total_us = laps.total_us(),
+                    parts_us = %laps,
+                    "turn seal split"
+                );
             }
             SealAction::Section {
                 section_id,

@@ -261,7 +261,7 @@ pub(super) mod tests {
             index: f_idx,
         };
         sub.evict_hot_except(&[], &[]);
-        sub.demote_idle_hot(0);
+        sub.demote_idle_hot(Duration::ZERO);
         sub.demote_turns_to_warm(&[fork_key]);
         let ingest: HashSet<TimelineId> = [fork_tl].into_iter().collect();
         sub.demote_cold_ingest(&ingest, &[], &[], 0, u64::MAX);

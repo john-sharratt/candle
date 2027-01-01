@@ -18,6 +18,8 @@ pub(super) mod tests {
 
     use crate::projection::{GroupId, LayerId, SectionId, TimelineAllocator, TimelineId};
 
+    use super::super::idle_clock::IDLE_LIMIT;
+
     use super::super::tests_working_set::tests::{make_timeline, unshared_timeline};
 
     use super::super::tests_timeline_meta::tests::{identity_migrate, minimal_sealed_layer};
@@ -670,10 +672,10 @@ pub(super) mod tests {
     /// copy.** A completed-ingest turn, offloaded to cold-only, is pulled back
     /// hot by `install_promoted`. It is never queued for a hot→warm copy — the
     /// log already holds its bytes. While the published pins name it (the
-    /// scheduler holds a slot's previous working set for one projection) the
-    /// pass leaves it hot, so a re-selection finds it there; once no pin
-    /// names it, the offload takes it back to cold-only. A flagged turn no
-    /// pin names is offloaded at once.
+    /// scheduler holds a slot's previous working set for one projection), and
+    /// for the idle limit after, the pass leaves it hot, so a re-selection
+    /// finds it there; past the limit the offload takes it back to cold-only.
+    /// A flagged turn no projection recalled is offloaded at once.
     #[test]
     fn a_recall_stays_hot_while_pinned_and_takes_no_warm_copy() {
         let (_, _, timeline, mut sub) = make_timeline();
@@ -728,12 +730,18 @@ pub(super) mod tests {
         assert_eq!(sub.pending_warm_bytes(), 0);
 
         // Held by a pin, a pass leaves it hot for the next selection.
-        assert_eq!(sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS), 0);
+        sub.residences.idle_clock().advance(IDLE_LIMIT);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 0);
         assert!(sub.turn_tier_state(timeline, recalled_idx).unwrap().hot);
 
-        // No pin names it any more: offloaded back to cold-only.
+        // No pin names it any more: hot for the limit, from now on.
         sub.set_working_set_pins(&[], &[]);
-        assert_eq!(sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS), 1);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 0);
+        assert!(sub.residence(recalled).has_hot());
+
+        // Past it: offloaded back to cold-only.
+        sub.residences.idle_clock().advance(IDLE_LIMIT);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 1);
         assert!(!sub.residence(recalled).has_hot(), "back to cold-only");
         assert!(!sub.residence(recalled).has_warm(), "no warm copy made");
         assert!(sub.residence(recalled).has_cold());
@@ -756,12 +764,13 @@ pub(super) mod tests {
             }
         );
         sub.set_working_set_pins(&[], &[]);
-        assert_eq!(sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS), 1);
+        sub.residences.idle_clock().advance(IDLE_LIMIT);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 1);
 
         // A flagged turn no projection ever named is offloaded on the spot.
         let (_, ingested) = install_hot_and_warm(&mut sub, timeline, 10);
         sub.residence(ingested).set_flag(EVICT_WHEN_COLD);
-        assert_eq!(sub.demote_idle_hot(IDLE_DEMOTE_GRACE_EPOCHS), 1);
+        assert_eq!(sub.demote_idle_hot(IDLE_LIMIT).count, 1);
         assert!(!sub.residence(ingested).has_hot());
 
         // The turn no projection recalled is still offload-only.

@@ -39,6 +39,7 @@ use serde::Serialize;
 
 use crate::persistence::streams::StreamId;
 
+use super::idle_clock::IdleClock;
 use super::{ConvCompression, ResidenceIndex, StoredSequence};
 
 /// The scheduler still owes this section a quantize: it was ingested with its
@@ -51,9 +52,10 @@ pub const PENDING_QUANTIZE: u32 = 1 << 0;
 /// `elevate_to_hot` pulls it back. Set for collection-member sections (nothing
 /// attends back over them during the build) and completed-ingest turns (not
 /// attended again until retrieval). Live dialogue turns never carry it.
-/// A retrieval's hot copy outlives the working set that recalled it by one of
-/// that slot's projections, through the pin on the slot's previous working set
-/// (`SlotState::previous_working_set`).
+/// A retrieval's hot copy outlives the working set that recalled it: by one of
+/// that slot's projections through the pin on the slot's previous working set
+/// (`SlotState::previous_working_set`), and by the idle limit every other
+/// residence has after that (`idle_clock`).
 pub const EVICT_WHEN_COLD: u32 = 1 << 1;
 /// A warm→cold write is queued on the writer and has not landed, so the next
 /// persistence pass must not gather and write the same KV again. Distinct from
@@ -218,8 +220,9 @@ pub struct Residence {
     cold: ArcSwapOption<Vec<StoredSequence>>,
     /// Bytes of the sealed payload, per tier. Constant across transitions.
     byte_size: AtomicU64,
-    /// Wave epoch of the last forward that resolved its hot KV.
-    last_used_epoch: AtomicU64,
+    /// When its hot KV was last used, by the slab's [`IdleClock`]: installed, or
+    /// held by a working set.
+    last_used_ms: AtomicU64,
     /// How many times a projection has recalled it hot from its cold copy —
     /// what tells a re-read of the log from a first one.
     recalls: AtomicU32,
@@ -241,7 +244,7 @@ impl std::fmt::Debug for Residence {
 }
 
 impl Residence {
-    fn new(stream_id: StreamId, compression: Option<ConvCompression>, epoch: u64) -> Self {
+    fn new(stream_id: StreamId, compression: Option<ConvCompression>, now_ms: u64) -> Self {
         Self {
             stream_id,
             compression,
@@ -254,7 +257,7 @@ impl Residence {
             // **Born now, not at zero.** A residence is installed before the wave
             // that will attend it publishes its pins, so a zero stamp would make it
             // stale from birth and let the idle demote take it before its first use.
-            last_used_epoch: AtomicU64::new(epoch),
+            last_used_ms: AtomicU64::new(now_ms),
             recalls: AtomicU32::new(0),
             touched: AtomicU64::new(0),
         }
@@ -323,18 +326,24 @@ impl Residence {
         self.byte_size.store(bytes, Ordering::Relaxed);
     }
 
-    pub fn last_used_epoch(&self) -> u64 {
-        self.last_used_epoch.load(Ordering::Relaxed)
+    pub fn last_used_ms(&self) -> u64 {
+        self.last_used_ms.load(Ordering::Relaxed)
     }
 
-    pub fn stamp_used(&self, epoch: u64) {
-        self.last_used_epoch.fetch_max(epoch, Ordering::Relaxed);
+    pub fn stamp_used(&self, now_ms: u64) {
+        self.last_used_ms.fetch_max(now_ms, Ordering::Relaxed);
+    }
+
+    /// Whether a projection has ever recalled it hot from its cold copy.
+    pub fn was_recalled(&self) -> bool {
+        self.recalls.load(Ordering::Relaxed) > 0
     }
 
     /// Count one recall from cold, answering how many came before it.
     pub fn note_recall(&self) -> u32 {
         self.recalls.fetch_add(1, Ordering::Relaxed)
     }
+
     pub fn touched(&self) -> u64 {
         self.touched.load(Ordering::Relaxed)
     }
@@ -357,8 +366,8 @@ pub struct ResidenceSlab {
     slots: boxcar::Vec<Residence>,
     hot: papaya::HashSet<usize>,
     warm: papaya::HashSet<usize>,
-    /// The idle demote's clock: one tick per persistence pass.
-    wave_epoch: AtomicU64,
+    /// The idle demote's clock, behind [`Residence::last_used_ms`].
+    idle: IdleClock,
     /// Recency clock behind [`Residence::touched`].
     clock: AtomicU64,
     /// Each pin publisher's last published set — see [`Self::publish_pins`].
@@ -381,7 +390,7 @@ impl Default for ResidenceSlab {
             slots: boxcar::Vec::new(),
             hot: papaya::HashSet::new(),
             warm: papaya::HashSet::new(),
-            wave_epoch: AtomicU64::new(0),
+            idle: IdleClock::default(),
             clock: AtomicU64::new(0),
             published: papaya::HashMap::new(),
         }
@@ -398,8 +407,7 @@ impl ResidenceSlab {
         compression: Option<ConvCompression>,
         flags: u32,
     ) -> ResidenceIndex {
-        let epoch = self.wave_epoch();
-        let r = Residence::new(stream_id, compression, epoch);
+        let r = Residence::new(stream_id, compression, self.idle.now_ms());
         r.flags.store(flags, Ordering::SeqCst);
         let i = self.slots.push(r);
         ATTEMPT.with(|a| {
@@ -458,14 +466,11 @@ impl ResidenceSlab {
         self.slots.iter().map(|(i, r)| (ResidenceIndex(i), r))
     }
 
-    pub fn wave_epoch(&self) -> u64 {
-        self.wave_epoch.load(Ordering::SeqCst)
+    /// The clock every use of a residence is stamped by.
+    pub fn idle_clock(&self) -> &IdleClock {
+        &self.idle
     }
 
-    /// Advance the idle demote's clock by one pass, returning the new epoch.
-    pub fn tick_epoch(&self) -> u64 {
-        self.wave_epoch.fetch_add(1, Ordering::SeqCst) + 1
-    }
     fn touch(&self, r: &Residence) {
         let t = self.clock.fetch_add(1, Ordering::Relaxed) + 1;
         r.touched.store(t, Ordering::Relaxed);
@@ -484,8 +489,8 @@ impl ResidenceSlab {
     ///
     /// **An install is a use.** Whatever put KV hot — a seal, a lift for a
     /// projection, a section's ingest — puts it there to be read, so it is
-    /// stamped used at the current epoch: the idle demote leaves it for the
-    /// whole grace window, however long ago the residence was last read.
+    /// stamped used now: the idle demote leaves it for its whole limit, however
+    /// long ago the residence was last read.
     pub fn install_hot(&self, idx: ResidenceIndex, seqs: Vec<SealedSequence>) -> bool {
         debug_assert!(!seqs.is_empty(), "install_hot with an empty payload");
         let r = self.get(idx);
@@ -493,7 +498,7 @@ impl ResidenceSlab {
             return false;
         }
         r.byte_size.store(sealed_bytes(&seqs), Ordering::Relaxed);
-        r.stamp_used(self.wave_epoch());
+        r.stamp_used(self.idle.now_ms());
         r.hot.store(Some(Arc::new(HotKv::new(seqs))));
         self.touch(r);
         self.hot.pin().insert(idx.0);
@@ -518,7 +523,7 @@ impl ResidenceSlab {
         let bytes = sealed_bytes(&seqs);
         // Stamped before the cell is published: a demote that finds the lift
         // also finds it fresh.
-        r.stamp_used(self.wave_epoch());
+        r.stamp_used(self.idle.now_ms());
         let fresh = Some(Arc::new(HotKv::new(seqs)));
         let prev = r.hot.compare_and_swap(&None::<Arc<HotKv>>, fresh);
         if prev.is_some() {
@@ -685,11 +690,16 @@ impl ResidenceSlab {
 
     /// Publish `keep` as the residences `owner`'s working sets hold, replacing
     /// what `owner` published before: each residence entering the set gains a
-    /// pin and each leaving it loses one, and every residence in it is stamped
-    /// `epoch` as used. Publishers do not overwrite each other — pins are
-    /// counts — and a publisher's own calls come from its one thread.
+    /// pin and each leaving it loses one, and both are stamped as used now.
+    /// Publishers do not overwrite each other — pins are counts — and a
+    /// publisher's own calls come from its one thread.
+    ///
+    /// **Leaving the set is the end of a use, not the start of its age.** A
+    /// working set may stand for minutes between two publications, so a
+    /// residence stamped only as it entered would be past the idle limit the
+    /// moment its pin went.
     pub fn publish_pins(&self, owner: u64, keep: HashSet<usize>) {
-        let epoch = self.wave_epoch();
+        let now_ms = self.idle.now_ms();
         let map = self.published.pin();
         let before = map.get(&owner).cloned().unwrap_or_default();
         for &i in keep.difference(&before) {
@@ -699,6 +709,9 @@ impl ResidenceSlab {
         }
         for &i in before.difference(&keep) {
             if let Some(r) = self.slots.get(i) {
+                // Before the pin goes: a demote that finds it unpinned also
+                // finds it fresh.
+                r.stamp_used(now_ms);
                 let mut held = r.pins.load(Ordering::SeqCst);
                 while held > 0 {
                     match r.pins.compare_exchange_weak(
@@ -715,7 +728,7 @@ impl ResidenceSlab {
         }
         for &i in &keep {
             if let Some(r) = self.slots.get(i) {
-                r.stamp_used(epoch);
+                r.stamp_used(now_ms);
             }
         }
         map.insert(owner, Arc::new(keep));
@@ -747,6 +760,7 @@ impl ResidenceSlab {
 mod tests {
     use super::*;
     use candle_nn::kv_cache::ArenaLocation;
+    use std::time::Duration;
 
     /// A sealed sequence with no chunks — the protocol under test is the cell,
     /// not the bytes in it.
@@ -873,33 +887,49 @@ mod tests {
         assert!(slab.pinned().is_empty());
     }
 
-    /// A publish stamps every residence it holds as used this epoch.
+    /// Milliseconds `idx` has been unused for.
+    fn unused_ms(slab: &ResidenceSlab, idx: ResidenceIndex) -> u64 {
+        slab.idle.now_ms() - slab.get(idx).last_used_ms()
+    }
+
+    const HOUR: Duration = Duration::from_secs(3_600);
+    const HOUR_MS: u64 = 3_600_000;
+
+    /// A publish stamps every residence it holds as used now.
     #[test]
-    fn a_publish_stamps_the_epoch() {
+    fn a_publish_stamps_what_it_holds() {
         let (slab, idx) = slab_with(2);
-        assert_eq!(slab.tick_epoch(), 1);
-        assert_eq!(slab.tick_epoch(), 2);
+        slab.idle.advance(HOUR);
         slab.publish_pins(1, [1usize].into_iter().collect());
-        assert_eq!(slab.get(idx[0]).last_used_epoch(), 0);
-        assert_eq!(slab.get(idx[1]).last_used_epoch(), 2);
+        assert!(unused_ms(&slab, idx[0]) >= HOUR_MS);
+        assert!(unused_ms(&slab, idx[1]) < HOUR_MS);
         let born = slab.alloc(StreamId(9), None, 0);
-        assert_eq!(slab.get(born).last_used_epoch(), 2, "born now, not at zero");
+        assert!(unused_ms(&slab, born) < HOUR_MS, "born now, not at zero");
+    }
+
+    /// A residence held for an hour and let go now was used until now.
+    #[test]
+    fn leaving_a_working_set_is_a_use() {
+        let (slab, idx) = slab_with(1);
+        slab.publish_pins(1, [0usize].into_iter().collect());
+        slab.idle.advance(HOUR);
+        slab.publish_pins(1, HashSet::new());
+        assert!(!slab.get(idx[0]).is_pinned());
+        assert!(unused_ms(&slab, idx[0]) < HOUR_MS);
     }
 
     /// **A lift is a use** (R5): a residence last read long ago and lifted now
-    /// is stamped at the epoch it was lifted in, so the idle demote leaves it
-    /// for the read the lift was for.
+    /// is stamped as it lands, so the idle demote leaves it for the read the
+    /// lift was for.
     #[test]
-    fn a_lift_stamps_the_epoch_it_lands_in() {
+    fn a_lift_is_stamped_as_it_lands() {
         let (slab, idx) = slab_with(2);
-        for _ in 0..40 {
-            slab.tick_epoch();
-        }
-        assert_eq!(slab.get(idx[0]).last_used_epoch(), 0, "idle since birth");
+        slab.idle.advance(HOUR);
+        assert!(unused_ms(&slab, idx[0]) >= HOUR_MS, "idle since birth");
         assert!(slab.install_hot_if_absent(idx[0], vec![seq()]));
-        assert_eq!(slab.get(idx[0]).last_used_epoch(), 40);
+        assert!(unused_ms(&slab, idx[0]) < HOUR_MS);
         assert!(slab.install_hot(idx[1], vec![seq()]));
-        assert_eq!(slab.get(idx[1]).last_used_epoch(), 40);
+        assert!(unused_ms(&slab, idx[1]) < HOUR_MS);
     }
 
     /// A kill takes warm too when no cold copy will land to reclaim it.

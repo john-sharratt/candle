@@ -1,9 +1,10 @@
 //! Frees KV ground under VRAM pressure by the cheapest rung that clears it, and
 //! takes expert residency from the weight side only as the last resort.
 //!
-//! Relief releases empty arenas first, evicts resident galleries, packs the
-//! pools, evacuates the oldest warm-backed turns, and only then concedes expert
-//! residency, because each rung costs more than the one before it. Nothing here
+//! Relief drops what has long been idle and releases empty arenas first, evicts
+//! resident galleries, packs the pools, evacuates the oldest warm-backed turns,
+//! drops everything no step is using, and only then concedes expert residency,
+//! because each rung costs more than the one before it. Nothing here
 //! quantizes a turn; that belongs to the persistence thread between forwards. A
 //! caller that cannot proceed without the ground waits, bounded, for the
 //! persistence thread to make turns evictable, and a paced caller wakes it and
@@ -11,6 +12,7 @@
 //! idle slot's working set is not counted as live.
 
 use super::*;
+use crate::substrate::idle_clock::{IDLE_LIMIT_BEFORE_EXPERTS, IDLE_LIMIT_WANTED};
 
 /// Safety cap on the synchronous substrate-offload flush under pressure. The
 /// pass migrates hot→warm *before* its cold-disk writes, so the warm copies
@@ -40,9 +42,11 @@ impl Scheduler {
     /// Cheapest first, each step run only if the one before it left pressure
     /// standing:
     ///
-    ///  1. **Release empty arenas.** Under the reservation this is a free-list
-    ///     push per region with no device work at all, so it is always worth
-    ///     trying first — §3.8's "steal an empty region from any class".
+    ///  1. **Drop what has long been idle, and release empty arenas.** K/V unused
+    ///     for [`IDLE_LIMIT_WANTED`] is kept only while nobody wants its ground,
+    ///     and somebody does. Releasing an arena is a free-list push per region
+    ///     with no device work at all — §3.8's "steal an empty region from any
+    ///     class".
     ///  2. **Evict resident galleries.** Belief-scan pages rebuild on demand
     ///     from the substrate blob, so dropping one costs only the rebuild.
     ///     They go before model KV for exactly that reason.
@@ -54,7 +58,12 @@ impl Scheduler {
     ///     warm copy — only warm-backed turns are evictable — then drop the hot
     ///     copies of the oldest ones. This is §3.8's evict-as-evacuation, and
     ///     it runs through the demotion path the tiering already owns.
-    ///  5. **Take ground from the weight side**, which costs expert residency.
+    ///  5. **Drop everything no step is using**: what has been unused for
+    ///     [`IDLE_LIMIT_BEFORE_EXPERTS`], prompt sections and turns recalled from
+    ///     the log among them. The rung before takes neither — it ranks turns
+    ///     alone, and only those with a warm copy — so without this one, K/V kept
+    ///     on the chance of a later read would outlast experts in use now.
+    ///  6. **Take ground from the weight side**, which costs expert residency.
     ///
     /// Nothing here quantizes: a finished turn's float→quant rewrite belongs to
     /// the persistence thread's hot→warm migrate, never to the wave that called
@@ -101,6 +110,7 @@ impl Scheduler {
             end_wave_transient(&d.cuda_stream());
         }
 
+        let mut idle = self.shed_idle(IDLE_LIMIT_WANTED, want);
         let mut released = self.session.release_empty_arenas().unwrap_or(0);
         let mut gallery_freed = 0u64;
         let mut flushed = false;
@@ -198,6 +208,14 @@ impl Scheduler {
                 evicted.bytes += more.bytes;
             }
             released += self.session.release_empty_arenas().unwrap_or(0);
+            if self.vram_under_pressure_for(phase) {
+                let t_idle = std::time::Instant::now();
+                let more = self.shed_idle(IDLE_LIMIT_BEFORE_EXPERTS, want);
+                idle.count += more.count;
+                idle.bytes += more.bytes;
+                released += self.session.release_empty_arenas().unwrap_or(0);
+                evict_ms += t_idle.elapsed().as_millis() as u64;
+            }
         }
         let t_stage = std::time::Instant::now();
 
@@ -207,7 +225,7 @@ impl Scheduler {
         // relief that flushed, evicted two turns and then conceded 160 MiB of expert
         // residency with `arenas_packed=0`. Whenever eviction ran, for the reason the
         // first pack runs whenever compression did.
-        if evicted.count > 0 || self.vram_under_pressure_for(phase) {
+        if evicted.count > 0 || idle.count > 0 || self.vram_under_pressure_for(phase) {
             packed += self.pack_until_free(target);
         }
         pack_ms += t_stage.elapsed().as_millis() as u64;
@@ -245,10 +263,14 @@ impl Scheduler {
         let concede_ms = t_stage.elapsed().as_millis() as u64;
 
         let still = self.vram_under_pressure_for(phase);
-        let acted =
-            released > 0 || gallery_freed > 0 || packed > 0 || evicted.count > 0 || conceded > 0;
+        let acted = released > 0
+            || gallery_freed > 0
+            || packed > 0
+            || evicted.count > 0
+            || idle.count > 0
+            || conceded > 0;
         if acted {
-            relief_trace::note("sched", "relieve", want, evicted.bytes);
+            relief_trace::note("sched", "relieve", want, evicted.bytes + idle.bytes);
         }
         let (free, setpoint) = self.kv_region_state(phase).unwrap_or((0, 0));
         // INFO when the pass actually shed something — that is a real event.
@@ -273,6 +295,8 @@ impl Scheduler {
                     arenas_packed = packed,
                     turns_evicted = evicted.count,
                     evicted_mib = evicted.bytes / (1 << 20),
+                    idle_dropped = idle.count,
+                    idle_dropped_mib = idle.bytes / (1 << 20),
                     arenas_released = released,
                     conceded_mib = conceded / (1 << 20),
                     free_regions = free,
@@ -320,6 +344,7 @@ impl Scheduler {
         if let Device::Cuda(d) = self.session.device() {
             end_wave_transient(&d.cuda_stream());
         }
+        self.shed_idle(IDLE_LIMIT_WANTED, target - before);
         let _ = self.session.release_empty_arenas();
         self.pack_until_settled(PackGoal::Ground);
         let short = target.saturating_sub(free(self));
@@ -331,7 +356,8 @@ impl Scheduler {
                     self.persist_triggers
                         .flush_at_least(rest, VRAM_OFFLOAD_FLUSH_TIMEOUT)
                 });
-                self.evict_cold_tail(rest);
+                let more = self.evict_cold_tail(rest);
+                self.shed_idle(IDLE_LIMIT_BEFORE_EXPERTS, rest.saturating_sub(more.bytes));
             }
             let _ = self.session.release_empty_arenas();
             self.pack_until_settled(PackGoal::Ground);

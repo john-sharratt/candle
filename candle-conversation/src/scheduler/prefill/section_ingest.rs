@@ -200,6 +200,7 @@ impl Scheduler {
             }
         }
         let sealing = Instant::now();
+        let mut laps = SealLaps::start();
         let owns = {
             let sections: Vec<OwnSection<'_>> = finished
                 .iter()
@@ -211,6 +212,7 @@ impl Scheduler {
                 .collect();
             self.prefill_own_layers(&sections)
         };
+        laps.lap("own_layers");
         let mut waiting: Option<String> = None;
         let mut sealing_any = false;
         // The shared sections and view spots this pass seals, quantized together once it has
@@ -268,10 +270,21 @@ impl Scheduler {
             }
             replies.push((s.response_tx, result));
         }
+        laps.lap("seal");
         self.quantize_shared_at_seal(&shared);
+        laps.lap("quantize");
+        let sealed = replies.len();
         for (tx, result) in replies {
             let _ = tx.send(result);
         }
+        laps.lap("reply");
+        tracing::debug!(
+            target: "candle_conversation::scheduler::section",
+            sealed,
+            total_us = laps.total_us(),
+            parts_us = %laps,
+            "section pass split"
+        );
         match waiting {
             Some(why) => self.own_prefill_refused(&why),
             None if sealing_any => {

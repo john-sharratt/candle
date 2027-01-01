@@ -791,12 +791,11 @@ measured in the live check (§13).
     person's critical path.
 - **KV.** The turn's KV was truncated at seal (`truncate_sequence_to_blocks` in
   `candle-conversation/src/scheduler/seal_turn.rs`). Its residences stay hot
-  until `demote_idle_hot`'s grace: `IDLE_DEMOTE_GRACE_EPOCHS` = 16 epochs
-  (`candle-conversation/src/substrate/mod.rs`; `Substrate::demote_idle_hot` in
-  `substrate/tiers.rs`; the pass in `scheduler/gap_residence.rs`), ticking on
-  seal or flush passes or a 5 s idle tick (`DEFAULT_TICK` in
-  `candle-conversation/src/persistence/thread/mod.rs`). Abandoned conversations
-  drain to warm and cold through the existing tiering.
+  until they have been unused for the idle limit: 180 s, or 80 s while the
+  card's ground is wanted (`candle-conversation/src/substrate/idle_clock.rs`;
+  `Substrate::demote_idle_hot` in `substrate/tiers.rs`; the pass in
+  `scheduler/gap_residence.rs`; `docs/vram_governor_design.md` §8.1). Abandoned
+  conversations drain to warm and cold through the existing tiering.
 - **Never transient, never unresumed.** A conversation timeline is never marked
   transient (`mark_timeline_transient` in
   `candle-conversation/src/projection/resolver/lifecycle.rs`) or unresumed

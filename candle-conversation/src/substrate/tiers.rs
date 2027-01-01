@@ -323,14 +323,9 @@ impl Substrate {
     /// protected-set resolution in [`Self::demote_cold_ingest`].
     ///
     /// **Also the last-touch stamp point** (`docs/vram_governor_design.md` §8.1).
-    /// The pin set *is* the active set, so the current epoch is written onto
-    /// exactly the residences this wave will attend, in the same publication.
-    /// Stamping here rather than at some later consumer is what makes the idle
-    /// demote safe by construction: a residence the current wave touched carries
-    /// the current epoch, so [`Self::demote_idle_hot`] cannot select it — the
-    /// active set is excluded arithmetically, not by a filter that could drift
-    /// out of sync with this one. The stamp never advances the clock: that
-    /// belongs to the persistence pass that reads it.
+    /// The pin set *is* the active set, so the time is written onto exactly the
+    /// residences this wave will attend, in the same publication, and onto those
+    /// leaving the set, whose use ends here.
     pub fn set_working_set_pins(&self, keep_turns: &[TurnKey], keep_sections: &[SectionId]) {
         let mut pins: HashSet<usize> =
             HashSet::with_capacity(keep_turns.len() + keep_sections.len());
@@ -357,9 +352,16 @@ impl Substrate {
         self.residences.get(residence).is_pinned()
     }
 
-    /// Drop the hot copy of residences that no wave has attended for `grace`
-    /// epochs and that already have a warm or a cold one
-    /// (`docs/vram_governor_design.md` §8.1). Returns how many were shed.
+    /// Drop the hot copy of every residence unused for `limit` that already has a
+    /// warm or a cold one (`docs/vram_governor_design.md` §8.1). Returns what was
+    /// shed. Which limit applies is the caller's to read from the pressure
+    /// (`idle_clock`).
+    pub fn demote_idle_hot(&self, limit: Duration) -> EvictionReport {
+        self.demote_idle_hot_to_free(limit, u64::MAX)
+    }
+
+    /// [`Self::demote_idle_hot`], longest unused first, stopping once
+    /// `target_bytes` are freed.
     ///
     /// **Sets no flag.** An earlier version latched `evict_when_cold`, which was
     /// wrong twice over: that flag is a statement about a residence's *kind*
@@ -378,14 +380,13 @@ impl Substrate {
     /// one-way, because the give-back needs a floor move that is refused while
     /// any region above it is live.
     ///
-    /// **Why it cannot take live KV.** Two independent barriers, the first
-    /// structural: a residence the current wave attends was stamped with the
-    /// current epoch by [`Self::set_working_set_pins`] and so fails the
-    /// staleness test outright, and its pin excludes it again. The drop itself
-    /// only takes the residence's reference — a forward still reading the copy
-    /// holds its own, and the chunks are freed on the device's thread once the
-    /// last reference is gone — and only ever from a residence whose warm copy
-    /// already holds the same bytes.
+    /// **Why it cannot take live KV.** A residence the current wave attends is
+    /// pinned by [`Self::set_working_set_pins`], and one just lifted and not yet
+    /// pinned was stamped as it landed, so no limit above zero reaches it. The
+    /// drop itself only takes the residence's reference — a forward still
+    /// reading the copy holds its own, and the chunks are freed on the device's
+    /// thread once the last reference is gone — and only ever from a residence
+    /// whose warm or cold copy already holds the same bytes.
     ///
     /// `PENDING_QUANTIZE` residences are skipped: their `hot` is the interim
     /// native form the scheduler still owes a quantize, and persisting that
@@ -396,17 +397,19 @@ impl Substrate {
     /// lands — hot once warm holds it, warm too once cold does — unless a
     /// working set holds it then. One that was held is shed here once it is
     /// not, whatever its age: the flag already says it is not wanted resident.
-    pub fn demote_idle_hot(&self, grace: u64) -> usize {
-        // **The pass is the clock.** One tick per call, from the persistence
-        // thread's between-forward pass, which wakes on every seal/flush trigger
-        // and otherwise on its own 5 s tick. That makes an epoch track real work
-        // — pressure ages residences sooner, which is the direction we want —
-        // while the idle floor still retires a dormant conversation that
-        // generates no traffic at all.
-        let epoch = self.residences.tick_epoch();
-        let mut shed = 0usize;
+    ///
+    /// **Until a projection recalls it.** The flag says nobody reads the KV of a
+    /// collection's member while the collection is built, nor a completed
+    /// ingest's. A recall is a reader, and the same readers come back: 68 such
+    /// units, 154 MiB, were 1,246 of the 2,919 cold reads of ten minutes on
+    /// BlackWorld (2027-01-01), read from the log again every 20 s. From its
+    /// first recall on, a flagged residence has the limit every other one has.
+    pub fn demote_idle_hot_to_free(&self, limit: Duration, target_bytes: u64) -> EvictionReport {
+        let now_ms = self.residences.idle_clock().now_ms();
         // Sections as well as turns: nothing else demotes a section once
-        // `elevate_to_hot` lifted it.
+        // `elevate_to_hot` lifted it. Offloads owed go first, then the longest
+        // unused.
+        let mut idle: Vec<(bool, u64, ResidenceIndex)> = Vec::new();
         for idx in self.residences.hot_members() {
             let Some(r) = self.residences.try_get(idx) else {
                 continue;
@@ -417,22 +420,34 @@ impl Substrate {
             // residence with neither is simply left for a later pass, by which
             // time the migrate will have made one.
             let backed = r.has_warm() || r.has_cold();
-            let offload = r.has_flag(EVICT_WHEN_COLD) && backed;
-            let take = r.has_hot()
+            let open = r.has_hot()
+                && backed
                 && !r.is_pinned()
-                && !r.has_flag(PENDING_QUANTIZE | SPLICE_SOURCE)
-                && (offload || (backed && idle_for(r.last_used_epoch(), epoch) > grace));
-            if !take || self.residences.take_hot(idx).is_none() {
+                && !r.has_flag(PENDING_QUANTIZE | SPLICE_SOURCE);
+            let offload = r.has_flag(EVICT_WHEN_COLD) && !r.was_recalled();
+            if open && (offload || is_idle(r.last_used_ms(), now_ms, limit)) {
+                idle.push((!offload, r.last_used_ms(), idx));
+            }
+        }
+        idle.sort_unstable_by_key(|&(kept, used, idx)| (kept, used, idx.0));
+        let mut report = EvictionReport::default();
+        for (_, _, idx) in idle {
+            if report.bytes >= target_bytes {
+                break;
+            }
+            if self.residences.take_hot(idx).is_none() {
                 continue;
             }
             // A flagged residence whose cold copy has landed sheds warm as well —
             // what `install_cold` would have done had a pin not deferred it.
+            let r = self.residences.get(idx);
             if r.has_flag(EVICT_WHEN_COLD) && r.has_cold() {
                 self.residences.take_warm(idx);
             }
-            shed += 1;
+            report.count += 1;
+            report.bytes += r.byte_size();
         }
-        shed
+        report
     }
 
     /// Flag every turn residence of `timeline` for full eviction the moment its
