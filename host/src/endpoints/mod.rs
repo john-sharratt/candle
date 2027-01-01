@@ -3,8 +3,9 @@
 //!
 //! Each reports the shared engine once and each tenant's own data under
 //! `tenants.<name>`, assembled from the tenants' [`Reports`]. Every route here
-//! carries the stricter of the two daemons' guards, except `/v1/me` and
-//! `/v1/tools`, which are open on purpose (see each route).
+//! carries the stricter of the two daemons' guards, except what a page needs
+//! before anyone signs in — `/v1/status`, `/v1/me` and the shared front-end —
+//! which is open to everyone (`crate::open_routes`).
 
 mod catalog;
 mod events;
@@ -14,6 +15,7 @@ mod log_grep;
 mod logs;
 mod me;
 mod profile;
+pub(crate) mod public_status;
 mod quorum_wait;
 mod slots;
 pub(crate) mod status;
@@ -107,7 +109,8 @@ fn shared_table(roles: Roles) -> Api<Arc<Shared>> {
     let each = || Dispatch::Aggregate(Merge::Envelope);
     Api::new(roles)
         // The liveness probe both consoles poll at boot, before they know who is
-        // looking — the one route that must answer a caller nobody has named.
+        // looking. A visitor the gateway relays reads whether it is up and how
+        // far it is, and no more (`public_status`).
         .route(
             "/v1/status",
             Role::Unauthenticated,
@@ -128,12 +131,12 @@ fn shared_table(roles: Roles) -> Api<Arc<Shared>> {
             get(telemetry::telemetry),
         )
         .mirror(Mirror::Shape)
-        // Open, like `/v1/me`: where the machine's and the engine's memory
-        // went — KV classes, arenas, weights — read from a shell or a tool
-        // without a session. Counts and sizes only; it names nobody's data.
+        // Where the machine's and the engine's memory went — KV classes,
+        // arenas, weights. Counts and sizes only, graded as the telemetry
+        // beside it is.
         .route(
             "/v1/memory",
-            Role::Unauthenticated,
+            Role::User,
             each(),
             get(telemetry::memory),
         )
@@ -158,12 +161,12 @@ fn shared_table(roles: Roles) -> Api<Arc<Shared>> {
             each(),
             post(expert_split::expert_split),
         )
-        // The chat page is open to everyone, and it reads the catalog to show
-        // what a tool call left out and the defaults it took. The catalog
-        // describes what the tools take, nothing anybody has stored.
+        // The chat page reads the catalog to show what a tool call left out and
+        // the defaults it took. It is the map of what the estate can do, so it
+        // is for the people who may ask it to.
         .route(
             "/v1/tools",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(catalog::tools),
         )
@@ -422,6 +425,7 @@ mod tests {
     use super::test_support::*;
     use super::*;
 
+    use crate::open_routes::listed;
     use crate::tenant::TenantStatus;
 
     /// The route table, pinned: adding a shared endpoint is a moment where
@@ -440,14 +444,14 @@ mod tests {
                 ("/v1/status", "unauthenticated"),
                 ("/v1/me", "unauthenticated"),
                 ("/v1/telemetry", "user"),
-                ("/v1/memory", "unauthenticated"),
+                ("/v1/memory", "user"),
                 ("/v1/phases", "user"),
                 ("/v1/projections", "user"),
                 ("/v1/layers", "user"),
                 ("/v1/events", "user"),
                 ("/v1/profile", "admin"),
                 ("/v1/expert_split", "admin"),
-                ("/v1/tools", "unauthenticated"),
+                ("/v1/tools", "user"),
                 ("/v1/tools/calibrate", "admin"),
                 ("/v1/schema/layers", "user"),
                 ("/v1/substrate", "admin"),
@@ -461,6 +465,33 @@ mod tests {
                 ("/brand/*path", "unauthenticated"),
             ]
         );
+    }
+
+    /// **A caller nobody has named is refused on every route but the listed
+    /// ones**, asked of the router itself, method by method.
+    #[tokio::test]
+    async fn an_anonymous_caller_reaches_only_the_open_routes() {
+        let s = shared(vec![("zend", scripted(TenantStatus::of(None)))]);
+        let all = routes(s, Roots::default());
+        for g in &all.declared {
+            let uri = g.example();
+            for method in &g.methods {
+                let (status, _) = call(&all.router, method, &uri, None).await;
+                assert_eq!(status != 401, listed(g), "{method} {uri}: {status}");
+            }
+        }
+    }
+
+    /// The people on the table read the catalog and the memory; a guest, who
+    /// is signed in and not on it, does not.
+    #[tokio::test]
+    async fn the_catalog_and_the_memory_are_the_tables_people() {
+        let app = app(shared(vec![("zend", scripted(TenantStatus::of(None)))]));
+        for path in ["/v1/tools", "/v1/memory"] {
+            assert_eq!(call(&app, "GET", path, None).await.0, 401, "{path}");
+            assert_eq!(call(&app, "GET", path, Some("someone")).await.0, 403);
+            assert_eq!(call(&app, "GET", path, Some("friend")).await.0, 200);
+        }
     }
 
     /// A signed-out caller gets the status, and is refused what needs a role.

@@ -669,7 +669,7 @@ pub(super) mod tests {
 
         // Unfiltered: the visible one, and only that.
         for q in ["", "?q="] {
-            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), None)).await;
+            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), Some("google-1"))).await;
             assert_eq!(ids(&v), ["battle-cities"], "`{q}` revealed a hidden world");
         }
 
@@ -681,7 +681,7 @@ pub(super) mod tests {
         // substring of `battle-cities`. That is the ordinary filter doing its
         // job, and it is the *hidden* one this is about.
         for q in ["?q=e", "?q=ea", "?q=ear", "?q=eart", "?q=arth", "?q=rth"] {
-            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), None)).await;
+            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), Some("google-1"))).await;
             assert!(
                 !ids(&v).contains(&"earth".to_string()),
                 "`{q}` revealed a hidden world"
@@ -690,7 +690,7 @@ pub(super) mod tests {
 
         // The whole word, in any casing, and alongside another term.
         for q in ["?q=earth", "?q=Earth", "?q=sydney%20earth"] {
-            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), None)).await;
+            let (_, v) = call(router(st.clone()), get(&format!("/v1/world{q}"), Some("google-1"))).await;
             let got = ids(&v);
             assert!(
                 got.contains(&"earth".to_string()),
@@ -700,13 +700,13 @@ pub(super) mod tests {
 
         // And a visible world still narrows on an ordinary substring, which is
         // what the filter box does the rest of the time.
-        let (_, v) = call(router(st.clone()), get("/v1/world?q=batt", None)).await;
+        let (_, v) = call(router(st.clone()), get("/v1/world?q=batt", Some("google-1"))).await;
         assert_eq!(ids(&v), ["battle-cities"]);
 
         // Knowing the id is the same as knowing the word: a direct fetch works,
         // which is the documented shape of this — discretion, not access
         // control.
-        let (s, _) = call(router(st), get("/v1/world/earth", None)).await;
+        let (s, _) = call(router(st), get("/v1/world/earth", Some("google-1"))).await;
         assert_eq!(s, StatusCode::OK);
     }
 
@@ -1094,7 +1094,7 @@ pub(super) mod tests {
         // A world that has never been set still reports a clock: started now,
         // at real time, which is what an author who has not thought about it
         // means.
-        let (s, v) = call(router(st.clone()), get("/v1/world/ardh", None)).await;
+        let (s, v) = call(router(st.clone()), get("/v1/world/ardh", Some("google-1"))).await;
         assert_eq!(s, StatusCode::OK);
         assert_eq!(v["time"]["scale"], 1.0);
         assert_eq!(v["time"]["paused"], false);
@@ -1122,7 +1122,7 @@ pub(super) mod tests {
 
         // And it is still there on the next read, having advanced rather than
         // reset.
-        let (_, v) = call(router(st.clone()), get("/v1/world/ardh", None)).await;
+        let (_, v) = call(router(st.clone()), get("/v1/world/ardh", Some("google-1"))).await;
         assert_eq!(v["time"]["scale"], 60.0);
         assert!(v["time"]["world_ms"].as_i64().unwrap() >= 5_000_000);
 
@@ -1156,7 +1156,7 @@ pub(super) mod tests {
         assert_eq!(s, StatusCode::OK);
         assert_eq!(v["year_offset"], 400);
         assert!(v["world_ms"].as_i64().unwrap() >= 5_000_000 + 146_097 * 86_400_000);
-        let (_, v) = call(router(st.clone()), get("/v1/world/ardh", None)).await;
+        let (_, v) = call(router(st.clone()), get("/v1/world/ardh", Some("google-1"))).await;
         assert_eq!(v["time"]["year_offset"], 400);
         let (s, _) = call(
             router(st.clone()),
@@ -1201,7 +1201,11 @@ pub(super) mod tests {
         .unwrap();
         let st = mind_state(base);
 
-        let (s, v) = call(router(st), get("/v1/personality/keeper/collections", None)).await;
+        let (s, v) = call(
+            router(st),
+            get("/v1/personality/keeper/collections", Some("google-1")),
+        )
+        .await;
         assert_eq!(s, StatusCode::OK);
         let cols = v["collections"].as_array().unwrap();
         let by = |n: &str| cols.iter().find(|c| c["name"] == n).unwrap().clone();
@@ -1235,10 +1239,10 @@ pub(super) mod tests {
     /// `?reveal=1` is a request, and the role is what answers it.
     ///
     /// The console sends it while an admin holds RIGHT ALT. The parameter
-    /// itself grants nothing: an anonymous caller or an ordinary user can
-    /// append it to the URL and gets exactly the listing they would have got
-    /// without it, because the role is read from the gateway's headers on this
-    /// request rather than from anything the client says.
+    /// itself grants nothing: an ordinary user can append it to the URL and gets
+    /// exactly the listing they would have got without it, because the role is
+    /// read from the gateway's headers on this request rather than from
+    /// anything the client says.
     #[tokio::test]
     async fn reveal_shows_hidden_documents_to_an_admin_and_to_nobody_else() {
         let st = state(tmp("reveal"));
@@ -1271,11 +1275,13 @@ pub(super) mod tests {
             );
         }
 
-        // Everybody else, asking for exactly the same thing.
-        for who in [None, Some("google-someone-else")] {
-            let (_, v) = call(router(st.clone()), get("/v1/world?reveal=1", who)).await;
-            assert_eq!(ids(&v), ["battle-cities"], "reveal granted to {who:?}");
-        }
+        // A user, asking for exactly the same thing.
+        let (_, v) = call(
+            router(st.clone()),
+            get("/v1/world?reveal=1", Some("google-someone-else")),
+        )
+        .await;
+        assert_eq!(ids(&v), ["battle-cities"], "reveal granted to a user");
 
         // And an admin who is *not* asking still gets the discreet listing —
         // the point is a screen share, and being an admin is the normal state
@@ -1315,7 +1321,7 @@ pub(super) mod tests {
         // the filtering itself is covered in `collections`.
         let (_, v) = call(
             router(st.clone()),
-            get("/v1/world/battle-cities/collections", None),
+            get("/v1/world/battle-cities/collections", Some("google-1")),
         )
         .await;
         assert_eq!(
@@ -1323,7 +1329,11 @@ pub(super) mod tests {
             json!(["sexual", "intimate"])
         );
 
-        let (_, v) = call(router(st.clone()), get("/v1/world/earth/collections", None)).await;
+        let (_, v) = call(
+            router(st.clone()),
+            get("/v1/world/earth/collections", Some("google-1")),
+        )
+        .await;
         assert_eq!(
             v["collections"][0]["excludes"],
             json!([]),
@@ -1331,7 +1341,11 @@ pub(super) mod tests {
         );
 
         // And an unknown world is still a 404 rather than an empty library.
-        let (s, _) = call(router(st), get("/v1/world/atlantis/collections", None)).await;
+        let (s, _) = call(
+            router(st),
+            get("/v1/world/atlantis/collections", Some("google-1")),
+        )
+        .await;
         assert_eq!(s, StatusCode::NOT_FOUND);
     }
 }

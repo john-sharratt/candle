@@ -276,6 +276,40 @@ by a member on `/mcp`, read `status.json` and run the gateway's commands as that
 Admin (`docs/claude_zend_gateway.md` §8). A member's stream towards `group:keep`
 reaches the keep of the machine it names (`web/src/cluster/keeps.rs`).
 
+### What answers a caller nobody has named
+
+A daemon's route names the role it needs when it is registered (`host::guard::Api`),
+and the check runs before its handler: 401 for nobody, 403 for somebody who holds too
+little. One router answers on every hostname a process is reached by, so the bar is the
+route's, not the site's: what is closed on bot.tokera.com is closed on code.tokera.com
+and under a name no site has.
+
+**A route is closed unless `host::open_routes::OPEN` opens it.** The list is the whole
+of what a daemon answers without an identity, method by method, each with its reason;
+a table that opens anything else refuses the start, and a test of motherd's whole
+table refuses it first.
+
+| Open route | Why it may be |
+|---|---|
+| `GET /v1/status` | a page polls it before anyone signs in, and keep reads it on its own machine. A caller the gateway relays who is no user reads the short form — each tenant's state and load, the build — and not what the process holds (`host/src/endpoints/public_status.rs`) |
+| `GET /v1/me` | "signed out" is its answer |
+| `/common/*`, `/brand/*` | the assets of the page that offers the sign-in |
+| `/v1/mcp`, `/v1/mcp/{memory,model,diaries}`, `/v1/npc/mcp` | an MCP server names its own caller: nobody gets the 401 challenge that starts a client's sign-in, before its message is read |
+| `POST /v1/mcp/worker/continue`, `POST /v1/world/:wid/op` | answered for a member of the cluster, over its socket, alone |
+| `POST /v1/prompt/authorize` | a member or an admin alone |
+| `POST /v1/deploys/pushed` | a gateway of the cluster alone |
+| `GET /v1/image/link/:iid`, `PUT /v1/image/upload` | the link carries a signature and an expiry: a picture's reader, and an AI handing one in, hold the link and no session |
+| `/v1/local/*` | an effector device's own token |
+
+`POST /v1/host/stop` and `POST /v1/agent/hold` are keep's, outside the table and so
+outside every dispatch: they answer a program on the machine itself, asking for itself
+(`host::agent_hold::asked_on_this_machine`) — not what the gateway relays, which
+carries its mark, nor a page's request, nor one addressed to a site's name.
+
+A site's pages are static files, the same for everyone and public in this repository;
+what they show comes from the routes above, so a signed-out visitor gets the page that
+offers the sign-in and no data.
+
 ### Decisions worth recording
 
 **Sessions prove themselves; only what ended early is kept.** The token carries

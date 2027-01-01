@@ -16,16 +16,20 @@
 //!   [`crate::ui`]); a page reloads itself when it changes.
 //! - `tenants.<name>` is each tenant's own line: its state, its load, its
 //!   substrate maintenance, and its extras.
+//!
+//! A visitor nobody has named reads a part of it ([`super::public_status`]).
 
 use std::sync::Arc;
 
 use axum::extract::State;
+use axum::http::{Extensions, HeaderMap};
 use axum::Json;
 use candle::gpu_poison::device_failing;
 use cluster::replicate::QuorumView;
 use futures::future::join_all;
 use serde_json::{json, Map, Value};
 
+use super::public_status::for_caller;
 use super::quorum_wait::with_quorum_wait;
 use super::Shared;
 use crate::blocking_canary::{view as blocking_view, PoolView};
@@ -36,7 +40,11 @@ use crate::model::ModelView;
 use crate::stopping::StopStep;
 use crate::tenant::TenantStatus;
 
-pub async fn status(State(s): State<Arc<Shared>>) -> Json<Value> {
+pub async fn status(
+    State(s): State<Arc<Shared>>,
+    headers: HeaderMap,
+    extensions: Extensions,
+) -> Json<Value> {
     let lines = join_all(s.tenants.iter().map(|(_, r)| r.status())).await;
     let stopping = s.stopping.step();
     let named: Vec<(&str, TenantStatus)> = s
@@ -49,7 +57,8 @@ pub async fn status(State(s): State<Arc<Shared>>) -> Json<Value> {
             None => (n, with_quorum_wait(line, n, quorum_of(&s, n).as_ref())),
         })
         .collect();
-    Json(assemble(&head_of(&s), &s.build, named))
+    let body = assemble(&head_of(&s), &s.build, named);
+    Json(for_caller(body, &headers, &extensions, &s.roles))
 }
 
 /// Tenant `app`'s group as this member counts it, once it replicates: what

@@ -19,13 +19,12 @@
 //! what is hidden — you can only ask for something you already know the name
 //! of, and then you get it.
 //!
-//! It is **not** an access control and this module does not pretend otherwise.
-//! Anybody who knows the id can `GET /v1/world/earth` and read it, which is the
-//! same thing typing the word does. What it buys is that the content is not
-//! *offered*: it does not turn up in a listing, an autocomplete, or a
-//! screenshot. That is the actual requirement — the public does not need to
-//! know it is there — and the honest name for it is discretion rather than
-//! security.
+//! It is **not** an access control and this module does not pretend otherwise:
+//! that is the route's role, `User`. Any user who knows the id can `GET
+//! /v1/world/earth` and read it, which is the same thing typing the word does.
+//! What it buys is that the content is not *offered*: it does not turn up in a
+//! listing, an autocomplete, or a screenshot. That is the actual requirement,
+//! and the honest name for it is discretion rather than security.
 //!
 //! It is also deliberately **role-independent**. An admin sees the same listing
 //! as anybody else, because the moment that matters is a demo, and during a

@@ -551,15 +551,18 @@ keeps doing so.
   caller it does not name is a `guest` (`docs/guest_access.md`).
 - **Guards:** every route — the host's and each tenant's — is registered through
   `host::guard::Api` (npcd's guard, moved), which cannot add a route without a role,
-  and each shared endpoint carries the stricter of the two daemons' guards — with two
-  deliberate exceptions, both open to anyone: `/v1/me`, whose job is to tell a
-  signed-out caller that it is signed out (a guard would answer that with a 401 the UI
-  then has to interpret), and `/v1/tools`, the catalog zend's chat client reads to
-  build its tools dial before anyone signs in. `/v1/profile`, which resets the
+  and each shared endpoint carries the stricter of the two daemons' guards. A route
+  open to anyone is one `host::open_routes::OPEN` lists, method by method, with its
+  reason; the merge refuses a table that opens any other, so a start fails rather than
+  serve it (`docs/web_gateway_design.md` §5). Of the shared endpoints those are
+  `/v1/status`, which a page polls before anyone signs in and keep reads on its own
+  machine; `/v1/me`, whose job is to tell a signed-out caller that it is signed out (a
+  guard would answer that with a 401 the UI then has to interpret); and the front-end's
+  assets. `/v1/tools` and `/v1/memory` are a user's. `/v1/profile`, which resets the
   profiler on read, is admin-only. Consequence: zend's `/perf`, `/logs` and `/substrate` pages, which worked for anyone
   on the LAN, need a signed-in role — through the gateway, or `--local-signin` on
-  loopback. zend's chat and conversation routes stay open: an OpenAI client sends no
-  identity, and the tools dial resolves the caller's role itself.
+  loopback. zend's chat and conversation routes are the role table's people's
+  (`docs/guest_access.md` §5).
 - **Accounts stay npcd's.** They are built on npcd's authored-document `Registry`, and
   zend has no use for an account record today — so by §3.7's rule they are not common
   code. `/v1/me` is still served once: the host states the role, and each tenant

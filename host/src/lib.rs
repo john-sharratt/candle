@@ -51,6 +51,7 @@ pub mod logs;
 pub mod machines;
 pub mod memory_census;
 pub mod model;
+pub mod open_routes;
 pub mod process;
 pub mod ram_census;
 pub mod run;

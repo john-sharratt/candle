@@ -51,6 +51,7 @@ use crate::machines::state_expert_pin;
 #[cfg(feature = "memory-census")]
 use crate::memory_census;
 use crate::model::ModelView;
+use crate::open_routes::check as check_open_routes;
 use crate::process::{abort_on_ctrl_c, init_logging, install_panic_hook, stop_signal};
 use crate::ram_census::spawn as spawn_ram_census;
 use crate::self_heal::spawn_watchdog;
@@ -497,6 +498,7 @@ async fn serve_tenants(
         build.clone(),
         model.clone(),
         cluster.clone(),
+        roles.clone(),
         names
             .iter()
             .zip(&start_lines)
@@ -719,7 +721,8 @@ async fn stop_all(stops: Vec<(&'static str, Stop)>) {
 }
 
 /// The host's shared endpoints and every tenant's own routes, as one router —
-/// refused, naming the path and both owners, when two register the same path.
+/// refused, naming the path and both owners, when two register the same path,
+/// and when one is open to everyone that `open_routes` does not list.
 pub fn merge_routes(host: Routes, tenants: Vec<(&str, Routes)>) -> anyhow::Result<Routes> {
     let mut all = host;
     let mut owner = String::from("host");
@@ -728,6 +731,7 @@ pub fn merge_routes(host: Routes, tenants: Vec<(&str, Routes)>) -> anyhow::Resul
         all = so_far.merge(&owner, r, name)?;
         owner = format!("{owner}/{name}");
     }
+    check_open_routes(&all.declared)?;
     Ok(all)
 }
 

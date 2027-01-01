@@ -17,8 +17,8 @@ use super::*;
 /// handlers, so there is exactly one place per route where the answer lives.
 ///
 /// Paths whose methods differ in role are registered twice, which axum merges:
-/// reading a world is open and writing one is an admin's, and one line each is
-/// what makes that visible.
+/// reading a world is a user's and writing one is an admin's, and one line each
+/// is what makes that visible.
 ///
 /// Under a cluster (`docs/replicated_substrate.md` §5.2) authored content is
 /// read from any member and written on the best one; a character's routes go to
@@ -28,20 +28,20 @@ pub fn api(roles: Roles) -> Api<Arc<Authored>> {
     let character = || Dispatch::owner_path("nid");
     let life = || Dispatch::sticky_path("who");
     Api::new(roles)
-        // Authored content. Anyone may read it; only an admin may change it, as
+        // Authored content. A user may read it; only an admin may change it, as
         // a draft of their own until they publish it (§10.3). Its reads are
         // mirrored by shape when a new build certifies: each member reads its
         // own checkout of the mind, which may stand at another commit.
         .route(
             "/v1/world",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(list_worlds),
         )
         .mirror(Mirror::Shape)
         .route(
             "/v1/world/:wid",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(get_world),
         )
@@ -51,7 +51,7 @@ pub fn api(roles: Roles) -> Api<Arc<Authored>> {
         // templates where the mind holds 596 — see [`crate::collections`].
         .route(
             "/v1/world/:wid/collections",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(world_collections),
         )
@@ -71,14 +71,14 @@ pub fn api(roles: Roles) -> Api<Arc<Authored>> {
         )
         .route(
             "/v1/personality",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(list_personalities),
         )
         .mirror(Mirror::Shape)
         .route(
             "/v1/personality/:aid",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(get_personality),
         )
@@ -92,7 +92,7 @@ pub fn api(roles: Roles) -> Api<Arc<Authored>> {
         // The anchor, the facets and the doctrine, from the document itself.
         .route(
             "/v1/personality/:aid/collections",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(personality_collections),
         )
@@ -230,12 +230,8 @@ pub fn api(roles: Roles) -> Api<Arc<Authored>> {
         // by what things ARE (`canon/ammo/bolt`), never by where they are
         // stored; see [`crate::mind::address`].
         //
-        // Reading is `User` rather than open, unlike the documents above. The
-        // difference is enumeration: `/v1/personality/cindy-tan` answers
-        // somebody who already knows the id, while listing hands out the whole
-        // corpus a level at a time, which is exactly the browsing the `hidden`
-        // flag exists to prevent. The console is a signed-in tool, so this
-        // costs nothing that was available anyway.
+        // Reading is `User`, as the documents above are: listing hands out the
+        // whole corpus a level at a time, and the console is a signed-in tool.
         .route("/v1/mind/list", Role::User, Dispatch::Any, get(mind_list))
         .route("/v1/mind/entry", Role::User, Dispatch::Any, get(mind_entry))
         .route(

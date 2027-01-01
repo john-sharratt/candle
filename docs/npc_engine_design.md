@@ -1056,9 +1056,9 @@ unparseable id and somebody else's id are the same 404.
                                             check it answers 503 no_engine (Part V)
 
   Worlds  (authored documents; the binding of Part V-bis is the runtime's)
-    GET    /v1/world                        list                              (unauthenticated)
-    GET    /v1/world/{id}                   one world's document              (unauthenticated)
-    GET    /v1/world/{id}/collections       the response and mood libraries   (unauthenticated)
+    GET    /v1/world                        list                              (user)
+    GET    /v1/world/{id}                   one world's document              (user)
+    GET    /v1/world/{id}/collections       the response and mood libraries   (user)
     PUT    /v1/world/{id}                   write the document                (admin)
     DELETE /v1/world/{id}                   remove it                         (admin)
     PUT    /v1/world/{id}/time              the narrative clock               (admin)

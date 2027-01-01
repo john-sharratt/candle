@@ -70,8 +70,9 @@ below opens with the queue (step 2).
   - no `/mcp` (consent requires `User`, §6);
   - nothing from the operational and corpus reads: host `/v1/telemetry`,
     `/v1/memory`, `/v1/phases`, `/v1/projections`, `/v1/layers`; npcd
-    `/v1/mind/*`, `/v1/pulse/world`, `/v1/world/:wid/channel`,
-    `/v1/image/:iid`. These stay at `User` and above. The logs, `/v1/logs` and
+    `/v1/mind/*`, `/v1/world*`, `/v1/personality*`, `/v1/pulse/world`,
+    `/v1/image/:iid`; the catalogs `/v1/tools` and `/v1/models`. These stay at
+    `User` and above. The logs, `/v1/logs` and
     `/ws/logs`, are `Admin`'s.
 
 ## 4. The guest queue
@@ -149,7 +150,10 @@ zend's routes were open to anyone: `POST /v1/chat/completions` ran the model
 for a caller with no identity, and the conversation routes listed, read and
 deleted what people wrote. They are the table's people's now — chat, the repo
 map and every `/v1/conversations/*` route at `User` (`zend/src/api/mod.rs`).
-`/v1/models` runs nothing and stays open; `/v1/mcp` names its own caller.
+So are the reads that run nothing: the model list, the tool catalog, the memory
+account, and npcd's worlds and personalities. What still answers a caller who
+has not signed in is the list in `host::open_routes` and nothing else
+(`docs/web_gateway_design.md` §5); `/v1/mcp` is on it, and names its own caller.
 
 A conversation that names no owner — the dialogues zend's own UI makes, and
 passthrough clients' — is an Admin's (`zend/src/mcp/ownership.rs`): nobody's

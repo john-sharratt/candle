@@ -2,7 +2,7 @@
 //!
 //! A new route fails the table test until its line is written, so its role is
 //! chosen on purpose. The tests check that anonymous writes are refused, that
-//! changing authored content is admin-only while reading it is not, and that
+//! changing authored content is admin-only while reading it is a user's, and that
 //! a refused write does not expose a path on this machine. The listings are
 //! checked to count the characters that name each document.
 
@@ -15,6 +15,8 @@ pub(super) mod tests {
     use axum::body::Body;
 
     use axum::http::Request;
+
+    use host::open_routes::listed;
 
     use crate::engine::api as engine_api;
 
@@ -31,8 +33,8 @@ pub(super) mod tests {
     /// rather than copied from the route above it.
     ///
     /// Read the `unauthenticated` rows first. Those are the ones where being
-    /// wrong is expensive, and there should never be a `put`, `post`, `patch`
-    /// or `delete` among them.
+    /// wrong is expensive, and each settles who its caller is itself
+    /// (`host::open_routes` says how).
     #[test]
     fn the_route_table_is_what_we_think_it_is() {
         let api = api(Roles::default());
@@ -45,18 +47,18 @@ pub(super) mod tests {
         assert_eq!(
             got,
             [
-                // Authored content: readable by anyone, writable by admins.
-                ("/v1/world", "unauthenticated"),
-                ("/v1/world/:wid", "unauthenticated"),
-                ("/v1/world/:wid/collections", "unauthenticated"),
+                // Authored content: readable by users, writable by admins.
+                ("/v1/world", "user"),
+                ("/v1/world/:wid", "user"),
+                ("/v1/world/:wid/collections", "user"),
                 ("/v1/world/:wid", "admin"),
                 ("/v1/world/:wid/time", "admin"),
-                ("/v1/personality", "unauthenticated"),
-                ("/v1/personality/:aid", "unauthenticated"),
+                ("/v1/personality", "user"),
+                ("/v1/personality/:aid", "user"),
                 ("/v1/personality/:aid", "admin"),
-                // Read-only, from the personality's own document — open for the
-                // same reason reading the document is.
-                ("/v1/personality/:aid/collections", "unauthenticated"),
+                // Read-only, from the personality's own document — graded as
+                // reading the document is.
+                ("/v1/personality/:aid/collections", "user"),
                 // A flood fill on the host — no model, no drain, no engine — so
                 // it sits in this table rather than the engine's and answers on
                 // a daemon that has none.
@@ -96,8 +98,7 @@ pub(super) mod tests {
                 ("/v1/life/:who/generate", "admin"),
                 ("/v1/life/:who/job", "admin"),
                 ("/v1/life/:who/cancel", "admin"),
-                // The authored corpus. `user` to read rather than open, because
-                // this one *enumerates* — see the route's own comment.
+                // The authored corpus: read and written as the documents above.
                 ("/v1/mind/list", "user"),
                 ("/v1/mind/entry", "user"),
                 ("/v1/mind/entry", "admin"),
@@ -376,11 +377,48 @@ pub(super) mod tests {
             assert_eq!(s, StatusCode::OK, "{kind} PUT refused the admin");
         }
 
-        // And nothing above changed what anybody can read.
-        let (s, _) = call(router(state.clone()), get("/v1/world", None)).await;
-        assert_eq!(s, StatusCode::OK, "reading became privileged");
-        let (s, _) = call(router(state), get("/v1/personality/commander", None)).await;
-        assert_eq!(s, StatusCode::OK);
+        // Reading them is a user's, and asks nothing more.
+        for path in ["/v1/world", "/v1/personality/commander"] {
+            let read = |who| call(router(state.clone()), get(path, who));
+            assert_eq!(read(Some("google-1")).await.0, StatusCode::OK, "{path}");
+            assert_eq!(
+                read(Some("google-stranger")).await.0,
+                StatusCode::FORBIDDEN,
+                "{path}"
+            );
+            assert_eq!(read(None).await.0, StatusCode::UNAUTHORIZED, "{path}");
+        }
+    }
+
+    /// **A caller nobody has named gets nothing from any route of npcd's**,
+    /// asked of the real routers method by method: each role route answers
+    /// 401, and each open one — the MCP server, the members' own, a signed
+    /// link — refuses a caller who brings neither identity, stamp nor
+    /// signature.
+    #[tokio::test]
+    async fn an_anonymous_caller_is_refused_on_every_route() {
+        let state = state(tmp("anonymous"));
+        for table in [api(state.roles.clone()), engine_api(state.roles.clone())] {
+            let all = table.into_routes(state.clone());
+            for g in &all.declared {
+                for method in &g.methods {
+                    let uri = g.example();
+                    let req = Request::builder()
+                        .method(*method)
+                        .uri(&uri)
+                        .header("content-type", "application/json")
+                        .body(Body::from("{}"))
+                        .unwrap();
+                    let (s, _) = call(all.router.clone(), req).await;
+                    if g.min == Role::Unauthenticated {
+                        assert!(listed(g), "{method} {uri} is open and not listed");
+                        assert!(s.is_client_error(), "{method} {uri} answered {s}");
+                    } else {
+                        assert_eq!(s, StatusCode::UNAUTHORIZED, "{method} {uri}");
+                    }
+                }
+            }
+        }
     }
 
     /// A server-side write failure must not hand back the absolute path of a

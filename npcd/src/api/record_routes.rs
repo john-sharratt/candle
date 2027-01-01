@@ -38,15 +38,15 @@ pub(super) fn with_count(mut v: Value, counts: &BTreeMap<&str, usize>, id: &str)
 /// Whether this request may see hidden documents.
 ///
 /// `?reveal=1` asks; **being an admin is what answers**. The parameter is a
-/// request, never a grant — an unauthenticated caller appending it to the URL
-/// gets the same listing as one who did not, because the role is read from the
+/// request, never a grant — an ordinary user appending it to the URL gets the
+/// same listing as one who did not, because the role is read from the
 /// gateway's headers on this request and not from anything the client says.
 ///
 /// The console sends it while an admin holds RIGHT ALT, which is the whole of
 /// the gesture: the key is a convenience for someone who already has the role,
 /// so that a listing being screen-shared does not contain what a screenshot
 /// should not. It is discretion, not access control — `GET /v1/world/earth`
-/// still answers anyone who knows the id, exactly as it did before.
+/// answers any user who knows the id.
 pub(super) fn revealing(
     s: &Arc<Authored>,
     headers: &HeaderMap,

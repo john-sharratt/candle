@@ -138,8 +138,9 @@ of it by hand stops its build.
 
 `/v1/agent/hold` is a route on the process's own port (`host/src/agent_hold.rs`),
 not on the cluster socket the agent's job routes are served over
-(`agent/src/member.rs`). It answers only a caller on the machine itself —
-loopback, or the address the process listens on — as keep's own port takes
+(`agent/src/member.rs`). It answers only a program on the machine itself —
+loopback, or the address the process listens on, addressed by that address and
+neither relayed by the gateway nor sent by a page — as keep's own port takes
 only loopback. It answers once the hold has drained, and the hold it opens lifts
 by itself five minutes later if the process is still running.
 

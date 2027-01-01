@@ -23,16 +23,17 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use host::access::LocalSignin;
-use host::endpoints::{routes, Shared};
+use host::endpoints::{declared, routes, Shared};
 use host::logs::LogBus;
 use host::model::ModelView;
+use host::open_routes::listed;
 use host::run::merge_routes;
 use host::server::{builder, Listen};
 use host::stopping::Stopping;
 use host::telemetry::Telemetry;
 use host::ui::{build_id, COMMON};
 use host::Reports;
-use web::auth::Roles;
+use web::auth::{Role, Roles};
 use web::log_file::RotatingFileLog;
 use web::Roots;
 use zend::api;
@@ -170,14 +171,47 @@ async fn conversations_and_chat_are_the_tables_people_only() {
             .await
             .unwrap();
         assert_eq!(r.status(), status, "{who} read a conversation's files");
+        let r = client
+            .get(format!("{base}/v1/models"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), status, "{who} read the model list");
     }
-    // The model list runs nothing and names nothing private: still open.
-    let r = reqwest::Client::new()
-        .get(format!("{base}/v1/models"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 200);
+}
+
+/// **A caller nobody has named is refused on every route of zend's and the
+/// host's but the listed ones**, asked over HTTP method by method — and a
+/// caller who names themselves through a page or under a name that is not this
+/// server's is nobody.
+#[tokio::test]
+async fn an_anonymous_caller_reaches_only_the_open_routes() {
+    let hz = boot().await;
+    let base = format!("http://{}", hz.addr);
+    let client = reqwest::Client::new();
+    let mut tables = api::declared(Roles::default());
+    tables.extend(declared(Roles::default()));
+    for g in &tables {
+        for method in &g.methods {
+            let uri = g.example();
+            let ask = || client.request(method.parse().unwrap(), format!("{base}{uri}"));
+            let anonymous = ask().send().await.unwrap().status();
+            let forged = ask()
+                .header("x-tokera-user", "boss")
+                .header("x-tokera-provider", "google")
+                .header("sec-fetch-site", "cross-site")
+                .send()
+                .await
+                .unwrap()
+                .status();
+            if g.min > Role::Unauthenticated {
+                assert_eq!(anonymous, 401, "{method} {uri}");
+                assert_eq!(forged, 401, "{method} {uri} believed a forged name");
+            } else {
+                assert!(listed(g), "{method} {uri} is open and not listed");
+            }
+        }
+    }
 }
 
 #[tokio::test]

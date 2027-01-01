@@ -226,7 +226,7 @@ async fn a_save_is_a_draft_until_it_is_published() {
     );
     assert_eq!(r.setting(Some(ADMIN)).await, "A republic.");
     assert_eq!(r.setting(Some(OTHER_ADMIN)).await, "A kingdom.");
-    assert_eq!(r.setting(None).await, "A kingdom.");
+    assert_eq!(r.setting(Some("google-user")).await, "A kingdom.");
     assert_eq!(
         r.drafts(ADMIN).await,
         json!({ "keeps_drafts": true, "drafts": [{ "path": "worlds/ardh.yaml", "removed": false }] })
@@ -309,7 +309,7 @@ async fn a_plain_mind_keeps_no_drafts() {
         std::fs::read_to_string(r.mind.join("worlds/ardh.yaml")).unwrap(),
         "# Ardh, as its author tells it.\nname: Ardh\nsetting: A republic.\n"
     );
-    assert_eq!(r.setting(None).await, "A republic.");
+    assert_eq!(r.setting(Some("google-user")).await, "A republic.");
     assert_eq!(
         r.drafts(ADMIN).await,
         json!({ "keeps_drafts": false, "drafts": [] })

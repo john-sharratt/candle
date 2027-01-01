@@ -164,8 +164,9 @@ mod tests {
     use super::*;
 
     use host::guard::Routes;
+    use host::open_routes::{listed, OPEN};
     use host::run::merge_routes;
-    use web::auth::Roles;
+    use web::auth::{Role, Roles};
 
     /// **The host's, zend's and npcd's real route tables merge** — the check
     /// `host::run` makes at start, run here on the tables themselves, so a
@@ -186,6 +187,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(merged.declared.len(), host.len() + zend.len() + npcd.len());
+        // The merge refuses an open route the list does not name; an entry no
+        // route uses would open the next one registered on its path.
+        for o in OPEN {
+            assert!(
+                merged
+                    .declared
+                    .iter()
+                    .any(|g| g.path == o.path && g.min == Role::Unauthenticated && listed(g)),
+                "{} is listed as open, and no route is",
+                o.path
+            );
+        }
     }
 
     /// The shipped example parses, and every section holds the same settings

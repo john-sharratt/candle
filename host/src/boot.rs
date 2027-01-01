@@ -11,15 +11,18 @@
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
+use axum::http::{Extensions, HeaderMap};
 use axum::routing::get;
 use axum::{Json, Router};
 use candle::gpu_poison::device_failing;
 use futures::future::join_all;
 use serde_json::Value;
+use web::auth::Roles;
 use web::Roots;
 
 use crate::blocking_canary::view as blocking_view;
 use crate::cluster::Cluster;
+use crate::endpoints::public_status::for_caller;
 use crate::endpoints::status::{assemble, Head};
 use crate::model::ModelView;
 use crate::starting::StartLine;
@@ -42,6 +45,8 @@ pub struct Boot {
     pub build: String,
     pub model: ModelView,
     pub cluster: Option<Arc<Cluster>>,
+    /// The estate's role table: who reads the whole status.
+    pub roles: Roles,
     /// Every tenant, in rank order.
     lines: Mutex<Vec<(&'static str, BootLine)>>,
 }
@@ -52,6 +57,7 @@ impl Boot {
         build: String,
         model: ModelView,
         cluster: Option<Arc<Cluster>>,
+        roles: Roles,
         lines: Vec<(&'static str, BootLine)>,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -59,6 +65,7 @@ impl Boot {
             build,
             model,
             cluster,
+            roles,
             lines: Mutex::new(lines),
         })
     }
@@ -84,7 +91,11 @@ async fn line_of(line: BootLine) -> TenantStatus {
     }
 }
 
-async fn status(State(boot): State<Arc<Boot>>) -> Json<Value> {
+async fn status(
+    State(boot): State<Arc<Boot>>,
+    headers: HeaderMap,
+    extensions: Extensions,
+) -> Json<Value> {
     let lines = boot.lines();
     let statuses = join_all(lines.iter().map(|(_, l)| line_of(l.clone()))).await;
     let named: Vec<(&str, TenantStatus)> = lines.iter().map(|(n, _)| *n).zip(statuses).collect();
@@ -95,7 +106,8 @@ async fn status(State(boot): State<Arc<Boot>>) -> Json<Value> {
         device_failing: device_failing(),
         blocking_pool: blocking_view(),
     };
-    Json(assemble(&head, &boot.build, named))
+    let body = assemble(&head, &boot.build, named);
+    Json(for_caller(body, &headers, &extensions, &boot.roles))
 }
 
 /// The boot server's router: the status, and the shared front-end from
@@ -150,6 +162,7 @@ mod tests {
             "0123456789abcdef".into(),
             ModelView::of_model(&Model::Qwen38_FlashNext),
             None,
+            Roles::default(),
             vec![
                 ("zend", BootLine::Starting(StartLine::new())),
                 ("npcd", BootLine::Starting(Arc::clone(&npcd))),

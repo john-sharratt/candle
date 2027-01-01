@@ -130,8 +130,8 @@ pub const CONVERSATION_HEADER: &str = "x-tokera-conversation";
 /// The chat and conversation routes are the role table's people's — `User`
 /// and up (`docs/guest_access.md`): chat runs the model, and the conversation
 /// routes list, read and delete what people wrote. A stranger, or a guest
-/// signed in but not listed, reaches neither. The model list runs nothing and
-/// stays open, and `/v1/mcp` names its own caller. The substrate views are an
+/// signed in but not listed, reaches neither, nor the model list a client reads
+/// before it chats. `/v1/mcp` names its own caller. The substrate views are an
 /// admin's: they read every conversation and name paths on this host. So are
 /// the agents: they show every conversation's commands, and switch the
 /// machines that run them.
@@ -176,7 +176,7 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
         )
         .route(
             "/v1/models",
-            Role::Unauthenticated,
+            Role::User,
             Dispatch::Any,
             get(models::list),
         )
@@ -680,7 +680,7 @@ mod tests {
                 ("/v1/images", "user"),
                 ("/v1/images/:id", "user"),
                 ("/v1/images/:id/thumb", "user"),
-                ("/v1/models", "unauthenticated"),
+                ("/v1/models", "user"),
                 ("/v1/substrate/zend/objects/export", "admin"),
                 ("/v1/substrate/zend/objects/import", "admin"),
                 ("/v1/approvals/:id", "admin"),

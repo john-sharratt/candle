@@ -21,7 +21,8 @@
 //! registration methods take a [`Role`], and the check is applied here rather
 //! than in the handler — so a new route is *unable* to be silently open. A
 //! genuinely public route is spelled [`Role::Unauthenticated`], which reads as
-//! the deliberate choice it is and shows up in the table as one.
+//! the deliberate choice it is, shows up in the table as one, and is refused at
+//! start unless [`crate::open_routes::OPEN`] lists it with its reason.
 //!
 //! # The table is the host's too
 //!
@@ -168,6 +169,16 @@ impl Guarded {
         }
     }
 
+    /// A path this route answers: its own, each parameter and catch-all given
+    /// a value — what a test of the whole table asks for.
+    pub fn example(&self) -> String {
+        self.path
+            .split('/')
+            .map(|s| if s.starts_with([':', '*']) { "1" } else { s })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
     /// The prefix this route answers everything under, when it answers more
     /// than its own path: a mount, or a catch-all (`/common/*path` answers
     /// everything under `/common`).
@@ -267,9 +278,9 @@ where
     ///
     /// A path whose methods need *different* roles, or a different dispatch,
     /// is registered twice — once per role or dispatch — which axum merges.
-    /// `/v1/world/:wid` is the case: reading a world is open and writing one is
-    /// an admin's, and splitting the registration is what lets each say so on
-    /// its own line.
+    /// `/v1/world/:wid` is the case: reading a world is a user's and writing
+    /// one is an admin's, and splitting the registration is what lets each say
+    /// so on its own line.
     pub fn route(
         mut self,
         path: &'static str,
@@ -568,7 +579,7 @@ mod tests {
         let api = Api::<()>::new(roles())
             .route(
                 "/v1/world/:wid",
-                Role::Unauthenticated,
+                Role::User,
                 Dispatch::Any,
                 get(|| async { "" }),
             )
