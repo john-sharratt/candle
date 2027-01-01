@@ -96,8 +96,9 @@ What a character writes itself, and what its alliance or House shares, is not in
 substrate**. The world keeps the files (§6.1), and the prompt has them as it has the map: a slot `programs` of
 the perception view (`perception_view.md` §2 and §7), filled by the same call before a decision.
 
-- **A spot is a file, under its own knot:** its path, the first line of what it says it is for, its version, and
-  whether it runs or how it last ended. The branch is the text.
+- **A spot is a file, under its own knot:** its path, the first line of what it says it is for, and its version.
+  The branch is the text. Whether it runs or how it last ended stands in `now`, which is read again anyway: a
+  knot is sealed with its branch, so what changes in it has the whole spot sealed again.
 - **Kept by its hash,** in VRAM for as long as a character refers to it, and never on disk. An edit seals that
   one file again and no other. Two characters with the same alliance's file share one.
 - **Eight spots, of 1,024 tokens each.** In them stand the files it has open: those it last read, wrote or ran,

@@ -118,7 +118,7 @@ becomes a view with eight spots (`perception_view.md` §2), filled by the same c
 
 | Part | Holds |
 |---|---|
-| The knot, one line | `mission 1 of 3: Fourth factory, 2 of 3 steps done, since yesterday` |
+| The knot, one line | `mission: Fourth factory, 2 of 3 steps done, begun 3 January`. Nothing in it that changes when the mission has not, such as its place among the others or its age: that would have every one sealed again |
 | The branch | Why, the steps with `[done]` and `[ ]`, the last notes |
 
 - **One that changes is read again alone,** with the knots, which say how all of them stand. The others stay
