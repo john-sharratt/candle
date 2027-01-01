@@ -122,6 +122,8 @@ the perception view (`perception_view.md` §2 and §7), filled by the same call 
 | `file_list(path?)`, `file_grep(pattern, prefix?)`, `file_search(query, prefix?)` | Finding: what is there, where a text stands, and what is about a thing in words of one's own |
 | `file_read(path, lines?)` | A file, 200 lines at the most, or those that `lines` names: `84`, or `120-180` |
 | `file_write(path, content)`, `file_edit(path, old, text, all?)`, `file_delete(path)` | Writing. The answer to a save names each fault of the file by its line, or says that none was found |
+| `journal_grep(pattern)` | Finds a text in what stands behind the lines of its journal: the entry and the line of each place, the first twenty of them |
+| `journal_read(entry, offset?)` | What stands behind one entry, 200 lines at the most, from the line `offset` on |
 | `mission_done(found)`, `mission_cancel(why)` | Ends the mission it carries, as done or given up. What it says of it goes into its journal |
 | `mission_step(step)` | Ticks a step of it off |
 | `mission_add(brief, steps)` | Sets itself a mission, when it carries none |
@@ -154,8 +156,8 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   answer says so.
 - **They are all the acts it has.** Nothing of npcd's rooms, channels and devices is offered: whoever is spoken to
   there is not in the game. It speaks to others by a program (`std/tell.py NAME "words"`). Beside the tools it has
-  the acts of its own self, which npcd keeps and the world is not asked about: `journal_note`
-  (`keeper_in_the_game.md` §6), its mission's four, and `reflect`, while a dream may follow it. Somebody who opens
+  the acts of its own self, which npcd keeps and the world is not asked about: `journal_note`, `journal_grep` and
+  `journal_read` (`keeper_in_the_game.md` §6), its mission's four, and `reflect`, while a dream may follow it. Somebody who opens
   a conversation with it through npcd is still answered there, in that conversation's own turns.
 - **No clock calls it while a program runs,** one that only waits among them: what it does is being done, and an end
   calls it. With nothing running, a character that acted in its last turn goes on fifteen seconds after that turn
@@ -173,12 +175,16 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   signs one off, and no compass points to the next.
   - Its own turns alone have the four tools, never a conversation's. All four always stand in the prompt (§3.1),
     and the grammar offers those that can be made: of a mission carried, the steps still to do by name.
-  - An ended mission is out of the prompt with the next turn, and a line in the journal says what was asked and
-    whether it was done. What the character said of it is kept in that entry, behind the line, which is all that its
-    prompt shows. One that is given up is kept in the same way.
+  - An ended mission is out of the prompt with the next turn, and a line in the journal says what was asked,
+    whether it was done, and what the character said of it, up to 220 characters and cut at a word. The whole of
+    both is kept behind the line, for `journal_grep` and `journal_read`. One that is given up is kept in the same
+    way.
   - A step that waits for an authorizer (`npc_conversations.md` §7.1) is signed by nobody else, and the mission is
     not done before it.
   - What the world itself asks of its characters is the world's to keep, and its programs tell of it.
+- **What it looks up in its journal is not journaled again.** The row of such a call has the first line of its answer
+  alone, or each search would find the ones before it. Once a day's entries fold into one (`journal.md` §5.2), what
+  stands behind that one is its summary, and the turns themselves are gone.
 - **npcd's own building is silent there.** What its rooms and its tower do of themselves in the other worlds
   would only fill the turns of a character that plays another program's.
 - **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last

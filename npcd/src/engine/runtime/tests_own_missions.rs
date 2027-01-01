@@ -8,6 +8,7 @@ mod tests {
     use candle_conversation::projection::FORCE_TOOL_SELECTOR;
     use candle_conversation::stencil::{compile, compile_action_loop, TestVocab, ToolCallEnvelope};
     use journal_core::entry::Entry;
+    use tempfile::TempDir;
 
     use super::super::tests_support::tests::{act, embody, WORLD};
     use super::super::tests_working::tests::{playing, NPC};
@@ -110,6 +111,10 @@ mod tests {
             .map(entry)
             .collect();
         assert_eq!(read.len(), shown.split(',').count(), "{shown}");
+        for own in ["journal_grep", "journal_read"] {
+            let member = format!("tools/workspace/{own}");
+            assert!(shown.split(',').any(|m| m == member), "{shown}");
+        }
         let mission = section(&rt).unwrap();
         assert!(mission.contains("[ ] std/hunt.py --level 6"), "{mission}");
         assert!(mission.contains("`mission_done`") && mission.contains("`mission_cancel`"));
@@ -218,7 +223,7 @@ mod tests {
         assert_eq!(section(&rt), None);
         assert_eq!(offered(&rt), ["mission_add"]);
         rt.close_chapter(NPC, 0);
-        let line = "Handed in Win the shelf back — reported done.".to_string();
+        let line = format!("Handed in Win the shelf back — reported done: {found}");
         let behind = vec![
             "Handed in: Win the shelf back.".to_string(),
             format!("Reported it done: {found}"),
@@ -253,12 +258,78 @@ mod tests {
         assert_eq!(ended.answer, "Your mission has ended, as not done.");
         assert_eq!(section(&rt), None);
         rt.close_chapter(NPC, 0);
-        let line = "Handed in Know what stands on every shelf — reported not done.".to_string();
+        let line = format!("Handed in Know what stands on every shelf — reported not done: {why}");
         let behind = vec![
             format!("Handed in: {brief}"),
             format!("Reported it not done: {why}"),
         ];
         assert_eq!(journal(&rt), [(line, behind)]);
+    }
+
+    /// **It finds its own words again, turns after the mission ended**: the line in its
+    /// prompt has the beginning of what it found, a search finds the rest, and the entry is
+    /// read whole. What it looked up is not written into its feed a second time.
+    #[tokio::test]
+    async fn it_finds_its_own_words_again() {
+        let (rt, _world) = playing().await;
+        let grep = json!({"pattern": "NINTH shelf holds"});
+        let early = make(&rt, "journal_grep", grep.clone()).await;
+        assert!(!early.landed && early.answer.starts_with("Your journal is not open yet."));
+        let dir = TempDir::new().unwrap();
+        rt.set_substrate(Npcs::load(dir.path()).unwrap().substrate());
+        let sorted = json!({"pattern": "sorted"});
+        let none = make(&rt, "journal_grep", sorted.clone()).await;
+        assert!(!none.landed);
+        assert_eq!(
+            none.answer,
+            "Nothing is kept behind your journal's lines yet."
+        );
+
+        rt.close_chapter(NPC, 0);
+        lodge(&rt, "Win the shelf back.", &[]).await;
+        let counted = "We counted and counted again. ".repeat(7);
+        let found = format!("{counted}The ninth shelf holds 31.");
+        let ended = make(&rt, "mission_done", json!({ "found": found })).await;
+        assert!(ended.landed, "{ended:?}");
+        rt.close_chapter(NPC, 0);
+        for said in [
+            "Ann wants the big shelf.",
+            "I sweep.",
+            "Nobody came by today.",
+        ] {
+            rt.scheduler.tick(NPC, 0, 0, |_, _| Vec::new());
+            let note = make(&rt, "journal_note", json!({ "text": said })).await;
+            assert!(note.landed, "{note:?}");
+        }
+        let (line, _) = journal(&rt).remove(0);
+        assert!(line.ends_with("counted again. The ninth…"), "{line}");
+
+        let hit = make(&rt, "journal_grep", grep).await;
+        let first = |j: &JournalState| j.journal().entries().next().map(|e| e.id);
+        let id = rt.scheduler.journal_of(NPC, first).unwrap().unwrap();
+        assert!(hit.landed);
+        assert_eq!(
+            hit.answer,
+            format!("1 line holds it:\nEntry {id}, line 2: Reported it done: {found}")
+        );
+        assert_eq!(
+            hit.feed,
+            format!("journal_grep — NINTH shelf holds {LANDED} 1 line holds it:")
+        );
+        let read = make(&rt, "journal_read", json!({"entry": id.to_string()})).await;
+        assert!(read.landed);
+        let head = format!("Entry {id}, lines 1 to 2 of 2:");
+        assert!(read.answer.starts_with(&head), "{}", read.answer);
+        let whole = format!("Handed in: Win the shelf back.\nReported it done: {found}");
+        assert!(read.answer.ends_with(&whole), "{}", read.answer);
+        assert_eq!(read.feed, format!("journal_read — {id} {LANDED} {head}"));
+
+        let none = make(&rt, "journal_grep", sorted).await;
+        assert!(none.landed);
+        assert_eq!(none.answer, "Nothing in your journal holds it.");
+        let wrong = make(&rt, "journal_read", json!({"entry": 99})).await;
+        assert!(!wrong.landed);
+        assert_eq!(wrong.answer, "Nothing is kept behind an entry 99.");
     }
 
     /// **A step that waits for an authorizer is not the character's to sign**, nor is the

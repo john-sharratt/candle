@@ -7,7 +7,10 @@
 //! lock without being cloned out, and the Pulse feed is filtered before anything
 //! is copied, so one character's feed copies only its own ticks.
 
+use journal_core::entry::Entry;
+
 use super::*;
+use crate::engine::journal::closing::Headline;
 
 impl Scheduler {
     /// The stretch of this character's life its journal does not cover yet,
@@ -53,20 +56,21 @@ impl Scheduler {
     }
 
     /// Close a chapter of a character's journal: keep the entry recording the
-    /// mission it handed in ([`closing::closing_entry`]), at world time `at_ms`.
-    /// Returns the journal as it now reads, or `None` for a character nobody
-    /// has woken.
+    /// mission it handed in ([`closing::closing_entry`]), at world time `at_ms`,
+    /// its line as `headline` says. Returns the entry as it was kept, or `None`
+    /// for a character nobody has woken.
     pub fn journal_close_chapter(
         &self,
         npc_id: u64,
         mission: &Mission,
         at_ms: u64,
-    ) -> Option<JournalPrompt> {
+        headline: Headline,
+    ) -> Option<Entry> {
         self.journal_of_mut(npc_id, |j| {
             let journal = j.journal_mut();
             let covered_to = journal.covered_to();
-            journal.keep_closing(closing::closing_entry(mission, at_ms, covered_to));
-            j.prompt()
+            let entry = closing::closing_entry(mission, at_ms, covered_to, headline);
+            journal.keep_closing(entry)
         })
     }
 

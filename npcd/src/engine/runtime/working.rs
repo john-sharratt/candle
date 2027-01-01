@@ -11,7 +11,7 @@ use crate::engine::tools::JobNames;
 use crate::engine::workspace::calls::{Failed, Started};
 use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTED, STANDS};
 use crate::engine::workspace::weight::Weight;
-use crate::engine::workspace::{file_acts, told, Workspace};
+use crate::engine::workspace::{file_acts, journal_acts, told, Workspace};
 
 /// How many lines `output` reads when it is not said.
 const OUTPUT_LINES: u64 = 40;
@@ -178,6 +178,10 @@ impl Runtime {
         // So is its mission.
         if own_mission::is_mine(act.tool) {
             return Some(self.own_mission_act(npc, act, &call).await);
+        }
+        // And what stands behind its journal's lines.
+        if journal_acts::is_mine(act.tool) {
+            return Some(self.own_journal_act(npc, act, &call).await);
         }
         let said = |k: &str| act.args.get(k).and_then(Value::as_str).unwrap_or("").trim();
         let did = match act.tool {

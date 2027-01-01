@@ -27,7 +27,20 @@ impl Runtime {
     /// Make `act`, a mission act, and say what came of it. `call` is the call as it was
     /// written, which is counted when it is refused again and again.
     pub(super) async fn own_mission_act(&self, npc: u64, act: &Act, call: &str) -> Recorded {
-        let (landed, answer) = match self.changed_own_mission(npc, act).await {
+        let did = self.changed_own_mission(npc, act).await;
+        self.recorded_own(npc, row(act), call, did)
+    }
+
+    /// The record of an act that npcd keeps for `npc` itself, whose `row` is how the feed
+    /// names it: what it `did`, or why not and what comes of being refused that again.
+    pub(super) fn recorded_own(
+        &self,
+        npc: u64,
+        row: String,
+        call: &str,
+        did: Result<String, String>,
+    ) -> Recorded {
+        let (landed, answer) = match did {
             Ok(answer) => {
                 self.workspaces.with(npc, |held| held.refusals.landed(call));
                 (true, answer)
@@ -39,7 +52,7 @@ impl Runtime {
         };
         let mark = if landed { LANDED } else { REFUSED };
         Recorded {
-            feed: format!("{} {mark} {answer}", row(act)),
+            feed: format!("{row} {mark} {answer}"),
             answer,
             landed,
             departing: false,

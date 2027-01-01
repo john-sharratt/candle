@@ -22,6 +22,7 @@
 //! - `mind_hold`: holding the mind, and reacting when it arrives or changes.
 //! - `missions`: missions, the command table and reports.
 //! - `moments`: one world moment and what it delivers.
+//! - `own_journal`: what a character of a workspace looks up in its own journal.
 //! - `own_missions`: a mission changed and ended by its carrier, in a world with a workspace.
 //! - `perceiving`: what a body can see and do from where it stands.
 //! - `persona`: resolving a character's authored state into its persona.
@@ -456,6 +457,7 @@ mod missions;
 mod moments;
 #[cfg(test)]
 use moments::Rest;
+mod own_journal;
 mod own_missions;
 mod perceiving;
 mod persona;

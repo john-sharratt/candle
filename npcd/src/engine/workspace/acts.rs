@@ -10,6 +10,7 @@
 use super::file_acts::{
     self, FILE_DELETE, FILE_EDIT, FILE_GREP, FILE_LIST, FILE_READ, FILE_SEARCH, FILE_WRITE,
 };
+use super::journal_acts::{self, JOURNAL_GREP, JOURNAL_READ};
 use super::mission_acts::{self, MISSION_ADD, MISSION_CANCEL, MISSION_DONE, MISSION_STEP};
 use super::note_act::{self, JOURNAL_NOTE};
 use crate::engine::tools::{Availability, Example, Param, Plane, Tool};
@@ -113,6 +114,8 @@ pub const WORKSPACE_ACTS: &[Tool] = &[
     FILE_EDIT,
     FILE_DELETE,
     JOURNAL_NOTE,
+    JOURNAL_GREP,
+    JOURNAL_READ,
     MISSION_DONE,
     MISSION_STEP,
     MISSION_CANCEL,
@@ -173,6 +176,7 @@ pub fn guidance(t: &Tool) -> Option<String> {
         .iter()
         .chain(file_acts::SAID)
         .chain([&note_act::SAID])
+        .chain(journal_acts::SAID)
         .chain(mission_acts::SAID)
         .find(|s| is_workspace_act(t) && s.tool == t.name)?;
     let call = t.examples.first()?.call;
@@ -221,7 +225,8 @@ mod tests {
                 );
             }
         }
-        let said = SAID.len() + file_acts::SAID.len() + 1 + mission_acts::SAID.len();
+        let kept_by_npcd = 1 + journal_acts::SAID.len() + mission_acts::SAID.len();
+        let said = SAID.len() + file_acts::SAID.len() + kept_by_npcd;
         assert_eq!(said, WORKSPACE_ACTS.len());
     }
 

@@ -283,7 +283,10 @@ next turn's persona is built, `Runtime::close_chapter` keeps a **closing entry**
 written by the engine from the mission's record (`journal::closing`): what was
 asked, the document, how it was reported and the year it was worked in, as `Did:`
 lines. It is kept beside any draft in flight (`Scheduler::journal_close_chapter`,
-`Journal::keep_closing`). The journal is then what marks the work as done in a
+`Journal::keep_closing`), and the same lines with nothing cut are filed behind it
+for `journal_read` and `journal_grep` (`Runtime::keep_behind`), since it covers no
+turns. In a world with a workspace its summary says what the character found too
+(`docs/world_workspace.md` §3). The journal is then what marks the work as done in a
 conversation that goes on. A conversation that ran for
 hours had Makers telling each other there was nothing left to report, and every
 turn re-read it; the chapter ends with the work.

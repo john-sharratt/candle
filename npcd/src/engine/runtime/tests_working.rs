@@ -662,14 +662,17 @@ pub(super) mod tests {
             specs.into_iter().map(|s| s.name).collect()
         };
         // Nothing of npcd's rooms, channels and devices, with somebody beside it or not:
-        // files, programs, a mission of its own, and `reflect` while a dream may follow it.
+        // files, programs, its journal, a mission of its own, and `reflect` while a dream
+        // may follow it.
         embody(&rt, NPC + 1, "m2", "green-room");
         assert!(!rt.within(NPC).company.is_empty());
         let files = ["list", "grep", "search", "read", "write", "edit", "delete"];
         let own = |rt: &Runtime| -> BTreeSet<String> {
             let mut named: BTreeSet<String> = names(rt).into_iter().collect();
             named.remove("reflect");
-            assert!(named.remove("journal_note"));
+            for of_its_journal in ["journal_note", "journal_grep", "journal_read"] {
+                assert!(named.remove(of_its_journal), "no {of_its_journal}");
+            }
             assert!(named.remove("mission_add"));
             for file in files {
                 assert!(named.remove(&format!("file_{file}")), "no file_{file}");
