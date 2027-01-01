@@ -95,18 +95,47 @@ in just before each decision and the character points where it likes: at its ava
 | | Is | Ends |
 |---|---|---|
 | **Its purpose** | The first active strategy of its record, printed each turn as "What you are set on right now" (`npcd/src/engine/prompt.rs`): make this tower strong enough to be useful, and be useful with it | Never |
-| **A mission** | What it is at, set by itself, with up to twelve steps marked done or not. It stands in the prompt's mission section, as an errand does today | When its steps are seen done, or it drops it |
+| **A mission** | What it is at, set by itself, with up to twelve steps marked done or not | When it or a program of its finishes or drops it |
 
-**It gives itself its missions.** A character with a body is handed its errands today: the text sends it back to
-the table where work is given out, and with no errand it reads that nothing is asked of it and that it should
-talk to somebody. Nobody hands work to the Keeper of a tower. A mind without a body keeps an **agenda** instead,
-missions of its own by priority that it closes with `mission_done` or `mission_cancel`
-(`npcd/src/engine/agenda/`). A personality may say that it keeps one while it has a body, and then reads
-neither the table nor "nothing has been asked of you".
+**Missions are changed by functions, as everything else is,** from a line of code or from a program:
+
+```python
+from game import missions
+
+m = missions.add("Fourth factory", why="bolts run out every evening", first=True,
+                 steps=["research Construction 3", "gather 400 metal", "build it on floor 6"])
+m.done("gather 400 metal")
+m.note("the fifth floor is full")
+m.finish("bolts last the night now")
+missions.find("Scout Redfall").drop("Iron took it")
+```
+
+So the program that gathers the metal marks the step itself, and the mission is right when the character wakes.
+It need not remember to do it, and a step is not called done by a model that only meant to.
+
+**They are a collection in the system prompt, each under its own knot.** The mission section the prompt has
+becomes a view with eight spots (`perception_view.md` §2), filled by the same call:
+
+| Part | Holds |
+|---|---|
+| The knot, one line | `mission 1 of 3: Fourth factory, 2 of 3 steps done, since yesterday` |
+| The branch | Why, the steps with `[done]` and `[ ]`, the last notes |
+
+- **One that changes is read again alone,** with the knots, which say how all of them stand. The others stay
+  as they were sealed.
+- **The first is what it is at.** The others wait in their order, and it may change that.
+- **The world keeps them,** with the tower. So programs reach them, they outlive a restart of either side, and
+  npcd knows a slot that the world fills and nothing of missions. npcd's own missions, its order table and a
+  bodiless mind's agenda stay what they are for the worlds that have them.
+- **Without end is nothing:** eight open at once, twelve steps, a few hundred signs each. Another is refused,
+  naming those that are open.
+
+**What it must not read** is what an errand of npcd's brings with it: to go back to the table where work is
+handed out, or that nothing has been asked of it and it should talk to somebody. A character whose world fills
+the mission view reads neither. With no mission the blank says so, and its `idle` line tells it to find what
+most needs doing and make that its next.
 
 `takes_orders: false` is not the way to that: in npcd it means a mind with no body, which cannot walk or see.
-
-With no mission it reads its `idle` line, which tells it to find what most needs doing and make that its next.
 
 ## 6. Its memory
 

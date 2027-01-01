@@ -35,6 +35,7 @@ It is laid out from what seldom changes to what always does:
 
 | Slot | Holds | Changes | Shared |
 |---|---|---|---|
+| `missions`, eight spots | What the character has set itself, each under its own knot (`keeper_in_the_game.md` §5). It stands where the prompt's mission section is, above the tools | when a step is done | no |
 | `ground`, four spots | The land and what is built on it (§3) | when the view crosses into another block | by all who look there |
 | `tower` | What its tower does and lacks (§4) | every few minutes | no |
 | `now` | Itself, what needs it, who is near, what has changed (§4) | nearly every turn | no |
@@ -65,6 +66,8 @@ It is laid out from what seldom changes to what always does:
   view, reads its blank.
 - **The area stands last, after the tools and before `system_close`.** Adding it moves nothing that is
   sealed already, and what is read oftenest stands nearest the conversation.
+- **A slot may stand elsewhere.** `missions` is a slot like the others, filled by the same call, in the place
+  of the mission section. Where a slot stands is the schema's to say.
 - **It is always read.** A slot is placed by the layout and never by a score, as `npc_engine_design.md`
   Part V asks of a percept.
 

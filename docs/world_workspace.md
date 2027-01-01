@@ -257,6 +257,7 @@ What changes there:
 | A new run on a body ends the old one | Control by level, and pausing (§5) |
 | 3 runs to a tower | 8 |
 | The acts (`go`, `build`, `make`, `trade` …), called one at a time from outside or from a script | Functions of `game`, called from programs alone |
+| No missions of a tower's own | `game.missions`: `add`, `find`, and a mission's `done`, `note`, `finish`, `drop` (`keeper_in_the_game.md` §5) |
 | No way to move the view | `game.view`: `follow(me)`, `follow(tower)`, `look_at(place)` (`perception_view.md` §5) |
 | `print` is news that waits for the next turn | Output, kept by the job |
 | `Danger` ends a call in the program | The same, and `Panic` ends the program |
@@ -286,6 +287,7 @@ memory alone.
 | Output | 400 signs a line, 200 lines a job kept, 40 lines told | the oldest go, and it says how many |
 | Files | 200 files, 64 KB each, 2 MB in all for a folder | refused |
 | Saves | 30 a minute for a folder, 500 versions kept | refused. The oldest version that is not the newest goes |
+| Missions | 8 open, 12 steps each, 30 changes a minute | refused, naming those open |
 | Searching, by text or in words | 20 a minute, patterns without backtracking, 100 lines | the rest is counted, not given |
 | Tests | 1 at a time for an account, in its own share of processor time, 30 s | ended |
 | Waiting calls | 1 a character, 60 s each, and it holds no thread | the older one is closed |
