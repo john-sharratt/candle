@@ -394,13 +394,15 @@ impl Substrate {
     ///
     /// Not one of a generation that was retired and sealed again before it was
     /// written: its chunks would go out under the stream's new generation, over
-    /// the bytes that replaced them.
+    /// the bytes that replaced them. And never a transient one
+    /// ([`Self::mark_section_transient`]): it has no stream to be read back
+    /// from, and with no lower copy its hot one stays until it is retired.
     pub(super) fn section_cold_pending(&self, entry: &SectionEntryData) -> bool {
         let slot = self.residences.get(entry.residence);
         slot.has_hot()
             && !slot.has_cold()
             && slot.stream_id != StreamId::default()
-            && !slot.has_flag(PENDING_QUANTIZE)
+            && !slot.has_flag(PENDING_QUANTIZE | NO_COLD_PERSIST)
             && !self.is_of_a_replaced_generation(entry)
     }
 

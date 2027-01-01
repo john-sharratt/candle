@@ -48,12 +48,23 @@
 //! the substrate has actually dropped it, so a job that arrives while a
 //! retirement is in flight never opens on a section about to vanish from under
 //! it.
+//!
+//! # View spots
+//!
+//! What a world shows a character (`docs/perception_view.md` §7) is held the
+//! same way, in the same partition, by [`PlainPromptFrames::acquire_at`]. A
+//! frame opens its conversation, so its tokens say all there is to say of it; a
+//! spot is sealed behind the prompt ahead of it, and the same text behind
+//! another prompt is other K/V. So a spot is claimed by its whole address, and
+//! a section found in its slot without a claim is passed over whatever tokens it
+//! holds: they do not say what it was sealed behind.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::SectionId;
-use crate::persistence::content_hash::{hash_tokens, ContentHash};
+use crate::persistence::content_hash::{address_hash, hash_tokens, ContentHash};
+use crate::persistence::streams::ContentAddress;
 
 /// One past the highest id the kept partition may use.
 ///
@@ -163,14 +174,45 @@ impl PlainPromptFrames {
         tokens: &[u32],
         stored: impl Fn(SectionId) -> Option<Arc<Vec<u32>>>,
     ) -> Option<SectionId> {
-        self.acquire_hashed(hash_tokens(tokens), tokens, stored)
+        self.acquire_hashed(hash_tokens(tokens), |t| t == tokens, stored)
     }
 
-    /// [`Self::acquire`] with the hash supplied, as for [`Self::resolve_hashed`].
+    /// The id of the view spot at `address`, held once more, and whether this is
+    /// its first hold — when the section is the caller's to seal. Every `Some`
+    /// must be matched by one [`Self::release`].
+    pub fn acquire_at(
+        &mut self,
+        address: ContentAddress,
+        stored: impl Fn(SectionId) -> Option<Arc<Vec<u32>>>,
+    ) -> Option<(SectionId, bool)> {
+        let id = self.acquire_hashed(address_hash(address), |_| false, stored)?;
+        Some((id, self.holders(id) == 1))
+    }
+
+    /// Hold `id` once more on behalf of someone who already holds it. Returns
+    /// whether it was held.
+    pub fn hold_again(&mut self, id: SectionId) -> bool {
+        match self.held.get_mut(&id) {
+            Some((_, holders)) => {
+                *holders += 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// How many hold the transient section `id`.
+    pub fn holders(&self, id: SectionId) -> usize {
+        self.held.get(&id).map_or(0, |(_, holders)| *holders)
+    }
+
+    /// [`Self::acquire`] with the hash supplied, as for [`Self::resolve_hashed`],
+    /// and `reusable` saying which tokens, found sealed without a claim, are
+    /// this section's own.
     fn acquire_hashed(
         &mut self,
         hash: ContentHash,
-        tokens: &[u32],
+        reusable: impl Fn(&[u32]) -> bool,
         stored: impl Fn(SectionId) -> Option<Arc<Vec<u32>>>,
     ) -> Option<SectionId> {
         for attempt in 0..Self::MAX_PROBES {
@@ -193,7 +235,7 @@ impl PlainPromptFrames {
                 self.retiring.remove(&id);
             }
             match present {
-                Some(p) if p.as_slice() != tokens => continue,
+                Some(p) if !reusable(&p) => continue,
                 _ => {
                     self.held.insert(id, (hash, 1));
                     return Some(id);
@@ -398,6 +440,45 @@ mod tests {
             after, first,
             "the slot is free once the substrate dropped it"
         );
+    }
+
+    fn spot(behind: u64, text: u64) -> ContentAddress {
+        ContentAddress {
+            prefix_hash: at(behind),
+            section_hash: at(text),
+        }
+    }
+
+    /// **One spot for one text in one place.** Its first holder seals it, the
+    /// next shares it, and the same text behind another prompt is another.
+    #[test]
+    fn a_view_spot_is_held_by_its_whole_address() {
+        let mut frames = PlainPromptFrames::default();
+        let (a, first) = frames.acquire_at(spot(1, 7), NOTHING).unwrap();
+        assert!(first);
+        assert_eq!(frames.acquire_at(spot(1, 7), NOTHING), Some((a, false)));
+        let (b, first) = frames.acquire_at(spot(2, 7), NOTHING).unwrap();
+        assert!(first && b != a);
+
+        assert!(frames.hold_again(a));
+        assert_eq!(frames.holders(a), 3);
+        assert!(!frames.release(a) && !frames.release(a));
+        assert!(frames.release(a), "the last hold retires it");
+        assert!(!frames.hold_again(a), "nothing holds a retired spot again");
+    }
+
+    /// **A section nobody claims is never taken for a spot**, even one holding
+    /// no tokens: what it was sealed behind cannot be told.
+    #[test]
+    fn a_view_spot_passes_over_every_unclaimed_section() {
+        let address = spot(3, 9);
+        let start = transient(address_hash(address), 0);
+        for present in [vec![9, 9], vec![]] {
+            let present = Arc::new(present);
+            let mut frames = PlainPromptFrames::default();
+            let got = frames.acquire_at(address, |id| (id == start).then(|| Arc::clone(&present)));
+            assert_eq!(got, Some((transient(address_hash(address), 1), true)));
+        }
     }
 
     /// A transient slot the substrate holds for a different prompt is passed

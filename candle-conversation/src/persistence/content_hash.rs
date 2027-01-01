@@ -344,6 +344,26 @@ pub fn boundary_member_prefix(prefix: ContentHash) -> ContentHash {
     h.finish()
 }
 
+/// The prefix hash a **view spot** is addressed under: the content chain it is
+/// sealed behind, in a domain of its own (`docs/perception_view.md` §7). No
+/// character and no world is named, so two characters whose worlds sent the
+/// same text for the same spot hold one section.
+pub fn view_spot_prefix(behind: ContentHash) -> ContentHash {
+    let mut h = ContentHasher::new();
+    h.update(b"view-spot");
+    h.update(&behind.to_bytes());
+    h.finish()
+}
+
+/// Both halves of a section's address as one hash: what a section is held by
+/// when its id is chosen by what it is sealed behind as well as its tokens.
+pub fn address_hash(address: ContentAddress) -> ContentHash {
+    let mut h = ContentHasher::new();
+    h.update(&address.prefix_hash.to_bytes());
+    h.update(&address.section_hash.to_bytes());
+    h.finish()
+}
+
 /// The snapshot stream a section's **end state** is kept under — the
 /// recurrent state the section's seal ended on, for the section a chain
 /// continues it with (`docs/shared_journal_sections.md` §4.1, §5). A third
@@ -429,6 +449,25 @@ mod tests {
             shared_section_prefix(prefix),
             shared_section_prefix(hash_tokens(&[1, 2, 4]))
         );
+    }
+
+    /// **A view spot is addressed by exactly these bytes**: the domain, then the
+    /// chain it is sealed behind — and held by the two halves of that address.
+    #[test]
+    fn a_view_spot_hashes_the_documented_bytes() {
+        let behind = hash_tokens(&[1, 2, 3]);
+        let mut raw: Vec<u8> = b"view-spot".to_vec();
+        raw.extend_from_slice(&behind.to_bytes());
+        assert_eq!(view_spot_prefix(behind), hash_bytes(&raw));
+        assert_ne!(view_spot_prefix(behind), shared_section_prefix(behind));
+
+        let address = ContentAddress {
+            prefix_hash: view_spot_prefix(behind),
+            section_hash: hash_tokens(&[4, 5]),
+        };
+        let mut raw: Vec<u8> = address.prefix_hash.to_bytes().to_vec();
+        raw.extend_from_slice(&address.section_hash.to_bytes());
+        assert_eq!(address_hash(address), hash_bytes(&raw));
     }
 
     /// A section's end-state stream is the low half of the hash of the domain

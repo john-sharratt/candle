@@ -155,7 +155,7 @@ pub use conversation::{
     MemberSpec, MembersPrefix, MergeRecord, Merged, PieceKind, Probed, PromptDump, PromptPiece,
     RecordedChain, RecordedMember, SealAs, SealedMember, SectionRef, SectionState,
     SelectionOptions, SelectionQuestion, SelectionReport, SelectionTimings, Sequence, Sharing,
-    SpreadCheck, UnsealedAsker, Want, MERGING_KEY,
+    SpreadCheck, UnsealedAsker, ViewSpots, Want, MERGING_KEY,
 };
 pub use engine::{
     ConversationEngine, EngineAttacher, RawDecode, SubstrateReloadStatus, SubstrateReloader,

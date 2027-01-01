@@ -21,6 +21,8 @@
 //! - `sequence_sections`: system-prompt section ingest into the substrate.
 //! - `sequence_state`: live state, observables and between-turn settings.
 //! - `turn_submitter`: turn grid layout and submission to the scheduler.
+//! - `view_spots`: the spots a world fills in a prompt, one for everyone who
+//!   reads the same.
 //! - `window_slices`: key-value window cuts and oversized-probe caps.
 //! - `tests_fork`: fork and branch-swap predicates.
 //! - `tests_turn_assembly`: probe and glue framing per dialect.
@@ -96,6 +98,9 @@ pub(crate) mod section_end_state;
 mod sharing;
 mod submitted_sections;
 mod turn_bans;
+mod view_spots;
+pub(crate) use view_spots::is_view_spot_name;
+pub use view_spots::ViewSpots;
 
 pub use member_restore::{RecordedChain, RecordedMember};
 pub use member_seal::{MemberSpec, MembersPrefix, SealAs, SealedMember};

@@ -160,9 +160,7 @@ impl ConversationEngine {
         let id = {
             let mut frames = self.plain_frames.lock().unwrap();
             let view = self.conversation.read();
-            frames.acquire(encoding.get_ids(), |id| {
-                view.section_exists(id).then(|| view.section_tokens_of(id))
-            })
+            frames.acquire(encoding.get_ids(), |id| view.transient_slot_tokens(id))
         }
         .ok_or_else(|| {
             ConversationError::Other(format!(
@@ -194,6 +192,12 @@ impl ConversationEngine {
                     sections: vec![section],
                 });
         }
+    }
+
+    /// The view spots held on this engine's substrate — what a conversation
+    /// fills its view slots from (`docs/perception_view.md` §7).
+    pub fn view_spots(&self) -> &ViewSpots {
+        &self.view_spots
     }
 
     pub fn new_conversation(

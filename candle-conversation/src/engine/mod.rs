@@ -22,7 +22,7 @@
 
 use crate::cancel::CancelToken;
 use crate::config::{EngineConfig, SamplingConfig, SequenceConfig};
-use crate::conversation::{install_branch_states, PendingBranchState, Sequence};
+use crate::conversation::{install_branch_states, PendingBranchState, Sequence, ViewSpots};
 use crate::decoded_text::Delimiters;
 use crate::engine_attachments::Attachments;
 use crate::error::ConversationError;
@@ -118,8 +118,12 @@ pub struct ConversationEngine {
 
     /// The frame sections handed out to plain-prompt conversations, and the
     /// claim on each — see [`Self::plain_prompt_section`]. Sections live in a
-    /// substrate, so the frames are this attachment's.
-    plain_frames: Mutex<PlainPromptFrames>,
+    /// substrate, so the frames are this attachment's. Shared with
+    /// [`Self::view_spots`], whose spots take ids from the same partition.
+    plain_frames: Arc<Mutex<PlainPromptFrames>>,
+
+    /// The view spots held on this attachment's substrate.
+    view_spots: ViewSpots,
 
     /// This attachment's `Conversation` handle on its substrate: holds per-turn
     /// metadata (token counts, scores, sig entries, sealed-sequence handles)
@@ -530,10 +534,16 @@ impl ConversationEngine {
             )),
             next_attachment: AtomicU64::new(FIRST_ATTACHMENT + 1),
         };
+        let plain_frames = Arc::new(Mutex::new(PlainPromptFrames::default()));
         Ok(Self {
+            view_spots: ViewSpots::new(
+                core.scheduler_tx.clone(),
+                conversation.clone(),
+                Arc::clone(&plain_frames),
+            ),
             core: Arc::new(core),
             attachment: FIRST_ATTACHMENT,
-            plain_frames: Mutex::new(PlainPromptFrames::default()),
+            plain_frames,
             conversation,
             persist_thread,
             substrate_reload_status,
@@ -704,10 +714,16 @@ impl EngineAttacher {
             dir = %substrate.dir().display(),
             "substrate attached to the engine"
         );
+        let plain_frames = Arc::new(Mutex::new(PlainPromptFrames::default()));
         Ok(ConversationEngine {
+            view_spots: ViewSpots::new(
+                self.core.scheduler_tx.clone(),
+                conversation.clone(),
+                Arc::clone(&plain_frames),
+            ),
             core: Arc::clone(&self.core),
             attachment: id,
-            plain_frames: Mutex::new(PlainPromptFrames::default()),
+            plain_frames,
             conversation,
             persist_thread,
             substrate_reload_status: status,

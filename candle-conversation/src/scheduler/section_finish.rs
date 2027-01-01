@@ -87,29 +87,18 @@ impl Scheduler {
         // and before the slot is reused — and closed on a block boundary, so
         // the piece covers its own tokens and no others.
         match self.model.seal_positional_state(sequence_id.0) {
-            Ok(Some(blob)) => {
-                // Persisted beside the section's chunks, under the same stream
-                // id, so a restart that restores the section from the log can
-                // hand a projection its index as well as its K/V.
-                match self.slot_conversations.get(&sequence_id) {
-                    Some(conversation) => {
-                        let stream = section_stream_id(address);
-                        conversation.enqueue_index_page(stream, blob.clone());
-                        self.section_positional.insert(
-                            stream,
-                            conversation,
-                            Arc::new(StoredPages::new(blob)),
-                        );
-                    }
-                    None => tracing::warn!(
-                        section = section_id.raw(),
-                        seq = sequence_id.0,
-                        "section index page neither kept nor persisted: the slot has no \
-                         conversation, so nothing that borrows this section is indexed and a \
-                         restart prefills it again instead of restoring it",
-                    ),
+            Ok(Some(blob)) => match self.slot_conversations.get(&sequence_id).cloned() {
+                Some(conversation) => {
+                    self.keep_index_page(&conversation, section_id, section_stream_id(address), blob)
                 }
-            }
+                None => tracing::warn!(
+                    section = section_id.raw(),
+                    seq = sequence_id.0,
+                    "section index page neither kept nor persisted: the slot has no \
+                     conversation, so nothing that borrows this section is indexed and a \
+                     restart prefills it again instead of restoring it",
+                ),
+            },
             // **`None` from a model that keeps per-position state is a section
             // with no index.** It used to be swallowed, and that silence is what
             // let an entire system prompt reach the model unindexed: every
@@ -159,6 +148,27 @@ impl Scheduler {
             "section seal split"
         );
         Ok(seal)
+    }
+
+    /// Keep a sealed section's index page for every slot that borrows the
+    /// section.
+    ///
+    /// It is persisted beside the section's chunks, under the same stream id, so
+    /// a restart that restores the section from the log can hand a projection
+    /// its index as well as its K/V. A transient section is never restored, so
+    /// its page is kept here alone.
+    pub(super) fn keep_index_page(
+        &mut self,
+        conversation: &Conversation,
+        section: SectionId,
+        stream: StreamId,
+        page: Vec<u8>,
+    ) {
+        if !conversation.is_section_transient(section) {
+            conversation.enqueue_index_page(stream, page.clone());
+        }
+        self.section_positional
+            .insert(stream, conversation, Arc::new(StoredPages::new(page)));
     }
 
     /// Drain [`Self::pending_section_quantize`]: re-read each section's
@@ -231,8 +241,10 @@ impl Scheduler {
         Ok(())
     }
 
-    /// Quantize the shared sections `sealed` names as their seals settle
-    /// (`docs/shared_journal_sections.md` §4.2), one batch per conversation.
+    /// Quantize the shared sections and view spots `sealed` names as their seals
+    /// settle (`docs/shared_journal_sections.md` §4.2), one batch per
+    /// conversation. A view spot is read by every character that looks there
+    /// (`docs/perception_view.md` §7), so it is held to the same rule.
     ///
     /// **A shared section is quantized at its own seal.** Nothing reads it
     /// yet — the section continuing it waits for this seal to settle — and

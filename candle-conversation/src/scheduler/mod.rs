@@ -189,7 +189,9 @@ use self::request_laps::RequestLaps;
 use self::wave_timing::WaveTiming;
 use crate::batched_sampler::{BatchedSampler, SequenceSamplingState};
 use crate::config::{DecodeHealthConfig, SamplingConfig};
-use crate::conversation::{is_shared_stream_name, slice_per_layer_sealed, Frame};
+use crate::conversation::{
+    is_shared_stream_name, is_view_spot_name, slice_per_layer_sealed, Frame,
+};
 use crate::decode_health::DecodeHealthState;
 use crate::decoded_text::{decode_text, decode_turn_text, Delimiters, TagIds};
 use crate::dry_reference::reference_flags;
@@ -1167,6 +1169,8 @@ mod tests {
     pub(super) mod section_prefix_cut;
 
     pub(super) mod staged_index_lead;
+
+    pub(super) mod transient_section_page;
 
     pub(super) mod speculation_exits;
 

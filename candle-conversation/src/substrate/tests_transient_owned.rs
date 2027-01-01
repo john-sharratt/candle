@@ -381,6 +381,45 @@ pub(super) mod tests {
         assert!(sub.is_section_transient(scratch) && !sub.is_section_transient(kept));
     }
 
+    /// **Nor are its K/V chunks gathered for the log from its hot copy**, once
+    /// its quantize has settled: only the kept section beside it is written.
+    #[test]
+    fn a_transient_sections_hot_copy_is_never_gathered_for_the_log() {
+        let mut sub = Substrate::new();
+        let (kept, scratch) = (SectionId::new(7), SectionId::new(8));
+        sub.mark_section_transient(scratch);
+        for (section, stream) in [(kept, 70), (scratch, 80)] {
+            sub.set_section_full(
+                section,
+                StreamId(stream),
+                10,
+                vec![minimal_sealed_layer()],
+                Arc::new(vec![1u32]),
+            );
+        }
+        assert_eq!(sub.pending_section_cold_count(), 1);
+        let streams: Vec<StreamId> = sub
+            .snapshot_pending_section_cold()
+            .into_iter()
+            .map(|(_, stream, _)| stream)
+            .collect();
+        assert_eq!(streams, vec![StreamId(70)]);
+    }
+
+    /// **A marked id is taken until its retirement has run**, sealed or not.
+    #[test]
+    fn a_marked_id_is_taken_until_it_is_retired() {
+        let mut sub = Substrate::new();
+        let s = SectionId::new(9);
+        assert_eq!(sub.transient_slot_tokens(s), None);
+        sub.mark_section_transient(s);
+        assert_eq!(sub.transient_slot_tokens(s), Some(Arc::new(Vec::new())));
+        install_section_hot_and_warm(&mut sub, s);
+        assert_eq!(sub.transient_slot_tokens(s), Some(Arc::new(vec![1])));
+        sub.retire_section(s);
+        assert_eq!(sub.transient_slot_tokens(s), None);
+    }
+
     /// Marked after it installed, the residence it already has is flagged.
     #[test]
     fn marking_an_installed_section_flags_its_residence() {

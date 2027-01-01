@@ -206,6 +206,18 @@ impl Substrate {
         self.transient_sections.contains(&section)
     }
 
+    /// What stands under `section`, as an id for a transient section is chosen:
+    /// the tokens of one sealed there, no tokens for one marked and not sealed,
+    /// `None` for a free id.
+    ///
+    /// One still marked counts as standing although nothing is sealed: its
+    /// last holder let go before it sealed and its retirement is queued, and a
+    /// section sealed there meanwhile would lose its mark to that retirement.
+    pub fn transient_slot_tokens(&self, section: SectionId) -> Option<Arc<Vec<u32>>> {
+        (self.section_exists(section) || self.is_section_transient(section))
+            .then(|| self.section_tokens_of(section))
+    }
+
     /// Remove a transient section: its entry, and its hot and warm KV.
     ///
     /// **Transient sections only.** A persisted section has a stream on disk

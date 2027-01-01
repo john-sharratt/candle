@@ -213,7 +213,7 @@ impl Scheduler {
         };
         let mut waiting: Option<String> = None;
         let mut sealing_any = false;
-        // The shared sections this pass seals, quantized together once it has
+        // The shared sections and view spots this pass seals, quantized together once it has
         // sealed them all (`Scheduler::quantize_shared_at_seal`), and the replies,
         // sent after that, so nothing told of a seal reads it before it settles.
         let mut shared: Vec<(Conversation, SectionId)> = Vec::new();
@@ -236,7 +236,7 @@ impl Scheduler {
             let conversation = self
                 .slot_conversations
                 .get(&s.sequence_id)
-                .filter(|_| is_shared_stream_name(&name))
+                .filter(|_| is_shared_stream_name(&name) || is_view_spot_name(&name))
                 .cloned();
             let result = own.and_then(|own| {
                 self.finalize_section_ingest(
