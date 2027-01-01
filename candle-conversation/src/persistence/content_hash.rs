@@ -355,6 +355,17 @@ pub fn view_spot_prefix(behind: ContentHash) -> ContentHash {
     h.finish()
 }
 
+/// The prefix hash a **kept** view spot is addressed under: [`view_spot_prefix`]'s
+/// chain and the `seal` it is from, in a domain of its own. Two seals of one text are
+/// two streams, so ending the one nobody reads any more never ends the other.
+pub fn kept_spot_prefix(behind: ContentHash, seal: u64) -> ContentHash {
+    let mut h = ContentHasher::new();
+    h.update(b"kept-view-spot");
+    h.update(&behind.to_bytes());
+    h.update(&seal.to_le_bytes());
+    h.finish()
+}
+
 /// Both halves of a section's address as one hash: what a section is held by
 /// when its id is chosen by what it is sealed behind as well as its tokens.
 pub fn address_hash(address: ContentAddress) -> ContentHash {
@@ -460,6 +471,11 @@ mod tests {
         raw.extend_from_slice(&behind.to_bytes());
         assert_eq!(view_spot_prefix(behind), hash_bytes(&raw));
         assert_ne!(view_spot_prefix(behind), shared_section_prefix(behind));
+
+        let mut raw: Vec<u8> = b"kept-view-spot".to_vec();
+        raw.extend_from_slice(&behind.to_bytes());
+        raw.extend_from_slice(&[7, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(kept_spot_prefix(behind, 7), hash_bytes(&raw));
 
         let address = ContentAddress {
             prefix_hash: view_spot_prefix(behind),

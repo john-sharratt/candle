@@ -10,7 +10,7 @@
 //! sections are read at all and that the stand-ins lose nothing.
 //!
 //! Ignored by default: it loads the checkpoint onto the GPU (stop the daemon
-//! first) and reads the mind checked out beside this repository.
+//! first) and reads the live mind, in the folder `NPCD_MIND` names.
 //! `cargo test --release -p npcd --lib stand_ins_scored -- --ignored --nocapture`
 
 use std::sync::Arc;
@@ -184,7 +184,7 @@ fn once_there_is_ground(
 }
 
 #[test]
-#[ignore = "loads the checkpoint on the GPU and reads the live mind checked out beside this repository"]
+#[ignore = "loads the checkpoint on the GPU and reads the live mind, whose checkout NPCD_MIND names"]
 fn stand_ins_scored_on_the_real_model() {
     let mind = live_mind();
     let mut told = authored(&mind);

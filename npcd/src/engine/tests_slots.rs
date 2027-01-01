@@ -273,14 +273,26 @@ fn live_selections(live: &Live, personalities: &[&str]) -> Vec<SelectionState> {
     out
 }
 
+/// The positions of `b`'s view slots, which the live mind declares between its act
+/// list and its close.
+fn views_tokens(b: &Builder) -> usize {
+    b.schema()
+        .system_prompt
+        .views
+        .iter()
+        .map(|v| v.blanks.len() * v.spot_tokens)
+        .sum()
+}
+
 /// **What follows the live mind's collections stands at one position**: the
-/// close of the system block, after the act list, is read at the same position
+/// close of the system block, after the act list and the view slots, is read at
+/// the same position
 /// for a bodiless mind and a body of a few lines, for a character block of a
 /// line and one of a paragraph, under every stance, length, deliberation and
 /// template the daemon sets, and on a mission or not — and it is where the
 /// creation walk lays it down.
 #[test]
-#[ignore = "reads the live mind checked out beside this repository and the model pack's tokenizer"]
+#[ignore = "reads the live mind, whose checkout NPCD_MIND names, and the model pack's tokenizer"]
 fn what_follows_the_live_minds_collections_stands_still() {
     let mind = live_mind();
     let personalities = ["zen-moon", "maker"];
@@ -311,7 +323,7 @@ fn what_follows_the_live_minds_collections_stands_still() {
     }
     let close = b.id_for_system_section("system_close").unwrap();
     let tools = b.id_for_system_collection("tools").unwrap();
-    let walked = walked_to_after(b, &r, tools);
+    let walked = walked_to_after(b, &r, tools) + views_tokens(b);
     let target = (live.layer, live.group);
     let selections = live_selections(&live, &personalities);
     let moved: Vec<usize> = selections

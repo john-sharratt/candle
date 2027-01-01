@@ -115,6 +115,9 @@ layers:
             .map(|v| (v.name.as_str(), v.blanks.len(), v.spot_tokens))
             .collect();
         assert_eq!(shape, [("missions", 2, 64), ("now", 1, 96)]);
+        assert!(b.views().iter().all(|v| !v.kept), "a slot is not kept");
+        let kept = with_items(&view("handbook", "range: { tokens: 96 }, kept: true"));
+        assert!(kept.unwrap().views()[0].kept, "unless it says so");
         let stands: Vec<(String, String, usize)> = b
             .schema()
             .system_prompt

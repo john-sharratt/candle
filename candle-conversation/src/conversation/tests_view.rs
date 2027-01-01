@@ -16,6 +16,10 @@ use crate::models::Model;
 use crate::persistence::content_hash::section_stream_id;
 use crate::projection::PlainPromptFrames;
 
+mod kept;
+
+use kept::{KeptSeals, KEPT};
+
 const YAML: &str = r#"
 system_prompt:
   items:
@@ -98,8 +102,13 @@ fn core() -> ModelCoreProperties {
 type Sealed = Arc<Mutex<Vec<String>>>;
 
 /// Seal every section it is given and retire every one it is told to, until no one is
-/// left to ask.
-fn serve(requests: Receiver<SchedulerRequest>, substrate: Conversation, sealed: Sealed) {
+/// left to ask. The kept spots are sealed as `kept` says.
+fn serve(
+    requests: Receiver<SchedulerRequest>,
+    substrate: Conversation,
+    sealed: Sealed,
+    kept: Arc<KeptSeals>,
+) {
     let mut slots = 100;
     for request in requests {
         match request {
@@ -115,6 +124,15 @@ fn serve(requests: Receiver<SchedulerRequest>, substrate: Conversation, sealed: 
                 response_tx,
                 ..
             } => {
+                if debug_name.starts_with(KEPT) {
+                    sealed.lock().unwrap().push(debug_name.clone());
+                    let (kept, substrate) = (Arc::clone(&kept), substrate.clone());
+                    thread::spawn(move || {
+                        let done = kept.seal(&substrate, section_id, &tokens, address, &debug_name);
+                        let _ = response_tx.send(done);
+                    });
+                    continue;
+                }
                 substrate.update(|s| {
                     s.set_section_full(
                         section_id,
@@ -125,15 +143,22 @@ fn serve(requests: Receiver<SchedulerRequest>, substrate: Conversation, sealed: 
                     )
                 });
                 sealed.lock().unwrap().push(debug_name);
-                let _ = response_tx.send(Ok(SealResult {
-                    block_count: 1,
-                    block_from: 0,
-                    block_to: 1,
-                    turn_token_count: tokens.len(),
-                    chunk_size: 32,
-                    turn_index: None,
-                    end_state: None,
-                }));
+                let _ = response_tx.send(Ok(one_block(tokens.len())));
+            }
+            SchedulerRequest::RestoreSection {
+                item, response_tx, ..
+            } => {
+                let tokens = Arc::new(item.tokens.to_vec());
+                substrate.update(|s| {
+                    s.set_section_full(
+                        item.section_id,
+                        item.stream_id,
+                        tokens.len(),
+                        Vec::new(),
+                        Arc::clone(&tokens),
+                    )
+                });
+                let _ = response_tx.send(Ok(1));
             }
             // The model it stands for carries no recurrent state.
             SchedulerRequest::BranchCheckpointPass { response_tx, .. } => {
@@ -149,32 +174,54 @@ fn serve(requests: Receiver<SchedulerRequest>, substrate: Conversation, sealed: 
     }
 }
 
+/// What a seal answers that took `tokens`.
+fn one_block(tokens: usize) -> SealResult {
+    SealResult {
+        block_count: 1,
+        block_from: 0,
+        block_to: 1,
+        turn_token_count: tokens,
+        chunk_size: 32,
+        turn_index: None,
+        end_state: None,
+    }
+}
+
 struct Bench {
     substrate: Conversation,
     tx: Sender<SchedulerRequest>,
     store: ViewSpots,
     sealed: Sealed,
+    kept: Arc<KeptSeals>,
 }
 
 impl Bench {
     fn new() -> Self {
-        let substrate = Conversation::new();
+        Self::on(Conversation::new())
+    }
+
+    fn on(substrate: Conversation) -> Self {
         let (tx, rx) = flume::unbounded();
-        let sealed = Sealed::default();
-        let (of, log) = (substrate.clone(), Arc::clone(&sealed));
-        thread::spawn(move || serve(rx, of, log));
+        let (sealed, kept) = (Sealed::default(), Arc::<KeptSeals>::default());
+        let (of, log, how) = (substrate.clone(), Arc::clone(&sealed), Arc::clone(&kept));
+        thread::spawn(move || serve(rx, of, log, how));
         let frames = Arc::new(Mutex::new(PlainPromptFrames::default()));
         Self {
             store: ViewSpots::new(tx.clone(), substrate.clone(), frames),
             substrate,
             tx,
             sealed,
+            kept,
         }
     }
 
     /// A conversation on [`YAML`], its blanks saying `blank`.
     fn opens(&self, blank: &str) -> crate::Result<Sequence> {
-        let mut schema = Builder::from_yaml(YAML).unwrap();
+        self.opens_on(YAML, blank)
+    }
+
+    fn opens_on(&self, yaml: &str, blank: &str) -> crate::Result<Sequence> {
+        let mut schema = Builder::from_yaml(yaml).unwrap();
         schema.read_blanks(|_| Some(blank.to_string())).unwrap();
         let layer = schema.id_for_layer("dialogue").unwrap();
         let group = schema.id_for_group("convo").unwrap();
@@ -213,7 +260,7 @@ impl Bench {
 
     /// Have `of` read `area`.
     fn show(&self, of: &mut Sequence, area: &[SlotFill]) {
-        let held = of.hold_view(&self.store, &[], area).unwrap();
+        let held = of.hold_view(&self.store, "w", &[], area).unwrap();
         of.read_view(held.settled()).unwrap();
     }
 }
@@ -341,7 +388,7 @@ fn what_does_not_fit_reads_the_blank() {
     assert_eq!(stands(&ann), at(&BLANKS));
     // A slot the prompt has not, or more spots than it has, is the caller's mistake.
     for wrong in [fill("nowhere", vec![]), fill("now", vec![None, None])] {
-        assert!(ann.hold_view(&bench.store, &[], &[wrong]).is_err());
+        assert!(ann.hold_view(&bench.store, "w", &[], &[wrong]).is_err());
     }
 }
 
@@ -360,7 +407,7 @@ fn a_view_waits_for_the_turn_to_end() {
     let bench = Bench::new();
     let mut ann = bench.conversation();
     ann.turn_in_flight = true;
-    let held = ann.hold_view(&bench.store, &[], &[]).unwrap();
+    let held = ann.hold_view(&bench.store, "w", &[], &[]).unwrap();
     assert!(ann.read_view(held.settled()).is_err());
 }
 

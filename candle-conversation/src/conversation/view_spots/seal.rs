@@ -9,11 +9,12 @@ use super::{HeldSpot, SpotSpec};
 use crate::conversation::prefix_state::{chain_of, state_after};
 use crate::conversation::sequence_sections::alloc_scratch_slot_on;
 use crate::error::ConversationError;
+use crate::persistence::content_hash::section_stream_id;
 use crate::persistence::streams::ContentAddress;
 use crate::projection::Conversation;
 use crate::scheduler::exported_state::SharedState;
 use crate::scheduler::section_heads::{HeadRead, HeadRoot};
-use crate::scheduler::SchedulerRequest;
+use crate::scheduler::{RestoreItem, SchedulerRequest};
 use crate::SectionSeal;
 
 /// A spot's seal: `None` while it is being prefilled, then how it ended.
@@ -35,6 +36,11 @@ impl SpotSeal {
         self.settled.notify_all();
     }
 
+    /// How it ended, `None` while it runs.
+    pub(super) fn outcome(&self) -> Option<Result<(), String>> {
+        self.outcome.lock().unwrap().clone()
+    }
+
     pub(super) fn wait(&self) -> Result<(), String> {
         let mut outcome = self.outcome.lock().unwrap();
         loop {
@@ -50,10 +56,12 @@ impl SpotSeal {
 pub(super) struct SealJob {
     pub scheduler_tx: Sender<SchedulerRequest>,
     pub substrate: Conversation,
-    pub spot: HeldSpot,
+    pub spot: Arc<HeldSpot>,
     pub debug_name: String,
     pub address: ContentAddress,
     pub spec: SpotSpec,
+    /// Whether it is in the log under `address` already, and is read from there.
+    pub restore: bool,
 }
 
 impl SealJob {
@@ -73,8 +81,47 @@ impl SealJob {
     }
 
     fn seal(&self) -> crate::Result<()> {
-        let start = state_after(&self.scheduler_tx, &self.substrate, &self.spec.recurrence)?;
-        let knot_state = start.clone();
+        let state = state_after(&self.scheduler_tx, &self.substrate, &self.spec.recurrence)?;
+        if self.restore {
+            self.read_back()?;
+        } else {
+            self.prefill(state.clone())?;
+        }
+        // Before its readers hear of it: their turns find the knot there.
+        if let Some(tokens) = self.spec.knot {
+            self.scheduler_tx
+                .send(SchedulerRequest::SetViewKnot {
+                    conversation: self.substrate.clone(),
+                    section: self.spot.section(),
+                    root: Arc::new(self.knot_root(state)),
+                    tokens,
+                })
+                .map_err(|_| ConversationError::SchedulerGone)?;
+        }
+        Ok(())
+    }
+
+    /// Have the spot back from the log.
+    fn read_back(&self) -> crate::Result<()> {
+        let (tx, rx) = flume::bounded(1);
+        self.scheduler_tx
+            .send(SchedulerRequest::RestoreSection {
+                conversation: self.substrate.clone(),
+                item: RestoreItem::read(
+                    &self.substrate,
+                    self.spot.section(),
+                    section_stream_id(self.address),
+                    self.spec.tokens.clone(),
+                ),
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)??;
+        self.substrate.record_section_loads(1, 0);
+        Ok(())
+    }
+
+    fn prefill(&self, start: Option<SharedState>) -> crate::Result<()> {
         let slot = alloc_scratch_slot_on(&self.scheduler_tx, &self.substrate)?;
         let (tx, rx) = flume::bounded(1);
         let sent = self
@@ -98,19 +145,7 @@ impl SealJob {
         let _ = self
             .scheduler_tx
             .send(SchedulerRequest::FreeSequence { sequence_id: slot });
-        sealed?;
-        // Before its readers hear of it: their turns find the knot there.
-        if let Some(tokens) = self.spec.knot {
-            self.scheduler_tx
-                .send(SchedulerRequest::SetViewKnot {
-                    conversation: self.substrate.clone(),
-                    section: self.spot.section(),
-                    root: Arc::new(self.knot_root(knot_state)),
-                    tokens,
-                })
-                .map_err(|_| ConversationError::SchedulerGone)?;
-        }
-        Ok(())
+        sealed.map(|_| ())
     }
 
     /// What the knots of the spot's slot are read behind: what each spot is sealed

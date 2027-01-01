@@ -26,6 +26,9 @@ pub struct ViewSlot {
     pub blanks: Vec<SectionId>,
     /// The positions each spot takes, whatever it holds.
     pub spot_tokens: usize,
+    /// Whether what last filled it is kept: written to the log, read by everybody of one
+    /// scope until what replaces it is sealed, and waited for by no turn.
+    pub kept: bool,
 }
 
 impl SystemPromptSchema {

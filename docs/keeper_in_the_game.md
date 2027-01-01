@@ -104,6 +104,19 @@ decides who to fight, where, with what, and when to leave; the game's engine mov
 in just before each decision and the character points where it likes: at its avatar, its tower or a place
 ([`perception_view.md`](perception_view.md)). News says that something happened, and the view how it stands.
 
+**How it works it reads in a handbook, which its world gives it.** What programs there are, how to look round, how
+several run beside each other, what to do when one ends: that changes as the programs do, so it lives beside them
+and not in the mind. It is the slot `handbook`, ahead of the ground, whole in every prompt and never chosen by a
+score, a chapter a spot under its own knot:
+
+- **An edit is live at each character's next turn** once it is sealed. Nothing restarts, no conversation is lost,
+  and only the chapters that changed are computed. One sealed copy serves everybody in the world.
+- **Nobody waits for it, and no edit can take it away.** Until the new text is sealed, and for good when it does not
+  fit, the old one is read; also after a restart, before the world has been asked (`perception_view.md` §7).
+- **The personality keeps who it is,** and in `acting` the few lines on how it works that hold in any world. What
+  both say is read twice. A world that gives no handbook leaves the slot its blank, and its characters have their
+  `acting` as ever.
+
 ## 5. What it works towards
 
 | | Is | Ends |

@@ -346,6 +346,21 @@ impl Substrate {
         found
     }
 
+    /// Release a kept view spot, which its last reader has let go of: end its stream,
+    /// which no other section shares, and drop its entry with its K/V. Returns what
+    /// [`Self::release_owned_section`] does.
+    pub fn release_kept_spot(
+        &mut self,
+        section: SectionId,
+    ) -> Option<(StreamId, Option<SectionGeneration>)> {
+        self.drop_owned_entry(section)
+    }
+
+    /// The live section streams declared under a name that starts with `prefix`.
+    pub fn section_streams_under(&self, prefix: &str) -> Vec<StreamId> {
+        self.streams.sections_named_under(prefix)
+    }
+
     /// End `section`'s stream and remove its entry; the stream, if it sealed,
     /// with the generation ended.
     ///

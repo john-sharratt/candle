@@ -22,7 +22,8 @@
 //! - `sequence_state`: live state, observables and between-turn settings.
 //! - `turn_submitter`: turn grid layout and submission to the scheduler.
 //! - `view_area`, `view_spots`: what a conversation reads in its prompt's view
-//!   slots, and the sections that say it, one for everyone who reads the same.
+//!   slots, and the sections that say it, one for everyone who reads the same; and
+//!   what stands in the slots that are kept.
 //! - `window_slices`: key-value window cuts and oversized-probe caps.
 //! - `tests_fork`: fork and branch-swap predicates.
 //! - `tests_turn_assembly`: probe and glue framing per dialect.

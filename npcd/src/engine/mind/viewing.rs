@@ -20,7 +20,8 @@ impl Minds {
     }
 
     /// Have `sequence` read `seen` from its next decode on, and with `None`, a world
-    /// that fills nothing, the blanks. Waits for what is new to be sealed.
+    /// that fills nothing, the blanks. Waits for what is new to be sealed; but not in a
+    /// slot that is kept, which reads what its world had there before until then.
     ///
     /// A turn is taken all the same when this fails: the character then reads what it
     /// read before.
@@ -33,10 +34,17 @@ impl Minds {
         if sequence.view_slots().is_empty() {
             return;
         }
+        let kept = |slot: &str| {
+            let mut slots = sequence.view_slots().iter();
+            slots.any(|s| s.kept && s.name == slot)
+        };
+        let fits = |slot: &str, says: &SpotText| sequence.view_fits(slot, says);
         let area: Vec<SlotFill> = seen
-            .map(|seen| fills(seen, persona, |slot, says| sequence.view_fits(slot, says)))
+            .map(|seen| fills(seen, persona, kept, fits))
             .unwrap_or_default();
-        let held = sequence.hold_view(self.engine.view_spots(), &self.stand_ins(), &area);
+        let world = seen.map_or("", |seen| seen.world.as_str());
+        let store = self.engine.view_spots();
+        let held = sequence.hold_view(store, world, &self.stand_ins(), &area);
         let read = match held {
             // The wait for the seals is a thread's.
             Ok(held) => match tokio::task::spawn_blocking(move || held.settled()).await {
@@ -53,10 +61,12 @@ impl Minds {
 
 /// `seen` as the prompt's slots take it: each text ending in one blank line, as the
 /// prompt's other sections do, with what `persona` remembers of those in it under it
-/// while `fits` says the slot has room.
+/// while `fits` says the slot has room. A slot that is `kept` is one text for everybody,
+/// and says nothing of `persona`'s own.
 fn fills(
     seen: &Seen,
     persona: &Persona<'_>,
+    kept: impl Fn(&str) -> bool,
     fits: impl Fn(&str, &SpotText) -> bool,
 ) -> Vec<SlotFill> {
     seen.slots
@@ -71,6 +81,9 @@ fn fills(
                             knot: spot.knot.clone(),
                             text: format!("{}\n\n", text.trim_end()),
                         };
+                        if kept(slot) {
+                            return says(&spot.text);
+                        }
                         let lines = remembered::of(persona, &spot.names);
                         says(&remembered::under(&spot.text, &lines, |t| {
                             fits(slot, &says(t))
@@ -130,20 +143,27 @@ mod tests {
             ..OwnedPersona::default()
         };
         let persona = owned.as_persona();
-        let plain = fills(&seen(&[]), &persona, |_, _| true);
+        let fills = |seen: &Seen, fits: &dyn Fn(&str, &SpotText) -> bool| {
+            super::fills(seen, &persona, |slot| slot == "handbook", fits)
+        };
+        let plain = fills(&seen(&[]), &|_, _| true);
         assert!(plain[0].spots[0].is_none());
         assert_eq!(text(&plain), "the gate is open\n\n");
         let knot = plain[0].spots[1].as_ref().unwrap().knot.as_deref();
         assert_eq!(knot, Some("map 3"));
-        let told = fills(&seen(&["Kestrel"]), &persona, |slot, says| {
+        let told = fills(&seen(&["Kestrel"]), &|slot, says| {
             slot == "ground" && says.text.ends_with("\n\n")
         });
         assert_eq!(
             text(&told),
             "the gate is open\n\nWhat you remember of them:\n- Kestrel: you do not trust them\n\n"
         );
-        let full = fills(&seen(&["Kestrel"]), &persona, |_, _| false);
+        let full = fills(&seen(&["Kestrel"]), &|_, _| false);
         assert_eq!(text(&full), "the gate is open\n\n");
+        // What is everybody's holds nothing of one's own.
+        let mut shared = seen(&["Kestrel"]);
+        shared.slots[0].0 = "handbook".into();
+        assert_eq!(text(&fills(&shared, &|_, _| true)), "the gate is open\n\n");
     }
 
     /// **What is old is said, and what is not is left alone.**

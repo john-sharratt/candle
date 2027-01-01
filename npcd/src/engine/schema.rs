@@ -540,6 +540,7 @@ fn boundary_faults(builder: &Builder) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::tests_slot_sizes::live_mind;
     use std::path::Path;
 
     #[test]
@@ -811,9 +812,9 @@ mod tests {
     /// nothing: without a band it had no gate at all, and every turn took its two
     /// loudest guides whatever it was about.
     #[test]
-    #[ignore = "reads the live mind checked out beside this repository"]
+    #[ignore = "reads the live mind, whose checkout NPCD_MIND names"]
     fn the_live_minds_guides_take_none_a_turn_is_not_about() {
-        let mind = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mind");
+        let mind = live_mind();
         let p = build(Some(&MindFiles::folder(&mind)), "moon").expect("the live mind parses");
         let methods = p
             .builder

@@ -316,6 +316,35 @@ impl Conversation {
         Ok(stale.len())
     }
 
+    /// Release a kept view spot and end its stream on disk, so a restart does not
+    /// restore it — see [`crate::substrate::Substrate::release_kept_spot`].
+    pub fn release_kept_spot(&self, section: SectionId) -> candle::Result<()> {
+        let stream = self.update(|s| s.release_kept_spot(section));
+        self.write_owned_tombstones(stream)
+    }
+
+    /// End every live section stream this member declared under a name that starts with
+    /// `prefix`, except `keep`: what a process that stopped short had yet to release.
+    pub fn end_section_streams_under(
+        &self,
+        prefix: &str,
+        keep: &[StreamId],
+    ) -> candle::Result<()> {
+        let stale: Vec<StreamId> = {
+            let s = self.read();
+            let own = |stream: &StreamId| {
+                let generation = s.section_generation(*stream);
+                generation.is_some_and(|g| g.writer == self.node())
+            };
+            let live = s.section_streams_under(prefix).into_iter();
+            live.filter(|s| !keep.contains(s) && own(s)).collect()
+        };
+        for stream in stale {
+            self.tombstone_section(stream, Some("view spot replaced"))?;
+        }
+        Ok(())
+    }
+
     pub(super) fn write_owned_tombstones(
         &self,
         streams: impl IntoIterator<Item = (StreamId, Option<SectionGeneration>)>,

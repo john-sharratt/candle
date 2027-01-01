@@ -50,9 +50,20 @@ const NEVER_FILLED: &[&str] = &["mood", "task"];
 /// loader installs at most a stand-in for. Their ranges bound them at run time.
 const LIVED: &[&str] = &["identity", "mission", "journal", "channels", "catchup"];
 
-/// The mind checked out beside this repository.
+/// The folder the live mind is checked out in: the one `NPCD_MIND` names, or `mind`
+/// beside this repository. The daemon reads its mind from the substrate, so no setting of
+/// its own names one.
 pub(super) fn live_mind() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mind")
+    let named = std::env::var_os("NPCD_MIND").map(PathBuf::from);
+    let mind =
+        named.unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../mind"));
+    assert!(
+        mind.join("projection.yaml").is_file(),
+        "no mind is checked out at {}: set NPCD_MIND to the folder that holds its \
+         projection.yaml",
+        mind.display()
+    );
+    mind
 }
 
 /// How many tokens the model npcd runs reads `text` as, from the tokenizer in
@@ -218,7 +229,7 @@ fn node_tokens(n: &TreeNode, tokens: &impl Fn(&str) -> usize) -> usize {
 /// section and tree node whose text can change, its text against its
 /// `min_tokens`. Prints what each takes, so a margin can be read off it.
 #[test]
-#[ignore = "reads the live mind checked out beside this repository and the model pack's tokenizer"]
+#[ignore = "reads the live mind, whose checkout NPCD_MIND names, and the model pack's tokenizer"]
 fn the_live_minds_items_fit_their_slots() {
     let tokens = token_counter();
     let mind = live_mind();

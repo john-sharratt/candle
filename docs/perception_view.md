@@ -27,7 +27,7 @@ them through a callback.
 | How the ground is cut | Blocks of 64 × 64 tiles, the game's own map block, four at a time |
 | The knot | One a block, one line: where the block lies. No prose |
 | The seams between blocks | Lived with for now |
-| Where it all lives | In VRAM, while a character reads it. Never in the redo log, never in the gallery |
+| Where it all lives | In VRAM, while a character reads it. Never in the redo log, never in the gallery. Only a slot that is kept is in the log (§7) |
 | What fills a spot with nothing in it | A blank one that the mind declares, so that every character starts from one and the same prompt |
 
 ## 2. The perception area
@@ -38,11 +38,19 @@ It is laid out from what seldom changes to what always does:
 |---|---|---|---|
 | `missions`, eight spots | What the character has set itself, each under its own knot (`keeper_in_the_game.md` §5). It stands where the prompt's mission section is, above the tools | when a step is done | no |
 | `programs`, eight spots | The files of its own, its alliance's and its House's that it has open, each under its own knot (`world_workspace.md` §2.2) | when one is edited, opened or ends | by those with the same file |
+| `handbook`, twelve spots, kept | How one works in this world, a chapter a spot (`keeper_in_the_game.md` §4) | when somebody edits it | by everybody in the world |
 | `ground`, four spots | The land and what is built on it (§3) | when the view crosses into another block | by all who look there |
 | `tower` | What its tower does and lacks (§4) | every few minutes | no |
 | `now` | Itself, what needs it, who is near, what has changed (§4) | nearly every turn | no |
 
 ```yaml
+- kind: view
+  name: handbook
+  from: http://local/perceive
+  spots: 12
+  blank: views/blank_handbook.md
+  range: { tokens: 12288 }     # 1,024 a spot
+  kept: true                   # §7
 - kind: view
   name: ground
   from: http://local/perceive
@@ -260,6 +268,30 @@ nothing written to disk, and the id withheld until the substrate has let go.
 - **Held in VRAM.** A spot is not moved to RAM while it has a holder.
 - **What is said stays said.** A turn of the conversation was computed over the view of its moment and is
   not computed again when the view changes. So what a character answered stays true to what it saw.
+
+### A slot that is kept
+
+`kept: true` is for a text that is everybody's and seldom changes, and that nobody should be without. What stands in
+it is what was sealed last, and the turn reads that (`view_spots/standing.rs`):
+
+| Event | What happens |
+|---|---|
+| The world gives another text | The spots that changed are prefilled in the background, and the others are taken as they are. Every turn until then reads the text before it |
+| All of it is sealed | It stands, and each reader has it from its next turn. An old spot goes with the last who reads it |
+| A spot of it does not fit, is empty or says what another says | All of it is left out, which is an error in the log, once. It is not tried again until the text is another |
+| Its seal fails | The same, and it is tried again after a minute |
+| The world gives nothing for the slot, or is away | What stands is read on |
+| npcd starts | What stood is read back from the log with the first turn that wants it, which waits for that and for no prefill. Today's text then comes as an edit does |
+| There is none yet | The blank is read until the first is sealed |
+
+- **It is one for each world,** not for each character: npcd adds nothing to it that a character remembers, and the
+  world must answer everybody in it with the same text.
+- **It is in the log,** its spots as sections and what stands as a keyed object, `view_stands/<node>/<world>/<slot>`.
+  Each member of a cluster seals and keeps a copy of its own. What is replaced leaves the log; what a process
+  that was killed left behind goes at the next start.
+- **A change to the prompt before it does not seal it again.** It is read as it was sealed until its own text
+  changes, as the files of the knowledge base are (`placed_section_layout.md` §3.5g).
+- **One text is sealed at a time.** An edit made while another is being sealed follows it.
 
 ## 8. What could be wrong
 

@@ -737,6 +737,7 @@ fn add(builder: &mut Builder, collection: &str, id: &str, content: &str) -> anyh
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::tests_slot_sizes::live_mind;
     use candle_conversation::models::Dialect;
 
     fn installed() -> Installed {
@@ -846,15 +847,12 @@ mod tests {
 
     /// **The live mind's schema carries the three frame collections, each with
     /// its generic member**, and takes a personality's own voice and acting
-    /// beside them — read from the mind checked out beside this repository.
+    /// beside them.
     #[test]
-    #[ignore = "reads the live mind checked out beside this repository"]
+    #[ignore = "reads the live mind, whose checkout NPCD_MIND names"]
     fn the_live_minds_schema_installs_its_frames() {
-        let yaml = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../mind/projection.yaml"
-        ))
-        .expect("the mind is checked out beside candle");
+        let yaml = std::fs::read_to_string(live_mind().join("projection.yaml"))
+            .expect("the mind has a schema");
         let mut b = Builder::from_yaml_with_vars_and_dialect(&yaml, &[], Some(&Dialect::chat_ml()))
             .expect("the mind's schema parses");
         let authored = Authored {

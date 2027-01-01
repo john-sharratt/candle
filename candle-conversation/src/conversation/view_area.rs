@@ -6,17 +6,23 @@
 //! ([`HeldView::settled`]), [`Sequence::read_view`] has the conversation read them in
 //! the blanks' places from its next turn on. A spot nothing fills reads its blank. What
 //! stays as it was is held on and not prefilled, and what is swapped out is let go of.
+//! A slot that is kept reads what was sealed for it last, and its new text from the turn
+//! after that is sealed ([`ViewSpots::stand`]).
 //!
 //! The three are apart because only the middle one waits, and it borrows nothing of the
 //! conversation.
 
 use std::sync::Arc;
 
-use super::view_spots::{HeldSpot, SpotSpec};
+use super::view_spots::{HeldSpot, Seals, SpotSpec};
 use super::{Sequence, ViewSpots};
 use crate::error::ConversationError;
+use crate::files::KNOWLEDGE_BAND;
+use crate::persistence::content_hash::{hash_tokens, section_stream_id};
+use crate::persistence::streams::ContentAddress;
 use crate::projection::{
-    prefix_before_section, Builder, PrefixItem, SectionId, ViewSlot, MEMBER_KV_LEVEL,
+    prefix_before_section, Builder, DecodePriority, PrefixItem, SectionId, ViewSlot,
+    MEMBER_KV_LEVEL,
 };
 use crate::token_buffer::TokenBuffer;
 
@@ -150,6 +156,52 @@ fn spot_tokens(
     Ok((TokenBuffer::from(ids), knot))
 }
 
+/// A slot that is kept, as the conversation `of` seals its spots: at the knowledge
+/// base's band, as nobody waits for them.
+struct KeptSlot<'a> {
+    of: &'a Sequence,
+    store: &'a ViewSpots,
+    slot: &'a ViewSlot,
+    standing: &'a [SectionId],
+}
+
+impl Seals for KeptSlot<'_> {
+    fn check(&self, at: usize, says: &SpotText) -> Result<(), String> {
+        let (tokens, _) =
+            spot_tokens(&self.of.literal_tokenizer, says).map_err(|e| e.to_string())?;
+        let (spots, most) = (self.slot.blanks.len(), self.slot.spot_tokens);
+        if at >= spots {
+            return Err(format!("the slot has {spots} spots"));
+        }
+        if tokens.len() > most {
+            return Err(format!("{} tokens do not fit {most}", tokens.len()));
+        }
+        Ok(())
+    }
+
+    fn seal(
+        &self,
+        name: String,
+        says: &SpotText,
+        sealed: Option<ContentAddress>,
+    ) -> crate::Result<(Arc<HeldSpot>, ContentAddress)> {
+        let spec = self
+            .of
+            .spot_spec(self.slot, &name, says, self.standing, KNOWLEDGE_BAND)?;
+        if let Some(address) = sealed {
+            let substrate = &self.of.substrate;
+            if hash_tokens(&spec.tokens) != address.section_hash
+                || !substrate.section_stream_is_persisted(section_stream_id(address))
+            {
+                return Err(ConversationError::Other(
+                    "the log does not hold it as it was recorded".into(),
+                ));
+            }
+        }
+        self.store.keep(spec, sealed)
+    }
+}
+
 impl Sequence {
     /// The view slots of this conversation's prompt, in the order they stand.
     pub fn view_slots(&self) -> &[ViewSlot] {
@@ -175,9 +227,13 @@ impl Sequence {
     ///
     /// A spot whose text does not fit it reads its blank, which is an error in the log:
     /// what follows a slot stands where it stands.
+    ///
+    /// A slot that is kept reads what stands in it for `scope`, those who share its text
+    /// ([`ViewSpots::stand`]).
     pub fn hold_view(
         &self,
         store: &ViewSpots,
+        scope: &str,
         standing: &[String],
         area: &[SlotFill],
     ) -> crate::Result<HeldView> {
@@ -208,6 +264,25 @@ impl Sequence {
                     slot.blanks.len(),
                     fill.spots.len()
                 )));
+            }
+            if slot.kept {
+                let seals = KeptSlot {
+                    of: self,
+                    store,
+                    slot,
+                    standing: &standing,
+                };
+                let stands = store.stand(scope, &slot.name, &fill.spots, &seals);
+                let stands = slot.blanks.iter().zip(stands).enumerate();
+                held.filled.extend(stands.filter_map(|(at, (&blank, stands))| {
+                    stands.map(|(says, spot)| Filled {
+                        blank,
+                        name: format!("{}/{at}", slot.name),
+                        says,
+                        spot,
+                    })
+                }));
+                continue;
             }
             for (at, (&blank, says)) in slot.blanks.iter().zip(&fill.spots).enumerate() {
                 let Some(says) = says else { continue };
@@ -244,6 +319,18 @@ impl Sequence {
         says: &SpotText,
         standing: &[SectionId],
     ) -> crate::Result<HeldSpot> {
+        store.hold(self.spot_spec(slot, name, says, standing, self.band())?)
+    }
+
+    /// `says` as it is sealed for a spot of `slot`, at `band`.
+    fn spot_spec(
+        &self,
+        slot: &ViewSlot,
+        name: &str,
+        says: &SpotText,
+        standing: &[SectionId],
+        band: DecodePriority,
+    ) -> crate::Result<SpotSpec> {
         let (tokens, knot) = spot_tokens(&self.literal_tokenizer, says)?;
         if tokens.len() > slot.spot_tokens {
             return Err(ConversationError::Other(format!(
@@ -253,7 +340,7 @@ impl Sequence {
             )));
         }
         let prompt = &self.base_projection.schema().system_prompt;
-        store.hold(SpotSpec {
+        Ok(SpotSpec {
             name: name.to_string(),
             tokens,
             behind: self.before_slot(slot, standing)?,
@@ -261,7 +348,7 @@ impl Sequence {
             recurrence: prompt
                 .recurrent(self.before_slot(slot, &[])?, |s| self.section_tokens(s)),
             level: MEMBER_KV_LEVEL,
-            band: self.band(),
+            band,
             knot: (knot > 0).then_some(knot),
         })
     }

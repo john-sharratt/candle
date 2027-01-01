@@ -71,6 +71,8 @@ impl From<&ViewSlot> for Slot {
 /// What stands before a character now.
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
+    /// The world it was asked of: what it keeps in a slot is for everybody in it.
+    pub world: String,
     /// Each slot by name, and what its spots hold.
     pub slots: Vec<(String, Vec<Option<Spot>>)>,
     /// What the character is told of how old it is, when its world did not answer.
@@ -282,6 +284,7 @@ impl Views {
             staleness(oldest.map(|at| at.elapsed()))
         });
         let seen = Seen {
+            world: world.to_string(),
             slots: slots
                 .iter()
                 .map(|s| (s.name.clone(), now.spots(s).to_vec()))

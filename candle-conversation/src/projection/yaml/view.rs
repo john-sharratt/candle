@@ -13,6 +13,8 @@ use super::*;
 ///   blank: views/blank_ground.md
 ///   range: { tokens: 16384 }
 /// ```
+///
+/// `kept: true` keeps what last filled it until what replaces it is sealed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct YamlView {
@@ -24,6 +26,8 @@ pub(super) struct YamlView {
     /// The file whose text every spot holds while nothing fills it.
     pub(super) blank: String,
     pub(super) range: YamlViewRange,
+    #[serde(default)]
+    pub(super) kept: bool,
 }
 
 /// The positions a slot always takes, its spots an equal part each.
@@ -104,6 +108,7 @@ pub(super) fn build_view(
         blank: view.blank.clone(),
         blanks,
         spot_tokens,
+        kept: view.kept,
     });
     Ok(())
 }
