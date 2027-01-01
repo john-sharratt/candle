@@ -219,6 +219,7 @@ pub(super) fn build_system_prompt(
     let lid = LayerId::system_prompt();
     let owner = "system_prompt";
     let mut items: Vec<SystemPromptItem> = Vec::new();
+    let mut views = Vec::new();
     let mut section_names: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut collection_names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
@@ -510,12 +511,23 @@ pub(super) fn build_system_prompt(
                     &collections,
                 )?);
             }
+            YamlSystemPromptItem::View(view) => build_view(
+                owner,
+                lid,
+                view,
+                section_alloc,
+                maps,
+                &mut section_names,
+                &mut items,
+                &mut views,
+            )?,
         }
     }
 
     let mut sp = SystemPromptSchema {
         items,
         pins: PinSet::default(),
+        views,
     };
     sp.pins = PinSet::resolve(&pinned_names(&raw_sp.items), raw_sp.pin_tokens, &sp)
         .map_err(ConstructionError::InvalidPins)?;

@@ -99,6 +99,7 @@ impl SchedulerRequest {
             | Self::FirstFilesChosen { .. }
             | Self::BranchCheckpointPass { .. }
             | Self::SetHeadRoot { .. }
+            | Self::SetViewKnot { .. }
             | Self::RestoreSection { .. }
             | Self::RestoreSections { .. }
             | Self::RetireSections { .. }
@@ -129,6 +130,7 @@ impl SchedulerRequest {
             | Self::NewEphemeralSequence { conversation, .. }
             | Self::ResumeSequence { conversation, .. }
             | Self::SetHeadRoot { conversation, .. }
+            | Self::SetViewKnot { conversation, .. }
             | Self::RestoreSection { conversation, .. }
             | Self::RestoreSections { conversation, .. }
             | Self::RetireSections { conversation, .. }

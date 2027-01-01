@@ -127,6 +127,7 @@ impl Sequence {
         let mut state = self.ask_state.lock().unwrap();
         state.projection = Arc::clone(&self.projection);
         state.selection = self.selection.clone();
+        state.view = self.view.clone();
     }
 
     /// A handle that can put a question to this conversation without borrowing it.

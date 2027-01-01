@@ -322,6 +322,14 @@ impl Sequence {
             .unwrap_or(MEMBER_KV_LEVEL)
     }
 
+    /// The recurrent state at the end of `prompt`, a run of this conversation's
+    /// prompt ([`crate::projection::SystemPromptSchema::recurrent`]).
+    fn state_after_prompt(&self, prompt: &[PrefixItem]) -> crate::Result<Option<SharedState>> {
+        let system = &self.base_projection.schema().system_prompt;
+        let run = system.recurrent(prompt.iter().copied(), |s| self.section_tokens(s));
+        state_after(&self.scheduler_tx, &self.substrate, &run)
+    }
+
     /// Have the sections `collection`'s range places read behind the prompt its
     /// members are sealed behind: from here on each is placed with its head,
     /// as much of it as `read` says, computed there
@@ -333,7 +341,7 @@ impl Sequence {
         only: Option<TimelineId>,
     ) -> crate::Result<()> {
         let behind = self.members_prefix(collection)?;
-        let state = state_after(&self.scheduler_tx, &self.substrate, &behind.prefix)?;
+        let state = self.state_after_prompt(&behind.prefix)?;
         let key = chain_on(&self.substrate, ContentChain::new(), &behind.prefix)
             .prefix()
             .lo
@@ -502,7 +510,7 @@ impl Sequence {
             None => {
                 // The prompt's state, kept once for the collection, run on over
                 // the hole, the lead and the earlier members.
-                let at_prompt = state_after(&self.scheduler_tx, &self.substrate, &prefix.prefix)?;
+                let at_prompt = self.state_after_prompt(&prefix.prefix)?;
                 continue_state(
                     &self.scheduler_tx,
                     &self.substrate,

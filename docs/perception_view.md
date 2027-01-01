@@ -87,7 +87,8 @@ a reserved range it does not. A world that fills nothing keeps its `situation`.
 - **A fight redraws nothing.** A gate that is down is told in `now`. A block is drawn again when the map
   itself is edited, and then has another hash.
 - **Each block is sealed under its own knot.** When one of the four changes, the four knots are computed
-  again in one run: four lines and no body (`unbounded_agents.md` §6.5).
+  again in one run: four lines and no body (`unbounded_agents.md` §6.5). Each knot is read in whole chunks of
+  32 tokens, so four short lines are 128 tokens. The knots of other slots are not read again.
 
 ## 4. The words
 
@@ -209,15 +210,22 @@ whether the text must be sent, and is never trusted as the key.
 | A character swaps it out, rests or leaves | One holder less |
 | The last holder goes | It is retired, and its VRAM is free |
 
-**A transient frame does this already** (`PlainPromptFrames::acquire` and `release`,
-`candle-conversation/src/projection/plain_prompt.rs`): an id from a hash of the tokens, holders counted,
-nothing written to disk, and the id withheld until the substrate has let go. The view's spots use that code.
+**A spot is a transient section** (`ViewSpots`, `candle-conversation/src/conversation/view_spots/`, over
+`PlainPromptFrames`, `projection/plain_prompt.rs`): an id from a hash of its address, holders counted,
+nothing written to disk, and the id withheld until the substrate has let go.
 
 - **This is no second kind of substrate.** A conversation stays persisted. A spot is the world's to keep and
   can be had from it again.
 - **Sealed behind nobody.** A block sealed behind one character's identity could be read by no other. Each
-  is sealed behind the stand-ins that a journal is sealed behind (`placed_section_layout.md` §3.5j), and
-  behind blanks in the spots before it. `tower` and `now` are sealed the same way.
+  is sealed behind the prompt before its slot, with the stand-ins in it that a journal is sealed behind
+  (`placed_section_layout.md` §3.5j) and blanks in the slots before. `tower` and `now` are sealed the same way.
+- **Which spot of a slot it stands in is no part of its key.** Keys are rotated where a section is placed
+  (`placed_section_layout.md` §3.1b), so a text that moves to another spot of its slot is not sealed again.
+  The slot's knots are read again, in their new order.
+- **Its knot is.** A text under a new knot is sealed anew, so a knot holds only what changes with its text.
+- **One text stands once in a slot.** Said twice, the second spot reads its blank.
+- **What does not fit its spot reads its blank,** and the log says so. The world cuts its text to the spot, the
+  knot's line counted.
 - **Held in VRAM.** A spot is not moved to RAM while it has a holder.
 - **What is said stays said.** A turn of the conversation was computed over the view of its moment and is
   not computed again when the view changes. So what a character answered stays true to what it saw.

@@ -20,6 +20,8 @@
 //! - [`runs`]: the runs kept, for the next section to be read on from;
 //! - [`build`]: which run reads what;
 //! - [`prefill`]: the prefill that makes the heads;
+//! - [`knots`]: the first lines of a view slot's spots, read together
+//!   (`docs/perception_view.md` §3);
 //! - [`ride`]: the waves that read them;
 //! - [`settle`]: twigs read after the range has opened, and a run lost made again;
 //! - [`spans`]: which of a section's tokens are read live;
@@ -28,6 +30,7 @@
 pub(super) mod build;
 pub(super) mod chain;
 pub(super) mod overlay;
+mod knots;
 mod prefill;
 mod ride;
 pub(super) mod runs;
@@ -41,6 +44,7 @@ use std::time::Duration;
 pub use build::HeadRead;
 pub(crate) use build::HeadRoot;
 pub(super) use chain::headed_stamp;
+pub(super) use knots::ViewKnots;
 pub(super) use runs::HeadRuns;
 use runs::IDLE_RUNS;
 pub use spans::{AnchorRead, TwigPart, Twigs};

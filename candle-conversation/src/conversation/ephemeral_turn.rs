@@ -86,19 +86,23 @@ impl UnsealedAsker {
             .recv_async()
             .await
             .map_err(|_| ConversationError::SchedulerGone)??;
-        let _free = FreeOnDrop {
+        let free = FreeOnDrop {
             tx: self.submitter.scheduler_tx.clone(),
             slot,
         };
 
-        let handle = {
-            let projection = {
-                let state = self.state.lock().unwrap();
-                match scope {
-                    AskScope::Whole => Arc::clone(&state.projection),
-                    AskScope::Conversation => Arc::new(state.projection.focused()),
-                }
+        // The view's spots are held with the projection that names them, until the
+        // slot that reads them is freed: the conversation may be given another view
+        // while the question decodes.
+        let (projection, view) = {
+            let state = self.state.lock().unwrap();
+            let projection = match scope {
+                AskScope::Whole => Arc::clone(&state.projection),
+                AskScope::Conversation => Arc::new(state.projection.focused()),
             };
+            (projection, state.view.clone())
+        };
+        let handle = {
             // The fork borrows the live slot's K/V, so there is no empty slot
             // for a frame to seed.
             let inputs = ProjectionInputs {
@@ -111,7 +115,10 @@ impl UnsealedAsker {
                 .submit_turn_on(slot, inputs, &message, question.to_string(), options, None)?
                 .0
         };
-        handle.wait_async().await
+        let answered = handle.wait_async().await;
+        drop(free);
+        drop(view);
+        answered
     }
 }
 

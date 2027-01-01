@@ -27,11 +27,13 @@ use super::super::decode::is_step_refusal;
 use super::super::prefill::is_background;
 use super::super::*;
 use super::build::{Placed, Unmade};
+use super::chain::HeadKey;
+use super::knots::Knotted;
 use super::prefill::{Boarded, Lane};
 use super::runs::Run;
 use super::settle::GROUP;
 use super::store::{PlacedHeads, UNPLACED_BYTES};
-use super::times::ReadPart;
+use super::times::{ReadPart, ReadTimes};
 use super::IDLE_RUNS;
 
 /// The questions whose heads are read at once: each holds a run, and a recurrent store
@@ -68,6 +70,9 @@ pub(super) struct HeadJob {
     /// It settles a range already read (`settle`), on a run of its own: how many of its
     /// sections the slot has the new heads of.
     settles: Option<usize>,
+    /// It reads the knots of a view slot's spots (`knots`), on a run of its own that is
+    /// let go of after: the heads that makes.
+    knots: Option<Vec<HeadKey>>,
 }
 
 impl HeadJob {
@@ -79,7 +84,57 @@ impl HeadJob {
             asked: Instant::now(),
             refused: 0,
             settles: None,
+            knots: None,
         }
+    }
+
+    /// The job that reads `knots` for `slot` on `run`.
+    pub(super) fn of_knots(
+        slot: SequenceId,
+        conversation: &Conversation,
+        run: Run,
+        knots: &Knotted,
+    ) -> Self {
+        let lane = Lane {
+            run,
+            conversation: conversation.clone(),
+            read_as: knots.root.read,
+            sections: knots.spots.clone(),
+            heads: PlacedHeads::default(),
+            read: 0,
+            trunk: None,
+            times: ReadTimes::default(),
+        };
+        Self {
+            knots: Some(knots.keys.clone()),
+            ..Self::new(slot, lane)
+        }
+    }
+
+    /// Whether it is `slot`'s.
+    pub(super) fn is_of(&self, slot: SequenceId) -> bool {
+        self.slot == slot
+    }
+
+    /// Whether it reads `knots`, as they are.
+    pub(super) fn reads(&self, knots: &Knotted) -> bool {
+        self.knots.as_ref() == Some(&knots.keys)
+    }
+
+    /// Whether it reads section `section` of `conversation`'s substrate.
+    pub(super) fn names(&self, conversation: &Conversation, section: SectionId) -> bool {
+        self.lane.conversation.same_substrate(conversation)
+            && self.lane.sections.iter().any(|p| p.id == section)
+    }
+
+    /// Its run, the job given up.
+    pub(super) fn into_run(self) -> Run {
+        self.lane.run
+    }
+
+    /// Whether it reads what a range lacks.
+    fn opens_range(&self) -> bool {
+        self.settles.is_none() && self.knots.is_none()
     }
 
     fn done(&self) -> bool {
@@ -138,7 +193,7 @@ impl HeadRide {
     }
 
     /// The heads the jobs have read and no slot names yet.
-    pub(super) fn read(&self) -> impl Iterator<Item = super::chain::HeadKey> + '_ {
+    pub(super) fn read(&self) -> impl Iterator<Item = HeadKey> + '_ {
         self.jobs
             .iter()
             .flat_map(|j| j.lane.heads.values().copied())
@@ -148,13 +203,48 @@ impl HeadRide {
     fn of(&self, slot: SequenceId) -> Option<usize> {
         self.jobs
             .iter()
+            .position(|j| j.slot == slot && j.opens_range())
+    }
+
+    /// The first job a question of `slot` waits for: its range's, or its view's.
+    fn awaited(&self, slot: SequenceId) -> Option<usize> {
+        self.jobs
+            .iter()
             .position(|j| j.slot == slot && j.settles.is_none())
+    }
+
+    /// Whether a question of `slot` waits for a job.
+    pub(super) fn waits_on(&self, slot: SequenceId) -> bool {
+        self.awaited(slot).is_some()
+    }
+
+    /// Whether a job reads `knots` for `slot`.
+    pub(super) fn reads_knots(&self, slot: SequenceId, knots: &Knotted) -> bool {
+        self.jobs.iter().any(|j| j.slot == slot && j.reads(knots))
+    }
+
+    /// Take the jobs that read knots and that `take` picks.
+    pub(super) fn take_knot_jobs(&mut self, take: impl Fn(&HeadJob) -> bool) -> Vec<HeadJob> {
+        let (taken, stay) = std::mem::take(&mut self.jobs)
+            .into_iter()
+            .partition(|j| j.knots.is_some() && take(j));
+        self.jobs = stay;
+        taken
+    }
+
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.jobs.len()
     }
 
     /// Whether `slot`'s range may have sections to settle: none of it is being read, and
     /// it was not found settled.
     pub(super) fn settles_on(&self, slot: SequenceId) -> bool {
-        !self.rests.contains(&slot) && self.jobs.iter().all(|j| j.slot != slot)
+        !self.rests.contains(&slot)
+            && self
+                .jobs
+                .iter()
+                .all(|j| j.slot != slot || j.knots.is_some())
     }
 
     /// `slot`'s range is settled until it takes other sections.
@@ -162,9 +252,9 @@ impl HeadRide {
         self.rests.insert(slot);
     }
 
-    /// `job` reads what a range lacks: ahead of the ones that settle, which nothing
-    /// waits for.
-    fn open(&mut self, job: HeadJob) {
+    /// `job` reads what a range or a view lacks: ahead of the ones that settle, which
+    /// nothing waits for.
+    pub(super) fn open(&mut self, job: HeadJob) {
         let at = self.jobs.iter().position(|j| j.settles.is_some());
         self.jobs.insert(at.unwrap_or(self.jobs.len()), job);
     }
@@ -177,7 +267,7 @@ impl HeadRide {
     /// with those counted enough replies would leave no room for a question for as long
     /// as they ran.
     fn takes_a_question(&self, slots: impl Iterator<Item = SequenceId>) -> bool {
-        slots.filter(|&s| self.of(s).is_some()).count() < QUESTIONS
+        slots.filter(|&s| self.waits_on(s)).count() < QUESTIONS
     }
 
     /// `lane` settles `slot`'s range.
@@ -208,7 +298,7 @@ impl Scheduler {
     /// Whether `pending` is not to be admitted yet: its range's heads were not asked for,
     /// or are being read.
     pub(in super::super) fn submit_waits(&self, pending: &submit_admit::PendingSubmit) -> bool {
-        !pending.asked || self.head_runs.ride.of(pending.parent()).is_some()
+        !pending.asked || self.head_runs.ride.waits_on(pending.parent())
     }
 
     /// Ask for the heads of the submitted turns that have not, as far as there is room
@@ -434,13 +524,14 @@ impl Scheduler {
         }
     }
 
-    /// `job` is over: its slot has the heads it read, and its run unless a fault left it
-    /// other than its chain says. A turn that decodes on the slot is laid out again
-    /// under them.
+    /// `job` is over: its slot has the heads it read, and its range's run unless a fault
+    /// left it other than its chain says. A turn that decodes on the slot is laid out
+    /// again under them.
     fn finish_job(&mut self, job: HeadJob, outcome: Result<(), Unmade>) {
         if job.settles.is_some() {
             return self.finish_settling(job, outcome);
         }
+        let of_range = job.opens_range();
         let HeadJob {
             slot, lane, asked, ..
         } = job;
@@ -471,7 +562,7 @@ impl Scheduler {
         if let Err(e) = outcome {
             self.report_unmade(slot, wanted.saturating_sub(lane.read), e);
         }
-        let old = match sound {
+        let old = match sound && of_range {
             true => self.head_runs.keep(slot, lane.run),
             false => Some(lane.run),
         };
@@ -581,7 +672,7 @@ impl Scheduler {
     pub(in super::super) fn drive_heads(&mut self, slot: SequenceId) {
         let held = (self.wave_cohort_advanced, self.wave_section_advanced);
         (self.wave_cohort_advanced, self.wave_section_advanced) = (true, true);
-        while let Some(i) = self.head_runs.ride.of(slot) {
+        while let Some(i) = self.head_runs.ride.awaited(slot) {
             self.head_runs.ride.jobs[..=i].rotate_right(1);
             self.board_heads(false);
             if let Err(e) = self.decode_forward_cobatched(&[], &[], &[], &[], &[], &[]) {

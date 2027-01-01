@@ -39,6 +39,9 @@ pub struct SystemPromptSchema {
     /// The items every selecting query attends whole, and how many positions
     /// they may cover (`pin: true` on the items, `pin_tokens:`).
     pub pins: PinSet,
+    /// The slots the world fills, in the order they stand. Each spot is one of
+    /// `items`.
+    pub views: Vec<ViewSlot>,
 }
 
 impl SystemPromptSchema {

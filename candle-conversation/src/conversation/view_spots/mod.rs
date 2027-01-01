@@ -51,6 +51,9 @@ pub(crate) struct SpotSpec {
     pub level: u8,
     /// The band the turn waiting for it decodes at.
     pub band: DecodePriority,
+    /// The tokens of the line it opens with, when it has one: its knot, which is read
+    /// live with those of its slot's other spots (`docs/perception_view.md` §3).
+    pub knot: Option<usize>,
 }
 
 /// Every view spot held on one substrate. Cheap to clone.

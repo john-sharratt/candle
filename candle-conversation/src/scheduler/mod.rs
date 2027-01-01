@@ -681,6 +681,8 @@ pub(crate) struct Scheduler {
     /// Those read another way, each by its conversation, the newest last: a
     /// measurement's own, beside conversations read as every other is.
     own_head_roots: Vec<(TimelineId, section_heads::HeadRoot)>,
+    /// The knots of the view spots that are held.
+    view_knots: section_heads::ViewKnots,
 
     last_capture: u64,
 

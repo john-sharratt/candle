@@ -121,6 +121,7 @@ mod summary;
 mod system_prompt;
 #[cfg(test)]
 mod tests_group;
+mod view_slot;
 
 pub use group::*;
 pub use item_slot::*;
@@ -129,3 +130,4 @@ pub use reserved_range::*;
 pub use selection::*;
 pub use summary::*;
 pub use system_prompt::*;
+pub use view_slot::ViewSlot;

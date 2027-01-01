@@ -53,6 +53,7 @@ fn spec(text: &[u32], behind: Vec<PrefixItem>) -> SpotSpec {
         behind,
         level: 2,
         band: DecodePriority::High,
+        knot: None,
     }
 }
 
@@ -231,6 +232,39 @@ fn a_spot_wanted_mid_retirement_takes_another_section() {
     assert_eq!(retire_next(&bench), gone);
     let (sealed, ..) = seal_next(&bench, Ok(()));
     assert_eq!(sealed, again.section());
+}
+
+/// **A spot's knot is the scheduler's before anyone hears the spot is sealed**, read
+/// behind the prompt the spot is sealed behind.
+#[test]
+fn a_spots_knot_is_sent_before_its_seal_settles() {
+    let bench = bench();
+    let knot = |bench: &Bench, text: &[u32]| {
+        let spot = bench
+            .spots
+            .hold(SpotSpec {
+                knot: Some(2),
+                ..spec(text, prompt())
+            })
+            .unwrap();
+        let _ = seal_next(bench, Ok(()));
+        spot.wait().unwrap();
+        let SchedulerRequest::SetViewKnot {
+            section,
+            root,
+            tokens,
+            ..
+        } = bench.requests.try_recv().expect("sent already")
+        else {
+            panic!("its knot");
+        };
+        assert_eq!((section, tokens), (spot.section(), 2));
+        assert_eq!(root.prefix, prompt());
+        (spot, root.key)
+    };
+    let (_a, one) = knot(&bench, &[1, 2, 3]);
+    let (_b, two) = knot(&bench, &[1, 2, 4]);
+    assert_eq!(one, two, "the spots of a slot are read in one run");
 }
 
 /// A text of no tokens is refused before anything is claimed.

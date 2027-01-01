@@ -333,6 +333,8 @@ pub(super) enum YamlSystemPromptItem {
     ///         - id: balanced  content: "Reason at a natural pace."
     /// ```
     SectionTree { nodes: Vec<YamlTreeNode> },
+    /// A slot the world fills, always placed and never scored.
+    View(YamlView),
 }
 
 /// One node in a `kind: section_tree` item — tagged by `kind`.

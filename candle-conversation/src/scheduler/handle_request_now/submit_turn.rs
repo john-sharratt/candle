@@ -891,6 +891,7 @@ impl Scheduler {
                 // and a page is kept while another substrate holds the section.
                 for id in sections {
                     self.withdraw_queued_section(&conversation, id);
+                    self.forget_knot(&conversation, id);
                     let stream = conversation.read().section_stream(id);
                     conversation.retire_section(id);
                     if let Some(stream) = stream {
@@ -961,6 +962,16 @@ impl Scheduler {
                     Some(timeline) => self.set_own_head_root(timeline, root),
                     None => self.set_head_root(conversation.substrate_ref(), root),
                 }
+                true
+            }
+
+            SchedulerRequest::SetViewKnot {
+                conversation,
+                section,
+                root,
+                tokens,
+            } => {
+                self.view_knots.set(&conversation, section, root, tokens);
                 true
             }
 

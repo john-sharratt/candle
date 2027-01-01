@@ -12,6 +12,7 @@
 use super::*;
 use crate::projection::{
     collection_of, node_options_tokens, section_slot, summary_points, tree_prefix, unpack_selection,
+    ViewSlot,
 };
 
 /// Warn of a dynamic section, or a tree node, whose content outgrew the
@@ -28,6 +29,19 @@ fn warn_outgrown(name: &str, tokens: usize, min_tokens: usize) {
              substrate sealed behind its old slot is stale"
         );
     }
+}
+
+/// Whether the blank of `view`, of `tokens`, can stand in a spot: what fills one later
+/// takes the same positions, so a blank that outgrew it or says nothing is no prompt to
+/// build on.
+fn blank_fits(view: &ViewSlot, tokens: usize) -> crate::Result<()> {
+    if (1..=view.spot_tokens).contains(&tokens) {
+        return Ok(());
+    }
+    Err(ConversationError::Other(format!(
+        "view {:?}: its blank {:?} takes {tokens} tokens, and a spot holds 1 to {}",
+        view.name, view.blank, view.spot_tokens
+    )))
 }
 
 /// Whether a dialed first turn has to swap the prompt checkpoint: only when the
@@ -280,6 +294,7 @@ impl Sequence {
             ask_state: Arc::new(Mutex::new(AskState {
                 projection: Arc::clone(&projection),
                 selection: SelectionState::default(),
+                view: ViewArea::default(),
             })),
             id: sequence_id,
             tree: ConversationTree::with_config(system_prompt, tree_config),
@@ -295,6 +310,7 @@ impl Sequence {
             base_projection: Arc::clone(&projection),
             projection,
             submitted: SubmittedSections::default(),
+            view: ViewArea::default(),
             substrate,
             target,
             birth_prefix: Arc::new(Vec::new()),
@@ -481,6 +497,10 @@ impl Sequence {
                     conv.insert_section_with_prefix(s.id, s.content.as_str(), &linear_prefix)?;
                     let tokens = tokens_of(s.id);
                     let slot = section_slot(s, tokens);
+                    let prompt = &conv.base_projection.schema().system_prompt;
+                    if let Some(view) = prompt.view_of_blank(s.id) {
+                        blank_fits(view, tokens)?;
+                    }
                     warn_outgrown(&s.name, tokens, s.min_tokens);
                     linear_prefix.push(PrefixItem::Section(s.id));
                     if slot > tokens {
@@ -859,10 +879,9 @@ impl Sequence {
             ids = birth.to_vec();
         }
 
-        ids.retain(|item| {
-            item.section()
-                .is_none_or(|id| !schema.system_prompt.is_collection_member(id))
-        });
+        let ids = schema
+            .system_prompt
+            .recurrent(ids, |s| self.section_tokens(s));
         chain_of(&self.substrate, &ids)
     }
 

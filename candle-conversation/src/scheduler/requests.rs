@@ -599,6 +599,16 @@ pub(crate) enum SchedulerRequest {
         only: Option<TimelineId>,
     },
 
+    /// View spot `section` opens with a knot of `tokens`, which is read live with the
+    /// knots of its slot's other spots behind `root` (`docs/perception_view.md` §3).
+    /// Sent once the spot is sealed; its retirement forgets it.
+    SetViewKnot {
+        conversation: Conversation,
+        section: SectionId,
+        root: Arc<HeadRoot>,
+        tokens: usize,
+    },
+
     /// Recover a previously-persisted section directly from the redo
     /// log instead of running a fresh prefill.  Used when an ingest
     /// caller has computed a section's content-addressed stream id
@@ -927,6 +937,7 @@ impl SchedulerRequest {
             Self::MemoryCatchUp { .. } => "req:memory_catch_up",
             Self::BranchCheckpointPass { .. } => "req:branch_checkpoint_pass",
             Self::SetHeadRoot { .. } => "req:set_head_root",
+            Self::SetViewKnot { .. } => "req:set_view_knot",
             Self::RestoreSection { .. } => "req:restore_section",
             Self::RestoreSections { .. } => "req:restore_sections",
             Self::RetireSections { .. } => "req:retire_sections",

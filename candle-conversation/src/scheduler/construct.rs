@@ -11,7 +11,7 @@
 //! stream in turn order and leaves every turn cold until a projection needs it,
 //! and the daemon's loading waiter is released whether or not the replay worked.
 
-use super::section_heads::{HeadRuns, HeadStore};
+use super::section_heads::{HeadRuns, HeadStore, ViewKnots};
 use super::*;
 
 impl Scheduler {
@@ -216,6 +216,7 @@ impl Scheduler {
             head_runs: HeadRuns::default(),
             head_roots: Vec::new(),
             own_head_roots: Vec::new(),
+            view_knots: ViewKnots::default(),
             last_capture: 0,
             turn_views: HashMap::new(),
             turn_groups: HashMap::new(),

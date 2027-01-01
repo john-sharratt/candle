@@ -439,15 +439,7 @@ impl Sequence {
                 return Ok(None);
             }
             let system = &self.projection.schema().system_prompt;
-            let read = |items: Vec<PrefixItem>| -> Vec<PrefixItem> {
-                items
-                    .into_iter()
-                    .filter(|item| {
-                        item.section()
-                            .is_none_or(|id| !system.is_collection_member(id))
-                    })
-                    .collect()
-            };
+            let read = |items: Vec<PrefixItem>| system.recurrent(items, |s| self.section_tokens(s));
             let at_prompt = state_after(
                 &self.scheduler_tx,
                 &self.substrate,

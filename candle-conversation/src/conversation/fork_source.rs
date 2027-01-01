@@ -206,6 +206,7 @@ impl ForkSource {
             ask_state: Arc::new(Mutex::new(AskState {
                 projection: Arc::clone(&self.base_projection),
                 selection: self.selection.clone(),
+                view: ViewArea::default(),
             })),
             id: new_seq_id,
             tree: self.tree.clone(),
@@ -223,6 +224,8 @@ impl ForkSource {
             base_projection: Arc::clone(&self.base_projection),
             projection: Arc::clone(&self.base_projection),
             submitted: SubmittedSections::default(),
+            // It reads the blanks until it is given a view of its own.
+            view: ViewArea::default(),
             // Forks share the same substrate (Arc clone) so cross-fork
             // history aggregation continues to work.
             substrate: self.substrate.clone(),

@@ -151,11 +151,11 @@ pub use config::{
 };
 pub use conversation::{
     is_shared_stream_name, members_frame_of, AskScope, Carried, ChainRound, Changes, ForkSource,
-    GlueMarkers, Linking, LockMismatch, LockOptions, LockQuestion, LockQuestionScore, LockReport,
-    MemberSpec, MembersPrefix, MergeRecord, Merged, PieceKind, Probed, PromptDump, PromptPiece,
-    RecordedChain, RecordedMember, SealAs, SealedMember, SectionRef, SectionState,
+    GlueMarkers, HeldView, Linking, LockMismatch, LockOptions, LockQuestion, LockQuestionScore,
+    LockReport, MemberSpec, MembersPrefix, MergeRecord, Merged, PieceKind, Probed, PromptDump,
+    PromptPiece, RecordedChain, RecordedMember, SealAs, SealedMember, SectionRef, SectionState,
     SelectionOptions, SelectionQuestion, SelectionReport, SelectionTimings, Sequence, Sharing,
-    SpreadCheck, UnsealedAsker, ViewSpots, Want, MERGING_KEY,
+    SlotFill, SpotText, SpreadCheck, UnsealedAsker, ViewSpots, Want, MERGING_KEY,
 };
 pub use engine::{
     ConversationEngine, EngineAttacher, RawDecode, SubstrateReloadStatus, SubstrateReloader,

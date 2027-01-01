@@ -161,6 +161,7 @@ impl Builder {
                     template_tokens: None,
                 })],
                 pins: PinSet::default(),
+                views: Vec::new(),
             },
             layers: vec![LayerSchema {
                 id: layer_id,

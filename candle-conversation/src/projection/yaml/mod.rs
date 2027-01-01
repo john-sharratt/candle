@@ -11,6 +11,7 @@
 //! - `layer_group_shadow`: shadow types for layers and groups.
 //! - `parse_groups`: selection, budget and anchor settings.
 //! - `section_tree`: expansion of section trees.
+//! - `view`: the slots a world fills.
 //! - `yaml_ids`: identifier and name maps.
 //! - `yaml_policy`: policy blocks.
 
@@ -51,6 +52,7 @@ mod layer_group_shadow;
 mod parse_groups;
 mod parse_range;
 mod section_tree;
+mod view;
 mod yaml_ids;
 mod yaml_policy;
 
@@ -60,5 +62,6 @@ use layer_group_shadow::*;
 use parse_groups::*;
 use parse_range::*;
 use section_tree::*;
+use view::*;
 pub use yaml_ids::*;
 use yaml_policy::*;

@@ -430,8 +430,16 @@ impl SealJob {
                 return Ok(Some(kept));
             }
         }
-        let at_collection =
-            state_after(&self.scheduler_tx, &self.substrate, &self.prompt_prefix())?;
+        let run = {
+            let view = self.substrate.read();
+            self.schema
+                .schema()
+                .system_prompt
+                .recurrent(self.prefix.iter().copied(), |s| {
+                    view.section_tokens_of(s).len()
+                })
+        };
+        let at_collection = state_after(&self.scheduler_tx, &self.substrate, &run)?;
         let after: Vec<PrefixItem> = self
             .lead
             .iter()
@@ -442,9 +450,9 @@ impl SealJob {
         continue_state(&self.scheduler_tx, &self.substrate, at_collection, &after)
     }
 
-    /// The schema's prefix a recurrence runs through: collection members left
-    /// out, as the content address leaves them out, because a projection picks
-    /// among them at runtime; earlier ranges kept as holes.
+    /// The schema's prefix the section is addressed behind: collection members
+    /// left out, because a projection picks among them at runtime; earlier
+    /// ranges kept as holes, and a view's blanks named.
     fn prompt_prefix(&self) -> Vec<PrefixItem> {
         let system = &self.schema.schema().system_prompt;
         self.prefix
@@ -916,9 +924,11 @@ impl Sequence {
     }
 
     /// Recompute the projection as the base schema plus the sealed submitted
-    /// sections.
+    /// sections, what fills its view in the blanks' places.
     pub(super) fn rebuild_projection(&mut self) {
-        self.projection = self.submitted.merged_into(&self.base_projection);
+        self.projection = self
+            .view
+            .over(self.submitted.merged_into(&self.base_projection));
         self.publish_ask_state();
     }
 }

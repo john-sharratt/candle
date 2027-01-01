@@ -6,11 +6,13 @@ use std::time::Instant;
 use flume::Sender;
 
 use super::{HeldSpot, SpotSpec};
-use crate::conversation::prefix_state::state_after;
+use crate::conversation::prefix_state::{chain_of, state_after};
 use crate::conversation::sequence_sections::alloc_scratch_slot_on;
 use crate::error::ConversationError;
 use crate::persistence::streams::ContentAddress;
 use crate::projection::Conversation;
+use crate::scheduler::exported_state::SharedState;
+use crate::scheduler::section_heads::{HeadRead, HeadRoot};
 use crate::scheduler::SchedulerRequest;
 use crate::SectionSeal;
 
@@ -72,6 +74,7 @@ impl SealJob {
 
     fn seal(&self) -> crate::Result<()> {
         let start = state_after(&self.scheduler_tx, &self.substrate, &self.spec.recurrence)?;
+        let knot_state = start.clone();
         let slot = alloc_scratch_slot_on(&self.scheduler_tx, &self.substrate)?;
         let (tx, rx) = flume::bounded(1);
         let sent = self
@@ -95,6 +98,31 @@ impl SealJob {
         let _ = self
             .scheduler_tx
             .send(SchedulerRequest::FreeSequence { sequence_id: slot });
-        sealed.map(drop)
+        sealed?;
+        // Before its readers hear of it: their turns find the knot there.
+        if let Some(tokens) = self.spec.knot {
+            self.scheduler_tx
+                .send(SchedulerRequest::SetViewKnot {
+                    conversation: self.substrate.clone(),
+                    section: self.spot.section(),
+                    root: Arc::new(self.knot_root(knot_state)),
+                    tokens,
+                })
+                .map_err(|_| ConversationError::SchedulerGone)?;
+        }
+        Ok(())
+    }
+
+    /// What the knots of the spot's slot are read behind: what each spot is sealed
+    /// behind, in the recurrent `state` each starts from.
+    fn knot_root(&self, state: Option<SharedState>) -> HeadRoot {
+        let read = HeadRead::Header;
+        let (behind, _) = chain_of(&self.substrate, &self.spec.behind);
+        HeadRoot {
+            prefix: self.spec.behind.clone(),
+            state,
+            read,
+            key: behind.lo.wrapping_add(read.key()),
+        }
     }
 }

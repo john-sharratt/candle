@@ -55,6 +55,23 @@ pub fn prefix_with_standing(
     Some(prefix_to(items, at, None, native, standing, &tokens))
 }
 
+/// What is in front of the top-level section `section`, laid down as
+/// [`prefix_with_standing`] lays it: what a view's spot is sealed behind, `section`
+/// being its blank (`docs/perception_view.md` §7). `None` when the schema has no
+/// top-level section by that id.
+pub fn prefix_before_section(
+    items: &[SystemPromptItem],
+    section: SectionId,
+    native: Option<usize>,
+    standing: &[SectionId],
+    tokens: impl Fn(SectionId) -> usize,
+) -> Option<Vec<PrefixItem>> {
+    let at = items
+        .iter()
+        .position(|it| matches!(it, SystemPromptItem::Section(s) if s.id == section))?;
+    Some(prefix_to(items, at, None, native, standing, &tokens))
+}
+
 /// `range` holding those of `collection`'s members that are `standing`, in
 /// declaration order, on the side its fill puts them.
 fn range_with(

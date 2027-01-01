@@ -286,7 +286,9 @@ pub use ids::{
     process_timeline_allocator, CollectionId, GroupId, LayerId, Reserved, SectionId,
     TimelineAllocator, TimelineId, TurnId, TurnIndex, TurnKey,
 };
-pub use owned_prefix::{prefix_before_collection, prefix_before_summary, prefix_with_standing};
+pub use owned_prefix::{
+    prefix_before_collection, prefix_before_section, prefix_before_summary, prefix_with_standing,
+};
 pub use owned_sections::{OwnedSection, OwnedSections};
 pub use pins::{within_budget, Pin, PinSet};
 pub use plain_prompt::PlainPromptFrames;
@@ -312,7 +314,7 @@ pub use schema::{
     DecodePriority, Draws, GatherScope, GroupSchema, LayerDials, LayerSchema, LayerSummary,
     RangeFill, Recency, ReservedRange, Schema, ScoreFormula, SectionCollection, SectionSchema,
     SectionTree, SelectionRule, SystemPromptItem, SystemPromptSchema, TreeDim, TreeNode,
-    TreeOption, TreeVariant, TurnSummary, WorkingSetShare, LINEAGE_BASE, MAX_KV_LEVEL,
+    TreeOption, TreeVariant, TurnSummary, ViewSlot, WorkingSetShare, LINEAGE_BASE, MAX_KV_LEVEL,
     MEMBER_KV_LEVEL,
 };
 pub use script::{recorded_dials, ProjectionScript};

@@ -22,6 +22,7 @@ use super::super::own_layers::waits_for_ground;
 use super::super::projection_assembler::kb_sections;
 use super::super::*;
 use super::chain::{Chain, HeadKey};
+use super::knots::Knotted;
 use super::overlay::aligned;
 use super::prefill::Lane;
 use super::runs::{Run, RUN_SECTIONS};
@@ -270,10 +271,11 @@ impl Scheduler {
             })
     }
 
-    /// Name the head held of every knowledge-base section `segments` places on `slot`:
-    /// what the assembly lays over each section and what each one's identity names. A
-    /// section with none held is placed as it was sealed; with `ask`, a job reads it
-    /// ([`super::ride`]). Whether any has none.
+    /// Name the head held of every knowledge-base section and every view spot with a
+    /// knot ([`super::knots`]) that `segments` places on `slot`: what the assembly lays
+    /// over each section and what each one's identity names. A section with none held is
+    /// placed as it was sealed; with `ask`, a job reads it ([`super::ride`]). Whether
+    /// any has none.
     pub(in super::super) fn place_heads(
         &mut self,
         slot: SequenceId,
@@ -281,22 +283,37 @@ impl Scheduler {
         segments: &[ProjectionSegment],
         ask: bool,
     ) -> bool {
-        let Some(root) = self.head_root(slot, conversation).cloned() else {
-            return false;
-        };
+        let root = self.head_root(slot, conversation).cloned();
+        let knotted = self.knotted(conversation, segments);
         let was = self.heads_of(slot);
-        let placed = self.placed_sections(slot, conversation, segments, &was, root.read);
-        let heads: PlacedHeads = placed
+        if root.is_none() && knotted.is_empty() && was.is_empty() {
+            return false;
+        }
+        let placed = match &root {
+            Some(root) => self.placed_sections(slot, conversation, segments, &was, root.read),
+            None => Vec::new(),
+        };
+        let range = placed.iter().filter_map(|p| p.held.map(|k| (p.id, k)));
+        let knots = knotted
             .iter()
-            .filter_map(|p| p.held.map(|k| (p.id, k)))
-            .collect();
-        let missing = heads.len() < placed.len();
+            .flat_map(|k| k.spots.iter().map(|p| p.id).zip(k.keys.iter().copied()))
+            .filter(|&(_, k)| self.section_heads.holds(k));
+        let heads: PlacedHeads = range.chain(knots).collect();
         self.section_heads.touch(heads.values().copied());
         let state = self.slot_projection_state.entry(slot).or_default();
         state.heads = heads;
         state.heads_asked = Some(Instant::now());
-        if missing && ask {
-            self.want_heads(slot, conversation, &root, &placed);
+        let lacks = placed.iter().any(|p| p.held.is_none());
+        let unread: Vec<Knotted> = knotted
+            .into_iter()
+            .filter(|k| !self.knots_held(k))
+            .collect();
+        let missing = lacks || !unread.is_empty();
+        if ask {
+            if let Some(root) = root.filter(|_| lacks) {
+                self.want_heads(slot, conversation, &root, &placed);
+            }
+            self.want_knots(slot, conversation, &unread);
         }
         missing
     }
@@ -405,7 +422,8 @@ impl Scheduler {
             .collect();
         if keys.iter().all(|&k| self.section_heads.holds(k)) {
             let state = self.slot_projection_state.entry(slot).or_default();
-            state.heads = placed.iter().map(|p| p.id).zip(keys).collect();
+            // Beside the knots the slot has.
+            state.heads.extend(placed.iter().map(|p| p.id).zip(keys));
             return Ok(None);
         }
         let streams: Vec<StreamId> = placed.iter().map(|p| p.stream).collect();

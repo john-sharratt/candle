@@ -88,6 +88,11 @@ pub enum ConstructionError {
     #[error("{0}")]
     InvalidRange(String),
 
+    /// The file a `kind: view` slot names for its blank is not there, or says
+    /// nothing.
+    #[error("view {view:?}: its blank {path:?} is not there or is empty")]
+    NoBlank { view: String, path: String },
+
     // ── Construction-time ─────────────────────────────────────────────────────
     /// Sum of declared `min_percent` across siblings exceeds 100. Statically
     /// infeasible — the configured floors cannot all be honoured.

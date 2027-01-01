@@ -12,6 +12,7 @@
 //! - `schema_access`: read access and name lookups.
 //! - `sections`: runtime section and collection mutators.
 //! - `tuning`: by-name adjustments before first use.
+//! - `views`: the blanks of the view slots, and their spots filled.
 
 use std::sync::Arc;
 
@@ -79,6 +80,7 @@ mod projecting;
 mod schema_access;
 mod sections;
 mod tuning;
+mod views;
 
 use construct::*;
 use sections::*;
