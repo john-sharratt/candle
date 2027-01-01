@@ -321,6 +321,9 @@ impl Minds {
             &journal_sealed,
         );
         identity::carry_channels(&mut selection, &channels_sealed);
+        // A turn publishes what sealed as it is submitted. A question asked under this selection
+        // before the next turn reads what was published last, and would miss it.
+        live.sequence.publish_sections();
         selection
     }
 

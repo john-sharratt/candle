@@ -610,7 +610,9 @@ does (`docs/zend_journal.md`), written by the same workflow
      `conversation/turn_submitter.rs`).
    - **When it runs.** The runner calls it after the reconcile, before any ask
      (`Minds::talk_turn` in `engine/mind/talk.rs`, right after
-     `talk_selection`).
+     `talk_selection`). A character's own conversation is published at the end
+     of `Minds::prepare` (`engine/mind/think.rs`), so a question or a trial put
+     to it before its next turn reads the mission and the journal just sealed.
 4. **Summarise when the gap is long.** If more than `VERBATIM_LINES` = 6 lines
    were read, an ask runs under `AskScope::Conversation` at the conversation's
    band: "What has happened since you last spoke with {party}, {gap} ago, that

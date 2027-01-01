@@ -5,21 +5,24 @@
 //! One character of each of three personalities carries the same mission and
 //! journal and is asked the same questions, each answered from a fixed list
 //! under a grammar and decoded greedily, so a run repeats. The answers are in
-//! the mission and the journal and nowhere else in the prompt. Every answer is
+//! the mission and the journal and nowhere else in the prompt. every answer is
 //! printed; the counts are the measurement, and what is asserted is that the
-//! stand-ins lose nothing.
+//! sections are read at all and that the stand-ins lose nothing.
 //!
 //! Ignored by default: it loads the checkpoint onto the GPU (stop the daemon
 //! first) and reads the mind checked out beside this repository.
 //! `cargo test --release -p npcd --lib stand_ins_scored -- --ignored --nocapture`
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use candle::Device;
 use candle_conversation::projection::DecodePriority;
 use candle_conversation::stencil::TurnGrammar;
-use candle_conversation::{AskScope, Carried, Changes, Linking, Sharing, TurnOptions, Want};
+use candle_conversation::{
+    is_ground_refusal_message, AskScope, Carried, Changes, ConversationError, Linking, Sequence,
+    Sharing, TurnOptions, Want,
+};
 
 use super::ask::{answer_spec, read_answer};
 use super::Minds;
@@ -33,6 +36,9 @@ use crate::model::MODEL;
 const SEAL: Duration = Duration::from_secs(300);
 
 const ANSWER_TOKENS: usize = 160;
+
+/// How long between two tries at a conversation the card has no ground for yet.
+const GROUND_AGAIN: Duration = Duration::from_secs(1);
 
 /// Each character's name; its personality is one of the mind's own.
 const NAMES: [(u64, &str); 3] = [(901, "Ilse"), (902, "Tobin"), (903, "Marrec")];
@@ -109,6 +115,23 @@ fn arms(identities: &Installed) -> [(&'static str, Vec<String>); 2] {
     ]
 }
 
+/// The conversation `open` opens, tried again for as long as the card has no ground for it: the
+/// sections it reads seal meanwhile, and each gives its ground back as it does.
+fn once_there_is_ground(
+    open: impl Fn() -> Result<Sequence, ConversationError>,
+) -> Sequence {
+    let began = Instant::now();
+    loop {
+        match open() {
+            Ok(sequence) => return sequence,
+            Err(e) if is_ground_refusal_message(&e.to_string()) && began.elapsed() < SEAL => {
+                std::thread::sleep(GROUND_AGAIN);
+            }
+            Err(e) => panic!("a conversation opens: {e}"),
+        }
+    }
+}
+
 #[test]
 #[ignore = "loads the checkpoint on the GPU and reads the live mind checked out beside this repository"]
 fn stand_ins_scored_on_the_real_model() {
@@ -139,15 +162,15 @@ fn stand_ins_scored_on_the_real_model() {
     for (arm, stand_ins) in arms(&live.identities) {
         let mut right = 0;
         for ((id, name), personality) in NAMES.iter().zip(&live.identities.anchors) {
-            let mut sequence = engine
-                .new_conversation_with_projection(
+            let mut sequence = once_there_is_ground(|| {
+                engine.new_conversation_with_projection(
                     &prelude,
                     live.builder.clone(),
                     live.layer,
                     live.group,
                     minds.base_config(),
                 )
-                .expect("a conversation opens");
+            });
             let mut mission = Carried::behind(true, stand_ins.clone());
             let mut journal = Carried::behind(true, stand_ins.clone());
             let selection = rt.block_on(async {
@@ -198,6 +221,8 @@ fn stand_ins_scored_on_the_real_model() {
                 identity::carry_journal(&mut selection, &kept);
                 selection
             });
+            // No turn is taken before the questions, so nothing else would show them what sealed
+            sequence.publish_sections();
             let asker = sequence.unsealed_asker();
             for (question, choices, answer) in QUESTIONS {
                 let choices: Vec<String> = choices.iter().map(|c| c.to_string()).collect();
@@ -243,6 +268,13 @@ fn stand_ins_scored_on_the_real_model() {
         println!("===== {arm}: {right} of {}", NAMES.len() * QUESTIONS.len());
         scores.push(right);
     }
+    // Every choice of every question guessed comes to about a quarter
+    let asked = NAMES.len() * QUESTIONS.len();
+    assert!(
+        2 * scores[0] > asked,
+        "the mission and the journal went unread: {} of {asked} behind nothing",
+        scores[0]
+    );
     assert!(
         scores[1] >= scores[0],
         "the stand-ins lost answers: {} against {}",
