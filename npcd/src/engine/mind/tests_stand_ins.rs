@@ -5,7 +5,7 @@
 //! One character of each of three personalities carries the same mission and
 //! journal and is asked the same questions, each answered from a fixed list
 //! under a grammar and decoded greedily, so a run repeats. The answers are in
-//! the mission and the journal and nowhere else in the prompt. every answer is
+//! the mission and the journal and nowhere else in the prompt. Every answer is
 //! printed; the counts are the measurement, and what is asserted is that the
 //! sections are read at all and that the stand-ins lose nothing.
 //!
