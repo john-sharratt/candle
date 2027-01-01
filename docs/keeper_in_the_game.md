@@ -139,10 +139,37 @@ most needs doing and make that its next.
 
 ## 6. Its memory
 
-What it did and what came of it is its own conversation and its journal, as for every character. That
-is what the bots of New Year's Eve had not: each of their turns began from the same page. The
-`guides` and `skills` layers of its mind are recalled when the moment calls for them
-(`battle-mind/bearings.yaml`, `widow`, the same as `keeper`).
+Its conversation goes on for as long as it lives, and slides. What slides out has been journaled, and what
+was journaled can be looked up. That is what the bots of New Year's Eve had not: each of their turns began
+from the same page.
+
+| | Holds | Leaves |
+|---|---|---|
+| **The conversation** | The newest 32 exchanges or 16,000 tokens, whichever is less | The oldest whole wake, when it goes back to waiting |
+| **The journal** | An entry for each mission that ended, and one for every 16 turns between, in 4,096 tokens | A day's entries fold into one, then a week's (`docs/journal.md` §5.2) |
+| **Recall** | The turns behind every entry, by `journal_read` and `journal_grep`, and what provenance brings in of guides and lore | |
+
+- **The unit is a wake:** from what woke it to the next time it waits. Nothing leaves while it is awake, so
+  nothing it is reasoning from goes from under it. What leaves is a whole wake, with its calls and their answers.
+- **Nothing leaves unwritten.** A stretch is journaled before it can slide out, as today (`EVICTION_MARGIN`).
+- **Tokens count as well as turns,** since one file it reads can be longer than twenty of its decisions.
+- **What is true now is never looked for in old turns.** Its missions, what runs and how things stand are in the
+  prompt, fresh. So the window can be short.
+
+**An entry when a mission ends, done or not.** npcd keeps a closing entry today, which the engine writes from the
+mission's record: what was asked and how it was reported. It stays, and the character adds what only it can say:
+
+| | |
+|---|---|
+| What came of it | done, or dropped and why |
+| What worked and what did not | with the program it used, by name and version |
+| What it will do otherwise next time | one line, which the next mission of the kind is to find |
+
+- **The character writes it at its next quiet wake,** and not in a fight. The world says that a chapter has ended,
+  with its name and how: npcd needs to know no more of missions than that.
+- **A mission that failed is worth more than one that was done.** So the lesson is asked for most of all there,
+  and a death or a tower lost in between is named in it.
+- **It is how it gets better:** the entry says which program failed it, and a quiet hour is when it mends that.
 
 Every trade and every gift it makes is logged with the other side's name, so that it can be seen
 whether somebody talks it out of its gold. Nothing is blocked.
@@ -159,6 +186,14 @@ Each step is played on a test server before the live one, and ends with somethin
 4. **It waits and is woken.** Several programs at once, with one under them that holds the ground.
 5. **It fights.** Its bodies, its companions, raids and sieges. It deals: letters, trade, alliance, house.
 6. **It writes its own.**
+
+**Is it better?** A second tower is given the same gold on the same day and is run by the scripts of New Year's
+Eve alone. After a day, and after a week: the tower's level, fights won and lost, deaths, what it earned, and who
+is allied with it.
+
+**When somebody talks to it,** that wakes it, and the answer is its own, in its own voice, and is written by no
+program. This is where a mind is worth most against a script, so it comes before its own business unless it is
+being fought.
 
 **To be measured on the way:** what one turn costs in time on the card, how many turns an hour it
 takes, how often a program it writes or a line of code is refused, and what share of its wakes needed it.
