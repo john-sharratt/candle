@@ -96,6 +96,8 @@ mod tests_pressure;
 #[cfg(test)]
 mod tests_priority;
 #[cfg(test)]
+mod tests_thinking_span;
+#[cfg(test)]
 mod tests_wave_admission;
 mod vram_phase;
 mod wave_group;

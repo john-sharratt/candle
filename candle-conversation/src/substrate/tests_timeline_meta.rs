@@ -23,6 +23,56 @@ pub(super) mod tests {
         forked_line, make_timeline, set_parent, unshared_timeline,
     };
 
+    /// **A reasoning span is left out where the pages allow it, and the turn is whole
+    /// where they do not.** The second is the one a seal got wrong: refused, it would
+    /// fail every later turn of its conversation.
+    #[test]
+    fn a_span_off_its_pages_leaves_the_turn_whole() {
+        let (_, _, timeline, mut sub) = make_timeline();
+        let layout = TurnLayout::from_flat_grid(
+            1,
+            9,
+            10,
+            30,
+            1,
+            0,
+            "asked".to_string(),
+            Some("answered".to_string()),
+            false,
+        )
+        .with_thinking_split("thought".to_string(), 12, false);
+        let index = sub
+            .append_complete(
+                timeline,
+                TurnPartWrite {
+                    layout,
+                    sealed_gpu: Some(Arc::new(vec![layer_tagged(0, 30)])),
+                    token_count: 30,
+                    ..Default::default()
+                },
+                identity_migrate,
+            )
+            .unwrap();
+        let widths = |pages: &StoredPages| -> Vec<usize> {
+            index_pages::decode(pages.bytes())
+                .unwrap()
+                .iter()
+                .map(|(w, _)| *w)
+                .collect()
+        };
+        let read = |cuts: &[usize]| {
+            let pages: Vec<_> = cuts.iter().map(|&w| (w, vec![0u8; 4])).collect();
+            let pages = Arc::new(StoredPages::new(index_pages::encode(&pages)));
+            let (kv, kept) = sub
+                .turn_sealed_without_thinking(timeline, index, Some(pages))
+                .expect("the turn is held");
+            (kv[0].token_count, widths(&kept.expect("pages")))
+        };
+        assert_eq!(read(&[10, 12, 8]), (18, vec![10, 8]));
+        assert_eq!(read(&[11, 11, 8]), (30, vec![11, 11, 8]));
+        assert_eq!(read(&[11, 11, 8]), (30, vec![11, 11, 8]), "and again");
+    }
+
     /// **A parent named by content key resolves to whichever copy survives.**
     /// Two members read the same changed link at once and each holds a copy;
     /// the next link names it by key, so it resolves to the oldest live copy,

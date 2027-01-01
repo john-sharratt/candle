@@ -911,9 +911,9 @@ impl Scheduler {
                             // `[0, 26, 27, 68, …]` — the `</think>` cut armed at
                             // one block position and the next position carried
                             // grid 67 into the reasoning's page.
-                            // `turn_sealed_without_thinking` then refused the
-                            // whole turn, because a span that is not a union of
-                            // whole pages cannot be windowed.
+                            // `turn_sealed_without_thinking` cannot leave such a
+                            // turn's reasoning out, because a span that is not a
+                            // union of whole pages cannot be windowed.
                             && !s.pending_page_cut
                     })
                 })

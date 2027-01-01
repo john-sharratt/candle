@@ -528,7 +528,7 @@ impl Scheduler {
         }
     }
 
-    /// End each prefill's chunk just past the first page break it would cross
+    /// End each prefill's chunk at the first page end it would cross
     /// (`page_cut`), so the page closes there when the group's sweep commits it
     /// (`complete_wave_group`). A chunk that runs an armed recurrent span is left
     /// whole: the model honours the arm only on exactly that span. Members stay
@@ -553,7 +553,8 @@ impl Scheduler {
             if span_at(&p.work.recurrent_spans, p.offset).is_some() {
                 continue;
             }
-            *advance = break_advance(&p.work.tokens[..], p.offset, *advance, breaks);
+            let body = p.work.assistant_content_start as usize;
+            *advance = break_advance(&p.work.tokens[..], p.offset, *advance, body, breaks);
         }
     }
 

@@ -30,9 +30,12 @@ impl Scheduler {
     ///
     /// `think_close_at` is the turn's reasoning boundary as
     /// [`DecodeState::think_close_at`] recorded it — the index into the
-    /// generated run of the `</think>` that closed the block. The reasoning
-    /// span is then `[assistant_content_start, first generated + that + 1)`:
-    /// the assistant body up to and including the marker.
+    /// generated run of the `</think>` that closed the block, and `prefilled`
+    /// how many of the turn's tokens stand ahead of that run. The reasoning
+    /// span is then `[assistant_content_start, prefilled + that + 1)`:
+    /// the assistant body up to and including the marker. The two differ for a
+    /// turn whose body begins in its prefill, with the `<think>` a grammar
+    /// goes on from.
     ///
     /// **Measured, not re-derived.** This used to locate the block by searching
     /// the decoded text for `<think>` and re-tokenising it to get a length, so
@@ -56,6 +59,7 @@ impl Scheduler {
         user_text: String,
         assistant_text: String,
         no_think: bool,
+        prefilled: u32,
         think_close_at: Option<u32>,
     ) -> TurnLayout {
         // A `/no_think` decode (dialogue turns under ThinkMode::Off, and every
@@ -109,11 +113,11 @@ impl Scheduler {
         // Split the `<think>…</think>` reasoning out of the assistant body.
         //
         // The span comes from the boundary decode recorded, not from the text:
-        // the generated run starts at `assistant_content_start`, so its index
-        // `i` is grid position `assistant_content_start + i` and a block closing
-        // at `i` is `i + 1` tokens of assistant body. Any preamble the model
-        // emitted before `<think>` is inside that region, which is where it
-        // belongs — it is reasoning too.
+        // the generated run starts behind the `prefilled` tokens, so its index
+        // `i` is grid position `prefilled + i` and a block closing at `i` is the
+        // part of the body that was prefilled and `i + 1` tokens more. Any
+        // preamble the model emitted before `<think>` is inside that region,
+        // which is where it belongs — it is reasoning too.
         //
         // No recorded boundary means no block was decoded (a prefilled
         // assistant half, or a tokenizer with no single `</think>` token), and
@@ -123,7 +127,8 @@ impl Scheduler {
         };
         // `with_thinking_split` clamps to the assistant span, which is the
         // right bound: it already excludes the reserved trailing marker.
-        let think_len = close_at.saturating_add(1);
+        let written = prefilled.saturating_sub(assistant_content_start);
+        let think_len = written.saturating_add(close_at).saturating_add(1);
         // Display prose only. An empty result is correct rather than a failure
         // — a suppressed turn's collapsed block is stripped from the display
         // text upstream (`strip_empty_think_blocks`) while its tokens still
@@ -315,6 +320,7 @@ impl Scheduler {
                         state.user_text.clone(),
                         assistant_text,
                         state.no_think,
+                        state.prefill_tokens.len() as u32,
                         state.think_close_at,
                     );
                     Some(TurnContent {

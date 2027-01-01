@@ -177,9 +177,11 @@ impl Scheduler {
                         &chunk_tokens,
                     );
                     self.active_prefills[i].offset = end;
-                    // A chunk `cut_at_page_breaks` ended on a break closes its
+                    // A chunk `cut_at_page_breaks` ended at a page end closes its
                     // page now, between this sweep's forward and the next.
-                    if chunk_closes_page(&chunk_tokens, end < total, self.prefill_breaks()) {
+                    let work = &self.active_prefills[i].work;
+                    let body = work.assistant_content_start as usize;
+                    if chunk_closes_page(&work.tokens[..], end, body, self.prefill_breaks()) {
                         self.close_page_at_break(seq_id, &chunk_tokens);
                     }
                     if end < total {

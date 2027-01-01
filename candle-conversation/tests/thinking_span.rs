@@ -238,7 +238,6 @@ fn windowing_drops_exactly_the_span_or_nothing_at_all() {
 
     let (windowed, kept_pages) = read
         .turn_sealed_without_thinking(tl, idx, pages)
-        .expect("the turn's reasoning windows onto its page boundaries")
         .expect("the turn is hot");
     let windowed_tokens = windowed[0].token_count;
 
@@ -252,21 +251,18 @@ fn windowing_drops_exactly_the_span_or_nothing_at_all() {
                 span.len
             );
             if dropped == 0 {
-                // Two different reasons land here and only one is a warning
-                // sign. Under a model that seals no index pages there is nothing
-                // to window against and whole is the ONLY correct answer — which
-                // is the default here, so this is the expected path. Pages that
-                // exist but straddle the span are refused outright (an `Err` the
-                // `expect` above would have caught), so they never reach this
-                // branch.
+                // Under a model that seals no index pages there is nothing to
+                // window against and whole is the ONLY correct answer — which is
+                // the default here, so this is the expected path. A turn that has
+                // pages and is whole was sealed with a span that misses them.
+                assert!(
+                    kept_pages.is_none(),
+                    "the reasoning span misses the turn's page boundaries"
+                );
                 eprintln!(
-                    "the turn injected whole — {} — so the windowing half of this \
-                     test is inert; run it against Model::Qwen38_FlashNext to cover it",
-                    if kept_pages.is_none() {
-                        "this model seals no index pages"
-                    } else {
-                        "its pages cover no part of the span"
-                    }
+                    "the turn injected whole — this model seals no index pages — so the \
+                     windowing half of this test is inert; run it against \
+                     Model::Qwen38_FlashNext to cover it"
                 );
             }
         }
@@ -323,7 +319,6 @@ fn only_the_newest_turn_keeps_its_reasoning() {
         };
         let (windowed, _) = read
             .turn_sealed_without_thinking(tl, idx, pages)
-            .expect("the turn's reasoning windows onto its page boundaries")
             .expect("hot turn windows");
         let layout = read.turn_layout(tl, idx).expect("layout");
         let has_span = layout

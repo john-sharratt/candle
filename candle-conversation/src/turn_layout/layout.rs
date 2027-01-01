@@ -462,10 +462,9 @@ impl TurnLayout {
             // assistant region — the answer was empty, or `max_tokens` landed on
             // the closing marker, so `total` dropped the trailing unforwarded
             // token and reserved the closing one — then a clamped end is
-            // provably NOT a page boundary, and every later projection selecting
-            // this turn fails permanently. Declining to split leaves the turn
-            // whole: it shows its reasoning, which is visibly imperfect, rather
-            // than poisoning the conversation.
+            // provably NOT a page boundary, and no later projection selecting
+            // this turn could window it. Declining to split leaves the turn
+            // whole, its layout claiming no span its pages do not have.
             if think_len > kv.len {
                 tracing::warn!(
                     think_len,

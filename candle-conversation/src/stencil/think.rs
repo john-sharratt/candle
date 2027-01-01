@@ -376,11 +376,10 @@ fn single_span_tree(env: &ThinkSteerEnvelope, label: &str, forced_after: u32) ->
 /// cut either — it declines to split when the break token is last in the pass,
 /// which it then is. The block would still record its `think_close_at`, so the
 /// turn seals with a reasoning span that is not a union of whole pages, and
-/// every LATER turn's projection fails
-/// `Substrate::turn_sealed_without_thinking` — the conversation answers with
-/// that error from then on. Measured: a five-turn `Off` conversation poisoned
-/// itself from turn three (`reasoning span [21..24)` against boundaries
-/// `[0, 21, 22, 57, 58]`). The trailing separator the template shows is the
+/// every LATER turn's projection reads it with its reasoning
+/// (`Substrate::turn_sealed_without_thinking`). Measured on a five-turn `Off`
+/// conversation: `reasoning span [21..24)` against boundaries
+/// `[0, 21, 22, 57, 58]`. The trailing separator the template shows is the
 /// model's to emit, exactly as it is for every other dial, whose closing static
 /// is likewise bare `</think>`.
 ///
@@ -542,13 +541,11 @@ mod tests {
     /// dropped for non-final tokens) and not by `reasoning_split` (it declines
     /// when the break token is last in the pass, which it then is). The turn
     /// still records `think_close_at`, so it seals with a reasoning span that is
-    /// not a union of whole pages, and every LATER turn's projection then fails
-    /// `Substrate::turn_sealed_without_thinking` — the conversation answers with
-    /// that error forever after.
+    /// not a union of whole pages, and no LATER turn's projection can leave the
+    /// reasoning out (`Substrate::turn_sealed_without_thinking`).
     ///
-    /// This is invisible to any single-turn test, which is how it shipped once:
-    /// `Off`'s static was `"\n\n</think>\n\n"` and a five-turn conversation
-    /// poisoned itself from turn three.
+    /// This is invisible to any single-turn test: a static of
+    /// `"\n\n</think>\n\n"` shows only from a conversation's third turn.
     #[test]
     fn every_closing_static_ends_on_the_marker() {
         for mode in [

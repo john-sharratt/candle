@@ -124,7 +124,6 @@ use crate::token_buffer::TokenBuffer;
 use crate::turn_layout::{phase_span_of, ThinkingLength, TurnLayout, TurnSegment};
 use crate::working_set::{Candidate, PoolSize, TypeShares, WorkingSet};
 use folded_turns::FoldedTurns;
-use crate::ConversationError;
 use calibration_record::{standing, CalRecord, CalRecords, CalSnapshot};
 use deleted_set::DeletedSet;
 use ended_sections::EndedSections;

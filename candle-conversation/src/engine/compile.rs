@@ -377,8 +377,8 @@ impl ConversationEngine {
     /// dropped, and `run_prefill`'s `reasoning_split` declines to split when the
     /// break token is last in the pass. The block still records its
     /// `think_close_at`, so the turn seals with a reasoning span that is not a
-    /// union of whole pages and every LATER turn fails
-    /// `Substrate::turn_sealed_without_thinking`. See the `Off` arm in
+    /// union of whole pages and every LATER turn reads it with its reasoning
+    /// (`Substrate::turn_sealed_without_thinking`). See the `Off` arm in
     /// `stencil::think` for the measured case.
     pub fn compile_think_steering(&self) -> crate::Result<Option<Arc<ThinkSteering>>> {
         let (Some(think_open), Some(think_close)) = (

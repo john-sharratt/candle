@@ -4,12 +4,16 @@
 //! A turn's layout is built at seal time and read in place, so a predicate or a
 //! span does not copy the whole turn. Its reasoning is windowed out of the sealed
 //! K/V and the index pages together, located by position, so the two halves agree
-//! by construction. A span that misses the page boundaries is refused rather than
-//! injected whole, because a turn that silently keeps its reasoning is a defect. A
-//! model that seals no index pages has nothing to window, and its turns are
-//! injected whole.
+//! by construction. A turn whose span misses the page boundaries is injected whole and
+//! said in the log as the defect it is: refused, it would end its conversation, which
+//! can never be projected without it. A model that seals no index pages has nothing to
+//! window, and its turns are injected whole.
 
 use super::*;
+
+/// The turns said in the log to be read with their reasoning, each once: a turn is
+/// windowed anew for every projection that selects it.
+static READ_WHOLE: OnceLock<papaya::HashSet<(TimelineId, TurnIndex)>> = OnceLock::new();
 
 impl Substrate {
     /// Sum of bytes across every hot-resident turn, from each residence's
@@ -234,22 +238,20 @@ impl Substrate {
     /// `pages` is the turn's index-page payload as the caller resolved it —
     /// resident first, then the stored record — because the projection knows
     /// which copy it holds and the substrate does not.
-    /// `Ok(None)` when the turn is not held here — the caller's existing
-    /// "skipped turn" path. `Err` when the turn IS held but its reasoning cannot
-    /// be windowed, which is a defect rather than a condition to tolerate.
+    ///
+    /// A turn whose span misses its page boundaries comes back whole, both halves
+    /// of it, and is said in the log once.
+    ///
+    /// `None` when the turn is not held here — the caller's existing
+    /// "skipped turn" path.
     pub fn turn_sealed_without_thinking(
         &self,
         timeline: TimelineId,
         index: TurnIndex,
         pages: Option<Arc<StoredPages>>,
-    ) -> Result<Option<(Arc<Vec<SealedSequence>>, Option<Arc<StoredPages>>)>, ConversationError>
-    {
-        let (Some(full), Some(turn)) = (
-            self.turn_sealed_of(timeline, index),
-            self.turn(timeline, index),
-        ) else {
-            return Ok(None);
-        };
+    ) -> Option<(Arc<Vec<SealedSequence>>, Option<Arc<StoredPages>>)> {
+        let full = self.turn_sealed_of(timeline, index)?;
+        let turn = self.turn(timeline, index)?;
         let layout = &turn.content.layout;
         // No reasoning recorded: the turn is whole because there is nothing to
         // take out, which is a different thing from failing to take it out.
@@ -257,7 +259,7 @@ impl Substrate {
             TurnSegment::Thinking { kv, .. } => *kv,
             _ => None,
         }) else {
-            return Ok(Some((full, pages)));
+            return Some((full, pages));
         };
         // **Both halves or neither.** The rows are filtered to the pages outside
         // the span, located by POSITION — the page count is not stable, because
@@ -265,17 +267,6 @@ impl Substrate {
         // window only the turns that never reprojected and silently leave the
         // rest whole.
         //
-        // **A span that does not fall on page boundaries is a FAILURE, not a
-        // fallback.** The cuts exist to guarantee this alignment; if it does not
-        // hold, something upstream did not cut where it said it did.
-        //
-        // This used to hand the turn over WHOLE — "visibly imperfect rather than
-        // quietly inconsistent". It is neither: the turn injects, reads
-        // perfectly, and silently keeps showing reasoning the projection was
-        // asked to remove, forever. The one case it fired on in production was a
-        // live turn, not the legacy data it was written for, so it was masking a
-        // real defect rather than tolerating an old one. Refusing puts the
-        // failure where it can be fixed.
         // **No pages at all is not a misalignment.** A model whose
         // `carries_positional_state()` is false seals none — the seal only warns
         // about their absence for models that do carry it — so there is nothing
@@ -285,29 +276,34 @@ impl Substrate {
         // models do. The turn goes over whole, matching what the assembler
         // already does for a turn with no index page.
         let Some(stored) = pages.as_deref() else {
-            return Ok(Some((full, pages)));
+            return Some((full, pages));
         };
         let filter_span = profile::span("window:filter_pages");
         let filtered = stored.without_span(span.range());
         filter_span.end();
+        // **A span that misses its page boundaries is a defect of the seal, and the
+        // turn is whole.** Windowed K/V beside whole-turn rows is the divergence the
+        // pairing exists to prevent, and the turn is sealed: no later projection
+        // could do better, so a refusal would fail every turn its conversation ever
+        // takes again. It keeps its reasoning, and the log says so.
         let Some(filtered) = filtered else {
-            // The boundaries, not just the fact that the span missed them. The
-            // question a refusal always raises is WHICH cut was missing, and
-            // that is read straight off the two positions the span sits between.
-            let bounds = index_pages::boundaries(stored.bytes())
-                .map(|b| format!("{b:?}"))
-                .unwrap_or_else(|| "absent".to_string());
-            return Err(ConversationError::Channel(format!(
-                "turn {}#{} has a reasoning span [{}..{}) that does not fall on its index \
-                 page boundaries {bounds} — the K/V can be windowed but the rows cannot, \
-                 and injecting one beside the other is the divergence the pairing exists to \
-                 prevent. The cuts that make a turn's reasoning occupy whole pages did not \
-                 hold for this turn.",
-                timeline.raw(),
-                index.0,
-                span.offset,
-                span.end(),
-            )));
+            let said = READ_WHOLE.get_or_init(papaya::HashSet::new);
+            if said.pin().insert((timeline, index)) {
+                // The boundaries, not just the fact that the span missed them: WHICH
+                // cut was missing is read off the two positions the span sits between.
+                let bounds = index_pages::boundaries(stored.bytes())
+                    .map(|b| format!("{b:?}"))
+                    .unwrap_or_else(|| "absent".to_string());
+                tracing::error!(
+                    "turn {}#{} is read with its reasoning: the span [{}..{}) does not fall \
+                     on its index page boundaries {bounds}",
+                    timeline.raw(),
+                    index.0,
+                    span.offset,
+                    span.end(),
+                );
+            }
+            return Some((full, pages));
         };
 
         let _g = profile::span("window:sealed_tokens");
@@ -324,7 +320,7 @@ impl Substrate {
                 location: h.location,
             })
             .collect();
-        Ok(Some((Arc::new(windowed), Some(Arc::new(filtered)))))
+        Some((Arc::new(windowed), Some(Arc::new(filtered))))
     }
 
     /// Token ids of the turn's *assistant-response body* `[asst_start, total)`,

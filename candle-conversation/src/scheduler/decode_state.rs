@@ -54,8 +54,9 @@ pub(super) struct DecodeState {
     /// has been decoded.
     ///
     /// **The turn's reasoning span, recorded as it happens.** The span the seal
-    /// needs is `[assistant_content_start, here + 1)` — the assistant body up to
-    /// and including the close marker — so one position settles it, and any
+    /// needs is `[assistant_content_start, prefill_tokens.len() + here + 1)` —
+    /// the assistant body, whatever of it was prefilled included, up to and
+    /// including the close marker — so one position settles it, and any
     /// preamble the model emits before `<think>` is inside the reasoning region
     /// where it belongs rather than needing a second marker to bound it.
     ///

@@ -328,11 +328,7 @@ pub(super) fn inject_sealed_turn(
             (conv.turn_sealed_of(timeline, index), stored)
         } else {
             let _g = profile::span("inject:turn:without_thinking");
-            // An `Err` here is a turn whose reasoning cannot be windowed. It is
-            // propagated rather than skipped: injecting it whole would show the
-            // reasoning the projection was asked to remove, and skipping it would
-            // silently drop a turn the selection chose.
-            match conv.turn_sealed_without_thinking(timeline, index, stored)? {
+            match conv.turn_sealed_without_thinking(timeline, index, stored) {
                 Some((kv, page)) => (Some(kv), page),
                 None => (None, None),
             }

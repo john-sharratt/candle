@@ -799,6 +799,15 @@ before the next step's append, which gives:
 | this is the turn's **first** committed token | the reasoning page opens where the assistant body does |
 | the token committed *before* this one was a page-break token | the marker closes the page it is in |
 
+**A reasoning block may begin in the prefill.** A turn that thinks and then goes on
+in a grammar is prefilled up to its `<think>`, so the assistant body, and with it
+the reasoning, starts some tokens ahead of the generated run. Two things follow.
+The prefill's own cut for that marker lands *ahead* of it, where the body begins
+(`scheduler/page_cut.rs`), and not behind it as for every other break. And the
+span's width is the prefilled part of the body plus the generated index of
+`</think>` plus one (`build_turn_layout`), because `think_close_at` counts from the
+end of the prefill.
+
 The reasoning region starts at the assistant body, not at the open marker, for
 the same reason as in §8.1. The first cut is therefore nearly free — it falls on
 the prefill/decode boundary, which is already a wave boundary — and it needs no
@@ -908,8 +917,8 @@ make the selection exact at any split, including a reprojection that lands
 *inside* the reasoning and splits it across two pages.
 
 `index_pages::without_span` returns `None` when the span does not fall on page
-boundaries, and `turn_sealed_without_thinking` then refuses the turn with an
-error naming the span and the boundaries — see §8.5.
+boundaries, and `turn_sealed_without_thinking` then hands the turn over whole and
+logs an error naming the span and the boundaries — see §8.5.
 
 **The persistence side does not change.** `RecordType::TurnIndexPage` is
 last-writer-wins per turn stream id with `chunk_index` pinned at 0, and several
@@ -951,11 +960,11 @@ are found by position (§8.3, `StoredPages::without_span`). A turn whose span do
 not fall on its page boundaries was sealed by a path that made no cuts, or by an
 earlier build, so its rows cannot be filtered to match a window — and injecting
 windowed K/V beside whole-turn rows is exactly the divergence the pairing exists
-to prevent. Such a turn is **refused**: `turn_sealed_without_thinking` returns an error
-naming the span and the page boundaries. (It was first handed over whole,
-"visibly imperfect rather than quietly inconsistent"; that read perfectly while
-keeping reasoning the projection had been asked to remove, and on a live turn it
-was masking a defect.) A turn
+to prevent. Such a turn is handed over **whole**, its reasoning in it, and the log
+names it once as an error with its span and its page boundaries. It is not refused:
+the turn is sealed, so a refusal repeats for every later turn of its conversation,
+and every character whose turns had begun to think was silenced by one such turn.
+A turn
 with no real `Thinking` segment returns the full sealing and the full list,
 unchanged, and so does a turn with no index pages at all — a model that carries
 no positional state seals none, so there is nothing to disagree with the span.
