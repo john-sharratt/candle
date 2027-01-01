@@ -86,6 +86,16 @@ verdict is `Healthy`, `Concern(OffMission | Looping | Stalled)`,
 in the room, and the character's latest acts (`recent_acts`, rendered as the
 pulse feed shows them, oldest first, read from the scheduler's tick ring).
 
+### How a question is answered
+
+`Probe::ask` puts a module's question through `Minds::ask`, whose one tool takes the `reason` first
+and then the `value` (`answer_spec`, `engine/mind/ask.rs`). Values used to come first, and a value
+written before anything was worked out often contradicted the reason after it: on the 54 questions
+of `stand_ins_scored_on_the_real_model`, asked in two arms, 70 of 108 were right with the value
+first and 90 with the reason first (1 January 2027). **Verdicts from before that change and after it
+are not comparable**: a rate of `OffMission` that moves across it measures the order, not the
+characters.
+
 ### Modules
 
 - **drift**: asks a closed question built from the mission ("part of what I was

@@ -56,10 +56,17 @@ pub struct Answer {
     pub ms: u128,
 }
 
-/// The one tool a question is answered through: `answer`, constrained to
-/// `choices` when there are any and free text when there are not, then a
-/// `reason` in the character's own words. The reason is required: left optional
-/// the grammar closes the call straight after the value and never offers one.
+/// The one tool a question is answered through: `answer`, a `reason` in the
+/// character's own words and then the `value`, constrained to `choices` when
+/// there are any and free text when there are not. The reason is required: left
+/// optional the grammar never offers one.
+///
+/// **The reason comes first because the value is decoded in order.** A value
+/// written first is chosen before anything is worked out, and the reason after
+/// it then often names another: asked for the next step of its mission not
+/// done, a character chose a finished one and reasoned its way to the right
+/// one. On 54 questions in two arms the value first was right 70 times of 108,
+/// the reason first 90 (`tests_stand_ins.rs`).
 pub fn answer_spec(choices: &[String]) -> anyhow::Result<ToolSpec> {
     let value = if choices.is_empty() {
         json!({ "name": "value", "type": "string", "required": true })
@@ -67,7 +74,7 @@ pub fn answer_spec(choices: &[String]) -> anyhow::Result<ToolSpec> {
         json!({ "name": "value", "type": "string", "required": true, "enum": choices })
     };
     let reason = json!({ "name": "reason", "type": "string", "required": true });
-    let params: Vec<Param> = serde_json::from_value(json!([value, reason]))?;
+    let params: Vec<Param> = serde_json::from_value(json!([reason, value]))?;
     Ok(ToolSpec {
         name: ANSWER_TOOL.to_string(),
         params,
@@ -221,24 +228,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn answer_spec_with_choices_is_an_enum_then_an_optional_reason() {
+    fn answer_spec_with_choices_is_a_reason_then_an_enum() {
         let spec = answer_spec(&["yes".into(), "no".into()]).unwrap();
         assert_eq!(spec.name, "answer");
         assert_eq!(spec.params.len(), 2);
-        assert_eq!(spec.params[0].name, "value");
+        assert_eq!(spec.params[0].name, "reason");
         assert!(spec.params[0].required);
+        assert!(spec.params[0].enum_values.is_none());
+        assert_eq!(spec.params[1].name, "value");
+        assert!(spec.params[1].required);
         assert_eq!(
-            spec.params[0].enum_values.as_deref(),
+            spec.params[1].enum_values.as_deref(),
             Some(&["yes".to_string(), "no".to_string()][..])
         );
-        assert!(spec.params[1].required);
-        assert!(spec.params[1].enum_values.is_none());
     }
 
     #[test]
     fn answer_spec_without_choices_is_free_text() {
         let spec = answer_spec(&[]).unwrap();
-        assert!(spec.params[0].enum_values.is_none());
+        assert!(spec.params.iter().all(|p| p.enum_values.is_none()));
     }
 
     #[test]
@@ -248,7 +256,7 @@ mod tests {
 </think>
 
 <tool_call>
-{"name": "answer", "arguments": {"value": "lost", "reason": "I do not know this room."}}
+{"name": "answer", "arguments": {"reason": "I do not know this room.", "value": "lost"}}
 </tool_call>"#;
         let (value, reason) = read_answer(raw, &[answer_spec(&[]).unwrap()]).expect("an answer");
         assert_eq!(value, "lost");
