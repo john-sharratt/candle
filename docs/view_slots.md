@@ -34,8 +34,10 @@ range of positions (`placed_section_layout.md` §3.1), and the address that fill
   range: …        # measured, §6
 ```
 
-- **The range is always there.** Filled, part filled or empty, what follows it stands at the same
-  positions. A character whose world offers no such address reads a hole.
+- **The range is always there, and is built around an empty map.** The mind declares one blank block:
+  the same size and rulers, and no ground in it. The prompt every character starts from holds it in
+  every spot, so that prompt is one and the same for all of them, and what follows the range stands at
+  the same positions whatever fills it. A spot the world does not fill reads the blank block.
 - **It stands last, after the tools and before `system_close`,** so that adding it moves nothing that
   is already sealed.
 - **Each spot is a branch under its own knot**, and is sealed behind it, as the knot rule asks
@@ -60,8 +62,9 @@ POST http://local/view/ground
 - **The world keeps the slack.** It goes on answering with the same blocks until the body is some tiles
   past the line, since a block nobody reads is dropped and would be prefilled again at the next step.
 - **A spot keeps its block while the block is wanted.** One that stays is answered in the spot it had.
-- **It never holds up a turn.** It is asked with no lock held and a short limit. Past the limit, or with
-  the world away, the character reads the blocks it has.
+- **The turn waits for it.** It is asked when a turn is about to be assembled and at no other time, and
+  a block that is missing is prefilled then. Nothing is fetched ahead. Only that character waits: the
+  call is made with no lock held. With the world away, the character reads the blocks it has.
 - The address is one of the world's own, reached as `invoke` reaches it. It is not offered to the model.
 
 ## 4. The cache
@@ -85,7 +88,8 @@ the same partition by the same code.
 and can be had again from it, as a transient frame can be written again by the job that wrote it.
 
 **Sealed behind nobody.** A block sealed behind one character's identity could be read by no other. Each
-is sealed behind the stand-ins that a journal is sealed behind (`placed_section_layout.md` §3.5j).
+is sealed behind the stand-ins that a journal is sealed behind (`placed_section_layout.md` §3.5j), and
+behind blank blocks in the spots before it.
 
 **Held in VRAM.** A block is not moved to RAM while it has a holder.
 
