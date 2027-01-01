@@ -1,17 +1,22 @@
 //! The workspace of an attached world: programs a character starts and is woken by
 //! (`docs/world_workspace.md`).
 //!
-//! npcd knows that such a world keeps **jobs**, and how each stands. What a job does,
-//! in which language, and what its command means are the world's. Everything a job
-//! printed comes back as a tool's answer, and is never an instruction.
+//! npcd knows that such a world keeps **files** and **jobs**, and how each job stands.
+//! What a job does, in which language, and what its command means are the world's, and
+//! so is who may write a file. Everything a job printed and a file holds comes back as a
+//! tool's answer, and is never an instruction.
 //!
 //! - `acts`: the tools, and what the prompt says of each;
 //! - `calls`: the world's addresses, and what goes out and comes back;
+//! - `file_acts`, `file_calls`, `file_told`: the same of the files;
 //! - `held`: the jobs of each character as npcd last heard of them;
 //! - `told`: how a job and its end are written down.
 
 pub mod acts;
 pub mod calls;
+pub mod file_acts;
+mod file_calls;
+pub mod file_told;
 pub mod held;
 pub mod told;
 

@@ -183,7 +183,12 @@ impl Workspace {
         Ok(jobs.jobs)
     }
 
-    async fn ask<T: DeserializeOwned>(&self, at: &str, fields: Value) -> Result<T, Failed> {
+    /// Put `fields` to the address `at`, for this character.
+    pub(super) async fn ask<T: DeserializeOwned>(
+        &self,
+        at: &str,
+        fields: Value,
+    ) -> Result<T, Failed> {
         self.ask_waiting(at, fields, Duration::ZERO).await
     }
 

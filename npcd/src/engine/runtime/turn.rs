@@ -496,8 +496,12 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                             .acts
                             .iter()
                             .zip(&came_back)
-                            // A program is started and waited for as often as need be.
-                            .filter(|(a, _)| workspace::acts::named(a.tool).is_none())
+                            // In a workspace a program is started and waited for,
+                            // and a file read and changed, as often as need be.
+                            .filter(|(a, _)| {
+                                within.workspace.is_none()
+                                    || workspace::acts::named(a.tool).is_none()
+                            })
                             .map(|(a, (back, landed))| {
                                 let took = match body::is_device(a.tool) {
                                     true => {

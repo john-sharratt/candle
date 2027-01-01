@@ -315,9 +315,9 @@ pub fn show_within(selection: &mut SelectionState, mode: Mode, within: &Within) 
     if within.workspace.is_some() {
         let own = specs.iter().map(|s| s.name.as_str());
         let own = own.filter(|name| workspace_acts::named(name).is_none());
-        let whole = workspace_acts::WORKSPACE_ACTS.iter().map(|t| t.name);
-        let members = whole.chain(own).map(|name| shown_as(name, within));
-        show_members(selection, members.collect());
+        let own = own.map(|name| shown_as(name, within));
+        let whole = workspace_acts::WORKSPACE_ACTS.iter().map(member_of);
+        show_members(selection, whole.chain(own).collect());
         return;
     }
     let mut names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
@@ -371,9 +371,13 @@ pub fn variant(t: &'static Tool, within: &Within) -> &'static Tool {
     }
 }
 
-/// The prompt member `t` is installed under: its name, or for a fork's act or
-/// an ordered mission act, a member of its own beside the catalog's.
+/// The prompt member `t` is installed under: its name, or for a fork's act, a
+/// workspace's or an ordered mission act, a member of its own beside the
+/// catalog's.
 pub fn member_of(t: &Tool) -> String {
+    if workspace_acts::is_workspace_act(t) {
+        return format!("{COLLECTION}/workspace/{}", t.name);
+    }
     if fork_acts::is_fork_act(t) {
         return format!("{COLLECTION}/{}", fork_acts::member(t.name));
     }

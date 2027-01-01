@@ -437,12 +437,14 @@ pub fn parse(output: &str, tools: &[ToolSpec]) -> Parsed {
                 // an ordered body's `mission_add` is the agenda's name with
                 // neither a title nor a priority (`engine::agenda::ordered`),
                 // so a parameter its spec does not take at all is not asked
-                // for. One a value brings is written after that value, never
+                // for; nor is one the spec leaves open, as a workspace's
+                // `file_list` does the path that a desk's of that name needs.
+                // One a value brings is written after that value, never
                 // in the spec, and stays required.
                 let spec = tools.iter().find(|s| s.name == tool.name);
-                let brings = tools::brought(tool.name);
+                let brings = tools::brought(tool);
                 let taken = |name: &str| {
-                    spec.is_none_or(|s| s.params.iter().any(|sp| sp.name == name))
+                    spec.is_none_or(|s| s.params.iter().any(|sp| sp.name == name && sp.required))
                         || brings.contains(&name)
                 };
                 if let Some(p) = tool

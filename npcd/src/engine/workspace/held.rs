@@ -48,6 +48,8 @@ pub struct Held {
     /// Jobs whose end the character has read from the program it waited with, before the
     /// world said that they ended.
     pub read: Vec<String>,
+    /// The version of each file, by path, that the character last read or saved.
+    pub versions: HashMap<String, String>,
 }
 
 impl Held {

@@ -437,6 +437,7 @@ mod acting;
 mod composing;
 mod deadlines;
 mod device;
+mod filing;
 mod hosting;
 mod house_memories;
 mod ingesting;
@@ -464,6 +465,8 @@ mod tests_acts;
 mod tests_arrival;
 #[cfg(test)]
 mod tests_device;
+#[cfg(test)]
+mod tests_filing;
 #[cfg(test)]
 mod tests_hosting;
 #[cfg(test)]

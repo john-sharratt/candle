@@ -69,11 +69,13 @@ pub(super) const BROUGHT_CHOICES: &[(&str, &str, &str, Choices)] = &[
     ("message_someone_else", CHANNEL_WAY, "to", Choices::Channels),
 ];
 
-/// Every field some value of `tool`'s choices brings. See [`BRINGS`].
-pub(crate) fn brought(tool: &str) -> Vec<&'static str> {
+/// Every field some value of `tool`'s choices brings. See [`BRINGS`]. A tool of the same
+/// name that has no such choice, as a workspace's `file_edit`, has none brought.
+pub(crate) fn brought(tool: &Tool) -> Vec<&'static str> {
+    let chooses = |param: &str| tool.params.iter().any(|p| p.name == param);
     BRINGS
         .iter()
-        .filter(|(t, _, _)| *t == tool)
+        .filter(|(t, param, _)| *t == tool.name && chooses(param))
         .flat_map(|(_, _, rules)| rules.iter())
         .flat_map(|(_, fields)| fields.iter().copied())
         .collect()

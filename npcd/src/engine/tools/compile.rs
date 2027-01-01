@@ -230,7 +230,7 @@ pub(in super::super) fn stencil_params(t: &Tool, within: &Within) -> Vec<Stencil
         .filter(|p| !(live_empty(t.name, p.name, within) && !p.required))
         // A field some value brings ([`BRINGS`]) is written only after that
         // value, never beside the choice as a sibling.
-        .filter(|p| !brought(t.name).contains(&p.name))
+        .filter(|p| !brought(t).contains(&p.name))
         .map(|p| stencil_param(t, p, within))
         .collect()
 }
@@ -270,7 +270,7 @@ pub(super) fn stencil_param(t: &Tool, p: &Param, within: &Within) -> StencilPara
         nullable: false,
         minimum: minimum_of(t.name, p.name),
         maximum: None,
-        max_tokens: (p.ty == "string").then_some(ACT_VALUE_TOKENS),
+        max_tokens: (p.ty == "string").then(|| file_acts::value_tokens(t, p.name)),
         requires: value_requirements(t.name, p.name),
         // **What each value carries is decided by which value it is.**
         // `invoke`'s `url` brings the typed body its endpoint accepts, in
@@ -282,7 +282,7 @@ pub(super) fn stencil_param(t: &Tool, p: &Param, within: &Within) -> StencilPara
         },
         pick: pick_of(t.name, p.name),
         pattern: None,
-        blank_is_value: false,
+        blank_is_value: file_acts::may_be_blank(t, p.name),
     }
 }
 

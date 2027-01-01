@@ -161,9 +161,10 @@ pub(super) mod tests {
         };
         let shown = pinned(&[]);
         assert!(
-            shown.starts_with("tools/run,tools/stop,tools/output,tools/"),
+            shown.starts_with("tools/workspace/run,tools/workspace/stop,tools/workspace/output,"),
             "{shown}"
         );
+        assert!(shown.contains("tools/workspace/file_edit") && !shown.contains("tools/file_"));
         assert_eq!(shown, pinned(&["count"]));
         assert!(shown.contains("tools/tell") && !shown.contains("tools/move_to"));
     }

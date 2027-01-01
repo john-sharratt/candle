@@ -7,7 +7,7 @@
 use super::*;
 use crate::engine::tools::JobNames;
 use crate::engine::workspace::calls::{Failed, Started};
-use crate::engine::workspace::{told, Workspace};
+use crate::engine::workspace::{file_acts, told, Workspace};
 
 /// How many lines `output` reads when it is not said.
 const OUTPUT_LINES: u64 = 40;
@@ -118,17 +118,22 @@ impl Runtime {
                 });
                 line
             }),
-            _ => {
+            "output" => {
                 let lines = act.args.get("lines").and_then(Value::as_u64);
                 let lines = lines.unwrap_or(OUTPUT_LINES).clamp(1, MOST_LINES);
                 let job = said("job");
                 let printed = ws.output(job, lines).await;
                 printed.map(|o| told::output(job, &o))
             }
+            _ => self.file_act(npc, &ws, act).await,
+        };
+        let row = match act.tool {
+            "run" | "stop" | "output" => act.summary(),
+            _ => file_acts::row(act),
         };
         Some(match did {
             Ok(answer) => Recorded {
-                feed: format!("{} {LANDED} {answer}", act.summary()),
+                feed: format!("{row} {LANDED} {answer}"),
                 answer,
                 landed: true,
                 departing: false,
@@ -145,7 +150,7 @@ impl Runtime {
                     }
                 };
                 Recorded {
-                    feed: format!("{} {REFUSED} {why}", act.summary()),
+                    feed: format!("{row} {REFUSED} {why}"),
                     answer: why,
                     landed: false,
                     departing: false,

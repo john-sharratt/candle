@@ -119,12 +119,17 @@ the perception view (`perception_view.md` §2 and §7), filled by the same call 
 | `run(command, background)` | Starts a program. In front it answers when the program ends, with what it printed, or after two minutes that it goes on in the background (§6.2). In the background it answers at once with the job's name |
 | `stop(job)` | Ends one. Its `finally` has three seconds |
 | `output(job, lines)` | More of what a job printed, whether it runs or has ended |
-| `file_list`, `file_grep`, `file_search` | Finding: what is there, where a text stands, and what is about a thing in words of one's own |
-| `file_read`, `file_write`, `file_edit`, `file_delete` | Reading and writing |
+| `file_list(path?)`, `file_grep(pattern, prefix?)`, `file_search(query, prefix?)` | Finding: what is there, where a text stands, and what is about a thing in words of one's own |
+| `file_read(path, lines?)` | A file, 200 lines at the most, or those that `lines` names: `84`, or `120-180` |
+| `file_write(path, content)`, `file_edit(path, old, text, all?)`, `file_delete(path)` | Writing. The answer to a save names each fault of the file by its line, or says that none was found |
 
 The file tools keep the names Zen's tools have for what both have (`path`, `lines`, `pattern`, `prefix`,
 `query`, `content`, `old`, `text`), as it is the same model and they are tuned on it. Zen's name a repository and
-a part of a file besides, and there is none here.
+a part of a file besides, and there is none here. npcd's story desk has tools of some of these names: a character
+of such a world is offered these in their place, and nobody is offered both.
+
+What a file holds may be 8,192 tokens in one call, where any other argument of an act is closed at 1,024. The
+tool asks for 500 lines at the most, so that the value is not closed in the middle of a program.
 
 ```
 run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
@@ -306,7 +311,9 @@ Lines count from 1. A `version` is a string that only the world reads.
 - **Whoever asks is named by npcd, and the rights are the world's.** npcd sends the character it runs, which no
   model can write, and judges nothing itself.
 - **An edit is one act** in the world: the old text must be there exactly once, or `all` be said. `version` lets
-  a writer say what it last read, and is refused when somebody has written since.
+  a writer say what it last read, and is refused when somebody has written since. npcd sends it with a write, for
+  a file that the character has read or saved since npcd began, and keeps it nowhere else. An edit needs none: it
+  names the words it replaces.
 
 ### 6.2 Jobs
 

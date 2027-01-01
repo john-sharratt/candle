@@ -7,6 +7,9 @@
 //! no part of [`crate::engine::tools::CATALOG`]: a character of any other world is
 //! offered none.
 
+use super::file_acts::{
+    self, FILE_DELETE, FILE_EDIT, FILE_GREP, FILE_LIST, FILE_READ, FILE_SEARCH, FILE_WRITE,
+};
 use crate::engine::tools::{Availability, Example, Param, Plane, Tool};
 
 /// The category these are filed under.
@@ -95,15 +98,26 @@ pub const OUTPUT: Tool = Tool {
 };
 
 /// Every tool of a workspace, in the order the prompt has them.
-pub const WORKSPACE_ACTS: &[Tool] = &[RUN, STOP, OUTPUT];
+pub const WORKSPACE_ACTS: &[Tool] = &[
+    RUN,
+    STOP,
+    OUTPUT,
+    FILE_LIST,
+    FILE_GREP,
+    FILE_SEARCH,
+    FILE_READ,
+    FILE_WRITE,
+    FILE_EDIT,
+    FILE_DELETE,
+];
 
 /// What the prompt says of a tool beyond its fields.
-struct Said {
-    tool: &'static str,
-    when: &'static str,
-    when_not: &'static str,
+pub(super) struct Said {
+    pub tool: &'static str,
+    pub when: &'static str,
+    pub when_not: &'static str,
     /// What its example call answers.
-    answer: &'static str,
+    pub answer: &'static str,
 }
 
 const SAID: &[Said] = &[
@@ -111,9 +125,9 @@ const SAID: &[Said] = &[
         tool: RUN.name,
         when: "for anything you want done. Start in the background what should go on while you do \
                something else, several at once if they do not get in each other's way. Make all \
-               your changes in one turn, each a call: stop what is no longer wanted, start what \
-               is, and last of all run a program that waits, in front. Only the last call is \
-               waited for.",
+               your changes in one turn, each a call: mend the files that need it, stop what is \
+               no longer wanted, start what is, and last of all run a program that waits, in \
+               front. Only the last call is waited for.",
         when_not: "to look at how a job stands: the list of your jobs is always before you. Nor to \
                    start again what already runs.",
         answer: "Started in the background as `count`.",
@@ -148,6 +162,7 @@ pub fn named(name: &str) -> Option<&'static Tool> {
 pub fn guidance(t: &Tool) -> Option<String> {
     let said = SAID
         .iter()
+        .chain(file_acts::SAID)
         .find(|s| is_workspace_act(t) && s.tool == t.name)?;
     let call = t.examples.first()?.call;
     Some(format!(
@@ -186,7 +201,7 @@ mod tests {
                 assert!(given.contains_key(p.name), "`{}` without {}", t.name, p.name);
             }
         }
-        assert_eq!(SAID.len(), WORKSPACE_ACTS.len());
+        assert_eq!(SAID.len() + file_acts::SAID.len(), WORKSPACE_ACTS.len());
     }
 
     /// The catalog of every other character holds none of them.
