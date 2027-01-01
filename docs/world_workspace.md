@@ -330,7 +330,6 @@ memory alone.
 | Jobs at once | 8 a tower, 24 an account | refused, naming those that run |
 | A program that starts programs | It cannot. Only the owner starts one | no such call |
 | Starts | 20 a minute for a tower, 60 an account | refused, with the seconds to wait |
-| A program that breaks as it starts | 3 times in a minute, then it rests for 1 minute, 5, then 30 | refused, with its last error |
 | Output | 400 signs a line, 200 lines a job kept, 40 lines told | the oldest go, and it says how many |
 | Files | 200 files, 64 KB each, 2 MB in all for a folder | refused |
 | Saves | 30 a minute for a folder, 500 versions kept | refused. The oldest version that is not the newest goes |
@@ -340,6 +339,10 @@ memory alone.
 | Waiting calls | 1 a character, 60 s each, and it holds no thread | the older one is closed |
 | Code read before it runs | counted in the account's processor time, as today | not read until the minute is over |
 | All of it together | The workspace has its own share of the server. Players' files, tests and searches never run on the tick | they wait |
+
+**A crash is no reason to wait.** A program that broke may be started again at once, as often as its owner likes: a
+crash costs the server no more than any other end, and whoever mends a program has to be able to try it. What it
+costs to start and to run is counted as for every program, and that is enough.
 
 **The model is the dearest thing to flood,** since a second of it costs more than an hour of a program, and it is
 shared with everybody. npcd keeps this one, for it is npcd's to spend:
