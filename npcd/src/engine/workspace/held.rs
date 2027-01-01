@@ -5,13 +5,15 @@
 //! restart of either side. What is here is what the character has still to be told.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::calls::{Ended, How, Job, Started, State};
 use super::refusals::Refusals;
+use super::rests::Rests;
 use super::told;
 use super::wakes::{Wakes, APART};
+use super::weight::{WakeWords, Weight};
 
 /// How long the ends that come close together are gathered, so that they are told as
 /// one (`docs/world_workspace.md` §7).
@@ -56,6 +58,13 @@ pub struct Held {
     pub wakes: Wakes,
     /// Which of its calls were refused.
     pub refusals: Refusals,
+    /// The turns in a row in which it only rested.
+    pub rests: Rests,
+    /// The words its world's programs say that it cannot wait by, or that nothing was the
+    /// matter.
+    pub words: Arc<WakeWords>,
+    /// What the ends told since its last turn weigh ([`Self::take_weight`]).
+    pub weight: Option<Weight>,
 }
 
 impl Held {
@@ -102,6 +111,7 @@ impl Held {
     /// `started` runs `command` since `now_ms`.
     pub fn started(&mut self, started: &Started, command: &str, now_ms: u64) {
         self.gone(&started.job);
+        self.rests.started(started, command);
         self.jobs.push(Job {
             job: started.job.clone(),
             command: command.to_string(),
@@ -145,11 +155,16 @@ impl Held {
         if ended.is_empty() && !found {
             return None;
         }
+        self.weigh(&ended, found);
         let broke = ended.iter().filter(|e| e.how == How::Error);
-        let again: String = broke
+        let mut again: String = broke
             .filter_map(|e| self.wakes.told(&e.job, e.command.as_deref()?))
             .map(|line| format!("\n{line}"))
             .collect();
+        for rest in ended.iter().filter(|e| self.rests.is_rest(e)).collect::<Vec<_>>() {
+            self.rests.over(rest);
+            again.extend(self.rests.line().map(|line| format!("\n{line}")));
+        }
         let front = self.front.as_ref().map(|f| f.job.clone());
         if front.is_some_and(|f| ended.iter().any(|e| e.job == f)) {
             let front = self.front.take().map(|f| f.job);
@@ -166,6 +181,19 @@ impl Held {
             true => format!("{FOUND}\n{ends}").trim_end().to_string(),
             false => ends,
         })
+    }
+
+    /// Weigh `ended`, which are about to be told, and that jobs were `found`.
+    fn weigh(&mut self, ended: &[Ended], found: bool) {
+        let of = |e: &Ended| Weight::of_end(e, self.rests.is_rest(e), &self.words);
+        let heaviest = ended.iter().map(of).max();
+        let found = found.then_some(Weight::Something);
+        self.weight = self.weight.max(heaviest).max(found);
+    }
+
+    /// What the ends it was told of since its last turn weigh, and none of it again.
+    pub fn take_weight(&mut self) -> Option<Weight> {
+        self.weight.take()
     }
 
     /// Whether the job in front is among those that have ended.

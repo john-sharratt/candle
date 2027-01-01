@@ -53,7 +53,7 @@ impl Runtime {
                     let why = "Nothing was changed: say in `old` which words are to change.";
                     return Err(Failed::Refused(why.into()));
                 }
-                let all = act.args.get("all").and_then(Value::as_bool) == Some(true);
+                let all = act.is_true("all");
                 let saved = ws.edit_file(path, old, text, all).await?;
                 self.file_changed(npc, path, Some(&saved.version));
                 Ok(file_told::saved(path, &saved))

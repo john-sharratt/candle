@@ -127,6 +127,7 @@ impl<'a> ContentResolver for TargetedRead<'a> {
                     let end = bound.map_or(total, |b| b.min(total));
                     (0..end).map(move |i| TurnKey::new(tl, TurnIndex(i)))
                 })
+                .filter(|t| !self.read.is_folded(t.timeline, t.index))
                 .collect();
         }
         // The same scope the belief scan applied: what was never scored for

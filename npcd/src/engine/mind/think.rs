@@ -38,7 +38,9 @@ impl Minds {
     /// differently, and it should.
     ///
     /// `seen` is what the character's world says stands before it, `None` for a
-    /// world that fills no view. The character reads it in its prompt.
+    /// world that fills no view. The character reads it in its prompt. `wake`
+    /// says how hard what woke it is thought about.
+    #[allow(clippy::too_many_arguments)]
     pub async fn think(
         &self,
         npc_id: u64,
@@ -47,6 +49,7 @@ impl Minds {
         events: &[Event],
         within: &tools::Within,
         seen: Option<&Seen>,
+        wake: Wake<'_>,
     ) -> anyhow::Result<Thought> {
         let mut thought = Thought::default();
 
@@ -90,13 +93,12 @@ impl Minds {
         // The selection is made under the character's lock, after its mission
         // section has been reconciled, because which member the `mission`
         // collection pins depends on whether that section has sealed.
-        let turn_grammar =
-            self.grammar_for(identity::Deliberation::default(), Catalog::ROOM, within);
+        let thinking = wake.thinking;
+        let turn_grammar = self.grammar_for(thinking, Catalog::ROOM, within);
         let mut options = TurnOptions {
-            assistant_prefill: self
-                .opening(identity::Deliberation::default(), turn_grammar.is_some()),
+            assistant_prefill: self.opening(thinking, turn_grammar.is_some()),
             turn_grammar,
-            sampling: Some(self.sampling_for(identity::Deliberation::default())),
+            sampling: Some(self.sampling_for(thinking)),
             // **Marked as this character's**, with the tag its dreams' scope is
             // drawn by (`dreams::tag`).
             tags: vec![dreams::tag(npc_id)],
@@ -108,6 +110,10 @@ impl Minds {
             // character true while the rest of the cast decodes concurrently.
             let mut live = resident.conversation.lock().await;
             options.selection = self.prepare(&mut live, npc_id, persona, within).await;
+            identity::deliberate(&mut options.selection, thinking);
+            if let Some(program) = wake.rests_with {
+                self.fold_rests(&live.sequence, program, within);
+            }
             self.show(&mut live.sequence, persona, seen).await;
             // The answers to last turn's acts, taken here so they die with the
             // conversation on a roll-over rather than being delivered into one
@@ -229,8 +235,8 @@ impl Minds {
     /// record is written to the conversation's metadata as well, so a journal
     /// carried into a new day is the one a restart restores.
     ///
-    /// A mission carries its own [`identity::Deliberation`], but none declares a
-    /// level, so every character is on the default: act, do not deliberate.
+    /// It is on the default [`identity::Deliberation`]: act, do not deliberate. A
+    /// turn of the mind's own is set to what its wake asks for ([`Wake`]).
     /// Every act is installed in the schema's `tools` collection and a turn names
     /// the ones it can take — the same set `grammar_for` compiles the mask from —
     /// so the list a character reads is never wider or narrower than what it can

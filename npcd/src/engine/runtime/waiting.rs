@@ -108,7 +108,11 @@ impl Runtime {
                 return;
             }
         }
-        self.workspaces.with(npc, |held| held.gone(job));
+        self.workspaces.with(npc, |held| {
+            held.gone(job);
+            // What cut it short ends the row of them.
+            held.rests.turned(false);
+        });
     }
 
     /// Ask the world what `npc`'s jobs are, before a turn. What has ended since is told

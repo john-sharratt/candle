@@ -30,6 +30,7 @@ use crate::engine::agenda::ordered::ORDERED_ACTS;
 use crate::engine::identity::{self, Authored};
 use crate::engine::talk::templates;
 use crate::engine::workspace::acts::WORKSPACE_ACTS;
+use crate::engine::workspace::weight::WakeWords;
 use crate::engine::{prompt, reflect, schema, tools};
 use crate::mind::files::MindFiles;
 use crate::model::MODEL;
@@ -49,6 +50,21 @@ const NEVER_FILLED: &[&str] = &["mood", "task"];
 /// The collections filled per conversation as a character lives, which the
 /// loader installs at most a stand-in for. Their ranges bound them at run time.
 const LIVED: &[&str] = &["identity", "mission", "journal", "channels", "catchup"];
+
+/// **The words the live worlds' programs wake a character by are read**: each world that
+/// has them has a workspace, and every list of them is one npcd knows.
+#[test]
+#[ignore = "reads the live mind, whose checkout NPCD_MIND names"]
+fn the_live_minds_worlds_say_their_wake_words() {
+    let worlds = Registry::load("world", live_mind().join("worlds")).expect("the worlds");
+    for world in worlds.iter() {
+        let words = WakeWords::of(world.body.get("thinking"))
+            .unwrap_or_else(|e| panic!("world `{}`: {e}", world.id));
+        println!("world {:<20} {words:?}", world.id);
+        let works = world.body.get("workspace").and_then(Value::as_bool) == Some(true);
+        assert!(works || words == WakeWords::default(), "{}", world.id);
+    }
+}
 
 /// The folder the live mind is checked out in: the one `NPCD_MIND` names, or `mind`
 /// beside this repository. The daemon reads its mind from the substrate, so no setting of

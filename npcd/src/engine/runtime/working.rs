@@ -5,9 +5,11 @@
 //! grammar may offer, and those whose end is still to be told.
 
 use super::*;
+use crate::engine::identity::Deliberation;
 use crate::engine::tools::JobNames;
 use crate::engine::workspace::calls::{Failed, Started};
 use crate::engine::workspace::note_act::{JOURNAL_NOTE, NOTED};
+use crate::engine::workspace::weight::Weight;
 use crate::engine::workspace::{file_acts, told, Workspace};
 
 /// How many lines `output` reads when it is not said.
@@ -37,8 +39,39 @@ impl Runtime {
             Some((hosted, _)) => hosted.id().to_string(),
             None => self.persona_of_async(npc).await?.world_id,
         };
-        let world = self.views.workspace(&world)?;
-        Some(Workspace::of(world, npc))
+        let attached = self.views.workspace(&world)?;
+        let words = self.views.wake_words(&world);
+        self.workspaces.with(npc, |held| held.words = words);
+        Some(Workspace::of(attached, npc))
+    }
+
+    /// How hard `npc` thinks in the turn that is about to be taken, in which it reads
+    /// `events`, and of its world's `news` something that presses or nothing that does
+    /// (`docs/world_workspace.md` §6.2). A character of no workspace acts without.
+    pub(super) fn thinks_about(&self, npc: u64, events: &[Event], presses: bool) -> Deliberation {
+        let (working, ends) = self
+            .workspaces
+            .with(npc, |held| (held.working, held.take_weight()));
+        if !working {
+            return Deliberation::default();
+        }
+        let news = presses.then_some(Weight::Decision);
+        let woke = ends.max(Weight::of_events(events)).max(news);
+        // A turn that nothing woke goes on with what the one before it began.
+        woke.unwrap_or(Weight::Something).deliberation()
+    }
+
+    /// `npc`'s turn made `calls` calls, and then waits for a program or does not.
+    pub(super) fn turned(&self, npc: u64, calls: usize) {
+        self.workspaces.with(npc, |held| {
+            let rests = held.front.as_ref().is_some_and(|f| f.waits);
+            held.rests.turned(calls == 1 && rests);
+        });
+    }
+
+    /// The program `npc` rests with, once its world has said which.
+    pub(super) fn rests_with(&self, npc: u64) -> Option<String> {
+        self.workspaces.with(npc, |held| held.rests.program.clone())
     }
 
     /// Whether `npc`'s world was last seen to have a workspace.
@@ -66,8 +99,7 @@ impl Runtime {
     /// for is started in the background, since those calls are made at once. `None` for
     /// an act that is made as it was written.
     pub(super) fn behind(&self, npc: u64, act: &Act, follows: bool) -> Option<Act> {
-        let background = act.args.get("background").and_then(Value::as_bool);
-        let fronts = act.tool == "run" && background != Some(true);
+        let fronts = act.tool == "run" && !act.is_true("background");
         (follows && fronts && self.is_working(npc)).then(|| {
             let mut act = act.clone();
             act.args.insert("background".into(), Value::Bool(true));
@@ -117,8 +149,7 @@ impl Runtime {
         let said = |k: &str| act.args.get(k).and_then(Value::as_str).unwrap_or("").trim();
         let did = match act.tool {
             "run" => {
-                let background = act.args.get("background").and_then(Value::as_bool);
-                self.run_program(npc, &ws, said("command"), background == Some(true))
+                self.run_program(npc, &ws, said("command"), act.is_true("background"))
                     .await
             }
             "stop" => ws.stop(said("job")).await.map(|ended| {
@@ -130,8 +161,7 @@ impl Runtime {
                 line
             }),
             "output" => {
-                let lines = act.args.get("lines").and_then(Value::as_u64);
-                let lines = lines.unwrap_or(OUTPUT_LINES).clamp(1, MOST_LINES);
+                let lines = act.count("lines").unwrap_or(OUTPUT_LINES).clamp(1, MOST_LINES);
                 let job = said("job");
                 let printed = ws.output(job, lines).await;
                 printed.map(|o| told::output(job, &o))

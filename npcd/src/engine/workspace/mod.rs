@@ -12,8 +12,10 @@
 //! - `held`: the jobs of each character as npcd last heard of them;
 //! - `note_act`: the note a character writes to itself, which npcd keeps;
 //! - `refusals`: when a character that is refused again and again is left alone;
+//! - `rests`: the turns in a row in which a character only rested;
 //! - `told`: how a job and its end are written down;
-//! - `wakes`: how often programs that break may call a character.
+//! - `wakes`: how often programs that break may call a character;
+//! - `weight`: how hard a character thinks about what woke it.
 
 pub mod acts;
 pub mod calls;
@@ -23,8 +25,10 @@ pub mod file_told;
 pub mod held;
 pub mod note_act;
 pub mod refusals;
+pub mod rests;
 pub mod told;
 pub mod wakes;
+pub mod weight;
 
 pub use calls::{Ended, Job, Workspace};
 pub use held::Workspaces;

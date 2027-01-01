@@ -183,6 +183,12 @@ from the same page.
   nothing it is reasoning from goes from under it. As a wake's first turns seal, one older wake can still leave.
 - **A wake past half the window is closed at its next turn,** which begins an exchange of its own. Otherwise one
   very long wake would push out every other, and then grow without end.
+- **Rests in a row are one line.** A character that reads fifty of its own turns that only rested rests again. So
+  a wake whose every turn made one call, a program in front that only waits, is folded once the next wake has
+  begun: it is read no more, its room goes to an older wake, and its turns stay in the conversation and for the
+  journal. From the second in a row on, the answer of the newest says it: "You have only rested 6 times in a row,
+  14m00s in all." A rest that was cut short, or a turn that did anything else, begins the count anew. What is
+  folded is held in RAM, and folded again after a restart once the character has rested for the first time.
 - **No older turn comes back by its score.** What is past the window is reached by the journal, and a turn that
   returns from another hour says things of the world that are no longer so.
 - **A turn's tokens count its thinking,** also once the thinking is no longer read. So the window holds somewhat
@@ -219,6 +225,10 @@ its conversation there; everybody else stays on `interaction`, whose settings an
   its next opening: its conversation goes on there as the next generation, with all its history.
 - **A schema without the layer leaves everyone where they were,** and so does one whose `playing` does not select
   by `birth`, which is an error in the log.
+
+**How hard it thinks is said by what woke it** (`world_workspace.md` §6.2): well where there is something to
+decide, a little where it cannot wait, and not at all when only a rest was over. A character without a workspace
+acts without thinking first.
 
 **Its thinking stays for its newest eight turns.** Zen keeps the thinking of the newest eight rounds of the
 request it is on, and none of it once the request is answered (`docs/thinking_span_projection.md` §6.3). A

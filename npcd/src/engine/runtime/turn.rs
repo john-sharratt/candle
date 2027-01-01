@@ -11,6 +11,7 @@ use std::mem::take;
 
 use super::working::NOT_LAST;
 use super::*;
+use crate::engine::mind::Wake;
 
 /// How long a character must go without news before the standing task is
 /// restated to it.
@@ -282,12 +283,25 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             let mut seen = rt.listen(&minds, id, persona.world_id).await;
             let news = seen.as_mut().map(|s| take(&mut s.news)).unwrap_or_default();
             let news = rt.tell_news(news, quiet, world_ms, &mut start.events);
+            let rests_with = rt.rests_with(id);
+            let wake = Wake {
+                thinking: rt.thinks_about(id, &start.events, news.presses()),
+                rests_with: rests_with.as_deref(),
+            };
             if same_wake {
                 minds.go_on(id).await;
             }
             let done = {
                 match minds
-                    .think(id, &persona, p.mode, &start.events, &within, seen.as_ref())
+                    .think(
+                        id,
+                        &persona,
+                        p.mode,
+                        &start.events,
+                        &within,
+                        seen.as_ref(),
+                        wake,
+                    )
                     .await
                 {
                     Ok(t) => {
@@ -490,6 +504,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                             // told.
                             rt.arm_followup(id, a, took, moved);
                         }
+                        rt.turned(id, t.parsed.acts.len() + t.parsed.rejected.len());
                         // **Fold this decode into the loop guard.** Every
                         // well-formed act, with what it meant, in call
                         // order — an act taken again meaning the same is

@@ -134,6 +134,23 @@ pub(super) fn compile_act_loop(
     compile_calls(engine, cfg, &specs, catalog.calls, prelude.as_ref())
 }
 
+/// What stands between a turn's closed reasoning block and its first call, whose grammar
+/// begins past the marker ([`past_marker`]). A turn that does not deliberate has both in
+/// its prefill ([`Minds::opening`]), and a deliberating one has them from its grammar.
+pub(in super::super) const INTO_THE_CALL: &str = "\n\n<tool_call>";
+
+/// `base` for a grammar that begins past the first call's marker.
+pub(in super::super) fn past_marker(base: ToolCallEnvelope) -> ToolCallEnvelope {
+    ToolCallEnvelope {
+        open: base
+            .open
+            .strip_prefix(&base.marker)
+            .unwrap_or(&base.open)
+            .to_string(),
+        ..base
+    }
+}
+
 /// The reasoning block a turn deliberating at `thinking` opens with, as the
 /// part of its grammar before the calls; `None` when it does not deliberate.
 ///
@@ -171,12 +188,7 @@ pub(super) fn think_prelude(
                 eos: tok
                     .token_to_id(cfg.dialect.assistant_end.trim_end())
                     .unwrap_or(0),
-                // Empty because this prelude is SPLICED onto the call grammar
-                // (`compile_action_loop(…, Some(&prelude))`), so the join at
-                // `</think>` is already a node edge rather than a moment the
-                // decoder is free in. Injecting the marker here as well would
-                // emit it twice.
-                after_close: "",
+                after_close: INTO_THE_CALL,
             };
             Some(compile_think_tree(thinking.mode(), &steer))
         }
@@ -211,18 +223,11 @@ pub(in super::super) fn compile_calls(
     // because a grammar always produces *something*. Asking the dialect makes
     // the shape a property of the weights, which is the only place that can
     // know it. See `candle_transformers::models::dialect::CallStyle`.
-    let base = ToolCallEnvelope::for_dialect(&cfg.dialect);
-    let env = ToolCallEnvelope {
-        // The tree resumes *after* the marker, which the turn's prefill has
-        // already written — so the walk starts here, at the first thing that was
-        // ever actually in question.
-        open: base
-            .open
-            .strip_prefix(&base.marker)
-            .unwrap_or(&base.open)
-            .to_string(),
-        ..base
-    };
+    //
+    // The calls resume *after* the marker, which the turn's prefill or its
+    // reasoning block has already written — so the walk starts here, at the
+    // first thing that was ever actually in question.
+    let env = past_marker(ToolCallEnvelope::for_dialect(&cfg.dialect));
     // The terminator ends the grammar ON the end-of-turn token: ChatML's
     // `assistant_end` trails a newline, which would bury the EOS one slot from
     // the end where the decode never sees it and the model writes its next turn.

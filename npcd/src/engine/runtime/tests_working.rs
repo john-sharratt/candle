@@ -13,7 +13,11 @@ mod tests {
     use axum::extract::{Path as At, State};
     use axum::routing::post;
     use axum::{Json, Router};
-    use candle_conversation::stencil::{compile, compile_action_loop, TestVocab, ToolCallEnvelope};
+    use candle_conversation::stencil::{
+        compile, compile_action_loop, compile_think_tree, StencilDriver, StencilTree, StepMask,
+        TestVocab, ThinkMode, ThinkSteerEnvelope, ToolCallEnvelope, Vocab,
+    };
+    use serde_json::from_value;
     use tokio::net::TcpListener;
     use tokio::sync::watch;
     use tokio::time::timeout;
@@ -21,6 +25,8 @@ mod tests {
     use super::super::tests_support::tests::{act, embody, vaulted, WORLD};
     use super::*;
     use crate::engine::event::Addressed;
+    use crate::engine::identity::Deliberation;
+    use crate::engine::mind::{past_marker, INTO_THE_CALL};
     use crate::engine::mission_gen::world::Draw;
     use crate::engine::tools::{specs_within, ACTS_PER_TURN};
 
@@ -358,6 +364,97 @@ mod tests {
         rt.hear_of_jobs(NPC).await;
         let told = rt.take_ends(NPC).unwrap();
         assert!(told.contains("It is no longer there."), "{told}");
+    }
+
+    /// Whether `tree` lets a turn write `text` and end there.
+    fn may_write(tree: StencilTree, v: &TestVocab, text: &str) -> bool {
+        let mut driver = StencilDriver::new(Arc::new(tree));
+        let mut left = v.encode(text);
+        left.reverse();
+        loop {
+            let allowed = match driver.step() {
+                StepMask::Prefill(run) => {
+                    if !run.iter().all(|t| left.pop() == Some(*t)) {
+                        return false;
+                    }
+                    continue;
+                }
+                StepMask::Done => return left.is_empty(),
+                StepMask::Branch(set) => left.last().is_some_and(|t| set.contains(*t)),
+                StepMask::Free { .. } => !left.is_empty(),
+            };
+            let Some(next) = left.pop().filter(|_| allowed) else {
+                return false;
+            };
+            driver.accept(next, &v.token_bytes(next));
+        }
+    }
+
+    /// **A program in front does not end the turn's calls.** After a `run` the grammar
+    /// lets another call follow, up to as many as a turn has, and no more; with thinking
+    /// before them and without.
+    #[tokio::test]
+    async fn a_turn_may_start_several_programs() {
+        const CLOSE: u32 = 301;
+        let (rt, _world) = playing().await;
+        let specs = specs_within(Mode::Physical, &rt.within(NPC));
+        let v = TestVocab::new()
+            .with_special("<think>", 300)
+            .with_special("</think>", CLOSE);
+        let think = ThinkSteerEnvelope {
+            think_open: 300,
+            think_close: CLOSE,
+            eos: v.eos(),
+            after_close: INTO_THE_CALL,
+        };
+        let prelude = compile_think_tree(ThinkMode::Balanced, &think);
+        let env = past_marker(ToolCallEnvelope::qwen35());
+        let call = "\n<function=run>\n<parameter=command>\ncount\n</parameter>\n</function>\n</tool_call>";
+        // Without thinking, the turn's prefill ends on the first call's marker.
+        // With it, the `</think>` it draws is dropped and the grammar writes its own.
+        let thought = format!("\nTwo at once.</think></think>{INTO_THE_CALL}");
+        for (before, prelude) in [("", None), (thought.as_str(), Some(&prelude))] {
+            let spec =
+                compile_action_loop(&specs, &env, ACTS_PER_TURN, "<|im_end|>", prelude).unwrap();
+            let may = |calls: usize| {
+                let text = format!("{before}{}<|im_end|>", vec![call; calls].join("\n<tool_call>"));
+                may_write(compile(&spec, &v).unwrap(), &v, &text)
+            };
+            for calls in 1..=ACTS_PER_TURN {
+                assert!(may(calls), "{calls} calls after `{before}`");
+            }
+            assert!(!may(ACTS_PER_TURN + 1), "one more after `{before}`");
+        }
+    }
+
+    /// **A rest that nothing ended is not thought about, one that somebody ended is**,
+    /// and a row of them is one line.
+    #[tokio::test]
+    async fn what_woke_it_says_how_hard_it_thinks() {
+        let (rt, _world) = playing().await;
+        let rested = |said: &str| {
+            let started = from_value(json!({"job": "w", "waits": true})).unwrap();
+            let end = json!({"job": "w", "how": "done", "after_s": 60, "lines": [said]});
+            rt.workspaces.with(NPC, |held| {
+                held.started(&started, "std/wait.py", 0);
+                held.end(vec![from_value(end).unwrap()], Instant::now());
+            });
+            rt.take_ends(NPC).unwrap()
+        };
+        let goes_on = "still running: count";
+        let row = "You have only rested 2 times in a row, 2m00s in all.";
+        rt.workspaces.with(NPC, |held| held.rests.turned(true));
+        assert!(!rested(goes_on).contains("in a row"));
+        assert_eq!(rt.thinks_about(NPC, &[], false), Deliberation::None);
+        rt.workspaces.with(NPC, |held| held.rests.turned(true));
+        assert!(rested("The door opened.").ends_with(row));
+        assert_eq!(rt.rests_with(NPC).as_deref(), Some("std/wait.py"));
+        assert_eq!(rt.thinks_about(NPC, &[], false), Deliberation::Balanced);
+        // Nothing of it is weighed twice, and what presses is thought about.
+        assert_eq!(rt.thinks_about(NPC, &[], false), Deliberation::Quick);
+        assert_eq!(rt.thinks_about(NPC, &[], true), Deliberation::Balanced);
+        // Who has no workspace acts as it always has.
+        assert_eq!(rt.thinks_about(NPC + 7, &[], true), Deliberation::default());
     }
 
     /// **`stop` names only what runs, and `output` what there is**; with nothing there

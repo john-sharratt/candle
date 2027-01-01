@@ -52,6 +52,23 @@ pub struct Act {
 }
 
 impl Act {
+    /// Whether the argument `name` is true. A function block's values are text, so the
+    /// word counts as the value does.
+    pub fn is_true(&self, name: &str) -> bool {
+        match self.args.get(name) {
+            Some(Value::String(said)) => said.trim() == "true",
+            said => said.and_then(Value::as_bool) == Some(true),
+        }
+    }
+
+    /// The argument `name` as a count, written as a number or as text.
+    pub fn count(&self, name: &str) -> Option<u64> {
+        match self.args.get(name)? {
+            Value::String(said) => said.trim().parse().ok(),
+            said => said.as_u64(),
+        }
+    }
+
     /// How this act reads in the Pulse feed and in the character's own window.
     ///
     /// Not the narrator's rendering — that is a separate concern and needs the

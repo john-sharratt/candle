@@ -44,6 +44,7 @@ mod faces;
 mod file_gallery;
 mod file_records;
 mod files_sets;
+mod folded_turns;
 pub mod gauge;
 mod group_epoch;
 pub mod kv_census;
@@ -122,6 +123,7 @@ use crate::summary_tree::{
 use crate::token_buffer::TokenBuffer;
 use crate::turn_layout::{phase_span_of, ThinkingLength, TurnLayout, TurnSegment};
 use crate::working_set::{Candidate, PoolSize, TypeShares, WorkingSet};
+use folded_turns::FoldedTurns;
 use crate::ConversationError;
 use calibration_record::{standing, CalRecord, CalRecords, CalSnapshot};
 use deleted_set::DeletedSet;
@@ -270,6 +272,9 @@ pub struct Substrate {
     /// (`docs/provenance_system_collection.md` §4). In-memory only, rebuilt
     /// from the belief scan as the working sets are.
     files_sets: PMap<TimelineId, Arc<FilesSet>>,
+
+    /// Per conversation, the turns it no longer reads.
+    folded_turns: PMap<TimelineId, FoldedTurns>,
 
     /// The knowledge base's mandatory files by workspace path
     /// (`docs/placed_section_layout.md` §3.5b): placed whole in every free

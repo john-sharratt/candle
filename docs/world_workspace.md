@@ -339,6 +339,25 @@ How one ended is `job`, `how` (`done`, `panic`, `error`, `stopped`), `after_s`, 
   with the job's name or its command and then says how it ended (`std/hunt.py PANIC after 4m12s`), is not told
   again, neither in the same answer nor as a wake when the world says it later.
 
+- **How hard it thinks is said by what woke it,** the weightiest of it:
+
+  | What woke it | It thinks |
+  |---|---|
+  | A rest that is over, and nothing else: it was stopped, or ended with nothing the matter | not at all |
+  | The same, with a line more on how things stand; another program that came to its end, something that happened, or nothing new | a little |
+  | `panic`, `error` or `pressing`; a rest that ended by saying what was the matter; somebody who speaks or writes to it; a task that is due; news that press | well |
+  | A line with one of the world's `quick` words | a little, as it cannot wait |
+
+  A rest is a program that `waits`. What was the matter stands before the line that begins with `still running:`,
+  and a line with one of the world's `off` words says that nothing was. The world's file has the words beside
+  `workspace: true`, and need not have any:
+
+  ```yaml
+  thinking:
+    quick: ["FIRE:"]            # a line that holds one cannot wait for a long thought
+    off: ["the time is up"]     # a line that holds one says that nothing was the matter
+  ```
+
 - **A job in front is a job as any other** that npcd waits for, in calls of a minute at the most. So it outlives
   a restart of either side: npcd asks `list` when it comes back, and waits again. The character is called once,
   since the answer it waited for was lost.

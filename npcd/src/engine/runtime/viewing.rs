@@ -108,6 +108,7 @@ mod tests {
     #[test]
     fn a_chapter_ends_in_a_quiet_turn() {
         let rt = rt();
+        let at_ms = now_ms();
         let news = |pressing: bool| News {
             ended: vec![Chapter {
                 name: "The wall".into(),
@@ -115,7 +116,7 @@ mod tests {
             }],
             heard: Some(Heard {
                 news: vec![Happened {
-                    at_ms: now_ms(),
+                    at_ms,
                     text: "A wall fell".into(),
                     pressing,
                 }],

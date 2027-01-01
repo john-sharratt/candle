@@ -97,6 +97,38 @@ pub(super) mod tests {
         );
     }
 
+    /// **A folded turn is read no more by its conversation, and is still there.**
+    #[test]
+    fn a_folded_turn_is_passed_over() {
+        use crate::projection::ids::{TurnIndex, TurnKey};
+        use crate::projection::project::ProjectionTarget;
+        use crate::substrate::ContentResolver;
+
+        let conv = Conversation::ephemeral();
+        let layer = LayerId::from_raw(1).expect("layer id");
+        let group = GroupId::from_raw(1).expect("group id");
+        let timeline = TimelineId::from_raw(21).expect("timeline id");
+        conv.register_timeline(timeline, layer, group);
+        conv.update(|w| {
+            for _ in 0..4 {
+                w.append_with_blocks(timeline, 8, 0, 1);
+            }
+            w.fold_turns(timeline, &[TurnIndex(1)]);
+            w.fold_turns(timeline, &[TurnIndex(2)]);
+        });
+        let target = ProjectionTarget {
+            layer,
+            group,
+            timeline,
+        };
+        let read = conv.read_for(target);
+        assert_eq!(
+            ContentResolver::group_turns(&read, group),
+            [0, 3].map(|i| TurnKey::new(timeline, TurnIndex(i)))
+        );
+        assert_eq!(Substrate::turn_count(&read, timeline), 4);
+    }
+
     /// **A dialogue's projection sees the engine's trained window.** The
     /// targeted read every dialogue projects through answered `None` while
     /// the substrate held the window, so no slot was ever filled

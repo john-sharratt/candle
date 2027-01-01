@@ -462,3 +462,4 @@ pub use perception::*;
 pub use reading::{reading_projection, talks, Talked};
 pub use think::*;
 pub use trial::TrialDecode;
+pub use wake::Wake;

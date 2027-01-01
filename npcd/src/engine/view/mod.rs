@@ -34,12 +34,18 @@ pub use kept::Spot;
 use kept::Kept;
 use news::{News, Told};
 
+use crate::engine::workspace::weight::WakeWords;
+
 /// What a world's file names the address it is reached at by.
 const ATTACHED: &str = "attached";
 
 /// What an attached world's file says that it has a workspace by
 /// (`docs/world_workspace.md` §6).
 const WORKSPACE: &str = "workspace";
+
+/// What such a world's file has the words of its programs under, by how hard they are to
+/// be thought about.
+const THINKING: &str = "thinking";
 
 /// The address of a character's jobs. A slot filled from it is npcd's own to write, from
 /// the list it keeps ([`crate::engine::workspace`]), and no world is asked for it.
@@ -85,8 +91,9 @@ pub struct Seen {
 #[derive(Default)]
 pub struct Views {
     worlds: RwLock<HashMap<String, Arc<AttachedWorld>>>,
-    /// Those of them that have a workspace.
-    workspaces: RwLock<HashSet<String>>,
+    /// Those of them that have a workspace, and the words its programs wake a character
+    /// by.
+    workspaces: RwLock<HashMap<String, Arc<WakeWords>>>,
     kept: Mutex<HashMap<(String, u64), Kept>>,
     /// What each of their characters has been told of the news.
     told: Mutex<HashMap<(String, u64), Told>>,
@@ -101,11 +108,15 @@ impl Views {
             let attached = self.worlds.read().expect("attached worlds lock");
             attached.keys().cloned().collect()
         };
-        let mut workspaces = HashSet::new();
+        let mut workspaces = HashMap::new();
         for (id, file) in worlds {
             gone.remove(id);
             if file.get(WORKSPACE).and_then(Value::as_bool) == Some(true) {
-                workspaces.insert(id.to_string());
+                let words = WakeWords::of(file.get(THINKING)).unwrap_or_else(|e| {
+                    tracing::error!("world `{id}`: its `{THINKING}` is left out: {e}");
+                    WakeWords::default()
+                });
+                workspaces.insert(id.to_string(), Arc::new(words));
             }
             let base = match file.get(ATTACHED) {
                 None | Some(Value::Null) => None,
@@ -161,7 +172,13 @@ impl Views {
     /// The program `world` is, when its file says that it has a workspace.
     pub fn workspace(&self, world: &str) -> Option<Arc<AttachedWorld>> {
         let has = self.workspaces.read().expect("workspaces lock");
-        has.contains(world).then(|| self.attached(world)).flatten()
+        has.contains_key(world).then(|| self.attached(world)).flatten()
+    }
+
+    /// The words `world`'s programs wake a character by.
+    pub fn wake_words(&self, world: &str) -> Arc<WakeWords> {
+        let has = self.workspaces.read().expect("workspaces lock");
+        has.get(world).cloned().unwrap_or_default()
     }
 
     /// Whether `world` fills `slots`: it is attached, and there is a slot to fill. Its
