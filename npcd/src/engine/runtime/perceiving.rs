@@ -12,7 +12,7 @@ use super::*;
 impl Runtime {
     /// Whether the characters of `world` work it by its workspace
     /// (`docs/world_workspace.md`), as its file says.
-    pub(super) fn has_workspace(&self, world: &str) -> bool {
+    pub(crate) fn has_workspace(&self, world: &str) -> bool {
         self.views.workspace(world).is_some()
     }
 
@@ -43,10 +43,14 @@ impl Runtime {
         // **Where its world is another program's, a character acts by programs
         // alone.** An act of npcd's own rooms, channels and devices reaches
         // nobody there: a letter answered through a channel was read by no one.
-        // What is left beside them is of its own self.
-        let allow = workspace.as_ref().map(|_| {
+        // What is left beside them is of its own self, its mission with it: that is
+        // its body's, and which of its acts can be made depends on whether there is one.
+        let mut allow: Option<Vec<String>> = workspace.as_ref().map(|_| {
             let own = WORKSPACE_ACTS.iter().map(|t| t.name);
-            own.chain([tools::REFLECT.name]).map(String::from).collect()
+            own.filter(|name| !own_mission::is_mine(name))
+                .chain([tools::REFLECT.name])
+                .map(String::from)
+                .collect()
         });
         let Some((hosted, body)) = self.body_of(npc_id) else {
             return tools::Within {
@@ -55,6 +59,13 @@ impl Runtime {
                 ..tools::Within::nowhere()
             };
         };
+        let mut steps = Vec::new();
+        if let Some(allow) = &mut allow {
+            let open = hosted.sim(|s| s.missions.active(&body).map(Mission::steps_to_tick));
+            let offered = own_mission::offered(open.is_some());
+            allow.extend(offered.iter().map(|name| name.to_string()));
+            steps = open.unwrap_or_default();
+        }
         // Names, because that is what the grammar binds and what the character
         // was shown. It used to carry the body ids alongside, to look up whose
         // mind was behind each name and ask what it was waiting for; nothing
@@ -184,10 +195,11 @@ impl Runtime {
                     );
                 }
                 // **A world with a workspace has no order table**: its
-                // characters' missions are the world's to keep, and npcd's
-                // mission acts, which would lodge one beside them, are offered
-                // on no turn of theirs, a conversation's and a fork's included.
-                if self.has_workspace(hosted.id()) {
+                // character changes and ends its mission in its own turns, with
+                // the workspace's tools, which are all that `allow` lets it have
+                // there. In a turn of any other kind, a conversation's or a
+                // fork's, npcd's mission acts are struck.
+                if workspace.is_none() && self.has_workspace(hosted.id()) {
                     let of_the_table =
                         |name: &str| agenda::is_mine(name) || mission_acts::is_mine(name);
                     let acts = tools::CATALOG.iter().filter(|t| of_the_table(t.name));
@@ -198,6 +210,7 @@ impl Runtime {
                 cooling
             },
             workspace,
+            steps,
             allow,
             feelings: self.feelings.read().unwrap().clone(),
             me: hosted.read(|w| w.actor(&body).map(|a| a.name.clone()).unwrap_or_default()),
@@ -354,7 +367,11 @@ impl Runtime {
                 who.place = text;
             }
             // The mission worked, with the rest of an agenda listed beneath it.
-            who.mission = hosted.sim(|s| s.missions.agenda_prompt(&body));
+            // Where the world has a workspace there is no agenda and no table.
+            who.mission = match self.has_workspace(hosted.id()) {
+                true => hosted.sim(|s| s.missions.active(&body).map(Mission::workspace_prompt)),
+                false => hosted.sim(|s| s.missions.agenda_prompt(&body)),
+            };
             who.channels =
                 hosted.sim(|s| channels::sections(&s.threads, &body, s.has_phone(&body)));
         }

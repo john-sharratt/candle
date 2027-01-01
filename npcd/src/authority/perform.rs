@@ -33,7 +33,7 @@ use crate::engine::experience;
 use crate::engine::experience::concern::Change;
 use crate::engine::experience::line::first_sentence;
 use crate::engine::loopguard::NUDGE;
-use crate::engine::mission::{Mission, StepOutcome};
+use crate::engine::mission::{Mission, Origin as LodgedBy, StepOutcome};
 use crate::engine::runtime::{Recorded, Runtime, REFUSED};
 use crate::engine::talk::orders::posts_work;
 use crate::engine::{beyond, body, build, terminal, tools, zen_task};
@@ -211,6 +211,15 @@ impl Runtime {
             }
             WorldOp::Cancel { npc } => OpReply::Done {
                 ok: self.cancel_mission(npc, self.world_ms(npc)),
+            },
+            WorldOp::Report {
+                npc,
+                outcome,
+                notes,
+            } => OpReply::Done {
+                ok: self.body_of(npc).is_some_and(|(hosted, body)| {
+                    hosted.with_sim(|s| s.missions.report(&body, outcome, &notes, None).is_some())
+                }),
             },
             WorldOp::Authorize {
                 npc,
@@ -733,13 +742,22 @@ impl Runtime {
             };
         };
         let brief = first_sentence(&mission.prompt);
+        let in_workspace = self.has_workspace(hosted.id());
+        // One that the character set itself is no news to it.
+        let own = matches!(&mission.origin, LodgedBy::Lodged { by } if *by == character);
         let lodged = hosted.with_sim(|sim| {
             if sim.missions.is_unordered(&character) {
                 return None;
             }
             Some(if start {
                 sim.missions.assign(&character, mission);
-                sim.missions.active(&character).map(|m| m.standing_text())
+                sim.missions
+                    .active(&character)
+                    .filter(|_| !own)
+                    .map(|m| match in_workspace {
+                        true => m.workspace_standing_text(),
+                        false => m.standing_text(),
+                    })
             } else {
                 sim.missions.lodge(&character, mission);
                 None
@@ -763,9 +781,10 @@ impl Runtime {
                 EventKind::Nudge { text: text.clone() },
             );
         }
-        let line = match start {
-            true => format!("You were given a mission: {brief}"),
-            false => format!("A mission was lodged for you: {brief}"),
+        let line = match (own, start) {
+            (true, _) => format!("You set yourself a mission: {brief}"),
+            (false, true) => format!("You were given a mission: {brief}"),
+            (false, false) => format!("A mission was lodged for you: {brief}"),
         };
         self.changed(
             &hosted,

@@ -171,10 +171,13 @@ pub fn specs_within(mode: Mode, within: &Within) -> Vec<ToolSpec> {
 
 /// Whether a character whose world has a workspace keeps the catalog's act `t`: its
 /// speech, its phone, its journal and its memory, and what its personality reaches. What
-/// works the rooms of npcd's own worlds it does not.
+/// works the rooms of npcd's own worlds it does not, nor what the workspace has a tool of
+/// its own for by the same name.
 fn beside_a_workspace(t: &Tool) -> bool {
     t.availability == Availability::Reached
-        || (t.plane != Plane::World && !WAYFINDING.contains(&t.name))
+        || (t.plane != Plane::World
+            && !WAYFINDING.contains(&t.name)
+            && workspace_acts::named(t.name).is_none())
 }
 
 /// Whether a body standing *here* could do this act right now, apart from

@@ -175,6 +175,10 @@ impl Runtime {
             });
         }
         let call = format!("{} {}", act.tool, Value::Object(act.args.clone()));
+        // So is its mission.
+        if own_mission::is_mine(act.tool) {
+            return Some(self.own_mission_act(npc, act, &call).await);
+        }
         let said = |k: &str| act.args.get(k).and_then(Value::as_str).unwrap_or("").trim();
         let did = match act.tool {
             "run" => {

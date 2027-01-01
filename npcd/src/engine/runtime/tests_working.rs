@@ -7,7 +7,7 @@
 use super::*;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -32,14 +32,14 @@ mod tests {
     use crate::engine::mission_gen::world::Draw;
     use crate::engine::tools::{specs_within, ACTS_PER_TURN};
 
-    const NPC: u64 = 7;
+    pub(in super::super) const NPC: u64 = 7;
 
     /// Long enough for the ends that are gathered, and short for a test.
     const SOON: Duration = Duration::from_secs(8);
 
     /// A world that keeps jobs: each runs until the test ends it.
     #[derive(Clone)]
-    struct Jobs {
+    pub(in super::super) struct Jobs {
         /// By name: how each ended, `None` while it runs.
         jobs: watch::Sender<BTreeMap<String, Option<Value>>>,
         asked: Arc<Mutex<Vec<(String, Value)>>>,
@@ -70,7 +70,7 @@ mod tests {
             });
         }
 
-        fn asked(&self, what: &str) -> Vec<Value> {
+        pub(in super::super) fn asked(&self, what: &str) -> Vec<Value> {
             let asked = self.asked.lock().unwrap();
             let of = asked.iter().filter(|(w, _)| w == what);
             of.map(|(_, v)| v.clone()).collect()
@@ -143,7 +143,7 @@ mod tests {
     }
 
     /// A character in a world that is the test's.
-    async fn playing() -> (Arc<Runtime>, Jobs) {
+    pub(in super::super) async fn playing() -> (Arc<Runtime>, Jobs) {
         let (world, file) = Jobs::start().await;
         let rt = vaulted();
         embody(&rt, NPC, "b", "green-room");
@@ -180,8 +180,9 @@ mod tests {
     /// **A world with a workspace has no order table**: at an open one, in a world
     /// that draws nothing, its character is not at rest with no mission of npcd's,
     /// is given none, takes its turns, and is offered no act of the table's or the
-    /// agenda's, in its own turns or in a conversation. The same character is at
-    /// rest once its world has no workspace.
+    /// agenda's, in its own turns or in a conversation: in its own, the workspace's tool
+    /// to set itself a mission. The same character is at rest once its world has no
+    /// workspace.
     #[tokio::test]
     async fn a_character_with_a_workspace_is_never_at_rest_for_want_of_a_mission() {
         let (rt, _world) = playing().await;
@@ -206,14 +207,17 @@ mod tests {
         let talk = ActSource::Talk {
             party: "u_ann".into(),
         };
-        for source in [ActSource::Mind, talk] {
+        for (source, its_own) in [(ActSource::Mind, true), (talk, false)] {
             let specs = specs_within(Mode::Physical, &rt.within_for(NPC, &source));
-            let of_the_table: Vec<String> = specs
+            let of_missions: Vec<(String, Vec<String>)> = specs
                 .into_iter()
-                .map(|s| s.name)
-                .filter(|n| agenda::is_mine(n) || mission_acts::is_mine(n))
+                .filter(|s| agenda::is_mine(&s.name) || mission_acts::is_mine(&s.name))
+                .map(|s| (s.name, s.params.into_iter().map(|p| p.name).collect()))
                 .collect();
-            assert!(of_the_table.is_empty(), "{of_the_table:?}");
+            // The agenda's `mission_add` has a title and a priority besides.
+            let own = ("mission_add".into(), vec!["brief".into(), "steps".into()]);
+            let wanted = its_own.then_some(own).into_iter().collect::<Vec<_>>();
+            assert_eq!(of_missions, wanted, "{source:?}");
         }
 
         rt.views.follow([(WORLD, &json!({}))]);
@@ -658,7 +662,7 @@ mod tests {
             specs.into_iter().map(|s| s.name).collect()
         };
         // Nothing of npcd's rooms, channels and devices, with somebody beside it or not:
-        // files, programs, and `reflect` while a dream may follow it.
+        // files, programs, a mission of its own, and `reflect` while a dream may follow it.
         embody(&rt, NPC + 1, "m2", "green-room");
         assert!(!rt.within(NPC).company.is_empty());
         let files = ["list", "grep", "search", "read", "write", "edit", "delete"];
@@ -666,6 +670,7 @@ mod tests {
             let mut named: BTreeSet<String> = names(rt).into_iter().collect();
             named.remove("reflect");
             assert!(named.remove("journal_note"));
+            assert!(named.remove("mission_add"));
             for file in files {
                 assert!(named.remove(&format!("file_{file}")), "no file_{file}");
             }

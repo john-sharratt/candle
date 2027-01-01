@@ -28,11 +28,13 @@ use crate::engine::bodies::{
     StepRequest, StepView,
 };
 use crate::engine::event::{EventKind, Salience};
-use crate::engine::mission::{Mission, Origin, Todo};
+use crate::engine::mission::{Mission, Origin, Todo, TO_THE_TABLE};
 use crate::engine::mission_gen::config::Config;
 use crate::engine::mission_gen::run;
+use crate::engine::runtime::Runtime;
 use crate::engine::{no_engine, owned, owned_by, speaking_as, world_unreached};
 use crate::sim::phone::Who;
+use crate::world::Hosted;
 use npc_map::route;
 
 /// The command table's id on the channels it speaks on.
@@ -80,50 +82,7 @@ pub async fn lodge(
         return takes_no_orders();
     }
 
-    let mut todo: Vec<Todo> = body
-        .todo
-        .iter()
-        .filter(|step| !step.trim().is_empty())
-        .map(Todo::new)
-        .collect();
-    // **A brief with no steps still names where to go and whom to find.** Lodged
-    // on its ask alone, a mission gave the engine nothing to sign off and the
-    // character nothing to be told next, and was given up as stuck within a
-    // minute. The rooms the character can reach and the people in its world
-    // that the brief names become its steps, in the order the brief names them.
-    if todo.is_empty() {
-        let (rooms, places, people) = hosted.read(|w| {
-            let Some(here) = w.actor(&character).map(|a| a.at.clone()) else {
-                return (Vec::new(), Vec::new(), Vec::new());
-            };
-            let reach: Vec<_> = std::iter::once(here.clone())
-                .chain(route::reachable_from(w.map(), &here))
-                .collect();
-            let rooms: Vec<String> = reach
-                .iter()
-                .filter_map(|at| w.node(at).map(|n| n.name.clone()))
-                .collect();
-            let places: Vec<String> = reach
-                .iter()
-                .map(|at| format!("{}/{}", at.area, at.node))
-                .collect();
-            let people: Vec<String> = w
-                .actors()
-                .filter(|a| a.id != character)
-                .map(|a| a.name.clone())
-                .collect();
-            (rooms, places, people)
-        });
-        let machines: Vec<String> = hosted.sim(|s| {
-            s.devices
-                .iter()
-                .filter(|d| places.contains(&d.at))
-                .map(|d| d.name.clone())
-                .collect()
-        });
-        todo = steps_named_in(&prompt, &rooms, &machines, &people);
-    }
-    close_with_report(&mut todo);
+    let todo = lodged_steps(rt, &hosted, &character, &prompt, &body.todo);
     let steps = todo.len();
     let mission = Mission::new(
         &prompt,
@@ -157,6 +116,70 @@ pub async fn lodge(
         steps,
     })
     .into_response()
+}
+
+/// The steps of a mission lodged as `prompt` for `character`, with `given` as what
+/// its lodger wrote of them.
+///
+/// **A brief with no steps still names where to go and whom to find.** Lodged on
+/// its ask alone, a mission gave the engine nothing to sign off and the character
+/// nothing to be told next, and was given up as stuck within a minute. The rooms
+/// the character can reach and the people in its world that the brief names become
+/// its steps, in the order the brief names them, and the way back to the table the
+/// last.
+///
+/// **In a world with a workspace the steps are the lodger's alone**
+/// (`docs/world_workspace.md` §3): npcd's rooms and its table are not where that
+/// world's work is done, and its character ends the mission itself.
+pub(crate) fn lodged_steps(
+    rt: &Runtime,
+    hosted: &Hosted,
+    character: &str,
+    prompt: &str,
+    given: &[String],
+) -> Vec<Todo> {
+    let mut todo: Vec<Todo> = given
+        .iter()
+        .filter(|step| !step.trim().is_empty())
+        .map(Todo::new)
+        .collect();
+    if rt.has_workspace(hosted.id()) {
+        return todo;
+    }
+    if todo.is_empty() {
+        let (rooms, places, people) = hosted.read(|w| {
+            let Some(here) = w.actor(character).map(|a| a.at.clone()) else {
+                return (Vec::new(), Vec::new(), Vec::new());
+            };
+            let reach: Vec<_> = std::iter::once(here.clone())
+                .chain(route::reachable_from(w.map(), &here))
+                .collect();
+            let rooms: Vec<String> = reach
+                .iter()
+                .filter_map(|at| w.node(at).map(|n| n.name.clone()))
+                .collect();
+            let places: Vec<String> = reach
+                .iter()
+                .map(|at| format!("{}/{}", at.area, at.node))
+                .collect();
+            let people: Vec<String> = w
+                .actors()
+                .filter(|a| a.id != character)
+                .map(|a| a.name.clone())
+                .collect();
+            (rooms, places, people)
+        });
+        let machines: Vec<String> = hosted.sim(|s| {
+            s.devices
+                .iter()
+                .filter(|d| places.contains(&d.at))
+                .map(|d| d.name.clone())
+                .collect()
+        });
+        todo = steps_named_in(prompt, &rooms, &machines, &people);
+    }
+    close_with_report(&mut todo);
+    todo
 }
 
 /// The refusal of a mission for a character that takes no orders.
@@ -679,7 +702,7 @@ fn close_with_report(todo: &mut Vec<Todo>) {
         last.reports = true;
         return;
     }
-    todo.push(Todo::report("go back to the table and report it"));
+    todo.push(Todo::report(TO_THE_TABLE));
 }
 
 /// What a name in a brief is.

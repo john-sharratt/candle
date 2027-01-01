@@ -627,15 +627,7 @@ impl Mission {
         if self.todo.is_empty() {
             return None;
         }
-        let mut lines = Vec::with_capacity(self.todo.len());
-        for step in &self.todo {
-            let mark = match (step.done, step.outcome) {
-                (false, _) => "[ ]",
-                (true, Some(StepOutcome::Thwarted)) => "[could not be done]",
-                (true, _) => "[done]",
-            };
-            lines.push(format!("{mark} {}", step.text.trim()));
-        }
+        let lines: Vec<String> = self.todo.iter().map(Todo::line).collect();
         Some(lines.join("\n"))
     }
 

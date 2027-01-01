@@ -16,7 +16,7 @@ use npc_map::MapEdit;
 use serde::{Deserialize, Serialize};
 
 use crate::discord::world::record::Guild;
-use crate::engine::mission::{Mission, StepOutcome};
+use crate::engine::mission::{Mission, Outcome, StepOutcome};
 use crate::engine::runtime::MessageSent;
 use crate::sim::phone::{Origin, Who};
 use crate::sim::terminals::fork_holder;
@@ -142,6 +142,13 @@ pub enum WorldOp {
     },
     /// A character's mission called off.
     Cancel { npc: u64 },
+    /// A character whose world has a workspace ends its own mission, as done or
+    /// not, with what it says of it (`docs/world_workspace.md` §3).
+    Report {
+        npc: u64,
+        outcome: Outcome,
+        notes: String,
+    },
     /// An authorizer said yes to the critical step a conversation asked them
     /// to sign (`docs/npc_conversations.md` §7.2): signed when `step` is
     /// still the mission's next and `by` — an account handle — is one of the
@@ -464,6 +471,20 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<WorldOp>(wire).unwrap(), told);
+    }
+
+    /// **A mission's end travels as how it ended and what was said of it.**
+    #[test]
+    fn a_missions_end_travels_as_tagged_json() {
+        let ended = WorldOp::Report {
+            npc: 9,
+            outcome: Outcome::Fail,
+            notes: "The shelf is gone.".into(),
+        };
+        let wire =
+            json!({"op": "report", "npc": 9, "outcome": "fail", "notes": "The shelf is gone."});
+        assert_eq!(serde_json::to_value(&ended).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<WorldOp>(wire).unwrap(), ended);
     }
 
     /// **A call's ops cross the wire as the authority reads them**: opened,

@@ -12,6 +12,15 @@
 use super::*;
 
 impl Runtime {
+    /// The world and body of a character whose mission npcd's rooms and its table
+    /// see through. `None` where the world has a workspace
+    /// (`docs/world_workspace.md` §3): a step there is signed off by no room or
+    /// person of npcd's, and no way is told to a table.
+    pub(super) fn body_at_a_table(&self, npc_id: u64) -> Option<(Arc<Hosted>, String)> {
+        self.body_of(npc_id)
+            .filter(|(hosted, _)| !self.has_workspace(hosted.id()))
+    }
+
     /// What a character **standing at the command table** with its mission's
     /// work done is told: report it, here, now — `None` otherwise.
     ///
@@ -22,7 +31,7 @@ impl Runtime {
     /// begin again. The window is short by nature — it stops the moment the
     /// report is filed.
     pub fn at_table_report(&self, npc_id: u64) -> Option<String> {
-        let (hosted, body) = self.body_of(npc_id)?;
+        let (hosted, body) = self.body_at_a_table(npc_id)?;
         // An unordered character standing at the table is only standing there.
         if !self.at_command_table(npc_id) || hosted.sim(|s| s.missions.is_unordered(&body)) {
             return None;
@@ -77,7 +86,7 @@ impl Runtime {
     /// reason to make, with the answer already in front of it, left it walking
     /// between the room and the table until it gave the mission up as stuck.
     pub fn mark_arrival(&self, npc_id: u64) -> Option<String> {
-        let (hosted, body) = self.body_of(npc_id)?;
+        let (hosted, body) = self.body_at_a_table(npc_id)?;
         hosted.with_both(|w, s| {
             let at = w.actor(&body).map(|a| a.at.clone())?;
             let room = w.node(&at).map(|n| n.name.clone())?;
@@ -198,7 +207,7 @@ impl Runtime {
     /// report when that is all that is left. `None` with no mission, or one
     /// carried on its ask alone.
     pub fn mission_compass(&self, npc_id: u64) -> Option<String> {
-        let (hosted, body) = self.body_of(npc_id)?;
+        let (hosted, body) = self.body_at_a_table(npc_id)?;
         let at_table = self.at_command_table(npc_id);
         // The desk's own addresses, for a step about a document — read before
         // the world is borrowed below, which this also reads.

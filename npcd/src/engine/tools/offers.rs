@@ -311,6 +311,7 @@ pub(super) fn live_values(choice: Choices, within: &Within) -> Vec<String> {
         Choices::Contacts => within.contacts.clone(),
         Choices::RunningJobs => of_jobs(within, |j| &j.running),
         Choices::KnownJobs => of_jobs(within, |j| &j.known),
+        Choices::Steps => within.steps.clone(),
         Choices::InvokeUrl => invoke_body::urls(within),
     }
 }

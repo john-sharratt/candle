@@ -13,6 +13,7 @@
 //! - `lifecycle`: the mission's steps, their sign-off, and when it may be reported.
 //! - `step_reading`: what a step asks of the world, matched by name.
 //! - `compass`: the next-step line and where the people and machines it names are.
+//! - `in_workspace`: the mission as a character reads it whose world has a workspace.
 //! - `tests_compass`, `tests_steps`: tests.
 
 use std::collections::hash_map::DefaultHasher;
@@ -24,6 +25,9 @@ use crate::engine::mission_gen::world::Routine;
 use crate::engine::order_table::TABLE_LIMIT;
 use crate::engine::zen_task::{is_task_step, Task};
 use crate::sim::agenda::Agendum;
+
+/// The step that ends a mission of a world with a table, where none of its own says so.
+pub const TO_THE_TABLE: &str = "go back to the table and report it";
 
 /// One step of a mission. `done` flips when the character ticks it off.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,6 +101,16 @@ impl Todo {
             reports: true,
             ..Self::new(text)
         }
+    }
+
+    /// The step as its carrier reads it, with how it stands.
+    pub fn line(&self) -> String {
+        let mark = match (self.done, self.outcome) {
+            (false, _) => "[ ]",
+            (true, Some(StepOutcome::Thwarted)) => "[could not be done]",
+            (true, _) => "[done]",
+        };
+        format!("{mark} {}", self.text.trim())
     }
 }
 
@@ -323,7 +337,7 @@ pub struct Mission {
 /// reviews or reports. None edits game content — that is what a lodged mission
 /// with a terminal step is for.
 pub mod bank {
-    use super::{Mission, Origin, Todo};
+    use super::{Mission, Origin, Todo, TO_THE_TABLE};
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
@@ -394,7 +408,7 @@ pub mod bank {
             .unwrap_or_else(|| walk_the_halls(facts));
         mission.todo.push(Todo::report(match facts.table {
             Some(room) => format!("go back to the table in {room} and report it"),
-            None => "go back to the table and report it".to_string(),
+            None => TO_THE_TABLE.to_string(),
         }));
         mission
     }
@@ -599,6 +613,7 @@ pub mod bank {
 
 mod compass;
 pub mod directed;
+mod in_workspace;
 mod lifecycle;
 mod step_reading;
 #[cfg(test)]

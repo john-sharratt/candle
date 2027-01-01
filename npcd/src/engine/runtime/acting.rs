@@ -29,7 +29,7 @@ impl Runtime {
             .and_then(|v| v.as_str())?
             .trim()
             .to_string();
-        let (hosted, body) = self.body_of(npc_id)?;
+        let (hosted, body) = self.body_at_a_table(npc_id)?;
         // Only a word to somebody in the world: a message to the channel is to
         // nobody in particular, and signs no step about anybody off.
         if !hosted.read(|w| w.actors().any(|a| a.name.eq_ignore_ascii_case(&who))) {

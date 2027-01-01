@@ -102,8 +102,14 @@ impl Probe for RuntimeProbe {
         self.0.stopping()
     }
 
+    /// None for a character whose world has a workspace: it signs its steps off and ends
+    /// its mission itself (`docs/world_workspace.md` §3), and what a guardian says of one
+    /// speaks of the table.
     fn mission(&self, npc_id: u64) -> Option<MissionView> {
         let (hosted, body) = self.0.body_of(npc_id)?;
+        if self.0.has_workspace(hosted.id()) {
+            return None;
+        }
         hosted.sim(|s| s.missions.active(&body).map(view_of))
     }
 

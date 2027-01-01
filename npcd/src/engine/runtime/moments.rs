@@ -40,21 +40,23 @@ impl Runtime {
         // what rouses a character gone quiet. It is told its own idle thought
         // when its personality has one, and otherwise only that its time is its
         // own. See [`YOUR_OWN_TIME`].
+        //
+        // **A character of a world with a workspace goes on with its mission**,
+        // or with its idle thought when it has none. It is neither told that
+        // nothing is asked of it nor sent to talk to whoever is about.
         let (on_mission, unordered) = hosted.sim(|s| {
             (
                 s.missions.is_on_mission(&body),
                 s.missions.is_unordered(&body),
             )
         });
+        let idle = self.idles.read().unwrap().get(&npc_id).cloned();
+        if self.has_workspace(hosted.id()) {
+            let idle = idle.filter(|_| !on_mission);
+            return Some(idle.unwrap_or_else(|| GO_ON.to_string()));
+        }
         if on_mission {
             return None;
-        }
-        let idle = self.idles.read().unwrap().get(&npc_id).cloned();
-        // A character of a world with a workspace sets its own missions and keeps
-        // them there, so it is neither told that nothing is asked of it nor sent
-        // to talk to whoever is about.
-        if self.has_workspace(hosted.id()) {
-            return Some(idle.unwrap_or_else(|| GO_ON.to_string()));
         }
         if unordered {
             return Some(idle.unwrap_or_else(|| YOUR_OWN_TIME.to_string()));
