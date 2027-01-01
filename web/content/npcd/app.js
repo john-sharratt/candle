@@ -31,8 +31,8 @@ import { pollWhileVisible } from '/common/lib/visible.js';
  *
  *   /            → GET  /v1/npc                     user
  *   /npc/*       → GET  /v1/npc/:nid                user
- *   /worlds      → GET  /v1/world                   unauthenticated (writes are admin)
- *   /personalities → GET /v1/personality            unauthenticated (writes are admin)
+ *   /worlds      → GET  /v1/world                   user (writes are admin)
+ *   /personalities → GET /v1/personality            user (writes are admin)
  *   /personality/:aid/life → GET /v1/life/:who      admin
  *   /performance → GET  /v1/telemetry, /v1/memory   user
  *   /operations  → GET  /v1/pulse/operations        admin
@@ -57,12 +57,12 @@ definePage({ path: '/npc/:id/:tab', role: 'user', keepsRail: true, under: '/',
  * address made a session into an object an operator had to manage, and put the
  * one thing this product is for behind a modal and a page change. */
 // Worlds and personalities are READABLE by anyone — the daemon serves their
-// GETs unauthenticated — and the pages render read-only below `admin`.
-definePage({ path: '/worlds', role: 'unauthenticated', nav: { section: 'main', order: 20, label: 'Worlds' },
+// GETs for anybody signed in — and the pages render read-only below `admin`.
+definePage({ path: '/worlds', role: 'user', nav: { section: 'main', order: 20, label: 'Worlds' },
   load: () => import('./pages/worlds.js') });
-definePage({ path: '/world/:wid', role: 'unauthenticated', under: '/worlds',
+definePage({ path: '/world/:wid', role: 'user', under: '/worlds',
   load: () => import('./pages/worlds.js') });
-definePage({ path: '/personalities', role: 'unauthenticated', nav: { section: 'main', order: 30, label: 'Personalities' },
+definePage({ path: '/personalities', role: 'user', nav: { section: 'main', order: 30, label: 'Personalities' },
   load: () => import('./pages/personalities.js') });
 /* A personality's authored life — the four-rung ladder in `npcd/src/lifegen`.
  *
