@@ -18,6 +18,10 @@ use crate::engine::workspace::{told, Ended, Workspace};
 /// How long one waiting call lasts.
 const A_CALL: Duration = Duration::from_secs(60);
 
+/// How far apart two waiting calls begin at the least where the first told of no end: a
+/// world may answer at once although nothing has ended, and is not asked without pause.
+const BETWEEN: Duration = Duration::from_secs(2);
+
 /// How long a world that does not answer is left alone, from the first time to the most.
 const AWAY: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(30));
 
@@ -176,9 +180,20 @@ impl Runtime {
                 (false, _) => self.ask_what_runs(npc, &ws).await,
                 // Nothing runs, and only a turn of its own starts anything.
                 (true, true) => return pending().await,
-                (true, false) => ws.wait(&running, A_CALL).await.map(|ended| {
-                    self.workspaces.with(npc, |held| held.end(ended, Instant::now()));
-                }),
+                (true, false) => {
+                    let asked = Instant::now();
+                    match ws.wait(&running, A_CALL).await {
+                        Ok(ended) => {
+                            let none = !ended.iter().any(|e| running.contains(&e.job));
+                            self.workspaces.with(npc, |held| held.end(ended, Instant::now()));
+                            if none {
+                                tokio::time::sleep_until((asked + BETWEEN).into()).await;
+                            }
+                            Ok(())
+                        }
+                        Err(e) => Err(e),
+                    }
+                }
             };
             match heard {
                 Ok(()) => away = AWAY.0,

@@ -9,6 +9,7 @@ use super::*;
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use axum::extract::{Path as At, State};
     use axum::routing::post;
@@ -42,6 +43,8 @@ mod tests {
         /// By name: how each ended, `None` while it runs.
         jobs: watch::Sender<BTreeMap<String, Option<Value>>>,
         asked: Arc<Mutex<Vec<(String, Value)>>>,
+        /// Whether it answers a waiting call at once, although nothing has ended.
+        hasty: Arc<AtomicBool>,
     }
 
     impl Jobs {
@@ -49,6 +52,7 @@ mod tests {
             let world = Jobs {
                 jobs: watch::channel(BTreeMap::new()).0,
                 asked: Arc::default(),
+                hasty: Arc::default(),
             };
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
@@ -93,7 +97,10 @@ mod tests {
             }
             "wait" => {
                 let names: Vec<&str> = asked["jobs"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-                let most = Duration::from_secs(asked["most_s"].as_u64().unwrap());
+                let most = match world.hasty.load(Ordering::Relaxed) {
+                    true => Duration::ZERO,
+                    false => Duration::from_secs(asked["most_s"].as_u64().unwrap()),
+                };
                 let ends = |jobs: &BTreeMap<String, Option<Value>>| -> Vec<Value> {
                     names.iter().filter_map(|n| jobs.get(*n)?.clone()).collect()
                 };
@@ -220,6 +227,24 @@ mod tests {
             "count PANIC after 5s\n  the shelf is gone\nsort done after 5s\nstill running: watch"
         );
         assert_eq!(rt.take_ends(NPC), None);
+    }
+
+    /// **A world that answers a waiting call at once is not asked without pause**, and
+    /// the end of a job still calls the character.
+    #[tokio::test]
+    async fn a_world_that_does_not_wait_is_asked_now_and_then() {
+        let (rt, world) = playing().await;
+        world.hasty.store(true, Ordering::Relaxed);
+        run(&rt, "count", true).await;
+        let waiting = tokio::spawn({
+            let rt = Arc::clone(&rt);
+            async move { rt.wait_due_or_ended(NPC).await }
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(world.asked("wait").len(), 1);
+        world.end("count", "done", &[]);
+        assert!(timeout(SOON, waiting).await.expect("it was called").unwrap());
+        assert_eq!(rt.take_ends(NPC).unwrap(), "count done after 5s");
     }
 
     /// **A program in front is waited for**, and its answer is how it ended.
