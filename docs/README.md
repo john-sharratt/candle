@@ -233,6 +233,7 @@ The connector Claude uses, the memory behind it, and the jobs it watches.
 | [`narrative_engine.md`](narrative_engine.md) | Roleplay Engine (RPE) design: translates structured player `Input` events into narrated prose via a conversation-as-KV-cache narrator, with `parse_turn`/`text_to_inputs` as the crate's entry points. |
 | [`npc_engine_design.md`](npc_engine_design.md) | The NPC engine, `npcd`. The HTTP surface and console it defers to the gateway doc for are described in [`web_gateway_design.md`](web_gateway_design.md). |
 | [`keeper_in_the_game.md`](keeper_in_the_game.md) | **Design.** One Keeper that plays a tower of Battle Cities through `invoke`: the game as addresses npcd knows nothing of, how a call runs, what it is told, and the order of building. |
+| [`view_slots.md`](view_slots.md) | **Design.** Parts of the prompt the world fills in: shared blocks of map held in VRAM while a character reads them, chosen by a callback each turn. |
 | [`npc_conversations.md`](npc_conversations.md) | **Built.** Conversations an NPC holds one-to-one beside its main loop, as the same person. |
 | [`npcd_worlds_and_layers.md`](npcd_worlds_and_layers.md) | Worlds, layers and the shared corpus. |
 | [`npcd_cast_lock_free.md`](npcd_cast_lock_free.md) | The cast without a lock. |

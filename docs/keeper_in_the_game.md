@@ -108,6 +108,9 @@ Keeper's warnings exist in the game (`World::keeper_warns`).
 **What it does not do is aim.** A language model answers in seconds and a fight turns in less. It
 decides who to fight, where, with what, and when to leave; the game's engine moves and shoots.
 
+**The ground is not news.** It reads the land about it from view slots in its prompt, blocks of map the
+game fills in and every character standing there shares ([`view_slots.md`](view_slots.md)).
+
 ## 5. Its memory
 
 What it did and what came of it is its own conversation and its journal, as for every character. That
