@@ -7,6 +7,8 @@
 //! not caught up with its record. Every act a turn makes is recorded and answered
 //! within it, so the character reads what its act did on its next turn.
 
+use std::mem::take;
+
 use super::working::NOT_LAST;
 use super::*;
 
@@ -258,6 +260,10 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             }
             let mut awaiting_reflection: Option<(oneshot::Receiver<String>, Owed)> = None;
             let mut waiting_in_front: Option<Owed> = None;
+            // Whether this is a moment to look back at what has ended.
+            let quiet = !same_wake
+                && !rt.has_pressing_ends(id)
+                && !start.events.iter().any(Event::calls);
             // The programs that ended since it last thought, as a tool's answer.
             if let Some(ends) = rt.take_ends(id) {
                 if let Err(e) = minds.hand(id, &persona, p.mode, ends).await {
@@ -273,7 +279,9 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             let mut retry: Option<Vec<Event>> = None;
             // What stands before it, asked last, so it is as it stands when the
             // turn decodes.
-            let seen = rt.look(&minds, id, persona.world_id).await;
+            let mut seen = rt.listen(&minds, id, persona.world_id).await;
+            let news = seen.as_mut().map(|s| take(&mut s.news)).unwrap_or_default();
+            let news = rt.tell_news(news, quiet, world_ms, &mut start.events);
             if same_wake {
                 minds.go_on(id).await;
             }
@@ -283,6 +291,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                     .await
                 {
                     Ok(t) => {
+                        rt.news_told(id, persona.world_id, &news);
                         // The curated prose this tick read, for the record.
                         if !t.perception.is_empty() {
                             narrated = Some(t.perception.clone());

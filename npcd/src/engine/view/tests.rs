@@ -115,6 +115,46 @@ async fn a_look_takes_what_changed_and_keeps_the_rest() {
     );
 }
 
+/// **What a world tells once is told to whoever listens, again until it was told**, and
+/// a look beside it neither asks for it nor takes it. What npcd does not know of is no
+/// reason to be blind.
+#[tokio::test]
+async fn news_are_repeated_until_they_were_told() {
+    let (world, base, _serving) = World::start().await;
+    let views = attached(&base);
+    let says = json!({
+        "now": [{"hash": "n", "text": "noon"}],
+        "weather": "fine",
+        "ended": [{"name": "The wall", "how": "finished: it stands"}],
+        "heard": {
+            "news": [{"number": 8, "at_ms": 7, "kind": "letter", "text": "Ann wrote", "pressing": true}],
+            "newest": 8, "missed": false
+        }
+    });
+    for _ in 0..4 {
+        world.says(says.clone());
+    }
+    let aside = views.look(7, "w", &slots()).await.unwrap();
+    assert_eq!(texts(&aside)["now"], [Some("noon")]);
+    assert_eq!(aside.news, News::default());
+    let first = views.listen(7, "w", &slots()).await.unwrap().news;
+    assert!(first.presses());
+    let again = views.listen(7, "w", &slots()).await.unwrap().news;
+    assert_eq!((again.ended.len(), &again), (1, &first));
+    views.was_told(7, "w", &again);
+    let after = views.listen(7, "w", &slots()).await.unwrap().news;
+    assert!(after.ended.is_empty());
+    let asked: Vec<(Value, Value)> = world
+        .asked()
+        .iter()
+        .map(|a| (a["told"].clone(), a["heard_to"].clone()))
+        .collect();
+    assert_eq!(asked[1], (Value::Null, Value::Null));
+    assert_eq!(asked[3], (json!(["The wall"]), json!(8)));
+    assert!(world.asked()[0].get("heard_to").is_none());
+    assert!(world.asked()[1].get("heard_to").is_some());
+}
+
 /// **A slow world is waited for, and holds up nobody else's look.**
 #[tokio::test]
 async fn a_slow_world_is_waited_for() {

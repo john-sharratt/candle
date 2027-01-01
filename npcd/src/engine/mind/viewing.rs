@@ -113,7 +113,7 @@ mod tests {
                     }),
                 ],
             )],
-            stale: None,
+            ..Seen::default()
         }
     }
 

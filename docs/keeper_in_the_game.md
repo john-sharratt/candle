@@ -230,8 +230,10 @@ gone, and the next entry is written from it. Zen's turns are held to it as they 
 (`FirstCall`, `docs/stencil_tree.md` §9.2.3). `journal_note` is one of the tools of its own self,
 and stands whole in its prompt with the others.
 
-**An entry when a mission ends, done or not.** npcd keeps a closing entry today, which the engine writes from the
-mission's record: what was asked and how it was reported. It stays, and the character adds what only it can say:
+**An entry when a mission ends, done or not.** A mission of npcd's own closes with an entry that the engine writes
+from its record: what was asked and how it was reported. A mission the world keeps has no record in npcd, and its
+character is asked for a `journal_note` of what only it can say. The next entry is drafted then, from that note and
+the turns before it, however few they are:
 
 | | |
 |---|---|
@@ -239,8 +241,9 @@ mission's record: what was asked and how it was reported. It stays, and the char
 | What worked and what did not | with the program it used, by name and version |
 | What it will do otherwise next time | one line, which the next mission of the kind is to find |
 
-- **The character writes it at its next quiet wake,** and not in a fight. The world says that a chapter has ended,
-  with its name and how: npcd needs to know no more of missions than that.
+- **The character writes it at its next quiet wake,** and not in a fight: the first turn of a wake in which nobody
+  speaks to it and nothing that ended or happened is called pressing. The world says that a chapter has ended, with
+  its name and how (`perception_view.md` §6): npcd needs to know no more of missions than that.
 - **A mission that failed is worth more than one that was done.** So the lesson is asked for most of all there,
   and a death or a tower lost in between is named in it.
 - **It is how it gets better:** the entry says which program failed it, and a quiet hour is when it mends that.

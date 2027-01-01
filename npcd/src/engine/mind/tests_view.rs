@@ -9,7 +9,7 @@
 //! blanks reads no knot, so what the knots cost is the difference.
 //!
 //! Ignored by default: it loads the checkpoint onto the GPU, which it needs to itself.
-//! `cargo test --release -p npcd --lib a_filled_view -- --ignored --nocapture`
+//! `cargo test -p npcd --lib a_filled_view -- --ignored --nocapture`
 
 use std::path::Path;
 use std::sync::Arc;
@@ -106,7 +106,7 @@ fn seen(turn: usize, changed: impl Fn(&str, usize) -> bool) -> Seen {
                 (slot.to_string(), (0..spots).map(|at| spot(slot, at)).collect())
             })
             .collect(),
-        stale: None,
+        ..Seen::default()
     }
 }
 

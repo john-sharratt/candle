@@ -132,6 +132,13 @@ impl Runtime {
         self.workspaces.with(npc, Held::take_ends)
     }
 
+    /// Whether among the jobs that have ended and were not told of is one the world says
+    /// cannot wait.
+    pub(super) fn has_pressing_ends(&self, npc: u64) -> bool {
+        self.workspaces
+            .with(npc, |held| held.ended.iter().any(|e| e.pressing))
+    }
+
     /// Wait until jobs of `npc`'s have ended that it is to be called for, those that end
     /// close together as one. Only once for the same: until they are told
     /// ([`Self::take_ends`]) this waits for ever.

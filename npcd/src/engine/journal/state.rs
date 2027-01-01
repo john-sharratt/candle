@@ -45,6 +45,8 @@ pub struct JournalState {
     /// them, oldest first. The window is the only place turns live, so they are
     /// kept here until a draft takes them.
     stranded: Vec<Turn>,
+    /// A chapter has ended since the last draft began.
+    chapter_ended: bool,
 }
 
 impl Holds for JournalState {
@@ -79,7 +81,14 @@ impl JournalState {
             // landing them all on the same tick.
             stagger: npc_id % EVERY_TURNS,
             stranded: Vec::new(),
+            chapter_ended: false,
         }
+    }
+
+    /// A chapter has ended: the next draft is due as soon as there is a turn to
+    /// draft it from.
+    pub fn chapter_ended(&mut self) {
+        self.chapter_ended = true;
     }
 
     /// The journal as the character's conversation should hold it now.
@@ -136,6 +145,7 @@ impl JournalState {
         let looked_to = self.journal.looked_to();
         let fresh = window.after(looked_to).count() as u64;
         let threshold = match looked_to {
+            _ if self.chapter_ended => 1,
             0 => EVERY_TURNS + self.stagger,
             _ => EVERY_TURNS,
         };
@@ -153,6 +163,7 @@ impl JournalState {
         let turns = self.stretch(window).iter().map(span_turn).collect();
         let span = self.journal.begin(turns, window.newest_id())?;
         self.stranded.clear();
+        self.chapter_ended = false;
         Some(span)
     }
 }
@@ -221,6 +232,21 @@ mod tests {
         let span = s.begin(&w).unwrap();
         s.journal_mut().nothing_to_write(&span);
         w.push_npc(half, 3);
+        assert!(!s.due(&w));
+    }
+
+    /// **A chapter's end is written up next**, from the first turn there is, once.
+    #[test]
+    fn a_chapters_end_is_due_with_the_next_turn() {
+        let mut w = Window::with_default_cap();
+        let mut s = JournalState::new(3);
+        s.chapter_ended();
+        assert!(!s.due(&w));
+        said(&mut w, 1);
+        assert!(s.due(&w));
+        let span = s.begin(&w).unwrap();
+        s.journal_mut().nothing_to_write(&span);
+        said(&mut w, 1);
         assert!(!s.due(&w));
     }
 

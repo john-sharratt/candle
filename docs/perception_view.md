@@ -202,6 +202,26 @@ POST http://local/perceive
   answers something else, or takes longer than ten seconds. After three turns running without an answer the
   character is **blind**: an error in the log, and `blind: {times, why}` on its row of `GET /v1/pulse/census`, until
   its world answers again.
+- **What the world tells once goes beside the slots,** so no slot is called `ended` or `heard`. Only the mind's own
+  turn asks for it; its conversations and the forks of a request do not:
+
+  ```
+  { "for": "…", "have": {…}, "told": ["Fourth factory"], "heard_to": 7 }
+
+  { "now": […],
+    "ended": [ { "name": "Scout the pass", "how": "dropped: it is taken" } ],
+    "heard": { "news": [ { "number": 8, "at_ms": 1767312000000, "kind": "letter", "text": "…", "pressing": false } ],
+               "newest": 8, "missed": false } }
+  ```
+
+  `heard` is what happened to the character, and was written or said to it, after the number `heard_to`, and all that
+  is kept with `null`. It is told in the turn that asked, the newest 20, each with how long ago it was once that is a
+  minute. `ended` are the chapters of its life that have ended (`keeper_in_the_game.md` §6), told in the first quiet
+  turn. The world repeats both until `told` names them and `heard_to` is their `newest`, which npcd says once a turn
+  has read them. It keeps that in memory: after a restart of npcd what the world still keeps is told again. Neither
+  wakes the character: a program it waits with does that.
+- **What npcd does not know in an answer is let pass.** A slot that was asked for and is not as described makes the
+  world away.
 - **A question put beside a conversation** reads the view its last turn read, and asks the world nothing. A
   reflection and a dream read the blanks.
 - **The world keeps the slack at a line.** It answers with the same four blocks until the view is some tiles

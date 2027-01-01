@@ -11,6 +11,7 @@
 //!
 //! - `attached`: the world, and the call;
 //! - `kept`: what it last said, spot by spot;
+//! - `news`: what it tells once: what happened, and what has ended;
 //! - `remembered`: what the character holds of those who are in it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,6 +23,7 @@ use serde_json::Value;
 
 mod attached;
 mod kept;
+pub mod news;
 pub mod remembered;
 #[cfg(test)]
 mod tests;
@@ -30,6 +32,7 @@ pub use attached::{AttachedWorld, Away};
 use attached::{local_path, Asking};
 pub use kept::Spot;
 use kept::Kept;
+use news::{News, Told};
 
 /// What a world's file names the address it is reached at by.
 const ATTACHED: &str = "attached";
@@ -72,6 +75,8 @@ pub struct Seen {
     pub slots: Vec<(String, Vec<Option<Spot>>)>,
     /// What the character is told of how old it is, when its world did not answer.
     pub stale: Option<String>,
+    /// What its world tells it once, for one who listens ([`Views::listen`]).
+    pub news: News,
 }
 
 /// The attached worlds, and what each of their characters was last shown.
@@ -81,6 +86,8 @@ pub struct Views {
     /// Those of them that have a workspace.
     workspaces: RwLock<HashSet<String>>,
     kept: Mutex<HashMap<(String, u64), Kept>>,
+    /// What each of their characters has been told of the news.
+    told: Mutex<HashMap<(String, u64), Told>>,
 }
 
 impl Views {
@@ -139,6 +146,9 @@ impl Views {
         // Another program's hashes say nothing of this one's.
         let mut kept = self.kept.lock().expect("kept views lock");
         kept.retain(|(w, _), _| w != world);
+        drop(kept);
+        let mut told = self.told.lock().expect("told news lock");
+        told.retain(|(w, _), _| w != world);
     }
 
     fn attached(&self, world: &str) -> Option<Arc<AttachedWorld>> {
@@ -162,12 +172,42 @@ impl Views {
     /// for each address they are filled from, which is one where they name the same.
     /// `None` for a world that fills none ([`Self::fills`]).
     pub async fn look(&self, npc_id: u64, world: &str, slots: &[Slot]) -> Option<Seen> {
+        self.ask(npc_id, world, slots, false).await
+    }
+
+    /// [`Self::look`], and hear what the world tells once ([`Seen::news`]): for the mind
+    /// itself, which says with [`Self::was_told`] what of it has reached it. Until then
+    /// the world tells it again.
+    pub async fn listen(&self, npc_id: u64, world: &str, slots: &[Slot]) -> Option<Seen> {
+        self.ask(npc_id, world, slots, true).await
+    }
+
+    /// `npc_id` was told `news` by `world`.
+    pub fn was_told(&self, npc_id: u64, world: &str, news: &News) {
+        let mut told = self.told.lock().expect("told news lock");
+        let told = told.entry((world.to_string(), npc_id)).or_default();
+        told.was_told(news);
+    }
+
+    async fn ask(
+        &self,
+        npc_id: u64,
+        world: &str,
+        slots: &[Slot],
+        listens: bool,
+    ) -> Option<Seen> {
         let attached = self.attached(world).filter(|_| !slots.is_empty())?;
         let key = (world.to_string(), npc_id);
         let had = {
             let kept = self.kept.lock().expect("kept views lock");
             kept.get(&key).cloned().unwrap_or_default()
         };
+        // Said at one address alone, or what happened would be told twice.
+        let mut told = listens.then(|| {
+            let told = self.told.lock().expect("told news lock");
+            told.get(&key).cloned().unwrap_or_default()
+        });
+        let mut news = News::default();
         let mut now = had.clone();
         let mut from: BTreeMap<&str, Vec<&Slot>> = BTreeMap::new();
         for slot in slots {
@@ -177,6 +217,7 @@ impl Views {
         let mut last_why = None;
         for (address, slots) in from {
             let asked = Instant::now();
+            let told = told.take();
             let answer = match local_path(address) {
                 Some(path) => {
                     let asking = Asking {
@@ -185,6 +226,8 @@ impl Views {
                             .iter()
                             .map(|s| (s.name.as_str(), had.have(s)))
                             .collect(),
+                        told: told.as_ref().map(|t| t.ended.clone()).unwrap_or_default(),
+                        heard_to: told.as_ref().map(|t| t.heard_to),
                     };
                     let answer = attached.perceive(path, &asking).await;
                     answer.map_err(|e| e.to_string())
@@ -192,8 +235,12 @@ impl Views {
                 None => Err("it is not an address of the world's".into()),
             };
             match answer {
-                Ok(answer) => {
+                Ok((answer, said)) => {
                     now.take(&slots, answer, Instant::now());
+                    if told.is_some() {
+                        let mut all = self.told.lock().expect("told news lock");
+                        news = all.entry(key.clone()).or_default().new_in(said);
+                    }
                     tracing::debug!(
                         npc = npc_id,
                         world,
@@ -240,6 +287,7 @@ impl Views {
                 .map(|s| (s.name.clone(), now.spots(s).to_vec()))
                 .collect(),
             stale,
+            news,
         };
         self.kept
             .lock()
@@ -261,6 +309,9 @@ impl Views {
     pub fn forget(&self, npc_id: u64) {
         let mut kept = self.kept.lock().expect("kept views lock");
         kept.retain(|(_, id), _| *id != npc_id);
+        drop(kept);
+        let mut told = self.told.lock().expect("told news lock");
+        told.retain(|(_, id), _| *id != npc_id);
     }
 }
 

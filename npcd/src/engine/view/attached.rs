@@ -13,6 +13,9 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::{from_value, Value};
+
+use super::news::{Chapter, Heard, News};
 
 /// The host a schema names an attached world by.
 const LOCAL: &str = "http://local/";
@@ -39,6 +42,13 @@ pub struct Asking<'a> {
     pub character: String,
     /// The world's hash of what each spot holds.
     pub have: BTreeMap<&'a str, Vec<Option<&'a str>>>,
+    /// The chapters it was told have ended.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub told: Vec<String>,
+    /// How far it has heard of what happened, `null` when of nothing. Left out, it is
+    /// not asked what happened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub heard_to: Option<Option<u64>>,
 }
 
 /// One spot as the world answers it: its hash alone when npcd has that already.
@@ -56,6 +66,39 @@ pub struct Answered {
 
 /// What stands in each slot, `None` for a spot with nothing in it.
 pub type Answer = HashMap<String, Vec<Option<Answered>>>;
+
+/// The whole of what a world answers: its slots, and beside them what it tells once. What
+/// else it may say is nothing npcd knows, and is let pass.
+#[derive(Deserialize)]
+struct Said {
+    #[serde(default)]
+    ended: Vec<Chapter>,
+    #[serde(default)]
+    heard: Option<Heard>,
+    #[serde(flatten)]
+    slots: HashMap<String, Value>,
+}
+
+impl Said {
+    /// What it says in the slots that were asked for, and its news.
+    fn of(mut self, asking: &Asking<'_>) -> Result<(Answer, News), Away> {
+        let mut answer = Answer::new();
+        for name in asking.have.keys() {
+            let Some(spots) = self.slots.remove(*name) else {
+                continue;
+            };
+            let spots = from_value(spots).map_err(|e| {
+                Away::Refused(format!("what it says of `{name}` is not what was asked for: {e}"))
+            })?;
+            answer.insert(name.to_string(), spots);
+        }
+        let news = News {
+            ended: self.ended,
+            heard: self.heard,
+        };
+        Ok((answer, news))
+    }
+}
 
 /// Why a world did not answer.
 #[derive(Debug)]
@@ -114,8 +157,13 @@ impl AttachedWorld {
     }
 
     /// Ask it what stands before a character, at `path` ([`local_path`]).
-    pub async fn perceive(&self, path: &str, asking: &Asking<'_>) -> Result<Answer, Away> {
-        self.ask(path, asking, Duration::ZERO).await
+    pub async fn perceive(
+        &self,
+        path: &str,
+        asking: &Asking<'_>,
+    ) -> Result<(Answer, News), Away> {
+        let said: Said = self.ask(path, asking, Duration::ZERO).await?;
+        said.of(asking)
     }
 
     /// Put `asking` to it at `path`. It may take `most` before it answers, and is away
@@ -189,10 +237,22 @@ mod tests {
             have: [("ground", vec![Some("a"), None]), ("now", vec![None])]
                 .into_iter()
                 .collect(),
+            told: Vec::new(),
+            heard_to: None,
         };
+        let have = json!({"ground": ["a", null], "now": [null]});
         assert_eq!(
             serde_json::to_value(&asking).unwrap(),
-            json!({"for": "7", "have": {"ground": ["a", null], "now": [null]}})
+            json!({"for": "7", "have": have})
+        );
+        let listening = Asking {
+            told: vec!["The wall".into()],
+            heard_to: Some(None),
+            ..asking
+        };
+        assert_eq!(
+            serde_json::to_value(&listening).unwrap(),
+            json!({"for": "7", "have": have, "told": ["The wall"], "heard_to": null})
         );
     }
 }

@@ -70,6 +70,12 @@ impl Scheduler {
         })
     }
 
+    /// A chapter of a character's life has ended that its world keeps: what it wrote
+    /// since its last entry is drafted next, however little that is.
+    pub fn journal_chapter_ended(&self, npc_id: u64) {
+        self.journal_of_mut(npc_id, JournalState::chapter_ended);
+    }
+
     pub(super) fn journal_of_mut<T, F>(&self, npc_id: u64, f: F) -> Option<T>
     where
         F: FnOnce(&mut JournalState) -> T,
