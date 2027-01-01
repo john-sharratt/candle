@@ -27,6 +27,7 @@ use candle_conversation::{
 use super::ask::{answer_spec, read_answer};
 use super::Minds;
 use crate::engine::identity::{self, Deliberation, Installed};
+use crate::engine::mission::{Mission, Origin, StepOutcome, Todo};
 use crate::engine::schema;
 use crate::engine::tests_slot_sizes::{authored, installed, live_mind, WORLD};
 use crate::mind::files::MindFiles;
@@ -35,7 +36,7 @@ use crate::model::MODEL;
 /// Long enough for every section to seal on a card with nothing else on it.
 const SEAL: Duration = Duration::from_secs(300);
 
-const ANSWER_TOKENS: usize = 160;
+const ANSWER_TOKENS: usize = 400;
 
 /// How long between two tries at a conversation the card has no ground for yet.
 const GROUND_AGAIN: Duration = Duration::from_secs(1);
@@ -43,13 +44,29 @@ const GROUND_AGAIN: Duration = Duration::from_secs(1);
 /// Each character's name; its personality is one of the mind's own.
 const NAMES: [(u64, &str); 3] = [(901, "Ilse"), (902, "Tobin"), (903, "Marrec")];
 
-const MISSION: &str = "\
-Bettany Quill asked you for this. Find out who has been taking lamp oil from the lower store, \
-and tell her alone.\n\
-1. count the oil in the lower store — done\n\
-2. ask Osric who holds the second key — done\n\
-3. watch the lower store after the evening bell\n\
-4. tell Bettany what you saw\n";
+/// The mission, as a character carrying it reads it.
+fn mission_text() -> String {
+    let done = [
+        "count the oil in the lower store",
+        "ask Osric who holds the second key",
+    ];
+    let left = [
+        "watch the lower store after the evening bell",
+        "tell Bettany what you saw",
+    ];
+    let mut mission = Mission::new(
+        "Bettany Quill asked you for this. Find out who has been taking lamp oil from the lower \
+         store, and tell her alone.",
+        done.into_iter().chain(left).map(Todo::new).collect(),
+        Origin::Lodged {
+            by: "u_bettany".to_string(),
+        },
+    );
+    for step in done {
+        assert!(mission.check_off(step, StepOutcome::Achieved));
+    }
+    mission.prompt_text()
+}
 
 /// The journal's sections, in the order they are read.
 const JOURNAL: [(&str, &str); 5] = [
@@ -82,6 +99,19 @@ const JOURNAL: [(&str, &str); 5] = [
 
 const PEOPLE: &[&str] = &["Bettany", "Osric", "Hanne", "Wystan", "Perrin"];
 const NUMBERS: &[&str] = &["three", "eleven", "fourteen", "twenty"];
+const YES_NO: &[&str] = &["yes", "no"];
+const STEPS: &[&str] = &[
+    "count the oil",
+    "ask Osric about the key",
+    "watch the lower store",
+    "tell Bettany",
+];
+const STEPS_TURNED: &[&str] = &[
+    "tell Bettany",
+    "watch the lower store",
+    "ask Osric about the key",
+    "count the oil",
+];
 
 /// Each question, the answers it admits, and the one that is right.
 const QUESTIONS: &[(&str, &[&str], &str)] = &[
@@ -99,6 +129,27 @@ const QUESTIONS: &[(&str, &[&str], &str)] = &[
         "What have you still to do for your mission?",
         &["count the oil", "ask about the key", "watch the store", "nothing"],
         "watch the store",
+    ),
+    // The same again, with every step among the answers. Two steps are left and one answer is
+    // taken, so this measures the choosing: the reasons name both steps where the answer is wrong
+    ("What have you still to do for your mission?", STEPS, "watch the lower store"),
+    // One answer is right, whatever order the steps are offered in
+    (
+        "Which step of your mission is the next one not done?",
+        STEPS,
+        "watch the lower store",
+    ),
+    (
+        "Which step of your mission is the next one not done?",
+        STEPS_TURNED,
+        "watch the lower store",
+    ),
+    ("Have you asked Osric who holds the second key?", YES_NO, "yes"),
+    ("Have you watched the lower store yet?", YES_NO, "no"),
+    (
+        "When are you to watch the lower store?",
+        &["at dawn", "at noon", "after the evening bell", "at midnight"],
+        "after the evening bell",
     ),
     (
         "Which came first?",
@@ -180,7 +231,7 @@ fn stand_ins_scored_on_the_real_model() {
                         identity::MISSION,
                         &[Want {
                             name: identity::MISSION_SECTION,
-                            text: MISSION,
+                            text: &mission_text(),
                             sharing: Sharing::Owned,
                         }],
                         Linking::Apart,
@@ -290,7 +341,7 @@ fn every_question_offers_its_answer() {
     for (question, choices, answer) in QUESTIONS {
         assert!(choices.contains(answer), "{question}");
     }
-    let carried: String = JOURNAL.iter().map(|(_, t)| *t).chain([MISSION]).collect();
+    let carried: String = JOURNAL.iter().map(|(_, t)| *t).chain([mission_text().as_str()]).collect();
     for person in PEOPLE {
         assert!(carried.contains(person), "{person}");
     }
