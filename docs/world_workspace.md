@@ -65,6 +65,33 @@ from alliances.iron.gates import hold_gate
 - **A program that is running keeps the files it began with.** An edit is for the next start.
 - **A tower's folder is private** until its owner shares it. An alliance's and a House's are their members'.
 
+### 2.1 `std` is a repository of its own
+
+`std`, its README and its checks are kept in a git repository, `battle-scripts`, and **two readers follow its
+`main`**:
+
+| Reader | Takes it | For |
+|---|---|---|
+| **The world** | Looks every 15 seconds, and reads the new files without a restart | What runs |
+| **npcd** | As it follows the mind's repository, into a layer `programs` of its own substrate, each file sealed once for all characters of that world | What is read: provenance brings a program, or the part of it that bears on the moment, into the prompt |
+
+- **We change a program, and every character has it within a minute,** with no build and no restart of either.
+- **It is not Zen's own file collection that is read.** Zen and npcd keep a substrate each, and a character
+  attends to npcd's. It is the same way of taking files in. Zen can follow the repository too, to work on it.
+- **Only what passes its checks is pushed.** The checks are played in the pretend game first. The world checks
+  again as it reads: when any file of a commit breaks a rule, the whole commit is left, the one before goes on,
+  and the log says why.
+- **A program that runs keeps the files it began with,** and a job says which commit it started from.
+- **The world's commit is the true one.** The two readers may differ for some seconds. `file_read` asks the
+  world, so an edit is never made on what only npcd has.
+- **A build of the game carries a commit of it** and starts from that when the repository cannot be reached.
+- **Who can push there can change what every character does.** So the repository is private, only we push, and its
+  programs have no more rights in the game than anybody's.
+- **npcd is told by the world's file** which repository its programs are in, and knows no more than that there are
+  documents for a layer.
+
+What a character writes itself is not in it. That stays with the world, in the tower's folder (§6.1).
+
 ## 3. The tools
 
 | Tool | Does |
@@ -319,6 +346,7 @@ attack is seen and not only borne.
 | Programs that never panic, and a character that never hears | Deaths with no panic before them |
 | A paused program goes on with what is no longer true | Checks in the pretend game that pause at each act |
 | The tools and the guide take too much of the prompt | Their tokens, measured before the ranges are set |
+| What a character reads of a program is older than what runs | The commit each side is on, both in the log |
 | The engine's interpreter cannot give imports their meaning cheaply | The first step of §9 |
 
 ## 9. In what order
@@ -329,7 +357,7 @@ attack is seen and not only borne.
 4. npcd: files and jobs of an attached world, the tools whole in the prompt, the world's guide, the jobs in view, the note
    after long thinking (`keeper_in_the_game.md` §6), and its own limits. Tested against a
    small world that a test owns.
-5. `std`: `hold_ground`, `guard_tower`, `hunt`, `gather`, `come_home`, `wait`, each with `--help` and checks. The
+5. `std` in its own repository (§2.1), followed by the game and by npcd. In it `hold_ground`, `guard_tower`, `hunt`, `gather`, `come_home`, `wait`, each with `--help` and checks. The
    `README.md`, and the mind's pages.
 6. Larder, on a test server, with `std` alone. Then with its own folder.
 7. Before anybody but us may write programs: the hostile tests again, with files, jobs and wakes in them.
