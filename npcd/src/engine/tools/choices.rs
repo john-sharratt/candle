@@ -312,6 +312,15 @@ pub enum Choices {
     /// instead of a special case doing it.
     Postures,
 
+    // ---- a workspace ----
+    //
+    /// The jobs of this character's that run in its world's workspace, by name: what
+    /// `stop` ends.
+    RunningJobs,
+    /// Every job of its own the workspace still knows, by name, those that have ended
+    /// too: what `output` reads.
+    KnownJobs,
+
     // ---- the effector device ----
     //
     /// **Every verb-path an `invoke` may act on** ([`Within::invokable`]) — each
@@ -383,7 +392,7 @@ pub fn fixed_values(tool: &str, param: &str) -> Option<&'static [&'static str]> 
 ///
 /// A coordinate is signed and a depth is not: with no minimum the grammar
 /// offers `-` first, and a drill to `-5` metres is written only to be refused.
-pub(super) const MINIMUM: &[(&str, &str, f64)] = &[("command_tower", "depth", 0.0)];
+pub(super) const MINIMUM: &[(&str, &str, f64)] = &[("command_tower", "depth", 0.0), ("output", "lines", 1.0)];
 
 /// The minimum for an integer parameter, if it has one. See [`MINIMUM`].
 pub(super) fn minimum_of(tool: &str, param: &str) -> Option<f64> {
@@ -591,6 +600,9 @@ pub(super) const LIVE: &[(&str, &str, Choices)] = &[
     ("command_tower", "action", Choices::TowerActions),
     ("produce", "what", Choices::Makeable),
     ("produce", "queue", Choices::Queues),
+    // ---- a workspace ----
+    ("stop", "job", Choices::RunningJobs),
+    ("output", "job", Choices::KnownJobs),
     // ---- the effector device ----
     // The device address is a grammar-forced set, so the decoder can only name a
     // real verb-path of a resource the device lists — never a hallucinated url

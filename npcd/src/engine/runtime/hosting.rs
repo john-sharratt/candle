@@ -38,6 +38,7 @@ impl Runtime {
             talk_changes: Changes::new(),
             days: Days::new(),
             views: Views::default(),
+            workspaces: Workspaces::default(),
             mind_repos: OnceLock::new(),
             agents: OnceLock::new(),
             machines: RwLock::new(Vec::new()),
@@ -354,6 +355,7 @@ impl Runtime {
         self.set_reaches(npc_id, &[]);
         self.tools.forget(npc_id);
         self.views.forget(npc_id);
+        self.workspaces.forget(npc_id);
     }
 
     /// Take a character's body away, and let it settle back to reacting.

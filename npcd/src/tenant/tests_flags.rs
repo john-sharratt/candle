@@ -149,6 +149,20 @@ pub(super) mod tests {
         assert_eq!(yaml, flags);
     }
 
+    /// **A member may run the characters of named worlds alone**, by flag or by
+    /// `motherd.yaml`, the two reading the same setting.
+    #[test]
+    fn the_characters_of_named_worlds_may_run_alone() {
+        assert!(parse(&[]).characters_of.is_empty());
+        let flags = parse(&["--no-characters", "--host-worlds", "--characters-of", "moon"]);
+        assert_eq!(flags.characters_of, ["moon"]);
+        let yaml: NpcdArgs = serde_yaml::from_str(
+            "characters: false\nhost_worlds: true\ncharacters_of: [moon]\n",
+        )
+        .unwrap();
+        assert_eq!(yaml, flags);
+    }
+
     /// Every one-shot flag is a real flag of the binary — a relaunch strips
     /// what the shell passed — and none can be set from `motherd.yaml`.
     #[test]

@@ -1,0 +1,186 @@
+//! The jobs of each character, as npcd last heard of them from its world.
+//!
+//! The jobs are the world's and go on whatever becomes of npcd, so nothing here is
+//! kept on disk: what runs is asked again ([`super::calls::Workspace::list`]) after a
+//! restart of either side. What is here is what the character has still to be told.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use super::calls::{Ended, Job, Started, State};
+use super::told;
+
+/// How long the ends that come close together are gathered, so that they are told as
+/// one (`docs/world_workspace.md` §7).
+pub const GATHERED_FOR: Duration = Duration::from_secs(2);
+
+/// What a character is told whose jobs were there before npcd was.
+const FOUND: &str = "You were away for a moment, and what you waited for was not answered. Your \
+                     jobs are as the list of them says.";
+
+/// The jobs of every character whose world has a workspace.
+#[derive(Default)]
+pub struct Workspaces {
+    held: Mutex<HashMap<u64, Held>>,
+}
+
+/// What one character's jobs are, and what it is owed of them.
+#[derive(Clone, Debug, Default)]
+pub struct Held {
+    /// Whether the character's world had a workspace when it was last looked at.
+    pub working: bool,
+    /// As the world last listed them.
+    pub jobs: Vec<Job>,
+    /// Whether the list has been had since npcd began, or since the world was away.
+    pub known: bool,
+    /// The job in front, which the character waits for.
+    pub front: Option<Started>,
+    /// Those that have ended and have not been told of.
+    pub ended: Vec<Ended>,
+    /// When the ends gathered are to be told.
+    pub tell_at: Option<Instant>,
+    /// The character has been called for them, and has not come yet.
+    pub called: bool,
+    /// npcd began while these jobs were there, and the character has not been told: what
+    /// it waited for then was lost with the call.
+    pub found: bool,
+}
+
+impl Held {
+    /// The names of those that run.
+    pub fn running(&self) -> Vec<String> {
+        let running = self.jobs.iter().filter(|j| j.runs());
+        running.map(|j| j.job.clone()).collect()
+    }
+
+    /// Take that `ended` have ended, from `now`.
+    pub fn end(&mut self, ended: Vec<Ended>, now: Instant) {
+        for e in ended {
+            self.jobs.retain(|j| j.job != e.job);
+            if !self.ended.iter().any(|had| had.job == e.job) {
+                self.ended.push(e);
+            }
+        }
+        if !self.ended.is_empty() {
+            self.tell_at.get_or_insert(now + GATHERED_FOR);
+        }
+    }
+
+    /// `started` runs `command` since `now_ms`.
+    pub fn started(&mut self, started: &Started, command: &str, now_ms: u64) {
+        self.jobs.retain(|j| j.job != started.job);
+        self.jobs.push(Job {
+            job: started.job.clone(),
+            command: command.to_string(),
+            since_ms: now_ms,
+            state: State::Running,
+            last: None,
+        });
+    }
+
+    /// `job` is over, and there is nothing to tell of it.
+    pub fn gone(&mut self, job: &str) {
+        self.jobs.retain(|j| j.job != job);
+        self.ended.retain(|e| e.job != job);
+    }
+
+    /// Take the world's list, and that `ended` have ended that were held for running.
+    ///
+    /// The first list npcd has of a character with jobs is told to it: it was waiting
+    /// for one of them, or would have been called, when npcd went away.
+    pub fn listed(&mut self, jobs: Vec<Job>, ended: Vec<Ended>, now: Instant) {
+        self.end(ended, now);
+        let first = !self.known && self.jobs.is_empty() && self.ended.is_empty();
+        if first && !jobs.is_empty() {
+            self.found = true;
+            self.tell_at.get_or_insert(now);
+        }
+        self.jobs = jobs;
+        self.known = true;
+    }
+
+    /// What the character is told of what has ended, with what still runs, and none of it
+    /// again. `None` when there is nothing to tell.
+    pub fn take_ends(&mut self) -> Option<String> {
+        self.called = false;
+        self.tell_at = None;
+        let found = std::mem::take(&mut self.found);
+        let ended = std::mem::take(&mut self.ended);
+        if ended.is_empty() && !found {
+            return None;
+        }
+        let front = self.front.as_ref().map(|f| f.job.clone());
+        if front.is_some_and(|f| ended.iter().any(|e| e.job == f)) {
+            let front = self.front.take().map(|f| f.job);
+            return Some(told::ends(&ended, front.as_deref(), &self.running()));
+        }
+        let ends = told::ends(&ended, None, &self.running());
+        Some(match found {
+            true => format!("{FOUND}\n{ends}").trim_end().to_string(),
+            false => ends,
+        })
+    }
+
+    /// Whether the job in front is among those that have ended.
+    pub fn front_ended(&self) -> bool {
+        let front = self.front.as_ref().map(|f| &f.job);
+        front.is_some_and(|f| self.ended.iter().any(|e| e.job == *f))
+    }
+}
+
+impl Workspaces {
+    /// Read or change what is held of `npc`'s jobs.
+    pub fn with<T>(&self, npc: u64, f: impl FnOnce(&mut Held) -> T) -> T {
+        f(self
+            .held
+            .lock()
+            .expect("workspace jobs lock")
+            .entry(npc)
+            .or_default())
+    }
+
+    /// Character `npc` is gone.
+    pub fn forget(&self, npc: u64) {
+        self.held.lock().expect("workspace jobs lock").remove(&npc);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{from_value, json};
+
+    use super::*;
+
+    fn jobs(names: &[&str]) -> Vec<Job> {
+        let job = |n: &&str| {
+            from_value(json!({"job": n, "command": n, "state": "running"})).unwrap()
+        };
+        names.iter().map(job).collect()
+    }
+
+    fn ended(name: &str) -> Vec<Ended> {
+        vec![from_value(json!({"job": name, "how": "done"})).unwrap()]
+    }
+
+    /// **Ends that come close together are told at one moment**, the first's.
+    #[test]
+    fn ends_are_gathered_from_the_first() {
+        let mut held = Held {
+            jobs: jobs(&["a", "b", "c"]),
+            ..Held::default()
+        };
+        let now = Instant::now();
+        held.end(Vec::new(), now);
+        assert_eq!(held.tell_at, None);
+        held.end(ended("a"), now);
+        held.end(ended("b"), now + Duration::from_secs(1));
+        held.end(ended("b"), now + Duration::from_secs(1));
+        assert_eq!(held.tell_at, Some(now + GATHERED_FOR));
+        assert_eq!(held.ended.len(), 2, "one end is told once");
+        assert_eq!(held.running(), ["c"]);
+        assert!(!held.front_ended());
+        held.front = Some(from_value(json!({"job": "b"})).unwrap());
+        assert!(held.front_ended());
+    }
+}

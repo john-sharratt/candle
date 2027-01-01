@@ -43,6 +43,14 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
              no cluster: give it one, or let it run characters"
         );
     }
+    // They run where their world is run, so a member that hosts none would leave
+    // them asleep without a word.
+    if !args.characters_of.is_empty() && (args.characters || !args.host_worlds) {
+        anyhow::bail!(
+            "characters_of names the only worlds whose characters run here: it goes with \
+             `characters: false` and `host_worlds: true`"
+        );
+    }
     if !args.ingest && ctx.cluster.is_none() {
         anyhow::bail!(
             "--no-ingest leaves the mind's writing to another member of the cluster, and there \
@@ -288,8 +296,15 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
     if ctx.cluster.is_some() {
         runtime.standing.set_clustered();
     }
+    if !args.characters_of.is_empty() {
+        tracing::info!(
+            worlds = ?args.characters_of,
+            "characters_of: this member runs these worlds' characters while it is their authority"
+        );
+    }
     runtime.standing.set_characters(args.characters);
     runtime.standing.set_host_worlds(args.host_worlds);
+    runtime.standing.set_characters_of(&args.characters_of);
     host_worlds(&runtime, &authored, &authored_dir).await;
 
     // ── the routes ─────────────────────────────────────────────────────────

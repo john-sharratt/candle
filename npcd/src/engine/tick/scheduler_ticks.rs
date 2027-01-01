@@ -57,6 +57,25 @@ impl Scheduler {
         }
     }
 
+    /// Wait until somebody speaks or writes to the character, or something reaches it
+    /// that cannot wait ([`Event::calls`]). `false` when it has been retired. One that
+    /// is suspended is called by nothing until it is resumed.
+    pub async fn called(&self, npc_id: u64) -> bool {
+        loop {
+            let waker = {
+                let inboxes = self.inboxes.lock().unwrap();
+                let Some(inbox) = inboxes.get(&npc_id) else {
+                    return false;
+                };
+                if inbox.queue.iter().any(Event::calls) && !self.is_held(npc_id) {
+                    return true;
+                }
+                Arc::clone(&inbox.waker)
+            };
+            waker.notified().await;
+        }
+    }
+
     /// Every character due at `now_ms`, soonest deadline first — the
     /// synchronous read of the state each [`Self::wait_due`] sleeps on, for
     /// tests that drive the scheduler without standing the tasks up. A

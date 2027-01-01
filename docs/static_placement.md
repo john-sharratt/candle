@@ -320,6 +320,13 @@ A world's authority is wherever its lease is, and it stays there.
   `host_worlds: true` is lent no character, and asks for a world nobody holds
   while no ready member takes leases (`world_lease::asker`) — so a world goes on
   running while the one member running characters drains to install a build.
+- **The characters of named worlds alone.** With `characters_of: [<world>, …]`
+  beside those two, the member also runs the characters of the worlds named,
+  each while it is that world's authority (`Standing::keeps_cast_of`): it lends
+  them all to itself, and no other world's. The group still counts it as a
+  member that takes no lease, so nothing else is lent to it. When another
+  member is the world's authority, that one lends the cast as any other, and
+  takes it back without a hand-back, since none of it runs here by then.
 
 A character's act reaches its world's authority as one request wherever the
 world is, so a world on one card serves a cast on both.

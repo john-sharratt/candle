@@ -416,13 +416,14 @@ impl Runtime {
         }
     }
 
-    /// Land a reflection's answer on the character: complete the act's row and
-    /// hand back every answer the turn owed, the reflect's line among them.
+    /// Land a late answer on the character, a reflection's or that of a program it
+    /// waited for: complete the act's row and hand back every answer the turn owed,
+    /// this one among them.
     ///
-    /// `line` is `None` when the reflection's channel closed without one — it
-    /// never started, or died before answering — and the world's own line,
+    /// `line` is `None` when nothing came — a reflection's channel closed without
+    /// an answer, as it never started or died before one — and the world's own line,
     /// already in the owed slot, is what the character reads.
-    pub(super) async fn settle_reflection(
+    pub(super) async fn settle_owed(
         &self,
         npc_id: u64,
         mut owed: Owed,
@@ -441,9 +442,9 @@ impl Runtime {
         if let Some(minds) = minds {
             minds.deliver_outcomes(npc_id, owed.answers).await;
         }
-        // **And a turn to read it.** The tick that reflected has ended by
-        // now, unscheduled — a reflect earns no follow-up of its own — so the
-        // reflection and every answer it carried waited on the room.
+        // **And a turn to read it.** The tick has ended by now, unscheduled — an
+        // act answered late earns no follow-up of its own — so this answer and
+        // every other it carried waited on the room.
         self.scheduler.think_again(npc_id);
     }
 

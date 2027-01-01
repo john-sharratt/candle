@@ -119,9 +119,20 @@ pub fn specs_ordered() -> Vec<ToolSpec> {
 ///
 /// Rebuilt per turn because who is here changes per turn; see
 /// `mind::Minds::grammar_for`, which caches on exactly this value.
+///
+/// **A character whose world has a workspace acts on it by its tools alone**
+/// (`docs/world_workspace.md` §3): they come first, and of the catalog it keeps what is
+/// its own self's ([`beside_a_workspace`]).
 pub fn specs_within(mode: Mode, within: &Within) -> Vec<ToolSpec> {
-    CATALOG
+    let workspace = within.workspace.as_ref().map(|_| workspace_acts::WORKSPACE_ACTS);
+    workspace
+        .unwrap_or_default()
         .iter()
+        .chain(
+            CATALOG
+                .iter()
+                .filter(|t| within.workspace.is_none() || beside_a_workspace(t)),
+        )
         .map(|t| variant(t, within))
         // **An act that has migrated to the effector device is not in the
         // grammar** — it is reached by `invoke` on its resource, not
@@ -166,6 +177,14 @@ pub fn specs_within(mode: Mode, within: &Within) -> Vec<ToolSpec> {
             params: stencil_params(t, within),
         })
         .collect()
+}
+
+/// Whether a character whose world has a workspace keeps the catalog's act `t`: its
+/// speech, its phone, its journal and its memory, and what its personality reaches. What
+/// works the rooms of npcd's own worlds it does not.
+fn beside_a_workspace(t: &Tool) -> bool {
+    t.availability == Availability::Reached
+        || (t.plane != Plane::World && !WAYFINDING.contains(&t.name))
 }
 
 /// Whether a body standing *here* could do this act right now, apart from

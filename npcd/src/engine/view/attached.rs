@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// The host a schema names an attached world by.
@@ -56,12 +57,12 @@ pub struct Answered {
 /// What stands in each slot, `None` for a spot with nothing in it.
 pub type Answer = HashMap<String, Vec<Option<Answered>>>;
 
-/// Why a world did not say what stands before a character.
+/// Why a world did not answer.
 #[derive(Debug)]
 pub enum Away {
     /// It could not be reached, or took too long.
     Unreached(reqwest::Error),
-    /// It answered with something other than an area.
+    /// It answered with something other than was asked for.
     Refused(String),
 }
 
@@ -112,8 +113,19 @@ impl AttachedWorld {
         self.base.as_str()
     }
 
-    /// Ask it `asking` at `path` ([`local_path`]).
+    /// Ask it what stands before a character, at `path` ([`local_path`]).
     pub async fn perceive(&self, path: &str, asking: &Asking<'_>) -> Result<Answer, Away> {
+        self.ask(path, asking, Duration::ZERO).await
+    }
+
+    /// Put `asking` to it at `path`. It may take `most` before it answers, and is away
+    /// when it takes longer than that by what any answer is given.
+    pub async fn ask<A: DeserializeOwned>(
+        &self,
+        path: &str,
+        asking: &impl Serialize,
+        most: Duration,
+    ) -> Result<A, Away> {
         let url = self
             .base
             .join(path)
@@ -121,7 +133,7 @@ impl AttachedWorld {
         let mut response = self
             .http
             .post(url)
-            .timeout(self.answers_within)
+            .timeout(self.answers_within + most)
             .json(asking)
             .send()
             .await
@@ -140,7 +152,7 @@ impl AttachedWorld {
             body.extend_from_slice(&part);
         }
         serde_json::from_slice(&body)
-            .map_err(|e| Away::Refused(format!("its answer is no area: {e}")))
+            .map_err(|e| Away::Refused(format!("its answer is not what was asked for: {e}")))
     }
 }
 

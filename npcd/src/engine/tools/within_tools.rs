@@ -19,6 +19,14 @@ pub struct JobParam {
     pub choices: Vec<String>,
 }
 
+/// The jobs of one character in its world's workspace, by name.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct JobNames {
+    pub running: Vec<String>,
+    /// Those the workspace still knows, [`Self::running`] among them.
+    pub known: Vec<String>,
+}
+
 /// What is true where a character stands, in the grammar's own terms.
 ///
 /// Small and copied per turn on purpose: it is the *key* the compiled grammar
@@ -238,6 +246,9 @@ pub struct Within {
     /// The floors the lift can take this body to, by the level's name — never the
     /// one it is standing on. What [`Choices::Floors`] binds `lift_use` to.
     pub floors: Vec<String>,
+    /// The jobs of its workspace, `None` for a character whose world has none
+    /// (`docs/world_workspace.md`).
+    pub workspace: Option<JobNames>,
     /// This character's own name, as the world writes it.
     ///
     /// Needed because some live sets are about the *relationship* between this

@@ -551,6 +551,21 @@ impl Event {
         )
     }
 
+    /// Whether this cuts short a program the character waits for
+    /// (`docs/world_workspace.md` §4.3): somebody speaking or writing to it, or what
+    /// cannot wait.
+    pub fn calls(&self) -> bool {
+        self.wakes()
+            && (self.preempts()
+                || matches!(
+                    self.kind,
+                    EventKind::Speech { .. }
+                        | EventKind::Message { .. }
+                        | EventKind::Concluded { .. }
+                        | EventKind::Operator { .. }
+                ))
+    }
+
     /// How this event reads to the character.
     ///
     /// Second person, present tense, no field names, no punctuation the model has

@@ -21,6 +21,7 @@ use crate::engine::reflect;
 use crate::engine::schema;
 use crate::engine::talk::{key, templates};
 use crate::engine::tools;
+use crate::engine::workspace::acts::WORKSPACE_ACTS;
 use crate::mind::files::MindFiles;
 
 /// The world the mind's schema is built for, as the loader builds it.
@@ -43,6 +44,7 @@ pub fn reading_projection(files: &MindFiles) -> anyhow::Result<Projected> {
         .iter()
         .chain(ORDERED_ACTS)
         .chain(FORK_ACTS)
+        .chain(WORKSPACE_ACTS)
         .chain(reflect::ASKED);
     tools::install(&mut p.builder, acts, |_, _| {})?;
     let templates = templates::install(&mut p.builder, Some(files))?;

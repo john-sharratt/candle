@@ -410,6 +410,7 @@ pub(super) fn load(
         .iter()
         .chain(ORDERED_ACTS)
         .chain(FORK_ACTS)
+        .chain(WORKSPACE_ACTS)
         .chain(reflect::ASKED)
         .collect();
     let total = acts.len() as u64;

@@ -97,8 +97,12 @@ pub fn nearby(company: usize, people: usize, heard_by_person: bool) -> Vec<&'sta
         .collect()
 }
 
+/// The act named `name`: the catalog's, or else a workspace's tool of that name.
 pub fn by_name(name: &str) -> Option<&'static Tool> {
-    CATALOG.iter().find(|t| t.name == name)
+    CATALOG
+        .iter()
+        .find(|t| t.name == name)
+        .or_else(|| workspace_acts::named(name))
 }
 
 /// Whether an act has **migrated to the effector device** — reached only through
@@ -185,6 +189,9 @@ pub fn entry(t: &Tool) -> String {
         let optional = if p.required { "" } else { " (optional)" };
         s.push_str(&format!("\n  {}{optional}: {}", p.name, p.description));
     }
+    if let Some(guidance) = workspace_acts::guidance(t) {
+        s.push_str(&guidance);
+    }
     s
 }
 
@@ -204,10 +211,12 @@ pub const SHOWN_ACTS: usize = 10;
 /// is connected — and a house device's, which are offered only for as long as
 /// they are what the character is there to do. And the few acts beyond the
 /// world the commonest questions are answered with ([`beyond::ALWAYS_SHOWN`]).
+/// And a workspace's tools, which are all there is to act with.
 pub fn shown_wherever_offered(t: &Tool) -> bool {
     routed(t.name)
         || BRIDGE_ACTS.iter().any(|b| b.name == t.name)
         || beyond::ALWAYS_SHOWN.contains(&t.name)
+        || workspace_acts::is_workspace_act(t)
         || matches!(
             t.availability,
             Availability::Granted | Availability::AtLift | Availability::AtLanding
@@ -274,7 +283,11 @@ pub fn install<'a>(
 /// whatever they score. A reflection or a journal entry is forced into one
 /// answer, so the prompt must hold precisely that answer's definition.
 pub fn show<'a>(selection: &mut SelectionState, tools: impl IntoIterator<Item = &'a str>) {
-    let members: Vec<String> = tools.into_iter().map(member).collect();
+    show_members(selection, tools.into_iter().map(member).collect());
+}
+
+/// Show exactly `members`, whatever they score.
+fn show_members(selection: &mut SelectionState, members: Vec<String>) {
     selection.select(
         FORCE_TOOL_SELECTOR,
         members.join(&FORCE_TOOL_SEPARATOR.to_string()),
@@ -292,8 +305,21 @@ pub fn show<'a>(selection: &mut SelectionState, tools: impl IntoIterator<Item = 
 /// command table then read `invoke` and nothing about `report_done`, with an
 /// address in the mask for a verb it had never been told the meaning of. Every
 /// act behind an address the turn offers is shown with the rest.
+///
+/// **A character whose world has a workspace reads every act it has, whole**
+/// (`docs/world_workspace.md` §3.1): they are few, so none is ranked, and the
+/// workspace's own stand first, the same on every turn, one with nothing to name
+/// just now among them.
 pub fn show_within(selection: &mut SelectionState, mode: Mode, within: &Within) {
     let specs = specs_within(mode, within);
+    if within.workspace.is_some() {
+        let own = specs.iter().map(|s| s.name.as_str());
+        let own = own.filter(|name| workspace_acts::named(name).is_none());
+        let whole = workspace_acts::WORKSPACE_ACTS.iter().map(|t| t.name);
+        let members = whole.chain(own).map(|name| shown_as(name, within));
+        show_members(selection, members.collect());
+        return;
+    }
     let mut names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
     for act in invoke_body::acts(within) {
         if !names.contains(&act) {
@@ -305,12 +331,17 @@ pub fn show_within(selection: &mut SelectionState, mode: Mode, within: &Within) 
     // nothing.
     let members: Vec<String> = names
         .into_iter()
-        .map(|name| match by_name(name) {
-            Some(t) => member_of(variant(t, within)),
-            None => member(name),
-        })
+        .map(|name| shown_as(name, within))
         .collect();
     selection.select_all(COLLECTION, members);
+}
+
+/// The member the act `name` is read as by a character standing *here*.
+fn shown_as(name: &str, within: &Within) -> String {
+    match by_name(name) {
+        Some(t) => member_of(variant(t, within)),
+        None => member(name),
+    }
 }
 
 /// Offer no act at all: the selection a turn of plain words reads.

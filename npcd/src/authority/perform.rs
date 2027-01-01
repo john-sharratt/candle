@@ -410,6 +410,14 @@ impl Runtime {
         said: Option<&Voiced>,
         source: &ActSource,
     ) -> Performed {
+        // Made where the character runs, whoever writes its world: the program it
+        // plays in is asked over HTTP.
+        if let Some(recorded) = self.workspace_act(npc, act, source).await {
+            return Performed {
+                recorded,
+                moved: false,
+            };
+        }
         let Some((hosted, body)) = self.body_of(npc) else {
             return self.perform_here(npc, act, pinned, said, source).await;
         };

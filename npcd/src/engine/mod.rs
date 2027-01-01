@@ -104,6 +104,7 @@ pub mod window;
 pub mod witnessed;
 pub mod work;
 pub mod workflow;
+pub mod workspace;
 pub mod zen_task;
 
 #[cfg(test)]

@@ -121,7 +121,10 @@ impl Runtime {
         if (terminal_reads(act.tool) || bridged || reached) && landed {
             self.scheduler.worked(npc_id);
         }
-        if moved || through_a_terminal || reached || body::continues(act, landed) {
+        // What a workspace answers is in the act's answer alone. One that waits in front
+        // is answered later ([`Runtime::settle_owed`]).
+        let worked = workspace::acts::named(act.tool).is_some() && self.is_working(npc_id);
+        if moved || worked || through_a_terminal || reached || body::continues(act, landed) {
             self.scheduler.think_again(npc_id);
         }
     }

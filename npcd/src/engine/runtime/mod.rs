@@ -142,6 +142,8 @@ use crate::engine::view::Views;
 use crate::engine::watcher::{is_ingestible, Ledger, Reconcile};
 use crate::engine::witnessed;
 use crate::engine::work;
+use crate::engine::workspace::acts::WORKSPACE_ACTS;
+use crate::engine::workspace::{self, Workspaces};
 use crate::mind::files::MindFiles;
 use crate::mind::{Mind, MindRepo};
 use crate::mind_store::{self, MindSource};
@@ -235,6 +237,9 @@ pub struct Runtime {
     /// The worlds that are somebody else's programs, and what each puts before
     /// its characters (`docs/perception_view.md`).
     pub views: Views,
+    /// The jobs of the characters whose world has a workspace
+    /// (`docs/world_workspace.md`).
+    pub(crate) workspaces: Workspaces,
     /// The mind repository, loaded and followed, with `--mind-repo`.
     mind_repos: OnceLock<Repos>,
     /// How a device-bridge job reaches an agent (`docs/zen_moon_mind.md` §15):
@@ -467,9 +472,13 @@ mod tests_mission;
 mod tests_standing;
 #[cfg(test)]
 mod tests_support;
+#[cfg(test)]
+mod tests_working;
 mod trial;
 mod turn;
 mod viewing;
+mod waiting;
+mod working;
 
 pub(crate) use ingesting::*;
 pub use instructions::*;

@@ -66,6 +66,8 @@ pub struct Standing {
     /// (`host_worlds:` in its config): their authority while no member that
     /// runs characters is ready to be (`world_lease::asker`).
     host_worlds: AtomicBool,
+    /// See [`Self::set_characters_of`].
+    characters_of: OnceLock<BTreeSet<String>>,
     roles: Roles,
     /// When each world took its role, in wall-clock milliseconds.
     since: Mutex<BTreeMap<String, u64>>,
@@ -121,6 +123,7 @@ impl Standing {
             clustered: AtomicBool::new(false),
             characters: AtomicBool::new(true),
             host_worlds: AtomicBool::new(false),
+            characters_of: OnceLock::new(),
             roles: Roles::new(Role::Authority { epoch: 0 }),
             since: Mutex::new(BTreeMap::new()),
             written: Mutex::new(BTreeMap::new()),
@@ -171,6 +174,30 @@ impl Standing {
         self.host_worlds.store(host_worlds, Ordering::Relaxed);
     }
 
+    /// The worlds whose characters this member runs though it runs no others'.
+    /// Set before any world is hosted.
+    pub fn set_characters_of(&self, worlds: &[String]) {
+        let _ = self.characters_of.set(worlds.iter().cloned().collect());
+    }
+
+    /// Whether `world`'s characters are this member's own to run: it runs no
+    /// others, and is `world`'s authority. It then lends them to itself.
+    ///
+    /// **Only as the authority.** The group counts this member as one that
+    /// takes no lease, so an authority elsewhere moves its characters without
+    /// waiting for it (`npc_lease::take_back`): none may run here by then.
+    pub fn keeps_cast_of(&self, world: &str) -> bool {
+        !self.characters()
+            && self.characters_of.get().is_some_and(|w| w.contains(world))
+            && self.role(world).is_authority()
+    }
+
+    /// Whether this member runs those of `world`'s characters that are lent to
+    /// it.
+    pub fn runs_cast_of(&self, world: &str) -> bool {
+        self.characters() || self.keeps_cast_of(world)
+    }
+
     /// Whether this member may be a world's authority: it runs characters, or
     /// hosts worlds without them.
     pub fn hosts_worlds(&self) -> bool {
@@ -206,6 +233,8 @@ impl Standing {
     pub fn set_role(&self, world: &str, role: Role, now_ms: u64) -> Role {
         let was = self.roles.set(world, role);
         if was.name() != role.name() {
+            // Which characters run here may hang on it.
+            self.recompute_held();
             self.since.lock().unwrap().insert(world.to_string(), now_ms);
         }
         was
@@ -248,7 +277,13 @@ impl Standing {
             return;
         };
         self.held
-            .store(Arc::new(held_of(all.values().map(Arc::as_ref), me)));
+            .store(Arc::new(self.runnable(all, me)));
+    }
+
+    /// The characters lent to `me` in `all` that it runs.
+    fn runnable(&self, all: &BTreeMap<String, Arc<Written>>, me: u64) -> BTreeSet<u64> {
+        let run = all.iter().filter(|(world, _)| self.runs_cast_of(world));
+        held_of(run.map(|(_, written)| written.as_ref()), me)
     }
 
     /// The substrate's version `world` was last read at.
@@ -339,9 +374,13 @@ impl Standing {
     }
 
     /// Whether this member runs character `npc`. A daemon with no cluster
-    /// runs them all; one that runs no characters, none.
+    /// runs them all; one that runs no characters, none but those of the worlds
+    /// it keeps the cast of ([`Self::keeps_cast_of`]).
     pub fn runs(&self, npc: u64) -> bool {
-        self.characters() && (!self.clustered() || self.held.load().contains(&npc))
+        match self.clustered() {
+            true => self.held.load().contains(&npc),
+            false => self.characters(),
+        }
     }
 
     pub fn end_handing(&self, npc: u64) {
@@ -514,6 +553,7 @@ impl Standing {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::authority::npc_lease::lend_to_itself;
 
     /// A daemon with no cluster runs every world and every character; a
     /// member follows each world until its lease says otherwise.
@@ -552,6 +592,34 @@ mod tests {
         w.set_host_worlds(true);
         assert!(w.hosts_worlds() && w.stands_in());
         assert!(!w.runs(42), "hosting worlds runs no character");
+    }
+
+    /// **A member that runs the characters of named worlds alone runs those lent to
+    /// it there while it is the world's authority**, and no other world's, whatever
+    /// a lease says.
+    #[test]
+    fn named_worlds_cast_runs_only_under_its_own_authority() {
+        let w = Standing::new(true);
+        w.set_characters(false);
+        w.set_host_worlds(true);
+        w.set_characters_of(&["w1".to_string()]);
+        let lent = |npc: u64| {
+            let leases = lend_to_itself(&[npc], &BTreeMap::new(), 9, &BTreeSet::new(), 1_000);
+            Arc::new(Written {
+                leases,
+                ..Written::default()
+            })
+        };
+        let all = BTreeMap::from([("w1".to_string(), lent(1)), ("w2".to_string(), lent(2))]);
+        assert!(w.runnable(&all, 9).is_empty(), "no world is its own yet");
+        for world in ["w1", "w2"] {
+            w.set_role(world, Role::Authority { epoch: 3 }, 5);
+        }
+        assert_eq!(w.runnable(&all, 9), BTreeSet::from([1]));
+        assert!(w.keeps_cast_of("w1") && !w.keeps_cast_of("w2"));
+        assert!(w.stands_in(), "it hosts worlds as before");
+        w.set_role("w1", Role::Replica, 6);
+        assert!(w.runnable(&all, 9).is_empty(), "another member lends them now");
     }
 
     /// The old objects go once each converted world has written its records,

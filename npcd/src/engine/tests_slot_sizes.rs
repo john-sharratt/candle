@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::engine::agenda::ordered::ORDERED_ACTS;
 use crate::engine::identity::{self, Authored};
 use crate::engine::talk::templates;
+use crate::engine::workspace::acts::WORKSPACE_ACTS;
 use crate::engine::{prompt, reflect, schema, tools};
 use crate::mind::files::MindFiles;
 use crate::model::MODEL;
@@ -95,6 +96,7 @@ pub(super) fn installed(mind: &Path, authored: &Authored) -> Live {
     let acts = tools::CATALOG
         .iter()
         .chain(ORDERED_ACTS)
+        .chain(WORKSPACE_ACTS)
         .chain(reflect::ASKED);
     tools::install(&mut builder, acts, |_, _| {}).expect("every act installs");
     let identities =

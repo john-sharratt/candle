@@ -308,8 +308,15 @@ pub(super) fn live_values(choice: Choices, within: &Within) -> Vec<String> {
         Choices::Invitable => within.invitable.clone(),
         Choices::Invitees => within.invitees.clone(),
         Choices::Contacts => within.contacts.clone(),
+        Choices::RunningJobs => of_jobs(within, |j| &j.running),
+        Choices::KnownJobs => of_jobs(within, |j| &j.known),
         Choices::InvokeUrl => invoke_body::urls(within),
     }
+}
+
+/// Some of the jobs of this character's workspace, none for a character with none.
+fn of_jobs(within: &Within, which: fn(&JobNames) -> &Vec<String>) -> Vec<String> {
+    within.workspace.as_ref().map(|j| which(j).clone()).unwrap_or_default()
 }
 
 /// Whether this parameter is world-enumerated and the world has nothing to

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use cluster::frame::Pulse;
 
-use super::npc_lease::{hold_still, lend, moves, take_back, with_leases};
+use super::npc_lease::{hold_still, lend, lend_to_itself, moves, take_back, with_leases};
 use super::pulse::{self, EVENTS};
 use super::role::Role;
 use super::told::{self, TOLD};
@@ -113,8 +113,14 @@ impl Runtime {
                 .collect();
             let (members, joined) = self.lending_members();
             let now = now_ms();
-            let preferred = self.preferred_members();
-            let mut lent = lend(&cast, &current, &members, &preferred, &joined, now);
+            let own = self.standing.node();
+            let mut lent = match own.filter(|_| self.standing.keeps_cast_of(world)) {
+                Some(me) => lend_to_itself(&cast, &current, me, &joined, now),
+                None => {
+                    let preferred = self.preferred_members();
+                    lend(&cast, &current, &members, &preferred, &joined, now)
+                }
+            };
             // A suspended character stays where it is, by its record.
             if let Some(npcs) = self.npcs() {
                 hold_still(&mut lent, &npcs.view().suspended());

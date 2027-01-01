@@ -141,6 +141,33 @@ pub(super) mod tests {
         assert!(alone.contains(&member("reflect")) && company.contains(&member("reflect")));
     }
 
+    /// **A character with a workspace reads every act it has, whole**, and the
+    /// workspace's own first and always, whether there is a job to name or none: the
+    /// same for every such character, so that part of the prompt is sealed once.
+    #[test]
+    fn a_workspaces_tools_are_all_shown_and_none_is_ranked() {
+        let pinned = |jobs: &[&str]| {
+            let running: Vec<String> = jobs.iter().map(|j| j.to_string()).collect();
+            let within = Within {
+                workspace: Some(JobNames {
+                    known: running.clone(),
+                    running,
+                }),
+                ..Within::among(&["Maker-02"])
+            };
+            let mut sel = SelectionState::new();
+            show_within(&mut sel, Mode::Physical, &within);
+            sel.get(FORCE_TOOL_SELECTOR).unwrap().to_string()
+        };
+        let shown = pinned(&[]);
+        assert!(
+            shown.starts_with("tools/run,tools/stop,tools/output,tools/"),
+            "{shown}"
+        );
+        assert_eq!(shown, pinned(&["count"]));
+        assert!(shown.contains("tools/tell") && !shown.contains("tools/move_to"));
+    }
+
     /// Showing is a replacement, not an addition: a reflection turn that shows
     /// `dream` does not still show the `reflection` it asked for a turn ago.
     #[test]

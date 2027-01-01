@@ -158,8 +158,8 @@ impl Runtime {
             let mine = lease.is_some_and(|l| l.holder == me);
             let awake = self.scheduler.pace_of(npc).is_some();
             let handing = self.standing.handing(npc);
-            if !self.standing.characters() {
-                // **A member that runs no characters runs none**, whatever
+            if !self.standing.runs_cast_of(world) {
+                // **A member that runs no characters here runs none**, whatever
                 // its leases say. One still naming it — lent before it was
                 // told so — is handed back once the authority names where
                 // it goes next; until then it is held and not run.

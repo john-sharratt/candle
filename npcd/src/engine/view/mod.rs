@@ -26,13 +26,21 @@ pub mod remembered;
 #[cfg(test)]
 mod tests;
 
-pub use attached::AttachedWorld;
+pub use attached::{AttachedWorld, Away};
 use attached::{local_path, Asking};
 pub use kept::Spot;
 use kept::Kept;
 
 /// What a world's file names the address it is reached at by.
 const ATTACHED: &str = "attached";
+
+/// What an attached world's file says that it has a workspace by
+/// (`docs/world_workspace.md` §6).
+const WORKSPACE: &str = "workspace";
+
+/// The address of a character's jobs. A slot filled from it is npcd's own to write, from
+/// the list it keeps ([`crate::engine::workspace`]), and no world is asked for it.
+pub const JOBS: &str = "http://local/workspace/jobs/list";
 
 /// One slot of the schema's, as a world is asked to fill it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +74,8 @@ pub struct Seen {
 #[derive(Default)]
 pub struct Views {
     worlds: RwLock<HashMap<String, Arc<AttachedWorld>>>,
+    /// Those of them that have a workspace.
+    workspaces: RwLock<HashSet<String>>,
     kept: Mutex<HashMap<(String, u64), Kept>>,
 }
 
@@ -78,8 +88,12 @@ impl Views {
             let attached = self.worlds.read().expect("attached worlds lock");
             attached.keys().cloned().collect()
         };
+        let mut workspaces = HashSet::new();
         for (id, file) in worlds {
             gone.remove(id);
+            if file.get(WORKSPACE).and_then(Value::as_bool) == Some(true) {
+                workspaces.insert(id.to_string());
+            }
             let base = match file.get(ATTACHED) {
                 None | Some(Value::Null) => None,
                 // One that is not text is no address, and is said to be none.
@@ -92,6 +106,7 @@ impl Views {
         for id in gone {
             self.set(&id, None);
         }
+        *self.workspaces.write().expect("workspaces lock") = workspaces;
     }
 
     /// World `world` is reached at `base` from now on, or with `None` is npcd's own.
@@ -125,6 +140,12 @@ impl Views {
     fn attached(&self, world: &str) -> Option<Arc<AttachedWorld>> {
         let worlds = self.worlds.read().expect("attached worlds lock");
         worlds.get(world).cloned()
+    }
+
+    /// The program `world` is, when its file says that it has a workspace.
+    pub fn workspace(&self, world: &str) -> Option<Arc<AttachedWorld>> {
+        let has = self.workspaces.read().expect("workspaces lock");
+        has.contains(world).then(|| self.attached(world)).flatten()
     }
 
     /// Whether `world` fills `slots`: it is attached, and there is a slot to fill. Its

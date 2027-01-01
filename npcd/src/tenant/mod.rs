@@ -188,6 +188,14 @@ pub struct NpcdArgs {
     #[arg(long)]
     pub host_worlds: bool,
 
+    /// Worlds whose characters this member runs though it runs no others' —
+    /// `--characters-of ID`, once for each, or `characters_of: [ID]` in
+    /// `motherd.yaml`, beside `characters: false` and `host_worlds: true`. It
+    /// runs them while it is their world's authority, and lends them to nobody
+    /// else meanwhile (`docs/static_placement.md` §6).
+    #[arg(long, value_name = "ID")]
+    pub characters_of: Vec<String>,
+
     /// Whether this member writes the mind into the substrate at its start —
     /// the layers' documents, the lives, and the retirement of what left the
     /// record. `false` — `--no-ingest`, or `ingest: false` in `motherd.yaml` —
@@ -276,6 +284,7 @@ impl Default for NpcdArgs {
             tombstone_retention: DEFAULT_TOMBSTONE_RETENTION_DAYS,
             characters: true,
             host_worlds: false,
+            characters_of: Vec::new(),
             ingest: true,
             voice: false,
             discord_invalid_throttle: limit::THROTTLE,

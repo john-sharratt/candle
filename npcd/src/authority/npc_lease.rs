@@ -273,6 +273,24 @@ pub fn lend(
     out
 }
 
+/// The leases of a world whose cast its authority, `me`, runs itself and lends to
+/// nobody (`Standing::keeps_cast_of`): [`lend`] with no other member to lend to. A
+/// character held by a member that is away waits for it as ever, and one held by
+/// another that is here comes once it is handed back.
+pub fn lend_to_itself(
+    cast: &[u64],
+    current: &BTreeMap<u64, NpcLease>,
+    me: u64,
+    joined: &BTreeSet<u64>,
+    now_ms: u64,
+) -> BTreeMap<u64, NpcLease> {
+    let alone = [Weighted {
+        node: me,
+        weight: 1.0,
+    }];
+    lend(cast, current, &alone, &BTreeMap::new(), joined, now_ms)
+}
+
 /// Keep each character in `suspended` where it is: its lease's move, if one
 /// is asked, is withdrawn, and it is renewed where it runs as `lend` renews
 /// it. A suspended character takes no turn, so it holds the member nothing to
@@ -413,6 +431,25 @@ mod tests {
             assert_eq!(node_of(&l.holder), lent_to(*nid, &ms));
             assert_eq!(l.expires_ms, NOW + NPC_TTL_MS);
         }
+    }
+
+    /// **An authority that keeps a cast lends all of it to itself**: one held by
+    /// another member here is asked back, one held by a member away waits, and its
+    /// own are never moved, though the group counts it as taking no lease.
+    #[test]
+    fn a_kept_cast_is_lent_to_its_authority_alone() {
+        let (me, other, away) = (1, 2, 3);
+        let current = BTreeMap::from([(8, fresh(other, NOW)), (9, fresh(away, NOW))]);
+        let here = joined(&[me, other]);
+        let mut lent = lend_to_itself(&[7, 8, 9], &current, me, &here, NOW);
+        assert_eq!(lent[&7].holder, hex(me));
+        assert_eq!(lent[&8].holder, hex(other));
+        assert_eq!(lent[&8].next, Some(hex(me)));
+        assert_eq!(lent[&9], current[&9]);
+        let takes_none = BTreeMap::from([(me, 40)]);
+        assert!(take_back(&mut lent, &takes_none, NOW).is_empty());
+        let back = hand_back(&lent[&8], other, 5, NOW).unwrap();
+        assert_eq!(back.holder, hex(me));
     }
 
     /// Renewed only past half its term; a lease of a member that dropped out

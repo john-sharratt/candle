@@ -69,7 +69,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
         if rt.stopping() {
             return;
         }
-        if !rt.scheduler.wait_due(id).await {
+        if !rt.wait_due_or_ended(id).await {
             // Retired: no inbox left to be due.
             return;
         }
@@ -89,7 +89,8 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             }
         }
         let now_ms = rt.scheduler.now_ms();
-        {
+        // A program started in front, and the answers its turn owes beside its own.
+        let in_front: Option<Owed> = {
             // Per character, not once per pass: two characters in
             // different worlds are at different instants, and one of
             // those worlds may be paused.
@@ -151,6 +152,8 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // The company is fixed first, so the world answers an addressee
             // against the very set the grammar offers: somebody who walks out
             // during the decode is called after, not refused as "not here".
+            // Its jobs as they are now: what the grammar names, and what ended is told.
+            rt.hear_of_jobs(id).await;
             rt.begin_decision(id);
             let within = rt.within(id);
             // The standpoint the grammar above was built from, captured at the
@@ -248,6 +251,13 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                 ));
             }
             let mut awaiting_reflection: Option<(oneshot::Receiver<String>, Owed)> = None;
+            let mut waiting_in_front: Option<Owed> = None;
+            // The programs that ended since it last thought, as a tool's answer.
+            if let Some(ends) = rt.take_ends(id) {
+                if let Err(e) = minds.hand(id, &persona, p.mode, ends).await {
+                    tracing::warn!("npc {id}: what its programs did was not told: {e:#}");
+                }
+            }
             // The curated prose the character read, captured out of the think
             // step so the tick record reports it in place of the raw events —
             // what the pulse shows is then what went to the model.
@@ -330,6 +340,8 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                         // keeps `body::NO_REFLECTION` until the
                         // reflection answers.
                         let mut reflecting: Option<(Owed, [String; 3])> = None;
+                        // Where the answer of the program it waits for goes.
+                        let mut fronting: Option<(usize, String)> = None;
                         // What each act came back with and whether the world
                         // took it, in call order: what the loop guard judges
                         // an act that names nothing by.
@@ -421,6 +433,13 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                                     [arg("situation"), arg("inner_thoughts"), arg("feeling")],
                                 ));
                             }
+                            if took && fronting.is_none() && rt.waits_in_front(id) {
+                                let row = a.summary();
+                                if let Some(last) = done.last_mut() {
+                                    *last = row.clone();
+                                }
+                                fronting = Some((answers.len(), row));
+                            }
                             came_back.push((answer.clone(), took));
                             answers.push(answer);
                             // A pause that landed stops the character
@@ -462,6 +481,8 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                             .acts
                             .iter()
                             .zip(&came_back)
+                            // A program is started and waited for as often as need be.
+                            .filter(|(a, _)| workspace::acts::named(a.tool).is_none())
                             .map(|(a, (back, landed))| {
                                 let took = match body::is_device(a.tool) {
                                     true => {
@@ -543,9 +564,17 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                         match reflecting {
                             Some((owed, [situation, inner, feeling])) => {
                                 let rx = rt.spawn_reflection(id, situation, inner, feeling);
+                                // It is not waited for twice: the program goes on
+                                // in the background, and its end is told.
+                                rt.leave_front(id);
                                 awaiting_reflection = Some((rx, Owed { answers, ..owed }));
                             }
-                            None => minds.deliver_outcomes(id, answers).await,
+                            None => match fronting {
+                                Some((slot, row)) => {
+                                    waiting_in_front = Some(Owed { answers, slot, row });
+                                }
+                                None => minds.deliver_outcomes(id, answers).await,
+                            },
                         }
                         done
                     }
@@ -579,8 +608,17 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // read on the first turn after.
             if let Some((rx, owed)) = awaiting_reflection {
                 let line = rx.await.ok();
-                rt.settle_reflection(id, owed, line).await;
+                rt.settle_owed(id, owed, line).await;
             }
+            waiting_in_front
+        };
+        // The turn is over, so the character may be moved to another member
+        // meanwhile: the program goes on, and is found there.
+        if let Some(owed) = in_front {
+            let Some(line) = rt.wait_in_front(id).await else {
+                return;
+            };
+            rt.settle_owed(id, owed, Some(line)).await;
         }
     }
 }

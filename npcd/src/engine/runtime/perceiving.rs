@@ -30,8 +30,15 @@ impl Runtime {
     /// is offered what the terminal connection it holds brings, never the
     /// mind's (`docs/fork_and_merge.md` §11.4).
     pub fn within_for(&self, npc_id: u64, source: &ActSource) -> tools::Within {
+        let workspace = match source {
+            ActSource::Mind => self.job_names(npc_id),
+            ActSource::Talk { .. } | ActSource::Fork { .. } => None,
+        };
         let Some((hosted, body)) = self.body_of(npc_id) else {
-            return tools::Within::nowhere();
+            return tools::Within {
+                workspace,
+                ..tools::Within::nowhere()
+            };
         };
         // Names, because that is what the grammar binds and what the character
         // was shown. It used to carry the body ids alongside, to look up whose
@@ -165,6 +172,7 @@ impl Runtime {
                 cooling.dedup();
                 cooling
             },
+            workspace,
             feelings: self.feelings.read().unwrap().clone(),
             me: hosted.read(|w| w.actor(&body).map(|a| a.name.clone()).unwrap_or_default()),
             // The station this body has claimed, named by what it binds or else

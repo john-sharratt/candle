@@ -147,10 +147,18 @@ impl Minds {
                     within.year,
                 )
             });
-            let response = live
+            let sent = live
                 .sequence
                 .send_turn_with_options_async(&perception, options)
-                .await?;
+                .await;
+            let response = match sent {
+                Ok(response) => response,
+                // Not read, so still to be read by the turn that does run.
+                Err(e) => {
+                    live.pending.splice(0..0, answers);
+                    return Err(e.into());
+                }
+            };
             // Sealed: a request from here on forks from this turn.
             resident.forker.store(Arc::new(live.sequence.fork_source()));
             // **Whether a dream reached this turn**, said in the log whenever
@@ -369,6 +377,20 @@ impl Minds {
         }
         tools::show_within(&mut selection, Catalog::ROOM.mode, within);
         selection
+    }
+
+    /// Hand `outcome` to this character at the head of its next turn, as
+    /// [`Self::deliver_outcomes`] does, opening its conversation if it holds none yet.
+    pub async fn hand(
+        &self,
+        npc_id: u64,
+        persona: &Persona<'_>,
+        mode: Mode,
+        outcome: String,
+    ) -> anyhow::Result<()> {
+        let resident = self.resident_for(npc_id, persona, mode).await?;
+        resident.conversation.lock().await.pending.push(outcome);
+        Ok(())
     }
 
     /// Hand back what became of the acts this character just called for.

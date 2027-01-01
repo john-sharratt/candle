@@ -5,13 +5,32 @@
 //! lock held, just before they decode.
 
 use super::*;
-use crate::engine::view::{Seen, Slot};
+use crate::engine::view::{Seen, Slot, Spot, JOBS};
 
 impl Runtime {
     /// What stands before `npc_id` in `world` now, in the slots `minds`' schema leaves
     /// it. `None` for a world that fills none.
+    ///
+    /// A slot filled from the world's list of jobs ([`JOBS`]) is npcd's to write, from
+    /// what it was last told of them.
     pub async fn look(&self, minds: &Minds, npc_id: u64, world: &str) -> Option<Seen> {
-        self.views.look(npc_id, world, &minds.view_slots()).await
+        let slots = minds.view_slots();
+        let (jobs, asked): (Vec<Slot>, Vec<Slot>) =
+            slots.into_iter().partition(|s| s.from == JOBS);
+        let seen = self.views.look(npc_id, world, &asked).await;
+        if jobs.is_empty() || !self.is_working(npc_id) {
+            return seen;
+        }
+        let mut seen = seen.unwrap_or_default();
+        let listed = self.jobs_listed(npc_id).map(|text| Spot {
+            hash: String::new(),
+            knot: None,
+            text,
+            names: Vec::new(),
+        });
+        let filled = jobs.into_iter().map(|s| (s.name, vec![listed.clone()]));
+        seen.slots.extend(filled);
+        Some(seen)
     }
 
     /// Leave out of `events` what `world` says in `slots`: the situation of a character

@@ -122,7 +122,9 @@ the perception view (`perception_view.md` §2 and §7), filled by the same call 
 | `file_list`, `file_grep`, `file_search` | Finding: what is there, where a text stands, and what is about a thing in words of one's own |
 | `file_read`, `file_write`, `file_edit`, `file_delete` | Reading and writing |
 
-The file tools have the names and fields that Zen's have, as it is the same model and they are tuned on it.
+The file tools keep the names Zen's tools have for what both have (`path`, `lines`, `pattern`, `prefix`,
+`query`, `content`, `old`, `text`), as it is the same model and they are tuned on it. Zen's name a repository and
+a part of a file besides, and there is none here.
 
 ```
 run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
@@ -139,7 +141,9 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
   `file_grep` and `file_search` go through `std`, and provenance brings in the guide or the example that bears on
   the moment. The mind's pages of the game's acts already show them as calls in Python.
 - **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last
-  line, whether it waits for the body. Nobody has to ask.
+  line, whether it waits for the body. Nobody has to ask. npcd writes it itself, from the list it keeps (§6.2): a
+  view slot (`perception_view.md` §2) whose `from` is `http://local/workspace/jobs/list` is never asked of the
+  world. The minutes are whole ones, so that the slot is sealed once a minute at the most.
 
 ### 3.1 In the prompt whole, and always
 
@@ -252,20 +256,34 @@ Three layers, and each knows only the next:
 | **The world's workspace** | Whose files they are, what may be read and written, how a program is run | npcd, prompts, models |
 | **The game** | Bodies, control, sight, panics' reasons | Who wrote a program, or that a model did |
 
-A world that has one says so when it is attached. A character of a world that says nothing is offered none of
-these tools. The next world may run another language on another machine, and npcd does not change.
+A world that has one says so in its file, beside the address it is attached by:
+
+```yaml
+attached: http://127.0.0.1:9700
+workspace: true
+```
+
+Its characters have these tools, and of npcd's own acts those that are no body's: speech, messages, the journal
+and memory. What works the rooms of npcd's own worlds they have not. A character of a world that says nothing is
+offered none of these tools. The next world may run another language on another machine, and npcd does not change.
+
+**Every call is a `POST` of JSON** to a path under that address, and `for` is the character's id, in digits, as a
+string. The answer is JSON with status 200. A refusal is one too: `{"refused": "one line for the character"}`.
+Any other status, or no answer, means that the world is away: the character is told that nothing was done.
 
 ### 6.1 Files
 
 | Address | In | Out |
 |---|---|---|
-| `POST /workspace/files/list` | `for`, `path` | names, sizes, whether they may be written |
-| `POST /workspace/files/read` | `for`, `path`, `from`, `lines`, `version?` | text, `version`, how many lines there are |
-| `POST /workspace/files/grep` | `for`, `path`, `pattern`, `most` | paths, lines |
-| `POST /workspace/files/search` | `for`, `path`, `words`, `most` | paths, what each is for |
-| `POST /workspace/files/write` | `for`, `path`, `text`, `version?` | `version`, `faults` |
-| `POST /workspace/files/edit` | `for`, `path`, `old`, `new`, `all` | `version`, `faults` |
-| `POST /workspace/files/delete` | `for`, `path` | `version` |
+| `/workspace/files/list` | `for`, `path` | `entries`: each `path`, `size?`, `writable`, `about?`; a folder's path ends in `/` |
+| `/workspace/files/read` | `for`, `path`, `from`, `lines`, `version?` | `text`, `version`, `lines`: how many the file has |
+| `/workspace/files/grep` | `for`, `path`, `pattern`, `most` | `lines`: each `path`, `line`, `text`; `more?`: how many were left out |
+| `/workspace/files/search` | `for`, `path`, `words`, `most` | `files`: each `path`, `about`; `more?` |
+| `/workspace/files/write` | `for`, `path`, `text`, `version?` | `version`, `faults`: each `line?`, `text` |
+| `/workspace/files/edit` | `for`, `path`, `old`, `new`, `all` | `version`, `faults` |
+| `/workspace/files/delete` | `for`, `path` | `version` |
+
+Lines count from 1. A `version` is a string that only the world reads.
 
 - **They are files in name only.** The world keeps them as it likes. A path is looked up in a table and never
   handed to a disk, so there is no path that leads out.
@@ -278,14 +296,23 @@ these tools. The next world may run another language on another machine, and npc
 
 | Address | In | Out |
 |---|---|---|
-| `POST /workspace/jobs/start` | `for`, `command` | `job`, or why not |
-| `POST /workspace/jobs/wait` | `for`, `job`, `most_s` | `running`, or how it ended, and its last lines |
-| `POST /workspace/jobs/output` | `for`, `job`, `from`, `lines` | lines |
-| `POST /workspace/jobs/stop` | `for`, `job` | how it ended |
-| `POST /workspace/jobs/list` | `for` | each: name, command, since, state, last line |
+| `/workspace/jobs/start` | `for`, `command` | `job`: its name; `waits?`: true for one that does nothing but wait |
+| `/workspace/jobs/wait` | `for`, `jobs`: names, `most_s` | `ended`: those that have, at once when one had already, none when the time is up |
+| `/workspace/jobs/output` | `for`, `job`, `from?`, `lines` | `lines`, `from`, `total`; without `from` the last ones |
+| `/workspace/jobs/stop` | `for`, `job` | how it ended |
+| `/workspace/jobs/list` | `for` | `jobs`: each `job`, `command`, `since_ms` (Unix), `state`, `last?` |
+
+How one ended is `job`, `how` (`done`, `panic`, `error`, `stopped`), `after_s`, `reason?`, `lines`: its last, and
+`pressing?`. A `state` is `running`, `paused` or one of the four.
+
+- **One waiting call a character,** naming every job of its that runs, and none while it thinks. What ended
+  meanwhile is told in the turn that begins, or has it called. Those that end within two seconds are told as one.
+- **A call in front that is cut short** (§4.3) is answered with what came, and its program goes on in the
+  background, one that only `waits` being stopped. Any other job's end answers it too.
 
 - **A job in front is a job as any other** that npcd waits for, in calls of a minute at the most. So it outlives
-  a restart of either side: npcd asks `list` when it comes back, and waits again.
+  a restart of either side: npcd asks `list` when it comes back, and waits again. The character is called once,
+  since the answer it waited for was lost.
 - **The jobs are the world's,** and go on while the character rests, talks or is moved to another machine.
 - **Its output is somebody's words.** A name or a letter in it may have been written by another player to
   mislead. It comes back as a tool's answer and is never read as an instruction, and the game puts quotes round

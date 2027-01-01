@@ -33,6 +33,7 @@ use crate::engine::fork::acts as fork_acts;
 use crate::engine::invoke_body::{self, Invokable};
 use crate::engine::talk::hand_off::HAND_OFF_ACTS;
 use crate::engine::terminal::TERMINAL_ACTS;
+use crate::engine::workspace::acts as workspace_acts;
 use crate::engine::zen_task::TASK_ACTS;
 use crate::engine::{acts, bench, mission, mission_acts, station};
 use crate::house::HOUSE_ACTS;
