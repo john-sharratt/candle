@@ -40,6 +40,9 @@ It is laid out from what seldom changes to what always does:
 | `programs`, eight spots | The files of its own, its alliance's and its House's that it has open, each under its own knot (`world_workspace.md` §2.2) | when one is edited, opened or ends | by those with the same file |
 | `handbook`, twelve spots, kept | How one works in this world, a chapter a spot (`keeper_in_the_game.md` §4) | when somebody edits it | by everybody in the world |
 | `ground`, four spots | The land and what is built on it (§3) | when the view crosses into another block | by all who look there |
+| `world_chat`, four spots | The last lines of everybody's chat, ten a spot by their numbers, so a full spot never changes | the newest spot with every line | by all who hear the same people |
+| `deaths`, three spots | Who was killed in the world, by whom and with what, laid out the same way | the newest spot with every death | by everybody |
+| `alliance_chat`, four spots | The last lines of its alliance's chat, laid out the same way | the newest spot with every line | by its alliance |
 | `tower` | What its tower does and lacks (§4) | every few minutes | no |
 | `now` | Itself, what needs it, who is near, what has changed (§4) | nearly every turn | no |
 
