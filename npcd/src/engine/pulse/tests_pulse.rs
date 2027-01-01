@@ -47,6 +47,28 @@ pub(super) mod tests {
         assert!(q.all);
     }
 
+    /// **An admin who asks for everybody watches every character, and nobody
+    /// below an admin does, however they ask.** 7 is the caller's own, 9 is
+    /// somebody else's. A creator is above an admin and keeps what one has.
+    #[test]
+    fn everybody_is_an_admins_to_watch_and_a_request_grants_nothing() {
+        let mine = || HashSet::from([7]);
+        for (role, all, may, others) in [
+            (Role::User, false, false, false),
+            (Role::User, true, false, false),
+            (Role::Admin, false, true, false),
+            (Role::Admin, true, true, true),
+            (Role::Creator, true, true, true),
+        ] {
+            let scope = Scope::of(role, all, mine);
+            let what = format!("{role:?}, all={all}");
+            assert!(scope.admits(7), "{what}: their own is always theirs");
+            assert_eq!(scope.admits(9), others, "{what}");
+            assert_eq!(scope.may_see_all, may, "{what}");
+            assert_eq!(scope.showing_all, others, "{what}");
+        }
+    }
+
     /// A body with a speaker: `serde` fills the `Option` fields we do not send.
     fn direct_body(text: &str, speaker: Option<&str>, salience: Option<f32>) -> DirectBody {
         DirectBody {

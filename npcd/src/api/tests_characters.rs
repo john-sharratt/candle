@@ -18,6 +18,55 @@ pub(super) mod tests {
     use super::super::tests_mind::tests::mind_state;
     use crate::engine::api as engine_api;
 
+    /// **The routes the Pulse page reads one character through.** Asked with
+    /// `?all=true`, an admin reaches past whose it is — to the scheduler, which
+    /// this daemon is not running — and a stranger finds nobody there. Without
+    /// it an admin is scoped to their own like anybody, and signed out nobody
+    /// gets as far as asking.
+    #[tokio::test]
+    async fn an_admin_watches_a_character_somebody_else_owns() {
+        let st = state(tmp("watch"));
+        let (owner, stranger) = ("google-1", "google-2");
+        for who in [owner, stranger, ADMIN] {
+            sign_in(&st, who).await;
+        }
+        author(&st).await;
+        let (s, npc) = call(
+            router(st.clone()),
+            send(
+                "/v1/npc",
+                "POST",
+                owner,
+                json!({ "name": "Larder", "world_id": "battle-cities", "personality_id": "commander" }),
+            ),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED, "{npc}");
+        let id = npc["npc_id"].as_str().unwrap();
+        let reached = (StatusCode::SERVICE_UNAVAILABLE, "no_engine");
+        let absent = (StatusCode::NOT_FOUND, "npc_not_found");
+        let refused = (StatusCode::UNAUTHORIZED, "unauthorized");
+        for route in ["window", "prompt-tokens"] {
+            for (who, query, want) in [
+                (Some(owner), "", reached),
+                (Some(owner), "?all=true", reached),
+                (Some(ADMIN), "?all=true", reached),
+                (Some(ADMIN), "", absent),
+                (Some(stranger), "?all=true", absent),
+                (None, "?all=true", refused),
+            ] {
+                let path = format!("/v1/npc/{id}/{route}{query}");
+                let engine = engine_api(st.roles.clone()).into_routes(st.clone()).router;
+                let (s, e) = call(engine, get(&path, who)).await;
+                assert_eq!(
+                    (s, e["error"].as_str().unwrap_or_default()),
+                    want,
+                    "{path} as {who:?}: {e}"
+                );
+            }
+        }
+    }
+
     /// `gender` is a choice, so the API enforces the same two options the
     /// console offers — a value a character cannot read must not be storable
     /// just because the caller skipped the GUI.
