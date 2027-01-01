@@ -16,9 +16,9 @@
 //! itself, as is one whose record did not read, so the failure is reported
 //! where it matters.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
+use super::weak_names::WeakNames;
 use crate::persistence::record::SnapshotPayload;
 use crate::projection::{Conversation, TimelineId};
 use crate::sequence_handle::SequenceId;
@@ -39,20 +39,7 @@ impl ParkedState {
 }
 
 /// The parked slots of one substrate's conversations.
-#[derive(Default)]
-pub(super) struct ParkedStates(Mutex<HashMap<SequenceId, Weak<ParkedState>>>);
-
-impl ParkedStates {
-    fn name(&self, slot: SequenceId, state: &Arc<ParkedState>) {
-        let mut slots = self.0.lock().unwrap();
-        slots.retain(|_, s| s.strong_count() > 0);
-        slots.insert(slot, Arc::downgrade(state));
-    }
-
-    fn of(&self, slot: SequenceId) -> Option<Arc<ParkedState>> {
-        self.0.lock().unwrap().get(&slot)?.upgrade()
-    }
-}
+pub(super) type ParkedStates = WeakNames<SequenceId, ParkedState>;
 
 impl Conversation {
     /// `slot`'s state was dropped at `turn` of `timeline`, whose record is
@@ -77,7 +64,7 @@ impl Conversation {
     /// give the slot work. Nothing is kept unless the record holds the turn the
     /// slot was parked at.
     pub(crate) fn read_ahead_parked(&self, slot: SequenceId) {
-        let Some(state) = self.parked.of(slot) else {
+        let Some(state) = self.parked.get(&slot) else {
             return;
         };
         if state.read.lock().unwrap().is_some() {
@@ -153,17 +140,13 @@ mod tests {
     }
 
     /// **A state let go of is parked no longer**, and nothing read for it
-    /// stays behind: a slot freed or staged is not read for, and its name goes
-    /// at the next park.
+    /// stays behind: a slot freed or staged is not read for.
     #[test]
     fn a_state_let_go_of_leaves_nothing_behind() {
         let conv = recorded(4);
-        let (gone, kept) = (SequenceId(9), SequenceId(10));
+        let gone = SequenceId(9);
         drop(conv.note_parked(gone, timeline(), 4));
         conv.read_ahead_parked(gone);
-        assert!(conv.parked.of(gone).is_none());
-
-        let _state = conv.note_parked(kept, timeline(), 4);
-        assert_eq!(conv.parked.0.lock().unwrap().len(), 1);
+        assert!(conv.parked.get(&gone).is_none());
     }
 }

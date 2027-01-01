@@ -104,6 +104,7 @@ impl Conversation {
             section_loads: Arc::default(),
             held_section_sigs: Arc::default(),
             parked: Arc::default(),
+            logged_pages: Arc::default(),
             experience: Arc::default(),
             experience_fold: Arc::default(),
             windows: Arc::default(),
@@ -197,6 +198,7 @@ impl Conversation {
         n_layers: usize,
     ) -> PersistenceResult<RemoteBatch> {
         let prepared = SubstratePersistence::check_remote(records);
+        self.hold_pages_ended_by(&prepared);
         self.persistence
             .call(move |p| p.apply_remote_shared(&self.inner, prepared, n_layers))
     }

@@ -325,6 +325,17 @@ struct SealJob {
     settled: Arc<Settled>,
 }
 
+/// **A job that goes without having settled its section has failed it**: its
+/// thread panicked, and whoever waits for the section would wait for good.
+impl Drop for SealJob {
+    fn drop(&mut self) {
+        let stopped = "its seal stopped before it was done";
+        if self.settled.settle(SectionState::Failed(stopped.into())) {
+            tracing::warn!(section = %self.name, "submitted section failed to seal: {stopped}");
+        }
+    }
+}
+
 impl SealJob {
     fn run(self) {
         let started = Instant::now();
@@ -1084,14 +1095,11 @@ layers:
         assert!(one[0].end_state().is_some());
     }
 
-    /// **A removed section asks for no prefill**; a pending one may.
-    #[test]
-    fn a_removed_section_is_no_longer_wanted() {
-        let (tx, _rx) = flume::unbounded();
+    /// The seal of one section that is settled through `settled`.
+    fn job(settled: &Arc<Settled>) -> SealJob {
         let (base, _) = base_with_collection();
-        let settled = Settled::new();
-        let job = SealJob {
-            scheduler_tx: tx,
+        SealJob {
+            scheduler_tx: flume::unbounded().0,
             substrate: Conversation::new(),
             tokenizer: Arc::new(Tokenizer::new(WordLevel::default())),
             schema: base,
@@ -1107,8 +1115,35 @@ layers:
             band: DecodePriority::Low,
             sharing: Sharing::Shared,
             level: MEMBER_KV_LEVEL,
-            settled: Arc::clone(&settled),
-        };
+            settled: Arc::clone(settled),
+        }
+    }
+
+    /// **A seal whose thread panics is told as a failed one**, and one that
+    /// settled its section first leaves it as it settled it.
+    #[test]
+    fn a_seal_that_stops_half_way_fails_its_section() {
+        let settled = Settled::new();
+        let stopped = job(&settled);
+        let sealer = std::thread::spawn(move || {
+            let _job = stopped;
+            panic!("a seal that stops half way");
+        });
+        assert!(sealer.join().is_err());
+        assert!(matches!(settled.wait_settled(), SectionState::Failed(_)));
+
+        let ready = Settled::new();
+        let done = job(&ready);
+        ready.settle(SectionState::Ready { blocks: 3 });
+        drop(done);
+        assert_eq!(ready.get(), SectionState::Ready { blocks: 3 });
+    }
+
+    /// **A removed section asks for no prefill**; a pending one may.
+    #[test]
+    fn a_removed_section_is_no_longer_wanted() {
+        let settled = Settled::new();
+        let job = job(&settled);
         assert!(job.still_wanted().is_ok());
         settled.remove();
         let refused = job.still_wanted().unwrap_err().to_string();

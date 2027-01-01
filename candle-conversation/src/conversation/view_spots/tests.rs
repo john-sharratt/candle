@@ -219,6 +219,37 @@ fn a_failed_spot_is_told_and_prefilled_again() {
     again.wait().unwrap();
 }
 
+/// **A seal whose thread panics is told as a failed one**: who waited for the
+/// spot is let go, and the next to want it has it prefilled again.
+#[test]
+fn a_seal_that_panics_fails_its_spot() {
+    let bench = bench();
+    let section = bench.substrate.allocate_owned_section().unwrap();
+    let spot = Arc::new(bench.spots.held(section, SpotSeal::new()));
+    let job = SealJob {
+        scheduler_tx: bench.spots.store.scheduler_tx.clone(),
+        substrate: bench.substrate.clone(),
+        spot: Arc::clone(&spot),
+        debug_name: "ground/0".into(),
+        address: ContentAddress {
+            prefix_hash: hash_tokens(&[1]),
+            section_hash: hash_tokens(&[2]),
+        },
+        spec: spec(&[7, 8], prompt()),
+        restore: false,
+    };
+    let waiting = Arc::clone(&spot);
+    let waiter = thread::spawn(move || waiting.wait());
+    let sealer = thread::spawn(move || {
+        let _job = job;
+        panic!("a seal that stops half way");
+    });
+    assert!(sealer.join().is_err());
+    let told = waiter.join().unwrap().unwrap_err().to_string();
+    assert!(told.contains("stopped before it was sealed"), "{told}");
+    assert!(spot.has_failed());
+}
+
 /// **A spot wanted again while its retirement is queued takes another
 /// section**, so the retirement never reaches what the new holder reads.
 #[test]

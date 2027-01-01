@@ -210,6 +210,9 @@ pub struct Conversation {
     /// The slots whose recurrent state is parked in its record, for whoever
     /// submits their next turn to read it ahead of the scheduler.
     parked: Arc<ParkedStates>,
+    /// The restored sections registered with their index page in the log, for
+    /// whoever ends a section's generation to hold the page first.
+    logged_pages: Arc<WeakNames<StreamId, LoggedPage>>,
     /// What stored conversations teach, as last learned
     /// (`files::experience_table`): a snapshot every selection reads, replaced
     /// whole by each lesson.
@@ -319,6 +322,8 @@ mod handle;
 mod lifecycle;
 mod log_read;
 mod log_reconstruct;
+mod logged_pages;
+pub(crate) use logged_pages::LoggedPage;
 mod maintenance;
 mod metadata;
 mod parked_states;
@@ -343,6 +348,8 @@ mod tests_recurrent_snapshot;
 #[cfg(test)]
 mod tests_turns;
 mod turn_log;
+mod weak_names;
+use weak_names::WeakNames;
 mod turn_storage;
 
 pub use belief_gallery::*;

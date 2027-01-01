@@ -64,6 +64,19 @@ pub(super) struct SealJob {
     pub restore: bool,
 }
 
+/// **A job that goes without having settled its spot has failed it**: one whose
+/// thread panicked or never started. Who waits for the spot holds its
+/// conversation while it does.
+impl Drop for SealJob {
+    fn drop(&mut self) {
+        if self.spot.seal.outcome().is_none() {
+            let stopped = "its prefill stopped before it was sealed";
+            tracing::warn!(spot = %self.debug_name, "view spot failed to seal: {stopped}");
+            self.spot.seal.settle(Err(stopped.to_string()));
+        }
+    }
+}
+
 impl SealJob {
     pub(super) fn run(self) {
         let started = Instant::now();

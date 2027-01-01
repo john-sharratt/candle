@@ -303,7 +303,7 @@ pub use project::{
     SEED_SELECTOR, TOOLS_ENABLED_SELECTOR, TOOL_ROUND_SELECTOR,
 };
 pub use reconcile::{EPSILON_TOKENS, MAX_ITERATIONS};
-pub(crate) use resolver::{ParkedState, SubstrateRef};
+pub(crate) use resolver::{LoggedPage, ParkedState, SubstrateRef};
 pub use resolver::{
     Conversation, GalleryPreload, MaintenanceOp, RankPace, RankPass, SampledSection, SectionLoads,
     SectionScore, TargetedRead,

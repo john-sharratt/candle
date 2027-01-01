@@ -20,36 +20,51 @@
 //! conversation ever borrows a few, and a page somebody holds is a page that
 //! cache cannot evict: held for every restored section, they took the whole
 //! cache for good, and every turn's page was then read off the disk at every
-//! projection. A section that has no page selects against a prefix it never
-//! indexed, and says so.
+//! projection. **Once its generation ends the page is held too**: the log no
+//! longer names it, and the copies still placed go on serving
+//! ([`LoggedPage`]). A section that has no page selects against a prefix it
+//! never indexed, and says so.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::index_pages::StoredPages;
 use crate::persistence::streams::StreamId;
-use crate::projection::{Conversation, SubstrateRef};
+use crate::projection::{Conversation, LoggedPage, SubstrateRef};
 
-/// Where a section's page is.
-enum PageAt {
-    /// Its bytes, as this process sealed them.
-    Held(Arc<StoredPages>),
-    /// The section's stream in the log of each substrate that holds it.
-    Logged,
+/// A substrate holding a section, with the page its log keeps if the section
+/// was restored from it.
+struct Holder {
+    substrate: SubstrateRef,
+    logged: Option<Arc<LoggedPage>>,
 }
 
-/// One section's page and the substrates holding it.
+/// One section's page, as this process sealed it, and the substrates holding
+/// the section.
+#[derive(Default)]
 struct Held {
-    page: PageAt,
-    holders: Vec<SubstrateRef>,
+    sealed: Option<Arc<StoredPages>>,
+    holders: Vec<Holder>,
 }
 
 impl Held {
-    fn add_holder(&mut self, holder: &Conversation) {
-        self.holders.retain(|h| !h.is_gone());
-        if !self.holders.iter().any(|h| h.is(holder)) {
-            self.holders.push(holder.substrate_ref());
+    fn add_holder(&mut self, holder: &Conversation, logged: Option<Arc<LoggedPage>>) {
+        self.holders.retain(|h| !h.substrate.is_gone());
+        match self.holders.iter_mut().find(|h| h.substrate.is(holder)) {
+            Some(held) => held.logged = logged.or(held.logged.take()),
+            None => self.holders.push(Holder {
+                substrate: holder.substrate_ref(),
+                logged,
+            }),
         }
+    }
+
+    /// The page in memory: sealed here, or held since a generation ended.
+    fn in_memory(&self) -> Option<Arc<StoredPages>> {
+        self.sealed
+            .as_ref()
+            .or_else(|| self.holders.iter().find_map(|h| h.logged.as_ref()?.held()))
+            .map(Arc::clone)
     }
 }
 
@@ -69,25 +84,24 @@ impl SectionPages {
         holder: &Conversation,
         page: Arc<StoredPages>,
     ) {
-        let held = self.pages.entry(stream).or_insert_with(|| Held {
-            page: PageAt::Logged,
-            holders: Vec::new(),
-        });
-        held.page = PageAt::Held(page);
-        held.add_holder(holder);
+        let held = self.pages.entry(stream).or_default();
+        held.sealed = Some(page);
+        held.add_holder(holder, None);
     }
 
-    /// `holder` holds the section at `stream`, whose page its log keeps. A
-    /// page already held for the stream stays: it indexes the same tokens
-    /// under the same prefix.
-    pub(crate) fn insert_logged(&mut self, stream: StreamId, holder: &Conversation) {
+    /// `holder` holds the section at `stream`, whose page its log keeps as
+    /// `page` ([`Conversation::logged_page`]). A page already held for the
+    /// stream stays: it indexes the same tokens under the same prefix.
+    pub(crate) fn insert_logged(
+        &mut self,
+        stream: StreamId,
+        holder: &Conversation,
+        page: Arc<LoggedPage>,
+    ) {
         self.pages
             .entry(stream)
-            .or_insert_with(|| Held {
-                page: PageAt::Logged,
-                holders: Vec::new(),
-            })
-            .add_holder(holder);
+            .or_default()
+            .add_holder(holder, Some(page));
     }
 
     /// The page for the section at `stream`, for a slot of `reader`, which
@@ -95,16 +109,26 @@ impl SectionPages {
     /// read through the index page cache ([`Conversation::read_index_page`]).
     /// A record that does not read is logged and is no page.
     pub(crate) fn get(&self, stream: StreamId, reader: &Conversation) -> Option<Arc<StoredPages>> {
-        match &self.pages.get(&stream)?.page {
-            PageAt::Held(page) => Some(Arc::clone(page)),
-            PageAt::Logged => reader.read_index_page(stream).unwrap_or_else(|e| {
-                tracing::warn!(
-                    target: "candle_conversation::scheduler::section",
-                    ?stream,
-                    "a restored section's index page did not read ({e})"
-                );
-                None
-            }),
+        let held = self.pages.get(&stream)?;
+        if let Some(page) = held.in_memory() {
+            return Some(page);
+        }
+        match reader.read_index_page(stream) {
+            Ok(Some(page)) => Some(page),
+            // The section's generation ended since the look above, and the page
+            // was held before it did.
+            Ok(None) => held.in_memory(),
+            Err(e) => {
+                let page = held.in_memory();
+                if page.is_none() {
+                    tracing::warn!(
+                        target: "candle_conversation::scheduler::section",
+                        ?stream,
+                        "a restored section's index page did not read ({e})"
+                    );
+                }
+                page
+            }
         }
     }
 
@@ -114,7 +138,8 @@ impl SectionPages {
         let Some(held) = self.pages.get_mut(&stream) else {
             return;
         };
-        held.holders.retain(|h| !h.is(holder) && !h.is_gone());
+        held.holders
+            .retain(|h| !h.substrate.is(holder) && !h.substrate.is_gone());
         if held.holders.is_empty() {
             self.pages.remove(&stream);
         }
@@ -123,7 +148,8 @@ impl SectionPages {
     /// `holder` has detached: it holds nothing any more.
     pub(crate) fn forget(&mut self, holder: &Conversation) {
         self.pages.retain(|_, held| {
-            held.holders.retain(|h| !h.is(holder) && !h.is_gone());
+            held.holders
+                .retain(|h| !h.substrate.is(holder) && !h.substrate.is_gone());
             !held.holders.is_empty()
         });
     }
@@ -132,6 +158,8 @@ impl SectionPages {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::persistence::content_hash::ContentHash;
+    use crate::persistence::streams::ContentAddress;
 
     fn page(byte: u8) -> Arc<StoredPages> {
         Arc::new(StoredPages::new(vec![byte; 4]))
@@ -168,14 +196,39 @@ mod tests {
         conv.enqueue_index_page(stream(4), vec![9; 64]);
         conv.flush_writer();
         let mut pages = SectionPages::default();
-        pages.insert_logged(stream(4), &conv);
+        pages.insert_logged(stream(4), &conv, conv.logged_page(stream(4)));
 
         let read = pages.get(stream(4), &conv).expect("the record reads");
         assert_eq!(read.bytes(), &[9; 64]);
-        assert!(matches!(pages.pages[&stream(4)].page, PageAt::Logged));
+        assert!(pages.pages[&stream(4)].in_memory().is_none());
 
         pages.release(stream(4), &conv);
         assert!(pages.get(stream(4), &conv).is_none());
+    }
+
+    /// **A restored section whose generation has ended is borrowed with its
+    /// page**, though the log names it no more: a resident copy serves until
+    /// the last conversation reading it is done. The page goes with the entry.
+    #[test]
+    fn a_retired_restored_section_keeps_its_page() {
+        let conv = Conversation::new();
+        let address = ContentAddress {
+            prefix_hash: ContentHash { lo: 1, hi: 2 },
+            section_hash: ContentHash { lo: 3, hi: 4 },
+        };
+        let restored = conv.declare_section_stream(address, "a file").unwrap();
+        conv.enqueue_index_page(restored, vec![9; 64]);
+        conv.flush_writer();
+        let mut pages = SectionPages::default();
+        pages.insert_logged(restored, &conv, conv.logged_page(restored));
+
+        conv.retire_section_generation(restored, "test").unwrap();
+        assert!(conv.read_index_page(restored).unwrap().is_none());
+        let page = pages.get(restored, &conv).expect("the copy still serves");
+        assert_eq!(page.bytes(), &[9; 64]);
+
+        pages.release(restored, &conv);
+        assert!(conv.logged_page(restored).held().is_none());
     }
 
     /// A restored section whose log names no page has none.
@@ -183,7 +236,7 @@ mod tests {
     fn a_logged_section_without_a_record_has_no_page() {
         let conv = Conversation::new();
         let mut pages = SectionPages::default();
-        pages.insert_logged(stream(5), &conv);
+        pages.insert_logged(stream(5), &conv, conv.logged_page(stream(5)));
         assert!(pages.get(stream(5), &conv).is_none());
     }
 
@@ -195,11 +248,11 @@ mod tests {
         let (zend, npcd) = (Conversation::new(), Conversation::new());
         let mut pages = SectionPages::default();
         pages.insert(stream(6), &zend, page(6));
-        pages.insert_logged(stream(6), &npcd);
+        pages.insert_logged(stream(6), &npcd, npcd.logged_page(stream(6)));
         assert_eq!(pages.get(stream(6), &npcd).unwrap().bytes(), &[6; 4]);
         assert_eq!(pages.pages[&stream(6)].holders.len(), 2);
 
-        pages.insert_logged(stream(7), &npcd);
+        pages.insert_logged(stream(7), &npcd, npcd.logged_page(stream(7)));
         pages.insert(stream(7), &zend, page(7));
         assert_eq!(pages.get(stream(7), &npcd).unwrap().bytes(), &[7; 4]);
     }

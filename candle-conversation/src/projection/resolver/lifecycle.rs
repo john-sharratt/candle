@@ -72,9 +72,11 @@ impl Conversation {
     /// request prefills it fresh — the rebuild counterpart of
     /// [`Self::tombstone_section`], which is for corrupted bytes and releases
     /// them. Resident copies keep serving
-    /// ([`crate::substrate::Substrate::retire_section_generations`]); the
-    /// durable [`crate::persistence::record::RecordType::SectionTombstone`] is
-    /// the same record, one a generation, so a restart rebuilds the section.
+    /// ([`crate::substrate::Substrate::retire_section_generations`]), a
+    /// restored one with the index page it is borrowed with, which is read
+    /// here before the generation ends (`logged_pages`); the durable
+    /// [`crate::persistence::record::RecordType::SectionTombstone`] is the same
+    /// record, one a generation, so a restart rebuilds the section.
     /// Returns how many it ended; a stream already retired has none, and
     /// nothing is written for it.
     ///
@@ -85,6 +87,7 @@ impl Conversation {
         stream_id: StreamId,
         reason: &str,
     ) -> candle::Result<usize> {
+        self.hold_logged_page(stream_id);
         let ended = self.update(|s| s.retire_section_generation(stream_id));
         self.write_ended_generations(stream_id, ended, reason)
     }
@@ -98,6 +101,7 @@ impl Conversation {
         seen: &[StandingGeneration],
         reason: &str,
     ) -> candle::Result<usize> {
+        self.hold_logged_page(stream_id);
         let ended = self.update(|s| s.retire_section_generations(stream_id, seen));
         self.write_ended_generations(stream_id, ended, reason)
     }

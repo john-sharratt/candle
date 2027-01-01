@@ -733,7 +733,11 @@ one eviction rule.
 - **Nothing holds a page for longer than it reads it.** A restored section is
   registered by its stream (`SectionPages::insert_logged`), and its page is
   read through the cache when a slot borrows the section. A restore checks that
-  the page reads and lets the bytes go, outside the cache. Held for every
+  the page reads and lets the bytes go, outside the cache. **The end of the
+  section's generation is the one exception** (`logged_pages`): the index names
+  the page no more while the resident copies go on serving, so whoever ends the
+  generation reads the page first, and the section's entry holds it from then
+  on. Held for every
   restored section, 6,656 knowledge-base pages took all 8.47 GB of
   BlackWorld's slab for good (2027-01-02): 11 hits since start against 77,650
   reads that found no block, and every projection read all its turns' pages

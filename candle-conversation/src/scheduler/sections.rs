@@ -63,6 +63,9 @@ impl Scheduler {
         // total it did not happen to divide, so every boot prefilled the whole
         // system prompt again.
         let n_layers = self.session.num_layers();
+        // Asked for before the K/V is looked for, so a generation that ends
+        // while the section is restored leaves its page held here.
+        let logged_page = conversation.logged_page(stream_id);
         let t_refs = Instant::now();
 
         // 1. Resolve cold refs from the manifest — these point at
@@ -126,7 +129,7 @@ impl Scheduler {
         });
         if carries {
             self.section_positional
-                .insert_logged(stream_id, conversation);
+                .insert_logged(stream_id, conversation, logged_page);
         }
         split.install += t_install.elapsed();
         Ok(chunks_per_layer)
