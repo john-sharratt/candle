@@ -146,10 +146,16 @@ invoke http://local/view  { "at": [9830, 3540] }
 | | Seen |
 |---|---|
 | The ground | Anywhere |
-| Who and what is there | Within 48 tiles of its tower or a body of its own, and no one who is cloaked: what a player's script sees today (`PLAYER_SEES`, battle-cities `crates/sim/src/scripting/natives/sight.rs`) |
+| Who and what is on the surface | Anywhere, at any distance from its own |
+| Who and what is underground or inside | Only from near: within 48 tiles of its tower or a body of its own, on the same level. Its own tower's floors always |
+| A cloaked body | Only as a companion sees one: from close by, or by a body that wears what sees through a cloak |
 
-Looked at from farther, a place shows its ground, and `now` says `Nobody of yours is near enough to see who
-is here.` So to know who holds a place, somebody has to go there.
+So a place on the surface can be scouted without going there, and what lies below it cannot. Looked at from
+too far, `now` says `Nobody of yours is near enough to see what is below.`
+
+`look` keeps the same rule, so that the view and a look never disagree: today it refuses a place more than 48
+tiles from all of one's own (`PLAYER_SEES`, battle-cities `crates/sim/src/scripting/natives/sight.rs`). How
+wide one look reaches, 48 tiles about its middle, stays.
 
 ### What is still asked for
 
