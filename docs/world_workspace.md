@@ -165,7 +165,8 @@ run("std/hunt.py --level 6 --near '#4kz91' --home-at 40%", background=true)
 - **What runs is always in view.** The perception area has a line a job: its name, how long it has run, its last
   line, whether it waits for the body. Nobody has to ask. npcd writes it itself, from the list it keeps (§6.2): a
   view slot (`perception_view.md` §2) whose `from` is `http://local/workspace/jobs/list` is never asked of the
-  world. The minutes are whole ones, so that the slot is sealed once a minute at the most.
+  world. The minutes are whole ones, so that the slot is sealed once a minute at the most. What runs stands first,
+  then what has ended, newest first; a list longer than its slot is cut from its end, with "and N more".
 
 ### 3.1 In the prompt whole, and always
 

@@ -38,6 +38,8 @@ pub struct TickStart {
     pub perceived: Vec<String>,
     pub cause: Readiness,
     pub window: Window,
+    /// Why the decode failed, set before the tick is ended when it did.
+    pub failed: Option<String>,
 }
 
 /// What one tick did — the Pulse view's row.
@@ -69,8 +71,12 @@ pub struct TickRecord {
     pub perceived: Vec<String>,
     /// Why it ran now.
     pub cause: Readiness,
-    /// Acts that came out, rendered. Empty until the decode path is live.
+    /// Acts that came out, rendered.
     pub acts: Vec<String>,
+    /// Why no turn came of it: the decode failed. Absent for a turn that was taken,
+    /// with whatever acts, none included.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
     /// Heartbeat after this tick, in ms — the character's current alertness.
     pub heartbeat_ms: u64,
     pub inbox_after: usize,

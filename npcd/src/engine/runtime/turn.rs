@@ -28,9 +28,6 @@ pub(super) const IDLE_AFTER_MS: u64 = 90_000;
 /// either is not there yet — at boot, before the model has loaded.
 pub(super) const UNREADY_RETRY: Duration = Duration::from_secs(2);
 
-/// How long after a failed decode the turn is tried again, on the same events.
-pub(super) const DECODE_RETRY_MS: u64 = 5_000;
-
 /// One character's whole life as a task: wait until due, perceive, think, act,
 /// and — when a turn reflects — await the reflection's answer before taking
 /// another turn. Returns when the character is retired or the daemon stops.
@@ -276,7 +273,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // what the pulse shows is then what went to the model.
             let mut narrated: Option<String> = None;
             // A decode that failed hands its events back, so the turn that does
-            // run reads them — see [`Scheduler::retry`].
+            // run reads them — see [`Scheduler::failed`].
             let mut retry: Option<Vec<Event>> = None;
             // What stands before it, asked last, so it is as it stands when the
             // turn decodes.
@@ -626,10 +623,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                         done
                     }
                     Err(e) => {
-                        tracing::warn!(
-                            "npc {id}: decode failed — {e:#}; trying again in {}s",
-                            DECODE_RETRY_MS / 1000
-                        );
+                        start.failed = Some(format!("{e:#}"));
                         retry = Some(start.events.iter().take(told_once).cloned().collect());
                         Vec::new()
                     }
@@ -642,10 +636,24 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             if let Some(prose) = narrated {
                 start.perceived = vec![prose];
             }
+            let reason = start.failed.clone().unwrap_or_default();
             rt.scheduler.end_tick(id, now_ms, world_ms, start, done);
             let failed = retry.is_some();
             if let Some(events) = retry {
-                rt.scheduler.retry(id, now_ms, DECODE_RETRY_MS, events);
+                // Waited from now: a decode may take long to fail.
+                let at_ms = rt.scheduler.now_ms();
+                if let Some(failing) = rt.scheduler.failed(id, at_ms, &reason, events) {
+                    let (times, wait_s) = (failing.times, failing.wait_ms() / 1000);
+                    match times {
+                        1 => tracing::warn!(
+                            "npc {id}: decode failed — {reason}; trying again in {wait_s}s"
+                        ),
+                        _ => tracing::error!(
+                            "npc {id}: decode failed {times} times alike — {reason}; trying \
+                             again in {wait_s}s"
+                        ),
+                    }
+                }
             }
 
             // The turn reflected: its answer has to be the next thing

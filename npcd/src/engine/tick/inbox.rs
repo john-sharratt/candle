@@ -89,8 +89,13 @@ pub struct Inbox {
     /// which runs that turn even with nothing new in the queue.
     pub(super) owed: bool,
     /// How many events at the head of the queue a failed turn handed back,
-    /// already written into the window — see [`Scheduler::retry`].
+    /// already written into the window — see [`Scheduler::failed`].
     pub(super) replayed: usize,
+    /// The failures of its last turns, `None` once one has been taken.
+    pub(super) failing: Option<Failing>,
+    /// Scheduler time (ms) before which it takes no turn, whatever reaches it: the
+    /// wait after a turn that failed.
+    pub(super) not_before: u64,
     /// World time (ms) the standing task was last restated to this character.
     ///
     /// **The task has to be quiet about itself too.** It is not news, so it
@@ -168,6 +173,8 @@ impl Inbox {
             scheduled: false,
             owed: false,
             replayed: 0,
+            failing: None,
+            not_before: 0,
             last_news_ms: 0,
             last_nudge_ms: 0,
             rested_ms: None,
@@ -201,6 +208,12 @@ impl Inbox {
     pub(super) fn woken_at(&self, event: &Event) -> u64 {
         let of = |(seq, _): &&(u64, u64)| *seq == event.seq;
         self.gathered.iter().find(of).map_or(0, |(_, at)| *at)
+    }
+
+    /// When it takes its next turn: what it is scheduled for, and no sooner than the
+    /// wait after a failed turn is out.
+    pub(super) fn due(&self) -> u64 {
+        self.due_at.max(self.not_before)
     }
 
     /// When what is in the queue wakes the character: `0` for at once, and

@@ -4,15 +4,13 @@
 //! can therefore hold nothing that the model's own turn is marked out with
 //! ([`unmarked`]).
 
+use std::cmp::Reverse;
 use std::time::Duration;
 
 use super::calls::{Ended, How, Job, Output, State};
 
 /// The most signs of one line a job printed that stand in the prompt's list of jobs.
 const LAST_LINE: usize = 160;
-
-/// The most jobs the prompt lists, those that run first.
-const LISTED: usize = 16;
 
 /// `text` with no mark of the model's turns in it: each `<|name|>`, and the tags of a
 /// call, its answer and of thinking, is written with a space after its bracket.
@@ -106,16 +104,40 @@ pub fn output(job: &str, o: &Output) -> String {
     unmarked(&format!("{head}\n{}", o.lines.join("\n")))
 }
 
-/// The jobs as the prompt lists them at `now_ms`, a line each; `None` for none.
+/// The jobs as the prompt lists them at `now_ms`, a line each: those that run, then
+/// those that have ended, the one started last first. `None` for none.
 pub fn listed(jobs: &[Job], now_ms: u64) -> Option<String> {
-    let (running, ended): (Vec<&Job>, Vec<&Job>) = jobs.iter().partition(|j| j.runs());
+    let (running, mut ended): (Vec<&Job>, Vec<&Job>) = jobs.iter().partition(|j| j.runs());
+    ended.sort_by_key(|j| Reverse(j.since_ms));
     let lines: Vec<String> = running
         .into_iter()
         .chain(ended)
-        .take(LISTED)
         .map(|j| line(j, now_ms))
         .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// As many of the first lines of `list` as `fits` has room for, and under them how many
+/// are left out.
+pub fn shortened(list: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(list) {
+        return list.to_string();
+    }
+    let lines: Vec<&str> = list.lines().collect();
+    let first = |n: usize| {
+        let more = format!("- and {} more", lines.len() - n);
+        [&lines[..n], &[more.as_str()]].concat().join("\n")
+    };
+    // The most that fit: `some` do, or are none at all, and `all` do not.
+    let (mut some, mut all) = (0, lines.len());
+    while all - some > 1 {
+        let n = (some + all) / 2;
+        match fits(&first(n)) {
+            true => some = n,
+            false => all = n,
+        }
+    }
+    first(some)
 }
 
 fn line(job: &Job, now_ms: u64) -> String {
@@ -239,6 +261,34 @@ mod tests {
              - count: ERROR (`count --most 3`)"
         );
         assert_eq!(listed(&[], 0), None);
+    }
+
+    /// **A list too long for its place loses the oldest that have ended**, and says how
+    /// many are not there; what runs goes last.
+    #[test]
+    fn a_long_list_is_cut_from_the_oldest_end() {
+        let job = |name: &str, since_ms, state| Job {
+            job: name.into(),
+            command: name.into(),
+            since_ms,
+            state,
+            last: None,
+        };
+        let done = State::Ended(How::Done);
+        let jobs = [
+            job("old", 1, done),
+            job("older", 0, done),
+            job("new", 3, done),
+            job("sort", 2, State::Running),
+        ];
+        let list = listed(&jobs, 0).unwrap();
+        let sort = "- sort: running, under a minute";
+        assert_eq!(list, format!("{sort}\n- new: done\n- old: done\n- older: done"));
+        let cut = |lines: usize| shortened(&list, |t| t.lines().count() <= lines);
+        assert_eq!(cut(4), list);
+        assert_eq!(cut(3), format!("{sort}\n- new: done\n- and 2 more"));
+        assert_eq!(cut(2), format!("{sort}\n- and 3 more"));
+        assert_eq!(cut(1), "- and 4 more");
     }
 
     #[test]

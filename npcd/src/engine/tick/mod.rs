@@ -95,6 +95,7 @@ impl Default for Scheduler {
 pub type Shared = Arc<Scheduler>;
 
 mod callers;
+mod failing;
 mod inbox;
 mod pace;
 mod records;
@@ -112,6 +113,7 @@ mod tests_scheduling;
 mod tests_suspension;
 
 use callers::Callers;
+pub use failing::Failing;
 pub use inbox::*;
 pub use pace::*;
 pub use records::*;

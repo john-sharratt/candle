@@ -9,7 +9,8 @@
 use candle_conversation::{SlotFill, SpotText};
 
 use super::*;
-use crate::engine::view::{remembered, Seen, Slot};
+use crate::engine::view::{remembered, Seen, Slot, JOBS};
+use crate::engine::workspace::told::shortened;
 
 impl Minds {
     /// The slots a world fills in this mind's schema, in the order they stand.
@@ -34,13 +35,17 @@ impl Minds {
         if sequence.view_slots().is_empty() {
             return;
         }
-        let kept = |slot: &str| {
+        let holds = |slot: &str| {
             let mut slots = sequence.view_slots().iter();
-            slots.any(|s| s.kept && s.name == slot)
+            match slots.find(|s| s.name == slot) {
+                Some(s) if s.kept => Holds::Everybodys,
+                Some(s) if s.from == JOBS => Holds::Jobs,
+                _ => Holds::Theirs,
+            }
         };
         let fits = |slot: &str, says: &SpotText| sequence.view_fits(slot, says);
         let area: Vec<SlotFill> = seen
-            .map(|seen| fills(seen, persona, kept, fits))
+            .map(|seen| fills(seen, persona, holds, fits))
             .unwrap_or_default();
         let world = seen.map_or("", |seen| seen.world.as_str());
         let store = self.engine.view_spots();
@@ -59,14 +64,23 @@ impl Minds {
     }
 }
 
+/// What a slot holds, which settles how a text is put into it.
+enum Holds {
+    /// What stands before this character, with what it remembers of it.
+    Theirs,
+    /// One text for everybody, which says nothing of any one's own.
+    Everybodys,
+    /// The list of its jobs, as long as the slot has room for.
+    Jobs,
+}
+
 /// `seen` as the prompt's slots take it: each text ending in one blank line, as the
 /// prompt's other sections do, with what `persona` remembers of those in it under it
-/// while `fits` says the slot has room. A slot that is `kept` is one text for everybody,
-/// and says nothing of `persona`'s own.
+/// while `fits` says the slot has room.
 fn fills(
     seen: &Seen,
     persona: &Persona<'_>,
-    kept: impl Fn(&str) -> bool,
+    holds: impl Fn(&str) -> Holds,
     fits: impl Fn(&str, &SpotText) -> bool,
 ) -> Vec<SlotFill> {
     seen.slots
@@ -81,13 +95,15 @@ fn fills(
                             knot: spot.knot.clone(),
                             text: format!("{}\n\n", text.trim_end()),
                         };
-                        if kept(slot) {
-                            return says(&spot.text);
+                        let fits = |text: &str| fits(slot, &says(text));
+                        match holds(slot) {
+                            Holds::Everybodys => says(&spot.text),
+                            Holds::Jobs => says(&shortened(&spot.text, fits)),
+                            Holds::Theirs => {
+                                let lines = remembered::of(persona, &spot.names);
+                                says(&remembered::under(&spot.text, &lines, fits))
+                            }
                         }
-                        let lines = remembered::of(persona, &spot.names);
-                        says(&remembered::under(&spot.text, &lines, |t| {
-                            fits(slot, &says(t))
-                        }))
                     })
                 })
                 .collect(),
@@ -144,7 +160,12 @@ mod tests {
         };
         let persona = owned.as_persona();
         let fills = |seen: &Seen, fits: &dyn Fn(&str, &SpotText) -> bool| {
-            super::fills(seen, &persona, |slot| slot == "handbook", fits)
+            let holds = |slot: &str| match slot {
+                "handbook" => Holds::Everybodys,
+                "jobs" => Holds::Jobs,
+                _ => Holds::Theirs,
+            };
+            super::fills(seen, &persona, holds, fits)
         };
         let plain = fills(&seen(&[]), &|_, _| true);
         assert!(plain[0].spots[0].is_none());
@@ -164,6 +185,12 @@ mod tests {
         let mut shared = seen(&["Kestrel"]);
         shared.slots[0].0 = "handbook".into();
         assert_eq!(text(&fills(&shared, &|_, _| true)), "the gate is open\n\n");
+        // A list of jobs is as long as its slot has room for.
+        let mut jobs = seen(&[]);
+        jobs.slots[0].0 = "jobs".into();
+        jobs.slots[0].1[1].as_mut().unwrap().text = "- a: done\n- b: done\n- c: done".into();
+        let short = fills(&jobs, &|_, says| says.text.trim_end().lines().count() < 3);
+        assert_eq!(text(&short), "- a: done\n- and 2 more\n\n");
     }
 
     /// **What is old is said, and what is not is left alone.**

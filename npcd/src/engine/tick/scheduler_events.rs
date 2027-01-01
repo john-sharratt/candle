@@ -10,9 +10,11 @@
 use super::*;
 
 impl Scheduler {
-    /// Give a turn that never happened back to the character: its events go
-    /// back to the head of the queue, and it is owed a turn `after_ms` from
-    /// `now_ms`.
+    /// Give a turn that failed at `now_ms` for `reason` back to the character: its
+    /// events go back to the head of the queue, and it is owed a turn once the wait is
+    /// out, which is longer each time it fails alike ([`Failing`]). Nothing that
+    /// reaches it meanwhile makes that sooner: the turn it would wake is this one.
+    /// `None` for a character that has been retired.
     ///
     /// **A turn the decode never took is not a turn taken.** `begin_tick` had
     /// already drained the queue and taken what was owed, so a decode that
@@ -21,23 +23,30 @@ impl Scheduler {
     /// scheduled again. The events were in its window and never in front of the
     /// model. Handed back, they are read by the turn that does run; they are not
     /// written into the window a second time.
-    pub fn retry(&self, npc_id: u64, now_ms: u64, after_ms: u64, events: Vec<Event>) -> bool {
-        let waker = {
+    pub fn failed(
+        &self,
+        npc_id: u64,
+        now_ms: u64,
+        reason: &str,
+        events: Vec<Event>,
+    ) -> Option<Failing> {
+        let (failing, waker) = {
             let mut g = self.inboxes.lock().unwrap();
-            let Some(i) = g.get_mut(&npc_id) else {
-                return false;
-            };
+            let i = g.get_mut(&npc_id)?;
+            let failing = Failing::after(i.failing.as_ref(), reason);
+            i.failing = Some(failing.clone());
             i.replayed += events.len();
             for e in events.into_iter().rev() {
                 i.queue.push_front(e);
             }
-            i.due_at = now_ms.saturating_add(after_ms);
+            i.not_before = now_ms.saturating_add(failing.wait_ms());
+            i.due_at = i.not_before;
             i.scheduled = true;
             i.owed = true;
-            Arc::clone(&i.waker)
+            (failing, Arc::clone(&i.waker))
         };
         waker.notify_one();
-        true
+        Some(failing)
     }
 
     /// Bring a character straight back, because its last act answered with

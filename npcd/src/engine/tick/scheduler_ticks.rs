@@ -31,7 +31,7 @@ impl Scheduler {
                 let Some(inbox) = inboxes.get(&npc_id) else {
                     return false;
                 };
-                (inbox.due_at, Arc::clone(&inbox.waker), self.is_held(npc_id))
+                (inbox.due(), Arc::clone(&inbox.waker), self.is_held(npc_id))
             };
             // Registered before the deadline check could race a notify: a
             // permit stored between the read above and this await completes
@@ -97,8 +97,8 @@ impl Scheduler {
         let held = |id: &u64| suspended.contains(id) || resting.contains_key(id);
         let mut due: Vec<(u64, u64)> = inboxes
             .values()
-            .filter(|i| i.due_at <= now_ms && !held(&i.npc_id))
-            .map(|i| (i.due_at, i.npc_id))
+            .filter(|i| i.due() <= now_ms && !held(&i.npc_id))
+            .map(|i| (i.due(), i.npc_id))
             .collect();
         due.sort_unstable();
         due.into_iter().map(|(_, id)| id).collect()
@@ -117,7 +117,7 @@ impl Scheduler {
         let suspended = self.suspended.lock().unwrap();
         let resting = self.resting.lock().unwrap();
         inboxes.get(&npc_id).is_some_and(|i| {
-            i.due_at <= now_ms && !suspended.contains(&npc_id) && !resting.contains_key(&npc_id)
+            i.due() <= now_ms && !suspended.contains(&npc_id) && !resting.contains_key(&npc_id)
         })
     }
 
@@ -241,7 +241,7 @@ impl Scheduler {
             let mut inboxes = self.inboxes.lock().unwrap();
             let inbox = inboxes.get_mut(&npc_id)?;
             // A retried turn's events lead the queue and are in the window
-            // already — see [`Scheduler::retry`].
+            // already — see [`Scheduler::failed`].
             for e in events.iter().skip(replayed) {
                 inbox.window.push_event(e);
             }
@@ -253,6 +253,7 @@ impl Scheduler {
             perceived,
             cause,
             window: snapshot,
+            failed: None,
         })
     }
 
@@ -269,10 +270,16 @@ impl Scheduler {
         acts: Vec<String>,
     ) -> Option<TickRecord> {
         let TickStart {
-            perceived, cause, ..
+            perceived,
+            cause,
+            failed,
+            ..
         } = start;
         let mut inboxes = self.inboxes.lock().unwrap();
         let inbox = inboxes.get_mut(&npc_id)?;
+        if failed.is_none() {
+            inbox.failing = None;
+        }
         for a in &acts {
             inbox.window.push_npc(a.clone(), world_ms);
         }
@@ -317,6 +324,7 @@ impl Scheduler {
             perceived,
             cause,
             acts,
+            failed,
             heartbeat_ms: inbox.heartbeat.as_millis() as u64,
             inbox_after: inbox.depth(),
             at: self.born.elapsed(),

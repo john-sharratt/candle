@@ -586,7 +586,8 @@ pub(super) mod tests {
         let in_window = s.window_of(1, |w| w.len()).unwrap();
         s.end_tick(1, 0, 0, start, Vec::new());
 
-        assert!(s.retry(1, 1_000, 5_000, events));
+        let failing = s.failed(1, 1_000, "no room", events).expect("it lives");
+        assert_eq!((failing.times, failing.wait_ms()), (1, 5_000));
         assert!(!s.is_due(1, 2_000), "tried again before the wait was out");
         assert!(s.is_due(1, 6_000), "never tried again");
         let again = s.begin_tick(1).expect("the turn it was given back ran");
@@ -596,6 +597,37 @@ pub(super) mod tests {
             in_window,
             "written into the window twice"
         );
+    }
+
+    /// **A turn that fails alike is left longer, whatever reaches the character**, its
+    /// record says why, and one turn taken forgets the failures.
+    #[test]
+    fn a_turn_that_keeps_failing_is_left_alone() {
+        let s = sched();
+        s.wake(1, 0, 0);
+        s.deliver(1, 0, Salience::NORMAL, say("good morning"));
+        let fail = |at: u64| {
+            let mut start = s.begin_tick(1).expect("the turn it is owed");
+            let events = start.events.clone();
+            start.failed = Some("no pages".into());
+            let record = s.end_tick(1, at, 0, start, Vec::new()).unwrap();
+            assert_eq!(record.failed.as_deref(), Some("no pages"));
+            s.failed(1, at, "no pages", events).unwrap().wait_ms()
+        };
+        assert_eq!(fail(0), 5_000);
+        assert_eq!(fail(5_000), 30_000);
+        s.deliver(1, 0, Salience::URGENT, say("are you there?"));
+        s.think_again(1);
+        assert!(!s.is_due(1, 34_999), "an arrival cut the wait short");
+        assert!(s.due_now(34_999).is_empty());
+        assert!(s.is_due(1, 35_000));
+
+        let start = s.begin_tick(1).unwrap();
+        let record = s.end_tick(1, 35_000, 0, start, Vec::new()).unwrap();
+        assert_eq!(record.failed, None);
+        s.deliver(1, 0, Salience::NORMAL, say("good evening"));
+        assert!(s.is_due(1, 35_000));
+        assert_eq!(fail(40_000), 5_000, "one turn taken forgets the failures");
     }
 
     /// And every *other* act leaves it unscheduled, which is the half that
