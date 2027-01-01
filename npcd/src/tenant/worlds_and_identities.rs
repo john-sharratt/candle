@@ -31,6 +31,8 @@ pub(super) async fn host_worlds(
             .journals
             .set_group(&record.id, journals_group(&record.body));
     }
+    // And where a world that is somebody else's program is reached.
+    authored.attach_worlds(runtime).await;
     let ids: Vec<String> = authored
         .worlds
         .read()

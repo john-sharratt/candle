@@ -10,7 +10,9 @@
 //! from this one. The outcomes of the acts are held for the next turn, so they
 //! are never delivered into a conversation that did not ask the questions.
 
+use super::viewing::with_staleness;
 use super::*;
+use crate::engine::view::Seen;
 
 /// How long a turn waits for a mission section it just submitted to seal before
 /// it reads the stand-in member instead.
@@ -34,6 +36,9 @@ impl Minds {
     /// character that chose to do nothing produce the same empty act list, and
     /// the caller has to be able to tell them apart — Pulse renders them
     /// differently, and it should.
+    ///
+    /// `seen` is what the character's world says stands before it, `None` for a
+    /// world that fills no view. The character reads it in its prompt.
     pub async fn think(
         &self,
         npc_id: u64,
@@ -41,6 +46,7 @@ impl Minds {
         mode: Mode,
         events: &[Event],
         within: &tools::Within,
+        seen: Option<&Seen>,
     ) -> anyhow::Result<Thought> {
         let mut thought = Thought::default();
 
@@ -102,6 +108,7 @@ impl Minds {
             // character true while the rest of the cast decodes concurrently.
             let mut live = resident.conversation.lock().await;
             options.selection = self.prepare(&mut live, npc_id, persona, within).await;
+            self.show(&mut live.sequence, persona, seen).await;
             // The answers to last turn's acts, taken here so they die with the
             // conversation on a roll-over rather than being delivered into one
             // that never asked the questions.
@@ -122,7 +129,7 @@ impl Minds {
                 Some(turn) => narration::render(&turn),
                 None => String::new(),
             };
-            let narration = narration.trim().to_string();
+            let narration = with_staleness(narration.trim(), seen);
             // What the pulse reports as perceived: the curated prose, not the
             // raw events behind it — this is what actually went to the model.
             thought.perception = narration.clone();

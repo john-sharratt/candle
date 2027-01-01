@@ -102,6 +102,18 @@ pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
     let mut builder = builder;
     dreams::close(&mut builder);
 
+    // What a spot nothing fills reads is a file of the mind's, like the
+    // members of its collections. Each ends in one blank line, whatever its
+    // file ends in, as what fills it does.
+    let blank = |path: &str| Some(format!("{}\n\n", mind?.read(path)?.trim_end()));
+    if let Err(e) = builder.read_blanks(blank) {
+        tracing::error!(
+            "projection schema projection.yaml: {e:#} — falling back to a schema that cannot \
+             gather"
+        );
+        return None;
+    }
+
     let (layer, group) = live_target(&builder)?;
     let talk = talk_target(&builder);
     if talk.is_none() {
@@ -425,6 +437,15 @@ pub fn frame(builder: &Builder) -> String {
             out.push_str(&format!("\0{}\0{}\0{}", c.name, s.name, s.content));
         }
     }
+    // The blanks of a view are the mind's too, and what the prompt is sealed
+    // around. What a world fills them with is not: it changes from turn to turn.
+    for section in &builder.schema().system_prompt.items {
+        if let SystemPromptItem::Section(s) = section {
+            if builder.views().iter().any(|v| v.blanks.contains(&s.id)) {
+                out.push_str(&format!("\0{}\0{}", s.name, s.content));
+            }
+        }
+    }
     out
 }
 
@@ -537,6 +558,32 @@ mod tests {
             frame(&Builder::from_yaml(yaml).unwrap()),
             installed("say(intent)")
         );
+    }
+
+    /// **A view's blanks are files of the mind**: each ends in one blank line,
+    /// another wording is another frame, and a schema whose blank is missing is no
+    /// schema, since its spots would hold nothing at all.
+    #[test]
+    fn a_views_blanks_are_read_from_the_mind() {
+        let dir = tempfile::tempdir().unwrap();
+        // A checkout may end its lines either way.
+        let bundled = include_str!("../../projection.yaml").replace("\r\n", "\n");
+        let view = "system_prompt:\n  items:\n    - { kind: view, name: now, from: \
+                    'http://local/perceive', blank: view/now.md, range: { tokens: 64 } }\n";
+        let yaml = bundled.replacen("system_prompt:\n  items:\n", view, 1);
+        assert_ne!(yaml, bundled, "the bundled schema lists its prompt's items");
+        std::fs::write(dir.path().join("projection.yaml"), yaml).unwrap();
+        let built = || build(Some(&MindFiles::folder(dir.path())), "world");
+        assert!(built().is_none());
+        std::fs::create_dir(dir.path().join("view")).unwrap();
+        let says = |text: &str| {
+            std::fs::write(dir.path().join("view/now.md"), text).unwrap();
+            built().expect("it has its blank")
+        };
+        let p = says("You cannot see.");
+        assert!(p.prelude.starts_with("You cannot see.\n\n"), "{}", p.prelude);
+        assert_eq!(frame(&p.builder), frame(&says("You cannot see.\n").builder));
+        assert_ne!(frame(&p.builder), frame(&says("It is dark.").builder));
     }
 
     #[test]

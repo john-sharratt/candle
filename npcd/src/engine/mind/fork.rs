@@ -11,8 +11,10 @@
 use candle_conversation::projection::DecodePriority;
 use candle_conversation::Merged;
 
+use super::viewing::with_staleness;
 use super::*;
 use crate::engine::talk::templates::Destination;
+use crate::engine::view::Seen;
 
 /// The metadata key a request's fork keeps its request under
 /// ([`crate::engine::fork::record::Request`]) — and what marks a child of a
@@ -48,6 +50,9 @@ pub struct ForkTurn<'a> {
     pub text: &'a str,
     /// Where the fork stands, its acts the fork's ([`tools::Within::fork`]).
     pub within: &'a tools::Within,
+    /// What the character's world says stands before it, `None` for a world
+    /// that fills no view.
+    pub seen: Option<&'a Seen>,
 }
 
 impl Minds {
@@ -105,6 +110,7 @@ impl Minds {
         let mut selection = self
             .prepare(&mut fork.live, npc_id, persona, turn.within)
             .await;
+        self.show(&mut fork.live.sequence, persona, turn.seen).await;
         if let Some(p) = self.projection.load().as_ref() {
             p.templates.offer(&mut selection, Destination::Reply);
         }
@@ -137,7 +143,7 @@ impl Minds {
         let response = fork
             .live
             .sequence
-            .send_turn_with_options_async(turn.text, options)
+            .send_turn_with_options_async(&with_staleness(turn.text, turn.seen), options)
             .await?;
         if let Some(ev) = fork.live.sequence.projection_event(&response.stats) {
             let own = self

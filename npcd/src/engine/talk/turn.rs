@@ -423,6 +423,7 @@ impl Runtime {
                 .join(" ")
             }
         };
+        let before_it = self.look(&minds, npc, &world).await;
         let spoken = minds
             .talk_turn(
                 &mut talk,
@@ -437,6 +438,7 @@ impl Runtime {
                     gap: &gap,
                     band,
                     telling: telling.as_deref(),
+                    seen: before_it.as_ref(),
                 },
             )
             .await?;

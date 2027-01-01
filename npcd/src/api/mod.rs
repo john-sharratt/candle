@@ -286,6 +286,14 @@ impl Authored {
         rt.standing.set_formers(formers);
     }
 
+    /// Tell `rt` which worlds are somebody else's programs and where each is
+    /// reached, as their files say now (`docs/perception_view.md` §6).
+    pub async fn attach_worlds(&self, rt: &Runtime) {
+        let worlds = self.worlds.read().await;
+        rt.views
+            .follow(worlds.iter().map(|w| (w.id.as_str(), &w.body)));
+    }
+
     /// Read the worlds and personalities again from the folder, as it stands
     /// now: after the mind folder moves to a newer record, or a write to a
     /// mind that keeps no drafts. A world that is gone stops running.
@@ -309,6 +317,7 @@ impl Authored {
         }
         if let Some(rt) = self.runtime.as_ref() {
             self.renamings(rt).await;
+            self.attach_worlds(rt).await;
             for wid in &gone {
                 // **A former id is renamed, not removed** (`docs/world_rename.md`
                 // §3): it stops running here, and its records stay for the

@@ -29,6 +29,7 @@ use journal_core::verify::World;
 use journal_core::workflow::{self, Desk, Outcome, Skip, Timing};
 use serde_json::Value;
 
+use super::viewing::with_staleness;
 use super::{
     act_specs, frame_fingerprint, journal_sweep, journal_wants, Minds, CONTEXT_WINDOW_TURNS,
     META_CONVERSATION, META_FRAME, SEAL_WAIT,
@@ -44,6 +45,7 @@ use crate::engine::talk::key::{self, Party};
 use crate::engine::talk::templates::Destination;
 use crate::engine::talk::{decide, hand_off};
 use crate::engine::tools::{self, Catalog, Within};
+use crate::engine::view::Seen;
 
 /// The most a line to the party decodes: one Discord message.
 pub const LINE_TOKENS: usize = 320;
@@ -168,6 +170,9 @@ pub struct TalkTurn<'a> {
     /// this turn is: nothing arrived, so nothing is decided — the turn says
     /// it. `None` for a turn something arrived on.
     pub telling: Option<&'a str>,
+    /// What the character's world says stands before it, `None` for a world
+    /// that fills no view.
+    pub seen: Option<&'a Seen>,
 }
 
 /// What a turn decided, and the words it said.
@@ -296,6 +301,7 @@ impl Minds {
         let selection = self
             .talk_selection(talk, npc_id, persona, within, turn.catchup)
             .await;
+        self.show(&mut talk.sequence, persona, turn.seen).await;
         talk.sequence.publish_sections();
         let asker = talk.sequence.unsealed_asker();
 
@@ -326,6 +332,7 @@ impl Minds {
             .filter(|s| !s.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n\n");
+        let user = with_staleness(&user, turn.seen);
 
         // The decision, on a fork that writes nothing, with the thread's acts
         // shown. **A hand-off does not end it**: one that only sent something

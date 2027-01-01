@@ -1,0 +1,162 @@
+//! What stands before a character, put into its prompt (`docs/perception_view.md` §3).
+//!
+//! The world is asked before a turn begins, with nothing held
+//! ([`crate::engine::view::Views::look`]); what it said is then read by the
+//! conversation that decodes, under that conversation's own lock. To each spot that
+//! names somebody is added what the character remembers of them, as far as the spot has
+//! room.
+
+use candle_conversation::{SlotFill, SpotText};
+
+use super::*;
+use crate::engine::view::{remembered, Seen, Slot};
+
+impl Minds {
+    /// The slots a world fills in this mind's schema, in the order they stand.
+    pub fn view_slots(&self) -> Vec<Slot> {
+        self.projected()
+            .map(|p| p.builder.views().iter().map(Slot::from).collect())
+            .unwrap_or_default()
+    }
+
+    /// Have `sequence` read `seen` from its next decode on, and with `None`, a world
+    /// that fills nothing, the blanks. Waits for what is new to be sealed.
+    ///
+    /// A turn is taken all the same when this fails: the character then reads what it
+    /// read before.
+    pub(super) async fn show(
+        &self,
+        sequence: &mut Sequence,
+        persona: &Persona<'_>,
+        seen: Option<&Seen>,
+    ) {
+        if sequence.view_slots().is_empty() {
+            return;
+        }
+        let area: Vec<SlotFill> = seen
+            .map(|seen| fills(seen, persona, |slot, says| sequence.view_fits(slot, says)))
+            .unwrap_or_default();
+        let held = sequence.hold_view(self.engine.view_spots(), &self.stand_ins(), &area);
+        let read = match held {
+            // The wait for the seals is a thread's.
+            Ok(held) => match tokio::task::spawn_blocking(move || held.settled()).await {
+                Ok(held) => sequence.read_view(held).map_err(anyhow::Error::from),
+                Err(e) => Err(e.into()),
+            },
+            Err(e) => Err(e.into()),
+        };
+        if let Err(e) = read {
+            tracing::error!("what stands before a character was not put into its prompt: {e:#}");
+        }
+    }
+}
+
+/// `seen` as the prompt's slots take it: each text ending in one blank line, as the
+/// prompt's other sections do, with what `persona` remembers of those in it under it
+/// while `fits` says the slot has room.
+fn fills(
+    seen: &Seen,
+    persona: &Persona<'_>,
+    fits: impl Fn(&str, &SpotText) -> bool,
+) -> Vec<SlotFill> {
+    seen.slots
+        .iter()
+        .map(|(slot, spots)| SlotFill {
+            slot: slot.clone(),
+            spots: spots
+                .iter()
+                .map(|spot| {
+                    spot.as_ref().map(|spot| {
+                        let says = |text: &str| SpotText {
+                            knot: spot.knot.clone(),
+                            text: format!("{}\n\n", text.trim_end()),
+                        };
+                        let lines = remembered::of(persona, &spot.names);
+                        says(&remembered::under(&spot.text, &lines, |t| {
+                            fits(slot, &says(t))
+                        }))
+                    })
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// `text` with what the character is told of how old its view is, when its world did
+/// not answer.
+pub(super) fn with_staleness(text: &str, seen: Option<&Seen>) -> String {
+    [Some(text), seen.and_then(|s| s.stale.as_deref())]
+        .into_iter()
+        .flatten()
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::runtime::OwnedPersona;
+    use crate::engine::view::Spot;
+
+    fn seen(names: &[&str]) -> Seen {
+        Seen {
+            slots: vec![(
+                "ground".into(),
+                vec![
+                    None,
+                    Some(Spot {
+                        hash: "a".into(),
+                        knot: Some("map 3".into()),
+                        text: "the gate is open\n".into(),
+                        names: names.iter().map(|n| n.to_string()).collect(),
+                    }),
+                ],
+            )],
+            stale: None,
+        }
+    }
+
+    fn text(fills: &[SlotFill]) -> &str {
+        &fills[0].spots[1].as_ref().unwrap().text
+    }
+
+    /// **Each spot keeps its place, its knot, and one blank line after it**, and what
+    /// the character remembers of those in it stands under it while there is room.
+    #[test]
+    fn a_spot_is_laid_down_with_what_is_remembered() {
+        let owned = OwnedPersona {
+            relationships: vec!["Kestrel: you do not trust them".into()],
+            ..OwnedPersona::default()
+        };
+        let persona = owned.as_persona();
+        let plain = fills(&seen(&[]), &persona, |_, _| true);
+        assert!(plain[0].spots[0].is_none());
+        assert_eq!(text(&plain), "the gate is open\n\n");
+        let knot = plain[0].spots[1].as_ref().unwrap().knot.as_deref();
+        assert_eq!(knot, Some("map 3"));
+        let told = fills(&seen(&["Kestrel"]), &persona, |slot, says| {
+            slot == "ground" && says.text.ends_with("\n\n")
+        });
+        assert_eq!(
+            text(&told),
+            "the gate is open\n\nWhat you remember of them:\n- Kestrel: you do not trust them\n\n"
+        );
+        let full = fills(&seen(&["Kestrel"]), &persona, |_, _| false);
+        assert_eq!(text(&full), "the gate is open\n\n");
+    }
+
+    /// **What is old is said, and what is not is left alone.**
+    #[test]
+    fn a_turn_is_told_how_old_its_view_is() {
+        let mut seen = seen(&[]);
+        assert_eq!(with_staleness("You wake.", Some(&seen)), "You wake.");
+        assert_eq!(with_staleness("You wake.", None), "You wake.");
+        seen.stale = Some("As it was 2 minutes ago.".into());
+        assert_eq!(
+            with_staleness("You wake.", Some(&seen)),
+            "You wake.\n\nAs it was 2 minutes ago."
+        );
+        assert_eq!(with_staleness("", Some(&seen)), "As it was 2 minutes ago.");
+    }
+}

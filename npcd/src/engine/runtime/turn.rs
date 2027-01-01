@@ -174,6 +174,10 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                 rt.end_decision(id);
                 continue;
             };
+            let persona = p.as_persona();
+            // Before anything is told once: what a failed decode hands back is
+            // without it too.
+            rt.leave_out_the_viewed(&minds.view_slots(), persona.world_id, &mut start.events);
             // What the world opens the turn with, from wherever it runs.
             let opening = rt.begin_turn(id).await;
             // A journey on its mission that ends where it now stands is done, and
@@ -251,9 +255,12 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // A decode that failed hands its events back, so the turn that does
             // run reads them — see [`Scheduler::retry`].
             let mut retry: Option<Vec<Event>> = None;
+            // What stands before it, asked last, so it is as it stands when the
+            // turn decodes.
+            let seen = rt.look(&minds, id, persona.world_id).await;
             let done = {
                 match minds
-                    .think(id, &p.as_persona(), p.mode, &start.events, &within)
+                    .think(id, &persona, p.mode, &start.events, &within, seen.as_ref())
                     .await
                 {
                     Ok(t) => {

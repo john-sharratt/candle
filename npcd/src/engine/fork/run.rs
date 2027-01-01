@@ -216,6 +216,7 @@ impl Runtime {
                 let mut within = self.within_for(npc, &source);
                 within.fork = true;
                 within.cooling.extend(STRUCK.iter().map(|a| a.to_string()));
+                let seen = self.look(&minds, npc, &world).await;
                 let parsed = minds
                     .fork_turn(
                         &mut fork,
@@ -224,6 +225,7 @@ impl Runtime {
                         ForkTurn {
                             text: &text,
                             within: &within,
+                            seen: seen.as_ref(),
                         },
                     )
                     .await?;

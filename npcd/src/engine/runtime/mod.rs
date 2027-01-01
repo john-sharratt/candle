@@ -29,6 +29,7 @@
 //! - `settings`: runtime-wide settings installed at startup.
 //! - `supervise`: supervising each character's task.
 //! - `turn`: one character's turn, from due to answered.
+//! - `viewing`: asking a character's world what stands before it.
 //! - Tests: `tests_acts`, `tests_arrival`, `tests_device`, `tests_hosting`,
 //!   `tests_mission`, `tests_standing`, `tests_support`.
 
@@ -137,6 +138,7 @@ use crate::engine::terminal::acts::reads as terminal_reads;
 use crate::engine::terminal::Machine;
 use crate::engine::tick::{Due, Pace, Scheduler, Shared as SharedScheduler};
 use crate::engine::tools::{self, Mode, Tool};
+use crate::engine::view::Views;
 use crate::engine::watcher::{is_ingestible, Ledger, Reconcile};
 use crate::engine::witnessed;
 use crate::engine::work;
@@ -230,6 +232,9 @@ pub struct Runtime {
     /// The day each world this member writes was last seen in, so its
     /// journal hears once of a new one.
     days: Days,
+    /// The worlds that are somebody else's programs, and what each puts before
+    /// its characters (`docs/perception_view.md`).
+    pub views: Views,
     /// The mind repository, loaded and followed, with `--mind-repo`.
     mind_repos: OnceLock<Repos>,
     /// How a device-bridge job reaches an agent (`docs/zen_moon_mind.md` §15):
@@ -464,6 +469,7 @@ mod tests_standing;
 mod tests_support;
 mod trial;
 mod turn;
+mod viewing;
 
 pub(crate) use ingesting::*;
 pub use instructions::*;

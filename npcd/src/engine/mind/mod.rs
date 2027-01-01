@@ -21,9 +21,11 @@
 //! - `shared_sweep`: ending the shared journal sections nothing holds.
 //! - `think`: one thinking step, perception in and acts out.
 //! - `trunk`: a trunk's generations, by name, and which one opens.
+//! - `viewing`: what stands before a character, put into its prompt.
 //! - `tests_identity`: the frame's fingerprint.
 //! - `tests_perception`: the order and bounds of what a turn reads.
 //! - `tests_stand_ins`: what a character recalls of its mission and journal.
+//! - `tests_view`: a filled view on the real model, read and timed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicUsize;
@@ -439,9 +441,12 @@ mod tests_identity;
 mod tests_perception;
 #[cfg(test)]
 mod tests_stand_ins;
+#[cfg(test)]
+mod tests_view;
 mod think;
 mod trial;
 pub mod trunk;
+mod viewing;
 
 pub use conversation::*;
 pub use fork::{Fork, ForkTurn};

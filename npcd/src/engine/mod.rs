@@ -95,6 +95,7 @@ pub mod tick;
 pub mod tools;
 pub mod trial;
 pub mod trial_api;
+pub mod view;
 pub mod watch;
 pub mod watcher;
 pub mod whereabouts;

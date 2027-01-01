@@ -1,6 +1,7 @@
 # The perception view: what a character sees, filled in by its world
 
-Status: **design, not built.** John's, 1 January 2027, for a Keeper that plays a tower
+Status: **npcd's half is built** (§10, steps 1 to 3), and read by no character yet: no mind declares a slot and
+no world is attached. The game's half is design. John's, 1 January 2027, for a Keeper that plays a tower
 (`keeper_in_the_game.md`).
 
 A character decides well only on what is true now. So its prompt has one **perception area**, and the
@@ -189,10 +190,18 @@ POST http://local/perceive
   "now":    [ { "hash": "<hash>", "text": "…", "names": ["Kestrel", "Sable"] } ] }
 ```
 
-- **What npcd has already comes back as its hash alone.** `null` is a spot with nothing in it.
+- **Where `http://local` is, the world's file says:** `attached: http://127.0.0.1:8095`. A world whose file names
+  no address is npcd's own, and fills no view. The file is read again whenever the mind moves.
+- **`for` is the character's id,** as a string of decimal digits. A world that speaks otherwise has an adapter at
+  that address.
+- **What npcd has already comes back as its hash alone.** `null` is a spot with nothing in it. A hash may come
+  with a new `knot` or new `names` and no text.
 - **The turn waits for it,** and for whatever must be prefilled. Nothing is fetched ahead. Only that
   character waits: the call is made with no lock held.
-- **With the world away,** the character reads what it had, and is told how old it is.
+- **With the world away,** the character reads what it had, and is told how old it is. It is away when it refuses,
+  answers something else, or takes longer than ten seconds.
+- **A question put beside a conversation** reads the view its last turn read, and asks the world nothing. A
+  reflection and a dream read the blanks.
 - **The world keeps the slack at a line.** It answers with the same four blocks until the view is some tiles
   past it. A block that nobody reads is dropped, and would be prefilled again at the next step. A block that
   stays is answered in the spot it had.
@@ -251,9 +260,12 @@ nothing written to disk, and the id withheld until the substrate has let go.
 
 ## 10. In what order
 
-1. The transient store holds view spots: acquire by tokens and frame, share, release, retire.
-2. `kind: view` in the schema: range, spots, blanks, the knots computed in one run.
-3. The callback, against a world that a test owns: unchanged, changed, slow and missing.
+1. **Built.** The transient store holds view spots: acquire by tokens and frame, share, release, retire
+   (`candle-conversation/src/conversation/view_spots/`).
+2. **Built.** `kind: view` in the schema: range, spots, blanks, the knots computed in one run
+   (`projection/schema/view_slot.rs`, `conversation/view_area.rs`, `scheduler/section_heads/knots.rs`).
+3. **Built.** The callback, against a world that a test owns: unchanged, changed, slow and missing
+   (`npcd/src/engine/view/`, `npcd/src/engine/mind/viewing.rs`).
 4. The game answers `perceive`: `now` and `tower` first, then the ground from `sim::ascii_map`, fixed things
    only. And `game.view`, with its page for the model.
 5. §9 on a test server, before Larder reads it.

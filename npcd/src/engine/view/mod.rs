@@ -1,0 +1,241 @@
+//! What an attached world puts before its characters (`docs/perception_view.md`).
+//!
+//! The mind's schema declares slots a world fills, and a world's file says where the
+//! world is reached. Just before a character decodes, its world is asked once for all
+//! of them ([`Views::look`]), with no lock held; what it answers is read in the
+//! character's system prompt ([`crate::engine::mind`]). npcd knows slots and texts, and
+//! nothing of what they are about.
+//!
+//! **A world that does not answer leaves what it said last**, and the turn is told how
+//! old that is ([`Seen::stale`]).
+//!
+//! - `attached`: the world, and the call;
+//! - `kept`: what it last said, spot by spot;
+//! - `remembered`: what the character holds of those who are in it.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
+
+use candle_conversation::projection::ViewSlot;
+use serde_json::Value;
+
+mod attached;
+mod kept;
+pub mod remembered;
+#[cfg(test)]
+mod tests;
+
+pub use attached::AttachedWorld;
+use attached::{local_path, Asking};
+pub use kept::Spot;
+use kept::Kept;
+
+/// What a world's file names the address it is reached at by.
+const ATTACHED: &str = "attached";
+
+/// One slot of the schema's, as a world is asked to fill it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub name: String,
+    /// The address it is filled from.
+    pub from: String,
+    pub spots: usize,
+}
+
+impl From<&ViewSlot> for Slot {
+    fn from(v: &ViewSlot) -> Self {
+        Self {
+            name: v.name.clone(),
+            from: v.from.clone(),
+            spots: v.blanks.len(),
+        }
+    }
+}
+
+/// What stands before a character now.
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    /// Each slot by name, and what its spots hold.
+    pub slots: Vec<(String, Vec<Option<Spot>>)>,
+    /// What the character is told of how old it is, when its world did not answer.
+    pub stale: Option<String>,
+}
+
+/// The attached worlds, and what each of their characters was last shown.
+#[derive(Default)]
+pub struct Views {
+    worlds: RwLock<HashMap<String, Arc<AttachedWorld>>>,
+    kept: Mutex<HashMap<(String, u64), Kept>>,
+}
+
+impl Views {
+    /// Attach each of `worlds`, by id and file, where its file says it is reached,
+    /// `attached: http://127.0.0.1:8095`, and no other world. An address that is none
+    /// is an error in the log, and its world is npcd's own.
+    pub fn follow<'a>(&self, worlds: impl IntoIterator<Item = (&'a str, &'a Value)>) {
+        let mut gone: HashSet<String> = {
+            let attached = self.worlds.read().expect("attached worlds lock");
+            attached.keys().cloned().collect()
+        };
+        for (id, file) in worlds {
+            gone.remove(id);
+            let base = match file.get(ATTACHED) {
+                None | Some(Value::Null) => None,
+                // One that is not text is no address, and is said to be none.
+                Some(named) => Some(named.as_str().unwrap_or_default()),
+            };
+            if let Err(e) = self.attach(id, base) {
+                tracing::error!("world `{id}` is not attached: {e}");
+            }
+        }
+        for id in gone {
+            self.set(&id, None);
+        }
+    }
+
+    /// World `world` is reached at `base` from now on, or with `None` is npcd's own.
+    /// `Err` says what is wrong with the address; the world is then not attached.
+    pub fn attach(&self, world: &str, base: Option<&str>) -> Result<(), String> {
+        let attached = base.map(AttachedWorld::at).transpose();
+        let (now, wrong) = match attached {
+            Ok(now) => (now, Ok(())),
+            Err(e) => (None, Err(e)),
+        };
+        self.set(world, now);
+        wrong
+    }
+
+    fn set(&self, world: &str, now: Option<AttachedWorld>) {
+        let mut worlds = self.worlds.write().expect("attached worlds lock");
+        let same = worlds.get(world).map(|w| w.base()) == now.as_ref().map(|w| w.base());
+        if same {
+            return;
+        }
+        match now {
+            Some(w) => worlds.insert(world.to_string(), Arc::new(w)),
+            None => worlds.remove(world),
+        };
+        drop(worlds);
+        // Another program's hashes say nothing of this one's.
+        let mut kept = self.kept.lock().expect("kept views lock");
+        kept.retain(|(w, _), _| w != world);
+    }
+
+    fn attached(&self, world: &str) -> Option<Arc<AttachedWorld>> {
+        let worlds = self.worlds.read().expect("attached worlds lock");
+        worlds.get(world).cloned()
+    }
+
+    /// Whether `world` fills `slots`: it is attached, and there is a slot to fill. Its
+    /// characters read what stands before them there, and no `situation`.
+    pub fn fills(&self, world: &str, slots: &[Slot]) -> bool {
+        !slots.is_empty() && self.attached(world).is_some()
+    }
+
+    /// Ask `world` what stands before `npc_id` in `slots`, every one of them: one call
+    /// for each address they are filled from, which is one where they name the same.
+    /// `None` for a world that fills none ([`Self::fills`]).
+    pub async fn look(&self, npc_id: u64, world: &str, slots: &[Slot]) -> Option<Seen> {
+        let attached = self.attached(world).filter(|_| !slots.is_empty())?;
+        let key = (world.to_string(), npc_id);
+        let had = {
+            let kept = self.kept.lock().expect("kept views lock");
+            kept.get(&key).cloned().unwrap_or_default()
+        };
+        let mut now = had.clone();
+        let mut from: BTreeMap<&str, Vec<&Slot>> = BTreeMap::new();
+        for slot in slots {
+            from.entry(slot.from.as_str()).or_default().push(slot);
+        }
+        let mut unanswered: Vec<&Slot> = Vec::new();
+        for (address, slots) in from {
+            let asked = Instant::now();
+            let answer = match local_path(address) {
+                Some(path) => {
+                    let asking = Asking {
+                        character: npc_id.to_string(),
+                        have: slots
+                            .iter()
+                            .map(|s| (s.name.as_str(), had.have(s)))
+                            .collect(),
+                    };
+                    let answer = attached.perceive(path, &asking).await;
+                    answer.map_err(|e| e.to_string())
+                }
+                None => Err("it is not an address of the world's".into()),
+            };
+            match answer {
+                Ok(answer) => {
+                    now.take(&slots, answer, Instant::now());
+                    tracing::debug!(
+                        npc = npc_id,
+                        world,
+                        ms = asked.elapsed().as_millis() as u64,
+                        "the world said what stands before the character"
+                    );
+                }
+                Err(why) => {
+                    tracing::warn!(
+                        npc = npc_id,
+                        world,
+                        address,
+                        ms = asked.elapsed().as_millis() as u64,
+                        "the world did not say what stands before the character: {why}"
+                    );
+                    unanswered.extend(slots);
+                }
+            }
+        }
+        let stale = (!unanswered.is_empty()).then(|| {
+            let oldest = unanswered
+                .iter()
+                .map(|s| now.answered_at(s))
+                .min()
+                .flatten();
+            staleness(oldest.map(|at| at.elapsed()))
+        });
+        let seen = Seen {
+            slots: slots
+                .iter()
+                .map(|s| (s.name.clone(), now.spots(s).to_vec()))
+                .collect(),
+            stale,
+        };
+        self.kept
+            .lock()
+            .expect("kept views lock")
+            .insert(key, now);
+        Some(seen)
+    }
+
+    /// Character `npc_id` is gone.
+    pub fn forget(&self, npc_id: u64) {
+        let mut kept = self.kept.lock().expect("kept views lock");
+        kept.retain(|(_, id), _| *id != npc_id);
+    }
+}
+
+/// What a character is told when its world did not answer and what it reads was said
+/// `ago`, or never.
+fn staleness(ago: Option<Duration>) -> String {
+    match ago {
+        Some(ago) => format!(
+            "You cannot see how things stand now. What you see is as it was {} ago.",
+            spoken(ago)
+        ),
+        None => "You cannot see how things stand now, and have not seen it before.".into(),
+    }
+}
+
+/// A length of time as it is said: in its largest whole unit.
+fn spoken(ago: Duration) -> String {
+    let s = ago.as_secs();
+    let (n, unit) = match s {
+        0..=59 => (s.max(1), "second"),
+        60..=3599 => (s / 60, "minute"),
+        3600..=86_399 => (s / 3600, "hour"),
+        _ => (s / 86_400, "day"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
+}
