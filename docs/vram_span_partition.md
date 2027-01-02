@@ -404,7 +404,19 @@ it, and still gates it, is `candle-conversation/examples/kv_fragmentation.rs`.
   all live in one comparison. A left cursor that binary-searched every slot walked every
   live chunk of every full low arena — millions at the 320 B rung — and at a frontier of
   ~300 regions the plan alone outran the 80 ms budget, so each pass claimed only its one
-  guaranteed batch.
+  guaranteed batch. Past a run of live slots the left cursor goes by one search.
+- **A bounded pass censuses only the arenas its walk can touch**
+  (`compact_plan::census_subset`): from the top, live arenas to one slot past its move
+  cap; from the bottom, arenas with a free slot to one past it, or all of them when the
+  pool has fewer. The walk over those is the walk over the whole pool, move for move. What
+  is left out is the full arenas, the dearest to list: a well-packed pool has fewer free
+  slots than the cap, and censused whole for that reason its plan cost 50–250 ms
+  (BlackWorld, 2027-01-02).
+- **The claims' time is the claims'** (`compact/clock.rs`). Planning takes on pools for a
+  quarter of the budget, and the claims have three quarters **from the moment the plan is
+  done**. Counted from the pass's start, a plan that overran left them their one guaranteed
+  batch of 512 moves and was thrown away, and the settle planned the same pools again up to
+  eight times in a row.
 - **Fresh low arenas for every pool, highest pool first.** Packing is per pool, so
   each pool converges onto *its own* lowest arenas — and a pool whose lowest arena sits
   high in the span packs perfectly and stays where it is. Before planning, the censused

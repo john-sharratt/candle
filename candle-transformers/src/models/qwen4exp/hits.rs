@@ -22,6 +22,8 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard};
+#[cfg(feature = "cuda")]
+use std::time::{Duration, Instant};
 
 #[cfg(feature = "cuda")]
 use candle::cuda_backend::vacate_epoch;
@@ -955,8 +957,11 @@ pub fn compact_blocks(
         }
     }
     let (mut planned, mut moved) = (0usize, 0usize);
+    let mut planning = Duration::ZERO;
     for bytes in sizes {
+        let t_plan = Instant::now();
         let moves = plan_slot_moves(device, SlotTenant::ChatTables, bytes, max_moves)?;
+        planning += t_plan.elapsed();
         planned += moves.len();
         let mut by_source: HashMap<u64, ArenaSlot> =
             moves.into_iter().map(|m| (m.src, m.dst)).collect();
@@ -977,6 +982,7 @@ pub fn compact_blocks(
         moved,
         regions_before,
         regions_after: arena_regions(device, SlotTenant::ChatTables),
+        planning,
     })
 }
 

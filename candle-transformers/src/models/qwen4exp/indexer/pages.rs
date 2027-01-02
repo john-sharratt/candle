@@ -8,6 +8,8 @@
 //! the open block from a copy taken before it, and a compaction pass moves
 //! buffers without changing what they hold.
 
+use std::time::{Duration, Instant};
+
 use super::*;
 
 /// One thing [`IndexCache::splice_pages`] puts in place.
@@ -86,15 +88,31 @@ pub fn compact_index_caches(
     let regions_before = arena_regions(device, SlotTenant::QsaIndex);
     let mut planned = 0usize;
     let mut moved = 0usize;
-    for bytes in [key_page_bytes(head_dim), MAX_RATIO * head_dim * f32_bytes] {
+    let mut planning = Duration::ZERO;
+    // A resident page holds key pages and nothing of the open block's stride.
+    for (bytes, resident) in [
+        (key_page_bytes(head_dim), resident),
+        (MAX_RATIO * head_dim * f32_bytes, &[][..]),
+    ] {
+        let t_plan = Instant::now();
         let moves = plan_slot_moves(device, SlotTenant::QsaIndex, bytes, max_moves)?;
+        planning += t_plan.elapsed();
         planned += moves.len();
         let mut by_source: HashMap<u64, ArenaSlot> =
             moves.into_iter().map(|m| (m.src, m.dst)).collect();
+        // **The walk over the holders ends with the moves.** Each page asked costs a
+        // look at its storage for its address, and a card holds a knowledge base's
+        // worth of them, most passes moving a hundred or none.
         for cache in caches.iter_mut() {
+            if by_source.is_empty() {
+                break;
+            }
             moved += cache.relocate(&mut by_source)?;
         }
         for page in resident {
+            if by_source.is_empty() {
+                break;
+            }
             moved += page.relocate(&mut by_source)?;
         }
         // Destinations whose source nothing here held go back to their arenas.
@@ -105,5 +123,6 @@ pub fn compact_index_caches(
         moved,
         regions_before,
         regions_after: arena_regions(device, SlotTenant::QsaIndex),
+        planning,
     })
 }

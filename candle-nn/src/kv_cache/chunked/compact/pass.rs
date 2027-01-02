@@ -7,6 +7,7 @@
 //! marked in the same window. Until the records are rewritten nothing is published,
 //! and a pass that stops leaves every piece where it stood.
 
+use super::clock::PassClock;
 use super::moves::SlotMoves;
 use super::whole::moves_whole;
 use super::*;
@@ -206,10 +207,10 @@ impl ChunkedKvBacking {
         // once per rung of the ladder. Planning the whole ladder unconditionally spent
         // the entire budget before a single chunk was claimed.
         //
-        // A quarter of the budget for planning, so three quarters reach the claims. A
-        // pool left unplanned is where the next pass starts from, and the order below
-        // puts the pool holding the frontier first.
-        let plan_deadline = budget / 4;
+        // A quarter of the budget for planning, and three quarters for the claims from
+        // when the plan is done (`PassClock`). A pool left unplanned is where the next
+        // pass starts from, and the order below puts the pool holding the frontier first.
+        let clock = PassClock::start(started, budget);
         // **Highest arena first, because address is the quantity under attack.** Walked
         // in ladder order, a budgeted pass spends its census and its claims on whichever
         // rungs come first, and the pool that owns the topmost arena, the only one whose
@@ -238,12 +239,13 @@ impl ChunkedKvBacking {
         // provisioned against (`provision_low_arenas`).
         let mut held: HashSet<usize> = HashSet::new();
         for (_, key) in by_rank {
-            if started.elapsed() >= plan_deadline && !census_by_pool.is_empty() {
+            if clock.planning_is_over(Instant::now()) && !census_by_pool.is_empty() {
                 report.clipped = true;
                 break;
             }
-            // A pass bounded per pool reads both ends of it and nothing between
-            // (`census_subset`): the census of a 3,000-arena pool was most of a pass.
+            // A pass bounded per pool reads the arenas its walk can take from or fill
+            // and no other (`census_subset`): the census of a 3,000-arena pool was
+            // most of a pass.
             let Ok(load) = self.compaction_load(key) else {
                 continue;
             };
@@ -312,9 +314,10 @@ impl ChunkedKvBacking {
         report.timings.walk = walk_started.elapsed();
         report.timings.plan = started.elapsed();
         let mut phase = Instant::now();
+        let claims_until = clock.claims_until(phase);
 
-        // **Claim on the host, copy in one launch.** The budget bounds the claim walk,
-        // and the copies it produced then go to the device as a single batched record
+        // **Claim on the host, copy in one launch.** The claims' share of the budget
+        // bounds the claim walk, and the copies it produced then go to the device as a single batched record
         // set. Checking the clock per batch keeps the branch off the inner path.
         //
         // Every slot this pass plans to read, so a claim cannot hand one of them back
@@ -328,7 +331,7 @@ impl ChunkedKvBacking {
             // **The first batch is unconditional.** A pass that plans and then claims
             // nothing is worse than no pass at all: it pays the census, the window and
             // the refusal, and leaves the pool exactly as it found it.
-            if planned > 0 && started.elapsed() >= budget {
+            if planned > 0 && Instant::now() >= claims_until {
                 report.clipped = true;
                 break;
             }
