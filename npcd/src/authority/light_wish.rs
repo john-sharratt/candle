@@ -273,6 +273,7 @@ mod tests {
                 mode: None,
                 score: "tempo 60\n1 bar: white 2700 @0.5".into(),
                 targets: BTreeMap::new(),
+                until: None,
             }),
             ..LightShow::default()
         };
@@ -330,6 +331,7 @@ mod tests {
                 mode: None,
                 score: "tempo 60\n1 bar: white 5000 @0.5".into(),
                 targets: BTreeMap::new(),
+                until: None,
             }),
             following: true,
             ..LightShow::default()

@@ -49,8 +49,13 @@ pub(super) fn listing(ctx: &Ctx, clock: &Clock, now: f64) -> String {
         let when = today
             .iter()
             .find(|f| f.entry.id == e.id)
-            .map_or("not today".to_string(), |f| {
-                format!("today {}", place.clock(f.at))
+            .map_or("not today".to_string(), |f| match f.begins() < f.at {
+                true => format!(
+                    "today {} to {}",
+                    place.clock(f.begins()),
+                    place.clock(f.at)
+                ),
+                false => format!("today {}", place.clock(f.at)),
             });
         lines.push(format!("- {} ({when})", e.line()));
     }
@@ -64,6 +69,14 @@ pub(super) fn listing(ctx: &Ctx, clock: &Clock, now: f64) -> String {
         ),
         None => "In force: nothing — every light off.".into(),
     });
+    if let Some(r) = clock.ramp(&ctx.entries, &ctx.looks, now) {
+        lines.push(format!(
+            "Coming in: the {} look, since {}, whole at {}.",
+            r.to.name(),
+            place.clock(r.start),
+            place.clock(r.at)
+        ));
+    }
     if let Some((f, until)) = clock.playing(&ctx.entries, now) {
         lines.push(format!(
             "Playing: `{}` until {}.",
@@ -232,6 +245,7 @@ mod tests {
             mode,
             sky: Sky::default(),
             fired: None,
+            ramp: None,
         }
     }
 
@@ -268,9 +282,18 @@ mod tests {
             "The lights' schedule, on the house's clock (21:00):"
         );
         assert!(lines[1].starts_with("- `day`: at sunrise, every day — the day look (today 06:"));
-        assert!(
-            lines[2].starts_with("- `evening`: at sunset, every day — the evening look (today 19:")
-        );
+        assert!(lines[2].starts_with(
+            "- `evening`: at sunset, every day — the evening look, coming in over the 60 minutes \
+             before (today 18:"
+        ));
+        let set = c.clock().fires(&c.entries, at, 0, 0)[1].at;
+        let coming = listing(&c, &c.clock(), set - 60_000.0);
+        let place = &c.looks.place;
+        assert!(coming.contains(&format!(
+            "\nComing in: the evening look, since {}, whole at {}.\n",
+            place.clock(set - 3_600_000.0),
+            place.clock(set)
+        )));
         assert_eq!(
             lines[3],
             "- `night`: at night, every day — the night look (today 23:30)"
@@ -318,8 +341,8 @@ mod tests {
                 &mut entries,
                 entry(json!({"id": "evening", "at": "sunset-30", "look": "evening"}))
             ),
-            "Replaced `evening`: at sunset, every day — the evening look\nwith `evening`: at \
-             sunset-30, every day — the evening look"
+            "Replaced `evening`: at sunset, every day — the evening look, coming in over the 60 \
+             minutes before\nwith `evening`: at sunset-30, every day — the evening look"
         );
         assert_eq!(entries.len(), 4);
         assert_eq!(

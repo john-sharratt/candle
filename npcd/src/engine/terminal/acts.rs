@@ -628,6 +628,13 @@ pub const LIGHTS_SCHEDULE_SET: Tool = Tool {
                           (`evening`, `night`, `watching`, …). Give a look or a script.",
         },
         Param {
+            name: "over",
+            ty: "integer",
+            required: false,
+            description: "With a look: how many minutes before then it begins to come in, \
+                          evenly, whole at that time. 0 to 180; 0 when not said.",
+        },
+        Param {
             name: "script",
             ty: "string",
             required: false,
@@ -646,6 +653,12 @@ pub const LIGHTS_SCHEDULE_SET: Tool = Tool {
             situation: "John wants the room in its evening look half an hour before sunset.",
             call: r#"{"id":"evening","at":"sunset-30","look":"evening"}"#,
             because: "The `evening` entry is replaced: the same look, fired earlier.",
+        },
+        Example {
+            situation: "John wants the lights to come up slowly and be at their evening level \
+                        when the sun sets.",
+            call: r#"{"id":"evening","at":"sunset","look":"evening","over":60}"#,
+            because: "The evening look begins an hour before sunset and is whole at it.",
         },
         Example {
             situation: "A slow glow for an hour from eight on Fridays.",

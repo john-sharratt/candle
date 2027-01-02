@@ -308,7 +308,7 @@ pub fn hand_back(
         Some(look) => {
             p.timeline.clear_from(now);
             p.timeline.clear_hands(now);
-            p.timeline.ask(now, &look.ask(t), lights)?;
+            look.put(&mut p.timeline, now, t, lights)?;
         }
         None => p.timeline.stop(now, t),
     }
@@ -966,6 +966,7 @@ mod tests {
                 mode: None,
                 score: "tempo 60\n4 beats: white 2700 @0.4".into(),
                 targets: BTreeMap::new(),
+                until: None,
             }),
             ..LightShow::default()
         };
@@ -1046,6 +1047,7 @@ mod tests {
                 mode: None,
                 score: "tempo 60\n4 beats: white 2700 @0.4 on wiz_0".into(),
                 targets: BTreeMap::new(),
+                until: None,
             }),
             ..LightShow::default()
         };

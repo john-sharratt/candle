@@ -23,6 +23,12 @@
 //! in seconds: the settings' day fade while the mode holds, their change
 //! fade when the mode changes or the look first takes the room, ten seconds
 //! when the day is said to be dull.
+//!
+//! **A look coming in is asked a step at a time** ([`Ramp`]): each step fades
+//! to where the room should be at the step's end, and is not asked while the
+//! one before is still fading, so the room never jumps and the look is whole
+//! on the instant its entry fires. The day it comes in from is the day as it
+//! was when it began to, and its cloud is not read meanwhile.
 
 use std::sync::Arc;
 
@@ -40,10 +46,13 @@ use super::light_show::{hand_back, unix_ms, Lit};
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
 use crate::house::looks::day::Sky;
+use crate::house::looks::ramp::Ramp;
 use crate::house::looks::schedule::{seed, Clock, Does, Entry};
 use crate::house::looks::settings::{Settings, Tuned};
 use crate::house::looks::sun::next_set;
-use crate::house::looks::{choose, draw, follows_schedule, load, score, Looks, Room};
+use crate::house::looks::{
+    choose, draw, follows_schedule, load, score, Drawn, Look, Looks, Room, Target,
+};
 use crate::house::rooms::house_room;
 use crate::house::Mode;
 use crate::sim::light_show::{is_look, is_scheduled, Fired, LightShow, LookOn, SCHEDULED};
@@ -90,10 +99,14 @@ pub fn moved(was: &LookOn, now: &LookOn) -> bool {
 
 /// Whether the look `now` is to be put on `show`, `stage` having the room at
 /// `at`: nothing or another look has it, or something a show left rides on
-/// the look, which would colour it until it is let go.
+/// the look, which would colour it until it is let go. Each step of a look
+/// coming in is one of its own, however little it moves, and so is the look
+/// whole.
 pub fn wanted(show: &LightShow, now: &LookOn, stage: Stage, at: f64) -> bool {
     stage != Stage::Look
-        || show.look.as_ref().is_none_or(|was| moved(was, now))
+        || show.look.as_ref().is_none_or(|was| {
+            moved(was, now) || was.until != now.until || was.name != now.name
+        })
         || show.playing.as_ref().is_some_and(|p| p.timeline.ridden(at))
 }
 
@@ -105,6 +118,22 @@ pub fn fade_for(was: Option<&LookOn>, now: &LookOn, stage: Stage, tuned: &Tuned)
         Some(w) if stage == Stage::Look && w.mode == now.mode => tuned.fade_day,
         _ => tuned.fade_change,
     }
+}
+
+/// Whether the look `was` goes on holding the room in `mode`: what follows it
+/// is the day or the schedule moving on.
+pub fn goes_on(was: Option<&LookOn>, stage: Stage, mode: Option<Mode>) -> bool {
+    stage == Stage::Look && was.is_some_and(|w| w.mode == mode)
+}
+
+/// When the step of `ramp` asked at `now` ends: the end of the one standing,
+/// `was`, while it goes on and is not over; otherwise the first at least
+/// `least` ms off.
+pub fn aim(ramp: &Ramp, was: Option<&LookOn>, now: f64, least: f64) -> f64 {
+    was.and_then(|w| w.until)
+        .map(|u| u as f64)
+        .filter(|u| *u > now && *u <= ramp.at)
+        .unwrap_or_else(|| ramp.step_end(now, least))
 }
 
 /// What to do about a scheduled script at `now`.
@@ -173,8 +202,12 @@ pub(super) struct Ctx {
     pub(super) settings: Settings,
     pub(super) tuned: Tuned,
     pub(super) mode: Option<Mode>,
+    /// The sky the day is drawn under: the one it was when a look coming in
+    /// began to.
     pub(super) sky: Sky,
     pub(super) fired: Option<Fired>,
+    /// The look coming in, if one is.
+    pub(super) ramp: Option<Ramp>,
 }
 
 impl Ctx {
@@ -192,6 +225,48 @@ struct Evaluated {
     said: Option<String>,
 }
 
+/// The look `ctx` calls for at `now`, drawn on the lights `reached` names;
+/// while one comes in and the mode shows it, the room as it should be at
+/// `aim` of its ramp, and that instant.
+fn drawn_at(
+    ctx: &Ctx,
+    reached: &[String],
+    now: f64,
+    aim: impl Fn(&Ramp) -> f64,
+) -> (Drawn, Option<u64>) {
+    let room = Room {
+        fixtures: &ctx.room.fixtures,
+        reached,
+    };
+    let drawn = |look: &Look, at: f64| {
+        let chosen = choose(ctx.mode, look.clone());
+        draw(&chosen, &ctx.looks, &ctx.tuned, &room, at, ctx.sky)
+    };
+    // A mode with a look of its own shows neither.
+    let shows = |r: &&Ramp| choose(ctx.mode, r.from.clone()) != choose(ctx.mode, r.to.clone());
+    let Some(ramp) = ctx.ramp.as_ref().filter(shows) else {
+        let (scheduled, _) = ctx.clock().look(&ctx.entries, &ctx.looks, now);
+        return (drawn(&scheduled, now), None);
+    };
+    let end = aim(ramp);
+    let from = drawn(&ramp.from, ramp.start);
+    let to = drawn(&ramp.to, ramp.at);
+    let targets = to
+        .targets
+        .into_iter()
+        .map(|(light, t)| {
+            let was = from.targets.get(&light).copied().unwrap_or(Target::OFF);
+            (light, ramp.target(was, t, end))
+        })
+        .collect();
+    let step = Drawn {
+        name: format!("{} into {}", from.name, to.name),
+        targets,
+        unreached: to.unreached,
+    };
+    (step, Some(end as u64))
+}
+
 impl Runtime {
     /// Everything world `hosted`'s look is drawn from at `now` — its
     /// schedule begun from the file if it has none — or `None` for a mind
@@ -207,18 +282,24 @@ impl Runtime {
         let room =
             house_room(&mind).map_err(|e| format!("The house's rooms cannot be read: {e}"))?;
         let entries = hosted.with_sim(|s| s.lights.schedule.get_or_insert_with(seed).clone());
-        let (mode, sky, settings, fired) = hosted.sim(|s| {
+        let (mode, settings, fired) = hosted.sim(|s| {
             (
                 s.house.lit_mode(),
-                Sky {
-                    cloud: s.lights.cloud.now(now as u64),
-                    brighter: s.lights.brighter_until.is_some_and(|u| (u as f64) > now),
-                },
                 s.lights.settings.clone(),
                 s.lights.fired.clone(),
             )
         });
         let tuned = settings.tuned(&looks);
+        let clock = Clock {
+            place: &looks.place,
+            night_at: tuned.night_at,
+        };
+        let ramp = clock.ramp(&entries, &looks, now);
+        let seen = ramp.as_ref().map_or(now, |r| r.start);
+        let sky = hosted.sim(|s| Sky {
+            cloud: s.lights.cloud.now(seen as u64),
+            brighter: s.lights.brighter_until.is_some_and(|u| (u as f64) > seen),
+        });
         Ok(Some(Ctx {
             looks,
             room,
@@ -228,25 +309,15 @@ impl Runtime {
             mode,
             sky,
             fired,
+            ramp,
         }))
     }
 
-    /// The look `ctx` calls for at `now`, drawn on the lights `lit` reaches.
-    fn evaluate(ctx: &Ctx, lit: &Lit, now: f64) -> Evaluated {
+    /// The look `ctx` calls for at `now`, drawn on the lights `lit` reaches:
+    /// while one comes in, the step that ends at `aim` of its ramp.
+    fn evaluate(ctx: &Ctx, lit: &Lit, now: f64, aim: impl Fn(&Ramp) -> f64) -> Evaluated {
         let reached: Vec<String> = lit.lights.iter().map(|p| p.light.name.clone()).collect();
-        let (scheduled, _) = ctx.clock().look(&ctx.entries, &ctx.looks, now);
-        let chosen = choose(ctx.mode, scheduled);
-        let drawn = draw(
-            &chosen,
-            &ctx.looks,
-            &ctx.tuned,
-            &Room {
-                fixtures: &ctx.room.fixtures,
-                reached: &reached,
-            },
-            now,
-            ctx.sky,
-        );
+        let (drawn, until) = drawn_at(ctx, &reached, now, aim);
         let mut missing = drawn.unreached.clone();
         missing.extend(ctx.room.unlit.iter().map(|s| format!("spot {s} (no bulb)")));
         let said = (!missing.is_empty()).then(|| {
@@ -261,6 +332,7 @@ impl Runtime {
                 mode: ctx.mode,
                 score: score(&drawn),
                 targets: drawn.targets,
+                until,
             },
             said,
         }
@@ -278,7 +350,7 @@ impl Runtime {
                 }
                 let t = &mut s.playing_mut().timeline;
                 t.clear_hands(now);
-                t.ask(now, &look.ask(Transition::Fade(fade)), lights)?;
+                look.put(t, now, Transition::Fade(fade), lights)?;
                 s.look = Some(look.clone());
                 Ok(true)
             },
@@ -380,7 +452,9 @@ impl Runtime {
                 return;
             }
         };
-        keep_cloud(hosted, &ctx.looks, now);
+        if ctx.ramp.is_none() {
+            keep_cloud(hosted, &ctx.looks, now);
+        }
         let lit = match self.placed(hosted) {
             Ok(l) => l,
             Err(why) => {
@@ -388,7 +462,15 @@ impl Runtime {
                 return;
             }
         };
-        let e = Self::evaluate(&ctx, &lit, now);
+        let was = hosted.sim(|s| s.lights.look.clone());
+        let on = was
+            .as_ref()
+            .filter(|_| goes_on(was.as_ref(), stage, ctx.mode));
+        let least = match on {
+            Some(_) => 0.0,
+            None => ctx.tuned.fade_change * 1_000.0,
+        };
+        let e = Self::evaluate(&ctx, &lit, now, |r| aim(r, on, now, least));
         let step = script_step(
             &ctx.clock(),
             &ctx.entries,
@@ -418,16 +500,23 @@ impl Runtime {
             ScriptStep::Keep if stage == Stage::Scheduled => return,
             ScriptStep::Keep => {}
         }
-        let (kept, wanted) = hosted.sim(|s| {
+        let (wanted, fading) = hosted.sim(|s| {
+            let p = s.lights.playing.as_ref();
             (
-                s.lights.look.clone(),
                 wanted(&s.lights, &e.look, stage, now),
+                p.is_some_and(|p| p.timeline.handing_over(now)),
             )
         });
-        if !wanted {
+        // A step begun while the room is still being handed to the look
+        // before it would jump to that look.
+        let step_waits = on.is_some() && e.look.until.is_some() && fading;
+        if !wanted || step_waits {
             return;
         }
-        let fade = fade_for(kept.as_ref(), &e.look, stage, &ctx.tuned);
+        let fade = match (on, e.look.until) {
+            (Some(_), Some(until)) => (until as f64 - now) / 1_000.0,
+            _ => fade_for(was.as_ref(), &e.look, stage, &ctx.tuned),
+        };
         let name = e.look.name.clone();
         let (ok, line) = self.put_look(hosted, e.look, fade).await;
         let said = e.said.unwrap_or_default();
@@ -497,7 +586,7 @@ impl Runtime {
             },
             ..ctx
         };
-        let e = Self::evaluate(&ctx, &lit, now);
+        let e = Self::evaluate(&ctx, &lit, now, |r| r.step_end(now, SAID_FADE * 1_000.0));
         let name = e.look.name.clone();
         let (ok, line) = self.put_look(hosted, e.look, SAID_FADE).await;
         let mut out = format!("{first} The room is in the {name} look. {line}");
@@ -512,13 +601,15 @@ impl Runtime {
 mod tests {
     use std::collections::BTreeMap;
 
+    use effector_bridge::show::conductor::{Conductor, Drawings};
     use effector_bridge::show::light::Light;
+    use effector_bridge::show::render::Cell;
     use effector_bridge::show::timeline::Piece;
     use serde_json::json;
 
     use super::*;
+    use crate::house::looks::draw::tests::{fixtures, reached};
     use crate::house::looks::schedule::tests::{darwin, looks};
-    use crate::house::looks::Target;
 
     fn room() -> Vec<Light> {
         vec![Light {
@@ -545,7 +636,225 @@ mod tests {
                     level,
                 },
             )]),
+            until: None,
         }
+    }
+
+    /// A house whose day keeps the kitchen lit and whose evening comes in
+    /// over the hour before 19:00, drawn in `mode` at `now`.
+    fn coming(mode: Option<Mode>, now: f64) -> Ctx {
+        let mut looks = looks();
+        looks.day.keep = BTreeMap::from([(
+            "kitchen".to_string(),
+            Target {
+                kelvin: 4000,
+                level: 20,
+            },
+        )]);
+        // The sun in the window under a clear sky: the day's fill is out.
+        looks.day.windows = vec![270.0];
+        let entry = |v: serde_json::Value| Entry::from_args(v.as_object().unwrap(), &looks);
+        let entries = vec![
+            entry(json!({"id": "day", "at": "06:00", "look": "day"})).unwrap(),
+            entry(json!({"id": "evening", "at": "19:00", "look": "evening", "over": 60})).unwrap(),
+        ];
+        let settings = Settings::default();
+        let tuned = settings.tuned(&looks);
+        let ramp = Clock {
+            place: &looks.place,
+            night_at: tuned.night_at,
+        }
+        .ramp(&entries, &looks, now);
+        Ctx {
+            room: PlanRoom {
+                fixtures: fixtures(),
+                ..PlanRoom::default()
+            },
+            looks,
+            entries,
+            settings,
+            tuned,
+            mode,
+            sky: Sky {
+                cloud: Some(0.0),
+                brighter: false,
+            },
+            fired: None,
+            ramp,
+        }
+    }
+
+    /// The whites of the desk, the table and the kitchen in `d`.
+    fn whites(d: &Drawn) -> [(u16, u8); 3] {
+        ["wiz_5", "wiz_4", "wiz_12"].map(|l| (d.targets[l].kelvin, d.targets[l].level))
+    }
+
+    /// **The evening comes in over its hour**: the day until it begins, every
+    /// evening light on from then, halfway at the half hour, whole at the
+    /// firing and the same after it; the day's own light goes evenly to its
+    /// evening.
+    #[test]
+    fn the_evening_comes_in_over_its_hour() {
+        let at = |h, m| {
+            let now = darwin(0, h, m);
+            drawn_at(&coming(None, now), &reached(), now, |r| {
+                aim(r, None, now, 0.0)
+            })
+        };
+        let (day, until) = at(17, 59);
+        assert_eq!((day.name.as_str(), until), ("day", None));
+        assert_eq!(day.targets["wiz_5"].level, 0);
+        assert_eq!(day.targets["wiz_12"].level, 20);
+        let (first, until) = at(18, 0);
+        assert_eq!(first.name, "day into evening");
+        assert_eq!(until, Some(darwin(0, 18, 1) as u64));
+        assert_eq!(whites(&first), [(4000, 10), (2700, 11), (4000, 20)]);
+        let (half, until) = at(18, 29);
+        assert_eq!(until, Some(darwin(0, 18, 30) as u64));
+        assert_eq!(whites(&half), [(4000, 23), (2700, 30), (4000, 15)]);
+        let (last, until) = at(18, 59);
+        assert_eq!(until, Some(darwin(0, 19, 0) as u64));
+        let (evening, over) = at(19, 0);
+        assert_eq!((evening.name.as_str(), over), ("evening", None));
+        assert_eq!(whites(&evening), [(4000, 35), (2700, 50), (2700, 0)]);
+        assert_eq!(last.targets, evening.targets, "whole as it fires");
+        assert_eq!(at(20, 0).0.targets, evening.targets);
+    }
+
+    /// **A mode with a look of its own keeps it while one comes in**; one that
+    /// follows the schedule has its own touch on both.
+    #[test]
+    fn a_mode_keeps_its_look_while_one_comes_in() {
+        let now = darwin(0, 18, 30);
+        let of = |mode| {
+            drawn_at(&coming(Some(mode), now), &reached(), now, |r| {
+                aim(r, None, now, 0.0)
+            })
+        };
+        for (mode, name) in [
+            (Mode::Away, "off"),
+            (Mode::Asleep, "night"),
+            (Mode::Party, "evening"),
+        ] {
+            let (d, until) = of(mode);
+            assert_eq!((d.name.as_str(), until), (name, None));
+        }
+        let (d, until) = of(Mode::Watching);
+        assert_eq!(d.name, "watching day into watching evening");
+        assert!(until.is_some());
+        assert!(d.targets["wiz_5"].level <= 15, "no brighter than watching");
+    }
+
+    /// The room's first light on `show` at `t`: its white and its percent.
+    fn shown(show: &LightShow, t: f64) -> (f64, f64) {
+        let timeline = &show.playing.as_ref().unwrap().timeline;
+        let drawn = Conductor::draw(timeline, &room(), &mut Drawings::default()).unwrap();
+        match drawn.frame(t).unwrap().cells[0] {
+            Cell::White { kelvin, level } => (kelvin, (level * 1e8).round() / 1e6),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Keep a look coming in from nothing to 60% over the hour from 0 on
+    /// `show`, as the keeping does, every two seconds from `from` to `to`.
+    fn keep(show: &mut LightShow, from: f64, to: f64) {
+        let ramp = Ramp {
+            from: Look::Day,
+            to: Look::named("evening"),
+            start: 0.0,
+            at: 3_600_000.0,
+        };
+        let mut now = from;
+        while now < to {
+            let was = show.look.clone();
+            let end = aim(&ramp, was.as_ref(), now, 0.0);
+            let whole = now >= ramp.at;
+            let level = ramp.target(Target::OFF, Target::new(2700.0, 0.6), end).level;
+            let mut next = look(if whole { "evening" } else { "coming" }, None, level);
+            next.until = (!whole).then_some(end as u64);
+            let t = &mut show.playing_mut().timeline;
+            let waits = next.until.is_some() && t.handing_over(now);
+            if wanted(show, &next, Stage::Look, now) && !waits {
+                let fade = if whole { 60.0 } else { (end - now) / 1_000.0 };
+                let t = &mut show.playing_mut().timeline;
+                next.put(t, now, Transition::Fade(fade), &room()).unwrap();
+                t.prune(now);
+                show.look = Some(next);
+            }
+            now += 2_000.0;
+        }
+    }
+
+    /// A room dark under the day's look.
+    fn dark() -> LightShow {
+        let mut s = LightShow::default();
+        let day = look("day", None, 0);
+        let t = &mut s.playing_mut().timeline;
+        day.put(t, -100_000.0, Transition::Cut, &room()).unwrap();
+        s.look = Some(day);
+        s
+    }
+
+    /// **The room rises without a jump and is whole at the firing**, its
+    /// steps joined, a light's brightness never falling nor moving two points
+    /// in two seconds once it is on.
+    #[test]
+    fn the_steps_join() {
+        let mut s = dark();
+        let mut before = 0.0;
+        for n in 0..1_860 {
+            let now = 700.0 + f64::from(n) * 2_000.0;
+            keep(&mut s, now, now + 1.0);
+            let (_, level) = shown(&s, now + 1_999.0);
+            assert!(level >= before - 1e-9, "{now}: {before} to {level}");
+            if now > 62_000.0 {
+                assert!(level - before < 2.0, "{now}: {before} to {level}");
+            }
+            before = level;
+        }
+        assert_eq!(before, 60.0);
+        let mut s = dark();
+        keep(&mut s, 700.0, 1_800_000.0);
+        assert_eq!(shown(&s, 1_800_000.0), (2700.0, 35.0), "halfway");
+        keep(&mut s, 1_800_700.0, 3_600_000.0);
+        assert_eq!(shown(&s, 3_600_000.0), (2700.0, 60.0), "whole at the firing");
+    }
+
+    /// **A restart in the middle goes on from where the room should be**: no
+    /// keeping for ten minutes, and within a minute after it the room is where
+    /// the hour has it.
+    #[test]
+    fn a_restart_goes_on() {
+        let mut s = dark();
+        keep(&mut s, 700.0, 1_200_000.0);
+        let json = serde_json::to_string(&s).unwrap();
+        let mut s: LightShow = serde_json::from_str(&json).unwrap();
+        let held = shown(&s, 1_799_000.0).1;
+        assert_eq!(held, 27.0, "held where the last step left it");
+        keep(&mut s, 1_800_700.0, 1_860_000.0);
+        assert!(shown(&s, 1_800_800.0).1 - held < 1.0, "no jump");
+        assert_eq!(shown(&s, 1_860_000.0).1, 36.0);
+    }
+
+    /// **A step stands until its end**: the one asked is the one the next
+    /// look aims at, and a change of mode aims past its own fade.
+    #[test]
+    fn a_step_stands_until_its_end() {
+        let ramp = Ramp {
+            from: Look::Day,
+            to: Look::named("evening"),
+            start: 0.0,
+            at: 3_600_000.0,
+        };
+        let mut was = look("coming", None, 20);
+        was.until = Some(120_000);
+        assert_eq!(aim(&ramp, Some(&was), 59_000.0, 0.0), 120_000.0);
+        assert_eq!(aim(&ramp, Some(&was), 120_000.0, 0.0), 180_000.0);
+        assert_eq!(aim(&ramp, None, 59_000.0, 4_000.0), 120_000.0);
+        assert!(goes_on(Some(&was), Stage::Look, None));
+        assert!(!goes_on(Some(&was), Stage::Look, Some(Mode::Watching)));
+        assert!(!goes_on(Some(&was), Stage::Show, None));
+        assert!(!goes_on(None, Stage::Look, None));
     }
 
     fn tuned() -> Tuned {

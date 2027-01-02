@@ -10,6 +10,7 @@
 //! | `at` | `HH:MM`; `sunrise` or `sunset`, `+N` or `-N` minutes from it; or `night`, the house's bedtime |
 //! | `days` | `every`, `weekdays`, `weekends`, or days by name: `mon,wed,fri` |
 //! | `look` | a look from then on: one `looks.yaml` writes, `day` or `off` |
+//! | `over` | with a look: the minutes before then it comes in over ([`super::ramp`]) |
 //! | `script` + `minutes` | a library script played for that long, the look in force after |
 //!
 //! The look in force is the latest look entry fired before now, over the
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::draw::Look;
+use super::ramp::Ramp;
 use super::sun::rise_and_set;
 use super::table::{hhmm, minute_of, Looks, Place};
 
@@ -33,6 +35,8 @@ use super::table::{hhmm, minute_of, Looks, Place};
 pub const MAX_OFFSET: i32 = 720;
 /// The longest a scheduled script plays.
 pub const MAX_MINUTES: u32 = 480;
+/// The longest a look comes in over, in minutes.
+pub const MAX_OVER: u32 = 180;
 
 /// When an entry fires in its day.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,8 +216,12 @@ impl<'de> Deserialize<'de> for Days {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "does", rename_all = "snake_case")]
 pub enum Does {
-    /// The look from then on.
-    Look { look: String },
+    /// The look from then on, come in over the `over` minutes before.
+    Look {
+        look: String,
+        #[serde(default)]
+        over: u32,
+    },
     /// A library script for `minutes`, then the look in force.
     Script { script: String, minutes: u32 },
 }
@@ -271,7 +279,20 @@ impl Entry {
                         looks.names().join(", ")
                     ));
                 }
-                Does::Look { look }
+                let over = match text(args, "over") {
+                    None => 0,
+                    Some(m) => m
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|m| *m <= MAX_OVER)
+                        .ok_or_else(|| {
+                            format!("`{m}` is no time to come in over: 0 to {MAX_OVER} minutes")
+                        })?,
+                };
+                Does::Look { look, over }
+            }
+            (None, Some(_)) if args.get("over").is_some_and(|v| !v.is_null()) => {
+                return Err("`over` is how long a look comes in: a script has none.".into())
             }
             (None, Some(script)) => {
                 let e = named(&script).ok_or_else(|| {
@@ -301,7 +322,10 @@ impl Entry {
             d => format!("on {d}"),
         };
         let does = match &self.does {
-            Does::Look { look } => format!("the {look} look"),
+            Does::Look { look, over: 0 } => format!("the {look} look"),
+            Does::Look { look, over } => {
+                format!("the {look} look, coming in over the {over} minutes before")
+            }
             Does::Script { script, minutes } => {
                 format!("the {script} script for {minutes} minutes")
             }
@@ -311,18 +335,22 @@ impl Entry {
 }
 
 /// The schedule a world begins with: today's lights, from the file — the
-/// day at sunrise, the evening at sunset, the night at the house's bedtime.
+/// day at sunrise, the evening whole at sunset and coming in over the hour
+/// before, the night at the house's bedtime.
 pub fn seed() -> Vec<Entry> {
-    let look = |id: &str, at: At| Entry {
+    let look = |id: &str, at: At, over: u32| Entry {
         id: id.into(),
         at,
         days: Days::Every,
-        does: Does::Look { look: id.into() },
+        does: Does::Look {
+            look: id.into(),
+            over,
+        },
     };
     vec![
-        look("day", At::Sunrise(0)),
-        look("evening", At::Sunset(0)),
-        look("night", At::Night),
+        look("day", At::Sunrise(0), 0),
+        look("evening", At::Sunset(0), 60),
+        look("night", At::Night, 0),
     ]
 }
 
@@ -331,6 +359,17 @@ pub fn seed() -> Vec<Entry> {
 pub struct Fire<'a> {
     pub at: f64,
     pub entry: &'a Entry,
+}
+
+impl Fire<'_> {
+    /// When what it does begins to show: for a look coming in, its minutes
+    /// before.
+    pub fn begins(&self) -> f64 {
+        match self.entry.does {
+            Does::Look { over, .. } => self.at - f64::from(over) * 60_000.0,
+            Does::Script { .. } => self.at,
+        }
+    }
 }
 
 /// Where the schedule is read: the house, and its bedtime.
@@ -409,7 +448,34 @@ impl Clock<'_> {
     ) -> Option<Fire<'a>> {
         self.fires(entries, now, -7, 0)
             .into_iter()
-            .rfind(|f| f.at <= now && matches!(&f.entry.does, Does::Look { look } if knows(look)))
+            .rfind(
+                |f| f.at <= now && matches!(&f.entry.does, Does::Look { look, .. } if knows(look)),
+            )
+    }
+
+    /// The look coming in at `now`, of the looks `looks` can show: the next
+    /// to fire whose minutes before have begun. None where another look fired
+    /// since they did: a look somebody set meanwhile holds until the firing.
+    pub fn ramp(&self, entries: &[Entry], looks: &Looks, now: f64) -> Option<Ramp> {
+        let coming = self.fires(entries, now, 0, 1).into_iter().find(|f| {
+            f.at > now
+                && f.begins() <= now
+                && matches!(&f.entry.does, Does::Look { look, .. } if looks.knows(look))
+        })?;
+        let Does::Look { look, .. } = &coming.entry.does else {
+            return None;
+        };
+        let (from, fired) = self.look(entries, looks, now);
+        let start = coming.begins();
+        if fired.is_some_and(|f| f.at > start) {
+            return None;
+        }
+        Some(Ramp {
+            from,
+            to: Look::named(look),
+            start,
+            at: coming.at,
+        })
     }
 
     /// The look the schedule has in force at `now` among the ones `looks`
@@ -422,7 +488,7 @@ impl Clock<'_> {
     ) -> (Look, Option<Fire<'a>>) {
         match self.in_force(entries, now, |n| looks.knows(n)) {
             Some(f) => match &f.entry.does {
-                Does::Look { look } => (Look::named(look), Some(f)),
+                Does::Look { look, .. } => (Look::named(look), Some(f)),
                 Does::Script { .. } => (Look::Off, None),
             },
             None => (Look::Off, None),
@@ -544,7 +610,8 @@ pub mod tests {
                 at: At::Clock(1200),
                 days: Days::Weekdays,
                 does: Does::Look {
-                    look: "reading".into()
+                    look: "reading".into(),
+                    over: 0
                 }
             }
         );
@@ -600,12 +667,127 @@ pub mod tests {
         assert_eq!(
             json,
             json!([
-                {"id": "day", "at": "sunrise", "days": "every", "does": "look", "look": "day"},
-                {"id": "evening", "at": "sunset", "days": "every", "does": "look", "look": "evening"},
-                {"id": "night", "at": "night", "days": "every", "does": "look", "look": "night"}
+                {"id": "day", "at": "sunrise", "days": "every", "does": "look", "look": "day", "over": 0},
+                {"id": "evening", "at": "sunset", "days": "every", "does": "look", "look": "evening", "over": 60},
+                {"id": "night", "at": "night", "days": "every", "does": "look", "look": "night", "over": 0}
             ])
         );
         assert_eq!(serde_json::from_value::<Vec<Entry>>(json).unwrap(), seed());
+        let none_said = json!({"id": "night", "at": "night", "days": "every", "does": "look", "look": "night"});
+        assert_eq!(
+            serde_json::from_value::<Entry>(none_said).unwrap(),
+            seed()[2]
+        );
+    }
+
+    /// **A look comes in over the minutes before it fires**: from the look in
+    /// force, beginning an hour before the day's own sunset, whole at it, and
+    /// gone from the ramp after it.
+    #[test]
+    fn a_look_comes_in_before_it_fires() {
+        let l = looks();
+        let clock = Clock {
+            place: &l.place,
+            night_at: l.night_at,
+        };
+        let entries = seed();
+        for day in [0, 90, 180] {
+            let set = clock
+                .fires(&entries, darwin(day, 12, 0), 0, 0)
+                .into_iter()
+                .find(|f| f.entry.id == "evening")
+                .unwrap()
+                .at;
+            let start = set - 3_600_000.0;
+            assert_eq!(clock.ramp(&entries, &l, start - 1.0), None);
+            let ramp = Ramp {
+                from: Look::Day,
+                to: Look::named("evening"),
+                start,
+                at: set,
+            };
+            for now in [start, start + 1_800_000.0, set - 1.0] {
+                assert_eq!(clock.ramp(&entries, &l, now).as_ref(), Some(&ramp));
+            }
+            assert_eq!(clock.ramp(&entries, &l, set), None);
+            assert_eq!(clock.look(&entries, &l, set).0, Look::named("evening"));
+        }
+    }
+
+    /// **A look somebody sets while another comes in holds until it fires.**
+    #[test]
+    fn a_look_set_meanwhile_holds() {
+        let l = looks();
+        let clock = Clock {
+            place: &l.place,
+            night_at: l.night_at,
+        };
+        let mut entries = vec![
+            Entry::from_args(
+                &args(json!({"id": "day", "at": "06:00", "look": "day"})),
+                &l,
+            )
+            .unwrap(),
+            Entry::from_args(
+                &args(json!({"id": "evening", "at": "19:00", "look": "evening", "over": 60})),
+                &l,
+            )
+            .unwrap(),
+        ];
+        let now = darwin(0, 18, 31);
+        assert!(clock.ramp(&entries, &l, now).is_some());
+        entries.push(
+            Entry::from_args(
+                &args(json!({"id": "book", "at": "18:30", "look": "reading"})),
+                &l,
+            )
+            .unwrap(),
+        );
+        assert_eq!(clock.ramp(&entries, &l, now), None);
+        assert_eq!(clock.look(&entries, &l, now).0, Look::named("reading"));
+        let fired = clock.look(&entries, &l, darwin(0, 19, 0)).0;
+        assert_eq!(fired, Look::named("evening"));
+    }
+
+    /// **A look that fires after midnight comes in before it.**
+    #[test]
+    fn a_look_comes_in_across_midnight() {
+        let l = looks();
+        let clock = Clock {
+            place: &l.place,
+            night_at: 15,
+        };
+        let entries = vec![Entry::from_args(
+            &args(json!({"id": "night", "at": "night", "look": "night", "over": "30"})),
+            &l,
+        )
+        .unwrap()];
+        let r = clock.ramp(&entries, &l, darwin(0, 23, 50)).unwrap();
+        assert_eq!((r.start, r.at), (darwin(0, 23, 45), darwin(1, 0, 15)));
+    }
+
+    /// **How long a look comes in over is said and checked.**
+    #[test]
+    fn over_is_checked() {
+        let l = looks();
+        let of = |v: Value| Entry::from_args(&args(v), &l);
+        assert_eq!(
+            of(json!({"id": "evening", "at": "sunset", "look": "evening", "over": 60})).unwrap(),
+            seed()[1]
+        );
+        assert_eq!(
+            seed()[1].line(),
+            "`evening`: at sunset, every day — the evening look, coming in over the 60 minutes \
+             before"
+        );
+        assert_eq!(
+            of(json!({"id": "x", "at": "sunset", "look": "evening", "over": 181})),
+            Err("`181` is no time to come in over: 0 to 180 minutes".into())
+        );
+        assert_eq!(
+            of(json!({"id": "x", "at": "20:00", "script": "glow", "minutes": 5, "over": 5})),
+            Err("`over` is how long a look comes in: a script has none.".into())
+        );
     }
 
     /// **The first schedule is today's lights**: the day while the sun is
@@ -730,6 +912,7 @@ pub mod tests {
             days: Days::Every,
             does: Does::Look {
                 look: "gone".into(),
+                over: 0,
             },
         });
         let f = clock

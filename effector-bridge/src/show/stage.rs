@@ -83,6 +83,31 @@ struct Told {
     unanswered: u32,
     /// Whether it has said it shows this, and has not been gone since.
     shown: bool,
+    /// Whether it was set by hand since it showed this.
+    by_hand: bool,
+}
+
+/// How far a white moves, in kelvin, before a light under a cue that yields
+/// to hands is told: one told all the time is never at rest, and only a light
+/// at rest is asked what it shows, which is how a hand on it is known.
+const SLIGHT: u16 = 50;
+
+/// Whether `a` and `b` are one white but for a slight difference in
+/// temperature.
+fn alike(a: Pilot, b: Pilot) -> bool {
+    match (a, b) {
+        (
+            Pilot::White {
+                kelvin: ka,
+                dimming: da,
+            },
+            Pilot::White {
+                kelvin: kb,
+                dimming: db,
+            },
+        ) => da == db && ka.abs_diff(kb) < SLIGHT,
+        _ => a == b,
+    }
 }
 
 impl Told {
@@ -94,6 +119,7 @@ impl Told {
             asked: None,
             unanswered: 0,
             shown: false,
+            by_hand: false,
         }
     }
 
@@ -107,6 +133,7 @@ impl Told {
         self.unanswered += 1;
         if self.gone() {
             self.shown = false;
+            self.by_hand = false;
         }
         true
     }
@@ -132,11 +159,22 @@ impl Told {
         if self.pilot.shows(r) {
             self.shown = true;
         }
+        self.by_hand = self.shown && !self.pilot.shows(r);
         !self.shown
     }
 
-    /// Whether it is to be told again at `now`, counting it told.
+    /// Whether `p` is no change to it: what it was told, or — under a cue
+    /// that yields to hands — as good as that, or a light set by hand.
+    fn stays(&self, p: Pilot, yields: bool) -> bool {
+        self.pilot == p || (yields && (self.by_hand || alike(self.pilot, p)))
+    }
+
+    /// Whether it is to be told again at `now`, counting it told. One set by
+    /// hand is not.
     fn due(&mut self, now: Instant) -> bool {
+        if self.by_hand {
+            return false;
+        }
         let due = SETTLED
             .get(self.again)
             .is_some_and(|after| now.duration_since(self.at) >= *after);
@@ -546,7 +584,7 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
     loop {
         let t = now_ms();
         let heard = wire.heard();
-        let (frame, done, bulbs, rgb_only, before, key) = {
+        let (frame, yields, done, bulbs, rgb_only, before, key) = {
             let mut guard = lock(live);
             let Some(l) = guard.as_mut().filter(|l| l.generation == generation) else {
                 return Ok(Played {
@@ -565,6 +603,7 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
             watch(&mut wire, l, &mut last, &heard);
             (
                 l.conductor.frame(t),
+                l.timeline.yields(t),
                 l.timeline.done(t),
                 l.bulbs.clone(),
                 l.rgb_only.clone(),
@@ -589,9 +628,9 @@ fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Pl
                 let p = fitted(p, rgb_only[i]);
                 let now = Instant::now();
                 match &mut last[i] {
-                    Some(told) if told.pilot == p && !keyed => {
+                    Some(told) if told.stays(p, yields) && !keyed => {
                         if told.due(now) {
-                            wire.send(*to, p);
+                            wire.send(*to, told.pilot);
                         }
                     }
                     told => {
@@ -840,6 +879,80 @@ mod tests {
         sims[0].await_kelvin(2700);
         thread::sleep(WATCH + SETTLED[1]);
         assert_eq!(sims[0].light().kelvin, Some(2700), "left as set by hand");
+        s.hand_back();
+    }
+
+    /// **A light set by hand is no cue's to change while the cue yields**, and
+    /// the next one's that does not; one not touched is changed when its
+    /// brightness moves, or its white by what an eye sees.
+    #[test]
+    fn a_light_set_by_hand_stays_while_the_cue_yields() {
+        let start = Instant::now();
+        let white = |kelvin, dimming| Pilot::White { kelvin, dimming };
+        let reading = |dimming| Reading {
+            on: true,
+            kelvin: Some(2700),
+            dimming: Some(dimming),
+            ..Reading::default()
+        };
+        let mut told = Told::new(WARM, start);
+        assert!(told.stays(WARM, false) && told.stays(white(2740, 80), true));
+        assert!(!told.stays(white(2740, 80), false));
+        assert!(!told.stays(white(2750, 80), true) && !told.stays(white(2700, 81), true));
+        assert!(told.ask(start + WATCH));
+        assert!(!told.astray(&reading(80)));
+        assert!(!told.stays(white(2700, 81), true), "nobody touched it");
+        assert!(!told.astray(&reading(30)));
+        assert!(told.stays(white(2700, 81), true), "set by hand");
+        assert!(!told.stays(white(2700, 81), false), "the next cue's");
+        assert!(!told.due(start + SETTLED[1]), "not told over the hand");
+        for n in 0..=GONE {
+            told.ask(start + WATCH * (n + 2));
+        }
+        assert!(told.gone() && !told.stays(white(2700, 81), true));
+    }
+
+    /// **A look coming in leaves a bulb set by hand alone and goes on with
+    /// its neighbour**; the look that follows has them both.
+    #[test]
+    fn a_look_coming_in_leaves_a_hand_be() {
+        let (sims, placed, key) = bulbs(2, 0);
+        let ls = lights(&placed);
+        let mut t = Timeline::default();
+        let look = |name: &str, level: f64, fade: Transition| {
+            let score = format!("tempo 60\n4 beats: white 2700 @{level}");
+            ask(name, &score, When::Now, true, fade)
+        };
+        let from = now_ms();
+        t.ask(from, &look("from", 0.2, Transition::Cut), &ls)
+            .unwrap();
+        t.ask(
+            from + 1.0,
+            &look("coming", 0.26, Transition::Fade(24.0)),
+            &ls,
+        )
+        .unwrap();
+        t.yield_to_hands(from + 1.0);
+        let s = Stage::default();
+        let mut first = show(1, placed.clone(), t.clone());
+        first.before = Some(Before::new());
+        s.take_on(first, Key::Given(Some(key)), at(&placed), none)
+            .unwrap();
+        // At rest between two steps of its fade, and heard to be.
+        thread::sleep(Duration::from_millis(5_000));
+        let mut hand = Wire::open(Some(key)).unwrap();
+        hand.send(at(&placed)[0], Pilot::Off);
+        wait_for("off by hand", || !sims[0].light().on);
+        thread::sleep(Duration::from_secs(9));
+        assert!(!sims[0].light().on, "left off");
+        assert!(sims[1].light().dimming > 22, "its neighbour goes on");
+        t.ask(now_ms(), &look("whole", 0.6, Transition::Cut), &ls)
+            .unwrap();
+        s.take_on(show(2, placed.clone(), t), Key::Kept, at(&placed), none)
+            .unwrap();
+        wait_for("the look on both", || {
+            sims.iter().all(|b| b.light().on && b.light().dimming == 60)
+        });
         s.hand_back();
     }
 

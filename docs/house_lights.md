@@ -211,7 +211,8 @@ with the world.
 
 ### 4.3 Evening and night
 
-- **Evening** starts at the sun's setting and runs to the night's hour: pools rather than a wash —
+- **Evening** is whole at the sun's setting, having come in over the hour before it (§4.8, decided
+  2027-01-02), and runs to the night's hour: pools rather than a wash —
   the table (spot 4), the walkway to the pillar (8), the desks (5–7) low — and nothing aimed into a
   seat. **No light that falls on a face is warmer than neutral**: at 2700 K, beside the screens and
   the last of the daylight, the desk spots put a red tint on John's face (2026-11-30), so the
@@ -255,7 +256,7 @@ time of day:
 |---|---|
 | away | off |
 | asleep | night |
-| home | the schedule's (§4.7): first day → evening (at sunset) → night (at bedtime) |
+| home | the schedule's (§4.7): first day → evening (over the hour before sunset, whole at it) → night (at bedtime) |
 | listening | the schedule's, a step warmer and lower |
 | watching | the schedule's, dimmed round the screen (§4.4) |
 | party | the show (§5–§6); its look when the decks are idle is the evening |
@@ -303,6 +304,7 @@ the lights terminal — no file to edit, no deploy. It is world state with the r
 | `at` | `HH:MM`; `sunrise` or `sunset`, `+N` or `-N` minutes from it (up to 12 hours); or `night`, the house's bedtime |
 | `days` | `every` (the default), `weekdays`, `weekends`, or days by name: `mon,wed,fri` |
 | `look` | the look from then on: `day`, `off`, or one `looks.yaml` writes |
+| `over` | with a look: the minutes before `at` it comes in over, whole at `at` (§4.8): 0 (the default) to 180 |
 | `script` + `minutes` | a library script played for 1–480 minutes, the look in force after |
 
 Times are the house's own clock (`place.tz`), summer time and all; a minute a clock change skips is
@@ -325,7 +327,8 @@ until the mode changes. Watching takes the schedule's look dimmed round the scre
 scheduled script neither begins nor plays on in any of the four.
 
 **The first schedule is today's lights.** A world with no schedule is given one from the file when
-its look is first kept — `day` at `sunrise`, `evening` at `sunset`, `night` at `night` — and it
+its look is first kept — `day` at `sunrise`, `evening` at `sunset` over 60 minutes, `night` at
+`night` — and it
 is the world's from then on. The look the hour calls for is the schedule's alone: there is no
 second, hard-coded day for home.
 
@@ -346,13 +349,39 @@ A face is still never warmer than 4000 K, whatever the warmth.
 
 | Verb | |
 |---|---|
-| `lights_schedule` | the entries, each with its time today; the look in force and the entry that set it; the script playing and until when; what fires next; whether the mode follows the schedule |
-| `lights_schedule_set {id, at, days?, look \| script + minutes}` | add an entry, or replace the one with its id; refused whole, naming the fault |
+| `lights_schedule` | the entries, each with its time today; the look in force and the entry that set it; the look coming in, since when and whole when; the script playing and until when; what fires next; whether the mode follows the schedule |
+| `lights_schedule_set {id, at, days?, look + over? \| script + minutes}` | add an entry, or replace the one with its id; refused whole, naming the fault |
 | `lights_schedule_remove {id}` | take one out; an id not there is refused, naming the ids there are |
 | `lights_settings {brightness?, warmth?, fade_day?, fade_change?, night_at?}` | given nothing, list them, the world's and the file's; given any, set them (`default` puts one back to the file's), refused whole when one is wrong |
 
 Each change is written to the world and says what it changed; the look's keeping takes it up at
 its next tick, within two seconds.
+
+### 4.8 A look coming in
+
+**Status: built (2027-01-02)** — `npcd/src/house/looks/ramp.rs`, kept by
+`npcd/src/authority/looks.rs`.
+
+Decided 2027-01-02: the evening does not wait for the sun to be down and then come on. It begins an
+hour before the sunset, rises evenly, and is at its full level as the sun sets. Any entry that sets
+a look can come in so, over its `over` minutes.
+
+- **Each light goes evenly** from its white in the look in force to its white in the entry's, both
+  tuned by the settings and the mode. A light off in one of them is lit all the way between in the
+  other's white, from the faintest a bulb glows (10%), so every evening light comes on together at
+  the start, at that faintest. The day it comes from is the day as the sun and the sky had it when
+  it began, and the cloud is not read meanwhile.
+- **Where it stands is the clock's alone**, so a restart, or a show that had the room, goes on from
+  where it should be, faded to within a minute.
+- **It is asked a minute at a time**: each step is the room as it should be at the step's end, faded
+  to until then, and is asked only once the one before has faded in. The steps join, and the last
+  ends at the firing. The look is then put up under its own name.
+- **A person comes first.** A look entry that fires after the coming in began holds until the one
+  coming in fires. Away, asleep and a party keep their own looks; a show has the room until it ends.
+  **A light set by hand is left as it was set until the firing**, as the day look would have left
+  it: a step's cue `yields` (`effector_bridge::show::timeline`), and the stage changes no light it
+  has found set by hand while one plays. At the firing the evening has every light, those too. A
+  hand within about two seconds of a light's last change can go unseen, and is overdrawn.
 
 ## 5. The decks, linked
 
@@ -807,6 +836,7 @@ npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn 
   day.rs                  the day's fill
   schedule.rs             the world's schedule: entries, their instants on the house's clock,
                           the look in force, the script playing, what fires next (§4.7)
+  ramp.rs                 a look coming in over the minutes before its entry fires (§4.8)
   settings.rs             the world's settings over the file's defaults (§4.7)
   draw.rs                 the mode's look over the schedule's, tuned, drawn on the room, as a score
 npcd/src/authority/cloud.rs the cloud read, off the lights' keeping (built)

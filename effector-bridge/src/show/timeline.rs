@@ -60,6 +60,10 @@ pub struct Cue {
     pub start: f64,
     pub repeat: bool,
     pub transition: Transition,
+    /// Whether a light set by hand while it plays is left as it was set,
+    /// though the cue moves on.
+    #[serde(default)]
+    pub yields: bool,
 }
 
 impl Cue {
@@ -191,8 +195,30 @@ impl Timeline {
             start,
             repeat: ask.repeat,
             transition: ask.transition,
+            yields: false,
         });
         Ok(())
+    }
+
+    /// The cue playing at `t` leaves a light set by hand as it was set.
+    pub fn yield_to_hands(&mut self, t: f64) {
+        if let Some(i) = self.current(t) {
+            self.cues[i].yields = true;
+        }
+    }
+
+    /// Whether the cue playing at `t` leaves a light set by hand as it was.
+    pub fn yields(&self, t: f64) -> bool {
+        self.current(t).is_some_and(|i| self.cues[i].yields)
+    }
+
+    /// Whether the cue playing at `t` is still being handed to.
+    pub fn handing_over(&self, t: f64) -> bool {
+        self.current(t).is_some_and(|i| {
+            let cue = &self.cues[i];
+            let before = i.checked_sub(1).map(|b| &self.cues[b]);
+            (t - cue.start) / cue.ms_a_beat(before) < cue.transition.beats()
+        })
     }
 
     /// Take the cue playing at `t` off.
@@ -212,6 +238,7 @@ impl Timeline {
             start: now,
             repeat: false,
             transition,
+            yields: false,
         });
     }
 
@@ -381,6 +408,25 @@ mod tests {
         let mut plain = Timeline::default();
         plain.clear_hands(1_000.0);
         assert_eq!(plain, Timeline::default(), "nothing to let go");
+    }
+
+    /// **A cue yields to hands once it is told to, and the next does not**;
+    /// it is handed to for its transition's beats.
+    #[test]
+    fn a_cue_yields_and_is_handed_to() {
+        let mut t = Timeline::default();
+        assert!(!t.yields(0.0) && !t.handing_over(0.0));
+        let slow = Planned {
+            transition: Transition::Fade(4.0),
+            ..blue(When::Now, true)
+        };
+        t.ask(0.0, &slow, &square()).unwrap();
+        assert!(!t.yields(0.0));
+        t.yield_to_hands(0.0);
+        assert!(t.yields(5_000.0));
+        assert!(t.handing_over(1_999.0) && !t.handing_over(2_000.0));
+        t.ask(6_000.0, &red(When::Now, true), &square()).unwrap();
+        assert!(!t.yields(6_000.0) && !t.handing_over(6_000.0));
     }
 
     /// **A piece is its score, checked on the room, with its tempo and its

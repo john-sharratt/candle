@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use effector_bridge::show::arrange::{Mood, Planned, SongMap};
 use effector_bridge::show::conductor::When;
+use effector_bridge::show::light::Light;
 use effector_bridge::show::stage::Before;
 use effector_bridge::show::timeline::Timeline;
 use effector_bridge::show::transition::Transition;
@@ -51,6 +52,10 @@ pub struct LookOn {
     pub mode: Option<Mode>,
     pub score: String,
     pub targets: BTreeMap<String, Target>,
+    /// For a step of a look coming in (`docs/house_lights.md` §4.8), when the
+    /// next is due (Unix ms).
+    #[serde(default)]
+    pub until: Option<u64>,
 }
 
 impl LookOn {
@@ -64,6 +69,22 @@ impl LookOn {
             repeat: true,
             transition,
         }
+    }
+
+    /// Put it on `timeline` at `now`, handed to by `transition`. A step of a
+    /// look coming in leaves a light set by hand as it was set.
+    pub fn put(
+        &self,
+        timeline: &mut Timeline,
+        now: f64,
+        transition: Transition,
+        lights: &[Light],
+    ) -> Result<(), String> {
+        timeline.ask(now, &self.ask(transition), lights)?;
+        if self.until.is_some() {
+            timeline.yield_to_hands(now);
+        }
+        Ok(())
     }
 }
 
@@ -174,7 +195,6 @@ impl LightShow {
 mod tests {
     use super::*;
     use crate::house::looks::schedule::seed;
-    use effector_bridge::show::light::Light;
 
     fn room() -> Vec<Light> {
         vec![Light {

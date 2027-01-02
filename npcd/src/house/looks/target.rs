@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 /// a face red.
 pub const NEUTRAL: u16 = 4000;
 
+/// The faintest a bulb glows, in percent: a light coming on begins here, and
+/// one going out ends here.
+pub const FAINTEST: u8 = 10;
+
 /// One light's white.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
@@ -43,6 +47,29 @@ impl Target {
             return self.is_off() != other.is_off();
         }
         self.level.abs_diff(other.level) >= 3 || self.kelvin.abs_diff(other.kelvin) >= 200
+    }
+
+    /// It `share` (0 to 1) of the way to `to`. A light off at one end is on
+    /// all the way between, in the other end's white, from or to the faintest
+    /// a bulb glows.
+    pub fn toward(self, to: Target, share: f64) -> Target {
+        if share <= 0.0 || (self.is_off() && to.is_off()) {
+            return self;
+        }
+        if share >= 1.0 {
+            return to;
+        }
+        let faint = |lit: Target| Target {
+            level: lit.level.min(FAINTEST),
+            ..lit
+        };
+        let a = if self.is_off() { faint(to) } else { self };
+        let b = if to.is_off() { faint(self) } else { to };
+        let between = |x: f64, y: f64| x + (y - x) * share;
+        Target::new(
+            between(f64::from(a.kelvin), f64::from(b.kelvin)),
+            between(f64::from(a.level), f64::from(b.level)) / 100.0,
+        )
     }
 
     /// It as a score writes it, on light `light`.
@@ -91,6 +118,21 @@ mod tests {
         assert!(t.moved(Target::new(3200.0, 0.4)));
         assert!(t.moved(Target::OFF));
         assert!(!Target::OFF.moved(Target::new(5000.0, 0.0)));
+    }
+
+    /// **A light goes toward another evenly**; one off at an end is lit
+    /// between in the other's white, from the faintest a bulb glows.
+    #[test]
+    fn a_target_goes_toward_another() {
+        let t = |kelvin, level| Target { kelvin, level };
+        assert_eq!(t(4000, 20).toward(t(2700, 60), 0.5), t(3400, 40));
+        assert_eq!(Target::OFF.toward(t(4000, 70), 0.0), Target::OFF);
+        assert_eq!(Target::OFF.toward(t(4000, 70), 0.01), t(4000, 11));
+        assert_eq!(Target::OFF.toward(t(4000, 70), 0.5), t(4000, 40));
+        assert_eq!(Target::OFF.toward(t(4000, 70), 1.0), t(4000, 70));
+        assert_eq!(t(4000, 30).toward(Target::OFF, 0.5), t(4000, 20));
+        assert_eq!(t(4000, 30).toward(Target::OFF, 1.0), Target::OFF);
+        assert_eq!(t(5000, 0).toward(Target::OFF, 0.5), t(5000, 0));
     }
 
     /// **A target is written as the score's white layer.**
