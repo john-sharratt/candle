@@ -1206,6 +1206,10 @@ Every trial keep runs — through the cluster or its loopback switch — is on i
 board (`keep/src/board.rs`) while it runs and after it ends, and a second is
 refused while one runs.
 
+`POST /v1/keep/set` and `PUT /v1/keep/set/…` are no tool's: `keep send`, run on
+the machine that built them, brings the files that go in with a service's
+binary over them (`docs/battlecities_app.md` §3.5).
+
 `/accept` and `/exit` are not tools: an install with no trial and no rollback,
 and keep restarting itself, are done on the machine.
 

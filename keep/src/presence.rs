@@ -122,7 +122,8 @@ fn follow_offline(marker: PathBuf, member: Arc<AppMember>) {
     });
 }
 
-fn capacity() -> Capacity {
+/// What a member of the app `keep` says of its machine.
+pub fn capacity() -> Capacity {
     let machine = measure();
     Capacity {
         state: MemberState::Ready,

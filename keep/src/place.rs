@@ -155,7 +155,7 @@ pub fn keep_previous_as_last(stable: &Path) -> io::Result<()> {
 }
 
 /// `op`, again until it succeeds or [`UNLOCK`] passes.
-fn retrying(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+pub fn retrying(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let deadline = Instant::now() + UNLOCK;
     loop {
         match op() {

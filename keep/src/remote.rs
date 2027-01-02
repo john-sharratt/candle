@@ -8,6 +8,7 @@
 //! | `POST /v1/keep/trial/cancel {service}` | stop the running trial: it is rolled back, and its end says it was cancelled |
 //! | `POST /v1/keep/trial/log {service, ask}` | a [`LogAsk`] of the service's trial log — its stderr since its last trial — answered here |
 //! | `POST /v1/keep/service/:name/:action` | `restart`, `stop` or `start` |
+//! | `POST /v1/keep/set`, `PUT /v1/keep/set/…` | the files that go in with a service's binary, brought here (`set`) |
 //!
 //! Only a cluster member's request is served — one the gateway stamped with
 //! the member it came from; who may send one is the member's to check. A trial
@@ -23,12 +24,11 @@ use std::io::{self, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cluster::dispatch::{Dispatch, Route as Declared, RouteTable};
 use cluster::log_read::{self, LogAsk, LogRead};
 use cluster::member::FROM_MEMBER;
-use cluster::session::VirtualConn;
 use cluster::upgrade::artifacts::{Probe, RunProbe};
 use cluster::version::this_build;
 use http_body_util::{BodyExt, Full};
@@ -39,10 +39,16 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::board::BOARD;
 use crate::local_only::posted_path;
 use crate::procs::find;
+use crate::set::digest::READ_FOR;
+use crate::set::piece::{ask_of, receive};
+use crate::set::receive::declare;
+use crate::set::waiting::{self, Waiting};
+use crate::set::{Declared as DeclaredSet, Refusal, Told, PIECE, SET};
 use crate::{begin, companions_for, service_request, switch, target, Action, Answer, Hand, Slot};
 
 pub const STATE: &str = "/v1/keep/state";
@@ -59,12 +65,17 @@ pub fn table() -> RouteTable {
         Declared::new(&["POST"], TRIAL_CANCEL, Dispatch::Any),
         Declared::new(&["POST"], TRIAL_LOG, Dispatch::Any),
         Declared::new(&["POST"], "/v1/keep/service/:name/:action", Dispatch::Any),
+        Declared::new(&["POST"], SET, Dispatch::Any),
+        Declared::new(&["PUT"], PIECE, Dispatch::Any),
     ])
     .expect("keep's routes are distinct")
 }
 
 /// Serve `conn`, a stream a gateway opened, until it ends.
-pub fn serve(conn: VirtualConn, slots: Arc<Vec<Slot>>) {
+pub fn serve<C>(conn: C, slots: Arc<Vec<Slot>>)
+where
+    C: AsyncRead + AsyncWrite + Send + Unpin + 'static,
+{
     tokio::spawn(async move {
         let svc = service_fn(move |req: Request<Incoming>| {
             let slots = Arc::clone(&slots);
@@ -94,11 +105,16 @@ fn refuse(status: StatusCode, detail: impl Into<String>) -> Response<Full<Bytes>
 }
 
 async fn answer(req: Request<Incoming>, slots: Arc<Vec<Slot>>) -> Response<Full<Bytes>> {
-    if !req.headers().contains_key(FROM_MEMBER) {
+    let Some(from) = req.headers().get(FROM_MEMBER) else {
         return refuse(StatusCode::FORBIDDEN, "keep is a cluster member's to reach");
-    }
+    };
+    let from = String::from_utf8_lossy(from.as_bytes()).into_owned();
     let method = req.method().clone();
     let path = req.uri().path().to_string();
+    // Its body is a file's bytes, written as they come and never gathered.
+    if method == Method::PUT && path.starts_with(SET) {
+        return piece(req, &path, &slots).await;
+    }
     let body = match req.into_body().collect().await {
         Ok(b) => b.to_bytes(),
         Err(e) => {
@@ -108,13 +124,79 @@ async fn answer(req: Request<Incoming>, slots: Arc<Vec<Slot>>) -> Response<Full<
             )
         }
     };
-    let run = move || route(&method, &path, &body, &slots);
+    let run = move || match (&method, path.as_str()) {
+        (&Method::POST, SET) => set(&body, &slots, &from),
+        _ => route(&method, &path, &body, &slots),
+    };
     match tokio::task::spawn_blocking(run).await {
         Ok(r) => r,
         Err(e) => refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("the request stopped: {e}"),
         ),
+    }
+}
+
+fn refused_set(refusal: Refusal) -> Response<Full<Bytes>> {
+    let status = StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    refuse(status, refusal.why)
+}
+
+/// The slot a set is for, if its service takes one.
+fn set_slot<'a>(slots: &'a [Slot], service: &str) -> Result<&'a Slot, Refusal> {
+    slot_of(slots, service)
+        .filter(|slot| slot.companions.is_some())
+        .ok_or_else(|| Refusal::new(404, format!("no service `{service}` takes a set here")))
+}
+
+/// Take the bytes of a set's file.
+async fn piece(req: Request<Incoming>, path: &str, slots: &[Slot]) -> Response<Full<Bytes>> {
+    let ask = ask_of(path).and_then(|ask| {
+        let cfg = set_slot(slots, &ask.service)?.companions.clone();
+        Ok((cfg, ask))
+    });
+    let held = match ask {
+        Ok((Some(cfg), ask)) => receive(cfg, ask, req).await,
+        Ok((None, ask)) => Err(Refusal::new(404, format!("`{}` takes no set", ask.service))),
+        Err(refusal) => Err(refusal),
+    };
+    match held {
+        Ok(held) => reply(StatusCode::OK, json!({"held": held})),
+        Err(refusal) => refused_set(refusal),
+    }
+}
+
+/// Answer a declared set, sent by member `from`.
+fn set(body: &[u8], slots: &[Slot], from: &str) -> Response<Full<Bytes>> {
+    let declared: DeclaredSet = match serde_json::from_slice(body) {
+        Ok(declared) => declared,
+        Err(e) => {
+            return refuse(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("a set is {{service, commit, files}}: {e}"),
+            )
+        }
+    };
+    let told = set_slot(slots, &declared.service).and_then(|slot| {
+        let Some(cfg) = &slot.companions else {
+            return Err(Refusal::new(404, format!("{} takes no set", slot.name)));
+        };
+        let told = declare(cfg, &declared, Instant::now() + READ_FOR)?;
+        let Told::Whole { .. } = told else {
+            return Ok(told);
+        };
+        eprintln!(
+            "keep: {}: the set of {} is whole, sent by member {from}",
+            slot.name, declared.commit
+        );
+        let waited = waiting::read(&slot.waiting)
+            .filter(|w| declared.commit.starts_with(&w.commit))
+            .map(|w| w.deploy.unwrap_or_else(|| "a trial".into()));
+        Ok(Told::Whole { waited })
+    });
+    match told {
+        Ok(told) => reply(StatusCode::OK, json!(told)),
+        Err(refusal) => refused_set(refusal),
     }
 }
 
@@ -198,6 +280,7 @@ pub fn state(slots: &[Slot], probe: &dyn Probe) -> Value {
                 "running": find(&s.file).map(|f| f.pid),
                 "build": build,
                 "trials": BOARD.trials(&s.name),
+                "waiting": waiting::read(&s.waiting),
             })
         })
         .collect();
@@ -352,6 +435,26 @@ fn refusal(status: StatusCode, detail: impl Into<String>) -> (StatusCode, Value)
     (status, json!({"error": "refused", "detail": detail.into()}))
 }
 
+/// Write down the trial `ask`, refused for want of its set, to be taken up once
+/// the set is here (`set::waiting`); whether it was.
+fn wait_for_set(ask: &TrialAsk, slot: &Slot, probe: &dyn Probe) -> bool {
+    let Some(build) = probe.build_info(&ask.artifact) else {
+        return false;
+    };
+    let waiting = Waiting {
+        artifact: ask.artifact.clone(),
+        commit: build.hash,
+        deploy: ask.deploy.clone(),
+    };
+    match waiting::write(&slot.waiting, &waiting) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("keep: {} was not written: {e}", slot.waiting.display());
+            false
+        }
+    }
+}
+
 fn trial_answer(body: &[u8], slots: &[Slot], probe: &dyn Probe) -> (StatusCode, Value) {
     let refuse = refusal;
     let ask: TrialAsk = match serde_json::from_slice(body) {
@@ -396,6 +499,12 @@ fn trial_answer(body: &[u8], slots: &[Slot], probe: &dyn Probe) -> (StatusCode, 
     }
     let companions = match companions_for(&ask.artifact, slot, probe) {
         Ok(companions) => companions,
+        Err(why) if wait_for_set(&ask, slot, probe) => {
+            return refuse(
+                StatusCode::CONFLICT,
+                format!("{why}; keep starts this trial itself once that set has been sent here"),
+            )
+        }
         Err(why) => return refuse(StatusCode::CONFLICT, why),
     };
     // Checked and on the board before the answer, so a trial accepted is a

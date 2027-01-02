@@ -77,7 +77,7 @@ The game is swapped as a set: the server, the client it hands to players, and th
 - `POST /accept` puts a set in the same way and keeps each file it replaced as `<name>.last`.
 - A service its launcher starts (`launched_by`) takes none.
 
-keep does not fetch a set: it is laid in `sets` before the deploy is asked for. Nothing carries one from the machine that builds the client (§3.4).
+A set comes from the machine that builds the client by `keep send` (§3.5). One laid in `sets` by hand goes in as well.
 
 ### 3.3 The copy before a switch
 
@@ -95,9 +95,46 @@ The old server serves while the copy is made, so it lengthens the deploy and not
 
 ### 3.4 What a deploy does not do yet
 
-- **Carry the client here.** It is built on the laptop. The laptop's agent stages a build only for its own machine's keep, and one file a run; no agent route hands a staged file to another, and a deploy's trial follows one build, not two.
+- **Build the client.** It is built on the laptop by whoever builds it, and sent with one command (§3.5). A push starts the server's build only.
 - **Move the files the server reads from its checkout.** The agent lays `main` in `D:/agent/battle-cities` for the length of the build and then puts the checkout back as it was (`zend-vfs/src/checkout/preserve`). On a detached `HEAD`, which a swap by hand leaves, that is the old commit: the new server then reads the old commit's tracked files. On the branch `main` the checkout follows the commit that was built.
 - **Lay the newest std programs.** They come from their own repository and lie in `assets/programs` as uncommitted changes. The put-back keeps them, so a deploy leaves the std that was there, not the newest. On the branch `main` a commit that changes one of the same files makes the build's run refuse (`OwnWorkInTheWay`), and while a build runs the folder holds `main`'s std, which a reload of the scripts would then read.
+
+### 3.5 How a set is brought here
+
+The machine that built the client sends the set to the keep of the machine that runs the game. It is one command of the `keep` binary (`keep/src/set/send/`), run on the building machine from PowerShell:
+
+```powershell
+keep.exe send --config <a keep config with a cluster block> --to blackworld --service battlecities `
+  --commit <the 40 digits> `
+  --file battle-cities.exe=<the client> `
+  --folder imported_assets=<the folder of packed folders>
+```
+
+`--file <name in the set>=<path>` names one file and `--folder <name in the set>=<path>` every file directly in a folder; each may be given more than once. Every file named is read whole to be compared, so whoever knows which folders changed names those alone: `--file imported_assets/shaders.folder=<path>`. In place of `--config`, `--cluster`, `--cluster-name` and `--group-key` name the gateway as they do for an agent. `--plan` says what would be sent and sends nothing.
+
+**The route.** The command joins the cluster for as long as it runs, as a member of the app `keep` under a node of its own and the host name `<machine>-sending`, and opens streams to `group:keep` naming the machine in `x-tokera-host`, as an Admin's operations tools do (`docs/claude_zend_gateway.md` §8.4). The gateway passes each request to that machine's keep over the socket keep already holds. No port, firewall rule or share is added, and the gateway has no code for it.
+
+**Who can send.** What is sent is run by players as the live client, so this is the whole of who can send it: a process that holds the cluster's group key. That is what admits a member, and the same process can already ask keep to try a build or stop a service. keep serves only a request the gateway stamped with the member it came from (`X-Tokera-From-Member`), and the gateway removes that header from every request of a visitor, signed in or not. keep's loopback port has no such route. keep writes to its log which member sent each set.
+
+keep has two routes for it (`keep/src/set/`):
+
+| Route | |
+|---|---|
+| `POST /v1/keep/set {service, commit, files: [{path, size, sha256}], plan?}` | The set as its sender has it. Answered with what is lacking; with nothing lacking, the set is completed |
+| `PUT /v1/keep/set/<service>/<commit>/<sha256>/<at>` | The bytes of one lacking file from byte `at` on, at most 64 MiB a request |
+
+The sender declares, sends what is lacking and declares again, until the answer is that the set is whole. keep holds no session, so a broken connection, a restarted keep and a command run again all go on from the bytes that arrived.
+
+- **What may be in a set** (`names`). The service has companions; the commit is 40 hex digits; each path is the `from` of a configured file, or a plain name directly under the `from` of a configured folder. A name is ASCII letters, digits, `.`, `_`, `-` and spaces, begins with a letter or a digit, and is no device name of Windows. Two names that differ only in case, and a set without a required file, are refused.
+- **What is lacking.** A file whose bytes are installed already is not sent; a required one always is, since a trial looks for it in the set. Of the 28 GB of packed folders only those that changed therefore travel. Sizes are compared first and SHA-256 after. Reading that much takes longer than a request should, so keep reads for 20 seconds at most and answers how far it is, and the sender asks again; what was read is remembered by the file's path, size and time of change.
+- **Where the bytes go** (`piece`). To `<sets>/<commit>.part/pieces/<sha256>`, which no trial takes for a set. A request that does not begin where the piece ends is refused with where it does, one that would pass the declared size is refused, and so is a file nobody declared. A volume that would be left with less than 5 GB free is not written to.
+- **Whole or not there** (`receive`). When every piece has its declared size, keep reads each and compares its SHA-256. A piece that differs is dropped and sent again. Then the set is assembled inside the `.part` folder with its manifest, `set.json`, flushed to disk, and the folder renamed to `<sets>/<commit>`.
+- **A set that is there already.** The same files with the same bytes: answered as whole. Anything else for that commit: refused. A set laid by hand is compared in the same way, and given its manifest when it is the same.
+- **What was left out is checked again at the trial** (`manifest`). `set.json` names every declared file, also those not sent because they were installed. If one of them has other bytes by the time of the trial, another set having gone in since, the trial is refused as for a missing companion, and sending the set again brings what is then lacking.
+
+**The order of the two does not matter** (`waiting`). When keep refuses a deploy's trial for want of its set, it writes the deploy down in `keep/state/<service>.waiting.json`. Every five seconds it looks whether the set of that commit is whole, by its manifest, and then takes the trial up under the same deploy, so `job_status` on the deploy follows it. It waits while another trial runs or the machine is reserved. Any switch of the service, or a binary of another commit staged in its place, ends the waiting: an older build never goes in over a newer one.
+
+What keep does not check is that the client was built from the commit it is sent for: the client does not say. The sender's word is taken for it. Sets are not removed by keep: one is the size of the client and the folders that changed.
 
 ## 4. Deploys
 
@@ -154,7 +191,7 @@ It answers the commit it read, and the gateway remembers it as told (`Told`), wh
 
 The deploy acts as nobody. keep answers the member a request came from and the gateway drops a caller's name on the way to it, and what is built is `origin/main` or keep refuses it.
 
-It is a dev build: a push to the game's `main` is the day's hot swap. Once `battlecities` has a required companion (§3.2), a push whose set is not staged yet is built and then refused by keep, and the commit counts as told; `service_deploy` asks again once the set is there.
+It is a dev build: a push to the game's `main` is the day's hot swap. Once `battlecities` has a required companion (§3.2), a push whose set is not staged yet is built and then refused by keep, and the commit counts as told. keep takes the trial up itself once the set is whole (§3.5); one laid by hand has no manifest, and `service_deploy` asks again for it.
 
 Not on a push: `motherd`, `web` and `mcp`. Their deploys stop models or the gateway and stay a person's decision.
 
@@ -214,6 +251,7 @@ and that callback registered on the same Google client. No code: `/auth/*` is se
 - The webhook's route and the telling of a member, with the watch (§4.1, §4.2, §4.4): `web/src/hooks/http.rs`, `pushes.rs`, `Gateway::watch_pushes`, `cluster.deploy_on_push`; `zend/src/api/deploys.rs` and `zend/src/mcp/tools/service/on_push.rs`.
 - The forwarder (§5): `web/src/udp_forward/` (`pick`, `table`, `flow`), `cluster.udp_forward`, the address the hub keeps for each member's socket and `Hub::serving`. `flow.rs`'s tests carry real datagrams over loopback.
 - Tokens for a site's API (§6): `sites[].api_scopes`, `Grant::scopes`, `authorize::Api`, `Auth::api` and `Auth::api_grant`, the scope stated upstream in `proxy::forward`.
+- Bringing a set and taking up the deploy that waited for it (§3.5): `keep/src/set.rs` and `keep/src/set/`. Its tests send a set through a gateway in the same process, the connection cut in the middle of the client (`cargo test -p keep set::`, 2 January 2027). It has not been run between two machines.
 - `web/web.yaml` names the pushes to deploy, the ports to forward and the game's scopes; `keep/keep.yaml` runs the game on ports 14300 and 14123.
 
 **To check when it is first run against a live cluster** (no test covers these; they need two machines or a real socket):

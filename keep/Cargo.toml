@@ -13,15 +13,22 @@ anyhow       = { workspace = true }
 cluster      = { path = "../cluster" }
 cluster-dial = { path = "../cluster-dial" }
 # keep's routes on its cluster socket, served to the streams a gateway opens.
+# `keep send` is a client of the same routes on another machine's keep.
+clap         = { workspace = true }
 http-body-util = "0.1"
-hyper        = { version = "1", features = ["server", "http1"] }
+hyper        = { version = "1", features = ["server", "client", "http1"] }
 hyper-util   = { version = "0.1", features = ["tokio"] }
 rand         = { workspace = true }
 serde        = { workspace = true }
 serde_json   = { workspace = true }
 serde_yaml   = "0.9"
 sysinfo      = { version = "0.31", default-features = false, features = ["system"] }
-tokio        = { version = "1", features = ["rt-multi-thread"] }
+tokio        = { version = "1", features = ["fs", "io-util", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+# The gateway over a cluster hub, in process: a set is sent through it.
+web          = { path = "../web" }
+tokio        = { version = "1", features = ["macros"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

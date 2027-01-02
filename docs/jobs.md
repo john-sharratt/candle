@@ -161,6 +161,8 @@ maintenance jobs at `GET /v1/cluster/command/jobs`.
 5. keep refuses a binary whose required companions are not staged for its commit,
    copies aside what the service's config names while the old build still serves,
    and puts the companions in with the binary (`docs/battlecities_app.md` §3.2, §3.3).
+   A deploy refused for want of its companions is taken up by keep itself, under
+   the same handle, once they have been sent (§3.5 there).
 6. keep runs the trial: proven on `INFO serving` within ten minutes, the window
    restarting at each sync line, or rolled back, its companions with it.
 

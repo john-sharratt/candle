@@ -13,7 +13,8 @@
 //! config calls it required: then the trial is refused before anything is
 //! stopped.
 //!
-//! How they go in and come back with the binary is `swap`'s.
+//! How they go in and come back with the binary is `swap`'s; how a set is
+//! brought here from the machine that built it is `set`'s.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read};
@@ -63,7 +64,7 @@ fn names_commit(folder: &str, hash: &str) -> bool {
 }
 
 /// The set of commit `hash` under `sets`, if one is staged.
-fn set_of(sets: &Path, hash: &str) -> Result<Option<PathBuf>, String> {
+pub fn set_of(sets: &Path, hash: &str) -> Result<Option<PathBuf>, String> {
     let entries = match fs::read_dir(sets) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),

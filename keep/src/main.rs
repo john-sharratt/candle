@@ -31,6 +31,10 @@
 //! binary that go in with it, before it is started, and come back with it when
 //! the trial fails (`swap`). And its config may name data to copy aside before
 //! it is switched (`copies`), which is done while the old build still serves.
+//! The machine that built the companions sends them here with `keep send`, this
+//! binary run there as a command (`set`): they are taken from a member of the
+//! cluster alone, and a trial refused for want of them is started once they
+//! are here.
 //!
 //! A switch, an accept, a restart or a stop by hand is refused while it would
 //! take down the only member serving an app (`guard`), for a service whose
@@ -60,8 +64,8 @@
 //!
 //! It does not certify, roll out, or choose a canary. It joins the gateway as
 //! the app `keep`, so the cluster page lists it, and serves an Admin's
-//! operations tools on that socket: its state, a trial run as a job, and a
-//! service's restart, stop or start (`remote`).
+//! operations tools on that socket: its state, a trial run as a job, a
+//! service's restart, stop or start, and the sets it is sent (`remote`).
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -73,6 +77,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use board::{now_ms, BOARD};
+use clap::Parser;
 use cluster::reserve::watch::{read_once, watch};
 use cluster::reserve::{machine as reservation, Reservation};
 use cluster::upgrade::artifacts::{Probe, RunProbe};
@@ -85,6 +90,9 @@ use local_only::{posted_path, refused};
 use place::{discard_failed, same_file, swap_back};
 use procs::{alive, find, kill_pid, ByName};
 use serde::Deserialize;
+use set::manifest::still_fits;
+use set::send::{self, SendArgs, SEND};
+use set::waiting::{self, waiting_of};
 use swap::{cut_short, record_of, recover, Swap};
 use trial::{spawn_detached, switch_to, Ended, Running};
 
@@ -105,6 +113,7 @@ mod procs;
 mod remote;
 #[cfg(test)]
 mod scratch;
+mod set;
 mod swap;
 mod trial;
 
@@ -194,6 +203,8 @@ struct Slot {
     companions: Option<CompanionsCfg>,
     /// See [`ServiceCfg::copy_first`].
     copy_first: Option<CopyCfg>,
+    /// Where a deploy waiting for its companions is written (`set::waiting`).
+    waiting: PathBuf,
 }
 
 impl Slot {
@@ -211,7 +222,11 @@ impl Slot {
     /// may not go in.
     fn companions_of(&self, hash: &str) -> Result<Vec<Companion>, String> {
         match &self.companions {
-            Some(cfg) => planned(cfg, hash),
+            Some(cfg) => {
+                let companions = planned(cfg, hash)?;
+                still_fits(cfg, hash)?;
+                Ok(companions)
+            }
             None => Ok(Vec::new()),
         }
     }
@@ -258,9 +273,11 @@ enum Live {
 }
 
 fn main() -> anyhow::Result<()> {
-    let config = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "keep/keep.yaml".into());
+    let asked = std::env::args().nth(1);
+    if asked.as_deref() == Some(SEND) {
+        return send::run(SendArgs::parse_from(std::env::args_os().skip(1)));
+    }
+    let config = asked.unwrap_or_else(|| "keep/keep.yaml".into());
     let text = fs::read_to_string(&config).map_err(|e| anyhow::anyhow!("reading {config}: {e}"))?;
     let cfg: Config =
         serde_yaml::from_str(&text).map_err(|e| anyhow::anyhow!("in {config}: {e}"))?;
@@ -296,12 +313,17 @@ fn main() -> anyhow::Result<()> {
             trial_log: svc.trial_log.clone(),
             companions,
             copy_first,
+            waiting: waiting_of(&cfg.state, &svc.name),
         });
         let name = svc.name.clone();
         thread::Builder::new()
             .name(format!("keep-{name}"))
             .spawn(move || supervise(svc, rx))
             .map_err(|e| anyhow::anyhow!("starting {name}: {e}"))?;
+    }
+    if slots.iter().any(|slot| slot.companions.is_some()) {
+        waiting::watch(slots.clone())
+            .map_err(|e| anyhow::anyhow!("the sets waited for are not watched: {e}"))?;
     }
     if let Some(cluster) = cfg.cluster.clone() {
         presence::start(cluster, &cfg.state, Arc::new(slots.clone()));
@@ -329,6 +351,7 @@ impl Clone for Slot {
             trial_log: self.trial_log.clone(),
             companions: self.companions.clone(),
             copy_first: self.copy_first.clone(),
+            waiting: self.waiting.clone(),
         }
     }
 }
@@ -1138,6 +1161,8 @@ fn switch(
     hand: Hand,
     forced: bool,
 ) -> Answer {
+    // Whatever goes in now is asked for later than the deploy that waits.
+    waiting::clear(&slot.waiting);
     let answer = match before_switch(companions, slot, forced) {
         Ok(companions) => hand_over(path, companions, slot, hand, forced),
         Err(why) => Answer {
@@ -1409,6 +1434,7 @@ services:
                 into: dir.join("backups"),
                 ..c
             }),
+            waiting: dir.join("waiting.json"),
         };
         (slot, rx)
     }
