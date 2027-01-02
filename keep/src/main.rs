@@ -505,7 +505,8 @@ fn start(svc: &Service, live: Option<Live>, reply: Sender<Answer>) -> Option<Liv
     live
 }
 
-/// A set-aside stable file exists only while a trial is unproven, so one
+/// A set-aside stable file exists only while a trial is unproven, so one still
+/// there after a trial ended is a roll-back that failed, and one
 /// found at startup is a trial this keep's predecessor was stopped in the
 /// middle of. It never proved itself: whatever runs from it is stopped and
 /// the set-aside file put back, its companions' with it — but for a swap whose
@@ -515,7 +516,7 @@ fn roll_back_interrupted_trial(svc: &Service) {
         return;
     }
     eprintln!(
-        "keep: {}: a trial was interrupted before it proved itself; rolling it back",
+        "keep: {}: a trial that did not prove itself still stands; rolling it back",
         svc.name
     );
     if svc.launched_by.is_some() {
@@ -736,7 +737,14 @@ fn apply(
     let _ = reply.send(answer);
     match result {
         Ok(running) => Some(Live::Child(running.child)),
-        Err(_) => ensure(svc),
+        Err(_) => {
+            // What still ran from the stable path, as a daemon that started
+            // itself again, held the file, and putting the previous one back
+            // failed. Left so, the next keep to start would do it, hours later
+            // and to a service nobody meant to touch.
+            roll_back_interrupted_trial(svc);
+            ensure(svc)
+        }
     }
 }
 
