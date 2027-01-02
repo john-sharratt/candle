@@ -147,7 +147,13 @@ impl Scheduler {
     /// Measured on `.5` (2026-10-24): a dialogue's journal entry, 38 rows,
     /// waited out a 6,213-row ingest sweep and then rode the next one — 41 s to
     /// seal beside four `Low` decodes, where the creep was never throttled.
+    ///
+    /// Nothing outranks a creep that carries a prompt owed its turn
+    /// (`passed_over`): set aside, it would wait as it has been waiting.
     pub(in super::super) fn creep_outranked_by_a_waiting_prompt(&self) -> bool {
+        if self.carries_an_owed_prompt(&self.wave_prefill_members) {
+            return false;
+        }
         let band = self.creep_priority(&self.wave_prefill_members);
         self.waiting_above(band, |seq| {
             self.wave_prefill_members.iter().any(|m| m.seq_id() == seq)

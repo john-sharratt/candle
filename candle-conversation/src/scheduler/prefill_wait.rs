@@ -44,6 +44,10 @@ pub(super) const WAIT_EVENT_EVERY: Duration = Duration::from_secs(1);
 /// How often the scheduler looks for waiting turns at all.
 const SWEEP_EVERY: Duration = Duration::from_millis(250);
 
+/// How long a prompt in flight stands still before the log names it, and how often
+/// the log names the one that has stood longest.
+const NAMED_EVERY: Duration = Duration::from_secs(5);
+
 /// One piece of prompt work, in the order the scheduler will reach it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Work {
@@ -106,6 +110,8 @@ pub(super) struct PrefillWaits {
     /// Prefill windows the scheduler has run: every forward that advanced the
     /// creep cohort or a chunk, whatever its members.
     windows: u64,
+    /// When the log last named the prompt that had stood longest.
+    named: Option<Instant>,
 }
 
 impl PrefillWaits {
@@ -163,6 +169,32 @@ impl PrefillWaits {
         }
         self.seen = next;
         tell
+    }
+
+    /// The one of `turns` whose offset has stood longest, and how long, once that is
+    /// [`NAMED_EVERY`]; `None` within as long of the last answer. Of the turns
+    /// [`Self::stalled`] was last given.
+    pub(super) fn to_name(
+        &mut self,
+        now: Instant,
+        turns: impl IntoIterator<Item = usize>,
+    ) -> Option<(usize, Duration)> {
+        if self
+            .named
+            .is_some_and(|t| now.duration_since(t) < NAMED_EVERY)
+        {
+            return None;
+        }
+        let (turn, moved_at) = turns
+            .into_iter()
+            .filter_map(|t| self.seen.get(&t).map(|s| (t, s.moved_at)))
+            .min_by_key(|&(_, moved_at)| moved_at)?;
+        let waited = now.duration_since(moved_at);
+        if waited < NAMED_EVERY {
+            return None;
+        }
+        self.named = Some(now);
+        Some((turn, waited))
     }
 }
 
@@ -263,6 +295,7 @@ impl super::Scheduler {
             });
         }
         let tell = self.prefill_waits.stalled(now, &queue);
+        self.name_the_stillest_prompt(now, &in_cohort);
         for Told {
             turn,
             waited,
@@ -307,6 +340,46 @@ impl super::Scheduler {
                 let _ = tx.send(event);
             }
         }
+    }
+
+    /// Log the prompt in flight that has stood still longest, outside the creep that
+    /// runs: where it stands and what kept it out of the last group. Once in
+    /// [`NAMED_EVERY`], and only past as long a wait.
+    fn name_the_stillest_prompt(&mut self, now: Instant, in_cohort: &[usize]) {
+        let waiting: Vec<usize> = self
+            .active_prefills
+            .iter()
+            .filter(|p| p.can_advance() && !in_cohort.contains(&p.work.sequence_id.0))
+            .map(|p| p.work.sequence_id.0)
+            .collect();
+        let Some((turn, waited)) = self.prefill_waits.to_name(now, waiting) else {
+            return;
+        };
+        let Some(p) = self
+            .active_prefills
+            .iter()
+            .find(|p| p.work.sequence_id.0 == turn)
+        else {
+            return;
+        };
+        tracing::info!(
+            target: "candle_conversation::scheduler::creep",
+            "a prompt stands still seq={turn} waited_ms={} band={:?} adapter={} offset={} of={} \
+             kept_out_by={} groups_without_it={} creep_members={} creep_cursor={} \
+             creep_paused={} owed_to_decode_ms={} owed_by={:?}",
+            waited.as_millis(),
+            self.decode_priority_or_high(p.work.sequence_id),
+            self.session.sequence_adapter(turn).unwrap_or("none"),
+            p.offset,
+            p.work.tokens.len(),
+            p.passed.why.name(),
+            p.passed.groups,
+            in_cohort.len(),
+            self.wave_prefill_cursor,
+            self.paused_creep.is_some(),
+            self.creep_owed.as_millis(),
+            self.creep_owed_band,
+        );
     }
 }
 
@@ -440,6 +513,29 @@ mod tests {
         assert_eq!(
             w.stalled(t0 + Duration::from_secs(1), &q),
             vec![told(3, 1_000, false)]
+        );
+    }
+
+    /// The log names the prompt that has stood longest, past five seconds of it and
+    /// once in five.
+    #[test]
+    fn the_prompt_that_stood_longest_is_named_once_in_five_seconds() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut w = PrefillWaits::default();
+        w.stalled(at(0), &[turn(7, 0, 100)]);
+        let q = [turn(7, 0, 100), turn(8, 2, 100)];
+        w.stalled(at(1_000), &q);
+        assert_eq!(w.to_name(at(4_900), [7, 8]), None, "under five seconds");
+        assert_eq!(
+            w.to_name(at(5_000), [8, 7]),
+            Some((7, Duration::from_secs(5)))
+        );
+        assert_eq!(w.to_name(at(9_900), [7, 8]), None, "named within five");
+        assert_eq!(
+            w.to_name(at(10_000), [8]),
+            Some((8, Duration::from_secs(9))),
+            "7 rides the creep now"
         );
     }
 

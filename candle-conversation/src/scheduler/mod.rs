@@ -1262,6 +1262,7 @@ mod tests_waves;
 pub use counters::*;
 pub(super) use decode_state::*;
 pub(crate) use in_flight::*;
+use prefill::PassedOver;
 pub(crate) use projection_turns::*;
 use provenance_capture::*;
 pub(crate) use reprojection::*;

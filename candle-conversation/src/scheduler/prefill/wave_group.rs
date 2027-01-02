@@ -5,7 +5,8 @@
 //! prompts only, because every row rides every layer and rows of a lower band
 //! would hold a person's prompt for the whole sweep. The group is filled in
 //! order to a per-forward budget, nearest prompt first, and a background group
-//! prefills its long prompts as a gang. A creep mid-sweep is never restarted,
+//! prefills its long prompts as a gang. A prompt the last groups went without
+//! leads the next, whatever its band (`passed_over`). A creep mid-sweep is never restarted,
 //! since its finished layers already hold its rows in carried state. It is
 //! paused at the layer it reached and resumed there, and a member that leaves
 //! takes only its own rows.
@@ -94,12 +95,15 @@ impl Scheduler {
     }
 
     /// Put the paused creep back in flight when no creep is and nothing above
-    /// its band is waiting. Returns whether it did.
+    /// its band is waiting, or when a prompt it holds is owed its turn
+    /// (`passed_over`). Returns whether it did.
     pub(super) fn resume_creep(&mut self) -> bool {
         let Some(paused) = self.paused_creep.as_ref() else {
             return false;
         };
-        if self.waiting_above(paused.band, |seq| paused.holds(seq)) {
+        if !self.carries_an_owed_prompt(&paused.members)
+            && self.waiting_above(paused.band, |seq| paused.holds(seq))
+        {
             return false;
         }
         let Some(p) = self.paused_creep.take() else {
@@ -114,6 +118,7 @@ impl Scheduler {
         );
         self.wave_prefill_residual = p.residual;
         self.wave_prefill_cursor = p.cursor;
+        self.grant_turn(&p.members);
         self.wave_prefill_members = p.members;
         self.wave_prefill_rows = p.rows;
         true
@@ -143,7 +148,7 @@ impl Scheduler {
     /// in the background. A prompt chunk's PLE rows read in the forward held
     /// every decode in the wave for the read: on BlackWorld (2026-12-22)
     /// 0.9–1.5 s a chunk, several times a minute.
-    fn rows_ready_beside_decodes(
+    pub(super) fn rows_ready_beside_decodes(
         &self,
         seq: usize,
         tokens: &[u32],
@@ -221,8 +226,17 @@ impl Scheduler {
         // **Within a band, the prompt nearest its first token leads**, so the
         // budget filled in order (`gang::gang_shares`) finishes it and
         // it decodes while the next ones prefill.
+        //
+        // **Ahead of them all, the prompt the last groups went without**
+        // (`passed_over`): none of the rules below looks at how long a prompt has
+        // waited, so a steady stream of others would hold it out of every group.
+        let owed = self.owed_prompt(&paused);
+        let is_owed = |p: &ActivePrefill| owed == Some(p.work.sequence_id.0);
+        // What kept each prompt that could advance out of the group.
+        let mut skips: Vec<(usize, Skip)> = paused.iter().map(|&s| (s, Skip::Paused)).collect();
         candidates.sort_by_key(|p| {
             (
+                !is_owed(p),
                 std::cmp::Reverse(rank(self.decode_priority_or_high(p.work.sequence_id))),
                 p.work.tokens.len().saturating_sub(p.offset),
             )
@@ -242,8 +256,13 @@ impl Scheduler {
         // **An `Urgent` group carries `Urgent` prompts only**, for the same
         // reason one band down: the check an image draw waits on, beside four
         // Makers' table prompts, would wait for all of their rows.
+        //
+        // The prompt owed its turn rides whatever the group's band, and sets it only
+        // when it is alone.
         let lead = candidates
-            .first()
+            .iter()
+            .find(|p| !is_owed(p))
+            .or(candidates.first())
             .map(|p| self.decode_priority_or_high(p.work.sequence_id));
         let high_section = include_sections
             && self.active_section_ingests.iter().any(|s| {
@@ -259,7 +278,14 @@ impl Scheduler {
         let high_only = floor.is_some();
         let below_floor = |b: DecodePriority| floor.is_some_and(|f| rank(b) < rank(f));
         if high_only {
-            candidates.retain(|p| !below_floor(self.decode_priority_or_high(p.work.sequence_id)));
+            candidates.retain(|p| {
+                let rides =
+                    is_owed(p) || !below_floor(self.decode_priority_or_high(p.work.sequence_id));
+                if !rides {
+                    skips.push((p.work.sequence_id.0, Skip::Band));
+                }
+                rides
+            });
         }
         // ── A background group prefills its long prompts as a gang ───────────
         //
@@ -272,23 +298,21 @@ impl Scheduler {
         let gang = self.prefill_gang_for(!high_only, &paused);
         if !high_only && !gang.is_empty() {
             candidates.sort_by_key(|p| {
-                if gang.contains(&p.work.sequence_id.0) {
-                    1
-                } else if p.work.tokens.len().saturating_sub(p.offset) > cap {
-                    2
-                } else {
+                if is_owed(p) {
                     0
+                } else if gang.contains(&p.work.sequence_id.0) {
+                    2
+                } else if p.work.tokens.len().saturating_sub(p.offset) > cap {
+                    3
+                } else {
+                    1
                 }
             });
         }
         for p in candidates {
             // An opening stopped at a boundary waits for its reprojection to
             // hand it back on its new view.
-            if p.error.is_some()
-                || p.finished.is_some()
-                || p.awaiting
-                || p.offset >= p.work.tokens.len()
-            {
+            if !p.can_advance() {
                 continue;
             }
             // Every prompt that can advance is a candidate, each offering at
@@ -305,6 +329,7 @@ impl Scheduler {
                 p.offset,
                 advance,
             ) {
+                skips.push((p.work.sequence_id.0, Skip::Tables));
                 continue;
             }
             members.push(WaveMember::Prefill {
@@ -319,7 +344,7 @@ impl Scheduler {
         // is formed: the projections run once over every row, so a group carries
         // one adapter or none. The first ready prefill sets it and the rest wait
         // for a group of their own — they are still active, so nothing is lost,
-        // and successive groups drain each adapter's queue in turn.
+        // and one passed over too often leads, and so sets it (`passed_over`).
         //
         // Sections are filtered by the same key below rather than after the
         // fact: a section chunk is an ordinary row of this forward, and an
@@ -330,7 +355,13 @@ impl Scheduler {
             .map(|m| self.session.sequence_adapter(m.seq_id()))
             .unwrap_or(None)
             .map(|s| s.to_owned());
-        members.retain(|m| self.session.sequence_adapter(m.seq_id()) == group_adapter.as_deref());
+        members.retain(|m| {
+            let rides = self.session.sequence_adapter(m.seq_id()) == group_adapter.as_deref();
+            if !rides {
+                skips.push((m.seq_id(), Skip::Adapter));
+            }
+            rides
+        });
 
         // ── Bounded by what one forward can carry, filled in order ───────────
         //
@@ -343,7 +374,7 @@ impl Scheduler {
         // prompt takes all it has, the next what is left, a gang in proportion
         // to its remainders — and the rest rides the next group. See
         // `gang::gang_shares`.
-        let remaining: Vec<usize> = members
+        let mut remaining: Vec<usize> = members
             .iter()
             .map(|m| match m {
                 WaveMember::Prefill { advance, .. } | WaveMember::Section { advance, .. } => {
@@ -371,13 +402,32 @@ impl Scheduler {
             })
             .map(|s| s.tokens.len().saturating_sub(s.offset))
             .sum();
+        // **The prompt owed its turn has half the group**: no more while others want
+        // the rows, whom it was put ahead of, and no less, whatever the sections
+        // hold back.
+        let owed_leads = owed.is_some() && seqs.first().copied() == owed;
+        let live_section_rows = match owed_leads {
+            true => {
+                let half = (budget / 2).max(CHUNK_SIZE);
+                if seqs.len() > 1 || live_section_rows > 0 {
+                    remaining[0] = remaining[0].min(half);
+                }
+                live_section_rows.min(budget.saturating_sub(half))
+            }
+            false => live_section_rows,
+        };
         let shares = self.cohort_shares(
             &seqs,
             &remaining,
             gang::prompt_budget(budget, live_section_rows),
         );
         let members_before = std::mem::take(&mut members);
-        for (m, share) in members_before.into_iter().zip(shares) {
+        for ((m, share), wanted) in members_before.into_iter().zip(shares).zip(remaining) {
+            // Less than its turn would give it is no turn, or a block of each group's
+            // last rows would hold a long prompt to a block a sweep.
+            if share < wanted.min(budget / 2) {
+                skips.push((m.seq_id(), Skip::Rows));
+            }
             if share == 0 {
                 continue;
             }
@@ -447,11 +497,17 @@ impl Scheduler {
             }
         }
         if members.is_empty() {
+            // Left empty for a live section, which the step carries instead.
+            self.note_passed_over(&members, &skips);
             self.wave_prefill_members = members;
             return;
         }
         self.cut_to_short_pieces(&mut members);
         self.fit_cohort_to_ground(&mut members);
+        self.note_passed_over(&members, &skips);
+        if owed_leads {
+            self.grant_turn(&members[..members.len().min(1)]);
+        }
         self.cut_at_recurrent_spans(&mut members);
         self.cut_at_page_breaks(&mut members);
         let used: usize = members

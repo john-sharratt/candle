@@ -16,6 +16,7 @@
 //!   and resuming it when it can.
 //! - `ingest_pressure`: shedding cold ingest KV to the warm tier.
 //! - `pack_pools`: compaction of KV pools and span tenants.
+//! - `passed_over`: the prompt groups keep leaving out, and the turn it is owed.
 //! - `prefill_runs`: forwarding a span cut at reasoning and turn boundaries.
 //! - `rate_model`: learned rates and the cohorts they price.
 //! - `relief`: the VRAM pressure ladder.
@@ -83,6 +84,7 @@ mod first_samples;
 mod handoff;
 mod ingest_pressure;
 mod pack_pools;
+mod passed_over;
 mod prefill_runs;
 mod rate_model;
 mod relief;
@@ -108,6 +110,8 @@ use decode_priority::*;
 pub(super) use handoff::{is_background, AutoPeriods, ParkedTurn, PhaseClock};
 pub(super) use ingest_pressure::*;
 pub(super) use pack_pools::*;
+pub(super) use passed_over::PassedOver;
+use passed_over::Skip;
 use prefill_runs::*;
 pub(super) use rate_model::*;
 pub(super) use relief::*;

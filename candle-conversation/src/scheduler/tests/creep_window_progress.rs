@@ -196,6 +196,7 @@ fn prompting(
         prefill_start: None,
         stops_every: None,
         awaiting: false,
+        passed: PassedOver::default(),
     });
     events
 }

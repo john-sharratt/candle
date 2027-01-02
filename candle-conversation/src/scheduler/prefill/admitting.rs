@@ -656,6 +656,7 @@ impl Scheduler {
             prefill_start: None,
             stops_every: None,
             awaiting: false,
+            passed: PassedOver::default(),
         });
     }
 
@@ -764,6 +765,7 @@ impl Scheduler {
             prefill_start: None,
             stops_every,
             awaiting: false,
+            passed: PassedOver::default(),
         });
     }
 
