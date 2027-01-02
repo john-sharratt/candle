@@ -28,6 +28,15 @@ pub(super) enum AdmitPart {
     /// the carried state claimed, the turn sealed under its conversation and
     /// its prefill started (`Scheduler::begin_admitted`).
     Begin,
+    /// Of `begin`: lifting the projection's working set hot
+    /// (`Scheduler::materialise_submit`, as the three after it).
+    BeginElevate,
+    /// Of `begin`: placing the projected sections' heads on the parent.
+    BeginHeads,
+    /// Of `begin`: injecting the projection into the parent.
+    BeginProject,
+    /// Of `begin`: carving the turn's view off the parent.
+    BeginView,
     /// Of `begin`: carving a turn-group case its view.
     BeginCarve,
     /// Of `begin`: forking the view's recurrent state from its parent.
@@ -68,7 +77,7 @@ pub(super) enum AdmitPart {
     Frontier,
 }
 
-const PARTS: [AdmitPart; 23] = [
+const PARTS: [AdmitPart; 27] = [
     AdmitPart::Relief,
     AdmitPart::Setup,
     AdmitPart::Fill,
@@ -78,6 +87,10 @@ const PARTS: [AdmitPart; 23] = [
     AdmitPart::Judge,
     AdmitPart::Admit,
     AdmitPart::Begin,
+    AdmitPart::BeginElevate,
+    AdmitPart::BeginHeads,
+    AdmitPart::BeginProject,
+    AdmitPart::BeginView,
     AdmitPart::BeginCarve,
     AdmitPart::BeginFork,
     AdmitPart::BeginClaim,
@@ -103,6 +116,10 @@ impl AdmitPart {
             AdmitPart::Price => "price",
             AdmitPart::Admit => "admit",
             AdmitPart::Begin => "begin",
+            AdmitPart::BeginElevate => "elevate",
+            AdmitPart::BeginHeads => "heads",
+            AdmitPart::BeginProject => "project",
+            AdmitPart::BeginView => "view",
             AdmitPart::BeginCarve => "carve",
             AdmitPart::BeginFork => "fork",
             AdmitPart::BeginClaim => "claim",
@@ -172,6 +189,7 @@ mod tests {
         s.part(AdmitPart::Relief, ms(12));
         s.part(AdmitPart::Fill, ms(3));
         s.part(AdmitPart::Fill, ms(4));
+        s.part(AdmitPart::BeginProject, ms(9));
         s.part(AdmitPart::Frontier, ms(40));
         s.pass();
         s.pass();
@@ -179,7 +197,7 @@ mod tests {
         assert_eq!(
             s.parts_ms(),
             "relief=12 setup=0 fill=7 peek=0 price=0 residency=0 judge=0 admit=0 begin=0 \
-             carve=0 fork=0 claim=0 quiesce=0 parked=0 install=0 build=0 \
+             elevate=0 heads=0 project=9 view=0 carve=0 fork=0 claim=0 quiesce=0 parked=0 install=0 build=0 \
              recurrent=0 ple=0 seeds=0 seal=0 start=0 conclude=0 frontier=40"
         );
     }

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use candle_transformers::models::piece_key::PieceKey;
 
+use super::admission_split::AdmitPart;
 use super::*;
 use crate::index_pages::{self, StoredPages};
 
@@ -267,6 +268,7 @@ impl Scheduler {
             // already resident. A tier crossing, so it is bounded by PCIe rather
             // than by compute, and it runs before any forward can start.
             let _g = profile::span("drain:elevate");
+            let t = Instant::now();
             self.elevate_projection_working_set(
                 &conversation,
                 &projected_sections,
@@ -280,6 +282,7 @@ impl Scheduler {
                 &mut projected_segments,
                 "submit",
             );
+            self.begin_part(AdmitPart::BeginElevate, t);
         }
 
         // When reprojection is disabled and the slot is already
@@ -301,9 +304,14 @@ impl Scheduler {
             let _g = profile::span("drain:apply_projection");
             if let Some(conversation) = self.slot_conversations.get(&parent_id).cloned() {
                 // Read by now, or not to be (`section_heads::ride`).
+                let t = Instant::now();
                 self.place_heads(parent_id, &conversation, &projected_segments, false);
+                self.begin_part(AdmitPart::BeginHeads, t);
             }
-            match self.apply_projection(parent_id, BlockCount(0), &projected_segments) {
+            let t = Instant::now();
+            let applied = self.apply_projection(parent_id, BlockCount(0), &projected_segments);
+            self.begin_part(AdmitPart::BeginProject, t);
+            match applied {
                 Ok(complete) => {
                     if complete && !withdrew {
                         let heads = self.heads_of(parent_id);
@@ -407,7 +415,10 @@ impl Scheduler {
         // Step 3: carve the view sequence. Its per-sequence state is
         // forked when admission takes the turn, not here — see
         // `ViewState::state_forked`.
-        let (view_id, borrowed) = match self.carve_view(parent_id, &effective_ranges) {
+        let t = Instant::now();
+        let carved = self.carve_view(parent_id, &effective_ranges);
+        self.begin_part(AdmitPart::BeginView, t);
+        let (view_id, borrowed) = match carved {
             Ok(t) => t,
             Err(e) => {
                 let _ = work.event_tx.send(TurnEvent::Error(e));
@@ -449,6 +460,11 @@ impl Scheduler {
         );
         work.sequence_id = view_id;
         Some(work)
+    }
+
+    /// File the time since `from` as `part` of this window's admission.
+    fn begin_part(&mut self, part: AdmitPart, from: Instant) {
+        self.wave_stats.admission_split.part(part, from.elapsed());
     }
 }
 
