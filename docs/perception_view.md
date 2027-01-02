@@ -36,10 +36,11 @@ It is laid out from what seldom changes to what always does:
 
 | Slot | Holds | Changes | Shared |
 |---|---|---|---|
-| `missions`, eight spots | What the character has set itself, each under its own knot (`keeper_in_the_game.md` §5). It stands where the prompt's mission section is, above the tools | when a step is done | no |
 | `programs`, eight spots | The files of its own, its alliance's and its House's that it has open, each under its own knot (`world_workspace.md` §2.2) | when one is edited, opened or ends | by those with the same file |
 | `handbook`, twelve spots, kept | How one works in this world, a chapter a spot (`keeper_in_the_game.md` §4) | when somebody edits it | by everybody in the world |
 | `ground`, four spots | The land and what is built on it (§3) | when the view crosses into another block | by all who look there |
+| `goals`, five spots | What the character wants in weeks. Its world's programs hold and change them, and its missions serve them | when it sets, notes or reaches one | no |
+| `missions`, eight spots | What the character has set itself, each under its own knot (`keeper_in_the_game.md` §5) | when a step is done | no |
 | `tower` | What its tower does and lacks (§4) | every few minutes | no |
 | `now` | Itself, what needs it, who is near, what has changed (§4) | nearly every turn | no |
 
@@ -76,8 +77,8 @@ It is laid out from what seldom changes to what always does:
   view, reads its blank.
 - **The area stands last, after the tools and before `system_close`.** Adding it moves nothing that is
   sealed already, and what is read oftenest stands nearest the conversation.
-- **A slot may stand elsewhere.** `missions` is a slot like the others, filled by the same call, in the place
-  of the mission section. Where a slot stands is the schema's to say.
+- **Where a slot stands is the schema's to say.** A mind that declares no place for a slot does not ask for it,
+  and the character never sees what the world says in it.
 - **It is always read.** A slot is placed by the layout and never by a score, as `npc_engine_design.md`
   Part V asks of a percept.
 
