@@ -67,11 +67,10 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
         request: &str,
         band: DecodePriority,
     ) -> anyhow::Result<Fork> {
-        let resident = self.resident_for(npc_id, persona, mode).await?;
+        let resident = self.resident_for(npc_id, persona).await?;
         let source = self.fork_source_of(&resident);
         // The fork waits a moment for the snapshot its base turn sealed, on
         // this thread; off the runtime, so nothing else waits with it.
@@ -177,12 +176,11 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
         fork: Fork,
     ) -> anyhow::Result<Merged> {
         let timeline = fork.timeline();
         drop(fork);
-        let resident = self.resident_for(npc_id, persona, mode).await?;
+        let resident = self.resident_for(npc_id, persona).await?;
         let mut live = resident.conversation.lock().await;
         let merged = live.sequence.merge_fork(timeline)?;
         resident.forker.store(Arc::new(live.sequence.fork_source()));

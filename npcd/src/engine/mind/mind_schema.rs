@@ -390,7 +390,12 @@ impl Minds {
         let mut cfg = self.base_config.clone();
         cfg.context_window_turns = CONTEXT_WINDOW_TURNS;
 
-        let under = self.projected().filter(|_| projected);
+        let under = match projected {
+            true => Some(self.projected().ok_or_else(|| {
+                anyhow::anyhow!("no mind has arrived, so there is no schema to probe under")
+            })?),
+            false => None,
+        };
         let ran_projected = under.is_some();
         let (mut sequence, prompt, selection) = match under.as_deref() {
             Some(p) => {

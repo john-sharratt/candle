@@ -209,7 +209,7 @@ fn stand_ins_scored_on_the_real_model() {
         .map(|(id, name)| (*id, format!("You are {name}. You keep the stores.")))
         .collect();
     let live = installed(&mind, &told);
-    let prelude = schema::build(Some(&MindFiles::folder(&mind)), WORLD)
+    let prelude = schema::build(&MindFiles::folder(&mind), WORLD)
         .expect("the live mind's schema parses")
         .prelude;
     let building = live.identities.buildings[0].clone();

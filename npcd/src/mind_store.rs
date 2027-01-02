@@ -99,14 +99,11 @@ pub fn record_tip(repo: &Repo, source: &MindSource) -> anyhow::Result<Option<Oid
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::projection::BUNDLED;
     use candle_conversation::persistence::SubstratePersistence;
     use candle_conversation::substrate::Substrate;
     use std::path::Path;
     use std::process::Command;
-
-    /// The least a schema can say and be read.
-    const SCHEMA: &str = "system_prompt:\n  items:\n    - kind: section\n      id: frame\n      \
-                          content: hello\nlayers: []\n";
 
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
@@ -130,7 +127,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mind = tmp.path().join("mind");
         std::fs::create_dir_all(mind.join("layers/eras")).unwrap();
-        std::fs::write(mind.join("projection.yaml"), SCHEMA).unwrap();
+        std::fs::write(mind.join("projection.yaml"), BUNDLED).unwrap();
         std::fs::write(mind.join("layers/eras/first.md"), "# First\n").unwrap();
         git(&mind, &["init", "-q", "-b", "main"]);
         git(&mind, &["add", "-A"]);
@@ -151,9 +148,10 @@ mod tests {
         let (db, files) = from_log(&source, &shared).unwrap();
         let files = files.unwrap();
         assert_eq!(db.name(), "battle-mind");
+        // Git keeps a text file with its lines ended in LF, whatever wrote it.
         assert_eq!(
-            files.read("projection.yaml").as_deref(),
-            Some(SCHEMA)
+            files.read("projection.yaml"),
+            Some(BUNDLED.replace("\r\n", "\n"))
         );
         assert!(files.is_file("layers/eras/first.md"));
         assert!(files.folder_root().is_none());
@@ -201,7 +199,7 @@ mod tests {
         let repo = Repo::open(mind).unwrap();
         let bad = push("layers: [x]\n");
         assert!(at_record(&repo, &source).is_err(), "no commit can be read");
-        let good = push(SCHEMA);
+        let good = push(BUNDLED);
         let held = at_record(&repo, &source).unwrap().unwrap();
         assert_eq!(held.commit(), Some(&good));
 
@@ -210,7 +208,7 @@ mod tests {
         let started = at_record(&repo, &source).unwrap().unwrap();
         assert_eq!(started.commit(), Some(&good));
 
-        let mended = push(&format!("{SCHEMA}# mended\n"));
+        let mended = push(&format!("{BUNDLED}# mended\n"));
         let now = moved(&repo, &source, Some(&held)).unwrap().unwrap();
         assert_eq!(now.commit(), Some(&mended));
     }

@@ -205,7 +205,7 @@ pub(super) async fn ingest_layer(
     engine: &SharedEngine,
     record: Record<'_>,
     base_config: &SequenceConfig,
-    proj: Option<&schema::Projection>,
+    proj: &schema::Projection,
     source: &ingest::LayerSource,
     turns: &[ingest::Pending],
     p: &LoadProgress,
@@ -217,34 +217,9 @@ pub(super) async fn ingest_layer(
     cfg.context_window_turns = 0;
 
     let tags = source.tags();
-    // **The mind's real projection, not a synthetic one.**
-    //
-    // A projection runs against the conversation's own schema, and
-    // `Builder::for_plain_prompt` declares one layer holding one section — so a
-    // document written under it has nothing to gather from and produces no
-    // signature. That is how 1,818 documents came to be written and unreachable.
-    let synthetic = match proj {
-        Some(_) => None,
-        None => {
-            let prompt = source.prompt();
-            // Its frame id comes from its text, so a layer's documents are
-            // written under the layer's own prompt rather than under whichever
-            // plain prompt sealed a shared id first.
-            let frame = engine.plain_prompt_section(&prompt)?;
-            let b = Builder::for_plain_prompt(&prompt, frame);
-            let l = &b.schema().layers[0];
-            let (layer, group) = (l.id, l.groups[0].id);
-            Some((prompt, b, layer, group))
-        }
-    };
-    let (prompt, builder, layer_id, group_id) = match (proj, &synthetic) {
-        (Some(p), _) => {
-            let (layer, group) = shared_target(p, source).unwrap_or((p.layer, p.group));
-            (p.prelude.clone(), &p.builder, layer, group)
-        }
-        (None, Some((prompt, b, l, g))) => (prompt.clone(), b, *l, *g),
-        (None, None) => unreachable!("synthetic is built exactly when proj is None"),
-    };
+    // The mind's own projection: what a document gathers from, and so its signature,
+    // comes of the schema it is written under.
+    let (layer_id, group_id) = shared_target(proj, source).unwrap_or((proj.layer, proj.group));
 
     let mut failed = 0usize;
     let mut done = 0usize;
@@ -261,8 +236,8 @@ pub(super) async fn ingest_layer(
         //
         let convs = engine.new_conversations_with_projection_batch(
             slice.len(),
-            &prompt,
-            builder,
+            &proj.prelude,
+            &proj.builder,
             layer_id,
             group_id,
             &cfg,

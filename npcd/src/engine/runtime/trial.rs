@@ -34,7 +34,7 @@ impl Runtime {
                     .ok_or_else(|| anyhow::anyhow!("npc {npc_id} has no persona"))?;
                 let within = self.within(npc_id);
                 minds
-                    .trial_own(npc_id, &persona.as_persona(), persona.mode, &within, trial)
+                    .trial_own(npc_id, &persona.as_persona(), &within, trial)
                     .await?
             }
         };

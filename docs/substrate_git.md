@@ -407,8 +407,9 @@ Built in `npcd/src/mind/files.rs` and `npcd/src/mind_store.rs`.
 - **A commit whose `projection.yaml` cannot be read is passed over**, at the start and when
   the branch moves (`mind_store::at_record`): two ERROR lines name it, its fault and the
   commit used in its place, the newest before it that can be read, and nothing restarts.
-  Under no schema a character has no guides, no view and no journal, and acts on as if it
-  had: on 2 January 2027 a view of 1,536 tokens for 5 spots blinded 32 characters for 20
+  There is no other prompt to fall back to: with no schema no character opens a
+  conversation and no document is written. Under one that is not its own a character has
+  no guides, no view and no journal, and acts on in a world it makes up: on 2 January 2027 a view of 1,536 tokens for 5 spots blinded 32 characters for 20
   minutes with one ERROR line to show for it. A schema that can be read and says something
   else than it should is not caught here; npcd's `the_live_minds_items_fit_their_slots`
   reads a checkout before it is pushed.

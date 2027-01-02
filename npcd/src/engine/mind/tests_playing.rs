@@ -41,7 +41,7 @@ fn projected(layer: &str) -> Projected {
     let bundled = include_str!("../../../projection.yaml").replace("\r\n", "\n");
     let yaml = format!("{}\n{layer}", bundled.trim_end());
     std::fs::write(dir.path().join("projection.yaml"), yaml).unwrap();
-    let p = schema::build(Some(&MindFiles::folder(Path::new(dir.path()))), "world")
+    let p = schema::build(&MindFiles::folder(Path::new(dir.path())), "world")
         .expect("the schema parses");
     Projected {
         frame: frame_fingerprint(&schema::frame(&p.builder)),

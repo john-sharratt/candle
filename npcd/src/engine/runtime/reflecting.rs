@@ -150,7 +150,6 @@ impl Runtime {
             .reflect(
                 npc_id,
                 &who.as_persona(),
-                who.mode,
                 &situation,
                 inner_thoughts,
                 feeling,

@@ -117,7 +117,7 @@ pub(super) struct Live {
 /// part of every map, and the talk templates.
 pub(super) fn installed(mind: &Path, authored: &Authored) -> Live {
     let files = MindFiles::folder(mind);
-    let p = schema::build(Some(&files), WORLD).expect("the live mind's schema parses");
+    let p = schema::build(&files, WORLD).expect("the live mind's schema parses");
     let mut builder = p.builder;
     let acts = tools::CATALOG
         .iter()

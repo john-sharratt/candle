@@ -37,7 +37,7 @@ use super::think::SEAL_WAIT;
 use super::Minds;
 use crate::engine::prompt::Persona;
 use crate::engine::prose::{decode_framed, FramedTurn};
-use crate::engine::tools::{Mode, Within};
+use crate::engine::tools::Within;
 use crate::engine::trial::{GivenFrame, Trial, TrialRefused};
 
 /// What a trial's decode came back with, before its call is read.
@@ -99,13 +99,12 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
         within: &Within,
         trial: &Trial,
     ) -> Result<TrialDecode, TrialRefused> {
         let tree = self.trial_grammar(trial)?;
         let _in_flight = InFlight::begin(self, npc_id);
-        let resident = self.resident_for(npc_id, persona, mode).await?;
+        let resident = self.resident_for(npc_id, persona).await?;
         let selection = {
             let mut live = resident.conversation.lock().await;
             let timeline = live.sequence.timeline_id();

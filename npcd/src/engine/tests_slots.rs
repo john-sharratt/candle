@@ -140,7 +140,7 @@ fn walked_to_after(b: &Builder, r: &Sealed, before: CollectionId) -> usize {
 fn bundled() -> (Builder, (LayerId, GroupId)) {
     let mind = Path::new(env!("CARGO_MANIFEST_DIR"));
     let p =
-        schema::build(Some(&MindFiles::folder(mind)), WORLD).expect("the bundled schema parses");
+        schema::build(&MindFiles::folder(mind), WORLD).expect("the bundled schema parses");
     let mut b = p.builder;
     for name in [identity::ANCHOR, identity::WHO] {
         b.set_collection_selection(

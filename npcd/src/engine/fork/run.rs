@@ -160,12 +160,10 @@ impl Runtime {
             thread: begun.thread.clone(),
             began_ms: now_ms(),
         };
-        let mode = persona.mode;
         let mut fork = minds
             .open_fork(
                 npc,
                 &persona.as_persona(),
-                mode,
                 &request.to_record(),
                 talk_band(&party),
             )
@@ -356,7 +354,7 @@ impl Runtime {
         }
         let timeline = fork.timeline();
         hosted.with_sim(|s| s.terminals.disconnect(&source.holder(&body)));
-        match minds.merge(npc, &persona.as_persona(), mode, fork).await {
+        match minds.merge(npc, &persona.as_persona(), fork).await {
             Ok(merged) => tracing::info!(
                 npc,
                 fork = %timeline,

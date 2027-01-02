@@ -46,7 +46,6 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
         events: &[Event],
         within: &tools::Within,
         seen: Option<&Seen>,
@@ -57,7 +56,7 @@ impl Minds {
         // This character's trunk: the one it holds, or opened on its first turn
         // here — see `Minds::resident_for`, which a trial and a fork open
         // through too.
-        let resident = self.resident_for(npc_id, persona, mode).await?;
+        let resident = self.resident_for(npc_id, persona).await?;
 
         // **The answers to last turn's acts, then everything that has happened
         // since — one message.**
@@ -388,10 +387,9 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
         outcome: String,
     ) -> anyhow::Result<()> {
-        let resident = self.resident_for(npc_id, persona, mode).await?;
+        let resident = self.resident_for(npc_id, persona).await?;
         resident.conversation.lock().await.pending.push(outcome);
         Ok(())
     }

@@ -89,21 +89,15 @@ pub(super) fn load(
     })?;
     // The mind's real projection, parsed once. Everything written from here on
     // is written under it — which is what gives a document something to gather
-    // from and therefore a provenance signature. `None` falls back to a
-    // synthetic schema that cannot gather, and says so.
+    // from and therefore a provenance signature. `None` is a daemon with no
+    // mind yet, which writes no documents and opens no character.
     //
     // Parsed before the engine is built, because the engine takes each layer's
     // corrupt-turn policy from it and applies them in its startup reload. A
     // mind pending at start has none to give yet: both are read again once it
     // arrives, below.
     let mut mind_files = rt.mind_files();
-    let mut projection = schema::build(mind_files.as_deref(), "battle-cities");
-    if projection.is_none() && mind_files.is_some() {
-        tracing::warn!(
-            "no usable projection schema — documents will be written but will produce \
-             no provenance signatures, so nothing will gather them"
-        );
-    }
+    let mut projection = projection_of(mind_files.as_deref())?;
     let corrupt_turn = projection
         .as_ref()
         .map(|p| schema::corrupt_turn_policies(&p.builder))
@@ -346,19 +340,12 @@ pub(super) fn load(
             // the projection, each layer's corrupt-turn policy, what the minds
             // ask, and the authored state the tenant read before.
             mind_files = rt.mind_files();
-            projection = schema::build(mind_files.as_deref(), "battle-cities");
+            projection = projection_of(mind_files.as_deref())?;
             if let Some(p) = &projection {
                 let conv = engine.conversation();
                 for (layer, policy) in schema::corrupt_turn_policies(&p.builder) {
                     conv.set_layer_corrupt_turn_policy(layer, policy);
                 }
-            }
-            if projection.is_none() {
-                tracing::warn!(
-                    "no usable projection schema in the mind that arrived — documents will be \
-                     written but will produce no provenance signatures, so nothing will gather \
-                     them"
-                );
             }
             // Minds published before it arrived stay, with the sessions opened on
             // them, and ask what this mind asks.
@@ -548,8 +535,8 @@ pub(super) fn load(
     // on the engine's own channels and need no timer or I/O driver, and a
     // current-thread executor here cannot collide with the ambient runtime
     // this thread has entered.
-    match &mind_files {
-        Some(files) => {
+    match mind_files.as_ref().zip(projection.as_ref()) {
+        Some((files, built)) => {
             // Every document path is a mind path, relative to the mind's root.
             let dir: &Path = Path::new("");
             // ── what the substrate already holds is not owed again ────────
@@ -614,13 +601,10 @@ pub(super) fn load(
                 // A shared layer's documents are written into its own group,
                 // and a projection targeting that layer reads only the document
                 // it is writing — as zend writes a file onto its ingest layer.
-                if let Some((p, (layer, group))) = projection
-                    .as_ref()
-                    .and_then(|p| Some((p, shared_target(p, source)?)))
-                {
+                if let Some((layer, group)) = shared_target(built, source) {
                     engine.mark_layer_append_only(layer);
                     let moved = if plan.ingest {
-                        retire_misplaced(&engine, p.group, source, &rt.ledger)
+                        retire_misplaced(&engine, built.group, source, &rt.ledger)
                     } else {
                         0
                     };
@@ -649,7 +633,7 @@ pub(super) fn load(
                             ledger: &rt.ledger,
                         },
                         &conv_config,
-                        projection.as_ref(),
+                        built,
                         source,
                         &turns,
                         p,
@@ -682,12 +666,10 @@ pub(super) fn load(
                     &rt.ledger,
                     &rt.journals,
                     &conv_config,
-                    projection.as_ref(),
+                    built,
                     p,
                 )?,
-                false => projection
-                    .as_ref()
-                    .and_then(|p| shared_target(p, &memories::source()))
+                false => shared_target(built, &memories::source())
                     .map(|(_, group)| (memories::LAYER.to_string(), group)),
             };
             if let Some(shelf) = household.clone() {
@@ -727,7 +709,7 @@ pub(super) fn load(
                     &engine,
                     mind_root,
                     &conv_config,
-                    projection.as_ref(),
+                    built,
                     &who,
                     &episodes,
                     &rt.ledger,
@@ -972,4 +954,13 @@ pub(super) fn load(
 
     supervise(rt);
     Ok(())
+}
+
+/// The projection of the mind `files`, `None` with no mind. A mind whose schema cannot be
+/// read is an error: [`crate::mind_store`] hands none over.
+fn projection_of(files: Option<&MindFiles>) -> anyhow::Result<Option<schema::Projection>> {
+    files
+        .map(|files| schema::build(files, "battle-cities"))
+        .transpose()
+        .map_err(|why| anyhow::anyhow!("the mind's projection.yaml cannot be read: {why}"))
 }

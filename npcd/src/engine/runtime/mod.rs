@@ -52,7 +52,7 @@ use candle_conversation::guest::resolve_seed;
 use candle_conversation::models::ModelBuilder;
 use candle_conversation::persistence::SharedSubstrate;
 use candle_conversation::projection::{
-    Builder, DecodePriority, GroupId, LayerId, ProjectionEvent, SelectionState, TimelineId,
+    DecodePriority, GroupId, LayerId, ProjectionEvent, SelectionState, TimelineId,
 };
 use candle_conversation::{
     ConversationEngine, LoadPhase, Sequence, SequenceConfig, TurnEvent, TurnHandle, TurnResponse,

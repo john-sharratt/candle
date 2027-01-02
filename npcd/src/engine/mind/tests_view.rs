@@ -125,7 +125,7 @@ fn seen(turn: usize, changed: impl Fn(&str, usize) -> bool) -> Seen {
 fn the_mind_it_reads_has_its_slots() {
     let mind = tempfile::tempdir().unwrap();
     write_mind(mind.path());
-    let p = schema::build(Some(&MindFiles::folder(mind.path())), "world").expect("it parses");
+    let p = schema::build(&MindFiles::folder(mind.path()), "world").expect("it parses");
     let has: Vec<(&str, usize)> = p
         .builder
         .views()
@@ -161,7 +161,7 @@ fn options(minds: &Minds, tokens: usize) -> TurnOptions {
 fn a_filled_view_is_read_and_timed_on_the_real_model() {
     let mind = tempfile::tempdir().unwrap();
     write_mind(mind.path());
-    let p = schema::build(Some(&MindFiles::folder(mind.path())), "world").expect("it parses");
+    let p = schema::build(&MindFiles::folder(mind.path()), "world").expect("it parses");
     let workspace = tempfile::tempdir().unwrap();
     let device = Device::new_cuda(0).expect("a CUDA device");
     let mut builder = MODEL.builder().workspace_path(workspace.path());

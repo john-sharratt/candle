@@ -54,7 +54,6 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
         situation: &str,
         inner_thoughts: &str,
         feeling: &str,
@@ -80,7 +79,6 @@ impl Minds {
             .run(
                 npc_id,
                 persona,
-                mode,
                 situation,
                 inner_thoughts,
                 feeling,

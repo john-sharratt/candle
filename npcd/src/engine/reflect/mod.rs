@@ -32,7 +32,7 @@ use crate::engine::identity;
 use crate::engine::mind::Projected;
 use crate::engine::prompt::{self, Persona, Stance};
 use crate::engine::schema::{ReflectionTurns, AXES_SLOT, DOMAIN_SLOT};
-use crate::engine::tools::{self, Availability, Mode, Param, Plane, Tool};
+use crate::engine::tools::{self, Availability, Param, Plane, Tool};
 
 /// How many turns of its own the reflection carries.
 ///
@@ -70,7 +70,7 @@ pub struct Reflect<'t> {
     /// collections, so the anchor, the beliefs, the relationships and the mood
     /// were all authored, installed, and invisible to it.
     ///
-    /// `None` for a daemon with no mind, which has no schema to open against.
+    /// `None` until a mind has arrived, and a reflection is refused while it is.
     projected: Option<&'t Projected>,
 }
 
@@ -108,7 +108,6 @@ impl<'t> Reflect<'t> {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
         situation: &str,
         inner_thoughts: &str,
         feeling: &str,
@@ -140,29 +139,24 @@ impl<'t> Reflect<'t> {
         // the prompt describes is literally the shape the tree emits. See
         // [`ASKED`].
         let env = ToolCallEnvelope::for_dialect(&self.base_config.dialect);
-        let asked: Vec<&Tool> = ASKED.iter().collect();
-        // The schema's own prompt when there is one, so this conversation opens
-        // on the same sections a live one does. The rendered frame is what a
-        // daemon with no mind gets, and nothing else.
-        let system = match self.projected {
-            Some(p) => p.prompt.clone(),
-            None => prompt::build_for(Stance::Reflecting, persona, mode, &asked, &env),
-        };
+        // The schema's own prompt, so this conversation opens on the same
+        // sections a live one does, and none without a mind.
+        let p = self.projected.ok_or_else(|| {
+            anyhow::anyhow!("no mind has arrived, so there is no prompt to reflect under")
+        })?;
+        let system = p.prompt.clone();
 
         let (mut sequence, timeline) = {
             let engine = &self.engine;
-            let seq = match self.projected {
-                // Its own dreams, gathered deep — §4: a reflection is the same
-                // retrieval as an acting turn, run further. See `dreams`.
-                Some(p) => engine.new_conversation_with_projection(
-                    &system,
-                    dreams::scoped(&p.builder, npc_id, dreams::IN_REFLECTION),
-                    p.layer,
-                    p.group,
-                    cfg,
-                )?,
-                None => engine.new_conversation(&system, cfg)?,
-            };
+            // Its own dreams, gathered deep — §4: a reflection is the same
+            // retrieval as an acting turn, run further. See `dreams`.
+            let seq = engine.new_conversation_with_projection(
+                &system,
+                dreams::scoped(&p.builder, npc_id, dreams::IN_REFLECTION),
+                p.layer,
+                p.group,
+                cfg,
+            )?;
             let tl = seq.timeline_id();
             // Before the first turn seals. After it, the turn is already on the
             // cold path and this retracts nothing.

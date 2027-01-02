@@ -174,8 +174,8 @@ pub struct Minds {
     /// Installed after this struct is published rather than handed to the
     /// constructor, because the engine is deliberately made reachable at the
     /// substrate step — before the projection is parsed — so a slow start still
-    /// answers its routes. `None` for a daemon with no mind: its characters
-    /// think under the rendered prompt.
+    /// answers its routes. `None` until a mind has arrived, and no character
+    /// opens a conversation while it is.
     ///
     /// An atomic slot: a reader loads the `Arc` and holds it across any await
     /// without holding anything else.

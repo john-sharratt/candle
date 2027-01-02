@@ -118,48 +118,27 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
     ) -> anyhow::Result<Live> {
         let mut cfg = self.base_config.clone();
         cfg.context_window_turns = CONTEXT_WINDOW_TURNS;
-        // The mind's own schema when there is one; a daemon with no
-        // `projection.yaml` has no schema to open against, and the rendered
-        // copy is the only prompt there is. The same envelope
-        // `compile_act_loop` compiles, so what the prompt shows a character is
-        // what the grammar will hold it to.
-        let under = self.projected();
-        let (system, projected) = match under.as_ref() {
-            Some(p) => (p.prompt.clone(), Some(p)),
-            None => (
-                prompt::build(
-                    persona,
-                    mode,
-                    &for_mode(mode),
-                    &ToolCallEnvelope::for_dialect(&self.base_config.dialect),
-                ),
-                None,
-            ),
-        };
-        let frame = match projected {
-            Some(p) => p.frame_of(persona),
-            None => frame_fingerprint(&system),
-        };
+        // The mind's own schema and no other: a character with no mind opens
+        // nothing. Under any prompt but its own it has neither its guides nor its
+        // view nor its journal, and acts on in a world it makes up.
+        let under = self.projected().ok_or_else(|| {
+            anyhow::anyhow!("npc {npc_id}: no mind has arrived, so there is no prompt to think under")
+        })?;
+        let system = under.prompt.clone();
+        let frame = under.frame_of(persona);
         // The layer it is kept on: a generation that continues one kept on
         // another layer is minted on its own, its history following by lineage.
-        let home = projected.map(|p| p.home_of(persona));
-        // Resumed against the same schema it is held under: a conversation
-        // minted on the projection and rejoined on the synthetic one would
-        // carry a different prompt under the same fingerprint.
-        let resume = |timeline: TimelineId| match projected {
-            Some(p) => self.engine.resume_conversation_with_projection(
+        let home = under.home_of(persona);
+        let resume = |timeline: TimelineId| {
+            self.engine.resume_conversation_with_projection(
                 timeline,
                 &system,
-                self.scoped_for(&p.builder, npc_id),
+                self.scoped_for(&under.builder, npc_id),
                 cfg.clone(),
-            ),
-            None => self
-                .engine
-                .resume_conversation(timeline, &system, cfg.clone()),
+            )
         };
 
         let held = self.held(npc_id);
@@ -198,7 +177,7 @@ impl Minds {
                         &self.engine,
                         &[(timeline, trunk::trunk_id(npc_id, generation))],
                     );
-                    let sequence = self.mint(&system, projected.zip(home), npc_id, cfg.clone())?;
+                    let sequence = self.mint(&system, &under, home, npc_id, cfg.clone())?;
                     self.tag(npc_id, &sequence, generation + 1, &frame);
                     (sequence, true)
                 }
@@ -211,10 +190,7 @@ impl Minds {
                     let sequence = resume(parent).and_then(|mut p| {
                         self.settle_forks(npc_id, &mut p);
                         let source = p.fork_source();
-                        match home {
-                            Some((layer, group)) => source.continuation_on(layer, group),
-                            None => source.continuation(),
-                        }
+                        source.continuation_on(home.0, home.1)
                     });
                     (parent, sequence)
                 });
@@ -232,9 +208,9 @@ impl Minds {
                             "npc {npc_id}: {parent} could not be continued: {e:#} — trunk \
                              generation {generation} starts with nothing behind it"
                         );
-                        self.mint(&system, projected.zip(home), npc_id, cfg.clone())?
+                        self.mint(&system, &under, home, npc_id, cfg.clone())?
                     }
-                    None => self.mint(&system, projected.zip(home), npc_id, cfg.clone())?,
+                    None => self.mint(&system, &under, home, npc_id, cfg.clone())?,
                 };
                 self.tag(npc_id, &sequence, generation, &frame);
                 (sequence, true)
@@ -264,22 +240,20 @@ impl Minds {
     fn mint(
         &self,
         system: &str,
-        projected: Option<(&Arc<Projected>, (LayerId, GroupId))>,
+        under: &Projected,
+        (layer, group): (LayerId, GroupId),
         npc_id: u64,
         cfg: SequenceConfig,
     ) -> anyhow::Result<Sequence> {
-        Ok(match projected {
-            // Its own dreams and nobody else's, a few lines deep — a turn in
-            // the room is reminded of one when something resonates.
-            Some((p, (layer, group))) => self.engine.new_conversation_with_projection(
-                system,
-                self.scoped_for(&p.builder, npc_id),
-                layer,
-                group,
-                cfg,
-            )?,
-            None => self.engine.new_conversation(system, cfg)?,
-        })
+        // Its own dreams and nobody else's, a few lines deep — a turn in
+        // the room is reminded of one when something resonates.
+        Ok(self.engine.new_conversation_with_projection(
+            system,
+            self.scoped_for(&under.builder, npc_id),
+            layer,
+            group,
+            cfg,
+        )?)
     }
 
     /// Name a new trunk generation in the log, and tag it so the next restart
@@ -363,7 +337,6 @@ impl Minds {
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
-        mode: Mode,
     ) -> anyhow::Result<Arc<Resident>> {
         let lock = Arc::clone(
             self.openings
@@ -374,7 +347,7 @@ impl Minds {
         if let Some(current) = self.resident_of(npc_id) {
             return Ok(current);
         }
-        let live = self.open_conversation(npc_id, persona, mode)?;
+        let live = self.open_conversation(npc_id, persona)?;
         Ok(self.adopt(npc_id, live))
     }
 
@@ -446,8 +419,7 @@ fn narrators_of(npc_id: u64) -> String {
 /// written before the change is a history the character can no longer produce —
 /// see [`Minds::open_conversation`] for what is done about that.
 ///
-/// `frame` is the rendered prompt for a daemon with no mind, and
-/// [`crate::engine::schema::frame`] under the projection.
+/// `frame` is [`crate::engine::schema::frame`] of the mind's projection.
 ///
 /// Content-addressed rather than versioned, so nothing has to remember to bump a
 /// number when it edits a prompt. That is the property zend's ingest cache

@@ -46,7 +46,7 @@ pub(super) async fn run_life(
     engine: &SharedEngine,
     mind: &MindFiles,
     base_config: &SequenceConfig,
-    proj: Option<&schema::Projection>,
+    proj: &schema::Projection,
     who: &str,
     episodes: &[life::Episode],
     ledger: &Ledger,
@@ -94,21 +94,14 @@ pub(super) async fn run_life(
 
         // The episode itself: prose only, with the call machinery stripped. The
         // character's history is written in its own voice, not in tool syntax.
-        // Under the real projection where there is one — an episode written on a
-        // synthetic schema has no world to project against and produces no
-        // signature, which is the whole point of running the life against the
-        // world rather than beside it.
-        let mut conv = match proj {
-            Some(pr) => engine.new_conversation_with_projection(
-                &pr.prelude,
-                pr.builder.clone(),
-                pr.layer,
-                pr.group,
-                cfg.clone(),
-            )?,
-            None => engine
-                .new_conversation(&format!("An episode from the life of {who}."), cfg.clone())?,
-        };
+        // Under the mind's projection: a life is lived against the world.
+        let mut conv = engine.new_conversation_with_projection(
+        &proj.prelude,
+        proj.builder.clone(),
+        proj.layer,
+        proj.group,
+        cfg.clone(),
+    )?;
         let address = life::address(ep);
         let handle = conv.submit_prefilled_turn(
             &address,
@@ -198,7 +191,7 @@ pub(super) async fn run_life(
 pub(super) async fn write_consequence(
     engine: &SharedEngine,
     cfg: &SequenceConfig,
-    proj: Option<&schema::Projection>,
+    proj: &schema::Projection,
     who: &str,
     ep: &life::Episode,
     // The episode's mind path, so the consequence leaves memory with it.
@@ -224,19 +217,13 @@ pub(super) async fn write_consequence(
             .unwrap_or(call.tool)
     );
 
-    let mut conv = match proj {
-        Some(pr) => engine.new_conversation_with_projection(
-            &pr.prelude,
-            pr.builder.clone(),
-            pr.layer,
-            pr.group,
-            cfg.clone(),
-        )?,
-        None => engine.new_conversation(
-            &format!("What {who}'s life left them holding."),
-            cfg.clone(),
-        )?,
-    };
+    let mut conv = engine.new_conversation_with_projection(
+        &proj.prelude,
+        proj.builder.clone(),
+        proj.layer,
+        proj.group,
+        cfg.clone(),
+    )?;
     let handle = conv.submit_prefilled_turn(
         &address,
         &body,

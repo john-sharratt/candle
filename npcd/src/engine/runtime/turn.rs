@@ -270,7 +270,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             let ends = rt.take_ends(id);
             let told_ends = ends.is_some();
             if let Some(ends) = ends {
-                if let Err(e) = minds.hand(id, &persona, p.mode, ends).await {
+                if let Err(e) = minds.hand(id, &persona, ends).await {
                     tracing::warn!("npc {id}: what its programs did was not told: {e:#}");
                 }
             }
@@ -299,7 +299,6 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                     .think(
                         id,
                         &persona,
-                        p.mode,
                         &start.events,
                         &within,
                         seen.as_ref(),

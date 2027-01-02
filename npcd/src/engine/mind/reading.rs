@@ -38,8 +38,8 @@ pub struct Talked {
 /// The mind's projection, its acts and response templates installed as the
 /// loader installs them.
 pub fn reading_projection(files: &MindFiles) -> anyhow::Result<Projected> {
-    let mut p = schema::build(Some(files), WORLD)
-        .context("the mind's projection.yaml did not build a schema")?;
+    let mut p = schema::build(files, WORLD)
+        .map_err(|why| anyhow::anyhow!("the mind's projection.yaml: {why}"))?;
     let acts = tools::CATALOG
         .iter()
         .chain(ORDERED_ACTS)

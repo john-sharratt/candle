@@ -31,11 +31,11 @@ pub(super) fn ingest_house_memories(
     ledger: &Ledger,
     journals: &Journals,
     config: &SequenceConfig,
-    projection: Option<&schema::Projection>,
+    projection: &schema::Projection,
     p: &LoadProgress,
 ) -> anyhow::Result<Option<(String, GroupId)>> {
     let source = memories::source();
-    let target = projection.and_then(|p| shared_target(p, &source));
+    let target = shared_target(projection, &source);
     let files: Held = match target {
         Some(_) => match journals.beside(OPEN_WITHIN, memories::held) {
             Ok(files) => files,

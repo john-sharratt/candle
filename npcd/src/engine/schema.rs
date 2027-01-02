@@ -1,17 +1,13 @@
 //! The mind's real projection, built once and shared by everything that writes.
 //!
-//! # Why the synthetic schema was not enough
+//! # Nothing is written under any other
 //!
-//! Every conversation this daemon opened was built with
-//! `Builder::for_plain_prompt` — a synthetic schema of one layer holding one
-//! section. It works, in the sense that turns land and seal. What it cannot do
-//! is **gather**, because there is nothing declared to gather from: no world
-//! layer, no memory layer, no thresholds, no budgets.
-//!
-//! That is why 1,818 ingested documents produced no provenance signatures. A
-//! projection runs against the conversation's *own* schema, and a synthetic
-//! schema has nothing in it. The documents were written and were unreachable —
-//! two different claims, and only the first was true.
+//! A projection runs against the conversation's *own* schema, and a plain
+//! prompt (`Builder::for_plain_prompt`) is one layer holding one section: turns
+//! land and seal under it and **gather** nothing, because nothing is declared to
+//! gather from. 1,818 documents written so were unreachable, and characters
+//! thinking so had no guides, no view and no journal. So a mind whose schema
+//! cannot be built is refused, with the reason, and nothing stands in for it.
 //!
 //! # What a signature is for
 //!
@@ -85,31 +81,17 @@ pub struct Playing {
 
 /// Build the projection from the mind's `projection.yaml`.
 ///
-/// `None` when there is no mind or the schema will not parse. Unlike zend, this
-/// does **not** panic on a bad schema: npcd serves authored content, accounts
-/// and the console from the same process, and a YAML typo should degrade the
-/// engine rather than take the daemon down with it. The caller falls back to the
-/// synthetic schema and says so.
-pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
-    let mind = mind?;
-    let yaml = mind.read("projection.yaml")?;
-    let mut builder = match parse(mind, &yaml, world_name) {
-        Ok(builder) => builder,
-        Err(e) => {
-            tracing::error!(
-                "projection schema projection.yaml: {e} — falling back to a schema that cannot \
-                 gather"
-            );
-            return None;
-        }
-    };
+/// Or why it cannot be: nobody thinks under anything else, so a mind whose schema cannot
+/// be read is no mind, and the one before it stays ([`crate::mind_store::at_record`]).
+pub fn build(mind: &MindFiles, world_name: &str) -> Result<Projection, String> {
+    let mut builder = parse(mind, world_name)?;
 
     // Nobody's dreams until a conversation says whose — see [`dreams::close`].
     // Here, the one place the schema is built, so every conversation opened on
     // it — an ingest, a life episode, a probe — starts closed.
     dreams::close(&mut builder);
 
-    let (layer, group) = live_target(&builder)?;
+    let (layer, group) = live_target(&builder).ok_or(NO_LAYER)?;
     let talk = talk_target(&builder);
     if talk.is_none() {
         tracing::warn!(
@@ -134,7 +116,7 @@ pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
         "projection.yaml",
         prelude.len()
     );
-    Some(Projection {
+    Ok(Projection {
         builder,
         layer,
         group,
@@ -144,15 +126,21 @@ pub fn build(mind: Option<&MindFiles>, world_name: &str) -> Option<Projection> {
     })
 }
 
-/// The schema `yaml` of `mind`, with what its views read while nothing fills them.
-fn parse(mind: &MindFiles, yaml: &str, world_name: &str) -> Result<Builder, String> {
+/// What a schema with nothing to write into is refused for.
+const NO_LAYER: &str = "the schema declares no layer with a group";
+
+/// The schema of `mind`, with what its views read while nothing fills them.
+fn parse(mind: &MindFiles, world_name: &str) -> Result<Builder, String> {
+    let yaml = mind
+        .read("projection.yaml")
+        .ok_or("the mind has no projection.yaml")?;
     // ChatML, so the schema's `kind: template` items resolve to the right
     // structural-token strings at parse time. The model is a ChatML family
     // member; a mismatch here produces a schema whose glue markers are wrong in
     // a way nothing checks.
     let dialect = DialectType::ChatML.dialect();
     let vars = [("workspace", world_name)];
-    let mut builder = Builder::from_yaml_with_vars_and_dialect(yaml, &vars, Some(&dialect))
+    let mut builder = Builder::from_yaml_with_vars_and_dialect(&yaml, &vars, Some(&dialect))
         .map_err(|e| format!("{e:#}"))?;
     // What a spot nothing fills reads is a file of the mind's, like the
     // members of its collections. Each ends in one blank line, whatever its
@@ -162,11 +150,13 @@ fn parse(mind: &MindFiles, yaml: &str, world_name: &str) -> Result<Builder, Stri
     Ok(builder)
 }
 
-/// Why no character could think under the schema of `mind`: what [`build`] would refuse
-/// it for. `None` for one it takes, and for a mind that has none.
+/// Why no character could think under the schema of `mind`: what [`build`] refuses it for,
+/// with nothing said in the log. `None` for one it takes.
 pub fn fault(mind: &MindFiles) -> Option<String> {
-    let yaml = mind.read("projection.yaml")?;
-    parse(mind, &yaml, "world").err()
+    match parse(mind, "world") {
+        Ok(builder) => live_target(&builder).is_none().then(|| NO_LAYER.into()),
+        Err(why) => Some(why),
+    }
 }
 
 /// The [`PLAYING_LAYER`] layer's group that selects by birth. A layer of that
@@ -248,12 +238,8 @@ pub struct ReflectionTurns {
 /// template pass over the whole file before parsing it and fails on any name it
 /// was not given. A slot spelled `{domain}` — or `{{domain}}`, which contains one
 /// — therefore does not fail the reflection. It fails **the entire projection**,
-/// and [`build`] then hands back nothing, so every character in the daemon thinks
-/// under a fallback schema that cannot gather. One ERROR line at startup is the
-/// only symptom, and everything downstream keeps answering.
-///
-/// That is not hypothetical: it is what `{{domain}}` did here, and it stood for a
-/// day of live runs whose gathers were all empty.
+/// and [`build`] refuses the mind: the commit is passed over, and what it changed
+/// reaches nobody.
 pub const DOMAIN_SLOT: &str = "[[domain]]";
 
 /// Where the diversity steer goes in `question_two`. Same spelling rule as
@@ -551,8 +537,10 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn no_mind_means_no_projection() {
-        assert!(build(None, "world").is_none());
+    fn a_mind_with_no_schema_gives_no_projection() {
+        let dir = tempfile::tempdir().unwrap();
+        let mind = MindFiles::folder(dir.path());
+        assert!(build(&mind, "world").is_err() && fault(&mind).is_some());
     }
 
     /// The bundled mind asks for `drop_turn` on its three conversation layers and
@@ -561,7 +549,7 @@ mod tests {
     fn the_bundled_minds_corrupt_turn_policies_are_its_own() {
         let mind = Path::new(env!("CARGO_MANIFEST_DIR"));
         let projection =
-            build(Some(&MindFiles::folder(mind)), "world").expect("the bundled mind parses");
+            build(&MindFiles::folder(mind), "world").expect("the bundled mind parses");
         let policies = corrupt_turn_policies(&projection.builder);
         let by_name: HashMap<&str, CorruptTurnPolicy> = projection
             .builder
@@ -624,8 +612,8 @@ mod tests {
         let yaml = bundled.replacen("system_prompt:\n  items:\n", view, 1);
         assert_ne!(yaml, bundled, "the bundled schema lists its prompt's items");
         std::fs::write(dir.path().join("projection.yaml"), yaml).unwrap();
-        let built = || build(Some(&MindFiles::folder(dir.path())), "world");
-        assert!(built().is_none());
+        let built = || build(&MindFiles::folder(dir.path()), "world");
+        assert!(built().is_err());
         assert!(fault(&MindFiles::folder(dir.path())).is_some());
         std::fs::create_dir(dir.path().join("view")).unwrap();
         let says = |text: &str| {
@@ -646,7 +634,7 @@ mod tests {
     fn a_missing_schema_is_an_absence_not_a_panic() {
         let dir = std::env::temp_dir().join("npcd-schema-none");
         let _ = std::fs::create_dir_all(&dir);
-        assert!(build(Some(&MindFiles::folder(&dir)), "world").is_none());
+        assert!(build(&MindFiles::folder(&dir), "world").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -663,7 +651,7 @@ mod tests {
             "layers: [ this is not\n  valid: yaml",
         )
         .unwrap();
-        assert!(build(Some(&MindFiles::folder(&dir)), "world").is_none());
+        assert!(build(&MindFiles::folder(&dir), "world").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -672,11 +660,9 @@ mod tests {
         assert!(reflection(None).is_none());
     }
 
-    /// **The regression this guards cost a day of live runs.** The engine's slots
-    /// sit inside the same YAML the builder templates, so a slot spelled in the
-    /// builder's `{ident}` syntax does not break the reflection — it breaks the
-    /// whole projection, and every character in the daemon then thinks under a
-    /// fallback schema that cannot gather, with one ERROR line as the only sign.
+    /// The engine's slots sit inside the same YAML the builder templates, so a
+    /// slot spelled in the builder's `{ident}` syntax does not break the
+    /// reflection: it breaks the whole projection, and the mind is refused.
     ///
     /// Asserted against the real builder rather than by inspecting the strings,
     /// because what counts as its syntax is its business and may widen.
@@ -763,7 +749,7 @@ mod tests {
         if !mind.join("projection.yaml").is_file() {
             return; // no bundled schema in this checkout
         }
-        let p = build(Some(&MindFiles::folder(mind)), "battle-cities")
+        let p = build(&MindFiles::folder(mind), "battle-cities")
             .expect("the bundled schema parses");
         assert!(
             !p.builder.schema().layers.is_empty(),
@@ -785,7 +771,7 @@ mod tests {
         if !mind.join("projection.yaml").is_file() {
             return; // no bundled schema in this checkout
         }
-        let p = build(Some(&MindFiles::folder(mind)), "battle-cities")
+        let p = build(&MindFiles::folder(mind), "battle-cities")
             .expect("the bundled schema parses");
         let b = &p.builder;
         assert_eq!(
@@ -827,7 +813,7 @@ mod tests {
     #[ignore = "reads the live mind, whose checkout NPCD_MIND names"]
     fn the_live_minds_guides_take_none_a_turn_is_not_about() {
         let mind = live_mind();
-        let p = build(Some(&MindFiles::folder(&mind)), "moon").expect("the live mind parses");
+        let p = build(&MindFiles::folder(&mind), "moon").expect("the live mind parses");
         let methods = p
             .builder
             .id_for_group("methods")
