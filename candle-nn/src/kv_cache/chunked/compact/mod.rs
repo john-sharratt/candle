@@ -8,7 +8,8 @@
 //! census, copy, records, a device-wide barrier, publish, marks, and only then are
 //! emptied arenas released.
 //!
-//! - `plan`: the budget, the pool ranking and each pool's plan cap.
+//! - `clock`: the planning's share of a pass's time, and the claims'.
+//! - `plan`: each pool's plan cap and the batch the claims go in.
 //! - `pass`: the pass itself, from census to publish.
 //! - `moves`: the slots a pass moves, from claim to publish.
 //! - `copy`: the single-launch copy of moved slots, with its collision check.
@@ -43,6 +44,7 @@ use super::size_class::GID_STRIDE;
 use crate::kv_cache::ArenaLocation;
 use follow::SLOT_EXTENT;
 
+mod clock;
 mod copy;
 mod follow;
 mod moves;

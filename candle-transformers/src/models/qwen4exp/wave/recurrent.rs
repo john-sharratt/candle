@@ -2,14 +2,21 @@
 //!
 //! A view carve copies all three carried classes together, because a child with the parent's recurrence but an empty index would attend over blocks its selector never scored. The state is claimed at admission so a refusal is an admission refusal, and a store is parked once its last seal is durable, so an idle conversation holds no device ground. A parked state is refused rather than replaced by a sequence-start store, which would answer fluently and remember nothing.
 
+use std::time::Duration;
+
 use super::*;
 use crate::models::batched_inference::{move_gdn, Moved};
+use crate::models::qwen4exp::host_reads::HostReads;
 
 /// Index pages a compaction pass may move for each layer state it may: a page is
 /// 128 KiB beside a state's 3 MiB, so a pass of 256 states moves up to 256 MiB of
 /// pages, sixteen regions. Bounded at a page a state it emptied two regions a pass,
 /// and the pages of sixteen conversations stand on a hundred.
 const INDEX_MOVES_A_STATE: usize = 8;
+
+/// A pass over the carried state this long says where its time went: the scheduler
+/// runs nothing else while it lasts.
+const SLOW_COMPACTION: Duration = Duration::from_millis(50);
 
 /// The carried per-sequence state, and what persisting it costs.
 ///
@@ -28,7 +35,7 @@ const INDEX_MOVES_A_STATE: usize = 8;
 ///   is not a per-turn snapshot. The keys are the indexer's own projection of
 ///   each layer's hidden states, not a function of K, so they cannot be rebuilt
 ///   from resident K/V: the live tail is stored in the seal's auxiliary blob
-///   (`seal_live`, restored by [`Self::restore_aux_state`]) and the injected
+///   (`IndexCache::read_live`, restored by [`Self::restore_aux_state`]) and the injected
 ///   pages ahead of it come back with the projection that injects their K/V. An
 ///   index dropped any other way costs a re-prefill of its context.
 /// * **Draft seeds** — one residual row per sequence, and only meaningful
@@ -707,18 +714,21 @@ impl Qwen4ExpBatched {
             match map.get(&seq) {
                 Some(caches) => {
                     let ratios = self.attention_ratios();
-                    let mut v = Vec::with_capacity(caches.len());
-                    for (c, ratio) in caches.iter().zip(ratios.iter()) {
-                        // The live tail's rows as they are stored — un-rotated,
-                        // so position-free — and `restore_aux_state` restores
-                        // them into a cache whose tail opens at zero. (The
-                        // injected pages ahead of the tail are not exported at
-                        // all — a resume rebuilds them from the projection, and
-                        // `indexed_tokens` is what reports the shortfall if one
-                        // does not.)
-                        v.push(seal_live(c, (*ratio).max(1))?);
-                    }
-                    v
+                    // The live tail's rows as they are stored — un-rotated,
+                    // so position-free — and `restore_aux_state` restores
+                    // them into a cache whose tail opens at zero. (The
+                    // injected pages ahead of the tail are not exported at
+                    // all — a resume rebuilds them from the projection, and
+                    // `indexed_tokens` is what reports the shortfall if one
+                    // does not.) Every layer behind one wait.
+                    let mut reads = HostReads::default();
+                    let layers = caches
+                        .iter()
+                        .zip(ratios.iter())
+                        .map(|(c, ratio)| c.read_live((*ratio).max(1), &mut reads))
+                        .collect::<Result<Vec<_>>>()?;
+                    let landed = reads.land()?;
+                    layers.iter().map(|l| l.sealed(&landed)).collect()
                 }
                 None => Vec::new(),
             }
@@ -794,6 +804,7 @@ impl Qwen4ExpBatched {
     /// The report sums them. Between forwards; the locks are held for the pass,
     /// which is what keeps a wave from opening on a store or a cache mid-move.
     pub fn compact_recurrent(&self, max_moves: usize) -> Result<RecurrentCompaction> {
+        let started = Instant::now();
         let mut map = self
             .recurrent
             .write()
@@ -804,6 +815,7 @@ impl Qwen4ExpBatched {
             &self.model.device,
             max_moves,
         )?;
+        let gdn_done = Instant::now();
         let mut idx = self
             .index
             .write()
@@ -827,6 +839,7 @@ impl Qwen4ExpBatched {
             &self.model.device,
             max_moves * INDEX_MOVES_A_STATE,
         )?;
+        let index_done = Instant::now();
         let tables = {
             let hits = self
                 .hits
@@ -834,7 +847,27 @@ impl Qwen4ExpBatched {
                 .map_err(|_| candle::Error::Msg("hits lock poisoned".into()))?;
             compact_blocks(&hits, &self.model.device, max_moves)?
         };
+        let tables_done = Instant::now();
         let (planned, moved) = self.compact_carried(max_moves)?;
+        let took = started.elapsed();
+        if took >= SLOW_COMPACTION {
+            tracing::info!(
+                "slow recurrent compaction took_ms={} gdn_ms={} gdn_plan_ms={} index_ms={} \
+                 index_plan_ms={} tables_ms={} carried_ms={} gdn_moves={} index_moves={} \
+                 caches={} pages={}",
+                took.as_millis(),
+                (gdn_done - started).as_millis(),
+                gdn.planning.as_millis(),
+                (index_done - gdn_done).as_millis(),
+                qsa.planning.as_millis(),
+                (tables_done - index_done).as_millis(),
+                tables_done.elapsed().as_millis(),
+                gdn.moved,
+                qsa.moved,
+                caches.len(),
+                resident.len(),
+            );
+        }
         // The carried buffers share the GDN state's tenant, so its region count
         // (read after both passes) already covers them.
         let regions_after = arena_regions(&self.model.device, SlotTenant::RecurrentState)
@@ -845,6 +878,7 @@ impl Qwen4ExpBatched {
             moved: gdn.moved + qsa.moved + tables.moved + moved,
             regions_before: gdn.regions_before + qsa.regions_before + tables.regions_before,
             regions_after,
+            planning: gdn.planning + qsa.planning + tables.planning,
         })
     }
 

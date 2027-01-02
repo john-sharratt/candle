@@ -104,6 +104,7 @@ pub mod memory_report;
 mod named_tool;
 mod own_layers;
 mod page_cut;
+mod pages_ahead;
 mod paused_creep;
 mod pending_ranges;
 pub mod phase_ring;
@@ -986,6 +987,9 @@ pub(crate) struct Scheduler {
     /// When each waiting turn last moved and was last told so
     /// (`prefill_wait`).
     prefill_waits: prefill_wait::PrefillWaits,
+    /// The index pages the pass under way read ahead of its seals
+    /// (`pages_ahead`); empty between passes.
+    pages_ahead: pages_ahead::PagesAhead,
     /// A wave step swept in segments, open on the model for its full-sweep
     /// members (`ManagedBatchedModel::begin_step`): the trunk layers its
     /// segments have committed so far. Closed by `decode_forward_cobatched`.
@@ -1262,6 +1266,7 @@ mod tests_waves;
 pub use counters::*;
 pub(super) use decode_state::*;
 pub(crate) use in_flight::*;
+use prefill::PassedOver;
 pub(crate) use projection_turns::*;
 use provenance_capture::*;
 pub(crate) use reprojection::*;

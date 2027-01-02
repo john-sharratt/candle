@@ -48,7 +48,8 @@ impl PackGoal {
     }
 
     /// Wall-clock one pass may spend **planning and claiming**; the pass plans in
-    /// proportion (`compact.rs`, `planned_moves_cap`).
+    /// proportion (`compact/plan.rs`, `planned_moves_cap`), and a plan that overruns
+    /// its quarter takes nothing from the claims' three (`compact/clock.rs`).
     ///
     /// A budget rather than a move cap: the ladder spans 320 B to 16 KiB, so the
     /// same "one move" is fifty times the bandwidth at one rung and a count cannot
@@ -710,12 +711,15 @@ impl Scheduler {
             if took >= SLOW_PASS {
                 tracing::info!(
                     target: "candle_conversation::scheduler::compaction",
-                    "slow compaction pass took_ms={} whole_ms={} plan_ms={} claim_ms={} \
-                     copy_ms={} barrier_ms={} publish_ms={} mark_ms={} release_ms={} moves={} \
-                     records={} arenas={}",
+                    "slow compaction pass took_ms={} whole_ms={} plan_ms={} census_ms={} \
+                     provision_ms={} walk_ms={} claim_ms={} copy_ms={} barrier_ms={} \
+                     publish_ms={} mark_ms={} release_ms={} moves={} records={} arenas={}",
                     took.as_millis(),
                     t.whole.as_millis(),
                     t.plan.as_millis(),
+                    t.census.as_millis(),
+                    t.provision.as_millis(),
+                    t.walk.as_millis(),
                     t.claim.as_millis(),
                     t.copy.as_millis(),
                     t.barrier.as_millis(),

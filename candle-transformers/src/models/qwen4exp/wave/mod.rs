@@ -7,7 +7,8 @@
 //! - `delegates`: the scheduler's pricing, carried-state and rollback methods.
 //! - `model_core`: the four carried classes and the model's setup.
 //! - `recurrent`: the GDN state's claim, fork, park and snapshot.
-//! - `positional`: the QSA index's cuts, seals and injected pages.
+//! - `positional`: the QSA index's cuts, splices and injected pages.
+//! - `seals`: the QSA index's seals, every launch first and one wait.
 //! - `qsa_wave`: the selection's budget, strata, pins and hit counters.
 //! - `experts`: the routed experts of each MoE layer.
 //! - `pricing`: the pricing of the buffers a wave carves.
@@ -118,21 +119,6 @@ use crate::models::wave_driver::{
     WaveSweep,
 };
 use crate::models::wave_token_ids::host_token_ids;
-
-/// Seal `c`'s live tail into a **position-free** record: its completed rows and
-/// its open block, read back to the host.
-///
-/// The rows are un-rotated, so they carry no position already — the record is
-/// injectable at any offset in any conversation, the index's half of "compute
-/// once, inject anywhere". Read straight out of the cache's key pages; nothing is
-/// gathered on the device first.
-fn seal_live(c: &IndexCache, last_cells: usize) -> Result<SealedIndex> {
-    Ok(SealedIndex {
-        keys: c.live_rows_host()?,
-        last_cells,
-        open: c.open_rows_host()?,
-    })
-}
 
 /// The deepest KV compression the draft head's own layer seals at, whatever
 /// the trunk runs. A ceiling: a session below it is untouched.
@@ -312,6 +298,7 @@ mod positional;
 mod pricing;
 mod qsa_wave;
 mod recurrent;
+mod seals;
 #[cfg(test)]
 mod session;
 #[cfg(test)]

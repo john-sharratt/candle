@@ -48,6 +48,9 @@ pub mod hit_block;
 #[cfg(feature = "cuda")]
 pub mod hit_summary;
 pub mod hits;
+/// Many device buffers read back to the host behind one wait.
+#[cfg(feature = "cuda")]
+mod host_reads;
 pub mod hyper;
 #[cfg(feature = "cuda")]
 mod index_keys;
@@ -96,6 +99,9 @@ pub mod rope;
 #[cfg(feature = "cuda")]
 pub mod rows_matmul;
 pub mod seal_memo;
+/// What a seal reads of an index, named before it lands.
+#[cfg(feature = "cuda")]
+mod seal_read;
 #[cfg(feature = "cuda")]
 pub mod select_bytes;
 /// Each sequence's pool of index pages with no K/V behind them in its slot.

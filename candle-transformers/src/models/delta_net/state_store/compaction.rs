@@ -7,6 +7,8 @@
 //! nothing reaches keeps its slot, and its claimed destination goes back unused.
 //! A moved half is read at its new address by the next forward.
 
+use std::time::{Duration, Instant};
+
 use super::*;
 
 /// What one recurrent-state compaction did.
@@ -21,6 +23,9 @@ pub struct RecurrentCompaction {
     /// Regions every state arena on the device held before the pass and after it.
     pub regions_before: usize,
     pub regions_after: usize,
+    /// Host time planning the moves and claiming their destinations, apart from the
+    /// walk over the holders: a claim that takes a fresh region waits for the device.
+    pub planning: Duration,
 }
 
 impl RecurrentCompaction {
@@ -58,17 +63,22 @@ pub fn compact_stores<'a>(
         let stores: Vec<&mut RecurrentStateStore> =
             stores.into_iter().filter(|s| !s.open).collect();
         let regions_before = arena_regions(device, SlotTenant::RecurrentState);
+        let t_plan = Instant::now();
         let moves = plan_slot_moves(
             device,
             SlotTenant::RecurrentState,
             state_block(dims).bytes,
             max_moves,
         )?;
+        let planning = t_plan.elapsed();
         let planned = moves.len();
         let mut by_source: HashMap<u64, ArenaSlot> =
             moves.into_iter().map(|m| (m.src, m.dst)).collect();
         let mut moved = 0usize;
         for store in stores {
+            if by_source.is_empty() {
+                break;
+            }
             moved += store.relocate(&mut by_source)?;
         }
         // Destinations whose source nothing here held go back to their arenas.
@@ -78,6 +88,7 @@ pub fn compact_stores<'a>(
             moved,
             regions_before,
             regions_after: arena_regions(device, SlotTenant::RecurrentState),
+            planning,
         })
     }
     #[cfg(not(feature = "cuda"))]

@@ -6,11 +6,10 @@
 //! onto the rebuilt slot, where each is placed as a page under its
 //! [`PieceKey`]. The next reprojection seals the same span again: its closed
 //! pages are ones earlier seals made, and their rows are immutable, so
-//! sealing one reads back exactly the record it was placed from. Each read is
-//! a synchronous device copy per chunk per layer, so a turn's seal grew with
-//! the turn and stalled the stream at every reprojection of a long decode —
-//! 8.6 ms of each rebuild on BlackWorld (2026-11-21), O(turn) per
-//! reprojection. A page placed from a record carries the record's key
+//! sealing one reads back exactly the record it was placed from. Reading
+//! them again is a device copy per chunk per layer, O(turn) at every
+//! reprojection of a long decode, for bytes the host has already had. A page
+//! placed from a record carries the record's key
 //! (`ResidentPage::source`); a seal finding every layer's page placed from
 //! one key it holds here takes the record as it was. Only closed pages'
 //! records are kept, so a page is read back twice in its life — as the live

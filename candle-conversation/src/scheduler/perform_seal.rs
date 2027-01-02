@@ -373,10 +373,7 @@ impl Scheduler {
                 // order. Resident AND durable: the map answers this process's
                 // projections, the record is what makes the turn borrowable
                 // after a restart.
-                match self
-                    .model
-                    .seal_positional_tail_span(seal_slot.0, turn_token_count)
-                {
+                match self.turn_pages(seal_slot.0, turn_token_count) {
                     Ok(pages) if !pages.is_empty() => {
                         // **The pages must cover the turn EXACTLY.**
                         //

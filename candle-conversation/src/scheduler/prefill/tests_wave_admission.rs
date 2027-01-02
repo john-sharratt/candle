@@ -66,6 +66,7 @@ pub(super) mod wave_chunk_tests {
             prefill_start: None,
             stops_every: None,
             awaiting: false,
+            passed: PassedOver::default(),
         }
     }
 

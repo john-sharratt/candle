@@ -323,9 +323,21 @@ pub(in super::super) struct ActivePrefill {
     /// Stopped at a boundary, its reprojection queued: no wave takes it until
     /// the reprojection hands it back on its new view.
     pub(in super::super) awaiting: bool,
+    /// The groups that formed without it since its last turn
+    /// (`prefill::passed_over`).
+    pub(super) passed: PassedOver,
 }
 
 impl ActivePrefill {
+    /// Whether a group could carry it: it has tokens to run, and neither failed,
+    /// finished nor waits at a boundary for its reprojection.
+    pub(in super::super) fn can_advance(&self) -> bool {
+        self.error.is_none()
+            && self.finished.is_none()
+            && !self.awaiting
+            && self.offset < self.work.tokens.len()
+    }
+
     /// Where the prefill stops: its last token, or for a first reading the
     /// token before it, so the reading is scored before anything is sampled.
     pub(super) fn end(&self) -> usize {

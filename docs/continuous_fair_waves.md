@@ -459,6 +459,26 @@ telemetry. It is **not** the cadence of the creep: every decode step is a wave.
   only `High` sections; with no `High` prompt beside it, it runs in the
   standalone section pass. Below `High`, throughput matters more than latency,
   and the bands and section chunks mix as before.
+- **A prompt three groups went without is owed the next one**
+  (`scheduler::prefill::passed_over`). The rules above each fill one group well —
+  the highest band leads, a live group carries nothing below it, the nearest
+  prompt goes first, one adapter rides, live sections hold rows back, an outranked
+  creep waits — and none of them looks at how long a prompt has waited. So a steady
+  stream of short or live work held the same prompt out of every group: 4,442
+  tokens stood at their first for eleven minutes, admitted, while groups had room
+  (BlackWorld, 2027-01-02). A prompt counts the groups that formed without it since
+  its last such turn, an empty one left to a live section among them, and one that
+  gave it less than its turn would: the last rows of a full group are no turn. At
+  three it leads the next, whatever its band, and so sets its adapter; it takes at
+  most half the rows while others want them, and the live sections hold back no more
+  than the other half. A creep that carries such a prompt is not paused, and a paused one
+  that holds it resumes. Of several, the one submitted first leads, so a long one
+  has every fourth group until it is done, however many prompts come behind it. Once
+  that group has run it waits its turn again, so beside a steady live stream the
+  work below it has about an eighth of the group rows. It counts groups and not
+  seconds, since a sweep's time differs a hundredfold with what rides it. The airtime
+  debt (§3) needs no such bound: it is a fixed time, and every decode step pays it down. The oldest prompt that stands still is logged
+  every five seconds with what kept it out (`a prompt stands still`).
 - **A live prompt joins a full forward when it would take rows there.** A
   forward whose rows are spent takes no more turns (`admit_ground::room_left`):
   filled in order, a turn behind the rest would hold its store while it

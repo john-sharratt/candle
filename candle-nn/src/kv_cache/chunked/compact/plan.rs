@@ -2,8 +2,7 @@
 //!
 //! Pools are planned highest arena first, because the topmost arena is the one
 //! that costs the weight side ground. Each pool's plan is capped, so a pass can
-//! empty a whole arena, and planning takes a quarter of the budget while claiming
-//! takes the rest. A clipped pass resumes where it stopped. A capped plan is
+//! empty a whole arena; how planning and claiming share the time is `clock`'s. A clipped pass resumes where it stopped. A capped plan is
 //! reported apart from a clipped one, because it counts as progress only when the
 //! pass also reclaimed something.
 

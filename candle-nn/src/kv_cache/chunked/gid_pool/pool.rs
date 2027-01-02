@@ -437,8 +437,8 @@ impl ChunkGidPool {
     }
 
     /// [`Self::pool_occupancy`] for the arenas `only` names, or every arena when it
-    /// is `None` — a bounded compaction pass reads both ends of a pool and nothing
-    /// between (`compact_plan::census_subset`).
+    /// is `None` — a bounded compaction pass reads the arenas its walk can take from
+    /// or fill and no other (`compact_plan::census_subset`).
     pub fn pool_occupancy(
         &self,
         key: ArenaKey,

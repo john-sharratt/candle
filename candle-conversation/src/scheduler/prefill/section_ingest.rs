@@ -213,6 +213,16 @@ impl Scheduler {
             self.prefill_own_layers(&sections)
         };
         laps.lap("own_layers");
+        // The pages of every section sealed below, behind one wait. A section that waits
+        // is left alone: its index is still to be written.
+        let sealed_slots: Vec<usize> = finished
+            .iter()
+            .zip(&owns)
+            .filter(|(_, own)| matches!(own, OwnPrefill::Made(_)))
+            .map(|(s, _)| s.sequence_id.0)
+            .collect();
+        self.read_section_pages_ahead(&sealed_slots);
+        laps.lap("pages");
         let mut waiting: Option<String> = None;
         let mut sealing_any = false;
         // The shared sections and view spots this pass seals, quantized together once it has
@@ -270,6 +280,7 @@ impl Scheduler {
             }
             replies.push((s.response_tx, result));
         }
+        self.end_pages_ahead();
         laps.lap("seal");
         self.quantize_shared_at_seal(&shared);
         laps.lap("quantize");

@@ -224,17 +224,32 @@ impl IndexCache {
     /// a block pooled from another turn's tokens is not correctable at all.
     #[cfg(feature = "cuda")]
     pub fn flush_open_block(&mut self, w: &IndexerWeights, rms_eps: f64) -> Result<Option<usize>> {
-        use candle_kernels::simple::qsa_index_append::{run_qsa_index_flush, FLUSH_WORDS};
-
         if self.n_open == 0 {
             return Ok(None);
         }
         let cells = self.n_open;
-        let d = self.keys.head_dim();
         self.keys.ensure(self.n_blocks + 1)?;
-        let (codes, scales) = key_addr(&self.keys.page_ptrs()?, self.n_blocks, d);
+        let to = key_addr(
+            &self.keys.page_ptrs()?,
+            self.n_blocks,
+            self.keys.head_dim(),
+        );
+        self.pool_open_block(w, rms_eps, to)?;
+        self.n_blocks += 1;
+        self.n_open = 0;
+        Ok(Some(cells))
+    }
+
+    /// Pool the carried rows into one short block's key, written at `to` — its
+    /// codes' address and its scales'.
+    #[cfg(feature = "cuda")]
+    fn pool_open_block(&self, w: &IndexerWeights, rms_eps: f64, to: (u64, u64)) -> Result<()> {
+        use candle_kernels::simple::qsa_index_append::{run_qsa_index_flush, FLUSH_WORDS};
+
+        let (codes, scales) = to;
+        let d = self.keys.head_dim();
         let src = self.raw_ptr()?;
-        let jobs: Vec<i64> = vec![codes as i64, src as i64, cells as i64, scales as i64];
+        let jobs: Vec<i64> = vec![codes as i64, src as i64, self.n_open as i64, scales as i64];
 
         let device = self.keys.device().clone();
         let candle::Device::Cuda(cuda) = &device else {
@@ -261,10 +276,59 @@ impl IndexCache {
                 );
             }
             Ok(())
-        })?;
-        self.n_blocks += 1;
-        self.n_open = 0;
-        Ok(Some(cells))
+        })
+    }
+
+    /// Name this cache's live tail among `reads` as it stands: its completed
+    /// rows and its open block. `last_cells` is what the last row covers.
+    ///
+    /// The rows are un-rotated, so they carry no position: the record they make
+    /// is injectable at any offset in any conversation. Read straight out of the
+    /// key pages; nothing is gathered on the device first.
+    pub(in super::super) fn read_live(
+        &self,
+        last_cells: usize,
+        reads: &mut HostReads,
+    ) -> Result<LayerRead> {
+        Ok(LayerRead {
+            keys: self.keys.read_rows(self.n_blocks, reads)?,
+            last_cells,
+            open: OpenRead::new(reads, &self.raw, self.n_open * self.keys.head_dim())?,
+        })
+    }
+
+    /// Name this cache's live tail among `reads` as [`Self::flush_open_block`]
+    /// would leave it, leaving the cache as it is: the completed rows are read
+    /// where they stand and the short block's key is made in `shorts`.
+    ///
+    /// For a sequence that keeps decoding. Closed in place, the short block
+    /// would sit mid-sequence and every later position be addressed through it;
+    /// and a copy of the whole tail, to close that, is one slot claim and two
+    /// copies a page for the sake of one row.
+    #[cfg(feature = "cuda")]
+    pub(in super::super) fn read_closed(
+        &self,
+        w: &IndexerWeights,
+        ratio: usize,
+        rms_eps: f64,
+        shorts: &mut ShortBlocks,
+        reads: &mut HostReads,
+    ) -> Result<LayerRead> {
+        let mut keys = self.keys.read_rows(self.n_blocks, reads)?;
+        let last_cells = match self.n_open {
+            0 => ratio,
+            cells => {
+                let d = self.keys.head_dim();
+                let to = shorts.next(self.keys.device(), d, reads, &mut keys)?;
+                self.pool_open_block(w, rms_eps, to)?;
+                cells
+            }
+        };
+        Ok(LayerRead {
+            keys,
+            last_cells,
+            open: OpenRead::default(),
+        })
     }
 
     /// Close the live tail into a page, so what follows it starts a new one.

@@ -231,9 +231,17 @@ struct Resident {
     forker: ArcSwap<ForkSource>,
 }
 
+/// `config` with no summaries made of a conversation's old turns: nothing reads them,
+/// and what a character keeps of a turn is its notes. Left on, every eighth turn has the
+/// last eight read again whole, thinking and all, into a conversation of their own.
+fn without_summaries(mut config: SequenceConfig) -> SequenceConfig {
+    config.tree.disable_summarization();
+    config
+}
+
 impl Minds {
     pub fn new(engine: Arc<ConversationEngine>, base_config: SequenceConfig) -> Self {
-        let mut base_config = base_config;
+        let mut base_config = without_summaries(base_config);
         // **Program the reasoning-block close budget, or a block that opens
         // never shuts.**
         //
@@ -455,6 +463,8 @@ mod tests_perception;
 mod tests_playing;
 #[cfg(test)]
 mod tests_stand_ins;
+#[cfg(test)]
+mod tests_summaries;
 #[cfg(test)]
 mod tests_view;
 mod think;

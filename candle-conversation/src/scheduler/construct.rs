@@ -293,6 +293,7 @@ impl Scheduler {
             experts_seen: None,
             experts_missed: false,
             prefill_waits: prefill_wait::PrefillWaits::default(),
+            pages_ahead: pages_ahead::PagesAhead::default(),
             wave_step_open: None,
             wave_cohort_advanced: false,
             creep_owed: Duration::ZERO,

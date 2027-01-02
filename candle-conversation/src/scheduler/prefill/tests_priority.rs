@@ -404,6 +404,143 @@ layers:
         assert_eq!(sched.wave_prefill_members[0].seq_id(), ingest.0);
     }
 
+    /// Groups that form and run to their boundary until `old` has run its whole prompt,
+    /// while `arrive` brings the work that keeps arriving before each. Panics past
+    /// `most`.
+    fn groups_until_done(
+        sched: &mut Scheduler,
+        old: SequenceId,
+        most: usize,
+        mut arrive: impl FnMut(&mut Scheduler),
+    ) -> usize {
+        for group in 1..=most {
+            arrive(sched);
+            sched.form_wave_group(true);
+            let members = sched.wave_prefill_members.clone();
+            sched.complete_wave_group(&members, &[]);
+            let done = |p: &ActivePrefill| p.offset >= p.work.tokens.len();
+            if sched
+                .active_prefills
+                .iter()
+                .any(|p| p.work.sequence_id == old && done(p))
+            {
+                return group;
+            }
+            sched.active_prefills.retain(|p| !done(p));
+        }
+        let at = sched
+            .active_prefills
+            .iter()
+            .find(|p| p.work.sequence_id == old)
+            .map(|p| (p.offset, p.work.tokens.len(), p.passed));
+        panic!("the old prompt had not run in {most} groups: {at:?}");
+    }
+
+    /// A scheduler with one old prompt on `layer`, four passes long, and the groups it
+    /// may take: each fourth one is its own, for at least half a pass.
+    fn with_an_old_prompt(layer: &str) -> (Scheduler, Arc<Builder>, SequenceId, usize) {
+        let (mut sched, _tx) = make_test_scheduler();
+        let builder = Arc::new(Builder::from_yaml(YAML).unwrap());
+        let old = SequenceId(sched.session.create_sequence().expect("create"));
+        bind(&mut sched, &builder, old, layer, 1);
+        let pass = sched.prefill_group_budget(usize::MAX);
+        sched
+            .active_prefills
+            .push(dialogue_prefill(old, vec![1; 4 * pass]));
+        (sched, builder, old, 8 * 4)
+    }
+
+    /// Before each group: a fresh dialogue prompt a pass long, nearer its end than the
+    /// old one, and one live section always waiting.
+    fn a_busy_dialogue(builder: Arc<Builder>) -> impl FnMut(&mut Scheduler) {
+        let mut timeline = 100;
+        move |sched| {
+            let pass = sched.prefill_group_budget(usize::MAX);
+            let prompt = SequenceId(sched.session.create_sequence().expect("create"));
+            timeline += 1;
+            bind(sched, &builder, prompt, "dialogue", timeline);
+            sched
+                .active_prefills
+                .push(dialogue_prefill(prompt, vec![1; pass]));
+            let section = SequenceId(sched.session.create_sequence().expect("create"));
+            sched.active_section_ingests.clear();
+            sched
+                .active_section_ingests
+                .push(active_section(section, DecodePriority::High, 2 * pass));
+        }
+    }
+
+    /// **A steady stream of short prompts and live sections does not hold an old long
+    /// one of their band for ever**: passed over by three groups, it has half of the
+    /// next.
+    #[test]
+    fn an_old_long_prompt_finishes_behind_a_stream_of_short_ones() {
+        let (mut sched, builder, old, most) = with_an_old_prompt("dialogue");
+        groups_until_done(&mut sched, old, most, a_busy_dialogue(builder));
+    }
+
+    /// **Nor one of a lower band**, which a live band's group would never carry.
+    #[test]
+    fn an_old_prompt_of_a_lower_band_finishes_behind_live_ones() {
+        let (mut sched, builder, old, most) = with_an_old_prompt("ingest");
+        groups_until_done(&mut sched, old, most, a_busy_dialogue(builder));
+    }
+
+    /// **Nor one of another adapter**: the group it leads runs its adapter, and the
+    /// others wait that one group.
+    #[test]
+    fn an_old_prompt_of_another_adapter_finishes_behind_the_rest() {
+        let (mut sched, builder, old, most) = with_an_old_prompt("dialogue");
+        sched
+            .session
+            .set_sequence_adapter(old.0, Some(Arc::from("tuned")))
+            .expect("adapter");
+        groups_until_done(&mut sched, old, most, a_busy_dialogue(builder));
+    }
+
+    /// **Nor does a live section alone**, whose groups form empty for the step to
+    /// carry the section instead.
+    #[test]
+    fn an_old_ingest_prompt_finishes_behind_live_sections() {
+        let (mut sched, _builder, old, most) = with_an_old_prompt("ingest");
+        groups_until_done(&mut sched, old, most, |sched| {
+            let section = SequenceId(sched.session.create_sequence().expect("create"));
+            sched.active_section_ingests.clear();
+            sched
+                .active_section_ingests
+                .push(active_section(section, DecodePriority::High, 64));
+        });
+    }
+
+    /// **A creep set aside comes back once three groups have gone ahead of it**, and
+    /// the prompts still waiting above it do not set it aside again.
+    #[test]
+    fn a_paused_creep_resumes_after_three_groups_went_ahead() {
+        let (mut sched, _tx) = make_test_scheduler();
+        let builder = Arc::new(Builder::from_yaml(YAML).unwrap());
+        let ingest = SequenceId(sched.session.create_sequence().expect("create"));
+        bind(&mut sched, &builder, ingest, "ingest", 1);
+        sched
+            .active_prefills
+            .push(dialogue_prefill(ingest, vec![1; 8]));
+        sched.form_wave_group(false);
+        sched.wave_prefill_cursor = 5;
+        sched.pause_creep();
+
+        let mut arrive = a_busy_dialogue(builder);
+        for _ in 0..3 {
+            arrive(&mut sched);
+            assert!(!sched.resume_creep(), "a dialogue prompt goes ahead");
+            sched.form_wave_group(false);
+            let members = sched.wave_prefill_members.clone();
+            sched.complete_wave_group(&members, &[]);
+        }
+        arrive(&mut sched);
+        assert!(sched.resume_creep());
+        assert_eq!(sched.wave_prefill_members[0].seq_id(), ingest.0);
+        assert!(!sched.creep_outranked_by_a_waiting_prompt());
+    }
+
     /// **A section chunk with no creep beside it rides at its own band.** A
     /// schema's sections alone are `Low`; a dialogue's own waiting puts the
     /// batch at `High`, and beside a `High` decode it then yields at `High`
