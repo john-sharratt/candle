@@ -580,9 +580,26 @@ impl Scheduler {
 
         laps.lap("closing_tails");
 
+        // The index pages of every turn sealed below, behind one wait
+        // (`pages_ahead`), now that the closing tails are in the index. A turn's width
+        // is the tokens its slot took: a sampled token enters it with the next step, so
+        // the last one never did.
+        let spans: Vec<(usize, usize)> = sealing
+            .iter()
+            .filter(|t| matches!(t.state.seal_action, SealAction::Turn))
+            .map(|t| {
+                let tokens = t.state.prefill_tokens.len()
+                    + t.state.generated_tokens.len().saturating_sub(1)
+                    + t.state.post_decode_tokens.len();
+                (t.seal_slot.0, tokens)
+            })
+            .collect();
+        self.read_turn_pages_ahead(&spans);
+        laps.lap("pages");
         for turn in sealing {
             self.seal_finished_turn(turn);
         }
+        self.end_pages_ahead();
         laps.lap("seal");
         self.drain_parked_forks();
         laps.lap("parked_forks");

@@ -30,8 +30,11 @@ use candle_nn::kv_cache::{
     claim_arena_slots, relocate_tensor, slot_share_bytes, ArenaSlot, SlotTenant,
 };
 
+use super::host_reads::HostReads;
 use super::indexer::tensor_ptr;
 use super::key_q8::{blocks, key_bytes, Q8Keys};
+use super::resident_page::ChunkLayout;
+use super::seal_read::KeysRead;
 
 /// Block keys per live-tail page: 128 KiB at the released 128-wide indexer
 /// head, 128 pages to a region.
@@ -239,31 +242,25 @@ impl KeyPages {
             .collect()
     }
 
-    /// The first `n_blocks` keys as they are stored, read back to the host page
-    /// by page — for a seal or a record, never for the scorer, which reads the
-    /// pages in place. Nothing is gathered on the device: a gather is a buffer from
-    /// the CUDA pool, outside the span, for bytes that are only on their way off
-    /// the card. Nothing is converted either: a record holds the stored bytes.
-    pub(super) fn host_rows(&self, n_blocks: usize) -> Result<Q8Keys> {
+    /// Name the first `n_blocks` keys among `reads`, as they are stored — for a
+    /// seal or a record, never for the scorer, which reads the pages in place.
+    /// Nothing is gathered on the device: a gather is a buffer from the CUDA
+    /// pool, outside the span, for bytes that are only on their way off the card.
+    pub(super) fn read_rows(&self, n_blocks: usize, reads: &mut HostReads) -> Result<KeysRead> {
         self.check(n_blocks)?;
-        let nb = blocks(self.d);
-        let at = scale_plane_offset(self.d);
-        let mut out = Q8Keys::empty(self.d);
-        out.codes.reserve(n_blocks * self.d);
-        out.scales.reserve(n_blocks * nb);
+        let mut keys = KeysRead::new(self.d);
         for p in 0..n_blocks.div_ceil(PAGE_BLOCKS) {
             let used = (n_blocks - p * PAGE_BLOCKS).min(PAGE_BLOCKS);
-            // One readback per page, codes through the end of the used scales:
-            // each `to_vec1` waits for the device, and both planes are this
-            // one tensor.
-            let scale_bytes = used * nb * 2;
-            let whole = self.pages[p]
-                .narrow(0, 0, at + scale_bytes)?
-                .to_vec1::<u8>()?;
-            out.codes.extend_from_slice(&whole[..used * self.d]);
-            out.scales.extend(scales_of(&whole[at..at + scale_bytes]));
+            keys.page(reads, &self.pages[p], used, ChunkLayout::RowMajor)?;
         }
-        Ok(out)
+        Ok(keys)
+    }
+
+    /// [`Self::read_rows`] landed alone.
+    pub(super) fn host_rows(&self, n_blocks: usize) -> Result<Q8Keys> {
+        let mut reads = HostReads::default();
+        let keys = self.read_rows(n_blocks, &mut reads)?;
+        Ok(keys.keys(&reads.land()?))
     }
 
     /// Write `keys` (host) as the first `n` keys, claiming pages as needed —

@@ -1016,6 +1016,17 @@ pub trait ManagedBatchedModel {
         Ok(None)
     }
 
+    /// [`Self::seal_positional_state`] for each of `seqs`, no two alike, in one
+    /// pass: a model whose state is on the card launches every sequence's
+    /// readback before it waits for any. An answer apiece, in order; the outer
+    /// error is the pass's own, and answers for none.
+    fn seal_positional_states(&self, seqs: &[usize]) -> Result<Vec<Result<Option<Vec<u8>>>>> {
+        Ok(seqs
+            .iter()
+            .map(|&seq| self.seal_positional_state(seq))
+            .collect())
+    }
+
     /// [`Self::seal_positional_state`] for a piece that is not the whole of
     /// what `seq` has forwarded — a conversation turn, whose slot carries the
     /// projection's injected prefix ahead of it and keeps decoding after.
@@ -1051,6 +1062,18 @@ pub trait ManagedBatchedModel {
         _tokens: usize,
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         Ok(Vec::new())
+    }
+
+    /// [`Self::seal_positional_tail_span`] for each `(seq, tokens)` in one pass,
+    /// as [`Self::seal_positional_states`] is for whole slots.
+    fn seal_positional_tail_spans(
+        &self,
+        spans: &[(usize, usize)],
+    ) -> Result<Vec<Result<Vec<(usize, Vec<u8>)>>>> {
+        Ok(spans
+            .iter()
+            .map(|&(seq, tokens)| self.seal_positional_tail_span(seq, tokens))
+            .collect())
     }
 
     /// Close `seq`'s per-position state on a page boundary, so what it forwards

@@ -43,7 +43,7 @@ six.
 | **Reader** | `qsa_score_paged.cu` | One thread per candidate, `CPT` candidates a thread, a `TILE_R × H` query tile in shared, `float4` key loads, rotate-on-load of the 64 rotary channels (NeoX half-split, pair `i` = channels `(i, i+32)`), FMA into `TILE_R × H × CPT` accumulators; `__launch_bounds__(256, 3)` = 80 registers, 50% occupancy; arms `(TILE_R, CPT)` ∈ {(4,2),(2,2),(2,1),(1,1)}; a scalar generic arm for the test geometries. |
 | **Reader** | `qsa_shadow.cu` | The shadow scan scores kept queries against unloaded pool rows through **the same page descriptors**, scalar. |
 | **Reader** | `qsa_rope_rows.cu`, `RowSource::Paged` | From `GEMM_TAIL_MIN_CELLS` (2²⁵ cells — a prefill chunk over a long live tail) the tail is rotated once into an `F32` scratch and scored by cuBLAS. It reads the key pages through a page table. |
-| **Reader** | host readback: `KeyPages::host_rows`, `ResidentPage::host_rows` | What a seal writes to a record. |
+| **Reader** | host readback: `KeyPages::read_rows`, `ResidentPage::read_rows` into one `HostReads` | What a seal writes to a record. |
 
 Two layouts stand on the card, and **both are permanent**, not "placed versus
 tail" as the first draft had it:
@@ -239,9 +239,10 @@ to.
 
 | Type | Becomes |
 |---|---|
-| `KeyPages` | pages are `U8` slot views of `PAGE_BLOCKS · (d + 2·nb)` bytes; `host_rows` / `write_host_rows` move the two planes as bytes; `fork` copies whole chunks device-to-device; `key_addr` replaces `row_addr`. |
-| `ResidentPage` | `place_host` takes `(codes, scales, last_cells)`; `host_rows` returns the planes, un-blocking the codes; descriptors carry the scale address. |
+| `KeyPages` | pages are `U8` slot views of `PAGE_BLOCKS · (d + 2·nb)` bytes; `read_rows` / `write_host_rows` move the two planes as bytes; `fork` copies whole chunks device-to-device; `key_addr` replaces `row_addr`. |
+| `ResidentPage` | `place_host` takes `(codes, scales, last_cells)`; `read_rows` names the planes for a readback, un-blocked once they have landed; descriptors carry the scale address. |
 | `SealedIndex` | `{ codes: Vec<u8>, scales: Vec<u16>, dim, last_cells, open: Vec<f32> }`. A seal reads bytes back and converts nothing; `seal_positional_range` narrows both planes. |
+| `HostReads` | every read of a seal: the layers' and pages' spans are named, the open blocks pooled, every copy queued into one pinned buffer, and the stream waited for once (`host_reads.rs`, `seal_read.rs`, `wave/seals.rs`). A pass that seals several turns or sections reads them all in one (`scheduler/pages_ahead.rs`). The index lock is held until the bytes have landed, so no page moves under a queued copy. A turn's open block is pooled into a page beside the tail, not into a copy of it. |
 | `IndexCache::from_rows` | takes the planes and the open rows. |
 | `PagedIndex` / `IndexPage` | the kernel's reference harness holds Q8_0 planes; `score_reference` scores the **dequantized** keys in f64. |
 | `compact_index_caches`, `positional_lift_bytes_at` | the key-page stride comes from one `key_page_bytes(d)`. |

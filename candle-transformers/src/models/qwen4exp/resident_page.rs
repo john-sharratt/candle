@@ -33,12 +33,13 @@ use candle::{Device, Result, Tensor};
 use candle_kernels::simple::qsa_page_place::{run_qsa_page_place, PLACE_JOB_WORDS};
 use candle_nn::kv_cache::{relocate_tensor, ArenaSlot};
 
+use super::host_reads::HostReads;
 use super::index_keys::{
-    alloc_key_pages, bytes_ptr, scale_bytes, scale_plane_offset, scales_of, write_bytes,
-    PAGE_BLOCKS,
+    alloc_key_pages, bytes_ptr, scale_bytes, scale_plane_offset, write_bytes, PAGE_BLOCKS,
 };
-use super::key_q8::{blocks, KeyPlanes, Q8Keys};
+use super::key_q8::{KeyPlanes, Q8Keys};
 use super::place::PLACE_TILE_R;
+use super::seal_read::KeysRead;
 use crate::models::piece_key::PieceKey;
 
 /// Codes in one group of the scorer's blocked layout — one 16-byte load.
@@ -307,46 +308,22 @@ impl ResidentPage {
             .collect()
     }
 
-    /// The page's keys as they are stored, row-major, read back to the host —
-    /// for a seal that hands the page on as a record.
-    pub fn host_rows(&self) -> Result<Q8Keys> {
+    /// Name the page's keys among `reads` — for a seal that hands the page on as
+    /// a record. They come back row-major whichever layout the page is in.
+    pub(super) fn read_rows(&self, reads: &mut HostReads) -> Result<KeysRead> {
         let chunks = self.chunks.lock().unwrap_or_else(|e| e.into_inner());
-        let d = self.d;
-        let nb = blocks(d);
-        let mut out = Q8Keys {
-            codes: vec![0u8; self.rows * d],
-            scales: Vec::with_capacity(self.rows * nb),
-            dim: d,
-        };
+        let mut keys = KeysRead::new(self.d);
         for (c, t) in chunks.iter().enumerate() {
-            let rows = chunk_rows(self.rows, c);
-            let first = c * PAGE_BLOCKS;
-            // One readback per chunk, codes through the end of the rows' scales:
-            // each `to_vec1` waits for the device, and the two planes sit in the
-            // one tensor.
-            let scales_at = scale_plane_offset(d);
-            let scale_bytes = rows * nb * 2;
-            let whole = t.narrow(0, 0, scales_at + scale_bytes)?.to_vec1::<u8>()?;
-            let vals = &whole[..rows * d];
-            let dst = &mut out.codes[first * d..(first + rows) * d];
-            match self.layout {
-                ChunkLayout::RowMajor => dst.copy_from_slice(vals),
-                // `[d/16, rows, 16]`: group `g` of row `j` sits at
-                // `(g·rows + j)·16`.
-                ChunkLayout::Blocked => {
-                    for g in 0..d / CODE_GROUP {
-                        for j in 0..rows {
-                            let s = (g * rows + j) * CODE_GROUP;
-                            let o = j * d + g * CODE_GROUP;
-                            dst[o..o + CODE_GROUP].copy_from_slice(&vals[s..s + CODE_GROUP]);
-                        }
-                    }
-                }
-            }
-            out.scales
-                .extend(scales_of(&whole[scales_at..scales_at + scale_bytes]));
+            keys.page(reads, t, chunk_rows(self.rows, c), self.layout)?;
         }
-        Ok(out)
+        Ok(keys)
+    }
+
+    /// [`Self::read_rows`] landed alone.
+    pub fn host_rows(&self) -> Result<Q8Keys> {
+        let mut reads = HostReads::default();
+        let keys = self.read_rows(&mut reads)?;
+        Ok(keys.keys(&reads.land()?))
     }
 
     /// Move every chunk whose slot is a planned source. A page shared by several

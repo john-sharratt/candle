@@ -502,8 +502,19 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::seal_positional_state(self, seq)
     }
 
+    fn seal_positional_states(&self, seqs: &[usize]) -> Result<Vec<Result<Option<Vec<u8>>>>> {
+        Qwen4ExpBatched::seal_positional_states(self, seqs)
+    }
+
     fn seal_positional_range(&self, seq: usize, start_pos: usize) -> Result<Option<Vec<u8>>> {
         Qwen4ExpBatched::seal_positional_range(self, seq, start_pos)
+    }
+
+    fn seal_positional_tail_spans(
+        &self,
+        spans: &[(usize, usize)],
+    ) -> Result<Vec<Result<Vec<(usize, Vec<u8>)>>>> {
+        Qwen4ExpBatched::seal_positional_tail_spans(self, spans)
     }
 
     fn seal_positional_tail_span(

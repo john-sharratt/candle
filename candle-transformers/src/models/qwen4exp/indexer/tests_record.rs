@@ -65,6 +65,37 @@ pub(super) mod tests {
         Ok(())
     }
 
+    /// **A tail closed beside its cache reads as a copy closed in place**, byte for
+    /// byte, at every ragged width, with the layers of a whole pass behind one wait —
+    /// and the cache it was read from stands as it did, open block and all.
+    #[test]
+    fn a_tail_closed_beside_its_cache_reads_as_a_copy_closed_in_place() -> Result<()> {
+        let Some(device) = cuda() else { return Ok(()) };
+        let rig = Rig::new(device, 128)?;
+        let caches: Vec<IndexCache> = (0..rig.ratio)
+            .map(|extra| rig.build(10 * rig.ratio + extra))
+            .collect::<Result<_>>()?;
+
+        let mut reads = HostReads::default();
+        let mut shorts = ShortBlocks::default();
+        let layers = caches
+            .iter()
+            .map(|c| c.read_closed(&rig.w, rig.ratio, rig.eps, &mut shorts, &mut reads))
+            .collect::<Result<Vec<_>>>()?;
+        let landed = reads.land()?;
+
+        for (extra, (cache, layer)) in caches.iter().zip(&layers).enumerate() {
+            let sealed = layer.sealed(&landed);
+            let mut copy = cache.fork()?;
+            let cells = copy.flush_open_block(&rig.w, rig.eps)?;
+            assert_eq!(sealed.keys, copy.live_rows_host()?, "{extra} carried");
+            assert_eq!(sealed.last_cells, cells.unwrap_or(rig.ratio));
+            assert!(sealed.open.is_empty());
+            assert_eq!(cache.seal_shape(), (10, extra), "the cache is as it was");
+        }
+        Ok(())
+    }
+
     /// **A resumed cache keeps decoding as though it never stopped.**
     ///
     /// The property the round trip alone cannot establish. Two caches reach the

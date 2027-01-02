@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::*;
 use crate::models::batched_inference::{move_gdn, Moved};
+use crate::models::qwen4exp::host_reads::HostReads;
 
 /// Index pages a compaction pass may move for each layer state it may: a page is
 /// 128 KiB beside a state's 3 MiB, so a pass of 256 states moves up to 256 MiB of
@@ -34,7 +35,7 @@ const SLOW_COMPACTION: Duration = Duration::from_millis(50);
 ///   is not a per-turn snapshot. The keys are the indexer's own projection of
 ///   each layer's hidden states, not a function of K, so they cannot be rebuilt
 ///   from resident K/V: the live tail is stored in the seal's auxiliary blob
-///   (`seal_live`, restored by [`Self::restore_aux_state`]) and the injected
+///   (`IndexCache::read_live`, restored by [`Self::restore_aux_state`]) and the injected
 ///   pages ahead of it come back with the projection that injects their K/V. An
 ///   index dropped any other way costs a re-prefill of its context.
 /// * **Draft seeds** — one residual row per sequence, and only meaningful
@@ -713,18 +714,21 @@ impl Qwen4ExpBatched {
             match map.get(&seq) {
                 Some(caches) => {
                     let ratios = self.attention_ratios();
-                    let mut v = Vec::with_capacity(caches.len());
-                    for (c, ratio) in caches.iter().zip(ratios.iter()) {
-                        // The live tail's rows as they are stored — un-rotated,
-                        // so position-free — and `restore_aux_state` restores
-                        // them into a cache whose tail opens at zero. (The
-                        // injected pages ahead of the tail are not exported at
-                        // all — a resume rebuilds them from the projection, and
-                        // `indexed_tokens` is what reports the shortfall if one
-                        // does not.)
-                        v.push(seal_live(c, (*ratio).max(1))?);
-                    }
-                    v
+                    // The live tail's rows as they are stored — un-rotated,
+                    // so position-free — and `restore_aux_state` restores
+                    // them into a cache whose tail opens at zero. (The
+                    // injected pages ahead of the tail are not exported at
+                    // all — a resume rebuilds them from the projection, and
+                    // `indexed_tokens` is what reports the shortfall if one
+                    // does not.) Every layer behind one wait.
+                    let mut reads = HostReads::default();
+                    let layers = caches
+                        .iter()
+                        .zip(ratios.iter())
+                        .map(|(c, ratio)| c.read_live((*ratio).max(1), &mut reads))
+                        .collect::<Result<Vec<_>>>()?;
+                    let landed = reads.land()?;
+                    layers.iter().map(|l| l.sealed(&landed)).collect()
                 }
                 None => Vec::new(),
             }

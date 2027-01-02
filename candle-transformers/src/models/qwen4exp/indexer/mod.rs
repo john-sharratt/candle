@@ -32,6 +32,7 @@ use super::append_grids::AppendGrids;
 use super::capture_rows::CaptureRows;
 use super::config::IndexerConfig;
 use super::hits::block_range;
+use super::host_reads::HostReads;
 use super::index_keys::scale_plane_offset;
 /// Block keys per live-tail key page — see `index_keys`.
 pub use super::index_keys::PAGE_BLOCKS;
@@ -47,6 +48,7 @@ use super::qsa_select::{
 };
 use super::resident_page::{ResidentPage, CODE_GROUP};
 use super::rows_matmul::rows_matmul_t;
+use super::seal_read::{LayerRead, OpenRead, ShortBlocks};
 use super::spec::SpecCapture;
 use crate::models::decode_diag::{self, RawSelection};
 use crate::models::delta_net::mix::SeqSpan;
